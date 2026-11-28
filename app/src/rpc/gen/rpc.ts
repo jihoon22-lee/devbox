@@ -969,7 +969,7 @@ export interface Methods {
   "notes.resolve": { kind: "query"; confirm: "none"; params: ResolveLink; result: ResolvedLink; error: NotesError };
   "notes.restore": { kind: "mutation"; confirm: "none"; params: RestoreNote; result: Done; error: NotesError };
   "notes.rewrite_reply": { kind: "mutation"; confirm: "none"; params: RewriteReply; result: Done; error: NotesError };
-  "notes.select_response_target": { kind: "query"; confirm: "none"; params: SelectResponseNote; result: ResponseNoteSelection; error: NotesError };
+  "notes.select_response_target": { kind: "mutation"; confirm: "none"; params: SelectResponseNote; result: ResponseNoteSelection; error: NotesError };
   "notes.tags": { kind: "query"; confirm: "none"; params: NoParams; result: Tags; error: NotesError };
   "notes.templates": { kind: "query"; confirm: "none"; params: NoParams; result: Templates; error: NotesError };
   "notes.tree": { kind: "query"; confirm: "none"; params: TreeParams; result: NoteTree; error: NotesError };
@@ -1182,7 +1182,7 @@ export const METHOD_INFO = {
   "notes.resolve": { kind: "query", confirm: "none" },
   "notes.restore": { kind: "mutation", confirm: "none" },
   "notes.rewrite_reply": { kind: "mutation", confirm: "none" },
-  "notes.select_response_target": { kind: "query", confirm: "none" },
+  "notes.select_response_target": { kind: "mutation", confirm: "none" },
   "notes.tags": { kind: "query", confirm: "none" },
   "notes.templates": { kind: "query", confirm: "none" },
   "notes.tree": { kind: "query", confirm: "none" },
