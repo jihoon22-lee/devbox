@@ -275,3 +275,59 @@ fn terminating_startup_doctor_also_terminates_its_probe() {
         0
     );
 }
+
+#[test]
+fn the_launch_check_preserves_failed_rows_without_starting_optional_tools() {
+    let fixture = Fixture::new();
+    let home = fixture.home.path();
+    let caller = home.join("caller");
+    let marker = home.join("optional-started");
+    for program in [
+        "loginctl",
+        "powershell.exe",
+        "cargo",
+        "rustc",
+        "docker",
+        "gh",
+    ] {
+        executable(
+            &caller.join(program),
+            &format!("echo {program} >> '{}'\nexit 1", marker.display()),
+        );
+    }
+    executable(&caller.join("systemctl"), "exit 1");
+    fs::remove_file(home.join(".local/share/devbox-accept/bin/devbox"))
+        .expect("missing hook fixture");
+    let all = fixture.json(&["--startup"]);
+    assert!(
+        marker.is_file(),
+        "ordinary startup diagnostics ran optional tools"
+    );
+    fs::remove_file(&marker).expect("clear owned marker");
+
+    let result = fixture
+        .command()
+        .args(["--json", "--launch-check"])
+        .output()
+        .expect("run owned launch-check fixture");
+    assert_eq!(result.status.code(), Some(1));
+    let gate: serde_json::Value = serde_json::from_slice(&result.stdout).expect("launch report");
+    let expected: Vec<_> = ["systemd", "tool.tmux", "env", "tool.git", "hook.binary"]
+        .iter()
+        .map(|id| row(&all, id).clone())
+        .collect();
+    let failures: Vec<_> = all["checks"]
+        .as_array()
+        .expect("diagnostic checks")
+        .iter()
+        .filter(|check| check["status"] == "fail")
+        .cloned()
+        .collect();
+    assert_eq!(expected, failures, "all failed checks must reach the app");
+    assert_eq!(gate["checks"], serde_json::json!(expected));
+    assert_eq!(gate["environment"], all["environment"]);
+    assert!(
+        !marker.exists(),
+        "the app launch check ran an optional command"
+    );
+}
