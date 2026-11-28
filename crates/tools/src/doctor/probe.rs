@@ -67,7 +67,7 @@ impl AgentTool {
             Self::Antigravity => "agy",
         }
     }
-    /// The lowest version devbox has verified its connection with, where one matters.
+    /// The earliest version checked for compatibility with this tool’s hook, plugin or extension format.
     pub fn verified_minimum(self) -> Option<&'static str> {
         match self {
             Self::Claude => Some("2.1.300"),

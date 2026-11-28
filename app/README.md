@@ -41,7 +41,7 @@ GitHub CLI 인증이 필요하다. 그 브랜치의 정확한 원격 SHA에 대�
 Windows 쪽 Rust·MSVC·pnpm 없이 이 NSIS 설치 파일을 사용할 수 있다. public RC나 Release는 만들지 않는다.
 최종 변경의 필수 CI 성공 근거를 확인한 뒤 PR을 squash 머지한다. 실사용은 사용자가 원할 때 하며 개발·머지의 대기 조건이 아니다.
 
-성공 기준 SC2·SC6·SC10 측정 절차는 [수용 계측 안내](acceptance/README.md)를 따른다.
+앱 시작과 팔레트 표시 시간, 개발 중 변경 반영 시간, 터미널 응답 시간의 측정 절차는 [수용 계측 안내](acceptance/README.md)를 따른다.
 
 Windows 개발 도구가 이미 준비된 환경에서는 WSL 저장소의 스크립트를 PowerShell에서 호출한다.
 Node 24·pnpm 9·Rust 1.98.1·MSVC 및 Windows SDK가 필요하며 스크립트가 전역 도구를 설치하지 않는다.

@@ -21,9 +21,9 @@
 //!   out-of-tree list of that HTML is not used: it also names the stdarch tools and other targets' crates,
 //!   and it leaves out the backtrace crates (addr2line, adler2, miniz_oxide, object, memchr). The texts are
 //!   the crate's top-level files whose names contain copyright, licence, license, author or notice (the rule
-//!   the HTML is generated with), from the `.crate` whose sha256 is the checksum in that lock file. In-tree
-//!   crates with a LICENSE of their own get a row too, with that LICENSE copied from the tag, because the
-//!   HTML folds them into `.`: compiler_builtins (`library/compiler-builtins/LICENSE.txt` and its
+//!   the HTML is generated with), from the `.crate` whose sha256 is the checksum in that lock file. The
+//!   compiler_builtins row includes its own license texts from the tag because the HTML groups it under `.`
+//!   (`library/compiler-builtins/LICENSE.txt` and its
 //!   `libm/LICENSE.txt`).
 //! - musl: `COPYRIGHT` of the release the toolchain's `libc.a` is built from (`MUSL_VER` in rust-lang/rust's
 //!   `src/ci/docker/scripts/musl-toolchain.sh`, `__libc_version` in `libc.a`).
@@ -58,7 +58,7 @@ const TAURI_CLI: &str = "2.12.2";
 /// The linked code that has no entry, and why, then the facts of the installer that its rows do not show.
 /// The notices print it below the list of sources, above the license texts. Both parts state facts only.
 /// For the Visual C++ runtime, `staticVCRuntime` defaults to true in tauri-utils and `app/src-tauri/build.rs`
-/// keeps the default; its license terms are a question for the user. For the installer, as checked at the
+/// keeps the default. The runtime's distribution terms are tracked in issue #663. For the installer, checked at the
 /// Tauri CLI's tag and in the two downloads (branch review I-1): `tauri.conf.json` sets no NSIS compression,
 /// and `nsis_tauri_utils.dll` is `#![no_std]`, imports only Windows system DLLs and starts at its own
 /// `DllMain`.

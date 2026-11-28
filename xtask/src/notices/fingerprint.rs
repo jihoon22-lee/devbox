@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const STALE: &str = "THIRD_PARTY_NOTICES.md가 입력(lock 파일, manifest, 함께 싣는 글꼴과 링크되는 코드의 라이선스)과 다릅니다. `cargo run -p xtask -- notices`로 다시 만드세요.";
+const STALE: &str = "THIRD_PARTY_NOTICES.md가 현재 생성 입력과 다릅니다. `cargo run -p xtask -- notices`로 다시 만드세요.";
 const LOCK_FILES: [&str; 3] = ["Cargo.lock", "app/src-tauri/Cargo.lock", "pnpm-lock.yaml"];
 /// Manifests besides the workspace members': the workspace root, the app crate (outside the workspace)
 /// and the app package.
@@ -201,7 +201,7 @@ mod tests {
     use crate::notices::linked::{LINKED, Linked};
 
     /// Typed out on purpose: the sentence is a contract, not something to derive from `STALE`.
-    const STALE_SENTENCE: &str = "THIRD_PARTY_NOTICES.md가 입력(lock 파일, manifest, 함께 싣는 글꼴과 링크되는 코드의 라이선스)과 다릅니다. `cargo run -p xtask -- notices`로 다시 만드세요.";
+    const STALE_SENTENCE: &str = "THIRD_PARTY_NOTICES.md가 현재 생성 입력과 다릅니다. `cargo run -p xtask -- notices`로 다시 만드세요.";
 
     /// Every file the fingerprint reads, with the given line ends.
     const INPUTS: [(&str, &str); 9] = [

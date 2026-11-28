@@ -10,7 +10,7 @@ pub struct ServerSpec {
     pub args: Vec<String>,
     pub install: Option<String>,
 }
-// Primary installation references, checked 2026-10-24, are recorded in PROGRESS S4-3.
+// Primary installation references, checked 2026-10-24, are in the S4-3 record indexed by docs/history.md.
 pub fn catalog() -> Vec<ServerSpec> {
     use Language::*;
     [
