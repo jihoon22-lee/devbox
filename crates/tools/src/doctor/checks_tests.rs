@@ -282,7 +282,8 @@ fn low_opencode_or_pi_version_warns() {
         if warns {
             assert_eq!(tool.status, Status::Warn, "{agent:?} {version}");
             assert!(
-                tool.message.contains("devbox가 연결 형식을 맞춰 본 가장 낮은 버전"),
+                tool.message
+                    .contains("devbox가 연결 형식을 맞춰 본 가장 낮은 버전"),
                 "{}",
                 tool.message
             );
