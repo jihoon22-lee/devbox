@@ -23,6 +23,7 @@ function Action({ historyId }: { historyId: string }) {
   const [saved, setSaved] = useState<string | null>(null);
   const generation = useRef(0);
   const busy = useRef(false);
+  const selectionRequest = useRef<string | null>(null);
   useEffect(
     () => () => {
       generation.current += 1;
@@ -54,7 +55,9 @@ function Action({ historyId }: { historyId: string }) {
       let request = intent;
       if (!request) {
         const target: ResponseNoteTarget = kind === "daily" ? { kind: "daily" } : { kind: "existing", path };
-        const selected = await backend.selectResponseTarget(target);
+        const id = (selectionRequest.current ??= crypto.randomUUID());
+        const selected = await backend.selectResponseTarget(target, id);
+        selectionRequest.current = null;
         if (at !== generation.current) return;
         request = { historyId, selection: selected.selection, operationId: crypto.randomUUID().replaceAll("-", "") };
         setIntent(request);
@@ -66,7 +69,10 @@ function Action({ historyId }: { historyId: string }) {
       setOpen(false);
       setIntent(null);
     } catch (e) {
-      if (at === generation.current) fail(e);
+      if (at === generation.current) {
+        if (!(e instanceof SendFailure && e.code === "connection_lost")) selectionRequest.current = null;
+        fail(e);
+      }
     } finally {
       if (at === generation.current) {
         busy.current = false;
@@ -106,6 +112,7 @@ function Action({ historyId }: { historyId: string }) {
               <Button
                 variant="ghost"
                 onClick={() => {
+                  selectionRequest.current = null;
                   setIntent(null);
                   setError(null);
                 }}
@@ -128,6 +135,7 @@ function Action({ historyId }: { historyId: string }) {
             disabled={pending || !!intent}
             onChange={(e) => {
               const value = e.target.value as "daily" | "existing";
+              selectionRequest.current = null;
               setKind(value);
               if (value === "existing" && !tree) void load(null);
             }}
@@ -144,7 +152,10 @@ function Action({ historyId }: { historyId: string }) {
                 aria-label="노트"
                 value={path}
                 disabled={loading || pending || !!intent}
-                onChange={(e) => setPath(e.target.value)}
+                onChange={(e) => {
+                  selectionRequest.current = null;
+                  setPath(e.target.value);
+                }}
               >
                 <option value="">노트를 고르세요</option>
                 {tree?.items

@@ -27,7 +27,7 @@ it("appends the original history identity to the daily target without submitting
   await user.click(screen.getByRole("button", { name: "노트에 붙이기" }));
   await user.click(screen.getByRole("button", { name: "붙이기" }));
   await screen.findByText("chosen.md에 붙였습니다.");
-  expect(backend.selectResponseTarget).toHaveBeenCalledWith({ kind: "daily" });
+  expect(backend.selectResponseTarget).toHaveBeenCalledWith({ kind: "daily" }, expect.any(String));
   expect(backend.appendResponse).toHaveBeenCalledTimes(1);
   expect(backend.appendResponse.mock.calls[0]![0]).toEqual({
     historyId: "original-history",
@@ -59,7 +59,10 @@ it("selects an existing note and retries the same uncertain intent without anoth
   await user.click(screen.getByRole("button", { name: "같은 작업 다시 확인" }));
   await screen.findByText("chosen.md에 붙였습니다.");
   expect(backend.selectResponseTarget).toHaveBeenCalledTimes(1);
-  expect(backend.selectResponseTarget).toHaveBeenCalledWith({ kind: "existing", path: "chosen.md" });
+  expect(backend.selectResponseTarget).toHaveBeenCalledWith(
+    { kind: "existing", path: "chosen.md" },
+    expect.any(String),
+  );
   expect(backend.appendResponse.mock.calls[1]![0]).toEqual(backend.appendResponse.mock.calls[0]![0]);
   expect(backend.noteTargets).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole("button", { name: "노트에 붙이기" }));
@@ -138,4 +141,26 @@ it("an operation mismatch lets the user reselect the target instead of repeating
   expect(backend.appendResponse.mock.calls[1]![0].operationId).not.toBe(
     backend.appendResponse.mock.calls[0]![0].operationId,
   );
+});
+
+it("retries an uncertain selection with the same reservation ID but retries a refusal with a new one", async () => {
+  const backend = new FakeBackend();
+  const user = userEvent.setup();
+  const ids: string[] = [];
+  backend.selectResponseTarget.mockImplementation(async (target, requestId?: string) => {
+    ids.push(requestId ?? "");
+    if (ids.length === 1) throw new SendFailure("connection_lost");
+    if (ids.length === 2) throw new SendFailure("notes.busy");
+    return { target, path: "chosen.md", selection: "chosen-token" };
+  });
+  mount(backend);
+  await user.click(screen.getByRole("button", { name: "노트에 붙이기" }));
+  for (let i = 0; i < 3; i++) {
+    await user.click(screen.getByRole("button", { name: "붙이기" }));
+    if (i < 2) await screen.findByRole("alert");
+  }
+  await screen.findByText("chosen.md에 붙였습니다.");
+  expect(ids[0]).toBeTruthy();
+  expect(ids[1]).toBe(ids[0]);
+  expect(ids[2]).not.toBe(ids[1]);
 });

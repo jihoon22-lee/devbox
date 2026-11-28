@@ -190,6 +190,31 @@ async fn append(router: &Router<Services>, request: &AppendResponseNote) -> Resp
 }
 
 #[tokio::test]
+async fn retrying_a_note_target_selection_returns_the_same_reservation() {
+    let (_home, services) = fixture().await;
+    let router = super::routes::router(services);
+    let dedupe = super::dedupe::Dedupe::default();
+    let select = || async {
+        let raw = serde_json::value::to_raw_value(&SelectResponseNote {
+            target: ResponseNoteTarget::Daily,
+        })
+        .expect("daily target");
+        let reply = dedupe
+            .dispatch(
+                &router,
+                "notes.select_response_target",
+                context(),
+                raw,
+                Some("same-selection".into()),
+            )
+            .await
+            .expect("select a note");
+        serde_json::from_str::<devbox_notes::ResponseNoteSelection>(reply.get()).expect("selection")
+    };
+    assert_eq!(select().await, select().await);
+}
+
+#[tokio::test]
 async fn completed_http_response_routes_to_selected_and_daily_notes_without_resending() {
     let (home, services) = fixture().await;
     let (id, calls) = completed(&services).await;

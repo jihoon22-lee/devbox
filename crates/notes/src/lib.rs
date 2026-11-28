@@ -52,7 +52,7 @@ method!(pub NotesRewriteReply = "notes.rewrite_reply", mutation, RewriteReply =>
 method!(pub NotesDaily = "notes.daily", mutation, DailyParams => DailyNote, NotesError);
 method!(pub NotesAppend = "notes.append", mutation, AppendNote => Appended, NotesError);
 method!(pub NotesInsertSummary = "notes.insert_summary", mutation, InsertSummary => SummaryInserted, NotesError);
-method!(pub NotesSelectResponseTarget = "notes.select_response_target", query, SelectResponseNote => ResponseNoteSelection, NotesError);
+method!(pub NotesSelectResponseTarget = "notes.select_response_target", mutation, SelectResponseNote => ResponseNoteSelection, NotesError);
 method!(pub NotesAppendResponse = "notes.append_response", mutation, AppendResponseNote => ResponseNoteAppended, NotesError);
 topic!(pub NotesChangedTopic = "notes.changed", NotesChanged);
 topic!(pub NotesRewriteRequestTopic = "notes.rewrite_request", RewriteRequest);

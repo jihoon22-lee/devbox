@@ -95,7 +95,7 @@ export class FakeBackend implements ApiBackend {
       truncated: false,
     }),
   );
-  selectResponseTarget = vi.fn(async (target: ResponseNoteTarget) => ({
+  selectResponseTarget = vi.fn(async (target: ResponseNoteTarget, _clientRequestId: string) => ({
     selection: "a".repeat(32),
     path: target.kind === "daily" ? "daily/today.md" : target.path,
     target,

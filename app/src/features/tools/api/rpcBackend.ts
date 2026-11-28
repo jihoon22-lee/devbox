@@ -70,7 +70,8 @@ export function rpcBackend(client: RpcClient): ApiBackend {
   const id = () => ({ clientRequestId: crypto.randomUUID() });
   return {
     noteTargets: (cursor) => rpc(() => client.call("notes.tree", { cursor })),
-    selectResponseTarget: (target) => rpc(() => client.call("notes.select_response_target", { target })),
+    selectResponseTarget: (target, clientRequestId) =>
+      rpc(() => client.call("notes.select_response_target", { target }, { clientRequestId })),
     appendResponse: (params) => rpc(() => client.call("notes.append_response", params, id())),
     list: (root) => rpc(() => client.call("api.collections", { root })),
     read: (root, path) => rpc(() => client.call("api.collection_read", { root, path })),
