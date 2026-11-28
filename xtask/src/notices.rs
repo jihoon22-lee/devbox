@@ -5,8 +5,7 @@
 //! into the installer itself (`linked`).
 //!
 //! The first line fingerprints the inputs the notices were made from: the lock files, the manifests and
-//! the license texts of the bundled fonts, the linked code and the installer's code (both in `linked`'s
-//! table). `notices_inputs_are_current` recomputes it (hashing only: no cargo, no pnpm, no network), so an
+//! the bundled fonts and their licenses, the linked and installer code licenses, and the generator sources. `notices_inputs_are_current` recomputes it (hashing only: no cargo, no pnpm, no network), so an
 //! input change that is committed without regenerating this file fails `cargo test --workspace`.
 
 mod bundled;
