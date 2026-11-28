@@ -243,10 +243,10 @@ fn generate(sources: &[(&str, Vec<Component>)], fingerprint: &str) -> Result<Str
     let mut out = format!("{}\n# Third-party notices\n\n", header_line(fingerprint));
     out.push_str(
         "Devbox is licensed under the MIT License (see `LICENSE`). This file lists the third-party \
-         software that ships with it, with the license text each package provides. It is generated \
-         by `cargo run -p xtask -- notices` from the inputs fingerprinted in its first line (the lock \
-         files, the manifests and the license texts of the bundled fonts, the linked code and the \
-         installer's code); do not edit it by hand.\n\n\
+         software that ships with it, with the license text each package provides. The first line \
+         fingerprints the generator source, lock files, manifests, bundled font files and their \
+         license texts, and license records for linked code and the installer. To update this file, \
+         run `cargo run -p xtask -- notices`.\n\n\
          Packages by source:\n\n",
     );
     for (source, components) in sources {
