@@ -33,7 +33,7 @@ pub(super) fn tool_check(agent: AgentTool, found: Probed<Option<AgentCommand>>) 
             &id,
             Status::Warn,
             format!(
-                "{tool} {version} · {source} · {path}: devbox가 확인한 가장 낮은 버전 {minimum}보다 낮습니다"
+                "{tool} {version} · {source} · {path}: devbox가 연결 형식을 맞춰 본 가장 낮은 버전 {minimum}보다 낮습니다"
             ),
             Some(&format!("{minimum} 이상으로 업데이트하세요")),
         );

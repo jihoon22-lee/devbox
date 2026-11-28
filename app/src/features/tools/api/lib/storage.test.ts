@@ -436,7 +436,8 @@ describe("file checks", () => {
   });
 });
 
-describe("3c follow-ups (PROGRESS S5-3a·3b 후속)", () => {
+// The original S5-3a and S5-3b verification records are indexed by docs/history.md.
+describe("secret references and masked request data", () => {
   it("exact_references_follow_the_daemon_rules", () => {
     expect(isExactVariableReference("{{TOKEN}}")).toBe(true);
     expect(isExactVariableReference("{{ TOKEN\t}}")).toBe(true);

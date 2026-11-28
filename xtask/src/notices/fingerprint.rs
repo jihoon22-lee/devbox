@@ -7,15 +7,15 @@ use super::sources::Ecosystem;
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-const STALE: &str = "THIRD_PARTY_NOTICES.md가 입력(lock 파일, manifest, 함께 싣는 글꼴과 링크되는 코드의 라이선스)과 다릅니다. `cargo run -p xtask -- notices`로 다시 만드세요.";
+const STALE: &str = "THIRD_PARTY_NOTICES.md가 현재 생성 입력과 다릅니다. `cargo run -p xtask -- notices`로 다시 만드세요.";
 const LOCK_FILES: [&str; 3] = ["Cargo.lock", "app/src-tauri/Cargo.lock", "pnpm-lock.yaml"];
 /// Manifests besides the workspace members': the workspace root, the app crate (outside the workspace)
 /// and the app package.
 const OTHER_MANIFESTS: [&str; 3] = ["Cargo.toml", "app/src-tauri/Cargo.toml", "app/package.json"];
 
-/// `Cargo.lock=<sha256> app/src-tauri/Cargo.lock=<sha256> pnpm-lock.yaml=<sha256> manifests=<sha256> bundled=<sha256> linked=<sha256>`.
+/// `Cargo.lock=<sha256> app/src-tauri/Cargo.lock=<sha256> pnpm-lock.yaml=<sha256> manifests=<sha256> bundled=<sha256> linked=<sha256> generator=<sha256>`.
 ///
 /// The lock files do not record everything that decides what ships. A dependency can move from
 /// `[dev-dependencies]` to `[dependencies]`, and a feature or a target table can pull in a crate that is
@@ -35,6 +35,11 @@ pub fn input_fingerprint(repo: &Path) -> Result<String> {
     parts.push(format!("manifests={}", digest(&manifests)));
     let mut bundled = String::new();
     for font in &FONTS {
+        bundled.push_str(&format!(
+            "{}={:x}\n",
+            font.file,
+            Sha256::digest(read(repo, font.file)?)
+        ));
         bundled.push_str(&format!(
             "{}@{} {} {}={}\n",
             font.name,
@@ -59,7 +64,40 @@ pub fn input_fingerprint(repo: &Path) -> Result<String> {
         }
     }
     parts.push(format!("linked={}", digest(&linked)));
+    let mut paths = vec![PathBuf::from("xtask/src/notices.rs")];
+    generator_modules(repo, Path::new("xtask/src/notices"), &mut paths)?;
+    paths.sort();
+    let mut generator = String::new();
+    for path in paths {
+        let name = path
+            .to_str()
+            .context("non-UTF-8 notices module")?
+            .replace('\\', "/");
+        generator.push_str(&format!("{name}={}\n", sha256_lf(&read(repo, &name)?)));
+    }
+    parts.push(format!("generator={}", digest(&generator)));
     Ok(parts.join(" "))
+}
+
+/// Find production source modules alongside notices.rs. Ignore test-only fixtures.
+fn generator_modules(repo: &Path, dir: &Path, modules: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in fs::read_dir(repo.join(dir))? {
+        let entry = entry?;
+        let path = dir.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            generator_modules(repo, &path, modules)?;
+        } else if kind.is_file()
+            && path.extension().is_some_and(|ext| ext == "rs")
+            && !matches!(
+                path.file_name().and_then(|s| s.to_str()),
+                Some("fixture.rs" | "tests.rs")
+            )
+        {
+            modules.push(path);
+        }
+    }
+    Ok(())
 }
 
 fn read(repo: &Path, name: &str) -> Result<Vec<u8>> {
@@ -163,7 +201,7 @@ mod tests {
     use crate::notices::linked::{LINKED, Linked};
 
     /// Typed out on purpose: the sentence is a contract, not something to derive from `STALE`.
-    const STALE_SENTENCE: &str = "THIRD_PARTY_NOTICES.md가 입력(lock 파일, manifest, 함께 싣는 글꼴과 링크되는 코드의 라이선스)과 다릅니다. `cargo run -p xtask -- notices`로 다시 만드세요.";
+    const STALE_SENTENCE: &str = "THIRD_PARTY_NOTICES.md가 현재 생성 입력과 다릅니다. `cargo run -p xtask -- notices`로 다시 만드세요.";
 
     /// Every file the fingerprint reads, with the given line ends.
     const INPUTS: [(&str, &str); 9] = [
@@ -188,6 +226,13 @@ mod tests {
     }
 
     fn write_inputs(dir: &Path, line_end: &str) {
+        fs::create_dir_all(dir.join("xtask/src/notices")).expect("fixture generator folder");
+        put(
+            dir,
+            "xtask/src/notices.rs",
+            &format!("mod sources;{line_end}"),
+        );
+        put(dir, FONTS[0].file, "binary font");
         for (path, text) in INPUTS {
             let path = if path == "LICENSE-OF-THE-FONT" {
                 FONTS[0].license_file
@@ -207,6 +252,28 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_font_binary_or_notice_generator_requires_regeneration() {
+        let dir = tempfile::tempdir().expect("fixture");
+        write_inputs(dir.path(), "\n");
+        for (path, first, second) in [
+            (FONTS[0].file, &b"wOF2\r\n"[..], &b"wOF2\n"[..]),
+            ("xtask/src/notices/sources.rs", &b"v1"[..], &b"v2"[..]),
+        ] {
+            let file = dir.path().join(path);
+            fs::create_dir_all(file.parent().expect("fixture parent"))
+                .expect("create fixture folder");
+            fs::write(&file, first).expect("first fixture");
+            let previous = input_fingerprint(dir.path()).expect("fixture fingerprint");
+            fs::write(&file, second).expect("changed fixture");
+            assert_ne!(
+                previous,
+                input_fingerprint(dir.path()).expect("fixture fingerprint"),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
     fn fingerprint_hashes_each_input_after_crlf_to_lf() {
         let lf = tempfile::tempdir().expect("create folder");
         write_inputs(lf.path(), "\n");
@@ -219,7 +286,7 @@ mod tests {
             input_fingerprint(crlf.path()).expect("crlf fingerprint")
         );
         let parts: Vec<_> = fingerprint.split(' ').collect();
-        assert_eq!(parts.len(), 6);
+        assert_eq!(parts.len(), 7);
         assert!(parts[0].starts_with("Cargo.lock="));
         assert_eq!(
             parts[1],
@@ -229,6 +296,7 @@ mod tests {
         assert!(parts[3].starts_with("manifests="));
         assert!(parts[4].starts_with("bundled="));
         assert!(parts[5].starts_with("linked="));
+        assert!(parts[6].starts_with("generator="));
     }
 
     #[test]
