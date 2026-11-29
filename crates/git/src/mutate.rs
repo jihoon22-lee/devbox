@@ -15,7 +15,10 @@ mod squash_index;
 
 #[path = "undo.rs"]
 mod undo;
-pub use undo::{IndexUndo, clean_untracked, has_submodules, index_undo, restore_tracked};
+pub use undo::{
+    IndexUndo, clean_untracked, has_submodules, index_undo, require_visible_changes,
+    restore_tracked,
+};
 
 #[derive(Debug, Clone)]
 pub enum MergeStrategy {
@@ -226,7 +229,8 @@ pub async fn worktree_add(
 /// The check a removal without force makes first: `WorktreeDirty` names the changed and untracked
 /// files. Ignored files do not count; the removal takes them with the folder.
 pub async fn worktree_clean(dir: &Path) -> Result<(), GitError> {
-    clean(dir, false).await
+    clean(dir, false).await?;
+    require_visible_changes(dir).await
 }
 pub async fn worktree_remove(repo: &Path, dir: &Path, force: bool) -> Result<(), GitError> {
     registered(repo, dir).await?;
@@ -238,6 +242,7 @@ pub async fn worktree_remove(repo: &Path, dir: &Path, force: bool) -> Result<(),
         args.push("--force");
     }
     args.extend(["--", text(dir)?]);
+    require_visible_changes(dir).await?;
     git(repo, &args).await?;
     Ok(())
 }

@@ -191,9 +191,9 @@ export function useReviewAction(task: AgentTask, onConflict: (files: string[]) =
       if (stamp !== version.current) return;
       const failure = error instanceof RpcError ? error : new RpcError("internal");
       setNotice(errorText(failure, intent.kind));
-      if (isProjectTrustError(failure)) {
-        // The old Git snapshot cannot survive a changed command definition.
-        // Only an explicit recheck may obtain approval and a fresh Git snapshot.
+      if (isProjectTrustError(failure) || failure.code === "agents.worktree_changes_hidden") {
+        // Changed commands or hidden edits invalidate the review. Let the user resolve the cause
+        // before an explicit recheck obtains a fresh snapshot.
         setSnapshot({ intent });
         mismatch.current = true;
         await Promise.all(

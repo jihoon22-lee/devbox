@@ -22,6 +22,7 @@ domain_error! {
         TimedOut = "git.timed_out",
         BaseDirty { files: Vec<String> } = "git.base_dirty",
         WorktreeDirty { files: Vec<String> } = "git.worktree_dirty",
+        WorktreeChangesHidden = "git.worktree_changes_hidden",
         BaseNotCheckedOut { branch: String } = "git.base_not_checked_out",
         Conflict { files: Vec<String> } = "git.conflict",
         BranchExists { branch: String } = "git.branch_exists",

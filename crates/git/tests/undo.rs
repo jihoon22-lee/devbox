@@ -382,3 +382,17 @@ async fn unreadable_submodule_store_cannot_be_treated_as_absent() {
     std::os::unix::fs::symlink("lib", main.join("lib")).expect("owned gitlink loop");
     assert!(git::mutate::has_submodules(&main).await.is_err());
 }
+
+#[tokio::test]
+async fn an_uninspectable_skip_worktree_path_is_not_an_absent_sparse_file() {
+    let root = tempfile::tempdir().expect("owned fixture");
+    let dir = repo(root.path(), "main");
+    std::fs::create_dir(dir.join("out")).expect("tracked directory");
+    std::fs::write(dir.join("out/item"), "base").expect("tracked item");
+    sh(&dir, &["add", "."]);
+    sh(&dir, &["commit", "-qm", "init"]);
+    sh(&dir, &["update-index", "--skip-worktree", "out/item"]);
+    std::fs::rename(dir.join("out"), dir.join("saved")).expect("keep original");
+    std::fs::write(dir.join("out"), "not a directory").expect("uninspectable parent");
+    assert!(git::mutate::index_undo(&dir).await.is_err());
+}

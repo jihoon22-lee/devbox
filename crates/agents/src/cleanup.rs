@@ -237,6 +237,12 @@ impl AgentsService {
             else {
                 continue;
             };
+            if let Err(error) = devbox_git::mutate::require_visible_changes(&path).await {
+                if !matches!(error, devbox_git::GitError::WorktreeChangesHidden) {
+                    tracing::warn!(agent = %task.id, %error, "could not inspect worktree index; work folder not offered");
+                }
+                continue;
+            }
             // Only now, with every other rule held: Git removes a folder with initialized
             // submodules only with force, so it is named apart and neither it nor its branch is
             // offered. Without an answer it is not offered either.

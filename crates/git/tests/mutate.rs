@@ -546,3 +546,29 @@ async fn existing_merge_state_is_preserved_and_wrong_rebase_worktree_is_rejected
 
 #[path = "support/mutate_safety.rs"]
 mod safety_cases;
+
+#[tokio::test]
+async fn worktree_removal_rechecks_index_visibility_with_and_without_force() {
+    let d = repo();
+    let holder = tempfile::tempdir().expect("owned fixture");
+    let wt = holder.path().join("worker");
+    git::mutate::worktree_add(d.path(), &wt, "agent/x", "main")
+        .await
+        .expect("owned worktree");
+    git::mutate::worktree_clean(&wt)
+        .await
+        .expect("originally clean");
+    sh(&wt, &["update-index", "--skip-worktree", "a.txt"]);
+    for force in [false, true] {
+        assert!(matches!(
+            git::mutate::worktree_remove(d.path(), &wt, force).await,
+            Err(git::GitError::WorktreeChangesHidden)
+        ));
+        assert!(wt.join("a.txt").is_file());
+    }
+    std::fs::remove_file(wt.join("a.txt")).expect("leave absent sparse entry");
+    git::mutate::worktree_remove(d.path(), &wt, false)
+        .await
+        .expect("only absent sparse entries");
+    assert!(!wt.exists());
+}
