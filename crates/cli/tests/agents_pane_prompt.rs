@@ -384,3 +384,79 @@ async fn claude_waits_on_its_trust_dialog_and_follows_its_hooks_once_the_dialog_
         .await;
     assert_eq!(idle["attention"]["kind"], "idle");
 }
+
+#[tokio::test]
+async fn a_dismissed_idle_dialog_in_tmux_history_neither_keeps_the_wait_nor_blocks_a_send() {
+    let tool = r#"#!/usr/bin/env bash
+touch "$HOME/fake-claude-started"
+printf 'ready\n'
+while [ ! -e "$HOME/open-dialog" ]; do sleep 0.05; done
+printf '\033[2J\033[Hchoose a fixture option\n'
+while [ ! -e "$HOME/decided" ]; do sleep 0.05; done
+printf '\033[2J\033[Hdialog closed\n'
+while IFS= read -r line; do printf '%s\n' "$line" >> "$HOME/received"; done
+"#;
+    let (d, client, id) = showing_as(
+        "claude",
+        tool,
+        "# fixture\n---\nready\n",
+        "ready",
+        "load-buffer",
+        Some((
+            "idle-screen",
+            "hooks='claude'\nwaitingPatterns=['choose a fixture option']",
+        )),
+    )
+    .await;
+    claude_hook(
+        &d,
+        &client,
+        &id,
+        json!({"hook_event_name":"Stop","last_assistant_message":"fixture finished"}),
+    )
+    .await;
+    let original = d
+        .wait_for(&client, &id, "idle", Duration::from_secs(5))
+        .await;
+    let target = format!(
+        "={}:",
+        original["terminalId"].as_str().expect("owned terminal")
+    );
+    std::fs::write(d.home.path().join("open-dialog"), "").expect("show dialog");
+    let waiting = d
+        .wait_for(&client, &id, "waiting", Duration::from_secs(16))
+        .await;
+    assert_eq!(waiting["attention"]["kind"], "output");
+    assert!(
+        matches!(send(&client, &id).await, Err(ClientError::Rpc { code, .. }) if code == "agents.awaiting_input")
+    );
+    assert_eq!(d.paste_count(), 0);
+
+    std::fs::write(d.home.path().join("decided"), "").expect("dismiss dialog");
+    let visible = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let pane = d.tmux(&["capture-pane", "-p", "-J", "-t", &target]);
+            if pane.contains("dialog closed") {
+                break pane;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("fixture repainted");
+    assert!(!visible.contains("choose a fixture option"));
+    assert!(
+        d.tmux(&["capture-pane", "-p", "-J", "-S", "-15", "-t", &target])
+            .contains("choose a fixture option")
+    );
+    let idle = d
+        .wait_for(&client, &id, "idle", Duration::from_secs(12))
+        .await;
+    assert_eq!(idle["attention"], original["attention"]);
+    assert_eq!(idle["sessionId"], original["sessionId"]);
+    assert_eq!(idle["followUps"], original["followUps"]);
+    send(&client, &id)
+        .await
+        .expect("send past a dismissed dialog");
+    assert_eq!(d.paste_count(), 1);
+}

@@ -2,6 +2,7 @@ import { expect, test } from "./support";
 
 test("webhook reception opens an API request and its body in the JSON formatter", async ({ page, stack }) => {
   await page.goto(`/tools?gateway=${encodeURIComponent(stack.gatewayUrl)}&view=webhooks`);
+  await expect(page.getByText("데몬 연결됨")).toBeVisible();
   const content = page.getByRole("region", { name: "본문", exact: true });
   const panel = content.getByRole("region", { name: "웹훅", exact: true });
   await panel.getByRole("spinbutton", { name: "포트" }).fill("0");
