@@ -1,5 +1,5 @@
-//! The user's own systemd user units, read-only: two bounded `systemctl --user` queries per
-//! listing and no verb that starts, stops or changes a unit.
+//! The user's own systemd user units, read-only: list candidates once, then inspect their
+//! properties in batches. All property queries share one timeout and stdout budget.
 use crate::*;
 use devbox_core::{Instance, project_root::owning_root};
 use devbox_protocol::channel::AppChannel;
@@ -9,11 +9,13 @@ use std::{
     process::Stdio,
     time::Duration,
 };
-use tokio::io::AsyncReadExt;
+use tokio::{io::AsyncReadExt, time::Instant};
 
 pub(crate) const MAX_OUTPUT: usize = 1024 * 1024;
-/// Names handed to the one `show` call; more loaded units set `truncated`.
-pub(crate) const MAX_UNITS: usize = 256;
+/// Distinct user-owned services and timers in the response, after project attribution.
+const MAX_UNITS: usize = 256;
+/// Bound the argv of each read-only property query independently of the response limit.
+const SHOW_BATCH: usize = 256;
 pub(crate) const MAX_DESCRIPTION_CHARS: usize = 200;
 pub(crate) const MAX_STATE_CHARS: usize = 32;
 /// systemd's own limits for a unit name and a path.
@@ -88,22 +90,20 @@ pub(crate) fn devbox_unit(name: &str) -> bool {
         || of_instance("-run-", &id)
         || of_instance("-agent-", &|tail| tail.strip_prefix('a').is_some_and(id))
 }
-/// Names to show, in the manager's order, and whether the cap cut the list.
-pub(crate) fn parse_list(bytes: &[u8]) -> Option<(Vec<String>, bool)> {
+/// All eligible names from the bounded list, in manager order. Ownership comes from `show`.
+pub(crate) fn parse_list(bytes: &[u8]) -> Option<Vec<String>> {
     #[derive(serde::Deserialize)]
     struct Row {
         #[serde(default)]
         unit: Option<String>,
     }
     let rows: Vec<Row> = serde_json::from_slice(bytes).ok()?;
-    let mut names: Vec<_> = rows
-        .into_iter()
-        .filter_map(|row| row.unit)
-        .filter(|name| unit_kind(name).is_some() && !devbox_unit(name))
-        .collect();
-    let truncated = names.len() > MAX_UNITS;
-    names.truncate(MAX_UNITS);
-    Some((names, truncated))
+    Some(
+        rows.into_iter()
+            .filter_map(|row| row.unit)
+            .filter(|name| unit_kind(name).is_some() && !devbox_unit(name))
+            .collect(),
+    )
 }
 /// Unit names and descriptions are untrusted text: no control character, bounded length.
 fn text(value: &str, max: usize) -> String {
@@ -304,7 +304,10 @@ enum Cli {
 }
 /// One bounded query of the login session's user manager (the bus is reached the way
 /// `devbox_core::systemd` reaches it). The child is killed and reaped on every path.
-async fn run(program: &Path, args: &[&str], timeout: Duration) -> R<Cli> {
+async fn run(program: &Path, args: &[&str], deadline: Instant, max_bytes: usize) -> R<Cli> {
+    if Instant::now() >= deadline {
+        return Err(ObserveError::SourceUnavailable.into());
+    }
     let mut child = match tokio::process::Command::new(program)
         .args(args)
         .env("XDG_RUNTIME_DIR", devbox_core::systemd::login_runtime_dir())
@@ -324,15 +327,15 @@ async fn run(program: &Path, args: &[&str], timeout: Duration) -> R<Cli> {
         }
     };
     let stdout = child.stdout.take();
-    let result = tokio::time::timeout(timeout, async {
+    let result = tokio::time::timeout_at(deadline, async {
         let mut bytes = vec![];
         stdout
             .ok_or(ObserveError::SourceUnavailable)?
-            .take(MAX_OUTPUT as u64 + 1)
+            .take(max_bytes as u64 + 1)
             .read_to_end(&mut bytes)
             .await
             .map_err(|_| ObserveError::SourceUnavailable)?;
-        if bytes.len() > MAX_OUTPUT {
+        if bytes.len() > max_bytes {
             return Err(ObserveError::LimitExceeded.into());
         }
         let status = child
@@ -358,36 +361,50 @@ pub(crate) async fn snapshot(
     unit_dir: &Path,
     projects: &[ProjectRoot],
 ) -> R<UnitsResult> {
-    let listed = match run(program, &LIST, timeout).await? {
+    let listed = match run(program, &LIST, Instant::now() + timeout, MAX_OUTPUT).await? {
         Cli::Missing => return Ok(unavailable(UnitsUnavailableReason::CliMissing)),
         Cli::Finished { success: false, .. } => {
             return Ok(unavailable(UnitsUnavailableReason::ManagerUnavailable));
         }
         Cli::Finished { stdout, .. } => stdout,
     };
-    let (names, truncated) = parse_list(&listed).ok_or(ObserveError::SourceUnavailable)?;
-    let mut result = UnitsResult {
+    let names = parse_list(&listed).ok_or(ObserveError::SourceUnavailable)?;
+    let deadline = Instant::now() + timeout;
+    let mut remaining = MAX_OUTPUT;
+    let mut properties = Vec::new();
+    for batch in names.chunks(SHOW_BATCH) {
+        let args: Vec<_> = SHOW
+            .into_iter()
+            .chain(batch.iter().map(String::as_str))
+            .collect();
+        let Cli::Finished {
+            success: true,
+            stdout,
+        } = run(program, &args, deadline, remaining).await?
+        else {
+            return Err(ObserveError::SourceUnavailable.into());
+        };
+        remaining -= stdout.len();
+        // A fresh systemctl process need not print a blank line before its first property block.
+        if !properties.is_empty() {
+            properties.extend_from_slice(b"\n\n");
+        }
+        properties.extend_from_slice(&stdout);
+    }
+    // A timer may trigger a service from another batch, including one beyond the displayed cap.
+    let mut items = parse_show(
+        &String::from_utf8_lossy(&properties),
+        unit_dir,
+        projects,
+        Clock::now(),
+    );
+    let truncated = items.len() > MAX_UNITS;
+    items.truncate(MAX_UNITS);
+    Ok(UnitsResult {
         available: true,
         projects_unavailable: false,
         reason: None,
-        items: vec![],
+        items,
         truncated,
-    };
-    if names.is_empty() {
-        return Ok(result);
-    }
-    let args: Vec<_> = SHOW
-        .into_iter()
-        .chain(names.iter().map(String::as_str))
-        .collect();
-    let Cli::Finished {
-        success: true,
-        stdout,
-    } = run(program, &args, timeout).await?
-    else {
-        return Err(ObserveError::SourceUnavailable.into());
-    };
-    let shown = String::from_utf8_lossy(&stdout);
-    result.items = parse_show(&shown, unit_dir, projects, Clock::now());
-    Ok(result)
+    })
 }

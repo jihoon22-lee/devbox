@@ -1,5 +1,5 @@
 use crate::{units::*, *};
-use std::{os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 
 pub(crate) const UNIT_DIR: &str = "/home/u/.config/systemd/user";
 const HEX: &str = "0123456789abcdef0123456789abcdef";
@@ -153,7 +153,7 @@ fn devbox_units_of_every_channel_and_its_runs_are_recognized_by_their_naming_sch
 
 #[test]
 fn list_units_json_gives_the_names_to_show_without_devbox_units_and_odd_names() {
-    let (names, truncated) = parse_list(LIST.as_bytes()).expect("fixture value");
+    let names = parse_list(LIST.as_bytes()).expect("fixture value");
     assert_eq!(
         names,
         [
@@ -165,11 +165,7 @@ fn list_units_json_gives_the_names_to_show_without_devbox_units_and_odd_names() 
             "gone.service"
         ]
     );
-    assert!(!truncated);
-    assert_eq!(
-        parse_list(b"[]").expect("no units"),
-        (Vec::<String>::new(), false)
-    );
+    assert_eq!(parse_list(b"[]").expect("no units"), Vec::<String>::new());
     for malformed in [
         &b""[..],
         b"app-web.service loaded active running App",
@@ -180,21 +176,6 @@ fn list_units_json_gives_the_names_to_show_without_devbox_units_and_odd_names() 
     ] {
         assert!(parse_list(malformed).is_none(), "{malformed:?}");
     }
-}
-
-#[test]
-fn list_units_beyond_the_cap_are_cut_and_flagged() {
-    let rows = |count: usize| {
-        let rows: Vec<_> = (0..count)
-            .map(|index| format!(r#"{{"unit":"app-{index}.service"}}"#))
-            .collect();
-        format!("[{}]", rows.join(","))
-    };
-    let (names, truncated) = parse_list(rows(MAX_UNITS).as_bytes()).expect("fixture value");
-    assert_eq!((names.len(), truncated), (MAX_UNITS, false));
-    let (names, truncated) = parse_list(rows(MAX_UNITS + 1).as_bytes()).expect("fixture value");
-    assert_eq!((names.len(), truncated), (MAX_UNITS, true));
-    assert_eq!(names[0], "app-0.service");
 }
 
 #[test]
@@ -364,9 +345,7 @@ fn units_wire_shape_leaves_out_what_is_not_known() {
 /// A fake `systemctl`: never the real one, so no test can reach this machine's units.
 fn fake(dir: &Path, body: &str) -> std::path::PathBuf {
     let path = dir.join("systemctl");
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("fixture result");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
-        .expect("fixture result");
+    crate::test_executable::write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
     path
 }
 async fn listed(program: &Path) -> R<UnitsResult> {
@@ -520,3 +499,6 @@ async fn units_wait_for_a_host_slot_so_polling_cannot_pile_up_children() {
     assert!(calls.exists());
     assert_eq!(service.host_slots.available_permits(), 2);
 }
+
+#[path = "unit_scan_tests.rs"]
+mod scan;
