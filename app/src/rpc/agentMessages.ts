@@ -192,6 +192,11 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "현재 상태에서는 실행할 수 없습니다.",
     action: "에이전트 작업 상태를 다시 확인해 주세요.",
   },
+  "agents.worktree_changes_hidden": {
+    title: "Git 설정 때문에 작업 폴더의 변경을 모두 확인할 수 없습니다.",
+    action:
+      "작업 폴더에서 git ls-files -v로 assume-unchanged 또는 skip-worktree 표시를 확인하세요. 필요한 파일을 보관하고 해당 표시를 해제한 뒤 다시 시도하세요.",
+  },
   "agents.worktree_dirty": {
     title: "작업 폴더에 커밋하지 않은 변경이 있습니다.",
     action: "변경을 확인하고 커밋한 뒤 다시 시도해 주세요.",

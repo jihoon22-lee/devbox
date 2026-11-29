@@ -440,6 +440,11 @@ impl AgentsService {
         )
         .await?;
         let submodules = submodules(dir).await;
+        if !submodules {
+            devbox_git::mutate::require_visible_changes(dir)
+                .await
+                .map_err(git_failure)?;
+        }
         let mut seed = format!("{head}\0{base}\0{submodules}\0").into_bytes();
         seed.extend_from_slice(&index_before);
         let directory = dir.to_owned();
@@ -544,6 +549,9 @@ impl AgentsService {
         {
             return Err(changed(dir, head, base).await);
         }
+        devbox_git::mutate::require_visible_changes(dir)
+            .await
+            .map_err(git_failure)?;
         let directory = dir.to_owned();
         let stamp = tokio::task::spawn_blocking(move || metadata_stamp(&directory, LIMITS))
             .await

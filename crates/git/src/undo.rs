@@ -5,7 +5,7 @@ use crate::{
     GitError,
     run::{git, git_bytes},
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The index of a large work folder lists one entry per file; past this, nothing is undone, and the
 /// submodule check has no answer, so nothing is removed either.
@@ -38,10 +38,20 @@ pub async fn index_undo(dir: &Path) -> Result<IndexUndo, GitError> {
         .filter(|entry| !entry.is_empty())
     {
         let (tag, path) = (entry[0], entry.get(2..).unwrap_or_default());
-        if tag.is_ascii_lowercase()
-            || tag == b'S' && std::fs::symlink_metadata(dir.join(listed(path))).is_ok()
-        {
+        if tag.is_ascii_lowercase() {
             return Ok(IndexUndo::HiddenEdit);
+        }
+        if tag == b'S' {
+            match std::fs::symlink_metadata(dir.join(listed(path)?)) {
+                Ok(_) => return Ok(IndexUndo::HiddenEdit),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                Err(error) => {
+                    return Err(crate::run::internal(
+                        error,
+                        "inspect skipped worktree entry",
+                    ));
+                }
+            }
         }
         plain |= tag == b'H';
     }
@@ -50,6 +60,14 @@ pub async fn index_undo(dir: &Path) -> Result<IndexUndo, GitError> {
     } else {
         IndexUndo::NoPlainEntry
     })
+}
+
+/// Removal can take an empty or entirely sparse worktree, but never one whose index may hide edits.
+pub async fn require_visible_changes(dir: &Path) -> Result<(), GitError> {
+    match index_undo(dir).await? {
+        IndexUndo::HiddenEdit => Err(GitError::WorktreeChangesHidden),
+        IndexUndo::Safe | IndexUndo::NoPlainEntry => Ok(()),
+    }
 }
 
 /// Whether Git refuses to remove the work folder `dir` without force for its submodules, by the
@@ -84,7 +102,7 @@ pub async fn has_submodules(dir: &Path) -> Result<bool, GitError> {
             .iter()
             .position(|byte| *byte == b'\t')
             .ok_or(GitError::InvalidOutput)?;
-        match std::fs::symlink_metadata(dir.join(listed(&entry[tab + 1..])).join(".git")) {
+        match std::fs::symlink_metadata(dir.join(listed(&entry[tab + 1..])?).join(".git")) {
             Ok(_) => return Ok(true),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
             Err(_) => return Err(GitError::Internal),
@@ -94,15 +112,19 @@ pub async fn has_submodules(dir: &Path) -> Result<bool, GitError> {
 }
 
 /// A path as the index lists it, byte for byte: names need not be UTF-8.
-fn listed(bytes: &[u8]) -> PathBuf {
+fn listed(bytes: &[u8]) -> Result<&Path, GitError> {
     #[cfg(unix)]
     {
-        <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(bytes).into()
+        Ok(Path::new(
+            <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(bytes),
+        ))
     }
     #[cfg(not(unix))]
     {
-        // A name that is not UTF-8 then reads as another, which has no `.git`: Git still refuses.
-        String::from_utf8_lossy(bytes).into_owned().into()
+        // A lossy conversion could check a different, absent file and allow removal.
+        std::str::from_utf8(bytes)
+            .map(Path::new)
+            .map_err(|_| GitError::InvalidEncoding)
     }
 }
 

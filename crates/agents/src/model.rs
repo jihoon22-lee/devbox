@@ -369,6 +369,7 @@ domain_error! {
         ProfileNotFound { id: String } = "agents.profile_not_found",
         BadState { state: String } = "agents.bad_state",
         WorktreeDirty { files: Vec<String> } = "agents.worktree_dirty",
+        WorktreeChangesHidden = "agents.worktree_changes_hidden",
         BaseDirty { files: Vec<String> } = "agents.base_dirty",
         BaseNotCheckedOut { branch: String } = "agents.base_not_checked_out",
         Conflict { files: Vec<String> } = "agents.conflict",
@@ -443,6 +444,7 @@ pub fn git_failure(error: devbox_git::GitError) -> devbox_protocol::Fail<AgentsE
     let domain = match error {
         G::BaseDirty { files } => AgentsError::BaseDirty { files },
         G::WorktreeDirty { files } => AgentsError::WorktreeDirty { files },
+        G::WorktreeChangesHidden => AgentsError::WorktreeChangesHidden,
         G::BaseNotCheckedOut { branch } => AgentsError::BaseNotCheckedOut { branch },
         G::Conflict { files } => AgentsError::Conflict { files },
         G::GhMissing => AgentsError::GhMissing,

@@ -115,6 +115,15 @@ test("cleanup_error_shows_cause_and_next_action", async () => {
   expect(screen.queryByText(raw)).not.toBeInTheDocument();
 });
 
+test("cleanup explains how to inspect index flags before retrying", () => {
+  header(JSON.stringify({ code: "agents.worktree_changes_hidden" }));
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent("git ls-files -v");
+  expect(alert).toHaveTextContent("assume-unchanged");
+  expect(alert).toHaveTextContent("skip-worktree");
+  expect(alert).toHaveTextContent("정리 후보");
+});
+
 test("a failed teardown's notice names the command to run in the work folder and the full way to the cleanup list", async () => {
   const raw = JSON.stringify({ code: "agents.teardown_failed", detail: { index: 2, exit_code: 3 } });
   header(raw);

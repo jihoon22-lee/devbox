@@ -79,6 +79,29 @@ test("discard freezes displayed head/count and cancel receives focus", async () 
     expect: { headOid: "h1", unmergedCommits: 3, discardFingerprint: "snapshot1" },
   });
 });
+test("discard requires a fresh review when index flags hide changes after confirmation", async () => {
+  const wire = await setup();
+  await userEvent.click(screen.getByRole("button", { name: "더 보기" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "폐기" }));
+  await waitFor(() => expect(wire.requests("agents.discard_check")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("agents.discard_check", { headOid: "h1", unmergedCommits: 0, dirtyFiles: 0, fingerprint: "snapshot1" }),
+  );
+  const confirm = await screen.findByRole("button", { name: "작업 폴더와 브랜치 삭제" });
+  await userEvent.click(confirm);
+  await waitFor(() => expect(wire.requests("agents.discard")).toHaveLength(1));
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("agents.discard").id,
+      error: { code: "agents.worktree_changes_hidden" },
+    }),
+  );
+  expect(await screen.findByText(/git ls-files -v/)).toBeInTheDocument();
+  expect(confirm).toBeDisabled();
+  expect(wire.requests("agents.discard")).toHaveLength(1);
+});
+
 const SUBMODULES = "하위 모듈";
 test.each([true, false])(
   "discard can only be confirmed when the submodule check is clear (%s)",

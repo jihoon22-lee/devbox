@@ -197,7 +197,12 @@ impl AgentsService {
     /// for changes the removal does not take, and any folder for an operation in progress. Without
     /// an answer to any of these, nothing is removed.
     pub(crate) async fn refuse_submodules(&self, wt: &Path, undoable: bool) -> Result<()> {
-        if !undoable {
+        if undoable {
+            // A hidden edit also rules out advising a forced removal for submodules.
+            devbox_git::mutate::require_visible_changes(wt)
+                .await
+                .map_err(git_failure)?;
+        } else {
             devbox_git::mutate::worktree_clean(wt)
                 .await
                 .map_err(git_failure)?;

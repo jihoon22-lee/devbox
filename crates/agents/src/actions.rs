@@ -529,6 +529,10 @@ impl AgentsService {
         }
         // An approved teardown may have initialized a submodule without moving HEAD or the base.
         crate::discard_snapshot::require_discardable_submodules(&wt).await?;
+        // A teardown can also change index flags without moving either ref.
+        devbox_git::mutate::require_visible_changes(&wt)
+            .await
+            .map_err(git_failure)?;
         // Freeze the confirmed outcome before cleanup can remove its Git resources.
         self.close_record(
             &task.id,
