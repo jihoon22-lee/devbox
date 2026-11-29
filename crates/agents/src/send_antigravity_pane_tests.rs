@@ -256,8 +256,8 @@ fn a_send_waits_at_every_antigravity_prompt_and_is_delivered_at_its_prompt_box()
             crate::watch::Watcher::new(&f.svc).expect("builtin waiting patterns");
             f.svc.resume("a").await.expect("resume");
             f.tool_started().await;
-            // A turn ran and ended: the task is Idle, and the output watcher no longer reads its
-            // pane, so the pane a send reads itself is all that keeps it out of a prompt.
+            // The turn ended. An idle pane is sampled separately from active turns, so a send
+            // still has to inspect the pane itself before the watcher confirms any prompt.
             hook(&f, pre_invocation()).await;
             hook(&f, stop()).await;
             let idle = (f.task().await, f.binding().await);

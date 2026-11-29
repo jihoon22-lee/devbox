@@ -65,7 +65,7 @@ export type AttachImage = { notePath: string, name: string,
 data: string, };
 export type AttachSession = { id: string, cols: number, rows: number, readOnly: boolean, };
 export type Attached = { path: string, markdown: string, };
-export type Attention = { kind: string, message: string, atMs: number, };
+export type Attention = { kind: string, message: string, atMs: number, previousIdle?: PreviousIdleAttention, };
 export type AuditFailure = "network" | "http" | "invalidResponse" | "incomplete" | "limitExceeded" | "inputChanged";
 export type AuditJob = { id: string, projectId: string, fingerprint: string, state: AuditState, completed: number, total: number, cached: boolean, error: AuditFailure | null, result: AuditReport | null, lastSuccess: AuditReport | null, };
 export type AuditPackage = { ecosystem: Ecosystem, name: string, version: string, advisories: Array<Advisory>, };
@@ -476,6 +476,7 @@ export type PrAgent = { id: string, title: string | null, body: string | null, e
 export type Pressure = { some: PressureLine | null, full: PressureLine | null, };
 export type PressureLine = { avg10: number, avg60: number, avg300: number, totalUs: number, };
 export type PreviewFile = { key: DocKey, text?: string, };
+export type PreviousIdleAttention = "absent" | { "notice": { message: string, atMs: number, } };
 export type PrivacyRules = { 
 /**
  * Exact process names (case-insensitive). A match drops the session.

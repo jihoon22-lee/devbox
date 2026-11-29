@@ -10,6 +10,17 @@ pub struct Attention {
     pub kind: String,
     pub message: String,
     pub at_ms: i64,
+    // A pane dialog can temporarily cover an idle task. Keep the notice it should return to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous_idle: Option<PreviousIdleAttention>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum PreviousIdleAttention {
+    Absent,
+    Notice { message: String, at_ms: i64 },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]

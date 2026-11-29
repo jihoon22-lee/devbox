@@ -1,6 +1,6 @@
 use crate::{
     AgentsAttentionTopic, AgentsChangedTopic,
-    model::{AgentTask, AgentsAttention, AgentsChanged, Attention},
+    model::{AgentTask, AgentsAttention, AgentsChanged, Attention, PreviousIdleAttention},
     state::{self, AgentEvent, AgentState},
 };
 use devbox_core::Hub;
@@ -33,13 +33,24 @@ pub(crate) fn announce(hub: &Hub, task: &AgentTask, rev: u64) {
     );
 }
 pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bool {
-    if matches!(event, AgentEvent::OutputWaiting) && t.state != AgentState::Running {
+    if matches!(event, AgentEvent::OutputWaiting)
+        && !matches!(t.state, AgentState::Running | AgentState::Idle)
+    {
         return false;
     }
     // Only a wait resumes. Claude's tool endings get here only when they end the wait's
     // last approval (see `approvals`); output observation only resumes its own waits
     // (see `watch::eligible`).
     if matches!(event, AgentEvent::OutputResumed) && t.state != AgentState::Waiting {
+        return false;
+    }
+    if matches!(event, AgentEvent::IdleDialogDismissed)
+        && (t.state != AgentState::Waiting
+            || !t
+                .attention
+                .as_ref()
+                .is_some_and(|a| a.kind == "output" && a.previous_idle.is_some()))
+    {
         return false;
     }
     if t.state == AgentState::Closed {
@@ -72,6 +83,7 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
             t.state,
             AgentState::Running | AgentState::Waiting | AgentState::Idle
         );
+    let previous_state = t.state;
     let mut transitioned = false;
     if let AgentEvent::SessionStarted { session_id } = event
         && t.session_id.as_ref() != Some(session_id)
@@ -112,7 +124,17 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
         }
         _ => None,
     };
-    if state::is_attention(t.state) && (transitioned || message.is_some()) {
+    if matches!(event, AgentEvent::IdleDialogDismissed) && transitioned {
+        t.attention = t.attention.take().and_then(|a| match a.previous_idle? {
+            PreviousIdleAttention::Absent => None,
+            PreviousIdleAttention::Notice { message, at_ms } => Some(Attention {
+                kind: "idle".into(),
+                message,
+                at_ms,
+                previous_idle: None,
+            }),
+        });
+    } else if state::is_attention(t.state) && (transitioned || message.is_some()) {
         let message = message.unwrap_or_else(|| {
             t.reason
                 .clone()
@@ -132,7 +154,17 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
             updated = true;
         }
         if transitioned || attention_changed {
+            let previous_idle = (previous_state == AgentState::Idle
+                && matches!(event, AgentEvent::OutputWaiting))
+            .then(|| match t.attention.take() {
+                Some(a) => PreviousIdleAttention::Notice {
+                    message: a.message,
+                    at_ms: a.at_ms,
+                },
+                None => PreviousIdleAttention::Absent,
+            });
             t.attention = Some(Attention {
+                previous_idle,
                 kind: kind.into(),
                 message,
                 at_ms: now,

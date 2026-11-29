@@ -107,6 +107,23 @@ fn output_attention_has_provenance_and_hook_promotes_same_state() {
     assert!(t.attention.is_none());
 }
 #[test]
+fn dismissing_an_idle_dialog_keeps_legacy_tasks_without_an_idle_notice() {
+    let mut t = task();
+    t.state = AgentState::Idle;
+    t.attention = None;
+    assert!(apply_event(&mut t, &AgentEvent::OutputWaiting, 10));
+    assert!(apply_event(&mut t, &AgentEvent::IdleDialogDismissed, 12));
+    assert_eq!(t.state, AgentState::Idle);
+    assert!(t.attention.is_none());
+
+    t.state = AgentState::Running;
+    assert!(apply_event(&mut t, &AgentEvent::OutputWaiting, 14));
+    assert!(!apply_event(&mut t, &AgentEvent::IdleDialogDismissed, 16));
+    assert!(apply_event(&mut t, &AgentEvent::OutputResumed, 18));
+    assert_eq!(t.state, AgentState::Running);
+}
+
+#[test]
 fn output_resumed_leaves_every_non_waiting_task_state_byte_identical() {
     // PostToolUse follows every tool call. Outside Waiting it must not touch the
     // activity sequence or timestamp, so the row is never rewritten.
@@ -121,6 +138,7 @@ fn output_resumed_leaves_every_non_waiting_task_state_byte_identical() {
         let mut t = task();
         t.state = state;
         t.attention = attention.map(|kind| Attention {
+            previous_idle: None,
             kind: kind.into(),
             message: "kept".into(),
             at_ms: 1,
@@ -136,6 +154,7 @@ fn output_resumed_leaves_every_non_waiting_task_state_byte_identical() {
         let mut t = task();
         t.state = AgentState::Waiting;
         t.attention = Some(Attention {
+            previous_idle: None,
             kind: kind.into(),
             message: "approve".into(),
             at_ms: 1,

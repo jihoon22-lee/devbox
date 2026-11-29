@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 const QUIET: Duration = Duration::from_secs(2);
+const IDLE_INTERVAL: Duration = Duration::from_secs(6);
 /// Rows of pane history captured per read, by the watcher and by a send alike. The capture also
 /// holds every visible row: `capture_tail` reads from that far above the screen to its bottom.
 pub(crate) const TAIL_ROWS: u32 = 15;
@@ -135,16 +136,22 @@ impl Observation {
     }
 }
 pub(crate) fn eligible(task: &AgentTask) -> bool {
-    task.terminal_id.is_some()
+    !task.tool_exited
+        && task.terminal_id.is_some()
         && (task.state == AgentState::Running
+            || (task.state == AgentState::Idle
+                && task.starting_since_ms.is_none()
+                && !crate::first_instruction::is_queued(task))
             || (task.state == AgentState::Waiting
                 && task.attention.as_ref().is_some_and(|a| a.kind == "output")))
 }
 impl AgentsService {
     pub(crate) async fn watched_tasks(&self) -> Result<Vec<AgentTask>> {
         Ok(self
-            .all_tasks(None)
-            .await?
+            .db
+            .read(store::active_watch_tasks)
+            .await
+            .internal("read active output watches")?
             .into_iter()
             .filter(eligible)
             .collect())
@@ -167,7 +174,15 @@ impl AgentsService {
                         return Ok(Err(()));
                     }
                     let previous = current.state;
-                    let event = if waiting {
+                    let restore_idle = !waiting
+                        && current.state == AgentState::Waiting
+                        && current
+                            .attention
+                            .as_ref()
+                            .is_some_and(|a| a.previous_idle.is_some());
+                    let event = if restore_idle {
+                        AgentEvent::IdleDialogDismissed
+                    } else if waiting {
                         AgentEvent::OutputWaiting
                     } else {
                         AgentEvent::OutputResumed
@@ -176,9 +191,10 @@ impl AgentsService {
                         return Ok(Err(()));
                     }
                     store::put(tx, &current)?;
-                    Ok(Ok((current, previous)))
+                    let announce = current.state != previous && !restore_idle;
+                    Ok(Ok((current, announce)))
                 },
-                move |(task, previous), rev| changed(&hub, task, rev, task.state != *previous),
+                move |(task, announce), rev| changed(&hub, task, rev, *announce),
             )
             .await
             .internal("apply terminal output observation")?;
@@ -192,6 +208,9 @@ pub(crate) struct Watcher {
     /// ready, with how their family's pane shows it: Codex and Antigravity.
     ready: HashMap<String, fn(&str) -> bool>,
     observations: HashMap<String, Observation>,
+    idle_cursor: store::IdleCursor,
+    last_idle: Option<Instant>,
+    confirm_idle: Option<(String, Instant)>,
     /// The first instructions found at the daemon's start are settled (see [`Watcher::pass`]).
     settled: bool,
 }
@@ -218,6 +237,9 @@ impl Watcher {
             patterns,
             ready,
             observations: HashMap::new(),
+            idle_cursor: store::IdleCursor::default(),
+            last_idle: None,
+            confirm_idle: None,
             settled: false,
         })
     }
@@ -227,8 +249,12 @@ impl Watcher {
     }
     /// Forgets every task but `tasks`, the ones still watched.
     pub(crate) fn keep(&mut self, tasks: &[AgentTask]) {
-        self.observations
-            .retain(|id, _| tasks.iter().any(|task| &task.id == id));
+        self.observations.retain(|id, _| {
+            self.confirm_idle
+                .as_ref()
+                .is_some_and(|(pending, _)| pending == id)
+                || tasks.iter().any(|task| &task.id == id)
+        });
     }
     /// Reads `tail`, the pane of the snapshot's task captured at `now`. Once the pane has sat
     /// still for [`QUIET`], what it shows is applied to the task: a prompt waits for the user, its
@@ -344,9 +370,44 @@ impl Watcher {
             }
             self.settled = true;
         }
-        let Ok(tasks) = svc.watched_tasks().await else {
+        let Ok(mut tasks) = svc.watched_tasks().await else {
             return true;
         };
+        let tick = now();
+        let pending = self.confirm_idle.take_if(|(_, due)| tick >= *due);
+        let confirming = pending.is_some();
+        let idle = if let Some((id, _)) = pending {
+            svc.db
+                .read(move |tx| store::get(tx, &id))
+                .await
+                .ok()
+                .flatten()
+        } else if self.confirm_idle.is_none()
+            && self
+                .last_idle
+                .is_none_or(|last| tick.saturating_duration_since(last) >= IDLE_INTERVAL)
+        {
+            self.last_idle = Some(tick);
+            let cursor = self.idle_cursor;
+            svc.db
+                .read(move |tx| cursor.next(tx))
+                .await
+                .ok()
+                .flatten()
+                .map(|(next, task)| {
+                    self.idle_cursor = next;
+                    task
+                })
+        } else {
+            None
+        };
+        if let Some(idle) = idle
+            && idle.state == AgentState::Idle
+            && eligible(&idle)
+            && !tasks.iter().any(|task| task.id == idle.id)
+        {
+            tasks.push(idle);
+        }
         self.keep(&tasks);
         for task in tasks {
             if !self.reads(&task.profile) {
@@ -362,8 +423,20 @@ impl Watcher {
                 self.unread(svc, &task).await;
                 continue;
             };
+            let sampled = now();
+            if task.state == AgentState::Idle {
+                // An ordinary idle pane needs no write or saved snapshot. Confirm a matching
+                // frame on the next quiet pass, then release the slot even if the pane changed.
+                if !matches_waiting(&self.patterns[&task.profile], &tail) {
+                    self.observations.remove(&task.id);
+                    continue;
+                }
+                if !confirming {
+                    self.confirm_idle = Some((task.id.clone(), sampled + QUIET));
+                }
+            }
             let snapshot = Snapshot { task, binding };
-            self.read(svc, snapshot, tail, now()).await;
+            self.read(svc, snapshot, tail, sampled).await;
         }
         true
     }

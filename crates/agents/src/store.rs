@@ -47,6 +47,55 @@ pub fn list(
     stmt.query_map([include_closed_since_ms], decode)?.collect()
 }
 
+/// Only active turns and existing output waits are polled every pass.
+pub(crate) fn active_watch_tasks(tx: &Transaction<'_>) -> rusqlite::Result<Vec<AgentTask>> {
+    let mut stmt = tx.prepare("SELECT body FROM agents_tasks WHERE state IN ('running','waiting') ORDER BY updated_ms DESC,id")?;
+    stmt.query_map([], decode)?.collect()
+}
+
+/// A fixed end for each round prevents newly created idle tasks from starving older ones.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct IdleCursor {
+    after: i64,
+    through: i64,
+}
+
+impl IdleCursor {
+    /// The state index includes rowid. Seek the next row in this round, then wrap and start
+    /// another round if it ended (even when the last row was removed). Decode at most one task.
+    pub(crate) fn next(self, tx: &Transaction<'_>) -> rusqlite::Result<Option<(Self, AgentTask)>> {
+        let mut stmt = tx.prepare_cached(
+            "SELECT body,rowid FROM agents_tasks WHERE state='idle' AND rowid>?1 AND rowid<=?2 ORDER BY rowid LIMIT 1",
+        )?;
+        let mut read = |after, through| {
+            stmt.query_row(params![after, through], |row| {
+                Ok((
+                    Self {
+                        after: row.get(1)?,
+                        through,
+                    },
+                    decode(row)?,
+                ))
+            })
+            .optional()
+        };
+        if self.after < self.through
+            && let Some(next) = read(self.after, self.through)?
+        {
+            return Ok(Some(next));
+        }
+        let end = tx.query_row(
+            "SELECT max(rowid) FROM agents_tasks WHERE state='idle'",
+            [],
+            |r| r.get::<_, Option<i64>>(0),
+        )?;
+        match end {
+            Some(through) => read(0, through),
+            None => Ok(None),
+        }
+    }
+}
+
 pub const MIGRATION_2: &str = "CREATE TABLE agents_runtime (id TEXT PRIMARY KEY REFERENCES agents_tasks(id), body TEXT NOT NULL);";
 pub const MIGRATION_3: &str = "CREATE TABLE agents_closed_reviews (id TEXT PRIMARY KEY REFERENCES agents_tasks(id), body TEXT NOT NULL);";
 pub(crate) fn closed_review(
@@ -129,6 +178,7 @@ mod tests {
             state: AgentState::Waiting,
             reason: Some("reason".into()),
             attention: Some(Attention {
+                previous_idle: None,
                 kind: "input".into(),
                 message: "질문".into(),
                 at_ms: 1,
@@ -162,6 +212,39 @@ mod tests {
             first_instruction: None,
         }
     }
+    #[test]
+    fn idle_cursor_wraps_after_removed_rows_and_defers_insertions_until_the_next_round() {
+        let mut db = rusqlite::Connection::open_in_memory().expect("owned database");
+        let tx = db.transaction().expect("transaction");
+        tx.execute_batch(MIGRATION_1).expect("task table");
+        let add = |id| {
+            let mut row = task(id);
+            row.state = AgentState::Idle;
+            put(&tx, &row).expect("owned idle");
+        };
+        for id in ["a", "b", "c"] {
+            add(id);
+        }
+        let sample = |cursor: IdleCursor| {
+            let (next, task) = cursor.next(&tx).expect("query").expect("one idle");
+            (next, task.id)
+        };
+        let (one, first) = sample(IdleCursor::default());
+        assert_eq!(first, "a");
+        add("d");
+        tx.execute("DELETE FROM agents_tasks WHERE id IN ('a','c')", [])
+            .expect("remove old rows");
+        let (two, next) = sample(one);
+        assert_eq!(next, "b");
+        add("e");
+        let (three, wrapped) = sample(two);
+        assert_eq!(
+            wrapped, "b",
+            "new arrivals must not extend an existing round"
+        );
+        assert_eq!(sample(three).1, "d");
+    }
+
     #[test]
     fn migration_roundtrip_upsert_columns_and_closed_boundary() {
         let mut db = rusqlite::Connection::open_in_memory().expect("owned database");
