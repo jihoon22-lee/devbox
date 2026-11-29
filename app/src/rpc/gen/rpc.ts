@@ -807,7 +807,7 @@ export type UnitsResult = { available: boolean,
  */
 projectsUnavailable: boolean, reason?: UnitsUnavailableReason, items: Array<UserUnitInfo>, 
 /**
- * More units were loaded than one query shows.
+ * More distinct user-owned services and timers matched than fit in the result.
  */
 truncated: boolean, };
 export type UnitsUnavailableReason = "cliMissing" | "managerUnavailable";

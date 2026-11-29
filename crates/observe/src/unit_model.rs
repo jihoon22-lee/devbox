@@ -53,6 +53,6 @@ pub struct UnitsResult {
     #[ts(optional)]
     pub reason: Option<UnitsUnavailableReason>,
     pub items: Vec<UserUnitInfo>,
-    /// More units were loaded than one query shows.
+    /// More distinct user-owned services and timers matched than fit in the result.
     pub truncated: bool,
 }
