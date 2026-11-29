@@ -484,7 +484,12 @@ case "$5" in
  paste-buffer)
    if [ -f "$live.pasted" ]; then cp "$live.pasted" "$live.screen"; fi
    if [ -f "$live.pasted-fail" ]; then mv "$live.pasted-fail" "$live.fail"; fi;;
- capture-pane) if [ -f "$live.screen" ]; then cat "$live.screen"; fi;;
+ capture-pane)
+   if [ -f "$live.hold-capture" ]; then
+     : > "$live.capturing"
+     while [ -f "$live.hold-capture" ]; do sleep 0.01; done
+   fi
+   if [ -f "$live.screen" ]; then cat "$live.screen"; fi;;
 esac
 exit 0
 "#;

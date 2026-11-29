@@ -133,6 +133,15 @@ pub struct AgentTask {
     pub first_instruction: Option<FirstInstruction>,
 }
 
+impl AgentTask {
+    pub(crate) fn waiting_from_idle_output(&self) -> bool {
+        self.state == AgentState::Waiting
+            && self.attention.as_ref().is_some_and(|attention| {
+                attention.kind == "output" && attention.previous_idle.is_some()
+            })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateAgentTask {

@@ -363,13 +363,16 @@ impl Tmux {
         }
         Ok(crlf)
     }
+    /// Capture the visible screen plus up to `lines` rows preceding it. Zero starts at the top
+    /// of the current screen.
     pub async fn capture_tail(&self, name: &str, lines: u32) -> Result<String, TmuxError> {
+        let start = -i64::from(lines);
         self.run(&[
             "capture-pane",
             "-p",
             "-J",
             "-S",
-            &format!("-{lines}"),
+            &start.to_string(),
             "-t",
             &Self::target(name)?,
         ])

@@ -331,3 +331,42 @@ fn idle_dialog_observations_cannot_clear_a_hook_owned_wait_or_start_a_turn() {
         },
     );
 }
+
+#[test]
+fn a_turn_starting_during_an_idle_pane_check_requires_a_fresh_send() {
+    with_fake_tmux(
+        "idle_pane::a_turn_starting_during_an_idle_pane_check_requires_a_fresh_send",
+        || async {
+            let f = idle_showing(READY).await;
+            fs::write(fake("hold-capture"), "").expect("pause the owned capture");
+            let hook = async {
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    while !fake("capturing").exists() {
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("idle capture started");
+                f.svc
+                    .update("a", |task| {
+                        crate::service::apply_event(
+                            task,
+                            &crate::state::AgentEvent::PromptSubmitted,
+                            12,
+                        )
+                    })
+                    .await
+                    .expect("a new turn started");
+                fs::remove_file(fake("hold-capture")).expect("finish the idle capture");
+            };
+            let (sent, ()) = tokio::join!(f.try_send(), hook);
+            assert!(
+                matches!(sent, Err(devbox_protocol::Fail::Domain(AgentsError::BadState { state })) if state == "changed")
+            );
+            assert_eq!(f.task().await.state, AgentState::Running);
+            assert!(f.task().await.follow_ups.is_empty());
+            assert_eq!(calls(), ["list-sessions", "capture-pane"]);
+            f.close().await;
+        },
+    );
+}

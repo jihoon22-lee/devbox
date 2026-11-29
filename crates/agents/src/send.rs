@@ -151,6 +151,7 @@ impl AgentsService {
         let id = p.id.clone();
         let text = p.text.clone();
         let terminal = checked.terminal_id.clone();
+        let visible_only = first.is_none() && crate::watch::waiting_history_rows(checked) == 0;
         let instruction = uuid::Uuid::new_v4().simple().to_string();
         let hub = self.hub.clone();
         let (reservation, _) = self
@@ -173,6 +174,13 @@ impl AgentsService {
                     // text and Enter never answer an approval or question committed first.
                     if task.state == AgentState::Waiting {
                         return Ok(Err(AgentsError::AwaitingInput));
+                    }
+                    // A hook can begin a new turn while the idle screen is being read. Its pane
+                    // needs the running checks; the narrower preflight cannot authorize a paste.
+                    if visible_only && crate::watch::waiting_history_rows(&task) != 0 {
+                        return Ok(Err(AgentsError::BadState {
+                            state: "changed".into(),
+                        }));
                     }
                     let binding = store::binding(tx, &id)?;
                     // Still queued, on the launch and at the moment the watcher judged: a hook,

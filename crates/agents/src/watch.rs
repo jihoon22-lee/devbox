@@ -16,9 +16,18 @@ use std::{
 };
 const QUIET: Duration = Duration::from_secs(2);
 const IDLE_INTERVAL: Duration = Duration::from_secs(6);
-/// Rows of pane history captured per read, by the watcher and by a send alike. The capture also
-/// holds every visible row: `capture_tail` reads from that far above the screen to its bottom.
+/// A running turn includes up to this many history rows in addition to its visible screen.
 pub(crate) const TAIL_ROWS: u32 = 15;
+
+/// A dismissed post-turn dialog can remain in tmux history after an ordinary clear-screen.
+/// Idle prompts and the waits they create are judged solely by what is still on screen.
+pub(crate) fn waiting_history_rows(task: &AgentTask) -> u32 {
+    if task.state == AgentState::Idle || task.waiting_from_idle_output() {
+        0
+    } else {
+        TAIL_ROWS
+    }
+}
 
 /// The compiled waiting patterns of one profile.
 #[derive(Debug, Clone, Default)]
@@ -46,8 +55,7 @@ fn last_rows(capture: &str) -> Vec<&str> {
     last.reverse();
     last
 }
-/// Whether `capture`, the pane as `capture_tail` reads it (the screen and up to 15 rows above
-/// it), shows a prompt.
+/// Whether the captured rows show a prompt.
 pub fn matches_waiting(patterns: &WaitingPatterns, capture: &str) -> bool {
     let last = last_rows(capture).join("\n");
     patterns.tail.iter().any(|pattern| pattern.is_match(&last))
@@ -88,7 +96,7 @@ impl AgentsService {
         let tail = self
             .terminal
             .tmux()
-            .capture_tail(session, TAIL_ROWS)
+            .capture_tail(session, waiting_history_rows(task))
             .await
             .internal("capture agent pane before send")?;
         Ok(matches_waiting(patterns, &tail))
@@ -174,12 +182,7 @@ impl AgentsService {
                         return Ok(Err(()));
                     }
                     let previous = current.state;
-                    let restore_idle = !waiting
-                        && current.state == AgentState::Waiting
-                        && current
-                            .attention
-                            .as_ref()
-                            .is_some_and(|a| a.previous_idle.is_some());
+                    let restore_idle = !waiting && current.waiting_from_idle_output();
                     let event = if restore_idle {
                         AgentEvent::IdleDialogDismissed
                     } else if waiting {
@@ -418,7 +421,7 @@ impl Watcher {
                 continue;
             };
             let session = task.terminal_id.as_deref().expect("eligible terminal");
-            let tail = tokio::select! { _ = svc.stop.cancelled() => return false, tail = svc.terminal.tmux().capture_tail(session, TAIL_ROWS) => tail };
+            let tail = tokio::select! { _ = svc.stop.cancelled() => return false, tail = svc.terminal.tmux().capture_tail(session, waiting_history_rows(&task)) => tail };
             let Ok(tail) = tail else {
                 self.unread(svc, &task).await;
                 continue;

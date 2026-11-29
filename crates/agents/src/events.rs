@@ -44,13 +44,7 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
     if matches!(event, AgentEvent::OutputResumed) && t.state != AgentState::Waiting {
         return false;
     }
-    if matches!(event, AgentEvent::IdleDialogDismissed)
-        && (t.state != AgentState::Waiting
-            || !t
-                .attention
-                .as_ref()
-                .is_some_and(|a| a.kind == "output" && a.previous_idle.is_some()))
-    {
+    if matches!(event, AgentEvent::IdleDialogDismissed) && !t.waiting_from_idle_output() {
         return false;
     }
     if t.state == AgentState::Closed {
