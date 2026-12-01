@@ -37,6 +37,13 @@ def verify(directory, sha, run, channel='prod'):
             raise ValueError('Installer SHA256 mismatch')
     return receipt
 
+SYSTEM_POWERSHELL = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
+
+def resolve_powershell(system=SYSTEM_POWERSHELL):
+    if Path(system).is_file() and os.access(system, os.X_OK):
+        return system
+    return shutil.which('powershell.exe') or system
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('branch', nargs='?')
@@ -53,9 +60,12 @@ def main():
     def find_run():
         pages = gh_json('api', f'repos/{REPO}/actions/runs', '--method', 'GET', '--paginate', '--slurp',
                         '-f', f'head_sha={sha}', '-f', f'branch={branch}', '-f', 'per_page=100')
+        active_statuses = ('queued', 'in_progress', 'waiting', 'requested', 'pending')
         return next((run['id'] for page in pages for run in page['workflow_runs']
                      if run['path'] == '.github/workflows/windows.yml' and run['head_sha'] == sha
-                     and run['head_branch'] == branch and run['event'] in package_events), None)
+                     and run['head_branch'] == branch and run['event'] in package_events
+                     and (run.get('status') in active_statuses
+                          or (run.get('status') == 'completed' and run.get('conclusion') == 'success'))), None)
 
     run = find_run()
     if run is None:
@@ -77,7 +87,7 @@ def main():
             or detail['event'] not in package_events or detail['status'] != 'completed' or detail['conclusion'] != 'success'):
         raise ValueError('Windows run provenance/status mismatch')
     # Shell namespace resolves redirected/localized Downloads; USERNAME is not a profile path.
-    powershell = shutil.which('powershell.exe') or '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
+    powershell = resolve_powershell()
     if not Path(powershell).is_file() or not os.access(powershell, os.X_OK):
         raise ValueError('Windows PowerShell is unavailable')
     downloads = command(powershell, '-NoProfile', '-NonInteractive', '-Command',
@@ -86,9 +96,13 @@ def main():
     if not directory.is_dir():
         raise ValueError('Windows Downloads directory is unavailable')
     destination = Path(tempfile.mkdtemp(prefix=f'devbox-dogfood-{sha[:12]}-{run}-', dir=directory))
-    (destination / '.devbox-dogfood-owner.json').write_text(json.dumps({'sha': sha, 'run': run, 'channel': args.channel}))
-    command('gh', 'run', 'download', str(run), '--repo', REPO, '-n', 'devbox-setup' + ('-accept' if args.channel == 'accept' else ''), '-D', str(destination))
-    receipt = verify(destination, sha, run, args.channel)
+    try:
+        (destination / '.devbox-dogfood-owner.json').write_text(json.dumps({'sha': sha, 'run': run, 'channel': args.channel}))
+        command('gh', 'run', 'download', str(run), '--repo', REPO, '-n', 'devbox-setup' + ('-accept' if args.channel == 'accept' else ''), '-D', str(destination))
+        receipt = verify(destination, sha, run, args.channel)
+    except BaseException:
+        shutil.rmtree(destination, ignore_errors=True)
+        raise
     print(f'Verified source: {sha}\nRun: {detail["html_url"]}\nChannel: {receipt["channel"]}\nVersion: {receipt["version"]}\nReceipt: {destination / "receipt.json"}')
     print('Windows installer directory: ' + command('wslpath', '-w', str(destination)))
 

@@ -55,6 +55,29 @@ def group_memory(group: int) -> tuple[int, int]:
             continue
     return rss, swap
 
+def available_memory_mb() -> int:
+    path = Path(os.environ.get('DEVBOX_VERIFY_MEMINFO_PATH', '/proc/meminfo'))
+    for line in path.read_text().splitlines():
+        if line.startswith('MemAvailable:'):
+            parts = line.split()
+            if len(parts) >= 3 and parts[2] == 'kB' and parts[1].isdecimal():
+                return int(parts[1]) // 1024
+            raise ValueError(f'Unrecognized MemAvailable entry in {path}')
+    raise ValueError(f'MemAvailable not found in {path}')
+
+def prune_run_reports(state: Path, keep: int = 20, preserve: Path | None = None) -> None:
+    entries = []
+    for path in state.glob('run-*.json'):
+        if preserve is not None and path == preserve:
+            continue
+        with suppress(OSError):
+            entries.append((path.stat().st_mtime_ns, path))
+    entries.sort(key=lambda item: item[0], reverse=True)
+    limit = max(0, keep - (1 if preserve is not None and preserve.exists() else 0))
+    for _, path in entries[limit:]:
+        with suppress(OSError):
+            path.unlink()
+
 def exit_code(code, interrupted):
     return 128 + interrupted if interrupted else (code if code >= 0 else 128 - code)
 
@@ -150,6 +173,9 @@ def supervise(command: list[str], wait=False, lock_name="lock", no_lock=False) -
         budget['memory_enforced'] = enforced
         print('Local verification budget: ' + json.dumps(budget), flush=True)
         if not enforced:
+            available = available_memory_mb()
+            if available < 2048:
+                raise ValueError(f'Memory cgroup limit unavailable and MemAvailable ({available} MiB) is below 2 GiB')
             print('Memory cgroup limit unavailable/disabled; worker, CPU affinity and priority limits remain active.', flush=True)
         environment = os.environ.copy()
         environment.update({
@@ -195,6 +221,8 @@ def supervise(command: list[str], wait=False, lock_name="lock", no_lock=False) -
         if code and not report.exists():
             report.write_text(json.dumps({'exit_code': code, 'budget': budget,
                                           'measurement_incomplete': True}) + '\n')
+        if report.name.startswith('run-'):
+            prune_run_reports(state, preserve=report)
         print(f'Verification report: {report}', flush=True)
         return code
 

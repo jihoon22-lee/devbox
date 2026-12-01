@@ -46,13 +46,13 @@ class ScaffoldScripts(unittest.TestCase):
                 self.assertEqual(artifact.read_text(), 'preserve')
 
 class WorkflowScope(unittest.TestCase):
-    def run_scope(self, root, base, event="pull_request", path=None):
+    def run_scope(self, root, base, event="pull_request", path=None, ref="refs/heads/main"):
         for workflow in ['ci', 'windows']:
             self.assertIn('run: bash scripts/ci-scope.sh', (ROOT / f'.github/workflows/{workflow}.yml').read_text())
         script = (ROOT / 'scripts/ci-scope.sh').read_text()
         output = root / "output"
         output.unlink(missing_ok=True)
-        env = dict(os.environ, BASE=base, EVENT=event, RUNNER_TEMP=str(root), GITHUB_OUTPUT=str(output))
+        env = dict(os.environ, BASE=base, EVENT=event, GITHUB_REF=ref, RUNNER_TEMP=str(root), GITHUB_OUTPUT=str(output))
         if path is not None:
             env["PATH"] = str(path) + os.pathsep + env["PATH"]
         result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=root, env=env, capture_output=True)
@@ -105,6 +105,66 @@ class WorkflowScope(unittest.TestCase):
             result, output = self.run_scope(root, base, path=fake_bin)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(output, "")
+
+    def test_stale_docs_pr_non_ascii_doc_and_tag_push_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.git(root, "init", "-q")
+            (root / "README.md").write_text("base\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "base")
+            base = self.git(root, "rev-parse", "HEAD")
+            self.git(root, "checkout", "-qb", "docs-pr")
+            doc = root / "docs" / "한글-문서.md"
+            doc.parent.mkdir(parents=True, exist_ok=True)
+            doc.write_text("docs only\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "docs")
+            pr_head = self.git(root, "rev-parse", "HEAD")
+            self.git(root, "checkout", "-q", "-")
+            (root / "scripts").mkdir(exist_ok=True)
+            (root / "scripts/app.sh").write_text("echo code\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "main code")
+            advanced_base = self.git(root, "rev-parse", "HEAD")
+            self.git(root, "checkout", "-q", pr_head)
+            result, output = self.run_scope(root, advanced_base, event="pull_request", ref="refs/pull/1/merge")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output, "code=false\n")
+            result, output = self.run_scope(root, base, event="push", ref="refs/tags/v1.0.2")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output, "code=true\n")
+
+    def test_ci_and_scripts_budget(self):
+        tracked = [
+            p for p in subprocess.check_output(
+                ["git", "-C", str(ROOT), "ls-files", "-z", ".github", "scripts"], text=True
+            ).split("\0") if p
+        ]
+        operational = [p for p in tracked if not p.startswith("scripts/tests/")]
+        lines = sum(len((ROOT / p).read_text(encoding="utf-8").splitlines()) for p in operational)
+        workflows = [p for p in tracked if p.startswith(".github/workflows/") and p.endswith((".yml", ".yaml"))]
+        self.assertLessEqual(lines, 2000, f".github + scripts(excluding scripts/tests) = {lines} > 2000")
+        self.assertLessEqual(len(workflows), 3, f"workflows = {len(workflows)} > 3")
+
+    def test_workflows_cache_targets_parallelize_pr_windows_and_run_python_suites(self):
+        ci = (ROOT / '.github/workflows/ci.yml').read_text()
+        win = (ROOT / '.github/workflows/windows.yml').read_text()
+        for name, text in [('ci.yml', ci), ('windows.yml', win)]:
+            self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text, name)
+        self.assertIn('app/src-tauri', ci.split('rust-cache@v2')[1].split('run:')[0])
+        self.assertIn('unittest discover -s xtask/tests', ci)
+        self.assertIn('unittest discover -s acceptance/harness', ci)
+        self.assertIn('app/src-tauri -> target/prod', win)
+        self.assertIn('app/src-tauri -> target/accept', win)
+        self.assertIn('  windows-verify:\n', win)
+        verify_job = win.split('  windows-verify:\n')[1].split('  windows:\n')[0]
+        verify_needs = next(line.strip() for line in verify_job.splitlines() if line.strip().startswith('needs:'))
+        self.assertEqual(verify_needs, 'needs: changes')
+        self.assertNotIn('download-artifact', verify_job)
+        windows_job = win.split('  windows:\n')[1].split('  release:\n')[0]
+        self.assertIn('if: always()', windows_job)
+        self.assertIn("needs.linux-bin.result != 'success'", windows_job)
 
 if __name__ == '__main__':
     unittest.main()

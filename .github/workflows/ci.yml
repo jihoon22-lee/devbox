@@ -8,7 +8,11 @@ permissions:
   contents: read
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  DEVBOX_VERIFY_BUILD_JOBS: 4
+  DEVBOX_VERIFY_TEST_THREADS: 4
+  DEVBOX_VERIFY_WORKERS: 4
 jobs:
   # 바뀐 파일이 docs/ 와 루트 Markdown뿐이면 무거운 job을 건너뛴다(계획 갱신에 전체 CI를 돌리지 않음, 사용자 요청 2026-10-08). 단 docs/config.md와 THIRD_PARTY_NOTICES.md는 시험이 읽으므로 코드다.
   changes:
@@ -36,13 +40,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.98.1
         with: { components: "clippy, rustfmt" }
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            app/src-tauri
       - run: sudo apt-get update && sudo apt-get install -y tmux
       - run: command -v systemd-analyze
-      - run: python3 scripts/verify-resources.py -- python3 -m unittest discover -s scripts/tests
+      - run: python3 scripts/verify-resources.py -- python3 -B -m unittest discover -s scripts/tests
+      - run: python3 -B -m unittest discover -s xtask/tests
+      - run: python3 -B -m unittest discover -s acceptance/harness
       - run: python3 scripts/verify-resources.py -- cargo fmt --all --check
       - run: python3 scripts/verify-resources.py -- cargo fmt --manifest-path app/src-tauri/Cargo.toml --check
       - run: |
-          python3 scripts/verify-resources.py -- cargo test --manifest-path app/src-tauri/Cargo.toml --locked --lib core:: -- --test-threads=2
+          python3 scripts/verify-resources.py -- cargo test --manifest-path app/src-tauri/Cargo.toml --locked --lib core:: -- --test-threads=4
       - run: python3 scripts/verify-resources.py -- cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: python3 scripts/verify-resources.py -- cargo test --workspace --locked --no-fail-fast
       - run: bash scripts/banned-words.sh

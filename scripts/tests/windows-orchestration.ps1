@@ -67,7 +67,7 @@ function Assert-PackageRestored {
     foreach ($path in $global:DevboxTestconfigs) { if (Test-Path -LiteralPath $path) { throw 'Invocation config leaked' } }
 }
 function Package-Case([string]$Name, [scriptblock]$Action) {
-    $global:DevboxTestcalls = @(); $global:DevboxTestchecks = @(); $global:DevboxTestconfigs = @(); $global:DevboxTestfailure = ''
+    $global:DevboxTestcalls = @(); $global:DevboxTestchecks = @(); $global:DevboxTestconfigs = @(); $global:DevboxTestfailure = ''; $global:DevboxTestskipInstaller = $false
     Get-ChildItem -LiteralPath $fixture -Filter receipt.json -Recurse -ErrorAction SilentlyContinue | Remove-Item
     & $Action
     Assert-PackageRestored
@@ -92,6 +92,10 @@ function global:pnpm {
             $global:DevboxTestconfigs += $path
             if (![IO.Path]::IsPathRooted($path) -or (Get-Content -LiteralPath $path -Raw) -cne $env:TAURI_CONFIG -or $config.build.beforeBuildCommand -cne '') { throw 'Invalid invocation config override' }
             if ($env:DEVBOX_APP_CHANNEL -ne 'prod' -and ($config.build.beforeDevCommand -cne 'fixture-dev-hook' -or $config.build.frontendDist -cne '../fixture-dist')) { throw 'Unrelated channel build fields changed' }
+            if ($global:DevboxTestfailure -ne $stage -and !$global:DevboxTestskipInstaller) {
+                $bundle = New-Item -ItemType Directory -Path (Join-Path $env:CARGO_TARGET_DIR 'release\bundle\nsis') -Force
+                Set-Content (Join-Path $bundle 'Devbox-setup.exe') 'never executed'
+            }
         } elseif ($env:DEVBOX_APP_CHANNEL -ne 'prod' -and ($config.build.beforeDevCommand -cne 'fixture-dev-hook' -or $config.build.PSObject.Properties['beforeBuildCommand'])) { throw 'Dev hook/config changed' }
     }
     $global:LASTEXITCODE = if ($global:DevboxTestfailure -eq $stage) { 7 } else { 0 }
@@ -99,7 +103,8 @@ function global:pnpm {
 function global:cargo {
     $global:DevboxTestcalls += "cargo $args"
     $global:DevboxTestnativeConfig = $env:TAURI_CONFIG
-    if ($env:CARGO_BUILD_JOBS -ne '2' -or $env:RUST_TEST_THREADS -ne '2') { throw 'Native resource limits missing' }
+    $expectedLimit = if ($env:GITHUB_ACTIONS -eq 'true') { '4' } else { '2' }
+    if ($env:CARGO_BUILD_JOBS -ne $expectedLimit -or $env:RUST_TEST_THREADS -ne $expectedLimit) { throw "Native resource limits mismatch (expected $expectedLimit, got jobs=$env:CARGO_BUILD_JOBS threads=$env:RUST_TEST_THREADS)" }
     $global:LASTEXITCODE = if ($global:DevboxTestfailure -eq 'cargo') { 8 } else { 0 }
 }
 function global:Start-Process {
@@ -146,6 +151,10 @@ try {
         }
     }
     Package-Case 'PR verifies Windows code without packaging' { & $copy -Mode verify; Counts 1 1 5 0 0 }
+    Package-Case 'hosted CI verify allows 4 jobs and restores env' {
+        $env:GITHUB_ACTIONS = 'true'
+        try { & $copy -Mode verify; Counts 1 1 5 0 0 } finally { $env:GITHUB_ACTIONS = '' }
+    }
     Package-Case 'PR fails when native tests fail' { $global:DevboxTestfailure = 'cargo'; Reject { & $copy -Mode verify } -Package; Counts 1 1 1 0 0 }
     Package-Case 'ordered prod accept prepares once' {
         & $copy -Verify -Channel @('prod', 'accept')
@@ -217,8 +226,17 @@ try {
         Remove-Item $exe
         try { Reject { & $copy } -Package; Counts 1 1 0 1 0 } finally { Set-Content $exe 'never executed' }
     }
+    Package-Case 'stale cached installer is purged before tauri build' {
+        $stale = Join-Path $release 'Devbox-0.0.1-stale.exe'
+        Set-Content $stale 'stale cached installer'
+        & $copy
+        Counts 1 1 0 1 1
+        if (Test-Path -LiteralPath $stale) { throw 'Stale installer was not purged' }
+        $receipt = Get-Content (Join-Path $release 'receipt.json') -Raw | ConvertFrom-Json
+        if (@($receipt.installers.PSObject.Properties.Name) -join ',' -cne 'Devbox-setup.exe') { throw 'Stale installer leaked into receipt' }
+    }
     Package-Case 'missing installer rejects receipt' {
-        Remove-Item (Join-Path $release 'Devbox-setup.exe')
+        $global:DevboxTestskipInstaller = $true
         Reject { & $copy } -Package; Counts 1 1 0 1 1
         if (Test-Path (Join-Path $release 'receipt.json')) { throw 'Missing installer produced receipt' }
     }
