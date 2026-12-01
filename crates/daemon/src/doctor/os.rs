@@ -7,7 +7,11 @@ const GH_AUTH_ARGS: &[&str] = &["auth", "status", "--no-refresh"];
 // Fixed read-only PowerShell, no profiles and no caller-provided script fragments.
 const WSL_CONFIG: &str = r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); $p=Join-Path $env:USERPROFILE '.wslconfig'; if(-not (Test-Path -LiteralPath $p -PathType Leaf)){exit 3}; $r=[System.IO.File]::OpenText($p); try { $b=[char[]]::new(65537); $n=$r.ReadBlock($b,0,$b.Length); if($n -gt 65536){exit 4}; [Console]::Write([string]::new($b,0,$n)) } finally { $r.Dispose() }"#;
 fn config_root(agent: AgentTool) -> Probed<PathBuf> {
-    let home = crate::paths().map_err(|_| ProbeIssue::Unavailable)?.home;
+    let home = std::env::var("HOME")
+        .ok()
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or(ProbeIssue::Unavailable)?;
     let (key, default) = match agent {
         AgentTool::Claude => ("CLAUDE_CONFIG_DIR", ".claude"),
         AgentTool::Codex => ("CODEX_HOME", ".codex"),
@@ -81,7 +85,7 @@ impl Probe for OsProbe {
     fn env_path_valid(&self) -> Probed<bool> {
         runner::run(async {
             match runner::read_text(self.env_file.clone()).await {
-                Ok(text) => Ok(crate::setup::env_path(&text).is_some()),
+                Ok(text) => Ok(crate::env_file::env_path(&text).is_some()),
                 Err(ProbeIssue::Missing) => Ok(false),
                 Err(issue) => Err(issue),
             }

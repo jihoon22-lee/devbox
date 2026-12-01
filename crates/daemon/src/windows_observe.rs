@@ -18,7 +18,7 @@ pub(super) fn configure(
         let cancel = stopping.child_token();
         Box::pin(async move {
             let observed =
-                crate::windows_exec::observe(&executable, &assigned, cancel.clone()).await;
+                crate::windows_observation::observe(&executable, &assigned, cancel.clone()).await;
             // A missing job proves nothing without the holder's receipt, which the runtime
             // checks, so it is re-asked natively too.
             if !matches!(
@@ -48,9 +48,13 @@ pub(super) fn configure(
         let native = native.clone();
         let cancel = stopping.child_token();
         Box::pin(async move {
-            let direct =
-                crate::windows_exec::holder(&executable, &holder, cross_session, cancel.clone())
-                    .await;
+            let direct = crate::windows_observation::holder(
+                &executable,
+                &holder,
+                cross_session,
+                cancel.clone(),
+            )
+            .await;
             // Only an unavailable direct path is retried in the native session. A mismatch is
             // the check's own SID or session answer, never a reason to ask another session.
             if direct != ObservationState::Unavailable || cancel.is_cancelled() {
@@ -79,9 +83,13 @@ pub(super) fn configure(
         let native = native.clone();
         let cancel = stopping.child_token();
         Box::pin(async move {
-            let observed =
-                crate::windows_exec::listeners(&executable, &assigned, &ports, cancel.clone())
-                    .await;
+            let observed = crate::windows_observation::listeners(
+                &executable,
+                &assigned,
+                &ports,
+                cancel.clone(),
+            )
+            .await;
             // Direct interop may run in another session; only the native broker can retry it.
             if !matches!(
                 observed,
@@ -106,7 +114,7 @@ pub(super) fn configure(
         let cancel = cancel.child_token();
         Box::pin(async move {
             let observed =
-                crate::windows_exec::check_paths(&executable, &paths, cancel.clone()).await;
+                crate::windows_observation::check_paths(&executable, &paths, cancel.clone()).await;
             if observed != PathObservation::Unavailable || cancel.is_cancelled() {
                 return observed;
             }

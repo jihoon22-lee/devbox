@@ -64,7 +64,7 @@ pub(crate) async fn check_paths(
         _ => PathObservation::Unavailable,
     }
 }
-pub(crate) async fn listeners(
+pub async fn listeners(
     executable: &Path,
     assigned: &ObservationAssigned,
     ports: &[u16],
@@ -99,7 +99,7 @@ async fn query(
     };
     query_with_timeout(executable, request, cancel, timeout).await
 }
-pub(super) async fn query_with_timeout(
+pub async fn query_with_timeout(
     executable: &Path,
     request: WindowsProbe,
     cancel: CancellationToken,

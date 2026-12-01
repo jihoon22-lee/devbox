@@ -9,9 +9,6 @@ use std::{
 };
 use tokio::{io::AsyncWriteExt, process::Command};
 use zeroize::Zeroizing;
-#[path = "windows_observation.rs"]
-mod observation;
-pub(crate) use observation::{check_paths, holder, listeners, observe};
 
 #[cfg(test)]
 #[path = "windows_exec_probe_tests.rs"]

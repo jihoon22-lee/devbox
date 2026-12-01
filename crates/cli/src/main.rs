@@ -189,7 +189,9 @@ fn main() -> anyhow::Result<()> {
     }
     rt.block_on(async move {
         match cli.cmd {
-            Cmd::Daemon { foreground } => devbox_cli::daemon::run(foreground).await,
+            Cmd::Daemon { foreground } => {
+                devbox_daemon::run(devbox_cli::paths()?, foreground).await
+            }
             Cmd::Bridge => devbox_cli::bridge::run().await,
             Cmd::Mcp => devbox_cli::mcp::run().await,
             Cmd::DevGateway {

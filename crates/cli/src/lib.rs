@@ -1,7 +1,7 @@
 pub mod agent_event;
 pub mod bridge;
 pub mod client;
-pub mod daemon;
+pub use devbox_daemon as daemon;
 pub mod doctor;
 pub mod exec;
 pub mod gateway;

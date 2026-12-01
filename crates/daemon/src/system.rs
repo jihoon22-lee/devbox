@@ -56,10 +56,10 @@ impl GlobalEnv for Tmux {
 /// created afterwards see the change. A failed update is logged: the refresh still succeeded.
 async fn refresh_with(
     paths: &devbox_core::Paths,
-    runner: &impl crate::setup::Runner,
+    runner: &impl crate::env_file::Runner,
     tmux: &impl GlobalEnv,
 ) -> Result<(), String> {
-    for (key, value) in crate::setup::refresh_env_changes(paths, runner).await? {
+    for (key, value) in crate::env_file::refresh_env_changes(paths, runner).await? {
         if let Err(error) = tmux.set_global_env(&key, value.as_deref()).await {
             tracing::warn!(%key, %error, "tmux global environment update failed");
         }
@@ -67,7 +67,7 @@ async fn refresh_with(
     Ok(())
 }
 pub async fn refresh_env(s: Arc<Services>) -> Result<RefreshEnvResult, Fail<SystemError>> {
-    refresh_with(&s.paths, &crate::setup::OsRunner, s.terminal.tmux())
+    refresh_with(&s.paths, &crate::env_file::OsRunner, s.terminal.tmux())
         .await
         .map_err(|error| {
             tracing::warn!(%error, "shell environment refresh failed");
@@ -105,7 +105,7 @@ mod tests {
     }
     /// The login shell's `env -0`, captured without running a shell.
     struct Capture(Result<&'static [u8], &'static str>);
-    impl crate::setup::Runner for Capture {
+    impl crate::env_file::Runner for Capture {
         async fn run(&self, cmd: &str, args: &[&str]) -> Result<Vec<u8>, String> {
             assert_eq!((cmd, args), ("bash", &["-lc", "env -0"][..]));
             self.0.map(<[u8]>::to_vec).map_err(Into::into)

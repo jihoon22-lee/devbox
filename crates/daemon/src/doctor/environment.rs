@@ -35,8 +35,8 @@ pub(super) fn select(env_file: &Path, startup: bool) -> Lookup {
         return Lookup::Caller(Reason::Startup);
     }
     match runner::run(runner::read_text(env_file.to_owned())) {
-        Ok(text) if crate::setup::env_path(&text).is_some() => Lookup::Instance(
-            crate::setup::env_entries(&text)
+        Ok(text) if crate::env_file::env_path(&text).is_some() => Lookup::Instance(
+            crate::env_file::env_entries(&text)
                 .into_iter()
                 .map(|(key, value)| (key.to_owned(), value))
                 .collect(),

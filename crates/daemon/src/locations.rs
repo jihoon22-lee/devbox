@@ -163,7 +163,7 @@ mod integration_tests {
         std::fs::write(repo.join("logs/output.log"), b"owned").expect("fixture result");
         std::fs::write(repo.join("source.rs"), b"owned").expect("fixture result");
         std::fs::write(home.path().join("outside.rs"), b"owned outside").expect("fixture result");
-        let services = crate::daemon::build_services_for_test(home.path());
+        let services = crate::build_services_for_test(home.path());
         let project = services
             .projects
             .add(devbox_projects::AddProject {
@@ -213,7 +213,7 @@ mod integration_tests {
         for dir in ["old", "new"] {
             std::fs::write(repo.join(dir).join("source.rs"), dir).expect("fixture result");
         }
-        let services = crate::daemon::build_services_for_test(home.path());
+        let services = crate::build_services_for_test(home.path());
         let project = services
             .projects
             .add(devbox_projects::AddProject {

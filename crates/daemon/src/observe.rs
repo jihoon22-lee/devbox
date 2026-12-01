@@ -178,7 +178,7 @@ esac
         let temp = tempfile::tempdir().expect("owned fixture");
         let folder = temp.path().join("app");
         std::fs::create_dir(&folder).expect("owned fixture");
-        let mut services = crate::daemon::build_services_for_test(temp.path());
+        let mut services = crate::build_services_for_test(temp.path());
         let project = services
             .projects
             .add(devbox_projects::AddProject {
@@ -231,7 +231,7 @@ esac
         let temp = tempfile::tempdir().expect("owned fixture");
         let folder = temp.path().join("app");
         std::fs::create_dir(&folder).expect("owned fixture");
-        let mut services = crate::daemon::build_services_for_test(temp.path());
+        let mut services = crate::build_services_for_test(temp.path());
         let project = services
             .projects
             .add(devbox_projects::AddProject {

@@ -36,7 +36,7 @@ struct Active {
     sender: oneshot::Sender<WindowsProbeResult>,
 }
 impl WindowsBroker {
-    pub(in crate::daemon) async fn probe_next(
+    pub(crate) async fn probe_next(
         &self,
         generation: u64,
         cancel: CancellationToken,
@@ -63,7 +63,7 @@ impl WindowsBroker {
         self.probes.ready.notify_waiters();
         tokio::select! {_=cancel.cancelled()=>Err(Unavailable),request=receiver=>request.map_err(|_|Unavailable)}
     }
-    pub(in crate::daemon) async fn probe(
+    pub(crate) async fn probe(
         &self,
         probe: WindowsProbe,
         cancel: CancellationToken,
@@ -155,7 +155,7 @@ impl WindowsBroker {
         }
         Ok((receiver, waiter.cancel))
     }
-    pub(in crate::daemon) fn probe_output(
+    pub(crate) fn probe_output(
         &self,
         generation: u64,
         reply: WindowsProbeReply,
