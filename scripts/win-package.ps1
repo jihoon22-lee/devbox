@@ -59,6 +59,10 @@ try {
             Run cargo @('test', '--manifest-path', 'app/src-tauri/Cargo.toml', '--locked', '--lib')
         }
         if ($Mode -eq 'verify') { continue }
+        if ($Mode -eq 'build') {
+            $nsisBundle = Join-Path $env:CARGO_TARGET_DIR 'release\bundle\nsis'
+            if (Test-Path -LiteralPath $nsisBundle) { Remove-Item -LiteralPath $nsisBundle -Recurse -Force }
+        }
         Run pnpm (@('--filter', 'app', 'tauri', $Mode) + $configArgs + @('--', '--locked'))
         if ($Mode -eq 'build') {
             $release = Join-Path $env:CARGO_TARGET_DIR 'release'

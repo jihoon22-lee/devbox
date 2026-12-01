@@ -60,10 +60,12 @@ def main():
     def find_run():
         pages = gh_json('api', f'repos/{REPO}/actions/runs', '--method', 'GET', '--paginate', '--slurp',
                         '-f', f'head_sha={sha}', '-f', f'branch={branch}', '-f', 'per_page=100')
+        active_statuses = ('queued', 'in_progress', 'waiting', 'requested', 'pending')
         return next((run['id'] for page in pages for run in page['workflow_runs']
                      if run['path'] == '.github/workflows/windows.yml' and run['head_sha'] == sha
                      and run['head_branch'] == branch and run['event'] in package_events
-                     and (run.get('status') != 'completed' or run.get('conclusion') == 'success')), None)
+                     and (run.get('status') in active_statuses
+                          or (run.get('status') == 'completed' and run.get('conclusion') == 'success'))), None)
 
     run = find_run()
     if run is None:

@@ -65,13 +65,16 @@ def available_memory_mb() -> int:
             raise ValueError(f'Unrecognized MemAvailable entry in {path}')
     raise ValueError(f'MemAvailable not found in {path}')
 
-def prune_run_reports(state: Path, keep: int = 20) -> None:
+def prune_run_reports(state: Path, keep: int = 20, preserve: Path | None = None) -> None:
     entries = []
     for path in state.glob('run-*.json'):
+        if preserve is not None and path == preserve:
+            continue
         with suppress(OSError):
             entries.append((path.stat().st_mtime_ns, path))
     entries.sort(key=lambda item: item[0], reverse=True)
-    for _, path in entries[keep:]:
+    limit = max(0, keep - (1 if preserve is not None and preserve.exists() else 0))
+    for _, path in entries[limit:]:
         with suppress(OSError):
             path.unlink()
 
@@ -219,7 +222,7 @@ def supervise(command: list[str], wait=False, lock_name="lock", no_lock=False) -
             report.write_text(json.dumps({'exit_code': code, 'budget': budget,
                                           'measurement_incomplete': True}) + '\n')
         if report.name.startswith('run-'):
-            prune_run_reports(state)
+            prune_run_reports(state, preserve=report)
         print(f'Verification report: {report}', flush=True)
         return code
 

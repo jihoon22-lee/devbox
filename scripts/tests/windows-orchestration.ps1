@@ -67,7 +67,7 @@ function Assert-PackageRestored {
     foreach ($path in $global:DevboxTestconfigs) { if (Test-Path -LiteralPath $path) { throw 'Invocation config leaked' } }
 }
 function Package-Case([string]$Name, [scriptblock]$Action) {
-    $global:DevboxTestcalls = @(); $global:DevboxTestchecks = @(); $global:DevboxTestconfigs = @(); $global:DevboxTestfailure = ''
+    $global:DevboxTestcalls = @(); $global:DevboxTestchecks = @(); $global:DevboxTestconfigs = @(); $global:DevboxTestfailure = ''; $global:DevboxTestskipInstaller = $false
     Get-ChildItem -LiteralPath $fixture -Filter receipt.json -Recurse -ErrorAction SilentlyContinue | Remove-Item
     & $Action
     Assert-PackageRestored
@@ -92,6 +92,10 @@ function global:pnpm {
             $global:DevboxTestconfigs += $path
             if (![IO.Path]::IsPathRooted($path) -or (Get-Content -LiteralPath $path -Raw) -cne $env:TAURI_CONFIG -or $config.build.beforeBuildCommand -cne '') { throw 'Invalid invocation config override' }
             if ($env:DEVBOX_APP_CHANNEL -ne 'prod' -and ($config.build.beforeDevCommand -cne 'fixture-dev-hook' -or $config.build.frontendDist -cne '../fixture-dist')) { throw 'Unrelated channel build fields changed' }
+            if ($global:DevboxTestfailure -ne $stage -and !$global:DevboxTestskipInstaller) {
+                $bundle = New-Item -ItemType Directory -Path (Join-Path $env:CARGO_TARGET_DIR 'release\bundle\nsis') -Force
+                Set-Content (Join-Path $bundle 'Devbox-setup.exe') 'never executed'
+            }
         } elseif ($env:DEVBOX_APP_CHANNEL -ne 'prod' -and ($config.build.beforeDevCommand -cne 'fixture-dev-hook' -or $config.build.PSObject.Properties['beforeBuildCommand'])) { throw 'Dev hook/config changed' }
     }
     $global:LASTEXITCODE = if ($global:DevboxTestfailure -eq $stage) { 7 } else { 0 }
@@ -222,8 +226,17 @@ try {
         Remove-Item $exe
         try { Reject { & $copy } -Package; Counts 1 1 0 1 0 } finally { Set-Content $exe 'never executed' }
     }
+    Package-Case 'stale cached installer is purged before tauri build' {
+        $stale = Join-Path $release 'Devbox-0.0.1-stale.exe'
+        Set-Content $stale 'stale cached installer'
+        & $copy
+        Counts 1 1 0 1 1
+        if (Test-Path -LiteralPath $stale) { throw 'Stale installer was not purged' }
+        $receipt = Get-Content (Join-Path $release 'receipt.json') -Raw | ConvertFrom-Json
+        if (@($receipt.installers.PSObject.Properties.Name) -join ',' -cne 'Devbox-setup.exe') { throw 'Stale installer leaked into receipt' }
+    }
     Package-Case 'missing installer rejects receipt' {
-        Remove-Item (Join-Path $release 'Devbox-setup.exe')
+        $global:DevboxTestskipInstaller = $true
         Reject { & $copy } -Package; Counts 1 1 0 1 1
         if (Test-Path (Join-Path $release 'receipt.json')) { throw 'Missing installer produced receipt' }
     }

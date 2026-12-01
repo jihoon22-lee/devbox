@@ -98,7 +98,7 @@ jobs:
           retention-days: 7
   # Rust (Windows) is enforced independently by windows.yml; this aggregate is supplemental.
   ci-ok:
-    if: ${{ always() && !cancelled() }}
+    if: always()
     needs: [changes, rust, frontend, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 2

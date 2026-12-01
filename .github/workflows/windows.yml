@@ -95,8 +95,8 @@ jobs:
   windows:
     name: Rust (Windows)
     needs: [changes, linux-bin, windows-verify]
-    if: ${{ always() && !cancelled() }}
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || 'windows-2025' }}
+    if: always()
+    runs-on: ${{ (github.event_name == 'pull_request' || needs.changes.outputs.code != 'true' || needs.linux-bin.result != 'success') && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 45
     steps:
       - name: Fail closed on PR scope, Linux, or Windows verification errors
@@ -112,14 +112,14 @@ jobs:
           if [[ "$CODE" == true && ( "$LINUX" != success || "$VERIFY" != success ) ]]; then echo 'Linux or Windows PR verification failed' >&2; exit 1; fi
       - name: Fail closed on scope or Linux build errors
         if: github.event_name != 'pull_request'
-        shell: pwsh
+        shell: bash
         env:
           SCOPE: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           LINUX: ${{ needs.linux-bin.result }}
         run: |
-          if ($env:SCOPE -ne 'success' -or $env:CODE -notin @('true', 'false')) { throw 'Scope gate failed' }
-          if ($env:CODE -eq 'true' -and $env:LINUX -ne 'success') { throw 'Linux resource build failed' }
+          if [[ "$SCOPE" != success || ( "$CODE" != true && "$CODE" != false ) ]]; then echo 'Scope gate failed' >&2; exit 1; fi
+          if [[ "$CODE" == true && "$LINUX" != success ]]; then echo 'Linux resource build failed' >&2; exit 1; fi
       - uses: actions/checkout@v4
         if: github.event_name != 'pull_request' && needs.changes.outputs.code == 'true'
         with: { ref: "${{ env.SOURCE_SHA }}" }

@@ -163,8 +163,8 @@ class WorkflowScope(unittest.TestCase):
         self.assertEqual(verify_needs, 'needs: changes')
         self.assertNotIn('download-artifact', verify_job)
         windows_job = win.split('  windows:\n')[1].split('  release:\n')[0]
-        self.assertIn('!cancelled()', windows_job)
-        self.assertNotIn('if: always()', windows_job)
+        self.assertIn('if: always()', windows_job)
+        self.assertIn("needs.linux-bin.result != 'success'", windows_job)
 
 if __name__ == '__main__':
     unittest.main()
