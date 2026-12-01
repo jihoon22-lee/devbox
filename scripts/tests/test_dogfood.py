@@ -32,7 +32,7 @@ class Dogfood(unittest.TestCase):
                         return json.dumps({'object': {'sha': override.get('remote_sha', SHA)}})
                     if args[2].endswith('/actions/runs'):
                         self.assertTrue({'--paginate', '--slurp', 'head_sha=' + SHA, 'branch=fixture'} <= set(args))
-                        return json.dumps([{'workflow_runs': [dict(detail, id=1, event='pull_request'), dict(detail, path='other.yml'), dict(detail, id=1, event='push' if receipt['channel'] == 'accept' else 'schedule')]}, {'workflow_runs': [detail]}])
+                        return json.dumps([{'workflow_runs': [dict(detail, id=1, event='pull_request'), dict(detail, path='other.yml'), dict(detail, id=2, conclusion='failure'), dict(detail, id=3, conclusion='cancelled'), dict(detail, id=1, event='push' if receipt['channel'] == 'accept' else 'schedule')]}, {'workflow_runs': [detail]}])
                     self.assertEqual(args[2], f'repos/{DOGFOOD.REPO}/actions/runs/42')
                     return json.dumps(dict(detail, **override.get('detail', {})))
                 if args[:3] == ('gh', 'run', 'watch'):
@@ -41,10 +41,12 @@ class Dogfood(unittest.TestCase):
                     return ''
                 self.assertEqual(args[:3], ('gh', 'run', 'download'))
                 self.assertEqual(args[args.index('-n') + 1], 'devbox-setup' + ('-accept' if receipt['channel'] == 'accept' else ''))
+                if override.get('download_error'):
+                    raise subprocess.CalledProcessError(1, args)
                 destination = Path(args[args.index('-D') + 1])
                 (destination / 'Devbox-setup.exe').write_bytes(override.get('bytes', b'fixture'))
                 (destination / 'receipt.json').write_text(json.dumps(dict(receipt, **override.get('receipt', {}))))
-            with patch.object(DOGFOOD, 'command', side_effect=command), patch.object(DOGFOOD.shutil, 'which', return_value='/bin/true'):
+            with patch.object(DOGFOOD, 'command', side_effect=command), patch.object(DOGFOOD, 'resolve_powershell', return_value='/bin/true'):
                 for arguments in [['--channel', 'dev'], ['--channel', 'other'], ['fixture', 'extra']]:
                     with patch.object(DOGFOOD.sys, 'argv', ['dogfood.py', *arguments]), self.assertRaises(SystemExit):
                         DOGFOOD.main()
@@ -57,9 +59,52 @@ class Dogfood(unittest.TestCase):
                             with self.assertRaises((ValueError, subprocess.CalledProcessError)):
                                 DOGFOOD.main()
                             self.assertFalse(any(call[:3] == ('gh', 'run', 'download') or call[0] == '/bin/true' for call in calls))
-                        for override in [dict(bytes=b'tampered')] + [dict(receipt={key: value}) for key, value in [('channel', 'accept' if channel == 'prod' else 'prod'), ('source_sha', 'b' * 40), ('run_id', '43'), ('repository', 'other'), ('workflow', 'other.yml')]]:
-                            with self.assertRaises(ValueError):
+                        for override in [dict(download_error=True), dict(bytes=b'tampered')] + [dict(receipt={key: value}) for key, value in [('channel', 'accept' if channel == 'prod' else 'prod'), ('source_sha', 'b' * 40), ('run_id', '43'), ('repository', 'other'), ('workflow', 'other.yml')]]:
+                            with self.assertRaises((ValueError, subprocess.CalledProcessError)):
                                 DOGFOOD.main()
                         override = {}
-            self.assertEqual(len(list(directory.glob('devbox-dogfood-a*'))), 14)
+            self.assertEqual(len(list(directory.glob('devbox-dogfood-a*'))), 2)
             self.assertEqual((existing / 'keep').read_text(), 'user')
+
+    def test_resolve_powershell_prefers_absolute_system_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sys_ps = root / 'system-powershell.exe'
+            sys_ps.write_text('#!/bin/sh\n')
+            sys_ps.chmod(0o700)
+            with patch.object(DOGFOOD.shutil, 'which', return_value='/usr/bin/fake-ps'):
+                self.assertEqual(DOGFOOD.resolve_powershell(str(sys_ps)), str(sys_ps))
+                self.assertEqual(DOGFOOD.resolve_powershell(str(root / 'missing.exe')), '/usr/bin/fake-ps')
+
+    def test_failed_runs_trigger_dispatch_and_in_progress_run_is_watched(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            receipt = dict(source_sha=SHA, run_id='99', repository=DOGFOOD.REPO, workflow='.github/workflows/windows.yml', version='1.0.0-dev', channel='prod', installers={'Devbox-setup.exe': hashlib.sha256(b'fixture').hexdigest()})
+            detail = dict(id=99, head_sha=SHA, head_branch='fixture', path=receipt['workflow'], head_repository={'full_name': DOGFOOD.REPO}, repository={'full_name': DOGFOOD.REPO}, event='workflow_dispatch', status='completed', conclusion='success', html_url='fixture-run')
+            dispatched = []
+            def command(*args):
+                if args[0] == 'wslpath' or args[0] == '/bin/true':
+                    return str(directory)
+                if args[:3] == ('gh', 'workflow', 'run'):
+                    dispatched.append(args)
+                    return ''
+                if args[:2] == ('gh', 'api'):
+                    if '/git/ref/' in args[2]:
+                        return json.dumps({'object': {'sha': SHA}})
+                    if '/contents/' in args[2]:
+                        return json.dumps({'name': 'windows.yml'})
+                    if args[2].endswith('/actions/runs'):
+                        if not dispatched:
+                            return json.dumps([{'workflow_runs': [dict(detail, id=5, conclusion='failure')]}])
+                        return json.dumps([{'workflow_runs': [dict(detail, id=99, status='in_progress', conclusion=None)]}])
+                    return json.dumps(detail)
+                if args[:3] == ('gh', 'run', 'watch'):
+                    self.assertEqual(args[3], '99')
+                    return ''
+                destination = Path(args[args.index('-D') + 1])
+                (destination / 'Devbox-setup.exe').write_bytes(b'fixture')
+                (destination / 'receipt.json').write_text(json.dumps(receipt))
+            with patch.object(DOGFOOD, 'command', side_effect=command), patch.object(DOGFOOD, 'resolve_powershell', return_value='/bin/true'), patch.object(DOGFOOD.time, 'sleep'), patch.object(DOGFOOD.sys, 'argv', ['dogfood.py', 'fixture']):
+                DOGFOOD.main()
+            self.assertEqual(len(dispatched), 1)
+            self.assertEqual(len(list(directory.glob('devbox-dogfood-a*'))), 1)

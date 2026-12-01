@@ -141,3 +141,35 @@ class VerificationLocks(unittest.TestCase):
         self.assertIn('--no-fail-fast', commands)
         self.assertNotIn('verify-resources', commands)
         self.assertIn(b'Failed:', result.stderr)
+
+    def test_low_available_memory_fails_closed_when_cgroup_unavailable(self):
+        meminfo = self.root / 'meminfo'
+        self.env['DEVBOX_VERIFY_MEMINFO_PATH'] = str(meminfo)
+        for content, expected_text in [
+            ('MemTotal:       16384000 kB\nMemAvailable:    2096128 kB\n', '2 GiB'),  # 2047 MiB
+            ('MemTotal:       16384000 kB\nMemAvailable:    4096 MB\n', 'Unrecognized MemAvailable'),
+            ('MemTotal:       16384000 kB\n', 'MemAvailable not found'),
+        ]:
+            meminfo.write_text(content)
+            result = self.run_child()
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(expected_text, result.stderr)
+            self.assertFalse((self.root / 'child').exists())
+        meminfo.write_text('MemTotal:       16384000 kB\nMemAvailable:    2097152 kB\n')  # exactly 2048 MiB
+        result = self.run_child()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.root / 'child').exists())
+
+    def test_run_reports_are_pruned_to_bounded_count(self):
+        for i in range(25):
+            path = self.state / f'run-{i:032x}.json'
+            path.write_text('{"exit_code": 0}\n')
+            os.utime(path, (1000 + i, 1000 + i))
+        result = self.run_child('--no-lock')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        remaining = {p.name for p in self.state.glob('run-*.json')}
+        self.assertEqual(len(remaining), 20)
+        for i in range(6):
+            self.assertNotIn(f'run-{i:032x}.json', remaining)
+        for i in range(6, 25):
+            self.assertIn(f'run-{i:032x}.json', remaining)

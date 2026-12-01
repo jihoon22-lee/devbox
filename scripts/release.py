@@ -71,6 +71,7 @@ def main():
             require(all(release.get(key) == value for key, value in expected.items()), 'Conflicting release metadata')
             require(type(release['id']) is int and release['id'] > 0 and type(release['draft']) is bool, 'Invalid release identity')
         def asset(value):
+            require(value.get('state') != 'starter', 'Incomplete upload left a partial starter asset; delete it from the release before retrying')
             require((value.get('name'), value.get('state'), value.get('size'), value.get('digest')) == (name, 'uploaded', len(content), digest), 'Conflicting or incomplete release asset')
             require(type(value['id']) is int and value['id'] > 0, 'Invalid asset ID')
         matches = [release for release in listing(base) if release['tag_name'] == tag]

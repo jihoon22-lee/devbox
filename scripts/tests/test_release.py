@@ -136,10 +136,13 @@ class Release(unittest.TestCase):
         self.scenario(lambda s, r, e, d: (d / 'Devbox-setup.exe').unlink(), failure=True)
 
     def test_asset_rejections(self):
-        for change in [dict(digest='sha256:' + '0' * 64), dict(digest=None), dict(state='starter'), dict(size=0), dict(name='other.exe')]:
+        for change in [dict(digest='sha256:' + '0' * 64), dict(digest=None), dict(size=0), dict(name='other.exe')]:
             for existing in ['draft', 'public']:
                 self.scenario(lambda s, r, e, d: s['assets'][0].update(change), existing=existing, failure=True)
             self.scenario(lambda s, r, e, d: s.update(uploaded=change), failure=True, writes=['POST', 'POST'])
+        self.scenario(lambda s, r, e, d: s['assets'][0].update(state='starter'), existing='draft', failure='partial starter asset')
+        self.scenario(lambda s, r, e, d: s['assets'][0].update(state='starter'), existing='public', failure='partial starter asset')
+        self.scenario(lambda s, r, e, d: s.update(uploaded=dict(state='starter')), failure='partial starter asset', writes=['POST', 'POST'])
         self.scenario(lambda s, r, e, d: s['assets'].append(dict(ASSET)), existing='public', failure=True)
         self.scenario(lambda s, r, e, d: s.update(fresh=dict(digest=None)), failure=True, writes=['POST', 'POST'])
         self.scenario(lambda s, r, e, d: s['assets'].clear(), existing='draft', writes=['POST', 'PATCH'])
