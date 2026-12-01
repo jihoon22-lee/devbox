@@ -133,5 +133,30 @@
     "label": "JWT surrounded by braces in prose",
     "text": "value={aaaaaaaaaa.bbbbbbbbbb.cccccccccc}!",
     "sensitive": true
+  },
+  {
+    "label": "snake_case word ending with sk_ is not a secret",
+    "text": "task_manager_abcdefghijklmnop",
+    "sensitive": false
+  },
+  {
+    "label": "kebab-case word ending with sk- is not a secret",
+    "text": "disk-snapshot-abcdefghijklmnop",
+    "sensitive": false
+  },
+  {
+    "label": "secret reference with sk_ name is allowed",
+    "text": "{{secret:sk_abcdefghijklmnop}}",
+    "sensitive": false
+  },
+  {
+    "label": "standalone sk_ token at string start",
+    "text": "sk_abcdefghijklmnop",
+    "sensitive": true
+  },
+  {
+    "label": "sk_ token immediately following secret reference",
+    "text": "{{secret:TOKEN}}sk_abcdefghijklmnop",
+    "sensitive": true
   }
 ]

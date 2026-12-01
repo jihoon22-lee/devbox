@@ -95,17 +95,22 @@ impl Paths {
         matches
     }
 }
-/// The final archive pass must not re-redact placeholders emitted before JSON serialization.
+/// The final archive pass must not re-redact standalone placeholders emitted before JSON serialization.
 pub(super) fn masks(text: &str) -> Vec<Span> {
     let mut out = Vec::new();
-    for marker in ["<notes>", "~", "[REDACTED]"] {
-        out.extend(text.match_indices(marker).map(|(start, _)| Span {
-            start,
-            end: start + marker.len(),
-            kind: 0,
-        }));
+    for (marker, path_bounded) in [("<notes>", true), ("~", true), ("[REDACTED]", false)] {
+        for (start, _) in text.match_indices(marker) {
+            let end = start + marker.len();
+            if !path_bounded || (before(text, start) && after(text, end)) {
+                out.push(Span {
+                    start,
+                    end,
+                    kind: 0,
+                });
+            }
+        }
     }
-    out.sort_by_key(|s| s.start);
+    out.sort_by_key(|s| (s.start, s.end));
     out
 }
 

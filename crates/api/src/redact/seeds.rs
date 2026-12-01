@@ -1,9 +1,12 @@
 //! Operation-owned raw values and bounded byte variants. Seeds and pattern buffers are
 //! allocated at their final size and zeroized on drop; matcher-internal copies are not.
 use crate::ApiError;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 pub(crate) const MAX_SEEDS: usize = 1024;
 pub(crate) const MAX_SEED_BYTES: usize = 256 * 1024;
+/// Prior-turn cookie seeds retained across turns in long-lived sessions (MCP/SSE);
+/// bounded so rotating `Set-Cookie` headers never exhaust `MAX_SEEDS` or rebuild huge automata.
+const MAX_RETAINED_COOKIES: usize = 64;
 pub(crate) const MAX_PATTERNS: usize = 4096;
 pub(crate) const MAX_PATTERN_BYTES: usize = 1024 * 1024;
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
@@ -13,6 +16,11 @@ pub(super) struct Seeds {
     /// Parallel to `values`: whether the value also guards cross-origin redirects/headers.
     /// Cookie-derived values only redact display/history (S6-6b B4).
     guard: Vec<bool>,
+    /// Parallel to `values`: `Some(turn)` for cookie-only seeds so long-lived sessions
+    /// evict the oldest-turn prior cookies (LRU across turns, FIFO within a turn) without
+    /// failing closed or evicting credentials.
+    cookie_turn: Vec<Option<u64>>,
+    turn: u64,
     bytes: usize,
 }
 pub(super) fn failed(reason: &str) -> ApiError {
@@ -21,6 +29,9 @@ pub(super) fn failed(reason: &str) -> ApiError {
     }
 }
 impl Seeds {
+    pub fn begin_turn(&mut self) {
+        self.turn = self.turn.saturating_add(1);
+    }
     /// A credential or secret value: redacts output and guards cross-origin hops.
     pub fn add(&mut self, value: &[u8]) -> Result<bool, ApiError> {
         self.insert(value, true)
@@ -28,6 +39,44 @@ impl Seeds {
     /// A cookie-derived value: redacts output only.
     pub fn add_cookie(&mut self, value: &[u8]) -> Result<bool, ApiError> {
         self.insert(value, false)
+    }
+    pub fn evict_one_stale_cookie(&mut self) -> bool {
+        if let Some((idx, _)) = self
+            .guard
+            .iter()
+            .zip(&self.cookie_turn)
+            .enumerate()
+            .filter_map(|(idx, (guard, turn))| {
+                (!*guard)
+                    .then_some(*turn)
+                    .flatten()
+                    .filter(|&t| t < self.turn)
+                    .map(|t| (idx, t))
+            })
+            .min_by_key(|&(_, turn)| turn)
+        {
+            let mut removed = self.values.remove(idx);
+            self.bytes = self.bytes.saturating_sub(removed.len());
+            removed.zeroize();
+            self.guard.remove(idx);
+            self.cookie_turn.remove(idx);
+            true
+        } else {
+            false
+        }
+    }
+    fn cookie_count(&self) -> usize {
+        self.guard.iter().filter(|guard| !**guard).count()
+    }
+    fn evict_stale_cookies(&mut self, needed_bytes: usize, enforce_cookie_cap: bool) {
+        while self.values.len() >= MAX_SEEDS
+            || (enforce_cookie_cap && self.cookie_count() >= MAX_RETAINED_COOKIES)
+            || needed_bytes > MAX_SEED_BYTES.saturating_sub(self.bytes)
+        {
+            if !self.evict_one_stale_cookie() {
+                break;
+            }
+        }
     }
     fn insert(&mut self, value: &[u8], guard: bool) -> Result<bool, ApiError> {
         if value.is_empty() {
@@ -37,7 +86,15 @@ impl Seeds {
             // The same bytes seen as a credential later must start guarding.
             let upgrade = guard && !self.guard[at];
             self.guard[at] |= guard;
+            if self.guard[at] {
+                self.cookie_turn[at] = None;
+            } else {
+                self.cookie_turn[at] = Some(self.turn);
+            }
             return Ok(upgrade);
+        }
+        if value.len() <= MAX_SEED_BYTES {
+            self.evict_stale_cookies(value.len(), !guard);
         }
         if self.values.len() >= MAX_SEEDS || value.len() > MAX_SEED_BYTES.saturating_sub(self.bytes)
         {
@@ -46,6 +103,7 @@ impl Seeds {
         self.bytes += value.len();
         self.values.push(value.to_vec());
         self.guard.push(guard);
+        self.cookie_turn.push((!guard).then_some(self.turn));
         Ok(true)
     }
     /// All variants, or only those of guarding (non-cookie) values.

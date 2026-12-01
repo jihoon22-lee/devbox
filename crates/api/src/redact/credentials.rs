@@ -65,7 +65,13 @@ pub(super) fn request(seeds: &mut Seeds, name: &str, value: &[u8]) -> Result<boo
             let credential = trim(&value[at..]);
             changed |= seeds.add(credential)?;
             if value[..at].eq_ignore_ascii_case(b"basic")
-                && let Ok(decoded) = data_encoding::BASE64.decode(credential)
+                && let Ok(decoded) = data_encoding::BASE64.decode(credential).or_else(|err| {
+                    if credential.contains(&b'=') {
+                        Err(err)
+                    } else {
+                        data_encoding::BASE64_NOPAD.decode(credential)
+                    }
+                })
             {
                 let decoded = Zeroizing::new(decoded);
                 changed |= seeds.add(&decoded)?;

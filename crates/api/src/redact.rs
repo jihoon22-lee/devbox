@@ -57,10 +57,18 @@ impl Redaction {
             return Err(seeds::failed("capacity"));
         }
         let result = collect(&mut self.seeds).and_then(|changed| {
-            if changed {
-                Redactor::compile_both(&self.seeds).map(Some)
-            } else {
-                Ok(None)
+            if !changed {
+                return Ok(None);
+            }
+            loop {
+                match Redactor::compile_both(&self.seeds) {
+                    Ok(pair) => return Ok(Some(pair)),
+                    Err(error) => {
+                        if !self.seeds.evict_one_stale_cookie() {
+                            return Err(error);
+                        }
+                    }
+                }
             }
         });
         match result {
@@ -90,6 +98,7 @@ impl Redaction {
         headers: impl IntoIterator<Item = (&'a str, &'a [u8])>,
     ) -> Result<(), ApiError> {
         self.update(|seeds| {
+            seeds.begin_turn();
             let mut changed = false;
             for (name, value) in headers {
                 changed |= credentials::request(seeds, name, value)?;
@@ -102,6 +111,7 @@ impl Redaction {
         headers: impl IntoIterator<Item = (&'a str, &'a [u8])>,
     ) -> Result<(), ApiError> {
         self.update(|seeds| {
+            seeds.begin_turn();
             let mut changed = false;
             for (name, value) in headers {
                 changed |= credentials::response(seeds, name, value)?;
@@ -129,7 +139,7 @@ impl Redactor {
         }
         let longest = patterns.iter().map(Vec::len).max().unwrap_or(0);
         let ac = AhoCorasick::builder()
-            .match_kind(MatchKind::LeftmostLongest)
+            .match_kind(MatchKind::Standard)
             .build(patterns.iter())
             .map_err(|_| seeds::failed("matcher"))?;
         Ok(Self {
@@ -169,6 +179,7 @@ impl Redactor {
             ac: self.ac.clone(),
             hold: self.longest.saturating_sub(1),
             buf: Zeroizing::new(Vec::new()),
+            in_redacted: 0,
             blocked: self.blocked,
         }
     }
@@ -179,7 +190,23 @@ pub(crate) struct StreamRedactor {
     ac: Option<Arc<AhoCorasick>>,
     hold: usize,
     buf: Zeroizing<Vec<u8>>,
+    /// Leading bytes of `buf` already covered by an emitted `[REDACTED]`.
+    in_redacted: usize,
     blocked: bool,
+}
+
+fn append_zeroized(buf: &mut Vec<u8>, bytes: &[u8]) {
+    if bytes.is_empty() {
+        return;
+    }
+    if buf.len().saturating_add(bytes.len()) > buf.capacity() {
+        let cap = buf.len().saturating_add(bytes.len()).next_power_of_two();
+        let mut next = Vec::with_capacity(cap);
+        next.extend_from_slice(buf);
+        buf.zeroize();
+        *buf = next;
+    }
+    buf.extend_from_slice(bytes);
 }
 
 impl StreamRedactor {
@@ -194,7 +221,7 @@ impl StreamRedactor {
         let Some(ac) = self.ac.clone() else {
             return chunk.to_vec();
         };
-        self.buf.extend_from_slice(chunk);
+        append_zeroized(&mut self.buf, chunk);
         let cut = self.buf.len().saturating_sub(self.hold);
         self.drain(&ac, cut)
     }
@@ -211,20 +238,54 @@ impl StreamRedactor {
 
     /// `cut` 앞에서 시작한 일치는 모두 버퍼 안에 있다(그보다 긴 값은 hold 안에서 시작).
     fn drain(&mut self, ac: &AhoCorasick, cut: usize) -> Vec<u8> {
+        if cut == 0 {
+            return Vec::new();
+        }
+        let mut spans: Vec<(usize, usize)> = ac
+            .find_overlapping_iter(&self.buf[..])
+            .map(|m| (m.start(), m.end()))
+            .collect();
+        spans.sort_unstable();
+        let mut merged: Vec<(usize, usize, bool)> = Vec::new();
+        if self.in_redacted > 0 {
+            merged.push((0, self.in_redacted, true));
+        }
+        for (start, end) in spans {
+            if let Some(last) = merged.last_mut()
+                && start < last.1
+            {
+                last.1 = last.1.max(end);
+            } else {
+                merged.push((start, end, false));
+            }
+        }
         let mut out = Vec::with_capacity(cut + MASK.len());
         let mut pos = 0;
-        for found in ac.find_iter(&self.buf[..]) {
-            if found.start() >= cut {
+        let mut next_in_redacted = 0;
+        for (start, end, emitted) in merged {
+            if start >= cut {
                 break;
             }
-            out.extend_from_slice(&self.buf[pos..found.start()]);
-            out.extend_from_slice(MASK);
-            pos = found.end();
+            if start > pos {
+                out.extend_from_slice(&self.buf[pos..start]);
+            }
+            if !emitted {
+                out.extend_from_slice(MASK);
+            }
+            if end > cut {
+                pos = cut;
+                next_in_redacted = end - cut;
+                break;
+            }
+            pos = end;
         }
-        let keep = pos.max(cut);
-        out.extend_from_slice(&self.buf[pos..keep]);
-        self.buf[..keep].zeroize();
-        self.buf.drain(..keep);
+        if next_in_redacted == 0 && pos < cut {
+            out.extend_from_slice(&self.buf[pos..cut]);
+            pos = cut;
+        }
+        self.buf[..pos].zeroize();
+        self.buf.drain(..pos);
+        self.in_redacted = next_in_redacted;
         out
     }
 }
@@ -282,7 +343,7 @@ mod tests {
 
 #[cfg(test)]
 mod credential_tests {
-    use super::{Redaction, seeds::MAX_SEED_BYTES};
+    use super::{Redaction, Redactor, seeds::MAX_SEED_BYTES};
     fn fresh() -> Redaction {
         Redaction::new(std::iter::empty::<&str>()).expect("empty policy")
     }
@@ -399,5 +460,82 @@ mod credential_tests {
         r.request_headers([("Authorization", b"Bearer fixture-state".as_slice())])
             .expect("upgrade");
         assert!(r.guard.contains("?state=fixture-state"));
+    }
+    #[test]
+    fn overlapping_secrets_redact_entire_union_across_all_chunk_sizes() {
+        let r = Redactor::new(["abc", "bcd"]).expect("bounded");
+        let input = b"xabcdy";
+        for size in 1..=input.len() {
+            let mut stream = r.stream();
+            let mut out = vec![];
+            for chunk in input.chunks(size) {
+                out.extend(stream.push(chunk));
+            }
+            out.extend(stream.finish());
+            assert_eq!(
+                String::from_utf8(out).expect("utf8"),
+                "x[REDACTED]y",
+                "chunk size {size}"
+            );
+        }
+    }
+    #[test]
+    fn unpadded_basic_auth_credentials_are_decoded_and_redacted() {
+        let mut r = fresh();
+        let unpadded = format!(
+            "Basic {}",
+            data_encoding::BASE64_NOPAD.encode(b"fixture-user:fixture-pw")
+        );
+        assert!(!unpadded.ends_with('='));
+        r.request_headers([("Authorization", unpadded.as_bytes())])
+            .expect("unpadded basic");
+        assert_eq!(r.redactor.text("fixture-pw"), crate::REDACTED);
+        assert_eq!(r.redactor.text("fixture-user:fixture-pw"), crate::REDACTED);
+    }
+    #[test]
+    fn rotating_response_cookies_do_not_poison_long_lived_redaction() {
+        let mut r = Redaction::new(["pinned-secret"]).expect("policy");
+        for i in 0..(super::seeds::MAX_SEEDS + 128) {
+            let header = format!("sid=rotated-cookie-{i:04}; Path=/");
+            r.response_headers([("Set-Cookie", header.as_bytes())])
+                .expect("rotating cookie must not exhaust seed cap");
+            assert_eq!(
+                r.redactor
+                    .text(&format!("echo rotated-cookie-{i:04} pinned-secret")),
+                "echo [REDACTED] [REDACTED]"
+            );
+        }
+        assert!(!r.failed());
+        assert!(r.guard.contains("pinned-secret"));
+        // A single response overflowing capacity on its own still fails closed.
+        let mut single = Redaction::new(["pinned-secret"]).expect("policy");
+        let flood: Vec<String> = (0..=super::seeds::MAX_SEEDS)
+            .map(|i| format!("c{i}=val-{i:04}; Path=/"))
+            .collect();
+        assert!(
+            single
+                .response_headers(flood.iter().map(|v| ("Set-Cookie", v.as_bytes())))
+                .is_err()
+        );
+        assert!(single.failed());
+    }
+    #[test]
+    fn active_session_cookie_survives_rotating_set_cookie_eviction() {
+        let mut r = fresh();
+        r.request_headers([("Cookie", b"sid=active-session".as_slice())])
+            .expect("initial session cookie");
+        for i in 0..80 {
+            if i == 60 {
+                r.request_headers([("Cookie", b"sid=active-session".as_slice())])
+                    .expect("refresh active cookie");
+            }
+            let header = format!("rot=rot-{i:03}; Path=/");
+            r.response_headers([("Set-Cookie", header.as_bytes())])
+                .expect("rotating response cookie");
+        }
+        assert_eq!(
+            r.redactor.text("echo active-session rot-079"),
+            "echo [REDACTED] [REDACTED]"
+        );
     }
 }
