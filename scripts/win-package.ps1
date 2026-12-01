@@ -20,8 +20,9 @@ foreach ($name in @('CARGO_TARGET_DIR', 'CARGO_BUILD_JOBS', 'RUST_TEST_THREADS',
 $configDirectory = $null
 Push-Location $repo
 try {
-    $env:CARGO_BUILD_JOBS = '2'
-    $env:RUST_TEST_THREADS = '2'
+    $limit = if ($env:GITHUB_ACTIONS -eq 'true') { '4' } else { '2' }
+    $env:CARGO_BUILD_JOBS = $limit
+    $env:RUST_TEST_THREADS = $limit
     foreach ($name in @('devbox-linux', 'devbox-version.txt')) {
         $resource = Join-Path $repo "app\src-tauri\resources\$name"
         if (!(Test-Path -LiteralPath $resource -PathType Leaf) -or (Get-Item -LiteralPath $resource).Length -eq 0) { throw "Missing resource: $resource" }

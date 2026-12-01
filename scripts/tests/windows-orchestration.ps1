@@ -99,7 +99,8 @@ function global:pnpm {
 function global:cargo {
     $global:DevboxTestcalls += "cargo $args"
     $global:DevboxTestnativeConfig = $env:TAURI_CONFIG
-    if ($env:CARGO_BUILD_JOBS -ne '2' -or $env:RUST_TEST_THREADS -ne '2') { throw 'Native resource limits missing' }
+    $expectedLimit = if ($env:GITHUB_ACTIONS -eq 'true') { '4' } else { '2' }
+    if ($env:CARGO_BUILD_JOBS -ne $expectedLimit -or $env:RUST_TEST_THREADS -ne $expectedLimit) { throw "Native resource limits mismatch (expected $expectedLimit, got jobs=$env:CARGO_BUILD_JOBS threads=$env:RUST_TEST_THREADS)" }
     $global:LASTEXITCODE = if ($global:DevboxTestfailure -eq 'cargo') { 8 } else { 0 }
 }
 function global:Start-Process {
@@ -146,6 +147,10 @@ try {
         }
     }
     Package-Case 'PR verifies Windows code without packaging' { & $copy -Mode verify; Counts 1 1 5 0 0 }
+    Package-Case 'hosted CI verify allows 4 jobs and restores env' {
+        $env:GITHUB_ACTIONS = 'true'
+        try { & $copy -Mode verify; Counts 1 1 5 0 0 } finally { $env:GITHUB_ACTIONS = '' }
+    }
     Package-Case 'PR fails when native tests fail' { $global:DevboxTestfailure = 'cargo'; Reject { & $copy -Mode verify } -Package; Counts 1 1 1 0 0 }
     Package-Case 'ordered prod accept prepares once' {
         & $copy -Verify -Channel @('prod', 'accept')

@@ -147,5 +147,24 @@ class WorkflowScope(unittest.TestCase):
         self.assertLessEqual(lines, 2000, f".github + scripts(excluding scripts/tests) = {lines} > 2000")
         self.assertLessEqual(len(workflows), 3, f"workflows = {len(workflows)} > 3")
 
+    def test_workflows_cache_targets_parallelize_pr_windows_and_run_python_suites(self):
+        ci = (ROOT / '.github/workflows/ci.yml').read_text()
+        win = (ROOT / '.github/workflows/windows.yml').read_text()
+        for name, text in [('ci.yml', ci), ('windows.yml', win)]:
+            self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text, name)
+        self.assertIn('app/src-tauri', ci.split('rust-cache@v2')[1].split('run:')[0])
+        self.assertIn('unittest discover -s xtask/tests', ci)
+        self.assertIn('unittest discover -s acceptance/harness', ci)
+        self.assertIn('app/src-tauri -> target/prod', win)
+        self.assertIn('app/src-tauri -> target/accept', win)
+        self.assertIn('  windows-verify:\n', win)
+        verify_job = win.split('  windows-verify:\n')[1].split('  windows:\n')[0]
+        verify_needs = next(line.strip() for line in verify_job.splitlines() if line.strip().startswith('needs:'))
+        self.assertEqual(verify_needs, 'needs: changes')
+        self.assertNotIn('download-artifact', verify_job)
+        windows_job = win.split('  windows:\n')[1].split('  release:\n')[0]
+        self.assertIn('!cancelled()', windows_job)
+        self.assertNotIn('if: always()', windows_job)
+
 if __name__ == '__main__':
     unittest.main()
