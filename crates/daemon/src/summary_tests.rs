@@ -185,7 +185,7 @@ async fn failed_runs_and_schedules_of_the_day_are_listed_once() {
 async fn summary_includes_only_activity_duration_inside_the_selected_day() {
     use devbox_activity::{Session, SessionSink, store::DbSink};
     let home = tempfile::tempdir().expect("owned home");
-    let s = crate::daemon::build_services_for_test(home.path());
+    let s = crate::build_services_for_test(home.path());
     let d = day("2026-10-19");
     let rows = [
         (d.start_ms - 20_000, d.start_ms + 60_000),

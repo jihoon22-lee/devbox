@@ -1,6 +1,8 @@
 //! Opt-in Windows-local regressions (listener ownership, the job holder's receipt); normal
 //! Linux tests use no Windows host resources.
 use super::*;
+use devbox_daemon::windows_observation as observation;
+use devbox_daemon::windows_observation::listeners;
 use std::time::Instant;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio_util::sync::CancellationToken;

@@ -1,6 +1,8 @@
 mod agent_test;
 mod debug;
 mod dedupe;
+pub mod doctor;
+pub mod env_file;
 mod exe;
 mod hostname;
 mod knowledge;
@@ -10,7 +12,7 @@ mod locations;
 mod logs;
 mod lsp;
 pub mod observe;
-mod outbox;
+pub mod outbox;
 mod problems;
 mod response_note;
 pub mod routes;
@@ -23,15 +25,18 @@ mod source_git;
 mod source_routes;
 mod startup;
 pub mod state;
-mod streams;
+pub mod streams;
 mod summary;
 mod support_bundle;
 mod system;
 mod tools_routes;
 mod trust;
 mod windows_broker;
+pub mod windows_observation;
 mod windows_observe;
 mod windows_routes;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 use devbox_core::{Db, Hub, Paths, log};
 use state::Services;
@@ -259,8 +264,7 @@ pub fn build_services_for_test(home: &std::path::Path) -> Arc<Services> {
     build_services(paths).expect("build fixture services")
 }
 
-pub async fn run(foreground: bool) -> anyhow::Result<()> {
-    let paths = crate::paths()?;
+pub async fn run(paths: Paths, foreground: bool) -> anyhow::Result<()> {
     let _lease = socket::database_lease(&paths.data_dir)?;
     let socket = socket::Socket::acquire(&paths.socket)?;
     paths.ensure_dirs()?;

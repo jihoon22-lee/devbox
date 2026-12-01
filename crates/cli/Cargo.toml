@@ -11,51 +11,47 @@ name = "devbox"
 path = "src/main.rs"
 
 [dependencies]
-devbox-lsp.workspace = true
-devbox-deps.workspace = true
-sha2.workspace = true
-devbox-secrets.workspace = true
-devbox-api.workspace = true
-devbox-webhooks.workspace = true
-devbox-tools.workspace = true
-devbox-documents.workspace = true
-devbox-notes.workspace = true
-devbox-search.workspace = true
-devbox-activity.workspace = true
-chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
-zeroize.workspace = true
-notify = "8.2"
+devbox-daemon.workspace = true
 devbox-agents.workspace = true
-devbox-runtime.workspace = true
-devbox-observe.workspace = true
-devbox-git.workspace = true
 devbox-core.workspace = true
-devbox-protocol.workspace = true
+devbox-notes.workspace = true
+devbox-observe.workspace = true
 devbox-projects.workspace = true
+devbox-protocol.workspace = true
+devbox-runtime.workspace = true
+devbox-search.workspace = true
+devbox-secrets.workspace = true
 devbox-terminal.workspace = true
-devbox-mux.workspace = true
+aho-corasick.workspace = true
 anyhow.workspace = true
+axum.workspace = true
 bytes.workspace = true
 clap.workspace = true
 futures.workspace = true
+libc.workspace = true
 mimalloc.workspace = true
+nix = { version = "0.30", features = ["signal", "process", "fs"] }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 uuid.workspace = true
-libc.workspace = true
-aho-corasick = "1"
-nix = { version = "0.30", features = ["signal", "process", "fs"] }
-
-axum.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+devbox-activity.workspace = true
+devbox-api.workspace = true
+devbox-documents.workspace = true
+devbox-git.workspace = true
+devbox-lsp.workspace = true
+devbox-webhooks.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

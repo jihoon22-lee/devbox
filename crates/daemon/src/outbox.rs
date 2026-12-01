@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use tokio::sync::{Notify, oneshot};
 use tokio_util::sync::CancellationToken;
 
-pub(super) struct Outgoing {
+pub struct Outgoing {
     pub frame: Frame,
     pub generation: CancellationToken,
     pub flushed: Option<oneshot::Sender<()>>,
@@ -24,7 +24,7 @@ struct Queues {
     closed: bool,
 }
 #[derive(Default)]
-pub(super) struct Outbox {
+pub struct Outbox {
     queue: Mutex<Queues>,
     ready: Notify,
     space: Notify,

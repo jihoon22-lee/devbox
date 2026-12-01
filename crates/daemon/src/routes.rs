@@ -281,7 +281,7 @@ mod tests {
     fn every_declared_method_is_routed() {
         let declared = super::declared();
         let t = tempfile::tempdir().expect("create fixture directory");
-        let s = crate::daemon::build_services_for_test(t.path());
+        let s = crate::build_services_for_test(t.path());
         let r = super::router(s);
         let mut want = declared.methods.clone();
         want.push("debug.echo");

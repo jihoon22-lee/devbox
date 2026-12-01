@@ -36,10 +36,10 @@ async fn source_deps_routes_owned_inventory_and_fake_audit() {
     std::fs::create_dir(&repo).expect("create owned fixture directory");
     std::fs::write(
         repo.join("package-lock.json"),
-        include_bytes!("../../../deps/tests/fixtures/npm.json"),
+        include_bytes!("../../deps/tests/fixtures/npm.json"),
     )
     .expect("write owned fixture");
-    let mut services = crate::daemon::build_services_for_test(home.path());
+    let mut services = crate::build_services_for_test(home.path());
     Arc::get_mut(&mut services)
         .expect("exclusive owned services fixture")
         .deps = DepsService::new(
@@ -53,7 +53,7 @@ async fn source_deps_routes_owned_inventory_and_fake_audit() {
         })
         .await
         .expect("encode owned RPC request");
-    let router = crate::daemon::routes::router(services);
+    let router = crate::routes::router(services);
     let query = ProjectQuery {
         project_id: project.id,
     };
@@ -79,7 +79,7 @@ async fn source_deps_rejects_unregistered_and_external_symlink() {
     let home = tempfile::tempdir().expect("create owned temporary directory");
     let repo = home.path().join("owned");
     std::fs::create_dir(&repo).expect("create owned fixture directory");
-    let services = crate::daemon::build_services_for_test(home.path());
+    let services = crate::build_services_for_test(home.path());
     assert!(reader(&services, "missing").await.is_err());
     let project = services
         .projects
@@ -90,7 +90,7 @@ async fn source_deps_rejects_unregistered_and_external_symlink() {
         .expect("encode owned RPC request");
     std::fs::write(
         home.path().join("outside.json"),
-        include_bytes!("../../../deps/tests/fixtures/npm.json"),
+        include_bytes!("../../deps/tests/fixtures/npm.json"),
     )
     .expect("write owned fixture");
     std::os::unix::fs::symlink(

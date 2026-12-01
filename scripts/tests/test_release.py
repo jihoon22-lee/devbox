@@ -159,7 +159,7 @@ class Release(unittest.TestCase):
         self.assertEqual(workflow.count('contents: write'), 1)
         self.assertIn('fetch-depth: 0', workflow.split('  linux-bin:')[0])
         command = next(line.split('- run: ')[1] for line in workflow.splitlines() if 'cargo test --locked -p devbox-cli' in line)
-        self.assertEqual(command, 'python3 scripts/verify-resources.py -- cargo test --locked -p devbox-cli --lib --release --target x86_64-unknown-linux-musl')
+        self.assertEqual(command, 'python3 scripts/verify-resources.py -- cargo test --locked -p devbox-cli -p devbox-daemon --lib --release --target x86_64-unknown-linux-musl')
         self.assertLess(workflow.index(command), workflow.index('bash scripts/build-linux.sh release'))
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
