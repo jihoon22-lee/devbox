@@ -35,7 +35,9 @@ impl ObserveService {
     /// Serialize metadata resolution, scanning and validation using
     /// problem_refresh_lock; a changed durable attempt discards the batch.
     pub async fn read_problem_batch(&self, run: &ProblemRun) -> R<ProblemBatch> {
-        if let Some(stamp) = stamp(&run.path).await
+        let tracked = self.has_problem_source(&run.run_id);
+        if tracked
+            && let Some(stamp) = stamp(&run.path).await
             && self
                 .problems
                 .completed
@@ -48,7 +50,9 @@ impl ObserveService {
         }
         self.problems.completed.lock().await.remove(&run.run_id);
         let mut readers = self.problems.readers.lock().await;
-        let previous = readers.remove(&run.run_id).filter(|r| r.run == *run);
+        let previous = readers
+            .remove(&run.run_id)
+            .filter(|r| tracked && r.run == *run);
         let mut reader = if let Some(reader) = previous {
             reader
         } else {
@@ -154,11 +158,33 @@ impl ObserveService {
         self.problems.readers.lock().await.remove(id);
         self.problems.completed.lock().await.remove(id);
     }
+    pub async fn discard_problem_project(&self, project: &str) {
+        self.problems
+            .readers
+            .lock()
+            .await
+            .retain(|_, r| r.run.project_id != project);
+        self.problems
+            .completed
+            .lock()
+            .await
+            .retain(|_, (r, _)| r.project_id != project);
+    }
     pub fn start_problem_watch(&self, task: impl Future<Output = ()> + Send + 'static) -> bool {
+        struct WatchingGuard(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for WatchingGuard {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
         if self.problems.watching.swap(true, Ordering::AcqRel) {
             return false;
         }
-        self.tasks.spawn(task);
+        let guard = WatchingGuard(self.problems.watching.clone());
+        self.tasks.spawn(async move {
+            let _guard = guard;
+            task.await;
+        });
         true
     }
     pub async fn problem_wake(&self) {
