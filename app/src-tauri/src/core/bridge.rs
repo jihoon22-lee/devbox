@@ -108,6 +108,33 @@ mod tests {
         ));
         assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
     }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn large_stderr_uses_rolling_tail_without_aborting_bridge() {
+        let mut c = tokio::process::Command::new("sh");
+        c.args([
+            "-c",
+            "printf 'DEVBOX-BRIDGE/1\\n'; head -c 1100000 /dev/zero | tr '\\0' x >&2; printf 'FINAL-ERR' >&2; exit 1",
+        ]);
+        let mut child = c
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (_tx, rx) = tokio::sync::mpsc::channel(2);
+        let (events, mut incoming) = tokio::sync::mpsc::channel(4);
+        let err = tokio::time::timeout(
+            Duration::from_secs(5),
+            drive(&mut child, rx, events, CancellationToken::new()),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert!(matches!(incoming.recv().await, Some(Event::Ready)));
+        assert!(!matches!(err, ShellError::OutputLimit));
+        assert!(err.to_string().contains("FINAL-ERR"), "{err}");
+    }
 }
 
 use super::process::ShellError;
@@ -224,7 +251,7 @@ pub async fn drive(
             .stderr
             .take()
             .ok_or_else(|| ShellError::Invalid("stderr 없음".into()))?;
-        let stderr_task = super::process::read_bounded(stderr);
+        let stderr_task = super::process::read_tail(stderr, 64 * 1024);
         tokio::pin!(stderr_task);
         let transfer = async {
             handshake(&mut stdout).await?;

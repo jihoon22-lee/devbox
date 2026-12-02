@@ -56,15 +56,27 @@ pub(crate) fn disable_browser_accelerators_and_show(
                 .and_then(|settings| settings.cast::<ICoreWebView2Settings3>())
                 .and_then(|settings| settings.SetAreBrowserAcceleratorKeysEnabled(false))
         };
+        let is_main = ready_window.label() == "main";
         if let Err(error) = result {
-            eprintln!("Cannot disable WebView2 browser accelerators: {error}");
-            ready_window.app_handle().exit(1);
+            eprintln!(
+                "Cannot disable WebView2 browser accelerators ({}): {error}",
+                ready_window.label()
+            );
+            if is_main {
+                ready_window.app_handle().exit(1);
+            } else {
+                let _ = ready_window.destroy();
+            }
             return;
         }
         if reveal {
             if let Err(error) = ready_window.show() {
-                eprintln!("Cannot show main window: {error}");
-                ready_window.app_handle().exit(1);
+                eprintln!("Cannot show window ({}): {error}", ready_window.label());
+                if is_main {
+                    ready_window.app_handle().exit(1);
+                } else {
+                    let _ = ready_window.destroy();
+                }
                 return;
             }
             let minimized = ready_window.is_minimized().unwrap_or(false);

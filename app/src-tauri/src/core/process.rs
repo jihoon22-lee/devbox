@@ -146,6 +146,22 @@ mod tests {
         assert_eq!(first_line(b"\nkept\n"), b"");
         assert_eq!(first_line(b""), b"");
     }
+    #[tokio::test]
+    async fn run_tail_keeps_newest_bytes_past_one_mib_without_output_limit() {
+        let out = run_tail(
+            command("head -c 1100000 /dev/zero | tr '\\0' a; printf 'TAIL-MARKER\\n'"),
+            Duration::from_secs(3),
+            CancellationToken::new(),
+            64 * 1024,
+        )
+        .await
+        .expect("run_tail should not fail with OutputLimit");
+        assert_eq!(out.stdout.len(), 64 * 1024);
+        assert!(out.stdout.ends_with(b"TAIL-MARKER\n"));
+        assert!(read_tail(&b"discarded"[..], 0).await.unwrap().is_empty());
+        assert_eq!(read_tail(&b"abcdef"[..], 4).await.unwrap(), b"cdef");
+        assert_eq!(read_tail(&b"abcd"[..], 4).await.unwrap(), b"abcd");
+    }
 }
 
 use std::{
@@ -154,7 +170,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
-    process::{ChildStdin, ChildStdout, Command},
+    process::{ChildStderr, ChildStdin, ChildStdout, Command},
 };
 use tokio_util::sync::CancellationToken;
 #[derive(Debug, thiserror::Error)]
@@ -193,6 +209,51 @@ pub async fn read_bounded(mut reader: impl AsyncRead + Unpin) -> Result<Vec<u8>,
         }
         bytes.extend_from_slice(&buf[..n]);
     }
+}
+/// Drains `reader` to EOF while retaining at most the newest `max_bytes` bytes.
+pub async fn read_tail(
+    mut reader: impl AsyncRead + Unpin,
+    max_bytes: usize,
+) -> Result<Vec<u8>, ShellError> {
+    let mut ring = std::collections::VecDeque::with_capacity(max_bytes.min(64 * 1024));
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = reader.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(ring.into_iter().collect());
+        }
+        if max_bytes == 0 {
+            continue;
+        }
+        if n >= max_bytes {
+            ring.clear();
+            ring.extend(&buf[n - max_bytes..n]);
+        } else {
+            let overflow = (ring.len() + n).saturating_sub(max_bytes);
+            ring.drain(..overflow);
+            ring.extend(&buf[..n]);
+        }
+    }
+}
+/// Runs a command with rolling tail capture on both stdout and stderr so large log outputs
+/// never abort with `OutputLimit`.
+pub async fn run_tail(
+    command: Command,
+    deadline: Duration,
+    cancel: CancellationToken,
+    max_bytes: usize,
+) -> Result<Output, ShellError> {
+    drive_with_stderr(
+        command,
+        deadline,
+        cancel,
+        move |stdin, stdout| async move {
+            drop(stdin);
+            read_tail(stdout, max_bytes).await
+        },
+        move |stderr| read_tail(stderr, max_bytes),
+    )
+    .await
 }
 /// All pipes are driven concurrently. Cancellation drops pipe futures, kills and reaps the child.
 pub async fn run(
@@ -271,7 +332,7 @@ pub fn first_line(bytes: &[u8]) -> &[u8] {
 }
 /// `exchange` owns stdin and stdout and returns the collected stdout.
 async fn drive<E, F>(
-    mut command: Command,
+    command: Command,
     deadline: Duration,
     cancel: CancellationToken,
     exchange: E,
@@ -279,6 +340,21 @@ async fn drive<E, F>(
 where
     E: FnOnce(ChildStdin, ChildStdout) -> F,
     F: Future<Output = Result<Vec<u8>, ShellError>>,
+{
+    drive_with_stderr(command, deadline, cancel, exchange, read_bounded).await
+}
+async fn drive_with_stderr<E, F, S, SF>(
+    mut command: Command,
+    deadline: Duration,
+    cancel: CancellationToken,
+    exchange: E,
+    read_err: S,
+) -> Result<Output, ShellError>
+where
+    E: FnOnce(ChildStdin, ChildStdout) -> F,
+    F: Future<Output = Result<Vec<u8>, ShellError>>,
+    S: FnOnce(ChildStderr) -> SF,
+    SF: Future<Output = Result<Vec<u8>, ShellError>>,
 {
     if cancel.is_cancelled() {
         return Err(ShellError::Cancelled);
@@ -313,7 +389,7 @@ where
             .ok_or_else(|| ShellError::Invalid("stderr 없음".into()))?;
         let wait = async { Ok::<_, ShellError>(child.wait().await?) };
         let (stdout, stderr, status) =
-            tokio::try_join!(exchange(stdin, stdout), read_bounded(stderr), wait)?;
+            tokio::try_join!(exchange(stdin, stdout), read_err(stderr), wait)?;
         Ok::<_, ShellError>(Output {
             status,
             stdout,
