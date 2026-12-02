@@ -66,4 +66,4 @@ GitHub 비공개 취약점 신고(Private vulnerability reporting)를 쓴다. �
 ## WSL 쪽 연결
 
 - 앱(`wsl.exe`로 실행한 `devbox bridge`를 거쳐)·CLI·MCP는 WSL 쪽 devbox의 Unix 소켓으로 연결한다. 소켓은 사용자 전용(`SocketMode=0600`)이다.
-- 에이전트 작업은 로그인 셸 환경 가운데 허용 목록에 있는 변수만 받는다(`crates/cli/src/setup.rs`의 `ALLOWED`).
+- 에이전트 작업은 로그인 셸 환경 가운데 허용 목록에 있는 변수만 받는다(`crates/daemon/src/env_file.rs`의 `ALLOWED`).

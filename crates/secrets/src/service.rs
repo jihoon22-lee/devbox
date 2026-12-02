@@ -362,8 +362,14 @@ impl SecretsService {
     }
     /// Blocking. Holds the shared config lock (`activity.set_rules` takes it too).
     fn save_name(config_dir: &std::path::Path, name: &str) -> R<()> {
-        use std::io::Write;
+        use std::io::{Read, Write};
         use std::os::unix::fs::OpenOptionsExt;
+        const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+        if std::fs::symlink_metadata(config_dir)
+            .is_ok_and(|m| m.file_type().is_symlink() || !m.is_dir())
+        {
+            return Err(SecretsError::Unavailable.into());
+        }
         std::fs::create_dir_all(config_dir).internal("create config directory")?;
         let _lock = lock_config(config_dir).map_err(|_| SecretsError::Unavailable)?;
         let path = config_dir.join("config.toml");
@@ -371,15 +377,27 @@ impl SecretsService {
         let invalid = || SecretsError::ConfigInvalid {
             file: path.display().to_string(),
         };
-        if std::fs::symlink_metadata(&path)
-            .is_ok_and(|m| !m.is_file() || m.file_type().is_symlink())
+        let text = match std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&path)
         {
-            return Err(invalid().into());
-        }
-        let text = match std::fs::read_to_string(&path) {
-            Ok(s) => s,
+            Ok(file) => {
+                let meta = file.metadata().map_err(|_| SecretsError::Unavailable)?;
+                if !meta.is_file() || meta.len() > MAX_CONFIG_BYTES {
+                    return Err(invalid().into());
+                }
+                let mut buf = Vec::new();
+                file.take(MAX_CONFIG_BYTES + 1)
+                    .read_to_end(&mut buf)
+                    .map_err(|_| SecretsError::Unavailable)?;
+                if buf.len() as u64 > MAX_CONFIG_BYTES {
+                    return Err(invalid().into());
+                }
+                String::from_utf8(buf).map_err(|_| invalid())?
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return Err(invalid().into()),
+            Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err(invalid().into()),
             Err(_) => return Err(SecretsError::Unavailable.into()),
         };
         let mut document = text
@@ -404,7 +422,8 @@ impl SecretsService {
             return Ok(());
         }
         names.push(name);
-        let temp = path.with_extension(format!("secret-names-{}", std::process::id()));
+        let nonce = data_encoding::HEXLOWER.encode(&crypto::Key::random().bytes()[..16]);
+        let temp = path.with_extension(format!("secret-names-{}-{nonce}", std::process::id()));
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)

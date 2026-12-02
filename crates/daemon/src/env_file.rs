@@ -123,6 +123,36 @@ pub fn safe_dir(path: &Path) -> std::io::Result<()> {
     }
 }
 
+const MAX_ENV_BYTES: u64 = 256 * 1024;
+
+fn read_existing(path: &Path) -> std::io::Result<Option<(std::fs::Metadata, Vec<u8>)>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => {
+            let m = file.metadata()?;
+            if !m.is_file() || m.len() > MAX_ENV_BYTES {
+                return Err(std::io::Error::other("refusing foreign file or symlink"));
+            }
+            let mut existing = Vec::new();
+            file.take(MAX_ENV_BYTES + 1).read_to_end(&mut existing)?;
+            if existing.len() as u64 > MAX_ENV_BYTES {
+                return Err(std::io::Error::other("refusing foreign file or symlink"));
+            }
+            Ok(Some((m, existing)))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            Err(std::io::Error::other("refusing foreign file or symlink"))
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Publishes `body` as a private file and returns whether it changed. A private file that
 /// already holds exactly `body` is left as it is.
 pub fn publish(path: &Path, body: &str, managed: bool) -> std::io::Result<bool> {
@@ -131,23 +161,13 @@ pub fn publish(path: &Path, body: &str, managed: bool) -> std::io::Result<bool> 
         path.parent()
             .ok_or_else(|| std::io::Error::other("missing parent"))?,
     )?;
-    match std::fs::symlink_metadata(path) {
-        Ok(m) => {
-            if !m.is_file()
-                || m.file_type().is_symlink()
-                || (managed && !std::fs::read_to_string(path)?.starts_with(MARKER))
-            {
-                return Err(std::io::Error::other("refusing foreign file or symlink"));
-            }
-            if m.permissions().mode() & 0o777 == 0o600
-                && m.len() == body.len() as u64
-                && std::fs::read(path)? == body.as_bytes()
-            {
-                return Ok(false);
-            }
+    if let Some((m, existing)) = read_existing(path)? {
+        if managed && !existing.starts_with(MARKER.as_bytes()) {
+            return Err(std::io::Error::other("refusing foreign file or symlink"));
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
+        if m.permissions().mode() & 0o777 == 0o600 && existing == body.as_bytes() {
+            return Ok(false);
+        }
     }
     let temp = path.with_file_name(format!(".devbox-{}", uuid::Uuid::new_v4()));
     let mut file = std::fs::OpenOptions::new()
@@ -191,8 +211,12 @@ pub async fn refresh_env_changes(
     paths: &devbox_core::Paths,
     runner: &impl Runner,
 ) -> Result<Vec<(String, Option<String>)>, String> {
-    // A missing or unreadable old file means every captured key is new.
-    let before = std::fs::read_to_string(paths.instance_config_dir.join("env")).unwrap_or_default();
+    // A missing or unreadable old file means every captured key is new; never follow symlinks or read unboundedly.
+    let before = read_existing(&paths.instance_config_dir.join("env"))
+        .ok()
+        .flatten()
+        .and_then(|(_, bytes)| String::from_utf8(bytes).ok())
+        .unwrap_or_default();
     let (after, _) = refresh_with(paths, runner).await?;
     Ok(env_changes(&before, &after))
 }

@@ -216,6 +216,22 @@ impl Tmux {
         }
         Ok(format!("={name}:"))
     }
+    /// tmux splits argv commands at any argument ending with an unescaped `;`.
+    /// Escaping a trailing `;` as `\;` preserves literal trailing semicolons without command splitting.
+    fn escape_arg(arg: &str) -> String {
+        if let Some(prefix) = arg.strip_suffix(';') {
+            format!("{prefix}\\;")
+        } else {
+            arg.to_owned()
+        }
+    }
+    fn valid_env_key(key: &str) -> bool {
+        let mut bytes = key.bytes();
+        bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    }
     pub async fn new_session(
         &self,
         name: &str,
@@ -230,17 +246,24 @@ impl Tmux {
             "-s".into(),
             name.into(),
             "-c".into(),
-            cwd.to_string_lossy().into_owned(),
+            Self::escape_arg(&cwd.to_string_lossy()),
             "-x".into(),
             "200".into(),
             "-y".into(),
             "50".into(),
         ];
         for (key, value) in env {
-            args.extend(["-e".into(), format!("{key}={value}")]);
+            if !Self::valid_env_key(key) || value.contains('\0') {
+                return Err(TmuxError::Failed {
+                    operation: "new-session".into(),
+                    stderr: "invalid environment variable".into(),
+                });
+            }
+            args.extend(["-e".into(), Self::escape_arg(&format!("{key}={value}"))]);
         }
         if let Some(command) = command {
-            args.push(command.into());
+            args.push("--".into());
+            args.push(Self::escape_arg(command));
         }
         self.create_command(&args.iter().map(String::as_str).collect::<Vec<_>>())
             .await
@@ -443,141 +466,5 @@ impl Tmux {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    /// An owned server on its own socket; killed and its socket file removed even on failure.
-    struct Owned {
-        tmux: Tmux,
-        home: tempfile::TempDir,
-    }
-    impl Owned {
-        fn new() -> Self {
-            let home = tempfile::tempdir().expect("fixture directory");
-            let conf = home.path().join("tmux.conf");
-            std::fs::write(&conf, crate::TMUX_CONF).expect("fixture config");
-            let socket = format!("devbox-test-{}", uuid::Uuid::new_v4().simple());
-            Self {
-                tmux: Tmux::with(socket, conf),
-                home,
-            }
-        }
-        /// A session whose shell writes what it sees of the variable, now and every 50 ms.
-        async fn session(&self, name: &str) {
-            let file = self.home.path().join(name);
-            let record = format!(
-                "while :; do printf '%s' \"${{DEVBOX_S76_FIXTURE-unset}}\" > {0}.tmp && mv {0}.tmp {0}; sleep 0.05; done",
-                devbox_core::sh_quote(&file.to_string_lossy())
-            );
-            self.tmux
-                .new_session(name, self.home.path(), Some(&record), &[])
-                .await
-                .expect("owned fixture session");
-        }
-        async fn seen(&self, name: &str) -> String {
-            let file = self.home.path().join(name);
-            tokio::time::timeout(Duration::from_secs(5), async {
-                loop {
-                    if let Ok(text) = std::fs::read_to_string(&file) {
-                        return text;
-                    }
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-            })
-            .await
-            .expect("owned session wrote its environment")
-        }
-    }
-    impl Drop for Owned {
-        fn drop(&mut self) {
-            let socket = std::process::Command::new("tmux")
-                .args([
-                    "-L",
-                    self.tmux.socket(),
-                    "display-message",
-                    "-p",
-                    "#{socket_path}",
-                ])
-                .env_remove("TMUX")
-                .env_remove("TMUX_TMPDIR")
-                .output()
-                .ok()
-                .and_then(|out| String::from_utf8(out.stdout).ok())
-                .map(|path| path.trim().to_owned());
-            let _ = std::process::Command::new("tmux")
-                .args(["-L", self.tmux.socket(), "kill-server"])
-                .env_remove("TMUX")
-                .env_remove("TMUX_TMPDIR")
-                .status();
-            // tmux leaves the socket file behind; this test created it.
-            if let Some(socket) = socket.filter(|path| path.ends_with(self.tmux.socket())) {
-                let _ = std::fs::remove_file(socket);
-            }
-        }
-    }
-    #[tokio::test]
-    async fn set_global_env_reaches_new_sessions_only() {
-        let owned = Owned::new();
-        owned
-            .tmux
-            .start_direct()
-            .await
-            .expect("start owned fixture server");
-        owned.session("before").await;
-        assert_eq!(owned.seen("before").await, "unset");
-        // A trailing `;` would end a tmux command; quotes and spaces are plain text.
-        let value = "/new bin:it's \"quoted\";";
-        owned
-            .tmux
-            .set_global_env("DEVBOX_S76_FIXTURE", Some(value))
-            .await
-            .expect("set owned global variable");
-        owned.session("after").await;
-        assert_eq!(owned.seen("after").await, value);
-        // The pane that was already running keeps the environment it started with.
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!(owned.seen("before").await, "unset");
-        owned
-            .tmux
-            .set_global_env("DEVBOX_S76_FIXTURE", None)
-            .await
-            .expect("unset owned global variable");
-        owned.session("removed").await;
-        assert_eq!(owned.seen("removed").await, "unset");
-        assert_eq!(owned.seen("after").await, value);
-    }
-    #[tokio::test]
-    async fn managed_server_readiness_waits_for_the_socket_without_spawning_a_second_server() {
-        let home = tempfile::tempdir().expect("fixture directory");
-        let conf = home.path().join("tmux.conf");
-        std::fs::write(&conf, crate::TMUX_CONF).expect("fixture config");
-        let tmux = Tmux::with(
-            format!("devbox-test-{}", uuid::Uuid::new_v4().simple()),
-            conf,
-        );
-        let delayed = tmux.clone();
-        let start = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            delayed.start_direct().await
-        });
-        let ready = tmux.wait_ready(Duration::from_secs(2)).await;
-        let started = start.await.expect("fixture startup");
-        tmux.kill_server().await;
-        started.expect("start owned fixture server");
-        ready.expect("wait for managed server readiness");
-    }
-    #[tokio::test]
-    async fn managed_server_readiness_timeout_does_not_start_an_unmanaged_server() {
-        let home = tempfile::tempdir().expect("fixture directory");
-        let conf = home.path().join("tmux.conf");
-        std::fs::write(&conf, crate::TMUX_CONF).expect("fixture config");
-        let tmux = Tmux::with(
-            format!("devbox-test-{}", uuid::Uuid::new_v4().simple()),
-            conf,
-        );
-        assert!(matches!(
-            tmux.wait_ready(Duration::from_millis(30)).await,
-            Err(TmuxError::Timeout)
-        ));
-        assert!(tmux.list().await.expect("no unmanaged server").is_empty());
-    }
-}
+#[path = "tmux_tests.rs"]
+mod tests;

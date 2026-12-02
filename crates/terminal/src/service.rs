@@ -192,6 +192,14 @@ impl TerminalService {
             .or_else(|| project.map(|p| PathBuf::from(p.path)))
             .unwrap_or_else(|| self.paths.home.clone());
         let cwd = canonical_cwd(cwd).await?;
+        if let Some(name) = &params.attach_zellij
+            && (name.is_empty()
+                || name.starts_with('-')
+                || name.len() > 256
+                || name.chars().any(char::is_control))
+        {
+            return Err(TerminalError::CommandInvalid.into());
+        }
         let title = params.title.unwrap_or_else(|| match &params.attach_zellij {
             Some(name) => format!("zellij: {name}"),
             None => Path::new(&cwd)
@@ -202,7 +210,7 @@ impl TerminalService {
         });
         let command = params
             .attach_zellij
-            .map(|name| format!("zellij attach {}", sh_quote(&name)))
+            .map(|name| format!("zellij attach -- {}", sh_quote(&name)))
             .unwrap_or_else(|| params.command.unwrap_or_else(|| "bash -l".into()));
         self.create_internal(
             SessionKind::Shell,

@@ -236,7 +236,21 @@ pub(crate) async fn export(db: &Db, dir: &Path, p: ExportQuery) -> R<Exported> {
     ));
     let (dir, target) = (dir.to_path_buf(), path.clone());
     tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        if std::fs::symlink_metadata(&dir)
+            .is_ok_and(|meta| meta.file_type().is_symlink() || !meta.is_dir())
+        {
+            return Err(std::io::Error::other(
+                "export directory is not a real directory",
+            ));
+        }
         std::fs::create_dir_all(&dir)?;
+        if std::fs::symlink_metadata(&target)
+            .is_ok_and(|meta| meta.file_type().is_symlink() || !meta.is_file())
+        {
+            return Err(std::io::Error::other(
+                "refusing symlink or non-file export target",
+            ));
+        }
         let temp = dir.join(format!(
             ".activity-export-{}",
             uuid::Uuid::new_v4().simple()
@@ -249,7 +263,8 @@ pub(crate) async fn export(db: &Db, dir: &Path, p: ExportQuery) -> R<Exported> {
                 .open(&temp)?;
             file.write_all(text.as_bytes())?;
             file.sync_all()?;
-            std::fs::rename(&temp, &target)
+            std::fs::rename(&temp, &target)?;
+            std::fs::File::open(&dir).and_then(|d| d.sync_all())
         })();
         if result.is_err() {
             let _ = std::fs::remove_file(&temp);
