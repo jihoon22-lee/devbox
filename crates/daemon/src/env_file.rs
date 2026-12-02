@@ -21,6 +21,14 @@ const ALLOWED: &[&str] = &[
     "TZ",
 ];
 
+fn is_allowed_key(key: &str) -> bool {
+    !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        && (ALLOWED.contains(&key) || key.starts_with("LC_"))
+}
+
 pub fn capture_env(raw: &[u8]) -> String {
     let mut entries = std::collections::BTreeMap::new();
     for entry in raw.split(|b| *b == 0) {
@@ -30,12 +38,7 @@ pub fn capture_env(raw: &[u8]) -> String {
         let Some((k, v)) = entry.split_once('=') else {
             continue;
         };
-        if !k
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-            || !(ALLOWED.contains(&k) || k.starts_with("LC_"))
-            || v.chars().any(char::is_control)
-        {
+        if !is_allowed_key(k) || v.chars().any(char::is_control) {
             continue;
         }
         entries.insert(k, v);
@@ -46,13 +49,15 @@ pub fn capture_env(raw: &[u8]) -> String {
         .collect()
 }
 
-/// Decode the quoted subset emitted by capture_env without shell expansion.
+/// Decode systemd EnvironmentFile= values (double-quoted, single-quoted, or unquoted) without shell expansion.
 pub fn env_path(text: &str) -> Option<String> {
     let value = text
         .lines()
+        .map(str::trim_start)
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(';'))
         .filter_map(|l| l.strip_prefix("PATH="))
         .next_back()?;
-    let out = unquote(value)?;
+    let out = decode_value(value)?;
     if !out
         .split(':')
         .any(|s| !s.is_empty() && Path::new(s).is_absolute())
@@ -62,33 +67,68 @@ pub fn env_path(text: &str) -> Option<String> {
     Some(out)
 }
 
-fn unquote(value: &str) -> Option<String> {
-    let quoted = value.strip_prefix('"')?.strip_suffix('"')?;
-    let mut out = String::new();
-    let mut chars = quoted.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => {
-                let n = chars.next()?;
-                if !matches!(n, '\\' | '"' | '$' | '`') {
-                    out.push('\\');
+fn decode_value(value: &str) -> Option<String> {
+    let value = value
+        .strip_suffix('\r')
+        .unwrap_or(value)
+        .trim_matches(|c| matches!(c, ' ' | '\t'));
+    if value.starts_with('"') {
+        let quoted = value.strip_prefix('"')?.strip_suffix('"')?;
+        let mut out = String::new();
+        let mut chars = quoted.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => {
+                    let n = chars.next()?;
+                    if !matches!(n, '\\' | '"' | '$' | '`') {
+                        out.push('\\');
+                    }
+                    out.push(n);
                 }
-                out.push(n);
+                '"' => return None,
+                _ => out.push(c),
             }
-            '"' => return None,
-            _ => out.push(c),
         }
+        return (!out.chars().any(char::is_control)).then_some(out);
     }
-    (!out.chars().any(char::is_control)).then_some(out)
+    if value.starts_with('\'') {
+        let quoted = value.strip_prefix('\'')?.strip_suffix('\'')?;
+        if quoted.contains('\'') || quoted.chars().any(char::is_control) {
+            return None;
+        }
+        return Some(quoted.to_owned());
+    }
+    if value.contains('"') || value.contains('\'') || value.chars().any(char::is_control) {
+        return None;
+    }
+    Some(value.to_owned())
 }
 
-/// The allowlisted variables of an env file, decoded; the last line for a key wins.
+/// The allowlisted variables of an env file, decoded; the last line for a key wins
+/// (and an invalid later line clears any earlier value for that key).
 pub fn env_entries(text: &str) -> std::collections::BTreeMap<&str, String> {
-    text.lines()
-        .filter_map(|line| line.split_once('='))
-        .filter(|(key, _)| ALLOWED.contains(key) || key.starts_with("LC_"))
-        .filter_map(|(key, value)| Some((key, unquote(value)?)))
-        .collect()
+    let mut entries = std::collections::BTreeMap::new();
+    for line in text
+        .lines()
+        .map(str::trim_start)
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(';'))
+    {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if !is_allowed_key(key) {
+            continue;
+        }
+        match decode_value(value) {
+            Some(decoded) => {
+                entries.insert(key, decoded);
+            }
+            None => {
+                entries.remove(key);
+            }
+        }
+    }
+    entries
 }
 
 /// What changed between two env files: a new value to set, or `None` for a removed key.
@@ -249,5 +289,32 @@ mod tests {
         assert!(!text.contains("evil"));
         assert!(!text.contains("secret"));
         assert!(env_path("PATH=\"\"").is_none());
+    }
+
+    #[test]
+    fn decodes_unquoted_and_single_quoted_environment_file_values() {
+        assert_eq!(
+            env_path("# comment\nPATH=/usr/local/bin:/usr/bin\n").as_deref(),
+            Some("/usr/local/bin:/usr/bin")
+        );
+        assert_eq!(
+            env_path("PATH='/usr/bin:/bin'\r\n").as_deref(),
+            Some("/usr/bin:/bin")
+        );
+        let entries = env_entries("# comment\n; alt\nPATH=/usr/bin\nLANG='en_US.UTF-8'\nTZ=UTC\n");
+        assert_eq!(entries.get("PATH").map(String::as_str), Some("/usr/bin"));
+        assert_eq!(entries.get("LANG").map(String::as_str), Some("en_US.UTF-8"));
+        assert_eq!(entries.get("TZ").map(String::as_str), Some("UTC"));
+        assert_eq!(
+            env_path("PATH= \"/usr/bin\" \n").as_deref(),
+            Some("/usr/bin")
+        );
+        let overridden = env_entries("LANG=\"C\"\nLANG=\"bad\"trailing\nLC_-u=bad\n");
+        assert!(!overridden.contains_key("LANG"));
+        assert!(overridden.is_empty());
+        assert!(env_path("PATH=\"/bin\"trailing").is_none());
+        assert!(env_path("PATH='/bin'trailing").is_none());
+        assert!(env_path("PATH=/bin\"bad").is_none());
+        assert!(env_path("PATH=/bin\x07").is_none());
     }
 }

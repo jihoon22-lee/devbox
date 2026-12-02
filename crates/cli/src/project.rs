@@ -48,19 +48,36 @@ pub async fn list(json: bool) -> anyhow::Result<()> {
 }
 
 /// Registers each path and writes one line for it: a result on stdout, a failure on stderr. A
-/// registered path is skipped; a failed one does not stop the rest, and makes the command fail
-/// at the end.
+/// registered path is skipped; a failed one does not stop the rest, unless the daemon connection
+/// drops, and makes the command fail at the end.
 pub async fn add(paths: Vec<PathBuf>) -> anyhow::Result<()> {
     let client = connect().await?;
     let cwd = std::env::current_dir().ok();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
     let mut failed = 0_usize;
-    for path in paths {
-        match add_one(&client, cwd.as_deref(), &path).await {
+    let total = paths.len();
+    for (idx, path) in paths.into_iter().enumerate() {
+        match add_one(&client, cwd.as_deref(), home.as_deref(), &path).await {
             Ok(Added::New(path)) => println!("등록됨: {}", shown(&path)),
             Ok(Added::Registered(path)) => println!("이미 등록됨: {}", shown(&path)),
-            Err(reason) => {
+            Err(AddFailure {
+                message,
+                connection_lost,
+            }) => {
                 failed += 1;
-                eprintln!("실패: {}: {reason}", shown(&path.display().to_string()));
+                eprintln!("실패: {}: {message}", shown(&path.display().to_string()));
+                if connection_lost {
+                    let skipped = total.saturating_sub(idx + 1);
+                    if skipped > 0 {
+                        failed += skipped;
+                        eprintln!(
+                            "중단: 데몬 연결이 끊겨 남은 {skipped}개 경로는 처리하지 않았습니다."
+                        );
+                    }
+                    break;
+                }
             }
         }
     }
@@ -76,17 +93,46 @@ enum Added {
     Registered(String),
 }
 
+struct AddFailure {
+    message: String,
+    connection_lost: bool,
+}
+
+fn expand_tilde(path: &Path, home: Option<&Path>) -> PathBuf {
+    if let Some(home) = home {
+        if path == Path::new("~") {
+            return home.to_path_buf();
+        }
+        if let Ok(rest) = path.strip_prefix("~") {
+            return home.join(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
 /// The error is the line's cause and next step.
-async fn add_one(client: &Client, cwd: Option<&Path>, path: &Path) -> Result<Added, String> {
-    let absolute = match (path.is_absolute(), cwd) {
-        (true, _) => path.to_owned(),
-        (false, Some(cwd)) => cwd.join(path),
+async fn add_one(
+    client: &Client,
+    cwd: Option<&Path>,
+    home: Option<&Path>,
+    path: &Path,
+) -> Result<Added, AddFailure> {
+    let expanded = expand_tilde(path, home);
+    let absolute = match (expanded.is_absolute(), cwd) {
+        (true, _) => expanded,
+        (false, Some(cwd)) => cwd.join(&expanded),
         (false, None) => {
-            return Err("현재 폴더를 읽을 수 없습니다. 절대 경로로 넣으세요.".into());
+            return Err(AddFailure {
+                message: "현재 폴더를 읽을 수 없습니다. 절대 경로로 넣으세요.".into(),
+                connection_lost: false,
+            });
         }
     };
     let Some(text) = absolute.to_str() else {
-        return Err("경로가 UTF-8 글자가 아닙니다. 폴더 이름을 바꾼 뒤 다시 실행하세요.".into());
+        return Err(AddFailure {
+            message: "경로가 UTF-8 글자가 아닙니다. 폴더 이름을 바꾼 뒤 다시 실행하세요.".into(),
+            connection_lost: false,
+        });
     };
     match client
         .call::<ProjectsAdd>(&AddProject { path: text.into() })
@@ -104,10 +150,13 @@ async fn add_one(client: &Client, cwd: Option<&Path>, path: &Path) -> Result<Add
             Ok(Added::Registered(registered))
         }
         // The request was sent: the daemon may have registered the folder.
-        Err(error) => Err(reason(
-            &error,
-            "데몬 연결이 끊겨 결과를 확인하지 못했습니다. devbox project list로 확인한 뒤 다시 실행하세요.",
-        )),
+        Err(error) => Err(AddFailure {
+            connection_lost: matches!(error, ClientError::ConnectionLost),
+            message: reason(
+                &error,
+                "데몬 연결이 끊겨 결과를 확인하지 못했습니다. devbox project list로 확인한 뒤 다시 실행하세요.",
+            ),
+        }),
     }
 }
 
@@ -199,5 +248,27 @@ mod tests {
             shown("a\u{1b}[31mb\nc\td\re\u{7}\u{9b}"),
             "a\\u{1b}[31mb\\nc\\td\\re\\u{7}\\u{9b}"
         );
+    }
+
+    #[test]
+    fn expand_tilde_handles_quoted_home_paths_without_touching_other_users() {
+        let home = Path::new("/home/u");
+        assert_eq!(
+            expand_tilde(Path::new("~"), Some(home)),
+            Path::new("/home/u")
+        );
+        assert_eq!(
+            expand_tilde(Path::new("~/projects/app"), Some(home)),
+            Path::new("/home/u/projects/app")
+        );
+        assert_eq!(
+            expand_tilde(Path::new("~other/app"), Some(home)),
+            Path::new("~other/app")
+        );
+        assert_eq!(
+            expand_tilde(Path::new("rel/app"), Some(home)),
+            Path::new("rel/app")
+        );
+        assert_eq!(expand_tilde(Path::new("~/app"), None), Path::new("~/app"));
     }
 }

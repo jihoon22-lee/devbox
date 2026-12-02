@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 struct Fake {
     available: bool,
     env_path_valid: bool,
+    tmux_ver: Option<String>,
+    tmux_pkg: Option<String>,
     agents: Vec<(AgentTool, AgentCommand)>,
     /// Questions that would start an interactive shell or an agent CLI on a real system.
     agent_lookups: AtomicUsize,
@@ -27,7 +29,12 @@ impl Probe for Fake {
         Ok("Linger=no".into())
     }
     fn tmux_version(&self) -> Probed<Option<String>> {
-        Ok(Some("tmux 3.3a".into()))
+        Ok(Some(
+            self.tmux_ver.clone().unwrap_or_else(|| "tmux 3.3a".into()),
+        ))
+    }
+    fn tmux_package_version(&self) -> Option<String> {
+        self.tmux_pkg.clone()
     }
     fn inotify_instances(&self) -> Probed<String> {
         Ok("1024".into())
@@ -346,4 +353,44 @@ fn the_startup_check_leaves_out_only_the_rows_that_look_up_an_agent_cli() {
             .iter()
             .any(|(_, status, ..)| *status == Status::Fail)
     );
+}
+
+#[test]
+fn doctor_warns_on_ubuntu_tmux_lp_2169164_outside_launch_scope() {
+    for (running, pkg, affected) in [
+        ("tmux 3.2a", "3.2a-4ubuntu0.2", true),
+        ("tmux 3.2a", "3.2a-4ubuntu0.2+esm1", true),
+        ("tmux 3.2a", "3.2a-4ubuntu0.3", false),
+        ("tmux 3.4", "3.4-1ubuntu0.1", true),
+        ("tmux 3.4", "3.4-1ubuntu0.1~22.04.1", true),
+        ("tmux 3.4", "3.4-1ubuntu0~22.04.1", true),
+        ("tmux 3.4", "3.4-1build1", true),
+        ("tmux 3.4", "1:3.4-1ubuntu0.1", true),
+        ("tmux 3.4", "bad:3.4-1ubuntu0.1", false),
+        ("tmux 3.4", "3.4-1build\x1b[31m", false),
+        ("tmux 3.4", "3.4-1ubuntu0.2", false),
+        ("tmux 3.5a", "3.4-1ubuntu0.1", false),
+        ("tmux 3.6a", "3.6a-2ubuntu0.1", true),
+        ("tmux 3.6a", "3.6a-2ubuntu0.2", false),
+        ("tmux 3.7", "3.7-1", false),
+    ] {
+        assert_eq!(
+            super::checks::is_ubuntu_lp_2169164_affected(running, pkg),
+            affected,
+            "{running} / {pkg}"
+        );
+    }
+    let probe = Fake {
+        available: true,
+        env_path_valid: true,
+        tmux_ver: Some("tmux 3.6a".into()),
+        tmux_pkg: Some("3.6a-2ubuntu0.1".into()),
+        ..Fake::default()
+    };
+    let full = checks(&probe);
+    let tmux_full = check(&full, "tool.tmux");
+    assert_eq!(tmux_full.status, Status::Warn);
+    assert!(tmux_full.message.contains("LP #2169164"));
+    let launch = checks_for(&probe, Scope::Launch);
+    assert_eq!(check(&launch, "tool.tmux").status, Status::Ok);
 }
