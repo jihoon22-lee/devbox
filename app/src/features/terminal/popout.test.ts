@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { openPopout, popoutLabel } from "./popout";
+import { nativePopoutLabel, openPopout, popoutLabel } from "./popout";
 
 const native = vi.hoisted(() => ({ invoke: vi.fn(), created: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
@@ -91,4 +91,14 @@ test("native labels preserve nested Unicode identity and malformed success respo
   expect(native.invoke).toHaveBeenCalledWith("popout_create", { kind: "note", id });
   native.invoke.mockResolvedValueOnce("https://wrong.invalid");
   await expect(openPopout("note", id)).rejects.toThrow("새 창을 열지 못했습니다");
+});
+
+test("native popout labels hash IDs longer than 32 UTF-8 bytes to match Rust Kind::target", async () => {
+  Object.assign(window, { __TAURI_INTERNALS__: {} });
+  const uuid = "12345678-1234-4123-8123-123456789abc";
+  const rustVector = "popout-terminal-h-af16785cab34225b1e15dbbe8ec4e03d3dd1236416d577db8b53bc10e22bbbc5";
+  expect(await nativePopoutLabel("terminal", uuid)).toBe(rustVector);
+  native.invoke.mockResolvedValueOnce(rustVector);
+  await expect(openPopout("terminal", uuid)).resolves.toBeUndefined();
+  expect(native.invoke).toHaveBeenCalledWith("popout_create", { kind: "terminal", id: uuid });
 });

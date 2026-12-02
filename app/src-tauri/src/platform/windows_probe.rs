@@ -12,7 +12,10 @@ pub(crate) async fn run_probe(
     output: tokio::sync::mpsc::Sender<WindowsProbeReply>,
     cancel: CancellationToken,
 ) {
+    #[cfg(windows)]
     let ps = devbox_win::sysbin::powershell_exe();
+    #[cfg(not(windows))]
+    let ps = std::path::PathBuf::from("powershell.exe");
     let result = query(&ps, request.probe, cancel.clone()).await;
     if !cancel.is_cancelled() {
         tokio::select! { _ = cancel.cancelled() => {}, _ = output.send(WindowsProbeReply {probe_id:request.probe_id,result}) => {} }

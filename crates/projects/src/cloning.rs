@@ -243,9 +243,16 @@ fn repository_name(url: &str) -> Option<&str> {
         let authority = remainder.split('/').next()?;
         // HTTP usernames may themselves contain tokens. Never persist URI secrets as
         // remote.origin.url; noninteractive helpers provide HTTPS authentication instead.
-        if let Some((userinfo, _)) = authority.rsplit_once('@')
-            && (scheme != "ssh" || userinfo.is_empty() || userinfo.contains([':', '%']))
+        if let Some((userinfo, host)) = authority.rsplit_once('@')
+            && (scheme != "ssh"
+                || userinfo.is_empty()
+                || host.is_empty()
+                || host.starts_with('-')
+                || userinfo.contains([':', '%']))
         {
+            return None;
+        }
+        if scheme == "ssh" && authority.starts_with('-') {
             return None;
         }
     } else if !Path::new(url).is_absolute() {
@@ -356,6 +363,8 @@ mod tests {
             "https://user:password@host/repo.git",
             "http://token@host/repo.git",
             "ssh://git:password@host/repo.git",
+            "ssh://git@-oProxyCommand=evil/repo.git",
+            "ssh://-oProxyCommand=evil/repo.git",
             "file://user:password@localhost/tmp/repo.git",
             "git:password@github.com:org/repo.git",
             "user%3Apassword@github.com:org/repo.git",

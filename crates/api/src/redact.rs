@@ -199,8 +199,9 @@ fn append_zeroized(buf: &mut Vec<u8>, bytes: &[u8]) {
     if bytes.is_empty() {
         return;
     }
-    if buf.len().saturating_add(bytes.len()) > buf.capacity() {
-        let cap = buf.len().saturating_add(bytes.len()).next_power_of_two();
+    let needed = buf.len().saturating_add(bytes.len());
+    if needed > buf.capacity() {
+        let cap = needed.checked_next_power_of_two().unwrap_or(needed);
         let mut next = Vec::with_capacity(cap);
         next.extend_from_slice(buf);
         buf.zeroize();

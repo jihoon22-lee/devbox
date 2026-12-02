@@ -71,8 +71,10 @@ fn vscode() -> Option<(PathBuf, PathBuf)> {
         ("ProgramFiles", "Microsoft VS Code/bin"),
         ("ProgramFiles(x86)", "Microsoft VS Code/bin"),
     ] {
-        if let Some(root) = std::env::var_os(variable) {
-            candidates.push(PathBuf::from(root).join(relative));
+        if let Some(root) = std::env::var_os(variable).map(PathBuf::from)
+            && root.is_absolute()
+        {
+            candidates.push(root.join(relative));
         }
     }
     candidates
@@ -116,8 +118,10 @@ pub(super) fn launch_editor(
                 ("LOCALAPPDATA", "Programs/cursor/bin"),
                 ("ProgramFiles", "cursor/bin"),
             ] {
-                if let Some(root) = std::env::var_os(variable) {
-                    candidates.push(PathBuf::from(root).join(relative));
+                if let Some(root) = std::env::var_os(variable).map(PathBuf::from)
+                    && root.is_absolute()
+                {
+                    candidates.push(root.join(relative));
                 }
             }
             candidates

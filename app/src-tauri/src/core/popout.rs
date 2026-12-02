@@ -125,6 +125,13 @@ mod tests {
         assert!(label1.starts_with("popout-code-h-"));
         assert!(label1.len() <= 80, "label len {}", label1.len());
         assert!(path1.starts_with("/popout/code/"));
+        let (uuid_label, _) = Kind::Terminal
+            .target(Some("12345678-1234-4123-8123-123456789abc"))
+            .unwrap();
+        assert_eq!(
+            uuid_label,
+            "popout-terminal-h-af16785cab34225b1e15dbbe8ec4e03d3dd1236416d577db8b53bc10e22bbbc5"
+        );
     }
     #[test]
     fn popout_and_external_caller_authorization_is_least_privilege() {
