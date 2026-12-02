@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+const MAX_DEDUPE_ENTRIES: usize = 4096;
+
 fn fingerprint(text: &str) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     Sha256::digest(text.as_bytes()).into()
@@ -25,6 +27,28 @@ pub(super) struct Dedupe {
 }
 
 impl Dedupe {
+    fn prune_locked(map: &mut HashMap<(String, String), Arc<Entry>>, cap: usize) {
+        map.retain(|_, entry| {
+            entry
+                .completed
+                .lock()
+                .expect("completion")
+                .is_none_or(|at| at.elapsed() < Duration::from_secs(600))
+        });
+        while map.len() >= cap {
+            let oldest = map
+                .iter()
+                .filter_map(|(k, e)| {
+                    (*e.completed.lock().expect("completion")).map(|at| (k.clone(), at))
+                })
+                .min_by_key(|(_, at)| *at)
+                .map(|(k, _)| k);
+            let Some(oldest) = oldest else {
+                break;
+            };
+            map.remove(&oldest);
+        }
+    }
     pub async fn dispatch(
         &self,
         router: &Router<Services>,
@@ -41,15 +65,14 @@ impl Dedupe {
         }
         let (entry, execute) = if let Some(crid) = crid {
             let mut map = self.entries.lock().expect("dedupe");
-            map.retain(|_, entry| {
-                entry
+            let key = (method.to_owned(), crid);
+            if let Some(entry) = map.get(&key)
+                && entry
                     .completed
                     .lock()
                     .expect("completion")
                     .is_none_or(|at| at.elapsed() < Duration::from_secs(600))
-            });
-            let key = (method.to_owned(), crid);
-            if let Some(entry) = map.get(&key) {
+            {
                 if entry.params != fingerprint(params.get()) {
                     return Err(DispatchError::common(CommonError::InvalidParams {
                         reason: "clientRequestId was already used with different params".into(),
@@ -57,6 +80,7 @@ impl Dedupe {
                 }
                 (entry.clone(), false)
             } else {
+                Self::prune_locked(&mut map, MAX_DEDUPE_ENTRIES);
                 let entry = Arc::new(Entry {
                     params: fingerprint(params.get()),
                     result: watch::channel(None).0,
@@ -100,7 +124,9 @@ impl Dedupe {
             }
             tokio::select! {
                 _ = ctx.cancel.cancelled() => return Err(DispatchError::common(CommonError::Cancelled)),
-                changed = receiver.changed() => if changed.is_err() { return Err(DispatchError::common(CommonError::Internal)); },
+                changed = receiver.changed() => if changed.is_err() {
+                    return Err(DispatchError::internal(method, "dedupe execution dropped"));
+                },
             }
         }
     }
@@ -298,5 +324,35 @@ mod tests {
         assert_eq!(count.load(Ordering::SeqCst), 1);
         dedupe.tracker.close();
         dedupe.tracker.wait().await;
+    }
+
+    #[test]
+    fn prune_locked_evicts_oldest_completed_entries_at_cap() {
+        let mut map = HashMap::new();
+        let now = Instant::now();
+        for (i, age_secs) in [(0_usize, 30_u64), (1, 10), (2, 20)] {
+            map.insert(
+                ("m".into(), format!("id-{i}")),
+                Arc::new(Entry {
+                    params: [i as u8; 32],
+                    result: watch::channel(None).0,
+                    completed: Mutex::new(Some(now - Duration::from_secs(age_secs))),
+                }),
+            );
+        }
+        map.insert(
+            ("m".into(), "inflight".into()),
+            Arc::new(Entry {
+                params: [99; 32],
+                result: watch::channel(None).0,
+                completed: Mutex::new(None),
+            }),
+        );
+        Dedupe::prune_locked(&mut map, 3);
+        assert_eq!(map.len(), 2);
+        assert!(map.contains_key(&("m".into(), "inflight".into())));
+        assert!(map.contains_key(&("m".into(), "id-1".into())));
+        assert!(!map.contains_key(&("m".into(), "id-0".into())));
+        assert!(!map.contains_key(&("m".into(), "id-2".into())));
     }
 }

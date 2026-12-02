@@ -138,14 +138,14 @@ pub async fn run(
             return;
         }
         conn.gate(app, generation, "connecting", None, None);
-        let (result, was_ready) = bridge_once(app, conn, generation, &distro, cancel.clone()).await;
+        let (result, ready_at) = bridge_once(app, conn, generation, &distro, cancel.clone()).await;
         if conn.state().close_generation(generation) {
             conn.broadcast(app);
         }
         if cancel.is_cancelled() {
             return;
         }
-        if was_ready {
+        if ready_at.is_some_and(|at| at.elapsed() >= std::time::Duration::from_secs(10)) {
             backoff.reset();
         }
         if let Err(e) = result {
@@ -160,7 +160,7 @@ async fn bridge_once(
     generation: u64,
     distro: &str,
     cancel: CancellationToken,
-) -> (Result<(), ShellError>, bool) {
+) -> (Result<(), ShellError>, Option<std::time::Instant>) {
     let mut c = wsl::command(distro);
     c.args([
         "--exec",
@@ -178,17 +178,17 @@ async fn bridge_once(
     .stderr(Stdio::piped());
     let mut child = match c.spawn() {
         Ok(c) => c,
-        Err(e) => return (Err(e.into()), false),
+        Err(e) => return (Err(e.into()), None),
     };
     let _job = match super::job::Job::for_child(&child) {
         Ok(j) => j,
         Err(e) => {
             let _ = child.kill().await;
             let _ = child.wait().await;
-            return (Err(e.into()), false);
+            return (Err(e.into()), None);
         }
     };
-    let (writer, writes) = mpsc::channel(16);
+    let (writer, writes) = mpsc::channel(128);
     let (events, mut incoming) = mpsc::channel(16);
     let bridge_cancel = cancel.child_token();
     {
@@ -197,7 +197,7 @@ async fn bridge_once(
     }
     let drive = bridge::drive(&mut child, writes, events, bridge_cancel.clone());
     tokio::pin!(drive);
-    let mut ready = false;
+    let mut ready_at: Option<std::time::Instant> = None;
     let mut native = NativeSecrets::default();
     let protector = super::secrets::CurrentUser;
     let (windows_output, mut windows_events) =
@@ -214,7 +214,7 @@ async fn bridge_once(
     let mut windows_ack: Option<(u32, (String, String), bool)> = None;
     loop {
         tokio::select! {
-            result=&mut drive=>return (result,ready),
+            result=&mut drive=>return (result,ready_at),
             Some(_) = windows_tasks.join_next(), if !windows_tasks.is_empty() => {}
             permit = writer.reserve(), if !native_pending.0.is_empty() => {
                 match permit {
@@ -233,19 +233,20 @@ async fn bridge_once(
                 if !windows_runs.contains_key(&key) {continue;}
                 windows_ack = Some((windows_request_id,key,finished));
                 native_pending.0.push_back(crate::core::windows::output_request(windows_request_id, &event));
-                windows_request_id = match windows_request_id.checked_add(1) { Some(id) => id, None => {bridge_cancel.cancel();return (Err(ShellError::Invalid("Windows 실행 채널을 다시 연결합니다".into())),ready);} };
+                windows_request_id = match windows_request_id.checked_add(1) { Some(id) => id, None => {bridge_cancel.cancel();let _=drive.await;return (Err(ShellError::Invalid("Windows 실행 채널을 다시 연결합니다".into())),ready_at);} };
 
             }
             event=incoming.recv()=>match event{
                 Some(Event::Ready)=>{
                     let opened={let mut state=conn.state();state.active_distro=Some(distro.into());state.writer=Some(writer.clone());state.open=true;state.bump();state.enqueue_reopens()};
-                    if let Err(e)=opened{bridge_cancel.cancel();let _=drive.await;return (Err(ShellError::Invalid(e.to_string())),ready);}
+                    if let Err(e)=opened{bridge_cancel.cancel();let _=drive.await;return (Err(ShellError::Invalid(e.to_string())),ready_at);}
                     if let Err(error) = writer.try_send(native.start(INSTANCE)) {
                         use zeroize::Zeroize;
                         error.into_inner().zeroize();
                         native.abort();
                     }
-                    ready=true;conn.gate(app,generation,"ready",None,None);conn.broadcast(app);
+                    ready_at = Some(std::time::Instant::now());
+                    conn.gate(app,generation,"ready",None,None);conn.broadcast(app);
                     start_phase(StartPhase::Bridge);
                 }
                 Some(Event::Frame(mut frame))=>{
@@ -260,14 +261,15 @@ async fn bridge_once(
                         }
                         if let Some(request) = crate::core::windows::receive(&frame) {
                             windows_waiting = false;
-                            if windows_runs.len() >= 4 {frame.zeroize();bridge_cancel.cancel();continue;}
+                            let key = (request.run_id.clone(), request.attempt_id.clone());
+                            if windows_runs.len() >= 4 || windows_runs.contains_key(&key) {frame.zeroize();bridge_cancel.cancel();continue;}
                             let token=bridge_cancel.child_token();
                             let tracking = {
                                 let lifecycle = app.state::<super::quit::QuitState>();
                                 let quit = lifecycle.state.lock().expect("quit state");
                                 app.state::<super::native_activity::Activity>().reserve(&request, quit.sealed())
                             };
-                            windows_runs.insert((request.run_id.clone(),request.attempt_id.clone()),token.clone());
+                            windows_runs.insert(key, token.clone());
                             if let Some(tracking) = tracking {
                                 windows_tasks.spawn(super::windows::run_windows_tracked(request,windows_output.clone(),token,move |child| tracking.spawned(child)));
                             } else {
@@ -319,10 +321,28 @@ async fn bridge_once(
                         continue;
                     }
                     // Only clone routing metadata while locked; IPC never runs inside the mutex.
-                    let channel={let state=conn.state();state.mux.inbound(&frame).and_then(|label|state.channels.get(label)).map(|lease|lease.channel.clone())};
-                    if let Some(channel)=channel && let Err(e)=channel.send(InvokeResponseBody::Raw(frame)){bridge_cancel.cancel();let _=drive.await;return (Err(ShellError::Invalid(e.to_string())),ready);}
+                    let target = {
+                        let state = conn.state();
+                        state.mux.inbound(&frame).and_then(|label| {
+                            state.channels.get(label).map(|lease| {
+                                (label.clone(), lease.id.clone(), lease.channel.clone())
+                            })
+                        })
+                    };
+                    if let Some((label, lease_id, channel)) = target
+                        && let Err(e) = channel.send(InvokeResponseBody::Raw(frame))
+                    {
+                        if label == "main" {
+                            bridge_cancel.cancel();
+                            let _ = drive.await;
+                            return (Err(ShellError::Invalid(e.to_string())), ready_at);
+                        }
+                        if conn.state().detach(&label, Some(&lease_id)) {
+                            conn.broadcast(app);
+                        }
+                    }
                 }
-                None=>{bridge_cancel.cancel();let result=drive.await;return (result,ready);}
+                None=>{bridge_cancel.cancel();let result=drive.await;return (result,ready_at);}
             }
         }
     }
@@ -348,11 +368,11 @@ pub async fn daemon_log_tail(
     let distro = saved
         .distro
         .ok_or_else(|| IpcError::new("로그를 읽을 WSL 배포판을 아직 정하지 않았습니다"))?;
-    let output = crate::core::process::run(
+    let output = crate::core::process::run_tail(
         log_tail_command(&distro, lines),
-        vec![],
         std::time::Duration::from_secs(15),
         conn.operation_cancel(),
+        crate::core::log_tail::MAX_BYTES,
     )
     .await
     // A failed run may carry journalctl output too; both results stay within the same bound.

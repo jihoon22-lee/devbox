@@ -3,11 +3,17 @@ use crate::*;
 use devbox_core::project_root::ProjectRoot;
 use devbox_protocol::{Fail, Internal};
 use serde::Deserialize;
-use std::{path::PathBuf, process::Stdio, time::Duration};
+use std::{
+    path::PathBuf,
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::sync::CancellationToken;
 
 type R<T> = Result<T, Fail<ContainerError>>;
+type WarnSlot = Option<Arc<Mutex<Option<String>>>>;
 pub(crate) const OUTPUT_LIMIT: usize = 256 * 1024;
 const STDERR_LIMIT: usize = 16 * 1024;
 
@@ -17,6 +23,7 @@ pub struct DockerContainers {
     // List should not stall the Runs screen. Actions allow Docker's normal stop grace.
     pub(crate) list_timeout: Duration,
     pub(crate) action_timeout: Duration,
+    last_list_warn: Arc<Mutex<Option<String>>>,
 }
 impl Default for DockerContainers {
     fn default() -> Self {
@@ -29,6 +36,7 @@ impl DockerContainers {
             program,
             list_timeout: Duration::from_secs(3),
             action_timeout: Duration::from_secs(30),
+            last_list_warn: Arc::default(),
         }
     }
     /// `roots` is composition input: each container is attributed to the project that holds
@@ -43,6 +51,7 @@ impl DockerContainers {
                 vec!["ps".into(), "-a".into(), "--format".into(), "json".into()],
                 self.list_timeout,
                 cancel,
+                Some(self.last_list_warn.clone()),
             )
             .await?;
         match output {
@@ -64,7 +73,7 @@ impl DockerContainers {
         let args = container_args(&params.id, params.action)
             .map(str::to_owned)
             .to_vec();
-        match self.run(args, self.action_timeout, cancel).await? {
+        match self.run(args, self.action_timeout, cancel, None).await? {
             CliOutput::Missing => return Err(ContainerError::Unavailable.into()),
             CliOutput::Finished { success: false, .. } => return Err(ContainerError::Failed.into()),
             CliOutput::Finished { .. } => (),
@@ -84,12 +93,13 @@ impl DockerContainers {
         args: Vec<String>,
         timeout: Duration,
         parent: CancellationToken,
+        dedupe: WarnSlot,
     ) -> R<CliOutput> {
         let cancel = parent.child_token();
         // If the RPC future is dropped, the owned worker still kills AND reaps its child.
         let _guard = cancel.clone().drop_guard();
         let program = self.program.clone();
-        tokio::spawn(async move { execute(program, args, timeout, cancel).await })
+        tokio::spawn(async move { execute(program, args, timeout, cancel, dedupe).await })
             .await
             .internal("join container CLI")?
     }
@@ -179,14 +189,36 @@ enum CliOutput {
     Missing,
     Finished { success: bool, stdout: Vec<u8> },
 }
-async fn read_bounded(reader: impl AsyncRead + Unpin, limit: usize) -> R<Vec<u8>> {
+fn should_warn(dedupe: &WarnSlot, key: String) -> bool {
+    let Some(slot) = dedupe else {
+        return true;
+    };
+    let mut guard = slot.lock().expect("container warn dedupe");
+    if guard.as_deref() == Some(key.as_str()) {
+        return false;
+    }
+    *guard = Some(key);
+    true
+}
+fn clear_warn(dedupe: &WarnSlot) {
+    if let Some(slot) = dedupe {
+        *slot.lock().expect("container warn dedupe") = None;
+    }
+}
+async fn read_bounded(
+    reader: impl AsyncRead + Unpin,
+    limit: usize,
+    dedupe: &WarnSlot,
+) -> R<Vec<u8>> {
     let mut bytes = vec![];
     reader
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .await
         .map_err(|error| {
-            tracing::warn!(%error, "container CLI output read failed");
+            if should_warn(dedupe, format!("read:{error}")) {
+                tracing::warn!(%error, "container CLI output read failed");
+            }
             ContainerError::Failed
         })?;
     if bytes.len() > limit {
@@ -199,6 +231,7 @@ async fn execute(
     args: Vec<String>,
     timeout: Duration,
     cancel: CancellationToken,
+    dedupe: WarnSlot,
 ) -> R<CliOutput> {
     if cancel.is_cancelled() {
         return Err(ContainerError::Cancelled.into());
@@ -213,10 +246,13 @@ async fn execute(
     {
         Ok(child) => child,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            clear_warn(&dedupe);
             return Ok(CliOutput::Missing);
         }
         Err(error) => {
-            tracing::warn!(%error, "container CLI spawn failed");
+            if should_warn(&dedupe, format!("spawn:{error}")) {
+                tracing::warn!(%error, "container CLI spawn failed");
+            }
             return Err(ContainerError::Unavailable.into());
         }
     };
@@ -227,10 +263,15 @@ async fn execute(
         _ = cancel.cancelled() => Err(ContainerError::Cancelled.into()),
         _ = tokio::time::sleep(timeout) => Err(ContainerError::Timeout.into()),
         result = async {
-            let (stdout, stderr) = tokio::try_join!(read_bounded(stdout, OUTPUT_LIMIT), read_bounded(stderr, STDERR_LIMIT))?;
+            let (stdout, stderr) = tokio::try_join!(read_bounded(stdout, OUTPUT_LIMIT, &dedupe), read_bounded(stderr, STDERR_LIMIT, &dedupe))?;
             let status = child.wait().await.internal("wait container CLI")?;
             if !status.success() {
-                tracing::warn!(status = ?status.code(), stderr = %String::from_utf8_lossy(&stderr), "container CLI failed");
+                let err = String::from_utf8_lossy(&stderr);
+                if should_warn(&dedupe, format!("exit:{:?}:{err}", status.code())) {
+                    tracing::warn!(status = ?status.code(), stderr = %err, "container CLI failed");
+                }
+            } else {
+                clear_warn(&dedupe);
             }
             Ok(CliOutput::Finished { success: status.success(), stdout })
         } => result,
@@ -240,4 +281,21 @@ async fn execute(
     }
     let _ = child.wait().await;
     result
+}
+
+#[cfg(test)]
+mod warn_dedupe_tests {
+    use super::*;
+
+    #[test]
+    fn list_warn_dedupes_identical_errors_until_cleared_while_actions_always_warn() {
+        let slot: WarnSlot = Some(Arc::default());
+        assert!(should_warn(&slot, "exit:Some(1):down".into()));
+        assert!(!should_warn(&slot, "exit:Some(1):down".into()));
+        assert!(should_warn(&slot, "exit:Some(1):perm".into()));
+        clear_warn(&slot);
+        assert!(should_warn(&slot, "exit:Some(1):down".into()));
+        assert!(should_warn(&None, "action".into()));
+        assert!(should_warn(&None, "action".into()));
+    }
 }

@@ -77,6 +77,22 @@ impl Probe for OsProbe {
     fn tmux_version(&self) -> Probed<Option<String>> {
         self.run(runner::version("tmux", &["-V"]))
     }
+    fn tmux_package_version(&self) -> Option<String> {
+        let output = self
+            .run(runner::command(
+                "dpkg-query",
+                &["-W", "-f=${db:Status-Status}\t${Version}\n", "tmux"],
+                true,
+            ))
+            .ok()?;
+        if !output.success {
+            return None;
+        }
+        let line = output.text.lines().next()?.trim();
+        let (status, version) = line.split_once('\t')?;
+        let version = version.trim();
+        (status == "installed" && !version.is_empty()).then(|| version.to_owned())
+    }
     fn inotify_instances(&self) -> Probed<String> {
         runner::run(runner::read_text(
             "/proc/sys/fs/inotify/max_user_instances".into(),

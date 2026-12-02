@@ -235,14 +235,19 @@ impl SecretsService {
         {
             return Err(SecretsError::InvalidInput.into());
         }
-        let key = self.ensure_key().await?;
-        let key = key.as_ref().expect("initialized key");
-        let id = key.id();
-        let blob = crypto::seal(key, &input.name, &id, input.value.as_bytes())?;
+        // Confirm unlocked/initialized before touching config.toml, but release self.key
+        // across the blocking flock+fsync save_name call so readers are not stalled.
+        {
+            let _ = self.ensure_key().await?;
+        }
         let (config_dir, name) = (self.paths.config_dir.clone(), input.name.clone());
         tokio::task::spawn_blocking(move || Self::save_name(&config_dir, &name))
             .await
             .internal("save secret name")??;
+        let key = self.ensure_key().await?;
+        let key = key.as_ref().expect("initialized key");
+        let id = key.id();
+        let blob = crypto::seal(key, &input.name, &id, input.value.as_bytes())?;
         let name = input.name.clone();
         let (_, rev) = self
             .db

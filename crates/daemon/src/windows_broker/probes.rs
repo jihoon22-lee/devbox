@@ -35,6 +35,11 @@ struct Active {
     probe: WindowsProbe,
     sender: oneshot::Sender<WindowsProbeResult>,
 }
+enum TryProbe {
+    Ready((oneshot::Receiver<WindowsProbeResult>, CancellationToken)),
+    Wait(WindowsProbe),
+    Reject,
+}
 impl WindowsBroker {
     pub(crate) async fn probe_next(
         &self,
@@ -65,7 +70,7 @@ impl WindowsBroker {
     }
     pub(crate) async fn probe(
         &self,
-        probe: WindowsProbe,
+        mut probe: WindowsProbe,
         cancel: CancellationToken,
     ) -> Result<WindowsProbeResult, Unavailable> {
         if !probe.valid()
@@ -80,16 +85,10 @@ impl WindowsBroker {
                 let notified = self.probes.ready.notified();
                 tokio::pin!(notified);
                 notified.as_mut().enable();
-                let available = self
-                    .probes
-                    .state
-                    .lock()
-                    .expect("Windows probes")
-                    .waiter
-                    .as_ref()
-                    .is_some_and(|w| !w.cancel.is_cancelled() && !w.sender.is_closed());
-                if available {
-                    return self.submit_probe(&id, probe);
+                match self.try_submit_probe(&id, probe) {
+                    TryProbe::Ready(done) => return Ok(done),
+                    TryProbe::Wait(returned) => probe = returned,
+                    TryProbe::Reject => return Err(Unavailable),
                 }
                 tokio::select! {_=cancel.cancelled()=>return Err(Unavailable),_=notified=>()}
             }
@@ -115,23 +114,21 @@ impl WindowsBroker {
             result
         }
     }
-    fn submit_probe(
-        &self,
-        id: &str,
-        probe: WindowsProbe,
-    ) -> Result<(oneshot::Receiver<WindowsProbeResult>, CancellationToken), Unavailable> {
+    fn try_submit_probe(&self, id: &str, probe: WindowsProbe) -> TryProbe {
         let mut state = self.probes.state.lock().expect("Windows probes");
         state
             .active
             .retain(|_, p| !p.cancel.is_cancelled() && !p.sender.is_closed());
         if state.active.len() >= 4 {
-            return Err(Unavailable);
+            return TryProbe::Reject;
         }
-        let waiter = state
+        let Some(waiter) = state
             .waiter
             .take()
             .filter(|w| !w.cancel.is_cancelled() && !w.sender.is_closed())
-            .ok_or(Unavailable)?;
+        else {
+            return TryProbe::Wait(probe);
+        };
         let (sender, receiver) = oneshot::channel();
         state.active.insert(
             id.into(),
@@ -142,18 +139,16 @@ impl WindowsBroker {
                 sender,
             },
         );
-        if waiter
-            .sender
-            .send(WindowsProbeRequest {
-                probe_id: id.into(),
-                probe,
-            })
-            .is_err()
-        {
-            state.active.remove(id);
-            return Err(Unavailable);
+        match waiter.sender.send(WindowsProbeRequest {
+            probe_id: id.into(),
+            probe,
+        }) {
+            Ok(()) => TryProbe::Ready((receiver, waiter.cancel)),
+            Err(returned) => {
+                state.active.remove(id);
+                TryProbe::Wait(returned.probe)
+            }
         }
-        Ok((receiver, waiter.cancel))
     }
     pub(crate) fn probe_output(
         &self,
@@ -317,5 +312,36 @@ mod tests {
         );
         assert_eq!(b.state.lock().expect("runs").active.len(), 4);
         assert_eq!(readers.len(), 4);
+    }
+    #[tokio::test]
+    async fn concurrent_probes_retry_when_another_caller_claims_waiter() {
+        let b = Arc::new(WindowsBroker::default());
+        let b1 = b.clone();
+        let b2 = b.clone();
+        let c1 = tokio::spawn(async move { b1.probe(request(), CancellationToken::new()).await });
+        let c2 = tokio::spawn(async move { b2.probe(request(), CancellationToken::new()).await });
+        tokio::task::yield_now().await;
+        let p1 = b
+            .probe_next(9, CancellationToken::new())
+            .await
+            .expect("first probe");
+        let p2 = b
+            .probe_next(9, CancellationToken::new())
+            .await
+            .expect("second probe");
+        for id in [p1.probe_id, p2.probe_id] {
+            b.probe_output(
+                9,
+                WindowsProbeReply {
+                    probe_id: id,
+                    result: WindowsProbeResult::Paths {
+                        state: PathObservation::Safe,
+                    },
+                },
+            )
+            .expect("probe output");
+        }
+        assert!(c1.await.expect("join c1").is_ok());
+        assert!(c2.await.expect("join c2").is_ok());
     }
 }

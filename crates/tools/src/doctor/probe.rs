@@ -3,6 +3,11 @@ pub trait Probe {
     fn user_manager_available(&self) -> Probed<bool>;
     fn linger(&self) -> Probed<String>;
     fn tmux_version(&self) -> Probed<Option<String>>;
+    /// Optional distribution package version for `tmux` (e.g. `dpkg-query` on Ubuntu/Debian),
+    /// used only outside `Scope::Launch` to warn about unpatched Ubuntu LP #2169164 packages.
+    fn tmux_package_version(&self) -> Option<String> {
+        None
+    }
     fn inotify_instances(&self) -> Probed<String>;
     fn env_path_valid(&self) -> Probed<bool>;
     fn which(&self, tool: &str, path: &str) -> Probed<bool>;

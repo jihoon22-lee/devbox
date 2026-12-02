@@ -39,7 +39,7 @@ fn an_absent_malformed_or_oversized_env_file_falls_back_to_the_caller() {
         "LANG=\"C\"\n",
         "PATH=\"\"\n",
         "PATH=\"relative\"\n",
-        "PATH=/usr/bin\n",
+        "PATH=relative\n",
         "PATH=\"/usr/bin\"trailing\n",
         // The last `PATH` line is the one systemd keeps.
         "PATH=\"/usr/bin\"\nPATH=\"relative\"\n",
@@ -50,6 +50,15 @@ fn an_absent_malformed_or_oversized_env_file_falls_back_to_the_caller() {
     }
     std::fs::write(&file, [b'P', 0xff, b'\n']).expect("owned environment");
     assert_eq!(select(&file, false), caller(Reason::Invalid));
+    // Unquoted systemd EnvironmentFile= values are valid (#680).
+    std::fs::write(&file, "PATH=/usr/bin:/bin\nLANG=C\n").expect("owned environment");
+    assert_eq!(
+        select(&file, false),
+        Lookup::Instance(vec![
+            ("LANG".into(), "C".into()),
+            ("PATH".into(), "/usr/bin:/bin".into()),
+        ])
+    );
 }
 
 #[test]

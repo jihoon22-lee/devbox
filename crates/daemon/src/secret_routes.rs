@@ -24,17 +24,17 @@ fn input<T: serde::de::DeserializeOwned>(raw: &RawValue) -> Result<T, DispatchEr
         })
     })
 }
-fn output<T: Serialize>(value: T) -> Result<Box<RawValue>, DispatchError> {
+fn output<T: Serialize>(method: &str, value: T) -> Result<Box<RawValue>, DispatchError> {
     serde_json::value::to_raw_value(&value)
-        .map_err(|_| DispatchError::common(CommonError::Internal))
+        .map_err(|_| DispatchError::internal(method, "serialize secret response"))
 }
-fn error<E: Serialize>(error: Fail<E>) -> DispatchError {
+fn error<E: Serialize>(method: &str, error: Fail<E>) -> DispatchError {
     match error {
         Fail::Domain(e) => DispatchError {
             error: devbox_protocol::to_wire(&e),
             diagnostic_id: None,
         },
-        Fail::Internal(_) => DispatchError::common(CommonError::Internal),
+        Fail::Internal(msg) => DispatchError::internal(method, &msg),
     }
 }
 pub(crate) async fn dispatch(
@@ -46,14 +46,22 @@ pub(crate) async fn dispatch(
     match method {
         "secrets.key_status" => {
             let _: devbox_secrets::Empty = input(&raw)?;
-            output(services.secrets.status().await.map_err(error)?)
+            output(
+                method,
+                services
+                    .secrets
+                    .status()
+                    .await
+                    .map_err(|e| error(method, e))?,
+            )
         }
         "secrets.bootstrap" => output(
+            method,
             services
                 .secrets
                 .bootstrap(input(&raw)?)
                 .await
-                .map_err(error)?,
+                .map_err(|e| error(method, e))?,
         ),
         "secrets.unlock" => {
             let key: devbox_protocol::secrets::Unlock = input(&raw)?;
@@ -62,7 +70,14 @@ pub(crate) async fn dispatch(
             let text: Box<str> = raw.into();
             let mut text = String::from(text);
             text.zeroize();
-            output(services.secrets.unlock(key).await.map_err(error)?)
+            output(
+                method,
+                services
+                    .secrets
+                    .unlock(key)
+                    .await
+                    .map_err(|e| error(method, e))?,
+            )
         }
         "secrets.run" => {
             let request: RunSecretRequest = input(&raw)?;
@@ -70,10 +85,10 @@ pub(crate) async fn dispatch(
                 .runs
                 .resolve_run_secrets(&request.run_id)
                 .await
-                .map_err(error)?;
-            let ends = ctx
-                .open_stream()
-                .map_err(|_| DispatchError::common(CommonError::Internal))?;
+                .map_err(|e| error(method, e))?;
+            let ends = ctx.open_stream().map_err(|e| {
+                DispatchError::internal(method, &format!("open secret stream: {e:?}"))
+            })?;
             let id = ends.id;
             tokio::spawn(async move {
                 let send = async {
@@ -83,7 +98,7 @@ pub(crate) async fn dispatch(
                 let _ = tokio::time::timeout(std::time::Duration::from_secs(10), send).await;
                 ends.tx.finish().await;
             });
-            output(StreamOpened { stream_id: id })
+            output(method, StreamOpened { stream_id: id })
         }
         _ => Err(DispatchError::common(CommonError::MethodNotFound {
             method: method.into(),

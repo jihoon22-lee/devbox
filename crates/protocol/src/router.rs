@@ -45,6 +45,14 @@ impl DispatchError {
             diagnostic_id: None,
         }
     }
+    pub fn internal(method: &str, msg: &str) -> Self {
+        let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
+        tracing::error!(diagnostic_id = %id, method, error = %msg, "internal error");
+        Self {
+            error: to_wire(&CommonError::Internal),
+            diagnostic_id: Some(id),
+        }
+    }
 }
 
 type Handler<S> = Arc<
@@ -142,12 +150,7 @@ impl<S: Send + Sync + 'static> Router<S> {
 }
 
 fn internal(method: &'static str, msg: &str) -> DispatchError {
-    let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
-    tracing::error!(diagnostic_id = %id, method, error = %msg, "internal error");
-    DispatchError {
-        error: to_wire(&CommonError::Internal),
-        diagnostic_id: Some(id),
-    }
+    DispatchError::internal(method, msg)
 }
 #[cfg(test)]
 mod tests {

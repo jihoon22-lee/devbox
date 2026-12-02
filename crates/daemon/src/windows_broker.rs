@@ -28,6 +28,11 @@ struct Active {
 #[derive(Debug, thiserror::Error)]
 #[error("Windows native execution is unavailable or its result is unknown")]
 pub(super) struct Unavailable;
+enum TrySubmit {
+    Ready((mpsc::Receiver<WindowsEvent>, CancellationToken)),
+    Wait(Box<RunWindows>),
+    Reject,
+}
 impl WindowsBroker {
     pub async fn next(
         &self,
@@ -58,7 +63,7 @@ impl WindowsBroker {
     }
     pub async fn submit(
         &self,
-        request: RunWindows,
+        mut request: RunWindows,
         cancel: CancellationToken,
     ) -> Result<(mpsc::Receiver<WindowsEvent>, CancellationToken), Unavailable> {
         if !request.tracked() {
@@ -69,15 +74,10 @@ impl WindowsBroker {
                 let notified = self.ready.notified();
                 tokio::pin!(notified);
                 notified.as_mut().enable();
-                let available = self
-                    .state
-                    .lock()
-                    .expect("Windows broker")
-                    .waiter
-                    .as_ref()
-                    .is_some_and(|w| !w.cancel.is_cancelled());
-                if available {
-                    return self.submit_now(request);
+                match self.try_submit(request) {
+                    TrySubmit::Ready(done) => return Ok(done),
+                    TrySubmit::Wait(returned) => request = *returned,
+                    TrySubmit::Reject => return Err(Unavailable),
                 }
                 tokio::select! {_=cancel.cancelled()=>return Err(Unavailable),_=notified=>()}
             }
@@ -86,23 +86,18 @@ impl WindowsBroker {
             .await
             .map_err(|_| Unavailable)?
     }
-    fn submit_now(
-        &self,
-        request: RunWindows,
-    ) -> Result<(mpsc::Receiver<WindowsEvent>, CancellationToken), Unavailable> {
+    fn try_submit(&self, request: RunWindows) -> TrySubmit {
         let key = (request.run_id.clone(), request.attempt_id.clone());
         let mut state = self.state.lock().expect("Windows broker");
         state
             .active
             .retain(|_, v| !v.cancel.is_cancelled() && !v.sender.is_closed());
         if state.active.contains_key(&key) || state.active.len() >= 4 {
-            return Err(Unavailable);
+            return TrySubmit::Reject;
         }
-        let waiter = state
-            .waiter
-            .take()
-            .filter(|w| !w.cancel.is_cancelled())
-            .ok_or(Unavailable)?;
+        let Some(waiter) = state.waiter.take().filter(|w| !w.cancel.is_cancelled()) else {
+            return TrySubmit::Wait(Box::new(request));
+        };
         let (sender, receiver) = mpsc::channel(16);
         state.active.insert(
             key.clone(),
@@ -112,11 +107,13 @@ impl WindowsBroker {
                 sender,
             },
         );
-        if waiter.sender.send(request).is_err() {
-            state.active.remove(&key);
-            return Err(Unavailable);
+        match waiter.sender.send(request) {
+            Ok(()) => TrySubmit::Ready((receiver, waiter.cancel)),
+            Err(returned) => {
+                state.active.remove(&key);
+                TrySubmit::Wait(Box::new(returned))
+            }
         }
-        Ok((receiver, waiter.cancel))
     }
     pub async fn output(&self, generation: u64, event: WindowsEvent) -> Result<(), Unavailable> {
         let key = (event.run_id.clone(), event.attempt_id.clone());
@@ -288,5 +285,31 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+    #[tokio::test]
+    async fn concurrent_submitters_retry_when_another_caller_claims_waiter() {
+        let broker = Arc::new(WindowsBroker::default());
+        let mut r1 = request();
+        r1.run_id = "run-1".into();
+        let mut r2 = request();
+        r2.run_id = "run-2".into();
+        let b1 = broker.clone();
+        let b2 = broker.clone();
+        let s1 = tokio::spawn(async move { b1.submit(r1, CancellationToken::new()).await });
+        let s2 = tokio::spawn(async move { b2.submit(r2, CancellationToken::new()).await });
+        tokio::task::yield_now().await;
+        let first = broker
+            .next(1, CancellationToken::new())
+            .await
+            .expect("first dispatched");
+        let second = broker
+            .next(1, CancellationToken::new())
+            .await
+            .expect("second dispatched");
+        let mut ids = vec![first.run_id.clone(), second.run_id.clone()];
+        ids.sort();
+        assert_eq!(ids, vec!["run-1", "run-2"]);
+        let _ = s1.await.expect("join s1").expect("s1 succeeds");
+        let _ = s2.await.expect("join s2").expect("s2 succeeds");
     }
 }

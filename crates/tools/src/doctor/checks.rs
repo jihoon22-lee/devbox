@@ -15,6 +15,72 @@ pub(super) fn check(
         fix: fix.map(Into::into),
     }
 }
+/// Ubuntu packages known to be affected by tmux LP #2169164 (`control_write()` SIGSEGV):
+/// 22.04 `< 3.2a-4ubuntu0.3`, 24.04 `< 3.4-1ubuntu0.2`, 26.04 `< 3.6a-2ubuntu0.2`.
+/// Also validates the version string (no control chars, numeric epoch, known suffixes)
+/// and checks that the running `tmux -V` upstream version matches the package's upstream version.
+pub(crate) fn is_ubuntu_lp_2169164_affected(tmux_v_output: &str, pkg_version: &str) -> bool {
+    let v = pkg_version.trim();
+    if v.is_empty() || v.chars().any(char::is_control) {
+        return false;
+    }
+    let v = match v.split_once(':') {
+        Some((epoch, rest)) => {
+            if epoch.is_empty() || !epoch.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            rest
+        }
+        None => v,
+    };
+    let running = tmux_v_output
+        .trim()
+        .strip_prefix("tmux ")
+        .unwrap_or(tmux_v_output.trim());
+    for (upstream, prefix, fixed_minor) in [
+        ("3.2a", "3.2a-4", 3_u32),
+        ("3.4", "3.4-1", 2_u32),
+        ("3.6a", "3.6a-2", 2_u32),
+    ] {
+        if running != upstream {
+            continue;
+        }
+        let Some(suffix) = v.strip_prefix(prefix) else {
+            continue;
+        };
+        if suffix.is_empty() {
+            return true;
+        }
+        if let Some(build) = suffix.strip_prefix("build") {
+            return !build.is_empty() && build.bytes().all(|b| b.is_ascii_digit());
+        }
+        if let Some(ubuntu) = suffix.strip_prefix("ubuntu0") {
+            if ubuntu.is_empty() || ubuntu.starts_with('~') {
+                return true;
+            }
+            if let Some(rest) = ubuntu.strip_prefix('.') {
+                let digits_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+                if digits_len == 0 {
+                    return false;
+                }
+                let Ok(patch) = rest[..digits_len].parse::<u32>() else {
+                    return false;
+                };
+                let tail = &rest[digits_len..];
+                let valid_tail = tail.is_empty()
+                    || tail.starts_with('~')
+                    || tail.starts_with('+')
+                    || tail.starts_with('.')
+                    || tail
+                        .strip_prefix("build")
+                        .is_some_and(|b| !b.is_empty() && b.bytes().all(|c| c.is_ascii_digit()));
+                return valid_tail && patch < fixed_minor;
+            }
+        }
+    }
+    false
+}
+
 fn boolean(
     id: &str,
     value: Probed<bool>,
@@ -69,15 +135,43 @@ pub fn checks_for(p: &dyn Probe, scope: Scope) -> Vec<Check> {
             "loginctl enable-linger <user>",
         ));
     }
-    out.push(boolean(
-        "tool.tmux",
-        p.tmux_version()
-            .map(|v| v.is_some_and(|v| tmux_at_least(&v, (3, 2)))),
-        Status::Fail,
-        "tmux 3.2 이상을 사용할 수 있습니다",
-        "tmux 3.2 이상이 필요합니다",
-        "sudo apt install tmux 또는 최신 tmux 설치",
-    ));
+    out.push(match p.tmux_version() {
+        Ok(Some(v)) if tmux_at_least(&v, (3, 2)) => {
+            if scope != Scope::Launch
+                && !tmux_at_least(&v, (3, 7))
+                && let Some(pkg) = p.tmux_package_version()
+                && is_ubuntu_lp_2169164_affected(&v, &pkg)
+            {
+                check(
+                    "tool.tmux",
+                    Status::Warn,
+                    format!(
+                        "tmux {}은 제어 모드 비정상 종료(LP #2169164) 영향 버전입니다",
+                        pkg.trim()
+                    ),
+                    Some("sudo apt update && sudo apt install tmux (또는 tmux 3.7 이상 설치)"),
+                )
+            } else {
+                check(
+                    "tool.tmux",
+                    Status::Ok,
+                    "tmux 3.2 이상을 사용할 수 있습니다",
+                    None,
+                )
+            }
+        }
+        Ok(_) => check(
+            "tool.tmux",
+            Status::Fail,
+            "tmux 3.2 이상이 필요합니다",
+            Some("sudo apt install tmux 또는 최신 tmux 설치"),
+        ),
+        Err(issue) => super::extended::unknown(
+            "tool.tmux",
+            issue,
+            "sudo apt install tmux 또는 최신 tmux 설치",
+        ),
+    });
     if scope != Scope::Launch {
         out.push(match p.inotify_instances() {
             Ok(text) => {

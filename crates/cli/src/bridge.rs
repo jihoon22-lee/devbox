@@ -24,6 +24,7 @@ async fn connect(paths: &devbox_core::Paths) -> anyhow::Result<UnixStream> {
     );
     let mut child = tokio::process::Command::new("systemctl")
         .args(["--user", "start", &unit])
+        .env("XDG_RUNTIME_DIR", devbox_core::systemd::login_runtime_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())

@@ -133,6 +133,38 @@ impl History {
     }
 }
 
+const MAX_CONTROL_LINE: usize = 64 * 1024;
+
+async fn read_bounded_line(
+    reader: &mut (impl AsyncBufReadExt + Unpin),
+    out: &mut String,
+    limit: usize,
+) -> Result<usize, Fail<TerminalError>> {
+    out.clear();
+    let mut raw = Vec::new();
+    loop {
+        let buf = reader.fill_buf().await.map_err(pty_error)?;
+        if buf.is_empty() {
+            break;
+        }
+        let (take, done) = match buf.iter().position(|b| *b == b'\n') {
+            Some(pos) => (pos + 1, true),
+            None => (buf.len(), false),
+        };
+        if raw.len() + take > limit {
+            return Err(pty_error("resize client line exceeds limit"));
+        }
+        raw.extend_from_slice(&buf[..take]);
+        reader.consume(take);
+        if done {
+            break;
+        }
+    }
+    let count = raw.len();
+    *out = String::from_utf8(raw).map_err(pty_error)?;
+    Ok(count)
+}
+
 /// Apply the writable client's resize before its history boundary. A control
 /// client's explicit size refresh is synchronous and preserves window-size
 /// policy; normal PTY attach schedules resize after its command queue.
@@ -179,8 +211,7 @@ pub(crate) async fn prepare_grid(
     let ready = tokio::time::timeout(Duration::from_secs(10), async {
         let mut line = String::new();
         loop {
-            line.clear();
-            if output.read_line(&mut line).await.map_err(pty_error)? == 0 {
+            if read_bounded_line(&mut output, &mut line, MAX_CONTROL_LINE).await? == 0 {
                 return Err(pty_error("resize client exited"));
             }
             if line.starts_with("%error ") {
@@ -222,5 +253,18 @@ mod padding_tests {
         );
         assert!(viewport_padding(b"history\r\n", 1).is_empty());
         assert_eq!(viewport_padding(b"partial", 1), b"\r\n");
+    }
+    #[tokio::test]
+    async fn read_bounded_line_rejects_oversized_control_output() {
+        let mut reader = BufReader::new(&b"ok\n123456789\n"[..]);
+        let mut line = String::new();
+        assert_eq!(
+            read_bounded_line(&mut reader, &mut line, 8)
+                .await
+                .expect("ok line"),
+            3
+        );
+        assert_eq!(line, "ok\n");
+        assert!(read_bounded_line(&mut reader, &mut line, 8).await.is_err());
     }
 }

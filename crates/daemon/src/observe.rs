@@ -1,8 +1,26 @@
 use super::state::Services;
 use devbox_observe::{ObserveError, PortInfo, ProcessInfo, ProcessesQuery, ProjectRoot, UnitRun};
 use devbox_protocol::{Fail, Internal};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 type R<T> = Result<T, Fail<ObserveError>>;
+
+/// Tracks the last warning cause per polling route so repeated 3-5s polls log only on state transitions.
+#[derive(Default)]
+pub(super) struct WarnDedupe(Mutex<HashMap<&'static str, String>>);
+impl WarnDedupe {
+    pub(super) fn should_warn(&self, key: &'static str, cause: &str) -> bool {
+        let mut map = self.0.lock().expect("observe warn dedupe");
+        if map.get(key).map(String::as_str) == Some(cause) {
+            return false;
+        }
+        map.insert(key, cause.to_owned());
+        true
+    }
+    pub(super) fn clear(&self, key: &'static str) {
+        self.0.lock().expect("observe warn dedupe").remove(key);
+    }
+}
 /// Registered project folders: the composition input of every project attribution.
 async fn read_roots(
     s: &Services,
@@ -23,14 +41,21 @@ async fn project_roots(s: &Services) -> R<Vec<ProjectRoot>> {
         .map_err(|e| Fail::Internal(format!("read observation projects: {e:?}")))
 }
 /// Roots for a listing that projects only group: a failed read costs the grouping, not the
-/// listing, and is logged by its cause.
+/// listing, and is logged on state transitions by its cause.
 async fn roots_or_none(s: &Services, message: &'static str) -> Option<Vec<ProjectRoot>> {
-    read_roots(s)
-        .await
-        .inspect_err(|error| {
-            tracing::warn!(cause = %cause(error), "{message}");
-        })
-        .ok()
+    match read_roots(s).await {
+        Ok(roots) => {
+            s.observe_warnings.clear(message);
+            Some(roots)
+        }
+        Err(error) => {
+            let reason = cause(&error);
+            if s.observe_warnings.should_warn(message, &reason) {
+                tracing::warn!(cause = %reason, "{message}");
+            }
+            None
+        }
+    }
 }
 /// What a degraded listing logs about a failed projects read: the error's code. The text of
 /// an internal error is free-form and may hold a path, so it is named only by its kind.
@@ -133,6 +158,16 @@ mod tests {
             )),
             "internal"
         );
+    }
+
+    #[test]
+    fn warn_dedupe_fires_only_on_state_transition() {
+        let dedupe = super::WarnDedupe::default();
+        assert!(dedupe.should_warn("containers", "internal"));
+        assert!(!dedupe.should_warn("containers", "internal"));
+        assert!(dedupe.should_warn("containers", "projects.path_invalid"));
+        dedupe.clear("containers");
+        assert!(dedupe.should_warn("containers", "internal"));
     }
 
     /// A fake CLI that prints one Compose container whose working directory is `dir`.

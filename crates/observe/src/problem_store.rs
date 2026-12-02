@@ -9,6 +9,8 @@ use std::{
 pub(crate) const MAX_PROBLEMS: usize = 2048;
 pub(crate) const MAX_RUNS: usize = 2048;
 pub(crate) const MAX_LIVE_READERS: usize = 128;
+pub(crate) const MAX_PROJECTS: usize = 8;
+pub(crate) const MAX_EXPLICIT_RUNS: usize = 32;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProblemRun {
     pub run_id: String,
@@ -23,9 +25,10 @@ pub struct ProblemRun {
 #[derive(Default)]
 pub(crate) struct ProblemState {
     pub rev: u64,
-    projects: HashSet<String>,
+    projects: Vec<String>,
     sources: HashMap<String, ProblemRun>,
     explicit: HashMap<String, String>,
+    explicit_order: Vec<String>,
     pub(crate) rows: Vec<(String, Problem)>,
     pub(crate) lsp: std::collections::BTreeMap<(String, String), crate::problem_lsp::LspSource>,
     truncated: HashSet<String>,
@@ -36,11 +39,19 @@ pub(crate) struct ProblemCollection {
     pub gate: tokio::sync::Mutex<()>,
     pub readers: tokio::sync::Mutex<HashMap<String, crate::problem_ingest::ProblemReader>>,
     pub wake: tokio::sync::Notify,
-    pub watching: std::sync::atomic::AtomicBool,
+    pub watching: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub completed:
         tokio::sync::Mutex<HashMap<String, (ProblemRun, crate::problem_ingest::FileStamp)>>,
 }
 impl ObserveService {
+    pub(crate) fn has_problem_source(&self, run_id: &str) -> bool {
+        self.problems
+            .state
+            .lock()
+            .expect("problem state")
+            .sources
+            .contains_key(run_id)
+    }
     pub fn problem_rev(&self) -> u64 {
         self.problems.state.lock().expect("problem state").rev
     }
@@ -50,25 +61,45 @@ impl ObserveService {
             .lock()
             .expect("problem state")
             .projects
-            .iter()
-            .cloned()
-            .collect()
+            .clone()
     }
-    pub fn register_problem_project(&self, project: &str) -> R<()> {
-        let mut state = self.problems.state.lock().expect("problem state");
-        if !state.projects.contains(project) && state.projects.len() >= 8 {
-            return Err(ObserveError::LimitExceeded.into());
+    pub fn register_problem_project(&self, project: &str) -> R<Option<String>> {
+        let mut guard = self.problems.state.lock().expect("problem state");
+        let state = &mut *guard;
+        let mut evicted = None;
+        if let Some(pos) = state.projects.iter().position(|p| p == project) {
+            let existing = state.projects.remove(pos);
+            state.projects.push(existing);
+        } else {
+            if state.projects.len() >= MAX_PROJECTS {
+                let removed = state.projects.remove(0);
+                let prev_rows = state.rows.len();
+                state.rows.retain(|(p, _)| p != &removed);
+                let removed_trunc = state.truncated.remove(&removed);
+                if state.rows.len() != prev_rows || removed_trunc {
+                    state.rev += 1;
+                }
+                state.sources.retain(|_, r| r.project_id != removed);
+                state.explicit.retain(|_, p| p != &removed);
+                let remaining = &state.explicit;
+                state.explicit_order.retain(|id| remaining.contains_key(id));
+                evicted = Some(removed);
+            }
+            state.projects.push(project.into());
         }
-        state.projects.insert(project.into());
         self.problems.wake.notify_one();
-        Ok(())
+        Ok(evicted)
     }
     pub fn register_problem_run(&self, run: &str, project: &str) -> R<()> {
         let mut state = self.problems.state.lock().expect("problem state");
-        if !state.explicit.contains_key(run) && state.explicit.len() >= 32 {
-            return Err(ObserveError::LimitExceeded.into());
+        if let Some(pos) = state.explicit_order.iter().position(|id| id == run) {
+            state.explicit_order.remove(pos);
+        } else if state.explicit.len() >= MAX_EXPLICIT_RUNS && !state.explicit_order.is_empty() {
+            let evicted = state.explicit_order.remove(0);
+            state.explicit.remove(&evicted);
         }
         state.explicit.insert(run.into(), project.into());
+        state.explicit_order.push(run.into());
         self.problems.wake.notify_one();
         Ok(())
     }
@@ -211,5 +242,135 @@ impl ObserveService {
                 },
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use devbox_core::run_log::attempt_marker;
+
+    fn run(root: &std::path::Path, id: &str, project_id: &str) -> ProblemRun {
+        ProblemRun {
+            run_id: id.into(),
+            project_id: project_id.into(),
+            root: root.into(),
+            source_cwd: Some(root.into()),
+            windows_directory: None,
+            path: root.join(format!("{id}.log")),
+            attempt_id: Some("one".into()),
+            started_ms: 1,
+        }
+    }
+
+    fn record(stream: &str, text: &str) -> String {
+        format!("2026-10-20T01:02:03.004Z\t{stream}\t{text}\n")
+    }
+
+    #[tokio::test]
+    async fn project_and_explicit_run_registries_evict_lru_cleanup_readers_and_reset_watcher() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let service = ObserveService::default();
+        let hub = Hub::new();
+        let live_p1 = run(temp.path(), "r-1-live", "p-1");
+        let done_p1 = run(temp.path(), "r-1-done", "p-1");
+        std::fs::write(
+            &live_p1.path,
+            record("s", &attempt_marker("one")) + &record("e", "x.ts(1,1): error live"),
+        )
+        .expect("write live");
+        std::fs::write(
+            &done_p1.path,
+            record("s", &attempt_marker("one")) + &record("e", "x.ts(2,1): error done"),
+        )
+        .expect("write done");
+        for i in 0..8 {
+            assert!(
+                service
+                    .register_problem_project(&format!("p-{i}"))
+                    .expect("register")
+                    .is_none()
+            );
+        }
+        for (r, live) in [(&live_p1, true), (&done_p1, false)] {
+            let batch = service.read_problem_batch(r).await.expect("ingest");
+            service
+                .commit_problem_batch(r.clone(), batch, live, &hub)
+                .await
+                .expect("commit");
+        }
+        let rev_before = service.problem_rev();
+        assert!(
+            service
+                .register_problem_project("p-0")
+                .expect("refresh")
+                .is_none()
+        );
+        let evicted = service.register_problem_project("p-8").expect("evict LRU");
+        assert_eq!(evicted.as_deref(), Some("p-1"));
+        assert!(service.problem_rev() > rev_before);
+        service.discard_problem_project("p-1").await;
+        assert!(
+            !service
+                .problems
+                .readers
+                .lock()
+                .await
+                .contains_key("r-1-live")
+        );
+        assert!(
+            !service
+                .problems
+                .completed
+                .lock()
+                .await
+                .contains_key("r-1-done")
+        );
+        // Re-registering p-1 replays both live and completed diagnostics.
+        let _ = service
+            .register_problem_project("p-1")
+            .expect("re-register");
+        for (r, live) in [(&live_p1, true), (&done_p1, false)] {
+            let batch = service.read_problem_batch(r).await.expect("re-ingest");
+            assert_eq!(batch.problems.len(), 1);
+            service
+                .commit_problem_batch(r.clone(), batch, live, &hub)
+                .await
+                .expect("re-commit");
+        }
+        assert_eq!(
+            service
+                .problem_result(ProblemsQuery {
+                    project_id: "p-1".into(),
+                    limit: Some(10),
+                    cursor: None,
+                })
+                .expect("restored")
+                .items
+                .len(),
+            2
+        );
+        for i in 0..40 {
+            service
+                .register_problem_run(&format!("exp-{i}"), "p-0")
+                .expect("explicit LRU");
+        }
+        let explicit = service.explicit_problem_runs("p-0");
+        assert_eq!(explicit.len(), 32);
+        assert!(!explicit.contains(&"exp-0".to_owned()) && explicit.contains(&"exp-39".to_owned()));
+
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        assert!(service.start_problem_watch(async move {
+            let _ = done_tx.send(());
+        }));
+        done_rx.await.expect("first watcher ran");
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while !service.start_problem_watch(async {}) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("watcher flag resets after task exits");
+        service.shutdown().await;
     }
 }

@@ -193,6 +193,7 @@ impl Tmux {
                         instance.as_str()
                     ),
                 ])
+                .env("XDG_RUNTIME_DIR", devbox_core::systemd::login_runtime_dir())
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())

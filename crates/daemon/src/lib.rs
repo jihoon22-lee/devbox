@@ -217,6 +217,7 @@ fn build_services_with_runtime(
         windows,
         runtime,
         startup: startup::Startup::new(disabled, problems, activity_rules),
+        observe_warnings: observe::WarnDedupe::default(),
         version: crate::VERSION,
         daemon_id: uuid::Uuid::new_v4().simple().to_string(),
         started: Instant::now(),

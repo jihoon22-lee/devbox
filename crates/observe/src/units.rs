@@ -210,13 +210,16 @@ fn next_elapse_ms(realtime: &str, monotonic: &str, clock: Option<Clock>) -> Opti
 fn unit(
     block: &HashMap<&str, &str>,
     unit_dir: &Path,
+    canonical_dir: Option<&Path>,
     projects: &[ProjectRoot],
     clock: Option<Clock>,
 ) -> Option<UserUnitInfo> {
     let field = |key| block.get(key).copied().unwrap_or_default();
     let name = field("Id");
     let kind = unit_kind(name)?;
-    if devbox_unit(name) || Path::new(field("FragmentPath")).parent() != Some(unit_dir) {
+    let parent = Path::new(field("FragmentPath")).parent();
+    let owned = parent == Some(unit_dir) || canonical_dir.is_some_and(|dir| parent == Some(dir));
+    if devbox_unit(name) || !owned {
         return None;
     }
     let timer = kind == UserUnitKind::Timer;
@@ -255,9 +258,19 @@ fn unit(
 /// unit file; a line break in one could at worst add or shadow a row of this read-only list.
 /// A timer has no directory: it takes the project of the first listed unit it triggers that
 /// has one, so a project's schedule is grouped with the service it starts.
+#[cfg(test)]
 pub(crate) fn parse_show(
     text: &str,
     unit_dir: &Path,
+    projects: &[ProjectRoot],
+    clock: Option<Clock>,
+) -> Vec<UserUnitInfo> {
+    parse_show_with_canonical(text, unit_dir, None, projects, clock)
+}
+pub(crate) fn parse_show_with_canonical(
+    text: &str,
+    unit_dir: &Path,
+    canonical_dir: Option<&Path>,
     projects: &[ProjectRoot],
     clock: Option<Clock>,
 ) -> Vec<UserUnitInfo> {
@@ -268,7 +281,7 @@ pub(crate) fn parse_show(
         if let Some((key, value)) = line.split_once('=') {
             block.entry(key).or_insert(value);
         } else if line.is_empty() {
-            if let Some(unit) = unit(&block, unit_dir, projects, clock) {
+            if let Some(unit) = unit(&block, unit_dir, canonical_dir, projects, clock) {
                 if unit.kind == UserUnitKind::Timer {
                     let triggered = block.get("Triggers").copied().unwrap_or_default();
                     timers.push((unit.name.clone(), triggered));
@@ -392,9 +405,11 @@ pub(crate) async fn snapshot(
         properties.extend_from_slice(&stdout);
     }
     // A timer may trigger a service from another batch, including one beyond the displayed cap.
-    let mut items = parse_show(
+    let canonical_dir = tokio::fs::canonicalize(unit_dir).await.ok();
+    let mut items = parse_show_with_canonical(
         &String::from_utf8_lossy(&properties),
         unit_dir,
+        canonical_dir.as_deref(),
         projects,
         Clock::now(),
     );
@@ -407,4 +422,23 @@ pub(crate) async fn snapshot(
         items,
         truncated,
     })
+}
+
+#[cfg(test)]
+mod canonical_unit_dir_tests {
+    use super::*;
+
+    #[test]
+    fn parse_show_matches_canonical_unit_dir_when_unit_dir_is_symlinked() {
+        let show = "Id=worker.service\nDescription=Worker\nLoadState=loaded\nActiveState=active\nSubState=running\nFragmentPath=/real/config/systemd/user/worker.service\nWorkingDirectory=\nTriggers=\nNextElapseUSecRealtime=n/a\nNextElapseUSecMonotonic=0\n";
+        let items = parse_show_with_canonical(
+            show,
+            Path::new("/link/config/systemd/user"),
+            Some(Path::new("/real/config/systemd/user")),
+            &[],
+            None,
+        );
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "worker.service");
+    }
 }

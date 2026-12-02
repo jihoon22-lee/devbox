@@ -375,18 +375,37 @@ async fn handle(
                 return Ok(());
             }
             if internal {
-                let result = super::secret_routes::dispatch(
-                    d.services.clone(),
-                    &method,
-                    Ctx {
-                        channel: ch,
-                        cancel: state.generation.clone(),
-                        streams: Some(streams.opener(ch, state.generation.clone(), tx.clone())),
-                    },
-                    params,
-                )
-                .await;
-                return send(tx, ch, &state.generation, response(id, result)).await;
+                let token = state.generation.child_token();
+                {
+                    let mut inflight = state.inflight.lock().expect("requests");
+                    if inflight.contains_key(&id) {
+                        return Err(invalid("duplicate inflight request id"));
+                    }
+                    inflight.insert(id, token.clone());
+                }
+                let (d, tx, generation, inflight) = (
+                    d.clone(),
+                    tx.clone(),
+                    state.generation.clone(),
+                    state.inflight.clone(),
+                );
+                let opener = streams.opener(ch, generation.clone(), tx.clone());
+                tokio::spawn(async move {
+                    let result = super::secret_routes::dispatch(
+                        d.services.clone(),
+                        &method,
+                        Ctx {
+                            channel: ch,
+                            cancel: token,
+                            streams: Some(opener),
+                        },
+                        params,
+                    )
+                    .await;
+                    let _ = send(&tx, ch, &generation, response(id, result)).await;
+                    inflight.lock().expect("requests").remove(&id);
+                });
+                return Ok(());
             }
             if super::knowledge_routes::channel_scoped(&method) {
                 // Leases live as long as this channel: skip dedupe, which detaches mutations

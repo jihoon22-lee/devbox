@@ -22,7 +22,9 @@ pub(super) async fn register(s: &Arc<Services>, project: &str) -> R<()> {
     if !projects.items.iter().any(|p| p.id == project) {
         return Err(ObserveError::ProjectNotFound.into());
     }
-    s.observe.register_problem_project(project)?;
+    if let Some(evicted) = s.observe.register_problem_project(project)? {
+        s.observe.discard_problem_project(&evicted).await;
+    }
     let weak = Arc::downgrade(s);
     let observe = s.observe.clone();
     let hub = s.hub.clone();
