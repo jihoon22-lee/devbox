@@ -277,3 +277,73 @@ async fn byte_output_stops_at_its_cap_while_reading() {
         "{result:?}"
     );
 }
+#[cfg(unix)]
+#[tokio::test]
+async fn nul_records_stream_large_listings_chunk_boundaries_and_early_break() {
+    use std::ops::ControlFlow;
+    let fixture = tempfile::tempdir().expect("owned fixture");
+    // 1. Streams > 8 MiB (MAX_OUTPUT) of NUL-delimited records without hitting a total cap,
+    //    and crosses the 64 KiB read chunk boundary seamlessly.
+    let mut count = 0usize;
+    let mut total_bytes = 0usize;
+    let mut max_record = 0usize;
+    let py_large = "alias.fixture-large=!python3 -c \"import sys; out=sys.stdout.buffer; rec=b'x'*9000+b'\\0'; [out.write(rec) for _ in range(1050)]; out.write(b'\\0\\0tail')\"";
+    let res = git_nul_records(fixture.path(), &["-c", py_large, "fixture-large"], |rec| {
+        count += 1;
+        total_bytes += rec.len();
+        max_record = max_record.max(rec.len());
+        Ok(ControlFlow::<()>::Continue(()))
+    })
+    .await
+    .expect("streaming >9 MiB should succeed");
+    assert_eq!(res, None);
+    assert_eq!(count, 1051, "1050 full records + 1 trailing non-NUL record, empty NULs skipped");
+    assert!(total_bytes > MAX_OUTPUT, "streamed past 8 MiB MAX_OUTPUT");
+    assert_eq!(max_record, 9000);
+
+    // 2. Single record > MAX_RECORD_BYTES (256 KiB) stops promptly with LimitExceeded.
+    let endless = ["-c", "alias.fixture-endless=!yes", "fixture-endless"];
+    let oversized = tokio::time::timeout(
+        Duration::from_secs(5),
+        git_nul_records(fixture.path(), &endless, |_| {
+            Ok(ControlFlow::<()>::Continue(()))
+        }),
+    )
+    .await;
+    assert!(
+        matches!(oversized, Ok(Err(GitError::LimitExceeded))),
+        "{oversized:?}"
+    );
+
+    // 3. Early ControlFlow::Break kills an endless NUL stream and its descendants promptly.
+    let marker = fixture.path().join("descendant");
+    let py_break = format!(
+        "alias.fixture-break=!python3 -c \"import subprocess,sys,time,pathlib; subprocess.Popen(['python3','-c','import time,pathlib; time.sleep(0.3); pathlib.Path({:?}).write_text(\\\"alive\\\")']); out=sys.stdout.buffer\nwhile True:\n out.write(b'hit\\0'); out.flush()\"",
+        marker.to_str().expect("owned path")
+    );
+    let hit = tokio::time::timeout(
+        Duration::from_secs(5),
+        git_nul_records(fixture.path(), &["-c", &py_break, "fixture-break"], |rec| {
+            assert_eq!(rec, b"hit");
+            Ok(ControlFlow::Break(42u32))
+        }),
+    )
+    .await;
+    assert!(matches!(hit, Ok(Ok(Some(42)))), "{hit:?}");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!marker.exists(), "early break must kill owned descendants");
+
+    // 4. Concurrent stderr > pipe buffer does not deadlock, and non-zero exit returns Failed.
+    let py_err = "alias.fixture-err=!python3 -c \"import sys; sys.stderr.buffer.write(b'e'*131072); sys.stdout.buffer.write(b'a\\0'*1024); sys.exit(2)\"";
+    let mut seen = 0usize;
+    let failed = git_nul_records(fixture.path(), &["-c", py_err, "fixture-err"], |_| {
+        seen += 1;
+        Ok(ControlFlow::<()>::Continue(()))
+    })
+    .await;
+    assert_eq!(seen, 1024);
+    assert!(
+        matches!(failed, Err(GitError::Failed { ref stderr, .. }) if stderr.len() == 131072),
+        "{failed:?}"
+    );
+}

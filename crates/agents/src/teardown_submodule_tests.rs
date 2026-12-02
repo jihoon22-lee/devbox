@@ -310,6 +310,12 @@ async fn case(mode: String) {
                 .discard_check(&task.id)
                 .await
                 .expect("discard confirmation");
+            let expected_submodules = match mode {
+                "discard-submodule" => SubmoduleState::Present,
+                "discard-submodule-unknown" => SubmoduleState::Unknown,
+                _ => SubmoduleState::None,
+            };
+            assert_eq!(check.submodules, expected_submodules);
             assert_eq!(check.has_submodules, !during_teardown);
             let before = f.svc.db.rev();
             let result = f
@@ -324,18 +330,25 @@ async fn case(mode: String) {
                     },
                 })
                 .await;
+            let expected_reason = if mode == "discard-submodule-unknown" {
+                "submodule_check_failed"
+            } else {
+                "submodule_safety"
+            };
             assert!(
-                matches!(result, Err(Fail::Domain(AgentsError::DiscardSnapshotUnavailable { ref reason })) if reason == "submodule_safety"),
+                matches!(result, Err(Fail::Domain(AgentsError::DiscardSnapshotUnavailable { ref reason })) if reason == expected_reason),
                 "{result:?}"
             );
             assert_eq!(ran.exists(), during_teardown);
             if !during_teardown {
                 assert_eq!(f.svc.db.rev(), before, "refused before stopping the task");
             }
-            assert_ne!(
-                f.svc.get(&task.id).await.expect("task").state,
-                AgentState::Closed
-            );
+            let after = f.svc.get(&task.id).await.expect("task");
+            assert_ne!(after.state, AgentState::Closed);
+            if during_teardown {
+                assert_eq!(after.state, AgentState::Review);
+                assert!(after.tool_exited, "quiesced task must record tool_exited");
+            }
             assert!(wt.is_dir() && has_branch(&f).await);
             assert!(receipt("remove").is_empty());
             if let Some((sub, commit)) = added {

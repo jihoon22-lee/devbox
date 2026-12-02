@@ -219,10 +219,14 @@ export type Direction = "sent" | "received";
 export type DiscardAgent = { id: string, expect: ReviewExpect & { unmergedCommits: number }, };
 export type DiscardCheck = { unmergedCommits: number, dirtyFiles: number, headOid: string, fingerprint: string | null, 
 /**
- * The work folder has initialized submodules, or the check had no answer: the discard's forced
- * removal also takes their store, with any commits not pushed. Part of the fingerprint.
+ * True when `submodules != SubmoduleState::None`; kept for callers that only check the gate.
  */
-hasSubmodules: boolean, };
+hasSubmodules: boolean, 
+/**
+ * Three-state submodule check: initialized submodules (`present`), check failed (`unknown`),
+ * or clear (`none`). Both `present` and `unknown` block discard; part of the fingerprint.
+ */
+submodules: SubmoduleState, };
 export type DiskDocument = { key: DocKey, rev: DiskRev | null, text: string | null, readOnly: ReadOnly | null, };
 export type DiskRev = { hash: string, size: number, mtimeNs: string, ino: string, };
 export type DocKey = { root: string, path: string, };
@@ -740,6 +744,7 @@ export type StatusSummary = { branch: string | null, ahead: number, behind: numb
 export type StorageProblem = "disk_full" | "database";
 export type StorageState = "ok" | "storage_failed";
 export type StreamOpened = { streamId: number, };
+export type SubmoduleState = "none" | "present" | "unknown";
 export type Suggestion = { id: string, command: string, kind: DefinitionKind, from: SuggestionSource, };
 export type SuggestionSource = "package.json" | "Makefile" | "justfile" | "Cargo.toml" | "compose.yaml" | "docker-compose.yml";
 export type SummaryInserted = { path: string, rev: DiskRev, };

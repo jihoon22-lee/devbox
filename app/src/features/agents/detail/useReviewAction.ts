@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { submoduleDiscardMessage, teardownFailed } from "../../../rpc/agentMessages";
+import { submoduleDiscardMessage, submoduleUnknownDiscardMessage, teardownFailed } from "../../../rpc/agentMessages";
 import { RpcError } from "../../../rpc/client";
 import type { MergeKind, Methods } from "../../../rpc/gen/rpc";
 import { messageFor } from "../../../rpc/messages";
@@ -144,7 +144,8 @@ export function useReviewAction(task: AgentTask, onConflict: (files: string[]) =
     setLoading(true);
     await refresh(intent, version.current);
   };
-  const blocked = loading || !snapshot || (!snapshot.check && !snapshot.changes) || !!snapshot.check?.hasSubmodules;
+  const submoduleState = snapshot?.check?.submodules ?? (snapshot?.check?.hasSubmodules ? "present" : "none");
+  const blocked = loading || !snapshot || (!snapshot.check && !snapshot.changes) || submoduleState !== "none";
   const confirm = async () => {
     if (guard.current || blocked || !snapshot) return;
     guard.current = true;
@@ -237,11 +238,13 @@ export function useReviewAction(task: AgentTask, onConflict: (files: string[]) =
     snapshot?.intent.kind === "discard"
       ? inline
         ? `이 에이전트 작업의 세션을 끝냅니다.${snapshot.check ? ` HEAD ${snapshot.check.headOid} · 병합하지 않은 커밋 ${snapshot.check.unmergedCommits}개` : " 현재 상태 확인 중…"}`
-        : snapshot.check?.hasSubmodules
+        : submoduleState === "present"
           ? `${submoduleDiscardMessage.title} ${submoduleDiscardMessage.action}`
-          : snapshot.check
-            ? `${snapshot.check.unmergedCommits === 0 && snapshot.check.dirtyFiles === 0 ? "작업 폴더와 브랜치를 지웁니다." : `병합하지 않은 커밋 ${snapshot.check.unmergedCommits}개와 커밋하지 않은 파일 ${snapshot.check.dirtyFiles}개가 사라집니다.`} HEAD ${snapshot.check.headOid}`
-            : "현재 상태 확인 중…"
+          : submoduleState === "unknown"
+            ? `${submoduleUnknownDiscardMessage.title} ${submoduleUnknownDiscardMessage.action}`
+            : snapshot.check
+              ? `${snapshot.check.unmergedCommits === 0 && snapshot.check.dirtyFiles === 0 ? "작업 폴더와 브랜치를 지웁니다." : `병합하지 않은 커밋 ${snapshot.check.unmergedCommits}개와 커밋하지 않은 파일 ${snapshot.check.dirtyFiles}개가 사라집니다.`} HEAD ${snapshot.check.headOid}`
+              : "현재 상태 확인 중…"
       : closesTask(
           snapshot?.changes
             ? `기준 ${snapshot.changes.base} · 브랜치 ${task.branch} · 앞섬 ${snapshot.changes.ahead} · 뒤처짐 ${snapshot.changes.behind}\nHEAD ${snapshot.changes.headOid} · 기준 ${snapshot.changes.baseOid}${snapshot.intent.kind === "pr" ? `\nPR 제목: ${snapshot.intent.title}\n${snapshot.intent.body}` : snapshot.intent.message ? `\n커밋 메시지: ${snapshot.intent.message}` : ""}`
