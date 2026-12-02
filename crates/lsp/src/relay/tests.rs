@@ -558,6 +558,33 @@ async fn non_outside_access_errors_still_fail_the_session() {
     }
 }
 
+#[tokio::test]
+async fn publish_diagnostics_coalesces_repeated_uri_access_checks() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    let authority: DocumentAccess = Arc::new(move |uri, lease_id| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            Ok(DocumentGrant {
+                uri,
+                disk_text: "disk".into(),
+                disk_rev: None,
+                lease_id,
+            })
+        })
+    });
+    let mut r = with_open_document().await;
+    let range = json!({"start":{"line":0,"character":0},"end":{"line":0,"character":1}});
+    let msg = json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///owned/a.rs","version":1,"diagnostics":[
+        {"range":range,"message":"m1","relatedInformation":[{"location":{"uri":"file:///owned/a.rs","range":range},"message":"r1"}]},
+        {"range":range,"message":"m2","relatedInformation":[{"location":{"uri":"file:///owned/a.rs","range":range},"message":"r2"}]}
+    ]}});
+    let out = r.server(&msg.to_string(), &authority).await.expect("publish");
+    assert_eq!(out.diagnostics.len(), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "same URI must be checked only once per message");
+}
+
 #[path = "version_tests.rs"]
 mod versions;
 

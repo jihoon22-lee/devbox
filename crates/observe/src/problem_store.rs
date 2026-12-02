@@ -204,11 +204,16 @@ impl ObserveService {
             if state.rows.iter().any(|(_, p)| p == &problem) {
                 continue;
             }
-            if state.rows.len()
+            if state
+                .rows
+                .iter()
+                .filter(|(p, _)| p == &run.project_id)
+                .count()
                 + state
                     .lsp
-                    .values()
-                    .map(|s| s.rows.values().map(Vec::len).sum::<usize>())
+                    .iter()
+                    .filter(|((p, _), _)| p == &run.project_id)
+                    .map(|(_, s)| s.rows.values().map(Vec::len).sum::<usize>())
                     .sum::<usize>()
                 >= MAX_PROBLEMS
             {

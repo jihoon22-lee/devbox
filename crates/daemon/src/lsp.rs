@@ -100,6 +100,7 @@ async fn context(s: &Services, p: &OpenLsp) -> R<ProjectContext> {
     let observe = s.observe.clone();
     let hub = s.hub.clone();
     let project_id = p.project_id.clone();
+    let publish_root = root.clone();
     let server = s
         .lsp
         .selected(p.language)
@@ -115,6 +116,7 @@ async fn context(s: &Services, p: &OpenLsp) -> R<ProjectContext> {
                 diagnostics,
             } => {
                 let path = devbox_lsp::uri::file_path(&diagnostics.uri)
+                    .filter(|p| p.starts_with(&publish_root))
                     .and_then(|p| p.to_str().map(str::to_owned))
                     .ok_or(LspError::OutsideProject)?;
                 let problems = diagnostics

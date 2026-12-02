@@ -1,6 +1,7 @@
 use crate::{LspError, adapters::DocumentGrant};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Default)]
 pub(crate) struct Documents {
     items: BTreeMap<String, Document>,
@@ -18,6 +19,7 @@ struct Document {
 struct Reference {
     version: i64,
     snapshot: Option<i64>,
+    text_hash: String,
 }
 impl Documents {
     pub fn notification(
@@ -29,7 +31,7 @@ impl Documents {
     ) -> Result<Vec<String>, LspError> {
         let uri = grant.uri;
         if method == "textDocument/didClose" {
-            return Ok(self.close(client, &uri));
+            return Ok(self.close(client, &uri, Some((grant.disk_text, grant.disk_rev))));
         }
         if method == "textDocument/didSave" {
             let doc = self.items.get_mut(&uri).ok_or(LspError::Protocol)?;
@@ -81,9 +83,6 @@ impl Documents {
             return Err(LspError::LimitExceeded);
         }
         if method == "textDocument/didOpen" && !self.items.contains_key(&uri) {
-            if self.items.len() >= 256 || self.bytes() + text.len() > 32 * 1024 * 1024 {
-                return Err(LspError::LimitExceeded);
-            }
             let language = value
                 .pointer("/params/textDocument/languageId")
                 .and_then(Value::as_str)
@@ -98,13 +97,23 @@ impl Documents {
             if text.len() > crate::framing::MAX_BODY {
                 return Err(LspError::LimitExceeded);
             }
-            let text_hash = crate::workspace::text_hash(&text);
+            if self.items.len() >= 256 || self.bytes().saturating_add(text.len()) > MAX_TOTAL_BYTES
+            {
+                return Err(LspError::LimitExceeded);
+            }
+            let supplied_hash = crate::workspace::text_hash(supplied);
+            let text_hash = if supplied == text {
+                supplied_hash.clone()
+            } else {
+                crate::workspace::text_hash(&text)
+            };
             let doc = Document {
                 refs: BTreeMap::from([(
                     client,
                     Reference {
                         version,
                         snapshot: (supplied == text).then_some(1),
+                        text_hash: supplied_hash,
                     },
                 )]),
                 snapshot: 1,
@@ -119,9 +128,11 @@ impl Documents {
             self.items.insert(uri, doc);
             return Ok(vec![out]);
         }
-        if self.bytes() + text.len() > 34 * 1024 * 1024 {
-            return Err(LspError::LimitExceeded);
-        }
+        let existing_len = self.items.get(&uri).ok_or(LspError::Protocol)?.text.len();
+        let projected_bytes = self
+            .bytes()
+            .saturating_sub(existing_len)
+            .saturating_add(text.len());
         let doc = self.items.get_mut(&uri).ok_or(LspError::Protocol)?;
         if method != "textDocument/didOpen" && !doc.refs.contains_key(&client) {
             return Err(LspError::Protocol);
@@ -134,6 +145,7 @@ impl Documents {
                         version,
                         snapshot: (text == grant.disk_text && text == doc.text)
                             .then_some(doc.snapshot),
+                        text_hash: crate::workspace::text_hash(text),
                     },
                 );
                 Ok(vec![])
@@ -141,6 +153,9 @@ impl Documents {
                 Err(LspError::LeaseLost)
             };
         };
+        if projected_bytes > MAX_TOTAL_BYTES {
+            return Err(LspError::LimitExceeded);
+        }
         let same_owner = doc.owner.as_ref() == Some(&(client, lease.clone()));
         if same_owner && version <= doc.owner_version {
             return Ok(vec![]);
@@ -162,6 +177,7 @@ impl Documents {
             Reference {
                 version,
                 snapshot: Some(doc.snapshot),
+                text_hash: doc.text_hash.clone(),
             },
         );
         Ok(vec![json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":doc.server_version},"contentChanges":[{"text":doc.text}]}}).to_string()])
@@ -169,25 +185,51 @@ impl Documents {
     fn bytes(&self) -> usize {
         self.items.values().map(|d| d.text.len()).sum()
     }
-    fn close(&mut self, client: u32, uri: &str) -> Vec<String> {
+    fn close(
+        &mut self,
+        client: u32,
+        uri: &str,
+        disk: Option<(String, Option<devbox_documents::DiskRev>)>,
+    ) -> Vec<String> {
+        let total = self.bytes();
         let Some(doc) = self.items.get_mut(uri) else {
             return vec![];
         };
         doc.refs.remove(&client);
-        if doc.owner.as_ref().is_some_and(|(id, _)| *id == client) {
+        let was_owner = doc.owner.as_ref().is_some_and(|(id, _)| *id == client);
+        if was_owner {
             doc.owner = None;
         }
         if doc.refs.is_empty() {
             self.items.remove(uri);
-            vec![json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}).to_string()]
-        } else {
-            vec![]
+            return vec![json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}).to_string()];
         }
+        if was_owner
+            && let Some((disk_text, disk_rev)) = disk
+            && doc.text != disk_text
+            && disk_text.len() <= crate::framing::MAX_BODY
+            && total
+                .saturating_sub(doc.text.len())
+                .saturating_add(disk_text.len())
+                <= MAX_TOTAL_BYTES
+            && let Some(next_version) = doc.server_version.checked_add(1)
+        {
+            doc.server_version = next_version;
+            doc.snapshot = next_version;
+            doc.text_hash = crate::workspace::text_hash(&disk_text);
+            doc.text = disk_text;
+            doc.disk_rev = disk_rev;
+            for reference in doc.refs.values_mut() {
+                reference.snapshot = (reference.text_hash == doc.text_hash).then_some(doc.snapshot);
+            }
+            return vec![json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":doc.server_version},"contentChanges":[{"text":doc.text}]}}).to_string()];
+        }
+        vec![]
     }
     pub fn detach(&mut self, client: u32) -> Vec<String> {
         let uris: Vec<_> = self.items.keys().cloned().collect();
         uris.into_iter()
-            .flat_map(|uri| self.close(client, &uri))
+            .flat_map(|uri| self.close(client, &uri, None))
             .collect()
     }
     pub fn version_current(&self, uri: &str, version: Option<i64>) -> bool {
@@ -350,6 +392,116 @@ mod tests {
         assert!(
             docs.notification(1, "textDocument/didSave", &json!({"params":{}}), old)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn owner_close_syncs_server_back_to_disk_for_remaining_readers() {
+        let mut docs = Documents::default();
+        let uri = "file:///owned/shared.rs";
+        let owner_grant = || DocumentGrant {
+            uri: uri.into(),
+            disk_text: "on disk".into(),
+            disk_rev: None,
+            lease_id: Some("L1".into()),
+        };
+        let reader_grant = || DocumentGrant {
+            uri: uri.into(),
+            disk_text: "on disk".into(),
+            disk_rev: None,
+            lease_id: None,
+        };
+        docs.notification(
+            1,
+            "textDocument/didOpen",
+            &json!({"params":{"textDocument":{"languageId":"rust","version":1,"text":"on disk"}}}),
+            owner_grant(),
+        )
+        .expect("owner open");
+        docs.notification(
+            2,
+            "textDocument/didOpen",
+            &json!({"params":{"textDocument":{"languageId":"rust","version":5,"text":"on disk"}}}),
+            reader_grant(),
+        )
+        .expect("reader matching disk");
+        docs.notification(
+            3,
+            "textDocument/didOpen",
+            &json!({"params":{"textDocument":{"languageId":"rust","version":7,"text":"stale buffer"}}}),
+            reader_grant(),
+        )
+        .expect("reader with stale buffer");
+        docs.notification(
+            1,
+            "textDocument/didChange",
+            &json!({"params":{"textDocument":{"version":2},"contentChanges":[{"text":"unsaved dirty"}]}}),
+            owner_grant(),
+        )
+        .expect("owner dirty edit");
+        let out = docs
+            .notification(1, "textDocument/didClose", &json!({"params":{}}), owner_grant())
+            .expect("owner close");
+        assert_eq!(out.len(), 1);
+        let msg: Value = serde_json::from_str(&out[0]).expect("didChange");
+        assert_eq!(msg["method"], "textDocument/didChange");
+        assert_eq!(msg["params"]["contentChanges"][0]["text"], "on disk");
+        assert_eq!(docs.items[uri].text, "on disk");
+        assert!(docs.owner(uri).is_none());
+        // Reader 2 matches disk text and receives diagnostics again; reader 3 stays excluded.
+        assert_eq!(docs.renderer_version(uri, 2, Some(3)), Some(5));
+        assert_eq!(docs.renderer_version(uri, 3, Some(3)), None);
+    }
+
+    #[test]
+    fn document_byte_cap_accounts_disk_text_and_in_place_replacement() {
+        let mut docs = Documents::default();
+        let chunk = "a".repeat(crate::framing::MAX_BODY);
+        // Fill 16 documents x 2 MiB = 32 MiB (exact MAX_TOTAL_BYTES).
+        for i in 0..16 {
+            let uri = format!("file:///owned/f{i}.rs");
+            docs.notification(
+                1,
+                "textDocument/didOpen",
+                &json!({"params":{"textDocument":{"languageId":"rust","version":1,"text":chunk}}}),
+                DocumentGrant {
+                    uri,
+                    disk_text: chunk.clone(),
+                    disk_rev: None,
+                    lease_id: Some(format!("L{i}")),
+                },
+            )
+            .expect("open within 32 MiB");
+        }
+        // Replacing an existing 2 MiB doc in-place stays at 32 MiB and must succeed.
+        let edited = "b".repeat(crate::framing::MAX_BODY);
+        docs.notification(
+            1,
+            "textDocument/didChange",
+            &json!({"params":{"textDocument":{"version":2},"contentChanges":[{"text":edited}]}}),
+            DocumentGrant {
+                uri: "file:///owned/f0.rs".into(),
+                disk_text: chunk.clone(),
+                disk_rev: None,
+                lease_id: Some("L0".into()),
+            },
+        )
+        .expect("in-place edit must not double-count");
+        // A read-only didOpen with tiny supplied text but non-empty disk_text exceeding 32 MiB fails.
+        let overflow = docs.notification(
+            2,
+            "textDocument/didOpen",
+            &json!({"params":{"textDocument":{"languageId":"rust","version":1,"text":""}}}),
+            DocumentGrant {
+                uri: "file:///owned/extra.rs".into(),
+                disk_text: "x".into(),
+                disk_rev: None,
+                lease_id: None,
+            },
+        );
+        assert_eq!(
+            overflow.expect_err("disk text past 32 MiB must fail"),
+            LspError::LimitExceeded
         );
     }
 }

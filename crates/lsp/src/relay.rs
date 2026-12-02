@@ -324,21 +324,21 @@ impl Relay {
                 return Ok(out);
             }
         }
-        if value.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics")
-            && !diagnostics_inside(&mut value, access).await?
-        {
+        let publish =
+            value.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics");
+        let mut uri_cache = crate::uri::AccessCache::new();
+        if publish && !diagnostics_inside(&mut value, access, &mut uri_cache).await? {
             tracing::debug!("dropped diagnostics for a document outside the project");
             return Ok(out);
         }
-        let publish =
-            value.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics");
         let backup = publish.then(|| value.clone());
-        let mut normalized = crate::uri::normalize(&mut value, access, 0).await;
+        let mut normalized = crate::uri::normalize_cached(&mut value, access, &mut uri_cache, 0).await;
         if let (Err(LspError::OutsideProject), Some(mut original)) = (&normalized, backup) {
             // Keep the publish: drop only the diagnostics that point outside.
-            drop_outside_diagnostics(&mut original, access).await?;
+            drop_outside_diagnostics(&mut original, access, &mut uri_cache).await?;
             value = original;
-            normalized = crate::uri::normalize(&mut value, access, 0).await;
+            normalized =
+                crate::uri::normalize_cached(&mut value, access, &mut uri_cache, 0).await;
         }
         if let Err(error) = normalized {
             if apply {
@@ -524,11 +524,15 @@ fn request_id(value: &Value) -> Result<Value, LspError> {
 }
 /// Drops `relatedInformation` entries outside the project. Returns `false` when the
 /// diagnostics' own document is outside, so the whole notification is dropped.
-async fn diagnostics_inside(value: &mut Value, access: &DocumentAccess) -> Result<bool, LspError> {
+async fn diagnostics_inside(
+    value: &mut Value,
+    access: &DocumentAccess,
+    cache: &mut crate::uri::AccessCache,
+) -> Result<bool, LspError> {
     let Some(uri) = value.pointer("/params/uri").and_then(Value::as_str) else {
         return Ok(true);
     };
-    match access(uri.into(), None).await {
+    match crate::uri::resolve_cached(uri, access, cache).await {
         Ok(_) => {}
         Err(LspError::OutsideProject) => return Ok(false),
         Err(error) => return Err(error),
@@ -549,7 +553,7 @@ async fn diagnostics_inside(value: &mut Value, access: &DocumentAccess) -> Resul
         let mut kept = Vec::with_capacity(related.len());
         for entry in related.drain(..) {
             let inside = match entry.pointer("/location/uri").and_then(Value::as_str) {
-                Some(uri) => match access(uri.into(), None).await {
+                Some(uri) => match crate::uri::resolve_cached(uri, access, cache).await {
                     Ok(_) => true,
                     Err(LspError::OutsideProject) => false,
                     Err(error) => return Err(error),
@@ -568,6 +572,7 @@ async fn diagnostics_inside(value: &mut Value, access: &DocumentAccess) -> Resul
 async fn drop_outside_diagnostics(
     value: &mut Value,
     access: &DocumentAccess,
+    cache: &mut crate::uri::AccessCache,
 ) -> Result<(), LspError> {
     let Some(diagnostics) = value
         .pointer_mut("/params/diagnostics")
@@ -578,7 +583,7 @@ async fn drop_outside_diagnostics(
     let mut kept = Vec::with_capacity(diagnostics.len());
     for diagnostic in diagnostics.drain(..) {
         let mut probe = diagnostic.clone();
-        match crate::uri::normalize(&mut probe, access, 0).await {
+        match crate::uri::normalize_cached(&mut probe, access, cache, 0).await {
             Ok(()) => kept.push(diagnostic),
             Err(LspError::OutsideProject) => {
                 tracing::debug!("dropped a diagnostic pointing outside the project");
