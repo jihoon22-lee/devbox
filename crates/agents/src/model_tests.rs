@@ -48,3 +48,26 @@ fn raw_process_causes_never_become_domain_details() {
     assert!(!json.contains("PRIVATE_MARKER"));
     assert!(json.contains("/tmp/owned"));
 }
+
+#[test]
+fn actionable_agent_errors_keep_expected_wire_codes() {
+    assert_eq!(
+        devbox_protocol::to_wire(&AgentsError::CopyFailed {
+            path: Some(".env".into()),
+            reason: "exists".into(),
+        })
+        .code,
+        "agents.copy_failed"
+    );
+    assert_eq!(
+        devbox_protocol::to_wire(&AgentsError::PaneCaptureUnavailable).code,
+        "agents.pane_capture_unavailable"
+    );
+    assert_eq!(
+        devbox_protocol::to_wire(&AgentsError::ExitCommandBlocked {
+            command: ":q".into(),
+        })
+        .code,
+        "agents.exit_command_blocked"
+    );
+}

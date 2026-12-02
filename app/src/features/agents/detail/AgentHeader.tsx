@@ -48,7 +48,7 @@ export function AgentHeader({
         )}
       </div>
       <div className={s.metrics}>
-        <AgentStateMark state={task.state} />
+        <AgentStateMark state={task.state} firstInstruction={task.firstInstruction} />
         <span>{projectName}</span>
         <span>{task.branch ?? task.baseBranch}</span>
         <span>{toolName}</span>

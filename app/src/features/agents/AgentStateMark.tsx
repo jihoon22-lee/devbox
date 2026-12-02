@@ -9,7 +9,7 @@ import {
   PlayCircle,
 } from "lucide-react";
 import s from "./Agents.module.css";
-import { type AgentTask, STATE_LABEL, STATE_TONE } from "./model";
+import { type AgentTask, STATE_TONE, stateLabel } from "./model";
 
 /** One shape per state: forced colours take the colour away. (`XCircle` is `CircleX` under another name.) */
 const ICON: Record<AgentTask["state"], LucideIcon> = {
@@ -26,12 +26,20 @@ const ICON: Record<AgentTask["state"], LucideIcon> = {
  * always shown. The name is the text a screen reader reads; the icon is decoration. `id` lets a control
  * with a name of its own (a grid tile) give the mark as its description.
  */
-export function AgentStateMark({ state, id }: { state: AgentTask["state"]; id?: string }) {
+export function AgentStateMark({
+  state,
+  firstInstruction,
+  id,
+}: {
+  state: AgentTask["state"];
+  firstInstruction?: AgentTask["firstInstruction"];
+  id?: string;
+}) {
   const Icon = ICON[state];
   return (
     <span id={id} className={s.state} data-state={state}>
       <Icon size={14} aria-hidden="true" style={{ color: STATE_TONE[state] }} />
-      <span className={s.stateName}>{STATE_LABEL[state]}</span>
+      <span className={s.stateName}>{stateLabel(state, firstInstruction)}</span>
     </span>
   );
 }

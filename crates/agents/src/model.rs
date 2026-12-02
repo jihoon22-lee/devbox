@@ -462,6 +462,13 @@ domain_error! {
         // separate flag) starts with `-`, which the tool could read as an option. `tool` is the
         // profile's label.
         PromptOption { tool: String } = "agents.prompt_option",
+        // `[agent] copy` failed while copying a project file into the new work folder.
+        CopyFailed { path: Option<String>, reason: String } = "agents.copy_failed",
+        // Pre-send tmux session lookup or pane capture failed before any input left devbox.
+        PaneCaptureUnavailable = "agents.pane_capture_unavailable",
+        // Exact exit command (`exit`, `quit`, `:q`) blocked on opencode sends so the session is
+        // not terminated unexpectedly.
+        ExitCommandBlocked { command: String } = "agents.exit_command_blocked",
     }
 }
 

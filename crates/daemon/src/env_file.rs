@@ -21,7 +21,7 @@ const ALLOWED: &[&str] = &[
     "TZ",
 ];
 
-fn is_allowed_key(key: &str) -> bool {
+pub(crate) fn is_allowed_key(key: &str) -> bool {
     !key.is_empty()
         && key
             .bytes()

@@ -16,6 +16,20 @@ pub(crate) enum Phase {
 }
 impl AgentsService {
     pub(crate) async fn recover_tool_exit(&self, id: &str) -> Result<bool> {
+        // Fast unlocked pre-check so the 250ms poll loop never contends on `self.actions`
+        // while a tool is running normally. Re-verify under the lock before mutating.
+        let task = self.get(id).await?;
+        if task.tool_exited || task.state == AgentState::Closed {
+            return Ok(false);
+        }
+        let actionable = match self.tool_phase(&task).await? {
+            Some(Phase::Ended(_)) => true,
+            Some(Phase::Tool) => task.state == AgentState::Preparing,
+            _ => false,
+        };
+        if !actionable {
+            return Ok(false);
+        }
         // A phase observed before resume must not end its replacement launch.
         let _guard = self.actions.lock().await;
         let task = self.get(id).await?;

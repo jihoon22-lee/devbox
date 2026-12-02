@@ -95,6 +95,7 @@ mod antigravity_service;
 mod approvals;
 mod artifacts;
 mod claude_recovery;
+mod copy_error;
 mod create;
 mod events;
 mod first_instruction;

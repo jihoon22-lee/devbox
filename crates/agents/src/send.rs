@@ -51,6 +51,16 @@ impl AgentsService {
     ) -> Result<AgentTask> {
         let task = self.get(&p.id).await?;
         open(&task)?;
+        if first.is_none()
+            && crate::profile::resolve(&self.profiles, &task.profile)
+                .is_some_and(|profile| profile.hooks == crate::profile::Hooks::Opencode)
+            && let Some(command) = opencode_exit_command(&p.text)
+        {
+            return Err(AgentsError::ExitCommandBlocked {
+                command: command.to_owned(),
+            }
+            .into());
+        }
         if task.tool_exited
             || !matches!(
                 self.tool_phase(&task).await?,
@@ -74,7 +84,10 @@ impl AgentsService {
             .tmux()
             .list()
             .await
-            .internal("list agent sessions")?
+            .map_err(|error| {
+                tracing::warn!(agent_id = %task.id, %error, "list agent tmux sessions before send failed");
+                Fail::Domain(AgentsError::PaneCaptureUnavailable)
+            })?
             .iter()
             .any(|s| s.name == session)
         {
@@ -382,6 +395,14 @@ fn restore_marker(
     })?;
     binding.resumed_session = true;
     Some(binding)
+}
+fn opencode_exit_command(text: &str) -> Option<&'static str> {
+    match text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}') {
+        "exit" => Some("exit"),
+        "quit" => Some("quit"),
+        ":q" => Some(":q"),
+        _ => None,
+    }
 }
 #[cfg(test)]
 #[path = "send_tests.rs"]

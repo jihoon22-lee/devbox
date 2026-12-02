@@ -56,7 +56,7 @@ function Tile({
         <span className={s.caption}>
           <span className={s.heading}>
             <strong>{task.title}</strong>
-            <AgentStateMark id={`${id}-state`} state={task.state} />
+            <AgentStateMark id={`${id}-state`} state={task.state} firstInstruction={task.firstInstruction} />
           </span>
           <span id={`${id}-source`} className={s.source}>
             {projectName} · {toolName}

@@ -167,6 +167,9 @@ test("failure reasons display session loss, external kill, exit and setup", () =
   expect(failureLabel("session_mismatch")).toBe(
     "도구가 이 작업의 대화가 아닌 다른 대화를 열었습니다. 이 작업은 처음 대화만 따르므로, 이어 가려면 [같은 지시로 새 작업]으로 다시 시작하세요.",
   );
+  expect(failureLabel("copy_failed:exists:.env.local")).toContain(".env.local");
+  expect(failureLabel("copy_failed:exists:.env.local")).toContain("[agent] copy");
+  expect(failureLabel("copy_failed:unsafe_path")).toContain("심볼릭 링크");
   expect(failureLabel("resume_failed")).toBe("에이전트 작업이 실패했습니다");
   expect(failureLabel(null)).toBe("에이전트 작업이 실패했습니다");
 });

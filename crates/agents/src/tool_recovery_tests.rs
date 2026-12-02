@@ -284,3 +284,116 @@ async fn a_pi_launch_the_poll_finds_running_is_held_for_30_s_from_then() {
         Some(started)
     );
 }
+
+#[tokio::test]
+async fn recover_tool_exit_skips_action_lock_when_running_tool_is_healthy_and_closed_sets_tool_exited()
+{
+    let f = Fixture::new().await;
+    let task = seed(
+        &f,
+        AgentState::Running,
+        false,
+        "current",
+        "tool",
+        Some("owned-tool"),
+    )
+    .await;
+    // While another operation holds `self.actions`, a steady Running tool with phase="tool"
+    // must return immediately without contending on the action lock.
+    let _held = f.svc.actions.lock().await;
+    let res = tokio::time::timeout(
+        std::time::Duration::from_millis(500),
+        f.svc.recover_tool_exit(&task.id),
+    )
+    .await
+    .expect("must not wait on actions lock");
+    assert!(!res.expect("poll"));
+    drop(_held);
+
+    // Closing a task whose tool_exited was still false must always set tool_exited = true.
+    let mut closing = task.clone();
+    assert!(!closing.tool_exited);
+    assert!(apply_event(
+        &mut closing,
+        &AgentEvent::Closed {
+            how: crate::state::CloseHow::Archived,
+        },
+        now_ms()
+    ));
+    assert_eq!(closing.state, AgentState::Closed);
+    assert!(closing.tool_exited);
+}
+
+#[tokio::test]
+async fn preparation_failed_records_copy_failed_and_send_enforces_opencode_exit_and_pane_capture() {
+    let f = Fixture::new().await;
+    let prep = seed(&f, AgentState::Preparing, false, "launch-copy", "starting", None).await;
+    f.svc
+        .preparation_failed(
+            &prep.id,
+            &crate::prepare::PreparationFailure::Failed {
+                error: Box::new(devbox_protocol::Fail::Domain(AgentsError::CopyFailed {
+                    path: Some(".env.local".into()),
+                    reason: "exists".into(),
+                })),
+                launch_id: Some("launch-copy".into()),
+            },
+        )
+        .await
+        .expect("record copy failure");
+    let failed = f.svc.get(&prep.id).await.expect("failed task");
+    assert_eq!(failed.state, AgentState::Failed);
+    assert_eq!(failed.reason.as_deref(), Some("copy_failed:exists:.env.local"));
+    assert!(
+        failed
+            .attention
+            .as_ref()
+            .is_some_and(|a| a.message.contains(".env.local") && a.message.contains("[agent] copy"))
+    );
+
+    // `exit` is blocked only for `Hooks::Opencode`, not Claude.
+    let mut oc = seed(&f, AgentState::Running, false, "launch-oc", "tool", Some("missing-sess")).await;
+    oc.id = "oc-task".into();
+    oc.profile = "opencode".into();
+    let oc_row = oc.clone();
+    f.svc
+        .db
+        .write(move |tx| store::put(tx, &oc_row))
+        .await
+        .expect("store opencode task");
+    let err = f
+        .svc
+        .send(SendToAgent {
+            id: oc.id.clone(),
+            text: "  exit \n".into(),
+        })
+        .await;
+    assert!(matches!(
+        err,
+        Err(devbox_protocol::Fail::Domain(AgentsError::ExitCommandBlocked { ref command }))
+            if command == "exit"
+    ));
+
+    // A non-opencode task sending `exit` passes the exit-word guard (and hits SessionMissing
+    // or PaneCaptureUnavailable depending on tmux availability, never ExitCommandBlocked).
+    let mut claude = oc;
+    claude.id = "claude-task".into();
+    claude.profile = "claude".into();
+    let claude_row = claude.clone();
+    f.svc
+        .db
+        .write(move |tx| store::put(tx, &claude_row))
+        .await
+        .expect("store claude task");
+    let err = f
+        .svc
+        .send(SendToAgent {
+            id: claude.id.clone(),
+            text: "exit".into(),
+        })
+        .await;
+    assert!(!matches!(
+        err,
+        Err(devbox_protocol::Fail::Domain(AgentsError::ExitCommandBlocked { .. }))
+    ));
+}

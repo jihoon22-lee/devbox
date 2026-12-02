@@ -47,6 +47,14 @@ pub fn list(
     stmt.query_map([include_closed_since_ms], decode)?.collect()
 }
 
+/// Only open tasks need lifecycle exit recovery and Codex metadata polling.
+pub(crate) fn open_tasks(tx: &Transaction<'_>) -> rusqlite::Result<Vec<AgentTask>> {
+    let mut stmt = tx.prepare(
+        "SELECT body FROM agents_tasks WHERE state != 'closed' ORDER BY updated_ms DESC, id",
+    )?;
+    stmt.query_map([], decode)?.collect()
+}
+
 /// Only active turns and existing output waits are polled every pass.
 pub(crate) fn active_watch_tasks(tx: &Transaction<'_>) -> rusqlite::Result<Vec<AgentTask>> {
     let mut stmt = tx.prepare("SELECT body FROM agents_tasks WHERE state IN ('running','waiting') ORDER BY updated_ms DESC,id")?;
@@ -284,6 +292,12 @@ mod tests {
             .map(|t| t.id)
             .collect();
         assert_eq!(ids, ["after", "boundary", "live"]);
+        let open_ids: Vec<_> = open_tasks(&tx)
+            .expect("open_tasks")
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(open_ids, ["live"]);
         assert!(get(&tx, "absent").expect("missing").is_none());
         tx.execute("UPDATE agents_tasks SET body='broken' WHERE id='live'", [])
             .expect("corrupt owned row");

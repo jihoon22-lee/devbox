@@ -56,18 +56,15 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
             | AgentEvent::SetupFailed { .. }
             | AgentEvent::SessionLost
             | AgentEvent::ClaudeConversationMissing { .. }
+            | AgentEvent::Closed { .. }
     );
-    if t.tool_exited
-        && !ended
-        && !matches!(event, AgentEvent::UserReview | AgentEvent::Closed { .. })
-    {
+    if t.tool_exited && !ended && !matches!(event, AgentEvent::UserReview) {
         return false;
     }
     let exit_changed = ended && !t.tool_exited;
     t.tool_exited |= ended;
     // A first instruction still queued for a tool that ended, or a task that closes, never goes.
-    let unsent = (ended || matches!(event, AgentEvent::Closed { .. }))
-        && crate::first_instruction::cancel(t, now);
+    let unsent = ended && crate::first_instruction::cancel(t, now);
     let mut updated = exit_changed
         || unsent
         || matches!(
