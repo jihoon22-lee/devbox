@@ -118,6 +118,15 @@ test("state_marks_draw_a_different_icon_for_each_state", () => {
   expect(new Set(icons.map((icon) => icon?.getAttribute("class"))).size).toBe(states.length);
 });
 
+test("running task with queued or pending first instruction displays waiting label instead of running", () => {
+  const { rerender } = render(<AgentStateMark state="running" firstInstruction={{ delivery: "queued", atMs: 1 }} />);
+  expect(screen.getByText("첫 지시 대기")).toBeInTheDocument();
+  rerender(<AgentStateMark state="running" firstInstruction={{ delivery: "pending", atMs: 2 }} />);
+  expect(screen.getByText("첫 지시 대기")).toBeInTheDocument();
+  rerender(<AgentStateMark state="running" firstInstruction={{ delivery: "delivered", atMs: 3 }} />);
+  expect(screen.getByText("실행 중")).toBeInTheDocument();
+});
+
 test("selected row uses actual resource/token fields and hides unavailable metrics", async () => {
   const wire = new ProjectWire();
   render(

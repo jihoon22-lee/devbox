@@ -112,6 +112,25 @@ test("a work folder with submodules says devbox keeps it and gives the command t
   expect(quoted).not.toMatch(/rm -rf/);
 });
 
+test("discard_snapshot_unavailable distinguishes confirmed submodules, failed submodule checks, and generic failures", () => {
+  expect(messageFor("agents.discard_snapshot_unavailable", { reason: "submodule_safety" }).title).toContain(
+    "하위 모듈의 저장소를 보호하기 위해",
+  );
+  expect(messageFor("agents.discard_snapshot_unavailable", { reason: "submodule_check_failed" }).title).toContain(
+    "하위 모듈 여부를 확인하지 못해",
+  );
+  expect(messageFor("agents.discard_snapshot_unavailable", { reason: "listing_bytes" }).title).toContain(
+    "삭제할 파일의 상태를 확인하지 못했습니다",
+  );
+});
+
+test("actionable agent errors for copy failure, pane capture failure, and opencode exit words", () => {
+  expect(messageFor("agents.copy_failed", { path: ".env.local", reason: "exists" }).title).toContain(".env.local");
+  expect(messageFor("agents.copy_failed", { path: null, reason: "unsafe_path" }).title).toContain("심볼릭 링크");
+  expect(messageFor("agents.pane_capture_unavailable").title).toContain("터미널 상태를 확인하지 못해");
+  expect(messageFor("agents.exit_command_blocked", { command: "exit" }).title).toContain("`exit`");
+});
+
 test("an unready Windows job holder says to run again and where to look", () => {
   // The bootstrap refuses before it writes its assignment receipt, which comes before any
   // command, so "run again" is safe and the copy says the command did not run.

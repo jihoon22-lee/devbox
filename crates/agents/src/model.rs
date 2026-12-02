@@ -341,6 +341,27 @@ pub struct AgentPatch {
 pub struct AgentCommits {
     pub items: Vec<devbox_git::Commit>,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SubmoduleState {
+    None,
+    Present,
+    Unknown,
+}
+
+impl SubmoduleState {
+    pub(crate) fn blocks_discard(self) -> bool {
+        !matches!(self, Self::None)
+    }
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Present => "present",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscardCheck {
@@ -348,9 +369,11 @@ pub struct DiscardCheck {
     pub dirty_files: u32,
     pub head_oid: String,
     pub fingerprint: Option<String>,
-    /// The work folder has initialized submodules, or the check had no answer: the discard's forced
-    /// removal also takes their store, with any commits not pushed. Part of the fingerprint.
+    /// True when `submodules != SubmoduleState::None`; kept for callers that only check the gate.
     pub has_submodules: bool,
+    /// Three-state submodule check: initialized submodules (`present`), check failed (`unknown`),
+    /// or clear (`none`). Both `present` and `unknown` block discard; part of the fingerprint.
+    pub submodules: SubmoduleState,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -439,6 +462,13 @@ domain_error! {
         // separate flag) starts with `-`, which the tool could read as an option. `tool` is the
         // profile's label.
         PromptOption { tool: String } = "agents.prompt_option",
+        // `[agent] copy` failed while copying a project file into the new work folder.
+        CopyFailed { path: Option<String>, reason: String } = "agents.copy_failed",
+        // Pre-send tmux session lookup or pane capture failed before any input left devbox.
+        PaneCaptureUnavailable = "agents.pane_capture_unavailable",
+        // Exact exit command (`exit`, `quit`, `:q`) blocked on opencode sends so the session is
+        // not terminated unexpectedly.
+        ExitCommandBlocked { command: String } = "agents.exit_command_blocked",
     }
 }
 
@@ -497,57 +527,8 @@ pub fn git_failure(error: devbox_git::GitError) -> devbox_protocol::Fail<AgentsE
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use devbox_git::GitError as G;
-    use devbox_protocol::Fail;
-    #[test]
-    fn confirmation_requests_require_the_reviewed_fields() {
-        let missing_base = r#"{"id":"a","strategy":"merge","expect":{"headOid":"abc"}}"#;
-        assert!(serde_json::from_str::<MergeAgent>(missing_base).is_err());
-        let missing_count = r#"{"id":"a","expect":{"headOid":"abc"}}"#;
-        assert!(serde_json::from_str::<DiscardAgent>(missing_count).is_err());
-        let valid = r#"{"id":"a","expect":{"headOid":"abc","unmergedCommits":0}}"#;
-        assert!(serde_json::from_str::<DiscardAgent>(valid).is_ok());
-        assert!(serde_json::from_str::<MergeAgent>(r#"{"id":"a","strategy":"merge"}"#).is_err());
-    }
-
-    #[test]
-    fn raw_process_causes_never_become_domain_details() {
-        for error in [
-            G::Failed {
-                op: "add".into(),
-                stderr: "PRIVATE_MARKER".into(),
-            },
-            G::PushFailed {
-                stderr: "PRIVATE_MARKER".into(),
-            },
-            G::GhFailed {
-                stderr: "PRIVATE_MARKER".into(),
-            },
-            G::Internal,
-        ] {
-            assert!(matches!(git_failure(error), Fail::Internal(_)));
-        }
-        let partial = G::WorktreeAddPartial {
-            branch: "agent/fix".into(),
-            path: "/tmp/owned".into(),
-            path_exists: true,
-            branch_exists: Some(true),
-            worktree_registered: None,
-            cause: Box::new(G::Failed {
-                op: "add".into(),
-                stderr: "PRIVATE_MARKER".into(),
-            }),
-        };
-        let Fail::Domain(error) = git_failure(partial) else {
-            panic!("remaining resources are actionable")
-        };
-        let json = serde_json::to_string(&error).expect("serialize domain");
-        assert!(!json.contains("PRIVATE_MARKER"));
-        assert!(json.contains("/tmp/owned"));
-    }
-}
+#[path = "model_tests.rs"]
+mod tests;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 pub struct AgentUsage {

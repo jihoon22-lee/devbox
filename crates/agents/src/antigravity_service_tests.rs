@@ -516,6 +516,44 @@ async fn a_report_of_another_launch_or_none_changes_nothing() {
     assert_eq!(task(&f).await, before.0);
 }
 
+#[tokio::test]
+async fn running_pre_invocation_skips_db_write_unless_instruction_is_pending() {
+    let f = Fixture::new().await;
+    running(&f, Some(CONVERSATION), false).await;
+    // First PreInvocation records transcript/binding; second on already-Running task is a no-op.
+    hook(&f, pre_invocation()).await;
+    let rev_before = f.svc.db.rev();
+    let seq_before = task(&f).await.activity_seq;
+    hook(&f, pre_invocation()).await;
+    assert_eq!(
+        f.svc.db.rev(),
+        rev_before,
+        "steady Running PreInvocation must not write DB"
+    );
+    assert_eq!(task(&f).await.activity_seq, seq_before);
+
+    // With an in-flight Pending instruction, PreInvocation must still bump activity_seq so
+    // `Reservation::untouched` observes the hook.
+    f.svc
+        .update("agy", |t| {
+            t.follow_ups.push(FollowUp {
+                at_ms: now_ms(),
+                text: "pending".into(),
+                instruction_id: Some("ins-1".into()),
+                delivery: Some(InstructionDelivery::Pending),
+            });
+            true
+        })
+        .await
+        .expect("pending follow-up");
+    let seq_pending = task(&f).await.activity_seq;
+    hook(&f, pre_invocation()).await;
+    assert!(
+        task(&f).await.activity_seq > seq_pending,
+        "PreInvocation during Pending send must advance activity_seq"
+    );
+}
+
 #[path = "antigravity_hook_tests.rs"]
 mod hook_cancel;
 #[path = "antigravity_session_tests.rs"]

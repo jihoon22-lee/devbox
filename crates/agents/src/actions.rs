@@ -41,6 +41,22 @@ async fn rebase_markers_absent(worktree: &Path) -> Result<bool> {
     Ok(true)
 }
 impl AgentsService {
+    pub(crate) async fn record_quiesced(&self, id: &str) -> Result<()> {
+        self.update(id, |task| {
+            let now = now_ms();
+            let exited = !task.tool_exited;
+            task.tool_exited = true;
+            let unsent = crate::first_instruction::cancel(task, now);
+            let changed = apply_event(task, &AgentEvent::UserReview, now);
+            if (exited || unsent) && !changed {
+                task.activity_seq = task.activity_seq.wrapping_add(1);
+                task.updated_ms = now;
+            }
+            exited || unsent || changed
+        })
+        .await?;
+        Ok(())
+    }
     async fn quiesce_confirmed_review(
         &self,
         task: &AgentTask,
@@ -52,6 +68,7 @@ impl AgentsService {
         // Closing always stops the owned tool, independently of Git cleanup.
         // Stop failures happen before irreversible merge/push/PR side effects.
         self.quiesce(task).await?;
+        self.record_quiesced(&task.id).await?;
         self.owned_worktree(task).await?;
         self.check_expect(task, repo, wt, branch, expect).await?;
         if !devbox_git::status(wt).await.map_err(git_failure)?.clean {
@@ -165,17 +182,7 @@ impl AgentsService {
             .into());
         }
         self.quiesce(&task).await?;
-        self.update(id, |task| {
-            let exited = !task.tool_exited;
-            task.tool_exited = true;
-            let changed = apply_event(task, &AgentEvent::UserReview, now_ms());
-            if exited && !changed {
-                task.activity_seq = task.activity_seq.wrapping_add(1);
-                task.updated_ms = now_ms();
-            }
-            exited || changed
-        })
-        .await?;
+        self.record_quiesced(id).await?;
         self.owned_worktree(&task).await?;
         self.check_expect(&task, repo, &wt, &branch, &expected)
             .await?;
@@ -450,6 +457,7 @@ impl AgentsService {
                 .into());
             }
             self.quiesce(&task).await?;
+            self.record_quiesced(&task.id).await?;
             let current_head = devbox_git::run::resolve(&repo, "HEAD")
                 .await
                 .map_err(git_failure)?;
@@ -495,6 +503,7 @@ impl AgentsService {
             .await?;
         let snapshot = self.authorize_teardown(&task, &project).await?;
         self.quiesce(&task).await?;
+        self.record_quiesced(&task.id).await?;
         // The agent and its processes are stopped: the head, branch and folder must still be what
         // the user confirmed, so what changed while they stopped, a commit that changes no file
         // included, is refused before the teardown runs.

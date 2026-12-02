@@ -261,6 +261,22 @@ async fn changes_after_confirmation_still_refuse_discard() {
         "renamed in its folder",
         final_check(&fixture, &task, &wt, rename).await,
     );
+    // Adding or removing a file inside an ignored directory must also change the stamp and refuse.
+    fs::write(wt.join(".gitignore"), "*.log\n/target/\n").expect("owned ignore rules");
+    fs::create_dir_all(wt.join("target/debug")).expect("owned ignored subdir");
+    fs::write(wt.join("target/debug/existing"), "old").expect("owned ignored file");
+    let add_ignored_sub =
+        || fs::write(wt.join("target/debug/added"), "new").expect("owned ignored subfile");
+    refused(
+        "file added in ignored subdirectory",
+        final_check(&fixture, &task, &wt, add_ignored_sub).await,
+    );
+    let remove_ignored_sub =
+        || fs::remove_file(wt.join("target/debug/existing")).expect("owned ignored subfile");
+    refused(
+        "file removed from ignored subdirectory",
+        final_check(&fixture, &task, &wt, remove_ignored_sub).await,
+    );
 }
 
 #[tokio::test]
@@ -357,6 +373,20 @@ async fn ignored_names_need_not_be_utf8() {
         *reads.lock().expect("reads"),
         [".gitignore", "tracked", ".gitignore", "tracked"].map(PathBuf::from)
     );
+}
+
+#[tokio::test]
+async fn discard_check_counts_non_utf8_dirty_files() {
+    let (fixture, task, wt) = action_fixture().await;
+    fs::write(wt.join(OsStr::from_bytes(b"note-\xfe.txt")), "non-utf8").expect("owned file");
+    let check = fixture
+        .svc
+        .discard_check(&task.id)
+        .await
+        .expect("discard check with non-utf8 path");
+    assert_eq!(check.dirty_files, 1);
+    assert_eq!(check.submodules, SubmoduleState::None);
+    assert!(!check.has_submodules);
 }
 
 #[tokio::test]

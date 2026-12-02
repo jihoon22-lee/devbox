@@ -98,7 +98,10 @@ impl AgentsService {
             .tmux()
             .capture_tail(session, waiting_history_rows(task))
             .await
-            .internal("capture agent pane before send")?;
+            .map_err(|error| {
+                tracing::warn!(agent_id = %task.id, %error, "capture agent pane before send failed");
+                devbox_protocol::Fail::Domain(crate::model::AgentsError::PaneCaptureUnavailable)
+            })?;
         Ok(matches_waiting(patterns, &tail))
     }
 }

@@ -58,8 +58,8 @@ impl Process {
         let mut stdin = child.stdin.take().ok_or(LspError::Failed)?;
         let mut stdout = child.stdout.take().ok_or(LspError::Failed)?;
         let fault = CancellationToken::new();
-        let (input, mut receiver) = mpsc::channel::<(Vec<u8>, OwnedSemaphorePermit)>(8);
-        let (sender, output) = mpsc::channel(8);
+        let (input, mut receiver) = mpsc::channel::<(Vec<u8>, OwnedSemaphorePermit)>(64);
+        let (sender, output) = mpsc::channel(64);
         let write_fault = fault.clone();
         let writer = tokio::spawn(async move {
             loop {
@@ -92,9 +92,14 @@ impl Process {
                     break;
                 };
                 for json in messages {
-                    if sender.try_send(json).is_err() {
-                        read_fault.cancel();
-                        return;
+                    tokio::select! {
+                        _ = read_fault.cancelled() => return,
+                        sent = sender.send(json) => {
+                            if sent.is_err() {
+                                read_fault.cancel();
+                                return;
+                            }
+                        }
                     }
                 }
             }
@@ -136,5 +141,45 @@ impl Process {
         for task in self.tasks.drain(..) {
             let _ = task.await;
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::Language;
+
+    #[tokio::test]
+    async fn burst_of_stdout_messages_backpressures_without_failing() {
+        let dir = tempfile::tempdir().expect("owned dir");
+        // Emit 80 valid LSP frames (> 64 channel capacity) in one burst, then wait until stopped.
+        let spec = ServerSpec {
+            language: Language::Rust,
+            command: "python3".into(),
+            args: vec![
+                "-c".into(),
+                r#"import sys, time
+out = sys.stdout.buffer
+for i in range(80):
+    body = ('{"jsonrpc":"2.0","method":"n","params":%d}' % i).encode()
+    out.write(b'Content-Length: %d\r\n\r\n' % len(body) + body)
+out.flush()
+time.sleep(30)"#
+                    .into(),
+            ],
+            install: None,
+        };
+        let mut proc = Process::spawn(Path::new("python3"), &spec, dir.path()).expect("spawn");
+        let mut count = 0;
+        while count < 80 {
+            match tokio::time::timeout(Duration::from_secs(5), proc.event())
+                .await
+                .expect("event before timeout")
+            {
+                Event::Message(_) => count += 1,
+                Event::Failed => panic!("reader failed after only {count} messages"),
+            }
+        }
+        proc.stop().await;
     }
 }

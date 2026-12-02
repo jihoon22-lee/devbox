@@ -84,7 +84,7 @@ export function AgentRow({
           {projectName} · {toolName}
         </span>
         <span className={s.status}>
-          <AgentStateMark state={task.state} />
+          <AgentStateMark state={task.state} firstInstruction={task.firstInstruction} />
           {note && (
             <span className={s.message} title={note}>
               {note}

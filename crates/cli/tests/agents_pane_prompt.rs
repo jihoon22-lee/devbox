@@ -228,7 +228,7 @@ async fn a_pane_that_cannot_be_read_refuses_the_send_instead_of_skipping_the_che
         .await
         .expect_err("send onto an unreadable pane");
     assert!(
-        matches!(&refused, ClientError::Rpc { code, .. } if code == "internal"),
+        matches!(&refused, ClientError::Rpc { code, .. } if code == "agents.pane_capture_unavailable"),
         "{refused:?}"
     );
     assert_nothing_sent(&d, &client, &id).await;

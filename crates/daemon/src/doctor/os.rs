@@ -171,6 +171,37 @@ impl Probe for OsProbe {
     fn agent_command(&self, agent: AgentTool, path: &str) -> Probed<Option<AgentCommand>> {
         self.agent_cli(agent, path)
     }
+    fn shell_api_key_names(&self) -> Vec<String> {
+        // `compgen -e` prints exported variable NAMES only; values never cross the pipe.
+        let Ok(output) = self.run(runner::command("bash", &["-lc", "compgen -e"], true)) else {
+            return Vec::new();
+        };
+        if !output.success {
+            return Vec::new();
+        }
+        parse_shell_api_key_names(&output.text)
+    }
+}
+/// Filters exported variable names (one per line) to non-allowlisted `*_API_KEY` identifiers.
+fn parse_shell_api_key_names(output: &str) -> Vec<String> {
+    let mut names: Vec<String> = output
+        .lines()
+        .map(str::trim)
+        .filter(|name| {
+            name.len() > "_API_KEY".len()
+                && name.len() <= 128
+                && name.ends_with("_API_KEY")
+                && name.bytes().enumerate().all(|(i, b)| {
+                    b.is_ascii_uppercase() || b == b'_' || (i > 0 && b.is_ascii_digit())
+                })
+                && !crate::env_file::is_allowed_key(name)
+        })
+        .map(str::to_owned)
+        .collect();
+    names.sort();
+    names.dedup();
+    names.truncate(16);
+    names
 }
 #[cfg(test)]
 mod tests {
@@ -194,6 +225,31 @@ mod tests {
             config_root_from(Path::new("/owned/home"), Some("relative".into()), ".codex"),
             Err(ProbeIssue::InvalidData)
         );
+    }
+    #[test]
+    fn parse_shell_api_key_names_filters_strictly_to_valid_api_key_identifiers() {
+        let too_long = format!("{}_API_KEY", "A".repeat(125));
+        let mut lines = vec![
+            "PATH".into(),
+            "OPENAI_API_KEY".into(),
+            "ANTHROPIC_API_KEY".into(),
+            "OPENAI_API_KEY".into(),
+            "_API_KEY".into(),
+            "lower_API_KEY".into(),
+            "1_API_KEY".into(),
+            "LC_CUSTOM_API_KEY".into(),
+            "BAD=VALUE_API_KEY".into(),
+            too_long,
+            "GEMINI_API_KEY".into(),
+        ];
+        assert_eq!(
+            parse_shell_api_key_names(&lines.join("\n")),
+            vec!["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]
+        );
+        for i in 0..20 {
+            lines.push(format!("EXTRA_{i:02}_API_KEY"));
+        }
+        assert_eq!(parse_shell_api_key_names(&lines.join("\n")).len(), 16);
     }
 }
 

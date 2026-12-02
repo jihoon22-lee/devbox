@@ -18,6 +18,10 @@ export const submoduleDiscardMessage = {
   title: "하위 모듈의 저장소를 보호하기 위해 작업을 폐기할 수 없습니다.",
   action: "작업 폴더에서 하위 모듈 상태를 확인하고 변경 사항과 로컬 커밋을 백업하세요.",
 };
+export const submoduleUnknownDiscardMessage = {
+  title: "하위 모듈 여부를 확인하지 못해 작업을 폐기할 수 없습니다.",
+  action: "작업 폴더와 Git 상태를 확인한 뒤 다시 시도하세요.",
+};
 type Domain = "agents" | "projects" | "terminal";
 /**
  * What a closed task's cleanup notice says to do (see `cleanupMessages.ts`). The code's own action
@@ -141,10 +145,12 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   "agents.discard_snapshot_unavailable": (d) =>
     field(d, "reason") === "submodule_safety"
       ? submoduleDiscardMessage
-      : {
-          title: "삭제할 파일의 상태를 확인하지 못했습니다.",
-          action: "파일을 읽을 수 있는지와 크기를 확인한 뒤 다시 검토하세요.",
-        },
+      : field(d, "reason") === "submodule_check_failed"
+        ? submoduleUnknownDiscardMessage
+        : {
+            title: "삭제할 파일의 상태를 확인하지 못했습니다.",
+            action: "파일을 읽을 수 있는지와 크기를 확인한 뒤 다시 검토하세요.",
+          },
   "agents.list_changed": { title: "목록을 읽는 동안 작업이 바뀌었습니다.", action: "목록을 다시 확인해 주세요." },
   "agents.project_trust_required": {
     title: "프로젝트 명령 실행 승인이 필요합니다.",
@@ -155,6 +161,33 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   "agents.hooks_folder_exists": hooksFolderExists,
   "agents.first_instruction_command": firstInstructionCommand,
   "agents.prompt_option": promptOption,
+  "agents.copy_failed": (d) => {
+    const p = field(d, "path");
+    const reason = field(d, "reason");
+    const target = typeof p === "string" && p.length > 0 ? `(${p})` : "";
+    const detail =
+      reason === "exists"
+        ? `복사 대상${target}이 작업 폴더에 이미 있습니다.`
+        : reason === "unsafe_path"
+          ? `복사 경로${target}가 프로젝트 밖이거나 심볼릭 링크를 포함합니다.`
+          : `설정된 파일${target}을 작업 폴더로 복사하지 못했습니다.`;
+    return {
+      title: `[agent] copy 실패: ${detail}`,
+      action: ".devbox/devbox.toml의 [agent] copy 경로와 파일 권한을 확인한 뒤 다시 시작하세요.",
+    };
+  },
+  "agents.pane_capture_unavailable": {
+    title: "에이전트 터미널 상태를 확인하지 못해 지시를 보내지 않았습니다.",
+    action: "터미널 연결과 tmux 세션 상태를 확인한 뒤 다시 보내세요.",
+  },
+  "agents.exit_command_blocked": (d) => {
+    const cmd = field(d, "command");
+    const label = typeof cmd === "string" && cmd.length > 0 ? `\`${cmd}\`` : "종료 명령";
+    return {
+      title: `opencode 세션을 종료할 수 있는 ${label}은 지시로 보내지 않습니다.`,
+      action: "세션을 끝내려면 작업 화면의 종료·폐기 기능을 사용하고, 지시문이라면 앞뒤 문장을 붙여 보내세요.",
+    };
+  },
   "projects.trust_required": {
     title: "프로젝트 명령 실행 승인이 필요합니다.",
     action: "명령 내용을 다시 확인하고 승인한 뒤 실행해 주세요.",

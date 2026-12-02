@@ -202,6 +202,20 @@ pub fn checks_for(p: &dyn Probe, scope: Scope) -> Vec<Check> {
         "사용자 환경 파일에 유효한 PATH가 없습니다",
         "devbox setup",
     ));
+    if scope == Scope::Full {
+        let keys = p.shell_api_key_names();
+        if !keys.is_empty() {
+            out.push(check(
+                "env.api_keys",
+                Status::Warn,
+                format!(
+                    "로그인 셸에만 설정된 API 키 환경 변수({})는 에이전트 작업에 전달되지 않습니다",
+                    keys.join(", ")
+                ),
+                Some("각 에이전트 CLI 로그인(claude, codex, opencode, pi, agy)을 사용하세요"),
+            ));
+        }
+    }
     let path = p.daemon_path();
     let tools: &[&str] = if scope == Scope::Launch {
         &["git"]

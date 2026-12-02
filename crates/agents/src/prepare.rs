@@ -208,7 +208,7 @@ impl AgentsService {
             self.record_resources(&task.id, crate::tracker::Resources::Owned)
                 .await?;
             devbox_projects::config::copy_files(repo, Path::new(path), config.copy())
-                .map_err(|e| internal("agent copy", e))?;
+                .map_err(|error| crate::copy_error::copy_failure(repo, Path::new(path), error))?;
         }
         let agents_dir = self.paths.data_dir.join("agents");
         private_dir(&agents_dir).map_err(|e| internal("agent data directory", e))?;
@@ -456,12 +456,20 @@ impl AgentsService {
             _ => return Ok(()),
         };
         let _guard = self.actions.lock().await;
-        let reason = match error.as_ref() {
-            Fail::Domain(AgentsError::WorktreeAddPartial { .. }) => "worktree_add_partial",
-            Fail::Domain(AgentsError::BranchExists { .. }) => "branch_exists",
-            _ => "preparation_failed",
-        }
-        .to_owned();
+        let (reason, attention_message) = match error.as_ref() {
+            Fail::Domain(AgentsError::WorktreeAddPartial { .. }) => {
+                ("worktree_add_partial".to_owned(), None)
+            }
+            Fail::Domain(AgentsError::BranchExists { .. }) => ("branch_exists".to_owned(), None),
+            Fail::Domain(AgentsError::CopyFailed { path, reason }) => (
+                crate::copy_error::copy_failed_reason(path.as_deref(), reason),
+                Some(crate::copy_error::copy_failed_notice(
+                    path.as_deref(),
+                    reason,
+                )),
+            ),
+            _ => ("preparation_failed".to_owned(), None),
+        };
         let task = self.get(id).await?;
         let key = id.to_owned();
         let resources = self
@@ -511,7 +519,7 @@ impl AgentsService {
                         task.terminal_id = None;
                         task.reason = Some(reason.clone());
                         if let Some(attention) = &mut task.attention {
-                            attention.message = reason;
+                            attention.message = attention_message.unwrap_or(reason);
                         }
                         if clear {
                             task.branch = None;

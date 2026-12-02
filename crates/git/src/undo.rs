@@ -3,13 +3,9 @@
 //! enters a submodule or a nested repository, and ignored files stay for the removal.
 use crate::{
     GitError,
-    run::{git, git_bytes},
+    run::{git, git_nul_records},
 };
-use std::path::Path;
-
-/// The index of a large work folder lists one entry per file; past this, nothing is undone, and the
-/// submodule check has no answer, so nothing is removed either.
-const INDEX_BYTES: usize = 32 * 1024 * 1024;
+use std::{ops::ControlFlow, path::Path};
 
 /// What the index of a work folder says about undoing what changed in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,19 +27,15 @@ pub enum IndexUndo {
 ///   a sparse checkout to the new folder;
 /// - with no plain entry (`H`) at all, `git restore -- .` matches nothing and fails.
 pub async fn index_undo(dir: &Path) -> Result<IndexUndo, GitError> {
-    let listing = git_bytes(dir, &["ls-files", "-v", "-z"], INDEX_BYTES).await?;
     let mut plain = false;
-    for entry in listing
-        .split(|byte| *byte == 0)
-        .filter(|entry| !entry.is_empty())
-    {
+    let early = git_nul_records(dir, &["ls-files", "-v", "-z"], |entry| {
         let (tag, path) = (entry[0], entry.get(2..).unwrap_or_default());
         if tag.is_ascii_lowercase() {
-            return Ok(IndexUndo::HiddenEdit);
+            return Ok(ControlFlow::Break(IndexUndo::HiddenEdit));
         }
         if tag == b'S' {
             match std::fs::symlink_metadata(dir.join(listed(path)?)) {
-                Ok(_) => return Ok(IndexUndo::HiddenEdit),
+                Ok(_) => return Ok(ControlFlow::Break(IndexUndo::HiddenEdit)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
                 Err(error) => {
                     return Err(crate::run::internal(
@@ -54,6 +46,11 @@ pub async fn index_undo(dir: &Path) -> Result<IndexUndo, GitError> {
             }
         }
         plain |= tag == b'H';
+        Ok(ControlFlow::Continue(()))
+    })
+    .await?;
+    if let Some(result) = early {
+        return Ok(result);
     }
     Ok(if plain {
         IndexUndo::Safe
@@ -93,22 +90,24 @@ pub async fn has_submodules(dir: &Path) -> Result<bool, GitError> {
         Err(_) => return Err(GitError::Internal),
     }
     // `<mode> <object> <stage>\t<path>` per entry.
-    let index = git_bytes(dir, &["ls-files", "--stage", "-z"], INDEX_BYTES).await?;
-    for entry in index
-        .split(|byte| *byte == 0)
-        .filter(|e| e.starts_with(b"160000 "))
-    {
+    let found = git_nul_records(dir, &["ls-files", "--stage", "-z"], |entry| {
+        if !entry.starts_with(b"160000 ") {
+            return Ok(ControlFlow::Continue(()));
+        }
         let tab = entry
             .iter()
             .position(|byte| *byte == b'\t')
             .ok_or(GitError::InvalidOutput)?;
         match std::fs::symlink_metadata(dir.join(listed(&entry[tab + 1..])?).join(".git")) {
-            Ok(_) => return Ok(true),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-            Err(_) => return Err(GitError::Internal),
+            Ok(_) => Ok(ControlFlow::Break(true)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(ControlFlow::Continue(()))
+            }
+            Err(_) => Err(GitError::Internal),
         }
-    }
-    Ok(false)
+    })
+    .await?;
+    Ok(found.unwrap_or(false))
 }
 
 /// A path as the index lists it, byte for byte: names need not be UTF-8.

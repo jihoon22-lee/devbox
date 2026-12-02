@@ -77,34 +77,55 @@ impl LspService {
         if root != project.root || !root.is_dir() || crate::uri::file_uri(&root).is_none() {
             return Err(LspError::OutsideProject.into());
         }
-        let key = (p.project_id.clone(), p.language);
-        let mut handles = self.handles.lock().await;
-        if let Some(handle) = handles.get(&key) {
-            if handle.root == root && !handle.done.is_cancelled() {
-                return Ok(handle.clone());
-            }
-            handle.stop.cancel();
-            tokio::time::timeout(Duration::from_secs(5), handle.done.cancelled())
-                .await
-                .map_err(|_| LspError::Failed)?;
-            handles.remove(&key);
-        }
-        if handles.len() >= 64 {
-            return Err(LspError::LimitExceeded.into());
-        }
         let (spec, executable) = servers::detect_in(&self.specs, p.language, Some(&self.path))
             .ok_or(LspError::InvalidInput)?;
         let executable = executable.ok_or(LspError::MissingServer)?;
-        let handle = crate::actor::spawn(
-            project,
-            spec,
-            executable,
-            self.generations.clone(),
-            self.stop.child_token(),
-            &self.tasks,
-        );
-        handles.insert(key, handle.clone());
-        Ok(handle)
+        let key = (p.project_id.clone(), p.language);
+        for _ in 0..8 {
+            let stale = {
+                let mut handles = self.handles.lock().await;
+                if self.stop.is_cancelled() {
+                    return Err(LspError::Failed.into());
+                }
+                handles.retain(|_, handle| !handle.done.is_cancelled());
+                if let Some(handle) = handles.get(&key) {
+                    if handle.root == root {
+                        return Ok(handle.clone());
+                    }
+                    handles.remove(&key)
+                } else if handles.len() >= 64 {
+                    let idle_key = handles
+                        .iter()
+                        .find(|(_, handle)| {
+                            let status = handle.status.lock().expect("status");
+                            status.clients == 0 && status.state == ServerState::IdleStopped
+                        })
+                        .map(|(k, _)| k.clone());
+                    match idle_key {
+                        Some(evict) => handles.remove(&evict),
+                        None => return Err(LspError::LimitExceeded.into()),
+                    }
+                } else {
+                    let handle = crate::actor::spawn(
+                        project,
+                        spec,
+                        executable,
+                        self.generations.clone(),
+                        self.stop.child_token(),
+                        &self.tasks,
+                    );
+                    handles.insert(key, handle.clone());
+                    return Ok(handle);
+                }
+            };
+            if let Some(old) = stale {
+                old.stop.cancel();
+                tokio::time::timeout(Duration::from_secs(5), old.done.cancelled())
+                    .await
+                    .map_err(|_| LspError::Failed)?;
+            }
+        }
+        Err(LspError::Failed.into())
     }
     pub async fn open(
         &self,
@@ -287,6 +308,97 @@ mod tests {
                 .iter()
                 .all(|s| s.pid.is_none())
         );
+        service.shutdown().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn handle_drops_lock_across_teardown_and_evicts_idle_stopped_actors() {
+        let dir = tempfile::tempdir().expect("owned dir");
+        let root = tokio::fs::canonicalize(dir.path())
+            .await
+            .expect("canonical");
+        let spec = servers::ServerSpec {
+            language: Language::Rust,
+            command: "true".into(),
+            args: vec![],
+            install: None,
+        };
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let service = Arc::new(LspService::with_specs(path, vec![spec]));
+        let mk_handle = |p: &PathBuf, state: ServerState| {
+            let (commands, _rx) = tokio::sync::mpsc::channel(1);
+            Handle {
+                root: p.clone(),
+                commands,
+                status: Arc::new(std::sync::Mutex::new(ServerInfo {
+                    language: Language::Rust,
+                    command: "true".into(),
+                    args: vec![],
+                    install: None,
+                    state,
+                    generation: 0,
+                    pid: None,
+                    memory_bytes: None,
+                    clients: 0,
+                })),
+                stop: CancellationToken::new(),
+                done: CancellationToken::new(),
+            }
+        };
+        // Fill 64 handles: 63 Ready + 1 IdleStopped.
+        let mut idle_done = None;
+        let mut idle_stop = None;
+        {
+            let mut map = service.handles.lock().await;
+            for i in 0..64 {
+                let state = if i == 0 {
+                    ServerState::IdleStopped
+                } else {
+                    ServerState::Ready
+                };
+                let h = mk_handle(&root, state);
+                if i == 0 {
+                    idle_stop = Some(h.stop.clone());
+                    idle_done = Some(h.done.clone());
+                }
+                map.insert((format!("p{i}"), Language::Rust), h);
+            }
+        }
+        let project = ProjectContext {
+            project_id: "p64".into(),
+            root: root.clone(),
+            access: Arc::new(|_, _| Box::pin(async { Err(LspError::OutsideProject) })),
+            capture: Arc::new(|_, _| Box::pin(async { Err(LspError::OutsideProject) })),
+            diagnostics: Arc::new(|_| Ok(())),
+            restarted: Arc::new(|_| {}),
+        };
+        let svc = service.clone();
+        let opener = tokio::spawn(async move {
+            svc.handle(
+                &OpenLsp {
+                    project_id: "p64".into(),
+                    language: Language::Rust,
+                },
+                project,
+            )
+            .await
+        });
+        // Wait for handle() to cancel the evicted idle actor, then verify `servers()` is NOT blocked.
+        let stop = idle_stop.expect("idle stop");
+        tokio::time::timeout(Duration::from_secs(2), stop.cancelled())
+            .await
+            .expect("eviction cancels idle actor");
+        tokio::time::timeout(Duration::from_secs(1), service.servers("p1"))
+            .await
+            .expect("handles lock must be dropped during async teardown");
+        // Finish teardown and ensure new handle is created cleanly.
+        idle_done.expect("idle done").cancel();
+        let created = opener
+            .await
+            .expect("join")
+            .expect("new handle after eviction");
+        assert_eq!(created.root, root);
         service.shutdown().await;
     }
 }

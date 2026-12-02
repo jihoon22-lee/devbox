@@ -392,6 +392,9 @@ impl Actor {
         Ok(())
     }
     async fn run(&mut self) {
+        if self.stop.is_cancelled() {
+            return;
+        }
         if self.start().await.is_err() {
             self.failed().await;
         }

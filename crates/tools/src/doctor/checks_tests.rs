@@ -8,6 +8,7 @@ struct Fake {
     env_path_valid: bool,
     tmux_ver: Option<String>,
     tmux_pkg: Option<String>,
+    api_keys: Vec<String>,
     agents: Vec<(AgentTool, AgentCommand)>,
     /// Questions that would start an interactive shell or an agent CLI on a real system.
     agent_lookups: AtomicUsize,
@@ -35,6 +36,9 @@ impl Probe for Fake {
     }
     fn tmux_package_version(&self) -> Option<String> {
         self.tmux_pkg.clone()
+    }
+    fn shell_api_key_names(&self) -> Vec<String> {
+        self.api_keys.clone()
     }
     fn inotify_instances(&self) -> Probed<String> {
         Ok("1024".into())
@@ -393,4 +397,32 @@ fn doctor_warns_on_ubuntu_tmux_lp_2169164_outside_launch_scope() {
     assert!(tmux_full.message.contains("LP #2169164"));
     let launch = checks_for(&probe, Scope::Launch);
     assert_eq!(check(&launch, "tool.tmux").status, Status::Ok);
+}
+
+#[test]
+fn doctor_warns_on_shell_only_api_keys_in_full_scope_only() {
+    let probe = Fake {
+        available: true,
+        env_path_valid: true,
+        api_keys: vec!["ANTHROPIC_API_KEY".into(), "OPENAI_API_KEY".into()],
+        ..Fake::default()
+    };
+    let full = checks(&probe);
+    let warn = check(&full, "env.api_keys");
+    assert_eq!(warn.status, Status::Warn);
+    assert!(warn.message.contains("ANTHROPIC_API_KEY"));
+    assert!(warn.message.contains("OPENAI_API_KEY"));
+    assert!(
+        warn.fix
+            .as_deref()
+            .is_some_and(|f| f.contains("CLI 로그인"))
+    );
+    for scope in [Scope::Startup, Scope::Launch] {
+        assert!(
+            checks_for(&probe, scope)
+                .iter()
+                .all(|c| c.id != "env.api_keys"),
+            "scope {scope:?} must not emit env.api_keys"
+        );
+    }
 }

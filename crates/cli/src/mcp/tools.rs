@@ -200,6 +200,12 @@ fn message_for(error: &ClientError) -> Cow<'static, str> {
             "agents.delivery_unknown" => {
                 "전달 결과를 확인하지 못했습니다. 이미 전달됐을 수 있으니 같은 지시를 다시 보내지 말고 devbox_agents로 작업 상태와 터미널을 확인하세요."
             }
+            "agents.pane_capture_unavailable" => {
+                "에이전트 터미널 상태를 확인하지 못해 지시를 보내지 않았습니다. 터미널 연결과 tmux 세션 상태를 확인한 뒤 다시 보내세요."
+            }
+            "agents.exit_command_blocked" => {
+                "opencode 세션을 종료할 수 있는 단독 종료 명령(exit, quit, :q)은 보내지 않았습니다. 지시문이라면 앞뒤 문장을 붙여 다시 보내세요."
+            }
             "agents.invalid_input" => "에이전트 작업의 입력값이 올바르지 않습니다.",
             "invalid_params" => "요청 값이 올바르지 않습니다. 도구 인자를 확인하세요.",
             "projects.trust_required" | "projects.trust_preview_stale" => {

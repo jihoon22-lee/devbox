@@ -35,6 +35,12 @@ pub trait Probe {
     fn agent_command(&self, _agent: AgentTool, _path: &str) -> Probed<Option<AgentCommand>> {
         Err(ProbeIssue::Unavailable)
     }
+    /// Exported `*_API_KEY` variable names present in the user's login shell that are NOT
+    /// forwarded to agent tasks (names only; values are never read or returned). Used only
+    /// outside `Scope::Launch` / `Scope::Startup`.
+    fn shell_api_key_names(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

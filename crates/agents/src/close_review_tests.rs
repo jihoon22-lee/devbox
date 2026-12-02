@@ -150,10 +150,17 @@ async fn close_case(mode: &str) {
             result.is_err(),
             "failed owned scope stop must block closure: {result:?}"
         );
-        assert_ne!(
-            fixture.svc.get(&task.id).await.expect("task").state,
-            AgentState::Closed
-        );
+        let after = fixture.svc.get(&task.id).await.expect("task");
+        assert_ne!(after.state, AgentState::Closed);
+        if mode.contains("-late-") {
+            assert_eq!(after.state, AgentState::Review);
+            assert!(after.tool_exited, "quiesced task must record tool_exited");
+        } else {
+            assert!(
+                !after.tool_exited,
+                "failed stop must not claim the tool exited"
+            );
+        }
         assert_eq!(
             devbox_git::run::resolve(&fixture.repo, "main")
                 .await

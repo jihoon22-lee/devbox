@@ -43,11 +43,38 @@ pub fn file_path(uri: &str) -> Option<PathBuf> {
     let text = String::from_utf8(bytes).ok()?;
     valid_path(&text).then(|| PathBuf::from(text))
 }
+/// Per-message cache of no-lease URI authority lookups to avoid redundant disk checks when a
+/// single LSP notification references the same URI multiple times.
+pub(crate) type AccessCache = std::collections::HashMap<String, Result<String, crate::LspError>>;
+
+pub(crate) async fn resolve_cached(
+    uri: &str,
+    access: &crate::adapters::DocumentAccess,
+    cache: &mut AccessCache,
+) -> Result<String, crate::LspError> {
+    if let Some(cached) = cache.get(uri) {
+        return cached.clone();
+    }
+    let result = access(uri.into(), None).await.map(|grant| grant.uri);
+    cache.insert(uri.to_owned(), result.clone());
+    result
+}
+
 /// Canonicalize LSP locations and workspace-edit targets through daemon authority.
 /// Text and opaque data remain opaque; there is no Windows URI translation in a renderer.
-pub(crate) fn normalize<'a>(
+pub(crate) async fn normalize(
+    value: &mut serde_json::Value,
+    access: &crate::adapters::DocumentAccess,
+    depth: usize,
+) -> Result<(), crate::LspError> {
+    let mut cache = AccessCache::new();
+    normalize_cached(value, access, &mut cache, depth).await
+}
+
+pub(crate) fn normalize_cached<'a>(
     value: &'a mut serde_json::Value,
     access: &'a crate::adapters::DocumentAccess,
+    cache: &'a mut AccessCache,
     depth: usize,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), crate::LspError>> + Send + 'a>> {
     Box::pin(async move {
@@ -60,27 +87,27 @@ pub(crate) fn normalize<'a>(
                 for (key, value) in map {
                     if ["uri", "targetUri", "oldUri", "newUri"].contains(&key.as_str()) {
                         if let Some(uri) = value.as_str() {
-                            *value = Value::String(access(uri.into(), None).await?.uri);
+                            *value = Value::String(resolve_cached(uri, access, cache).await?);
                         }
                     } else if key == "changes" && value.is_object() {
                         let old = value.as_object().expect("object").clone();
                         let mut changed = serde_json::Map::new();
                         for (uri, mut edits) in old {
-                            let canonical = access(uri, None).await?.uri;
-                            normalize(&mut edits, access, depth + 1).await?;
+                            let canonical = resolve_cached(&uri, access, cache).await?;
+                            normalize_cached(&mut edits, access, cache, depth + 1).await?;
                             if changed.insert(canonical, edits).is_some() {
                                 return Err(crate::LspError::Protocol);
                             }
                         }
                         *value = Value::Object(changed);
                     } else {
-                        normalize(value, access, depth + 1).await?;
+                        normalize_cached(value, access, cache, depth + 1).await?;
                     }
                 }
             }
             Value::Array(items) => {
                 for item in items {
-                    normalize(item, access, depth + 1).await?;
+                    normalize_cached(item, access, cache, depth + 1).await?;
                 }
             }
             _ => {}

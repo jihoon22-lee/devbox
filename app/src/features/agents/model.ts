@@ -89,6 +89,13 @@ export const STATE_LABEL: Record<AgentTask["state"], string> = {
   review: "검토 대기",
   closed: "닫힘",
 };
+/** Display label distinguishing a tool still waiting to receive its held first instruction from an active turn. */
+export function stateLabel(state: AgentTask["state"], firstInstruction?: AgentTask["firstInstruction"]) {
+  if (state === "running" && (firstInstruction?.delivery === "queued" || firstInstruction?.delivery === "pending")) {
+    return "첫 지시 대기";
+  }
+  return STATE_LABEL[state];
+}
 /** The state mark's icon colour. Only a waiting task is in the warning colour; the state name stays in text colours. */
 export const STATE_TONE: Record<AgentTask["state"], string> = {
   preparing: "var(--progress)",
@@ -124,5 +131,19 @@ export function failureLabel(reason: string | null) {
   if (reason?.startsWith("setup:")) return "준비 명령이 실패했습니다";
   if (reason === "session_mismatch")
     return "도구가 이 작업의 대화가 아닌 다른 대화를 열었습니다. 이 작업은 처음 대화만 따르므로, 이어 가려면 [같은 지시로 새 작업]으로 다시 시작하세요.";
+  if (reason?.startsWith("copy_failed:")) {
+    const rest = reason.slice("copy_failed:".length);
+    const sep = rest.indexOf(":");
+    const kind = sep === -1 ? rest : rest.slice(0, sep);
+    const rel = sep === -1 ? "" : rest.slice(sep + 1);
+    const target = rel ? `(${rel})` : "";
+    const detail =
+      kind === "exists"
+        ? `복사 대상${target}이 작업 폴더에 이미 있습니다.`
+        : kind === "unsafe_path"
+          ? `복사 경로${target}가 프로젝트 밖이거나 심볼릭 링크를 포함합니다.`
+          : `설정된 파일${target}을 작업 폴더로 복사하지 못했습니다.`;
+    return `[agent] copy 실패: ${detail} .devbox/devbox.toml의 [agent] copy 경로와 파일 권한을 확인한 뒤 다시 시작하세요.`;
+  }
   return "에이전트 작업이 실패했습니다";
 }

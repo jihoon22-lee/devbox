@@ -41,6 +41,26 @@ fn publish(state: &mut crate::problem_store::ProblemState, project: &str, hub: &
         },
     );
 }
+fn ensure_lsp_slot(
+    lsp: &mut BTreeMap<(String, String), LspSource>,
+    key: &(String, String),
+) -> R<()> {
+    if lsp.contains_key(key) || lsp.len() < 64 {
+        return Ok(());
+    }
+    let evict = lsp
+        .iter()
+        .filter(|(_, s)| !s.active && s.rows.is_empty() && s.truncated.is_empty() && !s.saturated)
+        .min_by_key(|(_, s)| s.generation)
+        .map(|(k, _)| k.clone());
+    match evict {
+        Some(old) => {
+            lsp.remove(&old);
+            Ok(())
+        }
+        None => Err(ObserveError::LimitExceeded.into()),
+    }
+}
 impl ObserveService {
     pub fn replace_lsp_diagnostics(&self, batch: LspProblems, hub: &Hub) -> R<()> {
         validate(&batch.project, &batch.server)?;
@@ -54,9 +74,7 @@ impl ObserveService {
         }
         let mut state = self.problems.state.lock().expect("problem state");
         let key = (batch.project.clone(), batch.server.clone());
-        if !state.lsp.contains_key(&key) && state.lsp.len() >= 64 {
-            return Err(ObserveError::LimitExceeded.into());
-        }
+        ensure_lsp_slot(&mut state.lsp, &key)?;
         let source = state.lsp.entry(key.clone()).or_default();
         if batch.generation < source.generation
             || (batch.generation == source.generation && !source.active)
@@ -74,10 +92,12 @@ impl ObserveService {
         }
         let previous = source.rows.get(&batch.uri).map_or(0, Vec::len);
         let known = source.rows.contains_key(&batch.uri) || source.truncated.contains(&batch.uri);
+        // Scope URI and problem budgets to this project so one noisy project cannot starve others.
         let uris = state
             .lsp
-            .values()
-            .map(|s| s.rows.len() + s.truncated.len())
+            .iter()
+            .filter(|((p, _), _)| p == &batch.project)
+            .map(|(_, s)| s.rows.len() + s.truncated.len())
             .sum::<usize>();
         if !known && uris >= crate::problem_store::MAX_PROBLEMS {
             if !batch.problems.is_empty() || batch.overflow {
@@ -90,11 +110,16 @@ impl ObserveService {
             }
             return Ok(());
         }
-        let used = state.rows.len()
+        let used = state
+            .rows
+            .iter()
+            .filter(|(p, _)| p == &batch.project)
+            .count()
             + state
                 .lsp
-                .values()
-                .map(|s| s.rows.values().map(Vec::len).sum::<usize>())
+                .iter()
+                .filter(|((p, _), _)| p == &batch.project)
+                .map(|(_, s)| s.rows.values().map(Vec::len).sum::<usize>())
                 .sum::<usize>()
             - previous;
         let available = crate::problem_store::MAX_PROBLEMS.saturating_sub(used);
@@ -149,9 +174,7 @@ impl ObserveService {
         validate(project, server)?;
         let mut state = self.problems.state.lock().expect("problem state");
         let key = (project.to_owned(), server.to_owned());
-        if !state.lsp.contains_key(&key) && state.lsp.len() >= 64 {
-            return Err(ObserveError::LimitExceeded.into());
-        }
+        ensure_lsp_slot(&mut state.lsp, &key)?;
         let source = state.lsp.entry(key).or_default();
         if generation < source.generation || (generation == source.generation && active) {
             return Ok(());
@@ -330,5 +353,44 @@ mod tests {
             .expect("clear one source");
         assert_eq!(result(&s).items[0].source, "lsp:other");
         assert_eq!(result(&s).items.len(), 1);
+    }
+    #[test]
+    fn lsp_problem_budgets_are_project_scoped_and_evict_inactive_sources() {
+        let s = ObserveService::default();
+        let hub = Hub::new();
+        // Saturate project "p" up to MAX_PROBLEMS; project "q" must still receive diagnostics.
+        let rows = (0..crate::problem_store::MAX_PROBLEMS + 5)
+            .map(|i| row("/owned/p/a.rs", &format!("err {i}")))
+            .collect();
+        s.replace_lsp_diagnostics(batch("file:///owned/p/a.rs", 1, rows), &hub)
+            .expect("saturate p");
+        let mut q = batch(
+            "file:///owned/q/b.rs",
+            1,
+            vec![row("/owned/q/b.rs", "q error")],
+        );
+        q.project = "q".into();
+        s.replace_lsp_diagnostics(q, &hub).expect("q unaffected");
+        let q_res = s
+            .problem_result(ProblemsQuery {
+                project_id: "q".into(),
+                limit: None,
+                cursor: None,
+            })
+            .expect("q query");
+        assert_eq!(q_res.items.len(), 1);
+        assert_eq!(q_res.items[0].message, "q error");
+        assert!(!q_res.truncated);
+
+        // Stop 64 project sources, then ensure a 65th project evicts an inactive empty source.
+        for i in 0..64 {
+            let proj = format!("proj-{i}");
+            s.lsp_generation(&proj, "rust-analyzer", 1, true, &hub)
+                .expect("start");
+            s.lsp_generation(&proj, "rust-analyzer", 1, false, &hub)
+                .expect("stop");
+        }
+        s.lsp_generation("proj-64", "rust-analyzer", 1, true, &hub)
+            .expect("evicts inactive empty source");
     }
 }

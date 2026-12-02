@@ -378,6 +378,127 @@ pub async fn git_bytes(dir: &Path, args: &[&str], cap: usize) -> Result<Vec<u8>,
     }
     Err(failure(args, &String::from_utf8_lossy(&err)))
 }
+/// Max bytes for a single NUL-delimited Git record; well above `PATH_MAX` + stage metadata while
+/// keeping streaming memory bounded even on corrupt or non-NUL output.
+const MAX_RECORD_BYTES: usize = 256 * 1024;
+/// Streams NUL-delimited stdout records without buffering the full listing in memory.
+/// Returning `ControlFlow::Break(value)` stops reading early and kills the child cleanly.
+pub async fn git_nul_records<T, F>(
+    dir: &Path,
+    args: &[&str],
+    mut on_entry: F,
+) -> Result<Option<T>, GitError>
+where
+    F: FnMut(&[u8]) -> Result<std::ops::ControlFlow<T>, GitError>,
+{
+    let mut cmd = command(dir, args);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = cmd.spawn().map_err(|error| {
+        tracing::error!(%error, "spawn Git command");
+        GitError::Internal
+    })?;
+    #[cfg(unix)]
+    let _owned_group = OwnedGroup(child.id().ok_or(GitError::Internal)?);
+    let mut stdout = child.stdout.take().ok_or(GitError::Internal)?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or(GitError::Internal)?
+        .take((MAX_OUTPUT + 1) as u64);
+    let mut err = Vec::new();
+    let stream = async {
+        let read_stdout = async {
+            let mut chunk = vec![0_u8; 64 * 1024];
+            let mut record = Vec::new();
+            loop {
+                let n = stdout
+                    .read(&mut chunk)
+                    .await
+                    .map_err(|error| internal(error, "read Git output"))?;
+                if n == 0 {
+                    if !record.is_empty()
+                        && let std::ops::ControlFlow::Break(value) = on_entry(&record)?
+                    {
+                        return Ok(Some(value));
+                    }
+                    return Ok(None);
+                }
+                let mut slice = &chunk[..n];
+                while let Some(pos) = slice.iter().position(|byte| *byte == 0) {
+                    if record.len().saturating_add(pos) > MAX_RECORD_BYTES {
+                        return Err(GitError::LimitExceeded);
+                    }
+                    let entry = if record.is_empty() {
+                        &slice[..pos]
+                    } else {
+                        record.extend_from_slice(&slice[..pos]);
+                        &record[..]
+                    };
+                    if !entry.is_empty()
+                        && let std::ops::ControlFlow::Break(value) = on_entry(entry)?
+                    {
+                        return Ok(Some(value));
+                    }
+                    record.clear();
+                    slice = &slice[pos + 1..];
+                }
+                if !slice.is_empty() {
+                    if record.len().saturating_add(slice.len()) > MAX_RECORD_BYTES {
+                        return Err(GitError::LimitExceeded);
+                    }
+                    record.extend_from_slice(slice);
+                }
+            }
+        };
+        let early = {
+            let read_stderr = read_bounded(&mut stderr, &mut err, MAX_OUTPUT);
+            tokio::pin!(read_stdout);
+            tokio::pin!(read_stderr);
+            let mut stderr_done = false;
+            let early = loop {
+                tokio::select! {
+                    res = &mut read_stdout => break res?,
+                    res = &mut read_stderr, if !stderr_done => {
+                        res?;
+                        stderr_done = true;
+                    }
+                }
+            };
+            if early.is_none() && !stderr_done {
+                read_stderr.await?;
+            }
+            early
+        };
+        if let Some(value) = early {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Ok(Some(value));
+        }
+        let status = child
+            .wait()
+            .await
+            .map_err(|error| internal(error, "wait Git command"))?;
+        if status.success() {
+            Ok(None)
+        } else {
+            Err(failure(args, &String::from_utf8_lossy(&err)))
+        }
+    };
+    match tokio::time::timeout(TIMEOUT, stream).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(error)) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            Err(error)
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            Err(GitError::TimedOut)
+        }
+    }
+}
 fn failure(args: &[&str], stderr: &str) -> GitError {
     if stderr.contains("not a git repository") {
         return GitError::NotRepo;

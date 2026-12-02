@@ -78,9 +78,11 @@ pub(super) async fn case(mode: &str) {
             matches!(result, Err(Fail::Domain(AgentsError::StateChanged { .. }))),
             "late Git state requires fresh confirmation: {result:?}"
         );
-        assert_ne!(
-            fixture.svc.get(&task.id).await.expect("task").state,
-            AgentState::Closed
+        let after = fixture.svc.get(&task.id).await.expect("task");
+        assert_eq!(after.state, AgentState::Review);
+        assert!(
+            after.tool_exited,
+            "quiesced inline discard must record tool_exited"
         );
         assert!(
             fixture

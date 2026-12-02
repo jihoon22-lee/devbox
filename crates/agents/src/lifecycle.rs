@@ -253,7 +253,7 @@ impl AgentsService {
                     _=svc.stop.cancelled()=>break,
                     _=interval.tick()=>{}
                 }
-                let Ok(tasks) = svc.all_tasks(None).await else {
+                let Ok(tasks) = svc.db.read(store::open_tasks).await else {
                     continue;
                 };
                 let mut active = HashSet::new();

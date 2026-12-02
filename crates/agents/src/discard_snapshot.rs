@@ -360,28 +360,34 @@ pub(crate) struct DiscardSnapshot {
     head: String,
     /// The base branch's commit the user confirmed the discard against.
     pub(crate) base: String,
-    index: Vec<u8>,
+    index: [u8; 32],
     fingerprint: String,
     stamp: String,
-    /// Whether the submodule check blocked discard, part of the confirmed fingerprint.
-    submodules: bool,
+    /// Three-state submodule check result, part of the confirmed fingerprint.
+    submodules: SubmoduleState,
 }
 /// Whether the discard's forced removal would also take initialized submodules, and with them
 /// their store under `.git/worktrees/<name>/modules`, unpushed commits included. Without an answer
-/// (a Git failure, or an index past the check's cap), keep the store.
-async fn submodules(dir: &Path) -> bool {
-    devbox_git::mutate::has_submodules(dir)
-        .await
-        .unwrap_or_else(|error| {
+/// (a Git failure), returns `SubmoduleState::Unknown` so the store is still kept.
+async fn submodules(dir: &Path) -> SubmoduleState {
+    match devbox_git::mutate::has_submodules(dir).await {
+        Ok(false) => SubmoduleState::None,
+        Ok(true) => SubmoduleState::Present,
+        Err(error) => {
             tracing::warn!(%error, "discard submodule check failed");
-            true
-        })
+            SubmoduleState::Unknown
+        }
+    }
+}
+fn submodule_unavailable(state: SubmoduleState) -> Result<()> {
+    match state {
+        SubmoduleState::None => Ok(()),
+        SubmoduleState::Present => Err(unavailable("submodule_safety")),
+        SubmoduleState::Unknown => Err(unavailable("submodule_check_failed")),
+    }
 }
 pub(crate) async fn require_discardable_submodules(dir: &Path) -> Result<()> {
-    if submodules(dir).await {
-        return Err(unavailable("submodule_safety"));
-    }
-    Ok(())
+    submodule_unavailable(submodules(dir).await)
 }
 fn unavailable(reason: &str) -> Fail<AgentsError> {
     AgentsError::DiscardSnapshotUnavailable {
@@ -412,8 +418,19 @@ async fn listing(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
         listed => listed.map_err(git_failure),
     }
 }
-async fn index(dir: &Path) -> Result<Vec<u8>> {
-    listing(dir, &["ls-files", "--stage", "-z"]).await
+/// Streams `git ls-files --stage -z` directly into SHA-256 without buffering the full index.
+async fn index_digest(dir: &Path) -> Result<[u8; 32]> {
+    let mut hash = Sha256::new();
+    match devbox_git::run::git_nul_records(dir, &["ls-files", "--stage", "-z"], |entry| {
+        field(&mut hash, entry);
+        Ok(std::ops::ControlFlow::<()>::Continue(()))
+    })
+    .await
+    {
+        Ok(_) => Ok(hash.finalize().into()),
+        Err(devbox_git::GitError::LimitExceeded) => Err(unavailable("listing_bytes")),
+        Err(error) => Err(git_failure(error)),
+    }
 }
 /// Before the lock, a domain refusal (a missing, closed or unowned task) is state that the
 /// locked checks see again: `None`. Git, database and I/O failures are reported as they are.
@@ -426,7 +443,7 @@ fn settled<T>(result: Result<T>) -> Result<Option<T>> {
 }
 impl AgentsService {
     async fn snapshot(&self, dir: &Path, head: &str, base: &str) -> Result<DiscardSnapshot> {
-        let index_before = index(dir).await?;
+        let index_before = index_digest(dir).await?;
         let ignored = listing(
             dir,
             &[
@@ -440,12 +457,12 @@ impl AgentsService {
         )
         .await?;
         let submodules = submodules(dir).await;
-        if !submodules {
+        if !submodules.blocks_discard() {
             devbox_git::mutate::require_visible_changes(dir)
                 .await
                 .map_err(git_failure)?;
         }
-        let mut seed = format!("{head}\0{base}\0{submodules}\0").into_bytes();
+        let mut seed = format!("{head}\0{base}\0{}\0", submodules.as_str()).into_bytes();
         seed.extend_from_slice(&index_before);
         let directory = dir.to_owned();
         let walked = tokio::task::spawn_blocking(move || {
@@ -454,7 +471,7 @@ impl AgentsService {
         .await
         .internal("hash discard snapshot")?
         .map_err(unavailable)?;
-        if index(dir).await? != index_before {
+        if index_digest(dir).await? != index_before {
             return Err(unavailable("index_changed"));
         }
         Ok(DiscardSnapshot {
@@ -467,13 +484,13 @@ impl AgentsService {
             submodules,
         })
     }
-    /// The fingerprint the user confirms a discard with, and whether it would take submodules.
+    /// The fingerprint the user confirms a discard with, and its three-state submodule check.
     pub(crate) async fn discard_fingerprint(
         &self,
         dir: &Path,
         head: &str,
         base: &str,
-    ) -> Result<(String, bool)> {
+    ) -> Result<(String, SubmoduleState)> {
         let snapshot = self.snapshot(dir, head, base).await?;
         Ok((snapshot.fingerprint, snapshot.submodules))
     }
@@ -522,9 +539,7 @@ impl AgentsService {
         let Some(snapshot) = hashed? else {
             return Err(changed(dir, head, base).await);
         };
-        if snapshot.submodules {
-            return Err(unavailable("submodule_safety"));
-        }
+        submodule_unavailable(snapshot.submodules)?;
         if &snapshot.fingerprint != expected {
             return Err(changed(dir, head, base).await);
         }
@@ -544,7 +559,7 @@ impl AgentsService {
         if snapshot.dir != dir
             || snapshot.head != head
             || snapshot.base != base
-            || index(dir).await? != snapshot.index
+            || index_digest(dir).await? != snapshot.index
             || submodules(dir).await != snapshot.submodules
         {
             return Err(changed(dir, head, base).await);

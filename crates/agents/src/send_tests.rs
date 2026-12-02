@@ -235,3 +235,17 @@ fn unchanged_unsent_epoch_restores_attention_with_a_monotonic_epoch() {
     assert_eq!(task.attention, reservation.before.attention);
     assert!(task.activity_seq > reservation.epoch);
 }
+#[test]
+fn opencode_exit_words_match_only_exact_exit_commands() {
+    for (input, expected) in [
+        ("exit", Some("exit")),
+        ("  quit \n", Some("quit")),
+        ("\u{feff}:q\r\n", Some(":q")),
+        ("exit the loop", None),
+        ("please quit now", None),
+        (":qa", None),
+        ("EXIT", None),
+    ] {
+        assert_eq!(opencode_exit_command(input), expected, "{input:?}");
+    }
+}

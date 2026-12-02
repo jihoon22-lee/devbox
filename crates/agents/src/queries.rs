@@ -200,20 +200,14 @@ impl AgentsService {
         let unmerged_commits = devbox_git::mutate::unmerged_count(&dir, &head_oid, &base)
             .await
             .map_err(git_failure)?;
-        let out = devbox_git::run::git(
-            &dir,
-            &["status", "--porcelain=v1", "--untracked-files=all", "-z"],
-        )
-        .await
-        .map_err(git_failure)?;
-        let dirty_files = dirty_count(&out)?;
+        let dirty_files = stream_dirty_count(&dir).await?;
         // An inline task's discard removes no folder.
-        let (fingerprint, has_submodules) = if task.worktree_path.is_some() {
+        let (fingerprint, submodules) = if task.worktree_path.is_some() {
             let (fingerprint, submodules) =
                 self.discard_fingerprint(&dir, &head_oid, &base).await?;
             (Some(fingerprint), submodules)
         } else {
-            (None, false)
+            (None, SubmoduleState::None)
         };
         query_snapshot(&dir, &task.base_branch, &head_oid, &base).await?;
         Ok(DiscardCheck {
@@ -221,7 +215,8 @@ impl AgentsService {
             unmerged_commits,
             dirty_files,
             fingerprint,
-            has_submodules,
+            has_submodules: submodules.blocks_discard(),
+            submodules,
         })
     }
 }
@@ -259,6 +254,64 @@ impl AgentsService {
     }
 }
 
+#[derive(Default)]
+struct DirtyCounter {
+    count: u32,
+    skip_rename_source: bool,
+}
+impl DirtyCounter {
+    fn push(&mut self, entry: &[u8]) -> std::result::Result<(), devbox_git::GitError> {
+        if self.skip_rename_source {
+            self.skip_rename_source = false;
+            return Ok(());
+        }
+        if entry.len() <= 3 || entry[2] != b' ' {
+            return Err(devbox_git::GitError::InvalidOutput);
+        }
+        self.count = self
+            .count
+            .checked_add(1)
+            .ok_or(devbox_git::GitError::InvalidOutput)?;
+        if entry[..2].iter().any(|b| matches!(b, b'R' | b'C')) {
+            self.skip_rename_source = true;
+        }
+        Ok(())
+    }
+    fn finish(self) -> Result<u32> {
+        if self.skip_rename_source {
+            return Err(Fail::Internal("invalid Git rename record".into()));
+        }
+        Ok(self.count)
+    }
+}
+
+/// Counts dirty entries from raw `git status --porcelain=v1 --untracked-files=all -z` bytes
+/// without requiring UTF-8 paths or buffering the full listing in memory.
+async fn stream_dirty_count(dir: &Path) -> Result<u32> {
+    let mut counter = DirtyCounter::default();
+    devbox_git::run::git_nul_records(
+        dir,
+        &["status", "--porcelain=v1", "--untracked-files=all", "-z"],
+        |entry| {
+            counter.push(entry)?;
+            Ok(std::ops::ControlFlow::<()>::Continue(()))
+        },
+    )
+    .await
+    .map_err(git_failure)?;
+    counter.finish()
+}
+
+#[cfg(test)]
+fn parse_stream_status_records(records: &[&[u8]]) -> Result<u32> {
+    let mut counter = DirtyCounter::default();
+    for record in records {
+        counter.push(record).map_err(git_failure)?;
+    }
+    counter.finish()
+}
+
+#[cfg(test)]
 fn dirty_count(out: &str) -> Result<u32> {
     u32::try_from(parse_dirty_paths(out)?.len())
         .map_err(|_| Fail::Internal("Git dirty count overflow".into()))
@@ -295,6 +348,45 @@ mod tests {
             3
         );
         assert!(dirty_count("R  new\0").is_err());
+    }
+    #[tokio::test]
+    async fn stream_dirty_count_handles_short_renames_and_rejects_truncated_records() {
+        let dir = tempfile::tempdir().expect("owned repo");
+        let run = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .current_dir(dir.path())
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .expect("git");
+            assert!(status.success(), "{args:?}");
+        };
+        run(&["init", "-qb", "main"]);
+        run(&["config", "user.name", "fixture"]);
+        run(&["config", "user.email", "fixture@example.invalid"]);
+        run(&["config", "commit.gpgSign", "false"]);
+        std::fs::write(dir.path().join("a"), "content\n").expect("short tracked file");
+        std::fs::write(dir.path().join("b"), "other\n").expect("second tracked file");
+        run(&["add", "."]);
+        run(&["commit", "-qm", "init"]);
+        // Rename a 1-byte filename (`a` -> `renamed`) and modify `b`, plus add an untracked file.
+        run(&["mv", "a", "renamed"]);
+        std::fs::write(dir.path().join("b"), "edited\n").expect("edit");
+        std::fs::write(dir.path().join("u"), "untracked\n").expect("untracked");
+        assert_eq!(
+            stream_dirty_count(dir.path())
+                .await
+                .expect("streamed dirty count"),
+            3
+        );
+        // Directly verify truncated rename rejection via the shared parser state machine.
+        assert!(parse_stream_status_records(&[b"R  new"]).is_err());
+        assert!(parse_stream_status_records(&[b"bad"]).is_err());
+        assert_eq!(
+            parse_stream_status_records(&[b"R  new", b"a", b"MM b", b"?? u"]).expect("valid"),
+            3
+        );
     }
     #[test]
     fn patch_limit_preserves_utf8() {

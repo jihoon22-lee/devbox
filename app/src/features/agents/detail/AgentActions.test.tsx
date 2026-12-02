@@ -102,10 +102,13 @@ test("discard requires a fresh review when index flags hide changes after confir
   expect(wire.requests("agents.discard")).toHaveLength(1);
 });
 
-const SUBMODULES = "하위 모듈";
-test.each([true, false])(
+test.each([
+  ["none", false, null],
+  ["present", true, "하위 모듈의 저장소를 보호하기 위해"],
+  ["unknown", true, "하위 모듈 여부를 확인하지 못해"],
+] as const)(
   "discard can only be confirmed when the submodule check is clear (%s)",
-  async (hasSubmodules) => {
+  async (submodules, blocked, expectedCopy) => {
     const wire = await setup();
     await userEvent.click(screen.getByRole("button", { name: "더 보기" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "폐기" }));
@@ -116,15 +119,17 @@ test.each([true, false])(
         unmergedCommits: 0,
         dirtyFiles: 0,
         fingerprint: "snapshot1",
-        hasSubmodules,
+        hasSubmodules: blocked,
+        submodules,
       }),
     );
     const confirm = await screen.findByRole("button", { name: "작업 폴더와 브랜치 삭제" });
-    expect(document.body.textContent?.includes(SUBMODULES)).toBe(hasSubmodules);
-    if (hasSubmodules) {
+    if (blocked && expectedCopy) {
+      expect(document.body.textContent).toContain(expectedCopy);
       expect(confirm).toBeDisabled();
       expect(wire.requests("agents.discard")).toHaveLength(0);
     } else {
+      expect(document.body.textContent).not.toContain("하위 모듈");
       expect(confirm).toBeEnabled();
     }
   },
