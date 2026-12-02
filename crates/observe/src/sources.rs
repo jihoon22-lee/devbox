@@ -71,28 +71,73 @@ pub(crate) fn identity(meta: &std::fs::Metadata) -> String {
     format!("{}:{}", meta.dev(), meta.ino())
 }
 
+pub(crate) const MAX_DISCARD_LINE: usize = 64 * 1024 * 1024;
+
+/// Returns the number of trailing bytes (0..=3) that form an incomplete valid UTF-8 sequence.
+pub(crate) fn trailing_incomplete_utf8_len(bytes: &[u8]) -> usize {
+    let start = bytes.len().saturating_sub(3);
+    for i in start..bytes.len() {
+        if let Err(err) = std::str::from_utf8(&bytes[i..])
+            && err.valid_up_to() == 0
+            && err.error_len().is_none()
+        {
+            return bytes.len() - i;
+        }
+    }
+    0
+}
+
 /// A fixed chunk plus at most one physical line. Long foreign lines are consumed
 /// completely and explicitly marked, never accumulated without a bound.
 #[derive(Default)]
 pub(crate) struct LineBuffer {
     bytes: Vec<u8>,
     overflow: bool,
+    discarded: usize,
 }
 impl LineBuffer {
     pub(crate) fn push(&mut self, bytes: &[u8]) {
         let keep = bytes.len().min(MAX_LINE.saturating_sub(self.bytes.len()));
         self.bytes.extend_from_slice(&bytes[..keep]);
-        self.overflow |= keep < bytes.len();
+        let dropped = bytes.len() - keep;
+        if dropped > 0 {
+            self.overflow = true;
+            self.discarded = self.discarded.saturating_add(dropped);
+        }
     }
     pub(crate) fn take(&mut self) -> Vec<u8> {
         let mut bytes = std::mem::take(&mut self.bytes);
+        self.discarded = 0;
         if std::mem::take(&mut self.overflow) {
+            let cut = trailing_incomplete_utf8_len(&bytes);
+            if cut > 0 {
+                bytes.truncate(bytes.len() - cut);
+            }
             bytes.extend_from_slice(b" [log line truncated]");
         }
         bytes
     }
-    pub(crate) fn overflowed(&self) -> bool {
-        self.overflow
+    pub(crate) fn take_eof_utf8_safe(&mut self) -> Option<Vec<u8>> {
+        if self.is_empty() {
+            return None;
+        }
+        if self.overflow {
+            return Some(self.take());
+        }
+        let incomplete = trailing_incomplete_utf8_len(&self.bytes);
+        if incomplete == 0 {
+            return Some(self.take());
+        }
+        if incomplete == self.bytes.len() {
+            return None;
+        }
+        let split = self.bytes.len() - incomplete;
+        let tail = self.bytes.split_off(split);
+        let prefix = std::mem::replace(&mut self.bytes, tail);
+        Some(prefix)
+    }
+    pub(crate) fn limit_exceeded(&self) -> bool {
+        self.discarded > MAX_DISCARD_LINE
     }
     pub(crate) fn is_empty(&self) -> bool {
         self.bytes.is_empty() && !self.overflow
@@ -223,7 +268,7 @@ impl FileSource {
                     .map_or(rest.len(), |i| i + 1);
                 self.line.push(&rest[..n]);
                 self.used += n;
-                if self.line.overflowed() {
+                if self.line.limit_exceeded() {
                     return Err(ObserveError::LimitExceeded.into());
                 }
                 if rest[n - 1] == b'\n' {
@@ -246,18 +291,86 @@ impl FileSource {
             self.chunk.extend_from_slice(&bytes[..n]);
             self.used = 0;
             if n == 0 {
-                return Ok((show_eof_fragment && !self.line.is_empty()).then(|| {
-                    crate::logs::parse(&self.source, &self.line.take(), LogStream::Stdout)
-                }));
+                return Ok(if show_eof_fragment {
+                    self.line
+                        .take_eof_utf8_safe()
+                        .map(|bytes| crate::logs::parse(&self.source, &bytes, LogStream::Stdout))
+                } else {
+                    None
+                });
             }
         }
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncWriteExt;
 
+    #[tokio::test]
+    async fn file_source_preserves_split_utf8_and_truncates_oversized_lines() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("live.log");
+        // Write "hi" + first 2 bytes of '한' (0xED 0x95 0x9C).
+        let han = "한".as_bytes();
+        let mut initial = b"hi".to_vec();
+        initial.extend_from_slice(&han[..2]);
+        std::fs::write(&path, &initial).expect("write split utf8");
+        let mut source = FileSource::open(
+            &ResolvedSource {
+                source: LogSource::File {
+                    path: path.display().to_string(),
+                },
+                path: Some(path.clone()),
+            },
+            &[temp.path().into()],
+            &LogFrom::Offset { offset: 0 },
+        )
+        .await
+        .expect("open");
+        let first = source.next().await.expect("next").expect("prefix");
+        assert_eq!(first.text, "hi");
+        assert!(source.next().await.expect("wait tail").is_none());
+
+        let mut file = tokio::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .await
+            .expect("append");
+        file.write_all(&han[2..]).await.expect("rest");
+        file.write_all(b"!\n").await.expect("nl");
+        file.flush().await.expect("flush");
+        let second = source.next().await.expect("completed").expect("han line");
+        assert_eq!(second.text, "한!");
+
+        // Line exceeding MAX_LINE is truncated rather than failing the stream.
+        let mut long = vec![b'a'; MAX_LINE - 1];
+        long.extend_from_slice(han);
+        long.push(b'\n');
+        file.write_all(&long).await.expect("write long");
+        file.flush().await.expect("flush long");
+        let truncated = source.next().await.expect("truncated ok").expect("line");
+        assert!(truncated.text.ends_with(" [log line truncated]"));
+        assert!(!truncated.text.contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn line_buffer_reports_limit_exceeded_past_discard_cap() {
+        let mut buf = LineBuffer::default();
+        let chunk = vec![b'x'; 1024 * 1024];
+        for _ in 0..4 {
+            buf.push(&chunk);
+        }
+        assert!(buf.overflow);
+        assert!(!buf.limit_exceeded());
+        for _ in 0..65 {
+            buf.push(&chunk);
+        }
+        assert!(buf.limit_exceeded());
+    }
+
+    #[cfg(unix)]
     #[test]
     fn open_regular_file_rejects_symlinks_without_following() {
         let dir = tempfile::tempdir().expect("tempdir");

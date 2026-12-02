@@ -28,7 +28,7 @@ async fn channel_tmux_activation_uses_only_its_own_service() {
             ),
             (
                 "systemctl",
-                "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$DEVBOX_CHANNEL_TMUX_FIXTURE/calls\"\n: > \"$DEVBOX_CHANNEL_TMUX_FIXTURE/ready\"\n",
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$DEVBOX_CHANNEL_TMUX_FIXTURE/calls\"\nprintf '%s' \"$XDG_RUNTIME_DIR\" > \"$DEVBOX_CHANNEL_TMUX_FIXTURE/runtime\"\n: > \"$DEVBOX_CHANNEL_TMUX_FIXTURE/ready\"\n",
             ),
         ] {
             let path = fixture.path().join(name);
@@ -63,6 +63,10 @@ async fn channel_tmux_activation_uses_only_its_own_service() {
         assert_eq!(
             std::fs::read_to_string(fixture.path().join("calls")).expect("fixture result"),
             format!("--user\nstart\n{unit}\n")
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.path().join("runtime")).expect("fixture result"),
+            devbox_core::systemd::login_runtime_dir()
         );
     }
 }

@@ -40,7 +40,7 @@ impl Pipe {
                     .map_or(rest.len(), |i| i + 1);
                 self.buffer.push(&rest[..n]);
                 self.used += n;
-                if self.buffer.overflowed() {
+                if self.buffer.limit_exceeded() {
                     return Poll::Ready(Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidData,
                         "container log line exceeds limit",
@@ -136,6 +136,9 @@ impl ContainerSource {
                     ))
                 }
                 Poll::Ready(Ok(None)) => ended += 1,
+                Poll::Ready(Err(error)) if error.kind() == std::io::ErrorKind::InvalidData => {
+                    return Poll::Ready(Err(ObserveError::LimitExceeded.into()));
+                }
                 Poll::Ready(Err(error)) => {
                     return Poll::Ready(Err(devbox_protocol::Fail::Internal(format!(
                         "read container log: {error}"
@@ -215,5 +218,31 @@ impl ContainerSource {
         .await;
         self.stop().await;
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[tokio::test]
+    async fn pipe_truncates_long_line_and_errors_invalid_data_past_discard_cap() {
+        let mut long = vec![b'a'; MAX_LINE + 128];
+        long.push(b'\n');
+        let mut pipe = Pipe::new(Cursor::new(long), 0);
+        let line = std::future::poll_fn(|cx| pipe.poll_line(cx))
+            .await
+            .expect("truncated line")
+            .expect("present");
+        assert!(line.ends_with(b" [log line truncated]"));
+
+        // Verify limit_exceeded produces InvalidData (mapped to ObserveError::LimitExceeded).
+        let huge = tokio::io::repeat(b'b');
+        let mut pipe = Pipe::new(huge, 0);
+        let err = std::future::poll_fn(|cx| pipe.poll_line(cx))
+            .await
+            .expect_err("must hit discard cap");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     }
 }
