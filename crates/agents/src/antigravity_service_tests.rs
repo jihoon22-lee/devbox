@@ -525,7 +525,11 @@ async fn running_pre_invocation_skips_db_write_unless_instruction_is_pending() {
     let rev_before = f.svc.db.rev();
     let seq_before = task(&f).await.activity_seq;
     hook(&f, pre_invocation()).await;
-    assert_eq!(f.svc.db.rev(), rev_before, "steady Running PreInvocation must not write DB");
+    assert_eq!(
+        f.svc.db.rev(),
+        rev_before,
+        "steady Running PreInvocation must not write DB"
+    );
     assert_eq!(task(&f).await.activity_seq, seq_before);
 
     // With an in-flight Pending instruction, PreInvocation must still bump activity_seq so

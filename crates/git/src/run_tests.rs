@@ -297,7 +297,10 @@ async fn nul_records_stream_large_listings_chunk_boundaries_and_early_break() {
     .await
     .expect("streaming >9 MiB should succeed");
     assert_eq!(res, None);
-    assert_eq!(count, 1051, "1050 full records + 1 trailing non-NUL record, empty NULs skipped");
+    assert_eq!(
+        count, 1051,
+        "1050 full records + 1 trailing non-NUL record, empty NULs skipped"
+    );
     assert!(total_bytes > MAX_OUTPUT, "streamed past 8 MiB MAX_OUTPUT");
     assert_eq!(max_record, 9000);
 

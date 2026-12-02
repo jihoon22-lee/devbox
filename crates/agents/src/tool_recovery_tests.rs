@@ -287,7 +287,7 @@ async fn a_pi_launch_the_poll_finds_running_is_held_for_30_s_from_then() {
 
 #[tokio::test]
 async fn recover_tool_exit_skips_action_lock_when_running_tool_is_healthy_and_closed_sets_tool_exited()
-{
+ {
     let f = Fixture::new().await;
     let task = seed(
         &f,
@@ -327,7 +327,15 @@ async fn recover_tool_exit_skips_action_lock_when_running_tool_is_healthy_and_cl
 #[tokio::test]
 async fn preparation_failed_records_copy_failed_and_send_enforces_opencode_exit_and_pane_capture() {
     let f = Fixture::new().await;
-    let prep = seed(&f, AgentState::Preparing, false, "launch-copy", "starting", None).await;
+    let prep = seed(
+        &f,
+        AgentState::Preparing,
+        false,
+        "launch-copy",
+        "starting",
+        None,
+    )
+    .await;
     f.svc
         .preparation_failed(
             &prep.id,
@@ -343,7 +351,10 @@ async fn preparation_failed_records_copy_failed_and_send_enforces_opencode_exit_
         .expect("record copy failure");
     let failed = f.svc.get(&prep.id).await.expect("failed task");
     assert_eq!(failed.state, AgentState::Failed);
-    assert_eq!(failed.reason.as_deref(), Some("copy_failed:exists:.env.local"));
+    assert_eq!(
+        failed.reason.as_deref(),
+        Some("copy_failed:exists:.env.local")
+    );
     assert!(
         failed
             .attention
@@ -352,8 +363,7 @@ async fn preparation_failed_records_copy_failed_and_send_enforces_opencode_exit_
     );
 
     // `record_quiesced` must cancel any queued first_instruction when stopping a live tool.
-    let mut queued_task =
-        seed(&f, AgentState::Running, false, "launch-q", "tool", None).await;
+    let mut queued_task = seed(&f, AgentState::Running, false, "launch-q", "tool", None).await;
     queued_task.id = "agy-queued".into();
     queued_task.profile = "antigravity".into();
     queued_task.first_instruction = Some(FirstInstruction {
@@ -380,7 +390,15 @@ async fn preparation_failed_records_copy_failed_and_send_enforces_opencode_exit_
     );
 
     // `exit` is blocked only for `Hooks::Opencode`, not Claude.
-    let mut oc = seed(&f, AgentState::Running, false, "launch-oc", "tool", Some("missing-sess")).await;
+    let mut oc = seed(
+        &f,
+        AgentState::Running,
+        false,
+        "launch-oc",
+        "tool",
+        Some("missing-sess"),
+    )
+    .await;
     oc.id = "oc-task".into();
     oc.profile = "opencode".into();
     let oc_row = oc.clone();
@@ -422,6 +440,8 @@ async fn preparation_failed_records_copy_failed_and_send_enforces_opencode_exit_
         .await;
     assert!(!matches!(
         err,
-        Err(devbox_protocol::Fail::Domain(AgentsError::ExitCommandBlocked { .. }))
+        Err(devbox_protocol::Fail::Domain(
+            AgentsError::ExitCommandBlocked { .. }
+        ))
     ));
 }

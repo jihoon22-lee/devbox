@@ -80,7 +80,10 @@ pub(super) async fn case(mode: &str) {
         );
         let after = fixture.svc.get(&task.id).await.expect("task");
         assert_eq!(after.state, AgentState::Review);
-        assert!(after.tool_exited, "quiesced inline discard must record tool_exited");
+        assert!(
+            after.tool_exited,
+            "quiesced inline discard must record tool_exited"
+        );
         assert!(
             fixture
                 .svc

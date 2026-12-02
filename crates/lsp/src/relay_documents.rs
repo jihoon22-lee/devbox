@@ -440,7 +440,12 @@ mod tests {
         )
         .expect("owner dirty edit");
         let out = docs
-            .notification(1, "textDocument/didClose", &json!({"params":{}}), owner_grant())
+            .notification(
+                1,
+                "textDocument/didClose",
+                &json!({"params":{}}),
+                owner_grant(),
+            )
             .expect("owner close");
         assert_eq!(out.len(), 1);
         let msg: Value = serde_json::from_str(&out[0]).expect("didChange");

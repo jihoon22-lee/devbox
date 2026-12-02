@@ -199,12 +199,11 @@ impl AgentsService {
             // Running on the confirmed conversation with no binding update and no in-flight
             // instruction reservation (`Pending`), skip the redundant DB write while keeping
             // `Reservation::untouched` sound whenever a send is pending.
-            let has_pending_instruction = crate::first_instruction::is(
-                task,
-                crate::model::InstructionDelivery::Pending,
-            ) || task.follow_ups.iter().any(|entry| {
-                entry.delivery == Some(crate::model::InstructionDelivery::Pending)
-            });
+            let has_pending_instruction =
+                crate::first_instruction::is(task, crate::model::InstructionDelivery::Pending)
+                    || task.follow_ups.iter().any(|entry| {
+                        entry.delivery == Some(crate::model::InstructionDelivery::Pending)
+                    });
             let skip_running_pre_invocation = report.event == HookEvent::PreInvocation
                 && task.state == crate::state::AgentState::Running
                 && known

@@ -332,13 +332,13 @@ impl Relay {
             return Ok(out);
         }
         let backup = publish.then(|| value.clone());
-        let mut normalized = crate::uri::normalize_cached(&mut value, access, &mut uri_cache, 0).await;
+        let mut normalized =
+            crate::uri::normalize_cached(&mut value, access, &mut uri_cache, 0).await;
         if let (Err(LspError::OutsideProject), Some(mut original)) = (&normalized, backup) {
             // Keep the publish: drop only the diagnostics that point outside.
             drop_outside_diagnostics(&mut original, access, &mut uri_cache).await?;
             value = original;
-            normalized =
-                crate::uri::normalize_cached(&mut value, access, &mut uri_cache, 0).await;
+            normalized = crate::uri::normalize_cached(&mut value, access, &mut uri_cache, 0).await;
         }
         if let Err(error) = normalized {
             if apply {

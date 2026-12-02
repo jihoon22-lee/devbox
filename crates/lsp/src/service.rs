@@ -315,7 +315,9 @@ mod tests {
     #[tokio::test]
     async fn handle_drops_lock_across_teardown_and_evicts_idle_stopped_actors() {
         let dir = tempfile::tempdir().expect("owned dir");
-        let root = tokio::fs::canonicalize(dir.path()).await.expect("canonical");
+        let root = tokio::fs::canonicalize(dir.path())
+            .await
+            .expect("canonical");
         let spec = servers::ServerSpec {
             language: Language::Rust,
             command: "true".into(),
@@ -392,7 +394,10 @@ mod tests {
             .expect("handles lock must be dropped during async teardown");
         // Finish teardown and ensure new handle is created cleanly.
         idle_done.expect("idle done").cancel();
-        let created = opener.await.expect("join").expect("new handle after eviction");
+        let created = opener
+            .await
+            .expect("join")
+            .expect("new handle after eviction");
         assert_eq!(created.root, root);
         service.shutdown().await;
     }

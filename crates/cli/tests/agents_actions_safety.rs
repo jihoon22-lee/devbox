@@ -266,7 +266,8 @@ async fn failed_pull_request_keeps_task_open_and_reports_no_private_output() {
     assert!(format!("{error:?}").contains("internal"));
     assert!(!format!("{error:?}").contains("PRIVATE_GH_FAILURE"));
     let task = call(&c, "agents.get", json!({"id":id})).await;
-    assert_eq!(task["state"], "idle");
+    assert_eq!(task["state"], "review");
+    assert_eq!(task["toolExited"], true);
     assert!(task["prUrl"].is_null());
     assert!(task["closedMs"].is_null());
     assert!(Path::new(idle["worktreePath"].as_str().expect("owned fixture")).exists());

@@ -580,9 +580,16 @@ async fn publish_diagnostics_coalesces_repeated_uri_access_checks() {
         {"range":range,"message":"m1","relatedInformation":[{"location":{"uri":"file:///owned/a.rs","range":range},"message":"r1"}]},
         {"range":range,"message":"m2","relatedInformation":[{"location":{"uri":"file:///owned/a.rs","range":range},"message":"r2"}]}
     ]}});
-    let out = r.server(&msg.to_string(), &authority).await.expect("publish");
+    let out = r
+        .server(&msg.to_string(), &authority)
+        .await
+        .expect("publish");
     assert_eq!(out.diagnostics.len(), 1);
-    assert_eq!(calls.load(Ordering::SeqCst), 1, "same URI must be checked only once per message");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "same URI must be checked only once per message"
+    );
 }
 
 #[path = "version_tests.rs"]

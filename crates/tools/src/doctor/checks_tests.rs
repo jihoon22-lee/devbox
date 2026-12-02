@@ -412,7 +412,11 @@ fn doctor_warns_on_shell_only_api_keys_in_full_scope_only() {
     assert_eq!(warn.status, Status::Warn);
     assert!(warn.message.contains("ANTHROPIC_API_KEY"));
     assert!(warn.message.contains("OPENAI_API_KEY"));
-    assert!(warn.fix.as_deref().is_some_and(|f| f.contains("CLI 로그인")));
+    assert!(
+        warn.fix
+            .as_deref()
+            .is_some_and(|f| f.contains("CLI 로그인"))
+    );
     for scope in [Scope::Startup, Scope::Launch] {
         assert!(
             checks_for(&probe, scope)
