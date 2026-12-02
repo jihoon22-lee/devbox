@@ -170,6 +170,7 @@ impl RuntimeService {
                 .internal("measure execution list")?
                 .len()
         };
+        let mut current_bytes = page_bytes(&page)?;
         let mut accepted = 0;
         let mut previous_cursor = None;
         while let Some((shadowed, def)) = rows.next() {
@@ -181,29 +182,24 @@ impl RuntimeService {
                 .then(|| representatives.get(def.def.id()))
                 .flatten()
                 .cloned();
-            if let Some(run) = &run {
-                page.runs.push(run.clone());
-            }
-            if shadowed {
-                page.shadowed.push(def);
+            let def_bytes = json_bytes(&def)?;
+            let def_sep = usize::from(if shadowed {
+                !page.shadowed.is_empty()
             } else {
-                page.defs.push(def);
-            }
-            page.next_cursor = Some(cursor.clone());
+                !page.defs.is_empty()
+            });
+            let run_delta = match &run {
+                Some(run) => json_bytes(run)? + usize::from(!page.runs.is_empty()),
+                None => 0,
+            };
+            let cursor_delta = json_bytes(&cursor)?.saturating_sub(4);
+            let next_bytes = current_bytes + def_bytes + def_sep + run_delta;
             let limit = if accepted == 0 {
                 PAGE_BYTES
             } else {
                 PAGE_BYTES.saturating_sub(reserve)
             };
-            if page_bytes(&page)? > limit {
-                if run.is_some() {
-                    page.runs.pop();
-                }
-                if shadowed {
-                    page.shadowed.pop();
-                } else {
-                    page.defs.pop();
-                }
+            if next_bytes + cursor_delta > limit {
                 if accepted == 0 {
                     return Err(RuntimeError::DefInvalid {
                         id: cursor.id,
@@ -214,6 +210,16 @@ impl RuntimeService {
                 page.next_cursor = previous_cursor;
                 break;
             }
+            if let Some(run) = run {
+                page.runs.push(run);
+            }
+            if shadowed {
+                page.shadowed.push(def);
+            } else {
+                page.defs.push(def);
+            }
+            current_bytes = next_bytes;
+            page.next_cursor = Some(cursor.clone());
             accepted += 1;
             previous_cursor = Some(cursor);
             if rows.peek().is_none() {
@@ -226,13 +232,22 @@ impl RuntimeService {
         }
         // Services without a definition follow the definitions. Only a first
         // definition near the budget can still leave too little room for them.
+        let cursor_delta = match &page.next_cursor {
+            Some(cursor) => json_bytes(cursor)?.saturating_sub(4),
+            None => 0,
+        };
         for run in orphans {
-            page.runs.push(run);
-            if page_bytes(&page)? > PAGE_BYTES {
-                page.runs.pop();
+            let run_delta = json_bytes(&run)? + usize::from(!page.runs.is_empty());
+            if current_bytes + run_delta + cursor_delta > PAGE_BYTES {
                 break;
             }
+            page.runs.push(run);
+            current_bytes += run_delta;
         }
+        debug_assert_eq!(
+            current_bytes + cursor_delta,
+            page_bytes(&page).unwrap_or(usize::MAX)
+        );
         Ok(page)
     }
 
@@ -381,10 +396,14 @@ impl RuntimeService {
     }
 }
 
-fn page_bytes(page: &DefinitionList) -> R<usize> {
-    Ok(serde_json::to_vec(page)
+fn json_bytes<T: serde::Serialize>(value: &T) -> R<usize> {
+    Ok(serde_json::to_vec(value)
         .internal("measure execution list")?
         .len())
+}
+
+fn page_bytes(page: &DefinitionList) -> R<usize> {
+    json_bytes(page)
 }
 
 fn publish(hub: &Hub, project_id: &str, rev: u64) {

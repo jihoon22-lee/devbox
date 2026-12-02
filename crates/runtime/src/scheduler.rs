@@ -1,9 +1,10 @@
 //! Event-driven scheduling. Each due occurrence is durably claimed before launching a worker.
 use crate::{schedule_model::ScheduleClaim, schedule_service::next, service::project_error, *};
 use chrono::Utc;
+use devbox_core::HubMessage;
 use devbox_projects::{ListProjects, TrustPreviewStatus};
 use devbox_protocol::{Fail, Internal};
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::{sync::Mutex, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
@@ -16,6 +17,7 @@ pub struct Scheduler {
     runner: Runner,
     workers: Mutex<JoinSet<()>>,
     tick_lock: Mutex<()>,
+    project_next: Mutex<HashMap<String, Option<i64>>>,
 }
 impl Scheduler {
     pub fn new(service: Arc<RuntimeService>) -> Self {
@@ -53,6 +55,7 @@ impl Scheduler {
             runner,
             workers: Mutex::new(JoinSet::new()),
             tick_lock: Mutex::new(()),
+            project_next: Mutex::new(HashMap::new()),
         }
     }
     /// `startup` applies the missed policy; regular wakeups execute a due tick even if late.
@@ -60,7 +63,6 @@ impl Scheduler {
         let _guard = self.tick_lock.lock().await;
         while self.workers.lock().await.try_join_next().is_some() {}
         let now = (self.clock)();
-        let mut earliest = None;
         let projects = self
             .service
             .projects
@@ -68,165 +70,217 @@ impl Scheduler {
             .await
             .map_err(project_error)?
             .items;
+        let mut next_map = HashMap::with_capacity(projects.len());
         for project in projects {
-            let state = match self.service.projects.run_config_status(&project.id).await {
-                Ok(state) => state,
-                Err(_) => continue, // invalid project bytes never authorize or run cached definitions
+            let next = self.tick_project(&project.id, now, startup).await?;
+            next_map.insert(project.id, next);
+        }
+        let mut cached = self.project_next.lock().await;
+        *cached = next_map;
+        Ok(earliest_from(&cached))
+    }
+    /// Re-evaluates only one changed project so unrelated `devbox.toml` files are not reread.
+    async fn tick_for(&self, project_id: &str) -> R<Option<i64>> {
+        let _guard = self.tick_lock.lock().await;
+        while self.workers.lock().await.try_join_next().is_some() {}
+        let now = (self.clock)();
+        let next = self.tick_project(project_id, now, false).await?;
+        let exists = self
+            .service
+            .projects
+            .get(project_id)
+            .await
+            .map_err(project_error)?
+            .is_some();
+        let mut cached = self.project_next.lock().await;
+        if exists {
+            cached.insert(project_id.to_owned(), next);
+        } else {
+            cached.remove(project_id);
+        }
+        Ok(earliest_from(&cached))
+    }
+    /// Re-evaluates only projects whose cached next occurrence is due at or before `now`.
+    async fn tick_due(&self) -> R<Option<i64>> {
+        let _guard = self.tick_lock.lock().await;
+        while self.workers.lock().await.try_join_next().is_some() {}
+        let now = (self.clock)();
+        let due: Vec<String> = {
+            let cached = self.project_next.lock().await;
+            cached
+                .iter()
+                .filter_map(|(id, at)| at.filter(|at| *at <= now).map(|_| id.clone()))
+                .collect()
+        };
+        if due.is_empty() {
+            return Ok(earliest_from(&*self.project_next.lock().await));
+        }
+        for project_id in due {
+            let next = self.tick_project(&project_id, now, false).await?;
+            let exists = self
+                .service
+                .projects
+                .get(&project_id)
+                .await
+                .map_err(project_error)?
+                .is_some();
+            let mut cached = self.project_next.lock().await;
+            if exists {
+                cached.insert(project_id, next);
+            } else {
+                cached.remove(&project_id);
+            }
+        }
+        Ok(earliest_from(&*self.project_next.lock().await))
+    }
+    async fn tick_project(&self, project_id: &str, now: i64, startup: bool) -> R<Option<i64>> {
+        let mut earliest = None;
+        let state = match self.service.projects.run_config_status(project_id).await {
+            Ok(state) => state,
+            Err(_) => return Ok(None), // invalid project bytes never authorize or run cached definitions
+        };
+        let (local, _) = self.service.local(project_id).await?;
+        let merged = match merge(state.config.definitions(), local) {
+            Ok(merged) => merged,
+            Err(_) => return Ok(None),
+        };
+        let pid = project_id.to_owned();
+        let known = self
+            .service
+            .db
+            .read(move |tx| schedule_store::ids(tx, &pid))
+            .await
+            .internal("read schedule identities")?;
+        for id in known {
+            if !merged
+                .defs
+                .iter()
+                .any(|d| matches!(&d.def,RunDef::Schedule(s) if s.id==id))
+            {
+                self.service.remove_schedule_state(project_id, &id).await?;
+            }
+        }
+        for definition in merged.defs {
+            let RunDef::Schedule(def) = &definition.def else {
+                continue;
             };
-            let (local, _) = self.service.local(&project.id).await?;
-            let merged = match merge(state.config.definitions(), local) {
-                Ok(merged) => merged,
-                Err(_) => continue,
-            };
-            let pid = project.id.clone();
-            let known = self
+            let encoded =
+                serde_json::to_string(&definition).internal("encode schedule definition")?;
+            let pid = project_id.to_owned();
+            let id = def.id.clone();
+            let previous = self
                 .service
                 .db
-                .read(move |tx| schedule_store::ids(tx, &pid))
+                .read(move |tx| schedule_store::state(tx, &pid, &id))
                 .await
-                .internal("read schedule identities")?;
-            for id in known {
-                if !merged
-                    .defs
-                    .iter()
-                    .any(|d| matches!(&d.def,RunDef::Schedule(s) if s.id==id))
-                {
-                    self.service.remove_schedule_state(&project.id, &id).await?;
-                }
-            }
-            for definition in merged.defs {
-                let RunDef::Schedule(def) = &definition.def else {
-                    continue;
-                };
-                let encoded =
-                    serde_json::to_string(&definition).internal("encode schedule definition")?;
-                let pid = project.id.clone();
-                let id = def.id.clone();
-                let previous = self
-                    .service
-                    .db
-                    .read(move |tx| schedule_store::state(tx, &pid, &id))
-                    .await
-                    .internal("read schedule cursor")?;
-                let approval_stamp = state.approval_stamp.clone().unwrap_or_default();
-                let cursor = match previous {
-                    Some(previous) if previous.definition == encoded => {
-                        if previous.approval_stamp != approval_stamp
-                            || previous.trust_notified
-                                && matches!(
-                                    state.trust,
-                                    TrustPreviewStatus::Approved | TrustPreviewStatus::NotRequired
-                                )
-                        {
-                            let pid = project.id.clone();
-                            let id = def.id.clone();
-                            let approval_stamp = approval_stamp.clone();
-                            self.service
-                                .db
-                                .write(move |tx| {
-                                    schedule_store::approved(tx, &pid, &id, &approval_stamp)
-                                })
-                                .await
-                                .internal("reset approved schedule notification")?;
-                        }
-                        previous.cursor
-                    }
-                    _ => {
-                        let pid = project.id.clone();
+                .internal("read schedule cursor")?;
+            let approval_stamp = state.approval_stamp.clone().unwrap_or_default();
+            let cursor = match previous {
+                Some(previous) if previous.definition == encoded => {
+                    if previous.approval_stamp != approval_stamp
+                        || previous.trust_notified
+                            && matches!(
+                                state.trust,
+                                TrustPreviewStatus::Approved | TrustPreviewStatus::NotRequired
+                            )
+                    {
+                        let pid = project_id.to_owned();
                         let id = def.id.clone();
-                        let encoded = encoded.clone();
+                        let approval_stamp = approval_stamp.clone();
                         self.service
                             .db
                             .write(move |tx| {
-                                schedule_store::establish(
-                                    tx,
-                                    &pid,
-                                    &id,
-                                    &encoded,
-                                    now,
-                                    &approval_stamp,
-                                )
+                                schedule_store::approved(tx, &pid, &id, &approval_stamp)
                             })
                             .await
-                            .internal("establish schedule baseline")?;
-                        now
+                            .internal("reset approved schedule notification")?;
                     }
-                };
-                let mut future = next(def, cursor)?;
-                if let Some(at) = future.filter(|at| *at <= now) {
-                    let outcome = if startup && at < now && def.missed == MissedPolicy::Skip {
-                        ScheduleOutcome::SkippedMissed
-                    } else {
-                        ScheduleOutcome::Claimed
-                    };
-                    let claim = ScheduleClaim {
-                        project_id: project.id.clone(),
-                        schedule_id: def.id.clone(),
-                        task: def.task.clone(),
-                        at,
-                    };
-                    let stored = claim.clone();
-                    let (claimed, rev) = self
-                        .service
+                    previous.cursor
+                }
+                _ => {
+                    let pid = project_id.to_owned();
+                    let id = def.id.clone();
+                    let encoded = encoded.clone();
+                    self.service
                         .db
                         .write(move |tx| {
-                            schedule_store::claim(tx, &stored, &encoded, cursor, now, outcome)
+                            schedule_store::establish(tx, &pid, &id, &encoded, now, &approval_stamp)
                         })
                         .await
-                        .internal("claim schedule occurrence")?;
-                    if claimed {
-                        self.service.changed(&project.id, rev);
-                        if outcome == ScheduleOutcome::Claimed {
-                            // Authorization is repeated for both normal and missed occurrences, and
-                            // its immutable graph is the only input handed to the runner.
-                            match self
-                                .service
-                                .authorize_schedule(&project.id, &definition)
-                                .await
-                            {
-                                Ok(mut graph) => {
-                                    graph.schedule = Some(claim.clone());
-                                    let service = self.service.clone();
-                                    let runner = self.runner.clone();
-                                    self.workers.lock().await.spawn(async move {
-                                        let result = runner(graph).await;
-                                        let (outcome, run) = match result {
-                                            Ok(run) => (
-                                                ScheduleOutcome::from_run_state(run.state),
-                                                Some(run.id),
-                                            ),
-                                            Err(_) => (ScheduleOutcome::Failed, None),
-                                        };
-                                        if service
-                                            .finish_schedule(claim, outcome, run)
-                                            .await
-                                            .is_err()
-                                        {
-                                            tracing::warn!("schedule completion record failed");
-                                        }
-                                    });
-                                }
-                                Err(Fail::Domain(
-                                    RuntimeError::ProjectTrustRequired { .. }
-                                    | RuntimeError::ProjectConfigChanged { .. },
-                                )) => {
-                                    self.service
-                                        .finish_schedule(claim, ScheduleOutcome::SkippedTrust, None)
-                                        .await?;
-                                }
-                                Err(_) => {
-                                    self.service
-                                        .finish_schedule(claim, ScheduleOutcome::Failed, None)
-                                        .await?;
-                                }
+                        .internal("establish schedule baseline")?;
+                    now
+                }
+            };
+            let mut future = next(def, cursor)?;
+            if let Some(at) = future.filter(|at| *at <= now) {
+                let outcome = if startup && at < now && def.missed == MissedPolicy::Skip {
+                    ScheduleOutcome::SkippedMissed
+                } else {
+                    ScheduleOutcome::Claimed
+                };
+                let claim = ScheduleClaim {
+                    project_id: project_id.to_owned(),
+                    schedule_id: def.id.clone(),
+                    task: def.task.clone(),
+                    at,
+                };
+                let stored = claim.clone();
+                let (claimed, rev) = self
+                    .service
+                    .db
+                    .write(move |tx| {
+                        schedule_store::claim(tx, &stored, &encoded, cursor, now, outcome)
+                    })
+                    .await
+                    .internal("claim schedule occurrence")?;
+                if claimed {
+                    self.service.changed(project_id, rev);
+                    if outcome == ScheduleOutcome::Claimed {
+                        // Authorization is repeated for both normal and missed occurrences, and
+                        // its immutable graph is the only input handed to the runner.
+                        match self
+                            .service
+                            .authorize_schedule(project_id, &definition)
+                            .await
+                        {
+                            Ok(mut graph) => {
+                                graph.schedule = Some(claim.clone());
+                                let service = self.service.clone();
+                                let runner = self.runner.clone();
+                                self.workers.lock().await.spawn(async move {
+                                    let result = runner(graph).await;
+                                    let (outcome, run) = match result {
+                                        Ok(run) => (
+                                            ScheduleOutcome::from_run_state(run.state),
+                                            Some(run.id),
+                                        ),
+                                        Err(_) => (ScheduleOutcome::Failed, None),
+                                    };
+                                    if service.finish_schedule(claim, outcome, run).await.is_err() {
+                                        tracing::warn!("schedule completion record failed");
+                                    }
+                                });
+                            }
+                            Err(Fail::Domain(
+                                RuntimeError::ProjectTrustRequired { .. }
+                                | RuntimeError::ProjectConfigChanged { .. },
+                            )) => {
+                                self.service
+                                    .finish_schedule(claim, ScheduleOutcome::SkippedTrust, None)
+                                    .await?;
+                            }
+                            Err(_) => {
+                                self.service
+                                    .finish_schedule(claim, ScheduleOutcome::Failed, None)
+                                    .await?;
                             }
                         }
                     }
-                    future = next(def, now)?;
                 }
-                if let Some(next) = future {
-                    earliest = Some(earliest.map_or(next, |prior: i64| prior.min(next)));
-                }
+                future = next(def, now)?;
+            }
+            if let Some(next) = future {
+                earliest = Some(earliest.map_or(next, |prior: i64| prior.min(next)));
             }
         }
         Ok(earliest)
@@ -259,13 +313,37 @@ impl Scheduler {
                 let deadline = retry.unwrap_or_else(|| {
                     tokio::time::Instant::now() + delay.unwrap_or(Duration::from_secs(86400))
                 });
-                tokio::select! {
-                    _=stopped.cancelled()=>break,
-                    event=changes.recv()=>if event.is_none(){break},
-                    event=approvals.recv()=>if event.is_none(){break},
-                    _=tokio::time::sleep_until(deadline), if next.is_some() || retry.is_some()=>{},
+                enum Wake {
+                    All,
+                    Project(String),
+                    Due,
                 }
-                match scheduler.tick(false).await {
+                let wake = tokio::select! {
+                    _=stopped.cancelled()=>break,
+                    event=changes.recv()=>match event {
+                        None => break,
+                        Some(HubMessage::Event { payload, .. }) => {
+                            if retry.is_none()
+                                && let Ok(change) = serde_json::from_str::<RuntimeChange>(payload.as_ref())
+                            {
+                                Wake::Project(change.project_id)
+                            } else {
+                                Wake::All
+                            }
+                        }
+                        Some(HubMessage::Resync) => Wake::All,
+                    },
+                    event=approvals.recv()=>if event.is_none(){break} else { Wake::All },
+                    _=tokio::time::sleep_until(deadline), if next.is_some() || retry.is_some()=>{
+                        if retry.is_some() { Wake::All } else { Wake::Due }
+                    },
+                };
+                let result = match wake {
+                    Wake::All => scheduler.tick(false).await,
+                    Wake::Project(id) => scheduler.tick_for(&id).await,
+                    Wake::Due => scheduler.tick_due().await,
+                };
+                match result {
                     Ok(value) => {
                         next = value;
                         retry = None;
@@ -283,6 +361,9 @@ impl Scheduler {
         });
         Ok(crate::watch::WatchHandle { cancel, join })
     }
+}
+fn earliest_from(map: &HashMap<String, Option<i64>>) -> Option<i64> {
+    map.values().flatten().copied().min()
 }
 #[cfg(test)]
 pub(crate) fn test_scheduler(

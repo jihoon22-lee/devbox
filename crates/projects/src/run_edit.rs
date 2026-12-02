@@ -227,13 +227,17 @@ fn checked_write(root: &Path, expected: &[u8], replacement: &[u8], id: &str) -> 
 
 impl ProjectsService {
     pub async fn update_run_config(&self, id: &str, edit: RunConfigEdit) -> R<UpdatedRunConfig> {
-        let lock = self
-            .run_edits
-            .lock()
-            .await
-            .entry(id.to_owned())
-            .or_default()
-            .clone();
+        let lock = {
+            let mut edits = self.run_edits.lock().await;
+            edits.retain(|_, lock| lock.strong_count() > 0);
+            if let Some(lock) = edits.get(id).and_then(std::sync::Weak::upgrade) {
+                lock
+            } else {
+                let lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+                edits.insert(id.to_owned(), std::sync::Arc::downgrade(&lock));
+                lock
+            }
+        };
         let _guard = lock.lock().await;
         let s = self.trust_snapshot(id).await?;
         if s.digest != edit.expected_digest {

@@ -367,11 +367,23 @@ async fn initialize(
             result = output => Some(result),
             result = input => Some(result),
             _ = async {
+                let mut sigchld =
+                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child()).ok();
                 loop {
                     if let Some(child) = &mut guard.child
-                        && matches!(child.try_wait(), Ok(Some(_))) { guard.child = None; break;
+                        && matches!(child.try_wait(), Ok(Some(_)))
+                    {
+                        guard.child = None;
+                        break;
                     }
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    match &mut sigchld {
+                        Some(signal) => {
+                            if signal.recv().await.is_none() {
+                                break;
+                            }
+                        }
+                        None => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
+                    }
                 }
                 // Reaping the client must not discard its buffered final output.
                 std::future::pending::<()>().await;

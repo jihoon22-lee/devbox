@@ -87,12 +87,13 @@ impl Writer {
         if sessions.is_empty() {
             return;
         }
-        let full = {
+        let wake = {
             let mut queue = self.queue.lock().expect("activity queue");
+            let was_empty = queue.items.is_empty();
             queue.push_back(sessions);
-            queue.items.len() >= BATCH
+            was_empty || queue.items.len() >= BATCH
         };
-        if full {
+        if wake {
             self.wake.notify_one();
         }
         self.publish_if_changed();
@@ -144,6 +145,7 @@ impl Writer {
                         .lock()
                         .expect("activity queue")
                         .requeue_front(batch);
+                    self.wake.notify_one();
                     let before = self
                         .health
                         .lock()
@@ -204,14 +206,98 @@ impl Writer {
         self.hub.publish::<ActivityStatusChangedTopic>(rev, &status);
     }
 
-    /// Flushes every second, or as soon as 100 sessions wait.
+    /// Sleeps while the queue is empty; once items wait, flushes after `INTERVAL`
+    /// or as soon as `BATCH` sessions accumulate.
     pub async fn run(self: Arc<Self>) {
         loop {
-            tokio::select! {
-                _ = self.wake.notified() => {}
-                _ = tokio::time::sleep(INTERVAL) => {}
+            let pending = {
+                let notified = self.wake.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                let len = self.queue.lock().expect("activity queue").items.len();
+                if len == 0 {
+                    notified.await;
+                    self.queue.lock().expect("activity queue").items.len()
+                } else {
+                    len
+                }
+            };
+            if pending == 0 {
+                continue;
+            }
+            if pending < BATCH {
+                let deadline = tokio::time::Instant::now() + INTERVAL;
+                loop {
+                    let notified = self.wake.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    if self.queue.lock().expect("activity queue").items.len() >= BATCH {
+                        break;
+                    }
+                    tokio::select! {
+                        _ = notified => {}
+                        _ = tokio::time::sleep_until(deadline) => break,
+                    }
+                }
             }
             self.flush().await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingSink {
+        inserts: AtomicUsize,
+        sessions: AtomicUsize,
+    }
+    impl SessionSink for CountingSink {
+        fn insert(
+            &self,
+            batch: Vec<Session>,
+        ) -> devbox_protocol::router::BoxFuture<Result<u64, SinkError>> {
+            self.inserts.fetch_add(1, Ordering::SeqCst);
+            self.sessions.fetch_add(batch.len(), Ordering::SeqCst);
+            Box::pin(async { Ok(1) })
+        }
+    }
+
+    fn sample(id: &str) -> Session {
+        Session {
+            id: id.into(),
+            app: "code.exe".into(),
+            title: "devbox".into(),
+            project_id: None,
+            start_ms: 1_000,
+            end_ms: 2_000,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_writer_sleeps_without_flushing_and_wakes_on_push() {
+        let sink = Arc::new(CountingSink {
+            inserts: AtomicUsize::new(0),
+            sessions: AtomicUsize::new(0),
+        });
+        let writer = Arc::new(Writer::new(sink.clone(), Arc::new(Hub::new())));
+        let task = tokio::spawn(writer.clone().run());
+        tokio::time::advance(Duration::from_secs(60)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(sink.inserts.load(Ordering::SeqCst), 0);
+        writer.push(vec![sample("s1")]);
+        tokio::task::yield_now().await;
+        assert_eq!(sink.inserts.load(Ordering::SeqCst), 0);
+        tokio::time::advance(INTERVAL).await;
+        tokio::task::yield_now().await;
+        assert_eq!(sink.inserts.load(Ordering::SeqCst), 1);
+        assert_eq!(sink.sessions.load(Ordering::SeqCst), 1);
+        writer.push((0..BATCH).map(|i| sample(&format!("b{i}"))).collect());
+        tokio::task::yield_now().await;
+        assert_eq!(sink.inserts.load(Ordering::SeqCst), 2);
+        assert_eq!(sink.sessions.load(Ordering::SeqCst), 1 + BATCH);
+        task.abort();
     }
 }

@@ -17,6 +17,17 @@ pub(crate) struct WatchHandle {
     pub(crate) cancel: CancellationToken,
     pub(crate) join: JoinHandle<()>,
 }
+impl WatchHandle {
+    pub(crate) async fn stop(mut self) {
+        self.cancel.cancel();
+        let _ = (&mut self.join).await;
+    }
+}
+impl Drop for WatchHandle {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
 
 /// Builds the watcher. Creation can fail when the inotify instance limit is exhausted;
 /// the error is a path-free reason, because notify's own text can contain paths.
@@ -168,8 +179,8 @@ impl RuntimeService {
         });
         *slot = Some(WatchHandle { cancel, join });
         if self.execution.is_some() {
-            *self.scheduler.lock().await =
-                Some(crate::scheduler::Scheduler::launch(self.clone()).await?);
+            let mut scheduler_slot = self.scheduler.lock().await;
+            *scheduler_slot = Some(crate::scheduler::Scheduler::launch(self.clone()).await?);
         }
         Ok(())
     }
@@ -185,17 +196,14 @@ impl RuntimeService {
         self.copy_tasks.close();
         self.copy_tasks.wait().await;
         if let Some(handle) = self.scheduler.lock().await.take() {
-            handle.cancel.cancel();
-            let _ = handle.join.await;
+            handle.stop().await;
         }
         if let Some(handle) = self.run_watcher.lock().await.take() {
-            handle.cancel.cancel();
-            let _ = handle.join.await;
+            handle.stop().await;
         }
         let handle = self.watcher.lock().await.take();
         if let Some(handle) = handle {
-            handle.cancel.cancel();
-            let _ = handle.join.await;
+            handle.stop().await;
         }
     }
 

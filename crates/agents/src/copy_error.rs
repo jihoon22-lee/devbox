@@ -12,13 +12,18 @@ pub(crate) fn copy_failure(repo: &Path, worktree: &Path, error: ConfigError) -> 
             .filter(|r| !r.as_os_str().is_empty())
             .map(|r| r.to_string_lossy().into_owned())
     };
-    tracing::warn!(%error, "[agent] copy failed");
     let (path, reason) = match &error {
         ConfigError::DestinationExists { path } => (rel(path), "exists"),
         ConfigError::UnsafePath { path } => (rel(path), "unsafe_path"),
-        ConfigError::Io { path, .. } => (rel(path), "io"),
+        ConfigError::Io { path, source } => {
+            tracing::warn!(reason = "io", kind = ?source.kind(), "[agent] copy failed");
+            (rel(path), "io")
+        }
         _ => (None, "invalid"),
     };
+    if !matches!(&error, ConfigError::Io { .. }) {
+        tracing::warn!(reason, "[agent] copy failed");
+    }
     AgentsError::CopyFailed {
         path,
         reason: reason.into(),
@@ -27,10 +32,11 @@ pub(crate) fn copy_failure(repo: &Path, worktree: &Path, error: ConfigError) -> 
 }
 
 pub(crate) fn copy_failed_reason(path: Option<&str>, reason: &str) -> String {
-    match path.filter(|p| !p.is_empty()) {
+    let raw = match path.filter(|p| !p.is_empty()) {
         Some(p) => format!("copy_failed:{reason}:{p}"),
         None => format!("copy_failed:{reason}"),
-    }
+    };
+    crate::limits::attention_message(&raw)
 }
 
 pub(crate) fn copy_failed_notice(path: Option<&str>, reason: &str) -> String {

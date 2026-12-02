@@ -85,8 +85,7 @@ async fn retry_after_claim_failure(untrusted: bool) {
         }
     })
     .await;
-    handle.cancel.cancel();
-    handle.join.await.expect("stop scheduler");
+    handle.stop().await;
     assert!(
         resumed.is_ok(),
         "scheduler must retry without an external wake"
@@ -121,7 +120,6 @@ async fn scheduler_without_schedules_stays_idle() {
     );
     let handle = scheduler.start().await.expect("start empty scheduler");
     tokio::time::sleep(Duration::from_millis(1100)).await;
-    handle.cancel.cancel();
-    handle.join.await.expect("stop scheduler");
+    handle.stop().await;
     assert_eq!(calls.load(Ordering::SeqCst), 2, "empty scans do not retry");
 }

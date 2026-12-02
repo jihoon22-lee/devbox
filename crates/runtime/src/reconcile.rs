@@ -132,30 +132,34 @@ impl RuntimeService {
         }
         Ok(value.run)
     }
-    async fn tracked_runs(&self) -> R<Vec<run_store::StoredRun>> {
-        self.db
-            .read(|tx| run_store::list(tx, None, u32::MAX))
-            .await
-            .internal("read tracked executions")
-    }
     pub(crate) async fn initialize_runs(self: &Arc<Self>) -> R<()> {
         if self.execution.is_none() {
             return Ok(());
         }
         self.reconcile_windows_copies().await?;
-        let runs = self.tracked_runs().await?;
-        if !runs.is_empty() {
+        let has_runs = self
+            .db
+            .read(run_store::has_any)
+            .await
+            .internal("check tracked executions")?;
+        if has_runs {
             let pattern = format!("devbox-{}-run-*", self.execution()?.paths.instance.as_str());
-            let units = Systemd
+            let units: std::collections::HashSet<String> = Systemd
                 .list_units(&pattern)
                 .await
-                .internal("list owned execution units")?;
-            for value in runs {
-                if value.run.state.is_live() || units.contains(&value.run.unit) {
-                    self.reconcile_one(&value.run.id).await?;
-                }
+                .internal("list owned execution units")?
+                .into_iter()
+                .collect();
+            let ids = self
+                .db
+                .read(move |tx| run_store::reconcile_candidate_ids(tx, &units))
+                .await
+                .internal("read reconcile candidate executions")?;
+            for id in ids {
+                self.reconcile_one(&id).await?;
             }
         }
+        let mut watcher_slot = self.run_watcher.lock().await;
         let cancel = CancellationToken::new();
         let stopped = cancel.clone();
         let service = self.clone();
@@ -163,12 +167,11 @@ impl RuntimeService {
         let join = tokio::spawn(async move {
             let mut next_poll = None;
             loop {
-                let has_services = match service.tracked_runs().await {
-                    Ok(runs) => runs
-                        .iter()
-                        .any(|v| v.run.kind == RunKind::Service && v.run.state.is_live()),
-                    Err(_) => false,
-                };
+                let has_services = service
+                    .db
+                    .read(run_store::has_live_services)
+                    .await
+                    .unwrap_or(false);
                 let has_windows = service
                     .db
                     .read(crate::windows_copy_store::needs_reconcile)
@@ -186,18 +189,18 @@ impl RuntimeService {
                     _ = tokio::time::sleep_until(deadline), if needs_poll => {
                         next_poll = Some(tokio::time::Instant::now() + Duration::from_secs(10));
                         if service.reconcile_windows_copies().await.is_err() {tracing::warn!("Windows copy reconciliation unavailable");}
-                        if let Ok(runs) = service.tracked_runs().await {
-                            for value in runs {
-                                if value.run.kind == RunKind::Service && value.run.state.is_live()
-                                    && service.reconcile_one(&value.run.id).await.is_err()
-                                { tracing::warn!("service state reconciliation failed"); }
+                        if let Ok(ids) = service.db.read(run_store::live_service_ids).await {
+                            for id in ids {
+                                if service.reconcile_one(&id).await.is_err() {
+                                    tracing::warn!("service state reconciliation failed");
+                                }
                             }
                         }
                     }
                 }
             }
         });
-        *self.run_watcher.lock().await = Some(crate::watch::WatchHandle { cancel, join });
+        *watcher_slot = Some(crate::watch::WatchHandle { cancel, join });
         Ok(())
     }
 }

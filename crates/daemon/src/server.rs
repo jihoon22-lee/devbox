@@ -69,11 +69,24 @@ pub async fn serve(
         .map_err(|_| io::Error::other("initialize secrets"))?;
     // A tmux that cannot list sessions yet must not keep the daemon down.
     let agents_pending = super::startup::initialize_agents(&services).await;
-    services.runs.initialize().await.map_err(|error| {
-        io::Error::other(format!("initialize execution definitions: {error:?}"))
-    })?;
     let agents_retry = agents_pending
         .map(|known| super::startup::retry_agents(services.clone(), known, shutdown.clone()));
+    // Run execution-definition watching and reconciliation concurrently with accepting
+    // connections so cold start does not stall bridge Hello behind every project's devbox.toml.
+    let runs_init = {
+        let runs = services.runs.clone();
+        let stop = shutdown.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = stop.cancelled() => {}
+                result = runs.initialize() => {
+                    if result.is_err() {
+                        tracing::error!("initialize execution definitions failed");
+                    }
+                }
+            }
+        })
+    };
     let daemon = Arc::new(Daemon {
         router: routes::router(services.clone()),
         topics: routes::declared().topics.into_iter().collect(),
@@ -86,7 +99,17 @@ pub async fn serve(
             _ = shutdown.cancelled() => break Ok(()),
             Some(_) = connections.join_next(), if !connections.is_empty() => {},
             accepted = listener.accept() => {
-                let (stream, _) = match accepted { Ok(value) => value, Err(error) => break Err(error) };
+                let (stream, _) = match accepted {
+                    Ok(value) => value,
+                    Err(error) if is_transient_accept(&error) => {
+                        tracing::warn!(kind = ?error.kind(), "transient daemon socket accept error");
+                        tokio::select! {
+                            _ = shutdown.cancelled() => break Ok(()),
+                            _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => continue,
+                        }
+                    }
+                    Err(error) => break Err(error),
+                };
                 let (daemon, shutdown) = (daemon.clone(), shutdown.clone());
                 connections.spawn(async move {
                     if let Err(error) = connection(stream, daemon, shutdown).await { tracing::debug!(%error, "connection closed"); }
@@ -99,6 +122,7 @@ pub async fn serve(
     while connections.join_next().await.is_some() {}
     daemon.dedupe.tracker.close();
     daemon.dedupe.tracker.wait().await;
+    let _ = runs_init.await;
     if let Some(retry) = agents_retry {
         let _ = retry.await;
     }
@@ -106,6 +130,16 @@ pub async fn serve(
     daemon.services.runs.shutdown().await;
     daemon.services.observe.shutdown().await;
     result
+}
+
+fn is_transient_accept(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock
+            | io::ErrorKind::Interrupted
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionReset
+    ) || matches!(error.raw_os_error(), Some(libc::EMFILE | libc::ENFILE))
 }
 
 fn invalid(reason: &str) -> io::Error {

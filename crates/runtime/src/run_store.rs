@@ -96,3 +96,54 @@ pub(crate) fn representative(
     tx.query_row("SELECT body FROM runtime_runs WHERE project_id=?1 AND json_extract(body,'$.run.defId')=?2 AND json_extract(body,'$.run.kind')!='agentTest' ORDER BY (json_extract(body,'$.run.state') IN ('starting','running','restarting')) DESC,started_ms DESC,id LIMIT 1",
         params![project, definition], |row| decode(row.get(0)?)).optional()
 }
+
+pub(crate) fn has_live_services(tx: &Transaction<'_>) -> rusqlite::Result<bool> {
+    tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE json_extract(body,'$.run.kind')='service' AND json_extract(body,'$.run.state') IN ('starting','running','restarting'))",
+        [],
+        |row| row.get(0),
+    )
+}
+
+pub(crate) fn live_service_ids(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
+    tx.prepare(
+        "SELECT id FROM runtime_runs WHERE json_extract(body,'$.run.kind')='service' AND json_extract(body,'$.run.state') IN ('starting','running','restarting') ORDER BY started_ms DESC,id",
+    )?
+    .query_map([], |row| row.get(0))?
+    .collect()
+}
+
+pub(crate) fn has_any(tx: &Transaction<'_>) -> rusqlite::Result<bool> {
+    tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime_runs)", [], |row| {
+        row.get(0)
+    })
+}
+
+/// Startup reconciliation targets: live runs, or any stored run whose systemd unit is still loaded.
+pub(crate) fn reconcile_candidate_ids(
+    tx: &Transaction<'_>,
+    loaded_units: &std::collections::HashSet<String>,
+) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = tx.prepare(
+        "SELECT id, json_extract(body,'$.run.state'), json_extract(body,'$.run.unit') FROM runtime_runs ORDER BY started_ms DESC,id",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Option<String>>(1)?,
+            row.get::<_, Option<String>>(2)?,
+        ))
+    })?;
+    let mut ids = Vec::new();
+    for row in rows {
+        let (id, state, unit) = row?;
+        let live = matches!(
+            state.as_deref(),
+            Some("starting" | "running" | "restarting")
+        );
+        if live || unit.as_deref().is_some_and(|u| loaded_units.contains(u)) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}

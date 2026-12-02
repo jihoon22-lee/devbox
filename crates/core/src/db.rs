@@ -27,6 +27,7 @@ pub(crate) struct DbConnections {
     readers: Arc<Mutex<Vec<Connection>>>,
     path: PathBuf,
 }
+const MAX_IDLE_READERS: usize = 4;
 const BASE: &str = "CREATE TABLE IF NOT EXISTS schema_versions (domain TEXT PRIMARY KEY, version INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS core_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT OR IGNORE INTO core_meta(key,value) VALUES ('rev',0);";
 fn valid_version(version: &str) -> bool {
     !version.is_empty()
@@ -266,7 +267,7 @@ impl Db {
         // metadata, creating a backup, or applying any other domain's migration.
         validate_schema_versions(&conn, &versions)?;
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;")?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA cache_size=-1024;")?;
         conn.execute_batch(BASE)?;
         let mut todo = Vec::new();
         for m in migrations {
@@ -369,6 +370,10 @@ impl Db {
     {
         self.connections.read(f).await
     }
+    #[cfg(test)]
+    pub(crate) fn idle_reader_count(&self) -> usize {
+        self.connections.readers.lock().expect("readers").len()
+    }
 }
 impl DbConnections {
     pub(crate) fn new(path: &Path, mut conn: Connection) -> Result<Self, CoreError> {
@@ -410,7 +415,7 @@ impl DbConnections {
                         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
                     )?;
                     c.execute_batch(
-                        "PRAGMA query_only=ON; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;",
+                        "PRAGMA query_only=ON; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA cache_size=-512;",
                     )?;
                     c
                 }
@@ -421,7 +426,17 @@ impl DbConnections {
                 tx.rollback()?;
                 Ok(out)
             })();
-            readers.lock().map_err(|_| CoreError::DbClosed)?.push(conn);
+            let _ = conn.execute_batch("PRAGMA shrink_memory;");
+            let excess = {
+                let mut pool = readers.lock().map_err(|_| CoreError::DbClosed)?;
+                if pool.len() < MAX_IDLE_READERS {
+                    pool.push(conn);
+                    None
+                } else {
+                    Some(conn)
+                }
+            };
+            drop(excess);
             result
         })
         .await
