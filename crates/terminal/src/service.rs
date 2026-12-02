@@ -193,10 +193,7 @@ impl TerminalService {
             .unwrap_or_else(|| self.paths.home.clone());
         let cwd = canonical_cwd(cwd).await?;
         if let Some(name) = &params.attach_zellij
-            && (name.is_empty()
-                || name.starts_with('-')
-                || name.len() > 256
-                || name.chars().any(char::is_control))
+            && (name.is_empty() || name.starts_with('-') || name.chars().any(char::is_control))
         {
             return Err(TerminalError::CommandInvalid.into());
         }

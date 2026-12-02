@@ -109,6 +109,21 @@ async fn command_admission_covers_internal_and_zellij_paths_and_utf8_boundary() 
         error,
         Fail::Domain(TerminalError::CommandTooLong { .. })
     ));
+    let flag_error = h
+        .terminal
+        .create(CreateSession {
+            project_id: None,
+            cwd: Some(h.home.path().display().to_string()),
+            title: Some("flag zellij".into()),
+            command: None,
+            attach_zellij: Some("--options=evil".into()),
+        })
+        .await
+        .expect_err("leading dash zellij session");
+    assert!(matches!(
+        flag_error,
+        Fail::Domain(TerminalError::CommandInvalid)
+    ));
     assert_eq!(h.db.rev(), 0);
     assert!(
         h.terminal
