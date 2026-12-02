@@ -56,7 +56,7 @@ fn known_token(text: &str) -> bool {
     static PREFIX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static JWT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let prefixed = PREFIX.get_or_init(|| regex::Regex::new(
-        r"(?P<reference>\{\{secret:[A-Za-z_][A-Za-z0-9_]{0,127}\}\})|(?P<secret>(?:sk[_-]|ghp_|github_pat_|glpat-|xox[baprs]-)[A-Za-z0-9_.-]{12,}|AKIA[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
+        r"(?P<reference>\{\{secret:[A-Za-z_][A-Za-z0-9_]{0,127}\}\})|(?P<secret>(?:(?-u:\b)sk[_-]|ghp_|github_pat_|glpat-|xox[baprs]-)[A-Za-z0-9_.-]{12,}|AKIA[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
     ).expect("constant stored-token pattern"));
     let jwt = JWT.get_or_init(|| regex::Regex::new(
         r"(?:^|[^A-Za-z0-9_.-])[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:$|[^A-Za-z0-9_.-])"

@@ -1,11 +1,18 @@
-use crate::core::{connection::IpcError, popout::Kind};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use crate::core::{
+    connection::IpcError,
+    popout::{Kind, allows_popout_create},
+};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 #[tauri::command]
 pub async fn popout_create(
     app: AppHandle,
+    window: WebviewWindow,
     kind: Kind,
     id: Option<String>,
 ) -> Result<String, IpcError> {
+    if !allows_popout_create(window.label(), &kind) {
+        return Err(IpcError::new("이 창에서는 해당 팝아웃 창을 열 수 없습니다"));
+    }
     let (label, path) = kind
         .target(id.as_deref())
         .ok_or_else(|| IpcError::new("창 대상을 확인하세요"))?;

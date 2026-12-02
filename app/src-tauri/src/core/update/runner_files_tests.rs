@@ -53,7 +53,7 @@ pub(crate) fn staged() -> (TempDir, Stage) {
 #[test]
 fn keep_connection_command_targets_the_bound_distro_without_a_window() {
     let command = keep_command("Ubuntu-24.04");
-    assert_eq!(command.program, Path::new("wsl.exe"));
+    assert_eq!(command.program, devbox_win::sysbin::wsl_exe());
     assert_eq!(
         command.args,
         ["-d", "Ubuntu-24.04", "--exec", "sleep", "900"]

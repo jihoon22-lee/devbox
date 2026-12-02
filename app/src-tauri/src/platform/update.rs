@@ -91,11 +91,20 @@ pub fn initialize(app: &AppHandle) {
     });
 }
 #[tauri::command]
-pub fn update_status(state: State<'_, Updates>) -> Snapshot {
-    state.inner().0.snapshot()
+pub fn update_status(
+    window: tauri::WebviewWindow,
+    state: State<'_, Updates>,
+) -> Result<Snapshot, UpdateError> {
+    super::preferences::main_only(&window).map_err(|_| UpdateError::StaleOperation)?;
+    Ok(state.inner().0.snapshot())
 }
 #[tauri::command]
-pub fn update_check(app: AppHandle, state: State<'_, Updates>) -> Result<Snapshot, UpdateError> {
+pub fn update_check(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, Updates>,
+) -> Result<Snapshot, UpdateError> {
+    super::preferences::main_only(&window).map_err(|_| UpdateError::StaleOperation)?;
     let mut pending = state.inner().1.lock().expect("update recovery");
     if *pending {
         let recovery = match super::update_runner::inspect(&app) {
@@ -131,12 +140,19 @@ pub fn update_check(app: AppHandle, state: State<'_, Updates>) -> Result<Snapsho
 }
 #[tauri::command]
 pub fn update_download(
+    window: tauri::WebviewWindow,
     state: State<'_, Updates>,
     generation: u64,
 ) -> Result<Snapshot, UpdateError> {
+    super::preferences::main_only(&window).map_err(|_| UpdateError::StaleOperation)?;
     state.inner().0.download(generation)
 }
 #[tauri::command]
-pub fn update_cancel(state: State<'_, Updates>, generation: u64) -> Result<Snapshot, UpdateError> {
+pub fn update_cancel(
+    window: tauri::WebviewWindow,
+    state: State<'_, Updates>,
+    generation: u64,
+) -> Result<Snapshot, UpdateError> {
+    super::preferences::main_only(&window).map_err(|_| UpdateError::StaleOperation)?;
     state.inner().0.cancel(generation)
 }

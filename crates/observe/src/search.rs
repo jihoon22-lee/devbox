@@ -1,7 +1,7 @@
 use crate::{
     container::ContainerSource,
     logs::Filter,
-    sources::{canonical, identity},
+    sources::{canonical, identity, open_regular_file},
     *,
 };
 use devbox_protocol::Internal;
@@ -27,8 +27,8 @@ impl Reverse {
         stream: LogStream,
         before: Option<&SourceCursor>,
     ) -> R<Self> {
-        let mut file = File::open(path).internal("open reverse log")?;
-        let meta = file.metadata().internal("stat reverse log")?;
+        let (mut file, meta) =
+            open_regular_file(&path).map_err(|_| ObserveError::SourceUnavailable)?;
         // A stable first-line prefix distinguishes replacement/rotation of Docker
         // snapshots without depending on temporary file inode or read timestamps.
         let mut prefix = [0u8; 128];

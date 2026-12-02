@@ -15,24 +15,28 @@ use tauri::{AppHandle, Manager, State};
 #[tauri::command]
 pub fn update_install_summary(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, Updates>,
     generation: u64,
-) -> InstallSummary {
+) -> Result<InstallSummary, UpdateError> {
+    super::preferences::main_only(&window).map_err(|_| UpdateError::StaleOperation)?;
     let lifecycle = app.state::<QuitState>();
     let quit = lifecycle.state.lock().expect("quit state");
     let (native, epoch) = app.state::<Activity>().refresh();
-    state
+    Ok(state
         .inner()
         .0
-        .install_summary(generation, native, epoch, quit.epoch())
+        .install_summary(generation, native, epoch, quit.epoch()))
 }
 #[tauri::command]
 pub fn update_install_confirm(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, Updates>,
     generation: u64,
     confirmation_id: u64,
 ) -> Result<Snapshot, UpdateError> {
+    super::preferences::main_only(&window).map_err(|_| UpdateError::StaleOperation)?;
     let lifecycle = app.state::<QuitState>();
     let quit = lifecycle.state.lock().expect("quit state");
     if quit.sealed() {

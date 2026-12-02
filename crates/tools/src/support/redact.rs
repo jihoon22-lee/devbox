@@ -45,7 +45,7 @@ impl Redactor {
         } else {
             Some(
                 AhoCorasick::builder()
-                    .match_kind(MatchKind::LeftmostLongest)
+                    .match_kind(MatchKind::Standard)
                     .build(patterns.iter().map(|pattern| pattern.as_slice()))
                     .map_err(super::failed)?,
             )
@@ -70,9 +70,14 @@ impl Redactor {
         } else {
             Vec::new()
         };
+        // Suppress only matches strictly contained inside a standalone placeholder; a secret
+        // containing `~` (e.g. `foo~bar` or `~/secret`) extends outside the placeholder and stays masked.
         let visible = |span: &Span| {
-            let at = protected.partition_point(|mask| mask.end <= span.start);
-            protected.get(at).is_none_or(|mask| mask.start >= span.end)
+            let at = protected.partition_point(|mask| mask.end < span.end);
+            !protected[at..]
+                .iter()
+                .take_while(|mask| mask.start <= span.start)
+                .any(|mask| mask.start <= span.start && span.end <= mask.end)
         };
         let mut paths = self
             .paths
@@ -80,15 +85,20 @@ impl Redactor {
             .into_iter()
             .filter(visible)
             .peekable();
-        let secret_matches: Box<dyn Iterator<Item = Span> + '_> = match &self.matcher {
-            Some(matcher) => Box::new(matcher.find_iter(text.as_bytes()).map(|m| Span {
-                start: m.start(),
-                end: m.end(),
-                kind: 0,
-            })),
-            None => Box::new(std::iter::empty()),
+        let mut secret_spans: Vec<Span> = match &self.matcher {
+            Some(matcher) => matcher
+                .find_overlapping_iter(text.as_bytes())
+                .map(|m| Span {
+                    start: m.start(),
+                    end: m.end(),
+                    kind: 0,
+                })
+                .filter(visible)
+                .collect(),
+            None => Vec::new(),
         };
-        let mut secrets = secret_matches.filter(visible).peekable();
+        secret_spans.sort_by_key(|s| (s.start, s.end));
+        let mut secrets = secret_spans.into_iter().peekable();
         let mut out = String::new();
         let mut cursor = 0;
         let mut active: Option<Span> = None;
@@ -122,5 +132,36 @@ impl Redactor {
         }
         out.push_str(&text[cursor..]);
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn redactor(values: &[(&str, &str)]) -> Redactor {
+        let map = values
+            .iter()
+            .map(|(k, v)| ((*k).into(), Zeroizing::new(v.as_bytes().to_vec())))
+            .collect();
+        Redactor::new(Path::new("/home/person"), None, map).expect("redactor")
+    }
+
+    #[test]
+    fn overlapping_secrets_are_merged_without_leaking_tail() {
+        let r = redactor(&[("A", "abc"), ("B", "bcd")]);
+        assert_eq!(r.text("xabcdy").expect("text"), "x[REDACTED]y");
+        assert_eq!(r.finish("xabcdy").expect("finish"), "x[REDACTED]y");
+    }
+
+    #[test]
+    fn finish_redacts_secrets_containing_tilde_while_preserving_home_placeholder() {
+        let r = redactor(&[("TILDE", "foo~bar"), ("HOME_LIKE", "~/secret-tok")]);
+        assert_eq!(
+            r.finish(r#"{"path":"~/repo","a":"foo~bar","b":"~/secret-tok"}"#)
+                .expect("finish"),
+            r#"{"path":"~/repo","a":"[REDACTED]","b":"[REDACTED]"}"#
+        );
     }
 }

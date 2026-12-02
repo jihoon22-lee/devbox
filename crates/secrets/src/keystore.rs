@@ -72,9 +72,9 @@ impl DpapiKeyStore {
         {
             return Err(SecretsError::KeyMismatch);
         }
-        let mut file = match std::fs::OpenOptions::new()
+        let file = match std::fs::OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(&self.path)
         {
             Ok(f) => f,
@@ -88,8 +88,9 @@ impl DpapiKeyStore {
             return Err(SecretsError::KeyMismatch);
         }
         let mut bytes = Vec::new();
-        std::io::Read::read_to_end(&mut file, &mut bytes).map_err(|_| SecretsError::Unavailable)?;
-        if bytes.is_empty() {
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, 65537), &mut bytes)
+            .map_err(|_| SecretsError::Unavailable)?;
+        if bytes.is_empty() || bytes.len() > 65536 {
             return Err(SecretsError::KeyMismatch);
         }
         Ok(Some(bytes))
@@ -119,7 +120,8 @@ impl DpapiKeyStore {
                 return Err(SecretsError::Unavailable);
             }
         } else {
-            let temp = parent.join(format!(".sealed-{}", std::process::id()));
+            let nonce = data_encoding::HEXLOWER.encode(&Key::random().bytes()[..16]);
+            let temp = parent.join(format!(".sealed-{}-{nonce}", std::process::id()));
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)

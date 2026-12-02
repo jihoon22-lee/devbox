@@ -11,10 +11,14 @@ use std::{
 };
 #[tauri::command]
 pub fn open_external_editor(
+    window: tauri::WebviewWindow,
     editor: SourceEditor,
     path: String,
     conn: tauri::State<'_, Connection>,
 ) -> Result<(), IpcError> {
+    if !crate::core::popout::allows_external_editor(window.label()) {
+        return Err(IpcError::new("이 창에서는 외부 편집기를 열 수 없습니다"));
+    }
     let distro = conn.state().ready_distro()?.to_owned();
     let args = source_arguments(editor, &distro, &path)?;
     match editor {

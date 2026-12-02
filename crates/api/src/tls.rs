@@ -1,7 +1,9 @@
 //! 요청 단위 TLS: CA·클라이언트 인증서·키 PEM(WSL 절대 경로), 검증 끔. 연결 전에 모두 검사한다.
 use crate::{ApiError, TlsOptions};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use std::io::Read;
 use std::sync::{Arc, OnceLock};
+use zeroize::Zeroizing;
 
 const MAX_PEM: u64 = 1024 * 1024;
 
@@ -28,19 +30,37 @@ impl PreparedTls {
     }
 }
 
-fn read_pem(path: &str) -> Result<Vec<u8>, ApiError> {
+fn read_pem(path: &str) -> Result<Zeroizing<Vec<u8>>, ApiError> {
     let path = std::path::Path::new(path);
     if !path.is_absolute() {
         return Err(ApiError::tls("relative_path"));
     }
-    let meta = std::fs::metadata(path).map_err(|_| ApiError::tls("missing_file"))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(path)
+        .map_err(|_| ApiError::tls("missing_file"))?;
+    let meta = file.metadata().map_err(|_| ApiError::tls("missing_file"))?;
     if !meta.is_file() {
         return Err(ApiError::tls("missing_file"));
     }
     if meta.len() > MAX_PEM {
         return Err(ApiError::tls("too_large"));
     }
-    std::fs::read(path).map_err(|_| ApiError::tls("missing_file"))
+    // +1 avoids the EOF-probe reallocation in `read_to_end` that would copy key bytes.
+    let mut bytes = Zeroizing::new(Vec::with_capacity(meta.len() as usize + 1));
+    file.take(MAX_PEM + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ApiError::tls("missing_file"))?;
+    if bytes.len() as u64 > MAX_PEM {
+        return Err(ApiError::tls("too_large"));
+    }
+    Ok(bytes)
 }
 
 pub(crate) fn prepare(options: &TlsOptions) -> Result<PreparedTls, ApiError> {
@@ -101,7 +121,8 @@ pub(crate) fn prepare(options: &TlsOptions) -> Result<PreparedTls, ApiError> {
             .with_client_auth_cert(certs.clone(), parsed.clone_key())
             .map_err(|_| ApiError::tls("invalid_certificate"))?;
             identity_der = Some((certs, parsed));
-            let mut pem = cert;
+            let mut pem = Zeroizing::new(Vec::with_capacity(cert.len() + 1 + key.len()));
+            pem.extend_from_slice(&cert);
             pem.push(b'\n');
             pem.extend_from_slice(&key);
             Some(reqwest::Identity::from_pem(&pem).map_err(|_| ApiError::tls("invalid_key"))?)
@@ -217,5 +238,21 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAny {
     }
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         self.0.supported_schemes()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_pem_rejects_symlinks_without_following() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let real = dir.path().join("real.pem");
+        let link = dir.path().join("link.pem");
+        std::fs::write(&real, b"-----BEGIN CERTIFICATE-----\n").expect("write");
+        std::os::unix::fs::symlink(&real, &link).expect("symlink");
+        assert!(read_pem(real.to_str().expect("utf8")).is_ok());
+        assert!(read_pem(link.to_str().expect("utf8")).is_err());
     }
 }

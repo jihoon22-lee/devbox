@@ -337,9 +337,11 @@ fn log_tail_command(distro: &str, lines: u16) -> tokio::process::Command {
 #[tauri::command]
 pub async fn daemon_log_tail(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     conn: tauri::State<'_, Connection>,
     lines: u16,
 ) -> Result<String, IpcError> {
+    super::preferences::main_only(&window)?;
     let path = super::preferences::settings_path(&app)?;
     let saved = settings::load(&path)
         .map_err(|error| IpcError::new(settings::unreadable(&path, &error)))?;
@@ -365,7 +367,7 @@ mod tests {
     fn log_tail_runs_journalctl_in_the_chosen_distro_without_a_shell() {
         let command = super::log_tail_command("Ubuntu", u16::MAX);
         let command = command.as_std();
-        assert_eq!(command.get_program(), "wsl.exe");
+        assert_eq!(command.get_program(), devbox_win::sysbin::wsl_exe());
         let args: Vec<_> = command
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())

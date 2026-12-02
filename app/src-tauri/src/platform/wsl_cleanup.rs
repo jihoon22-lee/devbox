@@ -6,8 +6,10 @@ use crate::core::{
 use std::time::Duration;
 #[tauri::command]
 pub async fn cleanup_wsl(
+    window: tauri::WebviewWindow,
     conn: tauri::State<'_, super::connection::Connection>,
 ) -> Result<(), IpcError> {
+    super::preferences::main_only(&window)?;
     let _guard = super::deploy::maintenance_lock()?;
     let distro = conn.state().ready_distro()?.to_owned();
     // Stop and await only this app's supervisor attempt before removing the

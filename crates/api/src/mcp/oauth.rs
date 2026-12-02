@@ -13,17 +13,54 @@ const MAX_METADATA_BYTES: usize = 64 * 1024;
 const MAX_TOKEN_BYTES: usize = 16 * 1024;
 const STEP_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// https이거나 loopback 호스트의 http인 끝점만 쓴다(인가 코드·토큰이 평문으로 밖에 나가지 않게).
-pub(crate) fn endpoint(text: &str) -> Result<url::Url, ApiError> {
+fn is_loopback(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => {
+            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+        Some(url::Host::Domain(host)) => {
+            let host = host.trim_end_matches('.');
+            host.eq_ignore_ascii_case("localhost")
+                || host.to_ascii_lowercase().ends_with(".localhost")
+        }
+        None => false,
+    }
+}
+
+fn is_unspecified(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_unspecified(),
+        Some(url::Host::Ipv6(ip)) => {
+            ip.is_unspecified() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_unspecified())
+        }
+        _ => false,
+    }
+}
+
+/// https이거나 loopback 자원일 때만 loopback 끝점을 허용한다
+/// (원격 MCP 서버가 로컬 loopback 서비스로 SSRF를 유도하지 못하게 차단).
+pub(crate) fn endpoint_for(text: &str, allow_loopback: bool) -> Result<url::Url, ApiError> {
     let url = crate::validate::url(text).map_err(|_| ApiError::oauth("endpoint"))?;
-    let loopback = matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
-        || matches!(url.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback())
-        || url.host_str() == Some("localhost");
-    if url.scheme() == "https" || loopback {
+    if is_unspecified(&url) {
+        return Err(ApiError::oauth("endpoint"));
+    }
+    if is_loopback(&url) {
+        if allow_loopback {
+            Ok(url)
+        } else {
+            Err(ApiError::oauth("endpoint"))
+        }
+    } else if url.scheme() == "https" {
         Ok(url)
     } else {
         Err(ApiError::oauth("endpoint"))
     }
+}
+
+#[cfg(test)]
+pub(crate) fn endpoint(text: &str) -> Result<url::Url, ApiError> {
+    endpoint_for(text, true)
 }
 
 /// `WWW-Authenticate: Bearer resource_metadata="…", scope="…"`의 값 하나.
@@ -71,18 +108,24 @@ async fn get_json(
     client: &reqwest::Client,
     url: url::Url,
 ) -> Result<Option<serde_json::Value>, ApiError> {
+    let deadline = tokio::time::Instant::now() + STEP_TIMEOUT;
     let send = client
         .get(url)
         .header(reqwest::header::ACCEPT, "application/json")
         .send();
-    let response = tokio::time::timeout(STEP_TIMEOUT, send)
+    let response = tokio::time::timeout_at(deadline, send)
         .await
         .map_err(|_| ApiError::oauth("metadata_timeout"))?
         .map_err(|_| ApiError::oauth("metadata"))?;
     if !response.status().is_success() {
         return Ok(None);
     }
-    let bytes = bounded(response, MAX_METADATA_BYTES, "metadata_too_large").await?;
+    let bytes = tokio::time::timeout_at(
+        deadline,
+        bounded(response, MAX_METADATA_BYTES, "metadata_too_large"),
+    )
+    .await
+    .map_err(|_| ApiError::oauth("metadata_timeout"))??;
     serde_json::from_slice(&bytes)
         .map(Some)
         .map_err(|_| ApiError::oauth("metadata"))
@@ -118,8 +161,9 @@ pub(crate) async fn discover(
     resource: &url::Url,
     challenge: Option<&str>,
 ) -> Result<Server, ApiError> {
+    let allow_loopback = is_loopback(resource);
     let prm_url = match challenge.and_then(|h| challenge_param(h, "resource_metadata")) {
-        Some(url) => endpoint(&url)?,
+        Some(url) => endpoint_for(&url, allow_loopback)?,
         None => well_known(resource, "oauth-protected-resource")
             .ok_or_else(|| ApiError::oauth("metadata"))?,
     };
@@ -134,7 +178,7 @@ pub(crate) async fn discover(
         .get(0)
         .and_then(|v| v.as_str())
         .ok_or_else(|| ApiError::oauth("metadata"))?;
-    let issuer = endpoint(issuer)?;
+    let issuer = endpoint_for(issuer, allow_loopback)?;
     let mut metadata = None;
     for name in ["oauth-authorization-server", "openid-configuration"] {
         let url = well_known(&issuer, name).ok_or_else(|| ApiError::oauth("metadata"))?;
@@ -155,10 +199,11 @@ pub(crate) async fn discover(
         return Err(ApiError::oauth("pkce_unsupported"));
     }
     let field = |name: &str| -> Result<url::Url, ApiError> {
-        endpoint(
+        endpoint_for(
             metadata[name]
                 .as_str()
                 .ok_or_else(|| ApiError::oauth("metadata"))?,
+            allow_loopback,
         )
     };
     Ok(Server {
@@ -167,7 +212,7 @@ pub(crate) async fn discover(
         registration: metadata["registration_endpoint"]
             .as_str()
             .ok_or_else(|| ApiError::oauth("registration_unsupported"))
-            .and_then(endpoint)?,
+            .and_then(|value| endpoint_for(value, allow_loopback))?,
     })
 }
 
@@ -176,6 +221,7 @@ async fn register(
     server: &Server,
     redirect_uri: &str,
 ) -> Result<String, ApiError> {
+    let deadline = tokio::time::Instant::now() + STEP_TIMEOUT;
     let body = serde_json::json!({
         "client_name": "Devbox",
         "redirect_uris": [redirect_uri],
@@ -189,14 +235,19 @@ async fn register(
         .header(reqwest::header::ACCEPT, "application/json")
         .body(body.to_string())
         .send();
-    let response = tokio::time::timeout(STEP_TIMEOUT, send)
+    let response = tokio::time::timeout_at(deadline, send)
         .await
         .map_err(|_| ApiError::oauth("registration"))?
         .map_err(|_| ApiError::oauth("registration"))?;
     if !response.status().is_success() {
         return Err(ApiError::oauth("registration"));
     }
-    let bytes = bounded(response, MAX_METADATA_BYTES, "registration").await?;
+    let bytes = tokio::time::timeout_at(
+        deadline,
+        bounded(response, MAX_METADATA_BYTES, "registration"),
+    )
+    .await
+    .map_err(|_| ApiError::oauth("registration"))??;
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| ApiError::oauth("registration"))?;
     let id = value["client_id"]
@@ -292,5 +343,29 @@ mod tests {
         assert!(same_url(Some("http://127.0.0.1:9/"), &base));
         assert!(!same_url(Some("http://127.0.0.1:9/evil"), &base));
         assert!(!same_url(None, &base));
+    }
+
+    #[test]
+    fn remote_mcp_resource_cannot_redirect_oauth_endpoints_to_loopback_or_unspecified() {
+        for target in [
+            "http://127.0.0.1:8080/prm",
+            "https://127.0.0.1/prm",
+            "http://localhost:8080/prm",
+            "https://localhost./prm",
+            "https://sub.localhost/prm",
+            "http://[::1]:8080/prm",
+            "https://[::ffff:127.0.0.1]/prm",
+            "https://0.0.0.0/prm",
+            "https://[::]/prm",
+            "https://[::ffff:0.0.0.0]/prm",
+        ] {
+            assert!(
+                endpoint_for(target, false).is_err(),
+                "remote resource must reject {target}"
+            );
+        }
+        assert!(endpoint_for("https://auth.example/token", false).is_ok());
+        assert!(endpoint_for("http://127.0.0.1:8080/token", true).is_ok());
+        assert!(endpoint_for("https://0.0.0.0/token", true).is_err());
     }
 }

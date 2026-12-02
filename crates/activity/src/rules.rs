@@ -163,20 +163,58 @@ fn set(section: &mut dyn toml_edit::TableLike, key: &str, value: toml_edit::Valu
     }
 }
 
+fn read_regular_text(path: &Path) -> Result<Option<String>, std::io::Error> {
+    use std::io::Read;
+    const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+        options.custom_flags(flags.bits() as i32);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > MAX_CONFIG_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "not a regular bounded config file",
+        ));
+    }
+    let mut buf = Vec::new();
+    file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "config file too large",
+        ));
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid utf-8"))
+}
+
 /// Blocking: lock → read `config.toml` (missing is empty; symlink or not a regular
 /// file is refused) → refuse while its or `config.local.toml`'s `[activity]` does not
 /// parse → edit `[activity]` → same-folder temp file, fsync, rename.
 pub(crate) fn write(dir: &Path, rules: &PrivacyRules, idle: i64) -> Result<(), WriteError> {
+    if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink() || !m.is_dir()) {
+        return Err(WriteError::Unavailable);
+    }
     std::fs::create_dir_all(dir)?;
     let _lock = lock(dir)?;
     let path = dir.join("config.toml");
-    if std::fs::symlink_metadata(&path).is_ok_and(|m| !m.file_type().is_file()) {
-        return Err(WriteError::Unavailable);
-    }
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+    let text = match read_regular_text(&path) {
+        Ok(Some(text)) => text,
+        Ok(None) => String::new(),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::InvalidData
+                || e.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) =>
+        {
             return Err(WriteError::Unavailable);
         }
         Err(e) => return Err(e.into()),
@@ -190,9 +228,9 @@ pub(crate) fn write(dir: &Path, rules: &PrivacyRules, idle: i64) -> Result<(), W
         return Err(WriteError::Invalid(path));
     }
     let local = dir.join("config.local.toml");
-    match std::fs::read_to_string(&local) {
-        Ok(text) if activity_parses(&text) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+    match read_regular_text(&local) {
+        Ok(Some(text)) if activity_parses(&text) => {}
+        Ok(None) => {}
         _ => return Err(WriteError::Invalid(local)),
     }
     let section = document

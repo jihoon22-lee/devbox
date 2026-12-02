@@ -1,6 +1,6 @@
 export function looksLikeSecret(value: string): boolean {
   return (
-    /(?:sk[_-]|ghp_|github_pat_|glpat-|xox[bprsa]-)[A-Za-z0-9_.-]{12,}/u.test(value) ||
+    /(?:(?<![A-Za-z0-9_])sk[_-]|ghp_|github_pat_|glpat-|xox[bprsa]-)[A-Za-z0-9_.-]{12,}/u.test(value) ||
     /^AKIA[A-Z0-9]{16}$/u.test(value)
   );
 }
@@ -15,7 +15,7 @@ export function isSensitiveName(name: string): boolean {
 export function redactKnownTokenPatterns(value: string): string {
   if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(value)) return "[REDACTED]";
   const prefixed = value.replace(
-    /(\{\{secret:[A-Za-z_][A-Za-z0-9_]{0,127}\}\})|(?:sk[_-]|ghp_|github_pat_|glpat-|xox[baprs]-)[A-Za-z0-9_.-]{12,}|AKIA[A-Z0-9]{16}/g,
+    /(\{\{secret:[A-Za-z_][A-Za-z0-9_]{0,127}\}\})|(?:(?<![A-Za-z0-9_])sk[_-]|ghp_|github_pat_|glpat-|xox[baprs]-)[A-Za-z0-9_.-]{12,}|AKIA[A-Z0-9]{16}/g,
     (match, reference: string | undefined) => (reference ? match : "[REDACTED]"),
   );
   // Scan maximal runs once; an unanchored JWT regex retries quadratically on long plain bodies.

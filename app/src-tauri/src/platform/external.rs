@@ -11,10 +11,14 @@ use std::{
 
 #[tauri::command]
 pub fn open_external(
+    window: tauri::WebviewWindow,
     kind: ExternalKind,
     path: String,
     conn: tauri::State<'_, Connection>,
 ) -> Result<(), IpcError> {
+    if !crate::core::popout::allows_external(window.label()) {
+        return Err(IpcError::new("이 창에서는 외부 앱을 열 수 없습니다"));
+    }
     // Readiness and distro are owned by the current validated bridge generation.
     // The renderer cannot supply an arbitrary distro or executable.
     let distro = conn.state().ready_distro()?.to_owned();
@@ -32,11 +36,15 @@ pub fn open_external(
             c
         }
         ExternalKind::Explorer => {
-            let root = std::env::var_os("SystemRoot")
+            let exe = devbox_win::sysbin::windows_exe("explorer.exe")
                 .ok_or_else(|| IpcError::new("Windows 경로를 찾지 못했습니다"))?;
-            Command::new(PathBuf::from(root).join("explorer.exe"))
+            Command::new(exe)
         }
-        ExternalKind::Terminal => Command::new("wt.exe"),
+        ExternalKind::Terminal => {
+            let exe = devbox_win::sysbin::windows_app_exe("wt.exe")
+                .ok_or_else(|| IpcError::new("Windows Terminal 설치 경로를 찾지 못했습니다"))?;
+            Command::new(exe)
+        }
     };
     command
         .args(args)
@@ -52,15 +60,21 @@ pub fn open_external(
 
 fn vscode() -> Option<(PathBuf, PathBuf)> {
     let mut candidates: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|path| std::env::split_paths(&path).collect())
+        .map(|path| {
+            std::env::split_paths(&path)
+                .filter(|dir| dir.is_absolute())
+                .collect()
+        })
         .unwrap_or_default();
     for (variable, relative) in [
         ("LOCALAPPDATA", "Programs/Microsoft VS Code/bin"),
         ("ProgramFiles", "Microsoft VS Code/bin"),
         ("ProgramFiles(x86)", "Microsoft VS Code/bin"),
     ] {
-        if let Some(root) = std::env::var_os(variable) {
-            candidates.push(PathBuf::from(root).join(relative));
+        if let Some(root) = std::env::var_os(variable).map(PathBuf::from)
+            && root.is_absolute()
+        {
+            candidates.push(root.join(relative));
         }
     }
     candidates
@@ -70,12 +84,16 @@ fn vscode() -> Option<(PathBuf, PathBuf)> {
 
 #[tauri::command]
 pub fn open_file_location(
+    window: tauri::WebviewWindow,
     editor: external::EditorKind,
     path: String,
     line: u32,
     column: u32,
     conn: tauri::State<'_, Connection>,
 ) -> Result<(), IpcError> {
+    if !crate::core::popout::allows_external(window.label()) {
+        return Err(IpcError::new("이 창에서는 외부 편집기를 열 수 없습니다"));
+    }
     let distro = conn.state().ready_distro()?.to_owned();
     let args = external::file_arguments(&distro, &path, line, column)?;
     launch_editor(editor, args)
@@ -89,15 +107,21 @@ pub(super) fn launch_editor(
         external::EditorKind::Vscode => vscode(),
         external::EditorKind::Cursor => {
             let mut candidates: Vec<PathBuf> = std::env::var_os("PATH")
-                .map(|p| std::env::split_paths(&p).collect())
+                .map(|p| {
+                    std::env::split_paths(&p)
+                        .filter(|dir| dir.is_absolute())
+                        .collect()
+                })
                 .unwrap_or_default();
             for (variable, relative) in [
                 ("LOCALAPPDATA", "Programs/cursor/resources/app/bin"),
                 ("LOCALAPPDATA", "Programs/cursor/bin"),
                 ("ProgramFiles", "cursor/bin"),
             ] {
-                if let Some(root) = std::env::var_os(variable) {
-                    candidates.push(PathBuf::from(root).join(relative));
+                if let Some(root) = std::env::var_os(variable).map(PathBuf::from)
+                    && root.is_absolute()
+                {
+                    candidates.push(root.join(relative));
                 }
             }
             candidates

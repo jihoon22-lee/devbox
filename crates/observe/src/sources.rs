@@ -111,6 +111,27 @@ pub(crate) struct FileSource {
     used: usize,
     pub bytes_read: u64,
 }
+pub(crate) fn open_regular_file(
+    path: &Path,
+) -> std::io::Result<(std::fs::File, std::fs::Metadata)> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "log source is not a regular file",
+        ));
+    }
+    Ok((file, meta))
+}
+
 impl FileSource {
     pub(crate) async fn open(
         resolved: &ResolvedSource,
@@ -120,10 +141,12 @@ impl FileSource {
         let path = resolved.path.clone().ok_or(ObserveError::InvalidInput)?;
         let roots = matches!(resolved.source, LogSource::File { .. }).then(|| roots.to_vec());
         let real = canonical(&path, roots.as_deref()).await?;
-        let mut file = tokio::fs::File::open(&real)
+        let open_path = real.clone();
+        let (std_file, meta) = tokio::task::spawn_blocking(move || open_regular_file(&open_path))
             .await
+            .map_err(|_| ObserveError::SourceUnavailable)?
             .map_err(|_| ObserveError::SourceUnavailable)?;
-        let meta = file.metadata().await.internal("stat log source")?;
+        let mut file = tokio::fs::File::from_std(std_file);
         let offset = match from {
             LogFrom::Tail(_) => meta.len(),
             LogFrom::Offset { offset } => (*offset).min(meta.len()),
@@ -163,10 +186,14 @@ impl FileSource {
             .await
             .internal("stat followed log")?;
         if identity(&meta) != self.id || meta.len() < self.offset {
-            self.file = tokio::fs::File::open(&real)
-                .await
-                .internal("reopen rotated log")?;
-            self.id = identity(&self.file.metadata().await.internal("stat reopened log")?);
+            let open_path = real.clone();
+            let (std_file, reopened_meta) =
+                tokio::task::spawn_blocking(move || open_regular_file(&open_path))
+                    .await
+                    .internal("reopen rotated log")?
+                    .map_err(|_| ObserveError::SourceUnavailable)?;
+            self.file = tokio::fs::File::from_std(std_file);
+            self.id = identity(&reopened_meta);
             self.offset = 0;
             self.line = LineBuffer::default();
             self.chunk.clear();
@@ -224,5 +251,21 @@ impl FileSource {
                 }));
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_regular_file_rejects_symlinks_without_following() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let real = dir.path().join("app.log");
+        let link = dir.path().join("link.log");
+        std::fs::write(&real, b"hello\n").expect("write");
+        std::os::unix::fs::symlink(&real, &link).expect("symlink");
+        assert!(open_regular_file(&real).is_ok());
+        assert!(open_regular_file(&link).is_err());
     }
 }
