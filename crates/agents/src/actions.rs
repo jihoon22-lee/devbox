@@ -41,16 +41,18 @@ async fn rebase_markers_absent(worktree: &Path) -> Result<bool> {
     Ok(true)
 }
 impl AgentsService {
-    async fn record_quiesced(&self, id: &str) -> Result<()> {
+    pub(crate) async fn record_quiesced(&self, id: &str) -> Result<()> {
         self.update(id, |task| {
+            let now = now_ms();
             let exited = !task.tool_exited;
             task.tool_exited = true;
-            let changed = apply_event(task, &AgentEvent::UserReview, now_ms());
-            if exited && !changed {
+            let unsent = crate::first_instruction::cancel(task, now);
+            let changed = apply_event(task, &AgentEvent::UserReview, now);
+            if (exited || unsent) && !changed {
                 task.activity_seq = task.activity_seq.wrapping_add(1);
-                task.updated_ms = now_ms();
+                task.updated_ms = now;
             }
-            exited || changed
+            exited || unsent || changed
         })
         .await?;
         Ok(())

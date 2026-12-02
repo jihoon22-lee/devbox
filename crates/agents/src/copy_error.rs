@@ -45,9 +45,9 @@ pub(crate) fn copy_failed_notice(path: Option<&str>, reason: &str) -> String {
         }
         _ => format!("설정된 파일{target}을 작업 폴더로 복사하지 못했습니다."),
     };
-    format!(
+    crate::limits::attention_message(&format!(
         "[agent] copy 실패: {detail} .devbox/devbox.toml의 [agent] copy 경로와 파일 권한을 확인한 뒤 다시 시작하세요."
-    )
+    ))
 }
 
 #[cfg(test)]

@@ -351,6 +351,34 @@ async fn preparation_failed_records_copy_failed_and_send_enforces_opencode_exit_
             .is_some_and(|a| a.message.contains(".env.local") && a.message.contains("[agent] copy"))
     );
 
+    // `record_quiesced` must cancel any queued first_instruction when stopping a live tool.
+    let mut queued_task =
+        seed(&f, AgentState::Running, false, "launch-q", "tool", None).await;
+    queued_task.id = "agy-queued".into();
+    queued_task.profile = "antigravity".into();
+    queued_task.first_instruction = Some(FirstInstruction {
+        delivery: InstructionDelivery::Queued,
+        at_ms: 1,
+        reason: None,
+    });
+    let queued_row = queued_task.clone();
+    f.svc
+        .db
+        .write(move |tx| store::put(tx, &queued_row))
+        .await
+        .expect("store queued task");
+    f.svc
+        .record_quiesced(&queued_task.id)
+        .await
+        .expect("record quiesced");
+    let quiesced = f.svc.get(&queued_task.id).await.expect("quiesced task");
+    assert_eq!(quiesced.state, AgentState::Review);
+    assert!(quiesced.tool_exited);
+    assert_eq!(
+        quiesced.first_instruction.map(|fi| fi.delivery),
+        Some(InstructionDelivery::NotSent)
+    );
+
     // `exit` is blocked only for `Hooks::Opencode`, not Claude.
     let mut oc = seed(&f, AgentState::Running, false, "launch-oc", "tool", Some("missing-sess")).await;
     oc.id = "oc-task".into();
