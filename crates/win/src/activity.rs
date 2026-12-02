@@ -70,14 +70,43 @@ impl Tracker {
     /// A gap over `GAP_MS` on the monotonic clock (`monotonic_ms`, counting
     /// sleep) is a suspend: idle at the last input seen before it, so waking
     /// input never stretches the session across the sleep (v0.9.0's 10 s rule).
+    /// When `since_input_ms` is `None` (`GetLastInputInfo` failed, e.g. on lock
+    /// screen or UAC), never fabricate active input or wake from idle.
     pub(crate) fn tick(
         &mut self,
         at_ms: i64,
         monotonic_ms: i64,
-        since_input_ms: i64,
+        since_input_ms: Option<i64>,
         threshold_ms: i64,
         window: impl FnOnce() -> Option<Window>,
     ) -> Option<Observation> {
+        let Some(since_input_ms) = since_input_ms else {
+            let previous = self.previous_tick;
+            let last_input_ms = previous
+                .map(|(_, before_ms)| before_ms.max(self.heartbeat_input_ms))
+                .unwrap_or(self.heartbeat_input_ms);
+            self.previous_tick = Some((monotonic_ms, last_input_ms));
+            if let Some((tick_ms, before_ms)) = previous
+                && monotonic_ms.saturating_sub(tick_ms) > GAP_MS
+                && !self.idle
+            {
+                self.idle = true;
+                return Some(observation(ObservationKind::Idle, None, at_ms, before_ms));
+            }
+            if !self.idle
+                && last_input_ms > 0
+                && at_ms.saturating_sub(last_input_ms) >= threshold_ms
+            {
+                self.idle = true;
+                return Some(observation(
+                    ObservationKind::Idle,
+                    None,
+                    at_ms,
+                    last_input_ms,
+                ));
+            }
+            return None;
+        };
         let last_input_ms = at_ms.saturating_sub(since_input_ms.max(0));
         let previous = self.previous_tick.replace((monotonic_ms, last_input_ms));
         if let Some((tick_ms, before_ms)) = previous
@@ -124,128 +153,8 @@ impl Tracker {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn win(app: &str, title: &str) -> Window {
-        (app.into(), Some(title.into()))
-    }
-    fn kind(o: &Option<Observation>) -> Option<ObservationKind> {
-        o.as_ref().map(|o| o.kind)
-    }
-
-    #[test]
-    fn tracker_emits_idle_once_heartbeats_every_30s_and_skips_duplicate_foregrounds() {
-        let mut t = Tracker::default();
-        let first = t
-            .foreground(win("code.exe", "a"), 1_000, 1_000)
-            .expect("first window");
-        assert_eq!(
-            (first.kind, first.app.as_deref(), first.title.as_deref()),
-            (ObservationKind::Foreground, Some("code.exe"), Some("a"))
-        );
-        assert!(
-            t.foreground(win("code.exe", "a"), 2_000, 2_000).is_none(),
-            "same app and title"
-        );
-        assert!(
-            t.foreground(win("code.exe", "b"), 3_000, 3_000).is_some(),
-            "title change"
-        );
-        let current = || Some(win("code.exe", "b"));
-
-        // Input advanced 29 s since the last report: nothing; 30 s: a heartbeat.
-        assert!(t.tick(40_000, 40_000, 8_000, 300_000, current).is_none());
-        let beat = t.tick(45_000, 45_000, 12_000, 300_000, current);
-        assert_eq!(kind(&beat), Some(ObservationKind::Input));
-        let beat = beat.expect("heartbeat");
-        assert_eq!(
-            (beat.last_input_ms, beat.title.as_deref()),
-            (33_000, Some("b"))
-        );
-        assert!(
-            t.tick(50_000, 50_000, 17_000, 300_000, current).is_none(),
-            "no new input"
-        );
-
-        // Idle once, carrying the last input time.
-        let idle = t
-            .tick(400_000, 400_000, 367_000, 300_000, current)
-            .expect("idle");
-        assert_eq!(
-            (idle.kind, idle.last_input_ms),
-            (ObservationKind::Idle, 33_000)
-        );
-        assert!(
-            t.tick(405_000, 405_000, 372_000, 300_000, current)
-                .is_none(),
-            "idle once"
-        );
-        assert!(
-            t.foreground(win("other.exe", "c"), 406_000, 33_000)
-                .is_none(),
-            "remembered while idle"
-        );
-
-        // Input resumes: the current window again even if unchanged.
-        let back = t
-            .tick(410_000, 410_000, 1_000, 300_000, current)
-            .expect("resume");
-        assert_eq!(
-            (back.kind, back.title.as_deref(), back.last_input_ms),
-            (ObservationKind::Foreground, Some("b"), 409_000)
-        );
-        assert!(
-            t.foreground(win("code.exe", "b"), 411_000, 409_000)
-                .is_none()
-        );
-        assert!(
-            t.tick(415_000, 415_000, 6_000, 300_000, current).is_none(),
-            "resume counts as the last report"
-        );
-    }
-
-    #[test]
-    fn a_suspend_gap_goes_idle_at_the_last_input_before_it() {
-        let mut t = Tracker::default();
-        let current = || Some(win("code.exe", "a"));
-        t.foreground(win("code.exe", "a"), 1_000, 1_000);
-        assert!(t.tick(5_000, 5_000, 1_000, 300_000, current).is_none());
-        assert!(
-            t.tick(10_000, 10_000, 2_000, 300_000, current).is_none(),
-            "10 s is not a gap"
-        );
-        // Asleep for an hour; the waking key press is 1 s old.
-        let idle = t
-            .tick(3_610_000, 3_610_000, 1_000, 300_000, current)
-            .expect("gap");
-        assert_eq!(
-            (idle.kind, idle.last_input_ms),
-            (ObservationKind::Idle, 8_000)
-        );
-        let back = t
-            .tick(3_615_000, 3_615_000, 2_000, 300_000, current)
-            .expect("resume");
-        assert_eq!(
-            (back.kind, back.last_input_ms),
-            (ObservationKind::Foreground, 3_613_000)
-        );
-        // A gap while already idle adds no second idle; input resumes as usual.
-        assert!(
-            t.tick(3_620_000, 3_620_000, 400_000, 300_000, current)
-                .is_some_and(|o| o.kind == ObservationKind::Idle)
-        );
-        assert!(
-            t.tick(9_000_000, 9_000_000, 1_000, 300_000, current)
-                .is_some_and(|o| o.kind == ObservationKind::Foreground)
-        );
-        // A wall-clock jump is not a gap; only the monotonic clock decides.
-        assert!(
-            t.tick(20_000_000, 9_005_000, 1_000, 300_000, current)
-                .is_none_or(|o| o.kind != ObservationKind::Idle)
-        );
-    }
-}
+#[path = "activity_tests.rs"]
+mod tests;
 
 #[cfg(windows)]
 pub use native::{CollectorHandle, start};
@@ -319,18 +228,49 @@ mod native {
             .unwrap_or(0)
     }
 
-    /// Milliseconds since the last user input (low 32-bit tick domain).
-    fn since_input_ms() -> i64 {
+    /// Milliseconds since the last user input (low 32-bit tick domain), or `None`
+    /// when `GetLastInputInfo` fails (e.g. lock screen / UAC secure desktop).
+    fn since_input_ms() -> Option<i64> {
         let mut info = LASTINPUTINFO {
             cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
             dwTime: 0,
         };
         // SAFETY: `info` is a live, correctly sized LASTINPUTINFO.
         if !unsafe { GetLastInputInfo(&mut info) }.as_bool() {
-            return 0;
+            return None;
         }
         // SAFETY: no arguments.
-        duration_from_input_ticks(unsafe { GetTickCount64() }, info.dwTime)
+        Some(duration_from_input_ticks(
+            unsafe { GetTickCount64() },
+            info.dwTime,
+        ))
+    }
+
+    struct OwnedHandle(windows::Win32::Foundation::HANDLE);
+    impl Drop for OwnedHandle {
+        fn drop(&mut self) {
+            // SAFETY: handle was opened by `OpenProcess` and is closed once here.
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    struct HookCleanup {
+        timer: usize,
+        hooks: [HWINEVENTHOOK; 2],
+    }
+    impl Drop for HookCleanup {
+        fn drop(&mut self) {
+            // SAFETY: only handles created on this thread are released here.
+            unsafe {
+                if self.timer != 0 {
+                    let _ = KillTimer(None, self.timer);
+                }
+                for hook in self.hooks.into_iter().filter(|h| !h.is_invalid()) {
+                    let _ = UnhookWinEvent(hook);
+                }
+            }
+            STATE.with(|state| state.borrow_mut().take());
+        }
     }
 
     fn app_name(hwnd: HWND) -> String {
@@ -340,24 +280,23 @@ mod native {
         if pid == 0 {
             return "unknown".into();
         }
-        // SAFETY: no pointers; the returned handle is closed below.
+        // SAFETY: no pointers; `OwnedHandle` closes the handle on every exit path.
         let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
         else {
             return "unknown".into();
         };
+        let process = OwnedHandle(process);
         let mut buffer = [0u16; 1024];
         let mut len = buffer.len() as u32;
         // SAFETY: `buffer` holds `len` u16s and outlives the call; `process` is open.
         let named = unsafe {
             QueryFullProcessImageNameW(
-                process,
+                process.0,
                 PROCESS_NAME_WIN32,
                 PWSTR(buffer.as_mut_ptr()),
                 &mut len,
             )
         };
-        // SAFETY: this handle was opened above and is closed once.
-        let _ = unsafe { CloseHandle(process) };
         if named.is_err() {
             return "unknown".into();
         }
@@ -398,11 +337,14 @@ mod native {
     }
 
     fn report_foreground() {
+        let Some(since) = since_input_ms() else {
+            return;
+        };
         let Some((_, window)) = foreground() else {
             return;
         };
         let at = now_ms();
-        let last_input = at.saturating_sub(since_input_ms());
+        let last_input = at.saturating_sub(since.max(0));
         with_state(|s| {
             if let Some(o) = s.tracker.foreground(window, at, last_input) {
                 (s.sink)(o);
@@ -419,15 +361,17 @@ mod native {
         _thread: u32,
         _time: u32,
     ) {
-        if event == EVENT_OBJECT_NAMECHANGE {
-            // Only the foreground window's own title, not its controls or other windows.
-            // SAFETY: no arguments.
-            let foreground = unsafe { GetForegroundWindow() };
-            if hwnd != foreground || object != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 {
-                return;
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if event == EVENT_OBJECT_NAMECHANGE {
+                // Only the foreground window's own title, not its controls or other windows.
+                // SAFETY: no arguments.
+                let foreground = unsafe { GetForegroundWindow() };
+                if hwnd != foreground || object != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 {
+                    return;
+                }
             }
-        }
-        report_foreground();
+            report_foreground();
+        }));
     }
 
     fn tick() {
@@ -487,6 +431,7 @@ mod native {
         };
         // SAFETY: a thread timer without a window or callback posts WM_TIMER here.
         let timer = unsafe { SetTimer(None, 0, TICK_MS, None) };
+        let _cleanup = HookCleanup { timer, hooks };
         if hooks.iter().any(|h| h.is_invalid()) || timer == 0 {
             let _ = ready.send(Err(std::io::Error::other("activity hook setup failed")));
         } else {
@@ -503,16 +448,6 @@ mod native {
                 }
             }
         }
-        // SAFETY: only handles created above on this thread are released.
-        unsafe {
-            if timer != 0 {
-                let _ = KillTimer(None, timer);
-            }
-            for hook in hooks.into_iter().filter(|h| !h.is_invalid()) {
-                let _ = UnhookWinEvent(hook);
-            }
-        }
-        STATE.with(|state| state.borrow_mut().take());
     }
 
     /// Starts the hook thread. It reports the current window at once, then

@@ -7,7 +7,7 @@ use crate::platform::paint_trace::start_phase;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 pub fn command(distro: &str) -> tokio::process::Command {
-    let mut c = tokio::process::Command::new("wsl.exe");
+    let mut c = tokio::process::Command::new(devbox_win::sysbin::wsl_exe());
     c.args(["-d", distro]).creation_flags(0x0800_0000);
     c
 }

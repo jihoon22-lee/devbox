@@ -72,7 +72,7 @@ pub struct KeepCommand {
 }
 pub fn keep_command(distro: &str) -> KeepCommand {
     KeepCommand {
-        program: PathBuf::from("wsl.exe"),
+        program: devbox_win::sysbin::wsl_exe(),
         args: ["-d", distro, "--exec", "sleep", "900"]
             .map(String::from)
             .into(),

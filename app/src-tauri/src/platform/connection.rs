@@ -176,9 +176,11 @@ pub fn gate_status(conn: tauri::State<'_, Connection>) -> GateStatus {
 }
 #[tauri::command]
 pub fn gate_retry(
+    window: tauri::WebviewWindow,
     distro: Option<String>,
     conn: tauri::State<'_, Connection>,
 ) -> Result<(), IpcError> {
+    super::preferences::main_only(&window)?;
     if distro
         .as_ref()
         .is_some_and(|s| s.len() > 256 || s.contains('\0'))

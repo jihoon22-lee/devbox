@@ -224,14 +224,8 @@ pub async fn run_windows_tracked(
     cancel: CancellationToken,
     spawned: impl FnOnce(Option<&tokio::process::Child>) -> bool + Send + 'static,
 ) {
-    run_observed(
-        request,
-        output,
-        cancel,
-        OsStr::new("powershell.exe"),
-        spawned,
-    )
-    .await;
+    let ps = devbox_win::sysbin::powershell_exe();
+    run_observed(request, output, cancel, ps.as_os_str(), spawned).await;
 }
 
 #[cfg(all(test, not(windows)))]

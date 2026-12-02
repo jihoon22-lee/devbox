@@ -2,6 +2,7 @@
 pub mod activity;
 pub mod activity_buffer;
 pub mod dpapi;
+pub mod sysbin;
 pub mod taskbar;
 pub mod toast;
 

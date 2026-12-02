@@ -111,9 +111,11 @@ pub async fn apply(
 #[tauri::command]
 pub async fn redeploy_wsl(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     conn: tauri::State<'_, super::connection::Connection>,
 ) -> Result<(), crate::core::connection::IpcError> {
     use crate::core::connection::{INSTANCE, IpcError};
+    super::preferences::main_only(&window)?;
     let _guard = maintenance_lock()?;
     let distro = conn.state().ready_distro()?.to_owned();
     let bytes = bundled_binary(&app)
