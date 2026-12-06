@@ -255,7 +255,9 @@ impl Scanner {
                     continue;
                 }
                 match row.file_type() {
-                    FileType::Directory => folders.push_back(format!("{}/", key.path)),
+                    FileType::Directory if !is_ignored_capture_dir(name) => {
+                        folders.push_back(format!("{}/", key.path))
+                    }
                     FileType::RegularFile | FileType::Symlink => self.file(key),
                     _ => {}
                 }
@@ -266,6 +268,13 @@ impl Scanner {
         self.result.stopped = self.budget.stopped;
         self.result
     }
+}
+
+fn is_ignored_capture_dir(name: &str) -> bool {
+    matches!(
+        name,
+        "target" | "node_modules" | ".venv" | "venv" | "dist" | "build" | ".next" | "__pycache__"
+    )
 }
 
 #[cfg(test)]

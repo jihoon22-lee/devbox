@@ -286,11 +286,16 @@ impl ApiService {
             redaction.request_headers(std::iter::once(("cookie", cookie.as_bytes())))?;
         }
         let client = tls::client(&prepared.tls, true, self.inner.resolver.as_ref())?;
-        let jar = p
-            .cookie_jar
-            .as_deref()
-            .map(|key| self.inner.jars.jar(key))
-            .transpose()?;
+        let jar = match p.cookie_jar {
+            Some(key) => {
+                let inner = self.inner.clone();
+                let jar = tokio::task::spawn_blocking(move || inner.jars.jar(&key))
+                    .await
+                    .map_err(|_| ApiError::input("cookieJar", "busy"))??;
+                Some(jar)
+            }
+            None => None,
+        };
         let export_origin = crate::collections::export::Authority::capture(
             &self.inner.config_dir,
             &self.projects,
@@ -398,11 +403,20 @@ impl ApiService {
     }
 
     pub async fn cookies(&self, q: CookieJarRef) -> R<CookieList> {
-        Ok(self.inner.jars.list(&q.jar)?)
+        let inner = self.inner.clone();
+        let jar = q.jar;
+        let list = tokio::task::spawn_blocking(move || inner.jars.list(&jar))
+            .await
+            .map_err(|_| ApiError::input("cookieJar", "busy"))??;
+        Ok(list)
     }
 
     pub async fn cookies_clear(&self, q: CookieJarRef) -> R<Done> {
-        self.inner.jars.clear(&q.jar)?;
+        let inner = self.inner.clone();
+        let jar = q.jar;
+        tokio::task::spawn_blocking(move || inner.jars.clear(&jar))
+            .await
+            .map_err(|_| ApiError::input("cookieJar", "busy"))??;
         Ok(Done {
             rev: self.db.rev().to_string(),
         })
@@ -475,8 +489,11 @@ async fn run(inner: Arc<Inner>, job: Job, tx: devbox_protocol::stream::StreamTx)
         tx.finish().await;
         return;
     }
-    if let Some(jar) = &job.jar
-        && jar.save().is_err()
+    if let Some(jar) = job.jar.clone()
+        && !matches!(
+            tokio::task::spawn_blocking(move || jar.save()).await,
+            Ok(Ok(()))
+        )
     {
         tracing::warn!(code = "api.cookies_write", "api cookie jar write failed");
     }

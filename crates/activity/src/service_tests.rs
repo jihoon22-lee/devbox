@@ -488,6 +488,23 @@ async fn symlinked_config_lock_is_refused() -> T {
     Ok(())
 }
 
+#[tokio::test]
+async fn rules_reports_local_override_when_config_local_defines_activity() -> T {
+    let a = fixture();
+    assert!(!a.svc.rules(NoParams {}).await.map_err(fail)?.local_override);
+    std::fs::write(
+        a.config_dir.join("config.local.toml"),
+        "[activity]\nexcluded_processes = ['keepass']\n",
+    )?;
+    assert!(a.svc.rules(NoParams {}).await.map_err(fail)?.local_override);
+    std::fs::write(
+        a.config_dir.join("config.local.toml"),
+        "[pc]\nname = 'box'\n",
+    )?;
+    assert!(!a.svc.rules(NoParams {}).await.map_err(fail)?.local_override);
+    Ok(())
+}
+
 pub fn fail(e: Fail<ActivityError>) -> Box<dyn std::error::Error> {
     format!("{e:?}").into()
 }

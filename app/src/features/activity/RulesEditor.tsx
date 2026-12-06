@@ -71,6 +71,12 @@ export function RulesEditor() {
           수 없습니다. 그 파일을 직접 고친 뒤 설정 → 앱 진단 → [다시 설정]을 눌러 주세요.
         </p>
       )}
+      {!unreadable && query.data?.localOverride && (
+        <p role="status">
+          config.local.toml에 [activity]가 있어 config.toml보다 우선합니다. 여기서 저장한 규칙은 config.toml에
+          기록되므로, 다음 시작에도 유지하려면 config.local.toml의 [activity]를 직접 수정하거나 제거해 주세요.
+        </p>
+      )}
       {rules && (
         <>
           <label>

@@ -249,6 +249,7 @@ pub(super) fn build(
     hub: &Arc<Hub>,
     projects: &Arc<ProjectsService>,
 ) -> anyhow::Result<Knowledge> {
+    let notes_enabled = settings.is_some();
     let vault = settings.as_ref().map(|settings| settings.vault.clone());
     let settings = match settings {
         Some(settings) => settings,
@@ -271,6 +272,7 @@ pub(super) fn build(
     );
     search_config.private = private(paths);
     search_config.replay_marker = Some(paths.data_dir.join("search-reindex"));
+    search_config.notes_enabled = notes_enabled;
     let search = Arc::new(SearchService::new(search_config)?);
     let mut notes_config = NotesConfig::new(
         settings,

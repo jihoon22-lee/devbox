@@ -2,33 +2,43 @@
 use crate::model::*;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     future::Future,
     pin::Pin,
     sync::{Arc, OnceLock},
 };
 pub const ENDPOINT: &str = "https://api.osv.dev/v1/querybatch";
 pub const CACHE_MS: u64 = 30 * 60 * 1000;
+const CACHE_CAP: usize = 16;
 pub type HttpFuture = Pin<Box<dyn Future<Output = Result<Vec<u8>, AuditFailure>> + Send>>;
 pub trait Http: Send + Sync {
     fn post(&self, endpoint: &str, body: Vec<u8>) -> HttpFuture;
 }
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 pub struct NetworkHttp;
+impl NetworkHttp {
+    fn client() -> Result<&'static reqwest::Client, AuditFailure> {
+        static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+        CLIENT
+            .get_or_init(|| {
+                // reqwest rustls-no-provider needs an explicit process provider even
+                // when OSV is the first TLS client used, before any API request.
+                let _ = rustls::crypto::ring::default_provider().install_default();
+                reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(20))
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .ok()
+            })
+            .as_ref()
+            .ok_or(AuditFailure::Network)
+    }
+}
 impl Http for NetworkHttp {
     fn post(&self, endpoint: &str, body: Vec<u8>) -> HttpFuture {
         let endpoint = endpoint.to_owned();
         Box::pin(async move {
-            // reqwest rustls-no-provider needs an explicit process provider even
-            // when OSV is the first TLS client used, before any API request.
-            static PROVIDER: OnceLock<()> = OnceLock::new();
-            PROVIDER.get_or_init(|| {
-                let _ = rustls::crypto::ring::default_provider().install_default();
-            });
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(20))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .map_err(|_| AuditFailure::Network)?;
+            let client = Self::client()?;
             let mut response = client
                 .post(endpoint)
                 .header("content-type", "application/json")
@@ -83,11 +93,62 @@ struct Vulnerability {
     id: String,
     modified: String,
 }
+struct CacheEntry {
+    report: AuditReport,
+    last_used: u64,
+}
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<String, CacheEntry>,
+    seq: u64,
+}
+impl Cache {
+    fn fresh(report: &AuditReport, now: u64) -> bool {
+        now.checked_sub(report.completed_at_ms)
+            .is_some_and(|age| age < CACHE_MS)
+    }
+    fn get(&mut self, key: &str, now: u64) -> Option<AuditReport> {
+        let valid = self
+            .entries
+            .get(key)
+            .is_some_and(|e| Self::fresh(&e.report, now));
+        if !valid {
+            self.entries.remove(key);
+            return None;
+        }
+        self.seq = self.seq.saturating_add(1);
+        let seq = self.seq;
+        let entry = self.entries.get_mut(key)?;
+        entry.last_used = seq;
+        Some(entry.report.clone())
+    }
+    fn insert(&mut self, key: String, report: AuditReport, now: u64) {
+        self.entries.retain(|_, e| Self::fresh(&e.report, now));
+        if !self.entries.contains_key(&key)
+            && self.entries.len() >= CACHE_CAP
+            && let Some(lru) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, e)| e.last_used)
+                .map(|(k, _)| k.clone())
+        {
+            self.entries.remove(&lru);
+        }
+        self.seq = self.seq.saturating_add(1);
+        self.entries.insert(
+            key,
+            CacheEntry {
+                report,
+                last_used: self.seq,
+            },
+        );
+    }
+}
 pub struct Auditor {
     http: Arc<dyn Http>,
     clock: Clock,
     endpoint: String,
-    cache: tokio::sync::Mutex<std::collections::BTreeMap<String, AuditReport>>,
+    cache: tokio::sync::Mutex<Cache>,
 }
 impl Auditor {
     pub fn new(http: Arc<dyn Http>, clock: Clock, endpoint: String) -> Self {
@@ -121,17 +182,7 @@ impl Auditor {
         let key = format!("{:x}", hash.finalize());
         let total = packages.len() as u32;
         let now = (self.clock)();
-        if let Some(report) = self
-            .cache
-            .lock()
-            .await
-            .get(&key)
-            .filter(|r| {
-                now.checked_sub(r.completed_at_ms)
-                    .is_some_and(|age| age < CACHE_MS)
-            })
-            .cloned()
-        {
+        if let Some(report) = self.cache.lock().await.get(&key, now) {
             progress(total, total);
             return Ok((report, true));
         }
@@ -218,17 +269,17 @@ impl Auditor {
                 package.advisories.dedup_by(|a, b| a.id == b.id);
             }
         }
+        let completed_at_ms = (self.clock)();
         let report = AuditReport {
             fingerprint: inventory.fingerprint.clone(),
-            completed_at_ms: (self.clock)(),
+            completed_at_ms,
             packages,
             skipped,
         };
-        let mut cache = self.cache.lock().await;
-        if cache.len() >= 16 {
-            cache.pop_first();
-        }
-        cache.insert(key, report.clone());
+        self.cache
+            .lock()
+            .await
+            .insert(key, report.clone(), completed_at_ms);
         Ok((report, false))
     }
 }
@@ -263,7 +314,6 @@ fn packages(inventory: &DependencyInventory) -> Result<(Vec<AuditPackage>, u32),
                     }
                     n
                 }
-                Ecosystem::Cargo => d.name.to_ascii_lowercase().replace('_', "-"),
                 _ => d.name.clone(),
             };
             keys.insert((d.ecosystem, name, v.version.clone()));

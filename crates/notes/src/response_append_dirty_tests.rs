@@ -78,3 +78,80 @@ async fn a_replaced_vault_rejects_the_old_selection_even_at_the_same_path() {
     );
     assert_eq!(n.read("chosen.md"), "replacement\n");
 }
+
+#[tokio::test]
+async fn unrelated_response_append_does_not_wait_on_a_dirty_window_timeout() {
+    let n = fixture(&[("dirty.md", "keep\n"), ("clean.md", "clean\n")]).await;
+    let _holder = n
+        .open_note("dirty.md", "owner", Some((1, "keep\nunsaved\n")))
+        .await;
+    let dirty_p = intent(&n, "dirty.md").await;
+    let clean_p = intent(&n, "clean.md").await;
+    let mut rx = n.hub.subscribe("notes.rewrite_request");
+    let svc = n.svc.clone();
+    let blocked = tokio::spawn(async move { svc.append_response(dirty_p, "resp-1".into()).await });
+    // Wait until the first append has dispatched its rewrite request and is parked waiting.
+    let _req = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("rewrite request sent")
+        .expect("hub message");
+    // A second operation on another note and its status check must not wait behind the 30s lock.
+    let before = tokio::time::timeout(
+        Duration::from_secs(2),
+        n.svc.response_append_result(&clean_p),
+    )
+    .await
+    .expect("result check did not block")
+    .expect("ok");
+    assert!(before.is_none());
+    let done = tokio::time::timeout(
+        Duration::from_secs(2),
+        n.svc.append_response(clean_p, "resp-2".into()),
+    )
+    .await
+    .expect("clean append did not block")
+    .expect("appended");
+    assert_eq!(done.path, "clean.md");
+    assert!(n.read("clean.md").contains("resp-2"));
+    n.now.fetch_add(
+        crate::rename::REPLY_WAIT_MS,
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    assert_eq!(
+        domain(blocked.await.expect("join")),
+        NotesError::OpenUnsaved
+    );
+}
+
+#[tokio::test]
+async fn concurrent_appends_to_the_same_daily_note_serialize_without_conflict() {
+    let n = fixture(&[]).await;
+    let mut joins = Vec::new();
+    for i in 0..4 {
+        let target = n
+            .svc
+            .select_response_target(SelectResponseNote {
+                target: ResponseNoteTarget::Daily,
+            })
+            .await
+            .expect("selected");
+        let p = AppendResponseNote {
+            history_id: "c".repeat(32),
+            selection: target.selection,
+            operation_id: uuid::Uuid::new_v4().simple().to_string(),
+        };
+        let svc = n.svc.clone();
+        joins.push(tokio::spawn(async move {
+            svc.append_response(p, format!("daily-resp-{i}")).await
+        }));
+    }
+    let mut path = None;
+    for j in joins {
+        let res = j.await.expect("join").expect("serialized append succeeds");
+        path = Some(res.path);
+    }
+    let body = n.read(path.as_deref().expect("daily path"));
+    for i in 0..4 {
+        assert!(body.contains(&format!("daily-resp-{i}")), "{body}");
+    }
+}

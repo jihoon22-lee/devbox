@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../../rpc/client";
 import type { AuditJob, AuditProgress, DependencyInventory } from "../../../rpc/gen/rpc";
 import { DependencyLens } from "./DependencyLens";
+import { audited } from "./model";
 
 const rpc = vi.hoisted(() => ({
   queryError: null as RpcError | null,
@@ -136,4 +137,29 @@ test("progress events are scoped to the current project and job", async () => {
   act(() => event?.("4", { id: "job", projectId: "p", state: "running", completed: 1, total: 2 }));
   expect(screen.getByText("조회 중 1 / 2")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "취약점 조회" })).toBeDisabled();
+});
+
+test("matches canonical Cargo crate names containing underscores to OSV advisories", () => {
+  const cargoReport = {
+    fingerprint: "lock-cargo",
+    completedAtMs: 1000,
+    skipped: 0,
+    packages: [
+      {
+        ecosystem: "cargo" as const,
+        name: "serde_json",
+        version: "1.0.0",
+        advisories: [{ id: "RUSTSEC-0000-0001", url: "https://osv.dev/vulnerability/RUSTSEC-0000-0001" }],
+      },
+    ],
+  };
+  const dep = {
+    ecosystem: "cargo" as const,
+    name: "serde_json",
+    direct: true,
+    versions: [{ version: "1.0.0", source: "registry" as const, direct: true }],
+  };
+  expect(audited(cargoReport, dep, "1.0.0")?.advisories).toEqual([
+    { id: "RUSTSEC-0000-0001", url: "https://osv.dev/vulnerability/RUSTSEC-0000-0001" },
+  ]);
 });

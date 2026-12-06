@@ -24,6 +24,7 @@ test("storage_failure_shows_banner_tray_and_one_notice", async () => {
     rev: "1",
     idleThresholdMs: 300000,
     readable: true,
+    localOverride: false,
     rules: { maskAllTitles: false, excludedProcesses: [], excludedTitlePatterns: [], redactTitlePatterns: [] },
   });
   render(

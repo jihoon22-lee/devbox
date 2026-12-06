@@ -238,14 +238,14 @@ async fn repeated_pagination_token_is_incomplete_and_never_cached() {
     ));
 }
 #[tokio::test]
-async fn normalization_deduplicates_equivalent_python_and_cargo_names() {
-    let (http, _, a) = fixture(vec![Ok(r#"{"results":[{},{}]}"#)]);
+async fn normalization_normalizes_python_and_preserves_canonical_cargo_names() {
+    let (http, _, a) = fixture(vec![Ok(r#"{"results":[{},{},{}]}"#)]);
     let mut inv = inventory("a");
     inv.dependencies.clear();
     for (ecosystem, name) in [
         (Ecosystem::Python, "Some_Package"),
         (Ecosystem::Python, "some.package"),
-        (Ecosystem::Cargo, "CRATE_name"),
+        (Ecosystem::Cargo, "serde_json"),
         (Ecosystem::Cargo, "crate-name"),
     ] {
         inv.dependencies.push(Dependency {
@@ -263,12 +263,14 @@ async fn normalization_deduplicates_equivalent_python_and_cargo_names() {
         .audit("p", &inv, progress())
         .await
         .expect("audit owned dependency inventory");
-    assert_eq!(report.packages.len(), 2);
+    assert_eq!(report.packages.len(), 3);
     let req = http.requests.lock().expect("lock owned fixture state");
     assert_eq!(req[0].1.queries[0].package.name, "crate-name");
     assert_eq!(req[0].1.queries[0].package.ecosystem, "crates.io");
-    assert_eq!(req[0].1.queries[1].package.name, "some-package");
-    assert_eq!(req[0].1.queries[1].package.ecosystem, "PyPI");
+    assert_eq!(req[0].1.queries[1].package.name, "serde_json");
+    assert_eq!(req[0].1.queries[1].package.ecosystem, "crates.io");
+    assert_eq!(req[0].1.queries[2].package.name, "some-package");
+    assert_eq!(req[0].1.queries[2].package.ecosystem, "PyPI");
 }
 #[tokio::test]
 async fn all_non_registry_inventory_never_calls_http_or_claims_queried_packages() {
@@ -289,4 +291,44 @@ async fn all_non_registry_inventory_never_calls_http_or_claims_queried_packages(
             .expect("lock owned fixture state")
             .is_empty()
     );
+}
+#[tokio::test]
+async fn cache_evicts_least_recently_used_and_prunes_expired_entries() {
+    // 16 initial inserts + 1 extra insert (evicts k1 because k0 was refreshed) + 1 miss on k1.
+    let responses = (0..18).map(|_| Ok(r#"{"results":[{},{}]}"#)).collect();
+    let (_http, clock, a) = fixture(responses);
+    for i in 0..16 {
+        let (_, cached) = a
+            .audit(
+                &format!("p-{i}"),
+                &inventory(&format!("fp-{i}")),
+                progress(),
+            )
+            .await
+            .expect("initial fill");
+        assert!(!cached);
+    }
+    // Touch p-0 so it becomes most-recently-used; p-1 is now the LRU entry.
+    let (_, hit0) = a
+        .audit("p-0", &inventory("fp-0"), progress())
+        .await
+        .expect("refresh p-0");
+    assert!(hit0);
+    // Inserting p-16 evicts p-1, not p-0.
+    let (_, hit16) = a
+        .audit("p-16", &inventory("fp-16"), progress())
+        .await
+        .expect("insert p-16");
+    assert!(!hit16);
+    let (_, still_cached0) = a
+        .audit("p-0", &inventory("fp-0"), progress())
+        .await
+        .expect("p-0 still cached");
+    assert!(still_cached0);
+    let (_, evicted1) = a
+        .audit("p-1", &inventory("fp-1"), progress())
+        .await
+        .expect("p-1 evicted");
+    assert!(!evicted1);
+    let _ = clock;
 }

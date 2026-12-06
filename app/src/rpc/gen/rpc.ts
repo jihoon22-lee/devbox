@@ -615,7 +615,12 @@ export type RulesView = { rev: string, rules: PrivacyRules, idleThresholdMs: num
  * `false`: the stored `[activity]` did not parse, so `rules` are not the user's and
  * mask every title. A save is refused until that file is fixed by hand.
  */
-readable: boolean, };
+readable: boolean, 
+/**
+ * `true`: `config.local.toml` defines `[activity]`, which overrides `config.toml` on
+ * restart even though saving in the UI writes to `config.toml`.
+ */
+localOverride: boolean, };
 export type Run = { id: string, projectId: string, defId: string, kind: RunKind, state: RunState, exit: ExitRecord | null, startedMs: number, endedMs: number | null, restarts: number, unit: string, ready: boolean, pid: number | null, port: number | null, attemptId: string | null, windows?: WindowsRun, };
 export type RunDef = { "kind": "task" } & TaskDef | { "kind": "service" } & ServiceDef | { "kind": "schedule" } & ScheduleDef;
 export type RunDetail = { rev: string, run: Run, };
@@ -661,7 +666,7 @@ done: boolean,
  */
 truncated: boolean, };
 export type SearchCursor = { sources: Array<SourceCursor>, };
-export type SearchError = { "code": "search.invalid_regex", "detail": { position: number, } } | { "code": "search.invalid_input" } | { "code": "search.project_not_found" } | { "code": "search.not_found" } | { "code": "search.stream_unsupported" } | { "code": "search.disabled" };
+export type SearchError = { "code": "search.invalid_regex", "detail": { position: number, } } | { "code": "search.invalid_input" } | { "code": "search.project_not_found" } | { "code": "search.not_found" } | { "code": "search.stream_unsupported" } | { "code": "search.disabled" } | { "code": "search.notes_disabled" };
 export type SearchHit = { root: string, path: string, 
 /**
  * Note title (notes scope).
@@ -1485,6 +1490,7 @@ export const RPC_ERROR_CODES = [
   "search.invalid_input",
   "search.invalid_regex",
   "search.not_found",
+  "search.notes_disabled",
   "search.project_not_found",
   "search.stream_unsupported",
   "secrets.config_invalid",

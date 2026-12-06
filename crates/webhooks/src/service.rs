@@ -69,6 +69,7 @@ impl WebhooksService {
     }
     pub async fn start(&self, p: StartListener) -> R<Listener> {
         let mut active = self.active.lock().await;
+        active.retain(|_, a| !a.task.is_finished());
         if active.len() >= 16 {
             return Err(WebhooksError::LimitReached.into());
         }
@@ -113,6 +114,7 @@ impl WebhooksService {
             active.cancel.cancel();
             let _ = active.task.await;
         }
+        self.inner.sequences.lock().await.remove(&p.id);
         Ok(Done {
             rev: self.inner.db.rev().to_string(),
         })
@@ -147,6 +149,7 @@ impl WebhooksService {
     }
     pub async fn rule_delete(&self, p: RuleRef) -> R<Done> {
         let _guard = self.inner.rule_lock.lock().await;
+        let (listener_id, rule_id) = (p.listener_id.clone(), p.id.clone());
         let ((), rev) = self
             .inner
             .db
@@ -159,6 +162,9 @@ impl WebhooksService {
             })
             .await
             .map_err(storage)?;
+        if let Some(seq) = self.inner.sequences.lock().await.get_mut(&listener_id) {
+            seq.reset(&rule_id);
+        }
         Ok(Done {
             rev: rev.to_string(),
         })
@@ -190,5 +196,96 @@ impl Inner {
             .collect::<Result<Vec<ResponseRule>, _>>()
             .map_err(storage)?;
         Ok(RuleList { items })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn start_prunes_finished_listeners_and_rule_delete_resets_sequence() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = Db::open(
+            &dir.path().join("state.db"),
+            &dir.path().join("backups"),
+            "1.0.0",
+            MIGRATIONS,
+        )
+        .expect("db");
+        let svc = WebhooksService::new(db, Arc::new(Hub::new()), dir.path().join("webhooks"));
+        // Insert 16 already-finished listener handles; start() must prune them.
+        {
+            let mut active = svc.active.lock().await;
+            for i in 0..16 {
+                let task = tokio::spawn(async {});
+                while !task.is_finished() {
+                    tokio::task::yield_now().await;
+                }
+                active.insert(
+                    format!("dead-{i}"),
+                    Active {
+                        cancel: CancellationToken::new(),
+                        task,
+                    },
+                );
+            }
+        }
+        let started = svc
+            .start(StartListener {
+                port: 0,
+                lan: false,
+            })
+            .await
+            .expect("dead listeners pruned before 16-cap check");
+        let rule = svc
+            .rule_upsert(UpsertRule {
+                listener_id: started.id.clone(),
+                rule: ResponseRule {
+                    id: "seq-rule".into(),
+                    priority: 1,
+                    method: Some("POST".into()),
+                    path: "/seq".into(),
+                    status: 201,
+                    headers: vec![],
+                    body: "first".into(),
+                    delay_ms: 0,
+                    sequence: vec![ResponseSequenceStep {
+                        status: 202,
+                        headers: vec![],
+                        body: "second".into(),
+                        delay_ms: 0,
+                    }],
+                },
+            })
+            .await
+            .expect("upsert");
+        {
+            let mut seqs = svc.inner.sequences.lock().await;
+            let state = seqs.entry(started.id.clone()).or_default();
+            assert_eq!(state.next_response(&rule).status, 201);
+            assert_eq!(state.next_response(&rule).status, 202);
+        }
+        svc.rule_delete(RuleRef {
+            listener_id: started.id.clone(),
+            id: rule.id.clone(),
+        })
+        .await
+        .expect("delete");
+        {
+            let mut seqs = svc.inner.sequences.lock().await;
+            let state = seqs.entry(started.id.clone()).or_default();
+            assert_eq!(
+                state.next_response(&rule).status,
+                201,
+                "sequence cursor reset on delete"
+            );
+        }
+        svc.stop(ListenerId {
+            id: started.id.clone(),
+        })
+        .await
+        .expect("stop");
+        assert!(!svc.inner.sequences.lock().await.contains_key(&started.id));
     }
 }

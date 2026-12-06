@@ -14,6 +14,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 pub const TMP_PREFIX: &str = ".devbox-tmp-";
+const LEDGER_TMP_PREFIX: &str = ".tmp-";
 /// Publication intent is part of the durable pathname, so a folder-only sweep
 /// can distinguish never-exchanged staging bytes from possibly displaced data.
 pub const WRITE_TMP_PREFIX: &str = ".devbox-tmp-write-";
@@ -26,16 +27,25 @@ const WALK_DEPTH: usize = 64;
 
 fn write_durable(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), SysError> {
     private_dir(dir)?;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(dir.join(name))?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    rustix::fs::fsync(open_dir(dir)?)?;
-    Ok(())
+    let tmp_name = format!("{LEDGER_TMP_PREFIX}{}", uuid::Uuid::new_v4().simple());
+    let tmp_path = dir.join(&tmp_name);
+    let write_res = (|| -> Result<(), SysError> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp_path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp_path, dir.join(name))?;
+        rustix::fs::fsync(open_dir(dir)?)?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    write_res
 }
 /// Creates missing folders as 0700 (journals and ledgers hold private paths/text).
 pub fn private_dir(dir: &Path) -> std::io::Result<()> {
@@ -56,8 +66,34 @@ fn entries(dir: &Path) -> Vec<(PathBuf, Duration)> {
         return vec![];
     };
     read.flatten()
-        .filter_map(|e| Some((e.path(), age(&e.metadata().ok()?))))
+        .filter_map(|e| {
+            let name = e.file_name();
+            if name.as_bytes().starts_with(b".") {
+                return None;
+            }
+            Some((e.path(), age(&e.metadata().ok()?)))
+        })
         .collect()
+}
+fn sweep_orphan_tmps(dir: &Path, older: Duration) {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read.flatten() {
+        if !entry
+            .file_name()
+            .as_bytes()
+            .starts_with(LEDGER_TMP_PREFIX.as_bytes())
+        {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_file() && age(&meta) >= older {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 pub struct TmpLedger {
@@ -82,6 +118,7 @@ impl TmpLedger {
     /// Removes only known non-exchange staging files older than `older`.
     /// Exchange-capable and legacy records remain recovery evidence indefinitely.
     pub fn sweep(&self, scope: &WriteScope, older: Duration) -> usize {
+        sweep_orphan_tmps(&self.dir, older);
         let mut removed = 0;
         for (entry, entry_age) in entries(&self.dir) {
             if entry_age < older {
@@ -197,18 +234,19 @@ impl ClaimedDirs {
         }
     }
     pub fn note(&self, folder: &Path) -> Result<(), SysError> {
-        if !self
-            .seen
-            .lock()
-            .expect("claimed dirs")
-            .insert(folder.to_path_buf())
-        {
+        if self.seen.lock().expect("claimed dirs").contains(folder) {
             return Ok(());
         }
         let name = hex(&Sha256::digest(folder.as_os_str().as_bytes()));
-        write_durable(&self.dir, &name, folder.as_os_str().as_bytes())
+        write_durable(&self.dir, &name, folder.as_os_str().as_bytes())?;
+        self.seen
+            .lock()
+            .expect("claimed dirs")
+            .insert(folder.to_path_buf());
+        Ok(())
     }
     pub fn sweep(&self, scope: &WriteScope) -> usize {
+        sweep_orphan_tmps(&self.dir, STALE);
         let mut removed = 0;
         for (entry, entry_age) in entries(&self.dir) {
             if entry_age > FORGET_DIR {
@@ -221,5 +259,54 @@ impl ClaimedDirs {
             }
         }
         removed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn write_durable_is_atomic_and_entries_ignore_dot_temp_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ledger_dir = dir.path().join("ledger");
+        write_durable(&ledger_dir, "rec1", b"/tmp/a").expect("first write");
+        write_durable(&ledger_dir, "rec1", b"/tmp/b").expect("overwrite");
+        std::fs::write(ledger_dir.join(".tmp-orphan"), b"partial").expect("orphan");
+
+        assert_eq!(
+            std::fs::read(ledger_dir.join("rec1")).expect("read"),
+            b"/tmp/b"
+        );
+        let mode = std::fs::metadata(ledger_dir.join("rec1"))
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        let found: Vec<_> = entries(&ledger_dir)
+            .into_iter()
+            .map(|(p, _)| p.file_name().expect("name").to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(found, vec!["rec1"]);
+
+        sweep_orphan_tmps(&ledger_dir, Duration::ZERO);
+        assert!(!ledger_dir.join(".tmp-orphan").exists());
+        assert!(ledger_dir.join("rec1").exists());
+    }
+
+    #[test]
+    fn claimed_dirs_does_not_cache_seen_when_write_fails() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let blocker = dir.path().join("blocked");
+        std::fs::write(&blocker, b"not a dir").expect("blocker");
+        let claimed = ClaimedDirs::new(blocker.clone());
+        let folder = dir.path().join("work");
+
+        assert!(claimed.note(&folder).is_err());
+        std::fs::remove_file(&blocker).expect("remove blocker");
+        claimed.note(&folder).expect("retry succeeds after error");
+        assert_eq!(entries(&blocker).len(), 1);
     }
 }

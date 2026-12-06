@@ -37,6 +37,8 @@ pub struct SearchConfig {
     /// Present while the index may lack writes that failed: the next start feeds
     /// every note again (`<data>/search-reindex`).
     pub replay_marker: Option<PathBuf>,
+    /// `false` while `[notes]` did not load, so stale note index rows are not served.
+    pub notes_enabled: bool,
 }
 impl SearchConfig {
     pub fn new(
@@ -55,6 +57,7 @@ impl SearchConfig {
             private: Vec::new(),
             git: GitConfig::default(),
             replay_marker: None,
+            notes_enabled: true,
         }
     }
 }
@@ -62,6 +65,7 @@ impl SearchConfig {
 pub(crate) struct Inner {
     pub settings: SearchSettings,
     pub notes: NoteIndex,
+    pub notes_enabled: bool,
     pub rebuilt: bool,
     pub db: Db,
     pub hub: Arc<Hub>,
@@ -165,6 +169,7 @@ impl SearchService {
             s: Arc::new(Inner {
                 settings: c.settings,
                 notes,
+                notes_enabled: c.notes_enabled,
                 rebuilt,
                 db: c.db,
                 hub: c.hub,
@@ -270,6 +275,9 @@ impl SearchService {
     }
 
     pub async fn notes(&self, p: NotesQuery) -> R<NoteHits> {
+        if !self.s.notes_enabled {
+            return Err(SearchError::NotesDisabled.into());
+        }
         if !text_ok(&p.text) || !(1..=MAX_NOTES_LIMIT).contains(&p.limit) {
             return Err(SearchError::InvalidInput.into());
         }
@@ -402,6 +410,9 @@ impl SearchService {
         chunks: &Chunks,
         last: bool,
     ) -> bool {
+        if !self.s.notes_enabled {
+            return chunks.whole(Scope::Notes, Vec::new(), false, last).await;
+        }
         let Ok(mode) = Self::mode(&p.text, &p.matcher, p.regex, p.case_sensitive) else {
             return chunks.whole(Scope::Notes, Vec::new(), false, last).await;
         };
@@ -433,12 +444,16 @@ impl SearchService {
         chunks: &Chunks,
         last: bool,
     ) -> bool {
-        let mut candidates: Vec<(String, String)> = match self.s.notes.paths().await {
-            Ok(paths) => paths
-                .into_iter()
-                .map(|path| ("vault".to_string(), path))
-                .collect(),
-            Err(_) => Vec::new(),
+        let mut candidates: Vec<(String, String)> = if self.s.notes_enabled {
+            match self.s.notes.paths().await {
+                Ok(paths) => paths
+                    .into_iter()
+                    .map(|path| ("vault".to_string(), path))
+                    .collect(),
+                Err(_) => Vec::new(),
+            }
+        } else {
+            Vec::new()
         };
         let mut truncated = false;
         for root in &p.roots {

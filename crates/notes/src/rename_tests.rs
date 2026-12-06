@@ -465,3 +465,67 @@ async fn links_in_indented_code_and_html_comments_are_not_rewritten() -> T {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn open_dirty_note_with_editable_and_reference_links_reports_unsupported_and_refreshes() -> T
+{
+    let n = fixture(&[
+        ("target.md", "# Target\n"),
+        (
+            "mixed.md",
+            "See [[target]] and [ref][r].\n\n[r]: target.md\n",
+        ),
+    ])
+    .await;
+    let open = n
+        .open_note(
+            "mixed.md",
+            "w1",
+            Some((1, "Draft [[target]] and [ref][r].\n\n[r]: target.md\n")),
+        )
+        .await;
+    let mut rx = n.hub.subscribe("notes.rewrite_request");
+    let op = n
+        .svc
+        .rename(rename("target.md", "moved.md"))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let req = next_request(&mut rx).await;
+    assert_eq!(req.edits.len(), 1);
+    n.docs
+        .save(devbox_documents::SaveDocument {
+            lease_id: req.lease_id.clone(),
+            seq: 2,
+            base_rev: open.rev.clone(),
+            expect: devbox_documents::Expect::Present,
+            text: "Draft [[moved]] and [ref][r].\n\n[r]: target.md\n".into(),
+        })
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    n.svc
+        .rewrite_reply(RewriteReply {
+            op_id: op.op_id.clone(),
+            key: vault_key("mixed.md"),
+            applied: true,
+        })
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let status = n.settled(&op.op_id).await?;
+    assert_eq!(status.state, RenameState::Incomplete);
+    assert_eq!(
+        status.failed,
+        [FailedRewrite {
+            path: "mixed.md".into(),
+            reason: RewriteFailure::Unsupported,
+        }]
+    );
+    let back = n
+        .svc
+        .backlinks(NotePath {
+            path: "moved.md".into(),
+        })
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(srcs(&back), ["mixed.md"]);
+    Ok(())
+}

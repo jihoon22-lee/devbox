@@ -87,8 +87,12 @@ async fn receive(
     }
     if req
         .headers()
-        .get(hyper::header::EXPECT)
-        .is_some_and(|v| v.as_bytes() != b"100-continue")
+        .get_all(hyper::header::EXPECT)
+        .iter()
+        .any(|v| {
+            !v.to_str()
+                .is_ok_and(|s| s.trim().eq_ignore_ascii_case("100-continue"))
+        })
     {
         return Ok(response(417, ""));
     }

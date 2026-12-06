@@ -43,26 +43,44 @@ impl NotesService {
             self.hold(&plan);
             if !plan.moved {
                 let (from, to) = (self.key(&plan.mv.from), self.key(&plan.mv.to));
-                let there = |key: DocKey| async move {
-                    let doc = self.s.docs.read_disk(&key, DocKind::Note).await;
-                    doc.is_ok_and(|d| d.rev.is_some())
+                let read_rev = |key: DocKey| async move {
+                    self.s
+                        .docs
+                        .read_disk(&key, DocKind::Note)
+                        .await
+                        .ok()
+                        .filter(|d| d.key == key)
+                        .and_then(|d| d.rev)
                 };
-                let abandoned = match (there(from.clone()).await, there(to.clone()).await) {
-                    (true, false) => match self.s.docs.move_file(&from, &to).await {
-                        Ok(_) => None,
-                        Err(Fail::Domain(DocumentsError::Exists)) => {
-                            Some(IncompleteReason::TargetExists)
+                let expected = plan.source_hash.as_deref();
+                let abandoned = match (read_rev(from.clone()).await, read_rev(to.clone()).await) {
+                    (Some(from_rev), None) => {
+                        if expected.is_some_and(|h| from_rev.hash != h) {
+                            Some(IncompleteReason::MoveFailed)
+                        } else {
+                            match self.s.docs.move_file(&from, &to).await {
+                                Ok(_) => None,
+                                Err(Fail::Domain(DocumentsError::Exists)) => {
+                                    Some(IncompleteReason::TargetExists)
+                                }
+                                Err(_) => Some(IncompleteReason::MoveFailed),
+                            }
                         }
-                        Err(_) => Some(IncompleteReason::MoveFailed),
-                    },
-                    (false, true) => None,
-                    (true, true) => Some(IncompleteReason::TargetExists),
-                    (false, false) => Some(IncompleteReason::SourceMissing),
+                    }
+                    (None, Some(to_rev)) => {
+                        if expected.is_some_and(|h| to_rev.hash != h) {
+                            Some(IncompleteReason::TargetExists)
+                        } else {
+                            None
+                        }
+                    }
+                    (Some(_), Some(_)) => Some(IncompleteReason::TargetExists),
+                    (None, None) => Some(IncompleteReason::SourceMissing),
                 };
                 if let Some(reason) = abandoned {
                     // Nothing visible happened (or someone else took the name): give up.
                     tracing::warn!("interrupted note rename was abandoned");
-                    self.drop_journal(&plan.op);
+                    self.drop_journal(&plan.op).await;
                     self.set_status_why(&plan.op, RenameState::Incomplete, &[], Some(reason));
                     self.s.renames.paths.lock().expect("rename paths").clear();
                     self.notify_incomplete(&plan.op, 0, reason);

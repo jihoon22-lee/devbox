@@ -235,6 +235,15 @@ impl NotesService {
             // Renames cut short by an earlier exit continue in the background.
             let resume = svc.clone();
             tokio::spawn(async move {
+                let dir = resume.response_dir();
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::response_journal::prune(
+                        &dir,
+                        crate::response_journal::MAX_COMMITTED_RECEIPTS,
+                        crate::response_journal::RECEIPT_TTL,
+                    )
+                })
+                .await;
                 if resume.resume().await.is_err() {
                     tracing::warn!("note rename journals were not resumed");
                 }

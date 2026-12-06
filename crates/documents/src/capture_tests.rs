@@ -230,3 +230,32 @@ async fn capture_initial_budgets_bound_owned_large_fixture() {
             .all(|file| file.rev.size == crate::CODE_LIMIT)
     );
 }
+
+#[tokio::test]
+async fn capture_bfs_skips_build_and_dependency_directories() {
+    let fx = Fx::new();
+    std::fs::create_dir_all(fx.project.join("src")).expect("src");
+    std::fs::write(fx.project.join("src/main.rs"), b"fn main() {}\n").expect("main");
+    for ignored in [
+        "target/debug",
+        "node_modules/pkg",
+        ".venv/lib",
+        "venv/lib",
+        "dist",
+        "build",
+        ".next/cache",
+        "__pycache__",
+    ] {
+        let dir = fx.project.join(ignored);
+        std::fs::create_dir_all(&dir).expect("ignored dir");
+        std::fs::write(dir.join("noise.txt"), b"generated").expect("noise");
+    }
+    let captured = capture(&fx, vec![], Limits::default()).await;
+    assert!(captured.stopped.is_none());
+    let paths: Vec<&str> = captured
+        .covered
+        .iter()
+        .map(|b| b.key.path.as_str())
+        .collect();
+    assert_eq!(paths, vec!["src/main.rs"]);
+}

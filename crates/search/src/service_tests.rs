@@ -362,3 +362,51 @@ async fn file_listing_stops_when_the_query_is_cancelled() {
         started.elapsed()
     );
 }
+
+#[tokio::test]
+async fn notes_disabled_blocks_search_notes_and_omits_stale_vault_hits_from_query() -> T {
+    let s = fixture();
+    let p = s.project("p1");
+    write(&p.join("needle.rs"), "fn needle() {}\n");
+    s.index_note("needle.md", "needle", "stale note body needle")
+        .await?;
+
+    let list = s.projects.clone();
+    let roots: ProjectRoots = std::sync::Arc::new(move || {
+        let list = list.lock().expect("fixture projects").clone();
+        Box::pin(async move { list })
+    });
+    let mut cfg = SearchConfig::new(
+        SearchSettings::default(),
+        s.index.clone(),
+        s.db.clone(),
+        s.hub.clone(),
+        roots,
+    );
+    cfg.notes_enabled = false;
+    let svc = SearchService::new(cfg).expect("disabled search");
+    assert!(matches!(
+        svc.notes(NotesQuery {
+            text: "needle".into(),
+            limit: 10,
+        })
+        .await,
+        Err(devbox_protocol::Fail::Domain(SearchError::NotesDisabled))
+    ));
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+    svc.run(
+        q("needle", &[Scope::Notes, Scope::Files]),
+        tokio_util::sync::CancellationToken::new(),
+        tx,
+    )
+    .await
+    .map_err(fail)?;
+    let mut hits = Vec::new();
+    while let Some(chunk) = rx.recv().await {
+        hits.extend(chunk.items);
+    }
+    assert!(hits.iter().all(|h| h.root != "vault"), "{hits:?}");
+    assert!(hits.iter().any(|h| h.path == "needle.rs"), "{hits:?}");
+    Ok(())
+}

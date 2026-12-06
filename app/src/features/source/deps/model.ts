@@ -5,7 +5,6 @@ import { useRpc, useRpcSession } from "../../../rpc/RpcProvider";
 export const CACHE_MS = 30 * 60 * 1000;
 export function normalizedName(ecosystem: Ecosystem, name: string) {
   if (ecosystem === "python") return name.toLowerCase().replace(/[-_.]+/g, "-");
-  if (ecosystem === "cargo") return name.toLowerCase().replaceAll("_", "-");
   return name;
 }
 export function audited(report: AuditReport | undefined, dependency: Dependency, version: string) {

@@ -301,3 +301,46 @@ async fn file_name_listing_is_dropped_when_its_ttl_passes_and_listed_again_on_us
         (2, ["a.txt".to_string()].as_slice())
     );
 }
+
+#[tokio::test]
+async fn ls_files_includes_untracked_non_ignored_and_deduplicates_intent_to_add() {
+    let t = tempfile::tempdir().expect("fixture");
+    let repo = repo(t.path());
+    write(&repo.join(".gitignore"), "ignored.txt\n");
+    write(&repo.join("untracked.rs"), "fn u() {}\n");
+    write(&repo.join("intent.rs"), "fn i() {}\n");
+    write(&repo.join("ignored.txt"), "secret\n");
+    git(&repo, &["add", "-N", "intent.rs"]);
+    let Listed::Files(mut names, truncated) = ls_files(&GitConfig::default(), &repo).await else {
+        panic!("expected repo listing");
+    };
+    assert!(!truncated);
+    names.sort();
+    assert_eq!(
+        names,
+        vec![".gitignore", "a.txt", "intent.rs", "untracked.rs"]
+    );
+}
+
+#[tokio::test]
+async fn timed_out_file_listing_is_not_cached() {
+    let t = tempfile::tempdir().expect("fixture");
+    let count = t.path().join("count");
+    let names = FileNames::new(GitConfig {
+        program: script(
+            &t.path().join("git"),
+            &format!(
+                "echo x >> '{0}'\nif [ \"$(wc -l < '{0}')\" -eq 1 ]; then sleep 2; fi\nprintf 'ok.rs\\0'",
+                count.display()
+            ),
+        ),
+        timeout: Duration::from_millis(150),
+        ttl: Duration::from_secs(30),
+        ..GitConfig::default()
+    });
+    let first = names.list(t.path(), &[], &[]).await;
+    assert!(first.truncated && first.names.is_empty());
+    let second = names.list(t.path(), &[], &[]).await;
+    assert!(!second.truncated);
+    assert_eq!(second.names.as_slice(), ["ok.rs".to_string()]);
+}

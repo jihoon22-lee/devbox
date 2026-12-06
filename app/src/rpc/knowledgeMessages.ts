@@ -96,4 +96,8 @@ export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
     title: "검색 설정을 읽지 못해 검색을 껐습니다.",
     action: `config.toml·config.local.toml의 [search] 항목이나 설정 파일 형식을 고친 뒤 ${restart}`,
   },
+  "search.notes_disabled": {
+    title: "노트 설정을 읽지 못해 노트 검색을 껐습니다.",
+    action: `config.toml·config.local.toml의 [notes] 항목이나 설정 파일 형식을 고친 뒤 ${restart}`,
+  },
 };
