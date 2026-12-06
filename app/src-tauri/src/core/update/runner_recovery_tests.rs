@@ -46,7 +46,8 @@ fn absent_directory_is_read_only_and_has_no_recovery_notice() {
         inspect(&path, AppChannel::Prod, |_| panic!("no process query")),
         Ok(Recovery {
             operation: None,
-            outcome: RecoveryOutcome::None
+            outcome: RecoveryOutcome::None,
+            relaunch_visible: None,
         })
     );
     assert!(!path.exists());
@@ -64,7 +65,8 @@ fn failed_installer_or_relaunch_is_durable_until_ack_and_only_owned_files_are_cl
             status,
             Recovery {
                 operation: Some(7),
-                outcome: expected
+                outcome: expected,
+                relaunch_visible: None,
             }
         );
         assert_eq!(
@@ -91,9 +93,43 @@ fn completed_runner_can_relaunch_while_cleanup_waits_for_its_exact_exit() {
         status,
         Recovery {
             operation: None,
-            outcome: RecoveryOutcome::Success
+            outcome: RecoveryOutcome::Success,
+            relaunch_visible: Some(true),
         }
     );
+    assert!(status.should_reveal_on_start());
+    assert!(
+        !Recovery {
+            operation: None,
+            outcome: RecoveryOutcome::Success,
+            relaunch_visible: Some(false),
+        }
+        .should_reveal_on_start()
+    );
+    assert!(
+        Recovery {
+            operation: None,
+            outcome: RecoveryOutcome::Success,
+            relaunch_visible: None,
+        }
+        .should_reveal_on_start()
+    );
+    for outcome in [
+        RecoveryOutcome::None,
+        RecoveryOutcome::InstallFailed,
+        RecoveryOutcome::RelaunchFailed,
+        RecoveryOutcome::UnknownBusy,
+    ] {
+        assert!(
+            !Recovery {
+                operation: None,
+                outcome,
+                relaunch_visible: Some(true),
+            }
+            .should_reveal_on_start(),
+            "{outcome:?}"
+        );
+    }
     assert!(
         !early_busy(root(&manifest), AppChannel::Prod, |process| Ok(
             process == runner()

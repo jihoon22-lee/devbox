@@ -73,7 +73,9 @@ pub const WITHOUT_ENTRY: &str = "Linked code without an entry of its own: the LL
     open-source license.\n\n\
     The installer `devbox-<version>-setup.exe` and the `uninstall.exe` it writes into the install folder are \
     built by Tauri's bundler in `@tauri-apps/cli` 2.12.2 with NSIS 3.11, using NSIS's LZMA compression, \
-    Tauri's default (Devbox sets none). Their script is generated from the bundler's NSIS templates: \
+    Tauri's default (Devbox sets none). Their script is generated from the bundler's NSIS templates with \
+    Devbox's own `NSIS_HOOK_POSTUNINSTALL` hook (`app/src-tauri/nsis/hooks.nsh`, removing the app's HKCU Run \
+    autostart entry on non-update uninstall): \
     tauri-bundler 2.10.2 is Apache-2.0 OR MIT, and its license files name the Cargo-Bundle developers and the \
     Tauri Apps Contributors; the MIT text of the Tauri Apps Contributors is that of the `tauri` crates below. \
     `LicenseRef-NSIS-Modern-UI-2` is the license text of NSIS's Modern UI 2 (Joost Verburg's, below), whose \

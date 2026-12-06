@@ -10,7 +10,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 pub struct Updates(pub Arc<Service>, Mutex<bool>);
 
-pub fn initialize(app: &AppHandle) {
+pub fn initialize(app: &AppHandle) -> bool {
     let root = app
         .path()
         .app_local_data_dir()
@@ -52,8 +52,10 @@ pub fn initialize(app: &AppHandle) {
     // Inspect only owned runner stages before automatic discovery can obscure recovery.
     use super::update_runner::RecoveryOutcome;
     let mut pending_recovery = false;
+    let mut reveal_after_update = false;
     match super::update_runner::inspect(app) {
         Ok(recovery) => {
+            reveal_after_update = recovery.should_reveal_on_start();
             let error = match recovery.outcome {
                 RecoveryOutcome::InstallFailed => Some(UpdateError::InstallFailed),
                 RecoveryOutcome::RelaunchFailed => Some(UpdateError::RelaunchFailed),
@@ -89,6 +91,7 @@ pub fn initialize(app: &AppHandle) {
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
     });
+    reveal_after_update
 }
 #[tauri::command]
 pub fn update_status(

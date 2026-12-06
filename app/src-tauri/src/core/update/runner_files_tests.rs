@@ -43,6 +43,7 @@ pub(crate) fn staged() -> (TempDir, Stage) {
         source,
         binding,
         None,
+        Some(true),
         AppChannel::Prod,
         parent,
         &CancellationToken::new(),
@@ -61,30 +62,32 @@ fn keep_connection_command_targets_the_bound_distro_without_a_window() {
     assert_eq!(command.creation_flags, 0x0800_0000);
 }
 #[test]
-fn manifest_without_keep_distro_still_validates() {
+fn manifest_without_optional_fields_still_validates_and_relaunch_args_honor_visibility() {
+    assert_eq!(INSTALLER_ARGS, &["/S", "/UPDATE"]);
+    assert_eq!(relaunch_args(None), &[] as &[&str]);
+    assert_eq!(relaunch_args(Some(true)), &[] as &[&str]);
+    assert_eq!(relaunch_args(Some(false)), &["--minimized"]);
     let (_temp, stage) = staged();
     let mut value = serde_json::to_value(&stage.manifest).unwrap();
-    // Pins the key name: later versions read `owner.json` files this version wrote.
-    assert!(
-        value
-            .as_object_mut()
-            .unwrap()
-            .remove("keepDistro")
-            .is_some()
-    );
+    // Pins the key names: later versions read `owner.json` files this version wrote.
+    let obj = value.as_object_mut().unwrap();
+    assert!(obj.remove("keepDistro").is_some());
+    assert!(obj.remove("relaunchVisible").is_some());
     let old = serde_json::to_vec(&value).unwrap();
     assert!(!std::str::from_utf8(&old).unwrap().contains("keepDistro"));
+    assert!(!std::str::from_utf8(&old).unwrap().contains("relaunchVisible"));
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(&old).unwrap();
     let manifest = read_manifest(&mut file).unwrap();
     assert_eq!(manifest.keep_distro, None);
+    assert_eq!(manifest.relaunch_visible, None);
     assert_eq!(
         manifest.validate(AppChannel::Prod, &stage.manifest.runner_exe),
         Ok(())
     );
 }
 #[test]
-fn manifest_round_trips_keep_distro() {
+fn manifest_round_trips_keep_distro_and_relaunch_visible() {
     let (temp, exe, source, binding, parent) = inputs();
     let mut stage = Stage::create(
         &temp.path().join("data/updates"),
@@ -92,6 +95,7 @@ fn manifest_round_trips_keep_distro() {
         source,
         binding,
         Some("Ubuntu-24.04".into()),
+        Some(false),
         AppChannel::Prod,
         parent,
         &CancellationToken::new(),
@@ -99,6 +103,7 @@ fn manifest_round_trips_keep_distro() {
     .unwrap();
     let manifest = read_manifest(&mut stage.payload).unwrap();
     assert_eq!(manifest.keep_distro.as_deref(), Some("Ubuntu-24.04"));
+    assert_eq!(manifest.relaunch_visible, Some(false));
     assert_eq!(
         manifest.validate(AppChannel::Prod, &stage.manifest.runner_exe),
         Ok(())
@@ -163,6 +168,7 @@ fn sealed_ready_source_has_an_independent_cursor_and_stage_outlives_original_pro
         second,
         binding,
         None,
+        None,
         AppChannel::Prod,
         parent,
         &CancellationToken::new(),
@@ -211,6 +217,7 @@ fn cancellation_wrong_source_hash_or_identity_never_stages_an_installable_runner
                 &exe,
                 source,
                 binding,
+                None,
                 None,
                 AppChannel::Prod,
                 parent,
@@ -268,6 +275,7 @@ fn root_ownership_channel_and_internal_fixture_mode_are_required() {
             &exe,
             source,
             binding,
+            None,
             None,
             AppChannel::Prod,
             parent,
@@ -356,6 +364,7 @@ fn staged_path_replacement_and_symlink_root_are_rejected_and_preserved() {
             &exe,
             source,
             binding,
+            None,
             None,
             AppChannel::Prod,
             parent,

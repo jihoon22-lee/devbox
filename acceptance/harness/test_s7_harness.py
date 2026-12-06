@@ -6088,9 +6088,10 @@ class A8Window(unittest.TestCase):
 
     def test_ready_must_be_a2s_app_and_its_shown_main_window(self):
         self.assertIsNone(a8_decision.ready_problem(a8_ready(), A8_LAUNCH))
+        self.assertIsNone(a8_decision.ready_problem(a8_ready(title='Devbox'), A8_LAUNCH))
         for change, words in (({'ok': False, 'reason': 'found 0'}, 'no owned main window: found 0'), ({'pid': 32}, 'not A2'),
                               ({'startedUtc': 'other'}, 'not A2'), ({'executable': 'C:\\Devbox\\Devbox.exe'}, 'another executable'),
-                              ({'title': 'Devbox'}, 'no main window'), ({'class': 'Chrome_WidgetWin_1'}, 'no main window'), ({'hwnd': 0}, 'no main window'),
+                              ({'title': 'Other'}, 'no main window'), ({'class': 'Chrome_WidgetWin_1'}, 'no main window'), ({'hwnd': 0}, 'no main window'),
                               ({'state': {'pid': 31, 'visible': False, 'iconic': False}}, 'visible and restored'),
                               ({'state': {'pid': 31, 'visible': True, 'iconic': True}}, 'visible and restored'),
                               ({'trayWindows': 0}, 'WM_CLOSE would quit it'), ({'event': 'expired'}, 'did not answer ready')):
@@ -6503,7 +6504,7 @@ class A8Window(unittest.TestCase):
         for part in ('$_.stdout', '-not $_.purpose', '[string]::Equals([string]$_.executable,$exe', '(Same $_)', '$apps.Count -ne 1'):
             self.assertIn(part, apps)
         main = block[block.index('$main=@('):block.index('$ready=@{')]
-        for part in ("$_.class -ceq 'Tauri Window'", "$_.title -ceq 'devbox'", '$_.visible', '-not $_.iconic', '-not $_.owned', '0x00C00000', '0x00000080'):
+        for part in ("$_.class -ceq 'Tauri Window'", "($_.title -ceq 'Devbox' -or $_.title -ceq 'devbox')", '$_.visible', '-not $_.iconic', '-not $_.owned', '0x00C00000', '0x00000080'):
             self.assertIn(part, main)
         self.assertIn('if ($main.Count -ne 1)', block)
         owned = block[block.index('function Not-Owned'):block.index('function Wait-State')]

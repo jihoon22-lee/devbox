@@ -10,7 +10,7 @@ import { useNotifications } from "./store";
 afterEach(() => {
   cleanup();
   useNotifications.getState().clear();
-  document.title = "devbox";
+  document.title = "Devbox";
 });
 test("attention owns one subscription, reads current cache titles and counts tasks rather than unread", async () => {
   const wire = new ProjectWire();
@@ -23,7 +23,7 @@ test("attention owns one subscription, reads current cache titles and counts tas
   );
   await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
   await act(async () => wire.reply("agents.list", { rev: "1", items: [task("a", "waiting"), task("b", "failed")] }));
-  await waitFor(() => expect(document.title).toBe("(2) devbox"));
+  await waitFor(() => expect(document.title).toBe("(2) Devbox"));
   const sub = wire.sent.find((m) => m.topic === "agents.attention")!;
   expect(wire.sent.filter((m) => m.topic === "agents.attention")).toHaveLength(1);
   await act(async () =>
@@ -40,14 +40,14 @@ test("attention owns one subscription, reads current cache titles and counts tas
     target: { to: "/agents", search: { id: "a", view: "list" } },
   });
   act(() => useNotifications.getState().markAllRead());
-  expect(document.title).toBe("(2) devbox");
+  expect(document.title).toBe("(2) Devbox");
   view.rerender(
     <RpcProvider client={wire.client}>
       <AgentDataProvider>{null}</AgentDataProvider>
     </RpcProvider>,
   );
   expect(wire.sent).toContainEqual({ type: "unsubscribe", subId: sub.id });
-  expect(document.title).toBe("devbox");
+  expect(document.title).toBe("Devbox");
 });
 test("badge fallback deduplicates equal values", () => {
   const setter = vi.spyOn(document, "title", "set");
@@ -55,7 +55,7 @@ test("badge fallback deduplicates equal values", () => {
   nativeBadge(5, 10);
   nativeBadge(0, 10);
   expect(setter).toHaveBeenCalledTimes(2);
-  expect(document.title).toBe("devbox");
+  expect(document.title).toBe("Devbox");
 });
 
 test("incomplete note rename links its one notice to the rename report", async () => {

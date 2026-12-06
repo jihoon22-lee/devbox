@@ -20,7 +20,7 @@ beforeEach(() => {
   mocks.invoke.mockReset();
   mocks.listen.mockReset();
   mocks.invoke.mockResolvedValue(undefined);
-  document.title = "devbox";
+  document.title = "Devbox";
 });
 afterEach(() => {
   delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
@@ -33,7 +33,7 @@ test("browser uses the title fallback without IPC", async () => {
   await nativeAttention({ id: "a1", title: "입력 대기", body: "확인", visible: true });
   const stop = subscribeNativeNavigation(vi.fn());
   stop();
-  expect(document.title).toBe("(2) devbox");
+  expect(document.title).toBe("(2) Devbox");
   expect(mocks.invoke).not.toHaveBeenCalled();
   expect(mocks.listen).not.toHaveBeenCalled();
 });

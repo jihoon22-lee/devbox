@@ -92,8 +92,8 @@ def ready_problem(ready, launch):
         return "the agent's app is not A2's launch (PID or start time differ)"
     if str(ready.get('executable') or '').lower() != str(launch.get('executable') or '-').lower():
         return "the agent's app runs another executable than A2's launch"
-    if type(ready.get('hwnd')) is not int or ready['hwnd'] <= 0 or ready.get('class') != 'Tauri Window' or ready.get('title') != 'devbox':
-        return 'the agent named no main window (Tauri Window, devbox)'
+    if type(ready.get('hwnd')) is not int or ready['hwnd'] <= 0 or ready.get('class') != 'Tauri Window' or ready.get('title') not in ('Devbox', 'devbox'):
+        return 'the agent named no main window (Tauri Window, Devbox/devbox)'
     state = ready.get('state') or {}
     if state.get('pid') != ready['pid'] or state.get('visible') is not True or state.get('iconic') is not False:
         return 'the main window is not visible and restored as A2 left it'

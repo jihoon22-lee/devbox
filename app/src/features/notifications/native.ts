@@ -33,7 +33,7 @@ export function nativeBadge(attention: number, open: number) {
   if ("__TAURI_INTERNALS__" in window) {
     if (mainHost()) void invoke("set_badge", { attention, open }).catch(report);
   } else {
-    const title = attention ? `(${attention}) devbox` : "devbox";
+    const title = attention ? `(${attention}) Devbox` : "Devbox";
     if (document.title !== title) document.title = title;
   }
 }

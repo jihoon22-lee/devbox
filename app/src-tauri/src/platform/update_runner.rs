@@ -142,6 +142,7 @@ pub async fn prepare(
     app: &AppHandle,
     binding: Binding,
     keep_distro: Option<String>,
+    relaunch_visible: Option<bool>,
     source: SealedSource,
     cancel: CancellationToken,
 ) -> std::result::Result<Prepared, PrepareFailure> {
@@ -160,7 +161,14 @@ pub async fn prepare(
     let _cancel_on_drop = CancelOnDrop(stop.clone());
     let work_stop = stop.clone();
     let mut task = tokio::task::spawn_blocking(move || {
-        prepare_blocking(root, binding, keep_distro, source, work_stop)
+        prepare_blocking(
+            root,
+            binding,
+            keep_distro,
+            relaunch_visible,
+            source,
+            work_stop,
+        )
     });
     let (result, timed_out) = tokio::select! {
         result = &mut task => (result, false),
@@ -189,6 +197,7 @@ fn prepare_blocking(
     root: PathBuf,
     binding: Binding,
     keep_distro: Option<String>,
+    relaunch_visible: Option<bool>,
     source: SealedSource,
     cancel: CancellationToken,
 ) -> std::result::Result<Prepared, PrepareFailure> {
@@ -201,6 +210,7 @@ fn prepare_blocking(
         source,
         binding,
         keep_distro,
+        relaunch_visible,
         CHANNEL,
         parent,
         &cancel,

@@ -23,6 +23,15 @@ pub enum RecoveryOutcome {
 pub struct Recovery {
     pub operation: Option<u64>,
     pub outcome: RecoveryOutcome,
+    pub relaunch_visible: Option<bool>,
+}
+impl Recovery {
+    /// Interactive updates should reopen the main window even if launched by an older runner
+    /// that passed `--minimized`. Only an explicitly hidden pre-update window stays minimized.
+    #[cfg(any(windows, test))]
+    pub fn should_reveal_on_start(&self) -> bool {
+        self.outcome == RecoveryOutcome::Success && self.relaunch_visible != Some(false)
+    }
 }
 struct Entry {
     path: PathBuf,
@@ -152,6 +161,7 @@ fn classify(
         return Ok(Recovery {
             operation: None,
             outcome: RecoveryOutcome::UnknownBusy,
+            relaunch_visible: None,
         });
     }
     let outcome = match entry.record.outcome {
@@ -165,6 +175,9 @@ fn classify(
     Ok(Recovery {
         operation: (!runner_live).then_some(entry.manifest.binding.operation),
         outcome,
+        relaunch_visible: (outcome == RecoveryOutcome::Success)
+            .then_some(entry.manifest.relaunch_visible)
+            .flatten(),
     })
 }
 pub fn inspect(
@@ -175,6 +188,7 @@ pub fn inspect(
     let mut recovery = Recovery {
         operation: None,
         outcome: RecoveryOutcome::None,
+        relaunch_visible: None,
     };
     for entry in entries(root, channel)? {
         let next = classify(&entry, &mut live)?;

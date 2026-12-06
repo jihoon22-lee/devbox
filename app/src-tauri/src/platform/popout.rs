@@ -23,7 +23,7 @@ pub async fn popout_create(
             let window = match ui.get_webview_window(&label) {
                 Some(window) => window,
                 None => WebviewWindowBuilder::new(&ui, &label, WebviewUrl::App(path.into()))
-                    .title("devbox")
+                    .title("Devbox")
                     .inner_size(1000.0, 700.0)
                     .min_inner_size(480.0, 320.0)
                     .build()?,

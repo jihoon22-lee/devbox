@@ -48,6 +48,9 @@ pub fn update_install_confirm(
             .inner()
             .0
             .begin_install(generation, confirmation_id, native, epoch, quit.epoch())?;
+    let relaunch_visible = Some(
+        window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false),
+    );
     let snapshot = state.inner().0.snapshot();
     drop(quit);
     let service = state.inner().0.clone();
@@ -84,8 +87,14 @@ pub fn update_install_confirm(
             .ok()
             .filter(|name| valid_keep_distro(name))
             .map(str::to_owned);
-        let preparation =
-            update_runner::prepare(&app, binding, keep_distro, source, work.token.clone());
+        let preparation = update_runner::prepare(
+            &app,
+            binding,
+            keep_distro,
+            relaunch_visible,
+            source,
+            work.token.clone(),
+        );
         tokio::pin!(preparation);
         let result = tokio::select! {
             result = &mut preparation => result,
