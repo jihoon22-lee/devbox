@@ -24,13 +24,37 @@ export function LspStatus({ projectId, language }: { projectId: string; language
   const [refresh, setRefresh] = useState(0);
   const visible = usePageVisible();
   const wasHidden = useRef(false);
+  const scopeRef = useRef({ projectId, language, mounted: true });
+  scopeRef.current.projectId = projectId;
+  scopeRef.current.language = language;
+  const lastProject = useRef(projectId);
+  const lastLanguage = useRef(language);
   useEffect(() => {
+    scopeRef.current.mounted = true;
+    return () => {
+      scopeRef.current.mounted = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (lastLanguage.current === language) return;
+    lastLanguage.current = language;
+    setError(undefined);
+    setTerminal(undefined);
+  }, [language]);
+  useEffect(() => {
+    const projectChanged = lastProject.current !== projectId;
+    lastProject.current = projectId;
+    if (projectChanged) {
+      setData(undefined);
+      setError(undefined);
+      setTerminal(undefined);
+    }
     // A hidden window stops asking and keeps what it showed; shown again, it asks at once.
     if (!visible) {
       wasHidden.current = true;
       return;
     }
-    if (!wasHidden.current) setData(undefined);
+    if (!wasHidden.current && !projectChanged) setData(undefined);
     wasHidden.current = false;
     if (!client || state !== "ready") return;
     let live = true,
@@ -39,7 +63,10 @@ export function LspStatus({ projectId, language }: { projectId: string; language
       const request = ++requested;
       try {
         const value = await client.call("lsp.servers", { projectId });
-        if (live && requested === request) setData(value);
+        if (live && requested === request) {
+          setData(value);
+          setError(undefined);
+        }
       } catch {
         if (live && requested === request) setError("언어 서버 상태를 불러오지 못했습니다.");
       }
@@ -54,20 +81,30 @@ export function LspStatus({ projectId, language }: { projectId: string; language
   const item = data?.items.find((entry) => entry.language === language);
   const action = async (install: boolean) => {
     if (!item || busy) return;
+    const targetProject = projectId;
+    const targetLanguage = language;
+    const stillActive = () =>
+      scopeRef.current.mounted &&
+      scopeRef.current.projectId === targetProject &&
+      scopeRef.current.language === targetLanguage;
     setBusy(true);
     setError(undefined);
     try {
       if (install && item.install) {
         const installed = await client.call("lsp.install", { projectId, language, expectedCommand: item.install });
-        setTerminal(installed.terminalId);
+        if (stillActive()) setTerminal(installed.terminalId);
       } else if (!install) await client.call("lsp.restart", { projectId, language });
-      setRefresh((n) => n + 1);
+      if (stillActive()) setRefresh((n) => n + 1);
     } catch {
-      setError(
-        install ? "설치 터미널을 열지 못했습니다. 상태를 새로 확인해 주세요." : "언어 서버를 다시 시작하지 못했습니다.",
-      );
+      if (stillActive()) {
+        setError(
+          install
+            ? "설치 터미널을 열지 못했습니다. 상태를 새로 확인해 주세요."
+            : "언어 서버를 다시 시작하지 못했습니다.",
+        );
+      }
     } finally {
-      setBusy(false);
+      if (scopeRef.current.mounted) setBusy(false);
     }
   };
   return (

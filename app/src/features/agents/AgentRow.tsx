@@ -1,10 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Methods } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
 import { useRpcMutation } from "../../rpc/query";
+import { usePageVisible } from "../../shell/visibility";
 import { Button } from "../../ui";
-import { AGENT_KEYS } from "./AgentData";
+import { agentTaskKeys } from "./AgentData";
 import { AgentStateMark } from "./AgentStateMark";
 import s from "./Agents.module.css";
 import { ConversationRecovery } from "./ConversationRecovery";
@@ -19,6 +20,19 @@ function age(createdMs: number, now: number) {
     : seconds < 3600
       ? relative.format(-Math.floor(seconds / 60), "minute")
       : relative.format(-Math.floor(seconds / 3600), "hour");
+}
+function TaskAge({ createdMs, baseNow }: { createdMs: number; baseNow: number }) {
+  const visible = usePageVisible();
+  const [clock, setClock] = useState(Date.now);
+  const effectiveNow = Math.max(baseNow, clock);
+  const recent = effectiveNow - createdMs < 60_000;
+  useEffect(() => {
+    if (!visible) return;
+    setClock(Date.now());
+    const timer = setInterval(() => setClock(Date.now()), recent ? 1000 : 60_000);
+    return () => clearInterval(timer);
+  }, [visible, recent]);
+  return <span className={s.muted}>{age(createdMs, effectiveNow)}</span>;
 }
 export function AgentRow({
   task,
@@ -54,7 +68,7 @@ export function AgentRow({
     try {
       const updated = await resume.mutateAsync({ id: task.id });
       qc.setQueryData(["agents.get", { id: task.id }], updated);
-      for (const queryKey of AGENT_KEYS) void qc.invalidateQueries({ queryKey }).catch(() => {});
+      for (const queryKey of agentTaskKeys(task.id)) void qc.invalidateQueries({ queryKey }).catch(() => {});
     } catch {
       /* Typed error is shown in this row. */
     } finally {
@@ -78,7 +92,7 @@ export function AgentRow({
       >
         <span className={s.title}>
           <strong>{task.title}</strong>
-          <span className={s.muted}>{age(task.createdMs, now)}</span>
+          <TaskAge createdMs={task.createdMs} baseNow={now} />
         </span>
         <span className={s.muted}>
           {projectName} · {toolName}

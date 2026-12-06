@@ -125,7 +125,9 @@ function ProjectProblems({ projectId, onOpenCode }: { projectId: string; onOpenC
                       source: { kind: "run", runId },
                     },
                     editor === "source" ? "vscode" : editor,
-                  ).catch(() => setError(OPEN_FAILED));
+                  ).catch(() => {
+                    if (request.current === own) setError(OPEN_FAILED);
+                  });
                 }}
               >
                 {problem.file}:{problem.line}

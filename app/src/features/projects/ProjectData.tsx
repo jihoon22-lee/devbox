@@ -1,7 +1,8 @@
 import { type QueryClient, skipToken, useQuery } from "@tanstack/react-query";
-import { createContext, type ReactNode, useContext } from "react";
+import { createContext, type ReactNode, useContext, useEffect } from "react";
 import type { Methods } from "../../rpc/gen/rpc";
 import { compareRev, useRpcQuery, useTopicInvalidation } from "../../rpc/query";
+import { useCurrentProject } from "./store";
 export const PROJECT_KEYS = [["projects.list", {}], ["projects.summary", {}], ["projects.config"]] as const;
 const REMOVED_KEY = ["projects.removed"];
 type RemovedProjects = Record<string, string>;
@@ -36,6 +37,13 @@ export function useProjectList(enabled = true) {
 export function ProjectDataProvider({ children }: { children: ReactNode }) {
   const list = useProjectList();
   useTopicInvalidation("projects.changed", PROJECT_KEYS);
+  useEffect(() => {
+    if (!list.data || list.isFetching || list.isError) return;
+    const currentId = useCurrentProject.getState().id;
+    if (currentId && !list.data.items.some((project) => project.id === currentId)) {
+      useCurrentProject.getState().set(undefined);
+    }
+  }, [list.data, list.isFetching, list.isError]);
   return <Context.Provider value={list}>{children}</Context.Provider>;
 }
 export function ProjectDataBoundary({ children }: { children: ReactNode }) {

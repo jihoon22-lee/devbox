@@ -6,6 +6,7 @@ import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Banner, Button, ConfirmDialog, Dialog } from "../../ui";
 import { useDocuments } from "../documents/store";
 import { validCodeKey } from "./editor/location";
+import { invalidateProjectTrees, projectIdFromRoot } from "./session";
 import s from "./source.module.css";
 import { useSource } from "./store";
 export type FileOperation = { kind: "create" | "rename" | "delete"; key: DocKey };
@@ -36,7 +37,7 @@ function DeleteDialog({ docKey, onClose }: { docKey: DocKey; onClose(): void }) 
           { key: query.data.key, expect: query.data.rev },
           {
             onSuccess: () => {
-              void cache.invalidateQueries({ queryKey: ["files.tree"] });
+              void invalidateProjectTrees(cache, [projectIdFromRoot(docKey.root)]);
               onClose();
             },
           },
@@ -80,7 +81,7 @@ function NameDialog({ operation, onClose }: { operation: FileOperation; onClose(
         const doc = useDocuments.getState().find(operation.key);
         await rename.mutateAsync({ key: operation.key, to: key, leaseId: doc?.leaseId ?? null });
       }
-      void cache.invalidateQueries({ queryKey: ["files.tree"] });
+      void invalidateProjectTrees(cache, [projectIdFromRoot(operation.key.root)]);
       onClose();
     } catch {
       /* The mutation retains its typed error and idempotent retry identity. */

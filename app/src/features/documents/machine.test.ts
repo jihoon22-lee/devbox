@@ -454,3 +454,23 @@ test("conflict_whose_disk_equals_the_buffer_resolves_clean", () => {
   expect(same.doc).toMatchObject({ state: "Clean", diskRev: d2, text: "mine" });
   expect(drops(same.effects)).toEqual([{ type: "journalDrop", key, uptoSeq: 1, leaseId: "L1" }]);
 });
+
+test("stale lease events do not clobber a newer lease and reconnect while Saving reclaims", () => {
+  const dirty = run(clean(), { type: "edit", text: "v1" }).doc;
+  // Reclaim to L2; stale L1 events must be ignored.
+  const reclaimed = run(dirty, { type: "reconnected" }, { type: "claimed", claimed: claimed({ leaseId: "L2" }) }).doc;
+  expect(reclaimed.leaseId).toBe("L2");
+  expect(run(reclaimed, { type: "leaseLost", reason: "expired", leaseId: "L1" }).doc.leaseId).toBe("L2");
+  expect(
+    run(reclaimed, { type: "journalFailed", seq: 1, code: "documents.lease_lost", leaseId: "L1" }).doc.leaseId,
+  ).toBe("L2");
+  const saving = run(reclaimed, { type: "save" }).doc;
+  expect(saving.state).toBe("Saving");
+  expect(run(saving, { type: "saveOk", rev: diskRev("d9"), leaseId: "L1" }).doc.state).toBe("Saving");
+  expect(run(saving, { type: "saveFailed", code: "documents.lease_lost", leaseId: "L1" }).doc.state).toBe("Saving");
+  // Reconnect while Saving drops dead lease, saves offline draft, and reclaims.
+  const back = run(saving, { type: "reconnected" });
+  expect(back.doc).toMatchObject({ state: "Dirty", leaseId: undefined, retry: true });
+  expect(back.effects).toContainEqual({ type: "offlineJournal", key, seq: 1, baseRev: d1, text: "v1" });
+  expect(back.effects).toContainEqual({ type: "claim", key, policy: note, take: false });
+});

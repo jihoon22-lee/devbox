@@ -80,3 +80,33 @@ test("incomplete note rename links its one notice to the rename report", async (
     target: { to: "/notes", search: { rename: "abc123" } },
   });
 });
+
+test("catches up missed agent attention items from agents.list once without duplicating", async () => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentDataProvider>
+        <AttentionBridge />
+      </AgentDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("agents.list", {
+      rev: "1",
+      items: [{ ...task("a", "waiting"), attention: { message: "approve command", atMs: 1234 } }],
+    }),
+  );
+  await waitFor(() =>
+    expect(useNotifications.getState().items).toEqual([
+      expect.objectContaining({
+        key: "agent:a",
+        title: "작업 a · 입력 대기",
+        body: "claude — approve command",
+      }),
+    ]),
+  );
+  // Clearing notifications must not immediately re-push the same attention timestamp.
+  act(() => useNotifications.getState().clear());
+  expect(useNotifications.getState().items).toHaveLength(0);
+});

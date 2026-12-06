@@ -218,3 +218,14 @@ test("a suggestion whose id is not listed saves with the suggestion's id", async
   await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
   expect((wire.request("runtime.define").params as DefineRun).def.id).toBe("test");
 });
+test("failed creation unlocks id and kind fields so the user can fix and retry", async () => {
+  const wire = await openSuggestion("other");
+  await userEvent.click(screen.getByRole("button", { name: "저장" }));
+  await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
+  const req = wire.request("runtime.define");
+  await act(async () => wire.deliver({ type: "response", id: req.id, error: { code: "internal" } }));
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "작업 이름 (식별자)" })).not.toHaveAttribute("readonly"),
+  );
+  expect(screen.getByRole("combobox", { name: "종류" })).not.toBeDisabled();
+});

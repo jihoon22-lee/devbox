@@ -23,7 +23,7 @@ export function NotificationCenter() {
   const [open, setOpen] = useState(false);
   const { items, unread, markRead, markAllRead, clear } = useNotifications();
   const navigate = useNavigate();
-  const now = useVisibleClock();
+  const now = useVisibleClock(open ? 60_000 : false);
   const tasks = useAgentSummary()?.tasks;
   const missing = new Set(tasks?.filter((t) => t.reason === "claude_conversation_missing").map((t) => t.id));
   return (

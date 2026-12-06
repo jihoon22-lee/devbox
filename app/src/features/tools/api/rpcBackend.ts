@@ -7,7 +7,9 @@ import { SendFailure } from "./backend";
 import { SendCollector } from "./sendEvents";
 
 const failure = (error: unknown) =>
-  error instanceof RpcError ? new SendFailure(error.code, error.detail) : new SendFailure("internal");
+  error instanceof RpcError
+    ? new SendFailure(error.code, error.detail, error.diagnosticId)
+    : new SendFailure("internal");
 
 async function rpc<T>(run: () => Promise<T>): Promise<T> {
   try {

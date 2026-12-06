@@ -287,3 +287,27 @@ test("hides_add_project_when_projects_exist", async () => {
   expect(screen.getByText("프로젝트를 선택하세요")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "프로젝트 추가" })).not.toBeInTheDocument();
 });
+test("stale external run openFileLocation failure is ignored after a newer click", async () => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <ProblemsPanel />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("observe.problems")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("observe.problems", { rev: "1", items: [problem], nextCursor: null, truncated: false }),
+  );
+  let rejectFirst!: (err: unknown) => void;
+  vi.mocked(openFileLocation)
+    .mockImplementationOnce(() => new Promise((_, reject) => (rejectFirst = reject)))
+    .mockResolvedValueOnce(undefined);
+  const link = await screen.findByRole("link", { name: "src/x.rs:10:4" });
+  fireEvent.click(link);
+  fireEvent.click(link);
+  await act(async () => {
+    rejectFirst(new Error("stale"));
+    await Promise.resolve();
+  });
+  expect(screen.queryByText("파일을 열지 못했습니다. 원본 파일과 외부 편집기 설치를 확인하세요.")).toBeNull();
+});

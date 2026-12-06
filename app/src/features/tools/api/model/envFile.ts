@@ -57,30 +57,41 @@ const literalSecret = (variable: EnvVariable) =>
   !isExactVariableReference(variable.value) &&
   (variable.secret === true || isSensitiveName(variable.name) || looksLikeSecret(variable.value));
 
-export function serializeEnvFile(file: EnvFile): { text: string; cleared: string[] } {
+export function serializeEnvFile(file: EnvFile): { text: string; cleared: string[]; clearedIndices: number[] } {
+  if (!file.name.trim() || file.variables.length > MAX_VARIABLES) invalid();
   const cleared: string[] = [];
-  const variables = file.variables.map((variable) => {
+  const clearedIndices: number[] = [];
+  const variables = file.variables.map((variable, index) => {
     if (!NAME.test(variable.name)) invalid();
     const off = variable.enabled === false ? { enabled: false as const } : {};
     if (literalSecret(variable)) {
       cleared.push(variable.name);
+      clearedIndices.push(index);
       return { name: variable.name, value: "", secret: true, ...off };
     }
     return variable.secret
       ? { name: variable.name, value: variable.value, secret: true, ...off }
       : { name: variable.name, value: variable.value, ...off };
   });
-  return { text: `${JSON.stringify({ version: 1, name: file.name, variables }, null, 2)}\n`, cleared };
+  return { text: `${JSON.stringify({ version: 1, name: file.name, variables }, null, 2)}\n`, cleared, clearedIndices };
 }
 
-/** The ids of rows a save wrote as secrets (cleared by name) join the draft's secret ids, once each. */
+/** The ids of rows a save wrote as secrets join the draft's secret ids, once each. */
 export function markClearedSecrets(
   secretIds: string[],
   rows: { id: string; name: string }[],
   cleared: string[],
+  clearedIndices?: number[],
 ): string[] {
   const ids = new Set(secretIds);
-  for (const row of rows) if (cleared.includes(row.name)) ids.add(row.id);
+  if (clearedIndices) {
+    for (const index of clearedIndices) {
+      const row = rows[index];
+      if (row) ids.add(row.id);
+    }
+  } else {
+    for (const row of rows) if (cleared.includes(row.name)) ids.add(row.id);
+  }
   return [...ids];
 }
 

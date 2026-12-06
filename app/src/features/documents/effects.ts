@@ -140,7 +140,7 @@ export function createEffectRunner(deps: EffectDeps) {
             expect: e.expect,
             text: e.text,
           });
-          dispatch(id, { type: "saveOk", rev });
+          dispatch(id, { type: "saveOk", rev, leaseId: e.leaseId });
           // A subscriber cannot turn an acknowledged disk write into saveFailed.
           try {
             deps.saved?.({ id, leaseId: e.leaseId, seq: e.seq, text: e.text });
@@ -150,7 +150,7 @@ export function createEffectRunner(deps: EffectDeps) {
         } catch (error) {
           const code = codeOf(error);
           const rev = code === "documents.conflict" ? revOf(error) : undefined;
-          dispatch(id, { type: "saveFailed", code, rev, reason: reasonOf(error) });
+          dispatch(id, { type: "saveFailed", code, rev, reason: reasonOf(error), leaseId: e.leaseId });
         }
         return;
       case "journal":
@@ -159,7 +159,13 @@ export function createEffectRunner(deps: EffectDeps) {
           await client.call("documents.journal", { leaseId, seq, baseRev, text });
           dispatch(id, { type: "journalOk", seq: e.seq });
         } catch (error) {
-          dispatch(id, { type: "journalFailed", seq: e.seq, code: codeOf(error), reason: reasonOf(error) });
+          dispatch(id, {
+            type: "journalFailed",
+            seq: e.seq,
+            code: codeOf(error),
+            reason: reasonOf(error),
+            leaseId: e.leaseId,
+          });
         }
         return;
       case "journalRead":

@@ -90,8 +90,8 @@ test("cold native run target selects its exact task when preflight produced no r
   wire.runs = [];
   wire.defs = [serviceDefinition, { ...serviceDefinition, def: { ...serviceDefinition.def, id: "검사/test" } }];
   let deliver!: (event: { payload: unknown }) => void;
-  mocks.listen.mockImplementation(async (_name, callback) => {
-    deliver = callback;
+  mocks.listen.mockImplementation(async (name, callback) => {
+    if (name === "devbox://navigate") deliver = callback;
     return vi.fn();
   });
   const search = { projectId: "프로젝트/1", task: "검사/test" };

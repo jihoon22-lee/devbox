@@ -8,7 +8,7 @@ import { AddProjectAction, useNoRegisteredProjects } from "../projects/AddProjec
 import { isRegisteredProject, ProjectDataBoundary, useProjectData } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
 import { useProjectTrust } from "../projects/useProjectTrust";
-import { AGENT_KEYS } from "./AgentData";
+import { agentTaskKeys } from "./AgentData";
 import s from "./Agents.module.css";
 import { BranchNameField, useBranchName } from "./BranchName";
 import { rememberedProfile, rememberProfile } from "./lastProfile";
@@ -112,7 +112,7 @@ function NewTaskForm({ open, onOpenChange, onCreated }: Props) {
       // A mutation result has no list revision. Cache only its own detail, then
       // refresh the authoritative list without treating refresh failure as create failure.
       qc.setQueryData(["agents.get", { id: result.id }], result);
-      for (const queryKey of AGENT_KEYS) void qc.invalidateQueries({ queryKey }).catch(() => {});
+      for (const queryKey of agentTaskKeys(result.id)) void qc.invalidateQueries({ queryKey }).catch(() => {});
       onCreated(result.id);
       onOpenChange(false);
     } catch {

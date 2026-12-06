@@ -26,7 +26,22 @@ export class RpcError extends Error {
   }
 }
 type Pending = { resolve: (v: unknown) => void; reject: (e: RpcError) => void; cleanup?: () => void; subKey?: number };
-type Sub = { topic: string; onEvent: (rev: string, payload: unknown) => void; onResync: () => void; subId?: number };
+type Sub = {
+  topic: string;
+  onEvent: (rev: string, payload: unknown) => void;
+  onResync: () => void;
+  subId?: number;
+  retryTimer?: ReturnType<typeof setTimeout>;
+  retryAttempt?: number;
+  failed?: boolean;
+};
+const PERMANENT_SUBSCRIBE_ERRORS: ReadonlySet<string> = new Set([
+  "method_not_found",
+  "not_found",
+  "invalid_params",
+  "unauthorized",
+  "forbidden",
+]);
 function notify(cb: () => void): void {
   try {
     cb();
@@ -202,6 +217,8 @@ export class RpcClient {
     return () => {
       const sub = this.subs.get(key);
       if (!sub) return;
+      if (sub.retryTimer !== undefined) clearTimeout(sub.retryTimer);
+      sub.retryTimer = undefined;
       this.subs.delete(key);
       if (sub.subId !== undefined) {
         this.bySubId.delete(sub.subId);
@@ -220,10 +237,26 @@ export class RpcClient {
   private sendSubscribe(key: number): void {
     const sub = this.subs.get(key);
     if (!sub || !this.welcomed || sub.subId !== undefined) return;
+    if (sub.retryTimer !== undefined) {
+      clearTimeout(sub.retryTimer);
+      sub.retryTimer = undefined;
+    }
     for (const p of this.pending.values()) if (p.subKey === key) return;
     const id = this.allocateId();
     this.pending.set(id, { resolve: () => {}, reject: () => {}, subKey: key });
     this.send({ type: "subscribe", id, topic: sub.topic });
+  }
+  private scheduleSubscribeRetry(key: number): void {
+    const sub = this.subs.get(key);
+    if (!sub || !this.welcomed || sub.subId !== undefined || sub.retryTimer !== undefined) return;
+    const attempt = sub.retryAttempt ?? 0;
+    sub.retryAttempt = attempt + 1;
+    sub.failed = true;
+    const delay = Math.min(200 * 2 ** Math.min(attempt, 5), 5000);
+    sub.retryTimer = setTimeout(() => {
+      sub.retryTimer = undefined;
+      if (this.running && this.welcomed) this.sendSubscribe(key);
+    }, delay);
   }
   private send(msg: unknown): void {
     try {
@@ -269,7 +302,13 @@ export class RpcClient {
     this.streams.reset();
     for (const id of this.pending.keys()) this.take(id)?.reject(new RpcError("connection_lost"));
     this.bySubId.clear();
-    for (const sub of this.subs.values()) sub.subId = undefined;
+    for (const sub of this.subs.values()) {
+      sub.subId = undefined;
+      if (sub.retryTimer !== undefined) clearTimeout(sub.retryTimer);
+      sub.retryTimer = undefined;
+      sub.retryAttempt = 0;
+      sub.failed = false;
+    }
     if (this.state !== "versionMismatch") this.setState(this.everReady ? "reconnecting" : "connecting");
   }
   private clearWelcomeTimer(): void {
@@ -357,8 +396,12 @@ export class RpcClient {
           return;
         }
         this.take(msg.id);
-        if (msg.error) p.reject(new RpcError(msg.error.code, msg.error.detail, msg.diagnosticId));
-        else p.resolve(msg.result);
+        if (msg.error) {
+          p.reject(new RpcError(msg.error.code, msg.error.detail, msg.diagnosticId));
+          if (p.subKey !== undefined && !PERMANENT_SUBSCRIBE_ERRORS.has(msg.error.code)) {
+            this.scheduleSubscribeRetry(p.subKey);
+          }
+        } else p.resolve(msg.result);
         this.finishRegistration();
         return;
       }
@@ -371,8 +414,16 @@ export class RpcClient {
         this.take(msg.id);
         const sub = this.subs.get(p.subKey);
         if (sub) {
+          if (sub.retryTimer !== undefined) {
+            clearTimeout(sub.retryTimer);
+            sub.retryTimer = undefined;
+          }
+          const recovered = sub.failed === true;
+          sub.retryAttempt = 0;
+          sub.failed = false;
           sub.subId = msg.subId;
           this.bySubId.set(msg.subId, p.subKey);
+          if (recovered && !this.restoring && this.welcomed) notify(sub.onResync);
         } else this.send({ type: "unsubscribe", subId: msg.subId });
         this.finishRegistration();
         return;
