@@ -28,8 +28,11 @@ test("new daemon identity resets subscriptions and queries while retaining proje
     .getByRole("dialog", { name: "프로젝트", exact: true })
     .getByRole("button", { name: "프로젝트 추가", exact: true })
     .click();
-  await page.getByRole("dialog", { name: "프로젝트 추가", exact: true }).getByRole("button", { name: /alpha/ }).click();
-  await expect(page.getByRole("dialog", { name: "프로젝트 추가", exact: true })).toBeHidden();
+  const addDialog = page.getByRole("dialog", { name: "프로젝트 추가", exact: true });
+  await addDialog.getByRole("button", { name: /alpha/ }).click();
+  await expect(addDialog.getByRole("button", { name: /alpha.*추가됨/ })).toBeDisabled();
+  await addDialog.getByRole("button", { name: "닫기", exact: true }).click();
+  await expect(addDialog).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "프로젝트 전환" })).toHaveText(/alpha/);
   await page.keyboard.press("Control+Shift+O");

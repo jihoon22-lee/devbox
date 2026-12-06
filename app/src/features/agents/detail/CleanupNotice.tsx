@@ -5,6 +5,8 @@ import type { ErrorCode } from "../../../rpc/client";
 import { RPC_ERROR_CODES } from "../../../rpc/gen/rpc";
 import type { Message } from "../../../rpc/messages";
 import { Button } from "../../../ui";
+import { useCurrentProject } from "../../projects/store";
+import { openSettings } from "../../settings/open";
 import s from "./Detail.module.css";
 
 const KNOWN: readonly string[] = RPC_ERROR_CODES;
@@ -33,7 +35,15 @@ function messageOf(raw: string): Message {
 }
 
 /** What a closed task left behind and why, with the stored text one [자세히] away. */
-export function CleanupNotice({ error }: { error: string }) {
+export function CleanupNotice({
+  error,
+  projectId,
+  popout = false,
+}: {
+  error: string;
+  projectId?: string;
+  popout?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const message = messageOf(error);
   return (
@@ -41,6 +51,17 @@ export function CleanupNotice({ error }: { error: string }) {
       <p role="alert">
         정리하지 못한 항목이 있습니다. {message.title} {message.action}
       </p>
+      {projectId && !popout && (
+        <Button
+          size="sm"
+          onClick={() => {
+            useCurrentProject.getState().set(projectId);
+            openSettings("agents");
+          }}
+        >
+          정리 후보 보기
+        </Button>
+      )}
       <Button size="sm" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         자세히
       </Button>

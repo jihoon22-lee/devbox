@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ProjectWire } from "../projects/test-wire";
+import { runFixture } from "../runs/test-wire";
 import { AgentRow } from "./AgentRow";
 import { AgentStateMark } from "./AgentStateMark";
 import { AgentHeader } from "./detail/AgentHeader";
@@ -256,4 +257,32 @@ test("unknown token usage stays hidden even when the record is truncated", async
   );
   await waitFor(() => expect(wire.client.state).toBe("ready"));
   expect(screen.queryByText(/토큰/)).toBeNull();
+});
+
+test("row renders line diff counts, commit ahead count, and latest test status badge", async () => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentRow
+        task={task("m")}
+        selected={false}
+        projectName="devbox"
+        toolName="Claude Code"
+        now={1000}
+        stats={{ id: "m", changedFiles: 3, added: 18, removed: 4, ahead: 2, behind: 0 }}
+        latestTest={{
+          ...runFixture,
+          kind: "agentTest",
+          agentId: "m",
+          state: "exited",
+          exit: { attemptId: "att-1", code: 0, endedMs: 2000, by: "wrapper" },
+        }}
+        onSelect={() => {}}
+      />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  expect(screen.getByText("+18 −4")).toBeInTheDocument();
+  expect(screen.getByText("커밋 2")).toBeInTheDocument();
+  expect(screen.getByText("테스트 통과")).toBeInTheDocument();
 });

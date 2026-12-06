@@ -135,3 +135,48 @@ test("the failure log is held while the agent waits for a choice in its terminal
   view.rerender(node("running"));
   expect(screen.getByRole("button", { name: "에이전트에게 실패 로그 보내기" })).toBeEnabled();
 });
+
+test("persisted agent test runs restore latest run and allow switching history", async () => {
+  const wire = new ProjectWire({ trustNotRequired: true });
+  render(
+    <RpcProvider client={wire.client}>
+      <TooltipProvider>
+        <RunTab task={task("a1", "running")} />
+      </TooltipProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("runtime.runs")).toHaveLength(1));
+  expect(wire.request("runtime.runs").params).toEqual({ projectId: "a", agentId: "a1", limit: 20 });
+  await act(async () => {
+    wire.reply("projects.config", { config: { agent: { test: "true" } }, error: null });
+    wire.reply("runtime.runs", {
+      rev: "1",
+      items: [
+        {
+          ...runFixture,
+          id: "run-2",
+          kind: "agentTest",
+          agentId: "a1",
+          state: "exited",
+          exit: { code: 0 },
+          startedMs: 2000,
+        },
+        {
+          ...runFixture,
+          id: "run-1",
+          kind: "agentTest",
+          agentId: "a1",
+          state: "failed",
+          exit: { code: 1 },
+          startedMs: 1000,
+        },
+      ],
+    });
+  });
+  await waitFor(() => expect(wire.requests("runtime.get")).toHaveLength(1));
+  expect(wire.request("runtime.get").params).toEqual({ runId: "run-2" });
+  const select = await screen.findByLabelText("테스트 실행 기록");
+  fireEvent.change(select, { target: { value: "run-1" } });
+  await waitFor(() => expect(wire.requests("runtime.get")).toHaveLength(2));
+  expect(wire.request("runtime.get", 1).params).toEqual({ runId: "run-1" });
+});

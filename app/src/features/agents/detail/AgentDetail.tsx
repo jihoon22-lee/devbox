@@ -8,6 +8,7 @@ import { TerminalView } from "../../terminal/TerminalView";
 import { useSessions } from "../../terminal/useSessions";
 import { useAgentsData } from "../hooks";
 import { toolLabel } from "../model";
+import { useAgentsUi } from "../ui";
 import { AgentActions } from "./AgentActions";
 import { AgentHeader } from "./AgentHeader";
 import { ChangesTab } from "./ChangesTab";
@@ -40,7 +41,9 @@ export function AgentDetail({
   const task = detail.data ?? listed;
   const projects = useProjectData();
   const sessions = useSessions(task?.projectId ?? null, { enabled: !!task });
-  const [tab, setTab] = useState("terminal");
+  const storedTab = useAgentsUi((state) => state.detailTabs[id]);
+  const tab = storedTab && tabs.some((item) => item.id === storedTab) ? storedTab : "terminal";
+  const setTab = (next: string) => useAgentsUi.getState().setDetailTab(id, next);
   const [focus, setFocus] = useState<number>();
   // Asked for by the buttons that point to the terminal; a tab picked by hand carries no request.
   const [terminalFocus, setTerminalFocus] = useState<number>();
@@ -120,7 +123,14 @@ export function AgentDetail({
               }
             />
           ))}
-        {tab === "changes" && <ChangesTab agentId={id} closed={task.state === "closed"} onQuote={instruct} />}
+        {tab === "changes" && (
+          <ChangesTab
+            agentId={id}
+            closed={task.state === "closed"}
+            worktreePath={task.worktreePath}
+            onQuote={instruct}
+          />
+        )}
         {tab === "commits" && <CommitsTab agentId={id} />}
         {tab === "run" && <RunTab task={task} />}
         {tab === "instructions" && <InstructionsTab task={task} />}

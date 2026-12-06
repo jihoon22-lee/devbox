@@ -8,6 +8,7 @@ import { ProjectWire } from "../../projects/test-wire";
 import { AgentDataProvider } from "../AgentData";
 import { useAgentsData } from "../hooks";
 import { task } from "../test-fixtures";
+import { useAgentsUi } from "../ui";
 import { AgentDetail } from "./AgentDetail";
 import { useDrafts } from "./drafts";
 
@@ -61,7 +62,10 @@ async function show(state: ReturnType<typeof task>["state"]) {
   await waitFor(() => expect(box).toBeEnabled());
   return { wire, box };
 }
-beforeEach(() => useDrafts.setState({ text: {} }));
+beforeEach(() => {
+  useDrafts.setState({ text: {} });
+  useAgentsUi.setState({ detailTabs: {} });
+});
 afterEach(cleanup);
 
 test("a waiting task keeps the draft, sends nothing and points to its terminal, which the button then focuses", async () => {
@@ -133,3 +137,12 @@ test.each(["idle", "running"] as const)(
     expect(screen.getByRole("button", { name: /^보내기/ })).toHaveClass(buttonStyles.primary as string);
   },
 );
+
+test("last active detail tab persists per task across remounts", async () => {
+  await show("running");
+  await userEvent.click(screen.getByRole("tab", { name: "지시" }));
+  expect(screen.getByRole("tab", { name: "지시" })).toHaveAttribute("aria-selected", "true");
+  cleanup();
+  await show("running");
+  expect(screen.getByRole("tab", { name: "지시" })).toHaveAttribute("aria-selected", "true");
+});

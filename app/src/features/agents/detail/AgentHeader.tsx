@@ -86,7 +86,7 @@ export function AgentHeader({
           )}
         </p>
       )}
-      {task.cleanupError && <CleanupNotice error={task.cleanupError} />}
+      {task.cleanupError && <CleanupNotice error={task.cleanupError} projectId={task.projectId} popout={popout} />}
     </header>
   );
 }
