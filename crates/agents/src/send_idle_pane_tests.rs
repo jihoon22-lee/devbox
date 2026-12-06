@@ -151,7 +151,7 @@ fn watcher_shows_and_dismisses_an_idle_dialog_without_starting_a_turn() {
             assert_eq!(waiting.state, AgentState::Waiting, "post-turn dialog");
             assert_eq!(
                 waiting.attention.as_ref().expect("prompt").message,
-                "입력을 기다립니다"
+                "선택을 기다립니다"
             );
             assert!(matches!(
                 f.try_send().await,
@@ -166,7 +166,7 @@ fn watcher_shows_and_dismisses_an_idle_dialog_without_starting_a_turn() {
             };
             let note: serde_json::Value = serde_json::from_str(&payload).expect("waiting event");
             assert_eq!(note["state"], "waiting");
-            assert_eq!(note["message"], "입력을 기다립니다");
+            assert_eq!(note["message"], "선택을 기다립니다");
             let mut watcher = crate::watch::Watcher::new(&f.svc).expect("recreated watcher");
             fs::write(
                 fake("screen"),
