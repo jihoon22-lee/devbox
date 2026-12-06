@@ -1,6 +1,23 @@
 import * as D from "@radix-ui/react-dialog";
-import { type ComponentPropsWithoutRef, type ReactNode, useRef } from "react";
+import { type ComponentPropsWithoutRef, type ReactNode, type RefObject, useEffect, useRef } from "react";
 import s from "./Dialog.module.css";
+
+function restoreDialogFocus(
+  previousFocus: RefObject<HTMLElement | null>,
+  contentRef: RefObject<HTMLDivElement | null>,
+) {
+  const target = previousFocus.current;
+  previousFocus.current = null;
+  if (!target?.isConnected) return;
+  const otherDialogs = Array.from(document.querySelectorAll("[data-dialog-content]")).filter(
+    (dialog) => dialog !== contentRef.current,
+  );
+  // Keep focus inside a newly opened modal dialog, while still restoring focus into a parent dialog.
+  if (otherDialogs.some((dialog) => !dialog.contains(target))) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && active.isConnected && !contentRef.current?.contains(active)) return;
+  target.focus();
+}
 
 export function Dialog(props: {
   open: boolean;
@@ -12,23 +29,50 @@ export function Dialog(props: {
   width?: number;
   contentId?: string;
   onOpenAutoFocus?: ComponentPropsWithoutRef<typeof D.Content>["onOpenAutoFocus"];
+  onCloseAutoFocus?: ComponentPropsWithoutRef<typeof D.Content>["onCloseAutoFocus"];
 }) {
   const previousFocus = useRef<HTMLElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const openRef = useRef(props.open);
+  openRef.current = props.open;
+  const hasCustomCloseFocus = useRef(Boolean(props.onCloseAutoFocus));
+  hasCustomCloseFocus.current = Boolean(props.onCloseAutoFocus);
+
+  useEffect(() => {
+    return () => {
+      // Only restore on real unmount (not StrictMode simulated effect teardown where content stays connected)
+      // and never bypass a caller's custom onCloseAutoFocus handler.
+      if (openRef.current && !contentRef.current?.isConnected && !hasCustomCloseFocus.current) {
+        restoreDialogFocus(previousFocus, contentRef);
+      }
+    };
+  }, []);
+
   return (
     <D.Root open={props.open} onOpenChange={props.onOpenChange}>
       <D.Portal>
         <D.Overlay data-dialog-overlay="" className={s.overlay} />
         <D.Content
+          ref={contentRef}
+          data-dialog-content=""
           {...(props.contentId ? { id: props.contentId } : {})}
           className={s.content}
           style={{ width: props.width ?? 480 }}
           onOpenAutoFocus={(event) => {
-            previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            const active = document.activeElement;
+            if (active instanceof HTMLElement && !contentRef.current?.contains(active)) {
+              previousFocus.current = active;
+            }
             props.onOpenAutoFocus?.(event);
           }}
           onCloseAutoFocus={(event) => {
+            props.onCloseAutoFocus?.(event);
+            if (event.defaultPrevented) {
+              previousFocus.current = null;
+              return;
+            }
             event.preventDefault();
-            if (previousFocus.current?.isConnected) previousFocus.current.focus();
+            restoreDialogFocus(previousFocus, contentRef);
           }}
           {...(props.description ? {} : { "aria-describedby": undefined })}
         >

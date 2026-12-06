@@ -21,11 +21,11 @@ export function useRunActions(projectId: string, onRun: (run: Run) => void) {
   const [busy, setBusy] = useState(false);
   const active = useRef(false);
   const [confirm, setConfirm] = useState<Run>();
-  const refresh = () =>
+  const refresh = (runId?: string) =>
     Promise.all([
-      qc.invalidateQueries({ queryKey: ["runtime.list"] }),
-      qc.invalidateQueries({ queryKey: ["runtime.get"] }),
-      qc.invalidateQueries({ queryKey: ["runtime.schedules"] }),
+      qc.invalidateQueries({ queryKey: ["runtime.list", { projectId, cursor: null }] }),
+      qc.invalidateQueries({ queryKey: runId ? ["runtime.get", { runId }] : ["runtime.get"] }),
+      qc.invalidateQueries({ queryKey: ["runtime.schedules", { projectId }] }),
     ]);
   const withTrust = async (operation: () => Promise<Run>) => {
     try {
@@ -57,7 +57,7 @@ export function useRunActions(projectId: string, onRun: (run: Run) => void) {
       const result = await withTrust(() => restart.mutateAsync({ runId: run.id }));
       if (result) {
         onRun(result);
-        await refresh();
+        await refresh(result.id);
       }
     });
   const stopRun = (run: Run, undoable = true) =>
@@ -71,7 +71,7 @@ export function useRunActions(projectId: string, onRun: (run: Run) => void) {
           ? { undo: () => requestRunStopUndo({ run: result, client, generation }) }
           : {}),
       });
-      await refresh();
+      await refresh(result.id);
     });
   const action = (kind: "start" | "stop" | "restart", definition: Definition, run?: Run) => {
     if (kind === "stop" && run) {
@@ -84,7 +84,7 @@ export function useRunActions(projectId: string, onRun: (run: Run) => void) {
         const result = await withTrust(() => start.mutateAsync({ projectId, id, worktree: null }));
         if (result) {
           onRun(result);
-          await refresh();
+          await refresh(result.id);
         }
       });
   };

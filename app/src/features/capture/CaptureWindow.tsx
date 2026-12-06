@@ -104,7 +104,7 @@ export function CaptureWindow() {
   return (
     <main
       data-capture-ready={ready ? "true" : "false"}
-      style={{ padding: "var(--space-4)", height: "100vh", overflow: "auto", boxSizing: "border-box" }}
+      style={{ padding: "var(--space-4)", height: "100%", overflow: "auto", boxSizing: "border-box" }}
     >
       <header data-tauri-drag-region>빠른 캡처</header>
       <textarea

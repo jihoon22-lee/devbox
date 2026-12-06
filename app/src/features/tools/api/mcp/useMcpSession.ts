@@ -67,7 +67,9 @@ export function useMcpSession() {
     } catch (error) {
       if (gen !== generation.current) return;
       const failure =
-        error instanceof SendFailure ? { code: error.code, detail: error.detail } : { code: "internal" as const };
+        error instanceof SendFailure
+          ? { code: error.code, detail: error.detail, diagnosticId: error.diagnosticId }
+          : { code: "internal" as const };
       setState((st) => ({ ...(st ?? initialMcp()), status: "failed", failure }));
     }
   }

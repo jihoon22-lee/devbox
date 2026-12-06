@@ -42,3 +42,14 @@
     grid-template-columns: 1fr;
   }
 }
+@media (forced-colors: active) {
+  .hit[aria-pressed="true"] {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .hit[aria-pressed="true"]:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+  }
+}

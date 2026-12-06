@@ -40,15 +40,6 @@
   border-bottom-color: var(--accent);
   color: var(--fg);
 }
-/* Forced colours turn the transparent underline into CanvasText, so unselected tabs paint it as Canvas. */
-@media (forced-colors: active) {
-  .sectionTab[aria-selected="true"] {
-    border-bottom-color: Highlight;
-  }
-  .sectionTab:not([aria-selected="true"]) {
-    border-bottom-color: Canvas;
-  }
-}
 .editorHeader {
   justify-content: space-between;
   font-size: var(--text-sm);
@@ -171,7 +162,7 @@
   width: 100%;
 }
 .popout {
-  height: 100vh;
+  height: 100%;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -186,14 +177,14 @@
   }
 }
 .menu {
-  z-index: 1000;
+  z-index: var(--z-popover);
   min-width: 180px;
   padding: var(--space-1);
   color: var(--fg);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-2);
 }
 .menuItem {
   padding: var(--space-2);
@@ -289,4 +280,34 @@
 .gitPanel pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* Forced colours turn the transparent underline into CanvasText, so unselected tabs paint it as Canvas. */
+@media (forced-colors: active) {
+  .sectionTab[aria-selected="true"],
+  .tab[data-active="true"] {
+    border-bottom-color: Highlight;
+  }
+  .sectionTab:not([aria-selected="true"]),
+  .tab:not([data-active="true"]) {
+    border-bottom-color: Canvas;
+  }
+  .treeRow[data-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .menu {
+    border-color: ButtonBorder;
+  }
+  .menuItem[data-highlighted] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+    box-shadow: none;
+  }
+  .results button:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+  }
 }

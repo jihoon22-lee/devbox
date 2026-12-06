@@ -31,7 +31,7 @@ export function LogSources({
           </Button>
         </span>
       ))}
-      <Button size="sm" disabled={sources.length >= 8} onClick={() => setAdding(!adding)}>
+      <Button size="sm" aria-expanded={adding} disabled={sources.length >= 8} onClick={() => setAdding(!adding)}>
         소스 추가
       </Button>
       {adding && (

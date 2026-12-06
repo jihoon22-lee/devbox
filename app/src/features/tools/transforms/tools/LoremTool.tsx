@@ -101,7 +101,7 @@ export function LoremTool() {
     setActionError(null);
     void Promise.resolve()
       .then(() => {
-        if (!navigator.clipboard) throw new Error("clipboard unavailable");
+        if (!navigator.clipboard) throw new Error("클립보드를 사용할 수 없습니다.");
         return navigator.clipboard.writeText(snapshot);
       })
       .then(() => {

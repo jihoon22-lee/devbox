@@ -201,3 +201,16 @@ it("response head retires authorization before the history write and stream FIN"
   expect(external.open).not.toHaveBeenCalled();
   await finish(s, 0);
 });
+
+it("authorization banner displays target host and switches to danger alert on browser open failure", async () => {
+  const s = setup();
+  await start(s);
+  s.emit({ type: "authorize", url: "https://auth.example.test:8443/oauth/authorize?state=1" });
+  expect(await screen.findByRole("status")).toHaveTextContent("auth.example.test:8443");
+  external.open.mockRejectedValueOnce(new Error("spawn failed"));
+  fireEvent.click(screen.getByRole("button", { name: "브라우저에서 승인" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("브라우저를 열지 못했습니다");
+  expect(alert).toHaveTextContent("auth.example.test:8443");
+  await finish(s, 0);
+});

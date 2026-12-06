@@ -40,7 +40,9 @@ export function useGrpcCalls() {
       streams.current.set(requestId, stream);
     } catch (error) {
       const failure =
-        error instanceof SendFailure ? { code: error.code, detail: error.detail } : { code: "internal" as const };
+        error instanceof SendFailure
+          ? { code: error.code, detail: error.detail, diagnosticId: error.diagnosticId }
+          : { code: "internal" as const };
       update(requestId, (call) => ({ ...call, status: "failed", failure }));
     }
   }

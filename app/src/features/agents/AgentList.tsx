@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { messageFor } from "../../rpc/messages";
+import { messageFor, messageText } from "../../rpc/messages";
 import { useFirstDataPaint } from "../../shell/paintTrace";
 import { Button, EmptyState, ErrorState } from "../../ui";
 import { useNoRegisteredProjects } from "../projects/AddProjectAction";
@@ -46,7 +46,8 @@ export function AgentList({
       {!data.list.data && !error && <p role="status">에이전트 작업을 불러오는 중…</p>}
       {metricsError && (
         <p role="status">
-          {messageFor(metricsError.code, metricsError.detail).title} 자원과 변경 정보는 다시 확인됩니다.
+          {messageText(metricsError.code, metricsError.detail, metricsError.diagnosticId)} 자원과 변경 정보는 다시
+          확인됩니다.
         </p>
       )}
       {/* [프로젝트 추가] and [새 작업] are the body's action (AgentEmpty), so a collapsed list does not hide them. */}

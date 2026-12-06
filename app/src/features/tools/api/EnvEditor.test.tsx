@@ -170,4 +170,23 @@ it("a row the save cleared as a secret stays secret for the rest of the draft", 
   await waitFor(() => expect(backend.write).toHaveBeenCalledTimes(2));
   expect(written()).toEqual([{ name: "AUTH", value: "", secret: true }]);
   expect(JSON.stringify(backend.write.mock.calls.at(-1))).not.toContain("dXNlcjpwYXNz");
+  // Cleared secret value must also be cleared in the editor so UI and baseline match disk.
+  expect(screen.getByLabelText("변수 1 값")).toHaveValue("");
+  expect(dirty()).toHaveLength(0);
+});
+
+it("write succeeding before project review failure preserves path/digest and keeps unreviewed banner", async () => {
+  const user = userEvent.setup();
+  const project = { kind: "project", projectId: "p1" } as const;
+  const backend = new FakeBackend();
+  backend.review.mockRejectedValueOnce(new Error("review_failed"));
+  render(
+    <ApiBackendProvider backend={backend}>
+      <EnvEditor root={project} />
+    </ApiBackendProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: "새 환경" }));
+  await user.click(screen.getByRole("button", { name: "환경 저장" }));
+  expect(await screen.findByRole("button", { name: "검토하고 사용" })).toBeVisible();
+  expect(backend.write).toHaveBeenCalledOnce();
 });

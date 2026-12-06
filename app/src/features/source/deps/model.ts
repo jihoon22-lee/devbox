@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AuditJob, AuditReport, Dependency, Ecosystem } from "../../../rpc/gen/rpc";
 import { useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpc, useRpcSession } from "../../../rpc/RpcProvider";
+import { usePageVisible } from "../../../shell/visibility";
 export const CACHE_MS = 30 * 60 * 1000;
 export function normalizedName(ecosystem: Ecosystem, name: string) {
   if (ecosystem === "python") return name.toLowerCase().replace(/[-_.]+/g, "-");
@@ -28,6 +29,7 @@ export function useDependencyLens(projectId: string) {
     mounted = useRef(true),
     serial = useRef(0);
   const [now, setNow] = useState(Date.now);
+  const visible = usePageVisible();
   const accept = useCallback((value: AuditJob) => {
     jobRef.current = value;
     setJob(value);
@@ -41,9 +43,11 @@ export function useDependencyLens(projectId: string) {
     };
   }, []);
   useEffect(() => {
+    if (!visible) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [visible]);
   const refresh = useCallback(async () => {
     const current = jobRef.current;
     if (!current) return;
@@ -88,11 +92,11 @@ export function useDependencyLens(projectId: string) {
     if (state === "ready") void refresh();
   }, [state, refresh]);
   useEffect(() => {
-    if (!job?.id || job.state !== "running" || state !== "ready") return;
+    if (!visible || !job?.id || job.state !== "running" || state !== "ready") return;
     void refresh();
     const timer = setInterval(() => void refresh(), 2000);
     return () => clearInterval(timer);
-  }, [job?.id, job?.state, refresh, state]);
+  }, [visible, job?.id, job?.state, refresh, state]);
   const start = async () => {
     if (busy.current || jobRef.current?.state === "running" || state !== "ready") return;
     busy.current = true;

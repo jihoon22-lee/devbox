@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import { Dialog, Kbd } from "../ui";
 import s from "./CommandPalette.module.css";
 import { useCommands } from "./commands";
@@ -14,16 +14,44 @@ export function CommandPalette({
   trace?: PaletteTrace;
   onOpenChange: (open: boolean) => void;
 }) {
+  const commandFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (open) commandFocus.current = null;
+  }, [open]);
   useEffect(() => {
     if (open && trace) return afterPaint(() => reportPalettePaint(trace.id, "painted", trace.deferred));
   }, [open, trace]);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="명령" width={560} contentId="devbox-command-palette">
-      {open && <PaletteContents onClose={() => onOpenChange(false)} />}
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="명령"
+      width={560}
+      contentId="devbox-command-palette"
+      onCloseAutoFocus={(event) => {
+        const target = commandFocus.current;
+        commandFocus.current = null;
+        if (!target?.isConnected) return;
+        const palette = document.getElementById("devbox-command-palette");
+        const otherDialogs = Array.from(document.querySelectorAll("[data-dialog-content]")).filter(
+          (el) => el !== palette,
+        );
+        if (otherDialogs.some((dialog) => !dialog.contains(target))) return;
+        event.preventDefault();
+        target.focus();
+      }}
+    >
+      {open && <PaletteContents commandFocus={commandFocus} onClose={() => onOpenChange(false)} />}
     </Dialog>
   );
 }
-function PaletteContents({ onClose }: { onClose: () => void }) {
+function PaletteContents({
+  commandFocus,
+  onClose,
+}: {
+  commandFocus: RefObject<HTMLElement | null>;
+  onClose: () => void;
+}) {
   const items = useCommands((state) => state.items);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -40,8 +68,19 @@ function PaletteContents({ onClose }: { onClose: () => void }) {
   function run(index: number) {
     const command = list[index];
     if (!command || useCommands.getState().items.get(command.id) !== command) return;
-    onClose();
-    command.run();
+    const palette = document.getElementById("devbox-command-palette");
+    let focused: HTMLElement | null = null;
+    const capture = (event: FocusEvent) => {
+      if (event.target instanceof HTMLElement && !palette?.contains(event.target)) focused = event.target;
+    };
+    document.addEventListener("focusin", capture, true);
+    try {
+      onClose();
+      command.run();
+    } finally {
+      document.removeEventListener("focusin", capture, true);
+    }
+    commandFocus.current = focused;
   }
   return (
     <>

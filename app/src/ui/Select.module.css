@@ -33,7 +33,7 @@
   cursor: not-allowed;
 }
 .content {
-  z-index: 50;
+  z-index: var(--z-popover);
   /* Radix sets these in window pixels; the content is zoomed by the UI scale (global.css). */
   min-width: calc(var(--radix-select-trigger-width) / var(--ui-zoom, 1));
   max-height: calc(var(--radix-select-content-available-height) / var(--ui-zoom, 1));

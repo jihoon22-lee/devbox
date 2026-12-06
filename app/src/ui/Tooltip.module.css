@@ -1,0 +1,17 @@
+.content {
+  z-index: var(--z-tooltip);
+  max-width: calc((100vw - 24px) / var(--ui-zoom, 1));
+  padding: var(--space-1) var(--space-2);
+  background: var(--bg-3);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  box-shadow: var(--shadow-1);
+  overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  .content {
+    border-color: CanvasText;
+  }
+}

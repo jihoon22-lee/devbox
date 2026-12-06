@@ -16,6 +16,15 @@ const runReason: Record<NotificationReason, string> = {
 };
 // Keep replay identity for the RPC session even after the user clears visible history.
 const seenRunEvents = new WeakMap<object, Set<string>>();
+const seenAttentionEvents = new WeakMap<object, Map<string, { atMs: number; message: string; approx?: boolean }>>();
+function attentionMap(client: object) {
+  let map = seenAttentionEvents.get(client);
+  if (!map) {
+    map = new Map();
+    seenAttentionEvents.set(client, map);
+  }
+  return map;
+}
 /**
  * True when the daemon wrote the message with the tool's own name in front ("opencode 승인 요청",
  * "pi가 …"). The family comes from the profile's hooks; a missing profile entry falls back to the id.
@@ -78,6 +87,7 @@ export function AttentionBridge({
           const profiles = qc.getQueryData<Methods["agents.profiles"]["result"]>(["agents.profiles", {}]);
           const body = `${bodyPrefix(task, event.message, project, profiles?.items)}${event.message}`;
           const title = `${task?.title ?? "에이전트 작업"} · ${STATE_LABEL[event.state]}`;
+          attentionMap(client).set(event.id, { atMs: Date.now(), message: event.message, approx: true });
           const current = location();
           void nativeAttention({
             id: event.id,
@@ -99,10 +109,51 @@ export function AttentionBridge({
             target: { to: "/agents", search: { id: event.id, view: "list" } },
           });
         },
-        () => {},
+        () => {
+          void qc.invalidateQueries({ queryKey: ["agents.list", { includeClosedHours: 24 }] });
+        },
       ),
     [client, qc, location],
   );
+  // Catch up attention items entered while disconnected or before mount (1:CB-07).
+  useEffect(() => {
+    if (state !== "ready" || !data.list.data) return;
+    const seen = attentionMap(client);
+    const projects = qc.getQueryData<Methods["projects.list"]["result"]>(["projects.list", {}]);
+    const profiles =
+      data.profiles.data ?? qc.getQueryData<Methods["agents.profiles"]["result"]>(["agents.profiles", {}]);
+    const existing = new Map(useNotifications.getState().items.map((item) => [item.key, item]));
+    for (const task of data.tasks) {
+      if ((task.state !== "waiting" && task.state !== "idle" && task.state !== "failed") || !task.attention) continue;
+      const prev = seen.get(task.id);
+      if (prev) {
+        if (!prev.approx && prev.atMs === task.attention.atMs) continue;
+        if (
+          prev.approx &&
+          prev.message === task.attention.message &&
+          Math.abs(prev.atMs - task.attention.atMs) < 60_000
+        ) {
+          seen.set(task.id, { atMs: task.attention.atMs, message: task.attention.message });
+          continue;
+        }
+      }
+      seen.set(task.id, { atMs: task.attention.atMs, message: task.attention.message });
+      const project = projects?.items.find((item) => item.id === task.projectId)?.name;
+      const body = `${bodyPrefix(task, task.attention.message, project, profiles?.items)}${task.attention.message}`;
+      const title = `${task.title} · ${STATE_LABEL[task.state]}`;
+      const key = `agent:${task.id}`;
+      const persisted = existing.get(key);
+      if (persisted && persisted.title === title && persisted.body === body) continue;
+      useNotifications.getState().push({
+        key,
+        id: task.id,
+        kind: "agent",
+        title,
+        body,
+        target: { to: "/agents", search: { id: task.id, view: "list" } },
+      });
+    }
+  }, [client, qc, state, data.list.data, data.tasks, data.profiles.data]);
   useEffect(
     () =>
       client.subscribe(

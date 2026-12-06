@@ -140,3 +140,21 @@
   padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--border);
 }
+@media (forced-colors: active) {
+  .treeItem[aria-selected="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+    box-shadow: none;
+  }
+  .treeItem[aria-selected="true"]:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+  }
+  .treeItem[aria-selected="true"] .muted,
+  .treeItem[aria-selected="true"] .dirty {
+    color: HighlightText;
+  }
+}

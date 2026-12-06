@@ -91,7 +91,7 @@ export function StartupProblems() {
           margin: 0,
           padding: 0,
           listStyle: "none",
-          maxHeight: "40vh",
+          maxHeight: "calc(40dvh / var(--ui-zoom, 1))",
           overflowY: "auto",
           overflowWrap: "anywhere",
         }}

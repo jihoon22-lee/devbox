@@ -47,3 +47,30 @@ it("dismisses on outside pointer input", () => {
   fireEvent.pointerDown(document.body);
   expect(screen.queryByRole("menu")).toBeNull();
 });
+it("scales menu coordinates and viewport bounds by root UI zoom", () => {
+  const prevZoom = document.documentElement.style.zoom;
+  const prevWidth = window.innerWidth;
+  const prevHeight = window.innerHeight;
+  try {
+    document.documentElement.style.zoom = "1.5";
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
+    render(
+      <SelectionMenu label="선택 영역" getSelection={() => "selected"} onSend={vi.fn()}>
+        <span>content</span>
+      </SelectionMenu>,
+    );
+    fireEvent.contextMenu(screen.getByRole("group"), { clientX: 600, clientY: 450 });
+    const menu = screen.getByRole("menu");
+    expect(menu.style.left).toBe("400px");
+    expect(menu.style.top).toBe("300px");
+    // Near the bottom-right edge, clamp inside zoomed viewport (1200/1.5 - 220 = 580, 900/1.5 - 48 = 552).
+    fireEvent.contextMenu(screen.getByRole("group"), { clientX: 1180, clientY: 890 });
+    expect(screen.getByRole("menu").style.left).toBe("580px");
+    expect(screen.getByRole("menu").style.top).toBe("552px");
+  } finally {
+    document.documentElement.style.zoom = prevZoom;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: prevWidth });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: prevHeight });
+  }
+});

@@ -243,7 +243,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
           "documents.lease_lost",
           (_rev, p) => {
             const doc = Object.values(get().docs).find((d) => d.leaseId === p.leaseId);
-            if (doc) dispatch(doc.id, { type: "leaseLost", reason: "expired" });
+            if (doc) dispatch(doc.id, { type: "leaseLost", reason: "expired", leaseId: p.leaseId });
           },
           () => {},
         ),
@@ -270,14 +270,18 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
         }),
       );
       const renew = setInterval(() => {
-        const leased = Object.values(get().docs).filter((d) => d.leaseId);
+        const leased = Object.values(get().docs).flatMap((d) => (d.leaseId ? [{ id: d.id, leaseId: d.leaseId }] : []));
         if (!leased.length || client.state !== "ready") return;
-        const leaseIds = leased.map((d) => d.leaseId as string);
+        const leaseIds = leased.map((d) => d.leaseId);
         own.track(
           client.call("documents.renew", { leaseIds }).then(
             ({ lost }) => {
-              for (const doc of leased)
-                if (lost.includes(doc.leaseId as string)) dispatch(doc.id, { type: "leaseLost", reason: "expired" });
+              const current = get().docs;
+              for (const { id, leaseId } of leased) {
+                if (lost.includes(leaseId) && current[id]?.leaseId === leaseId) {
+                  dispatch(id, { type: "leaseLost", reason: "expired", leaseId });
+                }
+              }
             },
             () => {},
           ),

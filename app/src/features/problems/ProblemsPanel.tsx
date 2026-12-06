@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { RpcError } from "../../rpc/client";
 import type { DocKey } from "../../rpc/gen/rpc";
-import { messageText } from "../../rpc/messages";
+import { localizedError, messageText } from "../../rpc/messages";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { openFileLocation } from "../../shell/fileLocation";
@@ -16,7 +16,7 @@ const OPEN_FAILED = "파일을 열지 못했습니다. 원본 파일과 외부 �
 /** Why a language server problem did not open: the daemon's meaning, a helper's own sentence, or the generic text. */
 function lspReason(error: unknown): string {
   if (error instanceof RpcError) return messageText(error.code, error.detail, error.diagnosticId);
-  return error instanceof Error ? error.message : OPEN_FAILED;
+  return localizedError(error, OPEN_FAILED);
 }
 type OpenCode = (key: DocKey, location: CodeLocation) => void;
 export function ProblemsPanel({ onOpenCode }: { onOpenCode?: OpenCode } = {}) {
@@ -125,7 +125,9 @@ function ProjectProblems({ projectId, onOpenCode }: { projectId: string; onOpenC
                       source: { kind: "run", runId },
                     },
                     editor === "source" ? "vscode" : editor,
-                  ).catch(() => setError(OPEN_FAILED));
+                  ).catch(() => {
+                    if (request.current === own) setError(OPEN_FAILED);
+                  });
                 }}
               >
                 {problem.file}:{problem.line}

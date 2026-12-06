@@ -52,7 +52,13 @@ export function McpCatalog({ state, send }: { state: McpState; send: (input: Mcp
     <div>
       <div className={s.bar} role="toolbar" aria-label="MCP 목록">
         {LISTS.map((l) => (
-          <Button key={l.what} size="sm" variant={l.what === what ? "primary" : "ghost"} onClick={() => choose(l.what)}>
+          <Button
+            key={l.what}
+            size="sm"
+            variant={l.what === what ? "primary" : "ghost"}
+            aria-pressed={l.what === what}
+            onClick={() => choose(l.what)}
+          >
             {l.label}
           </Button>
         ))}

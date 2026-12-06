@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { localizedError } from "../../../../rpc/messages";
 import { readClipboardText } from "../lib/browser";
 
 interface Shared {
@@ -97,9 +98,7 @@ function useInputActions(value: string, onValueChange: (text: string) => void, l
       })
       .catch((caught) => {
         if (mounted.current && token === revision.current)
-          setError(
-            fixedError ?? `클립보드를 읽지 못했습니다: ${caught instanceof Error ? caught.message : String(caught)}`,
-          );
+          setError(fixedError ?? localizedError(caught, "클립보드를 읽지 못했습니다."));
       })
       .finally(() => {
         running.current = false;
@@ -123,6 +122,7 @@ function InputActions({
         type="button"
         className="tool-actions-toggle"
         aria-label={`${label} 열기`}
+        aria-expanded={state.open}
         disabled={disabled}
         onClick={state.toggle}
       >

@@ -77,17 +77,29 @@ export const API_MESSAGES: Messages<Domain> = {
   "api.stream_rejected": (d) => {
     const reason = field(d, "reason");
     const status = field(d, "status");
+    const validStatus =
+      typeof status === "number"
+        ? Number.isInteger(status) && status >= 100 && status <= 599
+        : typeof status === "string" && /^[1-5]\d{2}$/.test(status);
     if (reason === "unauthorized") {
       return {
         title:
           String(status) === "403"
             ? "서버가 이 요청을 허락하지 않았습니다(HTTP 403)."
-            : `서버가 인증을 받지 않았습니다(HTTP ${status ?? 401}).`,
+            : `서버가 인증을 받지 않았습니다(HTTP ${validStatus ? status : 401}).`,
         action: "인증 설정(토큰·헤더)이나 OAuth 승인을 확인해 주세요.",
       };
     }
+    const suffix =
+      reason === "status"
+        ? validStatus
+          ? `(HTTP ${status})`
+          : ""
+        : reason === "content_type"
+          ? "(이벤트 스트림 아님)"
+          : "(하위 프로토콜 불일치)";
     return {
-      title: `서버가 연결을 받지 않았습니다${reason === "status" ? `(HTTP ${status})` : reason === "content_type" ? "(이벤트 스트림 아님)" : "(하위 프로토콜 불일치)"}.`,
+      title: `서버가 연결을 받지 않았습니다${suffix}.`,
       action: "주소·헤더·하위 프로토콜을 확인해 주세요.",
     };
   },

@@ -264,3 +264,9 @@ test("history blame cleanup dependencies and conflict tools are reachable for th
   await screen.findByRole("dialog", { name: "충돌 해결" });
   await screen.findByText("현재 충돌 파일이 없습니다.");
 });
+test("renders as a named section landmark instead of nesting a second main landmark", async () => {
+  show();
+  await screen.findByRole("button", { name: "a.ts" });
+  expect(screen.queryByRole("main")).toBeNull();
+  expect(screen.getByRole("region", { name: "소스 파일" }).tagName).toBe("SECTION");
+});

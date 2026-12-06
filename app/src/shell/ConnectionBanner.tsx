@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useConnection } from "../rpc/connection";
 import { Banner, Button } from "../ui";
 
@@ -9,19 +9,14 @@ const hhmm = (ms?: number) =>
   ms ? new Date(ms).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }) : "—";
 
 export function ConnectionBanner() {
-  const { state, lastReadyMs, failedAttempts } = useConnection();
+  const { state, lastReadyMs, failedAttempts, welcomeCount } = useConnection();
   if (state === "versionMismatch")
     return <Banner tone="danger">앱과 WSL 쪽 devbox의 버전이 다릅니다. 두 버전을 맞춘 뒤 앱을 다시 시작하세요.</Banner>;
   if (state === "ready") return null;
-  // Welcome resets failedAttempts even while subscriptions are still being restored.
-  // Drop the previous retry and its pending response when that connection recovers.
+  // Every valid Welcome increments welcomeCount, so a retry refusal never leaks across a Welcome
+  // even when Welcome and the next disconnect happen within a single render batch.
   return (
-    <Reconnecting
-      key={failedAttempts === 0 ? "connected" : "retrying"}
-      first={state === "connecting"}
-      failed={failedAttempts}
-      lastReadyMs={lastReadyMs}
-    />
+    <Reconnecting key={welcomeCount} first={state === "connecting"} failed={failedAttempts} lastReadyMs={lastReadyMs} />
   );
 }
 
@@ -35,6 +30,13 @@ function Reconnecting({ first, failed, lastReadyMs }: { first: boolean; failed: 
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState(false);
   const running = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const updated = first ? "" : ` · 마지막 갱신 ${hhmm(lastReadyMs)}`;
   const counted = failed - retriedAt;
   if (!("__TAURI_INTERNALS__" in window) || counted < ATTEMPTS)
@@ -46,12 +48,16 @@ function Reconnecting({ first, failed, lastReadyMs }: { first: boolean; failed: 
     setRefused(false);
     void invoke("gate_retry", { distro: null })
       .then(
-        () => setRetriedAt(failed),
-        () => setRefused(true),
+        () => {
+          if (mounted.current) setRetriedAt(failed);
+        },
+        () => {
+          if (mounted.current) setRefused(true);
+        },
       )
       .finally(() => {
         running.current = false;
-        setPending(false);
+        if (mounted.current) setPending(false);
       });
   };
   return (

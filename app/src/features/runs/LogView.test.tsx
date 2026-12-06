@@ -109,7 +109,10 @@ test("applies server filters, merges sources and reports search failure", async 
   expect(wire.request("logs.search").params).toEqual({ sources: [source], query: "failure", regex: true, limit: 200 });
   await act(async () => wire.fail("logs.search"));
   expect(await screen.findByRole("alert")).toHaveTextContent("로그를 검색하지 못했습니다");
-  fireEvent.click(screen.getByRole("button", { name: "소스 추가" }));
+  const addSource = screen.getByRole("button", { name: "소스 추가" });
+  expect(addSource).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(addSource);
+  expect(addSource).toHaveAttribute("aria-expanded", "true");
   fireEvent.change(screen.getByLabelText("소스 종류"), { target: { value: "file" } });
   fireEvent.change(screen.getByLabelText("소스 경로 또는 ID"), { target: { value: "/var/log/test.log" } });
   fireEvent.click(screen.getByRole("button", { name: "추가" }));

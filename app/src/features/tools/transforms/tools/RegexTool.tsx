@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { localizedError } from "../../../../rpc/messages";
 import { ToolOutput, ToolTextArea, ToolTextField } from "../frame";
 import { type RegexResult, runRegex, segments } from "../lib/regex";
 export function RegexTool() {
@@ -22,7 +23,7 @@ export function RegexTool() {
         if (!controller.signal.aborted) setResult(value);
       })
       .catch((e) => {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "정규식을 처리하지 못했습니다.");
+        if (!controller.signal.aborted) setError(localizedError(e, "정규식을 처리하지 못했습니다."));
       })
       .finally(() => {
         if (!controller.signal.aborted) setRunning(false);

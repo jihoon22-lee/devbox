@@ -101,14 +101,15 @@ export function usePageVisible(watch = true) {
   );
 }
 /** Visible time updates age labels and thresholds even when list revisions do not change. */
-export function useVisibleClock() {
-  const visible = usePageVisible();
+export function useVisibleClock(intervalMs: number | false = 1000) {
+  const active = intervalMs !== false;
+  const visible = usePageVisible(active);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (!visible) return;
+    if (!active || !visible) return;
     setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
     return () => clearInterval(timer);
-  }, [visible]);
+  }, [active, visible, intervalMs]);
   return now;
 }

@@ -55,12 +55,12 @@ export type DocEvent =
   | { type: "edit"; text: string }
   | { type: "journalTick" }
   | { type: "journalOk"; seq: number }
-  | { type: "journalFailed"; seq: number; code: ErrorCode; reason?: LeaseLoss }
+  | { type: "journalFailed"; seq: number; code: ErrorCode; reason?: LeaseLoss; leaseId?: string }
   | { type: "journalLoaded"; seq: number; baseRev: DiskRev | null; text: string }
   | { type: "saveTick" }
   | { type: "save" }
-  | { type: "saveOk"; rev: DiskRev }
-  | { type: "saveFailed"; code: ErrorCode; rev?: DiskRev | null; reason?: LeaseLoss }
+  | { type: "saveOk"; rev: DiskRev; leaseId?: string }
+  | { type: "saveFailed"; code: ErrorCode; rev?: DiskRev | null; reason?: LeaseLoss; leaseId?: string }
   | { type: "reconnected" }
   | { type: "resync" }
   | { type: "external"; rev: DiskRev | null }
@@ -68,7 +68,7 @@ export type DocEvent =
   | { type: "restore"; which?: "other" }
   | { type: "discard" }
   | { type: "resolve"; choice: "mine" | "disk" | "merged"; text?: string }
-  | { type: "leaseLost"; reason: LeaseLoss }
+  | { type: "leaseLost"; reason: LeaseLoss; leaseId?: string }
   | { type: "take" }
   | { type: "moved"; to: DocKey }
   /** `discardAll` is the explicit "drop both drafts" choice of a Recovering document with unsaved edits. */
@@ -144,6 +144,8 @@ const unsaved = (d: Doc) => d.editSeq > d.savedSeq;
 const autosave = (d: Doc): Effect[] => (d.policy.kind === "note" ? [{ type: "scheduleSave", ms: 1000 }] : []);
 const release = (d: Doc): Effect[] => (d.leaseId ? [{ type: "release", leaseId: d.leaseId }] : []);
 const closed = (d: Doc): Doc => ({ ...d, state: "Closed", leaseId: undefined, closing: false, closeRequested: false });
+
+const staleLease = (d: Doc, leaseId?: string) => leaseId !== undefined && d.leaseId !== leaseId;
 
 function startSave(d: Doc): Step {
   if (!d.leaseId) return out({ ...d, retry: true });
@@ -371,8 +373,8 @@ function diskLoaded(d: Doc, rev: DiskRev | null, text: string | null, readOnly?:
   }
 }
 
-function saveOk(d: Doc, rev: DiskRev): Step {
-  if (d.state !== "Saving" || !d.inflight) return out(d);
+function saveOk(d: Doc, rev: DiskRev, leaseId?: string): Step {
+  if (d.state !== "Saving" || !d.inflight || staleLease(d, leaseId)) return out(d);
   const seq = d.inflight.seq;
   const done = d.editSeq === seq;
   // Our own write echoes back with the new rev; a touch of the old content is no change either.
@@ -393,7 +395,7 @@ function saveOk(d: Doc, rev: DiskRev): Step {
 }
 
 function saveFailed(d: Doc, e: DocEvent & { type: "saveFailed" }): Step {
-  if (d.state !== "Saving" || !d.inflight) return out(d);
+  if (d.state !== "Saving" || !d.inflight || staleLease(d, e.leaseId)) return out(d);
   const base: Doc = { ...d, state: "Dirty", inflight: undefined, pendingExternal: [], closing: false };
   // Classified by the generated error code only, never by message text (CV-F02).
   if (e.code === "documents.conflict")
@@ -485,6 +487,7 @@ export function reduce(d: Doc, e: DocEvent): Step {
     case "journalOk":
       return out(d);
     case "journalFailed":
+      if (staleLease(d, e.leaseId)) return out(d);
       if (e.code === "documents.lease_lost") return loseLease(d, e.reason ?? "expired");
       if (!EDITING.has(d.state)) return out(d);
       if (e.code === "documents.stale_journal") {
@@ -503,11 +506,26 @@ export function reduce(d: Doc, e: DocEvent): Step {
     case "save":
       return d.state === "Dirty" || d.state === "Orphaned" ? startSave(d) : out(d);
     case "saveOk":
-      return saveOk(d, e.rev);
+      return saveOk(d, e.rev, e.leaseId);
     case "saveFailed":
       return saveFailed(d, e);
     case "reconnected":
-      if (d.state === "Closed" || d.state === "ReadOnly" || d.state === "Saving") return out(d);
+      if (d.state === "Closed" || d.state === "ReadOnly") return out(d);
+      if (d.state === "Saving") {
+        const kept = offline(
+          {
+            ...d,
+            state: "Dirty",
+            leaseId: undefined,
+            inflight: undefined,
+            pendingExternal: [],
+            closing: false,
+            retry: true,
+          },
+          d.inflight?.baseRev,
+        );
+        return out(kept.doc, [...kept.effects, claim(d)]);
+      }
       return out({ ...d, leaseId: undefined }, [claim(d)]);
     case "resync":
       return d.state === "Closed" || d.state === "Loading" || d.state === "Saving" ? out(d) : out(d, [readDisk(d)]);
@@ -537,7 +555,7 @@ export function reduce(d: Doc, e: DocEvent): Step {
     case "resolve":
       return resolve(d, e);
     case "leaseLost":
-      return loseLease(d, e.reason);
+      return staleLease(d, e.leaseId) ? out(d) : loseLease(d, e.reason);
     case "take":
       return d.state === "ReadOnly" && d.readOnly?.reason === "leased_elsewhere" && !d.diskReadOnly
         ? out(d, [claim(d, true)])

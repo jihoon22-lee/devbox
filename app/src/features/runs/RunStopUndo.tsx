@@ -62,8 +62,8 @@ export function RunStopUndo() {
           await attempt();
         }
         await Promise.all([
-          qc.invalidateQueries({ queryKey: ["runtime.list"] }),
-          qc.invalidateQueries({ queryKey: ["runtime.get"] }),
+          qc.invalidateQueries({ queryKey: ["runtime.list", { projectId: current.run.projectId, cursor: null }] }),
+          qc.invalidateQueries({ queryKey: ["runtime.get", { runId: current.run.id }] }),
         ]);
         useToasts.getState().push({ tone: "ok", title: `${current.run.defId} 다시 시작됨` });
       } catch (failure) {

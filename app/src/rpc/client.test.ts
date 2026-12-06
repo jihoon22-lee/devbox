@@ -450,3 +450,51 @@ test("attach metadata callback stopping client never replays early data", async 
   expect(onData).not.toHaveBeenCalled();
   expect(onEnd).toHaveBeenCalledOnce();
 });
+
+test("transient subscribe error retries with backoff and triggers onResync upon recovery", () => {
+  vi.useFakeTimers();
+  try {
+    const { t, c } = setup(false);
+    const onEvent = vi.fn();
+    const onResync = vi.fn();
+    const off = c.subscribe("projects.changed", onEvent, onResync);
+    t.welcome();
+    const first = t.last().id;
+    t.deliver({ type: "response", id: first, error: { code: "internal" } });
+    expect(c.state).toBe("ready");
+    vi.advanceTimersByTime(200);
+    const retry = t.last();
+    expect(retry.type).toBe("subscribe");
+    expect(retry.id).not.toBe(first);
+    t.deliver({ type: "subscribed", id: retry.id, subId: 9, rev: "1" });
+    expect(onResync).toHaveBeenCalledTimes(1);
+    t.deliver({ type: "event", subId: 9, rev: "2", payload: { rev: "2" } });
+    expect(onEvent).toHaveBeenCalledWith("2", { rev: "2" });
+    off();
+    c.stop();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("permanent subscribe error does not retry and unsubscribe cancels pending transient retry", () => {
+  vi.useFakeTimers();
+  try {
+    const { t, c } = setup(false);
+    const offPerm = c.subscribe("projects.changed", vi.fn(), vi.fn());
+    const offTrans = c.subscribe("agents.changed", vi.fn(), vi.fn());
+    t.welcome();
+    const permId = t.sent.at(-2)!.id;
+    const transId = t.last().id;
+    t.deliver({ type: "response", id: permId, error: { code: "method_not_found" } });
+    t.deliver({ type: "response", id: transId, error: { code: "internal" } });
+    const countAfter = t.sent.length;
+    offTrans();
+    vi.advanceTimersByTime(10_000);
+    expect(t.sent).toHaveLength(countAfter);
+    offPerm();
+    c.stop();
+  } finally {
+    vi.useRealTimers();
+  }
+});

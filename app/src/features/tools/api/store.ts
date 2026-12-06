@@ -33,7 +33,7 @@ export interface ApiTab {
   /** 마지막 저장(또는 읽기) 때의 내용. 지금 초안과 다르면 dirty. */
   saved: string;
   result?: SendResult;
-  failure?: { code: string; detail?: unknown };
+  failure?: { code: string; detail?: unknown; diagnosticId?: string };
   notice?: string;
   sending?: boolean;
   authorization?: HttpAuthorization;

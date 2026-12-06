@@ -1,7 +1,7 @@
 /** 컬렉션 트리: 루트의 `*.request.json`을 경로 순서로 보인다. 열린 탭이 dirty면 점을 붙인다. */
 import { useState } from "react";
 import type { CollectionRoot } from "../../../rpc/gen/rpc";
-import { messageFor } from "../../../rpc/messages";
+import { messageText } from "../../../rpc/messages";
 import s from "./Api.module.css";
 import { SendFailure, useApiBackend } from "./backend";
 import { DirtyMark } from "./RequestTabs";
@@ -23,7 +23,13 @@ export function CollectionTree({ root, label }: { root: CollectionRoot; label?: 
       useApiTabs.getState().openFile(root, path, file.text, file.digest, file.reviewed);
     } catch (failure) {
       const code = failure instanceof SendFailure ? failure.code : "internal";
-      setError(messageFor(code as never, failure instanceof SendFailure ? failure.detail : undefined)?.title);
+      setError(
+        messageText(
+          code as never,
+          failure instanceof SendFailure ? failure.detail : undefined,
+          failure instanceof SendFailure ? failure.diagnosticId : undefined,
+        ),
+      );
     }
   };
   return (
@@ -60,7 +66,7 @@ export function CollectionTree({ root, label }: { root: CollectionRoot; label?: 
       {list.truncated && <p className={s.muted}>파일이 많아 처음 2,000개만 보입니다.</p>}
       {(list.error || error) && (
         <p role="alert" className={s.muted}>
-          {error ?? messageFor(list.error!.code as never, list.error!.detail)?.title}
+          {error ?? messageText(list.error!.code as never, list.error!.detail, list.error!.diagnosticId)}
         </p>
       )}
     </div>

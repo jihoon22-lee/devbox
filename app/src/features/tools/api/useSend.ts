@@ -5,7 +5,7 @@
  * 검토 전 프로젝트 파일·재검토 표시가 있는 파일은 확인 창([검토하고 보내기])을 거쳐 검토를 기록한 뒤에만 보내고,
  * 검토하지 않은 프로젝트 환경의 값은 쓰지 않는다(07b 34행).
  */
-import { messageFor } from "../../../rpc/messages";
+import { messageText } from "../../../rpc/messages";
 import { SendFailure, useApiBackend } from "./backend";
 import { authorizationUrl } from "./sendAuthorization";
 import { originOf, prepareSend } from "./sendState";
@@ -92,7 +92,9 @@ export function useSend() {
     } catch (error) {
       if (!ownsRequest()) return;
       const failure =
-        error instanceof SendFailure ? { code: error.code, detail: error.detail } : { code: "internal" as const };
+        error instanceof SendFailure
+          ? { code: error.code, detail: error.detail, diagnosticId: error.diagnosticId }
+          : { code: "internal" as const };
       useApiTabs.getState().updateById(id, { sending: false, authorization: undefined, failure });
     } finally {
       stopOwnership();
@@ -112,9 +114,11 @@ export function useSend() {
       try {
         if (tab.root.kind === "project" && tab.path && tab.digest) await backend.review(tab.root, tab.path, tab.digest);
       } catch (error) {
-        const code = error instanceof SendFailure ? error.code : "internal";
-        const detail = error instanceof SendFailure ? error.detail : undefined;
-        updateById(id, { notice: messageFor(code as never, detail)?.title ?? "검토를 기록하지 못했습니다." });
+        const notice =
+          error instanceof SendFailure
+            ? messageText(error.code as never, error.detail, error.diagnosticId)
+            : "검토를 기록하지 못했습니다.";
+        updateById(id, { notice });
         return;
       }
       const latest = useApiTabs.getState().tabs.find((t) => t.id === id);

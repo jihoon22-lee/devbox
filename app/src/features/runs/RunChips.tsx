@@ -1,9 +1,20 @@
-import { useEffect, useState } from "react";
 import type { Run } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { openExternal } from "../../shell/external";
+import { useVisibleClock } from "../../shell/visibility";
 import { Button, useToasts } from "../../ui";
 import s from "./RunsPage.module.css";
+
+function Elapsed({ startedMs, endedMs }: { startedMs: number; endedMs: number | null }) {
+  const now = useVisibleClock(endedMs === null ? 1000 : false);
+  const elapsed = Math.max(0, Math.floor(((endedMs ?? now) - startedMs) / 1000));
+  return (
+    <span>
+      경과 {Math.floor(elapsed / 60)}분 {elapsed % 60}초
+    </span>
+  );
+}
+
 export function RunChips({ run }: { run: Run }) {
   const ports = useRpcQuery("observe.ports", {}, { refetchInterval: 3000 });
   const processes = useRpcQuery(
@@ -11,12 +22,6 @@ export function RunChips({ run }: { run: Run }) {
     { projectId: run.projectId },
     { enabled: !run.windows, refetchInterval: run.windows ? false : 3000 },
   );
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (run.endedMs !== null) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [run.endedMs]);
   const owned = run.windows ? [] : (processes.data?.filter((process) => process.runId === run.id) ?? []);
   const cpu = owned.reduce((sum, process) => sum + process.cpuPercent, 0);
   const memory = owned.reduce((sum, process) => sum + process.rssBytes, 0);
@@ -26,7 +31,6 @@ export function RunChips({ run }: { run: Run }) {
       ...(run.windows && run.ready && run.port ? [run.port] : []),
     ]),
   ];
-  const elapsed = Math.max(0, Math.floor(((run.endedMs ?? now) - run.startedMs) / 1000));
   return (
     <div className={s.chips} aria-label="실행 자원">
       {numbers.map((port) => (
@@ -46,9 +50,7 @@ export function RunChips({ run }: { run: Run }) {
       {run.windows && <span>Windows 자원 측정 없음</span>}
       <span>CPU {owned.length ? `${cpu.toFixed(1)}%` : "—"}</span>
       <span>메모리 {owned.length ? `${(memory / 1048576).toFixed(1)} MiB` : "—"}</span>
-      <span>
-        경과 {Math.floor(elapsed / 60)}분 {elapsed % 60}초
-      </span>
+      <Elapsed startedMs={run.startedMs} endedMs={run.endedMs} />
       {(ports.isError || processes.isError) && (
         <Button
           size="sm"

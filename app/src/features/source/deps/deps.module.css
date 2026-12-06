@@ -28,7 +28,7 @@
 .table th {
   position: sticky;
   top: 0;
-  background: var(--bg);
+  background: var(--bg-1);
 }
 .links {
   display: flex;

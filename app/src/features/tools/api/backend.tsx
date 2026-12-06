@@ -56,6 +56,7 @@ export class SendFailure extends Error {
   constructor(
     readonly code: string,
     readonly detail?: unknown,
+    readonly diagnosticId?: string,
   ) {
     super(code);
     this.name = "SendFailure";

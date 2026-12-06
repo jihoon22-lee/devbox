@@ -98,3 +98,17 @@
   background: transparent;
   border-color: transparent;
 }
+@media (forced-colors: active) {
+  .row[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .nameCell[data-active="true"],
+  .actionCell[data-active="true"] {
+    outline-color: Highlight;
+  }
+  .pick:focus-visible,
+  .input:focus-visible {
+    outline-color: CanvasText;
+  }
+}

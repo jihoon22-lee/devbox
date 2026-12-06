@@ -6,7 +6,7 @@
  */
 import { useState } from "react";
 import type { CollectionRoot } from "../../../rpc/gen/rpc";
-import { messageFor } from "../../../rpc/messages";
+import { messageText } from "../../../rpc/messages";
 import { Banner, Button, Dialog } from "../../../ui";
 import s from "./Api.module.css";
 import { SendFailure, useApiBackend } from "./backend";
@@ -23,7 +23,7 @@ interface Failed {
 
 const failureText = (error: unknown) =>
   error instanceof SendFailure
-    ? (messageFor(error.code as never, error.detail)?.title ?? "파일을 쓰지 못했습니다.")
+    ? messageText(error.code as never, error.detail, error.diagnosticId)
     : "파일을 쓰지 못했습니다.";
 
 export function ImportDialog({

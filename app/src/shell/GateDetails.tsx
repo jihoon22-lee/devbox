@@ -66,7 +66,7 @@ export function GateDetails({ failure, onClose }: { failure: GateStatus; onClose
       style={{
         display: "grid",
         gap: "var(--space-2)",
-        maxHeight: "50vh",
+        maxHeight: "calc(50dvh / var(--ui-zoom, 1))",
         overflow: "auto",
         padding: "var(--space-3) var(--space-4)",
         borderTop: "1px solid var(--border)",

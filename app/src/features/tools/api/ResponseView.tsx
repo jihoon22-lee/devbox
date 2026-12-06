@@ -32,7 +32,7 @@ export function ResponseView({
 }: {
   result?: { response: SentResponse; origin: ResponseOriginInfo };
   draft: RequestDraft;
-  failure?: { code: string; detail?: unknown };
+  failure?: { code: string; detail?: unknown; diagnosticId?: string };
   noteAction?: ReactNode;
 }) {
   const [view, setView] = useState<"body" | "headers">("body");
@@ -42,8 +42,12 @@ export function ResponseView({
     const message = messageFor(failure.code as never, failure.detail);
     return (
       <div role="alert">
-        <strong>{message?.title ?? "요청을 보내지 못했습니다."}</strong>
-        {message?.action && <p className={s.muted}>{message.action}</p>}
+        <strong>{message.title}</strong>
+        {(message.action || failure.diagnosticId) && (
+          <p className={s.muted}>
+            {[message.action, failure.diagnosticId && `진단 ${failure.diagnosticId}`].filter(Boolean).join(" · ")}
+          </p>
+        )}
       </div>
     );
   }

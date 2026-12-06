@@ -31,7 +31,10 @@ describe("formatJson", () => {
   it("깨진 JSON은 에러를 반환하고 output은 빈 문자열", async () => {
     const res = await formatJson("{not valid json", "format");
     expect(res.output).toBe("");
-    expect(res.error).toBeTruthy();
+    expect(res.error).toBe("JSON 형식이 올바르지 않습니다.");
+    const ko = await formatJson("한글", "format");
+    expect(ko.output).toBe("");
+    expect(ko.error).toBe("JSON 형식이 올바르지 않습니다.");
   });
 
   it("빈 문자열도 파싱 실패로 처리한다", async () => {

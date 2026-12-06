@@ -80,3 +80,24 @@ test("the status poll stops while the window is hidden, keeps its text and asks 
   expect(screen.getByText(/PID 42/)).toBeInTheDocument();
   vi.useRealTimers();
 });
+test("clears poll error on next success and clears stale data when projectId changes while hidden", async () => {
+  let state: DocumentVisibilityState = "visible";
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => state);
+  rpc.call.mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce(result("ready"));
+  const view = render(<LspStatus projectId="p1" language="typescript" />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("언어 서버 상태를 불러오지 못했습니다.");
+  state = "hidden";
+  fireEvent(document, new Event("visibilitychange"));
+  state = "visible";
+  fireEvent(document, new Event("visibilitychange"));
+  await screen.findByText(/PID 42/);
+  expect(screen.queryByRole("alert")).toBeNull();
+  // Switching projectId while hidden must not leave p1's data visible when shown again.
+  state = "hidden";
+  fireEvent(document, new Event("visibilitychange"));
+  rpc.call.mockImplementationOnce(() => new Promise(() => {}));
+  view.rerender(<LspStatus projectId="p2" language="typescript" />);
+  state = "visible";
+  fireEvent(document, new Event("visibilitychange"));
+  expect(screen.queryByText(/PID 42/)).toBeNull();
+});

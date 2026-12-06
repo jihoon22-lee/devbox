@@ -163,6 +163,8 @@ it("tool_calls_wait_for_ready_and_send_arguments_verbatim", async () => {
     }),
   );
   await screen.findByText(/fixture/);
+  expect(screen.getByRole("button", { name: "도구" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "리소스" })).toHaveAttribute("aria-pressed", "false");
   await waitFor(() => expect(session.sent).toHaveLength(1));
   const list = session.sent[0] as Extract<McpInput, { type: "list" }>;
   expect(list).toMatchObject({ type: "list", what: "tools", cursor: null });

@@ -45,10 +45,11 @@ export function SelectionMenu({
     event.preventDefault();
     event.stopPropagation();
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : host.current;
+    const scale = Number(document.documentElement.style.zoom) || 1;
     setSelection({
       text,
-      x: Math.max(0, Math.min(x, window.innerWidth - 220)),
-      y: Math.max(0, Math.min(y, window.innerHeight - 48)),
+      x: Math.max(0, Math.min(x / scale, window.innerWidth / scale - 220)),
+      y: Math.max(0, Math.min(y / scale, window.innerHeight / scale - 48)),
     });
   };
   return (

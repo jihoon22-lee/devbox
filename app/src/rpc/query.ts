@@ -38,15 +38,24 @@ export function useRpcQuery<M extends QueryMethod>(
   // read, so every change renders" default for callers that read it after render.
   const wasPaused = useRef(paused);
   useEffect(() => {
-    if (paused) wasPaused.current = true;
-    else if (wasPaused.current && enabled) {
+    if (!polls) {
       wasPaused.current = false;
-      void qc.refetchQueries(
-        { predicate: (query) => query.queryHash === keyHash, type: "active" },
-        { cancelRefetch: false },
-      );
+      return;
     }
-  }, [paused, enabled, qc, keyHash]);
+    if (paused) {
+      wasPaused.current = true;
+      return;
+    }
+    if (wasPaused.current) {
+      wasPaused.current = false;
+      if (enabled) {
+        void qc.refetchQueries(
+          { predicate: (query) => query.queryHash === keyHash, type: "active" },
+          { cancelRefetch: false },
+        );
+      }
+    }
+  }, [polls, paused, enabled, qc, keyHash]);
   return useQuery<Methods[M]["result"], RpcError>({
     queryKey: [method, params],
     enabled,

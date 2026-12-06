@@ -5,6 +5,7 @@
  */
 import { useCallback, useState } from "react";
 import type { CollectionRoot, GrpcCatalog, TlsOptions } from "../../../../rpc/gen/rpc";
+import { localizedError } from "../../../../rpc/messages";
 import { Banner, Button } from "../../../../ui";
 import s from "../Api.module.css";
 import { SendFailure, useApiBackend } from "../backend";
@@ -50,7 +51,7 @@ export function GrpcPanel({ roots }: { roots: RootChoice[] }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Drafts>(emptyDrafts);
   const [notice, setNotice] = useState<string>();
-  const [failure, setFailure] = useState<{ code: string; detail?: unknown }>();
+  const [failure, setFailure] = useState<{ code: string; detail?: unknown; diagnosticId?: string }>();
   const blocked = profile.file !== null && !profile.file.reviewed;
   const protoFiles = protoText
     .split("\n")
@@ -78,7 +79,7 @@ export function GrpcPanel({ roots }: { roots: RootChoice[] }) {
       }
     } catch (error) {
       profile.clear();
-      setNotice(error instanceof Error ? error.message : "gRPC 파일을 읽지 못했습니다.");
+      setNotice(localizedError(error, "gRPC 파일을 읽지 못했습니다."));
     }
   }
 
@@ -91,7 +92,11 @@ export function GrpcPanel({ roots }: { roots: RootChoice[] }) {
     try {
       setCatalog(await backend.grpcDescribe({ ...p, protoFiles: protoFiles.length ? protoFiles : null }));
     } catch (error) {
-      setFailure(error instanceof SendFailure ? { code: error.code, detail: error.detail } : { code: "internal" });
+      setFailure(
+        error instanceof SendFailure
+          ? { code: error.code, detail: error.detail, diagnosticId: error.diagnosticId }
+          : { code: "internal" },
+      );
     }
   }
 

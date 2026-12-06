@@ -103,3 +103,35 @@ test("unchanged list crosses missing-hook and closed-age thresholds on visible t
   expect(screen.getByText("0:missing:none")).toBeInTheDocument();
   expect(wire.requests("agents.list")).toHaveLength(1);
 });
+
+test("AgentDataProvider does not re-render consumers at 1Hz when no threshold is pending", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const wire = new ProjectWire();
+  let renders = 0;
+  function Counter() {
+    const data = useAgentData();
+    renders += 1;
+    return <output>{data.attention}</output>;
+  }
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentDataProvider>
+        <Counter />
+      </AgentDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
+  await act(async () => {
+    wire.reply("agents.list", { rev: "1", items: [task("a", "waiting")] });
+    wire.reply("agents.profiles", { items: profiles });
+  });
+  expect(await screen.findByText("1")).toBeInTheDocument();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  const settled = renders;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+  expect(renders).toBe(settled);
+});

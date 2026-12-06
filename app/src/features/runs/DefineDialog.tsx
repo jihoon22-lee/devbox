@@ -62,6 +62,9 @@ export function DefineDialog({
           void qc.invalidateQueries({ queryKey });
           onSaved?.(saved);
         },
+        onError: (err) => {
+          if (!editing && err.code !== "connection_lost") setIdentityLocked(false);
+        },
         onSettled: () => {
           locked.current = false;
         },

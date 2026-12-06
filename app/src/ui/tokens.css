@@ -29,6 +29,11 @@
   --statusbar: 24px;
   --activitybar: 48px;
   --listregion: 260px;
+  --z-panel: 40;
+  --z-dialog: 100;
+  --z-popover: 200;
+  --z-toast: 300;
+  --z-tooltip: 400;
 }
 :root,
 [data-theme="dark"] {
@@ -42,7 +47,7 @@
   --border-strong: #38414d;
   --fg: #e7eaef;
   --fg-muted: #a1aab7;
-  --fg-subtle: #6d7684;
+  --fg-subtle: #86909e;
   --accent: #5b8cff;
   --accent-fg: #0a0f1d;
   --accent-hover: color-mix(in srgb, var(--accent) 88%, white);
@@ -67,16 +72,16 @@
   --border-strong: #b9c0ca;
   --fg: #1b1f24;
   --fg-muted: #4f5866;
-  --fg-subtle: #7a8391;
-  --accent: #2f6bf0;
+  --fg-subtle: #5c6573;
+  --accent: #2159d6;
   --accent-fg: #ffffff;
   /* Darker on hover: mixing in white drops white text to 3.83:1 in this theme. */
   --accent-hover: color-mix(in srgb, var(--accent) 88%, black);
   --selection: color-mix(in srgb, var(--accent) 18%, transparent);
-  --ok: #1f8a55;
-  --warn: #a96c00;
-  --danger: #c9303d;
-  --info: #1f7fb3;
+  --ok: #167042;
+  --warn: #8a5600;
+  --danger: #b82835;
+  --info: #146894;
   --progress: #6c4fd6;
   --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
   --shadow-1: 0 1px 2px rgb(16 24 40 / 0.08);

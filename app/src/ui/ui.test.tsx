@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { restoreUiScale, setUiScale } from "../features/settings/preferences";
 import dialogStyles from "./Dialog.module.css";
 import {
@@ -296,4 +296,159 @@ test("banners, empty states and shortcut hints preserve content and actions", as
   expect(screen.getByText("Ctrl+K")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "다시 시도" }));
   expect(retry).toHaveBeenCalledOnce();
+});
+
+test("Dialog supports onCloseAutoFocus override, conditional unmount focus restore, and does not steal focus from new targets", async () => {
+  const user = userEvent.setup();
+  const custom = vi.fn((event: Event) => event.preventDefault());
+  function ConditionalExample() {
+    const [show, setShow] = useState(false);
+    const [second, setSecond] = useState(false);
+    return (
+      <>
+        <Button onClick={() => setShow(true)}>조건부 열기</Button>
+        <Button onClick={() => setSecond(true)}>다른 열기</Button>
+        {show && (
+          <Dialog open onOpenChange={() => setShow(false)} title="조건부 창">
+            <Button onClick={() => setShow(false)}>닫기</Button>
+            <Button
+              onClick={() => {
+                setShow(false);
+                setSecond(true);
+              }}
+            >
+              다음 창 열기
+            </Button>
+          </Dialog>
+        )}
+        <Dialog open={second} onOpenChange={setSecond} title="두 번째 창" onCloseAutoFocus={custom}>
+          <Button onClick={() => setSecond(false)}>완료</Button>
+        </Dialog>
+      </>
+    );
+  }
+  render(<ConditionalExample />);
+  const trigger = screen.getByRole("button", { name: "조건부 열기" });
+  await user.click(trigger);
+  await user.click(screen.getByRole("button", { name: "닫기" }));
+  await waitFor(() => expect(trigger).toHaveFocus());
+
+  await user.click(trigger);
+  await user.click(screen.getByRole("button", { name: "다음 창 열기" }));
+  const doneButton = await screen.findByRole("button", { name: "완료" });
+  await waitFor(() => expect(doneButton).toHaveFocus());
+  await user.click(doneButton);
+  expect(custom).toHaveBeenCalledOnce();
+  expect(trigger).not.toHaveFocus();
+});
+
+test("Dialog preserves focus restore under StrictMode and respects custom onCloseAutoFocus on conditional unmount", async () => {
+  const user = userEvent.setup();
+  const custom = vi.fn((event: Event) => {
+    event.preventDefault();
+  });
+  function StrictExample() {
+    const [show, setShow] = useState(false);
+    const [showCustom, setShowCustom] = useState(false);
+    return (
+      <StrictMode>
+        <Button onClick={() => setShow(true)}>StrictMode 열기</Button>
+        <Button onClick={() => setShowCustom(true)}>커스텀 닫기 열기</Button>
+        {show && (
+          <Dialog open onOpenChange={() => setShow(false)} title="StrictMode 창">
+            <Button onClick={() => setShow(false)}>닫기</Button>
+          </Dialog>
+        )}
+        {showCustom && (
+          <Dialog open onOpenChange={() => setShowCustom(false)} title="커스텀 창" onCloseAutoFocus={custom}>
+            <Button onClick={() => setShowCustom(false)}>커스텀 닫기</Button>
+          </Dialog>
+        )}
+      </StrictMode>
+    );
+  }
+  render(<StrictExample />);
+  const strictTrigger = screen.getByRole("button", { name: "StrictMode 열기" });
+  await user.click(strictTrigger);
+  await user.click(screen.getByRole("button", { name: "닫기" }));
+  await waitFor(() => expect(strictTrigger).toHaveFocus());
+
+  const customTrigger = screen.getByRole("button", { name: "커스텀 닫기 열기" });
+  await user.click(customTrigger);
+  await user.click(screen.getByRole("button", { name: "커스텀 닫기" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(customTrigger).not.toHaveFocus();
+});
+
+test("design tokens meet WCAG AA contrast and define the z-index scale without undefined CSS vars", () => {
+  const uiDir = dirname(fileURLToPath(import.meta.url));
+  const srcDir = join(uiDir, "..");
+  const tokens = readFileSync(join(uiDir, "tokens.css"), "utf8");
+  for (const z of ["--z-panel:", "--z-dialog:", "--z-popover:", "--z-toast:", "--z-tooltip:"]) {
+    expect(tokens).toContain(z);
+  }
+  const parseHex = (h: string): [number, number, number] => {
+    const n = Number.parseInt(h.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const lum = (rgb: [number, number, number]) => {
+    const [r, g, b] = rgb.map((v) => {
+      const c = v / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const ratio = (a: string, b: string) => {
+    const [hi, lo] = [lum(parseHex(a)), lum(parseHex(b))].sort((x, y) => y - x);
+    return (hi! + 0.05) / (lo! + 0.05);
+  };
+  const block = (marker: string) => {
+    const start = tokens.indexOf(marker);
+    const open = tokens.indexOf("{", start);
+    const close = tokens.indexOf("}", open);
+    const map: Record<string, string> = {};
+    for (const m of tokens.slice(open, close).matchAll(/(--[a-z0-9-]+):\s*(#[0-9a-fA-F]{6})\s*;/g)) {
+      map[m[1]!] = m[2]!;
+    }
+    return map;
+  };
+  for (const [name, vars] of [
+    ["dark", block('[data-theme="dark"]')],
+    ["light", block('[data-theme="light"]')],
+  ] as const) {
+    for (const fg of ["--fg", "--fg-muted", "--fg-subtle", "--accent", "--ok", "--warn", "--danger", "--info"]) {
+      for (const bg of ["--bg-0", "--bg-1", "--bg-2", "--bg-3", "--surface"]) {
+        expect(ratio(vars[fg]!, vars[bg]!), `${name} ${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    expect(ratio(vars["--accent-fg"]!, vars["--accent"]!), `${name} --accent-fg on --accent`).toBeGreaterThanOrEqual(
+      4.5,
+    );
+  }
+  expect(readFileSync(join(srcDir, "features/source/deps/deps.module.css"), "utf8")).not.toContain("var(--bg)");
+  expect(readFileSync(join(srcDir, "features/source/source.module.css"), "utf8")).not.toContain("var(--shadow-md)");
+  expect(readFileSync(join(srcDir, "features/tools/transforms/Transforms.module.css"), "utf8")).not.toContain(
+    "var(--success",
+  );
+  expect(readFileSync(join(uiDir, "Dialog.module.css"), "utf8")).toContain("z-index: var(--z-dialog)");
+  expect(readFileSync(join(uiDir, "Tooltip.tsx"), "utf8")).not.toContain("style={{");
+  expect(readFileSync(join(uiDir, "Tooltip.module.css"), "utf8")).toContain("z-index: var(--z-tooltip)");
+  for (const rel of [
+    "features/capture/CaptureWindow.tsx",
+    "features/notes/notes.module.css",
+    "features/source/source.module.css",
+    "features/terminal/TerminalPage.module.css",
+  ]) {
+    expect(readFileSync(join(srcDir, rel), "utf8"), rel).not.toMatch(/100d?vh/);
+  }
+  for (const rel of [
+    "features/notifications/NotificationCenter.module.css",
+    "ui/Toast.module.css",
+    "shell/CommandPalette.module.css",
+    "shell/GateDetails.tsx",
+    "shell/StartupProblems.tsx",
+    "features/tools/transforms/Transforms.module.css",
+  ]) {
+    expect(readFileSync(join(srcDir, rel), "utf8"), rel).toContain("var(--ui-zoom, 1)");
+  }
 });

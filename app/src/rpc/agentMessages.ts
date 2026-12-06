@@ -202,7 +202,8 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   },
   "projects.in_use": {
     title: "프로젝트에 에이전트 작업, 터미널 또는 이 PC 실행 정의가 남아 있습니다.",
-    action: "열린 작업과 터미널을 끝내고 남은 작업 폴더, 브랜치와 이 PC 실행 정의를 정리한 뒤 다시 시도하세요.",
+    action:
+      "열린 에이전트 작업과 터미널을 끝내고 남은 작업 폴더, 브랜치와 이 PC 실행 정의를 정리한 뒤 다시 시도하세요.",
   },
   "agents.title_invalid": {
     title: "에이전트 작업 제목을 확인해 주세요.",

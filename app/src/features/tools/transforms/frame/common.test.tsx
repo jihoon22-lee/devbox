@@ -71,7 +71,10 @@ describe("ToolTextArea explicit actions", () => {
     input.focus();
     input.setSelectionRange(6, 10);
 
+    const toggle = screen.getByRole("button", { name: "입력 작업 열기" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
     openMenu(input);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
 
     expect(screen.getByRole("group", { name: "입력 작업" })).toBeTruthy();
     expect(action("붙여넣기")).toBeTruthy();
@@ -135,7 +138,8 @@ describe("ToolTextArea explicit actions", () => {
     openMenu(input);
     fireEvent.click(action("붙여넣기"));
 
-    expect((await screen.findByRole("alert")).textContent).toBe("클립보드를 읽지 못했습니다: permission denied");
+    expect((await screen.findByRole("alert")).textContent).toBe("클립보드를 읽지 못했습니다.");
+    expect(screen.queryByText(/permission denied/)).toBeNull();
     expect(input.value).toBe("alpha beta");
   });
 
@@ -200,7 +204,10 @@ describe("ToolOutput explicit actions", () => {
     render(<ToolOutput className="io-output" value="result text" downloadName="toolbox-result.txt" />);
     const output = screen.getByLabelText("출력");
 
+    const outputToggle = screen.getByRole("button", { name: "출력 작업 열기" });
+    expect(outputToggle).toHaveAttribute("aria-expanded", "false");
     openMenu(output);
+    expect(outputToggle).toHaveAttribute("aria-expanded", "true");
     expect(action("복사")).toBeTruthy();
     expect(action("모두 선택")).toBeTruthy();
     expect(action("결과 파일 저장")).toBeTruthy();
@@ -236,7 +243,8 @@ describe("ToolOutput explicit actions", () => {
     openMenu(output);
     fireEvent.click(action("복사"));
 
-    expect((await screen.findByRole("alert")).textContent).toBe("출력 작업을 완료하지 못했습니다: clipboard busy");
+    expect((await screen.findByRole("alert")).textContent).toBe("출력 작업을 완료하지 못했습니다.");
+    expect(screen.queryByText(/clipboard busy/)).toBeNull();
     expect(output.textContent).toBe("safe result");
   });
 });

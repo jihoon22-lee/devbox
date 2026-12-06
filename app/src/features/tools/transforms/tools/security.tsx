@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { localizedError } from "../../../../rpc/messages";
 import { CopyBtn, ToolOutput, ToolTextArea } from "../frame";
 import { generateIds, hash } from "../lib/browser";
 import { IDENTIFIER_GENERATION_ERROR, type IdentifierKind, MAX_IDENTIFIER_BATCH } from "../lib/ids";
@@ -35,7 +36,7 @@ export function HashTool() {
       if (current === revision.current) setOutput(result);
     } catch (e) {
       if (current !== revision.current) return;
-      setError(e instanceof Error ? e.message : String(e));
+      setError(localizedError(e, "해시를 계산하지 못했습니다."));
       setOutput("");
     } finally {
       if (current === revision.current) setRunning(false);

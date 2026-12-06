@@ -12,6 +12,10 @@ export function authorizationUrl(value: string): string | null {
     return null;
   }
 }
+export function authorizationHost(value: string): string | null {
+  const safe = authorizationUrl(value);
+  return safe ? new URL(safe).host : null;
+}
 function current(id: string, action: HttpAuthorization): boolean {
   const state = useApiTabs.getState();
   const tab = state.tabs.find((tab) => tab.id === id);

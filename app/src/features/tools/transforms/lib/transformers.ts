@@ -1,4 +1,5 @@
 import { applyEdits, createScanner, format } from "jsonc-parser";
+import { localizedError } from "../../../../rpc/messages";
 import { convertByteEncoding } from "./byteCodec";
 import {
   htmlEntityDecode,
@@ -23,8 +24,8 @@ type TransformResult = { output: string; error?: string };
 function ok(output: string): Promise<TransformResult> {
   return Promise.resolve({ output });
 }
-function fail(e: unknown): Promise<TransformResult> {
-  return Promise.resolve({ output: "", error: e instanceof Error ? e.message : String(e) });
+function fail(e: unknown, fallback = "변환하지 못했습니다."): Promise<TransformResult> {
+  return Promise.resolve({ output: "", error: localizedError(e, fallback) });
 }
 
 // 아래 순수 함수들은 테스트를 위해 export한다 (동작은 바꾸지 않음).
@@ -44,8 +45,8 @@ export function formatJson(input: string, mode: "format" | "minify") {
       tokens.push(input.slice(scanner.getTokenOffset(), scanner.getTokenOffset() + scanner.getTokenLength()));
     }
     return ok(tokens.join(""));
-  } catch (e) {
-    return fail(e);
+  } catch {
+    return Promise.resolve({ output: "", error: "JSON 형식이 올바르지 않습니다." });
   }
 }
 

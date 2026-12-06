@@ -30,6 +30,7 @@ import { LogView } from "./LogView";
 import { MergePanel } from "./merge/MergePanel";
 import { SourceDiff } from "./SourceDiff";
 import { SourceNavigation, type SourceSection } from "./SourceNavigation";
+import { invalidateProjectTrees } from "./session";
 import s from "./source.module.css";
 import { useSource } from "./store";
 export function SourceRoute() {
@@ -135,7 +136,7 @@ function ProjectSource({ project }: { project: Project }) {
     }
   };
   return (
-    <main className={s.page} aria-label="소스 파일">
+    <section className={s.page} aria-label="소스 파일">
       <SourceNavigation section={section} onChange={setSection}>
         {section === "files" ? (
           <>
@@ -148,7 +149,7 @@ function ProjectSource({ project }: { project: Project }) {
               >
                 새 파일
               </Button>
-              <Button size="sm" onClick={() => void cache.invalidateQueries({ queryKey: ["files.tree"] })}>
+              <Button size="sm" onClick={() => void invalidateProjectTrees(cache, [project.id])}>
                 새로고침
               </Button>
             </div>
@@ -258,6 +259,6 @@ function ProjectSource({ project }: { project: Project }) {
           onClose={() => setOperation(undefined)}
         />
       )}
-    </main>
+    </section>
   );
 }

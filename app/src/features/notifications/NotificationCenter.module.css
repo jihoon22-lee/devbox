@@ -2,8 +2,8 @@
   position: fixed;
   top: 40px;
   right: 12px;
-  z-index: 100;
-  width: min(400px, calc(100vw - 24px));
+  z-index: var(--z-panel);
+  width: min(400px, calc((100vw - 24px) / var(--ui-zoom, 1)));
   padding: var(--space-3);
   background: var(--bg-1);
   border: 1px solid var(--border);
@@ -27,7 +27,7 @@
   margin: var(--space-2) 0;
 }
 .items {
-  max-height: min(480px, 65vh);
+  max-height: min(480px, calc(65dvh / var(--ui-zoom, 1)));
   overflow-y: auto;
 }
 .item {

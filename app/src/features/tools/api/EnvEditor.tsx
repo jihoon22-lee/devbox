@@ -6,13 +6,24 @@
  * (값 전체가 `{{secret:X}}`인 변수는 데몬이 비밀로 풀므로 저장소 파일이 사용자 비밀을 끌어낼 수 있다).
  */
 import { useLayoutEffect, useRef, useState } from "react";
-import { create } from "zustand";
 import type { CollectionRoot } from "../../../rpc/gen/rpc";
-import { messageFor } from "../../../rpc/messages";
 import { Banner, Button, ConfirmDialog } from "../../../ui";
 import s from "./Api.module.css";
-import { SendFailure, useApiBackend } from "./backend";
-import { type Row, row } from "./model/draft";
+import { useApiBackend } from "./backend";
+import {
+  dirtyEnvDraftCount,
+  type Editing,
+  errorText,
+  isDirtyEnv,
+  newDraft,
+  pairs,
+  type RootDraft,
+  resetEnvDrafts,
+  savedNotice,
+  snapshot,
+  useEnvDrafts,
+} from "./envDraftStore";
+import { row } from "./model/draft";
 import {
   type EnvFile,
   envFilePath,
@@ -26,54 +37,7 @@ import { DirtyMark } from "./RequestTabs";
 import { rootKey, useApiTabs } from "./store";
 import { bumpCollections, useCollections } from "./useCollections";
 
-interface Editing {
-  /**
-   * Which draft this is. Edits, saves and review acknowledgements copy it forward; reading a file
-   * or starting a new environment gives a new one. `path` cannot tell drafts apart: two new
-   * environments both have none, and a file read again has the same path as the draft before it.
-   */
-  draft: number;
-  path: string | null;
-  digest: string | null;
-  name: string;
-  rows: Row[];
-  /** 파일에서 비밀로 표시된 행의 id. 저장할 때 `secret: true`를 다시 붙인다(행 이름을 바꿔도 유지). */
-  secretIds: string[];
-  /** 읽거나 저장한 때의 내용(dirty 판정 기준). */
-  baseline: string;
-  /** 이 PC에서 검토하지 않은 프로젝트 환경 파일. 검토 확인 전에는 송신·실행에 쓰지 않는다. */
-  unreviewed?: boolean;
-}
-interface RootDraft {
-  editing?: Editing;
-  notice?: string;
-}
-
-let drafts = 0;
-const newDraft = () => ++drafts;
-const useEnvDrafts = create<{ byRoot: Record<string, RootDraft> }>(() => ({ byRoot: {} }));
-export const resetEnvDrafts = () => useEnvDrafts.setState({ byRoot: {} });
-
-const snapshot = (name: string, rows: Row[]) => JSON.stringify([name, rows.map((r) => [r.enabled, r.name, r.value])]);
-const isDirtyEnv = (editing: Editing | undefined) =>
-  !!editing && snapshot(editing.name, editing.rows) !== editing.baseline;
-/** 저장하지 않은 환경 초안 수(루트마다 하나). 앱 종료 확인(`quitGuard`)이 센다. */
-export const dirtyEnvDraftCount = () =>
-  Object.values(useEnvDrafts.getState().byRoot).filter((draft) => isDirtyEnv(draft.editing)).length;
-const pairs = (rows: Row[]) => rows.filter((r) => r.enabled && r.name).map((r) => ({ name: r.name, value: r.value }));
-/**
- * What a finished save says. When the editor no longer shows the environment that was written, the
- * notice names it, so it is not read as being about the draft in front of the user.
- */
-function savedNotice(cleared: string[], other?: string) {
-  if (!cleared.length) return `${other ? `${other} ` : ""}환경을 저장했습니다.`;
-  const left = `${cleared.length}개는 파일에 저장하지 않았습니다: ${cleared.join(", ")}`;
-  return other
-    ? `${other} 환경의 비밀 값 ${left}. 그 환경을 열어 {{secret:이름}} 참조로 바꿔 주세요.`
-    : `비밀 값 ${left}. {{secret:이름}} 참조로 바꿔 주세요.`;
-}
-const errorText = (error: unknown, fallback: string) =>
-  error instanceof SendFailure ? (messageFor(error.code as never, error.detail)?.title ?? fallback) : fallback;
+export { dirtyEnvDraftCount, resetEnvDrafts };
 
 export function EnvEditor({ root }: { root: CollectionRoot }) {
   const backend = useApiBackend();
@@ -182,10 +146,13 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
     setSaving(true);
     // 쓰는 내용을 지금 고정한다. 쓰는 동안 고친 행은 dirty로 남는다.
     const target = editing;
+    const isBlank = (r: { name: string; value: string }) => r.name.trim() === "" && r.value === "";
+    const droppedBlankIds = new Set(target.rows.filter(isBlank).map((r) => r.id));
+    const activeRows = target.rows.filter((r) => !droppedBlankIds.has(r.id));
     const file: EnvFile = {
       version: 1,
       name: target.name,
-      variables: target.rows.map((r) => ({
+      variables: activeRows.map((r) => ({
         name: r.name,
         value: r.value,
         ...(target.secretIds.includes(r.id) && { secret: true as const }),
@@ -193,26 +160,44 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
       })),
     };
     try {
-      const { text, cleared } = serializeEnvFile(file);
+      const { text, cleared, clearedIndices } = serializeEnvFile(file);
+      const clearedRowIds = new Set(clearedIndices.map((i) => activeRows[i]!.id));
+      const clearedValues = new Map(activeRows.filter((r) => clearedRowIds.has(r.id)).map((r) => [r.id, r.value]));
+      const writtenRows = activeRows.map((r) => (clearedRowIds.has(r.id) ? { ...r, value: "" } : r));
       const path = target.path ?? envFilePath(target.name, new Set(list.items.map((item) => item.path.toLowerCase())));
       const expect = target.digest ? { kind: "digest" as const, digest: target.digest } : { kind: "absent" as const };
       const written = await backend.write(root, path, text, expect);
-      if (root.kind === "project") await backend.review(root, path, written.digest);
+      let reviewed = root.kind !== "project";
+      let reviewError: unknown;
+      if (root.kind === "project") {
+        try {
+          await backend.review(root, path, written.digest);
+          reviewed = true;
+        } catch (error) {
+          reviewError = error;
+        }
+      }
       const latest = useEnvDrafts.getState().byRoot[key]?.editing;
-      // 저장은 사용자가 본 내용을 쓴 것이고 프로젝트 루트는 그 digest로 검토를 기록했다.
-      // The write belongs to the draft it started from. Edits made meanwhile are the same draft and
-      // take the new digest (they stay dirty); another file read or a new environment is not.
       const current = !!latest && latest.draft === target.draft;
-      if (current)
+      if (current) {
+        const syncedRows = latest.rows
+          .filter((r) => !(droppedBlankIds.has(r.id) && isBlank(r)))
+          .map((r) => (clearedValues.get(r.id) === r.value ? { ...r, value: "" } : r));
         apply({
           ...latest,
           path,
           digest: written.digest,
-          baseline: snapshot(target.name, target.rows),
-          secretIds: markClearedSecrets(latest.secretIds, target.rows, cleared),
-          unreviewed: false,
+          rows: syncedRows,
+          baseline: snapshot(target.name, writtenRows),
+          secretIds: markClearedSecrets(latest.secretIds, activeRows, cleared, clearedIndices),
+          unreviewed: !reviewed,
         });
-      patch({ notice: savedNotice(cleared, current ? undefined : target.name) });
+      }
+      patch({
+        notice: reviewError
+          ? errorText(reviewError, "환경은 저장했지만 검토를 기록하지 못했습니다.")
+          : savedNotice(cleared, current ? undefined : target.name),
+      });
       bumpCollections();
     } catch (error) {
       patch({ notice: errorText(error, "환경 형식이 올바르지 않습니다.") });

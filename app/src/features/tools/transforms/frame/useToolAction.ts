@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { localizedError } from "../../../../rpc/messages";
 
 export function useToolAction(value: string, fixedError?: string, onBusyChange?: (busy: boolean) => void) {
   const [error, setError] = useState<string | null>(null);
@@ -38,9 +39,7 @@ export function useToolAction(value: string, fixedError?: string, onBusyChange?:
       if (mounted.current && revision.current === token) await action();
     } catch (caught) {
       if (mounted.current && revision.current === token && currentValue.current === snapshot)
-        setError(
-          fixedError ?? `출력 작업을 완료하지 못했습니다: ${caught instanceof Error ? caught.message : String(caught)}`,
-        );
+        setError(fixedError ?? localizedError(caught, "출력 작업을 완료하지 못했습니다."));
     } finally {
       if (mounted.current && revision.current === token) {
         pending.current = false;
@@ -88,7 +87,7 @@ export function useAsyncTransform(
       })
       .catch((error) => {
         if (!controller.signal.aborted && seq.current === current)
-          setError(error instanceof Error ? error.message : String(error));
+          setError(localizedError(error, "변환하지 못했습니다."));
       })
       .finally(() => {
         if (!controller.signal.aborted && seq.current === current) setRunning(false);

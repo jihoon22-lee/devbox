@@ -13,7 +13,7 @@ export const bumpCollections = () => useRevision.setState((state) => ({ revision
 export interface CollectionState {
   items: CollectionFile[];
   truncated: boolean;
-  error?: { code: string; detail?: unknown };
+  error?: { code: string; detail?: unknown; diagnosticId?: string };
   loaded: boolean;
 }
 
@@ -27,9 +27,13 @@ export function useCollections(root: CollectionRoot): CollectionState {
     let live = true;
     backend.list(root).then(
       (list) => live && setState({ items: list.items, truncated: list.truncated, loaded: true }),
-      (error: { code?: string; detail?: unknown }) =>
+      (error: { code?: string; detail?: unknown; diagnosticId?: string }) =>
         live &&
-        setState((s) => ({ ...s, loaded: true, error: { code: error.code ?? "internal", detail: error.detail } })),
+        setState((s) => ({
+          ...s,
+          loaded: true,
+          error: { code: error.code ?? "internal", detail: error.detail, diagnosticId: error.diagnosticId },
+        })),
     );
     return () => {
       live = false;

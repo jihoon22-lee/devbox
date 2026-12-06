@@ -58,7 +58,7 @@ export function SearchPage({
     setQuery(next);
   };
   return (
-    <main className={s.page}>
+    <section className={s.page} aria-label="통합 검색">
       <h2>통합 검색</h2>
       <form
         onSubmit={(event) => {
@@ -165,7 +165,7 @@ export function SearchPage({
           <SavedSearches query={query} onSelect={apply} />
         </div>
       </div>
-    </main>
+    </section>
   );
 }
 export function SearchRoute() {
