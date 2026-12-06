@@ -109,9 +109,9 @@ pub fn configure_shortcuts(
     let palette = match parse_accelerator(&palette) {
         Ok(key) => key,
         Err(error) => {
-            bindings.status.palette_error = Some(error.to_string());
-            super::tray::set_shortcut_status(&app, &bindings.status);
-            return Ok(bindings.status.clone());
+            return Ok(bindings
+                .status
+                .with_validation_error(ShortcutAction::Palette, error.to_string()));
         }
     };
     let bottom = match bottom_terminal
@@ -121,23 +121,23 @@ pub fn configure_shortcuts(
     {
         Ok(key) => key,
         Err(error) => {
-            bindings.status.bottom_terminal_error = Some(error.to_string());
-            super::tray::set_shortcut_status(&app, &bindings.status);
-            return Ok(bindings.status.clone());
+            return Ok(bindings
+                .status
+                .with_validation_error(ShortcutAction::BottomTerminal, error.to_string()));
         }
     };
     if bottom.as_ref() == Some(&palette) {
-        bindings.status.bottom_terminal_error =
-            Some("팔레트와 터미널의 전역 단축키가 같습니다".into());
-        super::tray::set_shortcut_status(&app, &bindings.status);
-        return Ok(bindings.status.clone());
+        return Ok(bindings.status.with_validation_error(
+            ShortcutAction::BottomTerminal,
+            "팔레트와 터미널의 전역 단축키가 같습니다".into(),
+        ));
     }
     let capture = match shortcuts::capture_binding(&palette, bottom.as_deref(), &capture) {
         Ok(key) => key,
         Err(error) => {
-            bindings.status.capture_error = Some(error.to_string());
-            super::tray::set_shortcut_status(&app, &bindings.status);
-            return Ok(bindings.status.clone());
+            return Ok(bindings
+                .status
+                .with_validation_error(ShortcutAction::Capture, error.to_string()));
         }
     };
     let mut next = vec![

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{io::Write, path::Path, sync::Mutex};
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub distro: Option<String>,
@@ -24,26 +24,17 @@ pub struct GlobalShortcuts {
     pub palette: Option<String>,
     pub bottom_terminal: Option<String>,
 }
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            distro: None,
-            autostart_asked: false,
-            autostart: true,
-            tray_notice_shown: false,
-            global_shortcuts: GlobalShortcuts::default(),
-            activity: ActivitySettings::default(),
-        }
-    }
-}
-// Supervisor and UI preferences share one read-modify-write lock.
+static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
+// Supervisor and UI preferences share one read/read-modify-write lock so concurrent loads
+// never observe a transient error while an atomic save is replacing settings.json on Windows.
 pub fn with_settings<T>(
     path: &Path,
     f: impl FnOnce(&mut Settings) -> std::io::Result<T>,
 ) -> std::io::Result<T> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    let _guard = LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    f(&mut load_with_guidance(path)?)
+    let _guard = SETTINGS_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    f(&mut load_with_guidance_unlocked(path)?)
 }
 pub fn update(path: &Path, f: impl FnOnce(&mut Settings)) -> std::io::Result<()> {
     with_settings(path, |settings| {
@@ -51,15 +42,28 @@ pub fn update(path: &Path, f: impl FnOnce(&mut Settings)) -> std::io::Result<()>
         save(path, settings)
     })
 }
-pub fn load(path: &Path) -> std::io::Result<Settings> {
+fn load_unlocked(path: &Path) -> std::io::Result<Settings> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
         Err(e) => Err(e),
     }
 }
+fn load_with_guidance_unlocked(path: &Path) -> std::io::Result<Settings> {
+    load_unlocked(path).map_err(|error| std::io::Error::new(error.kind(), unreadable(path, &error)))
+}
+pub fn load(path: &Path) -> std::io::Result<Settings> {
+    let _guard = SETTINGS_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    load_unlocked(path)
+}
+#[cfg(any(windows, test))]
 pub fn load_with_guidance(path: &Path) -> std::io::Result<Settings> {
-    load(path).map_err(|error| std::io::Error::new(error.kind(), unreadable(path, &error)))
+    let _guard = SETTINGS_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    load_with_guidance_unlocked(path)
 }
 /// What the app says when its own settings file does not load. Deleting or renaming the file
 /// starts the app on defaults; the app never moves or deletes it for the user.
@@ -171,5 +175,11 @@ mod tests {
         assert_eq!(load(&path).unwrap().distro.as_deref(), Some("Ubuntu"));
         std::fs::write(&path, b"invalid").unwrap();
         assert!(load(&path).is_err());
+        let guidance = load_with_guidance(&path)
+            .err()
+            .expect("invalid settings")
+            .to_string();
+        assert!(guidance.contains(&path.display().to_string()));
+        assert!(guidance.contains("이름을 바꾸면"));
     }
 }

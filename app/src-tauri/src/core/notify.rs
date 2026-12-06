@@ -70,6 +70,13 @@ fn decode(value: &str) -> Option<String> {
     }
     String::from_utf8(output).ok()
 }
+#[cfg(any(windows, test))]
+pub fn agent_uri(id: &str) -> Option<String> {
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return None;
+    }
+    Some(format!("{}://agents/{id}", CHANNEL.config().protocol))
+}
 pub fn run_uri(search: &RunSearch) -> Option<String> {
     if !search.valid() {
         return None;
@@ -175,6 +182,13 @@ mod tests {
     }
     #[test]
     fn links_accept_only_one_ascii_agent_id_without_query_or_extra_segments() {
+        assert_eq!(
+            agent_uri("a1").as_deref(),
+            Some(uri("devbox://agents/a1").as_str())
+        );
+        for bad in ["", "a-1", "a/b", "한글"] {
+            assert!(agent_uri(bad).is_none(), "{bad}");
+        }
         assert_eq!(
             route_for(&uri("devbox://agents/a1")).unwrap(),
             NavigationTarget::Agents(AgentSearch {

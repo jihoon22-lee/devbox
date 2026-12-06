@@ -8,11 +8,23 @@ pub struct Presence(Mutex<presence::Presence>);
 
 /// Call sites that hide or show a window report what they just did; they do not read it back.
 pub fn report(app: &AppHandle, label: &str, signal: Signal) {
-    let state = app.state::<Presence>();
-    // Sent under the lock so that pages receive changes in the order they were recorded.
-    let mut presence = state.0.lock().unwrap_or_else(|error| error.into_inner());
-    if let Some(shown) = presence.report(label, signal)
-        && let Err(error) = app.emit_to(label, EVENT, Shown { label, shown })
+    let update = {
+        let state = app.state::<Presence>();
+        let mut presence = state.0.lock().unwrap_or_else(|error| error.into_inner());
+        presence.report(label, signal)
+    };
+    // Emit after dropping the mutex so reentrant window events cannot deadlock; the monotonic
+    // sequence number preserves ordering on the renderer even across concurrent emissions.
+    if let Some((shown, sequence)) = update
+        && let Err(error) = app.emit_to(
+            label,
+            EVENT,
+            Shown {
+                label,
+                shown,
+                sequence,
+            },
+        )
     {
         eprintln!("Cannot report window state: {error}");
     }
@@ -41,9 +53,25 @@ pub fn window_event(window: &Window, event: &WindowEvent) {
 #[tauri::command]
 pub fn window_shown(window: WebviewWindow, state: State<'_, Presence>) -> bool {
     let signal = presence::observed(window.is_visible().ok(), window.is_minimized().ok());
-    state
+    let (shown, sequence) = state
         .0
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .answer(window.label(), signal)
+        .answer(window.label(), signal);
+    // If this observation flipped a previously reported opposite state, emit a superseding
+    // sequenced event after unlocking so a delayed in-flight `report()` cannot revert it.
+    if let Some(sequence) = sequence
+        && let Err(error) = window.app_handle().emit_to(
+            window.label(),
+            EVENT,
+            Shown {
+                label: window.label(),
+                shown,
+                sequence,
+            },
+        )
+    {
+        eprintln!("Cannot report window state: {error}");
+    }
+    shown
 }

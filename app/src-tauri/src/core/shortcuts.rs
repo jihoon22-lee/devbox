@@ -60,6 +60,23 @@ pub struct ShortcutStatus {
     pub capture_error: Option<String>,
     pub bottom_terminal_error: Option<String>,
 }
+impl ShortcutStatus {
+    /// Clone the current active status with only the rejected field's validation error set,
+    /// leaving the live registered bindings and tray status untouched.
+    #[cfg(any(windows, test))]
+    pub fn with_validation_error(&self, action: ShortcutAction, error: String) -> Self {
+        let mut next = self.clone();
+        next.palette_error = None;
+        next.capture_error = None;
+        next.bottom_terminal_error = None;
+        match action {
+            ShortcutAction::Palette => next.palette_error = Some(error),
+            ShortcutAction::Capture => next.capture_error = Some(error),
+            ShortcutAction::BottomTerminal => next.bottom_terminal_error = Some(error),
+        }
+        next
+    }
+}
 impl Default for ShortcutStatus {
     fn default() -> Self {
         Self {
@@ -517,6 +534,23 @@ mod tests {
         assert_eq!(
             owners.action(new[1].0.parse::<HotKey>().unwrap().id, &registered),
             Some(ShortcutAction::Capture)
+        );
+    }
+    #[test]
+    fn validation_error_clones_status_without_polluting_active_errors() {
+        let active = ShortcutStatus {
+            palette_error: Some("이전 오류".into()),
+            ..Default::default()
+        };
+        let rejected =
+            active.with_validation_error(ShortcutAction::BottomTerminal, "잘못된 키".into());
+        assert_eq!(active.palette_error.as_deref(), Some("이전 오류"));
+        assert!(active.bottom_terminal_error.is_none());
+        assert!(rejected.palette_error.is_none());
+        assert!(rejected.capture_error.is_none());
+        assert_eq!(
+            rejected.bottom_terminal_error.as_deref(),
+            Some("잘못된 키")
         );
     }
 }

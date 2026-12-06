@@ -5,15 +5,16 @@ import { useRpcQuery } from "../rpc/query";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { pageVisible, usePageVisible } from "./visibility";
 
-type Shown = { payload: { label: string; shown: boolean } };
+type Shown = { payload: { label: string; shown: boolean; sequence?: number } };
 const native = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn(), label: "main" }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: native.listen }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: native.label }) }));
 
 let handlers: ((event: Shown) => void)[] = [];
-const report = (label: string, shown: boolean) => {
-  for (const handler of [...handlers]) handler({ payload: { label, shown } });
+const report = (label: string, shown: boolean, sequence?: number) => {
+  for (const handler of [...handlers])
+    handler({ payload: { label, shown, ...(sequence !== undefined ? { sequence } : {}) } });
 };
 /** A host whose window starts as `initial`; `false` covers a sign-in start straight to the tray. */
 function host(initial: boolean | Promise<boolean>, label = "main") {
@@ -109,6 +110,20 @@ test("focusing the window asks the host again", async () => {
   expect(view.result.current).toBe(false);
   await act(async () => fireEvent.focus(window));
   await waitFor(() => expect(view.result.current).toBe(true));
+});
+
+test("out-of-order window-shown events with a stale sequence cannot overwrite a newer state", async () => {
+  host(true);
+  const view = renderHook(() => usePageVisible());
+  await waitFor(() => expect(handlers).toHaveLength(1));
+  await act(async () => report("main", false, 2));
+  expect(view.result.current).toBe(false);
+  await act(async () => report("main", true, 1));
+  expect(view.result.current).toBe(false);
+  await act(async () => report("main", true, 2));
+  expect(view.result.current).toBe(false);
+  await act(async () => report("main", true, 3));
+  expect(view.result.current).toBe(true);
 });
 
 function Metrics() {
