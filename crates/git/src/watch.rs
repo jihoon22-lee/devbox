@@ -1,7 +1,7 @@
 //! Bounded polling watches both the worktree gitdir and shared refs directory.
 //!
-//! Every `POLL` (500 ms) one blocking walk stamps `HEAD`, `index`, `packed-refs` and `refs/**` of
-//! the gitdir and the common dir. A changed stamp is reported once it has been still for `QUIET`
+//! Every `POLL` (500 ms) one blocking walk stamps `HEAD`, `index`, `packed-refs`, `refs/**` and
+//! `reftable/**` of the gitdir and the common dir. A changed stamp is reported once it has been still for `QUIET`
 //! (300 ms), so `on_change` follows a change made outside the daemon by at most about 0.8 s.
 //!
 //! A watcher never stops silently. When its checkout is gone, its stamp keeps failing or no call
@@ -55,7 +55,7 @@ fn stamp(watched: &Watched) -> Result<String, GitError> {
         }
     }
     for dir in &watched.dirs {
-        for name in ["HEAD", "index", "packed-refs", "refs"] {
+        for name in ["HEAD", "index", "packed-refs", "refs", "reftable"] {
             pending.push(dir.join(name));
         }
     }

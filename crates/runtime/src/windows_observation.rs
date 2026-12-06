@@ -215,6 +215,21 @@ fn publish_once(path: &Path, value: &impl serde::Serialize) -> R<()> {
     let _ = fs::remove_file(temp);
     result
 }
+async fn publish_once_async<T>(path: PathBuf, value: T) -> R<()>
+where
+    T: serde::Serialize + Send + 'static,
+{
+    tokio::task::spawn_blocking(move || publish_once(&path, &value))
+        .await
+        .map_err(|_| unavailable())?
+}
+
+async fn read_assigned_async(path: PathBuf) -> R<Option<ObservationAssigned>> {
+    tokio::task::spawn_blocking(move || read_assigned(&path))
+        .await
+        .map_err(|_| unavailable())?
+}
+
 impl RuntimeService {
     pub(crate) async fn observation_intent(
         &self,
@@ -311,10 +326,18 @@ impl RuntimeService {
             .internal("close Windows launch grant")?;
         if closed {
             let private = paths(copy, &attempt.control)?;
+            let closed_path = private.closed;
+            let control = attempt.control.clone();
             // An existing closed marker also denies execution; never overwrite it.
-            if !private.closed.exists() {
-                publish_once(&private.closed, &attempt.control)?;
-            }
+            tokio::task::spawn_blocking(move || {
+                if !closed_path.exists() {
+                    publish_once(&closed_path, &control)
+                } else {
+                    Ok(())
+                }
+            })
+            .await
+            .map_err(|_| unavailable())??;
         }
         Ok(())
     }
@@ -339,7 +362,7 @@ impl RuntimeService {
             {
                 return self.revoke_attempt(&copy, &attempt).await;
             }
-            match read_assigned(&private.assigned) {
+            match read_assigned_async(private.assigned.clone()).await {
                 Ok(Some(assigned)) => {
                     let _guard = self
                         .run_lock(&format!("copy-attempt:{}", attempt.control.nonce))
@@ -368,7 +391,9 @@ impl RuntimeService {
                         .await
                         .internal("commit Windows command grant")?;
                     match committed {
-                        Ok((true, _)) => publish_once(&private.grant, &assigned)?,
+                        Ok((true, _)) => {
+                            publish_once_async(private.grant.clone(), assigned).await?
+                        }
                         Ok((false, _)) => {
                             drop(_guard);
                             if cancel.is_cancelled()

@@ -6,16 +6,17 @@ use crate::{
 };
 use std::path::Path;
 pub async fn expect(dir: &Path) -> Result<SourceExpect, GitError> {
-    let state = crate::remote::state(dir).await?;
-    let index_hash =
-        crate::hunks::digest(git(dir, &["ls-files", "--stage", "-z"]).await?.as_bytes());
-    let mut work = git(
-        dir,
-        &["diff", "--no-ext-diff", "--no-textconv", "--binary", "--"],
-    )
-    .await?
-    .into_bytes();
-    let untracked = git(dir, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
+    let (state, stage, diff, untracked) = tokio::try_join!(
+        crate::remote::state(dir),
+        git(dir, &["ls-files", "--stage", "-z"]),
+        git(
+            dir,
+            &["diff", "--no-ext-diff", "--no-textconv", "--binary", "--"],
+        ),
+        git(dir, &["ls-files", "--others", "--exclude-standard", "-z"]),
+    )?;
+    let index_hash = crate::hunks::digest(stage.as_bytes());
+    let mut work = diff.into_bytes();
     work.extend(untracked.as_bytes());
     for path in untracked.split_terminator('\0') {
         crate::hunks::safe_path(dir, path).await?;

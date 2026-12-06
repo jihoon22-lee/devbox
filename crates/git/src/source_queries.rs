@@ -29,14 +29,26 @@ pub struct SourceBranch {
 }
 pub async fn status(dir: &Path) -> Result<SourceStatus, GitError> {
     let expect = crate::branches::expect(dir).await?;
-    let out = git(
-        dir,
-        &["status", "--porcelain=v2", "--untracked-files=all", "-z"],
-    )
-    .await?;
+    let (out, warnings) = tokio::try_join!(
+        git(
+            dir,
+            &[
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "--untracked-files=all",
+                "-z",
+            ],
+        ),
+        crate::safety::warnings(dir),
+    )?;
+    let summary = crate::status::parse_status(&out)?;
     let mut records = out.split_terminator('\0');
     let mut files = Vec::new();
     while let Some(record) = records.next() {
+        if record.starts_with("# ") || record.starts_with("! ") {
+            continue;
+        }
         let count = match record.as_bytes().first() {
             Some(b'1') => 9,
             Some(b'2') => 10,
@@ -70,8 +82,6 @@ pub async fn status(dir: &Path) -> Result<SourceStatus, GitError> {
             conflicted: count == 11,
         });
     }
-    let summary = crate::status(dir).await?;
-    let warnings = crate::safety::warnings(dir).await?;
     if crate::branches::expect(dir).await? != expect {
         return Err(GitError::StateChanged);
     }
