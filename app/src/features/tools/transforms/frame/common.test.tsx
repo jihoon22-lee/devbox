@@ -135,7 +135,8 @@ describe("ToolTextArea explicit actions", () => {
     openMenu(input);
     fireEvent.click(action("붙여넣기"));
 
-    expect((await screen.findByRole("alert")).textContent).toBe("클립보드를 읽지 못했습니다: permission denied");
+    expect((await screen.findByRole("alert")).textContent).toBe("클립보드를 읽지 못했습니다.");
+    expect(screen.queryByText(/permission denied/)).toBeNull();
     expect(input.value).toBe("alpha beta");
   });
 
@@ -236,7 +237,8 @@ describe("ToolOutput explicit actions", () => {
     openMenu(output);
     fireEvent.click(action("복사"));
 
-    expect((await screen.findByRole("alert")).textContent).toBe("출력 작업을 완료하지 못했습니다: clipboard busy");
+    expect((await screen.findByRole("alert")).textContent).toBe("출력 작업을 완료하지 못했습니다.");
+    expect(screen.queryByText(/clipboard busy/)).toBeNull();
     expect(output.textContent).toBe("safe result");
   });
 });

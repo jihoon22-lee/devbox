@@ -43,6 +43,20 @@ export function messageFor(code: ErrorCode, detail?: unknown): Message {
       title: "연결이 끊겨 실행 결과를 확인하지 못했습니다.",
       action: "다시 연결되면 결과를 확인한 뒤 재시도해 주세요.",
     };
-  const entry = TABLE[code];
+  const entry = Object.hasOwn(TABLE, code) ? TABLE[code] : GENERAL.internal;
   return typeof entry === "function" ? entry(detail) : entry;
+}
+/** Keep only already-localized plain Korean Error messages; hide raw JS/DOM/OS exceptions behind fallback. */
+export function localizedError(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.constructor === Error && error.name === "Error") {
+    const msg = error.message;
+    if (
+      /[가-힣]/.test(msg) &&
+      !/^[A-Za-z][A-Za-z0-9_]*:\s/.test(msg) &&
+      !/[A-Za-z]{2,}\s+[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(msg)
+    ) {
+      return msg;
+    }
+  }
+  return fallback;
 }

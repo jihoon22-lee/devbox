@@ -1,9 +1,10 @@
 /** 컬렉션 실행기: 순서·생산→소비 확인, 실행, 단계별 결과(상태·변수 출처·건너뛴 이유)와 요약. */
 import { useEffect, useRef, useState } from "react";
 import type { CollectionRoot, Pair } from "../../../rpc/gen/rpc";
+import { localizedError, messageText } from "../../../rpc/messages";
 import { Button } from "../../../ui";
 import s from "./Api.module.css";
-import { useApiBackend } from "./backend";
+import { SendFailure, useApiBackend } from "./backend";
 import { RunPlanView } from "./RunPlanView";
 import { MAX_RUN_DELAY_MS, type RunEntry, type RunStep, type RunSummary, runCollection } from "./runner/runner";
 import type { Session } from "./runner/session";
@@ -87,7 +88,13 @@ export function RunnerPanel({
       );
       setSummary(result);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "실행하지 못했습니다");
+      if (abort.signal.aborted || (failure instanceof Error && failure.message === "cancelled")) {
+        setError("실행을 중지했습니다.");
+      } else if (failure instanceof SendFailure) {
+        setError(messageText(failure.code as never, failure.detail, failure.diagnosticId));
+      } else {
+        setError(localizedError(failure, "실행하지 못했습니다."));
+      }
       setSummary(undefined);
     } finally {
       controller.current = undefined;

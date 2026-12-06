@@ -311,3 +311,11 @@ test("stale external run openFileLocation failure is ignored after a newer click
   });
   expect(screen.queryByText("파일을 열지 못했습니다. 원본 파일과 외부 편집기 설치를 확인하세요.")).toBeNull();
 });
+test("lsp problem hides raw English JS Error messages behind generic Korean text", async () => {
+  await setupLsp();
+  fireEvent.change(screen.getByLabelText("문제 파일 편집기"), { target: { value: "cursor" } });
+  vi.mocked(openFileLocation).mockRejectedValueOnce(new Error("ENOENT: no such file or directory"));
+  fireEvent.click(screen.getByRole("link", { name: lspLink }));
+  expect(await screen.findByText("파일을 열지 못했습니다. 원본 파일과 외부 편집기 설치를 확인하세요.")).toBeVisible();
+  expect(screen.queryByText(/ENOENT/)).toBeNull();
+});

@@ -63,6 +63,7 @@ function SessionProvider({ client, children }: { client: RpcClient; children: Re
     };
     const offState = client.onState(onState);
     const offAttempts = client.onFailedAttempts(connection.setFailedAttempts);
+    const offWelcome = client.onWelcome(connection.setWelcomeCount);
     const offReset = client.onReset(() => {
       runtime.qc.clear();
       runtime.generation++;
@@ -72,10 +73,12 @@ function SessionProvider({ client, children }: { client: RpcClient; children: Re
     });
     onState(client.state);
     connection.setFailedAttempts(client.failedAttempts);
+    connection.setWelcomeCount(client.welcomeCount);
     client.start();
     return () => {
       offState();
       offAttempts();
+      offWelcome();
       offReset();
       void runtime.qc.cancelQueries();
       client.stop();

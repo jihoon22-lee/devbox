@@ -53,6 +53,8 @@ export class RpcClient {
   state: ClientState = "connecting";
   /** Connection attempts that timed out or closed before their Welcome, since the last Welcome. */
   failedAttempts = 0;
+  /** Monotonic count of valid Welcome handshakes seen by this client. */
+  welcomeCount = 0;
   daemonId?: string;
   daemonVersion?: string;
   private streams = new ClientStreams((frame) => this.sendRaw(frame));
@@ -63,6 +65,7 @@ export class RpcClient {
   private bySubId = new Map<number, number>();
   private stateCbs = new Set<(s: ClientState) => void>();
   private attemptCbs = new Set<(failed: number) => void>();
+  private welcomeCbs = new Set<(count: number) => void>();
   private resetCbs = new Set<() => void>();
   private offs: (() => void)[] = [];
   private retryTimer?: ReturnType<typeof setTimeout>;
@@ -133,6 +136,12 @@ export class RpcClient {
     this.attemptCbs.add(cb);
     return () => {
       this.attemptCbs.delete(cb);
+    };
+  }
+  onWelcome(cb: (count: number) => void): () => void {
+    this.welcomeCbs.add(cb);
+    return () => {
+      this.welcomeCbs.delete(cb);
     };
   }
   onReset(cb: () => void): () => void {
@@ -377,6 +386,8 @@ export class RpcClient {
           return;
         }
         this.setFailedAttempts(0);
+        this.welcomeCount += 1;
+        for (const cb of this.welcomeCbs) notify(() => cb(this.welcomeCount));
         const changed = this.daemonId !== undefined && this.daemonId !== msg.daemonId;
         this.daemonId = msg.daemonId;
         this.welcomed = true;

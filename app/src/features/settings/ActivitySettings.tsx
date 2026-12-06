@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ExportFormat } from "../../rpc/gen/rpc";
-import { messageFor } from "../../rpc/messages";
+import { messageText } from "../../rpc/messages";
 import { useRpcMutation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button } from "../../ui";
@@ -47,7 +47,9 @@ export function ActivitySettings() {
           내보낸 파일: <code>{output.data.path}</code>
         </p>
       )}
-      {output.error && <p role="alert">{messageFor(output.error.code, output.error.detail).title}</p>}
+      {output.error && (
+        <p role="alert">{messageText(output.error.code, output.error.detail, output.error.diagnosticId)}</p>
+      )}
     </section>
   );
 }

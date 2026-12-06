@@ -6,7 +6,7 @@
  */
 import { useRef, useState } from "react";
 import type { CollectionExpect } from "../../../rpc/gen/rpc";
-import { messageFor } from "../../../rpc/messages";
+import { messageText } from "../../../rpc/messages";
 import { SendFailure, useApiBackend } from "./backend";
 import type { RequestDraft } from "./model/draft";
 import { fileFromDraft } from "./model/fileDraft";
@@ -25,12 +25,10 @@ export interface PendingMask {
   masked: string[];
 }
 
-const failureText = (error: unknown) => {
-  const code = error instanceof SendFailure ? error.code : "internal";
-  return (
-    messageFor(code as never, error instanceof SendFailure ? error.detail : undefined)?.title ?? "저장하지 못했습니다."
-  );
-};
+const failureText = (error: unknown) =>
+  error instanceof SendFailure
+    ? messageText(error.code as never, error.detail, error.diagnosticId)
+    : "저장하지 못했습니다.";
 
 export function useSave(tab: ApiTab | undefined) {
   const backend = useApiBackend();

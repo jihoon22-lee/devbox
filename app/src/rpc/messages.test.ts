@@ -1,5 +1,5 @@
 import { RPC_ERROR_CODES } from "./gen/rpc";
-import { messageFor, messageText } from "./messages";
+import { localizedError, messageFor, messageText } from "./messages";
 
 test("all generated codes have Korean messages and uncertain results stay explicit", () => {
   for (const code of RPC_ERROR_CODES) expect(messageFor(code).title).toMatch(/[가-힣]/);
@@ -272,4 +272,19 @@ test("a transient Codex record read error asks to retry the resume", () => {
     expect(old.title).toBe("에이전트의 대화 기록을 확인하지 못했습니다.");
     expect(old.action).toContain("Codex 대화 기록을 찾지 못해 이 작업은 재개할 수 없습니다.");
   }
+});
+
+test("stream_rejected without status omits HTTP undefined, unknown codes fall back safely, and projects.in_use names agent tasks", () => {
+  expect(messageFor("api.stream_rejected", { reason: "status" }).title).not.toContain("undefined");
+  expect(messageFor("api.stream_rejected", { reason: "status", status: Number.NaN }).title).not.toContain("NaN");
+  expect(messageFor("api.stream_rejected", { reason: "status", status: 502 }).title).toContain("(HTTP 502)");
+  expect(messageFor("unknown.future_code" as never).title).toBe("예상하지 못한 문제가 생겼습니다.");
+  expect(messageFor("toString" as never).title).toBe("예상하지 못한 문제가 생겼습니다.");
+  expect(messageText("unknown.future_code" as never, undefined, "diag-1")).toContain("진단 diag-1");
+  expect(messageFor("projects.in_use").action).toContain("열린 에이전트 작업과 터미널을");
+  expect(localizedError(new Error("프로젝트 밖의 파일입니다."), "기본")).toBe("프로젝트 밖의 파일입니다.");
+  expect(localizedError(new SyntaxError('Unexpected token "한"'), "기본")).toBe("기본");
+  expect(localizedError(new Error("ENOENT: no such file or directory, open 'C:\\Users\\지훈\\a'"), "기본")).toBe(
+    "기본",
+  );
 });

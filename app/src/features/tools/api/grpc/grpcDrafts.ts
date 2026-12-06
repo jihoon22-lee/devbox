@@ -55,7 +55,7 @@ export interface CallRecord {
   headers: Pair[];
   messages: string[];
   trailers?: { code: number; message: string; metadata: Pair[] };
-  failure?: { code: string; detail?: unknown };
+  failure?: { code: string; detail?: unknown; diagnosticId?: string };
 }
 
 /** 화면에 남기는 메시지 수(데몬 상한 10,000과 별개로 화면 메모리 보호). */

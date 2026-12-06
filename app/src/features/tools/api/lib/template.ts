@@ -125,6 +125,6 @@ export interface EnvVariable {
 /** typed 경계를 넘기 전에 JSON 표현으로 정규화한다. */
 export function toJsonValue(value: unknown): JsonValue {
   const encoded = JSON.stringify(value);
-  if (encoded === undefined) throw new Error("JSON value is required");
+  if (encoded === undefined) throw new Error("JSON 값이 필요합니다.");
   return JSON.parse(encoded) as JsonValue;
 }

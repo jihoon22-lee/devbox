@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 import type { CollectionRoot } from "../../../rpc/gen/rpc";
-import { messageFor } from "../../../rpc/messages";
+import { messageText } from "../../../rpc/messages";
 import { Button } from "../../../ui";
 import s from "./Api.module.css";
 import { SendFailure, useApiBackend } from "./backend";
@@ -27,11 +27,8 @@ export interface LoadedFile {
 
 export const CHANGED_DURING_REVIEW = "검토하는 동안 파일이 바뀌었습니다. 내용을 확인한 뒤 다시 시도하세요.";
 
-const failureTitle = (error: unknown, fallback: string) => {
-  const code = error instanceof SendFailure ? error.code : "internal";
-  const detail = error instanceof SendFailure ? error.detail : undefined;
-  return messageFor(code as never, detail)?.title ?? fallback;
-};
+const failureTitle = (error: unknown, fallback: string) =>
+  error instanceof SendFailure ? messageText(error.code as never, error.detail, error.diagnosticId) : fallback;
 
 export function useProfileFile() {
   const backend = useApiBackend();

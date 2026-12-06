@@ -296,7 +296,7 @@ function yamlToJson(input: string): ConversionResult {
       };
     }
     const output = JSON.stringify(normalized.value, null, 2);
-    if (output === undefined) throw new Error("not JSON representable");
+    if (output === undefined) throw new Error("JSON으로 표현할 수 없는 값입니다.");
     return boundedOutput(output);
   } catch {
     return {

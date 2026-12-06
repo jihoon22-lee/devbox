@@ -133,7 +133,7 @@ export interface McpState {
   pending: Record<string, Pending>;
   /** 최근 것이 앞. */
   results: McpResult[];
-  failure: { code: string; detail?: unknown } | null;
+  failure: { code: string; detail?: unknown; diagnosticId?: string } | null;
 }
 
 const MAX_RESULTS = 50;

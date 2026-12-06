@@ -161,3 +161,32 @@ test("outside the Windows app there is no native retry to offer", () => {
   expect(retry()).not.toBeInTheDocument();
   expect(screen.getByRole("status")).toHaveTextContent("WSL 쪽 devbox에 다시 연결하고 있습니다");
 });
+
+test("same-batch Welcome and late pre-Welcome retry rejection never carry refused across Welcome", async () => {
+  const { bridge, client } = connect();
+  client.subscribe("projects.changed", vi.fn(), vi.fn());
+  silent(bridge, 5);
+  let rejectRetry!: (error: unknown) => void;
+  mocks.invoke.mockImplementationOnce(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectRetry = reject;
+      }),
+  );
+  fireEvent.click(retry()!);
+  // Welcome + immediate disconnect + first failure within a single React batch.
+  act(() => {
+    bridge.welcome();
+    bridge.emit("closed");
+    bridge.emit("open");
+    vi.advanceTimersByTime(5000);
+    bridge.emit("open");
+  });
+  await act(async () => {
+    rejectRetry(new Error("stale pre-welcome failure"));
+    await Promise.resolve();
+  });
+  silent(bridge, 4);
+  expect(retry()).toBeEnabled();
+  expect(screen.getByRole("status")).not.toHaveTextContent("다시 시도하지 못했습니다");
+});

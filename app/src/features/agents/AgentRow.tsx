@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { Methods } from "../../rpc/gen/rpc";
-import { messageFor } from "../../rpc/messages";
+import { messageText } from "../../rpc/messages";
 import { useRpcMutation } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
 import { Button } from "../../ui";
@@ -75,7 +75,7 @@ export function AgentRow({
       pending.current = false;
     }
   };
-  const error = resume.error && messageFor(resume.error.code, resume.error.detail);
+  const error = resume.error && messageText(resume.error.code, resume.error.detail, resume.error.diagnosticId);
   // What the task waits on (unless that only restates the state), or why it failed. It sits next to the state
   // name, never in its place, on one line; the title keeps the whole text for when the line cuts it short.
   const note =
@@ -126,11 +126,7 @@ export function AgentRow({
           </Button>
         )
       )}
-      {error && (
-        <p role="alert">
-          {error.title} {error.action}
-        </p>
-      )}
+      {error && <p role="alert">{error}</p>}
     </div>
   );
 }

@@ -44,7 +44,7 @@ export interface Log {
   dropped: number;
   status: Status;
   protocol: string | null;
-  failure?: { code: string; detail?: unknown };
+  failure?: { code: string; detail?: unknown; diagnosticId?: string };
   next: number;
 }
 
@@ -223,14 +223,15 @@ const NETWORK_CAUSES: Record<string, string> = {
   sse_invalid_retry: "retry 값이 올바르지 않습니다",
 };
 
-/** 실패 배너 문구: 오류 표의 제목·안내에 네트워크 원인을 덧붙인다. */
-export function failureText(failure: { code: string; detail?: unknown }): string {
+/** 실패 배너 문구: 오류 표의 제목·안내에 네트워크 원인과 진단 ID를 덧붙인다. */
+export function failureText(failure: { code: string; detail?: unknown; diagnosticId?: string }): string {
   const message = messageFor(failure.code as never, failure.detail);
-  const base = message ? `${message.title}${message.action ? ` ${message.action}` : ""}` : "연결하지 못했습니다.";
+  const base = `${message.title}${message.action ? ` ${message.action}` : ""}`;
   const kind =
     failure.code === "api.network" && typeof failure.detail === "object" && failure.detail !== null
       ? (failure.detail as { kind?: unknown }).kind
       : undefined;
   const cause = typeof kind === "string" && Object.hasOwn(NETWORK_CAUSES, kind) ? NETWORK_CAUSES[kind] : undefined;
-  return cause ? `${base} (원인: ${cause})` : base;
+  const withCause = cause ? `${base} (원인: ${cause})` : base;
+  return failure.diagnosticId ? `${withCause} · 진단 ${failure.diagnosticId}` : withCause;
 }
