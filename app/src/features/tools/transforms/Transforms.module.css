@@ -64,7 +64,7 @@
 .page :global(.io-output) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 60vh;
+  max-height: calc(60dvh / var(--ui-zoom, 1));
   overflow: auto;
   min-height: 80px;
   padding: 12px;
@@ -123,7 +123,7 @@
   white-space: pre-wrap;
 }
 .page :global(.diff-add) {
-  background: color-mix(in srgb, var(--success, #2a8) 15%, transparent);
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
 }
 .page :global(.diff-del) {
   background: color-mix(in srgb, var(--danger, #e66) 15%, transparent);

@@ -70,6 +70,7 @@ export function ToolOutput({
       <button
         type="button"
         className="tool-actions-toggle"
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         aria-label={`${menuLabel} 열기`}
       >

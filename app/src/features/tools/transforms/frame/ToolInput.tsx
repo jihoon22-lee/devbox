@@ -122,6 +122,7 @@ function InputActions({
         type="button"
         className="tool-actions-toggle"
         aria-label={`${label} 열기`}
+        aria-expanded={state.open}
         disabled={disabled}
         onClick={state.toggle}
       >

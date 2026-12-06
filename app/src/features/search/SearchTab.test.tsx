@@ -213,3 +213,9 @@ test("a saved search keeps its own project, names it, and the box can widen then
   await waitFor(() => expect(opened).toHaveLength(2));
   expect(opened[1]!.params).toMatchObject({ projectIds: ["p1"] });
 });
+
+test("renders as a named section landmark without nesting a second main landmark", async () => {
+  await scoped(undefined);
+  expect(screen.queryByRole("main")).toBeNull();
+  expect(screen.getByRole("region", { name: "통합 검색" }).tagName).toBe("SECTION");
+});

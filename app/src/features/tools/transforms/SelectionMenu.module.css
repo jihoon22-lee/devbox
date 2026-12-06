@@ -1,12 +1,12 @@
 .menu {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-popover);
   padding: var(--space-1);
   background: var(--bg-1);
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  box-shadow: 0 4px 16px #0003;
+  box-shadow: var(--shadow-2);
 }
 .menu button {
   padding: var(--space-2);
@@ -17,4 +17,13 @@
 }
 .menu button:focus-visible {
   outline: 2px solid var(--accent);
+}
+@media (forced-colors: active) {
+  .menu {
+    border-color: ButtonBorder;
+  }
+  .menu button:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }

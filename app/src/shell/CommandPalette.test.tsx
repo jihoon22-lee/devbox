@@ -56,3 +56,27 @@ test("selection clamps on registry removal and arrows prevent default", () => {
   expect(first).toHaveBeenCalledOnce();
   expect(second).not.toHaveBeenCalled();
 });
+test("running a command that moves focus keeps focus on the command target instead of restoring trigger", async () => {
+  const user = userEvent.setup();
+  function Example() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          열기
+        </button>
+        <input aria-label="대상 입력" />
+        <CommandPalette open={open} onOpenChange={setOpen} />
+      </>
+    );
+  }
+  useCommands.getState().register({
+    id: "focus.target",
+    label: "대상으로 이동",
+    run: () => (document.querySelector('[aria-label="대상 입력"]') as HTMLInputElement | null)?.focus(),
+  });
+  render(<Example />);
+  await user.click(screen.getByRole("button", { name: "열기" }));
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "대상 입력" })).toHaveFocus());
+});

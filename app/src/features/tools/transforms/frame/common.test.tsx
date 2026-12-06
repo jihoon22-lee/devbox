@@ -71,7 +71,10 @@ describe("ToolTextArea explicit actions", () => {
     input.focus();
     input.setSelectionRange(6, 10);
 
+    const toggle = screen.getByRole("button", { name: "입력 작업 열기" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
     openMenu(input);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
 
     expect(screen.getByRole("group", { name: "입력 작업" })).toBeTruthy();
     expect(action("붙여넣기")).toBeTruthy();
@@ -201,7 +204,10 @@ describe("ToolOutput explicit actions", () => {
     render(<ToolOutput className="io-output" value="result text" downloadName="toolbox-result.txt" />);
     const output = screen.getByLabelText("출력");
 
+    const outputToggle = screen.getByRole("button", { name: "출력 작업 열기" });
+    expect(outputToggle).toHaveAttribute("aria-expanded", "false");
     openMenu(output);
+    expect(outputToggle).toHaveAttribute("aria-expanded", "true");
     expect(action("복사")).toBeTruthy();
     expect(action("모두 선택")).toBeTruthy();
     expect(action("결과 파일 저장")).toBeTruthy();

@@ -170,3 +170,17 @@
   flex: 1;
   min-height: 320px;
 }
+@media (forced-colors: active) {
+  .file[aria-current="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+    box-shadow: none;
+  }
+  .file[aria-current="true"]:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+  }
+}

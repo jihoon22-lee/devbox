@@ -7,7 +7,7 @@
   border-radius: var(--radius-md);
 }
 .list {
-  max-height: min(360px, 50vh);
+  max-height: min(360px, calc(50dvh / var(--ui-zoom, 1)));
   overflow: auto;
 }
 .option {

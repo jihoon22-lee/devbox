@@ -1,23 +1,13 @@
 import * as T from "@radix-ui/react-tooltip";
 import type { ReactNode } from "react";
+import s from "./Tooltip.module.css";
 
 export function Tooltip({ content, children }: { content: ReactNode; children: ReactNode }) {
   return (
     <T.Root delayDuration={400}>
       <T.Trigger asChild>{children}</T.Trigger>
       <T.Portal>
-        <T.Content
-          side="right"
-          sideOffset={6}
-          style={{
-            background: "var(--bg-3)",
-            color: "var(--fg)",
-            padding: "4px 8px",
-            borderRadius: "var(--radius-sm)",
-            fontSize: "var(--text-xs)",
-            boxShadow: "var(--shadow-1)",
-          }}
-        >
+        <T.Content side="right" sideOffset={6} className={s.content}>
           {content}
         </T.Content>
       </T.Portal>

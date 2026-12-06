@@ -136,7 +136,7 @@ function ProjectSource({ project }: { project: Project }) {
     }
   };
   return (
-    <main className={s.page} aria-label="소스 파일">
+    <section className={s.page} aria-label="소스 파일">
       <SourceNavigation section={section} onChange={setSection}>
         {section === "files" ? (
           <>
@@ -259,6 +259,6 @@ function ProjectSource({ project }: { project: Project }) {
           onClose={() => setOperation(undefined)}
         />
       )}
-    </main>
+    </section>
   );
 }
