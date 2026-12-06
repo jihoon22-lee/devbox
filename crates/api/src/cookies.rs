@@ -4,10 +4,12 @@ use crate::{ApiError, CookieInfo, CookieList};
 use cookie_store::CookieStore;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::io::{Read, Write};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+const MAX_JAR_BYTES: u64 = 1024 * 1024;
 
 pub(crate) struct Jars {
     dir: PathBuf,
@@ -15,7 +17,10 @@ pub(crate) struct Jars {
 }
 
 pub(crate) struct Jar {
-    path: PathBuf,
+    dir: PathBuf,
+    file_name: String,
+    /// Serializes disk persistence/removal (`io_lock -> store` ordering).
+    io_lock: Mutex<()>,
     store: Mutex<CookieStore>,
 }
 
@@ -43,13 +48,12 @@ impl Jars {
         if let Some(jar) = open.get(&name) {
             return Ok(jar.clone());
         }
-        let path = self.dir.join(format!("{name}.json"));
-        let store = std::fs::File::open(&path)
-            .ok()
-            .and_then(|f| cookie_store::serde::json::load_all(std::io::BufReader::new(f)).ok())
-            .unwrap_or_default();
+        let file_name = format!("{name}.json");
+        let store = load_jar_file(&self.dir, &file_name).unwrap_or_default();
         let jar = Arc::new(Jar {
-            path,
+            dir: self.dir.clone(),
+            file_name,
+            io_lock: Mutex::new(()),
             store: Mutex::new(store),
         });
         open.insert(name, jar.clone());
@@ -85,12 +89,16 @@ impl Jars {
 
     pub(crate) fn clear(&self, key: &str) -> Result<(), ApiError> {
         let jar = self.jar(key)?;
+        let _io = jar.io_lock.lock().unwrap_or_else(|p| p.into_inner());
         jar.lock().clear();
-        match std::fs::remove_file(&jar.path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                Err(ApiError::input("cookieJar", "unavailable"))
-            }
-            _ => Ok(()),
+        let dir_fd = match open_dir_nofollow(&jar.dir) {
+            Ok(fd) => fd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(ApiError::input("cookieJar", "unavailable")),
+        };
+        match rustix::fs::unlinkat(&dir_fd, &jar.file_name, rustix::fs::AtFlags::empty()) {
+            Ok(()) | Err(rustix::io::Errno::NOENT) => Ok(()),
+            Err(_) => Err(ApiError::input("cookieJar", "unavailable")),
         }
     }
 }
@@ -119,35 +127,87 @@ impl Jar {
 
     /// 원자적 교체(0600). 실패는 송신 결과를 바꾸지 않는다.
     pub(crate) fn save(&self) -> std::io::Result<()> {
+        let _io = self.io_lock.lock().unwrap_or_else(|p| p.into_inner());
         let mut bytes = Vec::new();
         cookie_store::serde::json::save_incl_expired_and_nonpersistent(&self.lock(), &mut bytes)
             .map_err(|_| std::io::Error::other("serialize cookie jar"))?;
-        let dir = self
-            .path
-            .parent()
-            .ok_or_else(|| std::io::Error::other("jar path"))?;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
-        let temp = self
-            .path
-            .with_extension(format!("tmp-{}", uuid::Uuid::new_v4().simple()));
-        let result = (|| {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temp)?;
+        match std::fs::symlink_metadata(&self.dir) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+                return Err(std::io::Error::other("cookie jar directory invalid"));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(&self.dir)?;
+            }
+            Err(e) => return Err(e),
+        }
+        let dir_fd = open_dir_nofollow(&self.dir)?;
+        let temp_name = format!(".{}.tmp-{}", self.file_name, uuid::Uuid::new_v4().simple());
+        let result = (|| -> std::io::Result<()> {
+            let fd = rustix::fs::openat(
+                &dir_fd,
+                &temp_name,
+                rustix::fs::OFlags::WRONLY
+                    | rustix::fs::OFlags::CREATE
+                    | rustix::fs::OFlags::EXCL
+                    | rustix::fs::OFlags::NOFOLLOW
+                    | rustix::fs::OFlags::CLOEXEC,
+                rustix::fs::Mode::from_raw_mode(0o600),
+            )
+            .map_err(std::io::Error::from)?;
+            let mut file = std::fs::File::from(fd);
             file.write_all(&bytes)?;
             file.sync_all()?;
-            std::fs::rename(&temp, &self.path)
+            drop(file);
+            rustix::fs::renameat(&dir_fd, &temp_name, &dir_fd, &self.file_name)
+                .map_err(std::io::Error::from)?;
+            rustix::fs::fsync(&dir_fd).map_err(std::io::Error::from)
         })();
         if result.is_err() {
-            let _ = std::fs::remove_file(&temp);
+            let _ = rustix::fs::unlinkat(&dir_fd, &temp_name, rustix::fs::AtFlags::empty());
         }
         result
     }
+}
+
+fn open_dir_nofollow(dir: &std::path::Path) -> std::io::Result<rustix::fd::OwnedFd> {
+    rustix::fs::open(
+        dir,
+        rustix::fs::OFlags::RDONLY
+            | rustix::fs::OFlags::DIRECTORY
+            | rustix::fs::OFlags::NOFOLLOW
+            | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(std::io::Error::from)
+}
+
+fn load_jar_file(dir: &std::path::Path, file_name: &str) -> Option<CookieStore> {
+    let dir_fd = open_dir_nofollow(dir).ok()?;
+    let fd = rustix::fs::openat(
+        &dir_fd,
+        file_name,
+        rustix::fs::OFlags::RDONLY
+            | rustix::fs::OFlags::NOFOLLOW
+            | rustix::fs::OFlags::NONBLOCK
+            | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .ok()?;
+    let file = std::fs::File::from(fd);
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_JAR_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_JAR_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_JAR_BYTES {
+        return None;
+    }
+    cookie_store::serde::json::load_all(std::io::Cursor::new(bytes)).ok()
 }
 
 /// 요청 Cookie 행을 한 헤더로 순서대로 합친다. jar와 이름이 겹치면 행이 우선한다.
@@ -159,4 +219,54 @@ pub(crate) fn header(rows: &[(String, String)], jar: &[(String, String)]) -> Opt
         .collect();
     parts.extend(rows.iter().map(|(n, v)| format!("{n}={v}")));
     (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jar_disk_io_serializes_save_and_clear_and_refuses_symlinks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let jars = Jars::new(dir.path().join("cookies"));
+        let jar = jars.jar("col").expect("jar");
+        let url = url::Url::parse("https://example.invalid/a").expect("url");
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::SET_COOKIE,
+            "sid=abc; Path=/".parse().expect("hdr"),
+        );
+        jar.store(&url, &headers);
+        jar.save().expect("save");
+        let disk_file = jar.dir.join(&jar.file_name);
+        assert!(disk_file.is_file());
+        jars.clear("col").expect("clear");
+        assert!(!disk_file.exists());
+
+        // A symlink at the cookie jar path is never followed on load.
+        let outside = dir.path().join("outside.json");
+        std::fs::write(&outside, b"{}").expect("outside");
+        let jars2 = Jars::new(dir.path().join("cookies2"));
+        std::fs::create_dir_all(dir.path().join("cookies2")).expect("dir");
+        let name = key_name("col").expect("key");
+        std::os::unix::fs::symlink(
+            &outside,
+            dir.path().join("cookies2").join(format!("{name}.json")),
+        )
+        .expect("symlink");
+        assert!(jars2.list("col").expect("list").cookies.is_empty());
+
+        // A symlinked parent directory is never followed on load, save, or clear.
+        let real_dir = dir.path().join("real-dir");
+        std::fs::create_dir_all(&real_dir).expect("real dir");
+        let real_file = real_dir.join(format!("{name}.json"));
+        std::fs::write(&real_file, b"keep").expect("real file");
+        let link_dir = dir.path().join("link-dir");
+        std::os::unix::fs::symlink(&real_dir, &link_dir).expect("link dir");
+        let jars3 = Jars::new(link_dir);
+        let jar3 = jars3.jar("col").expect("jar3");
+        assert!(jar3.save().is_err());
+        assert!(jars3.clear("col").is_err());
+        assert_eq!(std::fs::read(&real_file).expect("untouched"), b"keep");
+    }
 }

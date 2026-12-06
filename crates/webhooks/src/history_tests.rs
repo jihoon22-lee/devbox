@@ -321,3 +321,40 @@ async fn retention_and_reads_do_not_follow_replaced_listener_directory() {
         b"owned"
     );
 }
+#[tokio::test]
+#[cfg(unix)]
+async fn history_get_refuses_symlink_and_fifo_without_blocking() {
+    let (dir, svc, listener) = fixture().await;
+    let d = detail(&listener, b"owned", now_ms());
+    let id = d.received.id.clone();
+    svc.inner
+        .record(d, b"owned")
+        .await
+        .expect("webhook history fixture");
+    let body_file = dir
+        .path()
+        .join("webhooks")
+        .join(&listener)
+        .join(format!("{id}.bin"));
+    std::fs::remove_file(&body_file).expect("remove");
+    // Replace recorded body file with a FIFO (opening without O_NONBLOCK would hang).
+    let status = std::process::Command::new("mkfifo")
+        .arg(&body_file)
+        .status()
+        .expect("mkfifo");
+    assert!(status.success());
+    let res = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        svc.history_get(ReceivedId { id: id.clone() }),
+    )
+    .await
+    .expect("must not block on FIFO");
+    assert!(res.is_err());
+
+    // Replace with a symlink to an external file.
+    std::fs::remove_file(&body_file).expect("remove fifo");
+    let outside = dir.path().join("outside.txt");
+    std::fs::write(&outside, b"secret").expect("outside");
+    std::os::unix::fs::symlink(&outside, &body_file).expect("symlink");
+    assert!(svc.history_get(ReceivedId { id }).await.is_err());
+}

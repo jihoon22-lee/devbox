@@ -522,3 +522,38 @@ async fn slow_body_times_out_without_partial_history() {
         .await
         .expect("owned listener fixture");
 }
+#[tokio::test]
+async fn expect_header_is_case_insensitive_and_checks_all_values() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (_dir, svc) = fixture().await;
+    let l = svc
+        .start(StartListener {
+            port: 0,
+            lan: false,
+        })
+        .await
+        .expect("owned listener fixture");
+    let mut stream = tokio::net::TcpStream::connect(&l.addresses[0])
+        .await
+        .expect("connect");
+    stream
+        .write_all(b"POST /ci HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 2\r\nExpect: 100-Continue\r\n\r\n")
+        .await
+        .expect("write");
+    let mut first = [0; 25];
+    stream.read_exact(&mut first).await.expect("100 continue");
+    assert_eq!(&first, b"HTTP/1.1 100 Continue\r\n\r\n");
+    stream.write_all(b"ok").await.expect("body");
+    let mut final_resp = Vec::new();
+    stream.read_to_end(&mut final_resp).await.expect("resp");
+    assert!(final_resp.starts_with(b"HTTP/1.1 200"));
+    let rejected = raw(
+        &l.addresses[0],
+        b"POST /bad HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nExpect: 100-continue\r\nExpect: unknown\r\n\r\n",
+    )
+    .await;
+    assert!(rejected.starts_with(b"HTTP/1.1 417"));
+    svc.stop(ListenerId { id: l.id })
+        .await
+        .expect("owned listener fixture");
+}

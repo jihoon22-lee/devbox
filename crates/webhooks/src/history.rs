@@ -11,20 +11,42 @@ fn safe_id(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok() && id.len() == 36
 }
 async fn directory(path: &Path) -> R<()> {
-    tokio::fs::create_dir_all(path).await.map_err(storage)?;
-    if !tokio::fs::symlink_metadata(path)
-        .await
-        .map_err(storage)?
-        .is_dir()
-    {
-        return Err(WebhooksError::Storage.into());
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+            return Err(WebhooksError::Storage.into());
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tokio::fs::create_dir_all(path).await.map_err(storage)?;
+        }
+        Err(e) => return Err(storage(e)),
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+        let owned = path.to_path_buf();
+        tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            use rustix::fs::{Mode, OFlags, fchmod, open};
+            let fd = open(
+                &owned,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(std::io::Error::from)?;
+            fchmod(&fd, Mode::from_raw_mode(0o700)).map_err(std::io::Error::from)
+        })
+        .await
+        .map_err(|_| WebhooksError::Storage)?
+        .map_err(storage)?;
+    }
+    #[cfg(not(unix))]
+    {
+        if !tokio::fs::symlink_metadata(path)
             .await
-            .map_err(storage)?;
+            .map_err(storage)?
+            .is_dir()
+        {
+            return Err(WebhooksError::Storage.into());
+        }
     }
     Ok(())
 }
@@ -85,6 +107,7 @@ impl Inner {
         #[cfg(unix)]
         {
             options.mode(0o600);
+            options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
         }
         let mut file = options.open(&path).await.map_err(storage)?;
         if let Err(e) = async {
@@ -158,18 +181,19 @@ impl WebhooksService {
             .inner
             .body_path(&detail.received.listener_id, &detail.received.id)
             .await?;
-        if !tokio::fs::symlink_metadata(&path)
-            .await
-            .map_err(storage)?
-            .is_file()
+        let mut options = tokio::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
         {
+            let flags = (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32;
+            options.custom_flags(flags);
+        }
+        let file = options.open(&path).await.map_err(storage)?;
+        if !file.metadata().await.map_err(storage)?.is_file() {
             return Err(WebhooksError::Storage.into());
         }
         let mut bytes = Vec::new();
-        tokio::fs::File::open(path)
-            .await
-            .map_err(storage)?
-            .take((PREVIEW + 1) as u64)
+        file.take((PREVIEW + 1) as u64)
             .read_to_end(&mut bytes)
             .await
             .map_err(storage)?;

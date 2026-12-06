@@ -21,6 +21,10 @@ tokio-util.workspace = true
 ts-rs.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 reqwest.workspace = true

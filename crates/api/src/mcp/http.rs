@@ -302,6 +302,7 @@ impl Http {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_ascii_lowercase();
+        while self.readers.try_join_next().is_some() {}
         let out = self.tx.clone();
         if kind.starts_with("text/event-stream") {
             self.readers.spawn(read_sse(response, out));
@@ -312,6 +313,7 @@ impl Http {
     }
 
     pub(crate) async fn recv(&mut self) -> Result<Option<Vec<u8>>, ApiError> {
+        while self.readers.try_join_next().is_some() {}
         match self.rx.recv().await {
             Some(Ok(message)) => Ok(Some(message)),
             Some(Err(error)) => Err(error),
@@ -322,6 +324,7 @@ impl Http {
     /// 읽기 작업을 멈추고 세션이 있으면 DELETE로 닫는다(실패해도 상관없음, 1초 상한).
     pub(crate) async fn close(mut self) {
         self.readers.abort_all();
+        while self.readers.join_next().await.is_some() {}
         if self.session_id.is_some() {
             let _ = tokio::time::timeout(CLOSE_WAIT, self.request(reqwest::Method::DELETE).send())
                 .await;
