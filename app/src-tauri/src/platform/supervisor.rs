@@ -271,7 +271,34 @@ async fn bridge_once(
                             };
                             windows_runs.insert(key, token.clone());
                             if let Some(tracking) = tracking {
-                                windows_tasks.spawn(super::windows::run_windows_tracked(request,windows_output.clone(),token,move |child| tracking.spawned(child)));
+                                let mut tracking = Some(tracking);
+                                windows_tasks.spawn(super::windows::run_windows_tracked(
+                                    request,
+                                    windows_output.clone(),
+                                    token,
+                                    move |event| match event {
+                                        super::windows::SpawnNotice::NotSpawned => {
+                                            if let Some(t) = tracking.take() {
+                                                t.not_spawned();
+                                            }
+                                            true
+                                        }
+                                        super::windows::SpawnNotice::Spawned(child) => {
+                                            let captured =
+                                                tracking.as_mut().is_some_and(|t| t.spawned(child));
+                                            if captured {
+                                                tracking = None;
+                                            }
+                                            captured
+                                        }
+                                        super::windows::SpawnNotice::AbortedBeforeStart { exited } => {
+                                            if let Some(t) = tracking.take() {
+                                                t.abort_unstarted(exited);
+                                            }
+                                            false
+                                        }
+                                    },
+                                ));
                             } else {
                                 let output=windows_output.clone();
                                 let identity=devbox_protocol::windows::RunIdentity { run_id:request.run_id.clone(),attempt_id:request.attempt_id.clone() };

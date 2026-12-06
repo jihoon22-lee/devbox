@@ -12,6 +12,7 @@ pub const EVENT: &str = "devbox://window-shown";
 pub struct Shown<'a> {
     pub label: &'a str,
     pub shown: bool,
+    pub sequence: u64,
 }
 
 /// What the host just did to a window, or learned about it.
@@ -45,24 +46,41 @@ pub fn observed(visible: Option<bool>, minimized: Option<bool>) -> Signal {
     }
 }
 
-/// The last state told to each window label.
+/// The last state told to each window label, plus a monotonic delivery sequence so unlocked
+/// event emissions cannot revert a newer state on the renderer.
 #[derive(Default)]
-pub struct Presence(HashMap<String, bool>);
+pub struct Presence {
+    states: HashMap<String, bool>,
+    sequence: u64,
+}
 impl Presence {
-    /// The state to send to `label`'s page: only a change, and the first one known.
-    pub fn report(&mut self, label: &str, signal: Signal) -> Option<bool> {
+    /// The state and monotonic sequence to send to `label`'s page: only a change, and the first one known.
+    pub fn report(&mut self, label: &str, signal: Signal) -> Option<(bool, u64)> {
         let shown = signal.shown();
-        (self.0.insert(label.to_owned(), shown) != Some(shown)).then_some(shown)
+        if self.states.insert(label.to_owned(), shown) != Some(shown) {
+            self.sequence = self.sequence.saturating_add(1);
+            Some((shown, self.sequence))
+        } else {
+            None
+        }
     }
     /// The answer to the page's own question. Later reports are compared with it.
-    pub fn answer(&mut self, label: &str, signal: Signal) -> bool {
+    /// Returns a strictly newer sequence when this observation flips a previously recorded opposite
+    /// state, so the host can emit a superseding event against any delayed in-flight `report()`.
+    pub fn answer(&mut self, label: &str, signal: Signal) -> (bool, Option<u64>) {
         let shown = signal.shown();
-        self.0.insert(label.to_owned(), shown);
-        shown
+        let previous = self.states.insert(label.to_owned(), shown);
+        let sequence = if previous == Some(!shown) {
+            self.sequence = self.sequence.saturating_add(1);
+            Some(self.sequence)
+        } else {
+            None
+        };
+        (shown, sequence)
     }
     /// A destroyed window's label can be used again by a new window.
     pub fn forget(&mut self, label: &str) {
-        self.0.remove(label);
+        self.states.remove(label);
     }
 }
 
@@ -99,34 +117,34 @@ mod tests {
     #[test]
     fn each_window_gets_only_its_own_changes() {
         let mut presence = Presence::default();
-        // Tray close, tray open, minimize, restore: one report each, none for a repeat.
-        assert_eq!(presence.report("main", Signal::Hidden), Some(false));
+        // Tray close, tray open, minimize, restore: one report each with strictly increasing sequence, none for a repeat.
+        assert_eq!(presence.report("main", Signal::Hidden), Some((false, 1)));
         assert_eq!(presence.report("main", Signal::Hidden), None);
         assert_eq!(
             presence.report("main", observed(Some(false), Some(false))),
             None
         );
-        assert_eq!(presence.report("main", Signal::Focused), Some(true));
+        assert_eq!(presence.report("main", Signal::Focused), Some((true, 2)));
         assert_eq!(
             presence.report("main", observed(Some(true), Some(false))),
             None
         );
         assert_eq!(
             presence.report("main", observed(Some(true), Some(true))),
-            Some(false)
+            Some((false, 3))
         );
         assert_eq!(
             presence.report("main", observed(Some(true), Some(false))),
-            Some(true)
+            Some((true, 4))
         );
         // Another window is independent, and its first known state is always sent.
         assert_eq!(
             presence.report("popout-agent-a1", Signal::Focused),
-            Some(true)
+            Some((true, 5))
         );
         assert_eq!(
             presence.report("popout-agent-a1", Signal::Hidden),
-            Some(false)
+            Some((false, 6))
         );
         assert_eq!(presence.report("main", Signal::Focused), None);
     }
@@ -134,28 +152,44 @@ mod tests {
     #[test]
     fn an_answer_is_the_baseline_for_later_reports_and_a_destroyed_label_starts_over() {
         let mut presence = Presence::default();
-        // A sign-in start goes straight to the tray: the page asks and learns it is hidden.
-        assert!(!presence.answer("main", observed(Some(false), Some(false))));
+        // A sign-in start goes straight to the tray: cold answer emits no extra sequence.
+        assert_eq!(
+            presence.answer("main", observed(Some(false), Some(false))),
+            (false, None)
+        );
         assert_eq!(presence.report("main", Signal::Hidden), None);
         assert_eq!(
             presence.report("main", Signal::Revealed { minimized: false }),
-            Some(true)
+            Some((true, 1))
         );
-        assert!(presence.answer("main", observed(Some(true), Some(false))));
+        // Same-state answer emits no extra sequence.
+        assert_eq!(
+            presence.answer("main", observed(Some(true), Some(false))),
+            (true, None)
+        );
+        // An answer that flips a previously recorded opposite state allocates a strictly newer
+        // sequence so any delayed unlocked `report()` emission cannot overwrite it.
+        assert_eq!(presence.report("main", Signal::Hidden), Some((false, 2)));
+        assert_eq!(
+            presence.answer("main", observed(Some(true), Some(false))),
+            (true, Some(3))
+        );
+        assert_eq!(presence.report("main", Signal::Focused), None);
         presence.forget("main");
-        assert_eq!(presence.report("main", Signal::Focused), Some(true));
+        assert_eq!(presence.report("main", Signal::Focused), Some((true, 4)));
     }
 
     #[test]
-    fn the_page_reads_the_label_and_the_state_from_the_event() {
+    fn the_page_reads_the_label_state_and_sequence_from_the_event() {
         assert_eq!(EVENT, "devbox://window-shown");
         assert_eq!(
             serde_json::to_string(&Shown {
                 label: "main",
-                shown: false
+                shown: false,
+                sequence: 7,
             })
             .unwrap(),
-            r#"{"label":"main","shown":false}"#
+            r#"{"label":"main","shown":false,"sequence":7}"#
         );
     }
 }

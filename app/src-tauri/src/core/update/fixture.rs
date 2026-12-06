@@ -31,6 +31,8 @@ pub struct Fixture {
     _file: File,
     #[cfg(test)]
     pub delay: std::time::Duration,
+    #[cfg(test)]
+    pub fail_metadata: Option<UpdateError>,
 }
 impl Fixture {
     pub fn open(path: &Path, expected_source: &str) -> R<Self> {
@@ -92,11 +94,17 @@ impl Fixture {
             _file: file,
             #[cfg(test)]
             delay: std::time::Duration::ZERO,
+            #[cfg(test)]
+            fail_metadata: None,
         })
     }
     pub async fn metadata(&self, token: &CancellationToken) -> R<Vec<u8>> {
         if token.is_cancelled() {
             return Err(UpdateError::Cancelled);
+        }
+        #[cfg(test)]
+        if let Some(error) = self.fail_metadata {
+            return Err(error);
         }
         Ok(self.metadata.clone())
     }

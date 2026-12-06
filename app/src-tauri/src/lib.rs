@@ -114,13 +114,14 @@ pub fn run() {
             platform::shortcuts::initialize(app.handle());
             platform::activity::initialize(app.handle());
             platform::capture::initialize(app.handle());
-            platform::update::initialize(app.handle());
+            let reveal_after_update = platform::update::initialize(app.handle());
             let focus = platform::notify::handle_arguments(
                 app.handle(),
                 &std::env::args().collect::<Vec<_>>(),
                 false,
             );
-            let minimized = std::env::args_os().any(|arg| arg == "--minimized");
+            let minimized =
+                std::env::args_os().any(|arg| arg == "--minimized") && !reveal_after_update;
             window::configure_main(app.handle(), focus, minimized)?;
             connection::start(app.handle().clone());
             Ok(())

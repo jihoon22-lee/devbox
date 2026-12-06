@@ -128,16 +128,16 @@ function Windows-Now {
     @{hwnd=[long]$f[0];visible=($f[1] -eq '1');iconic=($f[2] -eq '1');style=[int]$f[3];exStyle=[int]$f[4];owned=($f[5] -eq '1');class=$f[6];title=$f[7]}
   })
 }
-# The main window: class Tauri Window, title devbox (tauri.conf.json), a caption, not owned, not a tool window. The
+# The main window: class Tauri Window, title Devbox (or legacy devbox), a caption, not owned, not a tool window. The
 # capture window is a borderless tool-like popup and starts hidden. The tray icon's hidden window is tray_icon_app.
 $windows=@(Windows-Now)
 $tray=@($windows | Where-Object { $_.class -ceq 'tray_icon_app' }).Count
-$main=@($windows | Where-Object { $_.class -ceq 'Tauri Window' -and $_.title -ceq 'devbox' -and $_.visible -and -not $_.iconic -and -not $_.owned -and
+$main=@($windows | Where-Object { $_.class -ceq 'Tauri Window' -and ($_.title -ceq 'Devbox' -or $_.title -ceq 'devbox') -and $_.visible -and -not $_.iconic -and -not $_.owned -and
   (($_.style -band 0x00C00000) -eq 0x00C00000) -and -not ($_.exStyle -band 0x00000080) })
 $ready=@{event='ready';ok=$false;pid=[long]$app.pid;executable=[string]$app.executable;startedUtc=[string]$app.startedUtc;trayWindows=$tray;
   windows=@($windows | ForEach-Object { @{hwnd=$_.hwnd;class=$_.class;title=$_.title;visible=$_.visible;iconic=$_.iconic} })}
 if ($main.Count -ne 1) {
-  $ready.reason=('Exactly one visible, restored main window of the owned app (Tauri Window, devbox, with a caption) is required; found '+$main.Count)
+  $ready.reason=('Exactly one visible, restored main window of the owned app (Tauri Window, Devbox/devbox, with a caption) is required; found '+$main.Count)
   Say $ready
   exit
 }

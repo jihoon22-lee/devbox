@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
 enum Work {
-    Check(u64, CancellationToken),
+    Check(u64, bool, CancellationToken),
     Download(u64, Candidate, CancellationToken),
 }
 
@@ -173,8 +173,11 @@ impl Service {
             state.ready = None;
             let token = CancellationToken::new();
             state.cancel = Some(token.clone());
-            self.pending
-                .send_replace(Some(Work::Check(state.snapshot.generation, token)));
+            self.pending.send_replace(Some(Work::Check(
+                state.snapshot.generation,
+                automatic,
+                token,
+            )));
             state.snapshot.clone()
         };
         self.emit(snapshot.clone());
@@ -196,14 +199,14 @@ impl Service {
                 continue;
             };
             let (generation, token) = match &work {
-                Work::Check(g, t) | Work::Download(g, _, t) => (*g, t),
+                Work::Check(g, _, t) | Work::Download(g, _, t) => (*g, t),
             };
             if token.is_cancelled() || self.snapshot().generation != generation {
                 continue;
             }
             self.active.store(generation, Ordering::SeqCst);
             match work {
-                Work::Check(g, token) => self.check_work(g, token).await,
+                Work::Check(g, automatic, token) => self.check_work(g, automatic, token).await,
                 Work::Download(g, candidate, token) => {
                     self.download_work(g, candidate, token).await
                 }
@@ -212,20 +215,29 @@ impl Service {
             self.active.store(0, Ordering::SeqCst);
         }
     }
-    async fn check_work(&self, generation: u64, token: CancellationToken) {
+    async fn check_work(&self, generation: u64, automatic: bool, token: CancellationToken) {
         let result = self
             .fetch_metadata(&token)
             .await
             .and_then(|bytes| release::select(&bytes, &self.compare_version));
         let value = {
             let mut state = self.lock();
-            if state.snapshot.generation != generation || state.snapshot.phase != Phase::Checking {
+            if state.snapshot.generation != generation
+                || state.snapshot.phase != Phase::Checking
+                || token.is_cancelled()
+            {
                 return;
             }
             state.cancel = None;
             state.snapshot.revision += 1;
             match result {
                 Ok(candidate) => {
+                    if automatic {
+                        let _ = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map_err(|_| UpdateError::Storage)
+                            .and_then(|now| self.storage()?.record_automatic_check(now.as_secs()));
+                    }
                     state.snapshot.phase = if candidate.is_some() {
                         Phase::Available
                     } else {

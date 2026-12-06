@@ -46,7 +46,8 @@ fn absent_directory_is_read_only_and_has_no_recovery_notice() {
         inspect(&path, AppChannel::Prod, |_| panic!("no process query")),
         Ok(Recovery {
             operation: None,
-            outcome: RecoveryOutcome::None
+            outcome: RecoveryOutcome::None,
+            relaunch_visible: None,
         })
     );
     assert!(!path.exists());
@@ -64,7 +65,8 @@ fn failed_installer_or_relaunch_is_durable_until_ack_and_only_owned_files_are_cl
             status,
             Recovery {
                 operation: Some(7),
-                outcome: expected
+                outcome: expected,
+                relaunch_visible: None,
             }
         );
         assert_eq!(
@@ -91,9 +93,44 @@ fn completed_runner_can_relaunch_while_cleanup_waits_for_its_exact_exit() {
         status,
         Recovery {
             operation: None,
-            outcome: RecoveryOutcome::Success
+            outcome: RecoveryOutcome::Success,
+            relaunch_visible: Some(true),
         }
     );
+    assert!(status.should_reveal_on_start());
+    assert!(
+        !Recovery {
+            operation: None,
+            outcome: RecoveryOutcome::Success,
+            relaunch_visible: Some(false),
+        }
+        .should_reveal_on_start()
+    );
+    assert!(
+        Recovery {
+            operation: None,
+            outcome: RecoveryOutcome::Success,
+            relaunch_visible: None,
+        }
+        .should_reveal_on_start()
+    );
+    for outcome in [
+        RecoveryOutcome::None,
+        RecoveryOutcome::Cancelled,
+        RecoveryOutcome::InstallFailed,
+        RecoveryOutcome::RelaunchFailed,
+        RecoveryOutcome::UnknownBusy,
+    ] {
+        assert!(
+            !Recovery {
+                operation: None,
+                outcome,
+                relaunch_visible: Some(true),
+            }
+            .should_reveal_on_start(),
+            "{outcome:?}"
+        );
+    }
     assert!(
         !early_busy(root(&manifest), AppChannel::Prod, |process| Ok(
             process == runner()
@@ -300,6 +337,22 @@ fn more_than_sixty_four_runner_stages_still_fail_closed() {
         AppChannel::Prod,
         |_| Ok(false)
     )));
+}
+#[test]
+fn cancelled_stage_is_classified_as_cancelled_not_install_failed_and_acknowledges_cleanly() {
+    let (_temp, manifest) = recorded(Outcome::Cancelled, Some(RunnerError::Cancelled), None);
+    let status = inspect(root(&manifest), AppChannel::Prod, |_| Ok(false)).unwrap();
+    assert_eq!(
+        status,
+        Recovery {
+            operation: Some(7),
+            outcome: RecoveryOutcome::Cancelled,
+            relaunch_visible: None,
+        }
+    );
+    assert!(!status.should_reveal_on_start());
+    acknowledge(root(&manifest), AppChannel::Prod, 7, |_| Ok(false)).unwrap();
+    assert!(!manifest.runner_exe.parent().unwrap().exists());
 }
 #[test]
 fn blocked_start_notice_names_the_channel_stage_folder_and_manual_recovery() {

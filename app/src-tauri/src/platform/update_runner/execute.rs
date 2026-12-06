@@ -228,7 +228,7 @@ fn expected_version(manifest: &Manifest) -> &str {
 fn install(manifest: &Manifest, runner: ProcessIdentity) -> Result<()> {
     // The path is an internally-created frozen copy; no shell and no caller-controlled arguments.
     let mut child = match Command::new(&manifest.installer)
-        .arg("/S")
+        .args(files::INSTALLER_ARGS)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -293,7 +293,7 @@ fn install(manifest: &Manifest, runner: ProcessIdentity) -> Result<()> {
     // Publish completed installation before normal startup's active-runner guard is consulted.
     files::record(manifest, runner, Outcome::Installed, installer_id, None)?;
     if Command::new(&manifest.parent_exe)
-        .arg("--minimized")
+        .args(files::relaunch_args(manifest.relaunch_visible))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

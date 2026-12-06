@@ -96,11 +96,13 @@ pub(crate) fn disable_browser_accelerators_and_show(
 
 pub fn focus_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
-        match window
-            .unminimize()
-            .and_then(|()| window.show())
-            .and_then(|()| window.set_focus())
-        {
+        if let Err(error) = window.unminimize().and_then(|()| window.show()) {
+            eprintln!("Cannot show main window: {error}");
+            return;
+        }
+        let minimized = window.is_minimized().unwrap_or(false);
+        report(&window, Signal::Revealed { minimized });
+        match window.set_focus() {
             Ok(()) => report(&window, Signal::Focused),
             Err(error) => eprintln!("Cannot focus main window: {error}"),
         }

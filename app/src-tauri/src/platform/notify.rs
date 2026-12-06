@@ -1,7 +1,9 @@
 use std::sync::{Mutex, MutexGuard, Once};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
-use crate::core::notify::{Navigation, NavigationTarget, PendingNavigation, route_for, run_uri};
+use crate::core::notify::{
+    Navigation, NavigationTarget, PendingNavigation, agent_uri, route_for, run_uri,
+};
 
 #[derive(Default)]
 pub struct Notifications(Mutex<PendingNavigation>);
@@ -86,16 +88,18 @@ pub fn notify_attention(app: AppHandle, window: WebviewWindow, a: Attention) {
             };
             (uri, devbox_win::toast::run_tag_for(&a.id), "runs")
         }
-        Some(NavigationTarget::Agents(_)) => return,
-        None => (
-            format!(
-                "{}://agents/{}",
-                crate::core::channel::CHANNEL.config().protocol,
-                a.id
-            ),
-            devbox_win::toast::tag_for(&a.id),
-            "agents",
-        ),
+        Some(NavigationTarget::Agents(search)) => {
+            let Some(uri) = agent_uri(&search.id) else {
+                return;
+            };
+            (uri, devbox_win::toast::tag_for(&search.id), "agents")
+        }
+        None => {
+            let Some(uri) = agent_uri(&a.id) else {
+                return;
+            };
+            (uri, devbox_win::toast::tag_for(&a.id), "agents")
+        }
     };
     if route_for(&uri).is_none() || (a.visible && main.is_focused().unwrap_or(false)) {
         return;

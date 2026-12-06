@@ -121,7 +121,7 @@ mod tests {
     #[test]
     fn first_run_is_only_completed_after_os_and_settings_succeed() {
         let mut settings = Settings::default();
-        assert!(!settings.autostart_asked && settings.autostart);
+        assert!(!settings.autostart_asked && !settings.autostart);
         assert!(
             change_autostart(
                 &mut settings,

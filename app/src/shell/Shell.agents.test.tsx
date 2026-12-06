@@ -297,7 +297,7 @@ test("grid selection keeps routing search and popout grid never mounts attention
   expect(await screen.findByRole("region", { name: "에이전트 터미널 격자" })).toBeInTheDocument();
   expect(popout.wire.sent.filter((message) => message.topic === "agents.attention")).toHaveLength(0);
   expect(screen.queryByRole("button", { name: /알림 \d+개/ })).toBeNull();
-  expect(document.title).toBe("devbox");
+  expect(document.title).toBe("Devbox");
   popout.view.unmount();
   vi.unstubAllGlobals();
 });
@@ -333,7 +333,7 @@ test("a popout keeps attention ownership disabled after global section and waiti
     native.view.unmount();
   } finally {
     Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
-    document.title = "devbox";
+    document.title = "Devbox";
     vi.unstubAllGlobals();
   }
 });

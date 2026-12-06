@@ -95,13 +95,13 @@ pub async fn quit_app(app: AppHandle, window: WebviewWindow) -> Result<(), IpcEr
         if approved {
             commit_app.exit(0);
         } else {
-            let _ = commit_app.emit("devbox://cancel-quit", round);
+            resume_documents(&commit_app, round);
         }
         let _ = tx.send(approved);
     });
     if scheduled.is_err() {
         state.state.lock().expect("quit state").finish(round, false);
-        let _ = app.emit("devbox://cancel-quit", round);
+        resume_documents(&app, round);
         return Err(IpcError::new("종료를 준비하지 못했습니다"));
     }
     if rx.await.unwrap_or(false) {
@@ -182,7 +182,9 @@ pub(crate) fn abort(app: &AppHandle, round: u64) {
     resume_documents(app, round);
 }
 pub(crate) fn resume_documents(app: &AppHandle, round: u64) {
-    let _ = app.emit("devbox://cancel-quit", round);
+    for label in labels(app) {
+        let _ = app.emit_to(&label, "devbox://cancel-quit", round);
+    }
 }
 pub(crate) fn window_admission<T>(
     app: &AppHandle,

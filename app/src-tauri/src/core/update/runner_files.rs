@@ -49,6 +49,11 @@ pub struct Manifest {
     /// `valid_keep_distro` stricter, or the first start after an update is blocked.
     #[serde(default)]
     pub keep_distro: Option<String>,
+    /// Whether the main window was visible (not hidden or minimized) when the user confirmed
+    /// the update. Older handoffs omit this field (`None`), which treats interactive updates as
+    /// visible so the updated app reopens its window.
+    #[serde(default)]
+    pub relaunch_visible: Option<bool>,
 }
 /// Rejects only names that are clearly unsafe for `wsl.exe -d`. A leading `-` would read as an
 /// option. The producer passes `None` instead, so an odd name never blocks an update.
@@ -70,6 +75,22 @@ pub struct KeepCommand {
     pub args: Vec<String>,
     pub creation_flags: u32,
 }
+/// Silent NSIS update arguments: `/UPDATE` skips recreating deleted shortcuts and preserves
+/// autostart across the in-place upgrade while still updating files and registry metadata.
+#[cfg(any(windows, test))]
+pub const INSTALLER_ARGS: &[&str] = &["/S", "/UPDATE"];
+
+/// Arguments passed when the runner relaunches the installed app after an update.
+/// Only an explicitly hidden/minimized pre-update window relaunches with `--minimized`.
+#[cfg(any(windows, test))]
+pub fn relaunch_args(relaunch_visible: Option<bool>) -> &'static [&'static str] {
+    if relaunch_visible == Some(false) {
+        &["--minimized"]
+    } else {
+        &[]
+    }
+}
+
 pub fn keep_command(distro: &str) -> KeepCommand {
     KeepCommand {
         program: devbox_win::sysbin::wsl_exe(),
@@ -269,6 +290,7 @@ impl Stage {
         mut source: SealedSource,
         binding: Binding,
         keep_distro: Option<String>,
+        relaunch_visible: Option<bool>,
         channel: AppChannel,
         parent: ProcessIdentity,
         cancel: &CancellationToken,
@@ -328,6 +350,7 @@ impl Stage {
             source_digest: runner_proof.digest,
             runner_proof,
             keep_distro,
+            relaunch_visible,
         };
         manifest.validate(channel, &manifest.runner_exe)?;
         let owner = directory.join("owner.json");
@@ -371,6 +394,27 @@ impl Stage {
         verify(&self.runner, &self.manifest.runner_proof, cancel)?;
         Ok(())
     }
+    /// Lightweight handle/path identity and size check safe for the UI commit fence.
+    /// Full SHA-256 revalidation runs off the UI thread before `run_on_main_thread`, and the
+    /// runner independently re-hashes both installer handles right before spawning the installer.
+    #[cfg(any(windows, test))]
+    pub fn verify_identities(&self) -> Result<()> {
+        verify_identity(&self.installer, &self.manifest.installer_proof)?;
+        let current =
+            storage::read_locked(&self.manifest.installer).map_err(|_| RunnerError::Identity)?;
+        verify_identity(&current, &self.manifest.installer_proof)?;
+        verify_identity(&self.runner, &self.manifest.runner_proof)?;
+        Ok(())
+    }
+}
+#[cfg(any(windows, test))]
+fn verify_identity(file: &File, expected: &FileProof) -> Result<()> {
+    let id = storage::identity(file).map_err(|_| RunnerError::Identity)?;
+    let size = file.metadata().map_err(|_| RunnerError::Identity)?.len();
+    if id.volume != expected.volume || id.index != expected.index || size != expected.size {
+        return Err(RunnerError::Identity);
+    }
+    Ok(())
 }
 fn copy(
     source: &mut File,

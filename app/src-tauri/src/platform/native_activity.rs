@@ -76,14 +76,22 @@ fn refresh(state: &mut Inner) {
     });
 }
 impl Tracking {
+    /// Called only when the child process was never spawned.
+    pub fn not_spawned(self) {
+        let mut state = self.activity.0.lock().expect("native activity");
+        state.entries.remove(&self.id);
+        state.ledger.not_spawned(self.id);
+    }
+    /// Called only if `spawned(child)` returned `false` and the child was killed before any user
+    /// payload was written to stdin. Only proven termination releases the reservation; otherwise
+    /// the entry remains `Unknown` (fail-closed).
+    pub fn abort_unstarted(self, exited: bool) {
+        if exited {
+            self.not_spawned();
+        }
+    }
     /// Called exactly once, synchronously after spawn and before any user payload is written.
-    pub fn spawned(self, child: Option<&tokio::process::Child>) -> bool {
-        let Some(child) = child else {
-            let mut state = self.activity.0.lock().expect("native activity");
-            state.entries.remove(&self.id);
-            state.ledger.not_spawned(self.id);
-            return true;
-        };
+    pub fn spawned(&mut self, child: &tokio::process::Child) -> bool {
         let Some(child) = ChildProof::capture(child).map(Arc::new) else {
             return false;
         };
@@ -97,6 +105,8 @@ impl Tracking {
         };
         // Independent of bridge cancellation. One bounded blocking read at a time; a stuck filesystem
         // query leaves Unknown and never starts replacement queries or releases the attempt.
+        let activity = self.activity.clone();
+        let id = self.id;
         tauri::async_runtime::spawn(async move {
             // `assigned` comes only once the job holder is ready: the daemon's deadline (M-1).
             let deadline = tokio::time::Instant::now()
@@ -109,8 +119,8 @@ impl Tracking {
                 });
                 match tokio::time::timeout(Duration::from_secs(2), query).await {
                     Ok(Ok(Ok(Some(job)))) => {
-                        let mut state = self.activity.0.lock().expect("native activity");
-                        if let Some(entry) = state.entries.get_mut(&self.id) {
+                        let mut state = activity.0.lock().expect("native activity");
+                        if let Some(entry) = state.entries.get_mut(&id) {
                             entry.job = Some(job);
                         }
                         refresh(&mut state);

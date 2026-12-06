@@ -36,7 +36,7 @@ pub fn initialize(app: &AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let menu = MenuBuilder::new(app)
-        .text("open", "devbox 열기")
+        .text("open", "Devbox 열기")
         .item(&summary)
         .item(&palette)
         .item(&activity)
@@ -49,7 +49,7 @@ pub fn initialize(app: &AppHandle) -> tauri::Result<()> {
         .ok_or_else(|| tauri::Error::Io(std::io::Error::other("앱 아이콘 없음")))?;
     TrayIconBuilder::with_id("devbox-main")
         .icon(icon.clone())
-        .tooltip("devbox")
+        .tooltip("Devbox")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -106,7 +106,7 @@ pub fn set_shortcut_status(app: &AppHandle, status: &crate::core::shortcuts::Sho
         }
     }
     if let Some(tray) = app.tray_by_id("devbox-main") {
-        let mut tooltip = "devbox".to_string();
+        let mut tooltip = "Devbox".to_string();
         if status.palette_error.is_some() {
             tooltip.push_str(" · 팔레트 단축키 등록 안 됨");
         }

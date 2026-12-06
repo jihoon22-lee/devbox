@@ -53,8 +53,11 @@ async fn proven_pre_spawn_failures_report_no_child_once() {
         }
         let called = Arc::new(Mutex::new(Vec::new()));
         let observed = called.clone();
-        run_observed(request, output, cancel, absent.as_os_str(), move |child| {
-            observed.lock().expect("observed").push(child.is_some());
+        run_observed(request, output, cancel, absent.as_os_str(), move |event| {
+            observed
+                .lock()
+                .expect("observed")
+                .push(matches!(event, SpawnNotice::Spawned(_)));
             true
         })
         .await;
@@ -83,10 +86,13 @@ async fn exact_child_is_reported_before_any_payload_and_not_cleared_on_finished(
         output,
         CancellationToken::new(),
         executable.as_os_str(),
-        move |child| {
+        move |event| {
             assert!(!before_input.exists());
-            assert!(child.and_then(tokio::process::Child::id).is_some());
-            observed.lock().expect("observed").push(child.is_some());
+            let SpawnNotice::Spawned(child) = event else {
+                panic!("expected SpawnNotice::Spawned");
+            };
+            assert!(child.id().is_some());
+            observed.lock().expect("observed").push(true);
             true
         },
     )
@@ -111,18 +117,25 @@ async fn failed_tracking_cannot_send_a_user_payload() {
         ),
     );
     let (output, mut events) = tokio::sync::mpsc::channel(4);
+    let aborted = Arc::new(Mutex::new(Vec::new()));
+    let aborted_seen = aborted.clone();
     run_observed(
         request(),
         output,
         CancellationToken::new(),
         executable.as_os_str(),
-        |child| {
-            assert!(child.is_some());
-            false
+        move |event| match event {
+            SpawnNotice::Spawned(_) => false,
+            SpawnNotice::AbortedBeforeStart { exited } => {
+                aborted_seen.lock().expect("aborted").push(exited);
+                false
+            }
+            SpawnNotice::NotSpawned => panic!("unexpected NotSpawned"),
         },
     )
     .await;
     assert!(!marker.exists());
+    assert_eq!(*aborted.lock().expect("aborted"), [true]);
     assert!(matches!(
         events.recv().await.expect("event").event,
         WindowsOutput::Failed
@@ -143,8 +156,11 @@ async fn cancellation_after_spawn_never_reports_no_spawn() {
         output,
         cancel,
         executable.as_os_str(),
-        move |child| {
-            observed.lock().expect("observed").push(child.is_some());
+        move |event| {
+            observed
+                .lock()
+                .expect("observed")
+                .push(matches!(event, SpawnNotice::Spawned(_)));
             token.cancel();
             true
         },

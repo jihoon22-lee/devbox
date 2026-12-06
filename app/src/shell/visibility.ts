@@ -31,6 +31,7 @@ function connect() {
   }
   let live = true;
   let off: (() => void) | undefined;
+  let lastSequence = 0;
   const ask = async () => {
     const seen = events;
     const question = ++asking;
@@ -44,11 +45,18 @@ function connect() {
   void (async () => {
     try {
       // Events reach every window's listener, so each carries the label it is about.
-      const unlisten = await listen<{ label?: unknown; shown?: unknown }>("devbox://window-shown", ({ payload }) => {
-        if (!live || payload?.label !== label || typeof payload.shown !== "boolean") return;
-        events += 1;
-        receive(payload.shown);
-      });
+      const unlisten = await listen<{ label?: unknown; shown?: unknown; sequence?: unknown }>(
+        "devbox://window-shown",
+        ({ payload }) => {
+          if (!live || payload?.label !== label || typeof payload.shown !== "boolean") return;
+          if (typeof payload.sequence === "number") {
+            if (!Number.isSafeInteger(payload.sequence) || payload.sequence <= lastSequence) return;
+            lastSequence = payload.sequence;
+          }
+          events += 1;
+          receive(payload.shown);
+        },
+      );
       if (live) off = unlisten;
       else unlisten?.();
     } catch {

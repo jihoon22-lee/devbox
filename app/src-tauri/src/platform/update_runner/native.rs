@@ -145,8 +145,12 @@ pub fn exited(handle: HANDLE) -> Result<bool> {
         _ => Err(RunnerError::Unknown),
     }
 }
+/// Clamp Win32 wait timeouts below `INFINITE` (`u32::MAX`) so a large `Duration` never waits forever.
+fn bounded_wait_ms(timeout: Duration) -> u32 {
+    timeout.as_millis().min((u32::MAX - 1) as u128) as u32
+}
 pub fn wait(handle: HANDLE, timeout: Duration) -> Result<bool> {
-    match unsafe { WaitForSingleObject(handle, timeout.as_millis().min(u32::MAX as u128) as u32) } {
+    match unsafe { WaitForSingleObject(handle, bounded_wait_ms(timeout)) } {
         WAIT_OBJECT_0 => Ok(true),
         WAIT_TIMEOUT => Ok(false),
         _ => Err(RunnerError::Unknown),
@@ -214,10 +218,13 @@ pub fn local_root() -> Result<PathBuf> {
 
 struct Attributes {
     _memory: Vec<usize>,
+    /// Owned stable heap buffer whose pointer is referenced by `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`
+    /// until `DeleteProcThreadAttributeList` runs in `Drop`.
+    _handles: Box<[HANDLE]>,
     pointer: LPPROC_THREAD_ATTRIBUTE_LIST,
 }
 impl Attributes {
-    fn new(handles: &[HANDLE]) -> Result<Self> {
+    fn new(handles: Vec<HANDLE>) -> Result<Self> {
         let mut size = 0;
         let _ = unsafe { InitializeProcThreadAttributeList(None, 1, None, &mut size) };
         if size == 0 || size > 65536 {
@@ -227,8 +234,10 @@ impl Attributes {
         let pointer = LPPROC_THREAD_ATTRIBUTE_LIST(memory.as_mut_ptr().cast());
         unsafe { InitializeProcThreadAttributeList(Some(pointer), 1, None, &mut size) }
             .map_err(|_| RunnerError::Spawn)?;
+        let handles = handles.into_boxed_slice();
         let result = Self {
             _memory: memory,
+            _handles: handles,
             pointer,
         };
         unsafe {
@@ -236,8 +245,8 @@ impl Attributes {
                 pointer,
                 0,
                 PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                Some(handles.as_ptr().cast()),
-                std::mem::size_of_val(handles),
+                Some(result._handles.as_ptr().cast()),
+                std::mem::size_of_val(&*result._handles),
                 None,
                 None,
             )
@@ -253,8 +262,6 @@ impl Drop for Attributes {
 }
 pub fn spawn_runner(exe: &Path, inherited: &[OwnedHandle]) -> Result<OwnedHandle> {
     let handles: Vec<_> = inherited.iter().map(raw).collect();
-    let attributes = Attributes::new(&handles)?;
-    let application: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
     let mut command = vec![b'"' as u16];
     command.extend(exe.as_os_str().encode_wide());
     command.extend("\" --update-runner".encode_utf16());
@@ -262,6 +269,8 @@ pub fn spawn_runner(exe: &Path, inherited: &[OwnedHandle]) -> Result<OwnedHandle
         command.extend(format!(" {}", handle.0 as usize).encode_utf16());
     }
     command.push(0);
+    let attributes = Attributes::new(handles)?;
+    let application: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
     let startup = STARTUPINFOEXW {
         StartupInfo: STARTUPINFOW {
             cb: std::mem::size_of::<STARTUPINFOEXW>() as u32,
@@ -322,13 +331,7 @@ pub fn receive_handles(values: &[OsString]) -> Result<Vec<OwnedHandle>> {
     Ok(owned)
 }
 pub fn wait_any(handles: &[HANDLE], timeout: Duration) -> Result<Option<usize>> {
-    let value = unsafe {
-        WaitForMultipleObjects(
-            handles,
-            false,
-            timeout.as_millis().min(u32::MAX as u128) as u32,
-        )
-    };
+    let value = unsafe { WaitForMultipleObjects(handles, false, bounded_wait_ms(timeout)) };
     if value == WAIT_TIMEOUT {
         return Ok(None);
     }
