@@ -188,7 +188,8 @@ pub fn update_install_confirm(
                     _ => UpdateError::Runner,
                 }
             };
-            if let Some(runner) = prepared.lock().expect("install runner").take() {
+            let runner = prepared.lock().expect("install runner").take();
+            if let Some(runner) = runner {
                 service.install_quarantined(generation);
                 if !disarm(&app, round, runner).await {
                     return;
