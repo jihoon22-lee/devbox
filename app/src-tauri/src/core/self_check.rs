@@ -1,5 +1,14 @@
 use std::{io, path::Path};
 
+pub fn valid_digest(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    (trimmed.len() == 64
+        && trimmed
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    .then(|| trimmed.to_owned())
+}
+
 /// Bundle resource mappings place both files directly beside the installed exe.
 pub fn validate_resources(directory: &Path, expected_version: &str) -> io::Result<()> {
     let binary = std::fs::metadata(directory.join("devbox-linux"))?;
@@ -15,6 +24,19 @@ pub fn validate_resources(directory: &Path, expected_version: &str) -> io::Resul
             io::ErrorKind::InvalidData,
             "bundled version does not match app version",
         ));
+    }
+    let digest_path = directory.join("devbox-linux.sha256");
+    match std::fs::read_to_string(&digest_path) {
+        Ok(text) => {
+            if valid_digest(&text).is_none() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "bundled Linux digest file is invalid",
+                ));
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
     Ok(())
 }
@@ -111,5 +133,14 @@ mod tests {
         std::fs::write(path.join("devbox-linux"), b"fixture").unwrap();
         std::fs::write(path.join("devbox-version.txt"), [0xff]).unwrap();
         assert!(validate_resources(path, "1.0.0-dev").is_err());
+        std::fs::write(path.join("devbox-version.txt"), "1.0.0-dev").unwrap();
+        std::fs::write(path.join("devbox-linux.sha256"), "not-a-sha256\n").unwrap();
+        assert!(validate_resources(path, "1.0.0-dev").is_err());
+        std::fs::write(
+            path.join("devbox-linux.sha256"),
+            format!("{}\n", super::super::deploy::digest(b"fixture")),
+        )
+        .unwrap();
+        assert!(validate_resources(path, "1.0.0-dev").is_ok());
     }
 }

@@ -43,7 +43,7 @@ pub async fn status(dir: &Path) -> Result<StatusSummary, GitError> {
         .await?,
     )
 }
-fn parse_status(out: &str) -> Result<StatusSummary, GitError> {
+pub(crate) fn parse_status(out: &str) -> Result<StatusSummary, GitError> {
     let mut s = StatusSummary::default();
     let mut records = out.split_terminator('\0');
     while let Some(entry) = records.next() {

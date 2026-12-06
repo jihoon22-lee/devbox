@@ -547,3 +547,38 @@ fn rejects_newer_schema_in_wal_without_another_live_connection() {
     assert_eq!(std::fs::read(&wal).expect("read preserved WAL"), before_wal);
     assert!(!d.path().join("backups").exists());
 }
+
+#[tokio::test]
+async fn reader_pool_caps_idle_connections_and_limits_cache_size() {
+    let d = tempfile::tempdir().expect("create fixture directory");
+    let db = open(&d, "1", &[V1]).expect("open fixture database");
+    let barrier = Arc::new(std::sync::Barrier::new(12));
+    let mut handles = Vec::with_capacity(12);
+    for _ in 0..12 {
+        let db = db.clone();
+        let barrier = barrier.clone();
+        handles.push(tokio::spawn(async move {
+            db.read(move |tx| {
+                let cache: i64 = tx.query_row("PRAGMA cache_size", [], |r| r.get(0))?;
+                barrier.wait();
+                Ok(cache)
+            })
+            .await
+            .expect("concurrent reader")
+        }));
+    }
+    for handle in handles {
+        assert_eq!(handle.await.expect("join reader"), -512);
+    }
+    assert!(
+        db.idle_reader_count() <= 4,
+        "idle readers should be capped at 4, got {}",
+        db.idle_reader_count()
+    );
+    let writer_cache = db
+        .write(|tx| tx.query_row("PRAGMA cache_size", [], |r| r.get::<_, i64>(0)))
+        .await
+        .expect("writer cache_size")
+        .0;
+    assert_eq!(writer_cache, -1024);
+}

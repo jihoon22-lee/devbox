@@ -262,3 +262,51 @@ async fn least_recently_used_watcher_is_replaced_at_the_cap() {
     assert!(reported.contains("p0") && reported.contains("new"));
     assert!(!reported.contains("p1"), "p1 is still watched");
 }
+
+#[tokio::test]
+async fn touch_if_watched_refreshes_live_watcher_without_starting_new_one() {
+    let r = repo();
+    let (service, mut rx) = service();
+    // Touching an unwatched target does not start a watcher.
+    service
+        .touch_if_watched(r.path(), &target("unwatched"))
+        .await;
+    git(r.path(), &["commit", "--allow-empty", "-qm", "unwatched"]);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), rx.recv())
+            .await
+            .is_err(),
+        "touch_if_watched must not start a watcher"
+    );
+    // Touching a live watcher refreshes its idle deadline.
+    service
+        .observe(r.path(), &target("p"))
+        .await
+        .expect("owned source result");
+    tokio::time::pause();
+    tokio::time::advance(IDLE - Duration::from_secs(60)).await;
+    service.touch_if_watched(r.path(), &target("p")).await;
+    let touched = tokio::time::Instant::now();
+    assert_eq!(next(&mut rx, IDLE * 3).await, "p");
+    let waited = touched.elapsed();
+    assert!(
+        waited >= IDLE && waited < IDLE + Duration::from_secs(2),
+        "{waited:?}"
+    );
+    tokio::time::resume();
+}
+
+#[tokio::test]
+async fn watch_reports_reftable_changes() {
+    let r = repo();
+    let (service, mut rx) = service();
+    let reftable = r.path().join(".git/reftable");
+    std::fs::create_dir_all(&reftable).expect("owned reftable dir");
+    std::fs::write(reftable.join("tables.list"), b"table-1\n").expect("owned reftable");
+    service
+        .observe(r.path(), &target("p"))
+        .await
+        .expect("owned source result");
+    std::fs::write(reftable.join("tables.list"), b"table-1\ntable-2\n").expect("updated reftable");
+    assert_eq!(next(&mut rx, REPORTED_WITHIN).await, "p");
+}

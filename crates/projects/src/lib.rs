@@ -80,7 +80,9 @@ pub struct ProjectsService {
     roots: Vec<String>,
     #[cfg(test)]
     fail_run_write: std::sync::atomic::AtomicBool,
-    run_edits: tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    run_edits: tokio::sync::Mutex<
+        std::collections::HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>,
+    >,
 }
 
 fn now_ms() -> i64 {

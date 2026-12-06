@@ -2,7 +2,7 @@ use crate::{GitError, model::*, remote};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 use tokio::sync::{Mutex, OwnedMutexGuard, oneshot};
 pub type ChangedSink = Arc<dyn Fn(GitChanged) + Send + Sync>;
@@ -24,7 +24,7 @@ struct Watch {
     watcher: crate::watch::GitWatcher,
 }
 pub struct GitService {
-    locks: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>>,
+    locks: Mutex<BTreeMap<PathBuf, Weak<Mutex<()>>>>,
     operations: Mutex<BTreeMap<String, OperationEntry>>,
     watchers: Mutex<BTreeMap<String, Watch>>,
     changed: ChangedSink,
@@ -50,7 +50,17 @@ impl GitService {
         let key = tokio::fs::canonicalize(common.trim_end_matches('\n'))
             .await
             .map_err(|_| SourceGitError::InvalidTarget)?;
-        let lock = self.locks.lock().await.entry(key).or_default().clone();
+        let lock = {
+            let mut locks = self.locks.lock().await;
+            locks.retain(|_, lock| lock.strong_count() > 0);
+            if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+                lock
+            } else {
+                let lock = Arc::new(Mutex::new(()));
+                locks.insert(key, Arc::downgrade(&lock));
+                lock
+            }
+        };
         lock.try_lock_owned()
             .map_err(|_| SourceGitError::SourceBusy)
     }
@@ -59,6 +69,20 @@ impl GitService {
             project_id: target.project_id.clone(),
             worktree_id: target.worktree_id.clone(),
         });
+    }
+    /// Refreshes an existing live watcher's idle clock without starting a new watcher.
+    pub async fn touch_if_watched(&self, dir: &Path, target: &SourceTarget) {
+        let key = format!(
+            "{}:{}",
+            target.project_id,
+            target.worktree_id.as_deref().unwrap_or("")
+        );
+        let watches = self.watchers.lock().await;
+        if let Some(watch) = watches.get(&key)
+            && watch.dir == dir
+        {
+            let _ = watch.watcher.touch();
+        }
     }
     /// Watches the checkout of `target` for this call: a live watcher is marked used, a stopped
     /// or missing one is started. A watcher that stops by itself (`watch`) or is replaced at the
@@ -71,12 +95,14 @@ impl GitService {
             target.project_id,
             target.worktree_id.as_deref().unwrap_or("")
         );
-        let mut watches = self.watchers.lock().await;
-        if watches
-            .get(&key)
-            .is_some_and(|watch| watch.dir == dir && watch.watcher.touch())
         {
-            return Ok(());
+            let watches = self.watchers.lock().await;
+            if watches
+                .get(&key)
+                .is_some_and(|watch| watch.dir == dir && watch.watcher.touch())
+            {
+                return Ok(());
+            }
         }
         let event = GitChanged {
             project_id: target.project_id.clone(),
@@ -86,26 +112,39 @@ impl GitService {
         let watcher = crate::watch::watch(dir, move || sink(report.clone()))
             .await
             .map_err(remote::failure)?;
-        watches.remove(&key);
-        watches.retain(|_, watch| !watch.watcher.stopped());
-        if watches.len() >= WATCH_CAP {
-            let oldest = watches
-                .iter()
-                .min_by_key(|(_, watch)| watch.watcher.last_used())
-                .map(|(key, _)| key.clone());
-            if let Some(replaced) = oldest.and_then(|key| watches.remove(&key)) {
-                (self.changed)(replaced.event);
+        let replaced = {
+            let mut watches = self.watchers.lock().await;
+            if watches
+                .get(&key)
+                .is_some_and(|watch| watch.dir == dir && watch.watcher.touch())
+            {
+                return Ok(());
             }
+            watches.remove(&key);
+            watches.retain(|_, watch| !watch.watcher.stopped());
+            let replaced = if watches.len() >= WATCH_CAP {
+                let oldest = watches
+                    .iter()
+                    .min_by_key(|(_, watch)| watch.watcher.last_used())
+                    .map(|(key, _)| key.clone());
+                oldest.and_then(|key| watches.remove(&key))
+            } else {
+                None
+            };
+            let dir = dir.into();
+            watches.insert(
+                key,
+                Watch {
+                    dir,
+                    event,
+                    watcher,
+                },
+            );
+            replaced
+        };
+        if let Some(replaced) = replaced {
+            (self.changed)(replaced.event);
         }
-        let dir = dir.into();
-        watches.insert(
-            key,
-            Watch {
-                dir,
-                event,
-                watcher,
-            },
-        );
         Ok(())
     }
     pub async fn begin(

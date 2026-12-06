@@ -121,9 +121,9 @@ pub async fn run(
     conn.gate(app, generation, "deploying", None, None);
     let setup = async {
         let _guard = deploy::maintenance_wait(cancel.clone()).await?;
-        let bytes = deploy::bundled_binary(app)?;
+        let binary = deploy::bundled_binary(app)?;
         start_phase(StartPhase::BundleRead);
-        deploy::apply(&distro, INSTANCE, bytes, trigger, cancel.clone()).await
+        deploy::apply(&distro, INSTANCE, binary, trigger, cancel.clone()).await
     }
     .await;
     if let Err(e) = setup {

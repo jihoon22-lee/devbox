@@ -129,9 +129,13 @@ impl AgentsService {
         };
         let _hook_files = self.hook_files.lock().await;
         let dir = self.paths.data_dir.join("agent-hooks");
-        private_dir(&dir).map_err(|e| internal("agent hooks directory", e))?;
-        let path = crate::artifacts::write_artifact(&dir, stem, ext, &body)
-            .map_err(|e| internal("agent hooks", e))?;
+        let path = tokio::task::spawn_blocking(move || -> std::io::Result<std::path::PathBuf> {
+            private_dir(&dir)?;
+            crate::artifacts::write_artifact(&dir, stem, ext, &body)
+        })
+        .await
+        .map_err(|e| internal("agent hooks", e))?
+        .map_err(|e| internal("agent hooks", e))?;
         Ok(Some(path.to_string_lossy().into_owned()))
     }
     /// The program of profile `id` when its CLI cannot be found the way a start looks for it.

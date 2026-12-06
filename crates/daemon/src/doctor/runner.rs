@@ -8,29 +8,32 @@ use std::{
     sync::{Arc, OnceLock},
     time::Duration,
 };
-use tokio::{io::AsyncReadExt, runtime::Runtime, sync::Semaphore};
+use tokio::{io::AsyncReadExt, sync::Semaphore};
 pub(super) const LIMIT: usize = 65_536;
 pub(super) const DEADLINE: Duration = Duration::from_secs(2);
-fn runtime() -> Probed<&'static Runtime> {
-    static RUNTIME: OnceLock<Probed<Runtime>> = OnceLock::new();
-    RUNTIME
-        .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(1)
-                .max_blocking_threads(2)
-                .enable_all()
-                .build()
-                .map_err(|_| ProbeIssue::Unavailable)
-        })
-        .as_ref()
-        .map_err(|issue| *issue)
-}
 /// For probes that bound their own commands (agent CLI lookups wait up to 5 s per step).
+/// Reuses the active Tokio runtime when called inside `spawn_blocking`, avoiding a second
+/// permanent daemon runtime; outside Tokio (CLI/sync tests), builds a short-lived runtime.
 pub(super) fn block_on<T>(future: impl Future<Output = Probed<T>>) -> Probed<T> {
-    runtime()?.block_on(future)
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        return match handle.runtime_flavor() {
+            tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(|| handle.block_on(future))
+            }
+            _ => handle.block_on(future),
+        };
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|_| ProbeIssue::Unavailable)?;
+    let out = runtime.block_on(future);
+    runtime.shutdown_background();
+    out
 }
 pub(super) fn run<T>(future: impl Future<Output = Probed<T>>) -> Probed<T> {
-    runtime()?.block_on(async {
+    block_on(async {
         tokio::time::timeout(DEADLINE, future)
             .await
             .map_err(|_| ProbeIssue::Timeout)?
@@ -300,5 +303,13 @@ mod tests {
         symlink(&auth, &link).expect("owned symlink");
         assert!(run(read_text(link)).is_err());
         assert!(run(read_text(temp.path().to_owned())).is_err());
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn doctor_runner_reuses_active_runtime_from_spawn_blocking_and_worker() {
+        let from_blocking = tokio::task::spawn_blocking(|| run(async { Ok(42_u32) }))
+            .await
+            .expect("join blocking");
+        assert_eq!(from_blocking, Ok(42));
+        assert_eq!(run(async { Ok(7_u32) }), Ok(7));
     }
 }

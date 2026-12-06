@@ -27,6 +27,8 @@ try {
         $resource = Join-Path $repo "app\src-tauri\resources\$name"
         if (!(Test-Path -LiteralPath $resource -PathType Leaf) -or (Get-Item -LiteralPath $resource).Length -eq 0) { throw "Missing resource: $resource" }
     }
+    $linuxHash = (Get-FileHash -LiteralPath (Join-Path $repo 'app\src-tauri\resources\devbox-linux') -Algorithm SHA256).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText((Join-Path $repo 'app\src-tauri\resources\devbox-linux.sha256'), "$linuxHash`n", (New-Object Text.UTF8Encoding $false))
     for ($index = 0; $index -lt $Channel.Count; $index++) {
         $selected = $Channel[$index]
         $env:CARGO_TARGET_DIR = Join-Path $repo "app\src-tauri\target\$selected"
@@ -66,7 +68,7 @@ try {
         Run pnpm (@('--filter', 'app', 'tauri', $Mode) + $configArgs + @('--', '--locked'))
         if ($Mode -eq 'build') {
             $release = Join-Path $env:CARGO_TARGET_DIR 'release'
-            foreach ($name in @('Devbox.exe', 'devbox-linux', 'devbox-version.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
+            foreach ($name in @('Devbox.exe', 'devbox-linux', 'devbox-linux.sha256', 'devbox-version.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
                 $file = Join-Path $release $name
                 if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing built file: $name" }
                 if ($name -ne 'Devbox.exe' -and (Get-FileHash $file).Hash -ne (Get-FileHash $(if ($name -like 'devbox-*') { "app/src-tauri/resources/$name" } else { $name })).Hash) { throw "Built resource differs: $name" }

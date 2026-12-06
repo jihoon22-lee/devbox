@@ -178,6 +178,64 @@ fn executes(exe: &Path) -> bool {
             (Ok(running), Ok(own)) if running == own
         )
 }
+/// Whether all three managed units are already loaded cleanly, enabled, and active, with the
+/// daemon unit executing this exact binary. When true on an unchanged non-forced launch, setup
+/// can skip `daemon-reload`, `enable --now`, and `restart`.
+async fn units_already_current(
+    runner: &impl Runner,
+    socket: &str,
+    service: &str,
+    tmux: &str,
+) -> bool {
+    let Ok(state) = runner
+        .run(
+            "systemctl",
+            &[
+                "--user",
+                "show",
+                "--property=ActiveState,MainPID,UnitFileState,NeedDaemonReload",
+                "--",
+                socket,
+                service,
+                tmux,
+            ],
+        )
+        .await
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&state);
+    let blocks: Vec<&str> = text
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .collect();
+    if blocks.len() != 3 {
+        return false;
+    }
+    fn unit_field<'a>(block: &'a str, key: &str) -> Option<&'a str> {
+        block
+            .lines()
+            .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+    }
+    for (idx, block) in blocks.iter().enumerate() {
+        if unit_field(block, "NeedDaemonReload") != Some("no")
+            || unit_field(block, "UnitFileState") != Some("enabled")
+            || unit_field(block, "ActiveState") != Some("active")
+        {
+            return false;
+        }
+        if idx == 1 {
+            let pid = unit_field(block, "MainPID")
+                .and_then(|pid| pid.parse::<u32>().ok())
+                .filter(|pid| *pid != 0);
+            if !pid.is_some_and(|pid| executes(&runner.proc().join(pid.to_string()).join("exe"))) {
+                return false;
+            }
+        }
+    }
+    true
+}
 /// `force` (`setup --restart`, the user's [다시 설정] and [다시 시도]) restarts the daemon unit
 /// even when nothing changed.
 async fn install(
@@ -197,9 +255,12 @@ async fn install(
         });
         return report;
     }
+    let socket = format!("{daemon}@{}.socket", paths.instance.as_str());
     let service = format!("{daemon}@{}.service", paths.instance.as_str());
+    let tmux_service = format!("{tmux}@{}.service", paths.instance.as_str());
     // Whether this run rewrote anything the daemon reads when it starts.
     let mut changed = false;
+    let mut fast_current = false;
     for id in ["env", "units", "reload", "enable", "restart"] {
         let result: Result<&str, String> = match id {
             "env" => refresh_with(paths, runner).await.map(|(_, env)| {
@@ -226,10 +287,21 @@ async fn install(
                     .map_err(|e| e.to_string())?;
                 Ok("")
             }),
-            "reload" => runner
-                .run("systemctl", &["--user", "daemon-reload"])
-                .await
-                .map(|_| ""),
+            "reload" => {
+                if !force
+                    && !changed
+                    && units_already_current(runner, &socket, &service, &tmux_service).await
+                {
+                    fast_current = true;
+                    Ok(SKIPPED)
+                } else {
+                    runner
+                        .run("systemctl", &["--user", "daemon-reload"])
+                        .await
+                        .map(|_| "")
+                }
+            }
+            "enable" if fast_current => Ok(SKIPPED),
             "enable" => runner
                 .run(
                     "systemctl",
@@ -237,13 +309,14 @@ async fn install(
                         "--user",
                         "enable",
                         "--now",
-                        &format!("{daemon}@{}.socket", paths.instance.as_str()),
-                        &format!("{daemon}@{}.service", paths.instance.as_str()),
-                        &format!("{tmux}@{}.service", paths.instance.as_str()),
+                        &socket,
+                        &service,
+                        &tmux_service,
                     ],
                 )
                 .await
                 .map(|_| ""),
+            _ if fast_current => Ok(SKIPPED),
             // After reload and enable: the state read now is the one a restart would replace.
             _ if !force && !changed && runs_this_install(runner, &service).await => Ok(SKIPPED),
             _ => runner

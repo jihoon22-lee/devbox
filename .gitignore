@@ -38,5 +38,6 @@ __pycache__/
 # Owned Windows mirror and generated bundle resources
 .devbox-win-owner.json
 app/src-tauri/resources/devbox-linux
+app/src-tauri/resources/devbox-linux.sha256
 app/src-tauri/resources/devbox-version.txt
 app/src-tauri/resources/linux-receipt.json

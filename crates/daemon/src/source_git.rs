@@ -139,9 +139,12 @@ pub(super) fn register(router: Router<Services>) -> Router<Services> {
         })
         .register::<GitStatus, _, _>(|s, _, p| async move {
             // A task folder's status is polled by its agent detail, which needs no `git.changed`;
-            // watching it would add a watcher per opened task (each kept for the idle time).
+            // watching it would add a watcher per opened task (each kept for the idle time),
+            // while an existing watcher for that worktree still has its idle timer refreshed.
             let dir = if p.target.worktree_id.is_some() {
-                resolve(&s, &p.target).await?
+                let dir = resolve(&s, &p.target).await?;
+                s.git.touch_if_watched(&dir, &p.target).await;
+                dir
             } else {
                 root(&s, &p.target).await?
             };
