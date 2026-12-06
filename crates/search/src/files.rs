@@ -70,6 +70,9 @@ pub async fn ls_files(git: &GitConfig, root: &Path) -> Listed {
             "core.quotepath=false",
             "ls-files",
             "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
         ])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -134,14 +137,19 @@ pub async fn ls_files(git: &GitConfig, root: &Path) -> Listed {
         out.truncate(keep);
     }
     let mut names = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for name in out.split(|b| *b == 0).filter(|n| !n.is_empty()) {
+        let Ok(name) = std::str::from_utf8(name) else {
+            continue;
+        };
+        if !seen.insert(name) {
+            continue;
+        }
         if names.len() == git.max_files {
             truncated = true;
             break;
         }
-        if let Ok(name) = std::str::from_utf8(name) {
-            names.push(name.to_owned());
-        }
+        names.push(name.to_owned());
     }
     Listed::Files(names, truncated)
 }
@@ -226,10 +234,12 @@ impl FileNames {
                     truncated,
                 }
             }
-            Listed::TimedOut => Listing {
-                names: Arc::default(),
-                truncated: true,
-            },
+            Listed::TimedOut => {
+                return Listing {
+                    names: Arc::default(),
+                    truncated: true,
+                };
+            }
         };
         let at = Instant::now();
         self.cache

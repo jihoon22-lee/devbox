@@ -145,5 +145,7 @@ domain_error! {
         StreamUnsupported = "search.stream_unsupported",
         // `[search]` did not load.
         Disabled = "search.disabled",
+        // `[notes]` did not load, so stale note rows in `index.db` are not served.
+        NotesDisabled = "search.notes_disabled",
     }
 }

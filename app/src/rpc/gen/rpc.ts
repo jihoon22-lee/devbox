@@ -666,7 +666,7 @@ done: boolean,
  */
 truncated: boolean, };
 export type SearchCursor = { sources: Array<SourceCursor>, };
-export type SearchError = { "code": "search.invalid_regex", "detail": { position: number, } } | { "code": "search.invalid_input" } | { "code": "search.project_not_found" } | { "code": "search.not_found" } | { "code": "search.stream_unsupported" } | { "code": "search.disabled" };
+export type SearchError = { "code": "search.invalid_regex", "detail": { position: number, } } | { "code": "search.invalid_input" } | { "code": "search.project_not_found" } | { "code": "search.not_found" } | { "code": "search.stream_unsupported" } | { "code": "search.disabled" } | { "code": "search.notes_disabled" };
 export type SearchHit = { root: string, path: string, 
 /**
  * Note title (notes scope).
@@ -1490,6 +1490,7 @@ export const RPC_ERROR_CODES = [
   "search.invalid_input",
   "search.invalid_regex",
   "search.not_found",
+  "search.notes_disabled",
   "search.project_not_found",
   "search.stream_unsupported",
   "secrets.config_invalid",

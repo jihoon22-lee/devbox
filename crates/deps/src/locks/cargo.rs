@@ -59,6 +59,9 @@ enum Declaration {
         git: Option<String>,
     },
 }
+fn norm(name: &str) -> String {
+    name.to_ascii_lowercase().replace('-', "_")
+}
 fn declared_name<'a>(
     alias: &'a str,
     declaration: &'a Declaration,
@@ -73,7 +76,15 @@ fn declared_name<'a>(
             path: None,
             git: None,
         } => workspace
-            .and_then(|w| w.dependencies.get(alias))
+            .and_then(|w| {
+                w.dependencies.get(alias).or_else(|| {
+                    let target = norm(alias);
+                    w.dependencies
+                        .iter()
+                        .find(|(k, _)| norm(k) == target)
+                        .map(|(_, v)| v)
+                })
+            })
             .ok_or(DepsError::UnsupportedLock { lock: kind })?,
         Declaration::Detail {
             workspace: Some(true),
@@ -135,14 +146,15 @@ pub(super) fn parse(text: &str, ms: &Manifests, out: &mut Inventory) -> Result<(
     }
     let roots: std::collections::BTreeSet<_> = manifests
         .iter()
-        .filter_map(|m| m.package.as_ref().map(|p| p.name.clone()))
+        .filter_map(|m| m.package.as_ref().map(|p| norm(&p.name)))
         .collect();
     for m in &manifests {
         let Some(identity) = &m.package else { continue };
+        let id_norm = norm(&identity.name);
         let root = lock
             .package
             .iter()
-            .find(|p| p.name == identity.name && p.source.is_none())
+            .find(|p| norm(&p.name) == id_norm && p.source.is_none())
             .ok_or_else(|| malformed(kind))?;
         if root.dependencies.len() > MAX_ITEMS {
             return Err(DepsError::LimitExceeded);
@@ -150,7 +162,7 @@ pub(super) fn parse(text: &str, ms: &Manifests, out: &mut Inventory) -> Result<(
         let references: std::collections::BTreeSet<_> = root
             .dependencies
             .iter()
-            .filter_map(|r| r.split_whitespace().next())
+            .filter_map(|r| r.split_whitespace().next().map(norm))
             .collect();
         for (count, (alias, declaration)) in m
             .declarations
@@ -162,7 +174,7 @@ pub(super) fn parse(text: &str, ms: &Manifests, out: &mut Inventory) -> Result<(
                 return Err(DepsError::LimitExceeded);
             }
             let name = declared_name(alias, declaration, manifests[0].workspace.as_ref())?;
-            if !references.contains(name) {
+            if !references.contains(&norm(name)) {
                 return Err(malformed(kind));
             }
         }
@@ -172,7 +184,7 @@ pub(super) fn parse(text: &str, ms: &Manifests, out: &mut Inventory) -> Result<(
             !lock
                 .package
                 .iter()
-                .any(|p| p.name == *n && p.source.is_none())
+                .any(|p| norm(&p.name) == *n && p.source.is_none())
         })
     {
         return Err(malformed(kind));
@@ -180,7 +192,7 @@ pub(super) fn parse(text: &str, ms: &Manifests, out: &mut Inventory) -> Result<(
     let direct: Vec<&str> = lock
         .package
         .iter()
-        .filter(|p| p.source.is_none() && roots.contains(&p.name))
+        .filter(|p| p.source.is_none() && roots.contains(&norm(&p.name)))
         .flat_map(|p| p.dependencies.iter().map(String::as_str))
         .collect();
     let mut direct_indices = std::collections::BTreeSet::new();
@@ -189,12 +201,13 @@ pub(super) fn parse(text: &str, ms: &Manifests, out: &mut Inventory) -> Result<(
         if parts.is_empty() || parts.len() > 3 {
             return Err(malformed(kind));
         }
+        let target = norm(parts[0]);
         let candidates: Vec<_> = lock
             .package
             .iter()
             .enumerate()
             .filter(|(_, p)| {
-                p.name == parts[0]
+                norm(&p.name) == target
                     && parts.get(1).is_none_or(|v| *v == p.version)
                     && parts.get(2).is_none_or(|source| {
                         Some(source.trim_matches(['(', ')'])) == p.source.as_deref()
@@ -208,7 +221,7 @@ pub(super) fn parse(text: &str, ms: &Manifests, out: &mut Inventory) -> Result<(
         direct_indices.insert(candidates[0]);
     }
     for (index, p) in lock.package.iter().enumerate() {
-        if p.source.is_none() && roots.contains(&p.name) {
+        if p.source.is_none() && roots.contains(&norm(&p.name)) {
             continue;
         }
         let source = match p.source.as_deref() {

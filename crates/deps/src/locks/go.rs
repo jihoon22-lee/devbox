@@ -67,7 +67,11 @@ pub(super) fn parse(text: &str, ms: &Manifests, out: &mut Inventory) -> Result<(
             return Err(malformed(kind));
         }
         let version = words[1].strip_suffix("/go.mod").unwrap_or(words[1]);
-        found.insert((words[0].to_owned(), version.to_owned()));
+        let key = (words[0].to_owned(), version.to_owned());
+        found.insert(key.clone());
+        if !required.contains(&key) {
+            continue;
+        }
         let source = if replaced.contains(words[0]) {
             DependencySource::Unknown
         } else {
@@ -78,7 +82,7 @@ pub(super) fn parse(text: &str, ms: &Manifests, out: &mut Inventory) -> Result<(
             words[0],
             version,
             source,
-            direct.contains(&(words[0].into(), version.into())),
+            direct.contains(&key),
         )?;
     }
     if !required.is_subset(&found) {

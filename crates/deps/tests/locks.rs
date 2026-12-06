@@ -113,3 +113,47 @@ fn unsupported_and_malformed_are_not_empty_success() {
         assert!(parse(kind, "not a valid lock {{", &manifests()).is_err());
     }
 }
+
+#[test]
+fn go_sum_filters_out_modules_not_required_by_go_mod() {
+    let sum = concat!(
+        "example.org/module v1.2.3 h1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=\n",
+        "example.org/module v1.2.3/go.mod h1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb=\n",
+        "example.org/transitive v2.0.0 h1:ccccccccccccccccccccccccccccccccccccccccccc=\n",
+        "example.org/stale v0.1.0 h1:ddddddddddddddddddddddddddddddddddddddddddd=\n",
+        "example.org/module v1.0.0 h1:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee=\n",
+    );
+    let ds = parse(LockKind::Go, sum, &manifests()).expect("parse filtered go.sum");
+    let pairs: Vec<_> = ds
+        .iter()
+        .flat_map(|d| {
+            d.versions
+                .iter()
+                .map(move |v| (d.name.as_str(), v.version.as_str()))
+        })
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("example.org/module", "v1.2.3"),
+            ("example.org/transitive", "v2.0.0"),
+        ]
+    );
+}
+
+#[test]
+fn cargo_normalizes_hyphens_and_underscores_between_manifest_and_lock() {
+    let ms = BTreeMap::from([(
+        "Cargo.toml".into(),
+        "[package]\nname='my_app'\nversion='0.1.0'\n[dependencies]\ncrate_a='1.2'\n".into(),
+    )]);
+    let lock = concat!(
+        "version = 4\n",
+        "[[package]]\nname = \"my-app\"\nversion = \"0.1.0\"\ndependencies = [\"crate-a\"]\n",
+        "[[package]]\nname = \"crate-a\"\nversion = \"1.2.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
+    );
+    let ds = parse(LockKind::Cargo, lock, &ms).expect("cargo -/_ normalized");
+    assert_eq!(ds.len(), 1);
+    assert_eq!(ds[0].name, "crate-a");
+    assert!(ds[0].direct);
+}
