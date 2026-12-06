@@ -156,7 +156,7 @@ async fn acknowledge_terminal_async(
                         if matches!(acked, Ok(Ok(()))) {
                             acked_stages += 1;
                             retries = 0;
-                            if acked_stages >= 64 {
+                            if acked_stages > 64 {
                                 service.recovered_install(UpdateError::RecoveryRequired, true);
                                 return;
                             }

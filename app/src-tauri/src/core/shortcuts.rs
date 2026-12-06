@@ -548,9 +548,6 @@ mod tests {
         assert!(active.bottom_terminal_error.is_none());
         assert!(rejected.palette_error.is_none());
         assert!(rejected.capture_error.is_none());
-        assert_eq!(
-            rejected.bottom_terminal_error.as_deref(),
-            Some("잘못된 키")
-        );
+        assert_eq!(rejected.bottom_terminal_error.as_deref(), Some("잘못된 키"));
     }
 }

@@ -75,7 +75,11 @@ fn manifest_without_optional_fields_still_validates_and_relaunch_args_honor_visi
     assert!(obj.remove("relaunchVisible").is_some());
     let old = serde_json::to_vec(&value).unwrap();
     assert!(!std::str::from_utf8(&old).unwrap().contains("keepDistro"));
-    assert!(!std::str::from_utf8(&old).unwrap().contains("relaunchVisible"));
+    assert!(
+        !std::str::from_utf8(&old)
+            .unwrap()
+            .contains("relaunchVisible")
+    );
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(&old).unwrap();
     let manifest = read_manifest(&mut file).unwrap();

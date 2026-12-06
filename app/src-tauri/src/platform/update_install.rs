@@ -56,9 +56,8 @@ pub fn update_install_confirm(
             .inner()
             .0
             .begin_install(generation, confirmation_id, native, epoch, quit.epoch())?;
-    let relaunch_visible = Some(
-        window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false),
-    );
+    let relaunch_visible =
+        Some(window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false));
     let snapshot = state.inner().0.snapshot();
     drop(quit);
     let service = state.inner().0.clone();
@@ -178,12 +177,16 @@ pub fn update_install_confirm(
         })
         .await;
         if !matches!(revalidated, Ok(Ok(()))) {
-            let error = match revalidated {
-                Ok(Err(crate::core::update::runner::RunnerError::Cancelled)) => {
-                    UpdateError::Cancelled
+            let error = if timed_out {
+                UpdateError::Timeout
+            } else {
+                match revalidated {
+                    Ok(Err(crate::core::update::runner::RunnerError::Cancelled)) => {
+                        UpdateError::Cancelled
+                    }
+                    _ if work.token.is_cancelled() => UpdateError::Cancelled,
+                    _ => UpdateError::Runner,
                 }
-                _ if work.token.is_cancelled() => UpdateError::Cancelled,
-                _ => UpdateError::Runner,
             };
             if let Some(runner) = prepared.lock().expect("install runner").take() {
                 service.install_quarantined(generation);

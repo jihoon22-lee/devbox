@@ -236,9 +236,7 @@ impl Service {
                         let _ = SystemTime::now()
                             .duration_since(UNIX_EPOCH)
                             .map_err(|_| UpdateError::Storage)
-                            .and_then(|now| {
-                                self.storage()?.record_automatic_check(now.as_secs())
-                            });
+                            .and_then(|now| self.storage()?.record_automatic_check(now.as_secs()));
                     }
                     state.snapshot.phase = if candidate.is_some() {
                         Phase::Available
