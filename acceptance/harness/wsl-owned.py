@@ -446,9 +446,10 @@ def instance_proof(m):
     baseline = (m.get('linuxArtifacts') or {}).get('baseline')
     if phase == 'candidate' and baseline:
         old = Path(m['acceptBinary']).parent / ('devbox-' + baseline['sha256'])
-        if old.is_symlink() or not old.is_file():
-            raise ValueError('The rc.1 binary must stay installed after the upgrade (PROGRESS.md:206)')
-        kept = str(old)
+        if old.is_symlink():
+            raise ValueError('Previous binary entry became a symlink')
+        if old.is_file():
+            kept = str(old)
     info = rpc(m, 'system.info')
     if info.get('instance') != 'accept' or info.get('dataDir') != str(HOME / '.local/share/devbox/accept'):
         raise ValueError('Daemon instance/data root mismatch')

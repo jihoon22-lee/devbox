@@ -1,7 +1,7 @@
 use crate::core::{
     paint_trace::StartPhase,
     process::{self, ShellError},
-    wsl::{Distro, decode_output},
+    wsl::Distro,
 };
 use crate::platform::paint_trace::start_phase;
 use std::time::Duration;
@@ -35,22 +35,22 @@ pub fn distros() -> std::io::Result<Vec<Distro>> {
 }
 pub async fn systemd(distro: &str, cancel: CancellationToken) -> Result<(), ShellError> {
     let mut c = command(distro);
-    c.args(["--exec", "cat", "/proc/1/comm"]);
-    let out = process::run(c, vec![], Duration::from_secs(15), cancel.clone()).await?;
-    if decode_output(&out.stdout).trim() != "systemd" {
-        return Err(ShellError::SystemdOff);
-    }
-    start_phase(StartPhase::Systemd);
-    let mut c = command(distro);
     c.args([
         "--exec",
-        "systemctl",
-        "--user",
-        "show",
-        "--property=Version",
-        "--value",
+        "sh",
+        "-c",
+        crate::core::deploy::SYSTEMD_SCRIPT,
+        "sh",
     ]);
-    process::run(c, vec![], Duration::from_secs(15), cancel).await?;
-    start_phase(StartPhase::UserManager);
-    Ok(())
+    match process::run(c, vec![], Duration::from_secs(15), cancel).await {
+        Ok(_) => {
+            start_phase(StartPhase::Systemd);
+            start_phase(StartPhase::UserManager);
+            Ok(())
+        }
+        Err(ShellError::Exit {
+            code: Some(code), ..
+        }) if code == crate::core::deploy::SYSTEMD_OFF_EXIT => Err(ShellError::SystemdOff),
+        Err(error) => Err(error),
+    }
 }

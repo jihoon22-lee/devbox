@@ -169,7 +169,7 @@ mod tests {
                 "wsl::systemd(&distro,cancel.clone()).await",
                 "deploy::bundled_binary(app)?;",
                 "start_phase(StartPhase::BundleRead);",
-                "deploy::apply(&distro,INSTANCE,bytes,trigger,",
+                "deploy::apply(&distro,INSTANCE,binary,trigger,",
                 "Some(Event::Ready)=>{",
                 "start_phase(StartPhase::Bridge);",
             ],
@@ -177,22 +177,20 @@ mod tests {
         ordered(
             &flat(include_str!("../platform/wsl.rs")),
             &[
-                r#""cat","/proc/1/comm""#,
+                "SYSTEMD_SCRIPT",
                 "start_phase(StartPhase::Systemd);",
-                r#""--property=Version","#,
                 "start_phase(StartPhase::UserManager);",
             ],
         );
         ordered(
             &flat(include_str!("../platform/deploy.rs")),
             &[
-                "letsha=digest(&bytes);",
                 "start_phase(StartPhase::BundleHash);",
-                "offer(cmd,bytes,Duration::from_secs(120),cancel).await?",
+                "offer_lazy(cmd,Duration::from_secs(120),cancel,",
                 "start_phase(transfer.phase());",
-                ".args(setup_args(trigger));",
-                "start_phase(StartPhase::Setup);",
+                ".args(setup_args(trigger))",
                 ".args(STARTUP_DOCTOR_ARGS);",
+                "start_phase(StartPhase::Setup);",
                 "start_phase(StartPhase::Doctor);",
             ],
         );

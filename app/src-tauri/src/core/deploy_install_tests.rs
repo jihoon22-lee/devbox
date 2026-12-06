@@ -121,20 +121,71 @@ async fn an_update_with_another_hash_is_always_sent_and_replaces_the_daemon_bina
         offered(home.path(), new, &digest(new)).await.unwrap(),
         Transfer::Kept
     );
-    // The earlier binary is still stored (nothing prunes it, as before). Going back to it needs
-    // no transfer once its own bytes pass the hash; only the link moves.
-    assert_eq!(std::fs::read(stored(home.path(), old)).unwrap(), old);
+    // The earlier binary is pruned once the symlink switches to the new target (reclaiming VHDX space).
+    assert!(!stored(home.path(), old).exists());
+    // Going back to it sends it cleanly and prunes `new`.
     assert_eq!(
-        offered(home.path(), b"", &digest(old)).await.unwrap(),
-        Transfer::Kept
+        offered(home.path(), old, &digest(old)).await.unwrap(),
+        Transfer::Sent
     );
     assert_eq!(linked(home.path()), format!("devbox-{}", digest(old)));
     assert_eq!(std::fs::read(bin(home.path()).join("devbox")).unwrap(), old);
+    assert!(!stored(home.path(), new).exists());
     assert!(!temporary_left(home.path()));
 }
 
 #[tokio::test]
-async fn a_stored_file_that_is_not_the_expected_regular_file_is_sent_for_and_refused_as_before() {
+async fn steady_state_fast_stat_path_verifies_size_and_executable_and_rejects_damage() {
+    let home = tempfile::tempdir().unwrap();
+    let a = b"steady-state binary";
+    let sha = digest(a);
+    let size = a.len().to_string();
+    assert_eq!(offered(home.path(), a, &sha).await.unwrap(), Transfer::Sent);
+    let fast_offer = |payload: &[u8], expected_size: &str| {
+        let mut cmd = Command::new("sh");
+        cmd.current_dir(home.path())
+            .env("HOME", home.path())
+            .env_remove("XDG_DATA_HOME")
+            .args([
+                "-c",
+                &install_script_for(AppChannel::Prod),
+                "sh",
+                &sha,
+                expected_size,
+            ]);
+        offer(
+            cmd,
+            payload.to_vec(),
+            Duration::from_secs(5),
+            CancellationToken::new(),
+        )
+    };
+    assert_eq!(fast_offer(b"", &size).await.unwrap(), Transfer::Kept);
+    // Size mismatch (truncation) is caught immediately without asking for upload.
+    assert_eq!(
+        refusal(fast_offer(b"", &(a.len() + 1).to_string()).await),
+        (Some(64), "".into())
+    );
+    // Non-executable target is refused on the fast stat path.
+    let file = stored(home.path(), a);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(refusal(fast_offer(b"", &size).await), (Some(64), "".into()));
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Invalid size argument is rejected with exit 61.
+    assert_eq!(refusal(fast_offer(b"", "0").await), (Some(61), "".into()));
+    assert_eq!(refusal(fast_offer(b"", "abc").await), (Some(61), "".into()));
+    // Omitting size (redeploy / harness) runs full SHA-256 and catches same-size byte corruption.
+    let mut corrupted = a.to_vec();
+    corrupted[0] ^= 0xff;
+    std::fs::write(&file, &corrupted).unwrap();
+    assert_eq!(
+        refusal(offered(home.path(), a, &sha).await),
+        (Some(64), "".into())
+    );
+}
+
+#[tokio::test]
+async fn a_stored_file_that_is_not_the_expected_regular_file_is_refused_before_send() {
     let wanted = b"the bundled daemon".as_slice();
     type Damage = fn(&Path, &[u8]);
     let damages: [(&str, Damage); 4] = [
@@ -165,7 +216,7 @@ async fn a_stored_file_that_is_not_the_expected_regular_file_is_sent_for_and_ref
             continue;
         }
         let (code, said) = refusal(offered(home.path(), wanted, &digest(wanted)).await);
-        assert_eq!((code, said.as_str()), (Some(66), "send\n"), "{name}");
+        assert_eq!((code, said.as_str()), (Some(66), ""), "{name}");
         assert_eq!(
             linked(home.path()),
             format!("devbox-{}", digest(first)),

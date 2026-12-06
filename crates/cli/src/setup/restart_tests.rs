@@ -8,6 +8,7 @@ use std::path::PathBuf;
 const ENV: &[u8] = b"PATH=/usr/bin\0";
 const SHOW: &str =
     "systemctl --user show --property=ActiveState,MainPID -- devbox@test-restart.service";
+const SHOW_ALL: &str = "systemctl --user show --property=ActiveState,MainPID,UnitFileState,NeedDaemonReload -- devbox@test-restart.socket devbox@test-restart.service devbox-tmux@test-restart.service";
 const RELOAD: &str = "systemctl --user daemon-reload";
 const RESTART: &str = "systemctl --user restart devbox@test-restart.service";
 
@@ -25,6 +26,7 @@ impl devbox_core::paths::Env for FakeEnv {
 struct Manager {
     env: &'static [u8],
     show: Option<String>,
+    show_all: Option<String>,
     proc: PathBuf,
     calls: std::sync::Mutex<Vec<String>>,
 }
@@ -33,8 +35,15 @@ impl Manager {
         Self {
             env: ENV,
             show,
+            show_all: None,
             proc: "/proc".into(),
             calls: Default::default(),
+        }
+    }
+    fn with_all(show: Option<String>, show_all: Option<String>) -> Self {
+        Self {
+            show_all,
+            ..Self::new(show)
         }
     }
 }
@@ -49,6 +58,11 @@ impl Runner for Manager {
                 .clone()
                 .map(String::into_bytes)
                 .ok_or_else(|| "fixture failure".into()),
+            _ if call == SHOW_ALL => self
+                .show_all
+                .clone()
+                .map(String::into_bytes)
+                .ok_or_else(|| "fixture failure".into()),
             _ => Ok(vec![]),
         }
     }
@@ -60,9 +74,18 @@ impl Runner for Manager {
 fn active(pid: u32) -> Option<String> {
     Some(format!("MainPID={pid}\nActiveState=active\n"))
 }
+/// `systemctl show` across socket, service, and tmux units when all three are ready.
+fn all_ready(pid: u32) -> Option<String> {
+    Some(format!(
+        "MainPID=0\nActiveState=active\nUnitFileState=enabled\nNeedDaemonReload=no\n\n\
+         MainPID={pid}\nActiveState=active\nUnitFileState=enabled\nNeedDaemonReload=no\n\n\
+         MainPID=100\nActiveState=active\nUnitFileState=enabled\nNeedDaemonReload=no\n"
+    ))
+}
 /// This test process stands in for a daemon that runs this very executable.
 fn current() -> Manager {
-    Manager::new(active(std::process::id()))
+    let pid = std::process::id();
+    Manager::with_all(active(pid), all_ready(pid))
 }
 /// A fake `/proc` whose process 4242 runs `target`, linked the way the kernel shows it.
 fn running(home: &Path, target: &Path) -> Manager {
@@ -113,27 +136,64 @@ fn stamp(path: &Path) -> (u64, i64, i64) {
     (meta.ino(), meta.mtime(), meta.mtime_nsec())
 }
 fn asked(calls: &[String]) -> bool {
-    calls.iter().any(|call| call == SHOW)
+    calls.iter().any(|call| call == SHOW || call == SHOW_ALL)
 }
 
 #[tokio::test]
-async fn unchanged_install_skips_the_daemon_restart() {
+async fn unchanged_install_skips_reload_enable_and_restart_when_units_are_current() {
     let home = tempfile::tempdir().expect("owned home");
     let paths = installed(home.path()).await;
     let unit = paths.xdg_config_home.join("systemd/user/devbox@.service");
     let env = paths.instance_config_dir.join("env");
     let before = [stamp(&unit), stamp(&env)];
-    let (step, calls) = reinstall(&paths, current(), false).await;
-    assert!(skipped(&step), "{step:?}");
-    // Reload and enable still run; then setup asks the manager once and restarts nothing.
-    assert_eq!(calls[..2], ["bash -lc env -0", RELOAD]);
-    assert!(
-        calls[2].starts_with("systemctl --user enable --now "),
-        "{calls:?}"
-    );
-    assert_eq!(calls[3..], [SHOW]);
+    let manager = current();
+    let report = install(&paths, &manager, false).await;
+    let calls = manager.calls.into_inner().expect("calls");
+    assert_eq!(report.steps.len(), 5, "{report:?}");
+    for id in ["reload", "enable", "restart"] {
+        let step = report.steps.iter().find(|s| s.id == id).expect(id);
+        assert!(step.ok && step.message == SKIPPED, "{step:?}");
+    }
+    // Single combined `systemctl show` proves all 3 units are enabled, active, and current.
+    assert_eq!(calls, ["bash -lc env -0", SHOW_ALL]);
     // Identical files are left as they are.
     assert_eq!([stamp(&unit), stamp(&env)], before);
+}
+
+#[tokio::test]
+async fn unchanged_install_falls_back_to_reload_and_enable_when_units_need_attention() {
+    let home = tempfile::tempdir().expect("owned home");
+    let paths = installed(home.path()).await;
+    let pid = std::process::id();
+    let ready = all_ready(pid).expect("ready output");
+    for degraded in [
+        None,
+        Some(ready.replacen("NeedDaemonReload=no", "NeedDaemonReload=yes", 1)),
+        Some(ready.replacen("UnitFileState=enabled", "UnitFileState=disabled", 1)),
+        Some(ready.replacen(
+            "MainPID=100\nActiveState=active",
+            "MainPID=0\nActiveState=inactive",
+            1,
+        )),
+    ] {
+        let (step, calls) = reinstall(
+            &paths,
+            Manager::with_all(active(pid), degraded.clone()),
+            false,
+        )
+        .await;
+        assert!(skipped(&step), "{degraded:?} {step:?}");
+        assert_eq!(
+            calls[..3],
+            ["bash -lc env -0", SHOW_ALL, RELOAD],
+            "{degraded:?} {calls:?}"
+        );
+        assert!(
+            calls[3].starts_with("systemctl --user enable --now "),
+            "{degraded:?} {calls:?}"
+        );
+        assert_eq!(calls[4..], [SHOW], "{degraded:?} {calls:?}");
+    }
 }
 
 #[tokio::test]

@@ -277,6 +277,7 @@ pub async fn run(
 /// Like [`run`], for a command that first says on stdout whether it wants input. `answer` gets
 /// the first line (without its line end; empty when the output ended before one) and returns the
 /// input to send; `None` closes stdin at once without writing. The output keeps that line.
+#[cfg(all(test, unix))]
 pub async fn run_answering<A>(
     command: Command,
     deadline: Duration,
@@ -285,6 +286,23 @@ pub async fn run_answering<A>(
 ) -> Result<Output, ShellError>
 where
     A: FnOnce(&[u8]) -> Option<Vec<u8>>,
+{
+    run_answering_async(command, deadline, cancel, move |line| {
+        let reply = answer(line);
+        async move { Ok(reply) }
+    })
+    .await
+}
+
+pub async fn run_answering_async<A, Fut>(
+    command: Command,
+    deadline: Duration,
+    cancel: CancellationToken,
+    answer: A,
+) -> Result<Output, ShellError>
+where
+    A: FnOnce(&[u8]) -> Fut,
+    Fut: Future<Output = Result<Option<Vec<u8>>, ShellError>>,
 {
     drive(
         command,
@@ -303,7 +321,7 @@ where
                 }
                 bytes.extend_from_slice(&buf[..n]);
             }
-            let input = answer(first_line(&bytes));
+            let input = answer(first_line(&bytes)).await?;
             let write = async {
                 if let Some(input) = input {
                     stdin.write_all(&input).await?;

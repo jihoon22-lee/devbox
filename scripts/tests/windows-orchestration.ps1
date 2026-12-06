@@ -93,6 +93,8 @@ function global:pnpm {
             if (![IO.Path]::IsPathRooted($path) -or (Get-Content -LiteralPath $path -Raw) -cne $env:TAURI_CONFIG -or $config.build.beforeBuildCommand -cne '') { throw 'Invalid invocation config override' }
             if ($env:DEVBOX_APP_CHANNEL -ne 'prod' -and ($config.build.beforeDevCommand -cne 'fixture-dev-hook' -or $config.build.frontendDist -cne '../fixture-dist')) { throw 'Unrelated channel build fields changed' }
             if ($global:DevboxTestfailure -ne $stage -and !$global:DevboxTestskipInstaller) {
+                $shaSource = Join-Path $fixture 'app\src-tauri\resources\devbox-linux.sha256'
+                if (Test-Path -LiteralPath $shaSource) { Copy-Item -LiteralPath $shaSource -Destination (Join-Path $env:CARGO_TARGET_DIR 'release\devbox-linux.sha256') -Force }
                 $bundle = New-Item -ItemType Directory -Path (Join-Path $env:CARGO_TARGET_DIR 'release\bundle\nsis') -Force
                 Set-Content (Join-Path $bundle 'Devbox-setup.exe') 'never executed'
             }
@@ -201,6 +203,13 @@ try {
         $binary = Join-Path $fixture 'app\src-tauri\target\prod\release\devbox-linux'
         Set-Content $binary 'different'
         try { Reject { & $copy } -Package; Counts 1 1 0 1 0 } finally { Copy-Item (Join-Path $resources 'devbox-linux') $binary -Force }
+    }
+    Package-Case 'generated devbox-linux.sha256 matches lowercase SHA-256 of devbox-linux' {
+        & $copy
+        Counts 1 1 0 1 1
+        $expected = (Get-FileHash -LiteralPath (Join-Path $resources 'devbox-linux') -Algorithm SHA256).Hash.ToLowerInvariant()
+        $written = (Get-Content -LiteralPath (Join-Path $resources 'devbox-linux.sha256') -Raw).Trim()
+        if ($written -cne $expected) { throw "devbox-linux.sha256 mismatch: $written vs $expected" }
     }
     Package-Case 'built notices hash mismatch rejects before self-check' { $notices = Join-Path $fixture 'app\src-tauri\target\prod\release\THIRD_PARTY_NOTICES.md'; Set-Content $notices 'different'; try { Reject { & $copy } -Package; Counts 1 1 0 1 0 } finally { Copy-Item (Join-Path $fixture 'THIRD_PARTY_NOTICES.md') $notices -Force } }
     Package-Case 'failed config directory creation preserves unowned sentinel' {
