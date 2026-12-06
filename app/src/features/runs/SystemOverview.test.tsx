@@ -165,3 +165,59 @@ test("a user manager that does not answer in time is named as the cause, with th
   await waitFor(() => expect(screen.getByRole("alert")).not.toHaveTextContent("systemctl"));
   expect(screen.getByRole("alert")).toHaveTextContent("사용자 서비스를 불러오지 못했습니다");
 });
+
+test("ports overview links port rows with runId to run logs, resolving projectId via runtime.get when absent", async () => {
+  const wire = new ProjectWire();
+  const onOpenRun = vi.fn();
+  render(
+    <RpcProvider client={wire.client}>
+      <SystemOverview view="ports" onOpenRun={onOpenRun} />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("observe.ports")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("observe.ports", [
+      {
+        port: 3000,
+        proto: "tcp",
+        addr: "127.0.0.1",
+        pid: 10,
+        process: "node",
+        startTimeMs: 1,
+        projectId: "p1",
+        runId: "run-1",
+        containerId: null,
+      },
+      {
+        port: 4000,
+        proto: "tcp",
+        addr: "127.0.0.1",
+        pid: 11,
+        process: "node",
+        startTimeMs: 1,
+        projectId: null,
+        runId: "run-2",
+        containerId: null,
+      },
+      {
+        port: 5000,
+        proto: "tcp",
+        addr: "127.0.0.1",
+        pid: 12,
+        process: "other",
+        startTimeMs: 1,
+        projectId: null,
+        runId: null,
+        containerId: null,
+      },
+    ]),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "포트 3000 실행 로그" }));
+  expect(onOpenRun).toHaveBeenCalledWith("p1", "run-1");
+  expect(screen.queryByRole("button", { name: "포트 5000 실행 로그" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "포트 4000 실행 로그" }));
+  await waitFor(() => expect(wire.requests("runtime.get")).toHaveLength(1));
+  expect(wire.request("runtime.get").params).toEqual({ runId: "run-2" });
+  await act(async () => wire.reply("runtime.get", { rev: "1", run: { id: "run-2", projectId: "p2" } }));
+  await waitFor(() => expect(onOpenRun).toHaveBeenCalledWith("p2", "run-2"));
+});

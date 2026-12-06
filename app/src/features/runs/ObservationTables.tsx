@@ -18,7 +18,17 @@ export function portBrowserUrl(port: Pick<PortInfo, "proto" | "addr" | "port">):
   }
 }
 /** The current project's ports first; the snapshot's order is kept inside each group. */
-export function PortsTable({ ports, actions, projectId }: { ports: PortInfo[]; actions: Actions; projectId?: string }) {
+export function PortsTable({
+  ports,
+  actions,
+  projectId,
+  onOpenRun,
+}: {
+  ports: PortInfo[];
+  actions: Actions;
+  projectId?: string;
+  onOpenRun?: (port: PortInfo) => void;
+}) {
   const mine = (port: PortInfo) => projectId !== undefined && port.projectId === projectId;
   const ordered = [...ports].sort((a, b) => Number(mine(b)) - Number(mine(a)));
   return (
@@ -71,6 +81,11 @@ export function PortsTable({ ports, actions, projectId }: { ports: PortInfo[]; a
                 >
                   브라우저로 열기
                 </Button>
+                {port.runId && onOpenRun && (
+                  <Button size="sm" aria-label={`포트 ${port.port} 실행 로그`} onClick={() => onOpenRun(port)}>
+                    실행 로그
+                  </Button>
+                )}
                 <TerminateButton target={target} busy={actions.busy} onRequest={actions.request} />
               </td>
             </tr>

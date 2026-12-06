@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   closePane,
   emptyLayout,
+  moveToSplit,
   openTab,
   prune,
   sanitizeProjects,
@@ -59,5 +60,21 @@ describe("terminal layouts", () => {
     expect(projects.p!.active).toBe("one");
     expect(projects.p!.tabs[0]!.root).toMatchObject({ ratio: 0.85 });
     expect(projects.broken).toBeUndefined();
+  });
+  test("moveToSplit merges an existing session into a split and prunes empty source tabs", () => {
+    let layout = openTab(openTab(emptyLayout(), "s1"), "s2");
+    expect(layout.tabs).toHaveLength(2);
+    const merged = moveToSplit(layout, "s2", "s1", "row");
+    expect(merged.tabs).toHaveLength(1);
+    expect(merged.active).toBe(merged.tabs[0]!.id);
+    expect(merged.tabs[0]!.root).toMatchObject({
+      kind: "split",
+      dir: "row",
+      a: { session: "s1" },
+      b: { session: "s2" },
+    });
+    // Moving onto self or a missing target is a safe no-op.
+    expect(moveToSplit(merged, "s1", "s1", "column")).toBe(merged);
+    expect(moveToSplit(merged, "s2", "missing", "column")).toBe(merged);
   });
 });

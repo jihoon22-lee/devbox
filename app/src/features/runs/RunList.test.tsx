@@ -240,3 +240,42 @@ test("정의 id가 같은 두 정의 없는 실행은 PID로 구분된다", asyn
   await waitFor(() => expect(wire.requests("runtime.stop")).toHaveLength(1));
   expect(wire.request("runtime.stop").params).toEqual({ runId: "orphan-worktree" });
 });
+
+test("definition delete blocks live services, explains source/dependents/shadowing, and calls runtime.undefine", async () => {
+  const wire = new RunWire();
+  show(wire);
+  expect(await screen.findByRole("button", { name: "web 삭제" })).toBeDisabled();
+  wire.runs = [];
+  wire.defs = [
+    { ...serviceDefinition, source: "projectFile" },
+    {
+      source: "thisPc",
+      def: {
+        kind: "task",
+        id: "check",
+        command: "pnpm check",
+        cwd: ".",
+        env: {},
+        target: "linux",
+        dependsOn: ["web"],
+        worktree: null,
+        secrets: [],
+      },
+    },
+  ];
+  wire.shadowed = [{ ...serviceDefinition, source: "thisPc" }];
+  act(() => wire.changed("2"));
+  const del = await screen.findByRole("button", { name: "web 삭제" });
+  await waitFor(() => expect(del).toBeEnabled());
+  await userEvent.click(del);
+  const dialog = await screen.findByRole("dialog", { name: "서비스 정의 삭제" });
+  expect(dialog).toHaveTextContent(".devbox/devbox.toml");
+  expect(dialog).toHaveTextContent("참조 중인 항목: check");
+  expect(dialog).toHaveTextContent("가려져 있던 이 PC 정의가 다시 적용됩니다");
+  expect(dialog).toHaveTextContent("기존 실행 로그와 이미 실행 중인 프로세스는 유지됩니다");
+  await userEvent.click(within(dialog).getByRole("button", { name: "삭제" }));
+  await waitFor(() => expect(wire.requests("runtime.undefine")).toHaveLength(1));
+  expect(wire.request("runtime.undefine").params).toEqual({ projectId: "p", id: "web" });
+  act(() => wire.reply("runtime.undefine", { rev: "3" }));
+  expect(await screen.findByText("web 정의 삭제됨")).toBeVisible();
+});

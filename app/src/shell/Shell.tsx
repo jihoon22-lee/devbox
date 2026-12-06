@@ -152,7 +152,19 @@ export function Shell() {
   );
   useKeymap(bindings);
   useEffect(() => registerBottomTab({ id: "terminal", label: "터미널", render: () => <BottomTerminal /> }), []);
-  useEffect(() => registerBottomTab({ id: "logs", label: "로그", render: () => <BottomLogs /> }), []);
+  useEffect(
+    () =>
+      registerBottomTab({
+        id: "logs",
+        label: "로그",
+        render: () => (
+          <BottomLogs
+            onOpenCode={(key, location) => void router.navigate({ to: "/source", search: { ...key, ...location } })}
+          />
+        ),
+      }),
+    [router],
+  );
   useEffect(
     () =>
       registerBottomTab({

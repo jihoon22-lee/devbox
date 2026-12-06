@@ -15,9 +15,11 @@ export function SessionList({
   failed,
   projectTitle,
   disabled,
+  focusedSession,
   onRetry,
   onOpen,
   onNew,
+  onMoveToSplit,
   onEnded,
 }: {
   sessions: Session[];
@@ -25,9 +27,11 @@ export function SessionList({
   failed: boolean;
   projectTitle: string;
   disabled: boolean;
+  focusedSession?: string;
   onRetry: () => void;
   onOpen: (id: string) => void;
   onNew: (command?: string, attachZellij?: string) => Promise<boolean>;
+  onMoveToSplit?: (id: string, dir: "row" | "column") => void;
   onEnded: (id: string) => void;
 }) {
   const rename = useRpcMutation("terminal.rename");
@@ -149,6 +153,22 @@ export function SessionList({
                   );
                 },
               },
+              ...(onMoveToSplit
+                ? [
+                    {
+                      label: "현재 칸 오른쪽으로",
+                      afterClose: true,
+                      disabled: !session.alive || !focusedSession || focusedSession === session.id,
+                      onSelect: () => onMoveToSplit(session.id, "row"),
+                    },
+                    {
+                      label: "현재 칸 아래로",
+                      afterClose: true,
+                      disabled: !session.alive || !focusedSession || focusedSession === session.id,
+                      onSelect: () => onMoveToSplit(session.id, "column"),
+                    },
+                  ]
+                : []),
               {
                 label: session.kind === "agent" ? "에이전트 화면에서 종료" : "세션 끝내기",
                 afterClose: true,

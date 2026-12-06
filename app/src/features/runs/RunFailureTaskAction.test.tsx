@@ -3,8 +3,10 @@ import userEvent from "@testing-library/user-event";
 import type { LogLine, Run } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { AgentDataProvider } from "../agents/AgentData";
+import { useDrafts } from "../agents/detail/drafts";
 import { NewTaskDialog } from "../agents/NewTaskDialog";
-import { profiles } from "../agents/test-fixtures";
+import { profiles, task } from "../agents/test-fixtures";
 import { type AgentDraft, useAgentsUi } from "../agents/ui";
 import { useCurrentProject } from "../projects/store";
 import { ProjectRuns } from "./RunsPage";
@@ -170,4 +172,41 @@ test.each([
   );
   expect(fix).toBeEnabled();
   expect(useAgentsUi.getState().creating).toBe(false);
+});
+
+test("failed run appends masked log draft to an existing open agent task without auto-sending", async () => {
+  useDrafts.setState({ text: {} });
+  const wire = new RunWire();
+  const run = failed("run-9", 2_000, 1);
+  wire.runs = [run];
+  wire.selected = run;
+  const onOpenAgent = vi.fn();
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentDataProvider>
+        <ProjectRuns projectId="p" onOpenAgent={onOpenAgent} />
+      </AgentDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("agents.list", {
+      rev: "1",
+      items: [
+        { ...task("a-open", "running"), projectId: "p", title: "열린 작업" },
+        { ...task("a-closed", "closed"), projectId: "p", title: "닫힌 작업" },
+        { ...task("a-other", "running"), projectId: "other", title: "다른 프로젝트" },
+      ],
+    }),
+  );
+  await userEvent.click(await screen.findByRole("button", { name: "진행 중 작업에 초안 붙이기 ▾" }));
+  expect(screen.queryByRole("menuitem", { name: "닫힌 작업" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "다른 프로젝트" })).toBeNull();
+  await userEvent.click(await screen.findByRole("menuitem", { name: "열린 작업" }));
+  await waitFor(() => expect(wire.requests("logs.search")).toHaveLength(1));
+  await act(async () => wire.reply("logs.search", { items: [row("failure detail", "run-9")], nextCursor: null }));
+  await waitFor(() => expect(onOpenAgent).toHaveBeenCalledWith("a-open"));
+  expect(useDrafts.getState().text["a-open"]).toContain("실행 ID run-9");
+  expect(useDrafts.getState().text["a-open"]).toContain("> failure detail");
+  expect(wire.requests("agents.send")).toHaveLength(0);
 });

@@ -149,3 +149,42 @@ test("hides_add_project_when_projects_exist", async () => {
   expect(screen.getByText("프로젝트를 선택하세요")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "프로젝트 추가" })).not.toBeInTheDocument();
 });
+
+test("bottom logs opens file locations in Devbox code editor when onOpenCode is provided", async () => {
+  const wire = new ProjectWire();
+  const onOpenCode = vi.fn();
+  render(
+    <RpcProvider client={wire.client}>
+      <BottomLogs onOpenCode={onOpenCode} />
+    </RpcProvider>,
+  );
+  await replyRecent(wire);
+  await act(async () => wire.reply("logs.open", { streamId: 7 }));
+  expect(screen.getByLabelText("파일 위치 열기")).toHaveValue("devbox");
+  const { streamFrame } = await import("../../rpc/frame");
+  act(() => {
+    const bytes = new TextEncoder().encode(
+      `${JSON.stringify({ src: { kind: "run", runId: "run-1" }, ts: "2026-10-20T00:00:00Z", stream: "stderr", text: "error src/main.ts:14:2" })}\n`,
+    );
+    for (const cb of wire.frames) cb(streamFrame(7, 0, bytes));
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "src/main.ts:14:2" }));
+  await waitFor(() => expect(wire.requests("observe.resolve_location")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("observe.resolve_location", { path: "/fixture/p/src/main.ts", line: 14, column: 2 }),
+  );
+  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("projects.list", {
+      rev: "1",
+      items: [{ id: "p", name: "app", path: "/fixture/p", favorite: false, addedMs: 1 }],
+    }),
+  );
+  await waitFor(() => expect(wire.requests("files.stat")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("files.stat", { kind: "file", key: { root: "project:p", path: "src/main.ts" }, size: 10, rev: "1" }),
+  );
+  await waitFor(() =>
+    expect(onOpenCode).toHaveBeenCalledWith({ root: "project:p", path: "src/main.ts" }, { line: 14, column: 2 }),
+  );
+});
