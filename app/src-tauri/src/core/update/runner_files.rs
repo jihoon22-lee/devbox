@@ -394,6 +394,27 @@ impl Stage {
         verify(&self.runner, &self.manifest.runner_proof, cancel)?;
         Ok(())
     }
+    /// Lightweight handle/path identity and size check safe for the UI commit fence.
+    /// Full SHA-256 revalidation runs off the UI thread before `run_on_main_thread`, and the
+    /// runner independently re-hashes both installer handles right before spawning the installer.
+    #[cfg(any(windows, test))]
+    pub fn verify_identities(&self) -> Result<()> {
+        verify_identity(&self.installer, &self.manifest.installer_proof)?;
+        let current =
+            storage::read_locked(&self.manifest.installer).map_err(|_| RunnerError::Identity)?;
+        verify_identity(&current, &self.manifest.installer_proof)?;
+        verify_identity(&self.runner, &self.manifest.runner_proof)?;
+        Ok(())
+    }
+}
+#[cfg(any(windows, test))]
+fn verify_identity(file: &File, expected: &FileProof) -> Result<()> {
+    let id = storage::identity(file).map_err(|_| RunnerError::Identity)?;
+    let size = file.metadata().map_err(|_| RunnerError::Identity)?.len();
+    if id.volume != expected.volume || id.index != expected.index || size != expected.size {
+        return Err(RunnerError::Identity);
+    }
+    Ok(())
 }
 fn copy(
     source: &mut File,

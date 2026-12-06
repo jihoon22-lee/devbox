@@ -84,6 +84,7 @@ impl Root {
         }
         Ok(())
     }
+    /// Read-only check: returns true when no automatic check has succeeded in the last 24 hours.
     pub fn automatic_due(&self, now: u64) -> R<bool> {
         self.validate()?;
         let path = self.path.join("last-check.json");
@@ -94,16 +95,20 @@ impl Root {
             Err(error) => return Err(error),
         };
         // A future stamp suppresses automatic traffic; an explicit user check remains available.
-        if last != 0 && now.saturating_sub(last) < 86400 {
-            return Ok(false);
-        }
+        Ok(last == 0 || now.saturating_sub(last) >= 86400)
+    }
+    /// Record a completed automatic check so failed/offline checks never burn the 24-hour interval.
+    pub fn record_automatic_check(&self, now: u64) -> R<()> {
+        self.validate()?;
+        let path = self.path.join("last-check.json");
+        safe(&path)?;
         let mut temp = NamedTempFile::new_in(&self.path).map_err(|_| UpdateError::Storage)?;
         serde_json::to_writer(&mut temp, &now).map_err(|_| UpdateError::Storage)?;
         temp.as_file()
             .sync_all()
             .map_err(|_| UpdateError::Storage)?;
         temp.persist(path).map_err(|_| UpdateError::Storage)?;
-        Ok(true)
+        Ok(())
     }
     pub fn pending(&self) -> R<Pending> {
         self.validate()?;

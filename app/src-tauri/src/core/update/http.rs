@@ -11,12 +11,11 @@ use reqwest::{
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-const REQUEST_TIME: Duration = Duration::from_secs(300);
 const READ_TIME: Duration = Duration::from_secs(15);
 const REDIRECTS: usize = 3;
 pub struct Http {
     client: Client,
-    deadline: Duration,
+    read_timeout: Duration,
     redirect_allowed: fn(&Url) -> bool,
 }
 impl Http {
@@ -28,13 +27,12 @@ impl Http {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(READ_TIME)
-            .timeout(REQUEST_TIME)
             .user_agent("devbox-updater/1")
             .build()
             .map_err(|_| UpdateError::Network)?;
         Ok(Self {
             client,
-            deadline: REQUEST_TIME,
+            read_timeout: READ_TIME,
             redirect_allowed: allowed_redirect,
         })
     }
@@ -63,7 +61,7 @@ impl Http {
             return Err(UpdateError::Size);
         }
         let mut bytes = Vec::new();
-        while let Some(chunk) = chunk(&mut response, cancel).await? {
+        while let Some(chunk) = chunk(&mut response, cancel, self.read_timeout).await? {
             if bytes.len().saturating_add(chunk.len()) > MAX_METADATA {
                 return Err(UpdateError::Size);
             }
@@ -100,12 +98,10 @@ impl Http {
         cancel: &CancellationToken,
         progress: impl Fn(u64),
     ) -> R<super::storage::ReadyProof> {
-        tokio::time::timeout(
-            self.deadline,
-            self.download_inner(initial, candidate, pending, cancel, progress),
-        )
-        .await
-        .map_err(|_| UpdateError::Timeout)?
+        // No fixed whole-download cap: slow connections that keep making progress stay alive,
+        // while stalled connections still fail via `connect_timeout` and per-chunk `read_timeout`.
+        self.download_inner(initial, candidate, pending, cancel, progress)
+            .await
     }
     async fn download_inner(
         &self,
@@ -147,7 +143,7 @@ impl Http {
             {
                 return Err(UpdateError::Size);
             }
-            while let Some(chunk) = chunk(&mut response, cancel).await? {
+            while let Some(chunk) = chunk(&mut response, cancel, self.read_timeout).await? {
                 if cancel.is_cancelled() {
                     return Err(UpdateError::Cancelled);
                 }
@@ -171,11 +167,12 @@ fn network_error(error: reqwest::Error) -> UpdateError {
 async fn chunk(
     response: &mut Response,
     cancel: &CancellationToken,
+    read_timeout: Duration,
 ) -> R<Option<impl AsRef<[u8]> + std::ops::Deref<Target = [u8]>>> {
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(UpdateError::Cancelled),
-        value = tokio::time::timeout(READ_TIME, response.chunk()) => value.map_err(|_| UpdateError::Timeout)?.map_err(network_error),
+        value = tokio::time::timeout(read_timeout, response.chunk()) => value.map_err(|_| UpdateError::Timeout)?.map_err(network_error),
     }
 }
 fn allowed_redirect(url: &Url) -> bool {

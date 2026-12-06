@@ -190,6 +190,7 @@ fn staged_copy_is_frozen_and_abort_keeps_original_download_and_executable() {
         fs::read(&stage.manifest.parent_exe).unwrap()
     );
     stage.revalidate(&CancellationToken::new()).unwrap();
+    stage.verify_identities().unwrap();
     let manifest = read_manifest(&mut stage.payload).unwrap();
     assert_eq!(manifest.binding, stage.manifest.binding);
     drop(stage);

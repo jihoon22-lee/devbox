@@ -54,6 +54,14 @@ pub struct Prepared {
     finished: bool,
 }
 impl Prepared {
+    /// Full SHA-256 revalidation of the staged binaries. Run off the UI thread before committing.
+    pub fn revalidate(&self, cancel: &CancellationToken) -> Result<()> {
+        if self.committed || self.finished || native::exited(native::raw(&self.child))? {
+            return Err(RunnerError::InvalidBinding);
+        }
+        let stage = self.stage.as_ref().ok_or(RunnerError::InvalidBinding)?;
+        stage.revalidate(cancel)
+    }
     /// The successful SetEvent is irreversible. Call only under the shared final quit/admission gate.
     pub fn commit(&mut self) -> Result<()> {
         if self.committed || self.finished || native::exited(native::raw(&self.child))? {
@@ -64,7 +72,10 @@ impl Prepared {
         if native::identity(native::raw(&current))? != self.parent {
             return Err(RunnerError::Identity);
         }
-        stage.revalidate(&CancellationToken::new())?;
+        // Full SHA-256 revalidation ran off the UI thread immediately before this commit fence,
+        // and the runner independently re-hashes both installer handles before executing it.
+        // Keep the UI-thread fence O(1) by checking locked handle identity and size only.
+        stage.verify_identities()?;
         if native::exited(native::raw(&self.child))? {
             return Err(RunnerError::Timeout);
         }

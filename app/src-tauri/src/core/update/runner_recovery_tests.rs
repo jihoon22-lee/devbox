@@ -116,6 +116,7 @@ fn completed_runner_can_relaunch_while_cleanup_waits_for_its_exact_exit() {
     );
     for outcome in [
         RecoveryOutcome::None,
+        RecoveryOutcome::Cancelled,
         RecoveryOutcome::InstallFailed,
         RecoveryOutcome::RelaunchFailed,
         RecoveryOutcome::UnknownBusy,
@@ -336,6 +337,22 @@ fn more_than_sixty_four_runner_stages_still_fail_closed() {
         AppChannel::Prod,
         |_| Ok(false)
     )));
+}
+#[test]
+fn cancelled_stage_is_classified_as_cancelled_not_install_failed_and_acknowledges_cleanly() {
+    let (_temp, manifest) = recorded(Outcome::Cancelled, Some(RunnerError::Cancelled), None);
+    let status = inspect(root(&manifest), AppChannel::Prod, |_| Ok(false)).unwrap();
+    assert_eq!(
+        status,
+        Recovery {
+            operation: Some(7),
+            outcome: RecoveryOutcome::Cancelled,
+            relaunch_visible: None,
+        }
+    );
+    assert!(!status.should_reveal_on_start());
+    acknowledge(root(&manifest), AppChannel::Prod, 7, |_| Ok(false)).unwrap();
+    assert!(!manifest.runner_exe.parent().unwrap().exists());
 }
 #[test]
 fn blocked_start_notice_names_the_channel_stage_folder_and_manual_recovery() {

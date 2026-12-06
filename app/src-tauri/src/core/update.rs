@@ -93,4 +93,4 @@ pub(crate) mod runner;
 pub(crate) use storage::SealedSource;
 
 #[cfg(windows)]
-pub use service::install::{CommitFence, InstallSummary};
+pub use service::install::{CommitFence, InstallBlock, InstallSummary};

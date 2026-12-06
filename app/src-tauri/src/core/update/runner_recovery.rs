@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 pub enum RecoveryOutcome {
     None,
     Success,
+    Cancelled,
     InstallFailed,
     RelaunchFailed,
     UnknownBusy,
@@ -166,6 +167,7 @@ fn classify(
     }
     let outcome = match entry.record.outcome {
         Outcome::Installed => RecoveryOutcome::Success,
+        Outcome::Cancelled => RecoveryOutcome::Cancelled,
         Outcome::Failed if entry.record.error == Some(RunnerError::Relaunch) => {
             RecoveryOutcome::RelaunchFailed
         }
@@ -195,7 +197,17 @@ pub fn inspect(
         if next.outcome == RecoveryOutcome::UnknownBusy {
             return Ok(next);
         }
-        if recovery.outcome == RecoveryOutcome::None || next.outcome != RecoveryOutcome::Success {
+        if recovery.outcome == RecoveryOutcome::None
+            || matches!(
+                recovery.outcome,
+                RecoveryOutcome::Success | RecoveryOutcome::Cancelled
+            ) && !matches!(
+                next.outcome,
+                RecoveryOutcome::Success | RecoveryOutcome::Cancelled
+            )
+            || (recovery.outcome == RecoveryOutcome::Cancelled
+                && next.outcome == RecoveryOutcome::Success)
+        {
             recovery = next;
         }
     }

@@ -20,11 +20,11 @@ async fn server(reply: &'static [u8]) -> (String, tokio::task::JoinHandle<()>) {
 fn local() -> Http {
     Http::new().unwrap();
     Http {
-        deadline: Duration::from_secs(2),
+        read_timeout: Duration::from_secs(2),
         redirect_allowed: allowed_redirect,
         client: Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .read_timeout(Duration::from_secs(2))
             .build()
             .unwrap(),
     }
@@ -246,8 +246,9 @@ async fn real_302_follow_and_redirect_count_are_bounded_with_owned_loopback_tran
     server.await.unwrap();
 }
 #[tokio::test]
-async fn whole_download_deadline_drops_a_live_writer_and_request_timeout_is_typed() {
-    for whole_deadline in [true, false] {
+async fn stalled_chunk_timeout_drops_a_live_writer_while_steady_slow_stream_succeeds() {
+    // A stalled body chunk hits per-read timeout and cleans up the pending download directory.
+    for client_read_timeout in [false, true] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/stall", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -261,13 +262,13 @@ async fn whole_download_deadline_drops_a_live_writer_and_request_timeout_is_type
             tokio::time::sleep(Duration::from_secs(5)).await;
         });
         let mut http = local();
-        if whole_deadline {
-            http.deadline = Duration::from_millis(30);
-        } else {
+        if client_read_timeout {
             http.client = Client::builder()
-                .timeout(Duration::from_millis(30))
+                .read_timeout(Duration::from_millis(30))
                 .build()
                 .unwrap();
+        } else {
+            http.read_timeout = Duration::from_millis(30);
         }
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("updates");
@@ -287,4 +288,41 @@ async fn whole_download_deadline_drops_a_live_writer_and_request_timeout_is_type
         let _ = server.await;
         assert_eq!(std::fs::read_dir(path).unwrap().count(), 1);
     }
+    // A steady slow download whose total duration exceeds read_timeout succeeds as long as each
+    // chunk arrives within read_timeout.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/steady", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut b = [0; 2048];
+        let _ = socket.read(&mut b).await;
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        for byte in [b"a", b"b", b"c"] {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            socket.write_all(byte).await.unwrap();
+        }
+    });
+    let mut http = local();
+    http.read_timeout = Duration::from_millis(250);
+    http.client = Client::builder()
+        .read_timeout(Duration::from_millis(250))
+        .build()
+        .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = Root::open(&temp.path().join("updates"), AppChannel::Prod).unwrap();
+    let proof = http
+        .download_at(
+            &url,
+            &candidate(),
+            root.pending().unwrap(),
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    proof.revalidate().unwrap();
+    server.await.unwrap();
 }

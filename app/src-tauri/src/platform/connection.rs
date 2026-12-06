@@ -136,7 +136,7 @@ impl Connection {
         let connection = self.clone();
         tauri::async_runtime::spawn(async move {
             if let Some(task) = task {
-                let _ = task.await;
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
             }
             connection.0.exiting.completed();
             app.exit(0);

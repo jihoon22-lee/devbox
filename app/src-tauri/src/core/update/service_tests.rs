@@ -201,6 +201,9 @@ fn automatic_interval_and_existing_unowned_directory_fail_closed() {
     let temp = tempfile::tempdir().unwrap();
     let root = Root::open(&temp.path().join("updates"), AppChannel::Prod).unwrap();
     assert!(root.automatic_due(100000).unwrap());
+    // Checking due status alone never burns the 24-hour window before HTTP succeeds.
+    assert!(root.automatic_due(100001).unwrap());
+    root.record_automatic_check(100000).unwrap();
     assert!(!root.automatic_due(100001).unwrap());
     assert!(!root.automatic_due(99999).unwrap());
     assert!(root.automatic_due(186400).unwrap());
@@ -210,6 +213,48 @@ fn automatic_interval_and_existing_unowned_directory_fail_closed() {
     fs::write(user.join("sentinel"), "keep").unwrap();
     assert!(Root::open(&user, AppChannel::Prod).is_err());
     assert_eq!(fs::read_to_string(user.join("sentinel")).unwrap(), "keep");
+}
+#[tokio::test]
+async fn failed_automatic_check_does_not_burn_the_24h_stamp() {
+    let (temp, _) = setup(Duration::ZERO);
+    let mut fixture = Fixture::open(&temp.path().join("input"), SOURCE).unwrap();
+    fixture.fail_metadata = Some(UpdateError::Network);
+    let service = Service::fixture(
+        AppChannel::Accept,
+        Some(temp.path().join("updates")),
+        fixture,
+        |_| {},
+    )
+    .unwrap();
+    let worker = tokio::spawn(service.clone().run());
+    assert_eq!(service.check(true).unwrap().phase, Phase::Checking);
+    let failed = wait(&service, |s| s.phase == Phase::Failed).await;
+    assert_eq!(failed.error, Some(UpdateError::Network));
+    assert!(!temp.path().join("updates/last-check.json").exists());
+    let root = Root::open(&temp.path().join("updates"), AppChannel::Accept).unwrap();
+    assert!(root.automatic_due(100000).unwrap());
+    worker.abort();
+    let _ = worker.await;
+}
+#[tokio::test]
+async fn cancelled_automatic_check_does_not_burn_the_24h_stamp() {
+    let (temp, service) = setup(Duration::from_millis(50));
+    let worker = tokio::spawn(service.clone().run());
+    let started = service.check(true).unwrap();
+    assert_eq!(started.phase, Phase::Checking);
+    service.cancel(started.generation).unwrap();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while service.active.load(Ordering::SeqCst) != 0 {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!temp.path().join("updates/last-check.json").exists());
+    let root = Root::open(&temp.path().join("updates"), AppChannel::Accept).unwrap();
+    assert!(root.automatic_due(100000).unwrap());
+    worker.abort();
+    let _ = worker.await;
 }
 #[test]
 fn automatic_storage_failure_is_visible_as_typed_state_without_network_or_task() {

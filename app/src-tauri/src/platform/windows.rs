@@ -217,12 +217,18 @@ pub async fn run_windows(
     run_with_executable(request, output, cancel, OsStr::new("powershell.exe")).await;
 }
 
+pub enum SpawnNotice<'a> {
+    NotSpawned,
+    Spawned(&'a tokio::process::Child),
+    AbortedBeforeStart { exited: bool },
+}
+
 #[cfg(windows)]
 pub async fn run_windows_tracked(
     request: RunWindows,
     output: Sender<WindowsEvent>,
     cancel: CancellationToken,
-    spawned: impl FnOnce(Option<&tokio::process::Child>) -> bool + Send + 'static,
+    spawned: impl FnMut(SpawnNotice<'_>) -> bool + Send + 'static,
 ) {
     let ps = devbox_win::sysbin::powershell_exe();
     run_observed(request, output, cancel, ps.as_os_str(), spawned).await;
@@ -243,10 +249,10 @@ async fn run_observed(
     output: Sender<WindowsEvent>,
     cancel: CancellationToken,
     executable: &OsStr,
-    spawned: impl FnOnce(Option<&tokio::process::Child>) -> bool + Send,
+    mut spawned: impl FnMut(SpawnNotice<'_>) -> bool + Send,
 ) {
     if cancel.is_cancelled() || output.is_closed() {
-        spawned(None);
+        let _ = spawned(SpawnNotice::NotSpawned);
         return;
     }
     let identity = RunIdentity {
@@ -257,7 +263,7 @@ async fn run_observed(
     let payload = stdin_payload(&request);
     drop(request);
     let Ok(payload) = payload else {
-        spawned(None);
+        let _ = spawned(SpawnNotice::NotSpawned);
         let _ = emit(&output, &identity, WindowsOutput::Failed).await;
         return;
     };
@@ -275,7 +281,7 @@ async fn run_observed(
     command.creation_flags(0x0800_0000);
     let child = command.spawn();
     let Ok(mut child) = child else {
-        spawned(None);
+        let _ = spawned(SpawnNotice::NotSpawned);
         tokio::select! {
             _ = cancel.cancelled() => {}
             _ = emit(&output, &identity, WindowsOutput::Failed) => {}
@@ -283,10 +289,14 @@ async fn run_observed(
         return;
     };
     // Capture lifetime authority before the bootstrap can receive a user command.
-    if !spawned(Some(&child)) {
+    if !spawned(SpawnNotice::Spawned(&child)) {
         drop(child.stdin.take());
         let _ = child.start_kill();
-        let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+        let exited = matches!(
+            tokio::time::timeout(Duration::from_secs(2), child.wait()).await,
+            Ok(Ok(_))
+        );
+        let _ = spawned(SpawnNotice::AbortedBeforeStart { exited });
         let _ = emit(&output, &identity, WindowsOutput::Failed).await;
         return;
     }
