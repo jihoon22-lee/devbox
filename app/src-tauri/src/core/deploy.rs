@@ -191,9 +191,9 @@ if [ -e "$d/devbox" ] || [ -L "$d/devbox" ]; then
  old=$(readlink "$d/devbox")
  case "$old" in devbox-*) h=${old#devbox-};; *) exit 64;; esac
  case "$h" in *[!0-9a-f]*|'') exit 64;; esac
- [ "${#h}" = 64 ] && [ -f "$d/$old" ] && [ ! -L "$d/$old" ] || exit 64
+ [ "${#h}" = 64 ] && [ -f "$d/$old" ] && [ ! -L "$d/$old" ] && [ -x "$d/$old" ] || exit 64
  if [ "$old" = "devbox-$1" ] && [ -n "$size" ]; then
-  [ -x "$d/$old" ] && [ "$(stat -c %s "$d/$old")" = "$size" ] || exit 64
+  [ "$(stat -c %s "$d/$old")" = "$size" ] || exit 64
  else
   [ "$(sha256sum "$d/$old" | cut -d ' ' -f1)" = "$h" ] || exit 64
  fi

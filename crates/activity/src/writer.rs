@@ -209,6 +209,10 @@ impl Writer {
     /// Sleeps while the queue is empty; once items wait, flushes after `INTERVAL`
     /// or as soon as `BATCH` sessions accumulate.
     pub async fn run(self: Arc<Self>) {
+        self.run_with_interval(INTERVAL).await;
+    }
+
+    async fn run_with_interval(self: Arc<Self>, interval: Duration) {
         loop {
             let pending = {
                 let notified = self.wake.notified();
@@ -226,7 +230,7 @@ impl Writer {
                 continue;
             }
             if pending < BATCH {
-                let deadline = tokio::time::Instant::now() + INTERVAL;
+                let deadline = tokio::time::Instant::now() + interval;
                 loop {
                     let notified = self.wake.notified();
                     tokio::pin!(notified);
@@ -241,6 +245,15 @@ impl Writer {
                 }
             }
             self.flush().await;
+            if self
+                .health
+                .lock()
+                .expect("activity health")
+                .failure
+                .is_some()
+            {
+                tokio::time::sleep(interval).await;
+            }
         }
     }
 }
@@ -276,28 +289,62 @@ mod tests {
         }
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn idle_writer_sleeps_without_flushing_and_wakes_on_push() {
         let sink = Arc::new(CountingSink {
             inserts: AtomicUsize::new(0),
             sessions: AtomicUsize::new(0),
         });
         let writer = Arc::new(Writer::new(sink.clone(), Arc::new(Hub::new())));
-        let task = tokio::spawn(writer.clone().run());
-        tokio::time::advance(Duration::from_secs(60)).await;
-        tokio::task::yield_now().await;
+        let task = tokio::spawn(writer.clone().run_with_interval(Duration::from_millis(40)));
+        tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(sink.inserts.load(Ordering::SeqCst), 0);
         writer.push(vec![sample("s1")]);
-        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
         assert_eq!(sink.inserts.load(Ordering::SeqCst), 0);
-        tokio::time::advance(INTERVAL).await;
-        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(70)).await;
         assert_eq!(sink.inserts.load(Ordering::SeqCst), 1);
         assert_eq!(sink.sessions.load(Ordering::SeqCst), 1);
         writer.push((0..BATCH).map(|i| sample(&format!("b{i}"))).collect());
-        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
         assert_eq!(sink.inserts.load(Ordering::SeqCst), 2);
         assert_eq!(sink.sessions.load(Ordering::SeqCst), 1 + BATCH);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn failing_sink_with_full_batch_backs_off_by_interval() {
+        struct FailingSink {
+            attempts: AtomicUsize,
+        }
+        impl SessionSink for FailingSink {
+            fn insert(
+                &self,
+                _batch: Vec<Session>,
+            ) -> devbox_protocol::router::BoxFuture<Result<u64, SinkError>> {
+                self.attempts.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Err(SinkError::DiskFull) })
+            }
+        }
+        let sink = Arc::new(FailingSink {
+            attempts: AtomicUsize::new(0),
+        });
+        let writer = Arc::new(Writer::new(sink.clone(), Arc::new(Hub::new())));
+        let task = tokio::spawn(writer.clone().run_with_interval(Duration::from_millis(100)));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        writer.push((0..BATCH).map(|i| sample(&format!("f{i}"))).collect());
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert_eq!(
+            sink.attempts.load(Ordering::SeqCst),
+            1,
+            "must not busy-spin before interval elapses"
+        );
+        tokio::time::sleep(Duration::from_millis(90)).await;
+        let attempts = sink.attempts.load(Ordering::SeqCst);
+        assert!(
+            (2..=3).contains(&attempts),
+            "expected paced retries, got {attempts}"
+        );
         task.abort();
     }
 }
