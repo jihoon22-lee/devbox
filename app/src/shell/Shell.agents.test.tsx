@@ -67,6 +67,8 @@ test("shared badges and global waiting navigation work outside agents and preser
   expect(window.location.search).toContain("gateway=");
   expect(window.location.search).toContain("renderer=dom");
   act(() => useCommands.getState().items.get("agents.nextWaiting")!.run());
+  await waitFor(() => expect(window.location.search).toContain("id=new-waiting"));
+  act(() => useCommands.getState().items.get("agents.nextWaiting")!.run());
   await waitFor(() => expect(window.location.search).toContain("id=i"));
   expect(wire.requests("agents.list")).toHaveLength(2);
   expect(wire.sent.filter((m) => m.topic === "agents.changed")).toHaveLength(1);

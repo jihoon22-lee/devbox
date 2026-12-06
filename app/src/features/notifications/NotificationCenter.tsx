@@ -21,9 +21,13 @@ export function relativeTime(atMs: number, now: number) {
 }
 export function NotificationCenter() {
   const [open, setOpen] = useState(false);
-  const { items, unread, markRead, markAllRead, clear } = useNotifications();
+  const { items, unread, idleSnoozeUntilMs, markRead, markAllRead, clear, snoozeIdle, clearIdleSnooze } =
+    useNotifications();
   const navigate = useNavigate();
   const now = useVisibleClock(open ? 60_000 : false);
+  const effectiveNow = Math.max(now, Date.now());
+  const snoozed = idleSnoozeUntilMs > effectiveNow;
+  const snoozeMinutes = Math.max(1, Math.ceil((idleSnoozeUntilMs - effectiveNow) / 60_000));
   const tasks = useAgentSummary()?.tasks;
   const missing = new Set(tasks?.filter((t) => t.reason === "claude_conversation_missing").map((t) => t.id));
   return (
@@ -51,6 +55,15 @@ export function NotificationCenter() {
             <Button size="sm" onClick={clear}>
               비우기
             </Button>
+            {snoozed ? (
+              <Button size="sm" onClick={clearIdleSnooze}>
+                다음 지시 대기 알림 다시 켜기 ({snoozeMinutes}분 남음)
+              </Button>
+            ) : (
+              <Button size="sm" onClick={() => snoozeIdle(30 * 60_000)}>
+                다음 지시 대기 알림 30분 끄기
+              </Button>
+            )}
           </div>
           <div className={s.items}>
             {!items.length && <p>알림이 없습니다</p>}

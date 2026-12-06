@@ -5,6 +5,7 @@ import { useOptionalProjectData } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
 import { openPopout } from "../terminal/popout";
 import { TerminalView } from "../terminal/TerminalView";
+import { usePopoutTitle } from "../terminal/usePopoutTitle";
 import { useAgentSummary } from "./AgentData";
 import { AgentEmpty } from "./AgentEmpty";
 import { AgentFilterBar } from "./AgentFilterBar";
@@ -150,6 +151,7 @@ export function AgentGrid({
   );
 }
 export function PopoutAgentGrid() {
+  usePopoutTitle("에이전트 격자");
   const data = useAgentsData();
   if (data.list.error) return <QueryError query={data.list} />;
   if (!data.list.data) return <p role="status">에이전트 작업을 불러오는 중…</p>;

@@ -22,7 +22,7 @@ beforeEach(() => {
   Object.assign(window, { __TAURI_INTERNALS__: {} });
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
   Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
-  useLayout.setState({ listCollapsed: false, bottomOpen: false });
+  useLayout.setState({ listCollapsed: false, bottomOpen: false, bottomTab: "terminal" });
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   vi.stubGlobal(
     "ResizeObserver",
@@ -132,6 +132,12 @@ test("global bottom terminal brings a background open panel forward and focuses 
   act(() => useNativeRuntime.getState().push({ kind: "bottom-terminal", wasFocused: true }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("hide_main"));
   expect(useLayout.getState().bottomOpen).toBe(true);
+  // When another bottom tab is active, the global shortcut switches to terminal instead of hiding main.
+  mocks.invoke.mockClear();
+  act(() => useLayout.setState({ bottomOpen: true, bottomTab: "logs" }));
+  act(() => useNativeRuntime.getState().push({ kind: "bottom-terminal", wasFocused: true }));
+  await waitFor(() => expect(useLayout.getState().bottomTab).toBe("terminal"));
+  expect(mocks.invoke).not.toHaveBeenCalledWith("hide_main");
   view.unmount();
 });
 test("global palette preserves route search and queues while an existing modal is open", async () => {

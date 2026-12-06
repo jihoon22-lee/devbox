@@ -5,12 +5,14 @@ import { chooseDocumentClose } from "../documents/closePrompt";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { noteCloseHandler } from "../notes/closeNoteWindow";
+import { usePopoutTitle } from "../terminal/usePopoutTitle";
 import { CodeEditor } from "./editor/CodeEditor";
 import { decodeCodeKey } from "./editor/location";
 import s from "./source.module.css";
 export function PopoutCode() {
   const params = useParams({ strict: false }) as { key?: string };
   const key = decodeCodeKey(params.key);
+  usePopoutTitle(key ? key.path.split("/").pop() || key.path : "코드");
   const navigate = useNavigate();
   const host = useRef<HTMLDivElement>(null);
   const closing = useDocuments((s) => s.windowClosing);

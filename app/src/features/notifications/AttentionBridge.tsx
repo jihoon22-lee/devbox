@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import type { AgentTask, Methods, NotificationReason, ToolProfile } from "../../rpc/gen/rpc";
+import type { Methods, NotificationReason, ToolProfile } from "../../rpc/gen/rpc";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { useNativeRuntime } from "../../shell/nativeRuntime";
 import { pageVisible } from "../../shell/visibility";
@@ -33,16 +33,16 @@ function startsWithPluginFamily(message: string, family: string | undefined) {
   if (family !== "opencode" && family !== "pi") return false;
   return message.startsWith(family) && !/[A-Za-z0-9-]/.test(message.charAt(family.length));
 }
-/** "프로젝트 · 도구 — " from the caches. opencode and pi messages already start with their tool name. */
+/** "프로젝트 · 도구 — " from the caches or event fallback. opencode and pi messages already start with their tool name. */
 function bodyPrefix(
-  task: AgentTask | undefined,
+  profileId: string | undefined,
   message: string,
   project: string | undefined,
   profiles: ToolProfile[] | undefined,
 ) {
-  if (!task) return "";
-  const family = profiles?.find((p) => p.id === task.profile)?.hooks ?? task.profile;
-  const tool = startsWithPluginFamily(message, family) ? undefined : toolLabel(profiles, task.profile);
+  if (!profileId && !project) return "";
+  const family = profileId ? (profiles?.find((p) => p.id === profileId)?.hooks ?? profileId) : undefined;
+  const tool = profileId && !startsWithPluginFamily(message, family) ? toolLabel(profiles, profileId) : undefined;
   const parts = [project, tool].filter((part): part is string => !!part);
   return parts.length ? `${parts.join(" · ")} — ` : "";
 }
@@ -81,25 +81,32 @@ export function AttentionBridge({
         (_revision, event) => {
           const list = qc.getQueryData<Methods["agents.list"]["result"]>(["agents.list", { includeClosedHours: 24 }]);
           const task = list?.items.find((item) => item.id === event.id);
-          const project = qc
-            .getQueryData<Methods["projects.list"]["result"]>(["projects.list", {}])
-            ?.items.find((item) => item.id === task?.projectId)?.name;
+          const projectId = task?.projectId ?? event.projectId ?? undefined;
+          const profileId = task?.profile ?? event.profile ?? undefined;
+          const project = projectId
+            ? qc
+                .getQueryData<Methods["projects.list"]["result"]>(["projects.list", {}])
+                ?.items.find((item) => item.id === projectId)?.name
+            : undefined;
           const profiles = qc.getQueryData<Methods["agents.profiles"]["result"]>(["agents.profiles", {}]);
-          const body = `${bodyPrefix(task, event.message, project, profiles?.items)}${event.message}`;
-          const title = `${task?.title ?? "에이전트 작업"} · ${STATE_LABEL[event.state]}`;
+          const body = `${bodyPrefix(profileId, event.message, project, profiles?.items)}${event.message}`;
+          const title = `${task?.title ?? event.title ?? "에이전트 작업"} · ${STATE_LABEL[event.state]}`;
           attentionMap(client).set(event.id, { atMs: Date.now(), message: event.message, approx: true });
           const current = location();
-          void nativeAttention({
-            id: event.id,
-            title,
-            body,
-            visible:
-              !!task &&
-              pageVisible() &&
-              current.pathname === "/agents" &&
-              current.search.id === event.id &&
-              current.search.view === "list",
-          });
+          const idleSnoozed = event.state === "idle" && useNotifications.getState().idleSnoozeUntilMs > Date.now();
+          if (!idleSnoozed) {
+            void nativeAttention({
+              id: event.id,
+              title,
+              body,
+              visible:
+                !!task &&
+                pageVisible() &&
+                current.pathname === "/agents" &&
+                current.search.id === event.id &&
+                current.search.view === "list",
+            });
+          }
           useNotifications.getState().push({
             key: `agent:${event.id}`,
             id: event.id,
@@ -139,7 +146,7 @@ export function AttentionBridge({
       }
       seen.set(task.id, { atMs: task.attention.atMs, message: task.attention.message });
       const project = projects?.items.find((item) => item.id === task.projectId)?.name;
-      const body = `${bodyPrefix(task, task.attention.message, project, profiles?.items)}${task.attention.message}`;
+      const body = `${bodyPrefix(task.profile, task.attention.message, project, profiles?.items)}${task.attention.message}`;
       const title = `${task.title} · ${STATE_LABEL[task.state]}`;
       const key = `agent:${task.id}`;
       const persisted = existing.get(key);

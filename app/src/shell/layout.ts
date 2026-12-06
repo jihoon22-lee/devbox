@@ -8,9 +8,11 @@ interface Layout {
   /** A narrow frame hid the list. Never saved, so widening the frame shows the list again. */
   listAutoCollapsed: boolean;
   bottomOpen: boolean;
+  bottomTab: string;
   bottomHeight: number;
   toggleList(): void;
   toggleBottom(): void;
+  setBottomTab(tab: string): void;
   setListWidth(px: number): void;
   setBottomHeight(px: number): void;
 }
@@ -51,11 +53,13 @@ export const useLayout = create<Layout>()(
       listCollapsed: false,
       listAutoCollapsed: false,
       bottomOpen: false,
+      bottomTab: "terminal",
       bottomHeight: 260,
       // A hidden list always opens, even one the user collapsed before the frame narrowed.
       toggleList: () =>
         set((s) => (isListCollapsed(s) ? { listCollapsed: false, listAutoCollapsed: false } : { listCollapsed: true })),
       toggleBottom: () => set((s) => ({ bottomOpen: !s.bottomOpen })),
+      setBottomTab: (tab) => set({ bottomTab: tab }),
       setListWidth: (px) => {
         if (Number.isFinite(px)) set({ listWidth: clampSize(px, 180, 480) });
       },

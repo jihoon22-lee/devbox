@@ -5,9 +5,10 @@ import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
 import { useProjectData } from "../../projects/ProjectData";
 import { openPopout } from "../../terminal/popout";
 import { TerminalView } from "../../terminal/TerminalView";
+import { usePopoutTitle } from "../../terminal/usePopoutTitle";
 import { useSessions } from "../../terminal/useSessions";
 import { useAgentsData } from "../hooks";
-import { toolLabel } from "../model";
+import { stateLabel, toolLabel } from "../model";
 import { useAgentsUi } from "../ui";
 import { AgentActions } from "./AgentActions";
 import { AgentHeader } from "./AgentHeader";
@@ -47,6 +48,7 @@ export function AgentDetail({
   const [focus, setFocus] = useState<number>();
   // Asked for by the buttons that point to the terminal; a tab picked by hand carries no request.
   const [terminalFocus, setTerminalFocus] = useState<number>();
+  usePopoutTitle(task ? `${task.title} · ${stateLabel(task.state, task.firstInstruction)}` : "에이전트 작업", popout);
   const sessionAlive =
     !!task?.terminalId && sessions.items.some((session) => session.id === task.terminalId && session.alive);
   if (!task) return detail.error ? <QueryError query={detail} /> : <EmptyState title="에이전트 작업을 불러오는 중…" />;

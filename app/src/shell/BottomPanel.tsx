@@ -1,5 +1,5 @@
 import { PanelBottomClose } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useRef } from "react";
 import { create } from "zustand";
 import { IconButton, Tabs } from "../ui";
 import { useResize } from "../ui/useResize";
@@ -23,9 +23,8 @@ export const useBottomTabs = create<{ tabs: BottomTab[]; register(tab: BottomTab
 }));
 export const registerBottomTab = (tab: BottomTab) => useBottomTabs.getState().register(tab);
 export function BottomPanel() {
-  const { bottomOpen, bottomHeight, setBottomHeight, toggleBottom } = useLayout();
+  const { bottomOpen, bottomTab, bottomHeight, setBottomTab, setBottomHeight, toggleBottom } = useLayout();
   const tabs = useBottomTabs((s) => s.tabs);
-  const [active, setActive] = useState<string>();
   const panel = useRef<HTMLElement>(null);
   const drag = useRef({ height: bottomHeight, scale: 1 });
   const displayedHeight = () => {
@@ -36,7 +35,7 @@ export function BottomPanel() {
   const resize = useResize((start, current) =>
     setBottomHeight(drag.current.height + (start.y - current.y) / drag.current.scale),
   );
-  const current = tabs.find((t) => t.id === active) ?? tabs[0];
+  const current = tabs.find((t) => t.id === bottomTab) ?? tabs[0];
   if (!bottomOpen || !current) return null;
   return (
     <section ref={panel} className={s.panel} aria-label="하단 패널" style={{ height: bottomHeight }}>
@@ -70,7 +69,7 @@ export function BottomPanel() {
       <Tabs
         items={tabs}
         active={current.id}
-        onSelect={setActive}
+        onSelect={setBottomTab}
         actions={<IconButton label="하단 패널 접기" onClick={toggleBottom} icon={<PanelBottomClose size={16} />} />}
       />
       <div className={s.content} role="tabpanel" aria-label={current.label}>

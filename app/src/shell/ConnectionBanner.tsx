@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
+import { openSettings } from "../features/settings/open";
 import { useConnection } from "../rpc/connection";
 import { Banner, Button } from "../ui";
 
@@ -10,8 +11,25 @@ const hhmm = (ms?: number) =>
 
 export function ConnectionBanner() {
   const { state, lastReadyMs, failedAttempts, welcomeCount } = useConnection();
-  if (state === "versionMismatch")
-    return <Banner tone="danger">앱과 WSL 쪽 devbox의 버전이 다릅니다. 두 버전을 맞춘 뒤 앱을 다시 시작하세요.</Banner>;
+  if (state === "versionMismatch") {
+    const native = "__TAURI_INTERNALS__" in window;
+    return (
+      <Banner
+        tone="danger"
+        actions={
+          native ? (
+            <Button size="sm" onClick={() => openSettings("diagnostics")}>
+              WSL 설치 관리 열기
+            </Button>
+          ) : undefined
+        }
+      >
+        {native
+          ? "앱과 WSL 쪽 devbox의 버전이 다릅니다. 설정 → 앱 진단에서 WSL 쪽 devbox를 다시 설치하거나 앱을 다시 시작하세요."
+          : "앱과 WSL 쪽 devbox의 버전이 다릅니다. WSL 쪽 devbox를 다시 설치하거나 두 버전을 맞춘 뒤 앱을 다시 시작하세요."}
+      </Banner>
+    );
+  }
   if (state === "ready") return null;
   // Every valid Welcome increments welcomeCount, so a retry refusal never leaks across a Welcome
   // even when Welcome and the next disconnect happen within a single render batch.
