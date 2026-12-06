@@ -195,7 +195,7 @@ impl NotesService {
             let disk = self.s.docs.read_disk(&at.key, DocKind::Note).await;
             let disk = disk.map_err(docs_fail)?;
             if let Some(guard) = guard {
-                guard.validate(disk.rev.as_ref())?;
+                guard.validate(disk.rev.as_ref()).await?;
             }
             if let Some((seq, draft)) = state.journal {
                 // A draft nobody holds waits for recovery: never write behind it.
@@ -226,7 +226,7 @@ impl NotesService {
                 return Ok(rev.clone());
             }
             if let Some(guard) = guard {
-                guard.validate(disk.rev.as_ref())?;
+                guard.validate(disk.rev.as_ref()).await?;
                 guard
                     .phase(crate::response_journal::Phase::Attempted)
                     .await?;
@@ -301,7 +301,7 @@ impl NotesService {
                 }
                 .into());
             }
-            guard.validate(before.as_ref())?;
+            guard.validate(before.as_ref()).await?;
             guard
                 .phase(crate::response_journal::Phase::Attempted)
                 .await?;
@@ -340,13 +340,19 @@ impl NotesService {
             .publish::<NotesRewriteRequestTopic>(self.rev(), &request);
         let start = (self.s.clock)();
         loop {
+            let notified = self.s.renames.reply_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let answered = replies.lock().expect("rename replies").get(&slot).copied();
-            if answered.flatten().is_some()
-                || (self.s.clock)().saturating_sub(start) >= REPLY_WAIT_MS
-            {
+            let elapsed = (self.s.clock)().saturating_sub(start);
+            if answered.flatten().is_some() || elapsed >= REPLY_WAIT_MS {
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            let wait = std::time::Duration::from_millis((REPLY_WAIT_MS - elapsed).min(50));
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = tokio::time::sleep(wait) => {}
+            }
         }
         replies
             .lock()

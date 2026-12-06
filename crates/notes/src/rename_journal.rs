@@ -28,15 +28,18 @@ pub struct Plan {
     #[serde(rename = "move")]
     pub mv: Move,
     pub moved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_hash: Option<String>,
     pub files: Vec<FilePlan>,
 }
 impl Plan {
-    pub fn new(op: String, mv: Move, files: Vec<FilePlan>) -> Self {
+    pub fn new(op: String, mv: Move, source_hash: Option<String>, files: Vec<FilePlan>) -> Self {
         Self {
             version: VERSION,
             op,
             mv,
             moved: false,
+            source_hash,
             files,
         }
     }

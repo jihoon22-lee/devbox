@@ -319,12 +319,18 @@ impl ActivityService {
     }
 
     pub async fn rules(&self, _p: NoParams) -> R<RulesView> {
+        let dir = self.config_dir.clone();
+        let local_override =
+            tokio::task::spawn_blocking(move || crate::rules::has_local_activity(&dir))
+                .await
+                .unwrap_or(false);
         let rules = self.rules.read().expect("activity rules");
         Ok(RulesView {
             rev: self.rules_rev.load(Ordering::Acquire).to_string(),
             rules: rules.settings.rules.clone(),
             idle_threshold_ms: rules.settings.idle_threshold_ms,
             readable: rules.settings.readable,
+            local_override,
         })
     }
 

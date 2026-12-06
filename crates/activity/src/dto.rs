@@ -87,6 +87,10 @@ pub struct RulesView {
     /// `false`: the stored `[activity]` did not parse, so `rules` are not the user's and
     /// mask every title. A save is refused until that file is fixed by hand.
     pub readable: bool,
+    /// `true`: `config.local.toml` defines `[activity]`, which overrides `config.toml` on
+    /// restart even though saving in the UI writes to `config.toml`.
+    #[serde(default)]
+    pub local_override: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

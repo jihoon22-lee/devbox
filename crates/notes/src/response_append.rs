@@ -8,24 +8,49 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 
 pub(crate) const RESPONSE_LIMIT: usize = 1024 * 1024 + 16 * 1024;
 const SELECTION_TTL: u64 = 10 * 60 * 1000;
 const MAX_SELECTIONS: usize = 256;
 pub(crate) struct Responses {
     selections: Mutex<HashMap<String, Selection>>,
-    serial: tokio::sync::Mutex<()>,
+    op_locks: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
+    path_locks: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     slots: Arc<tokio::sync::Semaphore>,
 }
 impl Default for Responses {
     fn default() -> Self {
         Self {
             selections: Mutex::default(),
-            serial: tokio::sync::Mutex::new(()),
+            op_locks: Mutex::default(),
+            path_locks: Mutex::default(),
             slots: Arc::new(tokio::sync::Semaphore::new(4)),
         }
+    }
+}
+fn keyed_lock(
+    map: &Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
+    key: &str,
+) -> Arc<tokio::sync::Mutex<()>> {
+    let mut locks = map.lock().expect("response locks");
+    if locks.len() > 64 {
+        locks.retain(|_, w| w.strong_count() > 0);
+    }
+    if let Some(lock) = locks.get(key).and_then(Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    locks.insert(key.to_owned(), Arc::downgrade(&lock));
+    lock
+}
+impl Responses {
+    fn op_lock(&self, op_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        keyed_lock(&self.op_locks, op_id)
+    }
+    fn path_lock(&self, path: &str) -> Arc<tokio::sync::Mutex<()>> {
+        keyed_lock(&self.path_locks, path)
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,8 +86,21 @@ fn valid_request(p: &AppendResponseNote) -> bool {
         && crate::rename_journal::valid_op_id(&p.selection)
 }
 impl Selection {
-    fn validate(&self, svc: &NotesService, rev: Option<&DiskRev>, exact_file: bool) -> R<()> {
-        let root = std::fs::canonicalize(svc.vault())
+    #[cfg(test)]
+    pub(crate) fn test_dummy(path: &str) -> Self {
+        Self {
+            path: path.into(),
+            target: ResponseNoteTarget::Existing { path: path.into() },
+            root: PathBuf::from("/tmp"),
+            dev: 0,
+            ino: 0,
+            file_ino: None,
+            date: None,
+            expires: u64::MAX,
+        }
+    }
+    fn validate_at(&self, vault: &Path, rev: Option<&DiskRev>, exact_file: bool) -> R<()> {
+        let root = std::fs::canonicalize(vault)
             .map_err(|_| Fail::from(NotesError::ResponseTargetChanged))?;
         let meta =
             std::fs::metadata(&root).map_err(|_| Fail::from(NotesError::ResponseTargetChanged))?;
@@ -92,6 +130,12 @@ impl Selection {
         }
         Ok(())
     }
+    async fn validate(&self, svc: &NotesService, rev: Option<DiskRev>, exact_file: bool) -> R<()> {
+        let (selection, vault) = (self.clone(), svc.vault().to_path_buf());
+        tokio::task::spawn_blocking(move || selection.validate_at(&vault, rev.as_ref(), exact_file))
+            .await
+            .internal("validate response target")?
+    }
 }
 
 /// Held by the runtime-owned worker until actual mutation/ACK processing ends.
@@ -100,12 +144,9 @@ pub(crate) struct ResponseGuard {
     receipt: Mutex<Receipt>,
 }
 impl ResponseGuard {
-    pub(crate) fn validate(&self, rev: Option<&DiskRev>) -> R<()> {
-        self.receipt
-            .lock()
-            .expect("receipt")
-            .target
-            .validate(&self.svc, rev, true)
+    pub(crate) async fn validate(&self, rev: Option<&DiskRev>) -> R<()> {
+        let target = self.receipt.lock().expect("receipt").target.clone();
+        target.validate(&self.svc, rev.cloned(), true).await
     }
     pub(crate) async fn phase(&self, phase: Phase) -> R<()> {
         let next = {
@@ -128,7 +169,7 @@ impl ResponseGuard {
     }
 }
 impl NotesService {
-    fn response_dir(&self) -> PathBuf {
+    pub(crate) fn response_dir(&self) -> PathBuf {
         self.s.rename_dir.join("response-appends")
     }
     async fn response_receipt(&self, p: &AppendResponseNote) -> R<Option<Receipt>> {
@@ -171,10 +212,16 @@ impl NotesService {
                 (path.clone(), None)
             }
         };
-        let root = std::fs::canonicalize(self.vault())
-            .map_err(|_| Fail::from(NotesError::ResponseTargetChanged))?;
-        let meta =
-            std::fs::metadata(&root).map_err(|_| Fail::from(NotesError::ResponseTargetChanged))?;
+        let vault = self.vault().to_path_buf();
+        let (root, dev, ino) = tokio::task::spawn_blocking(move || -> R<(PathBuf, u64, u64)> {
+            let root = std::fs::canonicalize(&vault)
+                .map_err(|_| Fail::from(NotesError::ResponseTargetChanged))?;
+            let meta = std::fs::metadata(&root)
+                .map_err(|_| Fail::from(NotesError::ResponseTargetChanged))?;
+            Ok((root, meta.dev(), meta.ino()))
+        })
+        .await
+        .internal("inspect response vault")??;
         let disk = self
             .s
             .docs
@@ -185,13 +232,13 @@ impl NotesService {
             path: path.clone(),
             target: p.target.clone(),
             root,
-            dev: meta.dev(),
-            ino: meta.ino(),
+            dev,
+            ino,
             file_ino: disk.rev.as_ref().map(|r| r.ino.clone()),
             date,
             expires: (self.s.clock)().saturating_add(SELECTION_TTL),
         };
-        selected.validate(self, disk.rev.as_ref(), true)?;
+        selected.validate(self, disk.rev, true).await?;
         let id = uuid::Uuid::new_v4().simple().to_string();
         let mut selections = self
             .s
@@ -215,7 +262,10 @@ impl NotesService {
         &self,
         p: &AppendResponseNote,
     ) -> R<Option<ResponseNoteAppended>> {
-        let _lock = self.s.responses.serial.lock().await;
+        if !valid_request(p) {
+            return Err(NotesError::InvalidInput.into());
+        }
+        let _lock = self.s.responses.op_lock(&p.operation_id).lock_owned().await;
         let Some(mut receipt) = self.response_receipt(p).await? else {
             return Ok(None);
         };
@@ -224,7 +274,7 @@ impl NotesService {
             Phase::Pending => return Ok(None),
             Phase::Attempted => {}
         }
-        receipt.target.validate(self, None, false)?;
+        receipt.target.validate(self, None, false).await?;
         let disk = self
             .s
             .docs
@@ -286,7 +336,7 @@ impl NotesService {
         if let Some(result) = self.response_append_result(&p).await? {
             return Ok(result);
         }
-        let _lock = self.s.responses.serial.lock().await;
+        let _lock = self.s.responses.op_lock(&p.operation_id).lock_owned().await;
         // Recheck after taking the mutation lock: another identical caller may have completed.
         let receipt = match self.response_receipt(&p).await? {
             Some(receipt) => {
@@ -323,13 +373,21 @@ impl NotesService {
                 receipt
             }
         };
+        // Lock order is strictly `op_lock -> path_lock`, keeping unrelated notes and
+        // `response_append_result` unblocked while serializing writes to the same note.
+        let _path_lock = self
+            .s
+            .responses
+            .path_lock(&receipt.target.path)
+            .lock_owned()
+            .await;
         let disk = self
             .s
             .docs
             .read_disk(&self.key(&receipt.target.path), DocKind::Note)
             .await
             .map_err(docs_fail)?;
-        receipt.target.validate(self, disk.rev.as_ref(), true)?;
+        receipt.target.validate(self, disk.rev, true).await?;
         if let Some(date) = &receipt.target.date {
             self.ensure_daily(date).await?;
         }

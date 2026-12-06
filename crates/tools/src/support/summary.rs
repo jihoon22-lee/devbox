@@ -23,7 +23,8 @@ pub(super) fn configuration(config: &Path) -> Vec<FileSummary> {
             };
             if let Some(table) = table {
                 let known = [
-                    "projects", "pc", "windows", "terminal", "agents", "mcp", "secrets",
+                    "projects", "pc", "windows", "terminal", "agents", "mcp", "secrets", "notes",
+                    "search", "activity",
                 ];
                 for section in known {
                     if let Some(value) = table.get(section) {

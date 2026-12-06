@@ -615,7 +615,12 @@ export type RulesView = { rev: string, rules: PrivacyRules, idleThresholdMs: num
  * `false`: the stored `[activity]` did not parse, so `rules` are not the user's and
  * mask every title. A save is refused until that file is fixed by hand.
  */
-readable: boolean, };
+readable: boolean, 
+/**
+ * `true`: `config.local.toml` defines `[activity]`, which overrides `config.toml` on
+ * restart even though saving in the UI writes to `config.toml`.
+ */
+localOverride: boolean, };
 export type Run = { id: string, projectId: string, defId: string, kind: RunKind, state: RunState, exit: ExitRecord | null, startedMs: number, endedMs: number | null, restarts: number, unit: string, ready: boolean, pid: number | null, port: number | null, attemptId: string | null, windows?: WindowsRun, };
 export type RunDef = { "kind": "task" } & TaskDef | { "kind": "service" } & ServiceDef | { "kind": "schedule" } & ScheduleDef;
 export type RunDetail = { rev: string, run: Run, };

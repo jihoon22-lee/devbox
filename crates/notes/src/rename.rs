@@ -12,7 +12,7 @@ use devbox_documents::{DocKey, DocKind, DocumentsError, Expect, NOTE_LIMIT};
 use devbox_protocol::{Done, Fail, Internal};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
-use tokio::sync::OwnedMutexGuard;
+use tokio::sync::{Notify, OwnedMutexGuard};
 
 /// How long a window with unsaved edits has to apply a rewrite request.
 pub const REPLY_WAIT_MS: u64 = 30_000;
@@ -49,6 +49,8 @@ pub(crate) struct Renames {
     pub(crate) lock: Arc<tokio::sync::Mutex<()>>,
     statuses: Mutex<(HashMap<String, RenameStatus>, VecDeque<String>)>,
     pub(crate) replies: Mutex<HashMap<(String, DocKey), Option<bool>>>,
+    pub(crate) reply_notify: Notify,
+    status_notify: Notify,
     /// Notes the running rename moves or rewrites (`notes.delete`/`restore` wait).
     pub(crate) paths: Mutex<HashSet<String>>,
     /// Runs after planning, before the journal is written (tests edit files there).
@@ -77,8 +79,12 @@ impl NotesService {
             .internal("join rename journal")?
             .internal("write rename journal")
     }
-    pub(crate) fn drop_journal(&self, op: &str) {
-        if self.journals().remove(op).is_err() {
+    pub(crate) async fn drop_journal(&self, op: &str) {
+        let (journals, op) = (self.journals(), op.to_owned());
+        if !matches!(
+            tokio::task::spawn_blocking(move || journals.remove(&op)).await,
+            Ok(Ok(()))
+        ) {
             tracing::warn!("note rename journal was not removed");
         }
     }
@@ -115,6 +121,8 @@ impl NotesService {
             let Some(old) = order.pop_front() else { break };
             map.remove(&old);
         }
+        drop(guard);
+        self.s.renames.status_notify.notify_waiters();
     }
     pub(crate) fn hold(&self, plan: &Plan) {
         let mut paths = self.s.renames.paths.lock().expect("rename paths");
@@ -178,7 +186,8 @@ impl NotesService {
             hook();
         }
         let op = uuid::Uuid::new_v4().simple().to_string();
-        let mut plan = Plan::new(op.clone(), mv, files);
+        let source_hash = source.rev.as_ref().map(|r| r.hash.clone());
+        let mut plan = Plan::new(op.clone(), mv, source_hash, files);
         // Durable before any visible change.
         self.save_journal(&plan).await?;
         self.set_status(&op, RenameState::Running, &[]);
@@ -188,7 +197,7 @@ impl NotesService {
             return Ok(started);
         }
         if let Err(e) = self.s.docs.move_file(&from, &to).await {
-            self.drop_journal(&op);
+            self.drop_journal(&op).await;
             self.s
                 .renames
                 .statuses
@@ -330,7 +339,7 @@ impl NotesService {
                 }),
             }
         }
-        self.drop_journal(&plan.op);
+        self.drop_journal(&plan.op).await;
         failed.sort_by(|a, b| a.path.cmp(&b.path));
         let state = if failed.is_empty() {
             RenameState::Done
@@ -452,15 +461,23 @@ impl NotesService {
         }
         let start = (self.s.clock)();
         loop {
+            let notified = self.s.renames.reply_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let answered = {
                 let replies = self.s.renames.replies.lock().expect("rename replies");
                 asks.iter()
                     .all(|(_, r)| replies.get(&slot(r)).is_some_and(Option::is_some))
             };
-            if answered || (self.s.clock)().saturating_sub(start) >= REPLY_WAIT_MS {
+            let elapsed = (self.s.clock)().saturating_sub(start);
+            if answered || elapsed >= REPLY_WAIT_MS {
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            let wait = std::time::Duration::from_millis((REPLY_WAIT_MS - elapsed).min(50));
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = tokio::time::sleep(wait) => {}
+            }
         }
         let mut out = Vec::new();
         for (i, request) in asks {
@@ -471,26 +488,34 @@ impl NotesService {
                 .lock()
                 .expect("rename replies")
                 .remove(&slot(&request));
-            let fixed = reply == Some(Some(true)) && self.fixed(plan, i, cands).await;
-            out.push((i, (!fixed).then_some(RewriteFailure::Open)));
+            let failure = if reply == Some(Some(true)) {
+                self.fixed(plan, i, cands).await
+            } else {
+                Some(RewriteFailure::Open)
+            };
+            out.push((i, failure));
         }
         out
     }
-    async fn fixed(&self, plan: &Plan, i: usize, cands: &mut Candidates) -> bool {
+    async fn fixed(&self, plan: &Plan, i: usize, cands: &mut Candidates) -> Option<RewriteFailure> {
         let path = &plan.files[i].path;
         let Ok(doc) = self.s.docs.read_disk(&self.key(path), DocKind::Note).await else {
-            return false;
+            return Some(RewriteFailure::Open);
         };
         let Some(text) = doc.text.filter(|_| doc.rev.is_some()) else {
-            return false;
+            return Some(RewriteFailure::Open);
         };
         let src = plan.mv.before(path);
-        let clean = self.plan_text(&text, &plan.mv, &src, cands).await;
-        let ok = clean.is_ok_and(|p| p.clean());
-        if ok && self.refresh(vec![path.clone()]).await.is_err() {
+        let Ok(planned) = self.plan_text(&text, &plan.mv, &src, cands).await else {
+            return Some(RewriteFailure::Open);
+        };
+        if !planned.edits.is_empty() {
+            return Some(RewriteFailure::Open);
+        }
+        if self.refresh(vec![path.clone()]).await.is_err() {
             tracing::warn!("note index update failed");
         }
-        ok
+        planned.unsupported.then_some(RewriteFailure::Unsupported)
     }
 
     pub async fn rename_status(&self, p: RenameOp) -> R<RenameStatus> {
@@ -513,6 +538,8 @@ impl NotesService {
             Some(slot) => *slot = Some(p.applied),
             None => return Err(NotesError::NotFound.into()),
         }
+        drop(replies);
+        self.s.renames.reply_notify.notify_waiters();
         Ok(Done {
             rev: self.rev().to_string(),
         })
@@ -530,11 +557,14 @@ impl NotesService {
     #[doc(hidden)]
     pub async fn wait_rename(&self, op: &str) -> R<RenameStatus> {
         loop {
+            let notified = self.s.renames.status_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let status = self.rename_status(RenameOp { op_id: op.into() }).await?;
             if status.state != RenameState::Running {
                 return Ok(status);
             }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            notified.await;
         }
     }
 }

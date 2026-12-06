@@ -288,3 +288,47 @@ async fn symlinked_sources_and_targets_are_refused_before_the_journal() -> T {
     assert!(!n.vault().join("real/x.md").exists() && !n.vault().join("missing.md").exists());
     Ok(())
 }
+
+#[tokio::test]
+async fn resume_abandons_when_target_is_an_unrelated_note() -> T {
+    let mut n = fixture(&[("a.md", "original body\n"), ("b.md", "[[a]]\n")]).await;
+    let op = n
+        .svc
+        .rename_with(rename("a.md", "a2.md"), Some(StopAt::BeforeMove))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    // While down, `a.md` vanished and an unrelated `a2.md` was created at the target path.
+    std::fs::remove_file(n.vault().join("a.md"))?;
+    n.write("a2.md", "completely unrelated\n");
+    n.restart();
+    n.svc.resume().await.map_err(|e| format!("{e:?}"))?;
+    let status = n.settled(&op.op_id).await?;
+    assert_eq!(status.state, RenameState::Incomplete);
+    assert_eq!(status.reason, Some(IncompleteReason::TargetExists));
+    assert_eq!(
+        n.read("b.md"),
+        "[[a]]\n",
+        "links must not be rewritten to point at an unrelated note"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_abandons_when_source_was_modified_before_move() -> T {
+    let mut n = fixture(&[("a.md", "original body\n"), ("b.md", "[[a]]\n")]).await;
+    let op = n
+        .svc
+        .rename_with(rename("a.md", "a2.md"), Some(StopAt::BeforeMove))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    n.write("a.md", "replaced while down\n");
+    n.restart();
+    n.svc.resume().await.map_err(|e| format!("{e:?}"))?;
+    let status = n.settled(&op.op_id).await?;
+    assert_eq!(status.state, RenameState::Incomplete);
+    assert_eq!(status.reason, Some(IncompleteReason::MoveFailed));
+    assert_eq!(n.read("a.md"), "replaced while down\n");
+    assert!(!n.vault().join("a2.md").exists());
+    assert_eq!(n.read("b.md"), "[[a]]\n");
+    Ok(())
+}

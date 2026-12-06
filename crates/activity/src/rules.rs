@@ -198,6 +198,18 @@ fn read_regular_text(path: &Path) -> Result<Option<String>, std::io::Error> {
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid utf-8"))
 }
 
+pub(crate) fn has_local_activity(dir: &Path) -> bool {
+    let Ok(Some(text)) = read_regular_text(&dir.join("config.local.toml")) else {
+        return false;
+    };
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return false;
+    };
+    table
+        .get("activity")
+        .is_some_and(|v| v.as_table().is_none_or(|t| !t.is_empty()))
+}
+
 /// Blocking: lock → read `config.toml` (missing is empty; symlink or not a regular
 /// file is refused) → refuse while its or `config.local.toml`'s `[activity]` does not
 /// parse → edit `[activity]` → same-folder temp file, fsync, rename.
