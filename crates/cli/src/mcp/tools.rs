@@ -33,11 +33,16 @@ pub fn list(write: bool) -> Vec<Tool> {
         ));
     }
     if write {
-        tools.push(tool(
+        let mut run_task = tool(
             "devbox_run_task",
             "승인된 프로젝트 작업을 실행합니다.",
             &["projectId", "id"],
-        ));
+        );
+        run_task
+            .input_schema
+            .properties
+            .insert("worktree", PropertySchema::String);
+        tools.push(run_task);
     }
     tools
 }
@@ -326,5 +331,15 @@ mod tests {
         }
         assert!(!runs_as_command("hello !ls"));
         assert!(!runs_as_command("fix /tmp/x"));
+    }
+    #[test]
+    fn run_task_schema_advertises_optional_worktree() {
+        let tools = list(true);
+        let run_task = tools
+            .iter()
+            .find(|t| t.name == "devbox_run_task")
+            .expect("write mode lists devbox_run_task");
+        assert!(run_task.input_schema.properties.contains_key("worktree"));
+        assert_eq!(run_task.input_schema.required, vec!["projectId", "id"]);
     }
 }

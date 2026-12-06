@@ -34,6 +34,7 @@ fn failure(project: &str, what: Failed, when: &str) -> Failure {
 #[derive(Default)]
 struct Fake {
     tasks: Vec<ClosedTask>,
+    open_tasks: Vec<OpenTask>,
     commits: Commits,
     failures: Vec<Failure>,
     hours: Mutex<Option<u32>>,
@@ -45,6 +46,9 @@ impl SummarySources for Fake {
     async fn closed_tasks(&self, hours: u32) -> R<Vec<ClosedTask>> {
         *self.hours.lock().expect("hours") = Some(hours);
         Ok(self.tasks.clone())
+    }
+    async fn open_tasks(&self) -> R<Vec<OpenTask>> {
+        Ok(self.open_tasks.clone())
     }
     async fn commits(&self, _: &Day) -> R<Commits> {
         Ok(self.commits.clone())
@@ -394,4 +398,49 @@ async fn sections_are_capped_and_only_https_pr_links_are_kept() {
         !out.contains("javascript:") && !out.contains("http://"),
         "{out}"
     );
+}
+
+#[tokio::test]
+async fn summary_lists_open_agent_tasks_only_for_today() {
+    let fake = Fake {
+        open_tasks: vec![
+            OpenTask {
+                title: "진행 중 작업".into(),
+                state: AgentState::Running,
+                project: "devbox".into(),
+                branch: Some("feat/a".into()),
+                updated_ms: 20,
+            },
+            OpenTask {
+                title: "승인 대기 작업".into(),
+                state: AgentState::Waiting,
+                project: "devbox".into(),
+                branch: None,
+                updated_ms: 10,
+            },
+        ],
+        ..Fake::default()
+    };
+    let now = at("2026-10-21T18:00:00+09:00");
+    let today = compose(&fake, &day("2026-10-21"), now)
+        .await
+        .expect("today");
+    assert!(today.contains("- 열린 에이전트 작업\n"), "{today}");
+    assert!(
+        today.contains("  - 승인 대기 작업 · 입력 대기 · devbox\n"),
+        "{today}"
+    );
+    assert!(
+        today.contains("  - 진행 중 작업 · 실행 중 · devbox (feat/a)\n"),
+        "{today}"
+    );
+    let waiting_pos = today.find("승인 대기 작업").expect("waiting");
+    let running_pos = today.find("진행 중 작업").expect("running");
+    assert!(
+        waiting_pos < running_pos,
+        "waiting precedes running: {today}"
+    );
+
+    let past = compose(&fake, &day("2026-10-20"), now).await.expect("past");
+    assert!(!past.contains("열린 에이전트 작업"), "{past}");
 }

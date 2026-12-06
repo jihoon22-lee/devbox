@@ -54,7 +54,11 @@ fn quiet_period_requires_two_seconds_of_unchanged_output_and_generation() {
 fn sent_input_suppresses_an_unchanged_approval_screen_until_redraw() {
     let now = Instant::now();
     let mut waiting = snapshot();
-    apply_event(&mut waiting.task, &AgentEvent::OutputWaiting, 1);
+    apply_event(
+        &mut waiting.task,
+        &AgentEvent::OutputWaiting { reason: None },
+        1,
+    );
     let mut observation = Observation {
         snapshot: waiting,
         tail: "approval".into(),
@@ -90,7 +94,7 @@ fn output_observation_only_resumes_its_own_wait() {
     // `apply_event` lets any OutputResumed end a wait; this filter keeps quiet
     // output from ending a hook's permission wait.
     let mut output = task();
-    apply_event(&mut output, &AgentEvent::OutputWaiting, 1);
+    apply_event(&mut output, &AgentEvent::OutputWaiting { reason: None }, 1);
     assert!(eligible(&output));
     let mut hook = task();
     apply_event(
@@ -201,7 +205,10 @@ fn codex_trust_screen_is_waiting() {
     // can identify the prompt.
     let narrow = "  Folder access\n  /tmp/devbox-codex-fixture\n\n  Trust this folder? Codex can read, edit, and run files\n  here, subject to your permission settings. Folder\n  settings can run code automatically, even without a\n  model request. Continue only if you trust these files.\n  Your trust decision will be saved.\n\n› 1. Trust and continue\n  2. Back to Agent Command Center\n\n  enter continue · esc back\n";
     let question = WaitingPatterns {
-        tail: vec![Regex::new(r"(?m)^\s*Trust this folder\?").expect("owned fixture")],
+        tail: vec![WaitingRule {
+            regex: Regex::new(r"(?m)^\s*Trust this folder\?").expect("owned fixture"),
+            reason: None,
+        }],
         screen: Vec::new(),
     };
     assert!(
@@ -392,6 +399,9 @@ async fn codex_resumed_ready_screen_sets_idle_once_quiet() {
     let notices = fixture::notices(&mut attention);
     assert_eq!(notices.len(), 1, "{notices:?}");
     assert!(notices[0].contains(r#""state":"idle""#), "{notices:?}");
+    assert!(notices[0].contains(r#""title":"#), "{notices:?}");
+    assert!(notices[0].contains(r#""profile":"codex""#), "{notices:?}");
+    assert!(notices[0].contains(r#""projectId":"#), "{notices:?}");
 }
 
 /// Five passes, 2 s apart, over `shown` as the pane of a fixture task: the task, its binding and

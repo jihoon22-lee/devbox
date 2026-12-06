@@ -38,7 +38,9 @@ pub enum AgentEvent {
     TurnComplete {
         message: Option<String>,
     },
-    OutputWaiting,
+    OutputWaiting {
+        reason: Option<String>,
+    },
     OutputResumed,
     IdleDialogDismissed,
     Exited {
@@ -71,7 +73,7 @@ pub fn next(s: AgentState, e: &AgentEvent) -> Option<AgentState> {
         E::PromptSubmitted if live => S::Running,
         E::NeedsInput { .. } if live => S::Waiting,
         E::TurnComplete { .. } if live => S::Idle,
-        E::OutputWaiting if matches!(s, S::Running | S::Idle) => S::Waiting,
+        E::OutputWaiting { .. } if matches!(s, S::Running | S::Idle) => S::Waiting,
         E::OutputResumed if s == S::Waiting => S::Running,
         E::IdleDialogDismissed if s == S::Waiting => S::Idle,
         E::Exited { code: 0 } if live || s == S::Preparing => S::Review,
@@ -156,9 +158,13 @@ mod tests {
             (S::Running, E::TurnComplete { message: None }, Some(S::Idle)),
             (S::Idle, E::PromptSubmitted, Some(S::Running)),
             (S::Waiting, E::PromptSubmitted, Some(S::Running)),
-            (S::Running, E::OutputWaiting, Some(S::Waiting)),
+            (
+                S::Running,
+                E::OutputWaiting { reason: None },
+                Some(S::Waiting),
+            ),
             (S::Waiting, E::OutputResumed, Some(S::Running)),
-            (S::Idle, E::OutputWaiting, Some(S::Waiting)),
+            (S::Idle, E::OutputWaiting { reason: None }, Some(S::Waiting)),
             (S::Waiting, E::IdleDialogDismissed, Some(S::Idle)),
             (S::Running, E::Exited { code: 0 }, Some(S::Review)),
             (S::Waiting, E::Exited { code: 2 }, Some(S::Failed)),

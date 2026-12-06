@@ -62,3 +62,40 @@ async fn squash_close_database_failure_recovers_after_fresh_confirmation_without
     assert!(!wt.exists());
     assert_eq!(reservation(&fixture, &task).await, Resources::Planned);
 }
+
+#[tokio::test]
+async fn merge_rejects_dirty_base_before_quiescing_and_git_stats_sums_line_counts() {
+    let (fixture, task, _wt) = action_fixture().await;
+    let initial = expect(&fixture, &task).await;
+    let stats = fixture.svc.git_stats().await.expect("git stats");
+    let stat = stats
+        .items
+        .iter()
+        .find(|item| item.id == task.id)
+        .expect("task stat");
+    assert!(stat.changed_files > 0);
+    assert!(stat.added > 0, "added lines summed: {stat:?}");
+
+    std::fs::write(fixture.repo.join("uncommitted-base.txt"), "dirty\n").expect("dirty base");
+    let before = fixture.svc.get(&task.id).await.expect("before");
+    assert!(!before.tool_exited, "tool should start live");
+    let err = fixture
+        .svc
+        .merge(MergeAgent {
+            id: task.id.clone(),
+            strategy: MergeKind::Merge,
+            message: None,
+            expect: initial,
+        })
+        .await;
+    assert!(
+        matches!(err, Err(Fail::Domain(AgentsError::BaseDirty { .. }))),
+        "expected BaseDirty before quiesce: {err:?}"
+    );
+    let after = fixture.svc.get(&task.id).await.expect("after");
+    assert!(
+        !after.tool_exited,
+        "dirty base must not quiesce the live agent tool"
+    );
+    assert_eq!(after.state, before.state);
+}

@@ -564,7 +564,10 @@ mod tests {
         // What only moves the task between its live states leaves it queued: the trust screen,
         // and its end.
         let mut waiting = task(Some(InstructionDelivery::Queued));
-        for event in [AgentEvent::OutputWaiting, AgentEvent::OutputResumed] {
+        for event in [
+            AgentEvent::OutputWaiting { reason: None },
+            AgentEvent::OutputResumed,
+        ] {
             assert!(apply_event(&mut waiting, &event, 5));
             assert!(is(&waiting, InstructionDelivery::Queued), "{event:?}");
         }

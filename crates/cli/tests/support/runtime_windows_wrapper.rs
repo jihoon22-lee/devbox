@@ -36,6 +36,7 @@ async fn insert(f: &RuntimeFixture, project: &str, id: &str, def: &RunDef) -> Ru
         pid: None,
         port: None,
         attempt_id: None,
+        agent_id: None,
         windows: Some(WindowsRun {
             directory: "C:\\owned copy's\\repo".into(),
             notice: windows::EXECUTION_NOTICE.into(),

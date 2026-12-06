@@ -34,6 +34,7 @@ async fn live_unit_lookup_keeps_runs_older_than_the_history_page() {
                         pid: None,
                         port: None,
                         attempt_id: None,
+                        agent_id: None,
                         windows: None,
                     },
                     schedule: None,

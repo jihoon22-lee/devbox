@@ -53,6 +53,9 @@ pub struct Run {
     pub attempt_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub windows: Option<WindowsRun>,
 }
 
@@ -74,6 +77,9 @@ pub struct RunId {
 pub struct RunsQuery {
     #[serde(default)]
     pub project_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub agent_id: Option<String>,
     #[serde(default = "default_limit")]
     pub limit: u32,
 }

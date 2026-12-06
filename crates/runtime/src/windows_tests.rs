@@ -286,6 +286,7 @@ async fn this_pc_only_windows_run_ignores_stale_project_trust() {
         f.runs
             .runs(RunsQuery {
                 project_id: Some(f.project.clone()),
+                agent_id: None,
                 limit: 10
             })
             .await
@@ -348,6 +349,7 @@ async fn windows_run_with_project_dependency_requires_current_snapshot_before_sy
         f.runs
             .runs(RunsQuery {
                 project_id: Some(f.project.clone()),
+                agent_id: None,
                 limit: 10
             })
             .await

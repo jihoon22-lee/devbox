@@ -27,6 +27,7 @@ fn recorded(project: &str, index: u64, def: &str, state: RunState) -> StoredRun 
             pid: Some(index as u32 + 10),
             port: None,
             attempt_id: None,
+            agent_id: None,
             windows: None,
         },
         restart: RestartPolicy::No,

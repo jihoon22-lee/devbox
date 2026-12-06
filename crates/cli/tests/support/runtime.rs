@@ -280,6 +280,7 @@ impl RuntimeFixture {
     pub async fn runs(&self, client: &Client, project: &str) -> Vec<Run> {
         bounded(client.call::<RuntimeRuns>(&RunsQuery {
             project_id: Some(project.into()),
+            agent_id: None,
             limit: 100,
         }))
         .await

@@ -457,7 +457,7 @@ async fn an_approval_wait_found_on_screen_ends_with_the_next_model_call() {
     // The output watcher saw the approval screen.
     f.svc
         .update("agy", |task| {
-            apply_event(task, &AgentEvent::OutputWaiting, now_ms())
+            apply_event(task, &AgentEvent::OutputWaiting { reason: None }, now_ms())
         })
         .await
         .expect("waiting");

@@ -88,6 +88,7 @@ fn fake_run(graph: &PreparedGraph, state: RunState) -> Run {
         pid: None,
         port: None,
         attempt_id: None,
+        agent_id: None,
         windows: None,
     }
 }

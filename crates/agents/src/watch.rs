@@ -29,14 +29,21 @@ pub(crate) fn waiting_history_rows(task: &AgentTask) -> u32 {
     }
 }
 
+/// One compiled waiting pattern paired with an optional Korean reason label.
+#[derive(Debug, Clone)]
+pub(crate) struct WaitingRule {
+    pub regex: Regex,
+    pub reason: Option<&'static str>,
+}
+
 /// The compiled waiting patterns of one profile.
 #[derive(Debug, Clone, Default)]
 pub struct WaitingPatterns {
     /// Read over the last 6 non-empty rows, where a tool draws its prompts.
-    pub(crate) tail: Vec<Regex>,
+    pub(crate) tail: Vec<WaitingRule>,
     /// Read over the whole capture: dialogs a tool draws in the middle of the screen, above the
     /// rows `tail` reads.
-    pub(crate) screen: Vec<Regex>,
+    pub(crate) screen: Vec<WaitingRule>,
 }
 impl WaitingPatterns {
     pub(crate) fn is_empty(&self) -> bool {
@@ -55,14 +62,25 @@ fn last_rows(capture: &str) -> Vec<&str> {
     last.reverse();
     last
 }
+/// Returns `Some(reason)` when the captured rows match a waiting prompt (`reason` is `None` for
+/// user-defined `waitingPatterns`), or `None` when no pattern matches.
+pub fn match_waiting_reason(
+    patterns: &WaitingPatterns,
+    capture: &str,
+) -> Option<Option<&'static str>> {
+    let last = last_rows(capture).join("\n");
+    if let Some(rule) = patterns.tail.iter().find(|rule| rule.regex.is_match(&last)) {
+        return Some(rule.reason);
+    }
+    patterns
+        .screen
+        .iter()
+        .find(|rule| rule.regex.is_match(capture))
+        .map(|rule| rule.reason)
+}
 /// Whether the captured rows show a prompt.
 pub fn matches_waiting(patterns: &WaitingPatterns, capture: &str) -> bool {
-    let last = last_rows(capture).join("\n");
-    patterns.tail.iter().any(|pattern| pattern.is_match(&last))
-        || patterns
-            .screen
-            .iter()
-            .any(|pattern| pattern.is_match(capture))
+    match_waiting_reason(patterns, capture).is_some()
 }
 /// Whether `capture` shows Codex at its prompt with nothing running: the rows the tail patterns
 /// read hold the prompt box (a row that starts with `› `) and its `? for shortcuts` footer, and
@@ -170,7 +188,7 @@ impl AgentsService {
     pub(crate) async fn output_event(
         &self,
         snapshot: Snapshot,
-        waiting: bool,
+        waiting: Option<Option<String>>,
     ) -> Result<Option<AgentTask>> {
         let hub = self.hub.clone();
         let result = self
@@ -185,11 +203,11 @@ impl AgentsService {
                         return Ok(Err(()));
                     }
                     let previous = current.state;
-                    let restore_idle = !waiting && current.waiting_from_idle_output();
+                    let restore_idle = waiting.is_none() && current.waiting_from_idle_output();
                     let event = if restore_idle {
                         AgentEvent::IdleDialogDismissed
-                    } else if waiting {
-                        AgentEvent::OutputWaiting
+                    } else if let Some(reason) = waiting {
+                        AgentEvent::OutputWaiting { reason }
                     } else {
                         AgentEvent::OutputResumed
                     };
@@ -310,10 +328,10 @@ impl Watcher {
         if !observation.observe(snapshot.clone(), tail, now) {
             return;
         }
-        let waiting = matches_waiting(patterns, &observation.tail);
+        let waiting = match_waiting_reason(patterns, &observation.tail);
         // Codex and agy report only turns, and a launch that got no instruction has none until
         // the user gives one: a resumed session, and any launch of agy.
-        if !waiting
+        if waiting.is_none()
             && snapshot
                 .binding
                 .as_ref()
@@ -338,7 +356,8 @@ impl Watcher {
                 .await;
             return;
         }
-        if let Ok(Some(task)) = service.output_event(snapshot, waiting).await {
+        let reason = waiting.map(|label| label.map(str::to_owned));
+        if let Ok(Some(task)) = service.output_event(snapshot, reason).await {
             observation.snapshot.task = task;
         }
     }

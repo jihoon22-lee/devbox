@@ -137,7 +137,7 @@ test("selected row uses actual resource/token fields and hides unavailable metri
         projectName="devbox"
         toolName="Claude Code"
         now={60001}
-        stats={{ id: "r", changedFiles: 2, ahead: 1, behind: 3 }}
+        stats={{ id: "r", changedFiles: 2, added: 0, removed: 0, ahead: 1, behind: 3 }}
         resources={{ id: "r", cpuPercent: null, memoryBytes: 1048576 * 64 }}
         onSelect={() => {}}
       />

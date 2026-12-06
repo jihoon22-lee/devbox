@@ -300,7 +300,7 @@ fn idle_dialog_observations_cannot_clear_a_hook_owned_wait_or_start_a_turn() {
             assert!(attention.previous_idle.is_none());
             assert!(
                 f.svc
-                    .output_event(snapshot, false)
+                    .output_event(snapshot, None)
                     .await
                     .expect("stale read")
                     .is_none()

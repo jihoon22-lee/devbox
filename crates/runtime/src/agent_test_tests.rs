@@ -76,6 +76,7 @@ async fn agent_test_rejects_stale_or_reapproved_changed_snapshot_and_command_sub
             f.runs
                 .runs(RunsQuery {
                     project_id: None,
+                    agent_id: None,
                     limit: 100
                 })
                 .await
@@ -84,4 +85,81 @@ async fn agent_test_rejects_stale_or_reapproved_changed_snapshot_and_command_sub
                 .is_empty()
         );
     }
+}
+
+#[tokio::test]
+async fn runs_query_filters_agent_tests_by_agent_id_and_backfills_legacy_worktree() {
+    let f = Fixture::new().await;
+    let seed = |id: &str, kind: RunKind, agent_id: Option<&str>, worktree: Option<&str>| {
+        crate::run_store::StoredRun {
+            source_cwd: None,
+            secret_definition: None,
+            windows: None,
+            schedule: None,
+            run: Run {
+                id: id.into(),
+                project_id: f.project.clone(),
+                def_id: "[agent] test".into(),
+                kind,
+                state: RunState::Exited,
+                exit: None,
+                started_ms: 10,
+                ended_ms: Some(20),
+                restarts: 0,
+                unit: format!("devbox-{id}.service"),
+                ready: false,
+                pid: None,
+                port: None,
+                attempt_id: None,
+                agent_id: agent_id.map(str::to_owned),
+                windows: None,
+            },
+            restart: RestartPolicy::No,
+            start_limit: None,
+            worktree: worktree.map(str::to_owned),
+            start_limit_notified: false,
+        }
+    };
+    let rows = [
+        seed(
+            "r-new",
+            RunKind::AgentTest,
+            Some("agent-1"),
+            Some("agent-1"),
+        ),
+        seed("r-legacy", RunKind::AgentTest, None, Some("agent-1")),
+        seed(
+            "r-other",
+            RunKind::AgentTest,
+            Some("agent-2"),
+            Some("agent-2"),
+        ),
+        seed("r-task", RunKind::Task, None, Some("agent-1")),
+    ];
+    f.db.write(move |tx| {
+        for row in &rows {
+            crate::run_store::put(tx, row)?;
+        }
+        Ok(())
+    })
+    .await
+    .expect("seed runs");
+
+    let filtered = f
+        .runs
+        .runs(RunsQuery {
+            project_id: Some(f.project.clone()),
+            agent_id: Some("agent-1".into()),
+            limit: 100,
+        })
+        .await
+        .expect("filtered runs");
+    let ids: Vec<&str> = filtered.items.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, vec!["r-legacy", "r-new"]);
+    assert!(
+        filtered
+            .items
+            .iter()
+            .all(|r| r.agent_id.as_deref() == Some("agent-1"))
+    );
 }

@@ -143,6 +143,7 @@ async fn dependent_service_waits_for_readiness_then_times_out() {
         !runs
             .runs(RunsQuery {
                 project_id: Some(project),
+                agent_id: None,
                 limit: 100
             })
             .await
@@ -253,6 +254,7 @@ async fn stopped_service_cannot_be_marked_ready_by_an_inflight_checker() {
     let upstream = runs
         .runs(RunsQuery {
             project_id: Some(project.clone()),
+            agent_id: None,
             limit: 100,
         })
         .await
@@ -279,6 +281,7 @@ async fn stopped_service_cannot_be_marked_ready_by_an_inflight_checker() {
     let items = runs
         .runs(RunsQuery {
             project_id: Some(project),
+            agent_id: None,
             limit: 100,
         })
         .await
