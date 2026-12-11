@@ -1,16 +1,24 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import type { Methods } from "../../rpc/gen/rpc";
+import type { Methods, Run } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
-import { useRpcMutation } from "../../rpc/query";
+import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
 import { Button } from "../../ui";
+import { failedRun, liveRun } from "../runs/runPresentation";
 import { agentTaskKeys } from "./AgentData";
 import { AgentStateMark } from "./AgentStateMark";
 import s from "./Agents.module.css";
 import { ConversationRecovery } from "./ConversationRecovery";
 import { type AgentTask, attentionNote, failureLabel } from "./model";
 import { TokenMetrics } from "./TokenMetrics";
+
+function testBadge(run: Run) {
+  if (liveRun(run)) return "테스트 실행 중";
+  if (failedRun(run)) return "테스트 실패";
+  if (run.state === "stopped") return "테스트 중지됨";
+  return "테스트 통과";
+}
 
 const relative = new Intl.RelativeTimeFormat("ko", { numeric: "auto" });
 function age(createdMs: number, now: number) {
@@ -56,6 +64,23 @@ export function AgentRow({
   const resume = useRpcMutation("agents.resume"),
     qc = useQueryClient(),
     pending = useRef(false);
+  const row = useRef<HTMLDivElement>(null);
+  const [onScreen, setOnScreen] = useState(typeof IntersectionObserver === "undefined");
+  const pageVisible = usePageVisible();
+  useEffect(() => {
+    if (!row.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setOnScreen(entry?.isIntersecting ?? false));
+    observer.observe(row.current);
+    return () => observer.disconnect();
+  }, []);
+  const history = useRpcQuery(
+    "runtime.runs",
+    { projectId: task.projectId, agentId: task.id, limit: 1 },
+    {
+      enabled: pageVisible && onScreen,
+    },
+  );
+  const latestTest = history.data?.items[0];
   const canResume =
     task.state !== "closed" &&
     task.state !== "preparing" &&
@@ -83,7 +108,7 @@ export function AgentRow({
       ? failureLabel(task.reason)
       : attentionNote(task);
   return (
-    <div className={s.row} data-selected={selected || undefined} data-state={task.state}>
+    <div ref={row} className={s.row} data-selected={selected || undefined} data-state={task.state}>
       <button
         type="button"
         className={s.open}
@@ -108,10 +133,17 @@ export function AgentRow({
         <span className={s.metrics}>
           {stats && (
             <>
-              <span>변경 {stats.changedFiles}</span>
-              <span>뒤처짐 {stats.behind}</span>
+              {stats.changedFiles > 0 && <span>변경 {stats.changedFiles}</span>}
+              {(stats.added > 0 || stats.removed > 0) && (
+                <span>
+                  +{stats.added} −{stats.removed}
+                </span>
+              )}
+              {stats.ahead > 0 && <span>커밋 {stats.ahead}</span>}
+              {stats.behind > 0 && <span>뒤처짐 {stats.behind}</span>}
             </>
           )}
+          {latestTest && <span>{testBadge(latestTest)}</span>}
           {resources?.cpuPercent != null && <span>CPU {resources.cpuPercent.toFixed(1)}%</span>}
           {resources?.memoryBytes != null && <span>메모리 {(resources.memoryBytes / 1048576).toFixed(0)} MB</span>}
           <TokenMetrics tokens={task.tokens} truncated={task.tokensTruncated} />

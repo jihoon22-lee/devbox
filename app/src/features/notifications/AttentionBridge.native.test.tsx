@@ -260,3 +260,80 @@ test("project and profile cache combinations never leave an empty segment", asyn
     ["pi 승인 요청"],
   );
 });
+
+test("cache-miss agents.attention uses event title/profile/projectId fallback and idle snooze only mutes idle native toasts", async () => {
+  mocks.attention.mockReset();
+  useNotifications.getState().clearIdleSnooze();
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentDataProvider>
+        <Seed projectsCache profilesCache />
+        <AttentionBridge />
+      </AgentDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
+  await act(async () => wire.reply("agents.list", { rev: "1", items: [] }));
+  const sub = wire.sent.find((message) => message.topic === "agents.attention")!;
+  await act(async () =>
+    wire.deliver({
+      type: "event",
+      subId: sub.id,
+      rev: "2",
+      payload: {
+        id: "new-1",
+        state: "waiting",
+        message: "승인 요청",
+        title: "신규 작업",
+        profile: "codex",
+        projectId: "a",
+      },
+    }),
+  );
+  expect(mocks.attention).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      id: "new-1",
+      title: "신규 작업 · 입력 대기",
+      body: "app · Codex — 승인 요청",
+    }),
+  );
+  act(() => useNotifications.getState().snoozeIdle(30 * 60_000));
+  mocks.attention.mockReset();
+  await act(async () =>
+    wire.deliver({
+      type: "event",
+      subId: sub.id,
+      rev: "3",
+      payload: {
+        id: "new-1",
+        state: "idle",
+        message: "다음 지시를 기다립니다",
+        title: "신규 작업",
+        profile: "codex",
+        projectId: "a",
+      },
+    }),
+  );
+  // Idle toast is muted, but notification center history is still updated.
+  expect(mocks.attention).not.toHaveBeenCalled();
+  expect(useNotifications.getState().items[0]?.title).toBe("신규 작업 · 다음 지시 대기");
+  // Waiting state is never muted by idle snooze.
+  await act(async () =>
+    wire.deliver({
+      type: "event",
+      subId: sub.id,
+      rev: "4",
+      payload: {
+        id: "new-1",
+        state: "waiting",
+        message: "다시 승인 요청",
+        title: "신규 작업",
+        profile: "codex",
+        projectId: "a",
+      },
+    }),
+  );
+  expect(mocks.attention).toHaveBeenCalledTimes(1);
+  useNotifications.getState().clearIdleSnooze();
+});

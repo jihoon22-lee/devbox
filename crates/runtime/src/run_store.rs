@@ -30,9 +30,13 @@ pub(crate) struct StoredRun {
 }
 
 fn decode(text: String) -> rusqlite::Result<StoredRun> {
-    serde_json::from_str(&text).map_err(|e| {
+    let mut stored: StoredRun = serde_json::from_str(&text).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-    })
+    })?;
+    if stored.run.kind == crate::RunKind::AgentTest && stored.run.agent_id.is_none() {
+        stored.run.agent_id = stored.worktree.clone();
+    }
+    Ok(stored)
 }
 pub(crate) fn get(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<StoredRun>> {
     tx.query_row("SELECT body FROM runtime_runs WHERE id=?1", [id], |r| {
@@ -43,10 +47,24 @@ pub(crate) fn get(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<Sto
 pub(crate) fn list(
     tx: &Transaction<'_>,
     project: Option<&str>,
+    agent_id: Option<&str>,
     limit: u32,
 ) -> rusqlite::Result<Vec<StoredRun>> {
-    tx.prepare("SELECT body FROM runtime_runs WHERE (?1 IS NULL OR project_id=?1) ORDER BY started_ms DESC,id LIMIT ?2")?
-        .query_map(params![project, limit], |r| decode(r.get(0)?))?
+    // The badge asks for one agent in one project. An optional-OR predicate forces
+    // SQLite to scan and sort every project instead of using runtime_runs_project.
+    let scope = if project.is_some() {
+        "project_id=?1"
+    } else {
+        "?1 IS NULL"
+    };
+    let query = format!(
+        "SELECT body FROM runtime_runs \
+         WHERE {scope} \
+           AND (?2 IS NULL OR (json_extract(body,'$.run.kind')='agentTest' AND COALESCE(json_extract(body,'$.run.agentId'), json_extract(body,'$.worktree'))=?2)) \
+         ORDER BY started_ms DESC,id LIMIT ?3"
+    );
+    tx.prepare(&query)?
+        .query_map(params![project, agent_id, limit], |r| decode(r.get(0)?))?
         .collect()
 }
 pub(crate) fn put(tx: &Transaction<'_>, value: &StoredRun) -> rusqlite::Result<()> {

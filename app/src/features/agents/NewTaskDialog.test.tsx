@@ -306,17 +306,17 @@ test("remembers_the_last_tool_per_project", async () => {
   await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
   expect(wire.request("agents.create").params).toMatchObject({ projectId: "b", profile: "claude" });
   await act(async () => wire.reply("agents.create", task("new", "preparing")));
-  // The tool is remembered for the project it started in, and only for that one.
+  // The tool is remembered for the project it started in and updates the global fallback for future new projects.
   await waitFor(() => expect(localStorage.getItem(profileKey("b"))).toBe("claude"));
   expect(localStorage.getItem(profileKey("a"))).toBe("codex");
-  expect(localStorage.getItem("devbox.lastProfile")).toBeNull();
+  expect(localStorage.getItem("devbox.lastProfile")).toBe("claude");
 });
 
-test("a project without a memory of its own starts from the old global key, which is never written", async () => {
+test("a project without a memory of its own starts from the global fallback and updates it on launch", async () => {
   localStorage.setItem("devbox.lastProfile", "codex");
   const { wire } = await dialog(projects, null);
   expect(tool()).toHaveTextContent("Codex");
-  // Starting with another tool remembers it for this project and leaves the old key as it was.
+  // Starting with another tool remembers it for this project and updates the global fallback.
   await pick("도구", "{Home}");
   expect(tool()).toHaveTextContent("Claude Code");
   await userEvent.type(screen.getByLabelText("제목"), "Old key");
@@ -325,7 +325,7 @@ test("a project without a memory of its own starts from the old global key, whic
   expect(wire.request("agents.create").params).toMatchObject({ projectId: "a", profile: "claude" });
   await act(async () => wire.reply("agents.create", task("new", "preparing")));
   await waitFor(() => expect(localStorage.getItem(profileKey("a"))).toBe("claude"));
-  expect(localStorage.getItem("devbox.lastProfile")).toBe("codex");
+  expect(localStorage.getItem("devbox.lastProfile")).toBe("claude");
 });
 
 test("a project's own memory of a removed tool does not fall back to the old global key", async () => {

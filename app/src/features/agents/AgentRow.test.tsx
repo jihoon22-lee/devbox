@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ProjectWire } from "../projects/test-wire";
+import { runFixture } from "../runs/test-wire";
 import { AgentRow } from "./AgentRow";
 import { AgentStateMark } from "./AgentStateMark";
 import { AgentHeader } from "./detail/AgentHeader";
@@ -137,7 +138,7 @@ test("selected row uses actual resource/token fields and hides unavailable metri
         projectName="devbox"
         toolName="Claude Code"
         now={60001}
-        stats={{ id: "r", changedFiles: 2, ahead: 1, behind: 3 }}
+        stats={{ id: "r", changedFiles: 2, added: 0, removed: 0, ahead: 1, behind: 3 }}
         resources={{ id: "r", cpuPercent: null, memoryBytes: 1048576 * 64 }}
         onSelect={() => {}}
       />
@@ -148,10 +149,10 @@ test("selected row uses actual resource/token fields and hides unavailable metri
   expect(screen.getByText("변경 2")).toBeInTheDocument();
   expect(screen.getByText("뒤처짐 3")).toBeInTheDocument();
   expect(screen.getByText("메모리 64 MB")).toBeInTheDocument();
-  expect(screen.getByText("입력 토큰 10")).toBeInTheDocument();
-  expect(screen.getByText("출력 토큰 20")).toBeInTheDocument();
-  expect(screen.getByText("캐시 읽기 토큰 30")).toBeInTheDocument();
-  expect(screen.getByText("캐시 쓰기 토큰 40")).toBeInTheDocument();
+  expect(screen.getByText("입력 10")).toBeInTheDocument();
+  expect(screen.getByText("출력 20")).toBeInTheDocument();
+  expect(screen.getByText("캐시 읽기 30")).toBeInTheDocument();
+  expect(screen.getByText("캐시 쓰기 40")).toBeInTheDocument();
   expect(screen.getByText("토큰 기록 일부")).toBeInTheDocument();
   expect(screen.queryByText("토큰 100 (일부)")).toBeNull();
   expect(screen.queryByText(/CPU/)).toBeNull();
@@ -231,10 +232,10 @@ test.each(["codex", "removed-profile"])(
       </RpcProvider>,
     );
     await waitFor(() => expect(wire.client.state).toBe("ready"));
-    expect(screen.getByText("입력 토큰 9")).toBeInTheDocument();
-    expect(screen.getByText("출력 토큰 3")).toBeInTheDocument();
-    expect(screen.getByText("캐시 읽기 토큰 4")).toBeInTheDocument();
-    expect(screen.getByText("캐시 쓰기 토큰 0")).toBeInTheDocument();
+    expect(screen.getByText("입력 9")).toBeInTheDocument();
+    expect(screen.getByText("출력 3")).toBeInTheDocument();
+    expect(screen.getByText("캐시 읽기 4")).toBeInTheDocument();
+    expect(screen.getByText("캐시 쓰기 0")).toBeInTheDocument();
     expect(screen.queryByText("토큰 16")).toBeNull();
     expect(screen.queryByText("토큰 기록 일부")).toBeNull();
   },
@@ -256,4 +257,57 @@ test("unknown token usage stays hidden even when the record is truncated", async
   );
   await waitFor(() => expect(wire.client.state).toBe("ready"));
   expect(screen.queryByText(/토큰/)).toBeNull();
+});
+
+test("row renders diff counts and fetches its own latest test only when visible", async ({ onTestFinished }) => {
+  let reportVisibility: (entries: { isIntersecting: boolean }[]) => void = () => {};
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: typeof reportVisibility) {
+        reportVisibility = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentRow
+        task={task("m")}
+        selected={false}
+        projectName="devbox"
+        toolName="Claude Code"
+        now={1000}
+        stats={{ id: "m", changedFiles: 3, added: 18, removed: 4, ahead: 2, behind: 0 }}
+        onSelect={() => {}}
+      />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  expect(wire.requests("runtime.runs")).toHaveLength(0);
+  act(() => reportVisibility([{ isIntersecting: true }]));
+  await waitFor(() => expect(wire.requests("runtime.runs")).toHaveLength(1));
+  expect(wire.request("runtime.runs").params).toEqual({ projectId: "a", agentId: "m", limit: 1 });
+  act(() =>
+    wire.reply("runtime.runs", {
+      rev: "1",
+      items: [
+        {
+          ...runFixture,
+          kind: "agentTest",
+          agentId: "m",
+          state: "exited",
+          exit: { attemptId: "att-1", code: 0, endedMs: 2000, by: "wrapper" },
+        },
+      ],
+    }),
+  );
+  expect(await screen.findByText("테스트 통과")).toBeInTheDocument();
+  expect(screen.getByText("+18 −4")).toBeInTheDocument();
+  expect(screen.getByText("커밋 2")).toBeInTheDocument();
 });

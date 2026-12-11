@@ -39,7 +39,7 @@ test("open project cards refresh live counts and stop polling when closed", asyn
   await waitFor(() => expect(wire.requests("projects.summary")).toHaveLength(2), { timeout: 3000 });
   await act(async () => wire.reply("projects.summary", summary(1, 1)));
   expect(await screen.findByText("터미널 1개")).toBeInTheDocument();
-  expect(screen.getByText("에이전트 1 · 입력 대기 1")).toBeInTheDocument();
+  expect(screen.getByText("에이전트 1 · 확인 필요 1")).toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "프로젝트" })).not.toBeInTheDocument());
   const count = wire.requests("projects.summary").length;

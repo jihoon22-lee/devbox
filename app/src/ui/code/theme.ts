@@ -20,11 +20,11 @@ export const codeTheme = [
       backgroundColor: "var(--term-selection)",
     },
     ".cm-gutters": {
-      color: "var(--fg-subtle)",
+      color: "var(--fg-muted)",
       backgroundColor: "var(--term-bg)",
       borderColor: "var(--border)",
     },
-    ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--bg-3)" },
+    ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--editor-active-line)" },
     ".cm-selectionMatch": { backgroundColor: "var(--selection)" },
     ".cm-searchMatch": { backgroundColor: "var(--selection)", outline: "1px solid var(--warn)" },
     ".cm-searchMatch.cm-searchMatch-selected": { outline: "1px solid var(--accent)" },
@@ -58,7 +58,7 @@ export const codeTheme = [
       { tag: tags.link, color: "var(--term-cyan)", textDecoration: "underline" },
       { tag: tags.emphasis, fontStyle: "italic" },
       { tag: tags.strong, fontWeight: "bold" },
-      { tag: tags.invalid, color: "var(--danger)", textDecoration: "underline" },
+      { tag: tags.invalid, color: "var(--term-red)", textDecoration: "underline" },
     ]),
   ),
 ];

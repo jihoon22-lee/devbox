@@ -27,6 +27,7 @@ fn recorded(project: &str, index: u64, def: &str, state: RunState) -> StoredRun 
             pid: Some(index as u32 + 10),
             port: None,
             attempt_id: None,
+            agent_id: None,
             windows: None,
         },
         restart: RestartPolicy::No,
@@ -285,6 +286,7 @@ async fn orphaned_api(f: &Fixture) -> StoredRun {
     f.runs.save_run(&run).await.expect("started api");
     f.runs
         .undefine(UndefineRun {
+            expected: None,
             project_id: f.project.clone(),
             id: "api".into(),
         })

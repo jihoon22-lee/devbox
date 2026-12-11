@@ -9,7 +9,15 @@ export interface LogLocation {
   column?: number;
   source: LogSource;
 }
-export function LogBody({ line, onOpenLocation }: { line: LogLine; onOpenLocation?: (location: LogLocation) => void }) {
+export function LogBody({
+  line,
+  colors = true,
+  onOpenLocation,
+}: {
+  line: LogLine;
+  colors?: boolean;
+  onOpenLocation?: (location: LogLocation) => void;
+}) {
   // A single unusually long line must not create millions of DOM nodes.
   const spans = ansiToSpans(line.text.slice(0, 32_768));
   const plain = spans.map((span) => span.text).join("");
@@ -26,7 +34,12 @@ export function LogBody({ line, onOpenLocation }: { line: LogLine; onOpenLocatio
       const to = Math.min(end, spanEnd);
       if (to > from) {
         parts.push(
-          <span key={from} style={span.style}>
+          <span
+            key={from}
+            style={
+              colors ? span.style : { fontWeight: span.style.fontWeight, textDecoration: span.style.textDecoration }
+            }
+          >
             {span.text.slice(from - spanStart, to - spanStart)}
           </span>,
         );
@@ -73,11 +86,12 @@ export function LogBody({ line, onOpenLocation }: { line: LogLine; onOpenLocatio
   content.push(...styled(start, plain.length));
   return (
     <div className={s.row} title={sourceKey(line.src)}>
-      <time className={s.time} dateTime={line.ts}>
+      <time className={s.time} dateTime={line.ts} title={line.ts}>
         {line.ts
           .replace("T", " ")
           .replace(/(?:\.\d+)?Z$/, "")
           .slice(0, 19)}
+        {line.ts.endsWith("Z") ? " UTC" : line.ts.match(/[+-]\d{2}:\d{2}$/)?.[0]}
       </time>
       <span className={s.stream}>{line.stream}</span>
       <span className={s.body}>

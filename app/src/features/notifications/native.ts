@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { runNavigationState } from "../runs/search";
+import { useNotifications } from "./store";
 
 interface Attention {
   id: string;
@@ -70,8 +71,12 @@ export function subscribeNativeNavigation(navigate: (target: NativeNavigation) =
     pending = pending
       .then(async () => {
         if (cancelled || value.sequence < newest) return;
+        const activatedAtMs = Date.now();
         const { sequence: _sequence, ...target } = value;
         await navigate(target.to === "/runs" ? { ...target, state: runNavigationState() } : target);
+        if (!cancelled && target.to === "/agents" && target.search.id) {
+          useNotifications.getState().markReadIfUnchanged(`agent:${target.search.id}`, activatedAtMs);
+        }
         if (!cancelled) await invoke("acknowledge_navigation", { sequence: value.sequence });
       })
       .catch(report);

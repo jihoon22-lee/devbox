@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { EmptyState, useToasts } from "../../ui";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
+import { usePopoutTitle } from "../terminal/usePopoutTitle";
 import { noteCloseHandler } from "./closeNoteWindow";
 import { NoteView } from "./NoteView";
 import { noteKey, VAULT } from "./notePaths";
@@ -14,6 +15,8 @@ export function PopoutNote() {
   const navigate = useNavigate();
   const host = useRef<HTMLDivElement>(null);
   const path = key && /\.md$/i.test(key) ? key : undefined;
+  const noteName = path?.split("/").pop()?.replace(/\.md$/i, "");
+  usePopoutTitle(noteName || "노트");
   const closing = useDocuments((state) => state.windowClosing);
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;

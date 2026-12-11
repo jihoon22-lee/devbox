@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { Banner } from "./Banner";
 import { ToastHost, useToasts } from "./Toast";
 
 beforeEach(() => {
@@ -58,4 +59,19 @@ test("latest undo skips ordinary toast; eviction and dismiss clear timers", () =
   expect(first).not.toHaveBeenCalled();
   useToasts.getState().items.forEach((t) => store.dismiss(t.id));
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test("warning and error notices have distinct shapes and accessible names", () => {
+  const view = render(
+    <>
+      <Banner tone="warn">저장 공간이 부족합니다</Banner>
+      <ToastHost />
+    </>,
+  );
+  act(() => useToasts.getState().push({ tone: "danger", title: "저장 실패" }));
+  const warning = screen.getByRole("img", { name: "주의" });
+  const error = screen.getByRole("img", { name: "오류" });
+  expect(warning.querySelector("path")?.getAttribute("d")).not.toEqual(error.querySelector("path")?.getAttribute("d"));
+  view.rerender(<Banner tone="info">완료를 기다립니다</Banner>);
+  expect(screen.getByRole("img", { name: "안내" })).toBeVisible();
 });

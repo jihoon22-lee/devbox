@@ -47,11 +47,15 @@ export function FirstRun({
         </>
       }
     >
-      <p>트레이에서 실행되는 동안 devbox는 WSL 연결을 유지하여 작업이 유휴 상태에서도 계속 실행되도록 합니다.</p>
-      <p>
-        앱을 완전히 종료하면 WSL의 instanceIdleTimeout 설정에 따라 약 15초 뒤 배포판과 작업이 멈출 수 있습니다. 계속
-        실행하려면 이 값을 -1로 설정할 수 있습니다.
-      </p>
+      <p>devbox가 트레이에서 실행되는 동안에는 입력이 없어도 WSL 연결과 작업이 유지됩니다.</p>
+      <p>앱을 완전히 종료하고 다른 WSL 연결도 없으면 기본 설정에서 약 15초 뒤 배포판과 작업이 멈출 수 있습니다.</p>
+      <details>
+        <summary>앱 종료 후에도 WSL 작업 유지하기</summary>
+        <p>
+          Windows 사용자 폴더의 <code>%UserProfile%\.wslconfig</code> 파일에서 <code>[general]</code> 절의{" "}
+          <code>instanceIdleTimeout</code>을 <code>-1</code>로 설정하면 유휴 상태의 배포판을 계속 실행할 수 있습니다.
+        </p>
+      </details>
       <label>
         <input
           type="checkbox"

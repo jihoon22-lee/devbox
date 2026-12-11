@@ -444,7 +444,7 @@ fn claude_session_start_while_waiting_keeps_waiting() {
                 task: f.task().await,
                 binding: Some(f.binding().await),
             };
-            f.svc.output_event(seen, true).await.expect("watched");
+            f.svc.output_event(seen, Some(None)).await.expect("watched");
             let waiting = f.task().await;
             assert_eq!(waiting.state, AgentState::Waiting);
             assert_eq!(

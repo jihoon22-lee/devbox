@@ -12,6 +12,7 @@ import { SessionList } from "./SessionList";
 import {
   closePane,
   EMPTY_LAYOUT,
+  moveToSplit,
   openTab,
   projectKey,
   prune,
@@ -144,6 +145,12 @@ export function TerminalPage() {
     focusState.focus(project, id);
     setFocusRequest((current) => ({ session: id, version: (current?.version ?? 0) + 1 }));
   };
+  const onMoveToSplit = (id: string, dir: "row" | "column") => {
+    if (!focused || focused === id) return;
+    update(project, (current) => moveToSplit(current, id, focused, dir));
+    focusState.focus(project, id);
+    setFocusRequest((current) => ({ session: id, version: (current?.version ?? 0) + 1 }));
+  };
   return (
     <SectionLayout
       list={
@@ -153,9 +160,11 @@ export function TerminalPage() {
           loading={!sessions.data && !sessions.isError}
           failed={sessions.isError}
           disabled={creating}
+          focusedSession={focused}
           onRetry={() => void sessions.refetch()}
           onOpen={onOpen}
           onNew={(command, zellij) => newSession("tab", command, zellij)}
+          onMoveToSplit={onMoveToSplit}
           onEnded={(id) => update(project, (current) => closePane(current, id))}
         />
       }

@@ -43,7 +43,7 @@ test("start_with_stale_trust_shows_preview_then_retries_once with visible contro
   wire.trust = "approval_required";
   show(wire);
   const start = await screen.findByRole("button", { name: "web 시작" });
-  expect(screen.getByText("설정이 바뀌어 다음 시작에 재승인 필요")).toBeVisible();
+  expect(screen.getByText("실행 전 승인 필요")).toBeVisible();
   await userEvent.click(start);
   await waitFor(() => expect(wire.requests("runtime.start")).toHaveLength(1));
   act(() => wire.reject("runtime.start", "projects.trust_required"));
@@ -169,7 +169,7 @@ test("this PC only start ignores stale project trust without showing extra appro
   act(() => wire.reply("runtime.start", runFixture));
   expect(await screen.findByText("PID 111")).toBeVisible();
   expect(wire.requests("projects.trust_preview")).toHaveLength(0);
-  expect(screen.queryByText("설정이 바뀌어 다음 시작에 재승인 필요")).not.toBeInTheDocument();
+  expect(screen.queryByText("실행 전 승인 필요")).not.toBeInTheDocument();
 });
 test("stop undo survives leaving the runs page and stopped containers cannot be stopped again", async () => {
   const wire = new RunWire();
@@ -239,4 +239,82 @@ test("정의 id가 같은 두 정의 없는 실행은 PID로 구분된다", asyn
   await userEvent.click(within(table).getByRole("button", { name: "api PID 333 중지" }));
   await waitFor(() => expect(wire.requests("runtime.stop")).toHaveLength(1));
   expect(wire.request("runtime.stop").params).toEqual({ runId: "orphan-worktree" });
+});
+
+test("definition delete blocks live services, explains source/dependents/shadowing, and calls runtime.undefine", async () => {
+  const wire = new RunWire();
+  show(wire);
+  await userEvent.click(await screen.findByRole("button", { name: "web 더 보기" }));
+  expect(screen.getByRole("menuitem", { name: "삭제" })).toHaveAttribute("data-disabled");
+  wire.runs = [];
+  wire.defs = [
+    { ...serviceDefinition, source: "projectFile" },
+    {
+      source: "thisPc",
+      def: {
+        kind: "task",
+        id: "check",
+        command: "pnpm check",
+        cwd: ".",
+        env: {},
+        target: "linux",
+        dependsOn: ["web"],
+        worktree: null,
+        secrets: [],
+      },
+    },
+  ];
+  wire.shadowed = [{ ...serviceDefinition, source: "thisPc" }];
+  act(() => wire.changed("2"));
+  const del = await screen.findByRole("menuitem", { name: "삭제" });
+  await waitFor(() => expect(del).not.toHaveAttribute("data-disabled"));
+  await userEvent.click(del);
+  const dialog = await screen.findByRole("dialog", { name: "서비스 정의 삭제" });
+  expect(dialog).toHaveTextContent(".devbox/devbox.toml");
+  expect(dialog).toHaveTextContent("참조 중인 항목: check");
+  expect(dialog).toHaveTextContent("가려져 있던 이 PC 정의가 다시 적용됩니다");
+  expect(dialog).toHaveTextContent("기존 실행 로그와 이미 실행 중인 프로세스는 유지됩니다");
+  await userEvent.click(within(dialog).getByRole("button", { name: "삭제" }));
+  await waitFor(() => expect(wire.requests("runtime.undefine")).toHaveLength(1));
+  expect(wire.request("runtime.undefine").params).toEqual({ projectId: "p", id: "web", expected: wire.defs[0] });
+  act(() => wire.reply("runtime.undefine", { rev: "3" }));
+  expect(await screen.findByText("web 정의 삭제됨")).toBeVisible();
+});
+
+test("a rejected stale deletion refreshes the definitions and requires a new confirmation", async () => {
+  const wire = new RunWire();
+  wire.runs = [];
+  wire.defs = [{ ...serviceDefinition, source: "projectFile" }];
+  show(wire);
+  await userEvent.click(await screen.findByRole("button", { name: "web 더 보기" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "삭제" }));
+  const dialog = await screen.findByRole("dialog", { name: "서비스 정의 삭제" });
+  await userEvent.click(within(dialog).getByRole("button", { name: "삭제" }));
+  await waitFor(() => expect(wire.requests("runtime.undefine")).toHaveLength(1));
+  wire.defs = [{ ...serviceDefinition, source: "thisPc" }];
+  wire.rev = "3";
+  act(() =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("runtime.undefine").id,
+      error: { code: "runtime.definition_changed" },
+    }),
+  );
+  expect(await screen.findByText(/삭제하려던 실행 정의가 바뀌었습니다/)).toBeVisible();
+  expect(wire.requests("runtime.undefine")).toHaveLength(1);
+  await userEvent.click(await screen.findByRole("button", { name: "web 더 보기" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "삭제" }));
+  expect(await screen.findByRole("dialog")).toHaveTextContent("이 PC 저장소에서");
+});
+
+test("selecting an unstarted definition names the empty history and keeps its primary start action", async () => {
+  const wire = new RunWire();
+  wire.runs = [];
+  show(wire);
+  const log = await screen.findByRole("button", { name: "web 로그" });
+  await userEvent.click(log);
+  expect(log).toHaveAttribute("aria-pressed", "true");
+  expect(await screen.findByText("web 실행 기록이 없습니다")).toBeVisible();
+  expect(screen.getByRole("button", { name: "web 시작" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "web 중지" })).not.toBeInTheDocument();
 });

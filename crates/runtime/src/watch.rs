@@ -79,6 +79,13 @@ struct Watching {
     failed: BTreeSet<PathBuf>,
 }
 
+pub(crate) enum ConfigObservation {
+    // A list can finish before the background watcher takes its first snapshot.
+    Listed(String),
+    ReadersDiffer,
+    Observed(String),
+}
+
 pub(crate) fn fingerprint(digest: &str, trust: &TrustPreviewStatus) -> String {
     let status = match trust {
         TrustPreviewStatus::NotRequired => "none",
@@ -89,6 +96,29 @@ pub(crate) fn fingerprint(digest: &str, trust: &TrustPreviewStatus) -> String {
 }
 
 impl RuntimeService {
+    pub(crate) async fn observe_list(
+        &self,
+        project: &str,
+        digest: &str,
+        trust: &TrustPreviewStatus,
+    ) {
+        use std::collections::hash_map::Entry;
+        let snapshot = fingerprint(digest, trust);
+        match self.observation.lock().await.entry(project.to_owned()) {
+            Entry::Vacant(entry) => {
+                entry.insert(ConfigObservation::Listed(snapshot));
+            }
+            Entry::Occupied(mut entry) => {
+                if let ConfigObservation::Listed(first) | ConfigObservation::Observed(first) =
+                    entry.get()
+                    && *first != snapshot
+                {
+                    entry.insert(ConfigObservation::ReadersDiffer);
+                }
+            }
+        }
+    }
+
     pub async fn initialize(self: &Arc<Self>) -> R<()> {
         self.initialize_with(create_watcher, WATCHER_RETRY).await
     }
@@ -318,14 +348,17 @@ impl RuntimeService {
                 Ok(state) => fingerprint(&state.digest, &state.trust),
                 Err(error) => format!("invalid:{error:?}"),
             };
-            let previous = self
-                .observation
-                .lock()
-                .await
-                .insert(project.id.clone(), fingerprint.clone());
-            // Only initialize establishes a silent baseline. A project discovered
-            // after startup may already have been listed before its watch attached.
-            if publish && previous.is_none_or(|prior| prior != fingerprint) {
+            let previous = self.observation.lock().await.insert(
+                project.id.clone(),
+                ConfigObservation::Observed(fingerprint.clone()),
+            );
+            let changed = match previous {
+                Some(ConfigObservation::Observed(prior)) => prior != fingerprint,
+                Some(ConfigObservation::Listed(prior)) => publish || prior != fingerprint,
+                Some(ConfigObservation::ReadersDiffer) => true,
+                None => publish,
+            };
+            if changed {
                 let (_, rev) = self
                     .db
                     .write(|_| Ok(()))

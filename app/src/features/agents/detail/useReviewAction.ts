@@ -27,6 +27,11 @@ type Snapshot = { intent: Intent; changes?: Changes; check?: Check };
  */
 const closesTask = (body: string) =>
   `${body}\n확인하면 먼저 이 에이전트 도구를 멈춥니다. 성공하면 작업을 닫고, 자동 정리가 켜져 있으면 작업 폴더와 로컬 브랜치도 지웁니다. 닫힌 작업에는 이어서 지시할 수 없습니다.`;
+const mergeMethod: Record<MergeKind, string> = {
+  merge: "커밋 기록 유지",
+  squash: "커밋 하나로 합치기",
+  rebase: "기준 위로 커밋 옮기기",
+};
 export function useReviewAction(task: AgentTask, onConflict: (files: string[]) => void) {
   const trust = useProjectTrust(`${task.id}:${task.projectId}:${task.state}`);
   const changes = useRpcQuery("agents.changes", { id: task.id }, { enabled: false });
@@ -233,7 +238,9 @@ export function useReviewAction(task: AgentTask, onConflict: (files: string[]) =
         : "작업 폴더와 브랜치 삭제"
       : snapshot?.intent.kind === "pr"
         ? "PR 만들기"
-        : `${snapshot?.changes?.base ?? task.baseBranch}에 병합`;
+        : snapshot?.intent.kind === "merge"
+          ? `${snapshot.changes?.base ?? task.baseBranch}에 병합 · ${mergeMethod[snapshot.intent.strategy]}`
+          : "병합";
   const body =
     snapshot?.intent.kind === "discard"
       ? inline

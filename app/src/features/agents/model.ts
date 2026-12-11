@@ -2,7 +2,7 @@ import type { Methods } from "../../rpc/gen/rpc";
 export type AgentTask = Methods["agents.get"]["result"];
 export type ToolProfile = Methods["agents.profiles"]["result"]["items"][number];
 const GROUPS = [
-  { key: "attention", label: "입력 대기", states: ["waiting", "idle"], oldestFirst: true },
+  { key: "attention", label: "입력·지시 대기", states: ["waiting", "idle"], oldestFirst: true },
   { key: "failed", label: "실패", states: ["failed"], oldestFirst: false },
   { key: "review", label: "검토 대기", states: ["review"], oldestFirst: false },
   { key: "running", label: "실행 중", states: ["running"], oldestFirst: false },
@@ -16,8 +16,37 @@ export function groupByUrgency(tasks: AgentTask[], nowMs: number) {
     items: tasks
       .filter((t) => (g.states as readonly string[]).includes(t.state))
       .filter((t) => t.state !== "closed" || nowMs - (t.closedMs ?? t.updatedMs) < 24 * 3600_000)
-      .sort((a, b) => (g.oldestFirst ? 1 : -1) * (a.updatedMs - b.updatedMs) || a.id.localeCompare(b.id)),
+      .sort(
+        (a, b) =>
+          (g.key === "attention" ? (a.state === "waiting" ? 0 : 1) - (b.state === "waiting" ? 0 : 1) : 0) ||
+          (g.oldestFirst ? 1 : -1) * (a.updatedMs - b.updatedMs) ||
+          a.id.localeCompare(b.id),
+      ),
   })).filter((g) => g.items.length > 0);
+}
+export type AgentStateFilter = "all" | "attention" | "running" | "review" | "failed" | "closed";
+export interface AgentFilter {
+  currentProjectOnly: boolean;
+  profile: string;
+  state: AgentStateFilter;
+}
+export const DEFAULT_AGENT_FILTER: AgentFilter = {
+  currentProjectOnly: false,
+  profile: "",
+  state: "all",
+};
+export function isAgentFilterActive(filter: AgentFilter, currentProjectId: string | null | undefined) {
+  return (filter.currentProjectOnly && Boolean(currentProjectId)) || filter.profile !== "" || filter.state !== "all";
+}
+export function filterTasks(tasks: AgentTask[], filter: AgentFilter, currentProjectId: string | null | undefined) {
+  return tasks.filter((task) => {
+    if (filter.currentProjectOnly && currentProjectId && task.projectId !== currentProjectId) return false;
+    if (filter.profile && task.profile !== filter.profile) return false;
+    if (filter.state === "attention") return task.state === "waiting" || task.state === "idle";
+    if (filter.state === "running") return task.state === "running" || task.state === "preparing";
+    if (filter.state !== "all" && task.state !== filter.state) return false;
+    return true;
+  });
 }
 export function nextWaiting(groups: ReturnType<typeof groupByUrgency>, current?: string): string | undefined {
   const items = groups.find((g) => g.key === "attention")?.items ?? [];

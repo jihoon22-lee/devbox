@@ -29,11 +29,14 @@ pub(crate) fn announce(hub: &Hub, task: &AgentTask, rev: u64) {
                 .as_ref()
                 .map(|a| a.message.clone())
                 .unwrap_or_default(),
+            title: Some(task.title.clone()),
+            profile: Some(task.profile.clone()),
+            project_id: Some(task.project_id.clone()),
         },
     );
 }
 pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bool {
-    if matches!(event, AgentEvent::OutputWaiting)
+    if matches!(event, AgentEvent::OutputWaiting { .. })
         && !matches!(t.state, AgentState::Running | AgentState::Idle)
     {
         return false;
@@ -106,9 +109,13 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
                 message.as_deref().unwrap_or("다음 지시를 기다립니다"),
             ))
         }
-        AgentEvent::OutputWaiting if t.state == AgentState::Waiting => {
-            Some("입력을 기다립니다".into())
-        }
+        AgentEvent::OutputWaiting { reason } if t.state == AgentState::Waiting => Some(
+            reason
+                .as_deref()
+                .map(crate::limits::attention_message)
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| "입력을 기다립니다".into()),
+        ),
         // The notice says what happened; the other failures show their reason's code.
         AgentEvent::SessionMismatch if t.state == AgentState::Failed => {
             Some("도구가 이 작업의 대화가 아닌 다른 대화를 열었습니다".into())
@@ -132,7 +139,7 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
                 .unwrap_or_else(|| "다음 지시를 기다립니다".into())
         });
         let kind = match t.state {
-            AgentState::Waiting if matches!(event, AgentEvent::OutputWaiting) => "output",
+            AgentState::Waiting if matches!(event, AgentEvent::OutputWaiting { .. }) => "output",
             AgentState::Waiting => "input",
             AgentState::Idle => "idle",
             _ => "failed",
@@ -146,7 +153,7 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
         }
         if transitioned || attention_changed {
             let previous_idle = (previous_state == AgentState::Idle
-                && matches!(event, AgentEvent::OutputWaiting))
+                && matches!(event, AgentEvent::OutputWaiting { .. }))
             .then(|| match t.attention.take() {
                 Some(a) => PreviousIdleAttention::Notice {
                     message: a.message,

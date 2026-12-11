@@ -140,31 +140,44 @@ test("grid-tile-focus-ring-shows-on-all-four-edges", async ({ page, stack }) => 
   await page.keyboard.press("Tab");
   await expect(tile).toBeFocused();
   expect(await tile.evaluate((node) => node.matches(":focus-visible")), "keyboard focus").toBe(true);
-  const accent = await page.evaluate(() => {
-    const probe = document.createElement("span");
-    probe.style.color = "var(--accent)";
-    document.body.append(probe);
-    const [r, g, b] = (getComputedStyle(probe).color.match(/[\d.]+/g) ?? []).map(Number);
-    probe.remove();
-    return [r, g, b, 1] as Rgba;
-  });
-  // The 2 px ring lies just inside the tile. Each edge is read away from the rounded corners, and the
-  // sides once beside the 46 px caption and once beside the terminal.
-  const ring = await pixelsOf(page, tile);
-  const [w, h] = [ring.width, ring.height];
-  const edges: Record<string, [number, number][]> = {
-    "top edge, over the caption": [0, 1, 2].map((d) => [Math.round(w / 2), d]),
-    "bottom edge": [1, 2, 3].map((d) => [Math.round(w / 2), h - d]),
-    "left edge beside the caption": [0, 1, 2].map((d) => [d, 20]),
-    "right edge beside the caption": [1, 2, 3].map((d) => [w - d, 20]),
-    "left edge beside the terminal": [0, 1, 2].map((d) => [d, Math.round(h * 0.7)]),
-    "right edge beside the terminal": [1, 2, 3].map((d) => [w - d, Math.round(h * 0.7)]),
-  };
-  for (const [edge, points] of Object.entries(edges))
-    expect(
-      points.some(([x, y]) => near(ring.at(x, y), accent, 40)),
-      `${edge}: ${points.map(([x, y]) => ring.at(x, y).slice(0, 3).join(",")).join(" | ")}`,
-    ).toBe(true);
+  // The button's caption takes its natural height. Its hit area and focus layer cover the whole card.
+  const card = tile.locator("..");
+  expect(
+    await tile.evaluate((button) => {
+      const bounds = button.parentElement!.getBoundingClientRect();
+      const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height * 0.75);
+      return button.contains(hit);
+    }),
+    "the terminal part also opens this tile",
+  ).toBe(true);
+  for (const forcedColors of ["none", "active"] as const) {
+    await page.emulateMedia({ forcedColors });
+    const focusColor = await page.evaluate((forced) => {
+      const probe = document.createElement("span");
+      probe.style.color = forced ? "CanvasText" : "var(--accent)";
+      document.body.append(probe);
+      const [r, g, b] = (getComputedStyle(probe).color.match(/[\d.]+/g) ?? []).map(Number);
+      probe.remove();
+      return [r, g, b, 1] as Rgba;
+    }, forcedColors === "active");
+    // The 2 px ring lies just inside the tile. Each edge is read away from the rounded corners, and the
+    // sides once beside the caption and once beside the terminal.
+    const ring = await pixelsOf(page, card);
+    const [w, h] = [ring.width, ring.height];
+    const edges: Record<string, [number, number][]> = {
+      "top edge, over the caption": [0, 1, 2].map((d) => [Math.round(w / 2), d]),
+      "bottom edge": [1, 2, 3].map((d) => [Math.round(w / 2), h - d]),
+      "left edge beside the caption": [0, 1, 2].map((d) => [d, 20]),
+      "right edge beside the caption": [1, 2, 3].map((d) => [w - d, 20]),
+      "left edge beside the terminal": [0, 1, 2].map((d) => [d, Math.round(h * 0.7)]),
+      "right edge beside the terminal": [1, 2, 3].map((d) => [w - d, Math.round(h * 0.7)]),
+    };
+    for (const [edge, points] of Object.entries(edges))
+      expect(
+        points.some(([x, y]) => near(ring.at(x, y), focusColor, 40)),
+        `${forcedColors} ${edge}: ${points.map(([x, y]) => ring.at(x, y).slice(0, 3).join(",")).join(" | ")}`,
+      ).toBe(true);
+  }
 });
 
 test("status-bar-keeps-the-daemon-version-whole-at-640-css-px", async ({ page, stack }) => {

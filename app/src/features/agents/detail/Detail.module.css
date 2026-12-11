@@ -28,6 +28,7 @@
 .heading > button {
   flex: none;
 }
+.identity,
 .metrics,
 .actions {
   display: flex;
@@ -35,7 +36,18 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+.identity > span:not(:first-child) {
+  border-inline-start: 1px solid var(--border-strong);
+  padding-inline-start: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.identity,
+.heading {
+  flex-wrap: wrap;
+}
 .metrics {
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
   color: var(--fg-muted);
 }
 .actions {
@@ -114,6 +126,13 @@
   overflow: auto;
   padding: 8px;
 }
+.patchActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
 .commits,
 .instructions ol {
   list-style: none;
@@ -166,6 +185,24 @@
   min-height: 100%;
   padding: 8px;
 }
+.runHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.runHeader p {
+  margin: 0;
+}
+.runSelect {
+  height: var(--control-sm);
+  padding: 0 var(--space-2);
+  color: var(--fg);
+  background: var(--bg-0);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+}
 .runLogs {
   flex: 1;
   min-height: 320px;
@@ -183,4 +220,21 @@
     outline: 2px solid CanvasText;
     outline-offset: -2px;
   }
+}
+
+.changeSummary {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.quoteHint {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+.actions button {
+  white-space: normal;
+  height: auto;
+  min-height: var(--control-md);
+  word-break: keep-all;
 }

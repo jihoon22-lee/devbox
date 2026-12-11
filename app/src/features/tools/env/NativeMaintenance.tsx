@@ -61,6 +61,7 @@ export function useWslMaintenance() {
     request: (next: Action) => setAction(next),
     dialog: (
       <ConfirmDialog
+        tone={action === "redeploy_wsl" ? "primary" : "danger"}
         open={action !== null}
         title={action ? ACTIONS[action].title : "설치 관리"}
         body={action ? ACTIONS[action].body : ""}

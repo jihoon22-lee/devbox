@@ -12,6 +12,7 @@ import { useNotifications } from "./store";
 afterEach(() => {
   cleanup();
   useNotifications.getState().clear();
+  useNotifications.getState().clearIdleSnooze();
 });
 function setup() {
   const router = buildRouter(
@@ -106,4 +107,22 @@ test("an existing generic exit notice shows the current diagnosis for the same t
   expect(screen.getByRole("dialog")).toHaveTextContent(
     "현재 작업 · 이 작업에서 재개할 Claude Code 대화 기록을 찾지 못했습니다.",
   );
+});
+
+test("notification center toggles 30-minute idle snooze and markReadIfUnchanged guards newer items", async () => {
+  setup();
+  await userEvent.click(await screen.findByRole("button", { name: "알림 0개" }));
+  await userEvent.click(await screen.findByRole("button", { name: "다음 지시 대기 알림 30분 끄기" }));
+  expect(useNotifications.getState().idleSnoozeUntilMs).toBeGreaterThan(Date.now());
+  await userEvent.click(await screen.findByRole("button", { name: /다음 지시 대기 알림 다시 켜기/ }));
+  expect(useNotifications.getState().idleSnoozeUntilMs).toBe(0);
+  // Timestamp guard prevents native activation from clearing a newer attention notice.
+  act(() => {
+    useNotifications.getState().push({ key: "agent:x", id: "x", kind: "agent", title: "작업 X", body: "older" });
+  });
+  const firstAt = useNotifications.getState().items[0]!.atMs;
+  act(() => useNotifications.getState().markReadIfUnchanged("agent:x", firstAt - 1));
+  expect(useNotifications.getState().unread).toBe(1);
+  act(() => useNotifications.getState().markReadIfUnchanged("agent:x", firstAt));
+  expect(useNotifications.getState().unread).toBe(0);
 });

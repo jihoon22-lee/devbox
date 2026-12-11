@@ -3,7 +3,7 @@
 //! closed that day, failed runs/schedules and total recorded activity time.
 use super::state::Services;
 use chrono::{DateTime, NaiveDate, TimeZone};
-use devbox_agents::state::CloseHow;
+use devbox_agents::state::{AgentState, CloseHow};
 use devbox_notes::{InsertSummary, NotesError, SummaryInserted};
 use devbox_protocol::Fail;
 use devbox_runtime::RunKind;
@@ -69,6 +69,14 @@ pub(super) struct ClosedTask {
     pub closed_ms: i64,
 }
 #[derive(Debug, Clone)]
+pub(super) struct OpenTask {
+    pub title: String,
+    pub state: AgentState,
+    pub project: String,
+    pub branch: Option<String>,
+    pub updated_ms: i64,
+}
+#[derive(Debug, Clone)]
 pub(super) struct Commit {
     pub project: String,
     pub hash: String,
@@ -103,6 +111,8 @@ pub(super) trait SummarySources: Sync {
     fn activity_ms(&self, day: &Day) -> impl Future<Output = R<i64>> + Send;
     /// Tasks closed within the last `hours` (open tasks are left out).
     fn closed_tasks(&self, hours: u32) -> impl Future<Output = R<Vec<ClosedTask>>> + Send;
+    /// Currently open agent tasks (included only when summarizing today).
+    fn open_tasks(&self) -> impl Future<Output = R<Vec<OpenTask>>> + Send;
     fn commits(&self, day: &Day) -> impl Future<Output = R<Commits>> + Send;
     /// Recent failed runs and schedules whose last claim failed, any day.
     fn failures(&self) -> impl Future<Output = R<Vec<Failure>>> + Send;
@@ -144,6 +154,28 @@ fn how(how: Option<CloseHow>) -> &'static str {
         None => "닫힘",
     }
 }
+fn agent_state_label(state: AgentState) -> &'static str {
+    match state {
+        AgentState::Preparing => "준비 중",
+        AgentState::Running => "실행 중",
+        AgentState::Waiting => "입력 대기",
+        AgentState::Idle => "다음 지시 대기",
+        AgentState::Failed => "실패",
+        AgentState::Review => "검토 대기",
+        AgentState::Closed => "닫힘",
+    }
+}
+fn open_task_rank(state: AgentState) -> u8 {
+    match state {
+        AgentState::Waiting => 0,
+        AgentState::Idle => 1,
+        AgentState::Failed => 2,
+        AgentState::Review => 3,
+        AgentState::Running => 4,
+        AgentState::Preparing => 5,
+        AgentState::Closed => 6,
+    }
+}
 fn kind(kind: RunKind) -> &'static str {
     match kind {
         RunKind::Task => "작업",
@@ -166,6 +198,20 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
         .filter(|t| day.contains(t.closed_ms))
         .collect();
     tasks.sort_by_key(|t| t.closed_ms);
+    let mut open_tasks: Vec<OpenTask> = if day.contains(now_ms) {
+        src.open_tasks()
+            .await?
+            .into_iter()
+            .filter(|t| t.state != AgentState::Closed)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    open_tasks.sort_by(|a, b| {
+        open_task_rank(a.state)
+            .cmp(&open_task_rank(b.state))
+            .then_with(|| b.updated_ms.cmp(&a.updated_ms))
+    });
     let commits = src.commits(day).await?;
     let failures: Vec<Failure> = src
         .failures()
@@ -222,6 +268,22 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
         })
         .collect();
     section(&mut out, "닫힌 에이전트 작업", task_lines);
+    let open_lines = open_tasks
+        .iter()
+        .map(|t| {
+            let mut line = format!(
+                "{} · {} · {}",
+                clean(&t.title),
+                agent_state_label(t.state),
+                clean(&t.project)
+            );
+            if let Some(branch) = t.branch.as_deref().map(clean).filter(|b| !b.is_empty()) {
+                line.push_str(&format!(" ({branch})"));
+            }
+            line
+        })
+        .collect();
+    section(&mut out, "열린 에이전트 작업", open_lines);
     let failure_lines = failures
         .iter()
         .filter_map(|f| match &f.what {
@@ -320,6 +382,32 @@ impl SummarySources for Live {
             })
             .collect())
     }
+    async fn open_tasks(&self) -> R<Vec<OpenTask>> {
+        let projects = self.projects().await?;
+        let name = |id: &str| {
+            projects
+                .iter()
+                .find(|p| p.id == id)
+                .map_or_else(|| id.to_owned(), |p| p.name.clone())
+        };
+        let tasks = self
+            .s
+            .agents
+            .all_tasks(Some(0))
+            .await
+            .map_err(|_| Fail::Internal("read open agent tasks".into()))?;
+        Ok(tasks
+            .into_iter()
+            .filter(|t| t.state != AgentState::Closed)
+            .map(|t| OpenTask {
+                title: t.title,
+                state: t.state,
+                project: name(&t.project_id),
+                branch: t.branch,
+                updated_ms: t.updated_ms,
+            })
+            .collect())
+    }
     async fn commits(&self, day: &Day) -> R<Commits> {
         let projects = self.projects().await?;
         let results: Vec<_> = futures::stream::iter(projects)
@@ -362,6 +450,7 @@ impl SummarySources for Live {
             .runs
             .runs(devbox_runtime::RunsQuery {
                 project_id: None,
+                agent_id: None,
                 limit: 256,
             })
             .await

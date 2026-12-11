@@ -2,7 +2,9 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { METHOD_INFO } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
+import { useCurrentProject } from "../../projects/store";
 import { ProjectWire } from "../../projects/test-wire";
+import { registerSettingsNavigation, useSettingsUi } from "../../settings/open";
 import { task } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
 import { AgentHeader } from "./AgentHeader";
@@ -59,18 +61,18 @@ test("header shows raw overlapping token counters, fixed closed age and cleanup 
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("agents.usage")).toHaveLength(1));
-  expect(screen.getByText("토큰 알 수 없음")).toBeInTheDocument();
+  expect(screen.queryByText("토큰 알 수 없음")).not.toBeInTheDocument();
   await act(async () =>
     wire.reply("agents.usage", { tokens: { input: 10, output: 2, cacheRead: 8, cacheWrite: 3 }, truncated: true }),
   );
-  expect(await screen.findByText("입력 토큰 10")).toBeInTheDocument();
-  expect(screen.getByText("출력 토큰 2")).toBeInTheDocument();
-  expect(screen.getByText("캐시 읽기 토큰 8")).toBeInTheDocument();
-  expect(screen.getByText("캐시 쓰기 토큰 3")).toBeInTheDocument();
+  expect(await screen.findByText("입력 10")).toBeInTheDocument();
+  expect(screen.getByText("출력 2")).toBeInTheDocument();
+  expect(screen.getByText("캐시 읽기 8")).toBeInTheDocument();
+  expect(screen.getByText("캐시 쓰기 3")).toBeInTheDocument();
   expect(screen.getByText("토큰 기록 일부")).toBeInTheDocument();
   expect(screen.getByText("경과 1초")).toBeInTheDocument();
-  expect(screen.getByText("CPU 알 수 없음")).toBeInTheDocument();
-  expect(screen.getByText("메모리 알 수 없음")).toBeInTheDocument();
+  expect(screen.queryByText("CPU 알 수 없음")).not.toBeInTheDocument();
+  expect(screen.queryByText("메모리 알 수 없음")).not.toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent("작업 폴더의 소유 상태를 확인할 수 없습니다.");
 });
 
@@ -211,4 +213,54 @@ test("no cleanup notice is shown when nothing was left behind", () => {
   );
   expect(screen.queryByText(/정리하지 못한 항목/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "자세히" })).not.toBeInTheDocument();
+});
+
+test("cleanup notice links directly to agents settings for the task project except in popouts", async () => {
+  const nav = vi.fn();
+  const unreg = registerSettingsNavigation(nav);
+  useCurrentProject.setState({ id: undefined });
+  useSettingsUi.setState({ tab: "general" });
+  try {
+    const wire = new ProjectWire();
+    const item = {
+      ...task("a", "closed", 1000),
+      projectId: "proj-42",
+      closedHow: "merged" as const,
+      cleanupError: JSON.stringify({ code: "agents.worktree_dirty" }),
+    };
+    const { rerender } = render(
+      <RpcProvider client={wire.client}>
+        <AgentHeader task={item} projectName="fixture" toolName="Codex" now={999999} />
+      </RpcProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "정리 후보 보기" }));
+    expect(useCurrentProject.getState().id).toBe("proj-42");
+    expect(useSettingsUi.getState().tab).toBe("agents");
+    expect(nav).toHaveBeenCalledOnce();
+    rerender(
+      <RpcProvider client={wire.client}>
+        <AgentHeader task={item} projectName="fixture" toolName="Codex" now={999999} popout />
+      </RpcProvider>,
+    );
+    expect(screen.queryByRole("button", { name: "정리 후보 보기" })).toBeNull();
+  } finally {
+    unreg();
+  }
+});
+
+test("elapsed time uses days and hours for long-running tasks", () => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentHeader
+        task={task("a", "running", 1000)}
+        projectName="fixture"
+        toolName="Codex"
+        now={1000 + 26 * 3600_000}
+        behind={0}
+      />
+    </RpcProvider>,
+  );
+  expect(screen.getByText("경과 1일 2시간")).toBeInTheDocument();
+  expect(screen.queryByText("뒤처짐 0")).not.toBeInTheDocument();
 });

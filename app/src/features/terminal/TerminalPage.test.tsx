@@ -195,3 +195,17 @@ test("a cancelled pre-create list reply cannot remove the newly opened pane", as
   expect(await screen.findByRole("button", { name: "focus new" })).toBeVisible();
   expect(sessionsIn(useTerminalLayout.getState().byProject.none!.tabs[0]!.root)).toEqual(["new"]);
 });
+
+test("session menu merges an existing session into a split beside the focused pane without RPC calls", async () => {
+  useTerminalLayout.getState().update("none", (layout) => openTab(openTab(layout, "s1"), "s2"));
+  const wire = mount();
+  await replyList(wire, [session("s1"), session("s2")]);
+  await userEvent.click(screen.getByRole("button", { name: "focus s2" }));
+  await userEvent.click(screen.getByRole("button", { name: "s1 메뉴" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "현재 칸 오른쪽으로" }));
+  const layout = useTerminalLayout.getState().byProject.none!;
+  expect(layout.tabs).toHaveLength(1);
+  expect(sessionsIn(layout.tabs[0]!.root)).toEqual(["s2", "s1"]);
+  expect(wire.requests("terminal.create")).toHaveLength(0);
+  expect(wire.requests("terminal.close")).toHaveLength(0);
+});

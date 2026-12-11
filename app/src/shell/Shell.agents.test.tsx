@@ -46,7 +46,7 @@ afterEach(() => {
 test("shared badges and global waiting navigation work outside agents and preserve connection search", async () => {
   const { wire, view } = await setup("/notes?gateway=ws%3A%2F%2Ffixture&renderer=dom");
   expect(await screen.findByLabelText("주의가 필요한 에이전트 작업 3개")).toHaveAttribute("data-tone", "danger");
-  expect(screen.getByRole("button", { name: "에이전트 3(입력 대기 2)" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "에이전트 3(입력 대기 1)" })).toBeInTheDocument();
   expect(wire.requests("agents.resources")).toHaveLength(0);
   const subscription = wire.sent.find((message) => message.topic === "agents.changed")!;
   await act(async () =>
@@ -59,13 +59,15 @@ test("shared badges and global waiting navigation work outside agents and preser
       items: [task("w", "waiting", 1), task("i", "idle", 2), task("f", "failed", 3), task("new-waiting", "waiting", 4)],
     }),
   );
-  expect(await screen.findByRole("button", { name: "에이전트 4(입력 대기 3)" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "에이전트 4(입력 대기 2)" })).toBeInTheDocument();
   expect(screen.getByLabelText("주의가 필요한 에이전트 작업 4개")).toBeInTheDocument();
   fireEvent.keyDown(window, { code: "KeyJ", ctrlKey: true, shiftKey: true });
   await waitFor(() => expect(window.location.search).toContain("id=w"));
   expect(screen.getByRole("button", { current: true })).toHaveTextContent("작업 w");
   expect(window.location.search).toContain("gateway=");
   expect(window.location.search).toContain("renderer=dom");
+  act(() => useCommands.getState().items.get("agents.nextWaiting")!.run());
+  await waitFor(() => expect(window.location.search).toContain("id=new-waiting"));
   act(() => useCommands.getState().items.get("agents.nextWaiting")!.run());
   await waitFor(() => expect(window.location.search).toContain("id=i"));
   expect(wire.requests("agents.list")).toHaveLength(2);
@@ -328,7 +330,7 @@ test("a popout keeps attention ownership disabled after global section and waiti
   });
   try {
     const native = await setup("/agents?gateway=ws%3A%2F%2Ffixture&renderer=dom");
-    await screen.findByRole("button", { name: "에이전트 3(입력 대기 2)" });
+    await screen.findByRole("button", { name: "에이전트 3(입력 대기 1)" });
     expect(native.wire.sent.filter((message) => message.topic === "agents.attention")).toHaveLength(0);
     native.view.unmount();
   } finally {

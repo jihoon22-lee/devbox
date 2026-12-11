@@ -66,7 +66,7 @@ test("removal defaults to cancel, retains selection until authoritative success 
   await userEvent.click(screen.getByRole("button", { name: "취소" }));
   expect(wire.requests("projects.remove")).toHaveLength(0);
   await waitFor(() => expect(screen.getByRole("combobox")).toHaveFocus());
-  await userEvent.keyboard("{ArrowDown}{ArrowRight}{Enter}");
+  await userEvent.keyboard("{ArrowDown}{Alt>}{ArrowRight}{/Alt}{Enter}");
   expect(screen.getByRole("dialog", { name: "프로젝트 제거" })).toHaveTextContent("family");
   await userEvent.keyboard("{Escape}");
   await userEvent.click(remove);
@@ -130,7 +130,7 @@ test("grid keyboard reaches the remove action without selecting the project", as
   await screen.findByRole("button", { name: "devbox 제거" });
   expect(input).toHaveAttribute("aria-haspopup", "grid");
   fireEvent.keyDown(input, { key: "ArrowDown" });
-  fireEvent.keyDown(input, { key: "ArrowRight" });
+  fireEvent.keyDown(input, { key: "ArrowRight", altKey: true });
   expect(document.getElementById(input.getAttribute("aria-activedescendant")!)).toHaveAttribute(
     "aria-label",
     "family 제거",
@@ -212,4 +212,17 @@ test.each([false, true])("lost removal response retries only until confirmation 
   const retryId = wire.request("projects.remove", 1).clientRequestId;
   if (cancel) expect(retryId).not.toBe(first.clientRequestId);
   else expect(retryId).toBe(first.clientRequestId);
+});
+
+test("left and right edit the search text while Alt plus arrow selects a result action", async () => {
+  const wire = await setup(true);
+  await list(wire);
+  const input = screen.getByRole("combobox");
+  await waitFor(() => expect(input).toHaveAttribute("aria-activedescendant"));
+  const cell = input.getAttribute("aria-activedescendant");
+  expect(fireEvent.keyDown(input, { key: "ArrowRight", shiftKey: true })).toBe(true);
+  expect(fireEvent.keyDown(input, { key: "ArrowLeft", ctrlKey: true })).toBe(true);
+  expect(input).toHaveAttribute("aria-activedescendant", cell);
+  expect(fireEvent.keyDown(input, { key: "ArrowRight", altKey: true })).toBe(false);
+  await waitFor(() => expect(input).not.toHaveAttribute("aria-activedescendant", cell));
 });

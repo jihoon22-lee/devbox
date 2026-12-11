@@ -175,3 +175,80 @@ test("search stream filtering is local and changing sources ignores a pending se
   expect(screen.queryByText("stale match")).not.toBeInTheDocument();
   expect(screen.getByText("로그 소스를 추가해 주세요.")).toBeInTheDocument();
 });
+
+test("log source picker lists runs and containers by friendly name and labels added chips", async () => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <LogView sources={[source]} projectId="p" />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(1));
+  await act(async () => wire.reply("logs.open", { streamId: 7 }));
+  fireEvent.click(screen.getByRole("button", { name: "소스 추가" }));
+  await waitFor(() => expect(wire.requests("runtime.runs")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("runtime.runs", {
+      rev: "1",
+      items: [
+        {
+          id: "run-99990000",
+          projectId: "p",
+          defId: "api-server",
+          kind: "service",
+          state: "running",
+          target: "linux",
+          pid: 10,
+          attemptId: "a1",
+          restarts: 0,
+          startedMs: 1,
+          endedMs: null,
+          ready: true,
+          exit: null,
+          ports: [],
+          windows: null,
+          worktree: null,
+          agentId: null,
+        },
+      ],
+    }),
+  );
+  const runPicker = await screen.findByLabelText("실행 선택");
+  fireEvent.change(runPicker, { target: { value: "run-99990000" } });
+  fireEvent.click(screen.getByRole("button", { name: "추가" }));
+  await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(2));
+  expect(screen.getByText("api-server (run-9999)")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "소스 추가" }));
+  fireEvent.change(screen.getByLabelText("소스 종류"), { target: { value: "container" } });
+  await waitFor(() => expect(wire.requests("runtime.containers")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("runtime.containers", {
+      available: true,
+      items: [{ id: "cid-1", name: "postgres-dev", state: "running", image: "postgres", projectId: "p" }],
+    }),
+  );
+  const containerPicker = await screen.findByLabelText("컨테이너 선택");
+  fireEvent.change(containerPicker, { target: { value: "cid-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "추가" }));
+  await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(3));
+  expect(screen.getByText("컨테이너: postgres-dev")).toBeInTheDocument();
+});
+
+test("removing output colours toggles the rendered stream and preserves the preference on remount", async () => {
+  const first = await setup();
+  const toggle = screen.getByRole("button", { name: "출력 색상 끄기" });
+  fireEvent.click(toggle);
+  try {
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(localStorage.getItem("devbox.logColors")).toBe("off");
+    act(() => deliver(first.wire, "\x1b[1;31mred\x1b[0m"));
+    const output = await screen.findByText("red");
+    expect(output.style.color).toBe("");
+    expect(output.style.fontWeight).toBe("bold");
+    first.view.unmount();
+    await setup();
+    expect(screen.getByRole("button", { name: "출력 색상 끄기" })).toHaveAttribute("aria-pressed", "true");
+  } finally {
+    fireEvent.click(screen.getByRole("button", { name: "출력 색상 끄기" }));
+  }
+});

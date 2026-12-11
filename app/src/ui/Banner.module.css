@@ -14,7 +14,13 @@
 .danger {
   background: color-mix(in srgb, var(--danger) 16%, var(--bg-1));
 }
+.icon {
+  flex: none;
+}
 .text {
+  min-width: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   flex: 1;
 }
 .actions {

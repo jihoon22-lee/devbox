@@ -217,10 +217,20 @@ pub struct AgentsChanged {
     pub id: String,
 }
 #[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentsAttention {
     pub id: String,
     pub state: AgentState,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -540,6 +550,10 @@ pub struct AgentUsage {
 pub struct AgentGitStat {
     pub id: String,
     pub changed_files: u32,
+    #[serde(default)]
+    pub added: u32,
+    #[serde(default)]
+    pub removed: u32,
     pub ahead: u32,
     pub behind: u32,
 }

@@ -38,8 +38,12 @@ test("scan retry, candidate filtering, pending lock and success selection", asyn
   expect(screen.getByRole("textbox")).toBeDisabled();
   expect(screen.getByRole("button", { name: "추가 중…" })).toBeDisabled();
   await act(async () => wire.reply("projects.add", projects[0]));
-  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  // Scanned candidate add keeps the dialog open for multi-add, marks the row added, and offers [닫기].
+  await waitFor(() => expect(screen.getByRole("button", { name: /devbox.*추가됨/ })).toBeDisabled());
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
   expect(useCurrentProject.getState().id).toBe("a");
+  await userEvent.click(screen.getByRole("button", { name: "닫기" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
 test("manual path is trimmed; typed add errors keep dialog open and allow retry", async () => {
   const wire = new ProjectWire();
@@ -125,4 +129,26 @@ test("registration displays Git execution warnings without blocking the added pr
     title: "외부 명령을 실행할 수 있는 Git 설정이 있습니다",
   });
   expect(useToasts.getState().items.at(-1)?.body).toContain("core.hookspath");
+});
+
+test("scanned candidate add still closes immediately when onAdded callback is supplied", async () => {
+  const wire = new ProjectWire();
+  const onAdded = vi.fn();
+  const onOpenChange = vi.fn();
+  render(
+    <RpcProvider client={wire.client}>
+      <AddProjectDialog open onOpenChange={onOpenChange} onAdded={onAdded} />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("projects.scan")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("projects.scan", {
+      candidates: [{ path: "/fixture/devbox", name: "devbox", registered: false, isGit: true }],
+    }),
+  );
+  await userEvent.click(await screen.findByRole("button", { name: /devbox/ }));
+  await waitFor(() => expect(wire.requests("projects.add")).toHaveLength(1));
+  await act(async () => wire.reply("projects.add", projects[0]));
+  await waitFor(() => expect(onAdded).toHaveBeenCalledWith("a"));
+  expect(onOpenChange).toHaveBeenCalledWith(false);
 });

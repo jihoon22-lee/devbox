@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useCommands } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
 import { useAgentData } from "./AgentData";
-import { nextWaiting } from "./model";
+import { nextWaiting, stateLabel, toolLabel } from "./model";
 import { NewTaskDialog } from "./NewTaskDialog";
 import { useAgentsUi } from "./ui";
 export function AgentCommands({
@@ -58,5 +58,18 @@ export function AgentCommands({
     );
     return () => cleanups.forEach((cleanup) => cleanup());
   }, [bindings, register]);
+  const profiles = data.profiles.data?.items;
+  useEffect(() => {
+    const cleanups = data.tasks
+      .filter((task) => task.state !== "closed")
+      .map((task) =>
+        register({
+          id: `agents.open.${task.id}`,
+          label: `작업으로 이동: ${task.title} · ${toolLabel(profiles, task.profile)} · ${stateLabel(task.state, task.firstInstruction)}`,
+          run: () => actions.current.navigate(task.id),
+        }),
+      );
+    return () => cleanups.forEach((cleanup) => cleanup());
+  }, [data.tasks, profiles, register]);
   return <NewTaskDialog open={creating} onOpenChange={setCreating} onCreated={(id) => actions.current.navigate(id)} />;
 }

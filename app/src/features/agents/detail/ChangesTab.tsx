@@ -1,8 +1,10 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { RpcError } from "../../../rpc/client";
+import { localizedError } from "../../../rpc/messages";
 import { useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
-import { Button, EmptyState } from "../../../ui";
+import { Button, EmptyState, useToasts } from "../../../ui";
 import type { DiffRange } from "../../../ui/diff";
 import { ChangesList } from "../../source/ChangesList";
 import { SourceDiff } from "../../source/SourceDiff";
@@ -14,7 +16,27 @@ import { freshReviewPatch } from "./reviewPatch";
 import { useReviewSignature, useReviewSnapshot } from "./reviewSignature";
 import { useSeen } from "./seen";
 
-export function ChangesTab({ agentId, closed, onQuote }: { agentId: string; closed?: boolean; onQuote?: () => void }) {
+function isSafeRelPath(rel: string) {
+  return (
+    rel.length > 0 &&
+    !rel.startsWith("/") &&
+    !rel.includes("\0") &&
+    !rel.includes("\\") &&
+    !rel.split("/").some((part) => part === "" || part === "." || part === "..")
+  );
+}
+
+export function ChangesTab({
+  agentId,
+  closed,
+  worktreePath,
+  onQuote,
+}: {
+  agentId: string;
+  closed?: boolean;
+  worktreePath?: string | null;
+  onQuote?: () => void;
+}) {
   const changes = useRpcQuery("agents.changes", { id: agentId });
   const [selected, setSelected] = useState<string>();
   const entries = useSeen((state) => state.entries);
@@ -97,12 +119,14 @@ export function ChangesTab({ agentId, closed, onQuote }: { agentId: string; clos
           : undefined;
     return !!trusted && entries[JSON.stringify([agentId, file.path])] === trusted;
   };
+  const marked = current && seen(current);
+  const nextUnseen = files.find((file) => file.path !== path && !seen(file));
   const range = selection?.path === path && selection.patch === patch.data?.patch ? selection.range : undefined;
   return (
     <>
       <QueryError query={changes} />
       {changes.data && (
-        <p>
+        <p className={s.changeSummary}>
           {closed && (
             <>
               종료할 때 확인한 기록 · 검토 HEAD {changes.data.headOid} · 기준 {changes.data.baseOid}
@@ -126,33 +150,67 @@ export function ChangesTab({ agentId, closed, onQuote }: { agentId: string; clos
             itemClassName={s.file}
           />
           <div className={s.patch}>
-            {current && (
-              <Button
-                size="sm"
-                disabled={stale || !signature}
-                onClick={() => {
-                  if (!signature) return;
-                  useSeen.getState().mark(agentId, path, signature);
-                  const next = files.find((file) => file.path !== path && !seen(file));
-                  if (next) setSelected(next.path);
-                }}
-              >
-                봤음
-              </Button>
-            )}
-            {range && !closed && (
-              <Button
-                size="sm"
-                disabled={stale}
-                onClick={() => {
-                  const quotePath = range.side === "old" ? (current?.oldPath ?? path) : path;
-                  useDrafts.getState().append(agentId, quoteForPrompt(quotePath, range));
-                  onQuote?.();
-                }}
-              >
-                지시에 인용
-              </Button>
-            )}
+            <div className={s.patchActions}>
+              {current && (
+                <Button
+                  size="sm"
+                  disabled={stale || !signature}
+                  onClick={() => {
+                    if (!signature) return;
+                    if (marked) useSeen.getState().unmark(agentId, path);
+                    else {
+                      useSeen.getState().mark(agentId, path, signature);
+                      if (nextUnseen) setSelected(nextUnseen.path);
+                    }
+                  }}
+                >
+                  {marked ? "검토 표시 취소" : nextUnseen ? "검토 완료 · 다음 파일" : "검토 완료"}
+                </Button>
+              )}
+              {!range && !closed && patch.data?.patch && (
+                <span className={s.quoteHint}>변경한 줄을 선택하면 지시에 인용할 수 있습니다.</span>
+              )}
+              {range && !closed && (
+                <Button
+                  size="sm"
+                  disabled={stale}
+                  onClick={() => {
+                    const quotePath = range.side === "old" ? (current?.oldPath ?? path) : path;
+                    useDrafts.getState().append(agentId, quoteForPrompt(quotePath, range));
+                    onQuote?.();
+                  }}
+                >
+                  지시에 인용
+                </Button>
+              )}
+              {"__TAURI_INTERNALS__" in window &&
+                !closed &&
+                worktreePath &&
+                current &&
+                current.status !== "deleted" &&
+                isSafeRelPath(current.path) && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      const fullPath = `${worktreePath.replace(/\/+$/, "")}/${current.path}`;
+                      void invoke("open_file_location", {
+                        editor: "vscode",
+                        path: fullPath,
+                        line: 1,
+                        column: 1,
+                      }).catch((error) =>
+                        useToasts.getState().push({
+                          tone: "danger",
+                          title: "VS Code로 파일을 열지 못했습니다",
+                          body: localizedError(error, "VS Code가 설치되어 있는지 확인해 주세요."),
+                        }),
+                      );
+                    }}
+                  >
+                    VS Code로 파일 열기
+                  </Button>
+                )}
+            </div>
             <QueryError query={{ error: patchError, refetch: retryPatch }} />
             {stale && patch.data && (
               <p role="status">

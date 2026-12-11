@@ -25,6 +25,7 @@ import { SearchCommands } from "../features/search/SearchCommands";
 import { SearchRoute } from "../features/search/SearchPage";
 import { openSettings, registerSettingsNavigation } from "../features/settings/open";
 import { restorePreferences } from "../features/settings/preferences";
+import { SettingsCommands } from "../features/settings/SettingsCommands";
 import { SettingsRoute } from "../features/settings/SettingsPage";
 import { sourceSearch } from "../features/source/editor/location";
 import { PopoutCode } from "../features/source/PopoutCode";
@@ -98,11 +99,12 @@ export function Shell() {
         setPalette(true);
         return;
       }
-      if (intent.wasFocused && useLayout.getState().bottomOpen) {
+      const layout = useLayout.getState();
+      if (intent.wasFocused && layout.bottomOpen && layout.bottomTab === "terminal") {
         void invoke("hide_main").catch(() => {});
         return;
       }
-      useLayout.setState({ bottomOpen: true });
+      useLayout.setState({ bottomOpen: true, bottomTab: "terminal" });
       useNativeRuntime.setState((state) => ({ bottomFocus: state.bottomFocus + 1 }));
     });
   }, [ownsAttention]);
@@ -152,7 +154,19 @@ export function Shell() {
   );
   useKeymap(bindings);
   useEffect(() => registerBottomTab({ id: "terminal", label: "터미널", render: () => <BottomTerminal /> }), []);
-  useEffect(() => registerBottomTab({ id: "logs", label: "로그", render: () => <BottomLogs /> }), []);
+  useEffect(
+    () =>
+      registerBottomTab({
+        id: "logs",
+        label: "로그",
+        render: () => (
+          <BottomLogs
+            onOpenCode={(key, location) => void router.navigate({ to: "/source", search: { ...key, ...location } })}
+          />
+        ),
+      }),
+    [router],
+  );
   useEffect(
     () =>
       registerBottomTab({
@@ -232,6 +246,14 @@ export function Shell() {
         <NotesCommands navigate={() => void router.navigate({ to: "/notes" })} />
         <SourceSession />
         <SourceCommands navigate={() => void router.navigate({ to: "/source" })} />
+        <SettingsCommands
+          paletteOpen={palette}
+          onLaunched={(result) => {
+            if (result.terminals > 0) void router.navigate({ to: "/terminal" });
+            else if (result.agents > 0) void router.navigate({ to: "/agents" });
+            else if (result.services > 0) void router.navigate({ to: "/runs" });
+          }}
+        />
         <RunStopUndo />
         <ToastHost />
         <CommandPalette

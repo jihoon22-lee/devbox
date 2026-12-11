@@ -1,8 +1,18 @@
 use crate::core::{
     connection::IpcError,
-    popout::{Kind, allows_popout_create},
+    popout::{Kind, allows_popout_create, allows_popout_title, sanitize_popout_title},
 };
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+#[tauri::command]
+pub fn popout_set_title(window: WebviewWindow, title: String) -> Result<(), IpcError> {
+    if !allows_popout_title(window.label()) {
+        return Err(IpcError::new("이 창의 제목은 변경할 수 없습니다"));
+    }
+    let clean = sanitize_popout_title(&title);
+    window
+        .set_title(&clean)
+        .map_err(|_| IpcError::new("창 제목을 변경하지 못했습니다"))
+}
 #[tauri::command]
 pub async fn popout_create(
     app: AppHandle,

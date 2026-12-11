@@ -10,8 +10,11 @@ test("new task → approval in terminal → idle → instruct → diff → squas
     .getByRole("dialog", { name: "프로젝트", exact: true })
     .getByRole("button", { name: "프로젝트 추가", exact: true })
     .click();
-  await page.getByRole("dialog", { name: "프로젝트 추가", exact: true }).getByRole("button", { name: /gamma/ }).click();
-  await expect(page.getByRole("dialog", { name: "프로젝트 추가", exact: true })).toBeHidden();
+  const addDialog = page.getByRole("dialog", { name: "프로젝트 추가", exact: true });
+  await addDialog.getByRole("button", { name: /gamma/ }).click();
+  await expect(addDialog.getByRole("button", { name: /gamma.*추가됨/ })).toBeDisabled();
+  await addDialog.getByRole("button", { name: "닫기", exact: true }).click();
+  await expect(addDialog).toBeHidden();
   await expect(page.getByRole("dialog", { name: "프로젝트", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "프로젝트", exact: true })).toBeHidden();
@@ -22,7 +25,7 @@ test("new task → approval in terminal → idle → instruct → diff → squas
   await page.getByLabel("지시문", { exact: true }).fill("fix it");
   const createdAt = Date.now();
   await page.getByRole("button", { name: "시작", exact: true }).click();
-  const group = page.getByRole("region", { name: "입력 대기", exact: true });
+  const group = page.getByRole("region", { name: "입력·지시 대기", exact: true });
   const taskButton = group.getByRole("button").filter({ has: page.getByText("Fix login", { exact: true }) });
   await expect(taskButton).toBeVisible({ timeout: 10_000 });
   await expect(group.getByText("needs Bash", { exact: true })).toBeVisible({ timeout: 2000 });
@@ -77,10 +80,10 @@ test("new task → approval in terminal → idle → instruct → diff → squas
   await expect(page.getByRole("tabpanel", { name: "변경" })).toContainText("agent.txt");
   await page.getByRole("button", { name: "병합", exact: true }).click();
   await page.getByRole("menuitem", { name: "커밋 하나로 합쳐 병합", exact: true }).click();
-  await page.getByRole("dialog", { name: "병합 커밋 메시지" }).getByRole("button", { name: "내용 확인" }).click();
-  const confirmation = page.getByRole("dialog", { name: "main에 병합 · Fix login", exact: true });
+  await page.getByRole("dialog", { name: "합친 커밋 메시지" }).getByRole("button", { name: "내용 확인" }).click();
+  const confirmation = page.getByRole("dialog", { name: "main에 병합 · 커밋 하나로 합치기 · Fix login", exact: true });
   await expect(confirmation).toContainText("HEAD");
-  await confirmation.getByRole("button", { name: "main에 병합", exact: true }).click();
+  await confirmation.getByRole("button", { name: "main에 병합 · 커밋 하나로 합치기", exact: true }).click();
   await expect(
     page
       .getByRole("region", { name: "닫힘(24시간)", exact: true })

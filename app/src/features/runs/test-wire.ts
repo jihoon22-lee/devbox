@@ -39,6 +39,7 @@ export const runFixture: Run = {
 export class RunWire extends ProjectWire {
   rev = "1";
   defs = [serviceDefinition];
+  shadowed: Definition[] = [];
   runs: Run[] = [{ ...runFixture }];
   selected: Run = { ...runFixture };
   /** What `runtime.runs` returns: the project's latest runs of every definition. */
@@ -64,7 +65,14 @@ export class RunWire extends ProjectWire {
     let result: unknown;
     switch (request.method) {
       case "runtime.list":
-        result = { rev: this.rev, defs: this.defs, shadowed: [], runs: this.runs, trust: this.trust, nextCursor: null };
+        result = {
+          rev: this.rev,
+          defs: this.defs,
+          shadowed: this.shadowed,
+          runs: this.runs,
+          trust: this.trust,
+          nextCursor: null,
+        };
         break;
       case "runtime.detect":
         result = this.suggestions;

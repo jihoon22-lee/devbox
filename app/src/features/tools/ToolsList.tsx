@@ -55,7 +55,7 @@ export function ToolsList({
             gRPC
           </Button>
           <Button size="sm" variant="ghost" onClick={() => navigate({ view: "api", tool: "mcp" })}>
-            MCP
+            MCP 서버 시험
           </Button>
         </div>
         <h3 className={s.muted}>개인</h3>

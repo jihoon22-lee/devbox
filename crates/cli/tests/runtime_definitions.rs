@@ -63,6 +63,7 @@ async fn runtime_definitions_round_trip_shadow_delete_and_restart() {
     assert_eq!(list(&client, &project).await.shadowed.len(), 1);
     client
         .call::<RuntimeUndefine>(&UndefineRun {
+            expected: None,
             project_id: project.clone(),
             id: "build".into(),
         })
@@ -74,6 +75,7 @@ async fn runtime_definitions_round_trip_shadow_delete_and_restart() {
     );
     client
         .call::<RuntimeUndefine>(&UndefineRun {
+            expected: None,
             project_id: project.clone(),
             id: "build".into(),
         })

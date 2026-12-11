@@ -20,7 +20,7 @@ pub struct RuntimeService {
     pub(crate) secrets: Option<Arc<devbox_secrets::SecretsService>>,
     pub(crate) run_locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
     locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
-    pub(crate) observation: AsyncMutex<HashMap<String, String>>,
+    pub(crate) observation: AsyncMutex<HashMap<String, crate::watch::ConfigObservation>>,
     pub(crate) run_watcher: AsyncMutex<Option<crate::watch::WatchHandle>>,
     pub(crate) scheduler: AsyncMutex<Option<crate::watch::WatchHandle>>,
     pub(crate) watcher: AsyncMutex<Option<crate::watch::WatchHandle>>,
@@ -97,6 +97,8 @@ impl RuntimeService {
             .run_config_status(&p.project_id)
             .await
             .map_err(project_error)?;
+        self.observe_list(&p.project_id, &state.digest, &state.trust)
+            .await;
         let (local, rev) = self.local(&p.project_id).await?;
         let merged = merge(state.config.definitions(), local)?;
         // The first page also lists live services whose definition is gone
@@ -285,7 +287,10 @@ impl RuntimeService {
                 // The helper owns file publication and its approval/revision transaction.
                 self.observation.lock().await.insert(
                     p.project_id.clone(),
-                    crate::watch::fingerprint(&updated.digest, &updated.trust),
+                    crate::watch::ConfigObservation::Observed(crate::watch::fingerprint(
+                        &updated.digest,
+                        &updated.trust,
+                    )),
                 );
                 let rev = updated
                     .rev
@@ -336,13 +341,27 @@ impl RuntimeService {
         let removed_id = p.id.clone();
         let mut file = state.config.definitions();
         let (mut local, rev) = self.local(&p.project_id).await?;
-        let in_file = file.iter().any(|d| d.id() == p.id);
-        let in_local = local.iter().any(|d| d.id() == p.id);
-        if !in_file && !in_local {
+        let effective = file
+            .iter()
+            .find(|d| d.id() == p.id)
+            .map(|d| (DefinitionSource::ProjectFile, d))
+            .or_else(|| {
+                local
+                    .iter()
+                    .find(|d| d.id() == p.id)
+                    .map(|d| (DefinitionSource::ThisPc, d))
+            });
+        if let Some(expected) = &p.expected
+            && effective != Some((expected.source, &expected.def))
+        {
+            return Err(RuntimeError::DefinitionChanged.into());
+        }
+        let Some((source, _)) = effective else {
             return Ok(Done {
                 rev: rev.to_string(),
             });
-        }
+        };
+        let in_file = source == DefinitionSource::ProjectFile;
         if in_file {
             file.retain(|d| d.id() != p.id);
         } else {
@@ -363,7 +382,10 @@ impl RuntimeService {
                 .map_err(project_error)?;
             self.observation.lock().await.insert(
                 p.project_id.clone(),
-                crate::watch::fingerprint(&updated.digest, &updated.trust),
+                crate::watch::ConfigObservation::Observed(crate::watch::fingerprint(
+                    &updated.digest,
+                    &updated.trust,
+                )),
             );
             let rev = updated
                 .rev

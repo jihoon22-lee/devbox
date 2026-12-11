@@ -1,0 +1,73 @@
+use crate::{Definition, ListRuns, RuntimeError, SaveTo, UndefineRun, service_tests::Fixture};
+
+fn confirmed(project: &str, expected: &Definition) -> UndefineRun {
+    serde_json::from_value(serde_json::json!({
+        "projectId": project, "id": expected.def.id(), "expected": expected,
+    }))
+    .expect("deserialize confirmed deletion")
+}
+
+async fn expect_stale(f: &Fixture, expected: &Definition) {
+    assert!(matches!(
+        f.runs.undefine(confirmed(&f.project, expected)).await,
+        Err(devbox_protocol::Fail::Domain(
+            RuntimeError::DefinitionChanged
+        ))
+    ));
+}
+
+async fn effective(f: &Fixture) -> Definition {
+    f.runs
+        .list(ListRuns {
+            project_id: f.project.clone(),
+            cursor: None,
+        })
+        .await
+        .expect("list definitions")
+        .defs
+        .remove(0)
+}
+
+#[tokio::test]
+async fn stale_delete_cannot_remove_a_newly_exposed_definition() {
+    let f = Fixture::new().await;
+    let local = f.define("web", "echo web", SaveTo::ThisPc).await.definition;
+    let project = f
+        .define("web", "echo web", SaveTo::Project)
+        .await
+        .definition;
+    f.runs
+        .undefine(confirmed(&f.project, &project))
+        .await
+        .expect("delete project definition");
+    expect_stale(&f, &project).await;
+    assert_eq!(effective(&f).await, local);
+    f.runs
+        .undefine(confirmed(&f.project, &local))
+        .await
+        .expect("confirm local separately");
+}
+
+#[tokio::test]
+async fn changes_while_confirming_preserve_both_local_and_foreign_edits() {
+    let f = Fixture::new().await;
+    let first = f
+        .define("web", "echo initial", SaveTo::ThisPc)
+        .await
+        .definition;
+    let revised = f
+        .define("web", "echo revised", SaveTo::ThisPc)
+        .await
+        .definition;
+    expect_stale(&f, &first).await;
+    assert_eq!(effective(&f).await, revised);
+
+    f.write("[[task]]\nid='web'\ncommand='echo external'\n");
+    expect_stale(&f, &revised).await;
+    let external = effective(&f).await;
+    assert_eq!(external.def.command(), Some("echo external"));
+
+    f.write("[[task]]\nid='web'\ncommand='echo new'\n");
+    expect_stale(&f, &external).await;
+    assert_eq!(effective(&f).await.def.command(), Some("echo new"));
+}

@@ -63,3 +63,70 @@ fn every_profile_of_a_tool_family_keeps_its_patterns_and_adds_its_own() {
         }
     }
 }
+
+#[test]
+fn builtin_waiting_patterns_report_specific_korean_reasons_while_custom_patterns_fallback() {
+    let codex = codex_patterns();
+    let trust = screen(include_str!("../tests/fixtures/codex-0.164.0/trust.txt"));
+    assert_eq!(
+        match_waiting_reason(&codex, trust),
+        Some(Some("폴더 신뢰를 확인하고 있습니다"))
+    );
+    let hooks = screen(include_str!(
+        "../tests/fixtures/codex-0.164.0/hooks-review.txt"
+    ));
+    assert_eq!(
+        match_waiting_reason(&codex, hooks),
+        Some(Some("훅 실행 검토를 기다립니다"))
+    );
+    let approval = "› 1. Yes, proceed (y)\n2. No, and tell Codex (esc)\nPress enter to confirm or esc to cancel\n";
+    assert_eq!(
+        match_waiting_reason(&codex, approval),
+        Some(Some("명령·권한 승인을 기다립니다"))
+    );
+    let opencode = builtin_patterns("opencode");
+    let shell = screen(include_str!(
+        "../tests/fixtures/opencode-1.19.3/shell-mode.txt"
+    ));
+    assert_eq!(
+        match_waiting_reason(&opencode, shell),
+        Some(Some("터미널이 셸 모드 입력 상태입니다"))
+    );
+    let custom = profile::compiled(&crate::AgentProfiles {
+        items: vec![profile::ToolProfile {
+            id: "custom".into(),
+            label: "Custom".into(),
+            command: "custom".into(),
+            hooks: profile::Hooks::None,
+            waiting_patterns: vec!["CUSTOM_PROMPT".into()],
+            prompt_arg: None,
+        }],
+    })
+    .expect("custom");
+    assert_eq!(
+        match_waiting_reason(&custom["custom"], "CUSTOM_PROMPT"),
+        Some(None)
+    );
+    let mut t = task();
+    apply_event(
+        &mut t,
+        &AgentEvent::OutputWaiting {
+            reason: Some("명령·권한 승인을 기다립니다".into()),
+        },
+        10,
+    );
+    assert_eq!(
+        t.attention.as_ref().map(|a| a.message.as_str()),
+        Some("명령·권한 승인을 기다립니다")
+    );
+    let mut fallback = task();
+    apply_event(
+        &mut fallback,
+        &AgentEvent::OutputWaiting { reason: None },
+        10,
+    );
+    assert_eq!(
+        fallback.attention.as_ref().map(|a| a.message.as_str()),
+        Some("입력을 기다립니다")
+    );
+}

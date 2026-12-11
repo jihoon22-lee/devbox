@@ -39,8 +39,8 @@ async function setup(truncated = false, files = changes.files) {
 }
 test("new patch content with identical status/counts and HEAD invalidates the seen mark", async () => {
   const wire = await setup();
-  await waitFor(() => expect(screen.getByRole("button", { name: "봤음" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "봤음" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^검토 완료/ })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: /^검토 완료/ }));
   await screen.findByRole("button", { name: /✓ 봤음/ });
   act(() => {
     void qc.invalidateQueries({ queryKey: ["agents.patch"] });
@@ -52,8 +52,8 @@ test("new patch content with identical status/counts and HEAD invalidates the se
 });
 test("a new reviewed HEAD invalidates marks even when the cached patch is identical", async () => {
   const wire = await setup();
-  await waitFor(() => expect(screen.getByRole("button", { name: "봤음" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "봤음" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^검토 완료/ })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: /^검토 완료/ }));
   await screen.findByRole("button", { name: /✓ 봤음/ });
   act(() => {
     void qc.invalidateQueries({ queryKey: ["agents.changes"] });
@@ -64,7 +64,7 @@ test("a new reviewed HEAD invalidates marks even when the cached patch is identi
 });
 test("a truncated patch cannot be marked fully seen", async () => {
   await setup(true);
-  expect(screen.getByRole("button", { name: "봤음" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /^검토 완료/ })).toBeDisabled();
   expect(screen.getByText(/일부만 가져왔습니다/)).toBeInTheDocument();
 });
 
@@ -80,19 +80,19 @@ test("successful explicit patch retry restores marking without another changes r
   await act(async () => wire.reply("agents.changes", changes));
   await waitFor(() => expect(wire.requests("agents.patch")).toHaveLength(1));
   await act(async () => wire.fail("agents.patch"));
-  expect(screen.getByRole("button", { name: "봤음" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /^검토 완료/ })).toBeDisabled();
   fireEvent.click(await screen.findByRole("button", { name: "다시 확인" }));
   await waitFor(() => expect(wire.requests("agents.patch")).toHaveLength(2));
   await act(async () => wire.reply("agents.patch", patch("first")));
   await screen.findByText("first");
-  await waitFor(() => expect(screen.getByRole("button", { name: "봤음" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: /^검토 완료/ })).toBeEnabled());
   expect(wire.requests("agents.changes")).toHaveLength(1);
 });
 
 test("a deferred patch request that predates a changes refresh cannot verify the new snapshot", async () => {
   const wire = await setup();
-  await waitFor(() => expect(screen.getByRole("button", { name: "봤음" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "봤음" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^검토 완료/ })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: /^검토 완료/ }));
   await screen.findByRole("button", { name: /✓ 봤음/ });
   act(() => {
     void qc.invalidateQueries({ queryKey: ["agents.patch"] });
@@ -106,19 +106,19 @@ test("a deferred patch request that predates a changes refresh cannot verify the
   await act(async () => wire.reply("agents.changes", changes));
   await waitFor(() => expect(wire.requests("agents.patch")).toHaveLength(3));
   await act(async () => wire.deliver({ type: "response", id: old.id, result: patch("first") }));
-  expect(screen.getByRole("button", { name: "봤음" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /^검토 완료/ })).toBeDisabled();
   expect(screen.queryByRole("button", { name: /✓ 봤음/ })).not.toBeInTheDocument();
   await act(async () => wire.reply("agents.patch", patch("other")));
   await screen.findByText("other");
-  await waitFor(() => expect(screen.getByRole("button", { name: "봤음" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: /^검토 완료/ })).toBeEnabled());
   expect(screen.queryByRole("button", { name: /✓ 봤음/ })).not.toBeInTheDocument();
 });
 
 test("stable snapshot preserves earlier marks; refresh requires selecting off-screen content again without query fan-out", async () => {
   vi.spyOn(Date, "now").mockReturnValue(1000);
   const wire = await setup(false, [file, { ...file, path: "b.txt" }]);
-  await waitFor(() => expect(screen.getByRole("button", { name: "봤음" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "봤음" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^검토 완료/ })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: /^검토 완료/ }));
   await screen.findByRole("button", { name: /a.txt.*✓ 봤음/ });
   await waitFor(() =>
     expect(wire.requests("agents.patch").some((request) => (request.params as { path: string }).path === "b.txt")).toBe(
@@ -139,7 +139,7 @@ test("stable snapshot preserves earlier marks; refresh requires selecting off-sc
     ).toHaveLength(2),
   );
   await act(async () => wire.reply("agents.patch", patch("second")));
-  await waitFor(() => expect(screen.getByRole("button", { name: "봤음" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: /^검토 완료/ })).toBeEnabled());
   await waitFor(() => expect(screen.queryByRole("button", { name: /a.txt.*✓ 봤음/ })).not.toBeInTheDocument());
   expect(
     wire.requests("agents.patch").filter((request) => (request.params as { path: string }).path === "a.txt"),
@@ -156,4 +156,13 @@ test("stable snapshot preserves earlier marks; refresh requires selecting off-sc
     .at(-1)!;
   await act(async () => wire.deliver({ type: "response", id: refreshed.id, result: patch("other") }));
   await waitFor(() => expect(screen.queryByRole("button", { name: /a.txt.*✓ 봤음/ })).not.toBeInTheDocument());
+});
+
+test("a completed file can be marked for review again", async () => {
+  await setup();
+  await waitFor(() => expect(screen.getByRole("button", { name: "검토 완료" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "검토 완료" }));
+  fireEvent.click(await screen.findByRole("button", { name: "검토 표시 취소" }));
+  expect(screen.queryAllByRole("button", { name: /✓ 봤음/ })).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "검토 완료" })).toBeEnabled();
 });

@@ -283,6 +283,7 @@ mod tests {
             pid: None,
             port: None,
             attempt_id: None,
+            agent_id: None,
             windows: None,
         };
         let n = start_limit_notification(&run);

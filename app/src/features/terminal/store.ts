@@ -65,6 +65,13 @@ export function closePane(layout: Layout, session: string): Layout {
   if (tabs.length === layout.tabs.length && tabs.every((tab, index) => tab === layout.tabs[index])) return layout;
   return { tabs, active: tabs.some((tab) => tab.id === layout.active) ? layout.active : tabs.at(-1)?.id };
 }
+/** Move an existing session into a split beside `target`, pruning any source tab left empty. */
+export function moveToSplit(layout: Layout, session: string, target: string, dir: "row" | "column"): Layout {
+  if (session === target) return layout;
+  if (!layout.tabs.some((tab) => sessionsIn(tab.root).includes(target))) return layout;
+  const detached = closePane(layout, session);
+  return splitActive(detached, target, session, dir);
+}
 export function prune(layout: Layout, alive: Set<string>): Layout {
   return layout.tabs
     .flatMap((tab) => sessionsIn(tab.root))
