@@ -273,12 +273,12 @@ test("primary-kbd-and-danger-highlight-meet-contrast", async ({ page, stack }) =
   for (const theme of THEMES) {
     await test.step(theme.name, async () => {
       await showTheme(page, at("/agents", stack.gatewayUrl), theme);
-      const primary = page.getByRole("button", { name: "새 작업 Ctrl+Shift+N", exact: true });
+      const primary = page.getByRole("button", { name: "새 에이전트 작업 Ctrl+Shift+N", exact: true });
       const chip = primary.locator("kbd");
-      expectReadable(await look(chip), "shortcut chip in [새 작업]");
+      expectReadable(await look(chip), "shortcut chip in [새 에이전트 작업]");
       await primary.hover();
-      expectReadable(await look(primary), "hovered [새 작업]");
-      expectReadable(await look(chip), "shortcut chip in hovered [새 작업]");
+      expectReadable(await look(primary), "hovered [새 에이전트 작업]");
+      expectReadable(await look(chip), "shortcut chip in hovered [새 에이전트 작업]");
       await expectReadableChipIn(
         page,
         primary,
@@ -411,7 +411,7 @@ test("forced-colors-keep-highlight-on-pressed-selected-and-highlighted-items", a
       await page.keyboard.press("Escape");
 
       await page.goto(at("/agents", stack.gatewayUrl));
-      await page.getByRole("button", { name: "새 작업 Ctrl+Shift+N", exact: true }).click();
+      await page.getByRole("button", { name: "새 에이전트 작업 Ctrl+Shift+N", exact: true }).click();
       await page.getByRole("combobox", { name: "도구", exact: true }).press("Enter");
       const listbox = page.getByRole("listbox");
       await expect(listbox).toBeVisible();
@@ -528,4 +528,62 @@ test.describe("run log", () => {
       expect(switched).not.toEqual(byTheme.light);
     });
   });
+});
+
+test("editor contrast and title controls survive theme and zoom changes", async ({ page, stack }) => {
+  test.slow();
+  const name = "very-long-project-name-".repeat(9);
+  const path = join(stack.home, "projects", name);
+  mkdirSync(path);
+  const project = await stack.rpc("projects.add", { path });
+  await page.addInitScript(
+    (id) => localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id }, version: 0 })),
+    project.id,
+  );
+  await page.setViewportSize({ width: 960, height: 640 });
+  for (const theme of THEMES.slice(0, 2)) {
+    await showTheme(page, at("/agents", stack.gatewayUrl), theme);
+    const title = page.getByRole("button", { name: "프로젝트 전환" });
+    await expect(title).toContainText(name);
+    const hues = ["red", "green", "yellow", "blue", "magenta", "cyan"].map((hue) => `--term-${hue}`);
+    for (const background of ["--term-bg", "--editor-active-line"]) {
+      const surface = parse(await resolve(page, background));
+      for (const token of [...hues, "--term-fg", "--fg-muted"]) {
+        const color = parse(await resolve(page, token));
+        expect(contrast(color, surface), `${theme.theme} ${token} on ${background}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    const selected = page
+      .getByRole("navigation", { name: "섹션" })
+      .getByRole("button", { name: "에이전트", exact: true });
+    await expect(selected).toHaveAttribute("aria-pressed", "true");
+    const marker = await selected.evaluate((button) => {
+      const css = getComputedStyle(button, "::before");
+      return { width: parseFloat(css.width), height: parseFloat(css.height), color: css.backgroundColor };
+    });
+    expect(marker.width).toBeGreaterThanOrEqual(2);
+    expect(marker.height).toBeGreaterThan(marker.width);
+    expect(contrast(parse(marker.color), parse(await resolve(page, "--bg-0")))).toBeGreaterThanOrEqual(3);
+    const palette = page.getByRole("button", { name: "명령 팔레트 열기" });
+    await palette.focus();
+    const ring = (await look(palette)).boxShadow.match(/(?:rgba?|color)\([^)]*\)/g)?.at(-1);
+    expect(ring).toBeDefined();
+    const panel = parse(await resolve(page, "--bg-0"));
+    expect(contrast(over(parse(ring!), panel), panel)).toBeGreaterThanOrEqual(3);
+    for (const zoom of [1.25, 1.5, 2]) {
+      await page.evaluate((scale) => {
+        document.documentElement.style.zoom = String(scale);
+        document.documentElement.style.setProperty("--ui-zoom", String(scale));
+      }, zoom);
+      const elided = title.getByText(name, { exact: true });
+      await expect(elided).toHaveCSS("text-overflow", "ellipsis");
+      expect(await elided.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+      for (const control of [title, page.getByRole("button", { name: /^알림 \d+개$/ }), palette]) {
+        const box = await control.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.x + box!.width).toBeLessThanOrEqual(961);
+        await control.click({ trial: true });
+      }
+    }
+  }
 });

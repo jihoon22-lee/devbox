@@ -1,3 +1,15 @@
+.titleTrigger {
+  min-width: 0;
+}
+.titleTrigger svg {
+  flex: none;
+}
+.titleName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .input {
   width: 100%;
   min-width: 0;

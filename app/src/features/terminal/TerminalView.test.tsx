@@ -236,6 +236,7 @@ test("callbacks update without remount, raw binary remains bytes and cleanup own
   const view = render(<TerminalView id="t1" onBell={first} />);
   await flush();
   const term = mock.terms[0];
+  expect(term.options.minimumContrastRatio).toBe(4.5);
   view.rerender(<TerminalView id="t1" onBell={next} />);
   act(() => {
     term.events.bell();

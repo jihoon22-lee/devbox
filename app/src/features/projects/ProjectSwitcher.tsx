@@ -30,8 +30,16 @@ function Title({ onOpen }: { onOpen: () => void }) {
   const list = useProjectData();
   const project = list.data?.items.find((item) => item.id === id);
   return (
-    <Button variant="ghost" size="sm" onClick={onOpen} aria-label="프로젝트 전환">
-      {project?.name ?? "프로젝트 선택"} <ChevronDown size={14} />
+    <Button
+      variant="ghost"
+      size="sm"
+      className={s.titleTrigger}
+      onClick={onOpen}
+      aria-label="프로젝트 전환"
+      title={project?.name}
+    >
+      <span className={s.titleName}>{project?.name ?? "프로젝트 선택"}</span>
+      <ChevronDown size={14} />
     </Button>
   );
 }

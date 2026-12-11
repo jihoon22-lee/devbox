@@ -73,6 +73,7 @@ export function TerminalView({
       allowProposedApi: true,
       scrollback: 10_000,
       theme: terminalTheme(),
+      minimumContrastRatio: 4.5,
       disableStdin: preview,
       cursorBlink: !preview,
       linkHandler: { activate: (_event, uri) => external(uri) },
