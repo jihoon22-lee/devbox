@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stopOwnedTmux } from "../e2e/tmux-cleanup";
@@ -31,7 +31,10 @@ test("owned tmux diagnostics retain version, verbose server logs and teardown st
       )
       .toBe(home);
     diagnostics.capture("before-cleanup");
+    const socketName = join(`/tmp/tmux-${process.getuid!()}`, `devbox-${instance}`);
+    expect(existsSync(socketName)).toBe(true);
     await stopOwnedTmux(instance, env);
+    expect(existsSync(socketName)).toBe(false);
     const report = diagnostics.capture("after-cleanup");
     expect(report).toMatch(/tmux \d/);
     expect(report).toContain("before-cleanup: running");
@@ -42,6 +45,60 @@ test("owned tmux diagnostics retain version, verbose server logs and teardown st
     env.PATH = process.env.PATH;
     rmSync(diagnostics.directory, { recursive: true, force: true });
     expect(diagnostics.capture("missing-logs")).toContain("Log collection failed:");
+  } finally {
+    await stopOwnedTmux(instance, env);
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test.each(["stale", "listening", "replaced"])("owned tmux cleanup preserves identity for %s sockets", async (state) => {
+  const home = mkdtempSync(join(tmpdir(), "devbox-e2e-socket-"));
+  const instance = `test-${randomBytes(6).toString("hex")}`;
+  const name = `devbox-${instance}`;
+  const path = join(`/tmp/tmux-${process.getuid!()}`, name);
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
+  delete env.TMUX_TMPDIR;
+  delete env.TMUX;
+  expect(existsSync(path)).toBe(false);
+  try {
+    execFileSync("tmux", ["-f", "/dev/null", "-L", name, "new-session", "-d", "sleep 20"], { env });
+    if (state === "listening") {
+      expect(() => new TmuxDiagnostics(home, instance, env)).toThrow("socket already exists");
+      // The listing client is unavailable, but the actual socket still accepts clients.
+      await expect(stopOwnedTmux(instance, { ...env, PATH: home })).rejects.toThrow("listening fixture socket");
+      execFileSync("tmux", ["-L", name, "has-session"], { env });
+    } else {
+      execFileSync("tmux", ["-L", name, "kill-server"], { env });
+      // A bound Unix socket left behind after its last file descriptor closes.
+      const staleSocket = (where: string) =>
+        execFileSync("python3", [
+          "-c",
+          "import socket, sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.close()",
+          where,
+        ]);
+      if (!existsSync(path)) staleSocket(path);
+      if (state === "stale") {
+        await stopOwnedTmux(instance, env);
+        expect(existsSync(path)).toBe(false);
+      } else {
+        // Replace only this test's stopped socket, between identity capture and teardown.
+        const replacement = join(home, "replacement");
+        staleSocket(replacement);
+        const inode = lstatSync(replacement, { bigint: true }).ino;
+        writeFileSync(
+          join(home, "tmux"),
+          '#!/bin/sh\n/bin/mv "$SOCKET" "$HOME/old" && /bin/mv "$HOME/replacement" "$SOCKET"\n',
+          {
+            mode: 0o700,
+          },
+        );
+        await expect(stopOwnedTmux(instance, { ...env, PATH: home, SOCKET: path })).rejects.toThrow(
+          "replacement fixture socket",
+        );
+        expect(lstatSync(path, { bigint: true }).ino).toBe(inode);
+        rmSync(path);
+      }
+    }
   } finally {
     await stopOwnedTmux(instance, env);
     rmSync(home, { recursive: true, force: true });

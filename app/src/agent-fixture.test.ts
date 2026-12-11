@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Stack } from "../e2e/support";
+import { stopOwnedTmux } from "../e2e/tmux-cleanup";
 
 test("agent fixture owns Git identity, gamma repository, config and syntactically valid actual-hook script", () => {
   const fixture = new Stack();
@@ -48,6 +49,14 @@ test("a repeated daemon stop leaves the gateway tracked for teardown", async () 
 test("an uncertain tmux shutdown preserves the fixture home and diagnostics", async () => {
   const stack = new Stack();
   try {
+    execFileSync(
+      stack.tmux.binary,
+      ["-L", `devbox-${stack.instance}`, "-f", "/dev/null", "new-session", "-d", "sleep 20"],
+      {
+        env: stack.env,
+        timeout: 5000,
+      },
+    );
     writeFileSync(join(stack.home, "bin/tmux"), "#!/bin/sh\necho 'cannot list owned panes' >&2\nexit 1\n");
     await expect(stack.close()).rejects.toThrow("cannot list owned panes");
     expect(existsSync(join(stack.home, "tmux-diagnostics"))).toBe(true);
@@ -55,6 +64,7 @@ test("an uncertain tmux shutdown preserves the fixture home and diagnostics", as
     await expect(stack.close()).rejects.toThrow("cannot list owned panes");
     expect(existsSync(stack.home)).toBe(true);
   } finally {
+    await stopOwnedTmux(stack.instance, { ...stack.env, PATH: dirname(stack.tmux.binary) });
     rmSync(stack.home, { recursive: true, force: true });
   }
 });

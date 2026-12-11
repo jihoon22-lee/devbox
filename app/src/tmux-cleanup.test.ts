@@ -1,8 +1,27 @@
 import { promisify } from "node:util";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { stopOwnedTmux } from "../e2e/tmux-cleanup";
 
-const mock = vi.hoisted(() => ({ run: vi.fn(), error: null as null | Error, listError: null as null | Error }));
+const mock = vi.hoisted(() => ({
+  run: vi.fn(),
+  error: null as null | Error,
+  listError: null as null | Error,
+  socketExists: true,
+}));
+const instance = "test-0123456789ab";
+vi.mock("node:fs", () => {
+  const fs = {
+    lstatSync: (path: string) => {
+      const uid = process.getuid!();
+      const parent = `/tmp/tmux-${uid}`;
+      if (path === parent) return { uid: BigInt(uid), mode: 0o700n, dev: 1n, ino: 11n, isDirectory: () => true };
+      if (path === `${parent}/devbox-${instance}`)
+        return mock.socketExists ? { uid: BigInt(uid), dev: 1n, ino: 12n, isSocket: () => true } : undefined;
+      throw new Error(`Unexpected tmux fixture path: ${path}`);
+    },
+  };
+  return { ...fs, default: fs };
+});
 vi.mock("node:child_process", () => {
   const execFile = (
     command: string,
@@ -18,10 +37,14 @@ vi.mock("node:child_process", () => {
       mock.run(...args);
       if ((args[1] as string[]).includes("list-panes") && mock.listError) throw mock.listError;
       if (mock.error) throw mock.error;
+      if ((args[1] as string[]).includes("kill-server")) mock.socketExists = false;
       return { stdout: "", stderr: "" };
     },
   });
   return { execFile, default: { execFile } };
+});
+beforeEach(() => {
+  mock.socketExists = true;
 });
 afterEach(() => {
   mock.run.mockClear();
@@ -38,16 +61,22 @@ test("cleanup targets only the exact owned tmux socket with a timeout and clean 
   await expect(stopOwnedTmux("main", {})).rejects.toThrow("unowned");
   expect(mock.run).toHaveBeenCalledTimes(2);
 });
-test("absent owned servers are harmless; unexpected cleanup failures remain failures", async () => {
-  mock.error = Object.assign(new Error("absent"), { stderr: "no server running on /tmp/owned" });
-  await expect(stopOwnedTmux("test-0123456789ab", {})).resolves.toBeUndefined();
-  mock.error = Object.assign(new Error("permission denied"), { stderr: "permission denied" });
-  await expect(stopOwnedTmux("test-0123456789ab", {})).rejects.toThrow("permission denied");
+test("cleanup returns without running tmux when its owned socket is absent", async () => {
+  mock.socketExists = false;
+  await stopOwnedTmux(instance, {});
+  expect(mock.run).not.toHaveBeenCalled();
+});
+test("an unexpected listing failure preserves the owned socket", async () => {
+  mock.listError = Object.assign(new Error("permission denied"), { stderr: "permission denied" });
+  await expect(stopOwnedTmux(instance, {})).rejects.toThrow("permission denied");
+  expect(mock.socketExists).toBe(true);
+  expect(mock.run).toHaveBeenCalledTimes(1);
 });
 test("an empty owned server is still killed and kill failures are preserved", async () => {
   mock.listError = Object.assign(new Error("empty"), { stderr: "no current target\n" });
   await expect(stopOwnedTmux("test-0123456789ab", {})).resolves.toBeUndefined();
   expect(mock.run).toHaveBeenCalledWith("tmux", ["-L", "devbox-test-0123456789ab", "kill-server"], expect.anything());
+  mock.socketExists = true;
   mock.error = Object.assign(new Error("permission denied"), { stderr: "permission denied" });
   await expect(stopOwnedTmux("test-0123456789ab", {})).rejects.toThrow("permission denied");
 });
