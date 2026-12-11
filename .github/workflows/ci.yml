@@ -58,7 +58,8 @@ jobs:
       - run: python3 scripts/verify-resources.py -- cargo test --workspace --locked --no-fail-fast
       - name: Run owned systemd integration tests
         run: |
-          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          runner_uid=$(id -u)
+          export XDG_RUNTIME_DIR="/run/user/$runner_uid"
           export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
           systemctl --user show-environment >/dev/null
           python3 scripts/verify-resources.py -- cargo test --locked -p devbox-cli \
