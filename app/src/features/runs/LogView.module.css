@@ -83,37 +83,65 @@
   overflow: hidden;
 }
 
-.bottom,
-.fill {
+.interior,
+.feedback {
+  display: contents;
+}
+.bottom {
   display: flex;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-}
-.bottom {
   height: 100%;
   overflow: hidden;
 }
 .fill {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  gap: 0;
   flex: 1;
   height: auto;
-  position: relative;
+  min-height: 0;
+}
+.fill .interior,
+.toolsPanel {
+  grid-area: 1 / 1;
+  min-height: 0;
+  min-width: 0;
+}
+.fill .interior {
+  display: flex;
+  flex-direction: column;
+}
+.fill .feedback {
+  display: block;
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.fill .feedback:empty {
+  display: none;
+}
+.fill .feedback p {
+  margin: 0;
+}
+.fill .interior[data-has-lines="true"] .feedback {
+  max-height: 50%;
 }
 .fill .selection,
 .fill [role="log"] {
   min-height: 0;
 }
+.fill .footer {
+  grid-area: 2 / 1;
+}
 .toolsPanel {
-  position: absolute;
-  top: auto;
-  inset-inline: 0;
-  bottom: 32px;
-  max-height: calc(100% - 32px);
   overflow: auto;
   z-index: 1;
   background: var(--bg-1);
   border: 1px solid var(--border);
   padding: var(--space-2);
   display: grid;
+  align-content: start;
   gap: var(--space-2);
 }

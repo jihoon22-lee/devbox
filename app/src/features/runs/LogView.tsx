@@ -192,62 +192,71 @@ function LogSession({
   );
   return (
     <section className={fill ? `${s.view} ${s.fill}` : s.view} aria-label="실행 로그">
-      {fill ? toolsOpen && <div className={s.toolsPanel}>{tools}</div> : tools}
-      {(error || live.error) && (
-        <Banner
-          tone="danger"
-          actions={
-            live.error ? (
-              <Button size="sm" onClick={() => setRetry((n) => n + 1)}>
-                다시 연결
-              </Button>
-            ) : undefined
-          }
+      {!fill && tools}
+      <div className={s.interior} data-has-lines={lines.length > 0} inert={fill && toolsOpen}>
+        <div
+          className={s.feedback}
+          role={fill ? "region" : undefined}
+          aria-label={fill ? "로그 상태" : undefined}
+          tabIndex={fill ? 0 : undefined}
         >
-          {error ?? live.error}
-        </Banner>
-      )}
-      {!sources.length && <p>로그 소스를 추가해 주세요.</p>}
-      {!live.connected && <p role="status">데몬 연결을 기다리는 중입니다.</p>}
-      {searching && <p role="status">로그 검색 중…</p>}
-      {search && (
-        <div className={s.toolbar}>
-          <span>검색 결과 {search.lines.length}줄</span>
-          {search.next && (
-            <Button size="sm" disabled={searching} onClick={() => void find(search.next ?? undefined)}>
-              이전 결과
-            </Button>
+          {(error || live.error) && (
+            <Banner
+              tone="danger"
+              actions={
+                live.error ? (
+                  <Button size="sm" onClick={() => setRetry((n) => n + 1)}>
+                    다시 연결
+                  </Button>
+                ) : undefined
+              }
+            >
+              {error ?? live.error}
+            </Banner>
           )}
-          <Button
-            size="sm"
-            onClick={() => {
-              stopSearch();
-              setFollow(true);
-            }}
-          >
-            실시간 로그
-          </Button>
+          {!sources.length && <p>로그 소스를 추가해 주세요.</p>}
+          {!live.connected && <p role="status">데몬 연결을 기다리는 중입니다.</p>}
+          {searching && <p role="status">로그 검색 중…</p>}
+          {search && (
+            <div className={s.toolbar}>
+              <span>검색 결과 {search.lines.length}줄</span>
+              {search.next && (
+                <Button size="sm" disabled={searching} onClick={() => void find(search.next ?? undefined)}>
+                  이전 결과
+                </Button>
+              )}
+              <Button
+                size="sm"
+                onClick={() => {
+                  stopSearch();
+                  setFollow(true);
+                }}
+              >
+                실시간 로그
+              </Button>
+            </div>
+          )}
         </div>
-      )}
-      <SelectionMenu
-        label="로그 선택 작업"
-        className={s.selection}
-        getSelection={(element) => {
-          const selection = window.getSelection();
-          if (!selection || !element.contains(selection.anchorNode) || !element.contains(selection.focusNode))
-            return "";
-          return selection.toString();
-        }}
-        onSend={(text) => void sendToTransforms(text, "log")}
-      >
-        <VirtualList
-          items={lines}
-          follow={follow && search === null}
-          label="로그 줄"
-          onAtBottomChange={(atBottom) => setFollow((old) => followState(old, { type: "userScrolled", atBottom }))}
-          renderItem={(line) => <LogBody line={line} colors={colors} onOpenLocation={openLocation} />}
-        />
-      </SelectionMenu>
+        <SelectionMenu
+          label="로그 선택 작업"
+          className={s.selection}
+          getSelection={(element) => {
+            const selection = window.getSelection();
+            if (!selection || !element.contains(selection.anchorNode) || !element.contains(selection.focusNode))
+              return "";
+            return selection.toString();
+          }}
+          onSend={(text) => void sendToTransforms(text, "log")}
+        >
+          <VirtualList
+            items={lines}
+            follow={follow && search === null}
+            label="로그 줄"
+            onAtBottomChange={(atBottom) => setFollow((old) => followState(old, { type: "userScrolled", atBottom }))}
+            renderItem={(line) => <LogBody line={line} colors={colors} onOpenLocation={openLocation} />}
+          />
+        </SelectionMenu>
+      </div>
       <div className={s.footer}>
         {fill && (
           <Button size="sm" aria-expanded={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}>
@@ -264,6 +273,7 @@ function LogSession({
           </Button>
         )}
       </div>
+      {fill && toolsOpen && <div className={s.toolsPanel}>{tools}</div>}
     </section>
   );
 }
