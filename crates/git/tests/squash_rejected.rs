@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use devbox_git as git;
-use std::{os::unix::fs::PermissionsExt, path::Path, process::Command};
+use std::{path::Path, process::Command};
 
 fn sh(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -66,7 +66,9 @@ fn isolated(test: &str, modes: &[&str]) {
         .expect("Git path");
     assert!(real_git.status.success());
     let wrapper = root.path().join("git");
-    std::fs::write(&wrapper, r#"#!/bin/sh
+    devbox_test_support::write_executable(
+        &wrapper,
+        r#"#!/bin/sh
 previous=; repo=; squash=; inspect=
 for argument do
  if [ "$previous" = -C ]; then repo=$argument; fi
@@ -96,8 +98,8 @@ if [ "$squash" = 1 ] && [ -f "$DEVBOX_REJECTED_REPO" ] && [ "$repo" = "$(cat "$D
  esac
  "$DEVBOX_REJECTED_REAL_GIT" -C "$repo" update-ref refs/heads/agent/x "$original"
 fi
-"#).expect("owned wrapper");
-    std::fs::set_permissions(wrapper, std::fs::Permissions::from_mode(0o700)).expect("owned mode");
+"#,
+    );
     let mut failures = Vec::new();
     for mode in modes {
         let output = Command::new(std::env::current_exe().expect("test executable"))
@@ -170,13 +172,10 @@ async fn run_case(mode: &str) {
     .expect("owned flag");
     if mode == "failing-hook" {
         let hook = repo.join(".git/hooks/pre-commit");
-        std::fs::write(
+        devbox_test_support::write_executable(
             &hook,
             "#!/bin/sh\ngit update-ref refs/heads/main refs/heads/agent/x\nexit 3\n",
-        )
-        .expect("owned legitimate hook");
-        std::fs::set_permissions(hook, std::fs::Permissions::from_mode(0o700))
-            .expect("owned hook mode");
+        );
     }
     let result = git::mutate::merge_into_at(
         repo,

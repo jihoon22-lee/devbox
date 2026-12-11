@@ -386,17 +386,14 @@ async fn staged_delete_recreated_untracked_is_a_combined_change() {
 #[cfg(unix)]
 #[tokio::test]
 async fn recreated_file_queries_do_not_run_index_hooks() {
-    use std::os::unix::fs::PermissionsExt;
     let d = repo();
     sh(d.path(), &["rm", "-q", "a.txt"]);
     std::fs::write(d.path().join("a.txt"), "replacement\n").expect("owned fixture");
     let hook = d.path().join(".git/hooks/post-index-change");
-    std::fs::write(
+    devbox_test_support::write_executable(
         &hook,
         "#!/bin/sh\nprintf hook-ran > .git/query-hook-marker\n",
-    )
-    .expect("owned fixture");
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o700)).expect("owned fixture");
+    );
     let original_index = std::fs::read(d.path().join(".git/index")).expect("owned fixture");
     git::changed_files(d.path(), "main")
         .await

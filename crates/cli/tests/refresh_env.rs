@@ -41,18 +41,16 @@ async fn refresh_rpc_keeps_foreground_alive_and_restarts_managed_test_instance()
         let bin = daemon.home.path().join("fake-bin");
         std::fs::create_dir(&bin).expect("owned fixture");
         let bash = bin.join("bash");
-        std::fs::write(&bash, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/capture-calls\"\nprintf 'PATH=/new/tool/bin\\0LANG=C\\0GITHUB_TOKEN=fixture-secret\\0'\n").expect("owned fixture");
-        std::fs::set_permissions(&bash, std::fs::Permissions::from_mode(0o700))
-            .expect("owned fixture");
+        devbox_test_support::write_executable(
+            &bash,
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/capture-calls\"\nprintf 'PATH=/new/tool/bin\\0LANG=C\\0GITHUB_TOKEN=fixture-secret\\0'\n",
+        );
         // Any accidental setup/manager action is trapped inside this fixture.
         let manager = bin.join("systemctl");
-        std::fs::write(
+        devbox_test_support::write_executable(
             &manager,
             "#!/bin/sh\nprintf invoked > \"$HOME/manager-invoked\"\nexit 1\n",
-        )
-        .expect("owned fixture");
-        std::fs::set_permissions(manager, std::fs::Permissions::from_mode(0o700))
-            .expect("owned fixture");
+        );
         daemon
             .extra_env
             .push(("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())));
@@ -130,7 +128,7 @@ async fn refresh_rpc_keeps_foreground_alive_and_restarts_managed_test_instance()
         );
         assert!(!daemon.home.path().join("manager-invoked").exists());
         assert!(!daemon.home.path().join(".config/systemd/user").exists());
-        std::fs::write(&bash, "#!/bin/sh\nexit 1\n").expect("owned fixture");
+        devbox_test_support::write_executable(&bash, "#!/bin/sh\nexit 1\n");
         let error = client
             .call::<RefreshEnv>(&PingParams {})
             .await

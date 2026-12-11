@@ -199,7 +199,7 @@ fn fake_gh(d: &mut TestDaemon, success: bool) {
     } else {
         "#!/bin/sh\nif [ \"$1\" = pr ] && [ \"$2\" = list ]; then exit 0; fi\nprintf '%s\\n' 'PRIVATE_GH_FAILURE' >&2\nexit 1\n"
     };
-    std::fs::write(&gh, script).expect("owned fixture");
+    devbox_test_support::write_executable(&gh, script);
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).expect("owned fixture");
     let mut search_path = vec![bin];
     search_path.extend(std::env::split_paths(

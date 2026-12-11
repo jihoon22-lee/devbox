@@ -94,12 +94,21 @@ impl TestDaemon {
             "LISTEN_FDNAMES",
             "NOTIFY_SOCKET",
             "RUST_LOG",
+            "EDITOR",
+            "VISUAL",
             "TMUX",
             "TMUX_TMPDIR",
             "DEVBOX_NO_SCOPE",
         ] {
             command.env_remove(key);
         }
+        // Give child Git processes the fixture's identity, repository and configuration.
+        for (key, _) in std::env::vars_os() {
+            if key.as_encoded_bytes().starts_with(b"GIT_") {
+                command.env_remove(key);
+            }
+        }
+        command.env("GIT_CONFIG_NOSYSTEM", "1");
         command.envs(self.extra_env.iter().map(|(k, v)| (k, v)));
         command
     }

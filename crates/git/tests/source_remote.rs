@@ -126,7 +126,6 @@ async fn pull_positive_control_fetches_then_applies_only_to_confirmed_branch() {
 #[cfg(unix)]
 #[tokio::test]
 async fn push_uses_confirmed_oid_even_if_hook_switches_checkout() {
-    use std::os::unix::fs::PermissionsExt;
     let (r, b) = remote_repo();
     let d = r.path();
     git(d, &["checkout", "-qb", "other"]);
@@ -136,13 +135,10 @@ async fn push_uses_confirmed_oid_even_if_hook_switches_checkout() {
     git(d, &["commit", "--allow-empty", "-qm", "confirmed"]);
     let expected = remote::state(d).await.expect("read owned remote state");
     let hook = d.join(".git/hooks/pre-push");
-    std::fs::write(
+    devbox_test_support::write_executable(
         &hook,
         "#!/bin/sh\ncat > .git/owned-push-input\ngit checkout -q other\n",
-    )
-    .expect("write owned fixture");
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o700))
-        .expect("set owned fixture permissions");
+    );
     remote::push(d, &expected, false)
         .await
         .expect("push owned remote");

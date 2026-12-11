@@ -237,7 +237,7 @@ fn the_start_script_appends_the_prompt_after_the_command_in_each_form() {
 #[cfg(unix)]
 #[test]
 fn the_prompt_reaches_the_tool_as_one_argument_whatever_it_holds() {
-    use crate::test_executable::write_executable;
+    use devbox_test_support::write_executable;
     use std::{fs, process::Command};
     let root = tempfile::tempdir().expect("owned argv fixtures");
     let tool = root.path().join("tool");

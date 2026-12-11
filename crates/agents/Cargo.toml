@@ -31,4 +31,5 @@ tempfile.workspace = true
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", features = ["signal", "process", "fs"] }
 [dev-dependencies]
+devbox-test-support.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

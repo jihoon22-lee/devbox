@@ -100,7 +100,6 @@ async fn launch_creates_configured_terminals_and_inline_agent_and_summary_counts
 
 #[tokio::test]
 async fn partial_launch_failure_reports_counts_and_preserves_created_terminal() {
-    use std::os::unix::fs::PermissionsExt;
     let (mut d, repo) = fixture(
         "[launch]\nterminals=[{name='retained',command='sleep 600'}]\nagents=[{tool='fake'}]\n",
     );
@@ -119,8 +118,7 @@ async fn partial_launch_failure_reports_counts_and_preserves_created_terminal() 
         counter = devbox_core::sh_quote(counter.to_str().expect("owned fixture")),
         git = devbox_core::sh_quote(real_git.trim())
     );
-    std::fs::write(&git, script).expect("owned fixture");
-    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700)).expect("owned fixture");
+    devbox_test_support::write_executable(&git, &script);
     d.extra_env.push((
         "PATH".into(),
         format!(

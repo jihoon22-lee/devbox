@@ -1,7 +1,7 @@
 mod support;
 
 use serde_json::{Value, json};
-use std::{os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 use support::TestDaemon;
 
 #[tokio::test]
@@ -22,9 +22,10 @@ async fn clone_and_agent_checkout_do_not_execute_tracked_hooks_from_global_relat
     let source = Path::new(&source);
     std::fs::create_dir(source.join(".githooks")).expect("owned fixture");
     let hook = source.join(".githooks/post-checkout");
-    std::fs::write(&hook, "#!/bin/sh\nprintf hook-ran > clone-hook-marker\n")
-        .expect("owned fixture");
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o700)).expect("owned fixture");
+    devbox_test_support::write_executable(
+        &hook,
+        "#!/bin/sh\nprintf hook-ran > clone-hook-marker\n",
+    );
     daemon.git(source, &["add", ".githooks/post-checkout"]);
     daemon.git(
         source,

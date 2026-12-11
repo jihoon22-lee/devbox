@@ -407,23 +407,19 @@ async fn activity_rules_that_do_not_compile_are_reported_until_a_save_that_compi
 
 #[tokio::test]
 async fn agents_initialize_failure_does_not_stop_the_daemon() {
-    use std::os::unix::fs::PermissionsExt;
     let mut d = TestDaemon::fixture();
     // Only this daemon sees the shim; it never starts or contacts a real tmux server.
     let bin = d.home.path().join("fake-tmux-bin");
     std::fs::create_dir(&bin).expect("owned shim folder");
     let failing = d.home.path().join("tmux-list-fails");
     std::fs::write(&failing, b"").expect("owned failure marker");
-    std::fs::write(
-        bin.join("tmux"),
-        format!(
+    devbox_test_support::write_executable(
+        &bin.join("tmux"),
+        &format!(
             "#!/bin/sh\nif [ \"$5\" = list-sessions ] && [ -e '{}' ]; then\n  echo 'fake tmux: list failed' >&2\n  exit 1\nfi\nexit 0\n",
             failing.display()
         ),
-    )
-    .expect("owned shim");
-    std::fs::set_permissions(bin.join("tmux"), std::fs::Permissions::from_mode(0o700))
-        .expect("owned shim mode");
+    );
     let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
         &std::env::var_os("PATH").expect("test PATH"),
     )))
@@ -459,4 +455,48 @@ async fn agents_initialize_failure_does_not_stop_the_daemon() {
     c.call::<Ping>(&PingParams {})
         .await
         .expect("daemon still answers");
+}
+
+#[test]
+fn fixture_uses_its_own_git_environment() {
+    const CHILD: &str = "DEVBOX_TEST_DAEMON_GIT_ENV";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", "fixture_uses_its_own_git_environment"])
+            .env(CHILD, "1")
+            .env("GIT_EDITOR", "outside-editor")
+            .env("GIT_DIR", "/outside-repo")
+            .env("VISUAL", "outside-editor")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "user.name")
+            .env("GIT_CONFIG_VALUE_0", "outside-name")
+            .status()
+            .expect("run isolated environment check");
+        assert!(status.success());
+        return;
+    }
+    let mut daemon = TestDaemon::fixture();
+    let output = daemon
+        .environment("/bin/sh")
+        .current_dir(daemon.home.path())
+        .stdout(std::process::Stdio::piped())
+        .args([
+            "-c",
+            r#"test -z "${GIT_EDITOR+x}${GIT_DIR+x}${VISUAL+x}" && git config user.name"#,
+        ])
+        .output()
+        .expect("read fixture git identity");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"devbox-test\n");
+
+    daemon
+        .extra_env
+        .push(("GIT_EDITOR".into(), "inside-editor".into()));
+    let output = daemon
+        .environment("/usr/bin/printenv")
+        .stdout(std::process::Stdio::piped())
+        .arg("GIT_EDITOR")
+        .output()
+        .expect("read explicit fixture override");
+    assert_eq!(output.stdout, b"inside-editor\n");
 }

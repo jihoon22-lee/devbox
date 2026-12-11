@@ -1,7 +1,6 @@
 use super::*;
 use crate::doctor::OsProbe;
 use devbox_tools::doctor::Probe;
-use std::os::unix::fs::PermissionsExt;
 
 fn caller(reason: Reason) -> Lookup {
     Lookup::Caller(reason)
@@ -87,9 +86,7 @@ fn a_tool_that_is_only_in_the_selected_path_is_found_and_started_from_there() {
         ("devbox-fixture-tool", "exit 0"),
     ] {
         let path = tools.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("owned tool");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
-            .expect("owned tool mode");
+        devbox_test_support::write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
     }
     let file = temp.path().join("env");
     std::fs::write(

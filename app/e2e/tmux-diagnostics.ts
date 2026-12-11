@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readdirSync, readSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { requireUnusedTmuxSocket } from "./tmux-cleanup";
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
@@ -14,7 +15,7 @@ export class TmuxDiagnostics {
     readonly instance: string,
     readonly env: NodeJS.ProcessEnv,
   ) {
-    if (!/^test-[a-f0-9]{12}$/.test(instance)) throw new Error("Refusing an unowned tmux instance");
+    requireUnusedTmuxSocket(instance);
     this.directory = join(home, "tmux-diagnostics");
     this.binary = execFileSync("sh", ["-c", "command -v tmux"], { env, encoding: "utf8", timeout: 5000 }).trim();
     mkdirSync(this.directory);

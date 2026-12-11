@@ -5,7 +5,7 @@ use super::*;
 use crate::{hooks::HookSource, tracker::Binding};
 use devbox_core::{Db, Hub, HubReceiver, Instance, Migration, Paths, paths::Env};
 use devbox_protocol::Topic;
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 struct Home(PathBuf);
 impl Env for Home {
@@ -521,8 +521,7 @@ fn with_fake_tmux<F: std::future::Future<Output = ()>>(test: &str, body: impl Fn
     }
     let root = tempfile::tempdir().expect("owned fake tmux");
     let tmux = root.path().join("tmux");
-    fs::write(&tmux, FAKE_TMUX).expect("owned fake executable");
-    fs::set_permissions(&tmux, fs::Permissions::from_mode(0o700)).expect("mode");
+    devbox_test_support::write_executable(&tmux, FAKE_TMUX);
     let path = std::env::join_paths(std::iter::once(root.path().to_owned()).chain(
         std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
     ))

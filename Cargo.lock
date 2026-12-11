@@ -717,6 +717,7 @@ dependencies = [
  "devbox-projects",
  "devbox-protocol",
  "devbox-terminal",
+ "devbox-test-support",
  "futures",
  "nix 0.30.1",
  "regex",
@@ -809,6 +810,7 @@ dependencies = [
  "devbox-search",
  "devbox-secrets",
  "devbox-terminal",
+ "devbox-test-support",
  "devbox-webhooks",
  "futures",
  "libc",
@@ -869,6 +871,7 @@ dependencies = [
  "devbox-search",
  "devbox-secrets",
  "devbox-terminal",
+ "devbox-test-support",
  "devbox-tools",
  "devbox-webhooks",
  "futures",
@@ -931,6 +934,7 @@ name = "devbox-git"
 version = "1.0.1"
 dependencies = [
  "devbox-protocol",
+ "devbox-test-support",
  "nix 0.30.1",
  "rustix",
  "serde",
@@ -951,6 +955,7 @@ dependencies = [
  "bytes",
  "devbox-documents",
  "devbox-protocol",
+ "devbox-test-support",
  "rustix",
  "serde",
  "serde_json",
@@ -1007,6 +1012,7 @@ dependencies = [
  "chrono",
  "devbox-core",
  "devbox-protocol",
+ "devbox-test-support",
  "nix 0.30.1",
  "notify",
  "regex",
@@ -1073,6 +1079,7 @@ dependencies = [
  "devbox-projects",
  "devbox-protocol",
  "devbox-secrets",
+ "devbox-test-support",
  "notify",
  "rusqlite",
  "serde",
@@ -1095,6 +1102,7 @@ dependencies = [
  "devbox-core",
  "devbox-documents",
  "devbox-protocol",
+ "devbox-test-support",
  "grep-matcher",
  "grep-regex",
  "grep-searcher",
@@ -1123,6 +1131,7 @@ dependencies = [
  "data-encoding",
  "devbox-core",
  "devbox-protocol",
+ "devbox-test-support",
  "libc",
  "rusqlite",
  "rustix",
@@ -1146,6 +1155,7 @@ dependencies = [
  "devbox-core",
  "devbox-projects",
  "devbox-protocol",
+ "devbox-test-support",
  "filedescriptor",
  "libc",
  "portable-pty",
@@ -1159,6 +1169,13 @@ dependencies = [
  "tracing",
  "ts-rs",
  "uuid",
+]
+
+[[package]]
+name = "devbox-test-support"
+version = "1.0.1"
+dependencies = [
+ "rustix",
 ]
 
 [[package]]

@@ -93,7 +93,7 @@ fn hooks_json_registers_exactly_three_events_with_the_report_command() {
 #[cfg(unix)]
 #[test]
 fn the_hook_command_reaches_devbox_as_one_word_whatever_its_path_holds() {
-    use crate::test_executable::write_executable;
+    use devbox_test_support::write_executable;
     use std::{fs, process::Command};
     let root = tempfile::tempdir().expect("owned folder");
     // A devbox whose path a shell would split, expand or end a quote on.

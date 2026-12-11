@@ -57,7 +57,6 @@ async fn durable_tool_marker_recovers_exact_live_preparing_launch() {
     )
     .await;
     let result = f.svc.reconcile().await;
-    f.svc.terminal.tmux().kill_server().await;
     result.expect("restart recovery");
     let current = f.svc.get(&task.id).await.expect("task");
     assert_eq!(
@@ -145,7 +144,6 @@ async fn durable_tool_marker_never_resurrects_or_overrides_unproven_launches() {
         assert!(!result, "{state:?}/{exited}/{launch}/{marker}/{terminal:?}");
         assert_eq!(current, task);
     }
-    f.svc.terminal.tmux().kill_server().await;
 }
 
 /// A retry after the daemon began serving must not fail launches started meanwhile:
@@ -248,7 +246,6 @@ async fn a_pi_launch_the_poll_finds_running_is_held_for_30_s_from_then() {
     let before = now_ms();
     let recovered = f.svc.recover_tool_exit(&task.id).await;
     let after = now_ms();
-    f.svc.terminal.tmux().kill_server().await;
     assert!(recovered.expect("poll"));
     let running = f.svc.get(&task.id).await.expect("task");
     assert_eq!(running.state, AgentState::Running);

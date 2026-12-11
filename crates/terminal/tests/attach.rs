@@ -293,7 +293,6 @@ async fn read_only_attach_reports_the_actual_grid_without_resizing_it() {
 #[cfg(unix)]
 #[tokio::test]
 async fn extended_keys_come_from_the_running_server_on_every_attach() {
-    use std::os::unix::fs::PermissionsExt;
     const CHILD: &str = "DEVBOX_TEST_TERMINAL_SERVER_VERSION";
     if let Some(dir) = std::env::var_os(CHILD) {
         server_version_child(dir.into()).await;
@@ -310,9 +309,9 @@ async fn extended_keys_come_from_the_running_server_on_every_attach() {
     let real = String::from_utf8(real.stdout).expect("tmux executable path");
     let fixture = tempfile::tempdir().expect("owned wrapper directory");
     let wrapper = fixture.path().join("tmux");
-    std::fs::write(
+    devbox_test_support::write_executable(
         &wrapper,
-        format!(
+        &format!(
             r#"#!/bin/sh
 for arg in "$@"; do
     case "$arg" in
@@ -328,10 +327,7 @@ exec {real} "$@"
 "#,
             real = devbox_core::sh_quote(real.trim())
         ),
-    )
-    .expect("wrapper script");
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700))
-        .expect("owned executable");
+    );
     let path = std::env::join_paths(std::iter::once(fixture.path().to_path_buf()).chain(
         std::env::split_paths(&std::env::var_os("PATH").expect("runner PATH")),
     ))
@@ -357,19 +353,8 @@ exec {real} "$@"
         String::from_utf8_lossy(&output.stderr)
     );
 }
-/// The socket file tmux leaves behind. Declared before the harness, so it is removed after the
-/// harness has killed the server, on failure too.
-struct SocketFile(Option<String>);
-impl Drop for SocketFile {
-    fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
 #[cfg(unix)]
 async fn server_version_child(dir: std::path::PathBuf) {
-    let mut socket_file = SocketFile(None);
     let h = support::Harness::new();
     let terminal = h
         .terminal
@@ -382,16 +367,6 @@ async fn server_version_child(dir: std::path::PathBuf) {
         })
         .await
         .expect("create");
-    let path = h
-        .terminal
-        .tmux()
-        .run(&["display-message", "-p", "#{socket_path}"])
-        .await
-        .expect("socket path");
-    let path = path.trim();
-    if path.ends_with(h.terminal.tmux().socket()) {
-        socket_file.0 = Some(path.to_owned());
-    }
     for (client, server, expected) in [
         // A 3.4 server that outlived an upgrade of the binary to 3.6.
         ("tmux 3.6", "3.4", false),

@@ -2,7 +2,7 @@ mod support;
 use devbox_cli::client::Client;
 use devbox_runtime::*;
 use serde_json::json;
-use std::{os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use support::{TestDaemon, bounded};
 
 struct Fixture {
@@ -30,9 +30,7 @@ impl Fixture {
             ("bash", "printf 'PATH=/usr/bin:/bin\\0LANG=C\\0'\n"),
         ] {
             let path = bin.join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}")).expect("fixture result");
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-                .expect("fixture result");
+            devbox_test_support::write_executable(&path, &format!("#!/bin/sh\n{body}"));
         }
         // Only this daemon resolves the controlled fake manager. No host units exist.
         daemon

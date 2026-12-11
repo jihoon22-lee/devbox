@@ -399,7 +399,7 @@ async fn a_pi_resume_without_a_known_session_never_sends_the_prompt_again() {
     let bin = d.home.path().join("bin");
     std::fs::create_dir(&bin).expect("owned bin");
     let fake = bin.join("pi");
-    std::fs::write(&fake, FAKE_PI).expect("owned fake pi");
+    devbox_test_support::write_executable(&fake, FAKE_PI);
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
         .expect("fake pi permissions");
     let mut path = vec![bin];

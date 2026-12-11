@@ -281,7 +281,6 @@ async fn symlink_worktree_alias_is_never_removed() {
 #[cfg(unix)]
 #[tokio::test]
 async fn failed_squash_commit_rolls_back_and_preserves_failure() {
-    use std::os::unix::fs::PermissionsExt;
     let d = repo();
     identity(d.path());
     let holder = tempfile::tempdir().expect("owned fixture");
@@ -291,8 +290,7 @@ async fn failed_squash_commit_rolls_back_and_preserves_failure() {
         .expect("owned fixture");
     commit_file(&wt, "new", "new");
     let hook = d.path().join(".git/hooks/pre-commit");
-    std::fs::write(&hook, "#!/bin/sh\necho rejected >&2\nexit 1\n").expect("owned fixture");
-    std::fs::set_permissions(hook, std::fs::Permissions::from_mode(0o700)).expect("owned fixture");
+    devbox_test_support::write_executable(&hook, "#!/bin/sh\necho rejected >&2\nexit 1\n");
     let before = git::run::resolve(d.path(), "HEAD")
         .await
         .expect("owned fixture");
@@ -328,7 +326,6 @@ fn fake_gh_cases_use_isolated_process_environment() {
         "missing",
         "switched",
     ] {
-        use std::os::unix::fs::PermissionsExt;
         let fixture = tempfile::tempdir().expect("owned fixture");
         let bin = fixture.path().join("bin");
         std::fs::create_dir(&bin).expect("owned fixture");
@@ -337,9 +334,7 @@ fn fake_gh_cases_use_isolated_process_environment() {
         let marker = fixture.path().join("body");
         let script = "#!/bin/sh\nif [ \"$1\" = pr ] && [ \"$2\" = list ]; then exit 0; fi\nfor arg do last=$arg; done\n/bin/cat \"$last\" > \"$DEVBOX_GIT_BODY_MARKER\"\ncase \"$DEVBOX_GIT_GH_CASE\" in failed) echo gh-error >&2; exit 1;; empty) exit 0;; esac\nprintf 'https://example.invalid/pr/1\\n'\n";
         if case != "missing" {
-            std::fs::write(bin.join("gh"), script).expect("owned fixture");
-            std::fs::set_permissions(bin.join("gh"), std::fs::Permissions::from_mode(0o700))
-                .expect("owned fixture");
+            devbox_test_support::write_executable(&bin.join("gh"), script);
         }
         let out = Command::new(std::env::current_exe().expect("owned fixture"))
             .args(["--exact", "fake_gh_child", "--nocapture"])
@@ -443,7 +438,6 @@ async fn fake_gh_child() {
 #[cfg(unix)]
 #[tokio::test]
 async fn rollback_preserves_head_changed_by_failing_hook_and_add_rejects_parent_alias() {
-    use std::os::unix::fs::PermissionsExt;
     let d = repo();
     identity(d.path());
     let holder = tempfile::tempdir().expect("owned fixture");
@@ -457,12 +451,10 @@ async fn rollback_preserves_head_changed_by_failing_hook_and_add_rejects_parent_
         .await
         .expect("owned fixture");
     let hook = d.path().join(".git/hooks/pre-commit");
-    std::fs::write(
+    devbox_test_support::write_executable(
         &hook,
         "#!/bin/sh\ngit update-ref refs/heads/main refs/heads/outside\nexit 1\n",
-    )
-    .expect("owned fixture");
-    std::fs::set_permissions(hook, std::fs::Permissions::from_mode(0o700)).expect("owned fixture");
+    );
     assert!(matches!(
         git::mutate::merge_into(
             d.path(),

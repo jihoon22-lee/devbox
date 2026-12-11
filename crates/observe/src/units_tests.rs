@@ -345,7 +345,7 @@ fn units_wire_shape_leaves_out_what_is_not_known() {
 /// A fake `systemctl`: never the real one, so no test can reach this machine's units.
 fn fake(dir: &Path, body: &str) -> std::path::PathBuf {
     let path = dir.join("systemctl");
-    crate::test_executable::write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
+    devbox_test_support::write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
     path
 }
 async fn listed(program: &Path) -> R<UnitsResult> {

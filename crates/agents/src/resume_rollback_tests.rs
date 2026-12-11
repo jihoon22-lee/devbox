@@ -1,5 +1,4 @@
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn failed_codex_resume_restores_correlation_and_can_retry() {
@@ -204,7 +203,9 @@ fn cases(modes: &[&str]) {
         return;
     }
     let root = tempfile::tempdir().expect("owned fake tmux");
-    fs::write(root.path().join("tmux"), r#"#!/bin/sh
+    devbox_test_support::write_executable(
+        &root.path().join("tmux"),
+        r#"#!/bin/sh
 case "$5" in
  has-session)
    target=${7#=}
@@ -239,8 +240,8 @@ PYHOOK
    rm -f "$DEVBOX_RESUME_LIVE";;
 esac
 exit 0
-"#).expect("owned fake executable");
-    fs::set_permissions(root.path().join("tmux"), fs::Permissions::from_mode(0o700)).expect("mode");
+"#,
+    );
     let path = std::env::join_paths(std::iter::once(root.path().to_owned()).chain(
         std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
     ))
@@ -465,8 +466,8 @@ fn with_fake_tmux<F: std::future::Future<Output = ()>>(test: &str, body: impl Fn
         return;
     }
     let root = tempfile::tempdir().expect("owned fake tmux");
-    fs::write(
-        root.path().join("tmux"),
+    devbox_test_support::write_executable(
+        &root.path().join("tmux"),
         r#"#!/bin/sh
 live=$DEVBOX_RESUME_AGAIN_LIVE
 case "$5" in
@@ -484,9 +485,7 @@ case "$5" in
 esac
 exit 0
 "#,
-    )
-    .expect("owned fake executable");
-    fs::set_permissions(root.path().join("tmux"), fs::Permissions::from_mode(0o700)).expect("mode");
+    );
     let path = std::env::join_paths(std::iter::once(root.path().to_owned()).chain(
         std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
     ))

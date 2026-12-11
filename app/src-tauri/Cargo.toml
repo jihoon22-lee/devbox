@@ -36,6 +36,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 global-hotkey = "0.8"
 devbox-activity = { path = "../../crates/activity", default-features = false }
 devbox-win = { path = "../../crates/win" }
+
+[dev-dependencies]
+devbox-test-support = { path = "../../crates/test-support" }
+
 [target.'cfg(windows)'.dependencies]
 tauri = { version = "2.12", features = ["tray-icon"] }
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }

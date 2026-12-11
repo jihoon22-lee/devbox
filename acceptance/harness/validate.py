@@ -52,8 +52,8 @@ WINDOW_CALL_LINES = (
     "elseif ($name -eq 'minimize') { $code=[S7OwnedWindow]::Minimize($hwnd); $want={ param($s) $s.visible -and $s.iconic } }",
     "elseif ($name -eq 'restore') { $code=[S7OwnedWindow]::Restore($hwnd); $want={ param($s) $s.visible -and -not $s.iconic } }",
 )
-WINDOW_CALL_GUARDS = ('if ($why) { $row.gone=$true; $row.why=$why; return $row }', 'if (User-Active $row) { return $row }')
-WINDOW_CALL = re.compile(r'\[S7OwnedWindow\]::(Close|Minimize|Restore)\b')
+WINDOW_POST_SHA256 = 'a97716c691013649f48787ce6087b8290b89d157f6e60554a48fd4bdbcbce566'
+WINDOW_CALL = re.compile(r'\[S7OwnedWindow\]::(Close|Minimize|Restore)\b', re.I)
 # The user32 functions a helper may import: read-only window reads, the time of the last user input, and PostMessage.
 USER32_ALLOWED = {'EnumWindows', 'IsWindow', 'IsWindowVisible', 'IsIconic', 'GetWindowThreadProcessId', 'GetClassName', 'GetWindowText',
                   'GetWindowLong', 'GetWindow', 'GetLastInputInfo', 'PostMessage'}
@@ -66,23 +66,26 @@ SCRATCH = '/tmp/devbox-s7-acceptance-'
 TOOL_PATHS = ('.claude.json', '.codex/config.toml', '~/.claude', '.config/opencode', '~/.pi', '.bashrc')
 # Path parts that name the same tool configs when joined with a home directory.
 TOOL_PARTS = ('.claude', '.codex', '.pi', '.config/opencode', '.bashrc')
-TRUST_PROBE = ('agents_live.py', 'trust_probe')
+TRUST_PROBE = ('agent_pane.py', 'trust_probe')
 WRITES = {'write_text', 'write_bytes', 'unlink', 'rmtree', 'rename', 'replace', 'touch', 'symlink_to', 'chmod', 'mkdir', 'copyfile', 'copy', 'move'}
 TMUX_SUBCOMMANDS = {'capture-pane', 'has-session', 'list-buffers', 'display-message', 'show-options',
                     'send-keys', 'set-buffer', 'paste-buffer', 'resize-window', 'delete-buffer'}
 MCP_TOOLS = {'devbox_agents', 'devbox_agent_send'}
 RPC_METHOD = re.compile(r'[a-z_]+\.[a-z_]+')
-PURE_WSL = ('wsl_daemon.py', 'agents_live.py', 'daemon_rows.py')
+AGENT_MODULES = ('agent_inputs.py', 'agent_pane.py', 'agent_session.py', 'agent_observations.py', 'agent_shell_rows.py',
+                 'agent_trust_rows.py', 'agents_live.py')
+PURE_WSL = ('wsl_daemon.py', 'daemon_rows.py', 'daemon_close_rows.py', 'daemon_case_helpers.py', *AGENT_MODULES)
+DRIVER_MODULES = ('driver.py', 'driver_support.py', 'driver_cleanup.py', 'driver_windows.py')
 NATIVE_NAMES = {'ps_command', 'PS', 'native', 'run_probe', 'stop_exact', 'identity_states', 'LineProcess', 'native_class_source',
                 'interop_probe', 'IDENTITY_TYPE', 'STOP_TYPE', 'NativeOps', 'windows_flow', 'native_teardown', 'native_absent',
                 'native_command', 'console_watch', 'console_windows', 'window_agent'}
-NATIVE_MODULES = {'a4_windows_service', 'w1_windows', 'g1_live_member', 'g2_probe_timing', 'update_flow', 'a8_window'}
+NATIVE_MODULES = {'a4_windows_service', 'w1_windows', 'g1_live_member', 'g2_probe_timing', 'update_flow', 'a8_window', 'w1_observe', 'driver_windows'}
 UTF8_BOM = b'\xef\xbb\xbf'
 NATIVE_TEXT = re.compile(r'(?i)\.ps1\b|powershell\.exe|/mnt/c/Windows')
 # The driver's WSL-only paths (changes §13): reachable from these Session methods, with `if native_flow:`
 # branches pruned, nothing may name native code.
 WSL_ROOTS = ('wsl_flow', 'teardown', 'close_mcp')
-MANIFEST_EXCLUDED = re.compile(r'(README\.md|test_.*|review-approval.*|helper-manifest\.json|.*\.tmp)')
+MANIFEST_EXCLUDED = re.compile(r'(README(?:-flows)?\.md|test_.*|review-approval.*|helper-manifest\.json|.*\.tmp)')
 
 
 def helpers(base=BASE):
@@ -110,8 +113,10 @@ def joined_lists(tree):
 def scan_forbidden(sources):
     findings = []
     for name, text in sources.items():
+        powershell = name.endswith('.ps1')
+        haystack = text.casefold() if powershell else text
         for needle in FORBIDDEN + [SCRATCH]:
-            if needle in text:
+            if (needle.casefold() if powershell else needle) in haystack:
                 findings.append('%s: %s' % (name, needle))
         if name.endswith('.py'):
             for line, words in joined_lists(ast.parse(text)):
@@ -123,31 +128,29 @@ def scan_window_posts(sources):
     """A8 (1.0.1): PostMessage only in WINDOW_POST_FILE, exactly as WINDOW_POST_LINES (stripped), each once."""
     findings = []
     for name, text in sources.items():
-        rows = [line.strip() for line in text.splitlines() if 'PostMessage' in line]
+        rows = [line.strip() for line in text.splitlines() if 'postmessage' in line.casefold()]
         if name != WINDOW_POST_FILE:
             findings += ['%s: PostMessage outside %s' % (name, WINDOW_POST_FILE) for _ in rows]
         elif sorted(rows) != sorted(WINDOW_POST_LINES):
             findings.append('%s: PostMessage other than the three fixed posts (WM_CLOSE, SC_MINIMIZE, SC_RESTORE)' % name)
-    if WINDOW_POST_FILE in sources and not any('PostMessage' in line for line in sources[WINDOW_POST_FILE].splitlines()):
+    if WINDOW_POST_FILE in sources and not any('postmessage' in line.casefold() for line in sources[WINDOW_POST_FILE].splitlines()):
         findings.append('%s: the three fixed posts are missing' % WINDOW_POST_FILE)
     for name, text in sources.items():
         calls = [line.strip() for line in text.splitlines() if WINDOW_CALL.search(line)]
         if name != WINDOW_POST_FILE:
             findings += ['%s: an owned-window post is called outside %s' % (name, WINDOW_POST_FILE) for _ in calls]
-            if 'S7OwnedWindow' in text:
+            if 's7ownedwindow' in text.casefold():
                 findings.append('%s: S7OwnedWindow outside %s' % (name, WINDOW_POST_FILE))
         elif sorted(calls) != sorted(WINDOW_CALL_LINES):
             findings.append('%s: the owned-window posts are called other than in the three pinned lines' % name)
     if WINDOW_POST_FILE in sources:
         text = sources[WINDOW_POST_FILE]
-        begin, end = text.find('function Post-Command'), text.find('function Launch-Again')
-        body = text[begin:end] if 0 <= begin < end else ''
-        if not all(line in body for line in WINDOW_CALL_LINES):
-            findings.append('%s: the owned-window posts are not all in Post-Command' % WINDOW_POST_FILE)
-        else:
-            first = min(body.index(line) for line in WINDOW_CALL_LINES)
-            findings += ['%s: Post-Command can post before %s' % (WINDOW_POST_FILE, guard) for guard in WINDOW_CALL_GUARDS
-                         if guard not in body or body.index(guard) > first]
+        # This short function decides whether a window operation is allowed. Check the complete
+        # reviewed implementation as well as the three call sites; fragments alone cannot prove scope.
+        declarations = re.findall(r'^\s*function\s+Post-Command\b', text, re.I | re.M)
+        body = re.search(r'^function Post-Command\(\$name\) \{\n.*?^\}$', text, re.M | re.S)
+        if len(declarations) != 1 or not body or hashlib.sha256(body.group().encode()).hexdigest() != WINDOW_POST_SHA256:
+            findings.append('%s: Post-Command differs from its reviewed guards and calls' % WINDOW_POST_FILE)
     return findings
 
 
@@ -172,7 +175,7 @@ def scan_gh(sources):
         if not name.endswith('.py'):
             continue
         for item in ast.walk(ast.parse(text)):
-            if isinstance(item, ast.List) and item.elts:
+            if isinstance(item, (ast.List, ast.Tuple)) and item.elts:
                 head = item.elts[0]
                 is_gh = (isinstance(head, ast.Name) and head.id == 'GH') or (isinstance(head, ast.Constant) and head.value in ('gh', '/snap/bin/gh'))
                 if not is_gh:
@@ -281,12 +284,13 @@ def scan_allowlists(sources, allowed_rpc, tmux_allowed=TMUX_SUBCOMMANDS, mcp_all
             continue
         tree = ast.parse(text)
         for line, value in constants(tree):
-            if value in ('/usr/bin/tmux', 'tmux') and name != 'agents_live.py':
+            if (value == '/usr/bin/tmux' and name != 'agent_inputs.py') or (value == 'tmux' and name not in AGENT_MODULES):
                 findings.append('%s:%d: tmux outside agents_live.Pane' % (name, line))
+        comparisons = {operand for test in ast.walk(tree) if isinstance(test, ast.Compare) for operand in test.comparators}
         for item in ast.walk(tree):
-            if isinstance(item, ast.List) and item.elts and isinstance(item.elts[0], ast.Constant):
+            if item not in comparisons and isinstance(item, (ast.List, ast.Tuple)) and item.elts and isinstance(item.elts[0], ast.Constant):
                 head = item.elts[0].value
-                if name == 'agents_live.py' and isinstance(head, str) and re.fullmatch(r'[a-z]+(-[a-z]+)+', head) and head not in tmux_allowed \
+                if name == 'agent_pane.py' and isinstance(head, str) and re.fullmatch(r'[a-z]+(-[a-z]+)+', head) and head not in tmux_allowed \
                         and any(_inside(item, c) for c in ast.walk(tree) if isinstance(c, ast.ClassDef) and c.name == 'Pane'):
                     findings.append('%s:%d: tmux subcommand %s not in §8.1.2' % (name, item.lineno, head))
             if isinstance(item, ast.Call) and callee(item) == 'call' and item.args and isinstance(item.args[0], ast.Constant):
@@ -342,7 +346,9 @@ def scan_driver_wsl_paths(text, roots=WSL_ROOTS):
     tree = ast.parse(text)
     classes = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
     functions = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
-    methods = {n.name: n for n in classes['Session'].body if isinstance(n, ast.FunctionDef)}
+    session = classes['Session']
+    ancestors = [classes[b.id] for b in session.bases if isinstance(b, ast.Name)]
+    methods = {n.name: n for cls in (*ancestors, session) for n in cls.body if isinstance(n, ast.FunctionDef)}
     seen, queue, findings = set(), [('self', r) for r in roots], []
     while queue:
         kind, name = queue.pop()
@@ -419,7 +425,7 @@ def main(argv=None):
     findings = (scan_forbidden(sources) + scan_window_posts(sources) + scan_user32(sources) + scan_gh(sources) + scan_tool_paths(sources)
                 + scan_allowlists(sources, wsl_owned.READ_ONLY | wsl_owned.OWNED_MUTATIONS) + scan_wsl_modules(sources)
                 + scan_ps1_encoding() + scan_ps1_launch(sources))
-    driver_findings, wsl_methods = scan_driver_wsl_paths(sources['driver.py'])
+    driver_findings, wsl_methods = scan_driver_wsl_paths('\n'.join(sources[name] for name in DRIVER_MODULES))
     findings += driver_findings
     if set(agents_live.TMUX_READ) | set(agents_live.TMUX_MUTATE) != TMUX_SUBCOMMANDS or agents_live.TMUX != ('/usr/bin/tmux', '-L', 'devbox-accept'):
         findings.append('agents_live: tmux binary/socket or subcommand lists differ from §8.1.2')
@@ -453,7 +459,7 @@ def main(argv=None):
     if args.write_manifest:
         dump(BASE / 'helper-manifest.json', {'schema': 2, 'status': 'PREPARED_NOT_REVIEWED', 'files': manifest_files(BASE),
                                              'runtimeHelperSha256': helper_hashes(BASE),
-                                             'excluded': 'README.md, test_*, review-approval*, runs/, helper-manifest.json',
+                                             'excluded': 'README.md, README-flows.md, test_*, review-approval*, runs/, helper-manifest.json',
                                              'sourceBinding': report['sourceBinding'],
                                              'note': 'runtimeHelperSha256 is what review-approval.json helperSha256 must equal'})
         report['manifest'] = str(BASE / 'helper-manifest.json')

@@ -69,12 +69,6 @@ impl Harness {
 }
 impl Drop for Harness {
     fn drop(&mut self) {
-        let _ = std::process::Command::new("tmux")
-            .args(["-L", self.terminal.tmux().socket(), "kill-server"])
-            .env_remove("TMUX_TMPDIR")
-            .env_remove("TMUX")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        devbox_test_support::kill_tmux_server(self.terminal.tmux().socket());
     }
 }

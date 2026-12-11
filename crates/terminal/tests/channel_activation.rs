@@ -1,6 +1,5 @@
 use devbox_core::Instance;
 use devbox_terminal::tmux::Tmux;
-use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 #[tokio::test]
@@ -32,9 +31,7 @@ async fn channel_tmux_activation_uses_only_its_own_service() {
             ),
         ] {
             let path = fixture.path().join(name);
-            std::fs::write(&path, script).expect("fixture result");
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
-                .expect("fixture result");
+            devbox_test_support::write_executable(&path, script);
         }
         let mut child =
             tokio::process::Command::new(std::env::current_exe().expect("fixture result"));

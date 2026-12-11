@@ -117,7 +117,7 @@ pub(crate) async fn snapshot(program: &Path, projects: &[ProjectRoot]) -> Vec<Po
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+
     // The column set of one `docker ps --format json` line for a Compose service.
     const COMPOSE_ROW: &str = r#"{"Command":"\"/docker-entrypoint.…\"","CreatedAt":"2026-01-01 00:00:00 +0000 UTC","ID":"0123456789ab","Image":"nginx:alpine","Labels":"com.docker.compose.config-hash=0f0f,com.docker.compose.container-number=1,com.docker.compose.depends_on=db:service_started:false,cache:service_started:false,com.docker.compose.oneoff=False,com.docker.compose.project=app,com.docker.compose.project.config_files=/home/u/projects/app/compose.yaml,com.docker.compose.project.working_dir=/home/u/projects/app,com.docker.compose.service=web,com.docker.compose.version=2.29.0","LocalVolumes":"0","Mounts":"","Names":"app-web-1","Networks":"app_default","Ports":"0.0.0.0:8080->80/tcp, [::]:8080->80/tcp","RunningFor":"2 hours ago","Size":"0B","State":"running","Status":"Up 2 hours"}"#;
     fn roots() -> Vec<ProjectRoot> {
@@ -211,9 +211,10 @@ mod tests {
     async fn docker_ports_fake_cli_checks_argv_and_unavailable() {
         let dir = tempfile::tempdir().expect("fixture result");
         let script = dir.path().join("docker");
-        std::fs::write(&script, "#!/bin/sh\n[ \"$*\" = 'ps --format json' ] || exit 9\nprintf '%s\\n' '{\"ID\":\"fake\",\"Labels\":\"com.docker.compose.project.working_dir=/home/u/projects/app/deploy\",\"Ports\":\"0.0.0.0:4321->80/tcp\"}'\n").expect("fixture result");
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))
-            .expect("fixture result");
+        devbox_test_support::write_executable(
+            &script,
+            "#!/bin/sh\n[ \"$*\" = 'ps --format json' ] || exit 9\nprintf '%s\\n' '{\"ID\":\"fake\",\"Labels\":\"com.docker.compose.project.working_dir=/home/u/projects/app/deploy\",\"Ports\":\"0.0.0.0:4321->80/tcp\"}'\n",
+        );
         let rows = snapshot(&script, &roots()).await;
         assert_eq!(rows[0].port, 4321);
         assert_eq!(rows[0].project_id.as_deref(), Some("app"));

@@ -1,5 +1,5 @@
 mod support;
-use std::{os::unix::fs::PermissionsExt, time::Duration};
+use std::time::Duration;
 use support::TestDaemon;
 
 #[tokio::test]
@@ -15,8 +15,10 @@ async fn test_instance_uses_scope_unless_explicitly_disabled() {
     let bin = d.home.path().join("bin");
     std::fs::create_dir(&bin).expect("owned fixture");
     let scope = bin.join("systemd-run");
-    std::fs::write(&scope, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/scope-args\"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n").expect("owned fixture");
-    std::fs::set_permissions(scope, std::fs::Permissions::from_mode(0o700)).expect("owned fixture");
+    devbox_test_support::write_executable(
+        &scope,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/scope-args\"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
+    );
     d.extra_env
         .push(("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())));
     d.write_config(

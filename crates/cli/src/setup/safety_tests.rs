@@ -155,9 +155,7 @@ fn environment_file_path_is_loaded_by_systemd_parser() {
         publish(&env_file, "PATH=\"/usr/bin\"\n", false).expect("publish fixture environment");
         std::fs::create_dir_all(&paths.bin_dir).expect("create fixture binary directory");
         let binary = paths.bin_dir.join("devbox");
-        std::fs::write(&binary, "#!/bin/sh\nexit 0\n").expect("write fixture executable");
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))
-            .expect("make fixture executable");
+        devbox_test_support::write_executable(&binary, "#!/bin/sh\nexit 0\n");
         let units = instance_units(&paths).expect("render fixture units");
         let service = temp.path().join("test-env-parser.service");
         std::fs::write(&service, &units[3].1).expect("write fixture unit");

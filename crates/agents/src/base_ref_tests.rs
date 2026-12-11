@@ -130,16 +130,14 @@ fn child(test: &str, mode: &str) {
     }
     let root = tempfile::tempdir().expect("owned fake terminal");
     let wrapper = root.path().join("tmux");
-    fs::write(
+    devbox_test_support::write_executable(
         &wrapper,
         r#"#!/bin/sh
 printf '%s\n' "$*" >> "$DEVBOX_BASE_REF_MARKER"
 case "$*" in *has-session*) echo "can't find session" >&2; exit 1;; esac
 exit 0
 "#,
-    )
-    .expect("fake terminal receipt");
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).expect("mode");
+    );
     let output = Command::new(std::env::current_exe().expect("test executable"))
         .args([
             "--exact",

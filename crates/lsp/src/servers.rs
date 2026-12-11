@@ -144,12 +144,10 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn typescript_prefers_primary_then_detects_vtsls() {
-        use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().expect("fixture");
         let put = |name: &str| {
             let p = temp.path().join(name);
-            std::fs::write(&p, "#!/bin/sh\nexit 99\n").expect("fixture");
-            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700)).expect("mode");
+            devbox_test_support::write_executable(&p, "#!/bin/sh\nexit 99\n");
         };
         put("vtsls");
         let path = temp.path().as_os_str();

@@ -22,40 +22,10 @@ impl Fixture {
         Self(daemon)
     }
 }
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        self.0.stop();
-        let _ = std::process::Command::new("tmux")
-            .args(["-L", &format!("devbox-{}", self.0.instance), "kill-server"])
-            .env_remove("TMUX")
-            .env_remove("TMUX_TMPDIR")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-}
-/// The socket file tmux leaves behind once the fixture's server is killed.
-struct SocketFile(std::path::PathBuf);
-impl SocketFile {
-    fn of(daemon: &TestDaemon) -> Self {
-        use std::os::unix::fs::MetadataExt;
-        let uid = std::fs::metadata(daemon.home.path())
-            .expect("fixture owner")
-            .uid();
-        Self(format!("/tmp/tmux-{uid}/devbox-{}", daemon.instance).into())
-    }
-}
-impl Drop for SocketFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
 #[tokio::test]
 async fn daemon_start_gives_a_running_tmux_server_extended_keys() {
     let daemon = TestDaemon::fixture();
     daemon.paths.ensure_dirs().expect("fixture directories");
-    // Declared before the fixture, so it is dropped once the fixture has killed the server.
-    let _socket = SocketFile::of(&daemon);
     let tmux = tmux::Tmux::for_paths(&daemon.paths);
     let mut fixture = Fixture(daemon);
     // A server that outlived an update was started from a config without the options.

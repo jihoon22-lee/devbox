@@ -165,7 +165,7 @@ fn atomic_delete_ref_rechecks_expected_oid_at_the_git_mutation() {
             });
         return;
     }
-    use std::os::unix::fs::PermissionsExt;
+
     let root = tempfile::tempdir().expect("owned wrapper");
     let real_git = Command::new("sh")
         .args(["-c", "command -v git"])
@@ -176,8 +176,8 @@ fn atomic_delete_ref_rechecks_expected_oid_at_the_git_mutation() {
         .expect("path")
         .trim()
         .to_owned();
-    std::fs::write(
-        root.path().join("git"),
+    devbox_test_support::write_executable(
+        &root.path().join("git"),
         r#"#!/bin/sh
 case " $* " in
  *" update-ref --no-deref -d "*)
@@ -192,13 +192,7 @@ case " $* " in
 esac
 exec "$DEVBOX_BRANCH_CAS_REAL_GIT" "$@"
 "#,
-    )
-    .expect("wrapper");
-    std::fs::set_permissions(
-        root.path().join("git"),
-        std::fs::Permissions::from_mode(0o700),
-    )
-    .expect("mode");
+    );
     let path = std::env::join_paths(std::iter::once(root.path().to_owned()).chain(
         std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
     ))

@@ -1,23 +1,22 @@
 use super::tests::plan;
 use super::*;
-use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+use std::{fs, process::Command};
 
 #[test]
 fn generated_initial_prompts_are_literal_argv_after_tool_options_and_before_scope_exit() {
     let root = tempfile::tempdir().expect("owned argv fixtures");
     let tool = root.path().join("tool");
-    fs::write(&tool, "#!/usr/bin/env python3\nimport json,os,sys\njson.dump(sys.argv[1:],open(os.environ['DEVBOX_ARGV_RECEIPT'],'w'))\n").expect("owned argv receiver");
+    devbox_test_support::write_executable(
+        &tool,
+        "#!/usr/bin/env python3\nimport json,os,sys\njson.dump(sys.argv[1:],open(os.environ['DEVBOX_ARGV_RECEIPT'],'w'))\n",
+    );
     let devbox = root.path().join("devbox");
-    fs::write(&devbox, "#!/bin/sh\nexit 0\n").expect("fake hook");
+    devbox_test_support::write_executable(&devbox, "#!/bin/sh\nexit 0\n");
     let scope = root.path().join("systemd-run");
-    fs::write(
+    devbox_test_support::write_executable(
         &scope,
         "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
-    )
-    .expect("fake owned scope");
-    for file in [&tool, &devbox, &scope] {
-        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).expect("mode");
-    }
+    );
     let prompt_file = root.path().join("prompt.md");
     let receipt = root.path().join("argv.json");
     for hooks in [Hooks::Claude, Hooks::Codex] {
@@ -78,18 +77,17 @@ fn prompt_with_a_leading_dash_quotes_and_dollar_is_passed_verbatim() {
     let root = tempfile::tempdir().expect("owned argv fixtures");
     // Python's own URL parser reads the plugin path back, independently of devbox's encoder.
     let tool = root.path().join("opencode");
-    fs::write(&tool, "#!/usr/bin/env python3\nimport json,os,sys,urllib.parse,urllib.request\nconfig=json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])\nurl=urllib.parse.urlparse(config['plugin'][0])\njson.dump({'argv':sys.argv[1:],'scheme':url.scheme,'path':urllib.request.url2pathname(url.path)},open(os.environ['DEVBOX_ARGV_RECEIPT'],'w'))\n").expect("owned argv receiver");
+    devbox_test_support::write_executable(
+        &tool,
+        "#!/usr/bin/env python3\nimport json,os,sys,urllib.parse,urllib.request\nconfig=json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])\nurl=urllib.parse.urlparse(config['plugin'][0])\njson.dump({'argv':sys.argv[1:],'scheme':url.scheme,'path':urllib.request.url2pathname(url.path)},open(os.environ['DEVBOX_ARGV_RECEIPT'],'w'))\n",
+    );
     let devbox = root.path().join("devbox");
-    fs::write(&devbox, "#!/bin/sh\nexit 0\n").expect("fake hook");
+    devbox_test_support::write_executable(&devbox, "#!/bin/sh\nexit 0\n");
     let scope = root.path().join("systemd-run");
-    fs::write(
+    devbox_test_support::write_executable(
         &scope,
         "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
-    )
-    .expect("fake owned scope");
-    for file in [&tool, &devbox, &scope] {
-        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).expect("mode");
-    }
+    );
     let plugin = "/owned/it's a #1 100% \"폴더\"?/opencode-plugin-0123456789abcdef.ts";
     let prompt_file = root.path().join("prompt.md");
     let receipt = root.path().join("argv.json");
@@ -149,18 +147,17 @@ fn prompt_with_a_leading_dash_quotes_and_dollar_is_passed_verbatim() {
 fn pi_prompts_reach_pi_as_one_message_after_double_dash() {
     let root = tempfile::tempdir().expect("owned argv fixtures");
     let tool = root.path().join("pi");
-    fs::write(&tool, "#!/usr/bin/env python3\nimport json,os,sys\njson.dump(sys.argv[1:],open(os.environ['DEVBOX_ARGV_RECEIPT'],'w'))\n").expect("owned argv receiver");
+    devbox_test_support::write_executable(
+        &tool,
+        "#!/usr/bin/env python3\nimport json,os,sys\njson.dump(sys.argv[1:],open(os.environ['DEVBOX_ARGV_RECEIPT'],'w'))\n",
+    );
     let devbox = root.path().join("devbox");
-    fs::write(&devbox, "#!/bin/sh\nexit 0\n").expect("fake hook");
+    devbox_test_support::write_executable(&devbox, "#!/bin/sh\nexit 0\n");
     let scope = root.path().join("systemd-run");
-    fs::write(
+    devbox_test_support::write_executable(
         &scope,
         "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
-    )
-    .expect("fake owned scope");
-    for file in [&tool, &devbox, &scope] {
-        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).expect("mode");
-    }
+    );
     let extension = "/owned/it's a \"dir\"/pi-extension-0123456789abcdef.ts";
     let session = "6f1c2d3e-4b5a-4c6d-8e7f-001122334455";
     let prompt_file = root.path().join("prompt.md");

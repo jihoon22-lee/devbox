@@ -775,6 +775,7 @@ dependencies = [
  "devbox-activity",
  "devbox-mux",
  "devbox-protocol",
+ "devbox-test-support",
  "devbox-win",
  "global-hotkey",
  "reqwest",
@@ -824,6 +825,13 @@ dependencies = [
  "ts-rs",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "devbox-test-support"
+version = "1.0.1"
+dependencies = [
+ "rustix",
 ]
 
 [[package]]

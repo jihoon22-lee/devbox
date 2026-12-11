@@ -115,7 +115,6 @@ async fn a_plugin_resume_outside_a_wait_neither_writes_nor_publishes() {
 /// in `calls` and prints the recorded export, or fails while a `fail` file exists.
 #[cfg(unix)]
 pub(super) fn fake_opencode(f: &Fixture) {
-    use std::os::unix::fs::PermissionsExt;
     fs::create_dir_all(&f.workdir).expect("owned workdir");
     let home = f.root.path();
     let export = include_str!("../tests/fixtures/opencode-1.19.3/export.json")
@@ -129,8 +128,7 @@ pub(super) fn fake_opencode(f: &Fixture) {
         export = path("export.json"),
     );
     let cli = home.join("fixture-bin/agent-cli");
-    fs::write(&cli, script).expect("owned fake opencode");
-    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).expect("owned mode");
+    devbox_test_support::write_executable(&cli, &script);
 }
 
 /// Makes task `a` an opencode task of `session`.
