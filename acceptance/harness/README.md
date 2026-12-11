@@ -297,7 +297,7 @@ RC1ART=windows-run-rc1                    # the baseline's folder name under $S7
 CANDBRANCH=v1/s7-rc2                      # the branch of the candidate's dispatch (--candidate-branch; default main)
 RC1=$(git -C $W rev-parse 'v1.0.0-rc.1^{commit}')   # must print 28eb2a9111c83f4345e1b7ed2ae04d6849fa116e
 # The update flow (1.0.1, §7): the baseline accept build that runs first and updates itself to the candidate.
-BASE=<40-hex SHA of the baseline build>   # another source SHA with the candidate's version (§7.4)
+BASE=<40-hex SHA of the baseline build>   # choose the running build for the bound update shape (§7.4)
 BASERUN=<windows.yml run of $BASE>        # --baseline-run
 BASEART=<its folder name under $S7>       # --baseline-artifacts, e.g. windows-run-1.0.0-a09a9966
 WINLOCAL=/mnt/c/Users/<windows user>/AppData/Local # see `ls /mnt/c/Users`; no Windows program is needed
@@ -497,7 +497,7 @@ env $ENVV PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/verify-resources.py --loc
     --candidate-branch $CANDBRANCH --baseline-sha "$RC1" --baseline-run $RC1RUN --baseline-artifacts $RC1ART \
     --windows-local "$WINLOCAL" --distro "$WSL_DISTRO_NAME"
 # update (only with Q0 true; 1.0.1, §7): the baseline accept install updates itself to the candidate installer.
-# $BASE, $BASERUN and $BASEART are the baseline build's SHA, run and folder; both builds are on main here.
+# This same-version example uses two main builds. For next-version use its approved shape and baseline branch (§7.4).
 env $ENVV PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/verify-resources.py --lock windows-acceptance -- \
   python3 -B $H/driver.py --flow update --candidate-sha "$CAND" --candidate-run $CANDRUN --candidate-artifacts $CANDART \
     --baseline-sha "$BASE" --baseline-run $BASERUN --baseline-artifacts $BASEART --baseline-branch main \
@@ -719,13 +719,13 @@ the uninstaller do to files they did not install.
 - **The source SHA.** `Fixture::open` compares only `owner.json`'s `sourceSha` with the running build
   (`fixture.rs:48`). Nothing names the installer's source SHA: the installer is bound by size and sha256 only. So a
   version-N build can be given the installer of another source SHA.
-- **The version.** After the installer ran, the runner (a copy of the old executable) starts the app again only when
-  the installed `devbox-version.txt` equals `expected_version` (`platform/update_runner/execute.rs:315-324`,
-  `core/self_check.rs:4-20`). For an accept fixture install that is the **runner's own** `CARGO_PKG_VERSION`, not the
-  release version (`execute.rs:221-227`). An installer of another version ends `relaunch` / `failed`, and no app
-  starts. So the accept channel cannot run N to N+1; the closest shape is **the same version from two source SHAs**
-  (`--update-shape same-version`). The driver refuses a pair with different bound versions before the lock.
-  `--update-shape next-version` exists for a product build that compares against the release version; today it fails.
+- **The version.** The baseline's accept fixture runner validates the manifest target before installation and checks the
+  installed `devbox-version.txt` before relaunch. For `same-version`, bind the same full version on both sides. The
+  fixture offers its stable x.y.z core and the runner expects the full resource version, including any RC suffix.
+  For `next-version`, bind a stable candidate whose x.y.z is higher than the baseline's. The runner expects exactly
+  the manifest target and refuses a lower target or a target with prerelease or build metadata.
+  See `Binding::fixture_relaunch_version` in `core/update/runner.rs` and `validate` and `expected_version` in
+  `platform/update_runner/execute.rs`. The tagged 1.0.1 accept runner always expects its own resource version (§7.4).
 - **The commands.** The Settings screen calls, in this order (`app/src/features/settings/nativeUpdate.ts:155-162,
   202-226`, `Update.tsx:96-113`, `UpdateConfirmation.tsx:97, 124-128`): `update_status` (and the `devbox://update`
   event), `update_check`, `update_download {generation}`, `update_install_summary {generation}`,
@@ -848,8 +848,8 @@ Shown by those runs:
 Still unproven:
 - **A daemon swap.** Both builds bundled the same Linux binary, so the daemon kept its PID and InvocationID (§7.2).
   A run with two builds whose `devbox-linux` differ is needed for that.
-- **The shape `next-version`.** The accept runner refuses it (§7.1); it cannot pass until the product compares against
-  the release version.
+- **The shape `next-version`.** This same-version run did not exercise a version change. A version-crossing run needs
+  a baseline with the fixture runner described in §7.1.
 - **Teardown with a runner or installer that never ends.** The bounded wait, the three rounds and the retained result
   are covered by unit tests with fakes only.
 - **A blocked start.** If the candidate cannot read the baseline's stage records (`core/update/runner_recovery.rs:61-130`,
@@ -860,9 +860,11 @@ Still unproven:
 
 ### 7.4 Choosing the baseline
 
-The baseline must be an accept build with the candidate's version from another source SHA. What the run then proves
-is the **baseline's** runner (prepare, quit round, commit, installer, relaunch) and the **candidate's** start after it.
-To cover the released 1.0.0 as far as this channel allows, take as the baseline the earliest commit that already has
-the candidate's version and still has 1.0.0's update code (`app/src-tauri/src/core/update/`,
-`app/src-tauri/src/platform/update*`): then the runner that executes is 1.0.0's code. The N to N+1 version check itself
-(`execute.rs:221-227`) cannot be exercised on the accept channel; it stays a prod-only path.
+An update run exercises the baseline's runner (prepare, quit round, commit, installer, relaunch) and the candidate's
+startup. Bind each accept installer to its own source SHA, build receipt and artifact digest.
+
+- For `--update-shape same-version`, choose another source SHA with the same full version as the candidate.
+- For `--update-shape next-version` from 1.0.1 to 1.0.2, use a 1.0.1 accept build containing
+  `Binding::fixture_relaunch_version` and bind the 1.0.2 candidate as the target. Record the baseline SHA so the
+  report identifies the 1.0.1 runner that actually ran. The unmodified tagged 1.0.1 accept runner checks
+  `devbox-version.txt` against 1.0.1 and refuses to relaunch a 1.0.2 installation.
