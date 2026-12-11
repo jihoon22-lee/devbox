@@ -37,16 +37,58 @@
 .mono {
   font-family: var(--font-mono);
 }
-.table {
+.table,
+.paramTable {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
 }
-.row {
+.row,
+.rowHead {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, 2fr) auto;
+  grid-template-columns: 3em minmax(0, 1fr) minmax(0, 2fr) 3em;
   gap: var(--space-2);
   align-items: center;
+}
+.paramTable {
+  container-type: inline-size;
+  min-width: 0;
+}
+.row input[type="checkbox"] {
+  justify-self: start;
+}
+.rowHead,
+.cell > span {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.cell {
+  min-width: 0;
+}
+.cell > span {
+  display: none;
+}
+.cell input {
+  width: 100%;
+  min-width: 0;
+}
+@container (max-width: 380px) {
+  .rowHead {
+    display: none;
+  }
+  .row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .cell {
+    grid-column: 2;
+  }
+  .cell > span {
+    display: block;
+  }
+  .row > button {
+    grid-column: 3;
+    grid-row: 1;
+  }
 }
 .rowError {
   grid-column: 2 / -1;

@@ -2,7 +2,7 @@ import type { Methods } from "../../rpc/gen/rpc";
 export type AgentTask = Methods["agents.get"]["result"];
 export type ToolProfile = Methods["agents.profiles"]["result"]["items"][number];
 const GROUPS = [
-  { key: "attention", label: "입력 대기", states: ["waiting", "idle"], oldestFirst: true },
+  { key: "attention", label: "입력·지시 대기", states: ["waiting", "idle"], oldestFirst: true },
   { key: "failed", label: "실패", states: ["failed"], oldestFirst: false },
   { key: "review", label: "검토 대기", states: ["review"], oldestFirst: false },
   { key: "running", label: "실행 중", states: ["running"], oldestFirst: false },

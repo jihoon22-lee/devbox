@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import type { DefineResult, Definition, DefinitionList, Suggestion } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
@@ -21,6 +21,7 @@ export function DefineDialog({
   onClose: () => void;
   onSaved?: (result: DefineResult) => void;
 }) {
+  const formId = useId();
   const [form, setForm] = useState(() => initialDefinitionForm(definition, suggestion));
   const [editing, setEditing] = useState(Boolean(definition));
   const [identityLocked, setIdentityLocked] = useState(Boolean(definition));
@@ -77,6 +78,16 @@ export function DefineDialog({
       open
       title={editing ? "작업 수정" : "작업 추가"}
       width={660}
+      footer={
+        <>
+          <Button disabled={mutation.isPending} onClick={onClose}>
+            닫기
+          </Button>
+          <Button variant="primary" form={formId} type="submit" disabled={mutation.isPending}>
+            {mutation.isPending ? "저장 중…" : "저장"}
+          </Button>
+        </>
+      }
       onOpenChange={(open) => {
         if (!open && !locked.current) onClose();
       }}
@@ -108,6 +119,7 @@ export function DefineDialog({
       {error && <ErrorState title={error.title} action={error.action} diagnosticId={mutation.error?.diagnosticId} />}
       {validation && <Banner tone="danger">{validation}</Banner>}
       <form
+        id={formId}
         onSubmit={(event) => {
           event.preventDefault();
           save();
@@ -190,12 +202,6 @@ export function DefineDialog({
               <option value="project">프로젝트 파일에 저장</option>
             </select>
           </Field>
-          <div className={s.actions}>
-            <Button onClick={onClose}>닫기</Button>
-            <Button variant="primary" type="submit">
-              {mutation.isPending ? "저장 중…" : "저장"}
-            </Button>
-          </div>
         </fieldset>
       </form>
     </Dialog>

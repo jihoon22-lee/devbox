@@ -162,10 +162,10 @@ test("a discard stopped by its failed teardown says to fix the command and disca
 test("state_changed refetches the snapshot but requires a second explicit confirmation", async () => {
   const wire = await setup();
   await userEvent.click(screen.getByRole("button", { name: "병합" }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: "병합 커밋" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "병합 커밋으로 기록 유지" }));
   await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
   await act(async () => wire.reply("agents.changes", changes));
-  await userEvent.click(await screen.findByRole("button", { name: "main에 병합" }));
+  await userEvent.click(await screen.findByRole("button", { name: "main에 병합 · 커밋 기록 유지" }));
   await waitFor(() => expect(wire.requests("agents.merge")).toHaveLength(1));
   expect(wire.request("agents.merge").params).toEqual({
     id: "a1",
@@ -184,7 +184,7 @@ test("state_changed refetches the snapshot but requires a second explicit confir
   await act(async () => wire.reply("agents.changes", { ...changes, headOid: "h2", baseOid: "b2", ahead: 2 }));
   expect(await screen.findByText(/확인한 뒤 작업이 바뀌었습니다/)).toBeInTheDocument();
   expect(wire.requests("agents.merge")).toHaveLength(1);
-  await userEvent.click(screen.getByRole("button", { name: "main에 병합" }));
+  await userEvent.click(screen.getByRole("button", { name: "main에 병합 · 커밋 기록 유지" }));
   await waitFor(() => expect(wire.requests("agents.merge")).toHaveLength(2));
   expect(wire.request("agents.merge", -1).params).toMatchObject({ expect: { headOid: "h2", baseOid: "b2" } });
 });
@@ -192,14 +192,14 @@ test("inline tasks hide Git actions and describe ending the session", async () =
   await setup(true);
   expect(screen.queryByRole("button", { name: "기준 반영" })).toBeNull();
   expect(screen.queryByRole("button", { name: "병합" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "PR" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "PR 만들기" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "더 보기" }));
   expect(await screen.findByRole("menuitem", { name: "세션 끝내기" })).toBeInTheDocument();
 });
 
 test("PR edits title/body, confirms exact refs, and exposes a successful open action", async () => {
   const wire = await setup();
-  await userEvent.click(screen.getByRole("button", { name: "PR" }));
+  await userEvent.click(screen.getByRole("button", { name: "PR 만들기" }));
   await waitFor(() => expect(wire.requests("agents.commits")).toHaveLength(1));
   await act(async () =>
     wire.reply("agents.commits", { items: [{ sha: "abc12345", subject: "Fix login", author: "fixture", timeMs: 1 }] }),
@@ -300,13 +300,13 @@ test("lost session resumes; closed tasks provide no actions", async () => {
 test("trust denial discards old Git confirmation and explicitly rechecks trust before fresh Git", async () => {
   const wire = await setup(false, true);
   await userEvent.click(screen.getByRole("button", { name: "병합" }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: "병합 커밋" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "병합 커밋으로 기록 유지" }));
   await waitFor(() => expect(wire.requests("projects.trust_preview")).toHaveLength(1));
   expect(wire.requests("agents.changes")).toHaveLength(0);
   await act(async () => wire.reply("projects.trust_preview", trustPreview("a", { approved: true })));
   await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
   await act(async () => wire.reply("agents.changes", changes));
-  await userEvent.click(await screen.findByRole("button", { name: "main에 병합" }));
+  await userEvent.click(await screen.findByRole("button", { name: "main에 병합 · 커밋 기록 유지" }));
   await waitFor(() => expect(wire.requests("agents.merge")).toHaveLength(1));
   await act(async () =>
     wire.deliver({
@@ -315,7 +315,7 @@ test("trust denial discards old Git confirmation and explicitly rechecks trust b
       error: { code: "agents.project_trust_required", detail: { id: "a" } },
     }),
   );
-  expect(screen.getByRole("button", { name: "main에 병합" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "main에 병합 · 커밋 기록 유지" })).toBeDisabled();
   expect(wire.requests("agents.changes")).toHaveLength(1);
   expect(wire.requests("projects.trust_preview")).toHaveLength(1);
   await userEvent.click(await screen.findByRole("button", { name: "다시 확인" }));
@@ -328,8 +328,8 @@ test("trust denial discards old Git confirmation and explicitly rechecks trust b
   await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(2));
   await act(async () => wire.reply("agents.changes", { ...changes, headOid: "fresh-head", baseOid: "fresh-base" }));
   expect(wire.requests("agents.merge")).toHaveLength(1);
-  await waitFor(() => expect(screen.getByRole("button", { name: "main에 병합" })).toBeEnabled());
-  await userEvent.click(screen.getByRole("button", { name: "main에 병합" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "main에 병합 · 커밋 기록 유지" })).toBeEnabled());
+  await userEvent.click(screen.getByRole("button", { name: "main에 병합 · 커밋 기록 유지" }));
   await waitFor(() => expect(wire.requests("agents.merge")).toHaveLength(2));
   expect(wire.request("agents.merge", -1).params).toMatchObject({
     expect: { headOid: "fresh-head", baseOid: "fresh-base" },
@@ -359,10 +359,10 @@ test("the resolution instruction is held while the agent waits for a choice in i
 test("PR·병합 확인 창은 성공하면 작업을 닫는다고 알린다", async () => {
   const wire = await setup();
   await userEvent.click(screen.getByRole("button", { name: "병합" }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: "병합 커밋" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "병합 커밋으로 기록 유지" }));
   await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
   await act(async () => wire.reply("agents.changes", changes));
-  const merge = await screen.findByRole("dialog", { name: "main에 병합 · 작업 a1" });
+  const merge = await screen.findByRole("dialog", { name: "main에 병합 · 커밋 기록 유지 · 작업 a1" });
   await waitFor(() => expect(merge).toHaveTextContent("HEAD h1 · 기준 b1"));
   expect(merge).toHaveTextContent("성공하면 작업을 닫고");
   // The sentence ends the body, after the refs the user confirms.
@@ -370,7 +370,7 @@ test("PR·병합 확인 창은 성공하면 작업을 닫는다고 알린다", a
   expect(merge).toHaveTextContent(CLOSES);
   await userEvent.click(within(merge).getByRole("button", { name: "취소" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await userEvent.click(screen.getByRole("button", { name: "PR" }));
+  await userEvent.click(screen.getByRole("button", { name: "PR 만들기" }));
   await waitFor(() => expect(wire.requests("agents.commits")).toHaveLength(1));
   await act(async () => wire.reply("agents.commits", { items: [] }));
   await userEvent.click(await screen.findByRole("button", { name: "내용 확인" }));
@@ -446,10 +446,10 @@ test("세션 목록을 아직 모르면 [기준 반영]은 확인한 뒤에만 �
 test("병합 충돌 띠의 [기준 반영 실행]도 도구가 살아 있으면 확인한 뒤에만 보낸다", async () => {
   const wire = await setup();
   await userEvent.click(screen.getByRole("button", { name: "병합" }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: "병합 커밋" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "병합 커밋으로 기록 유지" }));
   await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
   await act(async () => wire.reply("agents.changes", changes));
-  await userEvent.click(await screen.findByRole("button", { name: "main에 병합" }));
+  await userEvent.click(await screen.findByRole("button", { name: "main에 병합 · 커밋 기록 유지" }));
   await waitFor(() => expect(wire.requests("agents.merge")).toHaveLength(1));
   await act(async () =>
     wire.deliver({

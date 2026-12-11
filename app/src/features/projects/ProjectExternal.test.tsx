@@ -19,9 +19,9 @@ test("native menu keyboard reaches each approved typed action with only its proj
     await act(async () => wire.reply("projects.list", { rev: "1", items: [projects[0]] }));
     const input = screen.getByRole("combobox");
     await screen.findByRole("button", { name: "devbox 외부 앱으로 열기" });
-    fireEvent.keyDown(input, { key: "ArrowRight" });
-    fireEvent.keyDown(input, { key: "ArrowRight" });
-    fireEvent.keyDown(input, { key: "ArrowRight" });
+    fireEvent.keyDown(input, { key: "ArrowRight", altKey: true });
+    fireEvent.keyDown(input, { key: "ArrowRight", altKey: true });
+    fireEvent.keyDown(input, { key: "ArrowRight", altKey: true });
     fireEvent.keyDown(input, { key: "Enter" });
     await screen.findByRole("menuitem", { name: "VS Code로 열기" });
     await userEvent.keyboard("{Escape}");

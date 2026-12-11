@@ -6,12 +6,19 @@ const key = (id: string, path: string) => JSON.stringify([id, path]);
 export const useSeen = create<{
   entries: Record<string, string>;
   mark: (agentId: string, path: string, sig: string) => void;
+  unmark: (agentId: string, path: string) => void;
   isSeen: (agentId: string, path: string, sig: string) => boolean;
 }>()(
   persist(
     (set, get) => ({
       entries: {},
       mark: (id, path, sig) => set({ entries: { ...get().entries, [key(id, path)]: sig } }),
+      unmark: (id, path) =>
+        set((state) => {
+          const entries = { ...state.entries };
+          delete entries[key(id, path)];
+          return { entries };
+        }),
       isSeen: (id, path, sig) => get().entries[key(id, path)] === sig,
     }),
     {

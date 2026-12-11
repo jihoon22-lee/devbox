@@ -13,7 +13,7 @@ import s from "./AgentGrid.module.css";
 import { AgentStateMark } from "./AgentStateMark";
 import { QueryError } from "./detail/QueryError";
 import { useAgentsData } from "./hooks";
-import { type AgentTask, filterTasks, isAgentFilterActive, toolLabel } from "./model";
+import { type AgentTask, attentionNote, filterTasks, isAgentFilterActive, toolLabel } from "./model";
 import { useAgentsUi } from "./ui";
 
 type GitStat = Methods["agents.git_stats"]["result"]["items"][number];
@@ -45,14 +45,15 @@ function Tile({
     resize.observe(el);
     return () => resize.disconnect();
   }, []);
+  const note = attentionNote(task);
   const statParts: string[] = [];
   if (stat && stat.ahead > 0) statParts.push(`커밋 ${stat.ahead}`);
   if (stat && (stat.added > 0 || stat.removed > 0)) statParts.push(`+${stat.added} −${stat.removed}`);
   return (
-    <div ref={cell} className={s.cell}>
+    <div ref={cell} className={s.cell} data-state={task.state}>
       <div className={s.terminal} aria-hidden="true" inert>
         {task.terminalId ? (
-          <TerminalView id={task.terminalId} readOnly scale={width / 1000} />
+          <TerminalView id={task.terminalId} readOnly scale={Math.max(0.75, width / 1000)} />
         ) : (
           <p>{task.state === "preparing" ? "터미널을 준비하는 중…" : "연결된 터미널이 없습니다"}</p>
         )}
@@ -63,7 +64,7 @@ function Tile({
         type="button"
         className={s.cover}
         aria-label={`${task.title} 터미널 미리보기`}
-        aria-describedby={`${id}-state ${id}-source`}
+        aria-describedby={`${id}-state ${id}-source${note ? ` ${id}-note` : ""}`}
         onClick={() => onOpen(task.id)}
       >
         <span className={s.caption}>
@@ -71,6 +72,11 @@ function Tile({
             <strong>{task.title}</strong>
             <AgentStateMark id={`${id}-state`} state={task.state} firstInstruction={task.firstInstruction} />
           </span>
+          {note && (
+            <span id={`${id}-note`} className={s.note} title={note}>
+              {note}
+            </span>
+          )}
           <span id={`${id}-source`} className={s.source}>
             {projectName} · {toolName}
             {statParts.length > 0 ? ` · ${statParts.join(" · ")}` : ""}

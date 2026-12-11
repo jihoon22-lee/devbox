@@ -10,6 +10,7 @@ export const runStateLabel: Record<RunState, string> = {
 };
 export function resultLabel(run?: Run) {
   if (!run) return "실행 기록 없음";
+  if (run.state === "exited" && run.exit?.code === 0) return "완료 · 종료 코드 0";
   if (run.exit?.code != null) return `종료 코드 ${run.exit.code}`;
   if (run.exit?.signal) return `신호 ${run.exit.signal}`;
   return runStateLabel[run.state];
@@ -21,6 +22,7 @@ export function failedRun(run: Run): boolean {
 export function runTone(run?: Run): "idle" | "progress" | "ok" | "danger" {
   if (!run) return "idle";
   if (liveRun(run)) return run.ready ? "ok" : "progress";
+  if (run.state === "exited" && run.exit?.code === 0) return "ok";
   return failedRun(run) ? "danger" : "idle";
 }
 

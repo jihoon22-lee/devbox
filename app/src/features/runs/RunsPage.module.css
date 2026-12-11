@@ -70,7 +70,7 @@
   flex-direction: column;
   gap: var(--space-1);
   align-items: flex-start;
-  min-width: 110px;
+  min-width: 0;
 }
 .rowSummary > span {
   font-size: var(--text-xs);
@@ -124,4 +124,31 @@
 .suggestion code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.listGroups table {
+  table-layout: fixed;
+}
+.listGroups th:last-child {
+  width: 38%;
+}
+.rowSummary > button {
+  max-width: 100%;
+}
+.runName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.listGroups tr:has(button[aria-pressed="true"]) > td {
+  background: var(--selection);
+}
+.listGroups tr:has(button[aria-pressed="true"]) > td:first-child {
+  box-shadow: inset 3px 0 var(--accent);
+}
+@media (forced-colors: active) {
+  .listGroups button[aria-pressed="true"] {
+    border-color: Highlight;
+  }
 }

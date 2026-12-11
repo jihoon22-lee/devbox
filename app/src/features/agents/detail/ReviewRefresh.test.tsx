@@ -43,7 +43,9 @@ async function setup(kind: "merge" | "discard") {
   await act(async () => wire.reply("agents.patch", patch("old-reviewed-text")));
   await screen.findByText("old-reviewed-text");
   await userEvent.click(screen.getByRole("button", { name: kind === "merge" ? "병합" : "더 보기" }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: kind === "merge" ? "병합 커밋" : "폐기" }));
+  await userEvent.click(
+    await screen.findByRole("menuitem", { name: kind === "merge" ? "병합 커밋으로 기록 유지" : "폐기" }),
+  );
   if (kind === "merge") {
     await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(3));
     await act(async () => wire.reply("agents.changes", changes));
@@ -58,7 +60,7 @@ async function setup(kind: "merge" | "discard") {
       }),
     );
   }
-  const label = kind === "merge" ? "main에 병합" : "작업 폴더와 브랜치 삭제";
+  const label = kind === "merge" ? "main에 병합 · 커밋 기록 유지" : "작업 폴더와 브랜치 삭제";
   await waitFor(() => expect(screen.getByRole("button", { name: label })).toBeEnabled());
   await userEvent.click(screen.getByRole("button", { name: label }));
   const method = kind === "merge" ? "agents.merge" : "agents.discard";

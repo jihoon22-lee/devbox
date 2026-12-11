@@ -1,8 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Button, Dialog, Tabs, useToasts } from "../../ui";
 import { CloneProjectForm } from "./CloneProjectForm";
+import { repositoryName } from "./clone-url";
 import { ProjectError } from "./ProjectError";
 import s from "./Projects.module.css";
 import { useCurrentProject } from "./store";
@@ -24,7 +25,12 @@ function AddProjectContent({ onOpenChange, onAdded }: Pick<Props, "onOpenChange"
   const pending = add.isPending || clone.isPending;
   const qc = useQueryClient();
   const locked = useRef(false);
+  const formId = useId();
   const [path, setPath] = useState("");
+  const [url, setUrl] = useState("");
+  const [dirOverride, setDirOverride] = useState<string>();
+  const cloneName = repositoryName(url.trim());
+  const dir = dirOverride ?? (cloneName ? `~/projects/${cloneName}` : "");
   const [addedPaths, setAddedPaths] = useState<string[]>([]);
   const notifyAdded = (project: { id: string; gitWarnings?: { key: string }[] }) => {
     if (project.gitWarnings?.length) {
@@ -87,6 +93,21 @@ function AddProjectContent({ onOpenChange, onAdded }: Pick<Props, "onOpenChange"
       title="프로젝트 추가"
       description="WSL 안의 폴더를 고르거나 경로를 입력하세요."
       width={620}
+      footer={
+        <>
+          <Button disabled={pending} onClick={() => onOpenChange(false)}>
+            닫기
+          </Button>
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            disabled={pending || (tab === "clone" ? !cloneName || !dir.trim() : !path.trim())}
+          >
+            {tab === "clone" ? (pending ? "가져오는 중…" : "가져오기") : pending ? "추가 중…" : "추가"}
+          </Button>
+        </>
+      }
     >
       <Tabs
         label="프로젝트 추가 방법"
@@ -99,6 +120,10 @@ function AddProjectContent({ onOpenChange, onAdded }: Pick<Props, "onOpenChange"
           if (!locked.current) {
             add.reset();
             clone.reset();
+            if (tab === "clone" && id !== tab) {
+              setUrl("");
+              setDirOverride(undefined);
+            }
             setTab(id);
           }
         }}
@@ -107,7 +132,22 @@ function AddProjectContent({ onOpenChange, onAdded }: Pick<Props, "onOpenChange"
         <>
           {clone.error && <ProjectError error={clone.error} />}
           {clone.isPending && <p role="status">저장소를 가져오는 중…</p>}
-          <CloneProjectForm pending={pending} onEdit={clone.reset} submit={submitClone} />
+          <CloneProjectForm
+            formId={formId}
+            pending={pending}
+            url={url}
+            dir={dir}
+            valid={Boolean(cloneName)}
+            onUrl={(value) => {
+              clone.reset();
+              setUrl(value);
+            }}
+            onDir={(value) => {
+              clone.reset();
+              setDirOverride(value);
+            }}
+            submit={submitClone}
+          />
         </>
       ) : (
         <>
@@ -131,13 +171,16 @@ function AddProjectContent({ onOpenChange, onAdded }: Pick<Props, "onOpenChange"
                       {candidate.name}
                       <small className={s.path}>{candidate.path}</small>
                     </span>
-                    <span>{isAdded ? "추가됨" : candidate.isGit ? "Git" : ""}</span>
+                    <span className={s.candidateAction}>
+                      {isAdded ? "추가됨" : candidate.isGit ? "Git · 추가" : "추가"}
+                    </span>
                   </Button>
                 </li>
               );
             })}
           </ul>
           <form
+            id={formId}
             className={s.form}
             onSubmit={(event) => {
               event.preventDefault();
@@ -155,15 +198,7 @@ function AddProjectContent({ onOpenChange, onAdded }: Pick<Props, "onOpenChange"
               }}
               placeholder="/home/<user>/projects/..."
             />
-            <Button type="submit" variant="primary" disabled={pending || !path.trim()}>
-              {add.isPending ? "추가 중…" : "추가"}
-            </Button>
           </form>
-          <div className={s.dialogFooter}>
-            <Button disabled={pending} onClick={() => onOpenChange(false)}>
-              닫기
-            </Button>
-          </div>
         </>
       )}
     </Dialog>

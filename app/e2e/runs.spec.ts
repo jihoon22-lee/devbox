@@ -18,7 +18,7 @@ test("define echo task, start, stream a line and display its exit code", async (
   await page.getByRole("button", { name: "닫기", exact: true }).last().click();
   await page.getByRole("button", { name: "owned-echo 시작", exact: true }).click();
   await expect(page.getByText("owned-e2e-line", { exact: true })).toBeVisible();
-  await expect(page.getByText("종료 코드 0", { exact: true })).toBeVisible();
+  await expect(page.getByText("완료 · 종료 코드 0", { exact: true })).toBeVisible();
   const list = await stack.rpc("runtime.list", { projectId, cursor: null });
   expect(list.runs.find((run) => run.defId === "owned-echo")?.exit?.code).toBe(0);
 });

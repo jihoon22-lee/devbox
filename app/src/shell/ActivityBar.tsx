@@ -2,6 +2,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Settings } from "lucide-react";
 import { useAgentSummary } from "../features/agents/AgentData";
 import { Badge, IconButton } from "../ui";
+import styles from "./Frame.module.css";
 import { SECTIONS } from "./sections";
 
 export function ActivityBar() {
@@ -9,18 +10,7 @@ export function ActivityBar() {
   const agents = useAgentSummary();
   const path = useRouterState({ select: (s) => s.location.pathname });
   return (
-    <nav
-      aria-label="섹션"
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        gap: 4,
-        padding: "8px 0",
-        background: "var(--bg-0)",
-        borderRight: "1px solid var(--border)",
-      }}
-    >
+    <nav aria-label="섹션" className={styles.sectionNav}>
       {SECTIONS.map((s) => (
         <div key={s.path} style={{ position: "relative" }}>
           <IconButton

@@ -33,6 +33,7 @@ test("shows the current project's latest run, and pins the edited sources", asyn
   expect(wire.request("runtime.runs").params).toEqual({ projectId: "p", limit: 1 });
   expect(wire.request("logs.open").params).toMatchObject({ sources: [{ kind: "run", runId: "run-1" }] });
   await act(async () => wire.reply("logs.open", { streamId: 7 }));
+  fireEvent.click(screen.getByRole("button", { name: "로그 도구" }));
   fireEvent.click(screen.getByRole("button", { name: "소스 추가" }));
   fireEvent.change(screen.getByLabelText("소스 종류"), { target: { value: "file" } });
   fireEvent.change(screen.getByLabelText("소스 경로 또는 ID"), { target: { value: "/owned/test.log" } });
@@ -42,6 +43,7 @@ test("shows the current project's latest run, and pins the edited sources", asyn
     { kind: "run", runId: "run-1" },
     { kind: "file", path: "/owned/test.log" },
   ]);
+  fireEvent.click(screen.getByRole("button", { name: "로그 도구" }));
   expect(screen.getByRole("button", { name: "고정 해제" })).toBeInTheDocument();
 });
 
@@ -69,10 +71,12 @@ test("unpin restores latest-run fallback and retains the other project's pins", 
   usePinnedLogSources.getState().set("p", [{ kind: "file", path: "/p.log" }]);
   usePinnedLogSources.getState().set("q", [{ kind: "run", runId: "q" }]);
   const { wire } = setup();
+  fireEvent.click(screen.getByRole("button", { name: "로그 도구" }));
   fireEvent.click(screen.getByRole("button", { name: "고정 해제" }));
   await replyRecent(wire);
   expect(usePinnedLogSources.getState().byProject.p).toBeUndefined();
   expect(usePinnedLogSources.getState().byProject.q).toEqual([{ kind: "run", runId: "q" }]);
+  fireEvent.click(await screen.findByRole("button", { name: "로그 도구" }));
   expect(await screen.findByText("run:run-1")).toBeInTheDocument();
 });
 
@@ -84,7 +88,8 @@ test("latest-run errors retry and an empty project allows adding a source", asyn
   fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
   await waitFor(() => expect(wire.requests("runtime.runs")).toHaveLength(2));
   await act(async () => wire.reply("runtime.runs", { rev: "1", items: [] }));
-  expect(await screen.findByRole("button", { name: "소스 추가" })).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "로그 도구" }));
+  expect(screen.getByRole("button", { name: "소스 추가" })).toBeInTheDocument();
   expect(wire.requests("logs.open")).toHaveLength(0);
 });
 
@@ -160,7 +165,9 @@ test("bottom logs opens file locations in Devbox code editor when onOpenCode is 
   );
   await replyRecent(wire);
   await act(async () => wire.reply("logs.open", { streamId: 7 }));
+  fireEvent.click(screen.getByRole("button", { name: "로그 도구" }));
   expect(screen.getByLabelText("파일 위치 열기")).toHaveValue("devbox");
+  fireEvent.click(screen.getByRole("button", { name: "로그 도구" }));
   const { streamFrame } = await import("../../rpc/frame");
   act(() => {
     const bytes = new TextEncoder().encode(

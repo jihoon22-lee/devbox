@@ -5,6 +5,7 @@ import { RpcError } from "../../rpc/client";
 import type { FileEntry, Project } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpc } from "../../rpc/RpcProvider";
+import { SectionLayout } from "../../shell/SectionLayout";
 import { Button, Dialog, useToasts } from "../../ui";
 import { chooseDocumentClose } from "../documents/closePrompt";
 import { keyId } from "../documents/offlineJournal";
@@ -137,118 +138,123 @@ function ProjectSource({ project }: { project: Project }) {
   };
   return (
     <section className={s.page} aria-label="소스 파일">
-      <SourceNavigation section={section} onChange={setSection}>
-        {section === "files" ? (
-          <>
-            <div className={s.toolbar}>
-              <strong>파일</strong>
-              <Button
-                size="sm"
-                disabled={busy}
-                onClick={() => setOperation({ kind: "create", key: { root, path: "" } })}
-              >
-                새 파일
-              </Button>
-              <Button size="sm" onClick={() => void invalidateProjectTrees(cache, [project.id])}>
-                새로고침
-              </Button>
-            </div>
-            <label>
-              <input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.currentTarget.checked)} />
-              숨김 파일
-            </label>
-            <FileTree
-              projectId={project.id}
-              showHidden={hidden}
-              onAction={(kind, entry) => void action(kind, entry)}
-              onOpen={() => setPanel("editor")}
-            />
-          </>
-        ) : section === "changes" ? (
-          <>
-            <ChangesList
-              target={target}
-              selected={selected}
-              onSelect={(value) => {
-                setSelected(value);
-                setPanel("diff");
-              }}
-            />
-            <CommitBox target={target} />
-          </>
-        ) : (
-          <BranchList target={target} />
-        )}
-      </SourceNavigation>
-      <div className={s.workspace}>
-        <div className={s.toolbar}>
-          <Button size="sm" onClick={() => useSource.setState({ quickOpen: true })}>
-            빠른 열기 · Ctrl+P
-          </Button>
-          <Button size="sm" onClick={() => setMergeOpen(true)}>
-            충돌 해결
-          </Button>
-        </div>
-        <GitControls target={target} />
-        <div className={s.toolbar}>
-          <Button aria-pressed={panel === "editor"} onClick={() => setPanel("editor")}>
-            편집기
-          </Button>
-          {selected && (
-            <Button aria-pressed={panel === "diff"} onClick={() => setPanel("diff")}>
-              선택한 변경 · {selected.path}
-            </Button>
-          )}
-          <Button aria-pressed={panel === "log"} onClick={() => setPanel("log")}>
-            커밋 기록
-          </Button>
-          <Button
-            aria-pressed={panel === "blame"}
-            disabled={!selected?.path && !active}
-            onClick={() => setPanel("blame")}
-          >
-            줄별 변경 기록
-          </Button>
-          <Button aria-pressed={panel === "cleanup"} onClick={() => setPanel("cleanup")}>
-            작업 폴더 정리
-          </Button>
-          <Button aria-pressed={panel === "deps"} onClick={() => setPanel("deps")}>
-            의존성 점검
-          </Button>
-        </div>
-        <div className={s.editorWorkspace} hidden={panel !== "editor"}>
-          <CodeTabs root={root} />
-        </div>
-        {panel !== "editor" && (
-          <div className={s.gitPanel}>
-            {panel === "diff" &&
-              selected &&
-              (selected.conflicted ? (
-                <MergePanel target={target} initialPath={selected.path} />
-              ) : (
-                <SourceDiff target={target} path={selected.path} staged={selected.staged} />
-              ))}
-            {panel === "log" && <LogView target={target} />}
-            {panel === "blame" && (selected?.path ?? active?.key.path) && (
-              <BlameGutter
-                target={target}
-                path={(selected?.path ?? active?.key.path)!}
-                onOpen={(line) => {
-                  void useSource
-                    .getState()
-                    .open(
-                      { root, path: (selected?.path ?? active?.key.path)! },
-                      { pinned: true, location: { line, column: 1 } },
-                    );
-                  setPanel("editor");
-                }}
-              />
+      <SectionLayout
+        list={
+          <SourceNavigation section={section} onChange={setSection}>
+            {section === "files" ? (
+              <>
+                <div className={s.toolbar}>
+                  <strong>파일</strong>
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setOperation({ kind: "create", key: { root, path: "" } })}
+                  >
+                    새 파일
+                  </Button>
+                  <Button size="sm" onClick={() => void invalidateProjectTrees(cache, [project.id])}>
+                    새로고침
+                  </Button>
+                </div>
+                <label>
+                  <input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.currentTarget.checked)} />
+                  숨김 파일
+                </label>
+                <FileTree
+                  projectId={project.id}
+                  showHidden={hidden}
+                  onAction={(kind, entry) => void action(kind, entry)}
+                  onOpen={() => setPanel("editor")}
+                />
+              </>
+            ) : section === "changes" ? (
+              <>
+                <ChangesList
+                  target={target}
+                  selected={selected}
+                  onSelect={(value) => {
+                    setSelected(value);
+                    setPanel("diff");
+                  }}
+                />
+                <CommitBox target={target} />
+              </>
+            ) : (
+              <BranchList target={target} />
             )}
-            {panel === "cleanup" && <CleanupPanel target={target} />}
-            {panel === "deps" && <DependencyLens projectId={project.id} />}
+          </SourceNavigation>
+        }
+      >
+        <div className={s.workspace}>
+          <div className={s.toolbar}>
+            <Button size="sm" onClick={() => useSource.setState({ quickOpen: true })}>
+              빠른 열기 · Ctrl+P
+            </Button>
+            <Button size="sm" onClick={() => setMergeOpen(true)}>
+              충돌 해결
+            </Button>
           </div>
-        )}
-      </div>
+          <GitControls target={target} />
+          <div className={s.toolbar}>
+            <Button aria-pressed={panel === "editor"} onClick={() => setPanel("editor")}>
+              편집기
+            </Button>
+            {selected && (
+              <Button aria-pressed={panel === "diff"} onClick={() => setPanel("diff")}>
+                선택한 변경 · {selected.path}
+              </Button>
+            )}
+            <Button aria-pressed={panel === "log"} onClick={() => setPanel("log")}>
+              커밋 기록
+            </Button>
+            <Button
+              aria-pressed={panel === "blame"}
+              disabled={!selected?.path && !active}
+              onClick={() => setPanel("blame")}
+            >
+              줄별 변경 기록
+            </Button>
+            <Button aria-pressed={panel === "cleanup"} onClick={() => setPanel("cleanup")}>
+              작업 폴더 정리
+            </Button>
+            <Button aria-pressed={panel === "deps"} onClick={() => setPanel("deps")}>
+              의존성 점검
+            </Button>
+          </div>
+          <div className={s.editorWorkspace} hidden={panel !== "editor"}>
+            <CodeTabs root={root} />
+          </div>
+          {panel !== "editor" && (
+            <div className={s.gitPanel}>
+              {panel === "diff" &&
+                selected &&
+                (selected.conflicted ? (
+                  <MergePanel target={target} initialPath={selected.path} />
+                ) : (
+                  <SourceDiff target={target} path={selected.path} staged={selected.staged} />
+                ))}
+              {panel === "log" && <LogView target={target} />}
+              {panel === "blame" && (selected?.path ?? active?.key.path) && (
+                <BlameGutter
+                  target={target}
+                  path={(selected?.path ?? active?.key.path)!}
+                  onOpen={(line) => {
+                    void useSource
+                      .getState()
+                      .open(
+                        { root, path: (selected?.path ?? active?.key.path)! },
+                        { pinned: true, location: { line, column: 1 } },
+                      );
+                    setPanel("editor");
+                  }}
+                />
+              )}
+              {panel === "cleanup" && <CleanupPanel target={target} />}
+              {panel === "deps" && <DependencyLens projectId={project.id} />}
+            </div>
+          )}
+        </div>
+      </SectionLayout>
       <Dialog open={mergeOpen} onOpenChange={setMergeOpen} title="충돌 해결" width={1100}>
         {mergeOpen && <MergePanel target={{ projectId: project.id }} />}
       </Dialog>

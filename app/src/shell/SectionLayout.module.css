@@ -12,7 +12,9 @@
 }
 .list:focus-visible {
   /* The frame clips an outer ring at the list's top and left edges. */
-  box-shadow: inset var(--focus-ring);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: none;
   border-radius: 0;
 }
 .handle {
@@ -51,7 +53,7 @@
     padding-left: 2px;
   }
   .list:focus-visible {
-    outline-offset: -2px;
+    outline-color: CanvasText;
   }
 }
 

@@ -164,6 +164,8 @@ test("source creates a local branch and switches back to main", async ({ page, s
   await page.goto(
     `/source?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom&root=${encodeURIComponent(`project:${projectId}`)}&path=initial.txt`,
   );
+  await page.getByRole("button", { name: "목록 펼치기" }).click();
+  await expect(page.getByRole("separator", { name: "목록 너비" })).toBeVisible();
   await page.getByRole("tab", { name: "파일", exact: true }).focus();
   await page.keyboard.press("End");
   await expect(page.getByRole("tab", { name: "브랜치", exact: true })).toHaveAttribute("aria-selected", "true");

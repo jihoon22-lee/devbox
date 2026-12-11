@@ -1,18 +1,14 @@
 .page {
-  display: flex;
   height: 100%;
   min-height: 0;
   overflow: hidden;
 }
 .sidebar {
-  width: 260px;
-  min-width: 180px;
-  overflow: auto;
-  border-right: 1px solid var(--border);
+  min-width: 0;
   padding: var(--space-2);
 }
 .workspace {
-  flex: 1;
+  height: 100%;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -168,10 +164,6 @@
   min-height: 0;
 }
 @media (max-width: 720px) {
-  .sidebar {
-    width: 200px;
-    min-width: 160px;
-  }
   .groups {
     flex-direction: column;
   }
@@ -255,18 +247,6 @@
 }
 .editorWorkspace[hidden] {
   display: none;
-}
-@media (max-width: 560px) {
-  .page {
-    flex-direction: column;
-  }
-  .sidebar {
-    width: auto;
-    min-width: 0;
-    max-height: 40%;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
 }
 .sidebar label {
   display: block;

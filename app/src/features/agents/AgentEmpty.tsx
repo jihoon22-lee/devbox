@@ -34,31 +34,38 @@ export function AgentEmpty({ onOpen }: { onOpen: (id: string) => void }) {
     ) : (
       <EmptyState
         title="열린 에이전트 작업이 없습니다"
-        body="새 작업 창에서 도구와 지시문을 정합니다. Ctrl+Shift+N으로도 엽니다."
+        body="새 에이전트 작업 창에서 도구와 지시문을 정합니다. Ctrl+Shift+N으로도 엽니다."
         action={
           <Button variant="primary" onClick={() => setCreating(true)}>
-            새 작업
+            새 에이전트 작업
           </Button>
         }
       />
     );
   }
-  // Picking needs only the task list. In urgency order the first is the top "입력 대기" task in the list, never
-  // one that finished its turn.
   const waiting = open.filter((task) => task.state === "waiting");
-  const first = waiting[0];
+  const idle = open.filter((task) => task.state === "idle");
+  const first = waiting[0] ?? idle[0] ?? open[0]!;
+  const body = waiting.length
+    ? `입력 대기 작업이 ${waiting.length}개 있습니다.`
+    : idle.length
+      ? `다음 지시를 기다리는 작업이 ${idle.length}개 있습니다.`
+      : `열린 에이전트 작업이 ${open.length}개 있습니다.`;
+  const action = waiting.length
+    ? "첫 입력 대기 작업 열기"
+    : idle.length
+      ? "첫 지시 대기 작업 열기"
+      : "첫 에이전트 작업 열기";
   return (
     <div className={s.emptyBody}>
       {projectsFailed}
       <EmptyState
-        title="에이전트 작업을 고르세요"
-        body={first ? `입력 대기 작업이 ${waiting.length}개 있습니다.` : "입력을 기다리는 작업이 위에 모입니다."}
+        title="에이전트 작업을 선택하세요"
+        body={body}
         action={
-          first && (
-            <Button variant="primary" onClick={() => onOpen(first.id)}>
-              첫 입력 대기 작업 열기
-            </Button>
-          )
+          <Button variant="primary" onClick={() => onOpen(first.id)}>
+            {action}
+          </Button>
         }
       />
     </div>

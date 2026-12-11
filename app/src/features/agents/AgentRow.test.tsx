@@ -149,10 +149,10 @@ test("selected row uses actual resource/token fields and hides unavailable metri
   expect(screen.getByText("변경 2")).toBeInTheDocument();
   expect(screen.getByText("뒤처짐 3")).toBeInTheDocument();
   expect(screen.getByText("메모리 64 MB")).toBeInTheDocument();
-  expect(screen.getByText("입력 토큰 10")).toBeInTheDocument();
-  expect(screen.getByText("출력 토큰 20")).toBeInTheDocument();
-  expect(screen.getByText("캐시 읽기 토큰 30")).toBeInTheDocument();
-  expect(screen.getByText("캐시 쓰기 토큰 40")).toBeInTheDocument();
+  expect(screen.getByText("입력 10")).toBeInTheDocument();
+  expect(screen.getByText("출력 20")).toBeInTheDocument();
+  expect(screen.getByText("캐시 읽기 30")).toBeInTheDocument();
+  expect(screen.getByText("캐시 쓰기 40")).toBeInTheDocument();
   expect(screen.getByText("토큰 기록 일부")).toBeInTheDocument();
   expect(screen.queryByText("토큰 100 (일부)")).toBeNull();
   expect(screen.queryByText(/CPU/)).toBeNull();
@@ -232,10 +232,10 @@ test.each(["codex", "removed-profile"])(
       </RpcProvider>,
     );
     await waitFor(() => expect(wire.client.state).toBe("ready"));
-    expect(screen.getByText("입력 토큰 9")).toBeInTheDocument();
-    expect(screen.getByText("출력 토큰 3")).toBeInTheDocument();
-    expect(screen.getByText("캐시 읽기 토큰 4")).toBeInTheDocument();
-    expect(screen.getByText("캐시 쓰기 토큰 0")).toBeInTheDocument();
+    expect(screen.getByText("입력 9")).toBeInTheDocument();
+    expect(screen.getByText("출력 3")).toBeInTheDocument();
+    expect(screen.getByText("캐시 읽기 4")).toBeInTheDocument();
+    expect(screen.getByText("캐시 쓰기 0")).toBeInTheDocument();
     expect(screen.queryByText("토큰 16")).toBeNull();
     expect(screen.queryByText("토큰 기록 일부")).toBeNull();
   },

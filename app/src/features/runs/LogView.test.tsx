@@ -233,3 +233,22 @@ test("log source picker lists runs and containers by friendly name and labels ad
   await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(3));
   expect(screen.getByText("컨테이너: postgres-dev")).toBeInTheDocument();
 });
+
+test("removing output colours toggles the rendered stream and preserves the preference on remount", async () => {
+  const first = await setup();
+  const toggle = screen.getByRole("button", { name: "출력 색상 끄기" });
+  fireEvent.click(toggle);
+  try {
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(localStorage.getItem("devbox.logColors")).toBe("off");
+    act(() => deliver(first.wire, "\x1b[1;31mred\x1b[0m"));
+    const output = await screen.findByText("red");
+    expect(output.style.color).toBe("");
+    expect(output.style.fontWeight).toBe("bold");
+    first.view.unmount();
+    await setup();
+    expect(screen.getByRole("button", { name: "출력 색상 끄기" })).toHaveAttribute("aria-pressed", "true");
+  } finally {
+    fireEvent.click(screen.getByRole("button", { name: "출력 색상 끄기" }));
+  }
+});

@@ -6,6 +6,7 @@ import { Button, EmptyState, ErrorState } from "../../ui";
 import { NoProjectState } from "../projects/AddProjectAction";
 import { useCurrentProject } from "../projects/store";
 import { LogView } from "./LogView";
+import s from "./LogView.module.css";
 import { type LogEditorTarget, type OpenCodeLocation, useLogLocationOpener } from "./openLogLocation";
 import { usePinnedLogSources } from "./pinnedSources";
 
@@ -37,30 +38,26 @@ function ProjectBottomLogs({ projectId, onOpenCode }: { projectId: string; onOpe
     );
   if (!pinned?.length && recent.isPending) return <EmptyState title="최근 실행을 불러오는 중입니다" />;
   return (
-    <div style={{ height: "100%", display: "flex", flexDirection: "column", minHeight: 0, overflow: "auto" }}>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "var(--space-2)",
-          padding: "var(--space-1) var(--space-2)",
-        }}
-      >
-        {pinned?.length ? (
-          <Button size="sm" onClick={() => usePinnedLogSources.getState().clear(projectId)}>
-            고정 해제
-          </Button>
-        ) : null}
-        <label style={{ marginInlineStart: "auto", fontSize: "var(--text-xs)", color: "var(--fg-muted)" }}>
-          파일 위치 열기{" "}
-          <select value={editor} onChange={(event) => setEditor(event.target.value as LogEditorTarget)}>
-            {onOpenCode && <option value="devbox">Devbox 코드 편집기</option>}
-            <option value="vscode">VS Code</option>
-            <option value="cursor">Cursor</option>
-          </select>
-        </label>
-      </div>
+    <div className={s.bottom}>
       <LogView
+        fill
+        extraTools={
+          <div className={s.toolbar}>
+            {pinned?.length ? (
+              <Button size="sm" onClick={() => usePinnedLogSources.getState().clear(projectId)}>
+                고정 해제
+              </Button>
+            ) : null}
+            <label style={{ marginInlineStart: "auto", fontSize: "var(--text-xs)", color: "var(--fg-muted)" }}>
+              파일 위치 열기{" "}
+              <select value={editor} onChange={(event) => setEditor(event.target.value as LogEditorTarget)}>
+                {onOpenCode && <option value="devbox">Devbox 코드 편집기</option>}
+                <option value="vscode">VS Code</option>
+                <option value="cursor">Cursor</option>
+              </select>
+            </label>
+          </div>
+        }
         sources={sources}
         projectId={projectId}
         onPinSources={(sources) => usePinnedLogSources.getState().set(projectId, sources)}

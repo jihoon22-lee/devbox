@@ -6,7 +6,7 @@ import type {
   ScheduleStatus,
   TrustPreviewStatus,
 } from "../../rpc/gen/rpc";
-import { Button, StatusDot } from "../../ui";
+import { Button, Menu, StatusDot } from "../../ui";
 import { DataTable } from "../../ui/DataTable";
 import { ContainerList } from "./ContainerList";
 import s from "./RunsPage.module.css";
@@ -94,14 +94,15 @@ export function RunList({
                           <Button
                             variant="ghost"
                             size="sm"
+                            title={row.def.id}
                             aria-label={`${row.def.id} 로그`}
                             aria-pressed={
                               selected && "definitionId" in selected && selected.definitionId === row.def.id
                             }
                             onClick={() => onSelect({ definitionId: row.def.id, runId: run?.id })}
                           >
-                            <StatusDot tone={runTone(run)} label={run ? runStateLabel[run.state] : "대기"} />
-                            {row.def.id}
+                            <StatusDot tone={runTone(run)} label={run ? runStateLabel[run.state] : "미실행"} />
+                            <span className={s.runName}>{row.def.id}</span>
                           </Button>
                           <span>
                             {row.source === "projectFile" ? "프로젝트 파일" : "이 PC"} · {resultLabel(run)} · 재시작{" "}
@@ -114,7 +115,7 @@ export function RunList({
                             </span>
                           )}
                           {definitionNeedsTrust(row, definitions, trust) && (
-                            <span className={s.warning}>설정이 바뀌어 다음 시작에 재승인 필요</span>
+                            <span className={s.warning}>실행 전 승인 필요</span>
                           )}
                         </div>
                       );
@@ -125,52 +126,40 @@ export function RunList({
                     title: "동작",
                     render: (row) => {
                       const run = runs.find((run) => run.defId === row.def.id);
+                      const live = liveRun(run);
+                      const primary = live ? "중지" : "시작";
                       return (
                         <div className={s.actions}>
                           <Button
                             size="sm"
-                            disabled={busy || liveRun(run)}
-                            onClick={() => onAction("start", row, run)}
-                            aria-label={`${row.def.id} 시작`}
-                          >
-                            시작
-                          </Button>
-                          <Button
-                            size="sm"
-                            disabled={busy || !liveRun(run)}
-                            onClick={() => onAction("stop", row, run)}
-                            aria-label={`${row.def.id} 중지`}
-                          >
-                            중지
-                          </Button>
-                          <Button
-                            size="sm"
-                            disabled={busy || !run}
-                            onClick={() => onAction("restart", row, run)}
-                            aria-label={`${row.def.id} 재시작`}
-                          >
-                            재시작
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
                             disabled={busy}
-                            onClick={() => onEdit(row)}
-                            aria-label={`${row.def.id} 수정`}
+                            onClick={() => onAction(live ? "stop" : "start", row, run)}
+                            aria-label={`${row.def.id} ${primary}`}
                           >
-                            수정
+                            {primary}
                           </Button>
-                          {onDelete && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={busy || (row.def.kind === "service" && liveRun(run))}
-                              onClick={() => onDelete(row, run)}
-                              aria-label={`${row.def.id} 삭제`}
-                            >
-                              삭제
-                            </Button>
-                          )}
+                          <Menu
+                            trigger={
+                              <Button size="sm" variant="ghost" disabled={busy} aria-label={`${row.def.id} 더 보기`}>
+                                더 보기
+                              </Button>
+                            }
+                            items={[
+                              { label: "재시작", disabled: !run, onSelect: () => onAction("restart", row, run) },
+                              { label: "수정", afterClose: true, onSelect: () => onEdit(row) },
+                              ...(onDelete
+                                ? [
+                                    {
+                                      label: "삭제",
+                                      danger: true,
+                                      disabled: row.def.kind === "service" && live,
+                                      afterClose: true,
+                                      onSelect: () => onDelete(row, run),
+                                    },
+                                  ]
+                                : []),
+                            ]}
+                          />
                         </div>
                       );
                     },
@@ -234,12 +223,13 @@ function OrphanRuns({
                 <Button
                   variant="ghost"
                   size="sm"
+                  title={run.defId}
                   aria-label={`${name(run)} 로그`}
                   aria-pressed={selected !== undefined && "definitionId" in selected && selected.runId === run.id}
                   onClick={() => onSelect({ definitionId: run.defId, runId: run.id })}
                 >
                   <StatusDot tone={runTone(run)} label={runStateLabel[run.state]} />
-                  {run.defId}
+                  <span className={s.runName}>{run.defId}</span>
                 </Button>
                 <span>
                   정의 없음 · {processLabel(run)} · {resultLabel(run)} · 재시작 {run.restarts}회

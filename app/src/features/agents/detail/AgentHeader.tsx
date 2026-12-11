@@ -9,6 +9,14 @@ import { useAgentsUi } from "../ui";
 import { CleanupNotice } from "./CleanupNotice";
 import s from "./Detail.module.css";
 import { openAgentPr } from "./links";
+
+function elapsed(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 24) return `${Math.floor(hours / 24)}일 ${hours % 24}시간`;
+  if (hours > 0) return `${hours}시간 ${minutes % 60}분`;
+  return minutes > 0 ? `${minutes}분` : `${seconds}초`;
+}
 export function AgentHeader({
   task,
   projectName,
@@ -47,22 +55,18 @@ export function AgentHeader({
           </Button>
         )}
       </div>
-      <div className={s.metrics}>
+      <div className={s.identity}>
         <AgentStateMark state={task.state} firstInstruction={task.firstInstruction} />
         <span>{projectName}</span>
         <span>{task.branch ?? task.baseBranch}</span>
         <span>{toolName}</span>
-        <span>경과 {seconds < 60 ? `${seconds}초` : `${Math.floor(seconds / 60)}분`}</span>
-        <span>CPU {resource?.cpuPercent == null ? "알 수 없음" : `${resource.cpuPercent.toFixed(1)}%`}</span>
-        <span>
-          메모리 {resource?.memoryBytes == null ? "알 수 없음" : `${(resource.memoryBytes / 1048576).toFixed(0)} MB`}
-        </span>
-        {tokens ? (
-          <TokenMetrics tokens={tokens} truncated={usage.data?.truncated ?? task.tokensTruncated} />
-        ) : (
-          <span>토큰 알 수 없음</span>
-        )}
-        {behind !== undefined && <span>뒤처짐 {behind}</span>}
+      </div>
+      <div className={s.metrics}>
+        <span>경과 {elapsed(seconds)}</span>
+        {resource?.cpuPercent != null && <span>CPU {resource.cpuPercent.toFixed(1)}%</span>}
+        {resource?.memoryBytes != null && <span>메모리 {(resource.memoryBytes / 1048576).toFixed(0)} MB</span>}
+        <TokenMetrics tokens={tokens} truncated={usage.data?.truncated ?? task.tokensTruncated} />
+        {behind !== undefined && behind > 0 && <span>뒤처짐 {behind}</span>}
       </div>
       {usage.error && <p role="status">토큰 기록을 다시 확인하지 못했습니다.</p>}
       {task.state === "review" && task.reason === "claude_conversation_missing" && <p>{failureLabel(task.reason)}</p>}
@@ -74,7 +78,7 @@ export function AgentHeader({
           {task.closedHow === "merged"
             ? "병합됨"
             : task.closedHow === "pullRequest"
-              ? "PR"
+              ? "PR 생성"
               : task.closedHow === "archived"
                 ? "목록에서 정리"
                 : "폐기"}{" "}

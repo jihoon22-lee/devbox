@@ -42,3 +42,41 @@
     display: none;
   }
 }
+
+.titleBar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-3);
+  background: var(--bg-0);
+  border-bottom: 1px solid var(--border);
+}
+.sectionNav {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  background: var(--bg-0);
+  border-inline-end: 1px solid var(--border);
+}
+.sectionNav button[aria-pressed="true"] {
+  position: relative;
+}
+.sectionNav button[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -7px;
+  top: 20%;
+  width: 3px;
+  height: 60%;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+}
+@media (forced-colors: active) {
+  .sectionNav button[aria-pressed="true"]::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}
