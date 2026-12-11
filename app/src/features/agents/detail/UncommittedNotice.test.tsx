@@ -133,7 +133,7 @@ test("shows_task_worktree_changes_and_prepares_commit_instruction_without_sendin
   // A draft only: the user reads it and sends it.
   expect(wire.requests("agents.send")).toHaveLength(0);
   expect(screen.getByRole("button", { name: "병합" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "PR" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "PR 만들기" })).toBeEnabled();
 });
 
 test("status를 읽지 못하면 '변경 없음'으로 보이지 않는다", async () => {

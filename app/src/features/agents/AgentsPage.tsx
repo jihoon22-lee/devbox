@@ -58,7 +58,7 @@ export function AgentsPage() {
                 격자
               </Button>
               <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
-                새 작업 <Kbd keys={["Ctrl", "Shift", "N"]} />
+                새 에이전트 작업 <Kbd keys={["Ctrl", "Shift", "N"]} />
               </Button>
             </>
           }

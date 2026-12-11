@@ -55,8 +55,8 @@ test("late file patches never replace current selection, quotes append to live d
   fireEvent.click(screen.getByRole("button", { name: "지시에 인용" }));
   expect(useDrafts.getState().text.a).toBe("방금 쓴 지시\n`old.txt` L1 (변경 전):\n```\nold text\n```\n");
   expect(focus).toHaveBeenCalledOnce();
-  await waitFor(() => expect(screen.getByRole("button", { name: "봤음" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "봤음" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^검토 완료/ })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: /^검토 완료/ }));
   expect(useSeen.getState().entries['["a","new.txt"]']).toMatch(/^sha256:[a-f0-9]{64}$/);
   expect(screen.getByRole("button", { name: /M next.txt/ })).toHaveAttribute("aria-current", "true");
   expect(screen.queryByRole("button", { name: "지시에 인용" })).toBeNull();

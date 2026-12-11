@@ -104,7 +104,7 @@ export function AgentList({
         </p>
       )}
       {bulkError && <p role="alert">{bulkError}</p>}
-      {/* [프로젝트 추가] and [새 작업] are the body's action (AgentEmpty), so a collapsed list does not hide them. */}
+      {/* [프로젝트 추가] and [새 에이전트 작업] are the body's action (AgentEmpty), so a collapsed list does not hide them. */}
       {data.list.data &&
         !error &&
         groups.length === 0 &&
@@ -122,8 +122,8 @@ export function AgentList({
             title="에이전트 작업이 없습니다"
             body={
               noProjects
-                ? "프로젝트를 추가한 뒤 새 작업을 만들 수 있습니다."
-                : "새 작업으로 도구와 지시문을 선택하세요."
+                ? "프로젝트를 추가한 뒤 새 에이전트 작업을 만들 수 있습니다."
+                : "새 에이전트 작업으로 도구와 지시문을 선택하세요."
             }
           />
         ))}

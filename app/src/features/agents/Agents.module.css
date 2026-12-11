@@ -206,3 +206,14 @@
     background: CanvasText;
   }
 }
+
+.metrics:empty {
+  display: none;
+}
+
+.tokenCounters {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}

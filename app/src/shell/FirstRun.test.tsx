@@ -38,7 +38,9 @@ test("first run describes keeping WSL connected and cancelling defers the choice
   const done = vi.fn();
   render(<FirstRun onDone={done} onCancel={close} />);
   expect(screen.getByText(/트레이에서 실행되는 동안/)).toHaveTextContent("WSL");
-  expect(screen.getByText(/instanceIdleTimeout/)).toHaveTextContent("15초");
+  expect(screen.getByRole("dialog")).toHaveTextContent("15초");
+  expect(screen.getByRole("dialog")).toHaveTextContent("%UserProfile%\\.wslconfig");
+  expect(screen.getByRole("dialog")).toHaveTextContent("[general]");
   await userEvent.click(screen.getByRole("button", { name: "나중에" }));
   expect(close).toHaveBeenCalledOnce();
   expect(done).not.toHaveBeenCalled();

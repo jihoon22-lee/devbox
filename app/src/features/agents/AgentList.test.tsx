@@ -36,10 +36,10 @@ async function setup(items: typeof projects, tasks: ReturnType<typeof task>[] = 
   });
   return wire;
 }
-// [프로젝트 추가] and [새 작업] are the body's actions (AgentsPage.test.tsx), so they stay in view with the list collapsed.
+// [프로젝트 추가] and [새 에이전트 작업] are the body's actions (AgentsPage.test.tsx), so they stay in view with the list collapsed.
 test.each([
-  ["no project is registered", [], "프로젝트를 추가한 뒤 새 작업을 만들 수 있습니다."],
-  ["projects exist", projects, "새 작업으로 도구와 지시문을 선택하세요."],
+  ["no project is registered", [], "프로젝트를 추가한 뒤 새 에이전트 작업을 만들 수 있습니다."],
+  ["projects exist", projects, "새 에이전트 작업으로 도구와 지시문을 선택하세요."],
 ])("the empty list keeps its title and leaves the action to the body: %s", async (_, items, body) => {
   await setup(items);
   expect(await screen.findByText("에이전트 작업이 없습니다")).toBeInTheDocument();

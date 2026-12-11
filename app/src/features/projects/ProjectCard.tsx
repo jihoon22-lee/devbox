@@ -73,7 +73,7 @@ export function ProjectCard({
               {summary.behind !== null && <span>뒤처짐 {summary.behind}</span>}
               <span>터미널 {summary.terminals}개</span>
               <span>
-                에이전트 {summary.agents.open} · 입력 대기 {summary.agents.attention}
+                에이전트 {summary.agents.open} · 확인 필요 {summary.agents.attention}
               </span>
             </span>
           )}

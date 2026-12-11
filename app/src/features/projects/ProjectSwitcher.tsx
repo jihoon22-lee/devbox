@@ -207,6 +207,7 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
           aria-autocomplete="list"
           aria-haspopup="grid"
           aria-controls={listId}
+          aria-describedby={`${listId}-keys`}
           aria-activedescendant={activeId}
           aria-label="프로젝트 검색"
           value={query}
@@ -222,7 +223,13 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
               event.preventDefault();
               setActive(Math.max(0, Math.min(selected + (event.key === "ArrowDown" ? 1 : -1), items.length - 1)));
             }
-            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            if (
+              event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.shiftKey &&
+              (event.key === "ArrowLeft" || event.key === "ArrowRight")
+            ) {
               event.preventDefault();
               const count =
                 document.getElementById(`${listId}-${selected}`)?.querySelectorAll('[role="gridcell"]').length ?? 1;
@@ -240,6 +247,9 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
             }
           }}
         />
+        <p id={`${listId}-keys`} className={s.keyHint}>
+          위아래 방향키로 프로젝트를, Alt+좌우 방향키로 동작을 선택하세요. Enter로 실행합니다.
+        </p>
         <div
           id={listId}
           role="grid"

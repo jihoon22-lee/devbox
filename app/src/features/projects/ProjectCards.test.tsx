@@ -77,7 +77,7 @@ test("cards show actual summary and launch once before selecting and navigating"
   expect(screen.getByText("main")).toBeInTheDocument();
   expect(screen.getByText("변경 있음")).toBeInTheDocument();
   expect(screen.getByText("앞섬 2")).toBeInTheDocument();
-  expect(screen.getByText("에이전트 2 · 입력 대기 1")).toBeInTheDocument();
+  expect(screen.getByText("에이전트 2 · 확인 필요 1")).toBeInTheDocument();
   expect(screen.getByText("터미널 3개")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "devbox 외부 앱으로 열기" })).not.toBeInTheDocument();
   const launch = await screen.findByRole("button", { name: "devbox 시작 구성 실행" });
