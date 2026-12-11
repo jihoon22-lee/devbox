@@ -259,7 +259,21 @@ test("unknown token usage stays hidden even when the record is truncated", async
   expect(screen.queryByText(/토큰/)).toBeNull();
 });
 
-test("row renders line diff counts, commit ahead count, and latest test status badge", async () => {
+test("row renders diff counts and fetches its own latest test only when visible", async ({ onTestFinished }) => {
+  let reportVisibility: (entries: { isIntersecting: boolean }[]) => void = () => {};
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: typeof reportVisibility) {
+        reportVisibility = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
@@ -270,19 +284,30 @@ test("row renders line diff counts, commit ahead count, and latest test status b
         toolName="Claude Code"
         now={1000}
         stats={{ id: "m", changedFiles: 3, added: 18, removed: 4, ahead: 2, behind: 0 }}
-        latestTest={{
-          ...runFixture,
-          kind: "agentTest",
-          agentId: "m",
-          state: "exited",
-          exit: { attemptId: "att-1", code: 0, endedMs: 2000, by: "wrapper" },
-        }}
         onSelect={() => {}}
       />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.client.state).toBe("ready"));
+  expect(wire.requests("runtime.runs")).toHaveLength(0);
+  act(() => reportVisibility([{ isIntersecting: true }]));
+  await waitFor(() => expect(wire.requests("runtime.runs")).toHaveLength(1));
+  expect(wire.request("runtime.runs").params).toEqual({ projectId: "a", agentId: "m", limit: 1 });
+  act(() =>
+    wire.reply("runtime.runs", {
+      rev: "1",
+      items: [
+        {
+          ...runFixture,
+          kind: "agentTest",
+          agentId: "m",
+          state: "exited",
+          exit: { attemptId: "att-1", code: 0, endedMs: 2000, by: "wrapper" },
+        },
+      ],
+    }),
+  );
+  expect(await screen.findByText("테스트 통과")).toBeInTheDocument();
   expect(screen.getByText("+18 −4")).toBeInTheDocument();
   expect(screen.getByText("커밋 2")).toBeInTheDocument();
-  expect(screen.getByText("테스트 통과")).toBeInTheDocument();
 });

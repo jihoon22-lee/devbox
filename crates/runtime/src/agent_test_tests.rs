@@ -136,7 +136,13 @@ async fn runs_query_filters_agent_tests_by_agent_id_and_backfills_legacy_worktre
         ),
         seed("r-task", RunKind::Task, None, Some("agent-1")),
     ];
+    let mut unrelated = seed("unrelated", RunKind::Task, None, None);
     f.db.write(move |tx| {
+        for i in 0..101 {
+            unrelated.run.id = format!("unrelated-{i}");
+            unrelated.run.started_ms = 11 + i;
+            crate::run_store::put(tx, &unrelated)?;
+        }
         for row in &rows {
             crate::run_store::put(tx, row)?;
         }
@@ -145,6 +151,16 @@ async fn runs_query_filters_agent_tests_by_agent_id_and_backfills_legacy_worktre
     .await
     .expect("seed runs");
 
+    let latest = f
+        .runs
+        .runs(RunsQuery {
+            project_id: Some(f.project.clone()),
+            agent_id: Some("agent-1".into()),
+            limit: 1,
+        })
+        .await
+        .expect("latest agent test despite unrelated newer activity");
+    assert_eq!(latest.items[0].id, "r-legacy");
     let filtered = f
         .runs
         .runs(RunsQuery {

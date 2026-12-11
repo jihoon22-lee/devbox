@@ -50,14 +50,22 @@ pub(crate) fn list(
     agent_id: Option<&str>,
     limit: u32,
 ) -> rusqlite::Result<Vec<StoredRun>> {
-    tx.prepare(
+    // The badge asks for one agent in one project. An optional-OR predicate forces
+    // SQLite to scan and sort every project instead of using runtime_runs_project.
+    let scope = if project.is_some() {
+        "project_id=?1"
+    } else {
+        "?1 IS NULL"
+    };
+    let query = format!(
         "SELECT body FROM runtime_runs \
-         WHERE (?1 IS NULL OR project_id=?1) \
+         WHERE {scope} \
            AND (?2 IS NULL OR (json_extract(body,'$.run.kind')='agentTest' AND COALESCE(json_extract(body,'$.run.agentId'), json_extract(body,'$.worktree'))=?2)) \
-         ORDER BY started_ms DESC,id LIMIT ?3",
-    )?
-    .query_map(params![project, agent_id, limit], |r| decode(r.get(0)?))?
-    .collect()
+         ORDER BY started_ms DESC,id LIMIT ?3"
+    );
+    tx.prepare(&query)?
+        .query_map(params![project, agent_id, limit], |r| decode(r.get(0)?))?
+        .collect()
 }
 pub(crate) fn put(tx: &Transaction<'_>, value: &StoredRun) -> rusqlite::Result<()> {
     let body = serde_json::to_string(value)

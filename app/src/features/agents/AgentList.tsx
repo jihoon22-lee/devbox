@@ -152,7 +152,6 @@ export function AgentList({
                 toolName={toolLabel(data.profiles.data?.items, task.profile)}
                 stats={data.stats.get(task.id)}
                 resources={data.resources.get(task.id)}
-                latestTest={data.latestTests.get(task.id)}
                 onSelect={onSelect}
               />
             ))}

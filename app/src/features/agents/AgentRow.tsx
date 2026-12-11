@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { Methods, Run } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
-import { useRpcMutation } from "../../rpc/query";
+import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
 import { Button } from "../../ui";
 import { failedRun, liveRun } from "../runs/runPresentation";
@@ -50,7 +50,6 @@ export function AgentRow({
   now,
   stats,
   resources,
-  latestTest,
   onSelect,
 }: {
   task: AgentTask;
@@ -60,12 +59,28 @@ export function AgentRow({
   now: number;
   stats?: Methods["agents.git_stats"]["result"]["items"][number];
   resources?: Methods["agents.resources"]["result"]["items"][number];
-  latestTest?: Run;
   onSelect: (id: string) => void;
 }) {
   const resume = useRpcMutation("agents.resume"),
     qc = useQueryClient(),
     pending = useRef(false);
+  const row = useRef<HTMLDivElement>(null);
+  const [onScreen, setOnScreen] = useState(typeof IntersectionObserver === "undefined");
+  const pageVisible = usePageVisible();
+  useEffect(() => {
+    if (!row.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setOnScreen(entry?.isIntersecting ?? false));
+    observer.observe(row.current);
+    return () => observer.disconnect();
+  }, []);
+  const history = useRpcQuery(
+    "runtime.runs",
+    { projectId: task.projectId, agentId: task.id, limit: 1 },
+    {
+      enabled: pageVisible && onScreen,
+    },
+  );
+  const latestTest = history.data?.items[0];
   const canResume =
     task.state !== "closed" &&
     task.state !== "preparing" &&
@@ -93,7 +108,7 @@ export function AgentRow({
       ? failureLabel(task.reason)
       : attentionNote(task);
   return (
-    <div className={s.row} data-selected={selected || undefined} data-state={task.state}>
+    <div ref={row} className={s.row} data-selected={selected || undefined} data-state={task.state}>
       <button
         type="button"
         className={s.open}
