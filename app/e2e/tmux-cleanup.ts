@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { ownedPaneSessions, waitPaneShutdown } from "./pane-shutdown";
+import { ownedSessions, waitSessionShutdown } from "./pane-shutdown";
 
 const run = promisify(execFile);
 function absent(error: unknown) {
@@ -12,7 +12,7 @@ export async function stopOwnedTmux(instance: string, env: NodeJS.ProcessEnv) {
   const cleanEnv = { ...env };
   delete cleanEnv.TMUX;
   delete cleanEnv.TMUX_TMPDIR;
-  let panes: ReturnType<typeof ownedPaneSessions> = [];
+  let panes: ReturnType<typeof ownedSessions> = [];
   try {
     const { stdout } = await run("tmux", ["-L", `devbox-${instance}`, "list-panes", "-a", "-F", "#{pane_pid}"], {
       env: cleanEnv,
@@ -21,7 +21,7 @@ export async function stopOwnedTmux(instance: string, env: NodeJS.ProcessEnv) {
     });
     const pids = stdout.trim() ? stdout.trim().split(/\s+/).map(Number) : [];
     if (pids.some((pid) => !Number.isSafeInteger(pid) || pid <= 0)) throw new Error("Invalid owned tmux pane PID");
-    panes = ownedPaneSessions(pids);
+    panes = ownedSessions(pids);
   } catch (error) {
     if (absent(error)) return;
     // Closing the last task leaves an owned server with no current pane.
@@ -33,5 +33,5 @@ export async function stopOwnedTmux(instance: string, env: NodeJS.ProcessEnv) {
   } catch (error) {
     if (!absent(error)) throw error;
   }
-  await waitPaneShutdown(panes);
+  await waitSessionShutdown(panes);
 }
