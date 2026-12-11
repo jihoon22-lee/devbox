@@ -94,7 +94,7 @@ fn crate_mismatches(app_lock: &str) -> Vec<String> {
                 return None;
             };
             let locked = locked_versions(app_lock, krate);
-            (!locked.contains(&pinned)).then(|| {
+            (locked.as_slice() != [pinned]).then(|| {
                 format!(
                     "app/src-tauri/Cargo.lock locks {krate} {}, but `{}@{}` in LINKED \
                      (xtask/src/notices/linked.rs) is pinned to {krate} {pinned}: find the WebView2 SDK that \
@@ -159,7 +159,7 @@ fn npm_mismatches(pnpm_lock: &str) -> Vec<String> {
             } else {
                 ("are", "them")
             };
-            (!locked.contains(&pinned)).then(|| {
+            (locked.as_slice() != [pinned]).then(|| {
                 format!(
                     "pnpm-lock.yaml locks {package} {}, but {} in LINKED (xtask/src/notices/linked.rs) {are} \
                      pinned to {package} {pinned}: take {them} again for the locked {package}. At its tag of \
@@ -530,6 +530,9 @@ fn a_new_toolchain_or_webview2_com_sys_names_what_to_take_again() {
         }
     }
     let lock = "[[package]]\nname = \"webview2-com-sys\"\nversion = \"0.40.0\"\n";
+    let duplicate =
+        format!("{lock}[[package]]\nname = \"webview2-com-sys\"\nversion = \"0.39.1\"\n");
+    assert_eq!(crate_mismatches(&duplicate).len(), 1);
     let stale = crate_mismatches(lock);
     assert_eq!(stale.len(), 1, "{stale:#?}");
     for named in [

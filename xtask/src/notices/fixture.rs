@@ -46,12 +46,7 @@ impl Fixture {
             // The same texts with CRLF and trailing blanks: they must land in the same groups.
             ("itoa-1.0.18/LICENSE-MIT", tolnay.replace('\n', " \r\n")),
             ("itoa-1.0.18/LICENSE-APACHE", APACHE.replace('\n', "\r\n")),
-            // No license text anywhere: UNLICENSE does not start like a license file, and source code
-            // or markup named after a license is not license text.
-            (
-                "memchr-2.8.3/UNLICENSE",
-                "never read: no license prefix".into(),
-            ),
+            // A package with no license text falls back to its SPDX expression.
             (
                 "memchr-2.8.3/src/license.rs",
                 "never read: source code".into(),

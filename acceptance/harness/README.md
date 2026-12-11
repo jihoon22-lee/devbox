@@ -297,7 +297,7 @@ RC1ART=windows-run-rc1                    # the baseline's folder name under $S7
 CANDBRANCH=v1/s7-rc2                      # the branch of the candidate's dispatch (--candidate-branch; default main)
 RC1=$(git -C $W rev-parse 'v1.0.0-rc.1^{commit}')   # must print 28eb2a9111c83f4345e1b7ed2ae04d6849fa116e
 # The update flow (1.0.1, §7): the baseline accept build that runs first and updates itself to the candidate.
-BASE=<40-hex SHA of the baseline build>   # another source SHA with the candidate's version (§7.4)
+BASE=<40-hex SHA of the baseline build>   # choose the running build for the bound update shape (§7.4)
 BASERUN=<windows.yml run of $BASE>        # --baseline-run
 BASEART=<its folder name under $S7>       # --baseline-artifacts, e.g. windows-run-1.0.0-a09a9966
 WINLOCAL=/mnt/c/Users/<windows user>/AppData/Local # see `ls /mnt/c/Users`; no Windows program is needed
@@ -497,7 +497,7 @@ env $ENVV PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/verify-resources.py --loc
     --candidate-branch $CANDBRANCH --baseline-sha "$RC1" --baseline-run $RC1RUN --baseline-artifacts $RC1ART \
     --windows-local "$WINLOCAL" --distro "$WSL_DISTRO_NAME"
 # update (only with Q0 true; 1.0.1, §7): the baseline accept install updates itself to the candidate installer.
-# $BASE, $BASERUN and $BASEART are the baseline build's SHA, run and folder; both builds are on main here.
+# This same-version example uses two main builds. For next-version use its approved shape and baseline branch (§7.4).
 env $ENVV PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/verify-resources.py --lock windows-acceptance -- \
   python3 -B $H/driver.py --flow update --candidate-sha "$CAND" --candidate-run $CANDRUN --candidate-artifacts $CANDART \
     --baseline-sha "$BASE" --baseline-run $BASERUN --baseline-artifacts $BASEART --baseline-branch main \

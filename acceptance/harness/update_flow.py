@@ -4,10 +4,9 @@ What the product allows (read from the bound source; README section 7 has the fi
 - An accept build reads DEVBOX_UPDATE_FIXTURE once at start. The folder holds owner.json, metadata.json and installer.exe.
   owner.json names the source SHA of the *running* build; nothing ties the installer to a source SHA, only its size and
   sha256 (through metadata.json and owner.json).
-- After the installer ran, the accept runner starts the app again only when the installed devbox-version.txt equals the
-  runner's own version (it is a copy of the old executable). So the baseline and the candidate must have the same
-  version: the shape `same-version`. The gates refuse any other pair unless the run names `next-version`, which only a
-  product build that compares against the release version could pass.
+- The baseline's accept runner checks the installed devbox-version.txt before relaunch. For same-version it expects
+  the baseline's full version, including any RC suffix. For next-version the baseline must contain the fixture
+  runner that expects the exact higher stable target in the manifest. The tagged 1.0.1 runner expects its own version.
 
 The update is driven with the commands the Settings screen calls, in its order (update_status, update_check,
 update_download, update_install_summary, update_install_confirm), through native-cdp.ps1. update_check is sent only

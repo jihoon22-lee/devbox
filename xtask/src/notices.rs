@@ -26,6 +26,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const NOTICES_FILE: &str = "THIRD_PARTY_NOTICES.md";
+const CLI_TARGET: &str = "x86_64-unknown-linux-musl";
 /// The Windows app ships for this target only (`windows.yml` builds it on a Windows x64 runner).
 const APP_TARGET: &str = "x86_64-pc-windows-msvc";
 
@@ -54,13 +55,9 @@ pub fn run() -> Result<()> {
         .join("..")
         .canonicalize()
         .context("저장소 루트를 찾지 못했습니다.")?;
-    // The `devbox` command is resolved for every platform: an extra crate is harmless, a missing one is not.
-    let cli = cargo_metadata(&repo, "Cargo.toml", None)?;
-    // The app ships on Windows only, so its crates are resolved for the Windows target: exactly the set
-    // that can be linked into Devbox.exe, which makes the list more accurate. (Resolving for every
-    // platform would also need the sources of crates that only wasm32, android or apple builds use,
-    // for example webpki-root-certs, and list them although they never ship.)
-    let app = cargo_metadata(&repo, "app/src-tauri/Cargo.toml", Some(APP_TARGET))?;
+    // Match the release targets built in windows.yml.
+    let cli = cargo_metadata(&repo, "Cargo.toml", CLI_TARGET)?;
+    let app = cargo_metadata(&repo, "app/src-tauri/Cargo.toml", APP_TARGET)?;
     let command_crates = cargo_components(&cli, &["devbox-cli"], &repo)?;
     let app_crates = cargo_components(&app, &["devbox-app"], &repo)?;
     let npm_packages = npm_components(&pnpm_licenses(&repo)?)?;
@@ -79,7 +76,7 @@ pub fn run() -> Result<()> {
     );
     let sources = [
         (
-            "Rust crates of the WSL `devbox` command (`Cargo.lock`, every platform)",
+            "Rust crates of the WSL `devbox` command (`Cargo.lock`, `x86_64-unknown-linux-musl`)",
             command_crates,
         ),
         (
@@ -244,7 +241,7 @@ fn generate(sources: &[(&str, Vec<Component>)], fingerprint: &str) -> Result<Str
     out.push_str(
         "Devbox is licensed under the MIT License (see `LICENSE`). This file lists the third-party \
          software that ships with it, with the license text each package provides. The first line \
-         fingerprints the generator source, lock files, manifests, bundled font files and their \
+         fingerprints the generator source, lock files, manifests, Rust toolchain, Tauri configurations, bundled font files and their \
          license texts, and license records for linked code and the installer. To update this file, \
          run `cargo run -p xtask -- notices`.\n\n\
          Packages by source:\n\n",
@@ -279,9 +276,8 @@ fn generate(sources: &[(&str, Vec<Component>)], fingerprint: &str) -> Result<Str
     }
     if !groups.unlicensed.is_empty() {
         out.push_str(
-            "## Packages without license text\n\nThese packages publish no license text: no plain-text \
-             `LICENSE*`, `LICENCE*`, `COPYING*`, `NOTICE*` or `OFL*` file in the package. The license \
-             they declare is listed instead.\n\n",
+            "## Packages with a declared license only\n\nThe scan found no recognized plain-text license or notice \
+             file in these packages. The list gives the license each package declares.\n\n",
         );
         for (license, packages) in &groups.unlicensed {
             out.push_str(&format!("### {license}\n\n"));
@@ -394,8 +390,8 @@ fn missing_license_file_falls_back_to_spdx() {
     let notices = generate(&fixture.sources(false), FINGERPRINT).expect("generate");
     // The section is about license text, not files: a package can ship a license-like file that is
     // not text (the `LICENSE.spdx` of `@tauri-apps/plugin-opener`) and still be listed here.
-    assert!(notices.contains("## Packages without license text\n"));
-    assert!(notices.contains("These packages publish no license text: no plain-text "));
+    assert!(notices.contains("## Packages with a declared license only\n"));
+    assert!(notices.contains("The scan found no recognized plain-text license or notice file"));
     assert!(!notices.contains("no license file"));
     assert!(notices.contains(
         "### MIT\n\n- `qrcode-generator@2.0.4` (npm)\n\n### Unlicense OR MIT\n\n- `memchr@2.8.3` (Rust)\n"

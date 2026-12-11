@@ -89,7 +89,7 @@ def parse(argv=None):
     parser.add_argument('--baseline-artifacts')
     parser.add_argument('--candidate-branch', default=BRANCHES['candidate'])
     parser.add_argument('--baseline-branch')
-    # 1.0.1 (D5): the update flow's version pair, bound by the approval. `same-version` is what the accept runner accepts.
+    # The update shape and both source versions are bound by the run approval.
     parser.add_argument('--update-shape', choices=list(ev.UPDATE_SHAPES))
     parser.add_argument('--evidence-root')
     parser.add_argument('--worktree', default=os.getcwd())

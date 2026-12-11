@@ -37,13 +37,11 @@ def core(version):
 
 
 def check_shape(shape, baseline_version, candidate_version):
-    """Refuses a version pair the named shape cannot run. `same-version` is what the accept runner accepts today."""
+    """Checks the two bound artifact versions against the requested update shape."""
     if shape not in SHAPES:
         raise ValueError('Unknown update shape')
     if shape == 'same-version' and baseline_version != candidate_version:
-        raise ValueError('update shape same-version needs equal bound versions (%s, %s): the accept runner restarts the app only when the installed '
-                         'devbox-version.txt equals its own version (app/src-tauri/src/platform/update_runner/execute.rs:221-227, 315-324)'
-                         % (baseline_version, candidate_version))
+        raise ValueError('update shape same-version needs equal bound versions (%s, %s)' % (baseline_version, candidate_version))
     if shape == 'next-version' and (not STABLE.fullmatch(str(candidate_version)) or core(candidate_version) <= core(baseline_version)):
         raise ValueError('update shape next-version needs a stable candidate version above the baseline')
     return shape

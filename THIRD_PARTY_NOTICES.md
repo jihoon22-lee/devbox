@@ -1,11 +1,11 @@
-<!-- inputs: Cargo.lock=d5a0216f1a1f1339fbfc9561d9587cc3bd3873cd00e8459bb8e33506dd0f78ff app/src-tauri/Cargo.lock=f2d16dec6f1aa08f54be7fe10728866dedcc4d78bed5e34f26a9dc74b014f1a0 pnpm-lock.yaml=afe4cc486defc4bde869f3da730e6ff58a5de6a33d91e37f45286171280dab69 manifests=f40075df23aa359bff7de66c7fdb2d5d7d5c48fe8307cd6ff27a2f8b3ea58e36 bundled=63eedfa91bc0aea3ab739a6d5343934b4caa73a5dab90425f0e7732512da8fb5 linked=9c23249c90b12b0efe35bfdce205567b14ce5328dd1b9ab9c03d3209b8c3f064 generator=1ee31ffea207dd64a0ae8cca9d245a63d35f916d33efe53f54ebefede31d2224 -->
+<!-- inputs: Cargo.lock=d5a0216f1a1f1339fbfc9561d9587cc3bd3873cd00e8459bb8e33506dd0f78ff app/src-tauri/Cargo.lock=f2d16dec6f1aa08f54be7fe10728866dedcc4d78bed5e34f26a9dc74b014f1a0 pnpm-lock.yaml=afe4cc486defc4bde869f3da730e6ff58a5de6a33d91e37f45286171280dab69 manifests=5329326fde99ee81bca695ce9f1ab1ed007dfc5c97fd206ff70148dbe0f4732d bundled=63eedfa91bc0aea3ab739a6d5343934b4caa73a5dab90425f0e7732512da8fb5 linked=9c23249c90b12b0efe35bfdce205567b14ce5328dd1b9ab9c03d3209b8c3f064 generator=c5543521e0ec43eae003e81cc923fe511f8b1cf54d90d1ed5d0226e3dcf70f05 -->
 # Third-party notices
 
-Devbox is licensed under the MIT License (see `LICENSE`). This file lists the third-party software that ships with it, with the license text each package provides. The first line fingerprints the generator source, lock files, manifests, bundled font files and their license texts, and license records for linked code and the installer. To update this file, run `cargo run -p xtask -- notices`.
+Devbox is licensed under the MIT License (see `LICENSE`). This file lists the third-party software that ships with it, with the license text each package provides. The first line fingerprints the generator source, lock files, manifests, Rust toolchain, Tauri configurations, bundled font files and their license texts, and license records for linked code and the installer. To update this file, run `cargo run -p xtask -- notices`.
 
 Packages by source:
 
-- Rust crates of the WSL `devbox` command (`Cargo.lock`, every platform): 389
+- Rust crates of the WSL `devbox` command (`Cargo.lock`, `x86_64-unknown-linux-musl`): 316
 - Rust crates of the Windows app (`app/src-tauri/Cargo.lock`, `x86_64-pc-windows-msvc`): 292
 - npm packages of the app UI (`pnpm-lock.yaml`, production): 255
 - Fonts bundled with the app UI (`app/src/assets/fonts`, listed in `xtask/src/notices/bundled.rs`): 1
@@ -13,7 +13,7 @@ Packages by source:
 - Code the Rust toolchain and the WebView2 SDK link into the Windows app (`Devbox.exe`, `x86_64-pc-windows-msvc`, listed in `xtask/src/notices/linked.rs`): 6
 - Code Tauri's bundler puts into the installer (`devbox-<version>-setup.exe` and the `uninstall.exe` it writes, pinned to `@tauri-apps/cli` in `pnpm-lock.yaml`, listed in `xtask/src/notices/linked.rs`): 2
 
-785 distinct packages in total: a package that two sources share counts once; a crate that the standard library links in is counted apart from the same crate in a lock file. Packages that ship the same license text are listed together under one copy of it, and a package with several license files, for example the license of code it vendors, is listed under each.
+728 distinct packages in total: a package that two sources share counts once; a crate that the standard library links in is counted apart from the same crate in a lock file. Packages that ship the same license text are listed together under one copy of it, and a package with several license files, for example the license of code it vendors, is listed under each.
 
 Linked code without an entry of its own: the LLVM code the Rust toolchain links in (libunwind and compiler-rt's crtbegin and crtend objects in `devbox-linux`, and the compiler-rt C builtins compiled into `compiler_builtins`, which either binary may contain) is Apache-2.0 WITH LLVM-exception, whose exception lets portions compiled into a program be redistributed without the license's notice conditions, and musl's COPYRIGHT (below) lets its crt files and public headers be used without its notice. `Devbox.exe` also contains the Microsoft Visual C++ runtime (libcmt and libvcruntime), which Tauri links statically by default (`staticVCRuntime`), and calls the Universal C Runtime that Windows provides. Both come from Microsoft's build tools and Windows, not under an open-source license.
 
@@ -1346,6 +1346,32 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### License text 1961703c2782
+
+Packages (1):
+
+- `encoding_rs@0.8.42` (Rust, (Apache-2.0 OR MIT) AND BSD-3-Clause)
+
+```text
+encoding_rs is copyright Mozilla Foundation.
+
+Licensed under the Apache License, Version 2.0
+<LICENSE-APACHE or
+https://www.apache.org/licenses/LICENSE-2.0> or the MIT
+license <LICENSE-MIT or https://opensource.org/licenses/MIT>,
+at your option. All files in the project carrying such
+notice may not be copied, modified, or distributed except
+according to those terms.
+
+This crate includes data derived from the data files supplied
+with the WHATWG Encoding Standard, which, when incorporated into
+source code, are licensed under the BSD 3-Clause License
+<LICENSE-WHATWG>.
+
+Test code within encoding_rs is dedicated to the Public Domain when so
+designated (see the individual files for PD/CC0-dedicated sections).
+```
+
 ### License text 19f9e00b8c98
 
 Packages (1):
@@ -1553,40 +1579,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### License text 1c07d19ccbe2
-
-Packages (1):
-
-- `shared_library@0.1.9` (Rust, Apache-2.0/MIT)
-
-```text
-Copyright (c) 2017 Pierre Krieger
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
 ### License text 1ddb39b2b497
 
 Packages (4):
@@ -1618,22 +1610,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
-
-### License text 1ecbb241444a
-
-Packages (1):
-
-- `schannel@0.1.30` (Rust, MIT)
-
-```text
-Copyright (c) 2015 steffengy
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 ### License text 1f7269cdcd8d
@@ -1958,35 +1934,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### License text 208693b9bfa9
-
-Packages (2):
-
-- `kqueue-sys@1.1.2` (Rust, MIT)
-- `kqueue@1.2.1` (Rust, MIT)
-
-```text
-Copyright (c) 2016 William Orr <will@worrbase.com>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### License text 20c27d633961
 
 Packages (1):
@@ -2007,6 +1954,24 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
+```
+
+### License text 20cec30ad778
+
+Packages (3):
+
+- `unicode-segmentation@1.13.3` (Rust, MIT OR Apache-2.0)
+- `unicode-width@0.1.14` (Rust, MIT OR Apache-2.0)
+- `unicode-width@0.2.2` (Rust, MIT OR Apache-2.0)
+
+```text
+Licensed under the Apache License, Version 2.0
+<LICENSE-APACHE or
+http://www.apache.org/licenses/LICENSE-2.0> or the MIT
+license <LICENSE-MIT or http://opensource.org/licenses/MIT>,
+at your option. All files in the project carrying such
+notice may not be copied, modified, or distributed except
+according to those terms.
 ```
 
 ### License text 21a2121221d2
@@ -2117,6 +2082,30 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+### License text 2411d70acb18
+
+Packages (4):
+
+- `rand@0.9.5` (Rust, MIT OR Apache-2.0)
+- `rand_chacha@0.9.0` (Rust, MIT OR Apache-2.0)
+- `rand_core@0.6.4` (Rust, MIT OR Apache-2.0)
+- `rand_core@0.9.5` (Rust, MIT OR Apache-2.0)
+
+```text
+Copyrights in the Rand project are retained by their contributors. No
+copyright assignment is required to contribute to the Rand project.
+
+For full authorship information, see the version control history.
+
+Except as otherwise noted (below and/or in individual files), Rand is
+licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
+<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
+
+The Rand project includes code from the Rust project
+published under these same licenses.
 ```
 
 ### License text 24e26e8fb783
@@ -3356,7 +3345,7 @@ THE SOFTWARE.
 
 ### License text 30fefc3a7d6a
 
-Packages (57):
+Packages (52):
 
 - `adler2@2.0.1` (Rust, 0BSD OR MIT OR Apache-2.0)
 - `adler2@2.0.1` (linked into devbox-linux, 0BSD OR MIT OR Apache-2.0)
@@ -3399,7 +3388,6 @@ Packages (57):
 - `serde_path_to_error@0.1.20` (Rust, MIT OR Apache-2.0)
 - `serde_repr@0.1.21` (Rust, MIT OR Apache-2.0)
 - `servo_arc@0.4.3` (Rust, MIT OR Apache-2.0)
-- `simd_cesu8@1.2.0` (Rust, Apache-2.0 OR MIT)
 - `syn@2.0.119` (Rust, MIT OR Apache-2.0)
 - `syn@3.0.8` (Rust, MIT OR Apache-2.0)
 - `thiserror-impl@1.0.69` (Rust, MIT OR Apache-2.0)
@@ -3410,10 +3398,6 @@ Packages (57):
 - `typeid@1.0.3` (Rust, MIT OR Apache-2.0)
 - `unicode-ident@1.0.27` (Rust, (MIT OR Apache-2.0) AND Unicode-3.0)
 - `utf-8@0.7.6` (Rust, MIT OR Apache-2.0)
-- `wasi@0.11.1+wasi-snapshot-preview1` (Rust, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
-- `wasip2@1.0.4+wasi-0.2.12` (Rust, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
-- `wasm-streams@0.5.0` (Rust, MIT OR Apache-2.0)
-- `wit-bindgen@0.57.1` (Rust, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
 - `zmij@1.0.23` (Rust, MIT)
 
 ```text
@@ -3601,9 +3585,8 @@ DEALINGS IN THE SOFTWARE.
 
 ### License text 3444712f3370
 
-Packages (2):
+Packages (1):
 
-- `iana-time-zone-haiku@0.1.2` (Rust, MIT OR Apache-2.0)
 - `iana-time-zone@0.1.65` (Rust, MIT OR Apache-2.0)
 
 ```text
@@ -3783,36 +3766,6 @@ Except as contained in this notice, the name of a copyright holder shall
 not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
-```
-
-### License text 37412fff76e3
-
-Packages (2):
-
-- `security-framework-sys@2.17.0` (Rust, MIT OR Apache-2.0)
-- `security-framework@3.7.0` (Rust, MIT OR Apache-2.0)
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2015 Steven Fackler
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software is furnished to do so,
-subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
-FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
-COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
-IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 ### License text 381f992f70f7
@@ -4037,34 +3990,6 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### License text 3a771adcf280
-
-Packages (1):
-
-- `jni-sys@0.4.1` (Rust, MIT OR Apache-2.0)
-
-```text
-Copyright (c) 2015 The rust-jni-sys Developers
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### License text 3ac27594ed56
 
 Packages (1):
@@ -4278,10 +4203,8 @@ For these and/or other purposes and motivations, and without any expectation of 
 
 ### License text 3bfacc197ff2
 
-Packages (4):
+Packages (2):
 
-- `core-foundation-sys@0.8.7` (Rust, MIT OR Apache-2.0)
-- `core-foundation@0.10.1` (Rust, MIT OR Apache-2.0)
 - `string_cache@0.11.0` (Rust, MIT OR Apache-2.0)
 - `string_cache@0.9.0` (Rust, MIT OR Apache-2.0)
 
@@ -5012,13 +4935,12 @@ THE SOFTWARE.
 
 ### License text 4498464c2864
 
-Packages (21):
+Packages (19):
 
 - `annotate-snippets@0.12.17` (Rust, MIT OR Apache-2.0)
 - `anstream@1.0.0` (Rust, MIT OR Apache-2.0)
 - `anstyle-parse@1.0.0` (Rust, MIT OR Apache-2.0)
 - `anstyle-query@1.1.5` (Rust, MIT OR Apache-2.0)
-- `anstyle-wincon@3.0.11` (Rust, MIT OR Apache-2.0)
 - `anstyle@1.0.14` (Rust, MIT OR Apache-2.0)
 - `clap@4.6.7` (Rust, MIT OR Apache-2.0)
 - `clap_builder@4.6.7` (Rust, MIT OR Apache-2.0)
@@ -5026,7 +4948,6 @@ Packages (21):
 - `clap_lex@1.1.1` (Rust, MIT OR Apache-2.0)
 - `colorchoice@1.0.5` (Rust, MIT OR Apache-2.0)
 - `is_terminal_polyfill@1.70.2` (Rust, MIT OR Apache-2.0)
-- `once_cell_polyfill@1.70.2` (Rust, MIT OR Apache-2.0)
 - `serde_spanned@1.1.2` (Rust, MIT OR Apache-2.0)
 - `toml@0.9.12+spec-1.1.0` (Rust, MIT OR Apache-2.0)
 - `toml@1.1.4+spec-1.1.0` (Rust, MIT OR Apache-2.0)
@@ -5088,9 +5009,8 @@ SOFTWARE.
 
 ### License text 47248d1ec833
 
-Packages (2):
+Packages (1):
 
-- `zerocopy-derive@0.8.62` (Rust, BSD-2-Clause OR Apache-2.0 OR MIT)
 - `zerocopy@0.8.62` (Rust, BSD-2-Clause OR Apache-2.0 OR MIT)
 
 ```text
@@ -7199,40 +7119,6 @@ Packages (1):
 
 ```text
 Copyright (c) 2014 Chris Morgan and the Teepee project developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-### License text 5662394bebb1
-
-Packages (1):
-
-- `bumpalo@3.20.3` (Rust, MIT OR Apache-2.0)
-
-```text
-Copyright (c) 2019 Nick Fitzgerald
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -10720,7 +10606,7 @@ limitations under the License.
 
 ### License text 72de958052e4
 
-Packages (35):
+Packages (20):
 
 - `windows-collections@0.3.2` (Rust, MIT OR Apache-2.0)
 - `windows-core@0.62.2` (Rust, MIT OR Apache-2.0)
@@ -10732,7 +10618,6 @@ Packages (35):
 - `windows-registry@0.6.1` (Rust, MIT OR Apache-2.0)
 - `windows-result@0.4.1` (Rust, MIT OR Apache-2.0)
 - `windows-strings@0.5.1` (Rust, MIT OR Apache-2.0)
-- `windows-sys@0.52.0` (Rust, MIT OR Apache-2.0)
 - `windows-sys@0.59.0` (Rust, MIT OR Apache-2.0)
 - `windows-sys@0.60.2` (Rust, MIT OR Apache-2.0)
 - `windows-sys@0.61.2` (Rust, MIT OR Apache-2.0)
@@ -10741,20 +10626,6 @@ Packages (35):
 - `windows-threading@0.2.1` (Rust, MIT OR Apache-2.0)
 - `windows-version@0.1.7` (Rust, MIT OR Apache-2.0)
 - `windows@0.62.2` (Rust, MIT OR Apache-2.0)
-- `windows_aarch64_gnullvm@0.52.6` (Rust, MIT OR Apache-2.0)
-- `windows_aarch64_gnullvm@0.53.1` (Rust, MIT OR Apache-2.0)
-- `windows_aarch64_msvc@0.52.6` (Rust, MIT OR Apache-2.0)
-- `windows_aarch64_msvc@0.53.1` (Rust, MIT OR Apache-2.0)
-- `windows_i686_gnu@0.52.6` (Rust, MIT OR Apache-2.0)
-- `windows_i686_gnu@0.53.1` (Rust, MIT OR Apache-2.0)
-- `windows_i686_gnullvm@0.52.6` (Rust, MIT OR Apache-2.0)
-- `windows_i686_gnullvm@0.53.1` (Rust, MIT OR Apache-2.0)
-- `windows_i686_msvc@0.52.6` (Rust, MIT OR Apache-2.0)
-- `windows_i686_msvc@0.53.1` (Rust, MIT OR Apache-2.0)
-- `windows_x86_64_gnu@0.52.6` (Rust, MIT OR Apache-2.0)
-- `windows_x86_64_gnu@0.53.1` (Rust, MIT OR Apache-2.0)
-- `windows_x86_64_gnullvm@0.52.6` (Rust, MIT OR Apache-2.0)
-- `windows_x86_64_gnullvm@0.53.1` (Rust, MIT OR Apache-2.0)
 - `windows_x86_64_msvc@0.52.6` (Rust, MIT OR Apache-2.0)
 - `windows_x86_64_msvc@0.53.1` (Rust, MIT OR Apache-2.0)
 
@@ -11158,9 +11029,8 @@ SOFTWARE.
 
 ### License text 75a373c5dfcd
 
-Packages (2):
+Packages (1):
 
-- `zerocopy-derive@0.8.62` (Rust, BSD-2-Clause OR Apache-2.0 OR MIT)
 - `zerocopy@0.8.62` (Rust, BSD-2-Clause OR Apache-2.0 OR MIT)
 
 ```text
@@ -11369,7 +11239,7 @@ Packages (2):
 
 ### License text 769f80b5bcb4
 
-Packages (123):
+Packages (107):
 
 - `addr2line@0.25.1` (linked into devbox-linux, Apache-2.0 OR MIT)
 - `ahash@0.8.12` (Rust, MIT OR Apache-2.0)
@@ -11380,12 +11250,9 @@ Packages (123):
 - `bitflags@2.13.2` (Rust, MIT OR Apache-2.0)
 - `bs58@0.5.1` (Rust, MIT/Apache-2.0)
 - `bstr@1.13.1` (Rust, MIT OR Apache-2.0)
-- `bumpalo@3.20.3` (Rust, MIT OR Apache-2.0)
 - `camino@1.2.5` (Rust, MIT OR Apache-2.0)
 - `cfg-if@1.0.4` (linked into devbox-linux and Devbox.exe, MIT OR Apache-2.0)
 - `cfg-if@1.0.5` (Rust, MIT OR Apache-2.0)
-- `core-foundation-sys@0.8.7` (Rust, MIT OR Apache-2.0)
-- `core-foundation@0.10.1` (Rust, MIT OR Apache-2.0)
 - `core_detect@1.0.0` (Rust, MIT/Apache-2.0)
 - `crossbeam-channel@0.5.17` (Rust, MIT OR Apache-2.0)
 - `crossbeam-deque@0.8.8` (Rust, MIT OR Apache-2.0)
@@ -11418,7 +11285,6 @@ Packages (123):
 - `indexmap@1.9.3` (Rust, Apache-2.0 OR MIT)
 - `indexmap@2.14.2` (Rust, Apache-2.0 OR MIT)
 - `itertools@0.14.0` (Rust, MIT OR Apache-2.0)
-- `js-sys@0.3.106` (Rust, MIT OR Apache-2.0)
 - `keyboard-types@0.7.0` (Rust, MIT OR Apache-2.0)
 - `keyboard-types@0.8.3` (Rust, MIT OR Apache-2.0)
 - `lazy_static@1.5.1` (Rust, MIT OR Apache-2.0)
@@ -11456,13 +11322,10 @@ Packages (123):
 - `rustls-native-certs@0.8.5` (Rust, Apache-2.0 OR ISC OR MIT)
 - `rustls@0.23.46` (Rust, Apache-2.0 OR ISC OR MIT)
 - `scopeguard@1.2.0` (Rust, MIT OR Apache-2.0)
-- `security-framework-sys@2.17.0` (Rust, MIT OR Apache-2.0)
-- `security-framework@3.7.0` (Rust, MIT OR Apache-2.0)
 - `serde_with@3.22.0` (Rust, MIT OR Apache-2.0)
 - `serde_with_macros@3.22.0` (Rust, MIT OR Apache-2.0)
 - `servo_arc@0.4.3` (Rust, MIT OR Apache-2.0)
 - `signal-hook-registry@1.4.8` (Rust, MIT OR Apache-2.0)
-- `simd_cesu8@1.2.0` (Rust, Apache-2.0 OR MIT)
 - `smallvec@1.16.3` (Rust, MIT OR Apache-2.0)
 - `socket2@0.6.5` (Rust, MIT OR Apache-2.0)
 - `stable_deref_trait@1.2.1` (Rust, MIT OR Apache-2.0)
@@ -11481,18 +11344,9 @@ Packages (123):
 - `unicode-width@0.2.2` (Rust, MIT OR Apache-2.0)
 - `url@2.5.8` (Rust, MIT OR Apache-2.0)
 - `uuid@1.28.0` (Rust, Apache-2.0 OR MIT)
-- `wasi@0.11.1+wasi-snapshot-preview1` (Rust, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
-- `wasip2@1.0.4+wasi-0.2.12` (Rust, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
-- `wasm-bindgen-futures@0.4.79` (Rust, MIT OR Apache-2.0)
-- `wasm-bindgen-macro-support@0.2.129` (Rust, MIT OR Apache-2.0)
-- `wasm-bindgen-macro@0.2.129` (Rust, MIT OR Apache-2.0)
-- `wasm-bindgen-shared@0.2.129` (Rust, MIT OR Apache-2.0)
-- `wasm-bindgen@0.2.129` (Rust, MIT OR Apache-2.0)
-- `web-sys@0.3.106` (Rust, MIT OR Apache-2.0)
 - `web_atoms@0.2.6` (Rust, MIT OR Apache-2.0)
 - `web_atoms@0.3.0` (Rust, MIT OR Apache-2.0)
 - `window-vibrancy@0.8.1` (Rust, Apache-2.0 OR MIT)
-- `wit-bindgen@0.57.1` (Rust, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
 - `wry@0.57.0` (Rust, Apache-2.0 OR MIT)
 
 ```text
@@ -11699,6 +11553,57 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
+### License text 76c0e37c107d
+
+Packages (1):
+
+- `utf8_iter@1.0.4` (Rust, Apache-2.0 OR MIT)
+
+```text
+Copyright Mozilla Foundation
+
+Licensed under the Apache License (Version 2.0), or the MIT license,
+(the "Licenses") at your option. You may not use this file except in
+compliance with one of the Licenses. You may obtain copies of the
+Licenses at:
+
+   https://www.apache.org/licenses/LICENSE-2.0
+   https://opensource.org/licenses/MIT
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the Licenses is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the Licenses for the specific language governing permissions and
+limitations under the Licenses.
+
+--
+
+Test code is dedicated to the Public Domain when so designated (see
+the individual files for PD/CC0-dedicated sections).
+
+--
+
+The implementation for Utf8CharIndices was adapted from the
+CharIndices implementation of the Rust standard library at revision
+ab32548539ec38a939c1b58599249f3b54130026
+(https://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/library/core/src/str/iter.rs).
+
+Excerpt from https://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/COPYRIGHT ,
+which refers to
+https://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/LICENSE-APACHE
+and
+https://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/LICENSE-MIT
+:
+
+For full authorship information, see the version control history or
+https://thanks.rust-lang.org
+
+Except as otherwise noted (below and/or in individual files), Rust is
+licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
+<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
+```
+
 ### License text 777eb7417541
 
 Packages (2):
@@ -11794,6 +11699,44 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### License text 7813bacdaa2b
+
+Packages (1):
+
+- `linux-raw-sys@0.12.1` (Rust, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
+
+```text
+Short version for non-lawyers:
+
+`linux-raw-sys` is triple-licensed under Apache 2.0 with the LLVM Exception,
+Apache 2.0, and MIT terms.
+
+
+Longer version:
+
+Copyrights in the `linux-raw-sys` project are retained by their contributors.
+No copyright assignment is required to contribute to the `linux-raw-sys`
+project.
+
+Some files include code derived from Rust's `libstd`; see the comments in
+the code for details.
+
+Except as otherwise noted (below and/or in individual files), `linux-raw-sys`
+is licensed under:
+
+ - the Apache License, Version 2.0, with the LLVM Exception
+   <LICENSE-Apache-2.0_WITH_LLVM-exception> or
+   <http://llvm.org/foundation/relicensing/LICENSE.txt>
+ - the Apache License, Version 2.0
+   <LICENSE-APACHE> or
+   <http://www.apache.org/licenses/LICENSE-2.0>,
+ - or the MIT license
+   <LICENSE-MIT> or
+   <http://opensource.org/licenses/MIT>,
+
+at your option.
+```
+
 ### License text 7873dbb4b866
 
 Packages (1):
@@ -11826,6 +11769,29 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+```
+
+### License text 7932ec89afeb
+
+Packages (1):
+
+- `tslib@2.8.1` (npm, 0BSD)
+
+```text
+/******************************************************************************
+Copyright (c) Microsoft Corporation.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+***************************************************************************** */
 ```
 
 ### License text 793b7448f5be
@@ -12886,34 +12852,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### License text 811b4109408f
-
-Packages (1):
-
-- `winsafe@0.0.19` (Rust, MIT)
-
-```text
-Copyright (c) 2019-present, Rodrigo Cesar de Freitas Dias
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### License text 81976b4834c3
 
 Packages (1):
@@ -12970,20 +12908,13 @@ DEALINGS IN THE SOFTWARE.
 
 ### License text 84e1bbfebd74
 
-Packages (12):
+Packages (5):
 
 - `cfg-if@1.0.4` (linked into devbox-linux and Devbox.exe, MIT OR Apache-2.0)
 - `cfg-if@1.0.5` (Rust, MIT OR Apache-2.0)
-- `js-sys@0.3.106` (Rust, MIT OR Apache-2.0)
 - `openssl-probe@0.2.1` (Rust, MIT OR Apache-2.0)
 - `rustc-demangle@0.1.27` (linked into devbox-linux and Devbox.exe, MIT OR Apache-2.0)
 - `socket2@0.6.5` (Rust, MIT OR Apache-2.0)
-- `wasm-bindgen-futures@0.4.79` (Rust, MIT OR Apache-2.0)
-- `wasm-bindgen-macro-support@0.2.129` (Rust, MIT OR Apache-2.0)
-- `wasm-bindgen-macro@0.2.129` (Rust, MIT OR Apache-2.0)
-- `wasm-bindgen-shared@0.2.129` (Rust, MIT OR Apache-2.0)
-- `wasm-bindgen@0.2.129` (Rust, MIT OR Apache-2.0)
-- `web-sys@0.3.106` (Rust, MIT OR Apache-2.0)
 
 ```text
 Copyright (c) 2014 Alex Crichton
@@ -14932,7 +14863,7 @@ SOFTWARE.
 
 ### License text 95bd3988beee
 
-Packages (38):
+Packages (37):
 
 - `anyhow@1.0.104` (Rust, MIT OR Apache-2.0)
 - `async-trait@0.1.92` (Rust, MIT OR Apache-2.0)
@@ -14971,7 +14902,6 @@ Packages (38):
 - `unicode-ident@1.0.27` (Rust, (MIT OR Apache-2.0) AND Unicode-3.0)
 - `utf-8@0.7.6` (Rust, MIT OR Apache-2.0)
 - `utf8parse@0.2.2` (Rust, Apache-2.0 OR MIT)
-- `wasm-streams@0.5.0` (Rust, MIT OR Apache-2.0)
 
 ```text
                               Apache License
@@ -15756,36 +15686,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### License text 983a293c55cd
-
-Packages (1):
-
-- `fsevent-sys@4.1.0` (Rust, MIT)
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2015 Pierre Baillet
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### License text 9c5127ab88e8
 
 Packages (1):
@@ -15904,9 +15804,8 @@ SOFTWARE.
 
 ### License text 9e009e8bcfbc
 
-Packages (2):
+Packages (1):
 
-- `iana-time-zone-haiku@0.1.2` (Rust, MIT OR Apache-2.0)
 - `iana-time-zone@0.1.65` (Rust, MIT OR Apache-2.0)
 
 ```text
@@ -16165,9 +16064,8 @@ THIS SOFTWARE.
 
 ### License text a03d4daa4f46
 
-Packages (2):
+Packages (1):
 
-- `zerocopy-derive@0.8.62` (Rust, BSD-2-Clause OR Apache-2.0 OR MIT)
 - `zerocopy@0.8.62` (Rust, BSD-2-Clause OR Apache-2.0 OR MIT)
 
 ```text
@@ -16333,6 +16231,18 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+### License text a31494bb41a3
+
+Packages (1):
+
+- `symlink@0.1.0` (Rust, MIT/Apache-2.0)
+
+```text
+This project is dual-licensed under the terms of the MIT and Apache (version 2.0) licenses.
+
+Copyright (c) 2014 Chris Morgan and the Teepee project developers
 ```
 
 ### License text a3318a9eb2a3
@@ -16870,36 +16780,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### License text a8d7d8157c71
-
-Packages (1):
-
-- `combine@4.6.9` (Rust, MIT)
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2015 Markus Westerlind
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
-
 ### License text a8ea7ce5be5d
 
 Packages (1):
@@ -17414,35 +17294,6 @@ ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### License text af6e2a74133b
-
-Packages (1):
-
-- `android_system_properties@0.1.6` (Rust, MIT OR Apache-2.0)
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2013 Nicolas Silva
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software is furnished to do so,
-subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
-FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
-COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
-IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
 ### License text b03a9c03f816
 
 Packages (1):
@@ -17801,11 +17652,10 @@ SOFTWARE.
 
 ### License text b9b039b5058c
 
-Packages (3):
+Packages (2):
 
 - `nix@0.28.0` (Rust, MIT)
 - `nix@0.30.1` (Rust, MIT)
-- `nix@0.31.3` (Rust, MIT)
 
 ```text
 The MIT License (MIT)
@@ -18178,7 +18028,7 @@ Packages (1):
 
 ### License text c144680885b2
 
-Packages (7):
+Packages (6):
 
 - `bit-set@0.8.0` (Rust, Apache-2.0 OR MIT)
 - `bit-vec@0.8.0` (Rust, Apache-2.0 OR MIT)
@@ -18186,7 +18036,6 @@ Packages (7):
 - `defmt@1.1.1` (Rust, MIT OR Apache-2.0)
 - `downcast-rs@1.2.1` (Rust, MIT/Apache-2.0)
 - `hashlink@0.9.1` (Rust, MIT OR Apache-2.0)
-- `shared_library@0.1.9` (Rust, Apache-2.0/MIT)
 
 ```text
                               Apache License
@@ -18695,13 +18544,12 @@ DEALINGS IN THE SOFTWARE.
 
 ### License text c5accbbd8546
 
-Packages (26):
+Packages (23):
 
 - `ammonia@4.2.4` (Rust, MIT OR Apache-2.0)
 - `anstream@1.0.0` (Rust, MIT OR Apache-2.0)
 - `anstyle-parse@1.0.0` (Rust, MIT OR Apache-2.0)
 - `anstyle-query@1.1.5` (Rust, MIT OR Apache-2.0)
-- `anstyle-wincon@3.0.11` (Rust, MIT OR Apache-2.0)
 - `anstyle@1.0.14` (Rust, MIT OR Apache-2.0)
 - `colorchoice@1.0.5` (Rust, MIT OR Apache-2.0)
 - `cookie_store@0.22.1` (Rust, MIT OR Apache-2.0)
@@ -18714,9 +18562,7 @@ Packages (26):
 - `fallible-streaming-iterator@0.1.9` (Rust, MIT/Apache-2.0)
 - `hex@0.4.3` (Rust, MIT OR Apache-2.0)
 - `is_terminal_polyfill@1.70.2` (Rust, MIT OR Apache-2.0)
-- `jni-sys@0.4.1` (Rust, MIT OR Apache-2.0)
 - `json-patch@4.2.0` (Rust, MIT/Apache-2.0)
-- `once_cell_polyfill@1.70.2` (Rust, MIT OR Apache-2.0)
 - `toml@0.9.12+spec-1.1.0` (Rust, MIT OR Apache-2.0)
 - `toml@1.1.4+spec-1.1.0` (Rust, MIT OR Apache-2.0)
 - `toml_datetime@0.7.5+spec-1.1.0` (Rust, MIT OR Apache-2.0)
@@ -19095,13 +18941,10 @@ DEALINGS IN THE SOFTWARE.
 
 ### License text c97b46182557
 
-Packages (5):
+Packages (2):
 
 - `linux-raw-sys@0.12.1` (Rust, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
 - `rustix@1.1.5` (Rust, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
-- `wasi@0.11.1+wasi-snapshot-preview1` (Rust, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
-- `wasip2@1.0.4+wasi-0.2.12` (Rust, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
-- `wit-bindgen@0.57.1` (Rust, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
 
 ```text
                                  Apache License
@@ -19755,9 +19598,25 @@ limitations under the License.
 
 ### License text ca2abdf69588
 
-Packages (1):
+Packages (17):
 
+- `aho-corasick@1.1.5` (Rust, Unlicense OR MIT)
+- `byteorder@1.5.0` (Rust, Unlicense OR MIT)
+- `globset@0.4.20` (Rust, Unlicense OR MIT)
+- `grep-matcher@0.1.9` (Rust, Unlicense OR MIT)
+- `grep-regex@0.1.14` (Rust, Unlicense OR MIT)
+- `grep-searcher@0.1.17` (Rust, Unlicense OR MIT)
+- `ignore@0.4.33` (Rust, Unlicense OR MIT)
+- `jiff-core@0.1.1` (Rust, Unlicense OR MIT)
+- `jiff-tzdb-platform@0.1.3` (Rust, Unlicense OR MIT)
+- `jiff-tzdb@0.1.8` (Rust, Unlicense OR MIT)
+- `jiff@0.2.37` (Rust, Unlicense OR MIT)
 - `memchr@2.7.6` (linked into devbox-linux, Unlicense OR MIT)
+- `memchr@2.8.3` (Rust, Unlicense OR MIT)
+- `same-file@1.0.6` (Rust, Unlicense/MIT)
+- `termcolor@1.4.1` (Rust, Unlicense OR MIT)
+- `walkdir@2.5.0` (Rust, Unlicense/MIT)
+- `winapi-util@0.1.11` (Rust, Unlicense OR MIT)
 
 ```text
 This is free and unencumbered software released into the public domain.
@@ -20870,76 +20729,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### License text d30183ec6610
-
-Packages (1):
-
-- `webpki-root-certs@1.0.10` (Rust, CDLA-Permissive-2.0)
-
-```text
-# Community Data License Agreement - Permissive - Version 2.0
-
-This is the Community Data License Agreement - Permissive, Version
-2.0 (the "agreement"). Data Provider(s) and Data Recipient(s) agree
-as follows:
-
-## 1. Provision of the Data
-
-1.1. A Data Recipient may use, modify, and share the Data made
-available by Data Provider(s) under this agreement if that Data
-Recipient follows the terms of this agreement.
-
-1.2. This agreement does not impose any restriction on a Data
-Recipient's use, modification, or sharing of any portions of the
-Data that are in the public domain or that may be used, modified,
-or shared under any other legal exception or limitation.
-
-## 2. Conditions for Sharing Data
-
-2.1. A Data Recipient may share Data, with or without modifications, so
-long as the Data Recipient makes available the text of this agreement
-with the shared Data.
-
-## 3. No Restrictions on Results
-
-3.1. This agreement does not impose any restriction or obligations
-with respect to the use, modification, or sharing of Results.
-
-## 4. No Warranty; Limitation of Liability
-
-4.1. All Data Recipients receive the Data subject to the following
-terms:
-
-THE DATA IS PROVIDED ON AN "AS IS" BASIS, WITHOUT REPRESENTATIONS,
-WARRANTIES OR CONDITIONS OF ANY KIND, EITHER EXPRESS OR IMPLIED
-INCLUDING, WITHOUT LIMITATION, ANY WARRANTIES OR CONDITIONS OF TITLE,
-NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
-
-NO DATA PROVIDER SHALL HAVE ANY LIABILITY FOR ANY DIRECT, INDIRECT,
-INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING
-WITHOUT LIMITATION LOST PROFITS), HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE DATA OR RESULTS,
-EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
-
-## 5. Definitions
-
-5.1. "Data" means the material received by a Data Recipient under
-this agreement.
-
-5.2. "Data Provider" means any person who is the source of Data
-provided under this agreement and in reliance on a Data Recipient's
-agreement to its terms.
-
-5.3. "Data Recipient" means any person who receives Data directly
-or indirectly from a Data Provider and agrees to the terms of this
-agreement.
-
-5.4. "Results" means any outcome obtained by computational analysis
-of Data, including for example machine learning models and models'
-insights.
-```
-
 ### License text d3c8c167dfa0
 
 Packages (1):
@@ -21063,7 +20852,7 @@ SOFTWARE.
 
 ### License text d9a1b1e30d63
 
-Packages (70):
+Packages (55):
 
 - `@types/d3-array@3.2.2` (npm, MIT)
 - `@types/d3-axis@3.0.6` (npm, MIT)
@@ -21110,7 +20899,6 @@ Packages (70):
 - `windows-registry@0.6.1` (Rust, MIT OR Apache-2.0)
 - `windows-result@0.4.1` (Rust, MIT OR Apache-2.0)
 - `windows-strings@0.5.1` (Rust, MIT OR Apache-2.0)
-- `windows-sys@0.52.0` (Rust, MIT OR Apache-2.0)
 - `windows-sys@0.59.0` (Rust, MIT OR Apache-2.0)
 - `windows-sys@0.60.2` (Rust, MIT OR Apache-2.0)
 - `windows-sys@0.61.2` (Rust, MIT OR Apache-2.0)
@@ -21119,20 +20907,6 @@ Packages (70):
 - `windows-threading@0.2.1` (Rust, MIT OR Apache-2.0)
 - `windows-version@0.1.7` (Rust, MIT OR Apache-2.0)
 - `windows@0.62.2` (Rust, MIT OR Apache-2.0)
-- `windows_aarch64_gnullvm@0.52.6` (Rust, MIT OR Apache-2.0)
-- `windows_aarch64_gnullvm@0.53.1` (Rust, MIT OR Apache-2.0)
-- `windows_aarch64_msvc@0.52.6` (Rust, MIT OR Apache-2.0)
-- `windows_aarch64_msvc@0.53.1` (Rust, MIT OR Apache-2.0)
-- `windows_i686_gnu@0.52.6` (Rust, MIT OR Apache-2.0)
-- `windows_i686_gnu@0.53.1` (Rust, MIT OR Apache-2.0)
-- `windows_i686_gnullvm@0.52.6` (Rust, MIT OR Apache-2.0)
-- `windows_i686_gnullvm@0.53.1` (Rust, MIT OR Apache-2.0)
-- `windows_i686_msvc@0.52.6` (Rust, MIT OR Apache-2.0)
-- `windows_i686_msvc@0.53.1` (Rust, MIT OR Apache-2.0)
-- `windows_x86_64_gnu@0.52.6` (Rust, MIT OR Apache-2.0)
-- `windows_x86_64_gnu@0.53.1` (Rust, MIT OR Apache-2.0)
-- `windows_x86_64_gnullvm@0.52.6` (Rust, MIT OR Apache-2.0)
-- `windows_x86_64_gnullvm@0.53.1` (Rust, MIT OR Apache-2.0)
 - `windows_x86_64_msvc@0.52.6` (Rust, MIT OR Apache-2.0)
 - `windows_x86_64_msvc@0.53.1` (Rust, MIT OR Apache-2.0)
 
@@ -21388,28 +21162,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
-
-### License text dd0815108f8e
-
-Packages (1):
-
-- `android_system_properties@0.1.6` (Rust, MIT OR Apache-2.0)
-
-```text
-Copyright 2016 Nicolas Silva
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
 ```
 
 ### License text dd923de97698
@@ -21824,6 +21576,30 @@ Copyright © 2017-2018 Arm Limited
 and labelled as such in comments in the individual source files. All
 have been licensed under extremely permissive terms.
 ------------------------------------------------------------------------------
+```
+
+### License text e08d6d9195b9
+
+Packages (1):
+
+- `multiversion_no_op@1.0.0` (Rust, Apache-2.0 OR MIT)
+
+```text
+Copyright Mozilla Foundation
+
+Licensed under the Apache License (Version 2.0), or the MIT license,
+(the "Licenses") at your option. You may not use this file except in
+compliance with one of the Licenses. You may obtain copies of the
+Licenses at:
+
+   https://www.apache.org/licenses/LICENSE-2.0
+   https://opensource.org/licenses/MIT
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the Licenses is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the Licenses for the specific language governing permissions and
+limitations under the Licenses.
 ```
 
 ### License text e18bcd13f585
@@ -23089,35 +22865,42 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### License text fde59e25bf53
+### License text fde2a68c47d2
 
 Packages (1):
 
-- `redox_syscall@0.5.18` (Rust, MIT)
+- `rustix@1.1.5` (Rust, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
 
 ```text
-Copyright (c) 2017 Redox OS Developers
+Short version for non-lawyers:
 
-MIT License
+`rustix` is triple-licensed under Apache 2.0 with the LLVM Exception,
+Apache 2.0, and MIT terms.
 
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
 
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
+Longer version:
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+Copyrights in the `rustix` project are retained by their contributors.
+No copyright assignment is required to contribute to the `rustix`
+project.
+
+Some files include code derived from Rust's `libstd`; see the comments in
+the code for details.
+
+Except as otherwise noted (below and/or in individual files), `rustix`
+is licensed under:
+
+ - the Apache License, Version 2.0, with the LLVM Exception
+   <LICENSE-Apache-2.0_WITH_LLVM-exception> or
+   <http://llvm.org/foundation/relicensing/LICENSE.txt>
+ - the Apache License, Version 2.0
+   <LICENSE-APACHE> or
+   <http://www.apache.org/licenses/LICENSE-2.0>,
+ - or the MIT license
+   <LICENSE-MIT> or
+   <http://opensource.org/licenses/MIT>,
+
+at your option.
 ```
 
 ### License text ffea24dba8d2
@@ -23150,9 +22933,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## Packages without license text
+## Packages with a declared license only
 
-These packages publish no license text: no plain-text `LICENSE*`, `LICENCE*`, `COPYING*`, `NOTICE*` or `OFL*` file in the package. The license they declare is listed instead.
+The scan found no recognized plain-text license or notice file in these packages. The list gives the license each package declares.
 
 ### BSD-3-Clause
 
@@ -23165,7 +22948,6 @@ These packages publish no license text: no plain-text `LICENSE*`, `LICENCE*`, `C
 - `tonic-prost@0.14.6` (Rust)
 - `ts-rs-macros@12.0.1` (Rust)
 - `ts-rs@12.0.1` (Rust)
-- `valuable@0.1.1` (Rust)
 - `webview2-com-macros@0.8.1` (Rust)
 - `webview2-com-sys@0.39.1` (Rust)
 - `webview2-com@0.39.1` (Rust)
@@ -23174,20 +22956,6 @@ These packages publish no license text: no plain-text `LICENSE*`, `LICENCE*`, `C
 
 - `@tauri-apps/plugin-opener@2.7.1` (npm)
 - `defmt-parser@1.0.0` (Rust)
-- `jni-macros@0.22.4` (Rust)
-- `jni-sys-macros@0.4.1` (Rust)
-- `jni@0.22.4` (Rust)
-- `rustls-platform-verifier-android@0.2.0` (Rust)
-
-### MIT OR Apache-2.0 OR LGPL-2.1-or-later
-
-- `r-efi@5.3.0` (Rust)
-- `r-efi@6.0.0` (Rust)
-
-### MIT/Apache-2.0
-
-- `winapi-i686-pc-windows-gnu@0.4.0` (Rust)
-- `winapi-x86_64-pc-windows-gnu@0.4.0` (Rust)
 
 ### MPL-2.0
 

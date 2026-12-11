@@ -97,7 +97,7 @@ class V101UpdateFixture(unittest.TestCase):
         with self.assertRaises(ValueError):
             update_fixture.fixture_versions('0.0.0', '0.0.0')
         self.assertEqual(update_fixture.check_shape('same-version', '1.0.1', '1.0.1'), 'same-version')
-        with self.assertRaisesRegex(ValueError, r'execute\.rs:221-227, 315-324'):
+        with self.assertRaisesRegex(ValueError, r'^update shape same-version needs equal bound versions \(1\.0\.0, 1\.0\.1\)$'):
             update_fixture.check_shape('same-version', '1.0.0', '1.0.1')
         self.assertEqual(update_fixture.check_shape('next-version', '1.0.0', '1.0.1'), 'next-version')
         for baseline, candidate in (('1.0.1', '1.0.1'), ('1.0.1', '1.0.0'), ('1.0.0', '1.0.1-rc.1')):

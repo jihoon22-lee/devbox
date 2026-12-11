@@ -12,8 +12,15 @@ use std::path::{Path, PathBuf};
 const STALE: &str = "THIRD_PARTY_NOTICES.md가 현재 생성 입력과 다릅니다. `cargo run -p xtask -- notices`로 다시 만드세요.";
 const LOCK_FILES: [&str; 3] = ["Cargo.lock", "app/src-tauri/Cargo.lock", "pnpm-lock.yaml"];
 /// Manifests besides the workspace members': the workspace root, the app crate (outside the workspace)
-/// and the app package.
-const OTHER_MANIFESTS: [&str; 3] = ["Cargo.toml", "app/src-tauri/Cargo.toml", "app/package.json"];
+/// plus build toolchain, package and base Tauri settings. Platform and channel overlays are discovered below.
+const OTHER_MANIFESTS: [&str; 6] = [
+    "Cargo.toml",
+    "app/src-tauri/Cargo.toml",
+    "app/package.json",
+    "package.json",
+    "rust-toolchain.toml",
+    "app/src-tauri/tauri.conf.json",
+];
 
 /// `Cargo.lock=<sha256> app/src-tauri/Cargo.lock=<sha256> pnpm-lock.yaml=<sha256> manifests=<sha256> bundled=<sha256> linked=<sha256> generator=<sha256>`.
 ///
@@ -120,6 +127,19 @@ fn manifest_paths(repo: &Path) -> Result<Vec<String>> {
     for member in workspace_members(&root)? {
         paths.push(format!("{member}/Cargo.toml"));
     }
+    for entry in
+        fs::read_dir(repo.join("app/src-tauri")).context("Tauri 설정 폴더를 읽지 못했습니다.")?
+    {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.starts_with("tauri") && name.ends_with(".conf.json") {
+            if !entry.file_type()?.is_file() {
+                bail!("Tauri 설정 파일이 일반 파일이 아닙니다: {name}");
+            }
+            paths.push(format!("app/src-tauri/{name}"));
+        }
+    }
     paths.sort();
     paths.dedup();
     Ok(paths)
@@ -204,7 +224,10 @@ mod tests {
     const STALE_SENTENCE: &str = "THIRD_PARTY_NOTICES.md가 현재 생성 입력과 다릅니다. `cargo run -p xtask -- notices`로 다시 만드세요.";
 
     /// Every file the fingerprint reads, with the given line ends.
-    const INPUTS: [(&str, &str); 9] = [
+    const INPUTS: [(&str, &str); 12] = [
+        ("package.json", "{}"),
+        ("rust-toolchain.toml", "[toolchain]"),
+        ("app/src-tauri/tauri.conf.json", "{}"),
         ("Cargo.lock", "a\nb\n"),
         ("app/src-tauri/Cargo.lock", "c\n"),
         ("pnpm-lock.yaml", "d\n"),
@@ -247,6 +270,27 @@ mod tests {
                 dir,
                 &file,
                 &format!("license text\nof {file}\n").replace('\n', line_end),
+            );
+        }
+    }
+
+    #[test]
+    fn toolchain_packages_and_tauri_overrides_change_the_fingerprint() {
+        let dir = tempfile::tempdir().expect("fixture");
+        write_inputs(dir.path(), "\n");
+        for path in [
+            "package.json",
+            "rust-toolchain.toml",
+            "app/src-tauri/tauri.conf.json",
+            "app/src-tauri/tauri.accept.conf.json",
+            "app/src-tauri/tauri.new.conf.json",
+        ] {
+            let before = input_fingerprint(dir.path()).expect("initial inputs");
+            put(dir.path(), path, "changed");
+            assert_ne!(
+                before,
+                input_fingerprint(dir.path()).expect("new inputs"),
+                "{path}"
             );
         }
     }

@@ -139,7 +139,7 @@ class V101Artifacts(unittest.TestCase):
         self.approve(self.argv())
         self.binding.write_text(json.dumps({'schema': 2, 'candidate': {'sha': C_SHA, 'version': '1.0.1', 'files': {}},
                                             'baseline': {'sha': B_SHA, 'version': '1.0.0', 'files': {}}}))
-        with self.assertRaisesRegex(ValueError, r'same-version needs equal bound versions.*execute\.rs:221-227'):
+        with self.assertRaisesRegex(ValueError, 'same-version needs equal bound versions'):
             self.gates(self.argv())
         with self.assertRaisesRegex(ValueError, '^binding:'):
             self.gates(self.argv(**{'--update-shape': 'next-version'}))  # allowed to be asked for, and it is another binding

@@ -137,15 +137,11 @@ impl CargoMetadata {
     }
 }
 
-/// `cargo metadata` of `manifest` (relative to `repo`), for `platform` only when given.
+/// `cargo metadata` of `manifest` (relative to `repo`), filtered to the binary’s shipping `platform`.
 ///
 /// It must not touch the network: `--offline`, so sources that are missing locally fail with the
 /// `cargo fetch` hint instead of being downloaded.
-pub fn cargo_metadata(
-    repo: &Path,
-    manifest: &str,
-    platform: Option<&str>,
-) -> Result<CargoMetadata> {
+pub fn cargo_metadata(repo: &Path, manifest: &str, platform: &str) -> Result<CargoMetadata> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut command = Command::new(cargo);
     command.current_dir(repo).args([
@@ -156,10 +152,9 @@ pub fn cargo_metadata(
         "--offline",
         "--manifest-path",
         manifest,
+        "--filter-platform",
+        platform,
     ]);
-    if let Some(platform) = platform {
-        command.args(["--filter-platform", platform]);
-    }
     let output = command.output().context("cargo를 실행하지 못했습니다.")?;
     if !output.status.success() {
         return Err(metadata_failure(
