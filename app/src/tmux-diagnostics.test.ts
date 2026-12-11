@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stopOwnedTmux } from "../e2e/tmux-cleanup";
+import { requireUnusedTmuxSocket, stopOwnedTmux } from "../e2e/tmux-cleanup";
 import { TmuxDiagnostics } from "../e2e/tmux-diagnostics";
 
 test("owned tmux diagnostics retain version, verbose server logs and teardown status", async () => {
@@ -55,28 +55,36 @@ test.each(["stale", "listening", "replaced"])("owned tmux cleanup preserves iden
   const home = mkdtempSync(join(tmpdir(), "devbox-e2e-socket-"));
   const instance = `test-${randomBytes(6).toString("hex")}`;
   const name = `devbox-${instance}`;
-  const path = join(`/tmp/tmux-${process.getuid!()}`, name);
+  const directory = `/tmp/tmux-${process.getuid!()}`;
+  const path = join(directory, name);
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
   delete env.TMUX_TMPDIR;
   delete env.TMUX;
-  expect(existsSync(path)).toBe(false);
+  let created = false;
   try {
-    execFileSync("tmux", ["-f", "/dev/null", "-L", name, "new-session", "-d", "sleep 20"], { env });
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    requireUnusedTmuxSocket(instance);
     if (state === "listening") {
+      execFileSync(
+        "tmux",
+        ["-f", "/dev/null", "-L", name, "new-session", "-d", "-s", "owned", "-c", home, "/bin/cat"],
+        { env },
+      );
+      created = true;
       expect(() => new TmuxDiagnostics(home, instance, env)).toThrow("socket already exists");
       // The listing client is unavailable, but the actual socket still accepts clients.
       await expect(stopOwnedTmux(instance, { ...env, PATH: home })).rejects.toThrow("listening fixture socket");
       execFileSync("tmux", ["-L", name, "has-session"], { env });
     } else {
-      execFileSync("tmux", ["-L", name, "kill-server"], { env });
-      // A bound Unix socket left behind after its last file descriptor closes.
+      // Binding and closing gives us a stale socket before cleanup inspects it.
       const staleSocket = (where: string) =>
         execFileSync("python3", [
           "-c",
           "import socket, sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.close()",
           where,
         ]);
-      if (!existsSync(path)) staleSocket(path);
+      staleSocket(path);
+      created = true;
       if (state === "stale") {
         await stopOwnedTmux(instance, env);
         expect(existsSync(path)).toBe(false);
@@ -100,7 +108,7 @@ test.each(["stale", "listening", "replaced"])("owned tmux cleanup preserves iden
       }
     }
   } finally {
-    await stopOwnedTmux(instance, env);
+    if (created) await stopOwnedTmux(instance, env);
     rmSync(home, { recursive: true, force: true });
   }
 });
