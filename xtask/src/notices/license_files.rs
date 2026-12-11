@@ -55,8 +55,8 @@ pub fn read_license_file(path: &Path) -> Result<String> {
 
 /// Normalized text of the license files of the package in `dir`.
 ///
-/// Every file below `dir`, at any depth, whose name starts like a license file is read, whether or not
-/// the package also has a top-level license: a package may vendor code with a license of its own
+/// The scan includes license files, COPYRIGHT and UNLICENSE texts, and SPDX texts under LICENSES/
+/// at any depth, including when the package has a top-level license. A package may vendor code with its own license
 /// (libmimalloc-sys's C library, ring's fiat-crypto, regex-syntax's Unicode tables). Not read: anything
 /// inside `node_modules`, anything reached through a link, and files with a non-text extension. Names
 /// are matched case-insensitively. Texts come in order of lower-cased path relative to `dir`; blank
@@ -66,6 +66,14 @@ pub fn read_license_texts(dir: &Path) -> Result<Vec<String>> {
     for path in license_files(dir)? {
         let bytes = fs::read(&path)
             .with_context(|| format!("라이선스 파일을 읽지 못했습니다: {}", path.display()))?;
+        // Extensionless helpers and binary payloads can also appear under LICENSES/.
+        if bytes.starts_with(b"#!")
+            || bytes
+                .iter()
+                .any(|&b| b < 0x20 && !matches!(b, b'\n' | b'\r' | b'\t' | 0x0c))
+        {
+            continue;
+        }
         let text = normalize_text(&String::from_utf8_lossy(&bytes));
         if !text.is_empty() && !texts.contains(&text) {
             texts.push(text);
@@ -79,8 +87,8 @@ pub fn read_license_texts(dir: &Path) -> Result<Vec<String>> {
 fn license_files(dir: &Path) -> Result<Vec<PathBuf>> {
     let unreadable = |folder: &Path| format!("패키지 폴더를 읽지 못했습니다: {}", folder.display());
     let mut files = Vec::new();
-    let mut folders = vec![(dir.to_path_buf(), String::new())];
-    while let Some((folder, relative)) = folders.pop() {
+    let mut folders = vec![(dir.to_path_buf(), String::new(), false)];
+    while let Some((folder, relative, in_licenses)) = folders.pop() {
         for entry in fs::read_dir(&folder).with_context(|| unreadable(&folder))? {
             let entry = entry.with_context(|| unreadable(&folder))?;
             let name = entry.file_name().to_string_lossy().to_lowercase();
@@ -90,9 +98,13 @@ fn license_files(dir: &Path) -> Result<Vec<PathBuf>> {
             let kind = entry.file_type().with_context(|| unreadable(&folder))?;
             if kind.is_dir() {
                 if name != DEPENDENCY_FOLDER {
-                    folders.push((entry.path(), format!("{key}/")));
+                    folders.push((
+                        entry.path(),
+                        format!("{key}/"),
+                        in_licenses || name == "licenses",
+                    ));
                 }
-            } else if kind.is_file() && is_license_name(&name) {
+            } else if kind.is_file() && is_license_name(&name, in_licenses) {
                 files.push((key, entry.path()));
             }
         }
@@ -102,14 +114,24 @@ fn license_files(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// True for a lower-cased file name that starts like a license file and is not code, data or a binary.
-fn is_license_name(name: &str) -> bool {
-    LICENSE_FILE_PREFIXES
+fn is_license_name(name: &str, in_licenses: bool) -> bool {
+    let extension = Path::new(name).extension().and_then(|ext| ext.to_str());
+    if extension.is_some_and(|ext| NOT_TEXT_EXTENSIONS.contains(&ext)) {
+        return false;
+    }
+    if LICENSE_FILE_PREFIXES
         .iter()
         .any(|prefix| name.starts_with(prefix))
-        && !Path::new(name)
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| NOT_TEXT_EXTENSIONS.contains(&extension))
+    {
+        return true;
+    }
+    let named_notice = name.starts_with("copyright") || name.starts_with("unlicense");
+    // REUSE packages use SPDX IDs (MIT, Apache-2.0, GPL-2.0-or-later) as the names of texts.
+    (named_notice || in_licenses)
+        && !name.starts_with('.')
+        && extension.is_none_or(|ext| {
+            matches!(ext, "txt" | "md" | "rst") || ext.starts_with(|c: char| c.is_ascii_digit())
+        })
 }
 
 /// CRLF to LF, trailing whitespace trimmed, so the same license compares equal whatever its checkout.
@@ -156,14 +178,23 @@ mod tests {
             ("COPYING.LESSER", "copying"),
             ("NOTICE", "notice"),
             ("README.md", "not a license file"),
-            ("UNLICENSE", "does not start with a license prefix"),
+            ("UNLICENSE", "public domain dedication"),
+            ("CopyRight.txt", "copyright terms"),
             ("licensing.md", "neither does this"),
         ] {
             fs::write(dir.path().join(name), text).expect("write license fixture");
         }
-        // The name of the file counts, not the name of the folder it is in.
+        // SPDX license texts can also be distributed in a LICENSES directory.
         fs::create_dir_all(dir.path().join("LICENSES")).expect("create folder");
         fs::write(dir.path().join("LICENSES/MIT.txt"), "inside a folder").expect("write nested");
+        put(dir.path(), "LICENSES/src.rs", "fn not_a_license() {}");
+        put(dir.path(), "LICENSES/render", "#!/bin/sh\nexit 0");
+        put(dir.path(), "LICENSES/node_modules/dep/LICENSE", "not ours");
+        fs::write(
+            dir.path().join("LICENSES/blob"),
+            [0x7f, b'E', b'L', b'F', 0],
+        )
+        .expect("binary");
         // A license below the top level is read too.
         fs::create_dir_all(dir.path().join("docs")).expect("create folder");
         fs::write(dir.path().join("docs/LICENSE"), "nested").expect("write nested");
@@ -173,11 +204,14 @@ mod tests {
             read_license_texts(dir.path()).expect("scan"),
             [
                 "copying",
+                "copyright terms",
                 "nested",
                 "british spelling",
                 "plain",
                 "dashed lower case",
-                "notice"
+                "inside a folder",
+                "notice",
+                "public domain dedication"
             ]
         );
     }

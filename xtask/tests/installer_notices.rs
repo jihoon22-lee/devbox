@@ -1,6 +1,47 @@
 //! Keep the Windows build and install settings covered by the printed notices.
 use std::{fs, path::Path};
 
+fn reviewed_bundle(config: &serde_json::Value, base: bool) -> bool {
+    // Overlays inherit the base NSIS target unless they set their own.
+    let nsis = config.pointer("/bundle/targets").map_or(!base, |targets| {
+        targets == "nsis"
+            || targets
+                .as_array()
+                .is_some_and(|list| list.len() == 1 && list[0] == "nsis")
+    });
+    // The runtime bootstrapper is downloaded at install time. Embedding or supplying a runtime
+    // would change the software being redistributed, and needs its own notice review.
+    nsis && ["webviewInstallMode", "webview-install-mode"]
+        .iter()
+        .all(|key| {
+            config
+                .pointer(&format!("/bundle/windows/{key}"))
+                .is_none_or(|mode| {
+                    mode.get("type").and_then(serde_json::Value::as_str)
+                        == Some("downloadBootstrapper")
+                })
+        })
+}
+
+#[test]
+fn an_extra_installer_target_or_bundled_webview_requires_notice_review() {
+    use serde_json::json;
+    assert!(reviewed_bundle(&json!({}), false));
+    assert!(!reviewed_bundle(&json!({}), true));
+    assert!(reviewed_bundle(
+        &json!({"bundle":{"targets":["nsis"],"windows":{"webviewInstallMode":{"type":"downloadBootstrapper"}}}}),
+        true
+    ));
+    assert!(!reviewed_bundle(
+        &json!({"bundle":{"targets":["nsis","msi"]}}),
+        false
+    ));
+    assert!(!reviewed_bundle(
+        &json!({"bundle":{"windows":{"webview-install-mode":{"type":"embedBootstrapper"}}}}),
+        false
+    ));
+}
+
 #[test]
 fn tauri_configs_still_match_the_installer_described_in_the_notices() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src-tauri");
@@ -12,13 +53,17 @@ fn tauri_configs_still_match_the_installer_described_in_the_notices() {
             .file_name()
             .expect("config directory entry")
             .to_string_lossy();
-        if !name.starts_with("tauri.") || !name.ends_with(".conf.json") {
+        if !name.starts_with("tauri") || !name.ends_with(".conf.json") {
             continue;
         }
         base |= name == "tauri.conf.json";
         let config: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).expect("read configuration"))
                 .expect("valid Tauri JSON");
+        assert!(
+            reviewed_bundle(&config, name == "tauri.conf.json"),
+            "review NSIS and WebView2 notices for {name}"
+        );
         for field in ["staticVCRuntime", "staticVcRuntime", "static-vc-runtime"] {
             if let Some(value) = config.pointer(&format!("/build/windows/{field}")) {
                 assert_eq!(
