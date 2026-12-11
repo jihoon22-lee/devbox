@@ -32,5 +32,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+devbox-test-support.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

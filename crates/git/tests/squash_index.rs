@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use devbox_git as git;
-use std::{os::unix::fs::PermissionsExt, path::Path, process::Command};
+use std::{path::Path, process::Command};
 
 fn sh(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -32,7 +32,9 @@ async fn squash_cannot_commit_concurrent_host_staging() {
             .expect("Git path");
         assert!(real_git.status.success());
         let wrapper = root.path().join("git");
-        std::fs::write(&wrapper, r#"#!/bin/sh
+        devbox_test_support::write_executable(
+            &wrapper,
+            r#"#!/bin/sh
 previous=; repo=; squash=
 for argument do
  if [ "$previous" = -C ]; then repo=$argument; fi
@@ -46,9 +48,8 @@ if [ "$squash" = 1 ] && [ -f "$DEVBOX_SQUASH_REPO" ] && [ "$repo" = "$(cat "$DEV
  env -u GIT_INDEX_FILE "$DEVBOX_SQUASH_REAL_GIT" -C "$repo" add host-staged
  printf %s "$?" > "$DEVBOX_SQUASH_STAGE_RESULT"
 fi
-"#).expect("owned wrapper");
-        std::fs::set_permissions(wrapper, std::fs::Permissions::from_mode(0o700))
-            .expect("owned wrapper");
+"#,
+        );
         let output = Command::new(std::env::current_exe().expect("test executable"))
             .args([
                 "squash_cannot_commit_concurrent_host_staging",
@@ -241,13 +242,10 @@ async fn hook_replacement_of_index_lock_is_never_removed_or_published() {
     let repo = fixture();
     let original = std::fs::read(repo.path().join(".git/index")).expect("owned index");
     let hook = repo.path().join(".git/hooks/pre-commit");
-    std::fs::write(
+    devbox_test_support::write_executable(
         &hook,
         "#!/bin/sh\nrm .git/index.lock\nprintf foreign-replacement > .git/index.lock\nexit 1\n",
-    )
-    .expect("owned hook");
-    std::fs::set_permissions(hook, std::fs::Permissions::from_mode(0o700))
-        .expect("owned hook mode");
+    );
     let head = sh(repo.path(), &["rev-parse", "HEAD"]);
     let result = git::mutate::merge_into(
         repo.path(),

@@ -173,7 +173,8 @@ pub fn found(chunks: &[SearchChunk], scope: Scope) -> Vec<(String, String)> {
 /// An executable shell script at `path`.
 pub fn script(path: &Path, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
-    write(path, format!("#!/bin/sh\n{body}\n"));
+    std::fs::create_dir_all(path.parent().expect("fixture parent")).expect("fixture dir");
+    devbox_test_support::write_executable(path, &format!("#!/bin/sh\n{body}\n"));
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod script");
     path.into()
 }

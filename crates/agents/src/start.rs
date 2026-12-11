@@ -232,7 +232,6 @@ mod tests {
     fn generated_script_exports_values_and_stops_after_setup_failure() {
         use std::{
             fs,
-            os::unix::fs::PermissionsExt,
             process::Command,
             time::{SystemTime, UNIX_EPOCH},
         };
@@ -247,12 +246,11 @@ mod tests {
         fs::create_dir(&root).expect("owned fixture");
         let devbox = root.join("devbox");
         let shell = root.join("bash");
-        fs::write(&devbox, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$EVENTS\"\n")
-            .expect("owned fixture");
-        fs::write(&shell, "#!/bin/sh\nexit 0\n").expect("owned fixture");
-        for file in [&devbox, &shell] {
-            fs::set_permissions(file, fs::Permissions::from_mode(0o700)).expect("owned fixture");
-        }
+        devbox_test_support::write_executable(
+            &devbox,
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$EVENTS\"\n",
+        );
+        devbox_test_support::write_executable(&shell, "#!/bin/sh\nexit 0\n");
         let output = root.join("output");
         let events = root.join("events");
         let mut p = plan();
@@ -301,7 +299,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn resolved_tool_directory_is_prepended_to_path() {
-        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+        use std::{fs, process::Command};
         let root = tempfile::tempdir().expect("owned fixture");
         // Only the user's interactive shell knows this folder. Its CLI is a `#!/usr/bin/env`
         // script whose interpreter sits next to it, the way nvm installs Node CLIs.
@@ -319,8 +317,7 @@ mod tests {
             ),
             (devbox.clone(), "#!/bin/sh\nexit 0\n"),
         ] {
-            fs::write(&file, body).expect("owned fixture");
-            fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).expect("owned fixture");
+            devbox_test_support::write_executable(&file, body);
         }
         let tools_text = tools.to_str().expect("fixture UTF-8");
         let receipt = root.path().join("path-receipt");

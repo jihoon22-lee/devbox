@@ -253,11 +253,7 @@ impl Drop for OwnedResources {
         let _ = self.scope.wait();
         if let Ok(socket) = fs::read_to_string(&self.tmux_owner) {
             assert!(socket.starts_with("devbox-test-resource-"));
-            let _ = Command::new("tmux")
-                .args(["-L", socket.trim(), "kill-server"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            devbox_test_support::kill_tmux_server(socket.trim());
         }
     }
 }
@@ -273,8 +269,8 @@ fn cases(modes: &[&str]) {
         return;
     }
     let root = tempfile::tempdir().expect("owned executables");
-    fs::write(
-        root.path().join("systemctl"),
+    devbox_test_support::write_executable(
+        &root.path().join("systemctl"),
         r#"#!/bin/sh
 case "$2" in
  stop) printf '%s\n' "$3" >> "$DEVBOX_CLOSE_SCOPE_MARKER"
@@ -297,10 +293,9 @@ case "$2" in
  *) exit 24;;
 esac
 "#,
-    )
-    .expect("owned systemctl wrapper");
-    fs::write(
-        root.path().join("gh"),
+    );
+    devbox_test_support::write_executable(
+        &root.path().join("gh"),
         r#"#!/bin/sh
 case "$2" in
  list) exit 0;;
@@ -316,30 +311,27 @@ PYTITLE
  *) exit 25;;
 esac
 "#,
-    )
-    .expect("owned gh wrapper");
-    for name in ["systemctl", "gh"] {
-        fs::set_permissions(root.path().join(name), fs::Permissions::from_mode(0o700))
-            .expect("wrapper mode");
-    }
+    );
     let path = std::env::join_paths(std::iter::once(root.path().to_owned()).chain(
         std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
     ))
     .expect("owned PATH");
     if modes[0].starts_with("squash-message-") {
         let git = root.path().join("git");
-        fs::write(&git, r#"#!/usr/bin/env python3
+        devbox_test_support::write_executable(
+            &git,
+            r#"#!/usr/bin/env python3
 import os,sys,pathlib
 args=sys.argv[1:]
 if 'commit' in args and '-m' in args:
     pathlib.Path(os.environ['DEVBOX_SQUASH_RECEIPT']).write_bytes(args[args.index('-m')+1].encode('utf-8'))
 os.execv('/usr/bin/git',['git',*args])
-"#).expect("owned transparent git argv receipt");
-        fs::set_permissions(git, fs::Permissions::from_mode(0o700)).expect("wrapper mode");
+"#,
+        );
     }
     if modes[0].starts_with("teardown-") {
         let bash = root.path().join("bash");
-        fs::write(
+        devbox_test_support::write_executable(
             &bash,
             r#"#!/usr/bin/env python3
 import os,sys,pathlib,json
@@ -350,9 +342,7 @@ if args and args[0]=='-lc':
     values.append(args[1]);p.write_text(json.dumps(values))
 os.execv('/bin/bash',['bash','--noprofile','--norc',*args])
 "#,
-        )
-        .expect("owned transparent bash argv receipt");
-        fs::set_permissions(bash, fs::Permissions::from_mode(0o700)).expect("wrapper mode");
+        );
     }
     let test = if modes[0].starts_with("inline-discard") {
         if modes[0].contains("-late-") {

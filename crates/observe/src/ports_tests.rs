@@ -139,20 +139,17 @@ async fn owned_tcp_listener_is_observed_with_pid_without_docker() {
 }
 #[tokio::test]
 async fn published_port_and_its_host_listener_take_the_container_project() {
-    use std::os::unix::fs::PermissionsExt;
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("fixture result");
     let port = listener.local_addr().expect("fixture result").port();
     let temp = tempfile::tempdir().expect("fixture result");
     // The fake CLI publishes the endpoint this test owns; no real Docker is contacted.
     let docker = temp.path().join("docker");
-    fs::write(
+    devbox_test_support::write_executable(
         &docker,
-        format!(
+        &format!(
             "#!/bin/sh\nprintf '%s\\n' '{{\"ID\":\"fake\",\"Labels\":\"com.docker.compose.project.working_dir=/home/u/projects/app\",\"Ports\":\"127.0.0.1:{port}->80/tcp\"}}'\n"
         ),
-    )
-    .expect("fixture result");
-    fs::set_permissions(&docker, fs::Permissions::from_mode(0o700)).expect("fixture result");
+    );
     let service = crate::ObserveService::new(docker);
     // The root does not hold this process's cwd: only the label can attribute the listener.
     let roots = vec![crate::ProjectRoot {

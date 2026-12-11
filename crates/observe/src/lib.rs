@@ -73,9 +73,6 @@ mod processes_tests;
 #[cfg(test)]
 mod system_tests;
 #[cfg(test)]
-#[path = "../../test-support/executable.rs"]
-mod test_executable;
-#[cfg(test)]
 mod unit_timer_tests;
 #[cfg(test)]
 mod units_tests;

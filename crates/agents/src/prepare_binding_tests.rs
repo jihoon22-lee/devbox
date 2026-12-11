@@ -127,7 +127,9 @@ fn cases(modes: &[&str]) {
     for mode in modes {
         let root = tempfile::tempdir().expect("owned executable fixtures");
         let tmux = root.path().join("tmux");
-        fs::write(&tmux, r#"#!/usr/bin/env python3
+        devbox_test_support::write_executable(
+            &tmux,
+            r#"#!/usr/bin/env python3
 import sys,os,pathlib,sqlite3,json
 a=sys.argv[1:]; live=pathlib.Path(os.environ['DEVBOX_PREP_LIVE']); mode=os.environ['DEVBOX_PREP_MODE']
 if 'new-session' in a:
@@ -151,9 +153,12 @@ elif 'kill-session' in a:
     target=a[a.index('-t')+1].lstrip('=').rstrip(':')
     if live.exists() and live.read_text()==target: live.unlink()
     else: sys.exit(2)
-"#).expect("fake tmux");
+"#,
+        );
         let systemctl = root.path().join("systemctl");
-        fs::write(&systemctl, r#"#!/usr/bin/env python3
+        devbox_test_support::write_executable(
+            &systemctl,
+            r#"#!/usr/bin/env python3
 import sys,os,pathlib,signal
 a=sys.argv[1:]
 if 'stop' in a:
@@ -162,10 +167,8 @@ if 'stop' in a:
     if os.environ['DEVBOX_PREP_MODE']=='stop-fails': sys.exit(1)
     os.kill(int(os.environ['DEVBOX_PREP_PID']),signal.SIGTERM)
 else: print('loaded')
-"#).expect("fake systemctl");
-        for file in [&tmux, &systemctl] {
-            fs::set_permissions(file, fs::Permissions::from_mode(0o700)).expect("mode");
-        }
+"#,
+        );
         let ready = root.path().join("ready");
         let mut owned = OwnedProcess(Command::new("/usr/bin/python3").args(["-c", "import signal,time,sys,pathlib; signal.signal(signal.SIGHUP,signal.SIG_IGN); pathlib.Path(sys.argv[1]).write_text('ready'); time.sleep(120)"]).arg(&ready).spawn().expect("owned HUP ignoring process"));
         for _ in 0..100 {

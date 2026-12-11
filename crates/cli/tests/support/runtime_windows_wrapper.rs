@@ -313,13 +313,13 @@ async fn windows_native_disconnect_is_unknown_and_does_not_restart_or_duplicate(
 #[tokio::test]
 #[ignore = "needs owned systemd user fixture"]
 async fn windows_direct_worker_failure_does_not_fallback_and_preserves_masked_streams() {
-    use std::os::unix::fs::PermissionsExt;
     let mut f = RuntimeFixture::new();
     f.daemon.stop();
     let executable = f.daemon.home.path().join("absent-windows-interop");
-    std::fs::write(&executable, "#!/usr/bin/python3\nimport json,sys\nr=json.load(sys.stdin)\nassert r['cwd']==\"C:\\\\owned copy's\\\\repo\"\nassert r['env']['TOKEN']=='owned-fixture-token-42'\nassert not any(r['env']['TOKEN'] in a for a in sys.argv)\nprint('DIRECT OUT '+r['env']['TOKEN'],flush=True)\nprint('DIRECT ERR '+r['env']['TOKEN'],file=sys.stderr,flush=True)\nsys.exit(9)\n").expect("fixture result");
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))
-        .expect("fixture result");
+    devbox_test_support::write_executable(
+        &executable,
+        "#!/usr/bin/python3\nimport json,sys\nr=json.load(sys.stdin)\nassert r['cwd']==\"C:\\\\owned copy's\\\\repo\"\nassert r['env']['TOKEN']=='owned-fixture-token-42'\nassert not any(r['env']['TOKEN'] in a for a in sys.argv)\nprint('DIRECT OUT '+r['env']['TOKEN'],flush=True)\nprint('DIRECT ERR '+r['env']['TOKEN'],file=sys.stderr,flush=True)\nsys.exit(9)\n",
+    );
     let server = Server::start(&f).await;
     let app = bootstrap(&f).await;
     let client = f.daemon.client().await;
@@ -362,7 +362,7 @@ async fn windows_direct_worker_failure_does_not_fallback_and_preserves_masked_st
 #[tokio::test]
 #[ignore = "needs owned systemd user fixture"]
 async fn windows_quiet_stop_cancels_matching_native_child_and_keeps_other_run_alive() {
-    use std::{collections::HashMap, os::unix::fs::PermissionsExt, sync::Mutex};
+    use std::{collections::HashMap, sync::Mutex};
     let mut f = RuntimeFixture::new();
     f.daemon.stop();
     let server = Server::start(&f).await;
@@ -370,9 +370,10 @@ async fn windows_quiet_stop_cancels_matching_native_child_and_keeps_other_run_al
     let client = f.daemon.client().await;
     let project = f.project(&client).await;
     let fake = f.daemon.home.path().join("owned-quiet-native");
-    std::fs::write(&fake,"#!/usr/bin/python3\nimport os,sys,json,time\nr=json.load(sys.stdin)\nopen(r['env']['OWNED_PID_FILE'],'w').write(str(os.getpid()))\ntime.sleep(60)\n").expect("fixture result");
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700))
-        .expect("fixture result");
+    devbox_test_support::write_executable(
+        &fake,
+        "#!/usr/bin/python3\nimport os,sys,json,time\nr=json.load(sys.stdin)\nopen(r['env']['OWNED_PID_FILE'],'w').write(str(os.getpid()))\ntime.sleep(60)\n",
+    );
     let tokens = Arc::new(Mutex::new(HashMap::new()));
     let (output, mut events) = tokio::sync::mpsc::channel::<WindowsEvent>(16);
     let proxy_app = app.clone();

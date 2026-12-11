@@ -26,5 +26,6 @@ filedescriptor = "0.8"
 libc.workspace = true
 
 [dev-dependencies]
+devbox-test-support.workspace = true
 tokio-util.workspace = true
 tempfile.workspace = true

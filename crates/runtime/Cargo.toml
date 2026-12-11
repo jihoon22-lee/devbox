@@ -31,4 +31,5 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 uuid.workspace = true
 
 [dev-dependencies]
+devbox-test-support.workspace = true
 tempfile.workspace = true

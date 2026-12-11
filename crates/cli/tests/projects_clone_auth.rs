@@ -1,11 +1,10 @@
 mod support;
 use serde_json::{Value, json};
-use std::{os::unix::fs::PermissionsExt, path::Path};
+use std::path::Path;
 use support::TestDaemon;
 
 fn executable(path: &Path, text: &str) {
-    std::fs::write(path, text).expect("owned fixture");
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).expect("owned fixture");
+    devbox_test_support::write_executable(path, text);
 }
 
 fn real_git() -> String {

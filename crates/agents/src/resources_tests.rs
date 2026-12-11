@@ -93,11 +93,9 @@ fn named_properties_ignore_order_and_preserve_unavailable_values() {
 
 #[cfg(unix)]
 fn provider(script: &str) -> (tempfile::TempDir, ResourceSampler) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("owned provider fixture");
     let path = dir.path().join("systemctl");
-    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("provider script");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).expect("script mode");
+    devbox_test_support::write_executable(&path, &format!("#!/bin/sh\n{script}\n"));
     (
         dir,
         ResourceSampler {
@@ -259,6 +257,7 @@ async fn review_regression_live_review_agents_are_sampled_until_exit() {
         &uuid::Uuid::new_v4().simple().to_string()[..8]
     ))
     .expect("owned fixture");
+    let _tmux = devbox_test_support::TmuxCleanup(format!("devbox-{}", instance.as_str()));
     let paths = Paths::resolve(instance, &TestEnv(root.path().into())).expect("owned fixture");
     paths.ensure_dirs().expect("owned fixture");
     std::fs::write(
@@ -332,9 +331,6 @@ async fn review_regression_live_review_agents_are_sampled_until_exit() {
     assert!(!task.tool_exited);
     let result = svc.resources().await;
     let items = result.expect("owned fixture").items;
-    if items.len() != 1 {
-        terminal.tmux().kill_server().await;
-    }
     assert_eq!(items.len(), 1, "live Review tool scope must remain sampled");
     assert_eq!(items[0].memory_bytes, Some(77));
     for mode in [
@@ -375,5 +371,4 @@ async fn review_regression_live_review_agents_are_sampled_until_exit() {
             "{mode}"
         );
     }
-    terminal.tmux().kill_server().await;
 }

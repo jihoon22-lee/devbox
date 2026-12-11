@@ -18,6 +18,21 @@ impl Fixture {
             tmux: Tmux::with(socket, conf),
         }
     }
+    async fn assert_csi_u_if_supported(&self) {
+        let version = self
+            .tmux
+            .run(&["display-message", "-p", "#{version}"])
+            .await
+            .expect("server version");
+        if supports_extended_keys(&version) {
+            let format = self
+                .tmux
+                .run(&["show", "-sv", "extended-keys-format"])
+                .await
+                .expect("server key format");
+            assert_eq!(format.trim(), "csi-u");
+        }
+    }
     async fn extended_keys(&self) -> String {
         let shown = self.tmux.run(&["show", "-s", "extended-keys"]).await;
         shown.expect("show extended-keys").trim().to_owned()
@@ -25,32 +40,31 @@ impl Fixture {
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let socket = std::process::Command::new("tmux")
-            .args([
-                "-L",
-                self.tmux.socket(),
-                "display-message",
-                "-p",
-                "#{socket_path}",
-            ])
-            .env_remove("TMUX_TMPDIR")
-            .env_remove("TMUX")
-            .output()
-            .ok()
-            .and_then(|out| String::from_utf8(out.stdout).ok())
-            .map(|path| path.trim().to_owned());
-        let _ = std::process::Command::new("tmux")
-            .args(["-L", self.tmux.socket(), "kill-server"])
-            .env_remove("TMUX_TMPDIR")
-            .env_remove("TMUX")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        // tmux leaves the socket file of a stopped server behind; this fixture created it.
-        if let Some(socket) = socket.filter(|path| path.ends_with(self.tmux.socket())) {
-            let _ = std::fs::remove_file(socket);
-        }
+        devbox_test_support::kill_tmux_server(self.tmux.socket());
     }
+}
+#[cfg(unix)]
+#[tokio::test]
+async fn fixture_cleans_up_a_socket_left_by_a_stopped_server() {
+    let fixture = Fixture::new();
+    fixture
+        .tmux
+        .start_direct()
+        .await
+        .expect("start owned server");
+    let path = fixture
+        .tmux
+        .run(&["display-message", "-p", "#{socket_path}"])
+        .await
+        .expect("owned socket path");
+    let path = std::path::Path::new(path.trim());
+    fixture.tmux.kill_server().await;
+    drop(fixture);
+    assert!(
+        !path.exists(),
+        "fixture socket remained at {}",
+        path.display()
+    );
 }
 #[tokio::test]
 async fn creates_lists_captures_pastes_and_kills_only_owned_sessions() {
@@ -156,6 +170,7 @@ async fn server_started_from_the_shipped_conf_has_extended_keys_on() {
         .await
         .expect("start fixture tmux");
     assert_eq!(fixture.extended_keys().await, "extended-keys on");
+    fixture.assert_csi_u_if_supported().await;
 }
 #[tokio::test]
 async fn applying_extended_keys_reaches_a_server_started_without_them() {
@@ -178,6 +193,7 @@ async fn applying_extended_keys_reaches_a_server_started_without_them() {
         .await
         .expect("apply to the running server");
     assert_eq!(fixture.extended_keys().await, "extended-keys on");
+    fixture.assert_csi_u_if_supported().await;
     // Every daemon start applies them again.
     fixture
         .tmux
@@ -185,6 +201,7 @@ async fn applying_extended_keys_reaches_a_server_started_without_them() {
         .await
         .expect("apply again");
     assert_eq!(fixture.extended_keys().await, "extended-keys on");
+    fixture.assert_csi_u_if_supported().await;
 }
 #[tokio::test]
 async fn applying_extended_keys_without_a_server_starts_nothing() {

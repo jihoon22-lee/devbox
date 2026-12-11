@@ -86,7 +86,7 @@ async fn showing_as(
     .expect("tmux config");
     d.tmux_failure_wrapper(fail);
     let fake = d.home.path().join("bin").join(tool);
-    std::fs::write(&fake, script).expect("owned fake tool");
+    devbox_test_support::write_executable(&fake, script);
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
         .expect("fake tool permissions");
     std::fs::write(d.home.path().join("screen.txt"), screen(shown)).expect("owned screen");

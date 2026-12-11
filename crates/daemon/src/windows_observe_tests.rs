@@ -1,6 +1,6 @@
 use super::*;
 use devbox_core::{Env, Instance, Paths};
-use std::{os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 struct TestEnv(PathBuf);
 impl Env for TestEnv {
     fn var(&self, key: &str) -> Option<String> {
@@ -36,8 +36,12 @@ async fn native_observer_can_reconcile_its_original_session_when_direct_interop_
         let path = temp.path().join("probe");
         let reply = serde_json::to_string(&WindowsProbeResult::Observation { state: unavailable })
             .expect("typed response");
-        std::fs::write(&path,format!("#!/usr/bin/python3\nimport sys,json\nrequest=json.load(sys.stdin)\nassert request['assigned']['sessionId']==2\nprint({reply:?})\n")).expect("owned executable");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        devbox_test_support::write_executable(
+            &path,
+            &format!(
+                "#!/usr/bin/python3\nimport sys,json\nrequest=json.load(sys.stdin)\nassert request['assigned']['sessionId']==2\nprint({reply:?})\n"
+            ),
+        );
         let paths = Paths::resolve(
             Instance::parse("test-probe-session").expect("instance"),
             &TestEnv(temp.path().into()),
@@ -87,8 +91,12 @@ fn observation_config(
     let path = temp.join("probe");
     let reply = serde_json::to_string(&WindowsProbeResult::Observation { state: direct })
         .expect("typed response");
-    std::fs::write(&path,format!("#!/usr/bin/python3\nimport sys,json\nrequest=json.load(sys.stdin)\nassert request['type']=='observation'\nprint({reply:?})\n")).expect("owned executable");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).expect("mode");
+    devbox_test_support::write_executable(
+        &path,
+        &format!(
+            "#!/usr/bin/python3\nimport sys,json\nrequest=json.load(sys.stdin)\nassert request['type']=='observation'\nprint({reply:?})\n"
+        ),
+    );
     let paths = Paths::resolve(
         Instance::parse("test-probe-missing").expect("instance"),
         &TestEnv(temp.into()),
@@ -221,8 +229,12 @@ fn holder_config(
     let reply = serde_json::to_string(&WindowsProbeResult::Observation { state: direct })
         .expect("typed response");
     let cross = if cross_session { "True" } else { "False" };
-    std::fs::write(&path,format!("#!/usr/bin/python3\nimport sys,json\nrequest=json.load(sys.stdin)\nassert request['type']=='holder' and request['crossSession'] is {cross}\nassert request['holder']['pid']==202 and request['holder']['sessionId']==2\nprint({reply:?})\n")).expect("owned executable");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).expect("mode");
+    devbox_test_support::write_executable(
+        &path,
+        &format!(
+            "#!/usr/bin/python3\nimport sys,json\nrequest=json.load(sys.stdin)\nassert request['type']=='holder' and request['crossSession'] is {cross}\nassert request['holder']['pid']==202 and request['holder']['sessionId']==2\nprint({reply:?})\n"
+        ),
+    );
     let paths = Paths::resolve(
         Instance::parse("test-probe-holder").expect("instance"),
         &TestEnv(temp.into()),
@@ -300,8 +312,12 @@ fn listener_config(
     let path = temp.join("probe");
     let reply = serde_json::to_string(&WindowsProbeResult::Listeners { state: direct })
         .expect("typed response");
-    std::fs::write(&path,format!("#!/usr/bin/python3\nimport sys,json\nrequest=json.load(sys.stdin)\nassert request['type']=='listeners' and request['ports']==[3000,3001]\nassert request['assigned']['sessionId']==2\nprint({reply:?})\n")).expect("owned executable");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).expect("mode");
+    devbox_test_support::write_executable(
+        &path,
+        &format!(
+            "#!/usr/bin/python3\nimport sys,json\nrequest=json.load(sys.stdin)\nassert request['type']=='listeners' and request['ports']==[3000,3001]\nassert request['assigned']['sessionId']==2\nprint({reply:?})\n"
+        ),
+    );
     let paths = Paths::resolve(
         Instance::parse("test-probe-listeners").expect("instance"),
         &TestEnv(temp.into()),

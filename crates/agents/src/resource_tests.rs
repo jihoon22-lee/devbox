@@ -172,6 +172,11 @@ struct Fixture {
     repo: PathBuf,
     project: String,
 }
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        devbox_test_support::kill_tmux_server(self.svc.terminal.tmux().socket());
+    }
+}
 impl Fixture {
     async fn new() -> Self {
         Self::with_shell(|shell| shell).await

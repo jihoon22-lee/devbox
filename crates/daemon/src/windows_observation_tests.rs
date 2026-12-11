@@ -1,5 +1,5 @@
 use super::*;
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::fs;
 fn assigned() -> ObservationAssigned {
     ObservationAssigned {
         schema: 1,
@@ -16,8 +16,7 @@ fn assigned() -> ObservationAssigned {
 }
 fn fake(root: &Path, body: &str) -> std::path::PathBuf {
     let file = root.join("owned-probe");
-    fs::write(&file, format!("#!/usr/bin/python3\n{body}\n")).expect("fixture");
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).expect("mode");
+    devbox_test_support::write_executable(&file, &format!("#!/usr/bin/python3\n{body}\n"));
     file
 }
 #[tokio::test]

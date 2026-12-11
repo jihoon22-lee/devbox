@@ -18,7 +18,8 @@ fn fingerprint(path: &Path) -> (Vec<u8>, SystemTime) {
     )
 }
 fn executable(path: &Path, script: &str) {
-    write(path, script.as_bytes());
+    std::fs::create_dir_all(path.parent().expect("fixture parent")).expect("fixture directory");
+    devbox_test_support::write_executable(path, script);
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("fixture result");
 }
 

@@ -20,6 +20,7 @@ bytes.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+devbox-test-support.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 

@@ -115,7 +115,6 @@ async fn merge_at_rechecks_the_confirmed_base_and_source_branch() {
 
 #[cfg(unix)]
 fn checkout_failure_child() -> bool {
-    use std::os::unix::fs::PermissionsExt;
     if std::env::var_os("DEVBOX_CHECKOUT_FAILURE_FLAG").is_some() {
         return false;
     }
@@ -126,7 +125,7 @@ fn checkout_failure_child() -> bool {
         .expect("Git path");
     assert!(real_git.status.success());
     let wrapper = root.path().join("git");
-    std::fs::write(
+    devbox_test_support::write_executable(
         &wrapper,
         r#"#!/bin/sh
 checkout=; previous=; target=; current_repo=
@@ -147,10 +146,7 @@ if [ "$checkout" = 1 ] && [ -f "$DEVBOX_CHECKOUT_FAILURE_FLAG" ]; then
  fi
 fi
 "#,
-    )
-    .expect("owned wrapper");
-    std::fs::set_permissions(wrapper, std::fs::Permissions::from_mode(0o700))
-        .expect("wrapper mode");
+    );
     let output = Command::new(std::env::current_exe().expect("test executable"))
         .args(["safety_cases::failed_worktree_checkout_reports_partial_resources_and_preserves_written_files", "--exact", "--nocapture"])
         .env("DEVBOX_CHECKOUT_FAILURE_FLAG", root.path().join("paths"))

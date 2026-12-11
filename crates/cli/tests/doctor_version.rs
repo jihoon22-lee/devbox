@@ -1,11 +1,10 @@
 //! Real CLI output boundary: version command line endings must not fail startup doctor, and the
 //! app's start-up doctor starts no interactive shell and no agent CLI.
 #![cfg(unix)]
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
+use std::{fs, path::Path, process::Command};
 
 fn executable(path: &Path, body: &str) {
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).expect("write owned command");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).expect("set owned permissions");
+    devbox_test_support::write_executable(path, &format!("#!/bin/sh\n{body}\n"));
 }
 
 #[test]

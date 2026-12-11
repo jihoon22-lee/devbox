@@ -1,11 +1,10 @@
 //! A hand-run `devbox doctor` looks tools up in the instance's saved environment (what the
 //! daemon and its tasks get), says which environment it used, and `--startup` keeps the caller's.
 #![cfg(unix)]
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
+use std::{fs, path::Path, process::Command};
 
 fn executable(path: &Path, body: &str) {
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).expect("write owned command");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).expect("set owned permissions");
+    devbox_test_support::write_executable(path, &format!("#!/bin/sh\n{body}\n"));
 }
 
 struct Fixture {

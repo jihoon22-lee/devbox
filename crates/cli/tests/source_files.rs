@@ -203,19 +203,16 @@ async fn code_policy_preserves_bom_crlf_mode_and_rekeys_dirty_journals() {
 #[tokio::test]
 async fn external_editor_rpc_uses_owned_launcher_literal_arguments_and_reports_fallback() {
     use devbox_projects::{FilesExternalEditor, OpenSourceEditor, SourceEditor};
-    use std::os::unix::fs::PermissionsExt;
+
     for exit in [0, 1] {
         let mut d = TestDaemon::fixture();
         let bin = d.home.path().join("editor-bin");
         std::fs::create_dir(&bin).expect("owned bin");
         let launcher = bin.join("code");
-        std::fs::write(
+        devbox_test_support::write_executable(
             &launcher,
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$EDITOR_LOG\"\nexit \"$EDITOR_EXIT\"\n",
-        )
-        .expect("fake launcher");
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700))
-            .expect("owned exec");
+        );
         let log = d.home.path().join("editor-argv");
         d.extra_env.extend([
             ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
