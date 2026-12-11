@@ -687,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-activity"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "chrono",
  "devbox-core",
@@ -710,7 +710,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-agents"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "devbox-core",
  "devbox-git",
@@ -737,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-api"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "aho-corasick",
  "bytes",
@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-cli"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -831,7 +831,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "devbox-protocol",
  "rusqlite",
@@ -849,7 +849,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-daemon"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-deps"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "devbox-protocol",
  "reqwest",
@@ -911,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-documents"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "devbox-core",
  "devbox-protocol",
@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-git"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "devbox-protocol",
  "devbox-test-support",
@@ -950,7 +950,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-lsp"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bytes",
  "devbox-documents",
@@ -970,7 +970,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-mux"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bytes",
  "devbox-protocol",
@@ -980,7 +980,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-notes"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "ammonia",
  "chrono",
@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-observe"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bytes",
  "chrono",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-projects"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "data-encoding",
  "devbox-core",
@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-protocol"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bytes",
  "serde",
@@ -1070,7 +1070,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-runtime"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -1097,7 +1097,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-search"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "devbox-core",
  "devbox-documents",
@@ -1125,7 +1125,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-secrets"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "chacha20poly1305",
  "data-encoding",
@@ -1150,7 +1150,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-terminal"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "devbox-core",
  "devbox-projects",
@@ -1173,14 +1173,14 @@ dependencies = [
 
 [[package]]
 name = "devbox-test-support"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "rustix",
 ]
 
 [[package]]
 name = "devbox-tools"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "aho-corasick",
  "devbox-core",
@@ -1201,7 +1201,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-webhooks"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -1226,7 +1226,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-win"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "devbox-activity",
  "serde",
@@ -4592,7 +4592,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "devbox-activity",
