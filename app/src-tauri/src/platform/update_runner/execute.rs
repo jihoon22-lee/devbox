@@ -213,17 +213,23 @@ fn validate(
             }
         }
         #[cfg(devbox_update_fixture)]
-        AppChannel::Accept if manifest.binding.fixture_install => {}
+        AppChannel::Accept if manifest.binding.fixture_install => {
+            manifest
+                .binding
+                .fixture_relaunch_version(env!("CARGO_PKG_VERSION"))?;
+        }
         _ => return Err(RunnerError::Identity),
     }
     Ok(())
 }
-fn expected_version(manifest: &Manifest) -> &str {
+fn expected_version(manifest: &Manifest) -> Result<&str> {
     #[cfg(devbox_update_fixture)]
     if CHANNEL == AppChannel::Accept && manifest.binding.fixture_install {
-        return env!("CARGO_PKG_VERSION");
+        return manifest
+            .binding
+            .fixture_relaunch_version(env!("CARGO_PKG_VERSION"));
     }
-    &manifest.binding.target_version
+    Ok(&manifest.binding.target_version)
 }
 fn install(manifest: &Manifest, runner: ProcessIdentity) -> Result<()> {
     // The path is an internally-created frozen copy; no shell and no caller-controlled arguments.
@@ -320,7 +326,7 @@ fn verify_relaunch(manifest: &Manifest) -> Result<File> {
     if proof.size == 0 {
         return Err(RunnerError::Relaunch);
     }
-    self_check::validate_resources(parent, expected_version(manifest))
+    self_check::validate_resources(parent, expected_version(manifest)?)
         .map_err(|_| RunnerError::Relaunch)?;
     let mut check = Command::new(&manifest.parent_exe)
         .args(["--self-check", "--channel", manifest.channel.as_str()])

@@ -15,6 +15,23 @@ pub struct Binding {
     pub fixture_install: bool,
 }
 impl Binding {
+    #[cfg(any(test, devbox_update_fixture))]
+    pub fn fixture_relaunch_version<'a>(&'a self, running: &'a str) -> Result<&'a str> {
+        use std::cmp::Ordering;
+        let from = semver::Version::parse(running).map_err(|_| RunnerError::InvalidBinding)?;
+        let to = semver::Version::parse(&self.target_version)
+            .map_err(|_| RunnerError::InvalidBinding)?;
+        if !self.fixture_install || !to.pre.is_empty() || !to.build.is_empty() {
+            return Err(RunnerError::InvalidBinding);
+        }
+        match (to.major, to.minor, to.patch).cmp(&(from.major, from.minor, from.patch)) {
+            Ordering::Greater => Ok(&self.target_version),
+            // The same-version fixture can offer an RC build under its stable core tag.
+            Ordering::Equal => Ok(running),
+            Ordering::Less => Err(RunnerError::InvalidBinding),
+        }
+    }
+
     pub fn valid(&self) -> bool {
         self.operation != 0
             && self.update_generation != 0

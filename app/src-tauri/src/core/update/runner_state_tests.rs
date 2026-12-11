@@ -130,3 +130,23 @@ fn malformed_generation_version_or_parent_identity_is_refused() {
         .is_err()
     );
 }
+
+#[test]
+fn fixture_relaunch_checks_the_bound_candidate_version() {
+    let mut update = binding();
+    update.fixture_install = true;
+    update.target_version = "1.0.2".into();
+    assert_eq!(update.fixture_relaunch_version("1.0.1"), Ok("1.0.2"));
+    assert_eq!(update.fixture_relaunch_version("1.0.2"), Ok("1.0.2"));
+    // For identical RC builds the fixture uses a synthetic stable release tag.
+    assert_eq!(
+        update.fixture_relaunch_version("1.0.2-rc.1"),
+        Ok("1.0.2-rc.1")
+    );
+    assert!(update.fixture_relaunch_version("1.0.3").is_err());
+    update.target_version = "1.0.2-rc.2".into();
+    assert!(update.fixture_relaunch_version("1.0.1").is_err());
+    update.target_version = "1.0.2".into();
+    update.fixture_install = false;
+    assert!(update.fixture_relaunch_version("1.0.1").is_err());
+}
