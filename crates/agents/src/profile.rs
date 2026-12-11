@@ -391,21 +391,30 @@ pub(crate) fn compiled(
                 })
             };
             let family = family_patterns(p.hooks);
-            let own = p.waiting_patterns.iter().map(String::as_str);
-            let patterns = WaitingPatterns {
-                tail: family
-                    .tail
-                    .iter()
-                    .copied()
-                    .chain(own)
-                    .map(regex)
-                    .collect::<Result<_, _>>()?,
-                screen: family
-                    .screen
-                    .iter()
-                    .map(|text| regex(text))
-                    .collect::<Result<_, _>>()?,
-            };
+            let mut tail = Vec::with_capacity(family.tail.len() + p.waiting_patterns.len());
+            for entry in family.tail {
+                tail.push(crate::watch::WaitingRule {
+                    regex: regex(entry.pattern)?,
+                    reason: Some(entry.reason),
+                });
+            }
+            for text in &p.waiting_patterns {
+                tail.push(crate::watch::WaitingRule {
+                    regex: regex(text)?,
+                    reason: None,
+                });
+            }
+            let screen = family
+                .screen
+                .iter()
+                .map(|entry| {
+                    Ok(crate::watch::WaitingRule {
+                        regex: regex(&entry.pattern)?,
+                        reason: Some(entry.reason),
+                    })
+                })
+                .collect::<Result<_, ProfileError>>()?;
+            let patterns = WaitingPatterns { tail, screen };
             Ok((p.id.clone(), patterns))
         })
         .collect()

@@ -233,7 +233,7 @@ impl RuntimeService {
             .db
             .read(move |tx| {
                 Ok((
-                    run_store::list(tx, p.project_id.as_deref(), limit)?,
+                    run_store::list(tx, p.project_id.as_deref(), p.agent_id.as_deref(), limit)?,
                     devbox_core::current_rev(tx)?,
                 ))
             })
@@ -374,6 +374,10 @@ impl RuntimeService {
                     }
                     .and_then(|s| s.parse().ok()),
                     attempt_id: None,
+                    agent_id: prepared
+                        .agent_test
+                        .then(|| prepared.worktree.clone())
+                        .flatten(),
                     windows: prepared.windows.get(def.id()).map(|w| WindowsRun {
                         directory: w.cwd.clone(),
                         notice: crate::windows::EXECUTION_NOTICE.into(),

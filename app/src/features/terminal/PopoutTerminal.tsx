@@ -1,11 +1,17 @@
 import { useParams } from "@tanstack/react-router";
 import { useState } from "react";
+import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { EmptyState } from "../../ui";
 import s from "./TerminalPage.module.css";
 import { TerminalView } from "./TerminalView";
+import { usePopoutTitle } from "./usePopoutTitle";
 export function PopoutTerminal() {
   const { id } = useParams({ strict: false }) as { id?: string };
   const [ended, setEnded] = useState(false);
+  const sessions = useRpcQuery("terminal.list", { projectId: null }, { enabled: !!id && !ended });
+  useTopicInvalidation("terminal.changed", [["terminal.list", { projectId: null }]]);
+  const title = sessions.data?.items.find((session) => session.id === id)?.title ?? "터미널";
+  usePopoutTitle(title);
   return (
     <div className={s.popout}>
       {id && !ended ? (

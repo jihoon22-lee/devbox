@@ -226,7 +226,7 @@ async fn completion_uses_primary_current_turn_and_stale_notify_preserves_waiting
     assert_eq!(f.state().await, AgentState::Running);
     f.svc
         .update("a", |t| {
-            apply_event(t, &AgentEvent::OutputWaiting, now_ms())
+            apply_event(t, &AgentEvent::OutputWaiting { reason: None }, now_ms())
         })
         .await
         .expect("owned fixture");
@@ -449,7 +449,7 @@ async fn terminal_observation_transaction_rejects_newer_activity_and_launch() {
     let rev = f.svc.db.rev();
     assert!(
         f.svc
-            .output_event(observation, true)
+            .output_event(observation, Some(None))
             .await
             .expect("owned fixture")
             .is_none()
@@ -472,14 +472,16 @@ async fn terminal_observation_transaction_rejects_newer_activity_and_launch() {
     let rev = f.svc.db.rev();
     assert!(
         f.svc
-            .output_event(observation, true)
+            .output_event(observation, Some(None))
             .await
             .expect("owned fixture")
             .is_none()
     );
     assert_eq!(f.svc.db.rev(), rev);
     f.svc
-        .update("a", |task| apply_event(task, &AgentEvent::OutputWaiting, 1))
+        .update("a", |task| {
+            apply_event(task, &AgentEvent::OutputWaiting { reason: None }, 1)
+        })
         .await
         .expect("owned fixture");
     let observation = crate::watch::Snapshot {
@@ -506,7 +508,7 @@ async fn terminal_observation_transaction_rejects_newer_activity_and_launch() {
     let rev = f.svc.db.rev();
     assert!(
         f.svc
-            .output_event(observation, false)
+            .output_event(observation, None)
             .await
             .expect("owned fixture")
             .is_none()

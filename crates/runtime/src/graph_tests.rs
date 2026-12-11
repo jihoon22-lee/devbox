@@ -150,6 +150,7 @@ async fn graph_rejects_windows_command_templates_reserved_env_and_locked_secrets
         f.runs
             .runs(RunsQuery {
                 project_id: None,
+                agent_id: None,
                 limit: 100
             })
             .await
@@ -200,6 +201,7 @@ async fn graph_preflights_the_complete_child_argv_before_any_dependency() {
             f.runs
                 .runs(RunsQuery {
                     project_id: None,
+                    agent_id: None,
                     limit: 100
                 })
                 .await

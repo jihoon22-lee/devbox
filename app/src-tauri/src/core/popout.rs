@@ -104,6 +104,38 @@ pub fn allows_external_editor(caller_label: &str) -> bool {
     caller_label == "main" || caller_label.starts_with("popout-code-")
 }
 
+/// Restricts `popout_set_title` to popout windows so popouts cannot retitle `main` or `capture`.
+pub fn allows_popout_title(caller_label: &str) -> bool {
+    caller_label.starts_with("popout-")
+}
+
+/// Sanitize and bound a popout window title: strip control/bidi formatting chars, collapse
+/// whitespace, cap at 120 Unicode scalar values, and ensure a `" — Devbox"` suffix.
+pub fn sanitize_popout_title(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let bounded: String = cleaned.chars().take(120).collect();
+    let trimmed = bounded.trim();
+    if trimmed.is_empty() || trimmed == "Devbox" {
+        "Devbox".into()
+    } else if trimmed.ends_with(" — Devbox") {
+        trimmed.into()
+    } else {
+        format!("{trimmed} — Devbox")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,5 +192,31 @@ mod tests {
         assert!(allows_external_editor("popout-code-1234"));
         assert!(!allows_external_editor("capture"));
         assert!(!allows_external_editor("popout-agent-1234"));
+
+        assert!(allows_popout_title("popout-agent-1234"));
+        assert!(allows_popout_title("popout-terminal-1234"));
+        assert!(!allows_popout_title("main"));
+        assert!(!allows_popout_title("capture"));
+    }
+    #[test]
+    fn sanitize_popout_title_strips_controls_caps_length_and_appends_brand() {
+        assert_eq!(sanitize_popout_title(""), "Devbox");
+        assert_eq!(sanitize_popout_title("   \n\t  "), "Devbox");
+        assert_eq!(sanitize_popout_title("Devbox"), "Devbox");
+        assert_eq!(
+            sanitize_popout_title("Fix\r\nlogin\u{202e}\tbug"),
+            "Fix login bug — Devbox"
+        );
+        assert_eq!(
+            sanitize_popout_title("notes.md — Devbox"),
+            "notes.md — Devbox"
+        );
+        let long = "가".repeat(200);
+        let title = sanitize_popout_title(&long);
+        assert!(title.ends_with(" — Devbox"));
+        assert_eq!(
+            title.strip_suffix(" — Devbox").unwrap().chars().count(),
+            120
+        );
     }
 }

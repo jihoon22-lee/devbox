@@ -143,6 +143,10 @@ async fn baseline(dir: &Path, branch: &str) -> Result<String, GitError> {
     clean(dir, true).await?;
     resolve(dir, "HEAD").await
 }
+/// Pre-flight check of the base checkout before callers stop live tools or mutate refs.
+pub async fn check_baseline(dir: &Path, branch: &str) -> Result<String, GitError> {
+    baseline(dir, branch).await
+}
 pub async fn worktree_add(
     repo: &Path,
     dir: &Path,

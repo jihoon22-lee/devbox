@@ -40,6 +40,7 @@ export function RunList({
   onAction,
   onStopOrphan,
   onEdit,
+  onDelete,
   onContainerAction,
 }: {
   projectId: string;
@@ -54,6 +55,7 @@ export function RunList({
   onAction: (action: "start" | "stop" | "restart", definition: Definition, run?: Run) => void;
   onStopOrphan: (run: Run) => void;
   onEdit: (definition: Definition) => void;
+  onDelete?: (definition: Definition, run?: Run) => void;
   onContainerAction: (action: "start" | "stop" | "restart", container: ContainerInfo) => void;
 }) {
   // The daemon adds live services whose definition is gone; every other run has its definition row.
@@ -158,6 +160,17 @@ export function RunList({
                           >
                             수정
                           </Button>
+                          {onDelete && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy || (row.def.kind === "service" && liveRun(run))}
+                              onClick={() => onDelete(row, run)}
+                              aria-label={`${row.def.id} 삭제`}
+                            >
+                              삭제
+                            </Button>
+                          )}
                         </div>
                       );
                     },

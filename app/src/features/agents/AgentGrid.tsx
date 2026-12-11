@@ -1,24 +1,34 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Button, useToasts } from "../../ui";
+import type { Methods } from "../../rpc/gen/rpc";
+import { Button, EmptyState, useToasts } from "../../ui";
 import { useOptionalProjectData } from "../projects/ProjectData";
+import { useCurrentProject } from "../projects/store";
 import { openPopout } from "../terminal/popout";
 import { TerminalView } from "../terminal/TerminalView";
-import { useAgentData, useAgentSummary } from "./AgentData";
+import { usePopoutTitle } from "../terminal/usePopoutTitle";
+import { useAgentSummary } from "./AgentData";
 import { AgentEmpty } from "./AgentEmpty";
+import { AgentFilterBar } from "./AgentFilterBar";
 import s from "./AgentGrid.module.css";
 import { AgentStateMark } from "./AgentStateMark";
 import { QueryError } from "./detail/QueryError";
-import { type AgentTask, toolLabel } from "./model";
+import { useAgentsData } from "./hooks";
+import { type AgentTask, filterTasks, isAgentFilterActive, toolLabel } from "./model";
+import { useAgentsUi } from "./ui";
+
+type GitStat = Methods["agents.git_stats"]["result"]["items"][number];
 
 function Tile({
   task,
   projectName,
   toolName,
+  stat,
   onOpen,
 }: {
   task: AgentTask;
   projectName: string;
   toolName: string;
+  stat?: GitStat;
   onOpen: (id: string) => void;
 }) {
   const cell = useRef<HTMLDivElement>(null);
@@ -35,6 +45,9 @@ function Tile({
     resize.observe(el);
     return () => resize.disconnect();
   }, []);
+  const statParts: string[] = [];
+  if (stat && stat.ahead > 0) statParts.push(`커밋 ${stat.ahead}`);
+  if (stat && (stat.added > 0 || stat.removed > 0)) statParts.push(`+${stat.added} −${stat.removed}`);
   return (
     <div ref={cell} className={s.cell}>
       <div className={s.terminal} aria-hidden="true" inert>
@@ -60,22 +73,39 @@ function Tile({
           </span>
           <span id={`${id}-source`} className={s.source}>
             {projectName} · {toolName}
+            {statParts.length > 0 ? ` · ${statParts.join(" · ")}` : ""}
           </span>
         </span>
       </button>
     </div>
   );
 }
-export function AgentGrid({ tasks, onOpen }: { tasks: AgentTask[]; onOpen: (id: string) => void }) {
+export function AgentGrid({
+  tasks,
+  stats,
+  onOpen,
+}: {
+  tasks: AgentTask[];
+  stats?: Map<string, GitStat>;
+  onOpen: (id: string) => void;
+}) {
   // The shell's shared project and profile lists, with the agent list's fallbacks when one is missing.
   const projects = useOptionalProjectData();
   const profiles = useAgentSummary()?.profiles.data?.items;
+  const currentProjectId = useCurrentProject((state) => state.id);
+  const filter = useAgentsUi((state) => state.filter);
+  const resetFilter = useAgentsUi((state) => state.resetFilter);
   const names = new Map((projects?.data?.items ?? []).map((project) => [project.id, project.name]));
   const openTasks = tasks.filter((task) => task.state !== "closed");
-  const columns = openTasks.length < 5 ? 2 : openTasks.length < 10 ? 3 : 4;
+  const filterActive = isAgentFilterActive(filter, currentProjectId);
+  const visibleTasks = filterActive ? filterTasks(openTasks, filter, currentProjectId) : openTasks;
+  const columns = visibleTasks.length < 5 ? 2 : visibleTasks.length < 10 ? 3 : 4;
   return (
     <div className={s.wrap}>
       <div className={s.toolbar}>
+        {(openTasks.length > 0 || filterActive) && (
+          <AgentFilterBar tasks={openTasks} profiles={profiles} includeClosed={false} />
+        )}
         <Button
           size="sm"
           onClick={() =>
@@ -90,18 +120,28 @@ export function AgentGrid({ tasks, onOpen }: { tasks: AgentTask[]; onOpen: (id: 
       {!openTasks.length ? (
         // The same next action as the list view's body; it reads the shared lists, so only an empty grid needs them.
         <AgentEmpty onOpen={onOpen} />
+      ) : !visibleTasks.length ? (
+        <EmptyState
+          title="조건에 맞는 에이전트 작업이 없습니다"
+          action={
+            <Button size="sm" onClick={resetFilter}>
+              필터 초기화
+            </Button>
+          }
+        />
       ) : (
         <section
           aria-label="에이전트 터미널 격자"
           className={s.grid}
           style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
         >
-          {openTasks.map((task) => (
+          {visibleTasks.map((task) => (
             <Tile
               key={task.id}
               task={task}
               projectName={names.get(task.projectId) ?? "프로젝트를 찾을 수 없음"}
               toolName={toolLabel(profiles, task.profile)}
+              stat={stats?.get(task.id)}
               onOpen={onOpen}
             />
           ))}
@@ -111,12 +151,14 @@ export function AgentGrid({ tasks, onOpen }: { tasks: AgentTask[]; onOpen: (id: 
   );
 }
 export function PopoutAgentGrid() {
-  const data = useAgentData();
+  usePopoutTitle("에이전트 격자");
+  const data = useAgentsData();
   if (data.list.error) return <QueryError query={data.list} />;
   if (!data.list.data) return <p role="status">에이전트 작업을 불러오는 중…</p>;
   return (
     <AgentGrid
       tasks={data.groups.flatMap((group) => group.items)}
+      stats={data.stats}
       onOpen={(id) =>
         void openPopout("agent", id).catch(() =>
           useToasts.getState().push({ tone: "danger", title: "새 창을 열지 못했습니다" }),

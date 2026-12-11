@@ -25,6 +25,7 @@ fn recorded(project: &str, id: &str, def: &str, state: RunState, started_ms: u64
             pid: None,
             port: None,
             attempt_id: None,
+            agent_id: None,
             windows: None,
         },
         restart: RestartPolicy::No,

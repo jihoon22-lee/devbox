@@ -2,7 +2,9 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { METHOD_INFO } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
+import { useCurrentProject } from "../../projects/store";
 import { ProjectWire } from "../../projects/test-wire";
+import { registerSettingsNavigation, useSettingsUi } from "../../settings/open";
 import { task } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
 import { AgentHeader } from "./AgentHeader";
@@ -211,4 +213,37 @@ test("no cleanup notice is shown when nothing was left behind", () => {
   );
   expect(screen.queryByText(/정리하지 못한 항목/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "자세히" })).not.toBeInTheDocument();
+});
+
+test("cleanup notice links directly to agents settings for the task project except in popouts", async () => {
+  const nav = vi.fn();
+  const unreg = registerSettingsNavigation(nav);
+  useCurrentProject.setState({ id: undefined });
+  useSettingsUi.setState({ tab: "general" });
+  try {
+    const wire = new ProjectWire();
+    const item = {
+      ...task("a", "closed", 1000),
+      projectId: "proj-42",
+      closedHow: "merged" as const,
+      cleanupError: JSON.stringify({ code: "agents.worktree_dirty" }),
+    };
+    const { rerender } = render(
+      <RpcProvider client={wire.client}>
+        <AgentHeader task={item} projectName="fixture" toolName="Codex" now={999999} />
+      </RpcProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "정리 후보 보기" }));
+    expect(useCurrentProject.getState().id).toBe("proj-42");
+    expect(useSettingsUi.getState().tab).toBe("agents");
+    expect(nav).toHaveBeenCalledOnce();
+    rerender(
+      <RpcProvider client={wire.client}>
+        <AgentHeader task={item} projectName="fixture" toolName="Codex" now={999999} popout />
+      </RpcProvider>,
+    );
+    expect(screen.queryByRole("button", { name: "정리 후보 보기" })).toBeNull();
+  } finally {
+    unreg();
+  }
 });

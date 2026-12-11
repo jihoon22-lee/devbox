@@ -23,12 +23,13 @@ export function LogView({ sources, projectId, onOpenLocation, onPinSources }: Lo
     <LogSession
       key={`${projectId ?? ""}:${identity}`}
       sources={sources}
+      projectId={projectId}
       onOpenLocation={onOpenLocation}
       onPinSources={onPinSources}
     />
   );
 }
-function LogSession({ sources: initialSources, onOpenLocation, onPinSources }: LogViewProps) {
+function LogSession({ sources: initialSources, projectId, onOpenLocation, onPinSources }: LogViewProps) {
   const { client, state, generation } = useRpcSession();
   const [sources, setSources] = useState(initialSources);
   const [query, setQuery] = useState("");
@@ -43,6 +44,13 @@ function LogSession({ sources: initialSources, onOpenLocation, onPinSources }: L
   const [error, setError] = useState<string | null>(null);
   const searchRequest = useRef<{ controller: AbortController; id: number } | null>(null);
   const serial = useRef(0);
+  const locationRequest = useRef(0);
+  useEffect(
+    () => () => {
+      locationRequest.current += 1;
+    },
+    [],
+  );
   const searchIdentity = JSON.stringify({ sources, query, regex, stream, generation, state });
   useEffect(() => {
     void searchIdentity;
@@ -102,10 +110,13 @@ function LogSession({ sources: initialSources, onOpenLocation, onPinSources }: L
   };
   const openLocation = onOpenLocation
     ? (location: LogLocation) => {
+        const own = ++locationRequest.current;
         try {
-          void Promise.resolve(onOpenLocation(location)).catch(() => setError("파일 위치를 열지 못했습니다."));
+          void Promise.resolve(onOpenLocation(location)).catch(() => {
+            if (locationRequest.current === own) setError("파일 위치를 열지 못했습니다.");
+          });
         } catch {
-          setError("파일 위치를 열지 못했습니다.");
+          if (locationRequest.current === own) setError("파일 위치를 열지 못했습니다.");
         }
       }
     : undefined;
@@ -114,6 +125,7 @@ function LogSession({ sources: initialSources, onOpenLocation, onPinSources }: L
     <section className={s.view} aria-label="실행 로그">
       <LogSources
         sources={sources}
+        projectId={projectId}
         onAdd={(source) =>
           setSources((old) => (old.some((s) => sourceKey(s) === sourceKey(source)) ? old : [...old, source]))
         }

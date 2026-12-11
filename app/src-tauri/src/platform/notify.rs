@@ -81,27 +81,44 @@ pub fn notify_attention(app: AppHandle, window: WebviewWindow, a: Attention) {
     let Some(main) = app.get_webview_window("main") else {
         return;
     };
-    let (uri, tag, group) = match &a.target {
+    let (uri, tag, group, agent_id) = match &a.target {
         Some(NavigationTarget::Runs(search)) => {
             let Some(uri) = run_uri(search) else {
                 return;
             };
-            (uri, devbox_win::toast::run_tag_for(&a.id), "runs")
+            (uri, devbox_win::toast::run_tag_for(&a.id), "runs", None)
         }
         Some(NavigationTarget::Agents(search)) => {
             let Some(uri) = agent_uri(&search.id) else {
                 return;
             };
-            (uri, devbox_win::toast::tag_for(&search.id), "agents")
+            (
+                uri,
+                devbox_win::toast::tag_for(&search.id),
+                "agents",
+                Some(search.id.as_str()),
+            )
         }
         None => {
             let Some(uri) = agent_uri(&a.id) else {
                 return;
             };
-            (uri, devbox_win::toast::tag_for(&a.id), "agents")
+            (
+                uri,
+                devbox_win::toast::tag_for(&a.id),
+                "agents",
+                Some(a.id.as_str()),
+            )
         }
     };
-    if route_for(&uri).is_none() || (a.visible && main.is_focused().unwrap_or(false)) {
+    let popout_focused = agent_id
+        .and_then(|id| crate::core::popout::Kind::Agent.target(Some(id)))
+        .and_then(|(label, _)| app.get_webview_window(&label))
+        .is_some_and(|popout| popout.is_focused().unwrap_or(false));
+    if route_for(&uri).is_none()
+        || (a.visible && main.is_focused().unwrap_or(false))
+        || popout_focused
+    {
         return;
     }
     let spec = devbox_win::toast::ToastSpec {

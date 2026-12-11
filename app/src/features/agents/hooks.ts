@@ -1,4 +1,4 @@
-import { useRpcQuery } from "../../rpc/query";
+import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
 import { useAgentData } from "./AgentData";
 export function useAgentsData() {
@@ -14,6 +14,7 @@ export function useAgentsData() {
     {},
     { enabled: visible, staleTime: 0, refetchInterval: visible ? 3_000 : false, refetchIntervalInBackground: true },
   );
+  useTopicInvalidation("runtime.changed", [["runtime.runs", { limit: 1 }]]);
   return {
     ...data,
     stats: new Map((stats.data?.items ?? []).map((item) => [item.id, item])),

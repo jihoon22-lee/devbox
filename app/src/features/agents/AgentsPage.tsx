@@ -80,7 +80,7 @@ export function AgentsPage() {
       }
     >
       {view === "grid" ? (
-        <AgentGrid tasks={data.groups.flatMap((group) => group.items)} onOpen={select} />
+        <AgentGrid tasks={data.groups.flatMap((group) => group.items)} stats={data.stats} onOpen={select} />
       ) : id ? (
         <AgentDetail key={id} id={id} data={data} />
       ) : (

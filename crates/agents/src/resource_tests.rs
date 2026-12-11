@@ -121,7 +121,7 @@ async fn output_watcher_observes_waiting_and_resumed_tasks_beyond_the_first_rpc_
                 task: hidden,
                 binding: None,
             },
-            true,
+            Some(None),
         )
         .await
         .expect("observe waiting")
@@ -146,7 +146,7 @@ async fn output_watcher_observes_waiting_and_resumed_tasks_beyond_the_first_rpc_
                 task: hidden,
                 binding: None,
             },
-            false,
+            None,
         )
         .await
         .expect("observe resume")

@@ -95,6 +95,7 @@ async fn case(phase: Phase, listeners: impl FnOnce(&Calls) -> WindowsListeners) 
             pid: None,
             port: None,
             attempt_id: Some(id.attempt_id.clone()),
+            agent_id: None,
             windows: None,
         },
         schedule: None,

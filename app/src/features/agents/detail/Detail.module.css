@@ -114,6 +114,13 @@
   overflow: auto;
   padding: 8px;
 }
+.patchActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
 .commits,
 .instructions ol {
   list-style: none;
@@ -165,6 +172,24 @@
   gap: 8px;
   min-height: 100%;
   padding: 8px;
+}
+.runHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.runHeader p {
+  margin: 0;
+}
+.runSelect {
+  height: var(--control-sm);
+  padding: 0 var(--space-2);
+  color: var(--fg);
+  background: var(--bg-0);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
 }
 .runLogs {
   flex: 1;

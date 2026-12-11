@@ -306,6 +306,16 @@ impl AgentsService {
             }
             .into());
         }
+        let base_head = devbox_git::mutate::check_baseline(repo, &task.base_branch)
+            .await
+            .map_err(git_failure)?;
+        if let Some(expect_base) = p.expect.base_oid.as_deref()
+            && base_head != expect_base
+        {
+            return Err(self
+                .mutation_failure(&task, repo, devbox_git::GitError::StateChanged)
+                .await);
+        }
         self.quiesce_confirmed_review(&task, repo, &wt, &branch, &p.expect)
             .await?;
         let merged = devbox_git::mutate::merge_into_at(

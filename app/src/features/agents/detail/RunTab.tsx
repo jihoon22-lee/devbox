@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { RpcError } from "../../../rpc/client";
-import { messageText } from "../../../rpc/messages";
+import { localizedError, messageText } from "../../../rpc/messages";
 import { useRpcMutation, useRpcQuery, useTopicInvalidation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { openFileLocation } from "../../../shell/fileLocation";
@@ -22,7 +22,7 @@ export const useAgentRuns = create<{
   set: (id, runId) => set({ runs: { ...get().runs, [id]: runId } }),
 }));
 export function RunTab({ task }: { task: AgentTask }) {
-  const id = useAgentRuns((state) => state.runs[task.id]);
+  const selected = useAgentRuns((state) => state.runs[task.id]);
   const test = useRpcMutation("agents.test");
   const send = useRpcMutation("agents.send");
   const updateAgent = useAgentResult();
@@ -34,8 +34,14 @@ export function RunTab({ task }: { task: AgentTask }) {
   const [sent, setSent] = useState<string | null>(null);
   const { client, state } = useRpcSession();
   const config = useRpcQuery("projects.config", { id: task.projectId });
+  const runs = useRpcQuery("runtime.runs", { projectId: task.projectId, agentId: task.id, limit: 20 });
+  const history = runs.data?.items ?? [];
+  const id = selected ?? history[0]?.id;
   const detail = useRpcQuery("runtime.get", { runId: id ?? "" }, { enabled: !!id });
-  useTopicInvalidation("runtime.changed", [["runtime.get", { runId: id ?? "" }]]);
+  useTopicInvalidation("runtime.changed", [
+    ["runtime.runs", { projectId: task.projectId, agentId: task.id, limit: 20 }],
+    ["runtime.get", { runId: id ?? "" }],
+  ]);
   const lifetime = `${task.id}:${task.state === "closed"}:${id ?? ""}`;
   useEffect(() => {
     void lifetime;
@@ -85,7 +91,7 @@ export function RunTab({ task }: { task: AgentTask }) {
       if (error instanceof RpcError) {
         if (error.code === "agents.delivery_unknown") setSent(id);
         setFeedback(messageText(error.code, error.detail, error.diagnosticId));
-      } else setFeedback(error instanceof Error ? error.message : "실패 로그를 보내지 못했습니다.");
+      } else setFeedback(localizedError(error, "실패 로그를 보내지 못했습니다."));
     } finally {
       if (sending.current === controller) {
         sending.current = null;
@@ -110,12 +116,30 @@ export function RunTab({ task }: { task: AgentTask }) {
       {trust.dialog}
       {trust.notice && <p role="alert">{trust.notice}</p>}
       <QueryError query={config} />
+      <QueryError query={runs} />
       {test.error && <p role="alert">{messageText(test.error.code, test.error.detail, test.error.diagnosticId)}</p>}
       {id ? (
         <>
-          <p>
-            실행 ID {id} · {detail.data ? resultLabel(detail.data.run) : "실행 확인 중"}
-          </p>
+          <div className={s.runHeader}>
+            <p>
+              실행 ID {id} · {detail.data ? resultLabel(detail.data.run) : "실행 확인 중"}
+            </p>
+            {history.length > 1 && (
+              <select
+                className={s.runSelect}
+                aria-label="테스트 실행 기록"
+                value={id}
+                onChange={(event) => useAgentRuns.getState().set(task.id, event.target.value)}
+              >
+                {!history.some((item) => item.id === id) && <option value={id}>{id}</option>}
+                {history.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {new Date(item.startedMs).toLocaleTimeString("ko")} · {resultLabel(item)}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
           <QueryError query={detail} />
           {button}
           {detail.data?.run.state === "failed" && task.state !== "closed" && (

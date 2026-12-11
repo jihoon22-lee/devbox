@@ -1,30 +1,28 @@
-import { useRouterState, useSearch } from "@tanstack/react-router";
+import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import type { Definition, LogSource, Suggestion } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
-import { openFileLocation } from "../../shell/fileLocation";
 import { SectionLayout } from "../../shell/SectionLayout";
 import { Banner, Button, EmptyState, Menu } from "../../ui";
 import { NoProjectState } from "../projects/AddProjectAction";
 import { ProjectError } from "../projects/ProjectError";
 import { useCurrentProject } from "../projects/store";
-import { visibleTrustText } from "../projects/visibleTrustText";
 import { DefineDialog } from "./DefineDialog";
 import { LogView } from "./LogView";
 import { ObservationNavigation } from "./ObservationNavigation";
-import { PastRunPicker } from "./PastRunPicker";
+import { type LogEditorTarget, type OpenCodeLocation, useLogLocationOpener } from "./openLogLocation";
 import { usePinnedLogSources } from "./pinnedSources";
-import { RunChips } from "./RunChips";
-import { RunFailureTaskAction } from "./RunFailureTaskAction";
+import { RunDetailHeader } from "./RunDetailHeader";
 import { RunList, type RunSelection } from "./RunList";
+import { RunSuggestions } from "./RunSuggestions";
 import s from "./RunsPage.module.css";
-import { failedRun, resultLabel, runStateLabel } from "./runPresentation";
 import { SystemOverview } from "./SystemOverview";
 import { type RunsSearch, runsSearch } from "./search";
 import { useRunActions } from "./useRunActions";
 export function RunsPage() {
   const search = runsSearch(useSearch({ strict: false }));
+  const navigate = useNavigate();
   const currentProject = useCurrentProject((state) => state.id);
   const navigationKey = useRouterState({
     select: (state) => `${state.location.state.__TSR_key}:${state.location.state.runActivation ?? ""}`,
@@ -40,12 +38,21 @@ export function RunsPage() {
       <ObservationNavigation view={search.view} />
       <div className={s.view}>
         {search.view ? (
-          <SystemOverview key={`${search.view}:${projectId}`} view={search.view} projectId={projectId} />
+          <SystemOverview
+            key={`${search.view}:${projectId}`}
+            view={search.view}
+            projectId={projectId}
+            onOpenRun={(targetProjectId, runId) =>
+              void navigate({ to: "/runs", search: { projectId: targetProjectId, runId } })
+            }
+          />
         ) : projectId ? (
           <ProjectRuns
             key={`${projectId}:${navigationKey}`}
             projectId={projectId}
             target={search.projectId === projectId ? search : undefined}
+            onOpenCode={(key, location) => void navigate({ to: "/source", search: { ...key, ...location } })}
+            onOpenAgent={(agentId) => void navigate({ to: "/agents", search: { id: agentId, view: "list" } })}
           />
         ) : (
           <NoProjectState body="실행은 현재 프로젝트의 작업·서비스·예약을 보여 줍니다." />
@@ -58,7 +65,17 @@ function targetSelection(target?: RunsSearch): RunSelection | undefined {
   if (target?.runId) return { definitionId: "", runId: target.runId };
   return target?.task ? { definitionId: target.task } : undefined;
 }
-export function ProjectRuns({ projectId, target }: { projectId: string; target?: RunsSearch }) {
+export function ProjectRuns({
+  projectId,
+  target,
+  onOpenCode,
+  onOpenAgent,
+}: {
+  projectId: string;
+  target?: RunsSearch;
+  onOpenCode?: OpenCodeLocation;
+  onOpenAgent?: (agentId: string) => void;
+}) {
   const client = useRpc();
   const list = useRpcQuery("runtime.list", { projectId, cursor: null });
   const containers = useRpcQuery("runtime.containers", {}, { refetchInterval: 5000 });
@@ -71,7 +88,8 @@ export function ProjectRuns({ projectId, target }: { projectId: string; target?:
   }, [targetRunId, targetTask]);
   const [editor, setEditor] = useState<{ definition?: Definition; suggestion?: Suggestion }>();
   const [detect, setDetect] = useState(false);
-  const [externalEditor, setExternalEditor] = useState<"vscode" | "cursor">("vscode");
+  const [externalEditor, setExternalEditor] = useState<LogEditorTarget>(onOpenCode ? "devbox" : "vscode");
+  const openLocation = useLogLocationOpener(client, projectId, externalEditor, onOpenCode);
   const suggestions = useRpcQuery("runtime.detect", { projectId }, { enabled: detect });
   const definition =
     selection && "definitionId" in selection
@@ -87,7 +105,12 @@ export function ProjectRuns({ projectId, target }: { projectId: string; target?:
     ["runtime.get"],
     ["runtime.schedules", { projectId }],
   ]);
-  const actions = useRunActions(projectId, (run) => setSelection({ definitionId: run.defId, runId: run.id }));
+  const actions = useRunActions(projectId, (run) => setSelection({ definitionId: run.defId, runId: run.id }), {
+    definitions: list.data?.defs,
+    shadowed: list.data?.shadowed,
+    onDeleted: (deletedId) =>
+      setSelection((cur) => (cur && "definitionId" in cur && cur.definitionId === deletedId ? undefined : cur)),
+  });
   useEffect(() => {
     if (!selection && list.data?.defs[0]) setSelection({ definitionId: list.data.defs[0].def.id });
   }, [selection, list.data]);
@@ -166,29 +189,14 @@ export function ProjectRuns({ projectId, target }: { projectId: string; target?:
               </Banner>
             )}
             {detect && (
-              <section className={s.suggestions} aria-label="자동 감지 제안">
-                <div className={s.toolbar}>
-                  <h3>자동 감지 제안</h3>
-                  <Button size="sm" onClick={() => setDetect(false)}>
-                    닫기
-                  </Button>
-                </div>
-                {suggestions.isError && (
-                  <ProjectError error={suggestions.error} retry={() => void suggestions.refetch()} />
-                )}
-                {suggestions.isPending && <p role="status">제안 확인 중…</p>}
-                {suggestions.data?.length === 0 && <p>추가할 제안이 없습니다.</p>}
-                {suggestions.data?.map((item) => (
-                  <div className={s.suggestion} key={`${item.from}:${item.id}`}>
-                    <strong>{item.id}</strong>
-                    <span>{item.from}</span>
-                    <code>{visibleTrustText(item.command)}</code>
-                    <Button size="sm" onClick={() => setEditor({ suggestion: item })}>
-                      명령 확인 후 추가
-                    </Button>
-                  </div>
-                ))}
-              </section>
+              <RunSuggestions
+                items={suggestions.data}
+                isPending={suggestions.isPending}
+                error={suggestions.isError ? suggestions.error : null}
+                onRetry={() => void suggestions.refetch()}
+                onPick={(suggestion) => setEditor({ suggestion })}
+                onClose={() => setDetect(false)}
+              />
             )}
             {!list.data && !list.isError ? (
               <p role="status">실행 불러오는 중…</p>
@@ -206,6 +214,7 @@ export function ProjectRuns({ projectId, target }: { projectId: string; target?:
                 onAction={actions.action}
                 onStopOrphan={actions.stopOrphan}
                 onEdit={(definition) => setEditor({ definition })}
+                onDelete={actions.requestDelete}
                 onContainerAction={actions.containerAction}
               />
             )}
@@ -214,58 +223,19 @@ export function ProjectRuns({ projectId, target }: { projectId: string; target?:
       >
         <div className={s.page}>
           {actions.feedback}
-          <header className={s.detailHeader}>
-            <h2>{definition?.def.id ?? run?.defId ?? container?.name ?? "실행 로그"}</h2>
-            {run && (
-              <div className={s.metadata}>
-                <span>상태 {runStateLabel[run.state]}</span>
-                <span>
-                  실행 ID <code>{run.id}</code>
-                </span>
-                <span>PID {run.pid ?? "—"}</span>
-                <span>재시작 {run.restarts}회</span>
-                <span>{resultLabel(run)}</span>
-              </div>
-            )}
-            {/* Outside the run's blocks: it stays mounted while a picked run loads, so the select keeps focus. */}
-            {defId && runId && (
-              <PastRunPicker
-                projectId={projectId}
-                defId={defId}
-                value={runId}
-                shown={run}
-                onPick={(id) => setSelection({ definitionId: defId, runId: id })}
-              />
-            )}
-            {run && (
-              <>
-                {failedRun(run) && <RunFailureTaskAction key={`fix-${run.id}`} run={run} />}
-                <RunChips key={run.id} run={run} />
-                {run.windows && (
-                  <Banner tone="info">
-                    {run.windows.notice}
-                    <br />
-                    실행 폴더: {run.windows.directory}
-                  </Banner>
-                )}
-              </>
-            )}
-            {definition?.def.kind === "schedule" && (
-              <p>
-                예약 {definition.def.cron} · {definition.def.tz ?? "현지 시간"} · 작업 {definition.def.task}
-              </p>
-            )}
-            <label className={s.editorChoice}>
-              파일 위치 열기{" "}
-              <select
-                value={externalEditor}
-                onChange={(event) => setExternalEditor(event.target.value as "vscode" | "cursor")}
-              >
-                <option value="vscode">VS Code</option>
-                <option value="cursor">Cursor</option>
-              </select>
-            </label>
-          </header>
+          <RunDetailHeader
+            projectId={projectId}
+            definition={definition}
+            defId={defId}
+            runId={runId}
+            run={run}
+            container={container}
+            externalEditor={externalEditor}
+            hasCodeEditor={Boolean(onOpenCode)}
+            onPickRun={(pickedDefId, id) => setSelection({ definitionId: pickedDefId, runId: id })}
+            onEditorChange={setExternalEditor}
+            onOpenAgent={onOpenAgent}
+          />
           {detail.isError && <ProjectError error={detail.error} retry={() => void detail.refetch()} />}
           {sources.length ? (
             <LogView
@@ -273,7 +243,7 @@ export function ProjectRuns({ projectId, target }: { projectId: string; target?:
               sources={sources}
               projectId={projectId}
               onPinSources={(sources) => usePinnedLogSources.getState().set(projectId, sources)}
-              onOpenLocation={(location) => openFileLocation(client, projectId, location, externalEditor)}
+              onOpenLocation={openLocation}
             />
           ) : (
             <EmptyState title="실행할 작업을 선택하세요" body="작업을 시작하면 로그와 종료 결과가 여기에 나타납니다." />

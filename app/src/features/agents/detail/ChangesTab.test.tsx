@@ -1,9 +1,12 @@
+import { invoke } from "@tauri-apps/api/core";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
 import { ChangesTab } from "./ChangesTab";
 import { useDrafts } from "./drafts";
 import { useSeen } from "./seen";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 
 const changes = {
   base: "main",
@@ -79,4 +82,42 @@ test("closed historical patches keep citations read-only and never use live Git 
   expect(screen.queryByRole("button", { name: /스테이징|커밋|버리기/ })).toBeNull();
   expect(wire.requests("git.diff")).toHaveLength(0);
   expect(wire.requests("git.status")).toHaveLength(0);
+});
+
+test("tauri worktree changes offer VS Code open button only for non-deleted safe paths", async () => {
+  vi.mocked(invoke).mockClear();
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
+  try {
+    const wire = new ProjectWire();
+    render(
+      <RpcProvider client={wire.client}>
+        <ChangesTab agentId="a" worktreePath="/home/user/wt-1" />
+      </RpcProvider>,
+    );
+    await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
+    await act(async () =>
+      wire.reply("agents.changes", {
+        ...changes,
+        files: [
+          { path: "src/app.ts", oldPath: null, status: "modified", added: 1, removed: 0 },
+          { path: "gone.ts", oldPath: null, status: "deleted", added: 0, removed: 2 },
+          { path: "../escape.ts", oldPath: null, status: "modified", added: 1, removed: 0 },
+        ],
+      }),
+    );
+    const openBtn = await screen.findByRole("button", { name: "VS Code로 파일 열기" });
+    fireEvent.click(openBtn);
+    expect(invoke).toHaveBeenCalledWith("open_file_location", {
+      editor: "vscode",
+      path: "/home/user/wt-1/src/app.ts",
+      line: 1,
+      column: 1,
+    });
+    fireEvent.click(screen.getByRole("button", { name: /D gone.ts/ }));
+    expect(screen.queryByRole("button", { name: "VS Code로 파일 열기" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /M \.\.\/escape\.ts/ }));
+    expect(screen.queryByRole("button", { name: "VS Code로 파일 열기" })).toBeNull();
+  } finally {
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  }
 });

@@ -93,12 +93,20 @@ fn tool_exit_is_recorded_independently_of_user_review_state() {
 fn output_attention_has_provenance_and_hook_promotes_same_state() {
     let mut t = task();
     t.state = AgentState::Running;
-    assert!(apply_event(&mut t, &AgentEvent::OutputWaiting, 1));
+    assert!(apply_event(
+        &mut t,
+        &AgentEvent::OutputWaiting { reason: None },
+        1
+    ));
     assert_eq!(t.attention.as_ref().expect("owned fixture").kind, "output");
     let message = t.attention.as_ref().expect("owned fixture").message.clone();
     assert!(apply_event(&mut t, &AgentEvent::NeedsInput { message }, 2));
     assert_eq!(t.attention.as_ref().expect("owned fixture").kind, "input");
-    assert!(!apply_event(&mut t, &AgentEvent::OutputWaiting, 3));
+    assert!(!apply_event(
+        &mut t,
+        &AgentEvent::OutputWaiting { reason: None },
+        3
+    ));
     assert_eq!(t.state, AgentState::Waiting);
     // Output observation never sees hook attention (`watch::eligible`); a hook
     // resumption such as Claude's PostToolUse ends the wait.
@@ -111,13 +119,21 @@ fn dismissing_an_idle_dialog_keeps_legacy_tasks_without_an_idle_notice() {
     let mut t = task();
     t.state = AgentState::Idle;
     t.attention = None;
-    assert!(apply_event(&mut t, &AgentEvent::OutputWaiting, 10));
+    assert!(apply_event(
+        &mut t,
+        &AgentEvent::OutputWaiting { reason: None },
+        10
+    ));
     assert!(apply_event(&mut t, &AgentEvent::IdleDialogDismissed, 12));
     assert_eq!(t.state, AgentState::Idle);
     assert!(t.attention.is_none());
 
     t.state = AgentState::Running;
-    assert!(apply_event(&mut t, &AgentEvent::OutputWaiting, 14));
+    assert!(apply_event(
+        &mut t,
+        &AgentEvent::OutputWaiting { reason: None },
+        14
+    ));
     assert!(!apply_event(&mut t, &AgentEvent::IdleDialogDismissed, 16));
     assert!(apply_event(&mut t, &AgentEvent::OutputResumed, 18));
     assert_eq!(t.state, AgentState::Running);

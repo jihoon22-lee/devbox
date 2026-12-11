@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { RpcError } from "../../rpc/client";
 import type { Run } from "../../rpc/gen/rpc";
-import { messageText } from "../../rpc/messages";
+import { localizedError, messageText } from "../../rpc/messages";
 import { useRpc } from "../../rpc/RpcProvider";
-import { Button } from "../../ui";
+import { Button, Menu } from "../../ui";
+import { useAgentSummary } from "../agents/AgentData";
+import { useDrafts } from "../agents/detail/drafts";
 import { readFailureLogs } from "../agents/detail/failureLogs";
 import { useAgentsUi } from "../agents/ui";
 import s from "./RunsPage.module.css";
@@ -21,15 +23,15 @@ function reason(error: unknown) {
   )
     return "실행 로그를 제한 시간 안에 읽지 못했습니다. 다시 시도해 주세요.";
   if (error instanceof RpcError) return messageText(error.code, error.detail, error.diagnosticId);
-  return error instanceof Error ? error.message : "실행 로그를 읽지 못했습니다.";
+  return localizedError(error, "실행 로그를 읽지 못했습니다.");
 }
 /**
  * [에이전트로 고치기]: opens the new task form with the failed run's summary and log tail. Nothing starts until [시작].
- * The page keys this by run id and shows it only while the run is failed, so either change unmounts it and drops a
- * read still on its way.
+ * Also lets the user append the masked failure log as a draft on an open agent task in the same project (never auto-sent).
  */
-export function RunFailureTaskAction({ run }: { run: Run }) {
+export function RunFailureTaskAction({ run, onOpenAgent }: { run: Run; onOpenAgent?: (agentId: string) => void }) {
   const client = useRpc();
+  const agents = useAgentSummary();
   const reading = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -41,7 +43,10 @@ export function RunFailureTaskAction({ run }: { run: Run }) {
     },
     [],
   );
-  const draft = async () => {
+  const openTasks = (agents?.tasks ?? []).filter((task) => task.projectId === run.projectId && task.state !== "closed");
+  const titleCounts = new Map<string, number>();
+  for (const task of openTasks) titleCounts.set(task.title, (titleCounts.get(task.title) ?? 0) + 1);
+  const readDraft = async (deliver: (prompt: string) => void) => {
     if (reading.current) return;
     const controller = new AbortController();
     reading.current = controller;
@@ -52,9 +57,7 @@ export function RunFailureTaskAction({ run }: { run: Run }) {
       // The guard against a late reply is the page's per-run key plus the abort on unmount: a cancel only asks the
       // daemon to stop, so the read of a run no longer shown can still complete here.
       if (controller.signal.aborted) return;
-      useAgentsUi
-        .getState()
-        .setCreating(true, { title: `Fix failed run ${run.defId}`, projectId: run.projectId, prompt });
+      deliver(prompt);
     } catch (error) {
       if (!controller.signal.aborted) setProblem(reason(error));
     } finally {
@@ -64,11 +67,35 @@ export function RunFailureTaskAction({ run }: { run: Run }) {
       }
     }
   };
+  const draftNew = () =>
+    readDraft((prompt) =>
+      useAgentsUi
+        .getState()
+        .setCreating(true, { title: `Fix failed run ${run.defId}`, projectId: run.projectId, prompt }),
+    );
+  const appendToTask = (agentId: string) =>
+    readDraft((prompt) => {
+      useDrafts.getState().append(agentId, prompt);
+      onOpenAgent?.(agentId);
+    });
   return (
     <div className={s.actions}>
-      <Button size="sm" disabled={busy} onClick={() => void draft()}>
+      <Button size="sm" disabled={busy} onClick={() => void draftNew()}>
         에이전트로 고치기
       </Button>
+      {openTasks.length > 0 && (
+        <Menu
+          trigger={
+            <Button size="sm" disabled={busy}>
+              진행 중 작업에 초안 붙이기 ▾
+            </Button>
+          }
+          items={openTasks.map((task) => ({
+            label: (titleCounts.get(task.title) ?? 0) > 1 ? `${task.title} · ${task.id.slice(0, 6)}` : task.title,
+            onSelect: () => void appendToTask(task.id),
+          }))}
+        />
+      )}
       {problem && <span role="alert">{problem}</span>}
     </div>
   );

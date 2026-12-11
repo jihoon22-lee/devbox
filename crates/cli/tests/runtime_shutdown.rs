@@ -64,6 +64,7 @@ impl Fixture {
     async fn runs(&self, client: &Client) -> Vec<Run> {
         bounded(client.call::<RuntimeRuns>(&RunsQuery {
             project_id: Some(self.project.clone()),
+            agent_id: None,
             limit: 100,
         }))
         .await

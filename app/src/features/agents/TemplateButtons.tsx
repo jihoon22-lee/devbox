@@ -48,10 +48,12 @@ export function TemplateButtons({
           </Button>
         ))}
       </div>
-      {templates.length > 0 && (
+      {templates.length > 0 ? (
         <p className={s.muted}>
           브랜치 이름을 직접 고치지 않으면 템플릿의 예상 브랜치는 이름이 겹칠 때 바뀔 수 있습니다.
         </p>
+      ) : (
+        <p className={s.muted}>프로젝트의 .devbox/prompts/*.md에 지시문 템플릿을 두면 여기에 버튼으로 나타납니다.</p>
       )}
     </>
   );

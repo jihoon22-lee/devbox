@@ -220,9 +220,14 @@ impl AgentsService {
                 let changes = self.changes(&id).await?;
                 let changed_files = u32::try_from(changes.files.len())
                     .map_err(|_| Fail::Internal("changed file count overflow".into()))?;
+                let (added, removed) = changes.files.iter().fold((0u32, 0u32), |(a, r), f| {
+                    (a.saturating_add(f.added), r.saturating_add(f.removed))
+                });
                 Ok(AgentGitStat {
                     id: id.clone(),
                     changed_files,
+                    added,
+                    removed,
                     ahead: changes.ahead,
                     behind: changes.behind,
                 })

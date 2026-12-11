@@ -9,18 +9,29 @@ import { Banner, ConfirmDialog, useToasts } from "../../ui";
 import { isProjectTrustError, useProjectTrust } from "../projects/useProjectTrust";
 import { requestRunStopUndo } from "./RunStopUndo";
 import { liveRun } from "./runPresentation";
-export function useRunActions(projectId: string, onRun: (run: Run) => void) {
+export function useRunActions(
+  projectId: string,
+  onRun: (run: Run) => void,
+  options?: {
+    definitions?: Definition[];
+    shadowed?: Definition[];
+    onDeleted?: (id: string) => void;
+  },
+) {
   const qc = useQueryClient();
   const { client, generation } = useRpcSession();
   const start = useRpcMutation("runtime.start"),
     stop = useRpcMutation("runtime.stop"),
-    restart = useRpcMutation("runtime.restart");
+    restart = useRpcMutation("runtime.restart"),
+    undefine = useRpcMutation("runtime.undefine");
   const container = useRpcMutation("runtime.container_action");
   const trust = useProjectTrust(`runs:${projectId}`);
   const [error, setError] = useState<RpcError>();
+  const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const active = useRef(false);
   const [confirm, setConfirm] = useState<Run>();
+  const [deleting, setDeleting] = useState<Definition>();
   const refresh = (runId?: string) =>
     Promise.all([
       qc.invalidateQueries({ queryKey: ["runtime.list", { projectId, cursor: null }] }),
@@ -43,6 +54,7 @@ export function useRunActions(projectId: string, onRun: (run: Run) => void) {
     active.current = true;
     setBusy(true);
     setError(undefined);
+    setNotice(undefined);
     try {
       await operation();
     } catch (failure) {
@@ -88,6 +100,47 @@ export function useRunActions(projectId: string, onRun: (run: Run) => void) {
         }
       });
   };
+  const requestDelete = (definition: Definition, run?: Run) => {
+    if (definition.def.kind === "service" && liveRun(run)) {
+      setNotice("실행 중인 서비스는 먼저 중지한 뒤 삭제해 주세요.");
+      return;
+    }
+    setNotice(undefined);
+    setDeleting(definition);
+  };
+  const deleteDefinition = (definition: Definition) =>
+    perform(async () => {
+      try {
+        await undefine.mutateAsync({ projectId, id: definition.def.id, expected: definition });
+      } catch (error) {
+        if (
+          error instanceof RpcError &&
+          (error.code === "runtime.definition_changed" || error.code === "projects.trust_preview_stale")
+        ) {
+          await refresh();
+        }
+        throw error;
+      }
+      await refresh();
+      options?.onDeleted?.(definition.def.id);
+      useToasts.getState().push({ tone: "info", title: `${definition.def.id} 정의 삭제됨` });
+    });
+  const deleteBody = (definition: Definition) => {
+    const id = definition.def.id;
+    const sourceText =
+      definition.source === "projectFile"
+        ? `.devbox/devbox.toml에서 ${id} 정의를 삭제합니다.`
+        : `이 PC 저장소에서 ${id} 정의를 삭제합니다.`;
+    const dependents = (options?.definitions ?? [])
+      .filter((row) => (row.def.kind === "schedule" ? row.def.task === id : row.def.dependsOn.includes(id)))
+      .map((row) => row.def.id);
+    const hasShadowed = (options?.shadowed ?? []).some((row) => row.def.id === id);
+    const parts = [sourceText];
+    if (dependents.length > 0) parts.push(`참조 중인 항목: ${dependents.join(", ")}.`);
+    if (hasShadowed) parts.push("삭제하면 가려져 있던 이 PC 정의가 다시 적용됩니다.");
+    parts.push("기존 실행 로그와 이미 실행 중인 프로세스는 유지됩니다.");
+    return parts.join(" ");
+  };
   const containerAction = (kind: "start" | "stop" | "restart", row: ContainerInfo) =>
     void perform(async () => {
       if (kind === "stop" && row.state !== "running") return;
@@ -111,11 +164,13 @@ export function useRunActions(projectId: string, onRun: (run: Run) => void) {
     action,
     // Undo restarts from the definition, so a run whose definition is gone has none.
     stopOrphan: (run: Run) => void stopRun(run, false),
+    requestDelete,
     containerAction,
     busy: busy || trust.pending,
     feedback: (
       <>
         {error && <Banner tone="danger">{messageText(error.code, error.detail, error.diagnosticId)}</Banner>}
+        {notice && <Banner tone="warn">{notice}</Banner>}
         {trust.notice && <Banner tone="warn">{trust.notice}</Banner>}
         {trust.dialog}
         {confirm && (
@@ -129,6 +184,20 @@ export function useRunActions(projectId: string, onRun: (run: Run) => void) {
               const run = confirm;
               setConfirm(undefined);
               void stopRun(run);
+            }}
+          />
+        )}
+        {deleting && (
+          <ConfirmDialog
+            open
+            title={`${deleting.def.kind === "service" ? "서비스" : deleting.def.kind === "schedule" ? "예약" : "작업"} 정의 삭제`}
+            body={deleteBody(deleting)}
+            confirmLabel="삭제"
+            onCancel={() => setDeleting(undefined)}
+            onConfirm={() => {
+              const target = deleting;
+              setDeleting(undefined);
+              void deleteDefinition(target);
             }}
           />
         )}

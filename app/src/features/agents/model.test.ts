@@ -1,17 +1,20 @@
 import {
   attentionCount,
   branchNameProblem,
+  DEFAULT_AGENT_FILTER,
   failureLabel,
   fillTemplate,
+  filterTasks,
   groupByUrgency,
   hookMissing,
+  isAgentFilterActive,
   nextWaiting,
   previewBranch,
   titleSlug,
 } from "./model";
 import { profiles, task } from "./test-fixtures";
 
-test("urgency sorts waiting oldest first, others newest and excludes closed after 24 hours", () => {
+test("urgency sorts waiting ahead of idle (oldest first), others newest and excludes closed after 24 hours", () => {
   const now = 100 * 3600_000;
   const groups = groupByUrgency(
     [
@@ -28,17 +31,42 @@ test("urgency sorts waiting oldest first, others newest and excludes closed afte
     now,
   );
   expect(groups.map((g) => [g.key, g.items.map((t) => t.id)])).toEqual([
-    ["attention", ["i", "w"]],
+    ["attention", ["w", "i"]],
     ["failed", ["f"]],
     ["review", ["v"]],
     ["running", ["r2", "r"]],
     ["preparing", ["p"]],
     ["closed", ["c"]],
   ]);
-  expect(nextWaiting(groups)).toBe("i");
-  expect(nextWaiting(groups, "i")).toBe("w");
+  expect(nextWaiting(groups)).toBe("w");
   expect(nextWaiting(groups, "w")).toBe("i");
+  expect(nextWaiting(groups, "i")).toBe("w");
   expect(nextWaiting(groupByUrgency([task("r", "running", 1)], now))).toBeUndefined();
+});
+
+test("filterTasks filters by project, profile, and state buckets", () => {
+  const items = [
+    { ...task("a1", "waiting"), projectId: "a", profile: "claude" },
+    { ...task("a2", "idle"), projectId: "a", profile: "codex" },
+    { ...task("b1", "preparing"), projectId: "b", profile: "claude" },
+    { ...task("b2", "review"), projectId: "b", profile: "codex" },
+    { ...task("b3", "failed"), projectId: "b", profile: "claude" },
+    { ...task("b4", "closed"), projectId: "b", profile: "claude" },
+  ];
+  expect(isAgentFilterActive(DEFAULT_AGENT_FILTER, "a")).toBe(false);
+  expect(isAgentFilterActive({ ...DEFAULT_AGENT_FILTER, currentProjectOnly: true }, null)).toBe(false);
+  expect(isAgentFilterActive({ ...DEFAULT_AGENT_FILTER, currentProjectOnly: true }, "a")).toBe(true);
+  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, currentProjectOnly: true }, "a").map((t) => t.id)).toEqual([
+    "a1",
+    "a2",
+  ]);
+  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, profile: "codex" }, "a").map((t) => t.id)).toEqual(["a2", "b2"]);
+  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "attention" }, "a").map((t) => t.id)).toEqual([
+    "a1",
+    "a2",
+  ]);
+  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "running" }, "a").map((t) => t.id)).toEqual(["b1"]);
+  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "failed" }, "a").map((t) => t.id)).toEqual(["b3"]);
 });
 
 test("counts attention and detects missing hooks of every hooked profile after 90 seconds", () => {

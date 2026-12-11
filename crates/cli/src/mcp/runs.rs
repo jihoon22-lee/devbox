@@ -53,6 +53,8 @@ struct Project {
 struct Task {
     project_id: String,
     id: String,
+    #[serde(default)]
+    worktree: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -82,6 +84,7 @@ impl Server {
                 match self
                     .rpc::<RuntimeRuns>(&RunsQuery {
                         project_id: args.project_id,
+                        agent_id: None,
                         limit: 100,
                     })
                     .await
@@ -115,7 +118,7 @@ impl Server {
                     .rpc::<RuntimeStart>(&StartRun {
                         project_id: args.project_id,
                         id: args.id,
-                        worktree: None,
+                        worktree: args.worktree,
                     })
                     .await
                 {

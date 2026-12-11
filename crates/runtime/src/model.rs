@@ -68,6 +68,9 @@ pub struct DefineResult {
 pub struct UndefineRun {
     pub project_id: String,
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected: Option<Definition>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -79,6 +82,7 @@ pub struct RuntimeChange {
 
 domain_error! {
     pub enum RuntimeError {
+        DefinitionChanged = "runtime.definition_changed",
         DefInvalid { id: String, reason: String } = "runtime.def_invalid",
         ProjectNotFound { id: String } = "runtime.project_not_found",
         ProjectTrustRequired { id: String } = "projects.trust_required",

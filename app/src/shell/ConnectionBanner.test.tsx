@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { registerSettingsNavigation, useSettingsUi } from "../features/settings/open";
 import { RpcClient, type Transport, type TransportState } from "../rpc/client";
 import { jsonFrame } from "../rpc/frame";
 import { RpcProvider } from "../rpc/RpcProvider";
@@ -189,4 +190,31 @@ test("same-batch Welcome and late pre-Welcome retry rejection never carry refuse
   silent(bridge, 4);
   expect(retry()).toBeEnabled();
   expect(screen.getByRole("status")).not.toHaveTextContent("다시 시도하지 못했습니다");
+});
+
+test("versionMismatch offers diagnostics button in Tauri and hides it outside Tauri", () => {
+  const nav = vi.fn();
+  const unreg = registerSettingsNavigation(nav);
+  useSettingsUi.setState({ tab: "general" });
+  try {
+    const { bridge } = connect();
+    act(() => {
+      for (const cb of bridge.frames) cb(jsonFrame({ type: "welcome", protocol: 1, version: "9.9.9", daemonId: "d" }));
+    });
+    const btn = screen.getByRole("button", { name: "WSL 설치 관리 열기" });
+    fireEvent.click(btn);
+    expect(useSettingsUi.getState().tab).toBe("diagnostics");
+    expect(nav).toHaveBeenCalledOnce();
+    expect(document.body).not.toHaveTextContent("데몬");
+    cleanup();
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+    const nonTauri = connect();
+    act(() => {
+      for (const cb of nonTauri.bridge.frames)
+        cb(jsonFrame({ type: "welcome", protocol: 1, version: "9.9.9", daemonId: "d" }));
+    });
+    expect(screen.queryByRole("button", { name: "WSL 설치 관리 열기" })).toBeNull();
+  } finally {
+    unreg();
+  }
 });

@@ -20,6 +20,7 @@ vi.mock("../terminal/TerminalView", () => ({
   },
 }));
 beforeEach(() => {
+  useAgentsUi.getState().resetFilter();
   terminal.mockClear();
   vi.stubGlobal(
     "ResizeObserver",
@@ -215,4 +216,27 @@ test.each([
   expect(within(tile).getByText(`app · ${tool}`, { exact: true })).toBeInTheDocument();
   // The tile keeps its name; a screen reader gets the state, project and tool as its description.
   expect(tile).toHaveAccessibleDescription(`실행 중 app · ${tool}`);
+});
+
+test("grid displays compact git stats and filters open tasks", async () => {
+  const stats = new Map([["a", { id: "a", changedFiles: 1, added: 12, removed: 3, ahead: 2, behind: 0 }]]);
+  render(
+    <AgentGrid
+      tasks={[
+        { ...task("a", "waiting"), profile: "claude" },
+        { ...task("b", "running"), profile: "codex" },
+      ]}
+      stats={stats}
+      onOpen={() => {}}
+    />,
+  );
+  const tileA = screen.getByRole("button", { name: "작업 a 터미널 미리보기" });
+  expect(within(tileA).getByText(/커밋 2 · \+12 −3/)).toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText("도구 필터"), "codex");
+  expect(screen.queryByRole("button", { name: "작업 a 터미널 미리보기" })).toBeNull();
+  expect(screen.getByRole("button", { name: "작업 b 터미널 미리보기" })).toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText("상태 필터"), "failed");
+  expect(screen.getByText("조건에 맞는 에이전트 작업이 없습니다")).toBeInTheDocument();
+  await userEvent.click(screen.getAllByRole("button", { name: "필터 초기화" })[0]!);
+  expect(screen.getByRole("button", { name: "작업 a 터미널 미리보기" })).toBeInTheDocument();
 });

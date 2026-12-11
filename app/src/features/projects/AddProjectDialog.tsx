@@ -25,7 +25,8 @@ function AddProjectContent({ onOpenChange, onAdded }: Pick<Props, "onOpenChange"
   const qc = useQueryClient();
   const locked = useRef(false);
   const [path, setPath] = useState("");
-  const success = (project: { id: string; gitWarnings?: { key: string }[] }) => {
+  const [addedPaths, setAddedPaths] = useState<string[]>([]);
+  const notifyAdded = (project: { id: string; gitWarnings?: { key: string }[] }) => {
     if (project.gitWarnings?.length) {
       useToasts.getState().push({
         tone: "warn",
@@ -38,22 +39,45 @@ function AddProjectContent({ onOpenChange, onAdded }: Pick<Props, "onOpenChange"
     // Successful registration never becomes a retryable mutation due to refresh failure.
     void qc.invalidateQueries({ queryKey: ["projects.list"] });
     void qc.invalidateQueries({ queryKey: ["projects.scan"] });
-    onOpenChange(false);
   };
   const settled = () => {
     locked.current = false;
   };
-  const submit = (value: string) => {
-    if (locked.current || !value.trim()) return;
+  const submit = (value: string, keepOpen = false) => {
+    const trimmed = value.trim();
+    if (locked.current || !trimmed) return;
     locked.current = true;
-    add.mutate({ path: value.trim() }, { onSuccess: success, onSettled: settled });
+    add.mutate(
+      { path: trimmed },
+      {
+        onSuccess: (project) => {
+          notifyAdded(project);
+          if (keepOpen && !onAdded) {
+            setAddedPaths((previous) => (previous.includes(trimmed) ? previous : [...previous, trimmed]));
+          } else {
+            onOpenChange(false);
+          }
+        },
+        onSettled: settled,
+      },
+    );
   };
   const submitClone = (url: string, dir: string) => {
     if (locked.current) return;
     locked.current = true;
-    clone.mutate({ url, dir }, { onSuccess: success, onSettled: settled });
+    clone.mutate(
+      { url, dir },
+      {
+        onSuccess: (project) => {
+          notifyAdded(project);
+          onOpenChange(false);
+        },
+        onSettled: settled,
+      },
+    );
   };
-  const candidates = scan.data?.candidates.filter((candidate) => !candidate.registered) ?? [];
+  const candidates =
+    scan.data?.candidates.filter((candidate) => !candidate.registered || addedPaths.includes(candidate.path)) ?? [];
   return (
     <Dialog
       open
@@ -93,22 +117,25 @@ function AddProjectContent({ onOpenChange, onAdded }: Pick<Props, "onOpenChange"
           {scan.error && <ProjectError error={scan.error} retry={() => void scan.refetch()} />}
           {scan.isSuccess && candidates.length === 0 && <p>추가할 폴더가 없습니다. 경로를 직접 입력하세요.</p>}
           <ul className={s.list}>
-            {candidates.map((candidate) => (
-              <li key={candidate.path}>
-                <Button
-                  variant="ghost"
-                  className={s.candidate}
-                  disabled={pending}
-                  onClick={() => submit(candidate.path)}
-                >
-                  <span>
-                    {candidate.name}
-                    <small className={s.path}>{candidate.path}</small>
-                  </span>
-                  <span>{candidate.isGit ? "Git" : ""}</span>
-                </Button>
-              </li>
-            ))}
+            {candidates.map((candidate) => {
+              const isAdded = addedPaths.includes(candidate.path);
+              return (
+                <li key={candidate.path}>
+                  <Button
+                    variant="ghost"
+                    className={s.candidate}
+                    disabled={pending || isAdded}
+                    onClick={() => submit(candidate.path, true)}
+                  >
+                    <span>
+                      {candidate.name}
+                      <small className={s.path}>{candidate.path}</small>
+                    </span>
+                    <span>{isAdded ? "추가됨" : candidate.isGit ? "Git" : ""}</span>
+                  </Button>
+                </li>
+              );
+            })}
           </ul>
           <form
             className={s.form}
@@ -132,6 +159,11 @@ function AddProjectContent({ onOpenChange, onAdded }: Pick<Props, "onOpenChange"
               {add.isPending ? "추가 중…" : "추가"}
             </Button>
           </form>
+          <div className={s.dialogFooter}>
+            <Button disabled={pending} onClick={() => onOpenChange(false)}>
+              닫기
+            </Button>
+          </div>
         </>
       )}
     </Dialog>

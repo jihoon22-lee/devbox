@@ -113,17 +113,22 @@ const unread = (items: Notice[]) => items.filter((item) => !item.read).length;
 interface Store {
   items: Notice[];
   unread: number;
+  idleSnoozeUntilMs: number;
   push: (notice: NoticeInput) => void;
   pushOnce: (notice: NoticeInput) => boolean;
   markRead: (key: string) => void;
+  markReadIfUnchanged: (key: string, beforeOrAtMs: number) => void;
   markAllRead: () => void;
   clear: () => void;
+  snoozeIdle: (durationMs: number) => void;
+  clearIdleSnooze: () => void;
 }
 export const useNotifications = create<Store>()(
   persist(
     (set, get) => ({
       items: [],
       unread: 0,
+      idleSnoozeUntilMs: 0,
       push: (notice) => {
         const items = notices([
           { ...notice, atMs: Date.now(), read: false },
@@ -142,8 +147,16 @@ export const useNotifications = create<Store>()(
         const items = latestItems(get().items).map((item) => (item.key === key ? { ...item, read: true } : item));
         set({ items, unread: unread(items) });
       },
+      markReadIfUnchanged: (key, beforeOrAtMs) => {
+        const items = latestItems(get().items).map((item) =>
+          item.key === key && item.atMs <= beforeOrAtMs ? { ...item, read: true } : item,
+        );
+        set({ items, unread: unread(items) });
+      },
       markAllRead: () => set({ items: latestItems(get().items).map((item) => ({ ...item, read: true })), unread: 0 }),
       clear: () => set({ items: [], unread: 0 }),
+      snoozeIdle: (durationMs) => set({ idleSnoozeUntilMs: Date.now() + Math.max(0, durationMs) }),
+      clearIdleSnooze: () => set({ idleSnoozeUntilMs: 0 }),
     }),
     {
       name: storageKey,
