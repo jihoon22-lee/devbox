@@ -490,7 +490,7 @@ if ($Action -eq 'uninstall') {
   $nsis=Remove-OwnedNsisKey
   # Read-only 30 s poll (changes section 5): Uninstall\Devbox Accept belongs to the product's NSIS uninstaller,
   # whose late removal caused the S6 run-2 A6 FAIL; it is waited for, never deleted here.
-  $keys=@('HKCU:\Software\Classes\devbox-accept','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Devbox Accept',$nsisKey)
+  $keys=@('HKCU:\Software\Classes\devbox-accept','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Devbox Accept','HKCU:\Software\Classes\AppUserModelId\io.github.jihoon22lee.devbox.accept',$nsisKey)
   $waitStart=[DateTime]::UtcNow
   $deadline=$waitStart.AddSeconds(30)
   do {

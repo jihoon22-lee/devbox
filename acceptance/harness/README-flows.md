@@ -1,0 +1,338 @@
+# Acceptance evidence and recovery
+
+[Harness preparation and running a flow](README.md)
+
+## 3. W1 (라): a controller step, not a harness case
+
+W1 (라) needs interop (R-IOP). Run it with Wave 1, after Q0, and before the `fresh` flow. It needs no install.
+
+1. Under the default lock:
+
+   ```sh
+   cd $W && source ~/.cargo/env
+   python3 -B scripts/verify-resources.py -- cargo test -p devbox-cli --lib -j 2 --no-run
+   ```
+
+   Note the test binary path from the `Executable unittests src/lib.rs (...)` line.
+2. Inside the `windows-acceptance` session:
+
+   ```sh
+   env $ENVV python3 -B scripts/verify-resources.py --lock windows-acceptance -- \
+     env DEVBOX_TEST_WINDOWS_POWERSHELL=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe \
+         'DEVBOX_TEST_WINDOWS_DIR=C:\Users\<windows user>\AppData\Local\Temp' \
+     <test binary> windows_exec::probe_tests::the_holder_receipt_waits_for_an_orphan_that_outlives_the_bootstrap --ignored --exact
+   ```
+
+   If this session already holds the lock, run the same `env ... <test binary> ...` without the wrapper. A nested
+   wrapper waits, then exits 75.
+
+PASS only when that run's output shows `1 passed; 0 failed` for that test.
+
+## 4. Evidence
+
+Each run writes to `$S7/runs/<sha8>-<hex8>/` (mode 0700):
+
+| File | Content |
+|---|---|
+| `acceptance.json` | The matrix. Every selected case has a status; unselected cases are NOT_RUN. |
+| `driver-result.json` | Phases, cleanup, `retainedResources`, `prodComparison`, `acceptAbsentAfter`. |
+| `review-approval-used.json` | The approval this run used. |
+| `cases/<ID>.json`, `cases/<ID>-mcp.json`, `cases/<ID>-step.json` | Per-case evidence, the MCP pairs (redacted), and a failing step. |
+| `cases/<ID>-error.json` | The error that ended a case as FAIL: type, bounded message, exit code and redacted stderr. |
+| `cases/<ID>-stop.json` | A stop pattern that ended a block: the pattern's name, the lines that matched it (`matches`: at most 5, each with 2 lines above and below; `matchCount`) and the last 15 captured lines. All of it is redacted and cut to 400 characters a line. The case row keeps the same as `stop`. |
+| `console-windows-samples.json` | W1-F (a): the watcher's achieved interval, skipped samples, the first sample's windows and every console window that appeared later. |
+| `cases/A8.json` | A8: each phase's window and action time, the commands with the window state before and after, the idle gates (`gates`: each check and the last input times), every 100 ms sample (`samples.columns`), the child reads (`childReads`), the `docker` children (first and last seen, arguments), the bridges (`late`: found after the first sample), `mode`, `failKinds`, `notRunKind`, `bridgeShares`, `agentLate` and `final` (the state left as `left`, any repair). |
+| `fixture-cleanup.json`, `cleanup-product-steps.json` | The owned cleanup: units, the fixture root, the parents removed or kept. |
+| `ownership-owned-*.json` | The owned-resource manifest. |
+| `product-scripts.json`, `mcp-closed.json` | The bound product scripts used, and the closed MCP processes. |
+
+After a Windows flow, `teardown-wsl-worktree-orphans.json` checks for live processes of the current WSL user
+whose parent is PID 1, whose kernel start tick is newer than the run's start tick, and whose cwd has the exact
+device and inode of the acceptance checkout. A match fails teardown and records only its PID and start tick.
+The scan sends no signals. The controller can review the retained process.
+
+The driver prints `{status, evidenceDirectory, cases}` at the end.
+
+**Status rules:**
+- A FAIL in any case makes the run FAIL.
+- NOT_RUN rows carry the matrix's sentence. A partial row shows `NOT_RUN(부분: ...)`.
+- A row that sends to a tool records `sendGate`: for each send, the state and the stop check just before it, and
+  whether it was sent.
+- Case rows also keep, where they apply: `checks`, `attentionBoundSeconds`, `toolExit`, `trustFlagSet`,
+  `configSha256`, `toolBinary` and `passiveNotices` (see §"Rules the harness keeps").
+- W1-F (a) comes from one long-lived watcher (`native-observe.ps1 -Action console-watch`). It samples every
+  250 ms from before the first W1 run to the end of W1-F. Any console window that appears after the first sample
+  fails (a), whoever owns it, the user's own windows included. (a) is NOT_RUN when the largest gap is over 500 ms, a
+  sample is skipped or cut, or the watcher ends early.
+- A8 passes when V0 has at least 2 `docker` children, S1 and R1 have their first within 3 s of the action and at least
+  2 in the phase, and H1 and M1 have none after the settle, with bridge bytes per second at most 25 % of V0's. The
+  action is the moment the agent posted SC_RESTORE, or the moment the second start ended (it hands over first), both on
+  the agent's stopwatch.
+  - A shown phase without polls fails as `visible-without-polling` (frozen data). A hidden phase with polls fails as
+    `hidden-with-polling` (#678 not fixed). A window or app that went fails as `window-gone`, a second app that kept
+    running as `second-instance`. A V0 that did not poll is no reference for the hidden phases' bridge bytes.
+  - A shown phase whose children fell short is NOT_RUN instead when the reads may have missed them: `sampling-miss`
+    when its bridge bytes show the polls, `sampling-gap` when at most one child is short and the child reads left more
+    than 30 ms in the 3 s after the action.
+  - With no `docker` child at all, the bridge bytes decide alone and the reason says so. With neither signal, a gap of
+    more than 0.5 s between samples or 0.2 s between child reads, or a changed daemon, A8 is NOT_RUN; so is a command
+    whose effect did not show, and `user-active`. The row's `notRunKind` names which.
+
+## 5. If a run is interrupted
+
+- **Teardown runs in `finally`.** It handles every failure the driver can catch: the seal, the owned cleanup, the
+  prod comparison and the accept-absent proof.
+- **If the driver process itself was killed**, the next run's preflight refuses while accept residue exists. That
+  is fail-closed. Act only when teardown did not finish, and never delete anything by hand. Then (review C6):
+  1. Read that run's `ownership-owned-<token>.json`.
+     - If the run folder has no `seal-owned-resources.json` and the run reached install or setup, seal first, then
+       clean up, both under the lock (review 6, R6-M1). The driver writes that file only after its seal returns
+       (`driver.py:380-386`). `sealedPaths` alone does not show the seal, because the stage writes its own folders
+       there first. The CLI `seal` does not write the file, so seal at most once: if cleanup then refuses, stop and
+       leave the residue for the controller.
+
+       ```sh
+       cd $W && env $ENVV PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/verify-resources.py --lock windows-acceptance -- \
+         python3 -B $H/wsl-owned.py seal --ownership $S7/runs/<run>/ownership-owned-<token>.json
+       cd $W && env $ENVV PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/verify-resources.py --lock windows-acceptance -- \
+         python3 -B $H/wsl-owned.py cleanup --ownership $S7/runs/<run>/ownership-owned-<token>.json
+       ```
+
+     - If it has `sealedPaths` but no `resealed` key, and its `flow` is an upgrade flow (`wsl-upgrade` or `upgrade`,
+       or `update` once its update began: the run folder has `native-update-begin.json`), reseal first, then clean up, each under the lock (review 5, R5-M1). The run stopped between the rc.2 install and
+       its reseal, and cleanup alone refuses at a unit file or accept path that the rc.2 phase changed or created.
+       Reseal is not a second seal: it accepts a changed file only as a setup-managed unit that starts with the setup
+       marker.
+
+       ```sh
+       cd $W && env $ENVV PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/verify-resources.py --lock windows-acceptance -- \
+         python3 -B $H/wsl-owned.py reseal --ownership $S7/runs/<run>/ownership-owned-<token>.json
+       cd $W && env $ENVV PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/verify-resources.py --lock windows-acceptance -- \
+         python3 -B $H/wsl-owned.py cleanup --ownership $S7/runs/<run>/ownership-owned-<token>.json
+       ```
+
+     - Otherwise, when `sealedPaths` is present, run only the `cleanup` command. Never seal again: a second seal would
+       re-hash the files.
+     - Any refusal leaves the residue for the controller to review.
+     - **After a WSL restart (N1).** A restart empties the tmpfs `/tmp`, and the fixture root with it. The same
+       commands still work: `seal`, `reseal` and `cleanup` go on when `lstat` proves the root absent.
+       - They skip only the root's own steps: its projects with their tasks, runs and terminals, its worktrees, the
+         vault and the marker. The units' stop still ends those processes.
+       - Every other owned resource is removed by its manifest and seal rows, as before. The printed result says
+         `"fixtureRoot": "absent"`, and so does `fixture-cleanup.json`.
+       - A root that exists but is not the owned 0700 directory with the matching marker still refuses. Every other
+         action, the driver's own teardown included, still needs the root.
+  2. For a Windows flow, report the Windows residue read-only. The paths are `nativePreflight.installPath` and
+     `nativePreflight.windowsRoot` from that run's ownership manifest. The command is below this list.
+- **There is no standalone native cleanup entry point.** Removing Windows residue needs the controller's
+  decision.
+
+**After a killed `update` run (1.0.1).** If the run folder has `native-update-begin.json`, the product's update may
+have replaced the owned executable and relaunched the app with the debug port open, so the plain stop alone refuses
+(the executable pin). With the controller's decision, run these four in this order, each under the lock, and stop at the
+first one that fails (everything is then retained and reported):
+
+```sh
+PSX=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+HW=$(wslpath -w $H); OWN=$(wslpath -w $S7/runs/<run>/ownership-owned-<token>.json)
+L="[Console]::OutputEncoding=New-Object Text.UTF8Encoding; & ([ScriptBlock]::Create([IO.File]::ReadAllText('$HW\native-lifecycle.ps1'))) -Ownership '$OWN' -HelperRoot '$HW'"
+$PSX -NoProfile -NonInteractive -Command "$L -Action 'update-adopt' -WaitSeconds '600'"   # waits for the runner, records the relaunched app
+$PSX -NoProfile -NonInteractive -Command "$L -Action 'stop-owned'"                        # exact PID, path and start time only
+$PSX -NoProfile -NonInteractive -Command "$L -Action 'assert-stopped'"                    # no owned app, runner or debug port left
+$PSX -NoProfile -NonInteractive -Command "$L -Action 'uninstall'"
+```
+
+If `stop-owned` reports an app that started after it, repeat `update-adopt` and `stop-owned` before `assert-stopped`
+(the driver's own teardown does this up to three times). Then the WSL steps of item 1 follow.
+
+The read-only residue report (step 2):
+
+```sh
+PSX=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+HW=$(wslpath -w $H)
+$PSX -NoProfile -NonInteractive -Command "[Console]::OutputEncoding=New-Object Text.UTF8Encoding; & ([ScriptBlock]::Create([IO.File]::ReadAllText('$HW\native-observe.ps1'))) -Action residue -InstallPath '<installPath>' -WindowsRoot '<windowsRoot>'"
+```
+
+## 6. Optional live-artifact unit test
+
+The suite skips the live-artifact test unless both of these are present:
+- `S7_LIVE_ARTIFACTS=1`;
+- `$S7/test-binding.json`.
+
+```json
+{"candidate": {"sha": "<CAND>", "runId": 41423905881, "version": "1.0.0-rc.2", "artifacts": "windows-run-rc2"},
+ "baseline": {"sha": "<RC1>", "runId": 41374466543, "version": "1.0.0-rc.1", "artifacts": "windows-run-rc1"}}
+```
+
+```sh
+(cd $H && S7_LIVE_ARTIFACTS=1 python3 -B -m unittest test_s7_harness.Provenance.test_live_artifacts -v)
+```
+
+## 7. The update flow and the foreign files (1.0.1)
+
+Two release gates of 1.0.1 have never run on an installed app: the app's own update, and what the installer and
+the uninstaller do to files they did not install.
+
+### 7.1 What the product allows (read from the source; re-check the lines against the bound SHA)
+
+- **The fixture.** An accept build (`cfg devbox_update_fixture`, `app/src-tauri/build.rs:19-30`) reads the environment
+  variable `DEVBOX_UPDATE_FIXTURE` once at start (`app/src-tauri/src/platform/update.rs:26-48`) and opens that folder
+  with `Fixture::open(path, source)` (`app/src-tauri/src/core/update/fixture.rs:35-95`). `source` is the 40-hex
+  `SOURCE_SHA` the build was compiled with. The folder holds:
+  - `owner.json` (at most 2048 bytes, exactly these keys): `schema` 1, `channel` `"accept"`, `sourceSha` equal to the
+    **running** build's `SOURCE_SHA`, a stable `currentVersion`, `metadataSha256`, `installerSha256`;
+  - `metadata.json` (at most 1 MiB): a GitHub release. `release::select` (`release.rs:46-100`) needs a tag `v<stable>`
+    above `currentVersion`, not a draft or prerelease, and exactly one asset: id above 0, name
+    `devbox-<version>-setup.exe`, state `uploaded`, the exact API and download URLs, a size of 1 byte to 256 MiB, and a
+    digest `sha256:<64 hex>`;
+  - `installer.exe`: exactly that size and sha256.
+- **The source SHA.** `Fixture::open` compares only `owner.json`'s `sourceSha` with the running build
+  (`fixture.rs:48`). Nothing names the installer's source SHA: the installer is bound by size and sha256 only. So a
+  version-N build can be given the installer of another source SHA.
+- **The version.** After the installer ran, the runner (a copy of the old executable) starts the app again only when
+  the installed `devbox-version.txt` equals `expected_version` (`platform/update_runner/execute.rs:315-324`,
+  `core/self_check.rs:4-20`). For an accept fixture install that is the **runner's own** `CARGO_PKG_VERSION`, not the
+  release version (`execute.rs:221-227`). An installer of another version ends `relaunch` / `failed`, and no app
+  starts. So the accept channel cannot run N to N+1; the closest shape is **the same version from two source SHAs**
+  (`--update-shape same-version`). The driver refuses a pair with different bound versions before the lock.
+  `--update-shape next-version` exists for a product build that compares against the release version; today it fails.
+- **The commands.** The Settings screen calls, in this order (`app/src/features/settings/nativeUpdate.ts:155-162,
+  202-226`, `Update.tsx:96-113`, `UpdateConfirmation.tsx:97, 124-128`): `update_status` (and the `devbox://update`
+  event), `update_check`, `update_download {generation}`, `update_install_summary {generation}`,
+  `update_install_confirm {generation, confirmationId}`.
+- **No user gesture is needed.** No update command checks the calling window or a gesture
+  (`platform/update.rs:93-142`, `platform/update_install.rs:15-47`). The quit approval is not a click either:
+  `update_install_confirm` starts a quit round, the app sends `devbox://prepare-quit` to every document window
+  (`platform/quit.rs:138-175`), and each window's own code answers with `quit_prepared`. The harness calls the five
+  commands in the main window and never `quit_prepared`, `quit_window_ready` or `quit_app`: every window approves
+  through its real code. The dialog's own rule that the daemon counts must have loaded
+  (`UpdateConfirmation.tsx:117-123`) is screen-only; the harness records that `agents.list` answered instead.
+
+### 7.2 What the `update` flow does
+
+1. The gates, the prod fingerprints and the stage, as in `upgrade`. Both sides are bound; the baseline is the running
+   build.
+2. `native-lifecycle install` of the baseline, then `update_fixture.build_fixture` writes `<owned stage>\update\`
+   (`installer.exe` is a byte copy of the candidate's accept installer, checked against its receipt).
+3. `native-lifecycle launch -CdpPort <port> -UpdateFixture <owned stage>\update`. The port is 39000–39899, derived from
+   the run token; the launch refuses an occupied port.
+4. One owned shell task (`s7-shell`: bash, no tool) is created; its tmux session identity is read. With UP2 selected the
+   `update` set of foreign files is planted in the install folder.
+5. `update-begin`, then the screen's commands through `native-cdp.ps1`: `update_status`, `update_check` only while the
+   phase is idle or failed, `update_download`, `update_install_summary`, `update_install_confirm`. The app checks by
+   itself at start, so the release is often already `available` and `update_check` is not sent at all (it was not in
+   run `ceda4811-e2f2d5b7`; see its `update-commands.json`). Then `update-observe` is polled until the product's runner
+   has ended and the relaunched app runs; `update-adopt` records that app and pins the installed bytes.
+   - Each poll is one PowerShell start through WSL interop, so the polls are 4 to 6 s apart (3.4, 9.8, 13.8 and
+     18.9 s after the confirm in that run), not a fixed interval.
+   - `runner.oldExitedAfter` and `runner.newAppAfter` are therefore upper bounds: the time of the first poll that saw
+     the old app gone, or the new app running. `update-observe.json` keeps every poll with its time `t`.
+   - `connection.gapSeconds` does not depend on those polls: it is sampled inside WSL every 100 ms
+     (`connection.maxStepSeconds` is the longest step between two samples).
+6. The instance proof and the reseal for the candidate, `update_status` on the new app (its `currentVersion`),
+   `installed-identity` (the bundled Linux binary equals the candidate's artifact) and the prod comparison.
+
+Guards before the update can change anything: `update-begin` refuses unless NSIS's memory of the product (the default
+value of `HKCU\Software\github\Devbox Accept`, as every earlier run recorded it) is this run's owned install path
+and `%LOCALAPPDATA%\Devbox Accept` does not exist; the launch refuses unless the fixture's `installer.exe` is byte for
+byte the staged candidate installer. If `%LOCALAPPDATA%\Devbox Accept` exists afterwards, `update-adopt` and
+`assert-stopped` fail and everything is retained.
+
+The watch ends as a success only on the runner's own `installed` record, or when the relaunched app has removed the
+stage folder it read (the product does that only for an installed record); a `failed`, `unknown` or `cancelled`
+record is read first.
+
+**UP1** passes only when all of these hold: the installed executable changed and the runner recorded the install
+(`installerRan`); exactly one relaunched app answers in its `main` window (`newAppStarted`); the reported version,
+`devbox-version.txt` and the bundled version equal the candidate's bound version (`version`); the relaunched build is
+the candidate (`identity`); the WSL boot id and PID 1 are unchanged (`distroUp`); the tmux session, pane and task are
+the same (`tmuxSurvived`); the connection gap was measured (`connectionGapMeasured`); prod is unchanged.
+
+`identity` and `installerRan` decide which build runs. The product shows its source SHA nowhere at run time, so
+`identity` is three facts together (`identityHow` in `cases/UP1.json`): the installed `devbox-linux` is byte for byte
+the candidate run's Linux artifact, whose receipt names the candidate SHA; the running daemon is that same artifact
+(the instance proof of the candidate phase); and the relaunched app refuses the fixture it inherited, whose
+`owner.json` names the baseline SHA, so its compiled `SOURCE_SHA` is not the baseline's. In the shape `same-version`
+both builds report the same version, so `version` is recorded and must hold but is left out of `decidingParts`.
+
+**What UP1 proves about the daemon depends on the two Linux binaries.** The app deploys its bundled `devbox-linux` and
+restarts the daemon only when that binary differs from the installed one.
+- **Same binary in both builds** (run `ceda4811-e2f2d5b7`: one sha256 for both): the daemon is not redeployed and not
+  restarted. The instance proofs before and after show the same PID and the same systemd InvocationID. UP1 then proves
+  the **app** update and restart only: the new app connects to the daemon that was already running. It says nothing
+  about a daemon swap.
+- **Different binaries:** the relaunched app deploys the candidate's binary and restarts the daemon; the candidate
+  instance proof then holds another PID and InvocationID, and UP1 also covers the daemon swap under a running tmux task.
+
+UP1 records which one happened as `daemonReplaced` (true or false, from the two instance proofs; `daemon` keeps both
+sides). It is never judged, because not replacing is correct for equal binaries, but it must be known: a run whose
+proofs lack the PID or InvocationID fails `daemonRecorded`. When it is false, the case's reason says so, also on a PASS.
+
+The gap is a measurement without a threshold: inside WSL, every 100 ms, from the first sample without the old app's
+`devbox bridge` process to the first sample with a new one.
+
+**UP2** reads the `update` set back after the installer ran and removes exactly that set. **A7** (also in `fresh`)
+plants the `uninstall` set before the plain uninstall; `native-lifecycle uninstall -Foreign` reads it back before the
+owned tree removal, and removes exactly that set. Both pass only when every file is still there with the same length
+and sha256.
+
+A7's read counts only after the uninstaller's own end. The NSIS uninstaller goes on in a copy of itself after
+`uninstall.exe` returned, so the helper first waits (read-only, at most 30 s) until `uninstall.exe` is gone and the
+uninstaller removed its `Uninstall\Devbox Accept` registration, then reads the files twice, 1 s apart. A7 fails when
+that end was not seen (`uninstallerEnded`) or the two reads differ (`stable`), whatever the files looked like.
+
+Limits to state with a result:
+- `distroUp` is weak evidence for the product's keep-alive: the harness itself runs inside the distro. The observed
+  `wsl.exe ... --exec sleep 900` child of the runner (`keepAlive`) is the direct evidence. It ends by itself within
+  15 minutes and is recorded, not stopped.
+- The debug-port app is ended in teardown: `update-adopt` (it waits up to 600 s for the product's runner and installer,
+  then records the relaunched app), `stop-owned`, then `update-observe` again; the round repeats, at most three times,
+  while a runner, an installer or an owned app process is present. `assert-stopped` then requires that no process runs
+  the owned executable, no update runner or installer runs, and the debug port is closed. If any of that fails,
+  nothing is uninstalled, the stage is kept whole, the resources are retained and the run is FAIL.
+
+### 7.3 What the first live runs showed (2026-11-25)
+
+Run `ceda4811-e2f2d5b7` (`update`, shape `same-version`, baseline `a09a9966`, candidate `ceda4811`, both 1.0.0):
+UP1, UP2, A7 and M4 passed. Run `a09a9966-fcc46e17` (`fresh` with A1, A2, A6, A7, M4) passed before it.
+
+Shown by those runs:
+- The PowerShell helpers parse, and the C# of `process-launch.ps1` compiles: the installed self-check ran through it.
+- The product's runner started from the harness-launched app (`runner.runnerSeen`): its job breakaway works when the
+  app was started by a WSL-started PowerShell. The installer ran from the stage (`installerSeen`), and the relaunched
+  app removed the stage folder (`runner.installed` is `acknowledged`).
+- The debug-port listener descended from the owned app, before and after the update, and the relaunched `--minimized`
+  app had a `main` page that answered `update_status`.
+- The relaunched app read the old build's stage records and started (no blocked-start message box).
+- The connection gap was 19.27 s (`connection.gapSeconds`, 447 samples, longest step 0.15 s). The old app was first
+  seen gone 9.8 s and the new app first seen 18.9 s after the confirm (upper bounds, §7.2).
+- The planted files survived the update (UP2) and the uninstall (A7; the uninstaller's end was seen after about 3 s,
+  `comparison.waitMs` 2961 and 3668). The installer kept the owner marker (`adoption.markerRecreated` false).
+- NSIS's memory was the owned install path, and no default install folder appeared (`defaultInstallPresent` false).
+- The runner's `wsl.exe ... --exec sleep 900` was seen as its child (`runner.keepAlive`) and left to end by itself, as
+  the product designs it (at most 15 minutes).
+- Teardown needed one round: nothing was left to adopt, the exact stop ended the relaunched app, and
+  `assert-stopped` passed (no owned app, runner or open debug port).
+- `update_check` was not sent: the app's own startup check had already reached `available`.
+
+Still unproven:
+- **A daemon swap.** Both builds bundled the same Linux binary, so the daemon kept its PID and InvocationID (§7.2).
+  A run with two builds whose `devbox-linux` differ is needed for that.
+- **The shape `next-version`.** The accept runner refuses it (§7.1); it cannot pass until the product compares against
+  the release version.
+- **Teardown with a runner or installer that never ends.** The bounded wait, the three rounds and the retained result
+  are covered by unit tests with fakes only.
+- **A blocked start.** If the candidate cannot read the baseline's stage records (`core/update/runner_recovery.rs:61-130`,
+  `platform/update_runner.rs:309-338`; a record field the two source SHAs do not share, `runner_files.rs:46-57`), it
+  shows a message box and exits with 3. The harness would see a process without a page (`newAppStarted` fails) and
+  teardown would record and stop it. That path has not run live.
+- **The input rows of opencode and pi** (the rules under "Keys and typed commands"): no live capture yet.
+
+### 7.4 Choosing the baseline
+
+The baseline must be an accept build with the candidate's version from another source SHA. What the run then proves
+is the **baseline's** runner (prepare, quit round, commit, installer, relaunch) and the **candidate's** start after it.
+To cover the released 1.0.0 as far as this channel allows, take as the baseline the earliest commit that already has
+the candidate's version and still has 1.0.0's update code (`app/src-tauri/src/core/update/`,
+`app/src-tauri/src/platform/update*`): then the runner that executes is 1.0.0's code. The N to N+1 version check itself
+(`execute.rs:221-227`) cannot be exercised on the accept channel; it stays a prod-only path.

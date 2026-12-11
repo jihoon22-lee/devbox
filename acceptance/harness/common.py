@@ -11,7 +11,7 @@ import time
 BASE = Path(__file__).resolve().parent
 PS = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
 SHA_RE = re.compile('[0-9a-f]{40}')
-# Product budgets: crates/cli/src/windows_observation.rs and app/src-tauri/src/platform/windows_probe.rs.
+# Product budgets: crates/daemon/src/windows_observation.rs and app/src-tauri/src/platform/windows_probe.rs.
 BUDGET_SECONDS = {'observation': 3.0, 'listeners': 5.0, 'paths': 5.0}
 PROBE_FILES = ('crates/protocol/src/windows/native.ps1', 'crates/protocol/src/windows/probe.ps1')
 # Owned RPC whole-request deadlines. A service runtime.start awaits readiness until ready_timeout_sec

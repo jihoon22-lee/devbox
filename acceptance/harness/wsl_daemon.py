@@ -235,7 +235,7 @@ def flagged(argv):
             return 'bash -ic'
     for index, word in enumerate(words[:3]):
         tool = word.rsplit('/', 1)[-1]
-        if tool in ('claude', 'codex', 'opencode', 'pi') and '--version' in words[index:]:
+        if tool in ('claude', 'codex', 'opencode', 'pi', 'agy') and '--version' in words[index:]:
             return tool + ' --version'
     return None
 
