@@ -286,6 +286,7 @@ async fn orphaned_api(f: &Fixture) -> StoredRun {
     f.runs.save_run(&run).await.expect("started api");
     f.runs
         .undefine(UndefineRun {
+            expected: None,
             project_id: f.project.clone(),
             id: "api".into(),
         })

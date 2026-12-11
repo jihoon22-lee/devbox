@@ -110,7 +110,17 @@ export function useRunActions(
   };
   const deleteDefinition = (definition: Definition) =>
     perform(async () => {
-      await undefine.mutateAsync({ projectId, id: definition.def.id });
+      try {
+        await undefine.mutateAsync({ projectId, id: definition.def.id, expected: definition });
+      } catch (error) {
+        if (
+          error instanceof RpcError &&
+          (error.code === "runtime.definition_changed" || error.code === "projects.trust_preview_stale")
+        ) {
+          await refresh();
+        }
+        throw error;
+      }
       await refresh();
       options?.onDeleted?.(definition.def.id);
       useToasts.getState().push({ tone: "info", title: `${definition.def.id} 정의 삭제됨` });

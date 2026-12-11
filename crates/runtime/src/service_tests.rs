@@ -143,6 +143,7 @@ async fn undefine_removes_effective_source_then_reveals_shadowed_local_definitio
     assert_eq!(f.list().await.shadowed.len(), 1);
     f.runs
         .undefine(UndefineRun {
+            expected: None,
             project_id: f.project.clone(),
             id: "a".into(),
         })
@@ -151,6 +152,7 @@ async fn undefine_removes_effective_source_then_reveals_shadowed_local_definitio
     assert_eq!(f.list().await.defs[0].def.command(), Some("echo local"));
     f.runs
         .undefine(UndefineRun {
+            expected: None,
             project_id: f.project.clone(),
             id: "a".into(),
         })
@@ -159,6 +161,7 @@ async fn undefine_removes_effective_source_then_reveals_shadowed_local_definitio
     assert!(f.list().await.defs.is_empty());
     f.runs
         .undefine(UndefineRun {
+            expected: None,
             project_id: f.project.clone(),
             id: "a".into(),
         })

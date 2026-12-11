@@ -341,13 +341,27 @@ impl RuntimeService {
         let removed_id = p.id.clone();
         let mut file = state.config.definitions();
         let (mut local, rev) = self.local(&p.project_id).await?;
-        let in_file = file.iter().any(|d| d.id() == p.id);
-        let in_local = local.iter().any(|d| d.id() == p.id);
-        if !in_file && !in_local {
+        let effective = file
+            .iter()
+            .find(|d| d.id() == p.id)
+            .map(|d| (DefinitionSource::ProjectFile, d))
+            .or_else(|| {
+                local
+                    .iter()
+                    .find(|d| d.id() == p.id)
+                    .map(|d| (DefinitionSource::ThisPc, d))
+            });
+        if let Some(expected) = &p.expected
+            && effective != Some((expected.source, &expected.def))
+        {
+            return Err(RuntimeError::DefinitionChanged.into());
+        }
+        let Some((source, _)) = effective else {
             return Ok(Done {
                 rev: rev.to_string(),
             });
-        }
+        };
+        let in_file = source == DefinitionSource::ProjectFile;
         if in_file {
             file.retain(|d| d.id() != p.id);
         } else {

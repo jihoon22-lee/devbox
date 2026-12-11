@@ -355,6 +355,7 @@ async fn scheduler_readded_definition_gets_new_baseline() {
     h.scheduler.tick(true).await.expect("fixture result");
     h.f.runs
         .undefine(UndefineRun {
+            expected: None,
             project_id: h.f.project.clone(),
             id: "daily".into(),
         })
@@ -520,6 +521,7 @@ async fn scheduler_cron_edit_preserves_trust_alert_until_approval_or_new_identit
     );
     h.f.runs
         .undefine(UndefineRun {
+            expected: None,
             project_id: h.f.project.clone(),
             id: "daily".into(),
         })

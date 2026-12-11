@@ -116,6 +116,8 @@ type R<T> = Result<T, devbox_protocol::Fail<RuntimeError>>;
 mod defs_tests;
 #[cfg(test)]
 mod service_tests;
+#[cfg(test)]
+mod undefine_tests;
 
 #[cfg(test)]
 mod scheduler_tests;

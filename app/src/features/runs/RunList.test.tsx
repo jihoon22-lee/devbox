@@ -275,7 +275,31 @@ test("definition delete blocks live services, explains source/dependents/shadowi
   expect(dialog).toHaveTextContent("기존 실행 로그와 이미 실행 중인 프로세스는 유지됩니다");
   await userEvent.click(within(dialog).getByRole("button", { name: "삭제" }));
   await waitFor(() => expect(wire.requests("runtime.undefine")).toHaveLength(1));
-  expect(wire.request("runtime.undefine").params).toEqual({ projectId: "p", id: "web" });
+  expect(wire.request("runtime.undefine").params).toEqual({ projectId: "p", id: "web", expected: wire.defs[0] });
   act(() => wire.reply("runtime.undefine", { rev: "3" }));
   expect(await screen.findByText("web 정의 삭제됨")).toBeVisible();
+});
+
+test("a rejected stale deletion refreshes the definitions and requires a new confirmation", async () => {
+  const wire = new RunWire();
+  wire.runs = [];
+  wire.defs = [{ ...serviceDefinition, source: "projectFile" }];
+  show(wire);
+  await userEvent.click(await screen.findByRole("button", { name: "web 삭제" }));
+  const dialog = await screen.findByRole("dialog", { name: "서비스 정의 삭제" });
+  await userEvent.click(within(dialog).getByRole("button", { name: "삭제" }));
+  await waitFor(() => expect(wire.requests("runtime.undefine")).toHaveLength(1));
+  wire.defs = [{ ...serviceDefinition, source: "thisPc" }];
+  wire.rev = "3";
+  act(() =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("runtime.undefine").id,
+      error: { code: "runtime.definition_changed" },
+    }),
+  );
+  expect(await screen.findByText(/삭제하려던 실행 정의가 바뀌었습니다/)).toBeVisible();
+  expect(wire.requests("runtime.undefine")).toHaveLength(1);
+  await userEvent.click(await screen.findByRole("button", { name: "web 삭제" }));
+  expect(await screen.findByRole("dialog")).toHaveTextContent("이 PC 저장소에서");
 });
