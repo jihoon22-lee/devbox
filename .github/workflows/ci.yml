@@ -37,6 +37,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 } # acceptance tests compare current and historical deploy sources
       - uses: dtolnay/rust-toolchain@1.98.1
         with: { components: "clippy, rustfmt" }
       - uses: Swatinem/rust-cache@v2
