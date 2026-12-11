@@ -55,6 +55,15 @@ jobs:
           python3 scripts/verify-resources.py -- cargo test --manifest-path app/src-tauri/Cargo.toml --locked --lib core:: -- --test-threads=4
       - run: python3 scripts/verify-resources.py -- cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: python3 scripts/verify-resources.py -- cargo test --workspace --locked --no-fail-fast
+      - name: Run owned systemd integration tests
+        run: |
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          systemctl --user show-environment >/dev/null
+          python3 scripts/verify-resources.py -- cargo test --locked -p devbox-cli \
+            --test mcp_runs --test projects_launch_runtime --test run_logs --test runtime_attempt_race \
+            --test runtime_lifecycle --test runtime_path_identity --test runtime_readiness --test runtime_recovery \
+            --test runtime_schedules --test runtime_secrets -- --ignored --test-threads=1
       - run: bash scripts/banned-words.sh
       - run: python3 scripts/verify-resources.py -- cargo run -q -p xtask -- gen-ts --check
   frontend:

@@ -1,5 +1,5 @@
 mod support;
-use devbox_cli::client::ClientError;
+use devbox_cli::client::{Client, ClientError};
 use devbox_core::notify::{Notification, NotificationReason};
 use devbox_runtime::*;
 use std::{path::Path, time::Duration};
@@ -106,6 +106,35 @@ async fn restart_no_service_is_not_restarted_after_exit() {
     assert_eq!(run.exit.as_ref().and_then(|exit| exit.code), Some(1));
 }
 
+// Keep the first attempt alive until RuntimeStart has observed readiness. Subsequent attempts
+// see the marker immediately and still exercise the real systemd restart limit.
+async fn start_crashing_service(
+    fixture: &RuntimeFixture,
+    client: &Client,
+    project: &str,
+    name: &str,
+) -> Run {
+    fixture
+        .define(
+            client,
+            project,
+            service(
+                name,
+                "while [ ! -f release-crash ]; do sleep 0.05; done; exit 1",
+                RestartPolicy::OnFailure,
+            ),
+            SaveTo::ThisPc,
+        )
+        .await;
+    let run = fixture.start(client, project, name).await;
+    std::fs::write(
+        fixture.daemon.home.path().join("project/release-crash"),
+        b"release",
+    )
+    .expect("release owned crash fixture");
+    run
+}
+
 #[tokio::test]
 #[ignore = "needs systemd user"]
 async fn service_restarts_on_failure_until_start_limit_then_fails_once() {
@@ -115,15 +144,7 @@ async fn service_restarts_on_failure_until_start_limit_then_fails_once() {
     let mut alerts = bounded(client.subscribe("notify.raised"))
         .await
         .expect("subscribe notifications");
-    fixture
-        .define(
-            &client,
-            &project,
-            service("crash", "exit 1", RestartPolicy::OnFailure),
-            SaveTo::ThisPc,
-        )
-        .await;
-    let started = fixture.start(&client, &project, "crash").await;
+    let started = start_crashing_service(&fixture, &client, &project, "crash").await;
     fixture.start_limit(&started).await;
     // Unit failure can precede the daemon's required ten-second status observation.
     let failed = fixture
@@ -179,15 +200,7 @@ async fn manual_restart_resets_the_start_limit() {
     let fixture = RuntimeFixture::new();
     let client = fixture.daemon.client().await;
     let project = fixture.project(&client).await;
-    fixture
-        .define(
-            &client,
-            &project,
-            service("recover", "exit 1", RestartPolicy::OnFailure),
-            SaveTo::ThisPc,
-        )
-        .await;
-    let started = fixture.start(&client, &project, "recover").await;
+    let started = start_crashing_service(&fixture, &client, &project, "recover").await;
     fixture.start_limit(&started).await;
     let failed = fixture
         .wait(

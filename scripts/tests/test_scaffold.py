@@ -147,6 +147,16 @@ class WorkflowScope(unittest.TestCase):
         self.assertLessEqual(lines, 2000, f".github + scripts(excluding scripts/tests) = {lines} > 2000")
         self.assertLessEqual(len(workflows), 3, f"workflows = {len(workflows)} > 3")
 
+    def test_linux_ci_runs_owned_systemd_integration_targets(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        step = workflow.split('Run owned systemd integration tests', 1)[-1].split('      - ', 1)[0]
+        self.assertIn('--ignored', step)
+        self.assertIn('--test-threads=1', step)
+        # Each top-level Rust integration file is its own cargo test binary.
+        for path in (ROOT / 'crates/cli/tests').glob('*.rs'):
+            if 'needs systemd user' in path.read_text() or 'needs owned systemd user' in path.read_text():
+                self.assertIn('--test ' + path.stem + ' ', step.replace('\n', ' ') + ' ', path.name)
+
     def test_workflows_cache_targets_parallelize_pr_windows_and_run_python_suites(self):
         ci = (ROOT / '.github/workflows/ci.yml').read_text()
         win = (ROOT / '.github/workflows/windows.yml').read_text()

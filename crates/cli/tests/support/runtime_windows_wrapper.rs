@@ -41,9 +41,42 @@ async fn insert(f: &RuntimeFixture, project: &str, id: &str, def: &RunDef) -> Ru
             notice: windows::EXECUTION_NOTICE.into(),
         }),
     };
-    let body=serde_json::json!({"run":run,"secret_definition":def,"windows":{"cwd":"C:\\owned copy's\\repo","def":def},"schedule":null,"restart":"onFailure","start_limit":{"burst":3,"intervalSec":30},"worktree":null,"start_limit_notified":false}).to_string();
+    // Seed the persisted copy and reader exactly at the systemd dispatch boundary.
+    // Receipt files for this simulated Windows worker live entirely in its fixture HOME.
+    let mapped = f.daemon.home.path().join("windows-copies").join(id);
+    std::fs::create_dir_all(mapped.join("control")).expect("owned copy control directory");
+    let reference = serde_json::json!({"key": id, "revision": "fixture", "launch_id": id});
+    let record = serde_json::json!({
+        "identity": {
+            "key": id, "owner": f.daemon.instance, "project_id": project, "worktree_id": "main",
+            "source": f.daemon.home.path(), "base": format!("C:\\owned copies\\{id}"), "mapped_base": mapped
+        },
+        "revision": "fixture", "writer": null
+    });
+    let stat = std::fs::read_to_string("/proc/self/stat").expect("coordinator process");
+    let (_, fields) = stat.rsplit_once(") ").expect("coordinator stat fields");
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").expect("boot identity");
+    let reader = serde_json::json!({
+        "copy": reference, "project_id": project, "run_id": id, "unit": run.unit,
+        "state": "dispatching", "previous_attempt": null,
+        "owner": {"pid": std::process::id(), "start": fields.split_whitespace().nth(19).expect("start time"),
+                  "boot": boot.trim()}
+    });
+    let body = serde_json::json!({
+        "run": run, "secret_definition": def,
+        "windows": {"cwd": "C:\\owned copy's\\repo", "def": def, "copy": reference},
+        "schedule": null, "restart": "onFailure", "start_limit": {"burst": 3, "intervalSec": 30},
+        "worktree": null, "start_limit_notified": false
+    })
+    .to_string();
     let row = run.clone();
     db.write(move |tx| {
+        tx.execute("INSERT INTO runtime_windows_copies(key,body) VALUES(?1,?2)",
+                   (&row.id, record.to_string()))?;
+        tx.execute(
+            "INSERT INTO runtime_windows_readers(launch_id,copy_key,project_id,run_id,state,body) VALUES(?1,?1,?2,?1,'dispatching',?3)",
+            (&row.id, &row.project_id, reader.to_string()),
+        )?;
         tx.execute(
             "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",
             (&row.id, &row.project_id, row.started_ms, &body),
@@ -129,13 +162,8 @@ async fn is_ready(f: &RuntimeFixture, client: &Client, project: &str, id: &str) 
         .iter()
         .any(|r| r.id == id && r.ready)
 }
-// Since S6-4a a native `Ready` is only a hint: readiness needs the runtime gate (a Committed
-// attempt receipt plus an Owned listener). Since S6-1a.3 the stored Windows run also needs a
-// copy reference whose reader/attempt rows live in the runtime's private copy store under the
-// real `/mnt/<drive>` mapping. No public seam seeds that owned namespace, so this ignored test
-// encodes the contract but cannot pass until the fixture can create an owned copy reference.
 #[tokio::test]
-#[ignore = "needs owned systemd user fixture and an owned Windows copy reference"]
+#[ignore = "needs owned systemd user fixture"]
 async fn windows_native_worker_preserves_logs_secrets_ready_exit_and_restart_policy() {
     let mut f = RuntimeFixture::new();
     f.daemon.stop();
@@ -175,6 +203,44 @@ async fn windows_native_worker_preserves_logs_secrets_ready_exit_and_restart_pol
     assert!(
         !is_ready(&f, &client, &project, &run.id).await,
         "a native Ready hint alone never marks the run ready"
+    );
+    let control = &request.observation;
+    let local = f
+        .daemon
+        .home
+        .path()
+        .join("windows-copies")
+        .join(&run.id)
+        .join("control");
+    let receipt = ObservationAssigned {
+        schema: control.schema,
+        run_id: run.id.clone(),
+        launch_id: control.launch_id.clone(),
+        attempt_id: request.attempt_id.clone(),
+        nonce: control.nonce.clone(),
+        job_name: control.job_name.clone(),
+        pid: 101,
+        creation_time: "132000000000000000".into(),
+        sid: "S-1-5-21-123".into(),
+        session_id: 1,
+    };
+    let temp = local.join("assignment.tmp");
+    std::fs::write(
+        &temp,
+        serde_json::to_vec(&receipt).expect("assignment JSON"),
+    )
+    .expect("owned assignment");
+    std::fs::rename(temp, local.join(format!("{}.assigned.json", control.nonce)))
+        .expect("publish assignment");
+    bounded(async {
+        while !local.join(format!("{}.grant.json", control.nonce)).exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        !is_ready(&f, &client, &project, &run.id).await,
+        "grant alone cannot mark a listener ready"
     );
     owned.store(true, std::sync::atomic::Ordering::SeqCst);
     bounded(async {
