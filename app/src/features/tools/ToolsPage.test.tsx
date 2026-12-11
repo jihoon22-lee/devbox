@@ -95,7 +95,7 @@ it("grpc_and_mcp_tools_open_from_the_list_and_search", async () => {
   );
   const list = screen.getByRole("complementary", { name: "목록" });
   within(list).getByRole("button", { name: "gRPC" }).click();
-  within(list).getByRole("button", { name: "MCP" }).click();
+  within(list).getByRole("button", { name: "MCP 서버 시험" }).click();
   expect(seen).toEqual([
     { view: "api", tool: "grpc" },
     { view: "api", tool: "mcp" },

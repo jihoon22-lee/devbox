@@ -39,6 +39,7 @@ vi.mock("../../../rpc/query", () => ({
         method === "system.doctor"
           ? {
               checks: [
+                { id: "ok-test", status: "ok", message: "확인한 도구", fix: null },
                 {
                   id: mock.plan.kind === "windows" ? "tool.docker" : "tool.tmux",
                   status: "warn",
@@ -213,4 +214,11 @@ it("a double confirmation cannot launch two immediate installations", async () =
   fireEvent.click(execute);
   expect(mock.create).toHaveBeenCalledOnce();
   await act(async () => finish({ id: "install-session" }));
+});
+
+it("keeps healthy results collapsed while showing the issue first", async () => {
+  setup();
+  const summary = await screen.findByText("정상 항목 1개");
+  expect(summary.closest("details")).not.toHaveAttribute("open");
+  expect(screen.getByText("도구 설치 필요")).toBeVisible();
 });

@@ -17,7 +17,14 @@ export function ParamTable({
   const patch = (index: number, value: Partial<Row>) =>
     onChange(rows.map((item, i) => (i === index ? { ...item, ...value } : item)));
   return (
-    <div className={s.table}>
+    <div className={s.paramTable}>
+      {rows.length > 0 && (
+        <div className={s.rowHead} aria-hidden="true">
+          <span>사용</span>
+          <span>이름</span>
+          <span>값</span>
+        </div>
+      )}
       {rows.map((item, index) => {
         const n = index + 1;
         return (
@@ -28,18 +35,24 @@ export function ParamTable({
               checked={item.enabled}
               onChange={(event) => patch(index, { enabled: event.target.checked })}
             />
-            <input
-              className={s.input}
-              aria-label={`${label} ${n} 이름`}
-              value={item.name}
-              onChange={(event) => patch(index, { name: event.target.value })}
-            />
-            <input
-              className={`${s.input} ${s.mono}`}
-              aria-label={`${label} ${n} 값`}
-              value={item.value}
-              onChange={(event) => patch(index, { value: event.target.value })}
-            />
+            <label className={s.cell}>
+              <span>이름</span>
+              <input
+                className={s.input}
+                aria-label={`${label} ${n} 이름`}
+                value={item.name}
+                onChange={(event) => patch(index, { name: event.target.value })}
+              />
+            </label>
+            <label className={s.cell}>
+              <span>값</span>
+              <input
+                className={`${s.input} ${s.mono}`}
+                aria-label={`${label} ${n} 값`}
+                value={item.value}
+                onChange={(event) => patch(index, { value: event.target.value })}
+              />
+            </label>
             <Button
               size="sm"
               variant="ghost"

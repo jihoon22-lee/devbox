@@ -8,6 +8,7 @@ import {
   setAutostart,
   shortcutStatus,
 } from "./nativePreferences";
+import form from "./SettingsForm.module.css";
 
 export function NativeAutostartSettings() {
   const [preferences, setPreferences] = useState<NativePreferences | null>(null);
@@ -68,6 +69,7 @@ export function NativeAutostartSettings() {
 }
 
 export function NativeShortcutSettings() {
+  const [saved, setSaved] = useState(false);
   const [status, setStatus] = useState<ShortcutStatus | null>(null);
   const [palette, setPalette] = useState("");
   const [capture, setCapture] = useState("");
@@ -101,11 +103,15 @@ export function NativeShortcutSettings() {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
+    setSaved(false);
     setError(null);
     try {
       const value = await configureShortcuts(palette.trim(), bottom.trim() || null, capture.trim());
       if (value.paletteError || value.bottomTerminalError || value.captureError) setStatus(value);
-      else apply(value);
+      else {
+        apply(value);
+        setSaved(true);
+      }
     } catch {
       setError("단축키를 저장하지 못했습니다. Ctrl·Alt·Shift 조합과 다른 프로그램의 사용 여부를 확인하세요.");
     } finally {
@@ -114,7 +120,7 @@ export function NativeShortcutSettings() {
     }
   };
   return (
-    <section aria-label="전역 단축키">
+    <section className={form.controls} aria-label="전역 단축키" onChangeCapture={() => setSaved(false)}>
       <h3>전역 단축키</h3>
       {status && (
         <>
@@ -160,6 +166,7 @@ export function NativeShortcutSettings() {
           <Button disabled={busy} onClick={() => void save()}>
             전역 단축키 저장
           </Button>
+          {saved && <p role="status">전역 단축키를 적용했습니다.</p>}
         </>
       )}
       {error && (

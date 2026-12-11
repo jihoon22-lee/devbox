@@ -107,6 +107,7 @@ export function McpPanel({ roots }: { roots: RootChoice[] }) {
   const shownNotice = notice ?? profile.notice ?? (fromFile && "error" in fromFile ? fromFile.error : undefined);
   return (
     <section className={s.pane} aria-label="MCP">
+      <p>외부 MCP 서버에 연결해 도구·리소스·프롬프트를 시험합니다.</p>
       <ProfileFiles roots={roots} suffix={MCP_FILE_SUFFIX} label="MCP 파일" onOpen={(r, p) => void open(r, p)} />
       {file && transport && (
         <div>
@@ -185,6 +186,7 @@ export function McpPanel({ roots }: { roots: RootChoice[] }) {
       <ConfirmDialog
         open={confirm !== null}
         title="MCP 서버 실행"
+        tone="primary"
         body="아래 명령을 이 PC에서 사용자 권한으로 실행합니다. 믿을 수 있는 명령인지 확인하세요."
         confirmLabel="실행"
         onCancel={() => setConfirm(null)}

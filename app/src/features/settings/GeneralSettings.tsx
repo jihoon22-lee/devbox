@@ -12,6 +12,7 @@ import {
   type Theme,
   usePreferences,
 } from "./preferences";
+import form from "./SettingsForm.module.css";
 
 function NumberPreference({
   label,
@@ -61,7 +62,7 @@ function NumberPreference({
 export function GeneralSettings() {
   const preferences = usePreferences();
   return (
-    <section aria-label="일반 설정">
+    <section className={form.controls} aria-label="일반 설정">
       <h3>일반</h3>
       {isNative() && <NativeAutostartSettings />}
       {isNative() && <ActivityConsent />}
@@ -75,6 +76,7 @@ export function GeneralSettings() {
           </select>
         </label>
       </p>
+      <p>배율과 글꼴 크기는 Enter를 누르거나 입력을 마치면 적용됩니다.</p>
       <NumberPreference
         label="UI 배율 (%)"
         min={90}
@@ -91,7 +93,7 @@ export function GeneralSettings() {
       />
       <p>
         <label>
-          시작 섹션{" "}
+          다음 시작 시 열 섹션{" "}
           <select
             value={preferences.startSection}
             onChange={(event) => setStartSection(event.target.value as StartSection)}

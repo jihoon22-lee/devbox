@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
+import { setUiScale } from "../../settings/preferences";
 import { ApiWorkspace } from "./ApiWorkspace";
 import { ApiBackendProvider, SendFailure } from "./backend";
 import { CollectionTree } from "./CollectionTree";
@@ -195,4 +196,20 @@ describe("request header environment", () => {
     act(() => useApiTabs.getState().setEnvironment({ name: "dev", variables: [], unreviewed: true }));
     expect(screen.getByText("환경: dev · 검토 필요")).toBeInTheDocument();
   });
+});
+
+it("changes the request split when UI zoom crosses the logical frame width", () => {
+  const previous = window.innerWidth;
+  try {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    act(() => setUiScale(1));
+    open(setup());
+    const split = screen.getByRole("separator", { name: "요청·응답 크기 조절" });
+    expect(split).toHaveAttribute("aria-orientation", "vertical");
+    act(() => setUiScale(1.25));
+    expect(split).toHaveAttribute("aria-orientation", "horizontal");
+  } finally {
+    act(() => setUiScale(1));
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: previous });
+  }
 });

@@ -1,0 +1,16 @@
+.controls :where(input:not([type="checkbox"]), select) {
+  min-height: var(--control-md);
+  max-width: 100%;
+  padding-inline: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  color: var(--fg);
+  font: inherit;
+}
+.controls input[type="number"] {
+  width: 6em;
+}
+.controls label {
+  line-height: 1.6;
+}

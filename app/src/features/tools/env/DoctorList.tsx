@@ -73,15 +73,32 @@ export function DoctorList({ checks }: { checks: Check[] }) {
       setBusy(false);
     }
   };
+  const attention = [
+    ...checks.filter((check) => check.status === "fail"),
+    ...checks.filter((check) => check.status === "warn"),
+  ];
+  const healthy = checks.filter((check) => check.status === "ok");
   const detail = selected ? installationDetails(selected) : null;
   return (
     <section aria-label="환경 점검">
       <h3>환경 점검</h3>
       <ul style={{ listStyle: "none", padding: 0 }}>
-        {checks.map((check) => (
+        {attention.map((check) => (
           <CheckRow key={check.id} check={check} busy={busy} install={setSelected} manual={setNotice} />
         ))}
       </ul>
+      {healthy.length > 0 && (
+        <details>
+          <summary>정상 항목 {healthy.length}개</summary>
+          <ul>
+            {healthy.map((check) => (
+              <li key={check.id}>
+                <StatusDot tone="ok" label="정상" /> {check.message}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {checks.length === 0 && <p>점검 항목이 없습니다</p>}
       {notice && <p role="status">{notice}</p>}
       {sessionId && (

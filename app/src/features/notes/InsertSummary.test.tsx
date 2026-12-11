@@ -21,7 +21,7 @@ test("today's summary calls the daemon once while pending and opens the returned
       <InsertSummary onOpen={open} />
     </RpcProvider>,
   );
-  const button = await screen.findByRole("button", { name: "오늘 한 일 넣기" });
+  const button = await screen.findByRole("button", { name: "오늘 일일 노트에 활동 넣기" });
   await waitFor(() => expect(button).toBeEnabled());
   await userEvent.click(button);
   expect(button).toBeDisabled();
@@ -43,7 +43,7 @@ test("failure stays visible, preserves the selected note and allows retry", asyn
       <InsertSummary onOpen={open} />
     </RpcProvider>,
   );
-  const button = await screen.findByRole("button", { name: "오늘 한 일 넣기" });
+  const button = await screen.findByRole("button", { name: "오늘 일일 노트에 활동 넣기" });
   await waitFor(() => expect(button).toBeEnabled());
   await userEvent.click(button);
   expect(await screen.findByRole("alert")).toHaveTextContent(/./);
@@ -61,7 +61,7 @@ test("a summary refused because notes are off says how to turn them back on", as
       <InsertSummary onOpen={vi.fn()} />
     </RpcProvider>,
   );
-  const button = await screen.findByRole("button", { name: "오늘 한 일 넣기" });
+  const button = await screen.findByRole("button", { name: "오늘 일일 노트에 활동 넣기" });
   await waitFor(() => expect(button).toBeEnabled());
   await userEvent.click(button);
   const alert = await screen.findByRole("alert");
@@ -79,7 +79,7 @@ test("a summary that failed unexpectedly shows its diagnostic ID", async () => {
       <InsertSummary onOpen={vi.fn()} />
     </RpcProvider>,
   );
-  const button = await screen.findByRole("button", { name: "오늘 한 일 넣기" });
+  const button = await screen.findByRole("button", { name: "오늘 일일 노트에 활동 넣기" });
   await waitFor(() => expect(button).toBeEnabled());
   await userEvent.click(button);
   expect(await screen.findByRole("alert")).toHaveTextContent("· 진단 diag-4");
