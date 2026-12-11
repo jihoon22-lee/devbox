@@ -46,7 +46,6 @@ async fn clone_rejects_password_url_before_persisting_credentials() {
 
 #[tokio::test]
 async fn clone_does_not_follow_target_symlink_swapped_after_reservation() {
-    use std::os::unix::fs::PermissionsExt;
     let mut d = TestDaemon::fixture();
     let source = d.git_repo("source");
     let target = d.home.path().join("target");
@@ -69,8 +68,7 @@ async fn clone_does_not_follow_target_symlink_swapped_after_reservation() {
         real_git = devbox_core::sh_quote(real_git.trim())
     );
     let git = bin.join("git");
-    std::fs::write(&git, script).expect("owned fixture");
-    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700)).expect("owned fixture");
+    devbox_test_support::write_executable(&git, &script);
     d.extra_env.push((
         "PATH".into(),
         format!(

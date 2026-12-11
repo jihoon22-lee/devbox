@@ -42,6 +42,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+devbox-test-support.workspace = true
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 devbox-activity.workspace = true
 devbox-api.workspace = true

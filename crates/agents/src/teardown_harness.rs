@@ -42,13 +42,12 @@ pub(super) fn cases<F: std::future::Future<Output = ()>>(
         .expect("Git path")
         .trim()
         .to_owned();
-    fs::write(
-        root.path().join("bash"),
+    devbox_test_support::write_executable(
+        &root.path().join("bash"),
         "#!/bin/sh\nexec /bin/bash --noprofile --norc \"$@\"\n",
-    )
-    .expect("owned bash wrapper");
-    fs::write(
-        root.path().join("git"),
+    );
+    devbox_test_support::write_executable(
+        &root.path().join("git"),
         r#"#!/bin/sh
 case " $* " in
  *" clean "*) printf '%s\n' "$*" >> "$DEVBOX_UNDO_RECEIPT.clean";;
@@ -71,12 +70,7 @@ case " $* " in
 esac
 exec "$DEVBOX_UNDO_REAL_GIT" "$@"
 "#,
-    )
-    .expect("owned git wrapper");
-    for name in ["bash", "git"] {
-        fs::set_permissions(root.path().join(name), fs::Permissions::from_mode(0o700))
-            .expect("wrapper mode");
-    }
+    );
     let path = std::env::join_paths(std::iter::once(root.path().to_owned()).chain(
         std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
     ))

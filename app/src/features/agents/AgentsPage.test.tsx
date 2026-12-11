@@ -71,7 +71,7 @@ async function mount({ path = "/agents", collapsed = false }: { path?: string; c
   await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
   const body = await screen.findByRole("region", { name: "본문" });
   const actions = () =>
-    ["프로젝트 추가", "새 작업", "첫 입력 대기 작업 열기"].filter((name) =>
+    ["프로젝트 추가", "새 에이전트 작업", "첫 입력 대기 작업 열기"].filter((name) =>
       within(body).queryByRole("button", { name }),
     );
   // Nothing is decided before the lists arrive: no flash of an action that does not apply.
@@ -106,7 +106,7 @@ test.each([
     name: "a project and no task",
     items: projects.slice(0, 1),
     tasks: [],
-    action: "새 작업",
+    action: "새 에이전트 작업",
     opens: "새 에이전트 작업",
   },
   {
@@ -114,7 +114,7 @@ test.each([
     path: "/agents?view=grid",
     items: projects.slice(0, 1),
     tasks: [task("c", "closed", now)],
-    action: "새 작업",
+    action: "새 에이전트 작업",
     opens: "새 에이전트 작업",
   },
 ])(
@@ -142,13 +142,14 @@ test("agent_empty_body_keeps_next_action_available_without_list: a waiting task 
   expect(wire.requests("agents.create")).toHaveLength(0);
 });
 
-test("open tasks without one waiting for an answer leave the choice to the list", async () => {
-  const { body, actions } = await setup({
+test("an idle-only attention group offers an action when the list is collapsed", async () => {
+  const { body, router } = await setup({
     items: projects.slice(0, 1),
     tasks: [task("i", "idle", 1), task("r", "running", 2)],
+    collapsed: true,
   });
-  await waitFor(() => expect(body).toHaveTextContent("에이전트 작업을 고르세요"));
-  expect(actions()).toEqual([]);
+  await userEvent.click(await within(body).findByRole("button", { name: "첫 지시 대기 작업 열기" }));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ id: "i" }));
 });
 
 // Moved from AgentList.test.tsx: [프로젝트 추가] is the body's action now, not the list's.
@@ -163,7 +164,7 @@ test("hides_add_project_when_projects_exist", async () => {
   const { body } = await setup({ items: projects, tasks: [] });
   expect(await screen.findByText("에이전트 작업이 없습니다")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "프로젝트 추가" })).not.toBeInTheDocument();
-  expect(within(body).getByRole("button", { name: "새 작업" })).toBeInTheDocument();
+  expect(within(body).getByRole("button", { name: "새 에이전트 작업" })).toBeInTheDocument();
 });
 
 test("tasks that arrive before the project list decide nothing until it arrives", async () => {
@@ -173,7 +174,7 @@ test("tasks that arrive before the project list decide nothing until it arrives"
     wire.reply("agents.profiles", { items: profiles });
   });
   // The task list has arrived (the list says so), but the first step depends on the project count:
-  // no [새 작업] flashes up for someone who has no project yet.
+  // no [새 에이전트 작업] flashes up for someone who has no project yet.
   expect(await screen.findByText("에이전트 작업이 없습니다")).toBeInTheDocument();
   expect(actions()).toEqual([]);
   await act(async () => wire.reply("projects.list", { rev: "1", items: [] }));
@@ -241,7 +242,7 @@ test.each(["/agents", "/agents?view=grid"])(
     await userEvent.click(within(await within(body).findByRole("alert")).getByRole("button", { name: "다시 확인" }));
     await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(2));
     await act(async () => wire.reply("agents.list", { rev: "1", items: [] }));
-    await waitFor(() => expect(actions()).toEqual(["새 작업"]));
+    await waitFor(() => expect(actions()).toEqual(["새 에이전트 작업"]));
     expect(within(body).queryByRole("alert")).toBeNull();
   },
 );

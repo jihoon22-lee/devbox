@@ -133,14 +133,14 @@ export function AgentRow({
         <span className={s.metrics}>
           {stats && (
             <>
-              <span>변경 {stats.changedFiles}</span>
+              {stats.changedFiles > 0 && <span>변경 {stats.changedFiles}</span>}
               {(stats.added > 0 || stats.removed > 0) && (
                 <span>
                   +{stats.added} −{stats.removed}
                 </span>
               )}
               {stats.ahead > 0 && <span>커밋 {stats.ahead}</span>}
-              <span>뒤처짐 {stats.behind}</span>
+              {stats.behind > 0 && <span>뒤처짐 {stats.behind}</span>}
             </>
           )}
           {latestTest && <span>{testBadge(latestTest)}</span>}

@@ -29,8 +29,7 @@ case " $* " in
 esac
 exec /usr/bin/git "$@"
 "#;
-    fs::write(root.path().join("git"), wrapper).expect("wrapper");
-    fs::set_permissions(root.path().join("git"), fs::Permissions::from_mode(0o700)).expect("mode");
+    devbox_test_support::write_executable(&root.path().join("git"), wrapper);
     let path = std::env::join_paths(std::iter::once(root.path().to_owned()).chain(
         std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
     ))

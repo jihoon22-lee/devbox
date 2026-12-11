@@ -3,7 +3,6 @@ use super::*;
 #[cfg(unix)]
 #[tokio::test]
 async fn preparation_uses_approved_snapshot_when_checkout_changes_the_config() {
-    use std::os::unix::fs::PermissionsExt;
     let (mut d, repo) = fixture(false);
     write(&repo, "[agent]\nsetup=['touch approved-setup']\n");
     let bin = d.home.path().join("checkout-bin");
@@ -14,15 +13,21 @@ async fn preparation_uses_approved_snapshot_when_checkout_changes_the_config() {
         .expect("Git path");
     assert!(real_git.status.success());
     let wrapper = bin.join("git");
-    std::fs::write(&wrapper, format!(
-        "#!/bin/bash\ncheckout=; previous=; current_repo=\nfor argument do\n if [[ $previous:$argument == worktree:add ]]; then checkout=1; fi\n if [[ $previous == -C ]]; then current_repo=$argument; fi\n previous=$argument\ndone\n{} \"$@\" || exit $?\nif [[ $checkout == 1 && $current_repo == {} ]]; then printf %s {} > {}; fi\n",
-        devbox_core::sh_quote(String::from_utf8(real_git.stdout).expect("Git path").trim()),
-        devbox_core::sh_quote(&repo),
-        devbox_core::sh_quote("[agent]\nsetup=['touch switched-setup']\n"),
-        devbox_core::sh_quote(Path::new(&repo).join(".devbox/devbox.toml").to_str().expect("owned config"))
-    )).expect("owned checkout wrapper");
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700))
-        .expect("owned wrapper");
+    devbox_test_support::write_executable(
+        &wrapper,
+        &format!(
+            "#!/bin/bash\ncheckout=; previous=; current_repo=\nfor argument do\n if [[ $previous:$argument == worktree:add ]]; then checkout=1; fi\n if [[ $previous == -C ]]; then current_repo=$argument; fi\n previous=$argument\ndone\n{} \"$@\" || exit $?\nif [[ $checkout == 1 && $current_repo == {} ]]; then printf %s {} > {}; fi\n",
+            devbox_core::sh_quote(String::from_utf8(real_git.stdout).expect("Git path").trim()),
+            devbox_core::sh_quote(&repo),
+            devbox_core::sh_quote("[agent]\nsetup=['touch switched-setup']\n"),
+            devbox_core::sh_quote(
+                Path::new(&repo)
+                    .join(".devbox/devbox.toml")
+                    .to_str()
+                    .expect("owned config")
+            )
+        ),
+    );
     d.extra_env.push((
         "PATH".into(),
         format!(
@@ -50,7 +55,6 @@ async fn preparation_uses_approved_snapshot_when_checkout_changes_the_config() {
 #[cfg(unix)]
 #[tokio::test]
 async fn composite_launch_keeps_terminals_prompt_and_setup_on_the_same_snapshot() {
-    use std::os::unix::fs::PermissionsExt;
     let (mut d, repo) = fixture(false);
     write(
         &repo,
@@ -64,8 +68,20 @@ async fn composite_launch_keeps_terminals_prompt_and_setup_on_the_same_snapshot(
         .expect("git path");
     let new = "[agent]\nsetup=['touch switched-setup']\n[launch]\nterminals=[{name='switched',command='touch switched-terminal'}]\nagents=[{tool='fixture',worktree=true,prompt='switched prompt'}]\n";
     let git = bin.join("git");
-    std::fs::write(&git,format!("#!/bin/bash\nfor arg in \"$@\"; do if [[ $arg == for-each-ref ]]; then printf %s {} > {}; fi; done\nexec {} \"$@\"\n",devbox_core::sh_quote(new),devbox_core::sh_quote(Path::new(&repo).join(".devbox/devbox.toml").to_str().expect("owned path")),devbox_core::sh_quote(String::from_utf8(real_git.stdout).expect("git path").trim()))).expect("owned wrapper");
-    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700)).expect("owned wrapper");
+    devbox_test_support::write_executable(
+        &git,
+        &format!(
+            "#!/bin/bash\nfor arg in \"$@\"; do if [[ $arg == for-each-ref ]]; then printf %s {} > {}; fi; done\nexec {} \"$@\"\n",
+            devbox_core::sh_quote(new),
+            devbox_core::sh_quote(
+                Path::new(&repo)
+                    .join(".devbox/devbox.toml")
+                    .to_str()
+                    .expect("owned path")
+            ),
+            devbox_core::sh_quote(String::from_utf8(real_git.stdout).expect("git path").trim())
+        ),
+    );
     d.extra_env.push((
         "PATH".into(),
         format!(
@@ -95,7 +111,6 @@ async fn composite_launch_keeps_terminals_prompt_and_setup_on_the_same_snapshot(
 #[cfg(unix)]
 #[tokio::test]
 async fn merge_cleanup_keeps_the_pre_git_snapshot_including_no_teardown() {
-    use std::os::unix::fs::PermissionsExt;
     for has_teardown in [true, false] {
         let (mut d, repo) = fixture(true);
         let approved = d.home.path().join("approved-teardown");
@@ -136,9 +151,9 @@ async fn merge_cleanup_keeps_the_pre_git_snapshot_including_no_teardown() {
             ))
             .expect("TOML string")
         );
-        std::fs::write(
+        devbox_test_support::write_executable(
             &hook,
-            format!(
+            &format!(
                 "#!/bin/bash\nprintf %s {} > {}\n",
                 devbox_core::sh_quote(&new),
                 devbox_core::sh_quote(
@@ -148,10 +163,7 @@ async fn merge_cleanup_keeps_the_pre_git_snapshot_including_no_teardown() {
                         .expect("owned config")
                 )
             ),
-        )
-        .expect("owned hook");
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o700))
-            .expect("owned hook");
+        );
         let ch = call(&c, "agents.changes", json!({"id":id})).await;
         let closed=call(&c,"agents.merge",json!({"id":id,"strategy":"squash","expect":{"headOid":ch["headOid"],"baseOid":ch["baseOid"]}})).await;
         assert_eq!(closed["closedHow"], "merged");

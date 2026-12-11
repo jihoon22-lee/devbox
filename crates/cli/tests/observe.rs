@@ -27,14 +27,10 @@ impl Fixture {
         // No test may contact a real Docker daemon, including read-only ps.
         let docker = daemon.home.path().join("fake-docker");
         if slow {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::write(
+            devbox_test_support::write_executable(
                 &docker,
                 "#!/bin/sh\nprintf '%s' \"$$\" > \"$0.pid\"\nexec /bin/sleep 60\n",
-            )
-            .expect("fixture result");
-            std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o700))
-                .expect("fixture result");
+            );
         }
         Arc::get_mut(&mut services).expect("fixture value").observe =
             Arc::new(ObserveService::new(docker));

@@ -242,7 +242,6 @@ async fn marker_recovers_an_exit_hook_lost_while_the_daemon_is_stopped() {
 
 #[tokio::test]
 async fn failed_holder_close_keeps_old_launch_evidence_so_resume_can_retry() {
-    use std::os::unix::fs::PermissionsExt;
     let mut d = fixture(
         "if [ ! -e \"$HOME/started\" ]; then touch \"$HOME/started\"; exit 137; fi\nwhile read -r line; do :; done",
     );
@@ -254,12 +253,13 @@ async fn failed_holder_close_keeps_old_launch_evidence_so_resume_can_retry() {
         .find(|path| path.is_file())
         .expect("installed tmux");
     let wrapper = bin.join("tmux");
-    std::fs::write(&wrapper, format!(
-        "#!/usr/bin/env bash\nfor arg in \"$@\"; do\n if [ \"$arg\" = kill-session ] && [ -e \"$HOME/fail-kill\" ]; then\n  rm \"$HOME/fail-kill\"; echo 'fixture requested kill failure' >&2; exit 1\n fi\ndone\nexec {} \"$@\"\n",
-        devbox_core::sh_quote(tmux.to_str().expect("owned fixture"))
-    )).expect("owned fixture");
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700))
-        .expect("owned fixture");
+    devbox_test_support::write_executable(
+        &wrapper,
+        &format!(
+            "#!/usr/bin/env bash\nfor arg in \"$@\"; do\n if [ \"$arg\" = kill-session ] && [ -e \"$HOME/fail-kill\" ]; then\n  rm \"$HOME/fail-kill\"; echo 'fixture requested kill failure' >&2; exit 1\n fi\ndone\nexec {} \"$@\"\n",
+            devbox_core::sh_quote(tmux.to_str().expect("owned fixture"))
+        ),
+    );
     d.extra_env.push((
         "PATH".into(),
         format!(

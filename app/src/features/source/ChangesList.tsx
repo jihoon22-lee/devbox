@@ -23,6 +23,13 @@ export function ChangesList(props: SourceChangesProps | ReviewChangesProps) {
 }
 function ReviewChanges({ files, selectedPath, onSelectPath, isSeen, className, itemClassName }: ReviewChangesProps) {
   const labels = { added: "A", modified: "M", deleted: "D", renamed: "R", unmerged: "U" };
+  const descriptions = {
+    added: "추가됨",
+    modified: "수정됨",
+    deleted: "삭제됨",
+    renamed: "이름 바꿈",
+    unmerged: "충돌",
+  };
   return (
     <nav className={className} aria-label="변경한 파일">
       {files.map((file) => (
@@ -33,8 +40,9 @@ function ReviewChanges({ files, selectedPath, onSelectPath, isSeen, className, i
           aria-current={file.path === selectedPath ? "true" : undefined}
           onClick={() => onSelectPath(file.path)}
         >
-          {labels[file.status]} {file.oldPath ? `${file.oldPath} → ${file.path}` : file.path} · +{file.added} −
-          {file.removed} {isSeen?.(file) && "✓ 봤음"}
+          <abbr title={descriptions[file.status]}>{labels[file.status]}</abbr>{" "}
+          {file.oldPath ? `${file.oldPath} → ${file.path}` : file.path} · +{file.added} −{file.removed}{" "}
+          {isSeen?.(file) && "✓ 봤음"}
         </button>
       ))}
     </nav>

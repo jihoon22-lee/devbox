@@ -325,11 +325,10 @@ fn unknown_exit() -> ExitStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt};
+
     fn fake(dir: &Path, body: &str) -> std::path::PathBuf {
         let path = dir.join("fake powershell");
-        fs::write(&path, format!("#!/usr/bin/python3\n{body}\n")).expect("fixture result");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("fixture result");
+        devbox_test_support::write_executable(&path, &format!("#!/usr/bin/python3\n{body}\n"));
         path
     }
     fn request() -> RunWindows {

@@ -170,13 +170,10 @@ async fn gateway_rejects_each_malformed_message() {
 }
 
 fn fake_systemctl(d: &TestDaemon, script: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let bin = d.home.path().join("bin");
     std::fs::create_dir(&bin).expect("create fixture directory");
     let file = bin.join("systemctl");
-    std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).expect("write fixture file");
-    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o700))
-        .expect("set fixture permissions");
+    devbox_test_support::write_executable(&file, &format!("#!/bin/sh\n{script}\n"));
     bin
 }
 #[tokio::test]

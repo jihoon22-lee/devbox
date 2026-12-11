@@ -546,13 +546,11 @@ pub(crate) fn fixture_shell(home: &Path) -> Arc<dyn ShellProbe> {
     std::fs::create_dir_all(&dir).expect("owned fixture folder");
     let tool = dir.join("agent-cli");
     // A lookup must never start it: running it leaves `agent-cli.invoked` behind.
-    std::fs::write(&tool, "#!/bin/sh\n: > \"$0.invoked\"\n").expect("owned fixture tool");
+    let script = "#!/bin/sh\n: > \"$0.invoked\"\n";
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700))
-            .expect("owned fixture mode");
-    }
+    devbox_test_support::write_executable(&tool, script);
+    #[cfg(not(unix))]
+    std::fs::write(&tool, script).expect("owned fixture tool");
     Arc::new(Fixed(tool))
 }
 

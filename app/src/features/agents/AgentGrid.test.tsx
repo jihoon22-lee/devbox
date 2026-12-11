@@ -66,7 +66,7 @@ test("tiles retain title and state without a session and observe cell width", ()
   );
   expect(screen.getByRole("button", { name: "작업 a 터미널 미리보기" })).toHaveTextContent("준비 중");
   act(() => observers[1]!([{ contentRect: { width: 350 } } as ResizeObserverEntry], {} as ResizeObserver));
-  expect(terminal).toHaveBeenLastCalledWith(expect.objectContaining({ id: "t", readOnly: true, scale: 0.35 }));
+  expect(terminal).toHaveBeenLastCalledWith(expect.objectContaining({ id: "t", readOnly: true, scale: 0.75 }));
   vi.unstubAllGlobals();
 });
 
@@ -85,7 +85,7 @@ function Grid() {
 }
 test.each([
   { name: "no project", items: [], action: "프로젝트 추가" },
-  { name: "closed work only", items: projects, action: "새 작업" },
+  { name: "closed work only", items: projects, action: "새 에이전트 작업" },
 ])("빈 격자도 다음 동작을 보인다: $name", async ({ items, action }) => {
   useAgentsUi.getState().setCreating(false);
   const wire = new ProjectWire();
@@ -107,7 +107,7 @@ test.each([
   });
   expect(screen.queryByRole("region", { name: "에이전트 터미널 격자" })).toBeNull();
   await userEvent.click(await screen.findByRole("button", { name: action }));
-  if (action === "새 작업") expect(useAgentsUi.getState().creating).toBe(true);
+  if (action === "새 에이전트 작업") expect(useAgentsUi.getState().creating).toBe(true);
   else expect(await screen.findByRole("dialog", { name: "프로젝트 추가" })).toBeInTheDocument();
 });
 

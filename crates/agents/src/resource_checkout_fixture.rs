@@ -1,4 +1,4 @@
-use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+use std::process::Command;
 
 /// Return an error after real checkout has left resources, in an isolated process.
 pub(super) fn run_child(test: &str) -> bool {
@@ -12,7 +12,7 @@ pub(super) fn run_child(test: &str) -> bool {
         .expect("Git path");
     assert!(real_git.status.success());
     let wrapper = root.path().join("git");
-    fs::write(
+    devbox_test_support::write_executable(
         &wrapper,
         r#"#!/bin/sh
 checkout=; previous=; target=; current_repo=
@@ -32,9 +32,7 @@ if [ "$checkout" = 1 ] && [ -f "$DEVBOX_RESOURCE_CHECKOUT_FLAG" ]; then
  fi
 fi
 "#,
-    )
-    .expect("owned wrapper");
-    fs::set_permissions(wrapper, fs::Permissions::from_mode(0o700)).expect("wrapper mode");
+    );
     let output = Command::new(std::env::current_exe().expect("test executable"))
         .args([test, "--exact", "--nocapture"])
         .env("DEVBOX_RESOURCE_CHECKOUT_FLAG", root.path().join("repo"))

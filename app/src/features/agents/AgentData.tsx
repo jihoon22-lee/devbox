@@ -91,7 +91,7 @@ function useSharedAgents() {
     now,
     groups: groupByUrgency(tasks, now),
     attention: attentionCount(tasks),
-    waiting: tasks.filter((t) => t.state === "waiting" || t.state === "idle").length,
+    waiting: tasks.filter((t) => t.state === "waiting").length,
     failed: tasks.some((t) => t.state === "failed"),
     hookMissing: hookMissing(tasks, profileItems, now),
   };

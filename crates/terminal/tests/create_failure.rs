@@ -157,7 +157,6 @@ async fn reused_creation_identity_never_removes_a_preexisting_session() {
 #[cfg(unix)]
 #[tokio::test]
 async fn creation_and_cleanup_reply_errors_keep_the_exact_uuid_in_diagnostics() {
-    use std::os::unix::fs::PermissionsExt;
     const CHILD: &str = "DEVBOX_TEST_TERMINAL_CREATE_FAILURE_CHILD";
     if std::env::var_os(CHILD).is_some() {
         cleanup_failure_child().await;
@@ -174,9 +173,9 @@ async fn creation_and_cleanup_reply_errors_keep_the_exact_uuid_in_diagnostics() 
     let real = String::from_utf8(real.stdout).expect("tmux executable path");
     let fixture = tempfile::tempdir().expect("owned wrapper directory");
     let wrapper = fixture.path().join("tmux");
-    std::fs::write(
+    devbox_test_support::write_executable(
         &wrapper,
-        format!(
+        &format!(
             r#"#!/bin/sh
 operation=
 sibling=false
@@ -200,10 +199,7 @@ exec {real} "$@"
 "#,
             real = devbox_core::sh_quote(real.trim())
         ),
-    )
-    .expect("wrapper script");
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700))
-        .expect("owned executable");
+    );
     let path = std::env::join_paths(std::iter::once(fixture.path().to_path_buf()).chain(
         std::env::split_paths(&std::env::var_os("PATH").expect("runner PATH")),
     ))

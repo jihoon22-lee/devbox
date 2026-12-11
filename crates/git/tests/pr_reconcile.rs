@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use devbox_git::{GitError, mutate, run};
-use std::{os::unix::fs::PermissionsExt, path::Path, process::Command};
+use std::{path::Path, process::Command};
 
 const CHILD: &str = "DEVBOX_PR_RECONCILE_CASE";
 const URL: &str = "https://example.invalid/owned/pull/1";
@@ -52,9 +52,7 @@ fn isolated_cases(cases: &[&str]) {
         .expect("owned fixture");
         let python = which::which("python3").expect("Python executable");
         let gh = bin.join("gh");
-        std::fs::write(&gh, format!("#!{}\n{FAKE_GH}", python.display())).expect("owned fixture");
-        std::fs::set_permissions(gh, std::fs::Permissions::from_mode(0o700))
-            .expect("owned fixture");
+        devbox_test_support::write_executable(&gh, &format!("#!{}\n{FAKE_GH}", python.display()));
         let config = fixture.path().join("global.gitconfig");
         std::fs::write(&config, "").expect("owned fixture");
         let output = Command::new(std::env::current_exe().expect("test executable"))

@@ -26,6 +26,7 @@ regex = "1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 
 [dev-dependencies]
+devbox-test-support.workspace = true
 bytes.workspace = true
 
 [target.'cfg(unix)'.dependencies]

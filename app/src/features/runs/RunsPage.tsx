@@ -245,6 +245,11 @@ export function ProjectRuns({
               onPinSources={(sources) => usePinnedLogSources.getState().set(projectId, sources)}
               onOpenLocation={openLocation}
             />
+          ) : definition && !runId ? (
+            <EmptyState
+              title={`${definition.def.id} 실행 기록이 없습니다`}
+              body="목록에서 시작하면 로그와 종료 결과가 여기에 나타납니다."
+            />
           ) : (
             <EmptyState title="실행할 작업을 선택하세요" body="작업을 시작하면 로그와 종료 결과가 여기에 나타납니다." />
           )}

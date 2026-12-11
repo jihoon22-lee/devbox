@@ -1,3 +1,15 @@
+.titleTrigger {
+  min-width: 0;
+}
+.titleTrigger svg {
+  flex: none;
+}
+.titleName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .input {
   width: 100%;
   min-width: 0;
@@ -43,11 +55,16 @@
 }
 .path {
   display: block;
-  color: var(--fg-subtle);
+  color: var(--fg-muted);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
-.candidate {
+.list .candidate {
+  height: auto;
+  min-height: var(--control-lg);
+  padding-block: var(--space-2);
+  white-space: normal;
+  border-bottom: 1px solid var(--border);
   width: 100%;
   justify-content: space-between;
   text-align: left;
@@ -56,10 +73,10 @@
   display: flex;
   gap: var(--space-2);
 }
-.dialogFooter {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: var(--space-2);
+.keyHint {
+  margin: var(--space-1) 0;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
 }
 .cloneForm {
   display: grid;
@@ -69,7 +86,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  color: var(--fg-subtle);
+  color: var(--fg-muted);
   font-size: var(--text-xs);
 }
 .warning {
@@ -116,4 +133,13 @@
   .input:focus-visible {
     outline-color: CanvasText;
   }
+}
+
+.candidate > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.candidateAction {
+  flex: none;
+  color: var(--fg-muted);
 }

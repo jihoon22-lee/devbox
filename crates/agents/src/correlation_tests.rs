@@ -383,10 +383,10 @@ fn review_quiesce_accepts_an_already_unloaded_owned_scope() {
             });
         return;
     }
-    use std::os::unix::fs::PermissionsExt;
+
     let root = tempfile::tempdir().expect("owned fixture");
     let systemctl = root.path().join("systemctl");
-    fs::write(
+    devbox_test_support::write_executable(
         &systemctl,
         r#"#!/bin/sh
 case "$*" in
@@ -399,9 +399,7 @@ case "$*" in
 esac
 exit 5
 "#,
-    )
-    .expect("owned fixture");
-    fs::set_permissions(&systemctl, fs::Permissions::from_mode(0o700)).expect("owned fixture");
+    );
     for mode in ["absent0", "absent1", "loaded", "bus"] {
         let output = std::process::Command::new(std::env::current_exe().expect("owned fixture"))
         .args(["--exact", "service::correlation_tests::review_quiesce_accepts_an_already_unloaded_owned_scope", "--nocapture"])

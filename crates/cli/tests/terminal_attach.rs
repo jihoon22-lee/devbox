@@ -21,18 +21,6 @@ impl Fixture {
         Self(daemon)
     }
 }
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        self.0.stop();
-        let _ = std::process::Command::new("tmux")
-            .args(["-L", &format!("devbox-{}", self.0.instance), "kill-server"])
-            .env_remove("TMUX")
-            .env_remove("TMUX_TMPDIR")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-}
 #[tokio::test]
 async fn attach_duplex_and_history() {
     let fixture = Fixture::start();

@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
-interface ProcessIdentity {
+export interface ProcessIdentity {
   pid: number;
   session: number;
   started: string;
@@ -25,18 +25,20 @@ function processIdentity(pid: number): ProcessIdentity | undefined {
   }
 }
 
-export function ownedPaneSessions(pids: number[]): ProcessIdentity[] {
+export function ownedSessions(pids: number[]): ProcessIdentity[] {
   return pids.flatMap((pid) => {
     const process = processIdentity(pid);
-    if (!process) throw new Error(`Cannot establish owned pane ${pid} identity; preserving fixture HOME`);
-    // tmux starts each pane in its own session. Never wait on a shared host session.
-    if (process.session !== pid) throw new Error(`Owned pane ${pid} does not own its process session`);
+    if (!process) throw new Error(`Cannot establish owned process ${pid} identity; preserving fixture HOME`);
+    // tmux panes and detached fixture children lead separate sessions. Never wait on a shared host session.
+    if (process.session !== pid) throw new Error(`Owned process ${pid} does not own its process session`);
     return [process];
   });
 }
 
+class ShutdownTimeout extends Error {}
+
 /** Kill-server replies before pane HUP/EXIT finalizers finish writing fixture HOME. */
-export async function waitPaneShutdown(owned: ProcessIdentity[], timeout = 5000): Promise<void> {
+export async function waitSessionShutdown(owned: ProcessIdentity[], timeout = 5000): Promise<void> {
   if (!owned.length) return;
   const deadline = Date.now() + timeout;
   const terminated = new Set<string>();
@@ -73,9 +75,30 @@ export async function waitPaneShutdown(owned: ProcessIdentity[], timeout = 5000)
       emptyObserved = true;
     } else emptyObserved = false;
     if (Date.now() >= deadline)
-      throw new Error(
-        `Owned tmux pane processes did not stop; preserving fixture HOME: ${live.map((process) => process.pid).join(", ") || "process snapshot changed during enumeration"}`,
+      throw new ShutdownTimeout(
+        `Owned processes did not stop; preserving fixture HOME: ${live.map((process) => process.pid).join(", ") || "process snapshot changed during enumeration"}`,
       );
     await delay(20);
+  }
+}
+
+/** The E2E daemon, gateway and Vite each start detached in a new session and process group. */
+export async function stopFixtureGroup(owner: ProcessIdentity) {
+  const signalGroup = (signal: NodeJS.Signals) => {
+    const current = processIdentity(owner.pid);
+    if (current && current.started !== owner.started) return;
+    try {
+      process.kill(-owner.pid, signal);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    }
+  };
+  signalGroup("SIGTERM");
+  try {
+    await waitSessionShutdown([owner]);
+  } catch (error) {
+    if (!(error instanceof ShutdownTimeout)) throw error;
+    signalGroup("SIGKILL");
+    await waitSessionShutdown([owner]);
   }
 }

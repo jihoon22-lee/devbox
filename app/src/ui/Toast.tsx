@@ -1,7 +1,8 @@
-import { CheckCircle2, CircleAlert, Info, X } from "lucide-react";
+import { X } from "lucide-react";
 import { create } from "zustand";
 import { useNotifications } from "../features/notifications/store";
 import { Button } from "./Button";
+import { NoticeIcon } from "./NoticeIcon";
 import s from "./Toast.module.css";
 
 export interface ToastInput {
@@ -67,10 +68,9 @@ export function ToastHost() {
   return (
     <div className={s.host} role="region" aria-label="알림">
       {items.map((item) => {
-        const Icon = item.tone === "ok" ? CheckCircle2 : item.tone === "info" ? Info : CircleAlert;
         return (
           <div key={item.id} className={s.toast} data-tone={item.tone} role="status">
-            <Icon className={s.icon} size={16} aria-hidden="true" />
+            <NoticeIcon tone={item.tone} className={s.icon} />
             <div className={s.text}>
               <strong>{item.title}</strong>
               {item.body && <span>{item.body}</span>}

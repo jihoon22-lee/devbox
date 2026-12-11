@@ -1,7 +1,6 @@
 mod support;
 use devbox_cli::client::ClientError;
 use devbox_runtime::*;
-use std::os::unix::fs::PermissionsExt;
 use support::TestDaemon;
 
 #[tokio::test]
@@ -10,7 +9,9 @@ async fn runtime_containers_typed_rpc_fake_path_and_actions() {
     let bin = daemon.home.path().join("bin");
     std::fs::create_dir(&bin).expect("fixture result");
     let docker = bin.join("docker");
-    std::fs::write(&docker, r##"#!/bin/sh
+    devbox_test_support::write_executable(
+        &docker,
+        r##"#!/bin/sh
 cd -- "${0%/*}" || exit 91
 printf '%s\n' "$@" > args
 [ ! -e failed ] || { echo private-diagnostic >&2; exit 1; }
@@ -18,9 +19,8 @@ if [ "$1" = ps ]; then
   [ ! -e rows ] || exec /bin/cat rows
   printf '%s\n' '{"ID":"abc","Names":"owned","Image":"fake","State":"running","Status":"Up","Ports":"","Labels":"com.docker.compose.project=owned"}'
 fi
-"##).expect("fixture result");
-    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o700))
-        .expect("fixture result");
+"##,
+    );
     // Only the child daemon PATH changes; every Docker invocation resolves to this fake.
     daemon
         .extra_env

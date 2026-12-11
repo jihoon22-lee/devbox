@@ -38,9 +38,7 @@ if [ "$remove" = 1 ] && [ -f "$DEVBOX_DISCARD_CAS_PATHS" ]; then
  fi
 fi
 "#;
-    fs::write(root.path().join("git"), wrapper).expect("owned wrapper");
-    fs::set_permissions(root.path().join("git"), fs::Permissions::from_mode(0o700))
-        .expect("owned executable");
+    devbox_test_support::write_executable(&root.path().join("git"), wrapper);
     let path = std::env::join_paths(std::iter::once(root.path().to_owned()).chain(
         std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
     ))

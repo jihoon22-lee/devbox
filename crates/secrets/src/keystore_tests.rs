@@ -1,9 +1,8 @@
 use crate::{Recovery, SecretsError, SecretsService, crypto::Key, keystore::DpapiKeyStore};
-use std::{os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 fn executable(dir: &Path, body: &str) -> std::path::PathBuf {
     let path = dir.join("fake-dpapi");
-    std::fs::write(&path, format!("#!/usr/bin/python3\n{body}\n")).expect("owned fake");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).expect("mode");
+    devbox_test_support::write_executable(&path, &format!("#!/usr/bin/python3\n{body}\n"));
     path
 }
 #[tokio::test]

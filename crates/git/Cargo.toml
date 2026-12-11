@@ -20,6 +20,7 @@ tempfile.workspace = true
 which = "7"
 
 [dev-dependencies]
+devbox-test-support.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

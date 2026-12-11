@@ -3,7 +3,6 @@ use devbox_agents::command_path::{LookupCache, ShellAnswer};
 use futures::future::BoxFuture;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::PathBuf,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -28,8 +27,7 @@ impl ShellProbe for Shell {
 fn tool(dir: &Path, name: &str, body: &str) -> PathBuf {
     fs::create_dir_all(dir).expect("owned fixture folder");
     let path = dir.join(name);
-    fs::write(&path, body).expect("owned fixture tool");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("owned fixture mode");
+    devbox_test_support::write_executable(&path, body);
     path
 }
 fn at(found: &[Option<AgentCommand>], tool: AgentTool) -> Option<&AgentCommand> {

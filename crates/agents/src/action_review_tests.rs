@@ -411,16 +411,11 @@ case " $* " in
 esac
 exec "$DEVBOX_REVIEW_REAL_GIT" "$@"
 "#;
-    fs::write(root.path().join("git"), wrapper).expect("git wrapper");
-    fs::write(
-        root.path().join("gh"),
+    devbox_test_support::write_executable(&root.path().join("git"), wrapper);
+    devbox_test_support::write_executable(
+        &root.path().join("gh"),
         "#!/bin/sh\nif [ \"$1\" = pr ] && [ \"$2\" = list ]; then exit 0; fi\n: > \"$DEVBOX_REVIEW_GH_MARKER\"\nprintf 'https://example.invalid/pr/1\\n'\n",
-    )
-    .expect("gh fixture");
-    for name in ["git", "gh"] {
-        fs::set_permissions(root.path().join(name), fs::Permissions::from_mode(0o700))
-            .expect("mode");
-    }
+    );
     let path = std::env::join_paths(std::iter::once(root.path().to_owned()).chain(
         std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
     ))

@@ -1,12 +1,13 @@
 use crate::{SecretsError, SecretsService, SetSecret, crypto::Key, keystore::DpapiKeyStore};
 use devbox_protocol::{Fail, secrets::Bootstrap};
-use std::{os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 fn keystore(root: &std::path::Path, paths: &devbox_core::Paths) -> DpapiKeyStore {
     let executable = root.join("fake-dpapi");
-    std::fs::write(&executable, "#!/usr/bin/python3\nimport sys\nb=sys.stdin.buffer.read()\nsys.stdout.buffer.write(b'owned-sealed:'+b if '::Protect(' in sys.argv[-1] else b.removeprefix(b'owned-sealed:'))\n").expect("owned executable");
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))
-        .expect("owned executable permissions");
+    devbox_test_support::write_executable(
+        &executable,
+        "#!/usr/bin/python3\nimport sys\nb=sys.stdin.buffer.read()\nsys.stdout.buffer.write(b'owned-sealed:'+b if '::Protect(' in sys.argv[-1] else b.removeprefix(b'owned-sealed:'))\n",
+    );
     DpapiKeyStore::new(&paths.data_dir).with_executable(executable)
 }
 fn secret() -> SetSecret {

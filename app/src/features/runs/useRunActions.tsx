@@ -176,9 +176,9 @@ export function useRunActions(
         {confirm && (
           <ConfirmDialog
             open
-            title="작업 중지"
-            body="실행 중인 작업을 중지합니다. 작업 중지는 되돌릴 수 없습니다."
-            confirmLabel="중지"
+            title={`${confirm.defId} 작업 중지`}
+            body={`이 실행의 프로세스를 중지합니다. 되돌릴 수 없습니다. 실행 ID ${confirm.id}`}
+            confirmLabel={`${confirm.defId} 중지`}
             onCancel={() => setConfirm(undefined)}
             onConfirm={() => {
               const run = confirm;

@@ -97,7 +97,7 @@ fn paths_and_ids_are_quoted_and_the_profiles_own_arguments_stay() {
 #[cfg(unix)]
 #[test]
 fn the_tool_gets_exactly_the_folder_and_conversation_arguments() {
-    use crate::test_executable::write_executable;
+    use devbox_test_support::write_executable;
     use std::{fs, process::Command};
     let root = tempfile::tempdir().expect("owned argv fixtures");
     let tool = root.path().join("agy");

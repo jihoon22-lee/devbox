@@ -161,10 +161,7 @@ impl TestDaemon {
         String::from_utf8_lossy(&output.stdout).into_owned()
     }
     pub fn kill_tmux_server(&self) {
-        let _ = self
-            .environment("tmux")
-            .args(["-L", &format!("devbox-{}", self.instance), "kill-server"])
-            .status();
+        devbox_test_support::kill_tmux_server(&format!("devbox-{}", self.instance));
     }
     /// Put a `tmux` wrapper first on this daemon's PATH. It appends a byte to `paste-count` for
     /// every `paste-buffer` call and, while `fail-tmux` exists, fails the given `operation`.
@@ -176,10 +173,15 @@ impl TestDaemon {
         let wrapper = bin.join("tmux");
         let marker = self.home.path().join("fail-tmux");
         let count = self.home.path().join("paste-count");
-        std::fs::write(&wrapper, format!(
-            "#!/bin/sh\nfor arg in \"$@\"; do if [ \"$arg\" = paste-buffer ]; then printf x >>{}; fi; done\nif [ -f {} ]; then\n for arg in \"$@\"; do\n  if [ \"$arg\" = '{}' ]; then cat >/dev/null; exit 1; fi\n done\nfi\nexec /usr/bin/tmux \"$@\"\n",
-            devbox_core::sh_quote(count.to_str().expect("counter")), devbox_core::sh_quote(marker.to_str().expect("marker")), operation,
-        )).expect("owned wrapper");
+        devbox_test_support::write_executable(
+            &wrapper,
+            &format!(
+                "#!/bin/sh\nfor arg in \"$@\"; do if [ \"$arg\" = paste-buffer ]; then printf x >>{}; fi; done\nif [ -f {} ]; then\n for arg in \"$@\"; do\n  if [ \"$arg\" = '{}' ]; then cat >/dev/null; exit 1; fi\n done\nfi\nexec /usr/bin/tmux \"$@\"\n",
+                devbox_core::sh_quote(count.to_str().expect("counter")),
+                devbox_core::sh_quote(marker.to_str().expect("marker")),
+                operation,
+            ),
+        );
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
             .expect("wrapper permissions");
         let mut path = vec![bin];

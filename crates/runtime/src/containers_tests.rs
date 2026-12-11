@@ -113,7 +113,7 @@ async fn containers_missing_cli_is_unavailable_not_empty() {
 
 fn fake(dir: &std::path::Path, body: &str) -> DockerContainers {
     let path = dir.join("docker");
-    crate::test_executable::write_executable(
+    devbox_test_support::write_executable(
         &path,
         &format!(
             "#!/bin/sh\ncd -- \"${{0%/*}}\" || exit 91\nprintf '%s\\n' \"$@\" > args\n{body}\n"

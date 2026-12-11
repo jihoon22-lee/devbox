@@ -269,19 +269,16 @@ async fn windows_native_precancelled_probe_does_not_spawn_or_report_empty() {
 #[cfg(not(windows))]
 #[tokio::test]
 async fn windows_native_invalid_observation_never_spawns_a_live_adapter() {
-    use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().expect("fixture");
     let marker = temp.path().join("executed");
     let executable = temp.path().join("owned-fake-powershell");
-    std::fs::write(
+    devbox_test_support::write_executable(
         &executable,
-        format!(
+        &format!(
             "#!/usr/bin/python3\nopen({:?},'w').write('executed')\n",
             marker.to_str().expect("path")
         ),
-    )
-    .expect("fixture");
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).expect("mode");
+    );
     let mut request = receive(&response(100, run())).expect("valid request");
     request.observation.nonce = "invalid".into();
     let (output, mut events) = tokio::sync::mpsc::channel(1);

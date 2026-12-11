@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import { useRef, useState } from "react";
 import { RpcError } from "../../../rpc/client";
 import { messageFor } from "../../../rpc/messages";
@@ -166,10 +167,14 @@ export function AgentActions({
               기준 반영
             </Button>
             <Menu
-              trigger={<Button disabled={blocked}>병합</Button>}
+              trigger={
+                <Button disabled={blocked}>
+                  병합 <ChevronDown size={14} aria-hidden="true" />
+                </Button>
+              }
               items={[
                 {
-                  label: "병합 커밋",
+                  label: "병합 커밋으로 기록 유지",
                   afterClose: true,
                   onSelect: () => void destructive.open({ kind: "merge", strategy: "merge", message: null }),
                 },
@@ -182,12 +187,16 @@ export function AgentActions({
               ]}
             />
             <Button disabled={blocked} onClick={() => void createPr()}>
-              PR
+              PR 만들기
             </Button>
           </>
         )}
         <Menu
-          trigger={<Button disabled={blocked}>더 보기</Button>}
+          trigger={
+            <Button disabled={blocked}>
+              더 보기 <ChevronDown size={14} aria-hidden="true" />
+            </Button>
+          }
           items={[
             { label: "테스트 실행", disabled: !hasTest, onSelect: () => void runTest() },
             {

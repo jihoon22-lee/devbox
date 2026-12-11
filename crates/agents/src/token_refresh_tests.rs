@@ -213,7 +213,6 @@ impl Fixture {
     /// The hold is in place.
     #[cfg(unix)]
     fn opencode(&self) {
-        use std::os::unix::fs::PermissionsExt;
         let home = self.root.path();
         let path = |name: &str| crate::plan::sh_quote(&home.join(name).to_string_lossy());
         let script = format!(
@@ -224,8 +223,7 @@ impl Fixture {
             hold = path("hold"),
         );
         let cli = home.join("fixture-bin/agent-cli");
-        fs::write(&cli, script).expect("owned fake opencode");
-        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).expect("owned mode");
+        devbox_test_support::write_executable(&cli, &script);
         fs::write(home.join("hold"), "").expect("owned hold");
     }
     /// What `opencode export` prints of the task's session: one answer of `input` tokens.

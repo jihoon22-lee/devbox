@@ -16,7 +16,7 @@ export function SourceNavigation({
   children: ReactNode;
 }) {
   return (
-    <aside className={s.sidebar} aria-label="소스 탐색">
+    <nav className={s.sidebar} aria-label="소스 탐색">
       <div role="tablist" aria-label="소스 보기" className={s.toolbar}>
         {sections.map(([key, label], index) => (
           <button
@@ -54,6 +54,6 @@ export function SourceNavigation({
       <div role="tabpanel" id="source-panel" aria-labelledby={`source-${section}`} tabIndex={0}>
         {children}
       </div>
-    </aside>
+    </nav>
   );
 }

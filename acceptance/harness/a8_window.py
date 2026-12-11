@@ -47,7 +47,7 @@ KILL_SECONDS = 5.0  # LineProcess.close: the kill and its wait when the agent di
 # the phases end by `last - state`, the state read and the repairs by `last` (both moved by the idle waits so far), and
 # the end command and the agent's exit take at most END_RESERVE after it.
 END_RESERVE = TIMEOUTS['end'] + CLOSE_SECONDS + KILL_SECONDS
-AGENT_SECONDS = int(CASE_SECONDS + IDLE_WAIT_SECONDS)  # the agent answers no command after this (native-window.ps1 allows 30 to 240)
+AGENT_SECONDS = int(CASE_SECONDS + IDLE_WAIT_SECONDS + TIMEOUTS['ready'])  # the agent answers no command after this (native-window.ps1 allows 30 to 240)
 COMMANDS = ('close', 'minimize', 'restore', 'launch', 'idle', 'state', 'end')
 
 
@@ -169,6 +169,7 @@ class Sampler:
         self.rows, self.children, self.bridges, self.scans = [], {}, {}, []
         self.count, self.errors, self.first_error, self.changed = 0, 0, None, None
         self.alive, self.scan_errors, self.first_scan_error = 0, 0, None
+        self.state_lock = threading.Lock()
         self.stop = threading.Event()
         self.threads = []
 
@@ -176,11 +177,12 @@ class Sampler:
         """One read of the daemon's children: each one's first and last read, and whether it is (or became) `docker`."""
         t = self.clock.monotonic()
         pid = self.daemon['pid']
-        if self.changed is not None:
-            return
+        with self.state_lock:
+            if self.changed is not None:
+                return
         try:
             if parse_stat((self.proc / str(pid) / 'stat').read_text())['start'] != self.daemon['start']:
-                self.changed = self.changed or t  # another process under the daemon's PID: its children are not read
+                self.mark_changed(t)  # another process under the daemon's PID: its children are not read
                 return
             alive = 0
             for child in sorted(children_of(self.proc, pid)):
@@ -200,8 +202,15 @@ class Sampler:
             self.first_scan_error = self.first_scan_error or redact_text('%s: %s' % (type(error).__name__, error), 300)
             return
         # Only a complete read counts as one, so a failed read shows as a gap.
-        self.alive = alive
+        with self.state_lock:
+            if self.changed is not None:
+                return
+            self.alive = alive
         self.scans.append(t)
+
+    def mark_changed(self, t):
+        with self.state_lock:
+            self.changed = t if self.changed is None else min(self.changed, t)
 
     def sample(self):
         t = self.clock.monotonic()
@@ -217,8 +226,7 @@ class Sampler:
         except (OSError, ValueError, IndexError):
             stat = None
         if stat is None or stat['start'] != self.daemon['start']:
-            if self.changed is None:
-                self.changed = t
+            self.mark_changed(t)
             return
         try:
             moved = self._bridges(t)
@@ -226,7 +234,9 @@ class Sampler:
             self.errors += 1
             self.first_error = self.first_error or redact_text('%s: %s' % (type(error).__name__, error), 300)
             return
-        self.rows.append([t, self.alive, moved, stat['cminflt'], stat['cticks']])
+        with self.state_lock:
+            if self.changed is None:
+                self.rows.append([t, self.alive, moved, stat['cminflt'], stat['cticks']])
 
     def _bridges(self, t):
         if self.count % self.scan_every == 0:
@@ -278,6 +288,8 @@ class Sampler:
         self.stop.set()
         for thread in self.threads:
             thread.join(timeout=5)
+        if any(thread.is_alive() for thread in self.threads):
+            raise RuntimeError('The A8 samples did not stop before the deadline')
         return self
 
 
@@ -518,14 +530,16 @@ def run(session, win, unit_state, clock=time, proc=PROC, sampler=Sampler):
                 row['final'] = restore(agent, clock, ctx['steps'], last, gate)
                 ctx['left'] = row['final'].get('left')
     finally:
-        if agent is not None:
-            try:
-                row['end'] = agent.ask('end', TIMEOUTS['end'])[1]
-            finally:
-                row['agentExit'] = agent.process.close(CLOSE_SECONDS)
-                row['agentNoise'] = agent.noise
-                row['agentLate'] = agent.late
-        samples.finish()
+        try:
+            if agent is not None:
+                try:
+                    row['end'] = agent.ask('end', TIMEOUTS['end'])[1]
+                finally:
+                    row['agentExit'] = agent.process.close(CLOSE_SECONDS)
+                    row['agentNoise'] = agent.noise
+                    row['agentLate'] = agent.late
+        finally:
+            samples.finish()
     children = list(samples.children.values())
     bridges = list(samples.bridges.values())
     for step in ctx['steps']:

@@ -73,8 +73,10 @@ export function TerminalView({
       allowProposedApi: true,
       scrollback: 10_000,
       theme: terminalTheme(),
+      minimumContrastRatio: 4.5,
       disableStdin: preview,
       cursorBlink: !preview,
+      screenReaderMode: !preview,
       linkHandler: { activate: (_event, uri) => external(uri) },
     });
     const fit = new FitAddon();

@@ -47,29 +47,7 @@ impl Owned {
 }
 impl Drop for Owned {
     fn drop(&mut self) {
-        let socket = std::process::Command::new("tmux")
-            .args([
-                "-L",
-                self.tmux.socket(),
-                "display-message",
-                "-p",
-                "#{socket_path}",
-            ])
-            .env_remove("TMUX")
-            .env_remove("TMUX_TMPDIR")
-            .output()
-            .ok()
-            .and_then(|out| String::from_utf8(out.stdout).ok())
-            .map(|path| path.trim().to_owned());
-        let _ = std::process::Command::new("tmux")
-            .args(["-L", self.tmux.socket(), "kill-server"])
-            .env_remove("TMUX")
-            .env_remove("TMUX_TMPDIR")
-            .status();
-        // tmux leaves the socket file behind; this test created it.
-        if let Some(socket) = socket.filter(|path| path.ends_with(self.tmux.socket())) {
-            let _ = std::fs::remove_file(socket);
-        }
+        devbox_test_support::kill_tmux_server(self.tmux.socket());
     }
 }
 
@@ -141,6 +119,7 @@ async fn managed_server_readiness_waits_for_the_socket_without_spawning_a_second
         format!("devbox-test-{}", uuid::Uuid::new_v4().simple()),
         conf,
     );
+    let _cleanup = devbox_test_support::TmuxCleanup(tmux.socket().to_owned());
     let delayed = tmux.clone();
     let start = tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -148,7 +127,6 @@ async fn managed_server_readiness_waits_for_the_socket_without_spawning_a_second
     });
     let ready = tmux.wait_ready(Duration::from_secs(2)).await;
     let started = start.await.expect("fixture startup");
-    tmux.kill_server().await;
     started.expect("start owned fixture server");
     ready.expect("wait for managed server readiness");
 }

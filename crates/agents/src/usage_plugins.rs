@@ -357,18 +357,15 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn opencode_export_runs_the_found_cli_with_bounded_output() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().expect("owned export fixture");
         let tools = root.path().join("tools");
         std::fs::create_dir(&tools).expect("owned tools folder");
         let cli = tools.join("opencode");
         // Records its arguments, its PATH and whether stdin had anything, then answers.
-        std::fs::write(
+        devbox_test_support::write_executable(
             &cli,
             "#!/bin/sh\nprintf '%s|' \"$@\" > args\nprintf '%s' \"$PATH\" > path\ncat > stdin\npwd > cwd\nprintf '%s' \"$OPENCODE_DISABLE_AUTOUPDATE:$OPENCODE_DISABLE_MODELS_FETCH\" > env\ncase \"$2 $3\" in\n  '--pure slow') sleep 5 ;;\n  '--pure loud') head -c 4096 /dev/zero ;;\n  *) printf '{\"ok\":1}' ;;\nesac\n",
-        )
-        .expect("owned fake CLI");
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).expect("owned mode");
+        );
         let work = root.path().join("work");
         std::fs::create_dir(&work).expect("owned work folder");
         let run = |session: &'static str, timeout: Duration| {

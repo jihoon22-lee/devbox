@@ -39,14 +39,8 @@ COMMAND_OF = {phase: command for phase, _, command, _ in PLAN}
 
 # --- the phases ---------------------------------------------------------------------------------------------------------
 def max_step(times, start, end):
-    """The longest time without a sample around [start, end): from the last sample before it to the first after it. The
-    whole span when no sample fell inside."""
-    inside = [t for t in times if start <= t < end]
-    if not inside:
-        return round(end - start, 3)
-    before = [t for t in times if t < start][-1:] or [start]
-    after = [t for t in times if t >= end][:1] or [end]
-    points = before + inside + after
+    """The longest unsampled interval within the phase, including its two edges."""
+    points = [start] + [t for t in times if start < t < end] + [end]
     return round(max(b - a for a, b in zip(points, points[1:])), 3)
 
 

@@ -9,7 +9,7 @@ import { markSource, ownedSession, ReconnectWatch, rpcMessage } from "./sc6-meas
 // SC6 raw samples on this harness's monotonic clock only; dev-session's own stamps are separate evidence.
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const statusBar = join(root, "app/src/shell/StatusBar.tsx");
-const daemonSource = join(root, "crates/cli/src/daemon/mod.rs");
+const daemonSource = join(root, "crates/daemon/src/lib.rs");
 const anchor = '"데몬 연결됨"';
 const count = Number(process.env.DEVBOX_SC6_SAMPLES ?? 5);
 const buildJobs = 2; // AGENTS.md Cargo jobs 2; buildMs depends on it.

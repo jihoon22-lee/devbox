@@ -69,7 +69,7 @@ function EditReview({
   return (
     <Dialog
       open
-      title={edit.kind === "squash" ? "병합 커밋 메시지" : "PR 작성"}
+      title={edit.kind === "squash" ? "합친 커밋 메시지" : "PR 작성"}
       onOpenChange={(open) => !open && onCancel()}
       footer={
         <>

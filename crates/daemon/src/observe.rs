@@ -140,7 +140,7 @@ pub fn readiness() -> devbox_runtime::Readiness {
 }
 #[cfg(test)]
 mod tests {
-    use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc};
+    use std::{path::PathBuf, sync::Arc};
 
     #[test]
     fn a_failed_projects_read_is_logged_by_its_code_without_its_text() {
@@ -173,15 +173,12 @@ mod tests {
     /// A fake CLI that prints one Compose container whose working directory is `dir`.
     fn fake_docker(home: &std::path::Path, dir: &str) -> devbox_runtime::DockerContainers {
         let path = home.join("fake-docker");
-        std::fs::write(
+        devbox_test_support::write_executable(
             &path,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf '%s\\n' '{{\"ID\":\"abc\",\"Names\":\"app-web-1\",\"Image\":\"fake\",\"State\":\"running\",\"Status\":\"Up\",\"Ports\":\"\",\"Labels\":\"com.docker.compose.project.working_dir={dir}\"}}'\n"
             ),
-        )
-        .expect("owned fixture");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
-            .expect("owned fixture");
+        );
         devbox_runtime::DockerContainers::new(path)
     }
     /// A fake `systemctl` with one user unit file whose working directory is `dir`, next to a
@@ -189,9 +186,9 @@ mod tests {
     fn fake_systemctl(home: &std::path::Path, unit_dir: &std::path::Path, dir: &str) -> PathBuf {
         let path = home.join("fake-systemctl");
         let unit_dir = unit_dir.display();
-        std::fs::write(
+        devbox_test_support::write_executable(
             &path,
-            format!(
+            &format!(
                 r#"#!/bin/sh
 case "$*" in
   '--user list-units --type=service,timer --all --no-pager --output=json')
@@ -202,10 +199,7 @@ case "$*" in
 esac
 "#
             ),
-        )
-        .expect("owned fixture");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
-            .expect("owned fixture");
+        );
         path
     }
     #[tokio::test]

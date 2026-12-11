@@ -13,17 +13,8 @@ Never downloads, dispatches or selects a workflow run. Fails closed before the l
 two-part approval binds every helper byte (helperSha256) and this run's inputs (binding: source
 binding, flow, cases, answers, SHAs, runs, branches, artifact folders and digests, windowsLocal).
 """
-import argparse
-import importlib.util
-import json
-import os
 from pathlib import Path
-import re
-import shutil
-import subprocess
 import sys
-import time
-import uuid
 
 # M13: no bytecode beside the helpers (S6 C3). This process writes none, every child Python gets -B, and a
 # __pycache__ already in $H refuses the run before any helper module could be loaded from it.
@@ -39,362 +30,37 @@ def refuse_bytecode(base):
 if __name__ == '__main__':
     refuse_bytecode(Path(__file__).resolve().parent)
 
-from common import (BASE, PS, cgroup_evidence, dump, error_evidence, evidence_root, git, interop_probe, redact_text, require_lock, run_checked,
-                    update_manifest)
-import foreign_files
-from coordinator import Coordinator
-import evidence as ev
-from evidence import (BRANCHES, FLOWS, NEEDS, REPO, UPGRADE_FLOWS, WINDOWS_FLOWS, WSL_FLOWS, Unavailable, approval_binding,
-                      artifact_digest, initial, parse_answers, record, verify_artifact_dir, verify_review, verify_run, wait_sc2)
-from fixture import BINDING_FILE, MARKER, delegate_windows, inspect_accept_absent, stage, verify_source
-from teardown import cleanup_stage, compare_prod, finalize, worktree_orphans
 import agents_live
 import daemon_rows
+import evidence as ev
+import json
 import mcp_stdio
+import os
+import subprocess
+import sys
+import time
+import uuid
 import wsl_daemon
-
-# Read-only GitHub metadata only (`gh api repos/<repo>/actions/runs/<id>`). Absolute path: the supervisor
-# environment may not include /snap/bin.
-GH = '/snap/bin/gh' if Path('/snap/bin/gh').exists() else 'gh'
-WORKTREE = '/home/jihoon/projects/devbox-wt/v1-s7-rc2'
-SHA = re.compile('[0-9a-f]{40}')
-DISTRO = re.compile('[A-Za-z0-9_.-]+')
-# Recorded once per WSL-only run; every WSL case points to it (changes §7 "Differences from the app path").
-WSL_DIFFERENCES = {
-    'transport': 'no wsl.exe --exec: the product scripts run with sh -c inside WSL',
-    'environment': 'setup captures bash -lc env -0 from the harness fixed env (wsl.exe would append Windows PATH entries); '
-                   'only the env file PATH entry count and a /mnt/c flag are recorded',
-    'noApp': ['no App-client Hello', 'no native broker', 'no toasts', 'no Windows runs',
-              "the doctor's powershell.exe probe (crates/cli/src/doctor/os.rs:79-94) is Unavailable after its 2 s deadline"],
-}
-# Owned in memory by A4 (a4_windows_service mutates them); everything else is adopted from disk.
-DRIVER_KEYS = ('a4', 'a4ServiceId', 'windowsProcesses')
-# Both writers add to these; the merge keeps the union.
-UNION_KEYS = ('projectIds', 'runIds', 'runUnits')
-OPENCODE = ('H3', 'H3X-REPORT', 'H3X-CONFIG', 'H3X-SHELL', 'SN1', 'SN2', 'H3X-EXIT', 'H3X-ENV', 'H3X-NEST')
-PI = ('K1X-SEND', 'H4', 'SN2')  # agents_live.pi_block's order (M8)
-CLAUDE = ('H1X-TRUST', 'H1', 'H1X-SHELL', 'H1X-HELP', 'P1', 'SN2')
-CODEX = ('H2X-TRUST', 'H2', 'H2X-RESUME', 'H2X-RESUME1S', 'H2X-FEEDBACK', 'H2X-SCREENS', 'H2X-SHELLMARK', 'P1X', 'SN2')
+from common import (
+    BASE, cgroup_evidence, dump, error_evidence, evidence_root, redact_text, require_lock,
+    update_manifest,
+)
+from coordinator import Coordinator
+from driver_cleanup import SessionCleanup, a7_decision, quit_after_update
+from driver_support import (
+    CLAUDE, CODEX, DaemonOps, GH, NativeOps, OPENCODE, PENDING, PI, WSL_DIFFERENCES, a6_decision,
+    classify, command, gates, m4_decision, merge_manifest, parse, probe_marker, selected_cases, sides_of,
+    timed_out, tmux_decision, wsl_owned,
+)
+from driver_windows import WindowsFlows
+from evidence import (
+    FLOWS, REPO, UPGRADE_FLOWS, Unavailable, WINDOWS_FLOWS, WSL_FLOWS, artifact_digest, initial, record,
+    verify_artifact_dir, verify_run,
+)
+from fixture import BINDING_FILE, delegate_windows, inspect_accept_absent, stage, verify_source
 
 
-def _load_wsl_owned():
-    spec = importlib.util.spec_from_file_location('wsl_owned', BASE / 'wsl-owned.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-wsl_owned = _load_wsl_owned()
-
-
-def command(argv, timeout=60, check=True):
-    """A harness child process. With check, a failure raises common.CommandFailed (bounded, redacted stderr)."""
-    argv = list(map(str, argv))
-    if not check:
-        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
-    return run_checked(argv, timeout=timeout, text=True)
-
-
-def timed_out(error):
-    return isinstance(error, (TimeoutError, subprocess.TimeoutExpired)) or bool(getattr(error, 'timed_out', False))
-
-
-def selected_cases(flow, value=None):
-    """A unique, flow-ordered subset of the flow's case list whose NEEDS are selected too (changes §8.0)."""
-    allowed = FLOWS[flow]
-    cases = list(allowed) if not value else value.split(',')
-    if not cases or any(c not in allowed for c in cases) or cases != [c for c in allowed if c in cases] or len(set(cases)) != len(cases):
-        raise ValueError('Explicit unique ordered case IDs from ' + ','.join(allowed))
-    for case in cases:
-        missing = NEEDS[flow].get(case, set()) - set(cases)
-        if missing:
-            raise ValueError(case + ' requires ' + ','.join(sorted(missing)))
-    return cases
-
-
-def parse(argv=None):
-    parser = argparse.ArgumentParser(description='S7-14 accept acceptance (run only under verify-resources.py --lock windows-acceptance)')
-    parser.add_argument('--flow', required=True, choices=list(FLOWS))
-    parser.add_argument('--candidate-sha', required=True)
-    parser.add_argument('--candidate-run', required=True, type=int)
-    parser.add_argument('--baseline-sha')
-    parser.add_argument('--baseline-run', type=int)
-    # 1.0.1 (D1): each side's artifact folder (<evidence root>/<name>/artifacts) and dispatch branch are run arguments
-    # that the approval binding pins; no helper names a candidate.
-    parser.add_argument('--candidate-artifacts', required=True)
-    parser.add_argument('--baseline-artifacts')
-    parser.add_argument('--candidate-branch', default=BRANCHES['candidate'])
-    parser.add_argument('--baseline-branch')
-    # 1.0.1 (D5): the update flow's version pair, bound by the approval. `same-version` is what the accept runner accepts.
-    parser.add_argument('--update-shape', choices=list(ev.UPDATE_SHAPES))
-    parser.add_argument('--evidence-root')
-    parser.add_argument('--worktree', default=WORKTREE)
-    parser.add_argument('--cases')
-    parser.add_argument('--answers', default=str(BASE / 'answers.json'))
-    parser.add_argument('--review', default=str(BASE / 'review-approval.json'))
-    parser.add_argument('--distro', default=os.environ.get('WSL_DISTRO_NAME'))
-    # The drvfs path of Windows LocalAppData (/mnt/c/Users/<user>/AppData/Local): bound by the approval, never guessed.
-    parser.add_argument('--windows-local', required=True)
-    args = parser.parse_args(argv)
-    problems = []
-    if not SHA.fullmatch(args.candidate_sha) or args.candidate_run <= 0:
-        problems.append('exact 40-hex candidate SHA and a positive run')
-    upgrade = args.flow in UPGRADE_FLOWS
-    if upgrade != (args.baseline_sha is not None) or upgrade != (args.baseline_run is not None):
-        problems.append('--baseline-sha/--baseline-run are required for the upgrade flows and refused for the others')
-    elif upgrade and (not SHA.fullmatch(args.baseline_sha) or args.baseline_run <= 0 or args.baseline_sha == args.candidate_sha):
-        problems.append('exact 40-hex baseline SHA (not the candidate) and a positive run')
-    if upgrade != (args.baseline_artifacts is not None):
-        problems.append('--baseline-artifacts is required for the two-sided flows and refused for the others')
-    if not upgrade and args.baseline_branch is not None:
-        problems.append('--baseline-branch is refused for a flow without a baseline')
-    if args.flow == 'update' and args.baseline_branch is None:
-        problems.append('--baseline-branch is required for the update flow (its baseline is not the upgrade flows\' rc.1 branch)')
-    if args.flow == 'update':
-        args.update_shape = args.update_shape or ev.UPDATE_SHAPES[0]
-    elif args.update_shape is not None:
-        problems.append('--update-shape is only for the update flow')
-    if upgrade and args.baseline_branch is None:
-        args.baseline_branch = BRANCHES['baseline']
-    try:
-        ev.artifact_dir_name(args.candidate_artifacts)
-        ev.branch_name(args.candidate_branch)
-        if upgrade and args.baseline_artifacts is not None:
-            ev.artifact_dir_name(args.baseline_artifacts)
-            ev.branch_name(args.baseline_branch)
-            if args.baseline_artifacts == args.candidate_artifacts:
-                raise ValueError('The baseline and the candidate need different artifact folders')
-    except ValueError as error:
-        problems.append(str(error))
-    if args.flow in WINDOWS_FLOWS and (not args.distro or not DISTRO.fullmatch(args.distro)):
-        problems.append('--distro is required for the Windows flows')
-    if not wsl_daemon.WINDOWS_LOCAL.fullmatch(args.windows_local):
-        problems.append('--windows-local must be /mnt/c/Users/<user>/AppData/Local')
-    try:
-        args.cases = selected_cases(args.flow, args.cases)
-    except ValueError as error:
-        problems.append(str(error))
-    if problems:
-        parser.error('; '.join(problems))
-    args.answers = str(Path(args.answers).resolve())
-    args.review = str(Path(args.review).resolve())
-    if args.flow in WSL_FLOWS:
-        args.distro = None  # WSL-only flows start no Windows program
-    return args
-
-
-def sides_of(args):
-    sides = {'candidate': {'sha': args.candidate_sha, 'runId': args.candidate_run, 'branch': args.candidate_branch,
-                           'artifacts': args.candidate_artifacts}}
-    if args.flow in UPGRADE_FLOWS:
-        sides['baseline'] = {'sha': args.baseline_sha, 'runId': args.baseline_run, 'branch': args.baseline_branch,
-                             'artifacts': args.baseline_artifacts}
-    return sides
-
-
-def gates(args, root=None):
-    """Everything checked before the lock (changes §1.1): pure file reads, no subprocess, no host action."""
-    root = root or evidence_root(args.evidence_root, create=False)
-    if BINDING_FILE.is_symlink() or not BINDING_FILE.is_file():
-        raise ValueError('source-binding.json is UNBOUND; the controller binds the exact candidate with bind_source.py')
-    binding_bytes = BINDING_FILE.read_bytes()
-    binding = json.loads(binding_bytes)
-    sides = sides_of(args)
-    if (binding.get('schema') != 2 or (binding.get('candidate') or {}).get('sha') != args.candidate_sha
-            or (binding.get('baseline') or {}).get('sha') != (sides.get('baseline') or {}).get('sha')):
-        raise ValueError('Source binding differs from this flow (candidate/baseline SHA)')
-    answers_bytes = Path(args.answers).read_bytes()
-    answers = parse_answers(answers_bytes)
-    for side, row in sides.items():
-        row['version'] = binding[side]['version']
-        row['dir'] = str(ev.artifact_dir(root, row['artifacts']))  # D1: the bound folder name, checked under the evidence root
-        row['artifactSha256'] = artifact_digest(row['dir'])
-    shape = None
-    if args.flow == 'update':
-        import update_fixture  # pure; the version pair is refused here, before the lock
-        shape = update_fixture.check_shape(args.update_shape, sides['baseline']['version'], sides['candidate']['version'])
-    approval = approval_binding(binding_bytes, args.flow, args.cases, answers_bytes, sides['candidate'], sides.get('baseline'), args.windows_local,
-                                update_shape=shape, distro=args.distro)
-    review = verify_review(BASE, args.review, approval)
-    return {'binding': binding, 'answers': answers, 'sides': sides, 'approval': approval, 'review': review, 'root': str(root)}
-
-
-def merge_manifest(path, owned):
-    """Write A4's in-memory keys and the union of the shared id lists; adopt every other key from disk.
-    Driver-owned values keep their object identity in memory, so later in-place mutations (A4's dict)
-    reach disk on the next save."""
-    def change(disk):
-        if disk.get('token') != owned.get('token'):
-            raise ValueError('Ownership manifest token changed')
-        for key in DRIVER_KEYS:
-            if key in owned:
-                disk[key] = owned[key]
-        for key in UNION_KEYS:
-            rows = list(disk.get(key) or [])
-            rows += [v for v in owned.get(key) or [] if v not in rows]
-            disk[key] = rows
-    disk = update_manifest(path, change)
-    for key, value in disk.items():
-        if key not in DRIVER_KEYS:
-            owned[key] = value
-
-
-def probe_marker(script):
-    """A fixed printable line of the probe script that a Windows command line carries unchanged (W1 (아))."""
-    rows = [line.strip() for line in script.splitlines()]
-    rows = [r for r in rows if re.fullmatch(r'[A-Za-z0-9 _.$=(){}\[\]:,;+-]{24,}', r)]
-    if not rows:
-        raise ValueError('No probe marker line')
-    return max(rows, key=len)[:64]
-
-
-PENDING = 'Not executed in this run'
-
-
-def classify(error, journal=lambda: []):
-    """(status, reason, failure) for an error that ended a case or a group of cases.
-
-    A step failure is FAIL with its own failure (interop attribution applies in evidence.record); a guard
-    refusal, an unexpected tool screen or a missing precondition is NOT_RUN; anything else is FAIL.
-    """
-    if isinstance(error, wsl_daemon.StepFailed):
-        return 'FAIL', 'Step failed: ' + str(error)[:500], error.failure
-    if isinstance(error, agents_live.StopPrompt):
-        return 'NOT_RUN', ev.reason('R-PROMPT') + ' (' + str(error)[:120] + ')', None
-    if isinstance(error, agents_live.Refused):
-        return 'NOT_RUN', 'Harness guard refused: ' + str(error)[:300], None
-    if isinstance(error, Unavailable):
-        return 'NOT_RUN', 'Precondition unavailable: ' + str(error)[:500], None
-    return 'FAIL', '%s: %s' % (type(error).__name__, str(error)[:500]), ev.failure(
-        'case', error, stderr=getattr(error, 'stderr', None), journal=journal(), timeout=timed_out(error))
-
-
-def a6_decision(outcome):
-    """A6 (matrix S6 묶음 A6, changes §5): every teardown step passed or was not needed, nothing retained,
-    the prod comparison PASS, and the fresh accept-absent proof (native acceptAbsent and WSL) PASS."""
-    absent = outcome.get('acceptAbsentAfter') or {}
-    problems = []
-    if (outcome.get('prodComparison') or {}).get('status') != 'PASS':
-        problems.append('prod comparison is not PASS')
-    if outcome.get('retainedResources'):
-        problems.append('resources retained')
-    if any(row.get('status') not in ('PASS', 'NOT_RUN') for row in outcome.get('cleanup', [])):
-        problems.append('a teardown step failed')
-    if absent.get('status') != 'PASS' or (absent.get('native') or {}).get('acceptAbsent') is not True or not absent.get('wsl'):
-        problems.append('the accept-absent proof after cleanup failed')
-    if not any(row.get('action') == 'windows' and row.get('status') == 'PASS' for row in outcome.get('cleanup', [])):
-        problems.append('the owned native uninstall did not pass')
-    return ('PASS', None) if not problems else ('FAIL', '; '.join(problems))
-
-
-def m4_decision(outcome, native_flow):
-    """M4: prod unchanged and nothing retained. A WSL-only run proves only the WSL half (R-IOP½)."""
-    absent = outcome.get('acceptAbsentAfter') or {}
-    clean = ((outcome.get('prodComparison') or {}).get('status') == 'PASS' and not outcome.get('retainedResources')
-             and all(row.get('status') in ('PASS', 'NOT_RUN') for row in outcome.get('cleanup', [])) and absent.get('status') == 'PASS')
-    if not clean:
-        return 'FAIL', 'Prod changed, resources retained or the accept-absent proof failed', None
-    if native_flow:
-        return 'PASS', None, None
-    return 'NOT_RUN', ev.reason('R-IOP½'), ['wsl']
-
-
-def tmux_decision(before, after):
-    """K1 추가(tmux 업그레이드), Linux half. A missing precondition (the user's change) is NOT_RUN, never FAIL."""
-    version = lambda text: tuple(int(x) for x in re.findall(r'\d+', text or '')[:2]) or (0,)
-    on = lambda text: (text or '').split()[-1:] in (['on'], ['always'])
-    if version(before.get('version')) >= (3, 5):
-        return 'NOT_RUN', 'Precondition: the running owned tmux server was not on the old (<3.5) version before the restart'
-    if version(after.get('version')) < (3, 5):
-        return 'NOT_RUN', 'Precondition: after the restart the host tmux is still <3.5 (the user change was not made)'
-    if on(before.get('extendedKeys')) or not on(after.get('extendedKeys')):
-        return 'FAIL', 'extended-keys was on before the restart, or devbox did not turn it on after it'
-    return 'PASS', None
-
-
-class DaemonOps:
-    """The owned accept setup/doctor for daemon_rows (wsl_daemon with the candidate's own scripts)."""
-
-    def __init__(self, session):
-        self.s = session
-
-    def setup(self, trigger):
-        t0 = time.time()
-        return wsl_daemon.setup(self.s.load(), 'candidate', trigger, self.s.scripts['candidate'], journal=lambda: self.s.journal_since(t0))
-
-    def startup_doctor(self, sampled=False):
-        t0 = time.time()
-        return wsl_daemon.startup_doctor(self.s.load(), 'candidate', self.s.scripts['candidate'], sampler=wsl_daemon.Sampler() if sampled else None,
-                                         journal=lambda: self.s.journal_since(t0))
-
-
-def native_command(windows, script, params):
-    """The -Command text for a reviewed helper: the file read and run as a script block, each parameter quoted. The
-    execution policy is never set, overridden or bypassed by flag."""
-    quote = lambda value: "'" + str(value).replace("'", "''") + "'"
-    parts = ['& ([ScriptBlock]::Create([IO.File]::ReadAllText(' + quote(windows(BASE / script)) + ')))']
-    for key, value in {**params, **({'HelperRoot': windows(BASE)} if script in ('native-lifecycle.ps1', 'native-window.ps1') else {})}.items():
-        if not re.fullmatch('[A-Za-z0-9]+', key):
-            raise ValueError('Invalid helper parameter name')
-        parts.append('-' + key + ' ' + quote(value))
-    return '[Console]::OutputEncoding=New-Object Text.UTF8Encoding; ' + ' '.join(parts)
-
-
-class NativeOps:
-    """Windows operations for daemon_rows and w1_windows, built only in the Windows flows."""
-
-    def __init__(self, session):
-        self.s = session
-
-    def stop_owned(self):
-        return self.s.native('native-lifecycle.ps1', Action='stop-owned', Ownership=self.s.windows(self.s.ownership))
-
-    def launch(self):
-        self.s.launched = True
-        return self.s.native('native-lifecycle.ps1', Action='launch', Ownership=self.s.windows(self.s.ownership))
-
-    def sc2(self, record, clock=time):
-        """C1 (1.0.1): the SC2 lines of one launch record's stderr log, start phases included (evidence.wait_sc2). Recorded
-        only, so a failed read is kept as its error."""
-        try:
-            return wait_sc2(Path(command(['wslpath', '-u', record['stderr']]).stdout.strip()), clock=clock)
-        except Exception as error:
-            return {'error': redact_text(str(error), 400)}
-
-    def settings_drvfs(self):
-        import w1_windows
-        return w1_windows.drvfs(self.s.load()['nativePreflight']['appLocalData']) / 'settings.json'
-
-    def stage_drvfs(self):
-        return self.s.stage_dir
-
-    def install_drvfs(self):
-        import w1_windows
-        return w1_windows.drvfs(self.s.load()['nativePreflight']['installPath'])
-
-    def window_agent(self, seconds):
-        """A8: the long-lived owned window agent (native-window.ps1): one command per stdin line, one JSON line back."""
-        from common import LineProcess
-        params = {'Ownership': self.s.windows(self.s.ownership), 'WaitSeconds': seconds}
-        return LineProcess(native_command(self.s.windows, 'native-window.ps1', params), limit=64)
-
-    def console_windows(self, nonce, marker):
-        return self.s.native('native-observe.ps1', Action='console-windows', Nonce=nonce, ProbeMarker=marker)
-
-    def console_watch(self, nonce, seconds):
-        """I3: one long-lived read-only watcher (native-observe.ps1 -Action console-watch); W1 closes its stdin to stop it."""
-        import w1_windows
-        from common import LineProcess
-        interval = w1_windows.WATCH['intervalMs']
-        params = {'Action': 'console-watch', 'Nonce': nonce, 'WatchSeconds': seconds, 'IntervalMs': interval}
-        return LineProcess(native_command(self.s.windows, 'native-observe.ps1', params), limit=seconds * 1000 // interval + 100)
-
-    def stop_exact(self, label, pid, creation):
-        from common import stop_exact
-        return stop_exact(label, pid, creation)
-
-
-class Session:
+class Session(WindowsFlows, SessionCleanup):
     def __init__(self, args, ctx, owner, root):
         self.args, self.ctx, self.root = args, ctx, Path(root)
         self.worktree_stat = os.stat(args.worktree)
@@ -488,26 +154,27 @@ class Session:
         try:
             function(set(selected))
         except Exception as error:
+            pending = [case for case in selected if self.pending(case)]
+            if not pending:
+                return
             status, reason, failure = classify(error, lambda: self.journal_since(t0))
             files = []
             if isinstance(error, wsl_daemon.StepFailed):
-                name = 'cases/' + selected[0] + '-step.json'
+                name = 'cases/' + pending[0] + '-step.json'
                 dump(self.evidence / name, error.row)
                 files.append(name)
             elif isinstance(error, agents_live.StopPrompt):
                 # Fix round 1 item 7 and round 2 item 1: the pattern, the matched lines with context, the last 15 lines.
-                name = 'cases/' + selected[0] + '-stop.json'
+                name = 'cases/' + pending[0] + '-stop.json'
                 dump(self.evidence / name, agents_live.stop_evidence(error))
                 files.append(name)
             elif status == 'FAIL':
                 # Fix round 1 item 6: the error's bounded, redacted stderr (CommandFailed) or message, never raw text.
-                name = 'cases/' + selected[0] + '-error.json'
+                name = 'cases/' + pending[0] + '-error.json'
                 dump(self.evidence / name, error_evidence(error))
                 files.append(name)
             first = True
-            for case in selected:
-                if not self.pending(case):
-                    continue
+            for case in pending:
                 if first or status == 'NOT_RUN':
                     self.case_result(case, status, files, reason, failure=failure)
                 else:
@@ -727,207 +394,6 @@ class Session:
             live.end('upgrade-cleanup', task)
 
     # --- Windows flows (changes §5, §6): Q0 and a passing interop probe first ----------------------------
-    def windows(self, path):
-        return command(['wslpath', '-w', str(path)]).stdout.strip()
-
-    def native(self, script, timeout=200, **params):
-        """Run a reviewed helper via -Command (native_command); the execution policy is never set, overridden or bypassed by flag."""
-        args = [PS, '-NoProfile', '-NonInteractive', '-Command', native_command(self.windows, script, params)]
-        return json.loads(command(args, timeout=timeout).stdout.lstrip('\ufeff'))
-
-    def windows_flow(self):
-        import a4_windows_service
-        import w1_windows
-        from common import probe_script
-        if self.answers.get('Q0') is not True:
-            raise Unavailable(ev.reason('R-IOP'))
-        try:
-            self.outcome['interopProbe'] = interop_probe()
-        except Unavailable as error:
-            self.outcome['interopProbe'] = {'status': 'FAIL', 'reason': str(error)[:300]}
-            raise Unavailable(ev.reason('R-IOP'))
-        self.save()
-        self.observed('validate', lambda: self.validate(parse=True))
-        for case, script in (('G1', 'g1_live_member.py'), ('G2', 'g2_probe_timing.py')):
-            if case in self.cases:
-                result = command(['python3', '-B', BASE / script, '--worktree', self.args.worktree, '--source-sha', self.args.candidate_sha, '--out', self.evidence,
-                                  '--evidence-root', self.root],
-                                 timeout=600, check=False)
-                dump(self.evidence / (case.lower() + '-driver.json'), {'exit': result.returncode, 'stdout': result.stdout[-20000:],
-                                                                         'stderr': redact_text(result.stderr, 4000)})
-                summary = json.loads(result.stdout) if result.stdout.strip().startswith('{') else {'status': 'FAIL'}
-                self.case_result(case, summary.get('status', 'FAIL'), [x for x in [case.lower() + '-driver.json', summary.get('evidence')] if x],
-                                 summary.get('error'), verdicts=summary.get('verdicts'), i1Premise=summary.get('i1Premise'))
-        if self.flow_name == 'fresh' and 'A1' not in self.cases:
-            raise Unavailable('Only interop gates selected')
-        self.before['wsl'] = self.observed('prod-wsl-before', wsl_owned.fingerprint)
-        self.before['windows'] = self.observed('prod-windows-before', lambda: self.native('native-observe.ps1', Action='fingerprint'))
-        self.installer_gate()
-        self.local = command([PS, '-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetFolderPath('LocalApplicationData')"]).stdout.strip()
-        if command(['wslpath', '-u', self.local]).stdout.strip() != self.args.windows_local:
-            raise ValueError('The bound windowsLocal differs from this Windows LocalAppData')
-        # Out of v1 prod scope (FLAGGED for review): the legacy v0.x catalog dir's integration snapshots are
-        # rewritten by the user's running legacy apps; reported as legacyExternalWriterChanged, never dropped.
-        self.legacy_prefixes = [self.local + '\\Devbox\\integration']
-        self.outcome['legacyExternalPrefixes'] = self.legacy_prefixes
-        self.observed('wsl-preflight', inspect_accept_absent)
-        pre = self.observed('native-preflight', lambda: self.native('native-observe.ps1', Action='preflight', SourceSha=self.args.candidate_sha,
-                                                                    WindowsRoot='C:\\dev\\devbox-s7-accept-' + self.token,
-                                                                    InstallPath=self.local + '\\DevboxAccept-s7-' + self.token))
-        self.stage_fixture('windows', pre)
-        self.observed('stage-installer', self.stage_installers, needs=('stage-fixture',))
-        script, _ = probe_script(self.args.worktree, self.args.candidate_sha)
-        self.probe_marker = probe_marker(script)
-        if self.flow_name == 'fresh':
-            self.fresh_flow(a4_windows_service, w1_windows)
-        elif self.flow_name == 'update':
-            import update_flow
-            update_flow.run(self)
-        else:
-            self.upgrade_flow()
-
-    def stage_installers(self):
-        windows_stage = self.local + '\\DevboxAccept-s7-stage-' + self.token
-        target = Path(command(['wslpath', '-u', windows_stage]).stdout.strip())
-        self.stage_dir, self.windows_stage = target, windows_stage
-        self.outcome['stageDirectory'] = str(target)
-        self.save()
-        target.mkdir(mode=0o700)
-        m = self.load()
-        # Same owned token as the fixture manifest: native-lifecycle Check-Owner compares the stage root marker.
-        (target / MARKER).write_text(json.dumps({'token': m['token'], 'sourceSha': m['sourceSha']}))
-        staged = {}
-        for side in self.sides:
-            sub = target / side
-            sub.mkdir(mode=0o700)
-            source = Path(self.chains[side]['installerPath'])
-            shutil.copyfile(self.chains[side]['receiptPath'], sub / 'receipt.json')
-            shutil.copyfile(source, sub / source.name)
-            staged[side] = {'stage': str(sub), 'windowsStage': windows_stage + '\\' + side, 'installer': source.name}
-        return staged
-
-    def install(self, side):
-        """A1 rules (native-lifecycle install) for one side; the prod comparison around it must PASS."""
-        self.installed = True
-        ownership = self.windows(self.ownership)
-        self.observed('native-install-' + side, lambda: self.native('native-lifecycle.ps1', timeout=300, Action='install', Ownership=ownership,
-                                                                    Stage=self.windows_stage + '\\' + side, Distro=self.args.distro), needs=('stage-installer',))
-        identity = self.observed('installed-identity-' + side, lambda: self.native('native-lifecycle.ps1', Action='installed-identity', Ownership=ownership,
-                                                                                   LinuxSha256=self.chains[side]['linux']['sha256']))
-        return identity, self.prod_compare('after-install-' + side)
-
-    def prod_compare(self, name):
-        after = {'wsl': wsl_owned.fingerprint(), 'windows': self.native('native-observe.ps1', Action='fingerprint')}
-        dump(self.evidence / ('prod-' + name + '.json'), after)
-        comparison = compare_prod(self.before, after, self.legacy_prefixes)
-        if not comparison['prodUnchanged']:
-            raise RuntimeError('Prod fingerprint changed (' + name + '); stopping before the next mutation')
-        return comparison
-
-    def launch_and_prove(self, side, reseal=False, **launch_params):
-        """`launch_params` (1.0.1, the update flow): CdpPort and UpdateFixture of native-lifecycle's launch action."""
-        def launch():
-            self.launched = True
-            value = self.native('native-lifecycle.ps1', Action='launch', Ownership=self.windows(self.ownership), **launch_params)
-            value['stderrWsl'] = command(['wslpath', '-u', value['stderr']]).stdout.strip()
-            return value
-        launch_row = self.observed('native-launch-' + side, launch)
-        self.set_phase(side)
-        # S8-5 (Ruling 147): prove the instance first: the daemon answering means the app's setup wrote the units.
-        # Sealing right after the launch missed the unit files written 3 s later (run 70b1b4f6-e228bf7f).
-        proof = self.instance(side)
-        self.seal_after_launch(reseal)
-        sc2 = wait_sc2(Path(launch_row['stderrWsl']))
-        dump(self.evidence / ('sc2-' + side + '.json'), sc2)
-        return proof, sc2
-
-    def seal_after_launch(self, reseal):
-        """Seal (or reseal) once the started app has deployed and run its setup; retried for at most 120 s."""
-        deadline = time.monotonic() + 120
-        while True:  # the app deploys and runs setup first
-            try:
-                if reseal:
-                    self.observed('reseal-owned-resources', lambda: wsl_owned.reseal(self.ownership, self.load()))
-                else:
-                    self.observed('seal-owned-resources', lambda: wsl_owned.seal(self.ownership, self.load()))
-                break
-            except Exception:
-                if time.monotonic() >= deadline:
-                    raise
-                time.sleep(2)
-
-    def fresh_flow(self, a4_windows_service, w1_windows):
-        identity, comparison = self.install('candidate')
-        self.case_result('A1', 'PASS', ['artifact-chain-candidate.json', 'verified-workflow-candidate.json', 'native-install-candidate.json',
-                                        'installed-identity-candidate.json', 'prod-after-install-candidate.json'], surface='installed-native',
-                         installerSha256=self.chains['candidate']['installerSha256'], bundledLinuxSha256=identity['bundledLinuxSha256'], prodComparison=comparison)
-        if 'A2' not in self.cases:
-            return
-        proof, sc2 = self.launch_and_prove('candidate')
-        self.matrix['gates']['native_identity'] = {'status': 'PASS', 'evidence': ['native-launch-candidate.json', 'installed-identity-candidate.json']}
-        self.matrix['gates']['fixture'] = {'status': 'PASS', 'evidence': ['instance-proof-candidate.json']}
-        self.matrix['gates']['trust_answer'] = {'status': 'PASS', 'evidence': ['review-approval-used.json']}
-        first = sc2['firstDataPainted']
-        self.case_result('A2', 'PASS' if first else 'FAIL', ['native-launch-candidate.json', 'instance-proof-candidate.json', 'sc2-candidate.json'],
-                         None if first else 'No first-data-painted line within 60 s of an owned launch', surface='installed-native',
-                         measurement={'firstDataPainted': first, 'startPhases': sc2['startPhases'],
-                                      'condition': 'cold app process, WSL running, accept daemon first start after setup'})
-        self.sc2 = ('1.0.0', first)  # S8-5 (Ruling 146): the fresh wave's candidate is 1.0.0, not rc.2
-        win = NativeOps(self)
-        # 1.0.1 (#678): A8 needs the window as A2 left it (shown, first data painted) and leaves it so for the rows after it.
-        import a8_window
-        self.run_case('A8', lambda: a8_window.run(self, win, wsl_owned.unit_state))
-        w1 = w1_windows.W1(self.rpc, self.load, self.case_result, self.evidence, win, self.answers, self.probe_marker, self.commit_p_win)
-        # W1.run's execution order, so an error lands on the row that was running.
-        self.guarded(('W1-D', 'W1-AB', 'W1-G', 'W1-E', 'W1-F', 'W1-H'), w1.run)
-        self.run_case('A4', lambda: self.a4(a4_windows_service))
-        rows = daemon_rows.DaemonRows(self.rpc, self.load, self.case_result, self.evidence, self.flow_name, daemon=DaemonOps(self), win=win,
-                                      counter=self.counter)
-        show = lambda spec: git(self.args.worktree, 'show', spec)
-        self.run_case('N1-ACCEPT', lambda: rows.n1_accept(self.args.candidate_sha, show))
-        self.run_case('CS3', rows.cs3)
-        self.run_case('CS10', rows.cs10)
-        self.run_case('C1', rows.c1)
-
-    def a4(self, a4_windows_service):
-        owned = self.load()
-        row = a4_windows_service.run(owned, lambda: merge_manifest(self.ownership, owned), self.rpc, self.evidence,
-                                     lambda name, value: dump(self.evidence / (name + '.json'), value))
-        dump(self.evidence / 'a4-windows-service.json', row)
-        self.case_result('A4', row['status'], ['a4-windows-service.json'], row.get('reason'), surface='installed-native',
-                         measurement={k: row.get(k) for k in ('timeline', 'readyAfterGoSeconds', 'port')})
-
-    def commit_p_win(self, text):
-        """W1 (마): the one owned P-WIN edit (fixture.W1_EDITED_SERVICE), committed in the owned project."""
-        project = Path(self.load()['projectPaths']['P-WIN'])
-        (project / '.devbox/devbox.toml').write_text(text)
-        daemon_rows.git_owned(project, 'add', '.devbox/devbox.toml')
-        daemon_rows.git_owned(project, 'commit', '-qm', 's7 w1 edited service')
-
-    def upgrade_flow(self):
-        """Changes §6: the rc.1 installer, the rc.1 app's first start, U1 preparation, then the rc.2 installer over it."""
-        _, comparison = self.install('baseline')
-        proof, sc2 = self.launch_and_prove('baseline')
-        self.sc2 = ('rc.1', sc2['firstDataPainted'])
-        self.matrix['gates']['native_identity'] = {'status': 'PASS', 'evidence': ['native-launch-baseline.json', 'installed-identity-baseline.json']}
-        self.matrix['gates']['fixture'] = {'status': 'PASS', 'evidence': ['instance-proof-baseline.json']}
-        live = self.live()
-        state = agents_live.u1_prepare(live, {}, lambda: self.mcp(baseline=True))
-        ownership = self.windows(self.ownership)
-        self.observed('stop-rc1-app', lambda: self.native('native-lifecycle.ps1', Action='stop-owned', Ownership=ownership))
-        self.observed('assert-rc1-stopped', lambda: self.native('native-lifecycle.ps1', Action='assert-stopped', Ownership=ownership))
-        self.observed('native-upgrade', lambda: self.native('native-lifecycle.ps1', timeout=300, Action='upgrade', Ownership=ownership,
-                                                            Stage=self.windows_stage + '\\candidate'), needs=('assert-rc1-stopped',))
-        self.observed('installed-identity-candidate', lambda: self.native('native-lifecycle.ps1', Action='installed-identity', Ownership=ownership,
-                                                                          LinuxSha256=self.chains['candidate']['linux']['sha256']))
-        self.prod_compare('after-upgrade')
-        self.launch_and_prove('candidate', reseal=True)
-        self.matrix['gates']['upgrade_identity'] = {'status': 'PASS', 'evidence': ['native-upgrade.json', 'instance-proof-candidate.json']}
-        self.matrix['gates']['trust_answer'] = {'status': 'PASS', 'evidence': ['review-approval-used.json']}
-        self.save()
-        self.upgrade_rows(live, state, win=NativeOps(self))
-
-    # --- the run -----------------------------------------------------------------------------------
     def run(self):
         delegation_fd, _ = delegate_windows(self.evidence, self.args.candidate_sha, self.root)
         try:
@@ -978,201 +444,6 @@ class Session:
                           'prodComparison': self.outcome.get('prodComparison'), 'retainedResources': self.outcome.get('retainedResources')},
                          indent=2, ensure_ascii=False))
         return 1 if self.outcome['status'] == 'FAIL' else 0
-
-    def seal_before_cleanup(self):
-        """Seal (or, after an upgrade's candidate phase, reseal) what the run created, so cleanup removes it by the rule."""
-        attempted = {row['name'] for row in self.outcome['phases']}
-        completed = self.coordinator.completed
-        if not self.ownership or not any(n.startswith(('install-', 'setup-', 'native-install-', 'native-launch-', 'native-upgrade', 'native-update'))
-                                         for n in attempted):
-            return
-        if 'seal-owned-resources' not in completed:
-            name, action = 'seal-owned-resources', wsl_owned.seal
-        elif (self.flow_name in UPGRADE_FLOWS and {'install-candidate', 'native-upgrade', 'native-update-begin', 'native-update'} & attempted
-              and 'reseal-owned-resources' not in completed):
-            name, action = 'reseal-owned-resources', wsl_owned.reseal
-        else:
-            return
-        try:
-            self.observed(name, lambda: action(self.ownership, self.load()))
-        except Exception as error:
-            self.outcome['sealFailure'] = str(error)[:500]
-
-    def teardown(self):
-        if self.ownership is None:
-            found = list(self.evidence.glob('ownership-owned-*.json'))
-            self.ownership = found[0] if len(found) == 1 else None
-        native_flow = self.flow_name in WINDOWS_FLOWS
-        self.seal_before_cleanup()
-        if self.before['wsl'] is None:
-            return  # nothing was staged: no prod fingerprint was taken before the first mutation
-        m = self.load() if self.ownership else None
-        wsl_resources = [*m['absentBefore'], *(m.get('absentParentsBefore') or []), m['fixtureRoot']] if m else []
-        operations = {'wsl_cleanup': lambda: wsl_owned.cleanup(self.ownership, self.load()), 'fingerprint_wsl': wsl_owned.fingerprint}
-        if m:
-            operations['absent_after'] = lambda: self.absent_after(native_flow)
-        windows_resources = []
-        if native_flow:
-            operations['worktree_orphans'] = lambda: worktree_orphans(self.worktree_stat, self.start_tick)
-            windows_resources = self.native_teardown(operations, m)
-        context = {'ownership': str(self.ownership) if self.ownership else None, 'launched': self.launched and bool(self.ownership),
-                   'installed': self.installed and bool(self.ownership), 'staged': self.stage_dir is not None,
-                   'stageDirectory': str(self.stage_dir) if self.stage_dir is not None else None,
-                   'retainedResources': [*wsl_resources, *windows_resources], 'wslResources': wsl_resources, 'windowsResources': windows_resources,
-                   'legacyExternalPrefixes': self.legacy_prefixes, 'sides': ('wsl', 'windows') if native_flow else ('wsl',)}
-        finalize(self.outcome, context, self.before, operations, lambda name, value: dump(self.evidence / (name + '.json'), value))
-        self.after_teardown(native_flow)
-
-    def native_teardown(self, operations, m):
-        """Windows flows only: quit, the stopped proof, the uninstall (§5 poll), the Windows fingerprint, the stage."""
-        ownership = lambda: self.windows(self.ownership)
-
-        def quit_owned():
-            return quit_after_update(lambda timeout=200, **params: self.native('native-lifecycle.ps1', timeout=timeout, Ownership=ownership(), **params),
-                                     self.update_begun, lambda rows: dump(self.evidence / 'teardown-update-adopt.json', rows))
-
-        def uninstall_owned():
-            # 1.0.1 (D5, A7): with A7 selected, plant the `uninstall` foreign file set first. native-lifecycle reads it back
-            # between the uninstaller's exit and the owned tree removal, and removes exactly that set.
-            params = {}
-            if 'A7' in self.cases and m:
-                try:
-                    import w1_windows
-                    planted = foreign_files.plant(w1_windows.drvfs(m['nativePreflight']['installPath']), m['token'], 'uninstall', m['sourceSha'])
-                    dump(self.evidence / 'foreign-uninstall-planted.json', planted)
-                    self.a7 = {'planted': planted}
-                    params['Foreign'] = self.windows(self.evidence / 'foreign-uninstall-planted.json')
-                except Exception as error:
-                    self.a7 = {'plantError': redact_text(str(error), 300)}
-            return self.native('native-lifecycle.ps1', timeout=300, Action='uninstall', Ownership=ownership(), **params)
-
-        operations.update({
-            'quit': quit_owned,
-            'assert_stopped': lambda: self.native('native-lifecycle.ps1', Action='assert-stopped', Ownership=ownership()),
-            'windows_cleanup': uninstall_owned,
-            'fingerprint_windows': lambda: self.native('native-observe.ps1', Action='fingerprint'),
-        })
-        if m:
-            operations['stage_cleanup'] = lambda: cleanup_stage(self.stage_dir, m['token'], m['sourceSha'])
-        return [m['nativePreflight'][k] for k in ['installPath', 'appLocalData', 'appRoamingData', 'windowsRoot']] if m else []
-
-    def absent_after(self, native_flow):
-        """C5 (changes §5): after every cleanup step, the WSL proof plus a fresh native preflight (Windows flows) or drvfs."""
-        value = {'wsl': inspect_accept_absent()}
-        if native_flow:
-            value['native'] = self.native_absent()
-        else:
-            value['drvfs'] = wsl_daemon.drvfs_absent(self.args.windows_local)
-        value['status'] = 'PASS' if not native_flow or (value['native'] or {}).get('acceptAbsent') is True else 'FAIL'
-        return value
-
-    def native_absent(self):
-        fresh = (self.args.candidate_sha[:8] + '-' + uuid.uuid4().hex[:8]).lower()
-        return self.native('native-observe.ps1', Action='preflight', SourceSha=self.args.candidate_sha,
-                           WindowsRoot='C:\\dev\\devbox-s7-accept-' + fresh, InstallPath=self.local + '\\DevboxAccept-s7-' + fresh)
-
-    def a7_result(self, out):
-        """Pure reads only: teardown's `windows` row and the native record this run's helper wrote in the evidence folder."""
-        recorded = None
-        try:
-            token = json.loads(Path(self.ownership).read_text())['token']
-            recorded = json.loads((self.evidence / ('native-' + token + '.json')).read_text(encoding='utf-8-sig'))
-        except Exception:
-            recorded = None
-        row = next((r for r in out.get('cleanup', []) if r.get('action') == 'windows'), None)
-        status, reason, comparison = a7_decision(self.a7, row, recorded)
-        dump(self.evidence / 'cases' / 'A7.json', {'case': 'A7', 'status': status, 'reason': reason, 'state': self.a7, 'comparison': comparison})
-        self.case_result('A7', status, ['cases/A7.json', 'teardown-windows.json'], reason, surface='installed-native', comparison=comparison)
-
-    def after_teardown(self, native_flow):
-        out = self.outcome
-        files = ['driver-result.json', 'prod-after.json']
-        if 'A6' in self.cases:
-            status, reason = a6_decision(out)
-            self.case_result('A6', status, files, reason, surface='installed-native', retainedResources=out.get('retainedResources'),
-                             prodComparison=out.get('prodComparison'), acceptAbsentAfter=out.get('acceptAbsentAfter'))
-        if 'A7' in self.cases:
-            self.a7_result(out)
-        if 'M4' in self.cases:
-            status, reason, partial = m4_decision(out, native_flow)
-            self.case_result('M4', status, files, reason, partial=partial, surface='installed-native' if native_flow else 'wsl-artifact',
-                             prodComparison=out.get('prodComparison'), legacyExternalWriterChanged=out.get('legacyExternalWriterChanged'))
-        if 'R-SC2' in self.cases and getattr(self, 'sc2', None):
-            label, first = self.sc2
-            dump(self.evidence / 'r-sc2.json', {'wave': label, 'firstDataPainted': first})
-            self.case_result('R-SC2', 'NOT_RUN', ['r-sc2.json'], 'Record only: this wave measured the %s cold value; the other wave records the other '
-                             'value and the controller shows both side by side' % label, partial=[label])
-
-
-QUIT_ROUNDS = 3
-ADOPT_WAIT_SECONDS = 600  # native-lifecycle's own upper bound for update-adopt's wait
-ADOPT_RETRY_SECONDS = 120
-
-
-def quit_after_update(lifecycle, update_begun, save=lambda rows: None, rounds=QUIT_ROUNDS):
-    """Teardown's quit (1.0.1). Without an update: the exact stop of the recorded processes, as before.
-
-    Once an update began, each round first waits (at most ADOPT_WAIT_SECONDS, then ADOPT_RETRY_SECONDS, inside the helper) until the product's
-    update runner and installer have ended, records the app the runner relaunched and pins the installed bytes
-    (update-adopt), then stops every recorded process exactly (PID, executable path and start time). A relaunch can
-    arrive after a stop, so update-observe is read again and the round repeats while a runner, an installer or an
-    owned app process is present, at most `rounds` times. A failing adopt never skips the stop. The result is FAIL
-    when a round's adopt or stop failed for good or a process is left: a debug-port app or a runner must never be left
-    running unreported. `lifecycle(timeout=..., **params)` runs one native-lifecycle action."""
-    if not update_begun:
-        return lifecycle(Action='stop-owned')
-    rows, left, error = [], None, None
-    for number in range(1, rounds + 1):
-        row = {'round': number}
-        rows.append(row)
-        error = None
-        wait = ADOPT_WAIT_SECONDS if number == 1 else ADOPT_RETRY_SECONDS
-        for name, call in (('adopt', lambda: lifecycle(timeout=wait + 80, Action='update-adopt', WaitSeconds=wait)),
-                           ('stop', lambda: lifecycle(Action='stop-owned'))):
-            try:
-                row[name] = call()
-            except Exception as failure:
-                row[name + 'Error'] = redact_text(str(failure), 600)
-                error = error or row[name + 'Error']
-        try:
-            seen = lifecycle(Action='update-observe')
-            left = {key: seen.get(key) or [] for key in ('oldAlive', 'newApps', 'staged')}
-        except Exception as failure:
-            row['observeError'] = redact_text(str(failure), 600)
-            error, left = error or row['observeError'], None
-        row['left'] = left
-        save(rows)
-        if left is not None and not any(left.values()) and error is None:
-            return {'status': 'PASS', 'stopped': True, 'rounds': rows}
-    save(rows)
-    raise RuntimeError('After %d rounds of update-adopt and stop-owned an owned process may still run (%s); retained'
-                       % (rounds, error or 'left: ' + json.dumps(left)))
-
-
-def a7_decision(state, cleanup_row, recorded):
-    """A7 (1.0.1): the `uninstall` foreign file set after the product's uninstaller, before the owned tree removal.
-    `state` is the planted set or its plant error, `cleanup_row` teardown's `windows` row, and `recorded` native-lifecycle's
-    own record (used when the action failed after the read). Returns (status, reason, comparison)."""
-    if not state:
-        return 'NOT_RUN', 'The owned uninstall did not run, so no foreign file was planted', None
-    if 'plantError' in state:
-        return 'FAIL', ev.ROW_TEXT['A7.noplant'] + ' (' + state['plantError'] + ')', None
-    result = (cleanup_row or {}).get('result')
-    if not isinstance(result, dict) or result.get('foreignAfterUninstall') is None:
-        result = recorded
-    if not isinstance(result, dict) or result.get('foreignAfterUninstall') is None:
-        return 'FAIL', 'The uninstall ended before the planted files were read back; they are retained with the owned install', None
-    comparison = foreign_files.compare(state['planted'], result['foreignAfterUninstall'])
-    # The read counts only after the uninstaller's own end (uninstall.exe and its Uninstall registration gone), and
-    # only when two reads 1 s apart agree: a read during its file work could pass on files it was still going to remove.
-    comparison.update(uninstallerEnded=result.get('foreignUninstallerEnded'), stable=result.get('foreignStable'), waitMs=result.get('foreignWaitMs'))
-    if result.get('foreignUninstallerEnded') is not True:
-        return 'FAIL', 'The uninstaller had not finished within 30 s of its exit when the planted files were read; the read proves nothing', comparison
-    if result.get('foreignStable') is not True:
-        return 'FAIL', 'Two reads of the planted files 1 s apart differ: the install folder was still changing', comparison
-    status, reason = foreign_files.decision(comparison)
-    return status, reason, comparison
-
 
 def main(argv=None):
     args = parse(argv)

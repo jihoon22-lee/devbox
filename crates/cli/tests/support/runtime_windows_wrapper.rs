@@ -42,9 +42,42 @@ async fn insert(f: &RuntimeFixture, project: &str, id: &str, def: &RunDef) -> Ru
             notice: windows::EXECUTION_NOTICE.into(),
         }),
     };
-    let body=serde_json::json!({"run":run,"secret_definition":def,"windows":{"cwd":"C:\\owned copy's\\repo","def":def},"schedule":null,"restart":"onFailure","start_limit":{"burst":3,"intervalSec":30},"worktree":null,"start_limit_notified":false}).to_string();
+    // Seed the persisted copy and reader exactly at the systemd dispatch boundary.
+    // Receipt files for this simulated Windows worker live entirely in its fixture HOME.
+    let mapped = f.daemon.home.path().join("windows-copies").join(id);
+    std::fs::create_dir_all(mapped.join("control")).expect("owned copy control directory");
+    let reference = serde_json::json!({"key": id, "revision": "fixture", "launch_id": id});
+    let record = serde_json::json!({
+        "identity": {
+            "key": id, "owner": f.daemon.instance, "project_id": project, "worktree_id": "main",
+            "source": f.daemon.home.path(), "base": format!("C:\\owned copies\\{id}"), "mapped_base": mapped
+        },
+        "revision": "fixture", "writer": null
+    });
+    let stat = std::fs::read_to_string("/proc/self/stat").expect("coordinator process");
+    let (_, fields) = stat.rsplit_once(") ").expect("coordinator stat fields");
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").expect("boot identity");
+    let reader = serde_json::json!({
+        "copy": reference, "project_id": project, "run_id": id, "unit": run.unit,
+        "state": "dispatching", "previous_attempt": null,
+        "owner": {"pid": std::process::id(), "start": fields.split_whitespace().nth(19).expect("start time"),
+                  "boot": boot.trim()}
+    });
+    let body = serde_json::json!({
+        "run": run, "secret_definition": def,
+        "windows": {"cwd": "C:\\owned copy's\\repo", "def": def, "copy": reference},
+        "schedule": null, "restart": "onFailure", "start_limit": {"burst": 3, "intervalSec": 30},
+        "worktree": null, "start_limit_notified": false
+    })
+    .to_string();
     let row = run.clone();
     db.write(move |tx| {
+        tx.execute("INSERT INTO runtime_windows_copies(key,body) VALUES(?1,?2)",
+                   (&row.id, record.to_string()))?;
+        tx.execute(
+            "INSERT INTO runtime_windows_readers(launch_id,copy_key,project_id,run_id,state,body) VALUES(?1,?1,?2,?1,'dispatching',?3)",
+            (&row.id, &row.project_id, reader.to_string()),
+        )?;
         tx.execute(
             "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",
             (&row.id, &row.project_id, row.started_ms, &body),
@@ -130,13 +163,8 @@ async fn is_ready(f: &RuntimeFixture, client: &Client, project: &str, id: &str) 
         .iter()
         .any(|r| r.id == id && r.ready)
 }
-// Since S6-4a a native `Ready` is only a hint: readiness needs the runtime gate (a Committed
-// attempt receipt plus an Owned listener). Since S6-1a.3 the stored Windows run also needs a
-// copy reference whose reader/attempt rows live in the runtime's private copy store under the
-// real `/mnt/<drive>` mapping. No public seam seeds that owned namespace, so this ignored test
-// encodes the contract but cannot pass until the fixture can create an owned copy reference.
 #[tokio::test]
-#[ignore = "needs owned systemd user fixture and an owned Windows copy reference"]
+#[ignore = "needs owned systemd user fixture"]
 async fn windows_native_worker_preserves_logs_secrets_ready_exit_and_restart_policy() {
     let mut f = RuntimeFixture::new();
     f.daemon.stop();
@@ -176,6 +204,44 @@ async fn windows_native_worker_preserves_logs_secrets_ready_exit_and_restart_pol
     assert!(
         !is_ready(&f, &client, &project, &run.id).await,
         "a native Ready hint alone never marks the run ready"
+    );
+    let control = &request.observation;
+    let local = f
+        .daemon
+        .home
+        .path()
+        .join("windows-copies")
+        .join(&run.id)
+        .join("control");
+    let receipt = ObservationAssigned {
+        schema: control.schema,
+        run_id: run.id.clone(),
+        launch_id: control.launch_id.clone(),
+        attempt_id: request.attempt_id.clone(),
+        nonce: control.nonce.clone(),
+        job_name: control.job_name.clone(),
+        pid: 101,
+        creation_time: "132000000000000000".into(),
+        sid: "S-1-5-21-123".into(),
+        session_id: 1,
+    };
+    let temp = local.join("assignment.tmp");
+    std::fs::write(
+        &temp,
+        serde_json::to_vec(&receipt).expect("assignment JSON"),
+    )
+    .expect("owned assignment");
+    std::fs::rename(temp, local.join(format!("{}.assigned.json", control.nonce)))
+        .expect("publish assignment");
+    bounded(async {
+        while !local.join(format!("{}.grant.json", control.nonce)).exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        !is_ready(&f, &client, &project, &run.id).await,
+        "grant alone cannot mark a listener ready"
     );
     owned.store(true, std::sync::atomic::Ordering::SeqCst);
     bounded(async {
@@ -314,13 +380,13 @@ async fn windows_native_disconnect_is_unknown_and_does_not_restart_or_duplicate(
 #[tokio::test]
 #[ignore = "needs owned systemd user fixture"]
 async fn windows_direct_worker_failure_does_not_fallback_and_preserves_masked_streams() {
-    use std::os::unix::fs::PermissionsExt;
     let mut f = RuntimeFixture::new();
     f.daemon.stop();
     let executable = f.daemon.home.path().join("absent-windows-interop");
-    std::fs::write(&executable, "#!/usr/bin/python3\nimport json,sys\nr=json.load(sys.stdin)\nassert r['cwd']==\"C:\\\\owned copy's\\\\repo\"\nassert r['env']['TOKEN']=='owned-fixture-token-42'\nassert not any(r['env']['TOKEN'] in a for a in sys.argv)\nprint('DIRECT OUT '+r['env']['TOKEN'],flush=True)\nprint('DIRECT ERR '+r['env']['TOKEN'],file=sys.stderr,flush=True)\nsys.exit(9)\n").expect("fixture result");
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))
-        .expect("fixture result");
+    devbox_test_support::write_executable(
+        &executable,
+        "#!/usr/bin/python3\nimport json,sys\nr=json.load(sys.stdin)\nassert r['cwd']==\"C:\\\\owned copy's\\\\repo\"\nassert r['env']['TOKEN']=='owned-fixture-token-42'\nassert not any(r['env']['TOKEN'] in a for a in sys.argv)\nprint('DIRECT OUT '+r['env']['TOKEN'],flush=True)\nprint('DIRECT ERR '+r['env']['TOKEN'],file=sys.stderr,flush=True)\nsys.exit(9)\n",
+    );
     let server = Server::start(&f).await;
     let app = bootstrap(&f).await;
     let client = f.daemon.client().await;
@@ -363,7 +429,7 @@ async fn windows_direct_worker_failure_does_not_fallback_and_preserves_masked_st
 #[tokio::test]
 #[ignore = "needs owned systemd user fixture"]
 async fn windows_quiet_stop_cancels_matching_native_child_and_keeps_other_run_alive() {
-    use std::{collections::HashMap, os::unix::fs::PermissionsExt, sync::Mutex};
+    use std::{collections::HashMap, sync::Mutex};
     let mut f = RuntimeFixture::new();
     f.daemon.stop();
     let server = Server::start(&f).await;
@@ -371,9 +437,10 @@ async fn windows_quiet_stop_cancels_matching_native_child_and_keeps_other_run_al
     let client = f.daemon.client().await;
     let project = f.project(&client).await;
     let fake = f.daemon.home.path().join("owned-quiet-native");
-    std::fs::write(&fake,"#!/usr/bin/python3\nimport os,sys,json,time\nr=json.load(sys.stdin)\nopen(r['env']['OWNED_PID_FILE'],'w').write(str(os.getpid()))\ntime.sleep(60)\n").expect("fixture result");
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700))
-        .expect("fixture result");
+    devbox_test_support::write_executable(
+        &fake,
+        "#!/usr/bin/python3\nimport os,sys,json,time\nr=json.load(sys.stdin)\nopen(r['env']['OWNED_PID_FILE'],'w').write(str(os.getpid()))\ntime.sleep(60)\n",
+    );
     let tokens = Arc::new(Mutex::new(HashMap::new()));
     let (output, mut events) = tokio::sync::mpsc::channel::<WindowsEvent>(16);
     let proxy_app = app.clone();

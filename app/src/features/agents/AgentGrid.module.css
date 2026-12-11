@@ -25,6 +25,8 @@
   min-height: 0;
 }
 .cell {
+  display: flex;
+  flex-direction: column;
   position: relative;
   min-width: 0;
   height: 240px;
@@ -33,15 +35,20 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
-/* Starts where the caption ends: keep the two heights equal. */
+/* The caption takes its natural height above the remaining preview. */
 .terminal {
-  position: absolute;
-  inset: 46px 0 0;
+  flex: 1;
+  min-height: 0;
   pointer-events: none;
 }
-.cover {
+.terminal :global(.xterm) {
   position: absolute;
-  inset: 0;
+  inset-inline: 0;
+  bottom: 0;
+}
+.cover {
+  order: -1;
+  flex: none;
   width: 100%;
   border: 0;
   padding: 0;
@@ -50,18 +57,24 @@
   cursor: pointer;
   text-align: left;
 }
-/* Two lines: the title and state mark, then project · tool. */
+.cover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.cell[data-state="waiting"] {
+  border: 2px solid var(--warn);
+}
+.cell:hover {
+  outline: 1px solid var(--border-strong);
+  outline-offset: -1px;
+}
 .caption {
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 46px;
-  padding: 0 var(--space-2);
+  padding: var(--space-1) var(--space-2);
   background: var(--bg-2);
   font-size: var(--text-xs);
 }
@@ -78,6 +91,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.note,
 .source {
   color: var(--fg-muted);
   overflow: hidden;
@@ -96,4 +110,10 @@
   outline-offset: -2px;
   border-radius: inherit;
   pointer-events: none;
+}
+
+@media (forced-colors: active) {
+  .cell[data-state="waiting"] {
+    border-color: Highlight;
+  }
 }

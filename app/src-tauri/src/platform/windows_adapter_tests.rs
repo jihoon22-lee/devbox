@@ -77,15 +77,12 @@ async fn windows_native_heartbeat_has_cadence_and_stops_with_direct_child() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn windows_native_quiet_fixture_heartbeat_allows_cancelling_owned_process() {
-    use std::os::unix::fs::PermissionsExt;
     let fixture = tempfile::tempdir().expect("fixture result");
     let executable = fixture.path().join("quiet.py");
-    std::fs::write(
+    devbox_test_support::write_executable(
         &executable,
-        b"#!/usr/bin/python3\nimport os,time\nfrom pathlib import Path\nPath(__file__).with_suffix('.pid').write_text(str(os.getpid()))\ntime.sleep(60)\n",
-    ).expect("fixture result");
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))
-        .expect("fixture result");
+        "#!/usr/bin/python3\nimport os,time\nfrom pathlib import Path\nPath(__file__).with_suffix('.pid').write_text(str(os.getpid()))\ntime.sleep(60)\n",
+    );
     let pid_file = executable.with_extension("pid");
     let (output, mut events) = tokio::sync::mpsc::channel(16);
     let cancel = CancellationToken::new();

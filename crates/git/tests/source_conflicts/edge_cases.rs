@@ -235,7 +235,7 @@ async fn resolution_does_not_execute_filters_or_index_hooks() {
         &["config", "filter.owned.clean", "touch FILTER_RAN; cat"],
     );
     let hook = d.join(".git/hooks/post-index-change");
-    std::fs::write(&hook, "#!/bin/sh\ntouch HOOK_RAN\n").expect("write owned fixture");
+    devbox_test_support::write_executable(&hook, "#!/bin/sh\ntouch HOOK_RAN\n");
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))
         .expect("set owned fixture permissions");
     let p = request(d).await;

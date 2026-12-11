@@ -2,7 +2,6 @@ use super::*;
 use devbox_protocol::windows::ObservationControl;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -28,8 +27,7 @@ fn request() -> RunWindows {
     }
 }
 fn fake(path: &Path, body: &str) {
-    fs::write(path, format!("#!/usr/bin/python3\n{body}\n")).expect("fake executable");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).expect("fake mode");
+    devbox_test_support::write_executable(path, &format!("#!/usr/bin/python3\n{body}\n"));
 }
 #[tokio::test]
 async fn proven_pre_spawn_failures_report_no_child_once() {

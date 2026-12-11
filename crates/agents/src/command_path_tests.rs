@@ -10,9 +10,7 @@ use std::{
 fn tool(dir: &Path, name: &str, body: &str) -> PathBuf {
     std::fs::create_dir_all(dir).expect("owned fixture folder");
     let path = dir.join(name);
-    std::fs::write(&path, body).expect("owned fixture tool");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
-        .expect("owned fixture mode");
+    devbox_test_support::write_executable(&path, body);
     path
 }
 /// A CLI that leaves `<path>.invoked` behind if anything ever runs it.

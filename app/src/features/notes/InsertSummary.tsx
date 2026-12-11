@@ -29,9 +29,9 @@ export function InsertSummary({ onOpen }: { onOpen(path: string): void }) {
   return (
     <span>
       <Button disabled={busy || state !== "ready"} onClick={() => void insert()}>
-        오늘 한 일 넣기
+        오늘 일일 노트에 활동 넣기
       </Button>
-      {busy && <span role="status">오늘 한 일을 넣는 중입니다…</span>}
+      {busy && <span role="status">오늘 일일 노트에 활동을 넣는 중입니다…</span>}
       {error && <span role="alert">{error}</span>}
     </span>
   );

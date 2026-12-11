@@ -10,6 +10,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { decodeFrame, jsonFrame } from "../src/rpc/frame";
 import type { Methods } from "../src/rpc/gen/rpc";
 import { parseServerMessage } from "../src/rpc/server-message";
+import { ownedSessions, type ProcessIdentity, stopFixtureGroup } from "./pane-shutdown";
 import { connectFixtureRpc } from "./rpc";
 import { RuntimeResources } from "./runtime-resources";
 import { stopOwnedTmux } from "./tmux-cleanup";
@@ -37,16 +38,15 @@ send '{"hook_event_name":"Stop","last_assistant_message":"done"}'
 while read -r answer; do send '{"hook_event_name":"Stop","last_assistant_message":"done"}'; done
 `;
 
-export async function stop(child: ChildProcess) {
-  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise<void>((done) => child.once("exit", () => done()));
-  child.kill("SIGTERM");
-  const timer = setTimeout(() => child.kill("SIGKILL"), 5_000);
-  try {
-    await exited;
-  } finally {
-    clearTimeout(timer);
+type FixtureChild = ChildProcess & { sessionOwner?: ProcessIdentity };
+
+async function stop(child: FixtureChild) {
+  if (!child.pid) return; // spawn failed before a process was created
+  if (!child.sessionOwner) {
+    child.kill("SIGTERM");
+    throw new Error("Cannot establish fixture process ownership; preserving fixture HOME");
   }
+  await stopFixtureGroup(child.sessionOwner);
 }
 
 export class Stack {
@@ -54,10 +54,11 @@ export class Stack {
   readonly instance = `test-${randomBytes(6).toString("hex")}`;
   readonly token = randomBytes(24).toString("hex");
   readonly gatewayUrl = `ws://127.0.0.1:1461/ws?token=${this.token}`;
-  readonly children: ChildProcess[] = [];
+  readonly children: FixtureChild[] = [];
   readonly logs = new Map<string, string>();
   readonly env: NodeJS.ProcessEnv;
-  daemon?: ChildProcess;
+  daemon?: FixtureChild;
+  private closing?: Promise<void>;
   readonly runtime?: RuntimeResources;
   readonly tmux: TmuxDiagnostics;
   constructor(options: { runtime?: boolean } = {}) {
@@ -185,9 +186,10 @@ export class Stack {
     return task.id;
   }
   start(name: string, command: string, args: string[], env = this.env) {
-    const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    const child: FixtureChild = spawn(command, args, { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     this.children.push(child);
     child.on("error", (error) => this.logs.set(name, `${error}\n${this.logs.get(name) ?? ""}`));
+    if (child.pid) [child.sessionOwner] = ownedSessions([child.pid]);
     for (const stream of [child.stdout, child.stderr]) {
       stream?.setEncoding("utf8");
       stream?.on("data", (data) => this.logs.set(name, `${this.logs.get(name) ?? ""}${data}`.slice(-16_384)));
@@ -257,9 +259,12 @@ export class Stack {
     await this.ready(() => this.hello());
   }
   async stopDaemon() {
-    if (!this.daemon) throw new Error("No owned daemon");
-    await stop(this.daemon);
-    this.children.splice(this.children.indexOf(this.daemon), 1);
+    const daemon = this.daemon;
+    if (!daemon) return;
+    await stop(daemon);
+    const index = this.children.indexOf(daemon);
+    if (index !== -1) this.children.splice(index, 1);
+    if (this.daemon === daemon) this.daemon = undefined;
   }
   async launch() {
     await this.startDaemon();
@@ -292,20 +297,29 @@ export class Stack {
   diagnostics() {
     return [...this.logs].map(([name, log]) => `${name}:\n${log}`).join("\n");
   }
-  async close() {
+  close() {
+    this.closing ??= this.teardown();
+    return this.closing;
+  }
+  private async teardown() {
     try {
-      await Promise.all(this.children.map(stop));
+      const stopped = await Promise.allSettled(this.children.map(stop));
+      const failed = stopped.find((result) => result.status === "rejected");
+      if (failed?.status === "rejected") throw failed.reason;
       // Daemon restarts preserve sessions; only fixture teardown kills its exact server.
       this.logs.set("tmux", this.tmux.capture("before-cleanup"));
       await stopOwnedTmux(this.instance, this.env);
+    } catch (error) {
+      this.logs.set("fixture", `Cleanup failed; inspect preserved HOME at ${this.home}`);
+      throw error;
     } finally {
       try {
         this.logs.set("tmux", this.tmux.capture("after-cleanup"));
       } finally {
         this.runtime?.close();
-        rmSync(this.home, { recursive: true, force: true });
       }
     }
+    rmSync(this.home, { recursive: true, force: true });
   }
 }
 

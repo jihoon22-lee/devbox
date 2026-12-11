@@ -82,21 +82,17 @@ async fn operation_status_is_target_bound_and_reconciles_completion() {
 }
 #[cfg(unix)]
 async fn cancelled_transfer(pull: bool) {
-    use std::os::unix::fs::PermissionsExt;
     let r = repo();
     let d = r.path();
     let script = d.join("owned-upload-pack");
     let pid = d.join("helper.pid");
-    std::fs::write(
+    devbox_test_support::write_executable(
         &script,
-        format!(
+        &format!(
             "#!/bin/sh\necho $$ > '{}'\necho SECRET-SENTINEL >&2\nexec sleep 60\n",
             pid.display()
         ),
-    )
-    .expect("write owned fixture");
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))
-        .expect("set owned fixture permissions");
+    );
     let bare = tempfile::tempdir().expect("create owned temporary directory");
     git(bare.path(), &["init", "--bare", "-q"]);
     git(
@@ -180,7 +176,6 @@ async fn cancelled_transfer(pull: bool) {
 #[cfg(unix)]
 #[tokio::test]
 async fn cancelling_push_after_remote_ref_update_reports_confirmed_completion() {
-    use std::os::unix::fs::PermissionsExt;
     let r = repo();
     let d = r.path();
     let bare = tempfile::tempdir().expect("create owned temporary directory");
@@ -198,16 +193,13 @@ async fn cancelling_push_after_remote_ref_update_reports_confirmed_completion() 
     git(d, &["commit", "--allow-empty", "-qm", "approved"]);
     let marker = bare.path().join("receive-completed");
     let hook = bare.path().join("hooks/post-receive");
-    std::fs::write(
+    devbox_test_support::write_executable(
         &hook,
-        format!(
+        &format!(
             "#!/bin/sh\necho done > '{}'\nexec sleep 60\n",
             marker.display()
         ),
-    )
-    .expect("write owned fixture");
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o700))
-        .expect("set owned fixture permissions");
+    );
     let expected = remote::state(d).await.expect("read owned remote state");
     let service = Arc::new(GitService::new(Arc::new(|_| {}), Arc::new(|_| {})));
     let started = service
@@ -249,7 +241,6 @@ async fn cancelling_push_after_remote_ref_update_reports_confirmed_completion() 
 }
 #[cfg(unix)]
 async fn push_destination_case(multiple: bool) {
-    use std::os::unix::fs::PermissionsExt;
     let r = repo();
     let d = r.path();
     let first = tempfile::tempdir().expect("create owned temporary directory");
@@ -309,16 +300,13 @@ async fn push_destination_case(multiple: bool) {
     );
     let marker = receiving.join("receive-completed");
     let hook = receiving.join("hooks/post-receive");
-    std::fs::write(
+    devbox_test_support::write_executable(
         &hook,
-        format!(
+        &format!(
             "#!/bin/sh\necho done > '{}'\nexec sleep 60\n",
             marker.display()
         ),
-    )
-    .expect("write owned fixture");
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o700))
-        .expect("set owned fixture permissions");
+    );
     let expected = remote::state(d).await.expect("read owned remote state");
     let service = Arc::new(GitService::new(Arc::new(|_| {}), Arc::new(|_| {})));
     let started = service
@@ -392,7 +380,6 @@ async fn cancelled_pull_before_transfer_preserves_state_but_reports_unknown() {
 #[cfg(unix)]
 #[tokio::test]
 async fn cancelled_pull_after_merge_preserves_applied_head_and_reports_unknown() {
-    use std::os::unix::fs::PermissionsExt;
     let r = repo();
     let d = r.path();
     let bare = tempfile::tempdir().expect("create owned temporary directory");
@@ -416,13 +403,10 @@ async fn cancelled_pull_after_merge_preserves_applied_head_and_reports_unknown()
     git(d, &["reset", "--hard", before.trim()]);
     let expected = remote::state(d).await.expect("read owned remote state");
     let hook = d.join(".git/hooks/post-merge");
-    std::fs::write(
+    devbox_test_support::write_executable(
         &hook,
         "#!/bin/sh\necho ready > .git/owned-merge-done\nexec sleep 60\n",
-    )
-    .expect("write owned fixture");
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o700))
-        .expect("set owned fixture permissions");
+    );
     let svc = Arc::new(GitService::new(Arc::new(|_| {}), Arc::new(|_| {})));
     let op = svc
         .begin(

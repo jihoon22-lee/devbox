@@ -86,6 +86,7 @@ test("pending shortcut saves are disabled and status load failure can be retried
       captureError: null,
     }),
   );
+  expect(await screen.findByRole("status")).toHaveTextContent("전역 단축키를 적용했습니다");
 });
 test("native returned registration errors preserve attempted shortcut text instead of implying a saved configuration", async () => {
   render(<NativeShortcutSettings />);

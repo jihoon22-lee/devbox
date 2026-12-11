@@ -1,8 +1,5 @@
 use super::*;
-use std::{
-    os::unix::fs::PermissionsExt,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 fn fixture(supported: bool, status: i32, delay: bool) -> (tempfile::TempDir, PathBuf, PathBuf) {
     let temp = tempfile::tempdir().expect("owned fixture");
     let help = temp.path().join("help.txt");
@@ -21,9 +18,7 @@ fn fixture(supported: bool, status: i32, delay: bool) -> (tempfile::TempDir, Pat
         devbox_core::sh_quote(help.to_str().expect("path")),
         status
     );
-    std::fs::write(&script, content).expect("owned command fixture");
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))
-        .expect("executable fixture");
+    devbox_test_support::write_executable(&script, &content);
     (temp, script, calls)
 }
 #[test]

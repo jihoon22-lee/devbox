@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use devbox_git as git;
-use std::{os::unix::fs::PermissionsExt, path::Path, process::Command};
+use std::{path::Path, process::Command};
 
 fn sh(repo: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -34,7 +34,7 @@ fn refused_normal_merge_preserves_edit_staged_after_the_last_baseline_check() {
     let root = tempfile::tempdir().expect("owned wrapper");
     let real_git = which::which("git").expect("Git path");
     let wrapper = root.path().join("git");
-    std::fs::write(
+    devbox_test_support::write_executable(
         &wrapper,
         r#"#!/bin/sh
 previous=; repo=; merging=; resetting=
@@ -54,9 +54,7 @@ if [ -f "$DEVBOX_NORMAL_MERGE_REPO" ] && [ "$repo" = "$(cat "$DEVBOX_NORMAL_MERG
 fi
 exec "$DEVBOX_NORMAL_MERGE_REAL_GIT" "$@"
 "#,
-    )
-    .expect("owned Git wrapper");
-    std::fs::set_permissions(wrapper, std::fs::Permissions::from_mode(0o700)).expect("mode");
+    );
     let out = Command::new(std::env::current_exe().expect("test binary"))
         .args([
             "--exact",

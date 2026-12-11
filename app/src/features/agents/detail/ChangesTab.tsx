@@ -119,12 +119,14 @@ export function ChangesTab({
           : undefined;
     return !!trusted && entries[JSON.stringify([agentId, file.path])] === trusted;
   };
+  const marked = current && seen(current);
+  const nextUnseen = files.find((file) => file.path !== path && !seen(file));
   const range = selection?.path === path && selection.patch === patch.data?.patch ? selection.range : undefined;
   return (
     <>
       <QueryError query={changes} />
       {changes.data && (
-        <p>
+        <p className={s.changeSummary}>
           {closed && (
             <>
               종료할 때 확인한 기록 · 검토 HEAD {changes.data.headOid} · 기준 {changes.data.baseOid}
@@ -155,13 +157,18 @@ export function ChangesTab({
                   disabled={stale || !signature}
                   onClick={() => {
                     if (!signature) return;
-                    useSeen.getState().mark(agentId, path, signature);
-                    const next = files.find((file) => file.path !== path && !seen(file));
-                    if (next) setSelected(next.path);
+                    if (marked) useSeen.getState().unmark(agentId, path);
+                    else {
+                      useSeen.getState().mark(agentId, path, signature);
+                      if (nextUnseen) setSelected(nextUnseen.path);
+                    }
                   }}
                 >
-                  봤음
+                  {marked ? "검토 표시 취소" : nextUnseen ? "검토 완료 · 다음 파일" : "검토 완료"}
                 </Button>
+              )}
+              {!range && !closed && patch.data?.patch && (
+                <span className={s.quoteHint}>변경한 줄을 선택하면 지시에 인용할 수 있습니다.</span>
               )}
               {range && !closed && (
                 <Button
