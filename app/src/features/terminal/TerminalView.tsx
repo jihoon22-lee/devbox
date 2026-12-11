@@ -76,6 +76,7 @@ export function TerminalView({
       minimumContrastRatio: 4.5,
       disableStdin: preview,
       cursorBlink: !preview,
+      screenReaderMode: !preview,
       linkHandler: { activate: (_event, uri) => external(uri) },
     });
     const fit = new FitAddon();

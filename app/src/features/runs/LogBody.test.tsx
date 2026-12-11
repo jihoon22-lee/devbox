@@ -24,3 +24,16 @@ test.each<[string, string, number, number | undefined]>([
   fireEvent.click(screen.getByRole("button", { name: text }));
   expect(open).toHaveBeenCalledWith({ path, line: row, ...(column === undefined ? {} : { column }), source });
 });
+
+test("disabling ANSI colours preserves emphasis, diagnostic links and the log timestamp's timezone", () => {
+  const open = vi.fn();
+  render(<LogBody colors={false} line={{ ...line, text: "\x1b[1;4;31;47msrc/a.ts:2\x1b[0m" }} onOpenLocation={open} />);
+  const span = screen.getByText("src/a.ts:2");
+  expect(span.style.color).toBe("");
+  expect(span.style.backgroundColor).toBe("");
+  expect(span.style.fontWeight).toBe("bold");
+  expect(span.style.textDecoration).toBe("underline");
+  expect(screen.getByTitle(line.ts)).toHaveTextContent("UTC");
+  fireEvent.click(screen.getByRole("button", { name: "src/a.ts:2" }));
+  expect(open).toHaveBeenCalled();
+});

@@ -297,7 +297,11 @@ test("DOM option skips WebGL and terminal search owns focus/Enter/Shift+Enter/Es
   act(() => mock.terms[0].events.key(new KeyboardEvent("keydown", { code: "KeyF", ctrlKey: true, shiftKey: true })));
   const input = screen.getByRole("textbox", { name: "터미널 검색" });
   expect(input).toHaveFocus();
+  expect(mock.terms[0].options.screenReaderMode).toBe(true);
+  expect(screen.getByRole("button", { name: "다음" })).toBeDisabled();
+  mock.searches[0].findNext.mockReturnValue(false);
   fireEvent.change(input, { target: { value: "row" } });
+  expect(screen.getByText("일치하는 내용이 없습니다")).toBeVisible();
   fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
   expect(mock.searches[0].findPrevious).toHaveBeenCalledWith("row");
   fireEvent.keyDown(input, { key: "Enter" });

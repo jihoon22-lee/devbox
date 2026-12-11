@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { LogFilter, LogLine, LogSource, LogStream, SearchCursor } from "../../rpc/gen/rpc";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, Button } from "../../ui";
@@ -8,29 +8,33 @@ import { SelectionMenu } from "../tools/transforms/SelectionMenu";
 import { LogBody, type LogLocation } from "./LogBody";
 import { LogSources } from "./LogSources";
 import s from "./LogView.module.css";
+import { useLogColors } from "./logColors";
 import { followState, retainLogLines, sourceKey } from "./model";
 import { useLogLines } from "./useLogLines";
 
 export interface LogViewProps {
   sources: LogSource[];
+  fill?: boolean;
+  extraTools?: ReactNode;
   projectId?: string;
   onPinSources?: (sources: LogSource[]) => void;
   onOpenLocation?: (location: LogLocation) => void | Promise<void>;
 }
-export function LogView({ sources, projectId, onOpenLocation, onPinSources }: LogViewProps) {
+export function LogView({ sources, ...options }: LogViewProps) {
   const identity = JSON.stringify(sources);
-  return (
-    <LogSession
-      key={`${projectId ?? ""}:${identity}`}
-      sources={sources}
-      projectId={projectId}
-      onOpenLocation={onOpenLocation}
-      onPinSources={onPinSources}
-    />
-  );
+  return <LogSession key={`${options.projectId ?? ""}:${identity}`} sources={sources} {...options} />;
 }
-function LogSession({ sources: initialSources, projectId, onOpenLocation, onPinSources }: LogViewProps) {
+function LogSession({
+  sources: initialSources,
+  fill = false,
+  extraTools,
+  projectId,
+  onOpenLocation,
+  onPinSources,
+}: LogViewProps) {
   const { client, state, generation } = useRpcSession();
+  const { enabled: colors, toggle } = useLogColors();
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [sources, setSources] = useState(initialSources);
   const [query, setQuery] = useState("");
   const [regex, setRegex] = useState(false);
@@ -121,8 +125,9 @@ function LogSession({ sources: initialSources, projectId, onOpenLocation, onPinS
       }
     : undefined;
   const lines = search?.lines ?? live.lines;
-  return (
-    <section className={s.view} aria-label="실행 로그">
+  const tools = (
+    <>
+      {extraTools}
       <LogSources
         sources={sources}
         projectId={projectId}
@@ -180,6 +185,14 @@ function LogSession({ sources: initialSources, projectId, onOpenLocation, onPinS
           지난 로그 검색
         </Button>
       </form>
+      <Button size="sm" aria-pressed={!colors} onClick={toggle}>
+        출력 색상 끄기
+      </Button>
+    </>
+  );
+  return (
+    <section className={fill ? `${s.view} ${s.fill}` : s.view} aria-label="실행 로그">
+      {fill ? toolsOpen && <div className={s.toolsPanel}>{tools}</div> : tools}
       {(error || live.error) && (
         <Banner
           tone="danger"
@@ -232,10 +245,15 @@ function LogSession({ sources: initialSources, projectId, onOpenLocation, onPinS
           follow={follow && search === null}
           label="로그 줄"
           onAtBottomChange={(atBottom) => setFollow((old) => followState(old, { type: "userScrolled", atBottom }))}
-          renderItem={(line) => <LogBody line={line} onOpenLocation={openLocation} />}
+          renderItem={(line) => <LogBody line={line} colors={colors} onOpenLocation={openLocation} />}
         />
       </SelectionMenu>
       <div className={s.footer}>
+        {fill && (
+          <Button size="sm" aria-expanded={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}>
+            로그 도구
+          </Button>
+        )}
         <span>
           {search ? "검색 결과" : follow ? "따라가는 중" : "따라가기 멈춤"} · {lines.length}줄
           {live.ended && !search ? " · 스트림 종료" : ""}

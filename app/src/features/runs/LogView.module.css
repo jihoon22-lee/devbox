@@ -46,7 +46,7 @@
 }
 .time {
   color: var(--fg-muted);
-  width: 19ch;
+  width: 25ch;
   flex-shrink: 0;
 }
 .stream {
@@ -81,4 +81,39 @@
   flex: 1;
   min-height: 180px;
   overflow: hidden;
+}
+
+.bottom,
+.fill {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.bottom {
+  height: 100%;
+  overflow: hidden;
+}
+.fill {
+  flex: 1;
+  height: auto;
+  position: relative;
+}
+.fill .selection,
+.fill [role="log"] {
+  min-height: 0;
+}
+.toolsPanel {
+  position: absolute;
+  top: auto;
+  inset-inline: 0;
+  bottom: 32px;
+  max-height: calc(100% - 32px);
+  overflow: auto;
+  z-index: 1;
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  padding: var(--space-2);
+  display: grid;
+  gap: var(--space-2);
 }
