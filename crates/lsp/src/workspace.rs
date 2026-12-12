@@ -28,6 +28,11 @@ pub(crate) struct Proofs {
 }
 impl Proofs {
     pub fn insert(&mut self, generation: u64, captured: Captured) -> String {
+        // A fresh capture supersedes this client's last delivered result even
+        // when its final apply acknowledgement was lost. The old token must
+        // no longer validate once a new rename is dispatched.
+        self.items
+            .retain(|_, p| p.client != captured.client || p.targets.is_none());
         self.next += 1;
         let token = format!("{generation}-{}", self.next);
         self.items.insert(token.clone(), captured);
@@ -43,6 +48,13 @@ impl Proofs {
         self.items
             .retain(|_, p| p.client != client || &p.request != request);
     }
+    pub fn awaiting_response(&mut self, client: u32) -> bool {
+        self.expire();
+        self.items
+            .values()
+            .any(|p| p.client == client && p.targets.is_none())
+    }
+    #[cfg(test)]
     pub fn pending(&mut self, client: u32) -> bool {
         self.expire();
         self.items.values().any(|p| p.client == client)
@@ -188,6 +200,10 @@ pub(crate) fn targets(edit: &Value) -> Result<Vec<String>, LspError> {
         return Err(LspError::InvalidInput);
     }
     Ok(uris)
+}
+pub(crate) fn cancelled(id: &Value) -> String {
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32800,"message":"Request cancelled"}})
+        .to_string()
 }
 pub(crate) fn refused(id: Value) -> String {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":-32801,"message":"Workspace provenance unavailable; retry with a smaller scope"}}).to_string()

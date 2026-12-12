@@ -125,7 +125,13 @@ impl Relay {
                 .find(|(_, p)| p.client == client && &p.id == id)
                 .map(|(id, _)| *id)
             {
-                self.requests.remove(&global);
+                if self
+                    .requests
+                    .remove(&global)
+                    .is_some_and(|p| p.workspace_edit)
+                {
+                    out.clients.push((client, crate::workspace::cancelled(id)));
+                }
                 out.server.push(
                     json!({"jsonrpc":"2.0","method":method,"params":{"id":global}}).to_string(),
                 );
@@ -461,7 +467,7 @@ impl Relay {
         self.capture_hints.remove(&client).unwrap_or_default()
     }
     pub(crate) fn capture_allowed(&mut self, client: u32) -> bool {
-        self.initialized.contains(&client) && !self.proofs.pending(client)
+        self.initialized.contains(&client) && !self.proofs.awaiting_response(client)
     }
     pub(crate) fn root(&self) -> &str {
         &self.root

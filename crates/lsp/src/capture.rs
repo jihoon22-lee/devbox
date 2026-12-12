@@ -31,12 +31,16 @@ pub(crate) struct CaptureTask<'a> {
     pub stop: &'a CancellationToken,
 }
 impl Captures {
-    pub fn cancel(&self, client: u32, request: Option<&Value>) {
+    /// Signal once, keeping admission occupied until the worker really exits.
+    pub fn cancel(&self, client: u32, request: Option<&Value>) -> bool {
         if let Some(job) = self.jobs.get(&client)
+            && !job.cancel.is_cancelled()
             && request.is_none_or(|id| id == &job.request)
         {
             job.cancel.cancel();
+            return true;
         }
+        false
     }
     pub fn cancel_all(&self) {
         for job in self.jobs.values() {
@@ -113,8 +117,11 @@ impl Captures {
             return Ok(None);
         }
         let pending = self.jobs.remove(&client).expect("matched job");
-        if pending.cancel.is_cancelled() || pending.generation != generation {
-            return Ok(None);
+        if pending.cancel.is_cancelled() {
+            return Ok(None); // already answered on cancellation or detached
+        }
+        if pending.generation != generation {
+            return Err(pending.request);
         }
         let capture = result.map_err(|_| pending.request.clone())?;
         if crate::uri::file_uri(&capture.root).as_deref() != Some(relay.root())
