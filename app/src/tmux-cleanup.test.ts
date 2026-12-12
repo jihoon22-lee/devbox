@@ -4,6 +4,8 @@ import { stopOwnedTmux } from "../e2e/tmux-cleanup";
 
 const mock = vi.hoisted(() => ({
   run: vi.fn(),
+  unlink: vi.fn(),
+  probe: vi.fn(),
   error: null as null | Error,
   listError: null as null | Error,
   socketExists: true,
@@ -11,6 +13,7 @@ const mock = vi.hoisted(() => ({
 const instance = "test-0123456789ab";
 vi.mock("node:fs", () => {
   const fs = {
+    unlinkSync: mock.unlink,
     lstatSync: (path: string) => {
       const uid = process.getuid!();
       const parent = `/tmp/tmux-${uid}`;
@@ -21,6 +24,16 @@ vi.mock("node:fs", () => {
     },
   };
   return { ...fs, default: fs };
+});
+vi.mock("node:net", () => {
+  const createConnection = () => {
+    const probe = { once: vi.fn(), setTimeout: vi.fn() };
+    probe.once.mockImplementation((event, listener) => {
+      if (event === "error") queueMicrotask(() => listener(Object.assign(new Error("probe"), { code: mock.probe() })));
+    });
+    return probe;
+  };
+  return { createConnection, default: { createConnection } };
 });
 vi.mock("node:child_process", () => {
   const execFile = (
@@ -48,6 +61,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   mock.run.mockClear();
+  mock.probe.mockReset();
+  mock.unlink.mockReset();
   mock.error = null;
   mock.listError = null;
 });
@@ -79,4 +94,19 @@ test("an empty owned server is still killed and kill failures are preserved", as
   mock.socketExists = true;
   mock.error = Object.assign(new Error("permission denied"), { stderr: "permission denied" });
   await expect(stopOwnedTmux("test-0123456789ab", {})).rejects.toThrow("permission denied");
+});
+
+test("a reset during shutdown requires a new refusal before removing the socket", async () => {
+  mock.listError = Object.assign(new Error("stopped"), { stderr: "no server running" });
+  mock.probe.mockReturnValueOnce("ECONNRESET").mockReturnValueOnce("ECONNREFUSED");
+  await stopOwnedTmux(instance, {});
+  expect(mock.probe).toHaveBeenCalledTimes(2);
+  expect(mock.unlink).toHaveBeenCalledExactlyOnceWith(`/tmp/tmux-${process.getuid!()}/devbox-${instance}`);
+});
+
+test("a reset followed by a probe error preserves the socket", async () => {
+  mock.listError = Object.assign(new Error("stopped"), { stderr: "no server running" });
+  mock.probe.mockReturnValueOnce("ECONNRESET").mockReturnValueOnce("EACCES");
+  await expect(stopOwnedTmux(instance, {})).rejects.toMatchObject({ code: "EACCES" });
+  expect(mock.unlink).not.toHaveBeenCalled();
 });
