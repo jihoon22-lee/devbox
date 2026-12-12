@@ -15,7 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 const QUIET: Duration = Duration::from_secs(2);
-const IDLE_INTERVAL: Duration = Duration::from_secs(6);
+// Rotate one idle task every two passes. A lone idle menu gets its first sample
+// within about four seconds, leaving a full quiet period before the 7 s attention bound.
+const IDLE_INTERVAL: Duration = Duration::from_secs(4);
 /// A running turn includes up to this many history rows in addition to its visible screen.
 pub(crate) const TAIL_ROWS: u32 = 15;
 
@@ -373,6 +375,16 @@ impl Watcher {
     }
 }
 impl Watcher {
+    /// Keep active panes on a two-second cadence, without a burst after a slow pass.
+    /// Anchor the next idle scan to its actual database tick, and never run the
+    /// confirmation before a full quiet period has elapsed since capture completed.
+    pub(crate) fn next_pass_at(&self, started: Instant) -> Instant {
+        let regular = started.max(self.last_idle.unwrap_or(started)) + QUIET;
+        self.confirm_idle
+            .as_ref()
+            .map_or(regular, |(_, due)| regular.max(*due))
+    }
+
     /// One pass of the watcher's loop over every watched pane, each read at `now()`. Says `false`
     /// when the service stops meanwhile.
     ///
@@ -470,11 +482,15 @@ pub(crate) fn spawn(service: &Arc<AgentsService>) -> std::result::Result<(), Pro
     let mut watcher = Watcher::new(service)?;
     let svc = service.clone();
     svc.background.clone().spawn(async move {
-        let mut interval = tokio::time::interval(QUIET);
-        loop {
-            tokio::select! { _ = svc.stop.cancelled() => break, _ = interval.tick() => {} }
+        while !svc.stop.is_cancelled() {
+            let started = Instant::now();
             if !watcher.pass(&svc, Instant::now).await {
                 break;
+            }
+            let next = watcher.next_pass_at(started);
+            tokio::select! {
+                _ = svc.stop.cancelled() => break,
+                _ = tokio::time::sleep_until(next.into()) => {}
             }
         }
     });

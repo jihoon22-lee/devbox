@@ -229,14 +229,14 @@ fn idle_pane_scans_have_a_budget_and_rotate_past_ineligible_tasks() {
             let start = std::time::Instant::now();
             let at = |seconds| start + std::time::Duration::from_secs(seconds);
             // Only the first idle pane is read at 0s, no second sample for its ready screen.
-            for seconds in [0, 2, 4] {
+            for seconds in [0, 2] {
                 assert!(watcher.pass(&f.svc, || at(seconds)).await);
             }
             assert_eq!(calls(), ["capture-pane"]);
             assert_eq!(f.task().await, initial);
             let dialog = FEEDBACK_LIST.split_once("\n---\n").expect("header").1;
             fs::write(fake("screen"), dialog).expect("owned dialog");
-            for seconds in [6, 8, 10] {
+            for seconds in [4, 6] {
                 assert!(watcher.pass(&f.svc, || at(seconds)).await);
             }
             assert_eq!(
@@ -244,12 +244,12 @@ fn idle_pane_scans_have_a_budget_and_rotate_past_ineligible_tasks() {
                 ["capture-pane"],
                 "ended task does not capture a pane"
             );
-            assert!(watcher.pass(&f.svc, || at(12)).await);
+            assert!(watcher.pass(&f.svc, || at(8)).await);
             assert_eq!(
                 f.svc.get("another").await.expect("another").state,
                 AgentState::Idle
             );
-            assert!(watcher.pass(&f.svc, || at(14)).await);
+            assert!(watcher.pass(&f.svc, || at(10)).await);
             assert_eq!(
                 f.svc.get("another").await.expect("another").state,
                 AgentState::Waiting
@@ -366,6 +366,87 @@ fn a_turn_starting_during_an_idle_pane_check_requires_a_fresh_send() {
             assert_eq!(f.task().await.state, AgentState::Running);
             assert!(f.task().await.follow_ups.is_empty());
             assert_eq!(calls(), ["list-sessions", "capture-pane"]);
+            f.close().await;
+        },
+    );
+}
+
+/// The menu appears immediately after a clean idle sample, the worst phase of a poll.
+/// Each fake tmux round trip adds 10 ms. An early tick must not consume the confirmation,
+/// and the regular cadence must leave room for the full 2-second confirmation by 7 s.
+#[test]
+fn idle_dialog_meets_attention_bound_despite_capture_jitter() {
+    with_fake_tmux(
+        "idle_pane::idle_dialog_meets_attention_bound_despite_capture_jitter",
+        || async {
+            use std::time::{Duration, Instant};
+            let f = idle_showing(READY).await;
+            let mut watcher = crate::watch::Watcher::new(&f.svc).expect("watcher");
+            let start = Instant::now();
+            let mut tick = start;
+            let capture_time = Duration::from_millis(10);
+            let mut sampled = tick;
+            for round in 0..4 {
+                // The first DB scan also took 10 ms. Subsequent ticks see an idle DB.
+                let db_tick = if round == 0 {
+                    tick + capture_time
+                } else {
+                    tick
+                };
+                let calls_before = calls().len();
+                let entered = std::cell::Cell::new(false);
+                assert!(
+                    watcher
+                        .pass(&f.svc, || {
+                            if entered.replace(true) {
+                                db_tick + capture_time
+                            } else {
+                                db_tick
+                            }
+                        })
+                        .await
+                );
+                let count = calls().len();
+                if count > calls_before {
+                    sampled = db_tick + capture_time;
+                }
+                if round == 0 {
+                    assert_eq!(count, 1);
+                    fs::write(
+                        fake("screen"),
+                        FEEDBACK_LIST.split_once("\n---\n").expect("header").1,
+                    )
+                    .expect("open idle dialog");
+                }
+                if round < 3 {
+                    assert_eq!(f.task().await.state, AgentState::Idle);
+                }
+                tick = watcher.next_pass_at(tick);
+            }
+            assert_eq!(f.task().await.state, AgentState::Waiting);
+            assert!(sampled.duration_since(start) <= Duration::from_secs(7));
+            assert_eq!(calls(), ["capture-pane"; 3]);
+            f.close().await;
+        },
+    );
+}
+
+#[test]
+fn regular_idle_capture_budget_is_bounded_without_writes() {
+    with_fake_tmux(
+        "idle_pane::regular_idle_capture_budget_is_bounded_without_writes",
+        || async {
+            use std::time::{Duration, Instant};
+            let f = idle_showing(READY).await;
+            let before = f.svc.db.rev();
+            let mut watcher = crate::watch::Watcher::new(&f.svc).expect("watcher");
+            let start = Instant::now();
+            for round in 0..30 {
+                let tick = start + Duration::from_secs(round * 2);
+                assert!(watcher.pass(&f.svc, || tick).await);
+            }
+            assert_eq!(calls(), ["capture-pane"; 15]);
+            assert_eq!(f.svc.db.rev(), before);
             f.close().await;
         },
     );
