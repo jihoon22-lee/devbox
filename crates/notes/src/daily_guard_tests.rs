@@ -43,6 +43,7 @@ async fn answer(n: &Nx, open: &Claimed, req: &RewriteRequest, saved: Option<&str
         op_id: req.op_id.clone(),
         key: req.key.clone(),
         applied: true,
+        declined_lease_id: None,
     };
     n.svc
         .rewrite_reply(reply)

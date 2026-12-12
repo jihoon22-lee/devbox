@@ -65,14 +65,21 @@ export async function handleRewrite(client: DocumentsClient, request: RewriteReq
   );
   // Every window receives the topic; a reply from a non-holder would overwrite the holder's answer.
   if (!doc) return;
-  const reply = (applied: boolean) =>
-    client.call("notes.rewrite_reply", { opId: request.opId, key: request.key, applied }).then(
-      () => {},
-      () => {},
-    );
+  const reply = (applied: boolean, declinedLeaseId?: string) =>
+    client
+      .call("notes.rewrite_reply", {
+        opId: request.opId,
+        key: request.key,
+        applied,
+        ...(declinedLeaseId && { declinedLeaseId }),
+      })
+      .then(
+        () => {},
+        () => {},
+      );
   const current = (doc.state === "Dirty" || doc.state === "Saving") && doc.editSeq === request.journalSeq;
   const next = current ? applyEdits(doc.text, request.edits) : null;
-  if (next === null || !fitsNoteRewrite(doc, next)) return reply(false);
+  if (next === null || !fitsNoteRewrite(doc, next)) return reply(false, request.leaseId);
   store.replace(doc.key, next);
   const seq = useDocuments.getState().docs[doc.id]?.editSeq ?? Number.POSITIVE_INFINITY;
   store.save(doc.key);
@@ -81,9 +88,17 @@ export async function handleRewrite(client: DocumentsClient, request: RewriteReq
 
 /** Subscribes this window to rewrite requests; returns the unsubscribe function. */
 export function listenRewrites(client: DocumentsClient): () => void {
+  // Ignore duplicate deliveries during save. They would see a changed seq
+  // and incorrectly signal that the original request never touched the buffer.
+  const pending = new Set<string>();
   return client.subscribe(
     "notes.rewrite_request",
-    (_rev, request) => void handleRewrite(client, request),
+    (_rev, request) => {
+      const id = JSON.stringify([request.opId, request.leaseId, keyId(request.key)]);
+      if (pending.has(id)) return;
+      pending.add(id);
+      void handleRewrite(client, request).finally(() => pending.delete(id));
+    },
     () => {},
   );
 }

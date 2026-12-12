@@ -106,7 +106,7 @@ test("a buffer that moved past the journaled seq answers not applied and keeps t
   docs().edit(key, "see [[a]] draft 2");
   act(() => daemon.emit("notes.rewrite_request", request()));
   await advance(0);
-  expect(replies()).toEqual([{ opId: "op1", key, applied: false }]);
+  expect(replies()).toEqual([{ opId: "op1", key, applied: false, declinedLeaseId: doc()?.leaseId }]);
   expect(doc()?.text).toBe("see [[a]] draft 2");
   expect(daemon.count("documents.save")).toBe(0);
 });
@@ -158,7 +158,7 @@ test("response rewrite refuses serialized CRLF and BOM overflow before changing 
   await advance(0);
   expect(doc()?.text).toBe("see [[a]] draft");
   expect(disk()).toBe("see [[a]]");
-  expect(replies()).toEqual([{ opId: "op1", key, applied: false }]);
+  expect(replies()).toEqual([{ opId: "op1", key, applied: false, declinedLeaseId: doc()?.leaseId }]);
 });
 
 test("a duplicate response rewrite cannot apply the same append twice", async () => {
@@ -170,6 +170,7 @@ test("a duplicate response rewrite cannot apply the same append twice", async ()
     daemon.emit("notes.rewrite_request", append);
   });
   await advance(0);
+  expect(replies()).toEqual([{ opId: "op1", key, applied: true }]);
   expect(disk()?.match(/response-once/g)).toHaveLength(1);
   expect(doc()?.text.match(/response-once/g)).toHaveLength(1);
 });

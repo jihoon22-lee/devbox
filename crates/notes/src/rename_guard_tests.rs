@@ -119,6 +119,7 @@ async fn client_operation_ids_are_checked_before_any_file_access() -> T {
             op_id: op.into(),
             key: vault_key("a.md"),
             applied: true,
+            declined_lease_id: None,
         };
         assert_eq!(
             domain(n.svc.rewrite_reply(reply).await),

@@ -318,6 +318,11 @@ pub struct RewriteReply {
     pub key: devbox_documents::DocKey,
     /// True after the window applied the edits and saved the note.
     pub applied: bool,
+    // Only a holder that declined *before* editing may supply its lease here.
+    // A failed or delayed save (and an older client's false reply) is ambiguous.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub declined_lease_id: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

@@ -144,6 +144,7 @@ async fn response_timeout_late_save_and_restart_reconcile_once_without_another_r
                     op_id: rewrite.op_id,
                     key: rewrite.key,
                     applied: true,
+                    declined_lease_id: None,
                 })
                 .await
         ),
@@ -205,4 +206,70 @@ async fn response_timeout_without_save_remains_uncertain_after_restart_and_prese
             .as_deref(),
         Some(DRAFT)
     );
+}
+
+#[tokio::test]
+async fn only_a_definitive_refusal_from_the_expected_lease_reopens_an_append_for_retry() {
+    for kind in ["declined", "wrong lease", "ambiguous"] {
+        let mut n = fixture(&[(NOTE, ORIGINAL)]).await;
+        let open = n.open_note(NOTE, "owned-window", Some((7, DRAFT))).await;
+        let request = selected(&n).await;
+        let mut rewrites = n.hub.subscribe("notes.rewrite_request");
+        let svc = n.svc.clone();
+        let pending = request.clone();
+        let task = tokio::spawn(async move { svc.append_response(pending, MARKDOWN.into()).await });
+        let rewrite = next_rewrite(&mut rewrites).await;
+        let mut wire = serde_json::json!({"opId":rewrite.op_id,"key":rewrite.key,"applied":false});
+        if kind != "ambiguous" {
+            wire["declinedLeaseId"] = serde_json::json!(if kind == "declined" {
+                &rewrite.lease_id
+            } else {
+                "other"
+            });
+        }
+        n.svc
+            .rewrite_reply(serde_json::from_value(wire).expect("holder reply"))
+            .await
+            .expect("reply");
+        assert_eq!(domain(task.await.expect("append")), NotesError::OpenUnsaved);
+        assert_eq!(n.read(NOTE), ORIGINAL);
+        if kind == "declined" {
+            assert_eq!(
+                n.svc
+                    .response_append_result(&request)
+                    .await
+                    .expect("retryable"),
+                None
+            );
+            let svc = n.svc.clone();
+            let retry = request.clone();
+            let task =
+                tokio::spawn(async move { svc.append_response(retry, MARKDOWN.into()).await });
+            let second = next_rewrite(&mut rewrites).await;
+            assert_ne!(rewrite.op_id, second.op_id);
+            late_save(&n, &open, &second).await;
+            let ack = serde_json::json!({"opId":second.op_id, "key":second.key, "applied":true});
+            n.svc
+                .rewrite_reply(serde_json::from_value(ack).expect("ack"))
+                .await
+                .expect("reply");
+            task.await.expect("retry task").expect("retry");
+            n.restart();
+            assert!(
+                n.svc
+                    .response_append_result(&request)
+                    .await
+                    .expect("result")
+                    .is_some()
+            );
+            assert_eq!(n.read(NOTE).matches(MARKDOWN).count(), 1);
+        } else {
+            n.restart();
+            assert_eq!(
+                domain(n.svc.response_append_result(&request).await),
+                NotesError::AppendUncertain
+            );
+        }
+        no_rewrite(&mut rewrites).await;
+    }
 }

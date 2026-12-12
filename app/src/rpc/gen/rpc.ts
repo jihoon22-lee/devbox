@@ -605,7 +605,7 @@ export type RewriteReply = { opId: string, key: DocKey,
 /**
  * True after the window applied the edits and saved the note.
  */
-applied: boolean, };
+applied: boolean, declinedLeaseId?: string, };
 export type RewriteRequest = { opId: string, key: DocKey, leaseId: string, journalSeq: number, edits: Array<TextEdit>, };
 export type RuleField = "excludedProcesses" | "excludedTitlePatterns" | "redactTitlePatterns";
 export type RuleProblem = "empty" | "too_long" | "too_many" | "syntax";
