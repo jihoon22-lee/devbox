@@ -70,7 +70,10 @@ pub const WITHOUT_ENTRY: &str = "Linked code without an entry of its own: the LL
     without its notice. `Devbox.exe` also contains the Microsoft Visual C++ runtime (libcmt and \
     libvcruntime), which Tauri links statically by default (`staticVCRuntime`), and calls the Universal C \
     Runtime that Windows provides. Both come from Microsoft's build tools and Windows, not under an \
-    open-source license.\n\n\
+    open-source license. For the hosted Visual Studio Enterprise 2026 build, see Microsoft's terms at \
+    https://visualstudio.microsoft.com/license-terms/vs2026-ga-pro-enterprise/ and the separate list at \
+    https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution. Devbox does not package a \
+    standalone Visual C++ Redistributable.\n\n\
     The installer `devbox-<version>-setup.exe` and the `uninstall.exe` it writes into the install folder are \
     built by Tauri's bundler in `@tauri-apps/cli` 2.12.2 with NSIS 3.11, using NSIS's LZMA compression, \
     Tauri's default (Devbox sets none). Their script is generated from the bundler's NSIS templates with \
@@ -82,7 +85,10 @@ pub const WITHOUT_ENTRY: &str = "Linked code without an entry of its own: the LL
     pages both programs show. `nsis_tauri_utils.dll` is a Rust DLL built without `std` (`#![no_std]`): it \
     contains Rust's `core` and `alloc` libraries and the `semver` crate, and links no C runtime. NSIS 3.11's \
     source is at https://github.com/nsis-dev/nsis/tree/v311, which mirrors the NSIS project at \
-    https://nsis.sourceforge.io.";
+    https://nsis.sourceforge.io. The unmodified NSIS LZMA module is distributed under the Common Public \
+    License 1.0 with the special linking exception reproduced in NSIS COPYING below. The matching source, \
+    including LZMADecode.c, is available at https://github.com/nsis-dev/nsis/tree/v311/Source/7zip \
+    or in the full archive https://github.com/nsis-dev/nsis/archive/refs/tags/v311.zip.";
 
 /// What fixes the version of a row, so that a test can tell when the row is stale.
 #[derive(Clone, Copy)]

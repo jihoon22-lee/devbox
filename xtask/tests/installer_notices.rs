@@ -122,3 +122,19 @@ fn tauri_configs_still_match_the_installer_described_in_the_notices() {
         "third-party NSIS includes or plugins require notice review"
     );
 }
+
+#[test]
+fn notices_link_the_actual_decoder_and_the_build_tool_terms() {
+    let notices = include_str!("../../THIRD_PARTY_NOTICES.md");
+    for expected in [
+        "https://github.com/nsis-dev/nsis/tree/v311/Source/7zip",
+        "SPECIAL EXCEPTION FOR LZMA COMPRESSION MODULE",
+        "https://visualstudio.microsoft.com/license-terms/vs2026-ga-pro-enterprise/",
+        "https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution",
+    ] {
+        assert!(
+            notices.contains(expected),
+            "missing installer reference {expected}"
+        );
+    }
+}
