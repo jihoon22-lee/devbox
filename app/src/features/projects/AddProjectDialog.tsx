@@ -1,11 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
-import type { Project } from "../../rpc/gen/rpc";
+import type { Methods, Project } from "../../rpc/gen/rpc";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Button, Dialog, Tabs, useToasts } from "../../ui";
 import { CloneProjectForm } from "./CloneProjectForm";
 import { repositoryName } from "./clone-url";
-import { useOptionalProjectData, useProjectList } from "./ProjectData";
+import { isRegisteredProject, PROJECT_KEYS, useOptionalProjectData, useProjectList } from "./ProjectData";
 import { ProjectError } from "./ProjectError";
 import s from "./Projects.module.css";
 import { useCurrentProject } from "./store";
@@ -21,8 +21,7 @@ export function AddProjectDialog(props: Props) {
 }
 function AddProjectContent({ onOpenChange, onAdded }: Pick<Props, "onOpenChange" | "onAdded">) {
   const shared = useOptionalProjectData();
-  const own = useProjectList(!shared);
-  const registered = (shared ?? own).data?.items;
+  useProjectList(!shared);
   const scan = useRpcQuery("projects.scan", {});
   const add = useRpcMutation("projects.add");
   const clone = useRpcMutation("projects.clone");
@@ -42,7 +41,12 @@ function AddProjectContent({ onOpenChange, onAdded }: Pick<Props, "onOpenChange"
   const notifyAdded = (project: Project) => {
     const containsProject = (path: string) =>
       path !== project.path && project.path.startsWith(path === "/" ? "/" : `${path}/`);
-    if (registered?.some(({ path }) => containsProject(path)) || [...recentPaths.current].some(containsProject)) {
+    // A scan or clone may outlive the list that was visible at submit.
+    const registered = qc.getQueryData<Methods["projects.list"]["result"]>(PROJECT_KEYS[0])?.items;
+    if (
+      registered?.some(({ path, id }) => containsProject(path) && isRegisteredProject(qc, id)) ||
+      [...recentPaths.current].some(containsProject)
+    ) {
       useToasts.getState().push({
         tone: "info",
         title: "하위 프로젝트를 추가했습니다",
