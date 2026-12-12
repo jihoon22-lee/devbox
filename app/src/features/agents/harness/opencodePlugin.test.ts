@@ -448,3 +448,69 @@ test("spawn_errors_are_swallowed", async () => {
   await expect(hooks.event?.({ event: replied("per_1", "ses_root") })).resolves.toBeUndefined();
   await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(3));
 });
+
+test("a stopped child leaves the latest live question on screen", () => {
+  const state = newState();
+  const current = { v: 1, event: "needsInput", kind: "question", message: "Still waiting?" };
+  payloads(
+    [
+      status("root", "busy"),
+      created("child", "root"),
+      question("q", "root", "Still waiting?"),
+      asked("p", "child", "edit"),
+    ],
+    state,
+  );
+  expect(toDevboxEvent(status("child", "idle"), state)).toEqual(current);
+  expect(toDevboxEvent(replied("p", "child"), state)).toBeUndefined();
+  expect(toDevboxEvent(answered("q", "root"), state)).toEqual({ v: 1, event: "inputResolved" });
+});
+
+test("a stopped root discards interrupted descendants without dropping another root's requests", () => {
+  const state = newState();
+  payloads(
+    [
+      created("root"),
+      status("root", "busy"),
+      created("child", "root"),
+      created("nested", "child"),
+      status("implicit", "busy"),
+      created("other"),
+      status("other", "busy"),
+      asked("a", "other", "read"),
+      asked("b", "nested", "edit"),
+      asked("c", "implicit", "bash"),
+    ],
+    state,
+  );
+  expect(toDevboxEvent(status("root", "idle"), state)).toEqual(permission("read"));
+  expect(toDevboxEvent(replied("a", "other"), state)).toEqual({ v: 1, event: "inputResolved" });
+  expect(toDevboxEvent(status("other", "idle"), state)).toEqual({ v: 1, event: "idle" });
+});
+
+test("a stopped root with a pending child leaves no stale request on its next turn", () => {
+  const state = newState();
+  payloads([status("root", "busy"), created("child", "root"), asked("p", "child", "edit")], state);
+  expect(toDevboxEvent(status("root", "idle"), state)).toEqual({ v: 1, event: "idle" });
+  payloads([status("root", "busy"), asked("next", "root", "read")], state);
+  expect(toDevboxEvent(replied("next", "root"), state)).toEqual({ v: 1, event: "inputResolved" });
+});
+
+test("an ambiguous child wait survives only until the last possible root stops", () => {
+  const state = newState();
+  payloads(
+    [
+      created("a"),
+      created("b"),
+      status("a", "busy"),
+      status("b", "busy"),
+      status("ambiguous", "busy"),
+      created("nested", "ambiguous"),
+      asked("p", "nested", "edit"),
+    ],
+    state,
+  );
+  expect(toDevboxEvent(status("a", "idle"), state)).toEqual(permission("edit"));
+  expect(toDevboxEvent(status("b", "idle"), state)).toEqual({ v: 1, event: "idle" });
+  expect(state.pending.size).toBe(0);
+});
