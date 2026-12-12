@@ -375,3 +375,187 @@ async fn the_holder_receipt_waits_for_an_orphan_that_outlives_the_bootstrap() {
     assert_eq!(receipt.map(|r| r.nonce), Some(control.nonce.clone()));
     removed.expect("the owned test folder is removed");
 }
+
+/// A terminated process stays queryable through an open handle. Its exit code
+/// alone cannot distinguish exit 259 from STILL_ACTIVE.
+#[tokio::test]
+#[ignore = "requires DEVBOX_TEST_WINDOWS_POWERSHELL with the windows-acceptance lock"]
+async fn a_real_exit_259_is_not_a_live_holder_or_bootstrap() {
+    let executable = std::env::var_os("DEVBOX_TEST_WINDOWS_POWERSHELL")
+        .expect("explicit Windows PowerShell path");
+    let script = concat!(
+        include_str!("../../protocol/src/windows/native.ps1"),
+        r#"
+$exe=[IO.Path]::Combine([Environment]::SystemDirectory,'cmd.exe')
+$info=[Diagnostics.ProcessStartInfo]::new($exe,'/d /q /c "set /p x= & exit /b 259"')
+$info.UseShellExecute=$false
+$info.CreateNoWindow=$true
+$info.RedirectStandardInput=$true
+$info.WorkingDirectory=[Environment]::SystemDirectory
+$c=[Diagnostics.Process]::Start($info)
+try {
+  $stamp=[string]$c.StartTime.ToFileTimeUtc()
+  $job='Local\Devbox.Observe.'+[Guid]::NewGuid().ToString("N")
+  $sid=[DevboxObservation]::Sid(); $session=[DevboxObservation]::Session()
+  $live=[DevboxObservation]::Observe($job,$c.Id,$stamp,$sid,$session)
+  $liveHolder=[DevboxObservation]::Holder($c.Id,$stamp,$sid,$session,$false)
+  $c.StandardInput.WriteLine('done')
+  $c.StandardInput.Close()
+  if(!$c.WaitForExit(5000)){ throw 'timeout' }
+  $gone=[DevboxObservation]::Observe($job,$c.Id,$stamp,$sid,$session)
+  $goneHolder=[DevboxObservation]::Holder($c.Id,$stamp,$sid,$session,$false)
+  [Console]::WriteLine(@($live.State,$liveHolder.State,$c.ExitCode,$gone.State,$goneHolder.State) -join ' ')
+} finally { $c.Dispose() }
+"#
+    );
+    let result = tokio::time::timeout(
+        Duration::from_secs(20),
+        Command::new(executable)
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .expect("exit-code fixture deadline")
+    .expect("run exit-code fixture");
+    assert!(result.status.success());
+    assert_eq!(
+        String::from_utf8(result.stdout)
+            .expect("UTF-8 process states")
+            .trim(),
+        "identityMismatch active 259 notFound notFound"
+    );
+}
+
+/// A holder that exits before publishing its marker fails promptly. No grant
+/// file is ever supplied and the command must remain unreachable.
+#[tokio::test]
+#[ignore = "requires DEVBOX_TEST_WINDOWS_POWERSHELL and DEVBOX_TEST_WINDOWS_DIR with the windows-acceptance lock"]
+async fn exited_holder_does_not_spend_the_full_ready_timeout() {
+    let executable = std::env::var_os("DEVBOX_TEST_WINDOWS_POWERSHELL")
+        .expect("explicit Windows PowerShell path");
+    let parent = std::env::var("DEVBOX_TEST_WINDOWS_DIR").expect("owned Windows parent directory");
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let root = devbox_runtime::windows::target_directory(&parent, &format!("devbox-w1-{id}"))
+        .expect("resolve owned Windows path");
+    let owned = OwnedFolder::create(
+        devbox_runtime::windows::windows_to_wsl(&root).expect("map owned Windows folder"),
+    );
+    let observation = ObservationControl::new(format!("w1-{id}"), id, &root);
+    let assigned_path = devbox_runtime::windows::windows_to_wsl(&observation.assigned_path)
+        .expect("map assignment receipt");
+    let request = RunWindows {
+        run_id: "w1-run".into(),
+        attempt_id: "w1-attempt".into(),
+        cwd: root,
+        command: "throw 'must not run'".into(),
+        env: Default::default(),
+        ports: vec![],
+        observation,
+    };
+    let script = POWERSHELL_BOOTSTRAP.replace(
+        include_str!("../../protocol/src/windows/holder.ps1"),
+        "exit 0",
+    );
+    assert_ne!(script, POWERSHELL_BOOTSTRAP);
+    let mut child = Command::new(executable)
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("start bootstrap with short-lived holder");
+    child
+        .stdin
+        .take()
+        .expect("piped bootstrap input")
+        .write_all(&serde_json::to_vec(&request).expect("encode bootstrap request"))
+        .await
+        .expect("send bootstrap request");
+    let exit = tokio::time::timeout(
+        Duration::from_millis(OBSERVATION_HOLDER_READY_TIMEOUT_MS),
+        child.wait(),
+    )
+    .await
+    .expect("detect holder exit before the ready timeout")
+    .expect("wait for bootstrap exit");
+    assert_eq!(exit.code(), Some(OBSERVER_UNAVAILABLE_EXIT));
+    assert!(!assigned_path.exists());
+    owned.remove().expect("remove owned folder");
+}
+
+/// The first real child exits before publishing its marker. The second is the
+/// production holder. A command that itself exits 75 must still run only once.
+#[tokio::test]
+#[ignore = "requires DEVBOX_TEST_WINDOWS_POWERSHELL and DEVBOX_TEST_WINDOWS_DIR with the windows-acceptance lock"]
+async fn a_dead_pre_ready_holder_is_replaced_without_replaying_the_command() {
+    let executable = std::env::var_os("DEVBOX_TEST_WINDOWS_POWERSHELL")
+        .expect("explicit Windows PowerShell path");
+    let parent = std::env::var("DEVBOX_TEST_WINDOWS_DIR").expect("owned Windows parent directory");
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let root = devbox_runtime::windows::target_directory(&parent, &format!("devbox-w1-{id}"))
+        .expect("resolve owned Windows path");
+    let wsl = |p: &str| devbox_runtime::windows::windows_to_wsl(p).expect("map owned fixture");
+    let owned = OwnedFolder::create(wsl(&root));
+    let calls = wsl(&root).join("calls");
+    let observation = ObservationControl::new(format!("w1-{id}"), id, &root);
+    let assignment = wsl(&observation.assigned_path);
+    let grant = wsl(&observation.grant_path);
+    let emptied = wsl(observation.emptied_path.as_deref().expect("receipt"));
+    let request = RunWindows {
+        run_id: "w1-run".into(),
+        attempt_id: "w1-attempt".into(),
+        cwd: root,
+        command: "[IO.File]::AppendAllText((Join-Path (Get-Location).ProviderPath 'calls'),'once'); exit 75".into(),
+        env: Default::default(),
+        ports: vec![],
+        observation,
+    };
+    let script = POWERSHELL_BOOTSTRAP.replacen(
+        "::StartHolder($devboxHolder,",
+        "::StartHolder($(if($attempt -eq 0){'exit 0'}else{$devboxHolder}),",
+        1,
+    );
+    assert_ne!(script, POWERSHELL_BOOTSTRAP);
+    let mut child = Command::new(executable)
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("start bootstrap with a single early holder failure");
+    child
+        .stdin
+        .take()
+        .expect("bootstrap input")
+        .write_all(&serde_json::to_vec(&request).expect("encode owned request"))
+        .await
+        .expect("send request");
+    appears(&assignment, Duration::from_secs(30))
+        .await
+        .expect("replacement assigned");
+    assert!(!calls.exists());
+    let bytes = std::fs::read(&assignment).expect("read assignment");
+    let receipt = serde_json::from_slice(&bytes).expect("typed assignment");
+    assert!(request.observation.accepts(
+        &RunIdentity {
+            run_id: request.run_id.clone(),
+            attempt_id: request.attempt_id.clone(),
+        },
+        &receipt
+    ));
+    publish(&grant, &bytes).expect("grant this assignment once");
+    let exit = tokio::time::timeout(Duration::from_secs(20), child.wait())
+        .await
+        .expect("granted bootstrap deadline")
+        .expect("command exit");
+    assert_eq!(exit.code(), Some(75));
+    assert!(bootstrap_error(75, Some(&assignment)).is_none());
+    appears(&emptied, Duration::from_secs(10))
+        .await
+        .expect("holder observed exit");
+    assert_eq!(
+        std::fs::read_to_string(calls).expect("invocation count"),
+        "once"
+    );
+    owned.remove().expect("remove owned fixture");
+}

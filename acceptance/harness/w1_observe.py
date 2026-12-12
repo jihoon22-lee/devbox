@@ -1,6 +1,8 @@
 """Evidence and timing of the owned Windows run."""
 import contextlib
 import json
+import os
+import stat
 import re
 import sqlite3
 import urllib.parse
@@ -55,7 +57,7 @@ def run_token(windows_root):
     """The run token of the owned Windows copy root `C:\\dev\\devbox-s7-accept-<token>`, the console-windows nonce.
 
     It matches processes whose command line names the copy root in plain text. The holder starts with
-    -EncodedCommand, so holders are matched by their assigned.json identity instead (ControlWatch)."""
+    -EncodedCommand, so holders are verified by the assignment, holder-ready marker and encoded command."""
     match = re.fullmatch(r'C:\\dev\\devbox-s7-accept-([0-9a-z-]{6,64})', str(windows_root or ''))
     if not match:
         raise ValueError('Owned Windows copy root required')
@@ -125,7 +127,63 @@ class ControlWatch:
         self.stop.set()
         rel = lambda t: None if t is None else round(t - since, 3)
         return {'files': [{'nonce': n, 'kind': k, 'afterSendSeconds': rel(v['firstSeen']), 'mtime': v['mtime']} for (n, k), v in sorted(self.seen.items())],
-                'holders': self.assigned}
+                'assignments': dict(self.assigned)}
+
+
+
+def holder_proof(directory, run_id, attempt_id):
+    """Bind the only assignment for this task to the holder's own ready marker."""
+    directory = Path(directory)
+    if directory.is_symlink() or not directory.is_dir() or directory.resolve() != directory:
+        return None
+
+    def read(path):
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError('control file is not regular')
+            data = stream.read(16385)
+            if len(data) > 16384:
+                raise ValueError('oversized control file')
+            return json.loads(data.decode('utf-8-sig'))
+
+    def valid_identity(value):
+        return (type(value.get('pid')) is int and 0 < value['pid'] <= 0xffffffff
+                and type(value.get('sessionId')) is int and 0 <= value['sessionId'] <= 0xffffffff
+                and isinstance(value.get('creationTime'), str) and re.fullmatch('[1-9][0-9]{0,19}', value['creationTime'])
+                and int(value['creationTime']) <= 0xffffffffffffffff
+                and isinstance(value.get('sid'), str) and re.fullmatch(r'S-1-(?:[0-9]+-)*[0-9]+', value['sid']))
+
+    matches = []
+    for path in directory.iterdir():
+        if path.name.endswith('.assigned.json'):
+            value = read(path)
+            if not isinstance(value, dict):
+                return None
+            if value.get('runId') == run_id:
+                matches.append((path.name.removesuffix('.assigned.json'), value))
+    if len(matches) != 1:
+        return None
+    nonce, assigned = matches[0]
+    if (not re.fullmatch('[0-9a-f]{32}', nonce) or not attempt_id or assigned.get('attemptId') != attempt_id
+            or assigned.get('nonce') != nonce or assigned.get('jobName') != 'Local\\Devbox.Observe.' + nonce
+            or not valid_identity(assigned) or os.path.lexists(directory / (nonce + '.closed.json'))
+            or os.path.lexists(directory / (nonce + '.emptied.json'))):
+        return None
+    holder = read(directory / (nonce + '.holder-ready'))
+    if (not isinstance(holder, dict) or set(holder) != {'nonce', 'pid', 'creationTime', 'sid', 'sessionId'}
+            or not valid_identity(holder) or holder['pid'] == assigned['pid']
+            or any(holder[k] != assigned[k] for k in ('nonce', 'sid', 'sessionId'))):
+        return None
+    files = directory.parent / 'files'
+    if files.is_symlink() or not files.is_dir():
+        return None
+    child = read(files / ('.s7w1h-' + nonce + '.json'))
+    if (not isinstance(child, dict) or set(child) != {'nonce', 'pid', 'creationTime', 'parent'}
+            or child['parent'] != assigned['pid'] or child['nonce'] != nonce
+            or not valid_identity(dict(child, sid=assigned['sid'], sessionId=assigned['sessionId']))
+            or child['pid'] in (assigned['pid'], holder['pid'])):
+        return None
+    return assigned, holder, child
 
 
 def first_of(watch, kind, nonce):
@@ -246,30 +304,23 @@ def phase_evidence(rows):
             'lastKeptBeforeClose': kept[-1] if kept else None, 'phaseErrorTimes': errors[:100]}
 
 
-class ConsoleSampler:
-    """W1-H only: every 500 ms, one PowerShell each, visible console windows and the owned/probe process rows (booleans only).
-    W1-F (a) uses ConsoleWatch instead."""
+def service_copies_closed(db, run_ids):
+    """Every stopped service must have released its own copy before teardown."""
+    with contextlib.closing(open_ro(db)) as connection:
+        return bool(run_ids) and all(
+            connection.execute('SELECT state FROM runtime_windows_readers WHERE run_id=?', (run_id,)).fetchall() == [('closed',)]
+            for run_id in run_ids
+        )
 
-    def __init__(self, sample, clock=time, interval=0.5):
-        self.sample, self.clock, self.interval = sample, clock, interval
-        self.rows = []
-        self.errors = 0
-        self.stop = threading.Event()
-        threading.Thread(target=self._loop, daemon=True).start()
 
-    def _loop(self):
-        while not self.stop.is_set():
-            started = self.clock.monotonic()
-            try:
-                value = self.sample()
-                self.rows.append({'t': round(started, 3), 'windows': value.get('windows') or [], 'processes': value.get('processes') or []})
-            except Exception:
-                self.errors += 1
-            self.stop.wait(max(0.0, self.interval - (self.clock.monotonic() - started)))
-
-    def result(self):
-        self.stop.set()
-        return {'samples': len(self.rows), 'errors': self.errors, 'rows': self.rows[-2000:]}
+def held_attempt(db, run_id, attempt_id, nonce):
+    """Only one committed Windows reader may account for probes during W1-H."""
+    with contextlib.closing(open_ro(db)) as connection:
+        rows = connection.execute(
+            "SELECT r.run_id,a.attempt_id,a.nonce,r.state FROM runtime_windows_attempts a "
+            "JOIN runtime_windows_readers r ON a.launch_id=r.launch_id WHERE a.phase='committed' LIMIT 2"
+        ).fetchall()
+    return rows == [(run_id, attempt_id, nonce, 'sealed')]
 
 
 def console_analysis(samples, bound=WATCH['boundMs']):
@@ -340,13 +391,14 @@ class ConsoleWatch:
 
 
 def probe_starts(rows):
-    """Distinct probe processes (pid + creation) with the time each was first sampled."""
-    first = {}
+    """Distinct Windows process creation times in seconds. Keep reused PIDs distinct."""
+    starts = set()
     for row in rows:
-        for proc in row['processes']:
-            if proc.get('probe'):
-                first.setdefault((proc.get('pid'), proc.get('creation')), row['t'])
-    return sorted(first.values())
+        pid, creation = row.get('pid'), row.get('creation')
+        if type(pid) is not int or pid <= 0 or not isinstance(creation, str) or not re.fullmatch('[1-9][0-9]{0,19}', creation):
+            raise ValueError('invalid probe identity')
+        starts.add((pid, int(creation)))
+    return sorted(created / 10_000_000 for _, created in starts)
 
 
 def spaced(starts, low=50, high=70, need=3):

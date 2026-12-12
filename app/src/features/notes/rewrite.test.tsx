@@ -106,7 +106,7 @@ test("a buffer that moved past the journaled seq answers not applied and keeps t
   docs().edit(key, "see [[a]] draft 2");
   act(() => daemon.emit("notes.rewrite_request", request()));
   await advance(0);
-  expect(replies()).toEqual([{ opId: "op1", key, applied: false }]);
+  expect(replies()).toEqual([{ opId: "op1", key, applied: false, declinedLeaseId: doc()?.leaseId }]);
   expect(doc()?.text).toBe("see [[a]] draft 2");
   expect(daemon.count("documents.save")).toBe(0);
 });
@@ -122,9 +122,14 @@ test("another window's lease gets no reply from this window", async () => {
 test("a save that ends in a conflict answers not applied and never overwrites the disk", async () => {
   await dirtyJournaled("see [[a]] draft");
   daemon.write(key, "changed outside");
-  act(() => daemon.emit("notes.rewrite_request", request()));
+  const rewrite = request();
+  act(() => daemon.emit("notes.rewrite_request", rewrite));
   await advance(0);
   expect(doc()?.state).toBe("Conflict");
+  // A lost reply and replay after the failed save must not turn it into
+  // a definitive pre-edit refusal.
+  act(() => daemon.emit("notes.rewrite_request", rewrite));
+  await advance(0);
   expect(disk()).toBe("changed outside");
   expect(replies()).toEqual([{ opId: "op1", key, applied: false }]);
 });
@@ -158,7 +163,7 @@ test("response rewrite refuses serialized CRLF and BOM overflow before changing 
   await advance(0);
   expect(doc()?.text).toBe("see [[a]] draft");
   expect(disk()).toBe("see [[a]]");
-  expect(replies()).toEqual([{ opId: "op1", key, applied: false }]);
+  expect(replies()).toEqual([{ opId: "op1", key, applied: false, declinedLeaseId: doc()?.leaseId }]);
 });
 
 test("a duplicate response rewrite cannot apply the same append twice", async () => {
@@ -170,6 +175,7 @@ test("a duplicate response rewrite cannot apply the same append twice", async ()
     daemon.emit("notes.rewrite_request", append);
   });
   await advance(0);
+  expect(replies()).toEqual([{ opId: "op1", key, applied: true }]);
   expect(disk()?.match(/response-once/g)).toHaveLength(1);
   expect(doc()?.text.match(/response-once/g)).toHaveLength(1);
 });

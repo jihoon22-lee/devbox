@@ -84,7 +84,8 @@ class ProbeJobHandles(unittest.TestCase):
 
         self.assertTrue(released({'root': 'reused', 'child': 'exited:0'}))
         self.assertTrue(released({'root': 'exited:4294967295', 'child': 'absent'}))
-        for state in ('alive', 'unavailable:5', 'exited:', 'exited:bad', 'exited:259', 'exited:4294967296'):
+        self.assertTrue(released({'root': 'signaled:259', 'child': 'absent'}))
+        for state in ('signaled:0', 'alive', 'unavailable:5', 'exited:', 'exited:bad', 'exited:259', 'exited:4294967296'):
             with self.subTest(state=state):
                 self.assertFalse(released({'root': 'absent', 'child': state}))
         self.assertFalse(released({'root': 'absent'}))
@@ -116,3 +117,13 @@ class ProbeJobHandles(unittest.TestCase):
                 self.assertEqual(evidence['retainedResources'], ['root', 'child'] if case == 'g1' else ['root'])
                 self.assertTrue(all(row['status'] == 'FAIL' for row in evidence['cleanup']))
                 stop.assert_not_called()
+
+    def test_wait_state_precedes_exit_code_and_stop_on_the_same_identity(self):
+        for block in (common.IDENTITY_TYPE, common.STOP_TYPE):
+            with self.subTest(stop=block == common.STOP_TYPE):
+                wait = block.index('WaitForSingleObject(p,0)')
+                self.assertLess(block.index('if(created!=creation)'), wait)
+                self.assertLess(wait, block.index('GetExitCodeProcess(p,out code)'))
+                self.assertIn('return "unavailable:wait"', block)
+        self.assertIn('OpenProcess(0x1000|0x00100000,false,pid)', common.IDENTITY_TYPE)
+        self.assertLess(common.STOP_TYPE.index('if(wait!=258)'), common.STOP_TYPE.index('TerminateProcess(p,1)'))

@@ -20,7 +20,7 @@ export function DocumentCloseDialog() {
       description="변경을 어떻게 남길지 선택하세요. 초안을 유지하면 다음에 파일을 열 때 복구할 수 있습니다."
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        cancel.current?.focus();
+        cancel.current?.focus({ preventScroll: true });
       }}
       footer={
         <>

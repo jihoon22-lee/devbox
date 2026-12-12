@@ -76,7 +76,7 @@ pub fn export<X: Exporter>(x: &mut X) {
 pub type R<T> = Result<T, devbox_protocol::Fail<ApiError>>;
 
 /// S2와 같은 가림 문자열.
-pub const REDACTED: &str = "[REDACTED]";
+pub const REDACTED: &str = devbox_secrets::redact::MASK;
 
 #[cfg(test)]
 mod template_tests;

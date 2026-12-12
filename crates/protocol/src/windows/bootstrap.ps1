@@ -14,12 +14,31 @@ try {
     $jobHandle=[DevboxObservation]::CreateFresh([string]$o.jobName)
     # The holder keeps the job name while orphaned descendants outlive this process. It starts
     # before this process joins the job, and without it no command runs (I1 would return).
-    $holder=[DevboxObservation]::StartHolder($devboxHolder,[string]$o.jobName,[string]$o.nonce,[string]$o.holderReadyPath,[string]$o.emptiedPath)
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $ready=$false
-    while($holder -and $timer.ElapsedMilliseconds -lt 15000) {
-        if([DevboxObservation]::Exists($o.holderReadyPath)) { $ready=$true; break }
-        Start-Sleep -Milliseconds 50
+    # Both launches share one deadline. A failed spawn or a signaled handle is
+    # the only proof that a replacement cannot overlap a live holder.
+    for($attempt=0;$attempt -lt 2;$attempt++) {
+        if([DevboxObservation]::Exists($o.holderReadyPath) -or [DevboxObservation]::Exists($o.assignedPath) -or
+           [DevboxObservation]::Exists($o.grantPath) -or [DevboxObservation]::Exists($o.closedPath) -or
+           [DevboxObservation]::Exists($o.emptiedPath) -or $timer.ElapsedMilliseconds -ge 15000) { break }
+        $holder=[DevboxObservation]::StartHolder($devboxHolder,[string]$o.jobName,[string]$o.nonce,[string]$o.holderReadyPath,[string]$o.emptiedPath)
+        if($holder -eq [IntPtr]::Zero) { continue }
+        try {
+            $state=[DevboxObservation]::WaitForSingleObject($holder,0)
+            while($state -eq 258 -and $timer.ElapsedMilliseconds -lt 15000) {
+                if([DevboxObservation]::Exists($o.holderReadyPath)) {
+                    $ready=[DevboxObservation]::WaitForSingleObject($holder,0) -eq 258 -and $timer.ElapsedMilliseconds -lt 15000
+                    break
+                }
+                $left=15000-$timer.ElapsedMilliseconds
+                if($left -le 0) { break }
+                $delay=[Math]::Min(50,[int]$left)
+                $state=[DevboxObservation]::WaitForSingleObject($holder,$delay)
+            }
+        } finally { [void][DevboxObservation]::CloseHandle($holder) }
+        # WAIT_TIMEOUT (258), WAIT_FAILED and all other unknowns fail closed.
+        if($ready -or $state -ne 0) { break }
     }
     if(!$ready) { exit 75 }
     [DevboxObservation]::AssociateFresh($jobHandle)

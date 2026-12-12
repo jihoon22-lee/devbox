@@ -21,6 +21,7 @@ use tokio::{
     process::Command,
     sync::mpsc,
 };
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExecError {
@@ -52,7 +53,7 @@ pub async fn run(
         Secrets::default()
     };
     let stdout_mask = secrets.redactor()?;
-    let stderr_mask = secrets.redactor()?;
+    let stderr_mask = stdout_mask.fresh();
     let paths = crate::paths()?;
     let store = ExitStore::new(&paths.data_dir.join("runs"), &run)?;
     // Install before spawn so even an immediate TERM is forwarded to the child group.
@@ -219,11 +220,12 @@ async fn copy_stream(
     mut redactor: Redactor,
     output: mpsc::Sender<(Stream, Vec<u8>)>,
 ) -> Result<(), ExecError> {
-    let mut chunk = [0u8; 8192];
+    let mut chunk = Zeroizing::new([0u8; 8192]);
     let mut line = Vec::new();
     loop {
-        let count = input.read(&mut chunk).await?;
+        let count = input.read(&mut chunk[..]).await?;
         let masked = redactor.push(&chunk[..count], count == 0);
+        chunk[..count].zeroize();
         for byte in masked {
             if byte == b'\n' {
                 output

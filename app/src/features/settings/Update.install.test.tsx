@@ -83,7 +83,7 @@ test("ready requires fresh summary and explicit confirmation before any install 
   const dialog = await screen.findByRole("dialog", { name: "업데이트 설치" });
   expect(await within(dialog).findByText("에이전트 작업: 실행 중 2개 · 열린 에이전트 작업 4개")).toBeVisible();
   expect(within(dialog).getByText("서비스: 실행 중 3개 · 작업·서비스 전체 7개")).toBeVisible();
-  expect(within(dialog).getByText(/WSL의 에이전트 작업과 서비스는 계속 실행됩니다/)).toBeVisible();
+  expect(within(dialog).getByText(/최대 15분 동안 연결 유지를 시도합니다/)).toBeVisible();
   expect(native.invoke).toHaveBeenCalledWith("update_install_summary", { generation: 7 });
   expect(confirms()).toHaveLength(0);
   fireEvent.click(within(dialog).getByRole("button", { name: "설치하고 다시 시작" }));
@@ -91,10 +91,10 @@ test("ready requires fresh summary and explicit confirmation before any install 
   expect(await screen.findByRole("button", { name: "설치 준비 취소" })).toBeVisible();
 });
 
-test("update_confirmation_says_wsl_stays_connected", async () => {
+test("update confirmation explains the connection limit and how to protect running work", async () => {
   const dialog = await open();
   expect(dialog).toHaveAccessibleDescription(
-    "앱을 닫고 업데이트를 설치한 뒤 다시 시작합니다. 설치하는 동안에도 WSL 연결을 유지하므로 WSL의 에이전트 작업과 서비스는 계속 실행됩니다.",
+    "앱을 닫고 업데이트를 설치한 뒤 다시 시작합니다. 현재 연결된 WSL 배포판에는 최대 15분 동안 연결 유지를 시도합니다. 연결이 없거나 유지에 실패하면 작업이 중단될 수 있습니다. 중요한 작업이 실행 중이면 업데이트가 끝날 때까지 해당 배포판의 터미널을 열어 두세요.",
   );
 });
 

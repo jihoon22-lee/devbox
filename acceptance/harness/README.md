@@ -146,9 +146,11 @@ only after an independent review of these files.
   - CL1 (a): a task with one commit, `agents.review` and the squash merge; the automatic cleanup runs the passing
     teardown. (c): the same with the failing teardown leaves `cleanupError` `agents.teardown_failed` and a cleanup
     candidate. (b): with the passing teardown committed again, the cleanup preview and `agents.cleanup` of exactly
-    (c)'s candidates. (d): a discard with the passing teardown.
+    (c)'s candidates. (d): a passing teardown writes `s7-teardown.txt`. The first discard must return
+    `agents.state_changed` and leave the task in review with its branch and worktree. Only after checking that
+    output, a fresh preview and a new discard check may the harness confirm again and verify removal.
   - CL1 record only (`failingDiscard`): a discard with the failing teardown is refused with
-    `agents.teardown_failed`; the task's state 10 s later; then the second discard after the fix. A row error never
+    `agents.teardown_failed`; the task's state 10 s later; then the same two-step discard after the fix. A row error never
     leaves the failing teardown committed.
   - CL3 never discards. The squash merge's automatic cleanup must be refused with `agents.worktree_has_submodules`,
     and the folder must stay under `submodules`. `agents.cleanup` of it must be refused the same way, naming the
@@ -261,7 +263,7 @@ only after an independent review of these files.
 | `agents_live.py` | Real-tool rows: fixed texts, `TurnBudget`, `Pane` (tmux and the Enter guard), stop patterns, `trust_probe`. |
 | `daemon_rows.py` | Daemon rows: CS3/CS4/CS5/CS10, SV1, NT1, CL1–CL3, C1, N1-ACCEPT. |
 | `mcp_stdio.py` | The owned `devbox --instance accept mcp` client. It allows only `devbox_agents` and `devbox_agent_send`. |
-| `w1_windows.py` | W1 Windows exec rows: control files, the W1-F console watcher, the W1-H console sampler, the exact holder stop. |
+| `w1_windows.py` | W1 Windows exec rows: control files, the W1-F console watcher, the W1-H probe sampler and the exact holder stop. |
 | `a4_windows_service.py` | A4 Windows service readiness. |
 | `g1_live_member.py`, `g2_probe_timing.py` | G1 and G2 interop gates. The driver runs them in the `fresh` flow. |
 | `a8_window.py` | A8: the `/proc` sampler (the daemon's `docker` children, the accept bridge bytes), the window agent's commands, the run. |
@@ -529,7 +531,8 @@ the rest otherwise (NOT_RUN `user-active`, after at most 120 s of waiting). Leav
 - the config file bytes are unchanged;
 - the state is normal after the restore.
 
-A plain app relaunch is recorded only. Once the last step is done, C1 reads that launch's stderr log (waiting at most
+A plain app relaunch is recorded only. Before running setup from the CLI, C1 reads that launch's stderr log (waiting at most
 60 s for its first-data-painted line) and keeps its first-data-painted and `start-phase` lines in `relaunch`.
+This gives the app time to release the setup lock even when the existing daemon can already answer requests.
 
 Continue with [the W1 controller step, evidence, interrupted-run recovery and update flow](README-flows.md).

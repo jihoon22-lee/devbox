@@ -55,8 +55,8 @@ test("a tool that needs a work folder says so and where to turn one on", () => {
 test("a first instruction the tool would run as a command says why it is not sent and what to do", () => {
   expect(messageFor("agents.first_instruction_command", { tool: "Antigravity" })).toEqual({
     title:
-      "`!`나 `/`로 시작하는 지시는 Antigravity가 셸 명령이나 도구 명령으로 실행할 수 있어 첫 지시로 보내지 않습니다.",
-    action: "앞에 다른 말을 붙이거나, 작업을 만든 뒤 터미널에서 직접 입력하세요.",
+      "`!`나 `/`로 시작하는 줄은 Antigravity가 셸 명령이나 도구 명령으로 실행할 수 있어 첫 지시로 보내지 않습니다.",
+    action: "해당 줄 앞에 설명을 붙이거나, 작업을 만든 뒤 터미널에서 직접 입력하세요.",
   });
   expect(messageFor("agents.first_instruction_command").title).toContain("이 도구가 셸 명령이나");
 });
@@ -194,7 +194,10 @@ test("a taken branch name names the branch and says a work folder can be the cau
 test("redaction failure actions distinguish capacity and rejected server input", () => {
   expect(messageFor("api.redaction_failed", { reason: "capacity" }).action).toContain("크기");
   expect(messageFor("api.redaction_failed", { reason: "input" }).action).toContain("서버 응답");
-  expect(messageFor("api.redaction_failed", { reason: "matcher" }).action).toContain("다시 시도");
+  const matcher = messageFor("api.redaction_failed", { reason: "matcher" }).action;
+  expect(matcher).toContain("다시 시도");
+  expect(matcher).toContain("쿠키");
+  expect(matcher).toContain("크기");
   expect(messageFor("api.redaction_failed", { reason: "fixture-sensitive-detail" }).action).not.toContain(
     "fixture-sensitive-detail",
   );
@@ -204,6 +207,18 @@ test("response export distinguishes pending history from unavailable provenance 
   expect(messageFor("notes.response_unavailable", { reason: "pending" }).title).toContain("저장");
   expect(messageFor("notes.response_unavailable", { reason: "provenance" }).action).toContain("이전 세션");
   expect(messageFor("notes.append_uncertain").action).toContain("같은 작업");
+  const reasons = ["pending", "origin", "provenance", "history", "incomplete", "redaction", "size", "encoding"];
+  for (const code of ["notes.response_unavailable", "api.response_export_failed"] as const) {
+    const messages = reasons.map((reason) => messageFor(code, { reason }));
+    expect(new Set(messages.map((m) => m.title)).size).toBe(reasons.length);
+    expect(messages.every((m) => m.action)).toBe(true);
+    expect(messageFor(code, { reason: "encoding" }).action).toContain("UTF-8");
+    expect(messageFor(code, { reason: "redaction" }).title).toContain("비밀");
+    for (const reason of ["constructor", "__proto__", "toString", ["pending"]]) {
+      expect(messageFor(code, { reason })).toEqual(messageFor(code));
+    }
+    expect(JSON.stringify(messageFor(code, { reason: "fixture-sensitive-detail" }))).not.toContain("fixture-sensitive");
+  }
 });
 
 test("no message attaches the wrong particle to 파일", () => {

@@ -80,3 +80,24 @@ test("running a command that moves focus keeps focus on the command target inste
   await user.keyboard("{Enter}");
   await waitFor(() => expect(screen.getByRole("textbox", { name: "대상 입력" })).toHaveFocus());
 });
+
+test("returns keyboard focus to main if the command removes its trigger", async () => {
+  const user = userEvent.setup();
+  let hideTrigger = () => {};
+  function Example() {
+    const [open, setOpen] = useState(false);
+    const [visible, setVisible] = useState(true);
+    hideTrigger = () => setVisible(false);
+    return (
+      <main tabIndex={-1}>
+        {visible && <button onClick={() => setOpen(true)}>열기</button>}
+        <CommandPalette open={open} onOpenChange={setOpen} />
+      </main>
+    );
+  }
+  useCommands.getState().register({ id: "hide", label: "닫기", run: () => hideTrigger() });
+  render(<Example />);
+  await user.click(screen.getByRole("button", { name: "열기" }));
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
+});

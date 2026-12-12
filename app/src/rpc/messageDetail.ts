@@ -50,8 +50,8 @@ export const workFolderRequired = (d: unknown) => ({
 });
 /** A first instruction devbox would paste into the tool, which the tool would run as a command. */
 export const firstInstructionCommand = (d: unknown) => ({
-  title: `\`!\`나 \`/\`로 시작하는 지시는 ${toolLabel(d)}가 셸 명령이나 도구 명령으로 실행할 수 있어 첫 지시로 보내지 않습니다.`,
-  action: "앞에 다른 말을 붙이거나, 작업을 만든 뒤 터미널에서 직접 입력하세요.",
+  title: `\`!\`나 \`/\`로 시작하는 줄은 ${toolLabel(d)}가 셸 명령이나 도구 명령으로 실행할 수 있어 첫 지시로 보내지 않습니다.`,
+  action: "해당 줄 앞에 설명을 붙이거나, 작업을 만든 뒤 터미널에서 직접 입력하세요.",
 });
 /** A prompt a `promptArg` tool gets as an argument of its own, which it could read as an option. */
 export const promptOption = (d: unknown) => ({

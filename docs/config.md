@@ -52,7 +52,7 @@ devbox 설정은 아래 네 파일에 있다. 경로는 prod 채널 기준이다
 | `[projects]` | `roots` | `["~/projects"]` | 프로젝트 후보를 찾을 폴더. 각 폴더 바로 아래 폴더를 후보로 보인다(`.`으로 시작하거나 `-agents`로 끝나는 폴더 제외) |
 | `[pc]` | `name` | 호스트 이름 | 이 PC 이름. 일일 기록의 "오늘 한 일" 소제목에 쓴다 |
 | `[terminal]` | `profiles` | 없음 | `[[terminal.profiles]]`의 `name`·`command`. 기본 셸(`bash -l`) 뒤에 터미널 목록으로 붙는다 |
-| `[agents]` | `cleanup_after_close` | `true` | 병합하거나 PR을 만들어 닫은 에이전트 작업의 작업 폴더 정리 명령을 실행하고 작업 폴더와 브랜치를 지운다. 정리 명령 직전에 깨끗했던 작업 폴더는 그 뒤 생긴 변경을 되돌린 뒤 지우고, 그 전부터 바뀐 파일이 있던 작업 폴더는 지우지 않는다. 예외가 하나 있다. git이 숨기는 변경(`assume-unchanged`·`skip-worktree`)은 바뀐 파일로 보이지 않으므로 그것만 있는 작업 폴더는 그 변경째 지워진다. 반대로 devbox가 지우지 않고 남기는 경우가 셋 있다. 첫째, 초기화된 하위 모듈이 있는 작업 폴더는 남기고 직접 지우는 방법을 작업 알림에 보인다. 둘째, 끝나지 않은 Git 작업(병합·rebase·cherry-pick·revert, 여러 커밋을 차례로 적용하는 sequencer)이 있는 작업 폴더는 그 작업을 중단할 때까지 정리를 거절한다. rebase 중에는 HEAD가 분리되어 작업의 브랜치를 가리키지 않으므로 이 점으로도 거절한다. 셋째, 추적하는 파일이 약 30만 개를 넘어 작업 폴더의 index가 32 MiB를 넘으면 정리가 내부 오류로 멈추고 정리 후보에도 나오지 않는다. 자동 정리가 멈춘 작업은 스쿼시·PR로 닫았어도 닫을 때 그대로인 동안 정리 후보에 표시한다. 설정 파일이나 `[agents]`를 읽지 못한 동안에는 이 값과 상관없이 끈다(위 "오류 동작"). |
+| `[agents]` | `cleanup_after_close` | `true` | 병합하거나 PR을 만들어 닫은 에이전트 작업의 작업 폴더 정리 명령을 실행하고 작업 폴더와 브랜치를 지운다. 정리 명령 직전에 깨끗했던 작업 폴더는 그 뒤 생긴 변경을 되돌린 뒤 지우고, 그 전부터 바뀐 파일이 있던 작업 폴더는 지우지 않는다. Git이 변경을 숨길 수 있는 항목(`assume-unchanged` 또는 파일이 남아 있는 `skip-worktree`)이 있으면 폴더를 보존한다. 인덱스는 항목별로 읽는다. 초기화된 하위 모듈이 있으면 직접 정리하는 방법을 알린다. 끝나지 않은 Git 작업(병합·rebase·cherry-pick·revert 등)이 있어도 폴더를 남긴다. 자동 정리가 멈춘 작업은 스쿼시·PR로 닫았어도 닫을 때 그대로인 동안 정리 후보에 표시한다. 설정 파일이나 `[agents]`를 읽지 못한 동안에는 이 값과 상관없이 끈다(위 "오류 동작"). |
 | `[agents]` | `profiles` | 없음 | 에이전트 도구 프로필. 아래 "에이전트 도구 프로필" |
 | `[mcp]` | `write` | `false` | MCP 쓰기 도구를 켠다. 아래 "MCP" |
 | `[secrets]` | `names` | 없음 | 비밀 이름 목록. 값은 이 PC의 `devbox.db`에 암호화해 저장한다. 설정 → 비밀에서 고친다 |
@@ -105,14 +105,14 @@ exclude = ["**/dist/**", "**/node_modules/**"]
 |---|---|---|---|
 | `claude` | `--settings <devbox hook 설정 파일>` | `-- "<지시문>"` | `--resume <id>` |
 | `codex` | `-c notify=[…devbox agent event --from codex]` | `-- "<지시문>"` | `resume <id>` |
-| `opencode` | `OPENCODE_CONFIG_CONTENT`로 devbox 플러그인 | `--prompt="<지시문>"` | `-s <id>` |
+| `opencode` | `OPENCODE_CONFIG_CONTENT`로 devbox 플러그인 | `--prompt="<지시문>"` | `-s <id>`. id가 없으면 지시 없이 새 대화를 연다 |
 | `pi` | `-e <devbox 확장>` | `--session-id <id> -- "<지시문>"` | `--session-id <id>` |
 | `antigravity` | `--add-dir <작업 폴더>.agy-hooks`(devbox가 만든 hook 폴더) | 인자로 넘기지 않는다. agy가 빈 입력창을 보이면 devbox가 한 번 보낸다(아래 "Antigravity") | `--conversation <id>` |
 | `none` | 없음 | 인자로 넘기지 않는다. `promptArg`가 있으면 그 형식으로 넘긴다 | 없음(명령을 다시 실행한다. `promptArg`가 있어도 지시문은 다시 넘기지 않는다) |
 
 - 실행 환경에는 `DEVBOX_PROMPT_FILE`(지시문 파일 경로)·`DEVBOX_AGENT_ID`·`DEVBOX_INSTANCE` 등이 들어간다. `hooks = "none"`인 도구는 지시문을 이 파일에서 읽거나 `promptArg`로 인자로 받을 수 있다. opencode만 예외로, devbox 플러그인이 시작할 때 `DEVBOX_AGENT_ID`와 `DEVBOX_AGENT_LAUNCH`를 opencode의 환경에서 지우므로 opencode가 환경의 복사본으로 시작하는 프로세스(bash 도구로 실행한 명령 등)에는 이 둘이 보이지 않고 `DEVBOX_BIN`·`DEVBOX_INSTANCE`·`DEVBOX_PORT`·`DEVBOX_PROMPT_FILE`은 그대로 보인다(실제 opencode에서는 아직 확인하지 않았다).
 - devbox는 터미널에 보이는 줄 전부와 그 위로 최대 15줄을 읽는다. `waitingPatterns`는 그 가운데 비어 있지 않은 마지막 6줄을 줄바꿈으로 이어 맞춰 본다. 맞은 화면이 2초 넘게 그대로면 "입력 대기"로 표시한다. 화면이나 MCP에서 보내기를 할 때도 먼저 확인하고, 맞으면 보내지 않는다.
-- 보낼 때 devbox는 도구 입력창에 남아 있는 글 뒤에 붙여 넣고 Enter를 누른다. Codex 입력창에 `/…`·`@…`를 써 둔 채면 Enter가 보내기 대신 그 명령을 실행하거나(보낸 글이 인자가 된다), 목록에서 고른 항목을 넣거나, 알 수 없는 명령이라며 보내지 않는다. `!`로 시작해 셸 모드가 된 Codex·opencode·Claude Code·Antigravity 입력창은 아래 기본 패턴이 알아보고 보내지 않는다(Claude Code는 같은 글이 `?` 도움말에도 나오므로 도움말의 화면 배치에 따라 도움말이 열려 있는 동안에도 보내지 않을 수 있다). pi는 셸 모드에서 테두리 색만 바뀌어 알아보지 못한다. 보낸 글 자체가 `!`나 `/`로 시작해도 도구가 그것을 셸 명령이나 도구 명령으로 실행할 수 있다. 앱에서 보낸 그런 글은 쓴 그대로 넘기고, MCP로 보낸 그런 글은 보내지 않는다(아래 MCP 절).
+- 보낼 때 devbox는 도구 입력창에 남아 있는 글 뒤에 붙여 넣고 Enter를 누른다. Codex에서는 약 0.2초 간격으로 입력창을 두 번 확인한다. 입력 줄을 찾을 수 없거나 내용이 달라지면 보내지 않는다. 작성 중인 줄이 `!`·`/`·`@`·`?`로 시작하거나 외부 편집기 대기 안내가 보일 때도 보내지 않는다. 입력창이 여러 줄로 접히거나 가려졌다면 터미널에서 입력을 마치고 다시 보낸다. 마지막 확인 직후에도 입력 상태가 달라질 수 있으므로 보내는 중에는 터미널에 동시에 입력하지 않는다. `!`로 시작해 셸 모드가 된 Codex·opencode·Claude Code·Antigravity 입력창은 아래 기본 패턴이 알아보고 보내지 않는다(Claude Code는 같은 글이 `?` 도움말에도 나오므로 도움말의 화면 배치에 따라 도움말이 열려 있는 동안에도 보내지 않을 수 있다). pi는 셸 모드에서 테두리 색만 바뀌어 알아보지 못한다. 보낸 글 자체가 `!`나 `/`로 시작해도 도구가 그것을 셸 명령이나 도구 명령으로 실행할 수 있다. 앱에서 보낸 그런 글은 쓴 그대로 넘기고, MCP로 보낸 그런 글은 보내지 않는다(아래 MCP 절).
 - `hooks`가 `claude`·`codex`·`opencode`·`pi`·`antigravity`인 프로필에는 `id`와 상관없이 그 도구의 기본 대기 화면 패턴(폴더 신뢰 화면, Codex·Antigravity 승인·선택 화면, 보낸 글이 입력창 대신 들어가는 Codex 입력 상자·설정·목록, 보낸 글이 에이전트에게 지시로 가지 않는 입력창 상태 등)이 늘 붙고, `waitingPatterns`는 거기에 더해진다. 그 입력창 상태는 Codex 입력창 글이 `!`로 시작해 셸 모드(`Shell mode`)가 된 때(Enter가 붙여 넣은 글까지 셸 명령으로 실행한다), Codex에서 하위 에이전트 대화(`Viewing sub-agent — direct input is disabled`)나 `/side` 대화(`Side from main thread`)를 보는 때, opencode 입력창이 셸 모드(`esc exit shell mode`)인 때, Claude Code 입력창이 셸 모드(`! for shell mode`)인 때, Antigravity 입력창 첫 줄이 `!`(셸 모드)나 `/`로 시작하는 때다. 기본 패턴을 끄는 설정은 없다. Codex가 화면 가운데에 띄우는 확인 상자(멈춘 goal을 이어 갈지 묻는 상자 등)와 화면을 덮는 보기(대화 기록 보기 등)는 마지막 6줄이 아니라 읽은 줄 전부에서 찾는다. `hooks = "none"`인 프로필에는 `id`가 `codex`여도 도구 패턴이 하나도 붙지 않고 `waitingPatterns`만 쓴다.
 - Codex 기본 패턴은 Codex가 그린 화면이 아닌 글에도 맞을 수 있고, 그때는 보내지 않는 쪽으로 틀린다. 마지막 6줄 안의 기록 줄이 Codex 선택지 이름(`Yes, proceed` 등)으로 시작하거나, Codex가 그리듯 키 이름을 소문자로 쓴 `Press enter to confirm`·`to submit`·`to save`·`to continue`로 시작하거나(`Press Enter to continue`처럼 키 이름이 대문자로 시작하면 맞지 않는다), `to submit`·`to submit all`·`to submit answer`로 끝나거나 그 뒤에 ` |`가 오거나, Codex 힌트 줄과 같은 꼴이면(`enter select · esc back`처럼 `enter` 힌트가 ` · ` 옆에 있는 줄, `enter submit  ⌃] skip` 같은 줄, `esc back`·`esc close`·`esc clear search`만 있는 줄 등) 화면이 바뀔 때까지 보내지 않는다. Codex가 그린 화면에서도, 전체 화면 기록에서 활동을 살펴보는 동안(`enter details · esc back`)은 붙여 넣은 글이 입력창으로 가는데도 보내지 않는다.
 - Codex 확인 상자의 제목만 있는 줄과 그 아래 그 상자의 번호 붙은 선택지 줄이 읽은 줄(보이는 줄과 그 위 최대 15줄) 안에 함께 있으면, 화면 어디에 있든 보내지 않는다. `/ T R A N S C R I P T`·`/ D I F F`처럼 Codex 전체 화면 보기의 이름으로 시작하고 나머지가 `/`와 빈칸뿐인 줄, `Keypress Inspector` 바로 아래에 `Press any key to see what Codex receives`가 오는 줄도 그렇다. Codex가 devbox 저장소의 `crates/agents/tests/fixtures/codex-0.166.0/dialog-*.txt`를 diff나 `cat` 출력으로, `overlay-keypress-inspector.txt`를 `cat` 출력으로 보여 줄 때가 그렇다. 할 일이 없는 화면은 스크롤되지 않으므로, 그 글이 읽은 줄 안에 있는 동안 계속 막힌다.
@@ -157,7 +157,7 @@ exclude = ["**/dist/**", "**/node_modules/**"]
   - 처음 지시는 agy가 이번 실행에서 다른 지시를 받기 전에만 보낸다. 다음 가운데 하나라도 있으면 "보내지 않음"이 되고 그 뒤로는 화면이 어떻든 보내지 않는다: 이번 시작의 hook이 온 때(내용과 상관없다. 알 수 없는 이벤트, 대화 id가 없거나 형식에 맞지 않는 hook, 1 MiB를 넘거나 읽지 못한 hook도 처음 지시를 취소하고, 그런 hook은 그 밖에는 아무것도 바꾸지 않는다), 화면에 턴이 도는 줄이 보인 때, 입력창 위에 이미 받은 지시가 보이는 때(agy는 받은 지시를 짧은 가로선 아래 `> …` 줄로 남긴다. `(shift+tab to cycle)`로 끝나는 줄은 빈 입력창의 안내 글이라 치지 않는다. 답이 길어 그 줄이 읽는 범위 밖으로 올라가면 보이지 않는다), 작업 화면에서 지시를 보낸 때, 도구가 끝난 때(신뢰 화면에서 "No, exit"를 고른 때 등), 작업이 닫히거나 재개한 때. 기다리는 시간에는 제한이 없다.
   - 다시 시작 규칙: devbox 데몬이 꺼져 있던 동안 터미널에서 무슨 일이 있었는지는 알 수 없다(hook도 화면 관찰도 없다). 그래서 데몬이 시작할 때 아직 기다리던 처음 지시는, 데몬이 그 터미널을 처음 읽었을 때 agy가 어떤 지시도 받기 전의 화면(폴더 신뢰 질문, 로그인 선택)일 때만 계속 기다린다. 처음 읽은 화면이 그 밖의 것이면(빈 입력창, 도는 턴, 목록, 알 수 없는 화면) 또는 화면을 읽지 못하면 "보내지 않음"이 되고, "지시" 탭에 "Devbox가 꺼져 있던 동안의 입력을 알 수 없어 보내지 않았습니다. 필요하면 직접 보내세요."가 붙는다. 데몬이 시작할 때 도구가 아직 시작하지 않은 작업(준비 중)과 지금의 데몬 프로세스가 만든 작업은 이 규칙을 받지 않는다(만든 시각이 아니라 이 프로세스가 만든 작업 id의 목록으로 가리므로, 시계가 바뀌어도 앞 데몬의 작업이 규칙을 벗어나지 않는다). 데몬은 시작할 때 기다리던 지시를 이렇게 적어 두는 일을 마치기 전에는 어떤 터미널도 읽지 않는다. 그 일이 실패하면(저장 오류) 2초마다 다시 해 보고, 그동안은 처음 지시를 보내지 않으며 화면으로 아는 "입력 대기"도 바뀌지 않는다.
   - 지시문 없이 시작한 작업과 재개한 작업은 빈 입력창이 보이면 "다음 지시 대기"가 된다. 재개는 아무것도 보내지 않는다.
-  - 처음 지시도 터미널에 붙여 넣으므로, 앞의 공백·줄바꿈을 뺀 지시문이 `!`나 `/`로 시작하면 agy가 셸 명령이나 agy 명령으로 실행할 수 있다. 그래서 그런 지시문으로는 Antigravity 작업을 만들지 않는다(`agents.first_instruction_command`, 새 작업 창·템플릿·`[launch]` `agents` 모두 아무것도 만들기 전에 거절한다. `[launch]`에서는 오류가 `projects.launch_failed`로 오고 그 메시지에 `agents.first_instruction_command`가 들어 있다). 앞에 다른 말을 붙이거나, 작업을 만든 뒤 터미널에서 직접 입력한다. 다른 도구는 처음 지시문을 인자로 받으므로 그대로 받고, 작업 화면에서 이어서 보내는 지시는 어느 도구든 전과 같이 쓴 그대로 넘긴다.
+  - 처음 지시도 터미널에 붙여 넣으므로, 각 줄의 앞 공백을 빼고 `!`나 `/`로 시작하는 줄이 하나라도 있으면 agy가 셸 명령이나 agy 명령으로 실행할 수 있다. 그래서 그런 지시문으로는 Antigravity 작업을 만들지 않는다(`agents.first_instruction_command`, 새 작업 창·템플릿·`[launch]` `agents` 모두 아무것도 만들기 전에 거절한다. `[launch]`에서는 오류가 `projects.launch_failed`로 오고 그 메시지에 `agents.first_instruction_command`가 들어 있다). 해당 줄 앞에 설명을 붙이거나, 작업을 만든 뒤 터미널에서 직접 입력한다. 다른 도구는 처음 지시문을 인자로 받으므로 그대로 받고, 작업 화면에서 이어서 보내는 지시는 어느 도구든 전과 같이 쓴 그대로 넘긴다.
   - 화면이 2초 넘게 그대로여야 하므로, 매초 다시 그리는 상태 줄(시계 등)을 쓰면 처음 지시를 보내지 않고 신뢰 화면도 "입력 대기"로 바뀌지 않는다. 그때는 작업 화면에서 직접 보낸다.
 - 세션 id는 agy의 대화 id(`conversationId`)이고 `SessionStart`와 `PreInvocation`에서 기록한다(이어 연 대화는 `PreInvocation`만 보낸다). agy는 모르는 id로 `--conversation`을 받으면 오류 없이 새 대화를 연다. 그래서 재개한 뒤 첫 hook의 대화 id가 작업의 것과 다르면 그 대화로 바꾸지 않고 작업을 "실패"로 표시한다(이유 `session_mismatch`). 도구는 터미널에서 계속 돌지만 그 대화의 턴은 이 작업의 상태·토큰 합계에 반영되지 않는다. 이어 가려면 [같은 지시로 새 작업]으로 다시 시작한다.
 - 그 밖의 경우, 곧 처음 시작한 뒤 대화 id가 기록된 뒤나 재개한 뒤 첫 hook이 작업의 대화로 확인된 뒤에 같은 시작에서 다른 대화 id의 `SessionStart` hook이 오면, 작업의 세션 id와 기록 파일을 그 대화로 바꾼다. 상태와 [재개]는 그 대화를 따른다. 사용자가 agy 안에서 새 대화를 여는 경우를 위한 것이다: 실제 agy 1.5.17에서(2026-11-26) `/new`는 hook을 하나도 보내지 않았고, 그 뒤 첫 지시에서 agy가 새 대화 id의 `SessionStart`를 보내 작업이 새 대화를 따랐다. 그런 `SessionStart`가 오기 전의 다른 대화 id의 `PreInvocation`·`Stop`은 작업을 바꾸지 않고 로그에 작업·시작 id만 남긴다. 그래서 agy 안에서 기존 대화를 이어 열면(이어 연 대화는 `PreInvocation`만 보낸다) 작업은 앞 대화를 계속 따른다. 하위 에이전트가 자기 대화 id로 hook을 보내는 것은 보지 못했다(`SessionStart`를 보낸다면 작업이 그 대화로 옮겨 간다). 위의 재개 뒤 "실패" 표시는 시험으로만 확인했고 실제 도구와 함께 돌려 보지는 않았다(모르는 id로 agy가 새 대화를 여는 것까지만 실제로 봤다).
@@ -222,7 +222,7 @@ promptArg = "--prompt="
 
 `devbox mcp`의 읽기 도구(`devbox_projects`·`devbox_agents`·`devbox_runs`·`devbox_logs`·`devbox_problems`·`devbox_notes_search`·`devbox_note_read`)는 늘 켜져 있다. 쓰기 도구(`devbox_agent_send`·`devbox_run_task`·`devbox_note_add`)는 `[mcp] write = true`일 때만 목록에 나오고 실행된다. 이 값 말고 쓰기 도구를 켜는 방법은 없다.
 
-`devbox_agent_send`는 앞의 공백·줄바꿈을 뺀 글이 `!`나 `/`로 시작하면 도구가 셸 명령이나 도구 명령으로 실행할 수 있어 보내지 않는다. 어느 도구의 작업이든 같고, 앞에 다른 말을 붙이면 보낸다. 앱에서 보내는 그런 글은 쓴 그대로 넘긴다.
+`devbox_agent_send`는 각 줄의 앞 공백을 빼고 `!`나 `/`로 시작하는 줄이 하나라도 있으면 도구가 셸 명령이나 도구 명령으로 실행할 수 있어 보내지 않는다. 해당 줄 앞에 설명을 붙여 다시 보낸다. 앱에서 이어서 보내는 지시에는 이 제한이 없다. opencode 작업에서는 앱과 MCP 모두 `exit`·`quit`·`:q` 중 하나만 적힌 줄이 있으면 보내지 않는다.
 
 ```toml
 # config.toml
@@ -296,7 +296,7 @@ write = false
 
 `copy`의 경로는 저장소 안 상대 경로다. 폴더면 안의 파일을 모두 복사하고, 저장소에 없는 경로는 건너뛴다. 복사할 파일이 작업 폴더에 이미 있거나(Git이 추적하는 파일은 작업 폴더를 만들 때 이미 생긴다) 심볼릭 링크·특수 파일이면 작업 준비가 실패해 도구를 시작하지 않는다. 작업 폴더 없이 시작한 작업에는 복사하지 않는다.
 
-`[launch]`의 `agents`에서 Antigravity 작업(`hooks = "antigravity"`인 도구, 기본 `antigravity`)에는 `worktree = true`가 있어야 한다. 없으면 시작 구성이 아무것도 시작하지 않고 거절된다([에이전트 도구 프로필](#antigravity)). Codex 작업(`hooks = "codex"`인 도구, 기본 `codex`)에는 `worktree = true`를 쓴다. 작업 폴더 없이 같은 폴더에서 Codex 작업을 둘 이상 시작하거나 그 폴더에서 devbox 밖의 Codex를 쓰면, 첫 턴 전의 작업이 다른 Codex 대화에 묶여 상태·토큰 합계·[재개]가 그 대화를 따라갈 수 있다. Codex 화면 안에서 `/resume`·`/new`로 대화를 바꿔도 완료 보고와 [재개]는 처음 묶인 대화를 따른다(코드에서 읽은 동작이고 실제 Codex에서는 아직 확인하지 않았다, [README 알려진 제한](../README.md#알려진-제한)).
+`[launch]`의 `agents`에서 Antigravity 작업(`hooks = "antigravity"`인 도구, 기본 `antigravity`)에는 `worktree = true`가 있어야 한다. 없으면 시작 구성이 아무것도 시작하지 않고 거절된다([에이전트 도구 프로필](#antigravity)). Codex 작업(`hooks = "codex"`인 도구, 기본 `codex`)에는 `worktree = true`를 권장한다. 작업 폴더 없이 시작하면 현재 실행의 완료 보고와 대화 기록이 일치할 때에만 처음 대화를 연결한다. 연결되기 전에 도구를 닫거나 보고가 오지 않으면 [재개]를 할 수 없다. 작업 폴더가 있으면 보고를 받지 못해도 그 폴더에서 실행 이후 시작한 턴이 있는 대화가 하나뿐일 때 찾을 수 있다. Codex 안에서 `/resume`·`/new`로 대화를 바꾸면 같은 경로에서 새 턴을 마치고 현재 실행의 보고와 기록을 확인한 뒤 새 대화를 따른다. 그전까지는 원래 대화를 유지한다([README 알려진 제한](../README.md#알려진-제한)).
 
 `[[task]]`와 `[[service]]`의 키:
 
@@ -320,7 +320,7 @@ write = false
 | `restart` | `"no"` | 끝났을 때 다시 시작할지: `"no"`·`"onFailure"`·`"always"`. `"on-failure"`·`"on_failure"`도 받는다 |
 | `restartSec` | `1` | 다시 시작하기 전에 기다리는 초. 되풀이되면 30초까지 늘어난다 |
 | `startLimit` | `{ burst = 5, intervalSec = 60 }` | `intervalSec`초 안에 `burst`번 넘게 시작하면 더 시작하지 않는다 |
-| `portsHint` | 없음 | 서비스가 열 포트. 준비 확인에 쓰고 첫 포트를 `DEVBOX_PORT`로 넘긴다 |
+| `portsHint` | 없음 | 서비스가 열 포트. 준비 확인에 쓰고 첫 포트를 `DEVBOX_PORT`로 넘긴다. Windows 서비스에는 1–65535 사이의 포트를 중복을 빼고 최대 64개까지 지정할 수 있다 |
 | `readyTimeoutSec` | `60` | 준비를 기다리는 최대 초. 넘으면 준비되지 않은 것으로 끝난다 |
 
 `[[schedule]]`의 키:

@@ -29,7 +29,7 @@ const CLEANUP_DIRTY_AGAIN = "다시 정리해도 같은 것이 또 생기면 정
  * next step goes between `action` and `finished`.
  */
 const CLEANUP_OPERATION = {
-  title: "작업 폴더에 끝나지 않은 Git 작업(병합·rebase·cherry-pick 등)이 있습니다.",
+  title: "작업 폴더에 끝나지 않은 Git 작업(병합·cherry-pick 등)이 있습니다.",
   action: "작업 폴더에서 그 작업을 마치지 말고 중단한 뒤(예: git merge --abort, git cherry-pick --abort)",
   finished: "마치면 커밋이 생겨 이 작업 폴더는 다시 정리 후보에 나오지 않습니다.",
 };

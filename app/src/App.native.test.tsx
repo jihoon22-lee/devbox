@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { version } from "../package.json";
 import { App } from "./App";
 import { useApiTabs } from "./features/tools/api/store";
+import { editRequest } from "./features/tools/api/test-draft";
 import { decodeFrame, jsonFrame } from "./rpc/frame";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
@@ -83,7 +84,7 @@ test("native_main_window_mounts_the_api_quit_prompt", async () => {
     if (cmd === "quit_window_ready") return 42;
   });
   // A request tab that was never saved, in the same store the app's quit check reads.
-  useApiTabs.getState().openNew({ kind: "personal" });
+  editRequest();
   const view = render(
     <StrictMode>
       <App />

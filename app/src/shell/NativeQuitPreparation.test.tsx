@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ApiQuitDialog, useQuitGuard } from "../features/tools/api/quitGuard";
 import { useApiTabs } from "../features/tools/api/store";
+import { editRequest } from "../features/tools/api/test-draft";
 import { NativeQuitPreparation } from "./NativeQuitPreparation";
 
 const mocks = vi.hoisted(() => ({
@@ -78,7 +79,7 @@ test("terminal popouts do not claim document readiness", async () => {
 });
 
 test("main asks about unsaved API changes before documents, and [취소] is not reported as a failure", async () => {
-  useApiTabs.getState().openNew({ kind: "personal" });
+  editRequest();
   render(
     <>
       <NativeQuitPreparation />
@@ -100,7 +101,7 @@ test.each(["popout-note-owned", "popout-code-owned"])(
   "%s has no API tabs and goes straight to documents",
   async (label) => {
     mocks.label = label;
-    useApiTabs.getState().openNew({ kind: "personal" });
+    editRequest();
     render(<NativeQuitPreparation />);
     await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("quit_window_ready"));
     act(() => listeners.get("devbox://prepare-quit")?.({ payload: 7 }));

@@ -42,13 +42,33 @@ README = 's7 accept fixture project\n'
 P_CL_TOML = '[agent]\nteardown = ["sh -c \'echo s7 > s7-teardown.txt\'"]\n'
 P_CL_FAILING_TOML = '[agent]\nteardown = ["sh -c \'echo s7 > s7-teardown.txt; exit 3\'"]\n'
 P_SV_TOML = '[[service]]\nid = "s7sv1"\ncommand = "sh -c \'echo s7-sv1-up; exec sleep 600\'"\n'
+# Leave a child in this job after the bootstrap and WSL wrapper have exited. The
+# child waits only on this attempt's holder handle and self-expires after 5 minutes.
+# The bootstrap validated the private marker paths before running the fixed command.
+W1_HELD = (
+    "$identity=[DevboxObservation]::ReadBounded([string]$o.holderReadyPath) | ConvertFrom-Json; "
+    "if($identity.nonce -cne $o.nonce) { throw 'holder identity' }; "
+    "$watch='[Diagnostics.Process]::GetProcessById(' + [uint32]$identity.pid + ');'; "
+    "$body='$held=' + $watch + 'if($held.StartTime.ToFileTimeUtc() -eq ' + [long]$identity.creationTime + "
+    "' ) { [void]$held.WaitForExit(300000) }'; "
+    "$encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body)); "
+    r"$child=Start-Process -PassThru -FilePath (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') "
+    "-WindowStyle Hidden -WorkingDirectory ([Environment]::SystemDirectory) -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand',$encoded; "
+    "$proof=@{nonce=[string]$o.nonce;pid=$child.Id;creationTime=[string]$child.StartTime.ToFileTimeUtc();parent=$PID}; "
+    "$path=Join-Path (Get-Location).ProviderPath ('.s7w1h-'+$o.nonce+'.json'); "
+    "[DevboxObservation]::WriteNew($path,($proof|ConvertTo-Json -Compress))"
+)
+# Keep the service in the bootstrap. A nested shell can remain alive after
+# runtime.stop and lock the owned copy for the duration of its sleep.
+W1_SERVICE = ("Set-Location -LiteralPath ([Environment]::SystemDirectory); "
+              "[Environment]::CurrentDirectory=[Environment]::SystemDirectory; Start-Sleep -Seconds ")
 W1_TASKS = (('task', 's7w1a', 'cmd /c start "" /b powershell -NoProfile -Command "Start-Sleep 20"'),
             ('task', 's7w1b', 'cmd /c exit 0'),
-            ('task', 's7w1h', 'cmd /c start "" /b powershell -NoProfile -Command "Start-Sleep 300"'),
+            ('task', 's7w1h', W1_HELD),
             ('task', 's7w1u', 'powershell -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Write-Output \'한글 s7\'"'),
             ('task', 's7w1x', 'cmd /c exit 7'),
-            ('service', 's7w1e', 'powershell -NoProfile -Command "Start-Sleep 600"'))
-W1_EDITED_SERVICE = 'powershell -NoProfile -Command "Start-Sleep 601"'
+            ('service', 's7w1e', W1_SERVICE + '35'))
+W1_EDITED_SERVICE = W1_SERVICE + '45'
 
 
 def p_win_toml(service_command=W1_TASKS[-1][2]):

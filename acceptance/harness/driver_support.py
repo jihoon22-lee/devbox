@@ -205,11 +205,12 @@ def merge_manifest(path, owned):
 
 def probe_marker(script):
     """A fixed printable line of the probe script that a Windows command line carries unchanged (W1 (아))."""
-    rows = [line.strip() for line in script.splitlines()]
-    rows = [r for r in rows if re.fullmatch(r'[A-Za-z0-9 _.$=(){}\[\]:,;+-]{24,}', r)]
-    if not rows:
-        raise ValueError('No probe marker line')
-    return max(rows, key=len)[:64]
+    # The native class is shared with bootstrap launches. Use the invocation in
+    # probe.ps1 only, never a C# declaration from native.ps1.
+    marker = '$s=[DevboxObservation]::Observe([string]$a.jobName,[uint32]$a.pid'
+    if marker not in script:
+        raise ValueError('No distinct Windows observation probe marker')
+    return marker
 
 
 PENDING = 'Not executed in this run'
@@ -342,8 +343,9 @@ class NativeOps:
         params = {'Ownership': self.s.windows(self.s.ownership), 'WaitSeconds': seconds}
         return LineProcess(native_command(self.s.windows, 'native-window.ps1', params), limit=64)
 
-    def console_windows(self, nonce, marker):
-        return self.s.native('native-observe.ps1', Action='console-windows', Nonce=nonce, ProbeMarker=marker)
+    def console_windows(self, nonce, marker, seconds):
+        return self.s.native('native-observe.ps1', timeout=seconds + 10, Action='console-windows', Nonce=nonce,
+                             ProbeMarker=marker, WatchSeconds=seconds, IntervalMs=250)
 
     def console_watch(self, nonce, seconds):
         """I3: one long-lived read-only watcher (native-observe.ps1 -Action console-watch); W1 closes its stdin to stop it."""

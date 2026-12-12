@@ -127,10 +127,16 @@ async fn actor_remains_responsive_and_cancelled_workers_hold_admission_until_act
         .await
         .expect("cancel reached worker");
     assert_eq!(exited.load(Ordering::SeqCst), 0);
+    let cancelled = tokio::time::timeout(Duration::from_secs(1), clients[0].reply())
+        .await
+        .expect("cancel should reply before worker exit");
+    assert_eq!(cancelled["id"], 10);
+    assert_eq!(cancelled["error"]["code"], -32800);
     rename(&clients[0], 92).await;
+    let denied = clients[0].reply().await;
+    assert_eq!(denied["id"], 92);
     assert_eq!(
-        clients[0].reply().await["error"]["code"],
-        -32801,
+        denied["error"]["code"], -32801,
         "same client remains accounted"
     );
     rename(&clients[4], 93).await;

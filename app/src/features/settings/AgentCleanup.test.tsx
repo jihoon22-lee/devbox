@@ -62,7 +62,7 @@ test("a cleanup refused for an unfinished merge or rebase says to abort it in th
   const alert = await refuse({ code: "agents.operation_in_progress" });
   // Finishing it commits, which moves the folder off the head the task closed with.
   expect(alert).toHaveTextContent(
-    "작업 폴더에 끝나지 않은 Git 작업(병합·rebase·cherry-pick 등)이 있습니다. 작업 폴더에서 그 작업을 마치지 말고 중단한 뒤(예: git merge --abort, git cherry-pick --abort) 다시 정리하세요. 마치면 커밋이 생겨 이 작업 폴더는 다시 정리 후보에 나오지 않습니다.",
+    "작업 폴더에 끝나지 않은 Git 작업(병합·cherry-pick 등)이 있습니다. 작업 폴더에서 그 작업을 마치지 말고 중단한 뒤(예: git merge --abort, git cherry-pick --abort) 다시 정리하세요. 마치면 커밋이 생겨 이 작업 폴더는 다시 정리 후보에 나오지 않습니다.",
   );
   expect(alert).not.toHaveTextContent("다른 Git 작업");
   expect(alert).not.toHaveTextContent("정리 후보에서");

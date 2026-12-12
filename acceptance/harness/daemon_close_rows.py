@@ -35,12 +35,31 @@ class CloseRows:
         except Exception as error:
             return {'cleanup': 'refused', 'code': error_code(error), 'error': redact_text(str(error), 300)}
 
+    def discard_with_output(self, project, project_id, task, row):
+        """Only confirm a second time for the expected side effect in the owned CL1 fixture."""
+        first = self.discard(task['id'], project_id, row)
+        before = {'discard': first, 'retained': False}
+        result = {'discard': first, 'beforeRetry': before}
+        if first.get('code') != 'agents.state_changed':
+            return result
+        current = self.rpc('agents.get', {'id': task['id']})
+        gone = self.gone(project, task)
+        tree = Path(task['worktreePath'])
+        output = tree / 's7-teardown.txt'
+        before['retained'] = (current.get('state') == 'review' and current.get('toolExited') is True
+                              and all(current.get(k) == task[k] for k in ('id', 'worktreePath', 'branch'))
+                              and not any(gone.values()) and not tree.is_symlink() and not output.is_symlink()
+                              and output.is_file() and output.stat().st_size == 3 and output.read_bytes() == b's7\n')
+        if before['retained']:
+            result['discard'] = self.discard(task['id'], project_id, row, unchanged_head=first['check']['headOid'])
+        return result
+
     def cl1(self):
         """CL1 on the product's three designed paths (plan row CL1, 10-s7-s8-release.md:1041; Ruling 84, round 2 item 7).
 
         (a) A task with one commit, agents.review and the squash merge: the automatic cleanup (cleanup_after_close) runs
         the passing teardown, which writes s7-teardown.txt, and the folder and branch are gone with no cleanupError.
-        (d) A discard of a task whose passing teardown writes the file: accepted, not agents.state_changed, closed as
+        (d) A discard of a task whose passing teardown writes the file: agents.state_changed, retained, then confirmed again and closed as
         discarded, folder and branch gone. (c) The (a) merge with P_CL_FAILING_TOML: closed, cleanupError
         agents.teardown_failed, listed in agents.cleanup_candidates. (b) With P_CL_TOML committed again, the cleanup
         preview of exactly (c)'s candidate folder and agents.cleanup of exactly it and its branch, as Settings -> Agents
@@ -61,7 +80,7 @@ class CloseRows:
         row['a'].update(state=closed.get('state'), closedHow=closed.get('closedHow'), cleanupError=closed.get('cleanupError'), **self.gone(project, a))
         # (d): discard, passing teardown.
         d = self.shell_task('CL1', 'P-CL', row)
-        row['d'] = {'id': d['id'], 'worktree': d['worktreePath'], 'branch': d.get('branch'), 'discard': self.discard(d['id'], project_id, row)}
+        row['d'] = {'id': d['id'], 'worktree': d['worktreePath'], 'branch': d.get('branch'), **self.discard_with_output(project, project_id, d, row)}
         closed = self.wait_closed(d['id']) if 'task' in row['d']['discard'] else self.rpc('agents.get', {'id': d['id']})
         row['d'].update(state=closed.get('state'), closedHow=closed.get('closedHow'), cleanupError=closed.get('cleanupError'), **self.gone(project, d))
         try:
@@ -80,9 +99,10 @@ class CloseRows:
         finally:
             self.commit_project_toml('P-CL', P_CL_TOML)
         if 'task' not in refused:  # still open: discard it again with the passing teardown
-            again = self.discard(f['id'], project_id, row)
+            confirmation = self.discard_with_output(project, project_id, f, row)
+            again = confirmation['discard']
             after = self.wait_closed(f['id']) if 'task' in again else self.rpc('agents.get', {'id': f['id']})
-            row['failingDiscard']['afterFix'] = {'discard': again, 'state': after.get('state'), 'closedHow': after.get('closedHow')}
+            row['failingDiscard']['afterFix'] = {**confirmation, 'state': after.get('state'), 'closedHow': after.get('closedHow')}
         # (b): the manual cleanup of exactly (c)'s candidates.
         listed = self.candidates(project_id)
         trees = [w for w in listed.get('worktrees') or [] if w == c['worktreePath']]
@@ -95,7 +115,7 @@ class CloseRows:
                  'b': rb.get('cleanup') == 'accepted' and bool(trees) and rb['worktreeGone'] and rb['branchGone'],
                  'c': (rc['state'] == 'closed' and code(rc['cleanupError']) == 'agents.teardown_failed'
                        and c['worktreePath'] in (rc['candidates'].get('worktrees') or [])),
-                 'd': ('task' in rd['discard'] and rd['discard'].get('code') != 'agents.state_changed' and rd['state'] == 'closed'
+                 'd': (rd['beforeRetry']['retained'] and 'task' in rd['discard'] and rd['state'] == 'closed'
                        and rd['closedHow'] == 'discarded' and rd['worktreeGone'] and rd['branchGone'])}
         row['parts'] = parts
         self.finish('CL1', 'PASS' if all(parts.values()) else 'FAIL', row, None if all(parts.values()) else 'Failed parts: ' + ','.join(k for k, v in parts.items() if not v))
@@ -143,8 +163,8 @@ class CloseRows:
 
     # --- CL3 --------------------------------------------------------------------------------------
     def cl3(self):
-        """CL3 keeps its folder for the refusal (Ruling 84, round 2 item 8). Run 2 discarded the task, and discard removes a
-        submodule worktree with --force by design (the dialog warns; Fix D round 3), so nothing was left to refuse.
+        """CL3 requires positive identification of the initialized submodule and keeps the worktree for
+        the cleanup refusal. The product also refuses to discard this worktree.
 
         The prepared folder gets `submodule update --init` and one commit; agents.discard_check is recorded while the task
         is open (c). agents.review and the squash merge follow: the automatic cleanup must be refused with
@@ -167,6 +187,11 @@ class CloseRows:
         daemon_case_helpers.git_owned(tree, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
         self.commit_file(tree, 's7-cl3.txt', 'CL3')
         row.update(task=task['id'], worktree=tree, discardCheck=self.rpc('agents.discard_check', {'id': task['id']}))
+        check = row['discardCheck']
+        if check.get('hasSubmodules') is not True or check.get('submodules') != 'present':
+            row['parts'] = {'c': False}
+            self.finish('CL3', 'FAIL', row, 'Discard check did not identify the initialized submodule')
+            return
         row['merge'] = self.squash_merge(task, project_id, row)
         closed = self.wait_closed(task['id'])
         row['closed'] = {'state': closed.get('state'), 'cleanupError': closed.get('cleanupError')}
@@ -198,8 +223,8 @@ class CloseRows:
                        and error_code_of(refusal) == 'agents.worktree_has_submodules' and path == tree and command in (message or ''))}
         # (b): the folder must be there, and listed, before anything is typed.
         before = {'folderExists': Path(tree).exists(), 'listed': self.worktree_listed(project, tree)}
-        if not all(before.values()):
-            row['shell'] = {'before': before, 'typed': False, 'why': 'the folder must exist and be listed before the typed command'}
+        if not parts['a'] or not all(before.values()):
+            row['shell'] = {'before': before, 'typed': False, 'why': 'cleanup refusal and a listed, existing folder are required before typing'}
         else:
             terminal = self.rpc('terminal.create', {'projectId': project_id, 'cwd': str(project), 'title': 's7-cl3'})
             tid = terminal['id']
@@ -210,31 +235,36 @@ class CloseRows:
                 previous, deadline = None, self.clock.monotonic() + SHELL_ECHO
                 while True:
                     lines = self.pane.capture(tid)
-                    if shell_ready(previous, lines) or self.clock.monotonic() >= deadline:
+                    ready = self.clock.monotonic() < deadline and shell_ready(previous, lines)
+                    if ready or self.clock.monotonic() >= deadline:
                         break
                     previous = lines
                     self.clock.sleep(0.2)
-                self.pane.type_text(tid, command, cl3_folder=tree)
-                echoed, deadline = False, self.clock.monotonic() + SHELL_ECHO
-                while True:
-                    self.pane.capture(tid)
-                    echoed = self.pane.enter_allowed(tid, 'command')
-                    if echoed or self.clock.monotonic() >= deadline:
-                        break
-                    self.clock.sleep(0.2)
-                if echoed:
-                    self.pane.key(tid, 'Enter', 'command')
-                    deadline = self.clock.monotonic() + 30
-                    while (self.worktree_listed(project, tree) or Path(tree).exists()) and self.clock.monotonic() < deadline:
-                        self.clock.sleep(0.5)
-                row['shell'] = {'before': before, 'typed': True, 'echoed': echoed, 'listedAfter': self.worktree_listed(project, tree),
-                                'folderExists': Path(tree).exists()}
-                if not echoed:
-                    row['shell']['why'] = 'the shell did not show the typed command as its last line; no Enter was sent'
+                if not ready:
+                    row['shell'] = {'before': before, 'typed': False, 'why': 'the shell did not settle before the deadline'}
+                else:
+                    self.pane.type_text(tid, command, cl3_folder=tree)
+                    echoed, deadline = False, self.clock.monotonic() + SHELL_ECHO
+                    while True:
+                        self.pane.capture(tid)
+                        echoed = self.pane.enter_allowed(tid, 'command')
+                        if echoed or self.clock.monotonic() >= deadline:
+                            break
+                        self.clock.sleep(0.2)
+                    if echoed:
+                        self.pane.key(tid, 'Enter', 'command')
+                        deadline = self.clock.monotonic() + 30
+                        while (self.worktree_listed(project, tree) or Path(tree).exists()) and self.clock.monotonic() < deadline:
+                            self.clock.sleep(0.5)
+                    row['shell'] = {'before': before, 'typed': True, 'echoed': echoed, 'listedAfter': self.worktree_listed(project, tree),
+                                    'folderExists': Path(tree).exists()}
+                    if not echoed:
+                        row['shell']['why'] = 'the shell did not show the typed command as its last line; no Enter was sent'
             finally:
                 self.rpc('terminal.close', {'id': tid})
-        parts['b'] = all(before.values()) and row['shell'].get('listedAfter') is False and row['shell'].get('folderExists') is False
-        parts['c'] = row['discardCheck'].get('hasSubmodules') is not None
+        parts['b'] = (all(before.values()) and row['shell'].get('echoed') is True
+                      and row['shell'].get('listedAfter') is False and row['shell'].get('folderExists') is False)
+        parts['c'] = True  # verified before the merge
         row['parts'] = parts
         if not all(parts.values()):
             self.finish('CL3', 'FAIL', row, 'Failed parts: ' + ','.join(k for k, v in parts.items() if not v))

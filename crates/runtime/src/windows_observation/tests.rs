@@ -330,3 +330,29 @@ async fn commit_deadline_is_checked_when_the_db_writer_runs_not_only_before_awai
         AttemptPhase::Revoked
     );
 }
+
+#[tokio::test]
+async fn an_exit_before_prepare_is_submission_evidence_only_for_a_fresh_wrapper() {
+    use crate::exit_record::{ExitRecord, ExitSource, ExitStore};
+    let o = owned().await;
+    let mut r = reader(&o, "early", "revision");
+    r.state = ReaderState::Submitted;
+    r.previous_attempt = Some("old".into());
+    let store = ExitStore::new(&o.config.paths.data_dir.join("runs"), &r.run_id)
+        .expect("resolve owned exit store");
+    for id in ["old", "new"] {
+        store.begin(id).expect("begin wrapper invocation");
+        assert!(!reconcile::fresh_exit(&o.config, &r));
+        store
+            .finish(&ExitRecord {
+                attempt_id: id.into(),
+                code: Some(1),
+                signal: None,
+                ended_ms: 42,
+                by: ExitSource::Wrapper,
+                service_result: None,
+            })
+            .expect("record wrapper exit");
+        assert_eq!(reconcile::fresh_exit(&o.config, &r), id == "new");
+    }
+}

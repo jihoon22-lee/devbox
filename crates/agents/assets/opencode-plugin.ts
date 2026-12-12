@@ -27,7 +27,7 @@ export type PluginState = {
   /** Sessions without a parent. */
   roots: Set<string>;
   /** Sessions with a parent: subagents, whose turns are not the task's. */
-  children: Set<string>;
+  parents: Map<string, string | undefined>;
   /** Root sessions reported as working. */
   busy: Set<string>;
   /** Open permission and question requests by kind and id, in the order they were asked. */
@@ -42,7 +42,7 @@ const REPORT_WAIT_MS = 5000;
 const MESSAGE_CODE_POINTS = 200;
 
 export function newState(): PluginState {
-  return { roots: new Set(), children: new Set(), busy: new Set(), pending: new Map() };
+  return { roots: new Set(), parents: new Map(), busy: new Set(), pending: new Map() };
 }
 
 function fields(value: unknown): Fields | undefined {
@@ -78,8 +78,26 @@ function asked(state: PluginState, kind: InputKind, properties: Fields, message?
 function answered(state: PluginState, kind: InputKind, properties: Fields): DevboxPayload | undefined {
   const id = text(properties.requestID);
   if (!id || !state.pending.delete(`${kind}:${id}`)) return undefined;
+  return nextWait(state);
+}
+
+function nextWait(state: PluginState): DevboxPayload {
   const latest = [...state.pending.values()].pop();
   return latest ? waiting(latest) : { v: 1, event: "inputResolved" };
+}
+
+/** A cancelled turn may never send a reply or an idle event for its children. */
+function belongsTo(state: PluginState, session: string, ancestor: string): boolean {
+  // Bound the walk even if the tool emits a cyclic parent chain.
+  let current: string | undefined = session;
+  for (let n = 0; current && n <= state.parents.size; n++) {
+    if (current === ancestor) return true;
+    const parent = state.parents.get(current);
+    // With multiple roots, an unannounced child could belong to any active turn.
+    if (!parent) return state.parents.has(current) && state.busy.size === 0;
+    current = parent;
+  }
+  return false;
 }
 
 /** The report one opencode event makes, if any. */
@@ -92,12 +110,13 @@ export function toDevboxEvent(event: unknown, state: PluginState): DevboxPayload
       const info = fields(properties.info);
       const id = text(info?.id);
       if (!id) return undefined;
-      if (text(info?.parentID)) {
+      const parent = text(info?.parentID);
+      if (parent) {
         // A session taken for a root until its parent was known: its turns were never the task's.
-        state.children.add(id);
+        state.parents.set(id, parent);
         state.roots.delete(id);
         state.busy.delete(id);
-      } else if (!state.children.has(id)) {
+      } else if (!state.parents.has(id)) {
         state.roots.add(id);
       }
       return undefined;
@@ -107,10 +126,10 @@ export function toDevboxEvent(event: unknown, state: PluginState): DevboxPayload
       const status = text(fields(properties.status)?.type);
       if (!session || !status) return undefined;
       if (status === "busy" || status === "retry") {
-        if (state.children.has(session) || state.busy.has(session)) return undefined;
+        if (state.parents.has(session) || state.busy.has(session)) return undefined;
         // A session never announced that starts while a root works is that root's subagent.
         if (!state.roots.has(session) && state.busy.size > 0) {
-          state.children.add(session);
+          state.parents.set(session, state.busy.size === 1 ? state.busy.values().next().value : undefined);
           return undefined;
         }
         state.busy.add(session);
@@ -118,15 +137,18 @@ export function toDevboxEvent(event: unknown, state: PluginState): DevboxPayload
       }
       if (status !== "idle") return undefined;
       // A session that stops drops its open requests without answering them.
+      const ended = state.busy.delete(session);
       let dropped = false;
       for (const [key, request] of state.pending) {
-        if (request.session === session) {
+        if (belongsTo(state, request.session, session)) {
           state.pending.delete(key);
           dropped = true;
         }
       }
-      if (state.busy.delete(session)) return { v: 1, event: "idle" };
-      return dropped && state.pending.size === 0 ? { v: 1, event: "inputResolved" } : undefined;
+      if (ended) {
+        return state.pending.size ? nextWait(state) : { v: 1, event: "idle" };
+      }
+      return dropped ? nextWait(state) : undefined;
     }
     case "permission.asked":
       // The permission's name only: its patterns can hold a command line or a path.

@@ -445,9 +445,11 @@ mod tests {
         assert!(s.contains("-- opencode -s 'ses_9'\n"), "{s}");
         assert!(s.contains("export OPENCODE_CONFIG_CONTENT="), "{s}");
         assert!(!s.contains("--prompt") && !s.contains("$(cat"), "{s}");
-        // A task that never reported a session starts again from its prompt.
+        // A resume without a known session opens the tool with neither argument.
         p.resume_session = None;
-        assert!(render_start_script(&p).contains(r#"opencode --prompt="$(cat '/d/prompt.md')""#));
+        p.prompt_file = None;
+        let s = render_start_script(&p);
+        assert!(s.contains("-- opencode\n"), "{s}");
     }
     #[test]
     fn resume_and_custom_profiles_have_no_prompt_argument() {

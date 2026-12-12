@@ -1,5 +1,5 @@
 //! Remove only an owned canonical app-channel installation, never its data/config.
-mod owned;
+pub(super) mod owned;
 use devbox_core::Paths;
 use devbox_protocol::channel::AppChannel;
 use owned::{Directory, OwnedFile};

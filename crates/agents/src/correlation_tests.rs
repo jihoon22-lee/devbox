@@ -540,3 +540,6 @@ mod plugin_service_tests;
 #[cfg(unix)]
 #[path = "resume_rollback_tests.rs"]
 mod resume_rollback_tests;
+
+#[path = "codex_correlation_tests.rs"]
+mod codex_correlation_tests;

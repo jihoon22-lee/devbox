@@ -71,6 +71,11 @@ impl Poll {
         self.verified = None;
     }
 
+    pub(crate) fn defer(&mut self) {
+        self.attempted = Some(Instant::now());
+        self.invalidate();
+    }
+
     pub(crate) fn due(&self, now: Instant) -> bool {
         self.attempted
             .is_none_or(|at| now.saturating_duration_since(at) >= INTERVAL)

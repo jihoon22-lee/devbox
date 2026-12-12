@@ -88,14 +88,13 @@ fn holder_liveness_checks_process_identity_without_a_job_or_session_gate() {
         check,
         "if(crossSession && Session()==session) return new DevboxJobState(\"identityMismatch\");",
     );
-    let open = at(check, "process=OpenProcess(0x1000,false,pid);");
+    let open = at(check, "process=OpenProcess(0x101000,false,pid);");
     assert!(user < session && session < open);
-    // Gone: no such PID (87), a reused PID, or an exit code. Alive: STILL_ACTIVE (259).
+    // Gone: no such PID (87), a reused PID, or a signaled process. 259 may also be a real exit code.
     for rule in [
         "return new DevboxJobState(Marshal.GetLastWin32Error()==87 ? \"notFound\" : \"unavailable\");",
         "if(!String.Equals(Creation(process),creation,StringComparison.Ordinal)) return new DevboxJobState(\"notFound\");",
-        "if(!GetExitCodeProcess(process,out code)) return new DevboxJobState(\"unavailable\");",
-        "return code==259 ? new DevboxJobState(\"active\",1) : new DevboxJobState(\"notFound\");",
+        "return Liveness(process,true);",
         "} catch { return new DevboxJobState(\"unavailable\"); }",
         "finally { if(process!=IntPtr.Zero) CloseHandle(process); }",
     ] {
@@ -107,7 +106,7 @@ fn observe_keeps_its_session_gate_so_a_listener_probe_from_another_session_is_re
     let observe = member(NATIVE, "public static DevboxJobState Observe(");
     // The gate is still the first statement, before any process or job is opened.
     assert!(observe.contains(
-        "try {\n            if(!String.Equals(Sid(),sid,StringComparison.Ordinal) || Session()!=session)\n                return new DevboxJobState(\"identityMismatch\");\n            process=OpenProcess(0x1000,false,pid);"
+        "try {\n            if(!String.Equals(Sid(),sid,StringComparison.Ordinal) || Session()!=session)\n                return new DevboxJobState(\"identityMismatch\");\n            process=OpenProcess(0x101000,false,pid);"
     ));
     let listeners = at(PROBE, "$r.type -ceq 'listeners'");
     let end = after(PROBE, listeners, "} else { exit 1 }");
@@ -335,5 +334,22 @@ fn csharp_blocks_avoid_csharp6_syntax() {
         ] {
             assert!(!block.contains(token), "{token}");
         }
+    }
+}
+
+#[test]
+fn explicitly_null_holder_fields_never_downgrade_to_legacy() {
+    for key in ["holderReadyPath", "emptiedPath", "both"] {
+        let mut wire = serde_json::to_value(control()).expect("serialize observation control");
+        for field in ["holderReadyPath", "emptiedPath"] {
+            if key == "both" || key == field {
+                wire[field] = serde_json::Value::Null;
+            } else {
+                wire.as_object_mut()
+                    .expect("observation control object")
+                    .remove(field);
+            }
+        }
+        assert!(serde_json::from_value::<ObservationControl>(wire).is_err());
     }
 }

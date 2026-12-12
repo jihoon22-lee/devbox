@@ -96,7 +96,7 @@ impl AgentsService {
     /// Reads the usage of open task `id` and stores its total. A read without one leaves the
     /// stored total, and a closed task keeps the total read when it closed.
     async fn store_tokens(&self, id: &str) {
-        let usage = match self.read_usage(id, false).await {
+        let (session, usage) = match self.session_usage(id, false).await {
             Ok(usage) => usage,
             Err(error) => {
                 tracing::debug!(?error, agent = id, "agent token total not read");
@@ -120,6 +120,7 @@ impl AgentsService {
                         return Ok(Err(()));
                     };
                     if task.state == AgentState::Closed
+                        || task.session_id != session
                         || (task.tokens.as_ref() == Some(&tokens)
                             && task.tokens_truncated == truncated)
                     {
@@ -141,6 +142,11 @@ impl AgentsService {
     }
     /// `closing` reads for a task about to close, which keeps that usage for good.
     async fn read_usage(&self, id: &str, closing: bool) -> Result<AgentUsage> {
+        self.session_usage(id, closing)
+            .await
+            .map(|(_, usage)| usage)
+    }
+    async fn session_usage(&self, id: &str, closing: bool) -> Result<(Option<String>, AgentUsage)> {
         let key = id.to_owned();
         let (task, binding) = self
             .db
@@ -148,6 +154,16 @@ impl AgentsService {
             .await
             .internal("read agent usage snapshot")?;
         let task = task.ok_or_else(|| AgentsError::NotFound { id: id.into() })?;
+        let session = task.session_id.clone();
+        let usage = self.usage_for(task, binding, closing).await?;
+        Ok((session, usage))
+    }
+    async fn usage_for(
+        &self,
+        task: AgentTask,
+        binding: Option<crate::tracker::Binding>,
+        closing: bool,
+    ) -> Result<AgentUsage> {
         if task.state == AgentState::Closed {
             return Ok(AgentUsage {
                 tokens: task.tokens,

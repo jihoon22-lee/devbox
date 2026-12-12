@@ -8,7 +8,11 @@ pub fn settings_path(app: &AppHandle) -> Result<PathBuf, IpcError> {
     app.path()
         .app_local_data_dir()
         .map(|path| path.join("settings.json"))
-        .map_err(|error| IpcError::new(error.to_string()))
+        .map_err(|_| {
+            IpcError::new(
+                "설정 폴더를 찾지 못했습니다. Windows 사용자 계정의 앱 데이터 폴더를 확인하세요.",
+            )
+        })
 }
 pub fn main_only(window: &WebviewWindow) -> Result<(), IpcError> {
     if window.label() == "main" {
@@ -42,7 +46,7 @@ pub fn app_preferences(app: AppHandle, window: WebviewWindow) -> Result<AppPrefe
     preferences.autostart = app
         .autolaunch()
         .is_enabled()
-        .map_err(|error| IpcError::new(error.to_string()))?;
+        .map_err(|_| IpcError::new(preferences::READ_FAILED))?;
     Ok(preferences)
 }
 #[tauri::command]
@@ -57,7 +61,9 @@ pub fn set_autostart(
     settings::with_settings(&path, |settings| {
         // Query only after reading valid settings; plugin setup never enables registration.
         let manager = app.autolaunch();
-        let current = manager.is_enabled().map_err(std::io::Error::other)?;
+        let current = manager
+            .is_enabled()
+            .map_err(|_| std::io::Error::other(preferences::READ_FAILED))?;
         preferences::change_autostart(
             settings,
             current,

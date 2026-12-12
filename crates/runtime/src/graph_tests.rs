@@ -316,3 +316,48 @@ async fn windows_runs_refuse_to_start_while_windows_config_is_invalid() {
     };
     assert!(message.contains("[windows]"), "{message}");
 }
+
+#[tokio::test]
+async fn windows_service_preflights_the_distinct_listener_set() {
+    let f = Fixture::new().await;
+    let limit = devbox_protocol::windows::MAX_WINDOWS_PROBE_PORTS as u16;
+    for (ports, too_many) in [
+        ((1..=limit).collect(), false),
+        ((1..=limit + 1).collect(), true),
+        (vec![8080; limit as usize + 1], false),
+        (vec![8080, 0], true),
+    ] {
+        f.runs
+            .define(DefineRun {
+                project_id: f.project.clone(),
+                save_to: SaveTo::ThisPc,
+                def: RunDef::Service(ServiceDef {
+                    id: "server".into(),
+                    command: "true".into(),
+                    ports_hint: ports,
+                    target: RunTarget::Windows,
+                    ..Default::default()
+                }),
+            })
+            .await
+            .expect("define Windows service with port hints");
+        let response = f
+            .runs
+            .authorize_run_graph(&StartRun {
+                project_id: f.project.clone(),
+                id: "server".into(),
+                worktree: None,
+            })
+            .await;
+        let Err(devbox_protocol::Fail::Domain(RuntimeError::DefInvalid { reason, .. })) = response
+        else {
+            panic!("invalid readiness inputs must fail before execution");
+        };
+        // A valid port list reaches Windows root validation in this fixture.
+        if too_many {
+            assert_eq!(reason, "invalid Windows ports_hint");
+        } else {
+            assert!(reason.contains("windows.root"), "{reason}");
+        }
+    }
+}

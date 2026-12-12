@@ -306,7 +306,15 @@ impl NotesService {
                 .phase(crate::response_journal::Phase::Attempted)
                 .await?;
         }
-        if self.ask_window(request).await != Some(true) {
+        let reply = self.ask_window(&request).await;
+        if !reply.as_ref().is_some_and(|r| r.applied) {
+            // An unacknowledged edit may still be saved later. Only an explicit
+            // pre-edit refusal from this holder makes another append safe.
+            if let Some(guard) = guard
+                && reply.and_then(|r| r.declined_lease_id).as_ref() == Some(&request.lease_id)
+            {
+                guard.phase(crate::response_journal::Phase::Pending).await?;
+            }
             return Err(NotesError::OpenUnsaved.into());
         }
         let disk = self.s.docs.read_disk(&at.key, DocKind::Note).await;
@@ -328,7 +336,7 @@ impl NotesService {
 
     /// Publishes `request` and waits up to [`REPLY_WAIT_MS`] (injected clock) for
     /// `notes.rewrite_reply`.
-    pub(crate) async fn ask_window(&self, request: RewriteRequest) -> Option<bool> {
+    pub(crate) async fn ask_window(&self, request: &RewriteRequest) -> Option<RewriteReply> {
         let slot = (request.op_id.clone(), request.key.clone());
         let replies = &self.s.renames.replies;
         replies
@@ -337,15 +345,19 @@ impl NotesService {
             .insert(slot.clone(), None);
         self.s
             .hub
-            .publish::<NotesRewriteRequestTopic>(self.rev(), &request);
+            .publish::<NotesRewriteRequestTopic>(self.rev(), request);
         let start = (self.s.clock)();
         loop {
             let notified = self.s.renames.reply_notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let answered = replies.lock().expect("rename replies").get(&slot).copied();
+            let answered = replies
+                .lock()
+                .expect("rename replies")
+                .get(&slot)
+                .is_some_and(Option::is_some);
             let elapsed = (self.s.clock)().saturating_sub(start);
-            if answered.flatten().is_some() || elapsed >= REPLY_WAIT_MS {
+            if answered || elapsed >= REPLY_WAIT_MS {
                 break;
             }
             let wait = std::time::Duration::from_millis((REPLY_WAIT_MS - elapsed).min(50));

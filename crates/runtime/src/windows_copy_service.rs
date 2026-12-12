@@ -229,6 +229,7 @@ impl RuntimeService {
                         state: ReaderState::Reserved,
                         owner,
                         previous_attempt,
+                        newest_nonce: None,
                     };
                     coordinate(&db, &execution, &copy, &reader, &cancel)
                         .await

@@ -1,9 +1,6 @@
 use crate::GitError;
 use std::{path::Path, process::Stdio, time::Duration};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    process::Command,
-};
+use tokio::{io::AsyncReadExt, process::Command};
 pub const MAX_OUTPUT: usize = 8 * 1024 * 1024;
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 #[path = "implicit_checkout.rs"]
@@ -276,76 +273,9 @@ pub(crate) async fn execute_input(
         String::from_utf8(err).map_err(|_| GitError::InvalidEncoding)?,
     ))
 }
-/// Reads at most `cap` bytes of stdout and [`MAX_OUTPUT`] of stderr; either limit stops reading.
-async fn execute_bytes(
-    mut command: Command,
-    timeout: Duration,
-    input: Option<&[u8]>,
-    cap: usize,
-) -> Result<(i32, Vec<u8>, Vec<u8>), GitError> {
-    if input.is_some() {
-        command.stdin(Stdio::piped());
-    }
-    #[cfg(unix)]
-    command.process_group(0);
-    let mut child = command.spawn().map_err(|error| {
-        tracing::error!(%error, "spawn Git command");
-        GitError::Internal
-    })?;
-    #[cfg(unix)]
-    let _owned_group = OwnedGroup(child.id().ok_or(GitError::Internal)?);
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or(GitError::Internal)?
-        .take(cap.saturating_add(1) as u64);
-    let mut stderr = child
-        .stderr
-        .take()
-        .ok_or(GitError::Internal)?
-        .take((MAX_OUTPUT + 1) as u64);
-    let mut stdin = child.stdin.take();
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let read = async {
-        tokio::try_join!(
-            read_bounded(&mut stdout, &mut out, cap),
-            read_bounded(&mut stderr, &mut err, MAX_OUTPUT),
-            async {
-                if let (Some(stdin), Some(input)) = (stdin.as_mut(), input) {
-                    stdin
-                        .write_all(input)
-                        .await
-                        .map_err(|e| internal(e, "write Git input"))?;
-                    stdin
-                        .shutdown()
-                        .await
-                        .map_err(|e| internal(e, "close Git input"))?;
-                }
-                drop(stdin.take());
-                Ok::<(), GitError>(())
-            }
-        )?;
-        let status = child
-            .wait()
-            .await
-            .map_err(|error| internal(error, "wait Git command"))?;
-        Ok(status.code().unwrap_or(-1))
-    };
-    let result = tokio::time::timeout(timeout, read)
-        .await
-        .map_err(|_| GitError::TimedOut)
-        .and_then(|result| result);
-    let code = match result {
-        Ok(code) => code,
-        Err(error) => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return Err(error);
-        }
-    };
-    Ok((code, out, err))
-}
+mod stream;
+use stream::execute_bytes;
+pub(crate) use stream::{git_hash, hash_reader};
 // Killing a command's private group also covers helpers that inherited its pipes.
 // The guard runs on timeout, output failure, and future cancellation.
 #[cfg(unix)]
@@ -386,6 +316,18 @@ const MAX_RECORD_BYTES: usize = 256 * 1024;
 pub async fn git_nul_records<T, F>(
     dir: &Path,
     args: &[&str],
+    on_entry: F,
+) -> Result<Option<T>, GitError>
+where
+    F: FnMut(&[u8]) -> Result<std::ops::ControlFlow<T>, GitError>,
+{
+    git_nul_records_capped(dir, args, usize::MAX, on_entry).await
+}
+/// Same streaming parser, with an additional bound on raw stdout, including NUL separators.
+pub async fn git_nul_records_capped<T, F>(
+    dir: &Path,
+    args: &[&str],
+    mut remaining: usize,
     mut on_entry: F,
 ) -> Result<Option<T>, GitError>
 where
@@ -424,6 +366,7 @@ where
                     }
                     return Ok(None);
                 }
+                remaining = remaining.checked_sub(n).ok_or(GitError::LimitExceeded)?;
                 let mut slice = &chunk[..n];
                 while let Some(pos) = slice.iter().position(|byte| *byte == 0) {
                     if record.len().saturating_add(pos) > MAX_RECORD_BYTES {

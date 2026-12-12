@@ -44,7 +44,18 @@ pub fn update(path: &Path, f: impl FnOnce(&mut Settings)) -> std::io::Result<()>
 }
 fn load_unlocked(path: &Path) -> std::io::Result<Settings> {
     match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
+        // serde's type errors may include the rejected setting value. Keep only
+        // its location in UI errors and logs, including the autostart dialog.
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "설정 파일의 {}행 {}열 근처에서 형식 오류가 발생했습니다.",
+                    e.line(),
+                    e.column()
+                ),
+            )
+        }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
         Err(e) => Err(e),
     }

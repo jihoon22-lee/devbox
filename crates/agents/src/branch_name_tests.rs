@@ -165,3 +165,19 @@ async fn a_nested_branch_takes_the_name_it_lives_under() {
     assert!(branches.contains(&"agent/login-2".into()), "{branches:?}");
     assert!(branches.contains(&"agent/login/v2".into()), "{branches:?}");
 }
+
+#[tokio::test]
+async fn a_branch_named_agent_blocks_all_worktree_names_before_reservation() {
+    let f = Fixture::new().await;
+    git(&f.repo, &["branch", "agent"]);
+    for request in [f.request(), named(&f, "explicit")] {
+        let refused = f.svc.create(request).await;
+        assert!(
+            matches!(&refused, Err(Fail::Domain(AgentsError::BranchExists { branch }))
+            if branch == "agent"),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(rows(&f).await, vec![0, 0, 0]);
+    assert!(!f.root.path().join("project-agents").exists());
+}

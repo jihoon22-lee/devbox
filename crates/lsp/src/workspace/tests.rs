@@ -368,7 +368,12 @@ async fn cancelled_capture_completion_survives_a_full_actor_queue_and_releases_c
         )
         .expect("start capture");
     let token = starts.recv().await.expect("capture start");
-    captures.cancel(CLIENT, Some(&json!(42)));
+    assert!(!captures.cancel(CLIENT, Some(&json!(7))));
+    assert!(captures.cancel(CLIENT, Some(&json!(42))));
+    assert!(
+        !captures.cancel(CLIENT, Some(&json!(42))),
+        "only one client reply"
+    );
     assert!(token.is_cancelled());
     release.add_permits(1);
     tasks.close();
@@ -432,7 +437,7 @@ async fn cancelled_capture_completion_survives_a_full_actor_queue_and_releases_c
     };
     assert!(
         captures
-            .complete(client, job, GENERATION, result, &mut relay)
+            .complete(client, job, GENERATION + 1, result, &mut relay)
             .is_err()
     );
     next_tasks.close();

@@ -322,8 +322,14 @@ impl Actor {
                     return Ok(());
                 }
                 if let Some((method, request)) = crate::capture::method(&message) {
-                    if method == "$/cancelRequest" {
-                        self.captures.cancel(id, request.as_ref());
+                    if method == "$/cancelRequest"
+                        && let Some(request) = request.as_ref()
+                        && self.captures.cancel(id, Some(request))
+                    {
+                        return self.deliver(RelayOutput {
+                            clients: vec![(id, crate::workspace::cancelled(request))],
+                            ..Default::default()
+                        });
                     }
                     if method == "textDocument/rename" {
                         let generation = self.generation();

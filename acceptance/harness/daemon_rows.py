@@ -99,11 +99,15 @@ class DaemonRows(CloseRows):
                                                                                    'present' if tree and Path(tree).exists() else 'absent'))
             self.clock.sleep(0.5)
 
-    def discard(self, agent_id, project_id, row=None):
+    def discard(self, agent_id, project_id, row=None, *, unchanged_head=None):
         """As the app's review action (useReviewAction.ts:65-75): the discard preview with the task id, then
         agents.discard_check, then agents.discard with its expect."""
         self.ensure(row, trust_context(project_id, 'discard', agent_id=agent_id))
         check = self.rpc('agents.discard_check', {'id': agent_id})
+        if unchanged_head is not None and (check.get('headOid') != unchanged_head or not check.get('fingerprint')
+                                           or check.get('dirtyFiles') != 1 or check.get('unmergedCommits') != 0
+                                           or check.get('hasSubmodules') is not False):
+            return {'check': check, 'error': 'Unexpected change before second discard confirmation'}
         expect = {'headOid': check['headOid'], 'unmergedCommits': check['unmergedCommits']}
         if check.get('fingerprint') is not None:
             expect['discardFingerprint'] = check['fingerprint']
@@ -185,6 +189,9 @@ class DaemonRows(CloseRows):
             config.chmod(0o600)
             if self.win:
                 step('app-relaunch', lambda: {'stop': self.win.stop_owned(), 'launch': self.win.launch()})
+                # The existing daemon can answer system.info while the app still holds the setup
+                # journal lock. Wait for this launch's first paint before starting the CLI setup.
+                row['relaunch'] = self.win.sc2(row['steps'][0]['result']['launch'], self.clock)
             step('setup-launch', lambda: self.daemon.setup('launch'))
             problems, data = step('setup-redeploy', lambda: self.daemon.setup('redeploy'))
             named = [p for p in problems or [] if str(config) in json.dumps(p, ensure_ascii=False)]
@@ -197,8 +204,6 @@ class DaemonRows(CloseRows):
             parts['c'] = problems == [] and sha256(data) == row['originalSha256'] and row['steps'][-1]['daemon'].get('ActiveState') == 'active'
             row['parts'] = parts
             row['launchOnlyStartupProblems'] = next((s['startupProblems'] for s in row['steps'] if s['step'] == 'setup-launch'), None)
-            if self.win:  # 1.0.1: the relaunch's SC2 lines, start phases included, read after the last step (recorded only)
-                row['relaunch'] = self.win.sc2(row['steps'][0]['result']['launch'], self.clock)
             failed = [k for k, v in parts.items() if not v]
             if failed:
                 self.finish('C1', 'FAIL', row, 'Failed parts: ' + ','.join(failed))

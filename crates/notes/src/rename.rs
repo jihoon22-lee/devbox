@@ -48,7 +48,7 @@ pub(crate) struct Renames {
     /// One rename at a time (a resumed one included).
     pub(crate) lock: Arc<tokio::sync::Mutex<()>>,
     statuses: Mutex<(HashMap<String, RenameStatus>, VecDeque<String>)>,
-    pub(crate) replies: Mutex<HashMap<(String, DocKey), Option<bool>>>,
+    pub(crate) replies: Mutex<HashMap<(String, DocKey), Option<RewriteReply>>>,
     pub(crate) reply_notify: Notify,
     status_notify: Notify,
     /// Notes the running rename moves or rewrites (`notes.delete`/`restore` wait).
@@ -488,7 +488,7 @@ impl NotesService {
                 .lock()
                 .expect("rename replies")
                 .remove(&slot(&request));
-            let failure = if reply == Some(Some(true)) {
+            let failure = if reply.flatten().is_some_and(|r| r.applied) {
                 self.fixed(plan, i, cands).await
             } else {
                 Some(RewriteFailure::Open)
@@ -530,13 +530,13 @@ impl NotesService {
             .ok_or(NotesError::NotFound.into())
     }
     pub async fn rewrite_reply(&self, p: RewriteReply) -> R<Done> {
-        if !valid_op_id(&p.op_id) {
+        if !valid_op_id(&p.op_id) || (p.applied && p.declined_lease_id.is_some()) {
             return invalid();
         }
         let mut replies = self.s.renames.replies.lock().expect("rename replies");
-        match replies.get_mut(&(p.op_id, p.key)) {
-            Some(slot) => *slot = Some(p.applied),
-            None => return Err(NotesError::NotFound.into()),
+        match replies.get_mut(&(p.op_id.clone(), p.key.clone())) {
+            Some(slot) if slot.is_none() => *slot = Some(p),
+            _ => return Err(NotesError::NotFound.into()),
         }
         drop(replies);
         self.s.renames.reply_notify.notify_waiters();

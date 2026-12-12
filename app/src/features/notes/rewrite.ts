@@ -5,6 +5,7 @@ import { type DocumentsClient, useDocuments } from "../documents/store";
 
 /** The daemon waits 30 s; answer well before it gives up. */
 const REPLY_WITHIN_MS = 20_000;
+const DAEMON_REPLY_WAIT_MS = 30_000;
 
 /**
  * Applies UTF-16 `edits` (JS string offsets are UTF-16 already) from the end so earlier offsets
@@ -65,14 +66,21 @@ export async function handleRewrite(client: DocumentsClient, request: RewriteReq
   );
   // Every window receives the topic; a reply from a non-holder would overwrite the holder's answer.
   if (!doc) return;
-  const reply = (applied: boolean) =>
-    client.call("notes.rewrite_reply", { opId: request.opId, key: request.key, applied }).then(
-      () => {},
-      () => {},
-    );
+  const reply = (applied: boolean, declinedLeaseId?: string) =>
+    client
+      .call("notes.rewrite_reply", {
+        opId: request.opId,
+        key: request.key,
+        applied,
+        ...(declinedLeaseId && { declinedLeaseId }),
+      })
+      .then(
+        () => {},
+        () => {},
+      );
   const current = (doc.state === "Dirty" || doc.state === "Saving") && doc.editSeq === request.journalSeq;
   const next = current ? applyEdits(doc.text, request.edits) : null;
-  if (next === null || !fitsNoteRewrite(doc, next)) return reply(false);
+  if (next === null || !fitsNoteRewrite(doc, next)) return reply(false, request.leaseId);
   store.replace(doc.key, next);
   const seq = useDocuments.getState().docs[doc.id]?.editSeq ?? Number.POSITIVE_INFINITY;
   store.save(doc.key);
@@ -81,9 +89,23 @@ export async function handleRewrite(client: DocumentsClient, request: RewriteReq
 
 /** Subscribes this window to rewrite requests; returns the unsubscribe function. */
 export function listenRewrites(client: DocumentsClient): () => void {
+  // A replay during save or after a lost reply would see the changed seq and
+  // incorrectly claim that the buffer was never touched. Keep only identifiers
+  // for the daemon's reply window, never the edits or their potentially secret text.
+  const seen = new Map<string, number>();
   return client.subscribe(
     "notes.rewrite_request",
-    (_rev, request) => void handleRewrite(client, request),
+    (_rev, request) => {
+      const now = performance.now();
+      for (const [previous, expiry] of seen) {
+        if (expiry > now) break;
+        seen.delete(previous);
+      }
+      const id = JSON.stringify([request.opId, request.leaseId, keyId(request.key)]);
+      if (seen.has(id)) return;
+      seen.set(id, now + DAEMON_REPLY_WAIT_MS);
+      void handleRewrite(client, request);
+    },
     () => {},
   );
 }

@@ -15,8 +15,8 @@ use std::{
 /// that died) therefore comes up to one interval and one 10 s pass late, about 70 s, when the
 /// probe succeeds. The interval runs from each probe's start, whatever it found: an
 /// `Unavailable` or timed-out probe costs another full interval and releases nothing
-/// (fail-closed). A live run's attempt and an rc.1 row (no holder, no receipt) keep the 10 s
-/// pass cadence.
+/// (fail-closed). A live run's attempt and an rc.1 row (no holder, no receipt) are still
+/// checked each pass, normally every 10 s. A held deadline can advance a pass by up to 2 s.
 pub(crate) const HELD_PROBE_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Whether an attempt's run is still going, as the probe cadence sees it.
@@ -45,6 +45,25 @@ impl AttemptRun {
 #[derive(Default)]
 pub(crate) struct ProbeCadence(Mutex<HashMap<String, (Instant, AttemptRun)>>);
 impl ProbeCadence {
+    /// A 10 s poll can land just before a held probe is due. Wake for the
+    /// earliest upcoming deadline as well, keeping the full 60 s between
+    /// probes. Coalesce nearby deadlines and ignore ones already covered by
+    /// this pass so a failed reconciliation cannot cause a tight retry loop.
+    pub(crate) fn next_poll(&self, started: Instant) -> Instant {
+        let regular = started + Duration::from_secs(10);
+        let last = self.0.lock().expect("Windows probe cadence");
+        last.values()
+            .filter(|(_, run)| *run == AttemptRun::Ended)
+            .map(|(at, _)| *at + HELD_PROBE_INTERVAL)
+            .filter(|due| *due > started)
+            .min()
+            .map_or(regular, |due| {
+                // This wakeup also polls live services. Even staggered deadlines
+                // must not turn the whole loop into a high frequency poll.
+                due.clamp(started + Duration::from_secs(8), regular)
+            })
+    }
+
     /// Whether to probe this attempt now: on every claim while its run is live, on the first
     /// claim after its run ended (the job may have emptied with it), and after that only once
     /// [`HELD_PROBE_INTERVAL`] has passed since its last probe. A yes is recorded before the
@@ -74,5 +93,60 @@ impl ProbeCadence {
                 .checked_sub(by)
                 .expect("a monotonic clock older than one window");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_probe_due_just_after_a_poll_does_not_wait_an_extra_cycle() {
+        let cadence = ProbeCadence::default();
+        let tick = Instant::now() + HELD_PROBE_INTERVAL;
+        let mut probes = cadence.0.lock().expect("owned cadence");
+        // A poll started 10 ms before the previous 60 s window expired.
+        probes.insert(
+            "held".into(),
+            (
+                tick - HELD_PROBE_INTERVAL + Duration::from_millis(10),
+                AttemptRun::Ended,
+            ),
+        );
+        drop(probes);
+        let due = cadence.next_poll(tick);
+        assert_eq!(
+            due,
+            tick + Duration::from_secs(8),
+            "bound the shared poll rate while leaving two seconds for startup"
+        );
+        assert_eq!(
+            cadence.next_poll(due),
+            due + Duration::from_secs(10),
+            "a failed pass cannot busy-loop"
+        );
+    }
+
+    #[test]
+    fn active_and_forgotten_attempts_leave_the_periodic_poll_alone() {
+        let cadence = ProbeCadence::default();
+        let now = Instant::now();
+        let mut probes = cadence.0.lock().expect("owned cadence");
+        probes.insert("live".into(), (now, AttemptRun::Live));
+        probes.insert(
+            "older".into(),
+            (now + Duration::from_secs(2), AttemptRun::Ended),
+        );
+        probes.insert(
+            "newer".into(),
+            (now + Duration::from_secs(3), AttemptRun::Ended),
+        );
+        drop(probes);
+        let tick = now + HELD_PROBE_INTERVAL - Duration::from_secs(6);
+        assert_eq!(cadence.next_poll(tick), tick + Duration::from_secs(8));
+        cadence.forget("older");
+        assert_eq!(cadence.next_poll(tick), tick + Duration::from_secs(9));
+        cadence.forget("newer");
+        assert_eq!(cadence.next_poll(tick), tick + Duration::from_secs(10));
     }
 }

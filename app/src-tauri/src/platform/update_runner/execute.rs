@@ -362,6 +362,47 @@ mod tests {
         System::Threading::{EVENT_MODIFY_STATE, PROCESS_SYNCHRONIZE},
     };
     #[test]
+    fn only_a_committed_update_leaves_the_keep_connection_running() {
+        use windows::Win32::System::Threading::{
+            GetExitCodeProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        assert!(KeepConnection::start(None).0.is_none());
+        // A short-lived local child stands in for WSL. Observe the same process
+        // handle throughout, so a PID reused between checks is irrelevant.
+        for committed in [false, true] {
+            let mut command = files::keep_command("Ubuntu-24.04");
+            command.program = devbox_win::sysbin::powershell_exe();
+            command.args = [
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep -Seconds 2; exit 42",
+            ]
+            .map(String::from)
+            .into();
+            let child = spawn_detached(&command).expect("spawn keep-connection fixture");
+            let mut keep = KeepConnection(Some(child));
+            let observed = native::duplicate(
+                native::raw(keep.0.as_ref().expect("fixture process handle")),
+                (PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION).0,
+                false,
+            )
+            .expect("duplicate query handle");
+            if committed {
+                keep.release();
+            }
+            drop(keep);
+            let handle = native::raw(&observed);
+            assert!(
+                native::wait(handle, Duration::from_secs(30)).expect("observe fixture termination")
+            );
+            let mut code = 0;
+            // SAFETY: observed owns a queryable handle to this exited fixture.
+            unsafe { GetExitCodeProcess(handle, &mut code) }.expect("read fixture exit code");
+            assert_eq!(code == 42, committed);
+        }
+    }
+    #[test]
     fn keep_connection_inherits_no_runner_handle() {
         let event = native::event().unwrap();
         let values: Vec<OsString> = (0..6)

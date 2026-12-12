@@ -250,7 +250,9 @@ class FakeClose(FakeAgents):
 
     def agents_discard_check(self, params):
         task = self.tasks[params['id']]
-        return {'headOid': 'h', 'unmergedCommits': 0, 'fingerprint': 'f', 'hasSubmodules': (Path(task['worktreePath']) / 'sub' / '.git').exists()}
+        present = (Path(task['worktreePath']) / 'sub' / '.git').exists()
+        return {'headOid': 'h', 'unmergedCommits': 0, 'fingerprint': 'f', 'dirtyFiles': 1,
+                'hasSubmodules': present, 'submodules': 'present' if present else 'none'}
 
     def agents_merge(self, params):
         task = self.tasks[params['id']]
@@ -265,8 +267,12 @@ class FakeClose(FakeAgents):
 
     def agents_discard(self, params):
         task = self.tasks[params['id']]
-        if not self.teardown(task):
-            raise daemon_error('agents.teardown_failed', {'index': 1, 'exit_code': 3})
+        task.update(state='review', toolExited=True)
+        if not task.pop('awaitingConfirmation', False):
+            if not self.teardown(task):
+                raise daemon_error('agents.teardown_failed', {'index': 1, 'exit_code': 3})
+            task['awaitingConfirmation'] = True
+            raise daemon_error('agents.state_changed', {'head': 'h', 'base': 'h', 'unmerged': 0})
         task.update(state='closed', closedHow='discarded')
         self.remove(task)
         return self.view(params['id'])

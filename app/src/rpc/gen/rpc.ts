@@ -605,7 +605,7 @@ export type RewriteReply = { opId: string, key: DocKey,
 /**
  * True after the window applied the edits and saved the note.
  */
-applied: boolean, };
+applied: boolean, declinedLeaseId?: string, };
 export type RewriteRequest = { opId: string, key: DocKey, leaseId: string, journalSeq: number, edits: Array<TextEdit>, };
 export type RuleField = "excludedProcesses" | "excludedTitlePatterns" | "redactTitlePatterns";
 export type RuleProblem = "empty" | "too_long" | "too_many" | "syntax";
@@ -727,6 +727,7 @@ export type SourceEditorOpened = { opened: boolean, path: string, };
 export type SourceExpect = { state: RemoteExpect, indexHash: string, worktreeHash: string, };
 export type SourceFile = { path: string, oldPath: string | null, indexStatus: string, worktreeStatus: string, conflicted: boolean, };
 export type SourceGitError = { "code": "git.conflict_stale", "detail": { target: SourceTarget, path: string, } } | { "code": "git.conflict_partial", "detail": { target: SourceTarget, path: string, } } | { "code": "git.invalid_target" } | { "code": "git.source_invalid_input" } | { "code": "git.source_failed" } | { "code": "git.source_limit_exceeded" } | { "code": "git.source_timed_out" } | { "code": "git.state_changed", "detail": { current: RemoteExpect, } } | { "code": "git.source_busy" } | { "code": "git.unsafe_source" };
+export type SourceOverview = { branch: string | null, ahead: number, behind: number, changed: number, conflicted: boolean, };
 export type SourcePreview = { "kind": "markdown", rendered: RenderedNote, } | { "kind": "svg", text: string, };
 export type SourceStatus = { expect: SourceExpect, summary: StatusSummary, files: Array<SourceFile>, warnings: Array<GitConfigWarning>, };
 export type SourceTarget = { projectId: string, worktreeId?: string, };
@@ -771,7 +772,7 @@ export type TemplateProblem = "not_found" | "unknown_placeholder" | "invalid_con
 export type Templates = { items: Array<TemplateItem>, };
 export type TerminalAttached = { streamId: number, cols: number, rows: number, 
 /**
- * The instance's running tmux server, asked on this attach, is 3.5 or newer, so the app may
+ * This attachment accepts input and its tmux server is 3.5 or newer, so the app may
  * send Shift+Enter as an extended key: a program that did not ask for extended keys still
  * gets Enter. Older tmux drops it there, so the app then leaves Shift+Enter as plain Enter.
  */
@@ -961,6 +962,7 @@ export interface Methods {
   "git.log": { kind: "query"; confirm: "none"; params: GitLogQuery; result: Array<Commit>; error: SourceGitError };
   "git.operation_cancel": { kind: "mutation"; confirm: "none"; params: GitOperationQuery; result: GitOperation; error: SourceGitError };
   "git.operation_status": { kind: "query"; confirm: "none"; params: GitOperationQuery; result: GitOperation; error: SourceGitError };
+  "git.overview": { kind: "query"; confirm: "none"; params: GitTargetQuery; result: SourceOverview; error: SourceGitError };
   "git.pull": { kind: "mutation"; confirm: "always"; params: GitPullParams; result: GitOperation; error: SourceGitError };
   "git.push": { kind: "mutation"; confirm: "always"; params: GitPushParams; result: GitOperation; error: SourceGitError };
   "git.stage": { kind: "mutation"; confirm: "reversible"; params: GitFileChange; result: Done; error: SourceGitError };
@@ -1175,6 +1177,7 @@ export const METHOD_INFO = {
   "git.log": { kind: "query", confirm: "none" },
   "git.operation_cancel": { kind: "mutation", confirm: "none" },
   "git.operation_status": { kind: "query", confirm: "none" },
+  "git.overview": { kind: "query", confirm: "none" },
   "git.pull": { kind: "mutation", confirm: "always" },
   "git.push": { kind: "mutation", confirm: "always" },
   "git.stage": { kind: "mutation", confirm: "reversible" },

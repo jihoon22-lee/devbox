@@ -50,8 +50,8 @@ class DriverUnits(unittest.TestCase):
         self.assertTrue(driver.classify(TimeoutError('t'))[2]['timeout'])
 
     def test_probe_marker(self):
-        script = '$a=1\n[Console]::Out.WriteLine($json); exit 0\n#\n'
-        self.assertEqual(driver.probe_marker(script), '[Console]::Out.WriteLine($json); exit 0')
+        marker = '$s=[DevboxObservation]::Observe([string]$a.jobName,[uint32]$a.pid'
+        self.assertEqual(driver.probe_marker('long shared header\n' + marker + ',rest)'), marker)
         with self.assertRaises(ValueError):
             driver.probe_marker('a\nb\n')
 

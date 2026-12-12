@@ -15,7 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 const QUIET: Duration = Duration::from_secs(2);
-const IDLE_INTERVAL: Duration = Duration::from_secs(6);
+// Rotate one idle task every two passes. A lone idle menu gets its first sample
+// within about four seconds, leaving a full quiet period before the 7 s attention bound.
+const IDLE_INTERVAL: Duration = Duration::from_secs(4);
 /// A running turn includes up to this many history rows in addition to its visible screen.
 pub(crate) const TAIL_ROWS: u32 = 15;
 
@@ -96,20 +98,60 @@ pub(crate) fn shows_prompt(capture: &str) -> bool {
             .iter()
             .any(|row| row.contains("Working (") || row.contains("esc to interrupt"))
 }
+/// Only a visible, ordinary Codex composer is safe to recheck. The current UI
+/// draws rules around it. Earlier versions instead show a shortcut footer.
+/// Do not mistake a transcript row above a clipped shell, overlay or editor for input.
+fn codex_input(capture: &str) -> Option<&str> {
+    let rows: Vec<_> = capture
+        .lines()
+        .rev()
+        .map(str::trim_end)
+        .filter(|row| !row.is_empty())
+        .take(10)
+        .collect();
+    let rule = |row: &str| row.starts_with("────────") && row.chars().all(|c| c == '─');
+    let input = if let Some(bottom) = rows.iter().position(|row| rule(row)) {
+        let upper = rows.get(bottom + 2)?;
+        if !rule(upper) || upper.len() != rows[bottom].len() {
+            return None;
+        }
+        if rows[bottom + 1] == "›" {
+            return Some("");
+        }
+        rows[bottom + 1]
+    } else {
+        let footer = rows
+            .iter()
+            .position(|row| row.contains("? for shortcuts"))?;
+        rows[footer + 1..]
+            .iter()
+            .find(|row| row.starts_with("› "))?
+    };
+    let draft = input.strip_prefix("› ")?;
+    let leading = draft.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    (!leading.starts_with(['!', '/', '@', '?'])).then_some(draft)
+}
+
 impl AgentsService {
-    /// Whether the pane of `session` shows, right now, a prompt the watcher would report as
-    /// waiting. A send asks this itself: the watcher reports a prompt only after 2 to about 6 s
-    /// of unchanged output, and the Enter of a send in that gap would answer the prompt. Without
-    /// published patterns (no watcher) or patterns for the profile, there is nothing to match
-    /// and the pane is not read.
-    pub(crate) async fn pane_is_waiting(&self, task: &AgentTask, session: &str) -> Result<bool> {
+    /// Read before reserving. A guarded Codex follow-up must see the same input
+    /// row twice; other families still use one live wait check.
+    pub(crate) async fn checked_followup_pane(
+        &self,
+        task: &AgentTask,
+        session: &str,
+    ) -> Result<Option<String>> {
+        let codex = profile::resolve(&self.profiles, &task.profile)
+            .is_some_and(|p| p.hooks == profile::Hooks::Codex);
         let Some(patterns) = self
             .waiting_patterns
             .get()
             .and_then(|all| all.get(&task.profile))
             .filter(|patterns| !patterns.is_empty())
         else {
-            return Ok(false);
+            if codex {
+                return Err(crate::model::AgentsError::PaneCaptureUnavailable.into());
+            }
+            return Ok(None);
         };
         let tail = self
             .terminal
@@ -120,7 +162,14 @@ impl AgentsService {
                 tracing::warn!(agent_id = %task.id, %error, "capture agent pane before send failed");
                 devbox_protocol::Fail::Domain(crate::model::AgentsError::PaneCaptureUnavailable)
             })?;
-        Ok(matches_waiting(patterns, &tail))
+        if matches_waiting(patterns, &tail) {
+            return Err(crate::model::AgentsError::AwaitingInput.into());
+        }
+        if codex {
+            let input = codex_input(&tail).ok_or(crate::model::AgentsError::AwaitingInput)?;
+            return Ok(Some(input.to_owned()));
+        }
+        Ok(None)
     }
 }
 #[derive(Clone)]
@@ -373,6 +422,16 @@ impl Watcher {
     }
 }
 impl Watcher {
+    /// Keep active panes on a two-second cadence, without a burst after a slow pass.
+    /// Anchor the next idle scan to its actual database tick, and never run the
+    /// confirmation before a full quiet period has elapsed since capture completed.
+    pub(crate) fn next_pass_at(&self, started: Instant) -> Instant {
+        let regular = started.max(self.last_idle.unwrap_or(started)) + QUIET;
+        self.confirm_idle
+            .as_ref()
+            .map_or(regular, |(_, due)| regular.max(*due))
+    }
+
     /// One pass of the watcher's loop over every watched pane, each read at `now()`. Says `false`
     /// when the service stops meanwhile.
     ///
@@ -470,11 +529,15 @@ pub(crate) fn spawn(service: &Arc<AgentsService>) -> std::result::Result<(), Pro
     let mut watcher = Watcher::new(service)?;
     let svc = service.clone();
     svc.background.clone().spawn(async move {
-        let mut interval = tokio::time::interval(QUIET);
-        loop {
-            tokio::select! { _ = svc.stop.cancelled() => break, _ = interval.tick() => {} }
+        while !svc.stop.is_cancelled() {
+            let started = Instant::now();
             if !watcher.pass(&svc, Instant::now).await {
                 break;
+            }
+            let next = watcher.next_pass_at(started);
+            tokio::select! {
+                _ = svc.stop.cancelled() => break,
+                _ = tokio::time::sleep_until(next.into()) => {}
             }
         }
     });

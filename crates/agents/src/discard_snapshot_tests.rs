@@ -182,7 +182,7 @@ async fn tracked_change_after_confirmation_still_blocks_discard() {
     assert!(!wt.exists());
 }
 
-/// The discard's last check of the folder, under the lock after quiesce and before the teardown,
+/// The discard's check of the folder, under the lock before and after teardown,
 /// with `change` made between the confirmation and that check.
 async fn final_check(
     fixture: &Fixture,

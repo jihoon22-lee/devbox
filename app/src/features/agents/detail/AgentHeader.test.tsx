@@ -157,7 +157,7 @@ test("a work folder kept for an unfinished merge or rebase: the notice says to a
   header(JSON.stringify({ code: "agents.operation_in_progress" }));
   const alert = screen.getByRole("alert");
   expect(alert).toHaveTextContent(
-    "정리하지 못한 항목이 있습니다. 작업 폴더에 끝나지 않은 Git 작업(병합·rebase·cherry-pick 등)이 있습니다. 작업 폴더에서 그 작업을 마치지 말고 중단한 뒤(예: git merge --abort, git cherry-pick --abort) 설정 → 에이전트 → 정리 후보에서 다시 정리하세요. 마치면 커밋이 생겨 이 작업 폴더는 다시 정리 후보에 나오지 않습니다.",
+    "정리하지 못한 항목이 있습니다. 작업 폴더에 끝나지 않은 Git 작업(병합·cherry-pick 등)이 있습니다. 작업 폴더에서 그 작업을 마치지 말고 중단한 뒤(예: git merge --abort, git cherry-pick --abort) 설정 → 에이전트 → 정리 후보에서 다시 정리하세요. 마치면 커밋이 생겨 이 작업 폴더는 다시 정리 후보에 나오지 않습니다.",
   );
   // The table's copy, for a rebase or merge, says to finish the operation, which would commit.
   expect(alert).not.toHaveTextContent("다른 Git 작업");

@@ -204,17 +204,36 @@ class FixR2ClRows(unittest.TestCase):
         self.assertEqual(self.previewed(daemon), [
             ctx('id-p-cl', 'create', worktree=True), ctx('id-p-cl', 'merge', agent_id='a1'),  # (a)
             ctx('id-p-cl', 'create', worktree=True), ctx('id-p-cl', 'discard', agent_id='a2'),  # (d)
+            ctx('id-p-cl', 'discard', agent_id='a2'),  # confirm the teardown output
             ctx('id-p-cl', 'create', worktree=True), ctx('id-p-cl', 'merge', agent_id='a3'),  # (c)
             ctx('id-p-cl', 'create', worktree=True), ctx('id-p-cl', 'discard', agent_id='a4'),  # record only: refused
-            ctx('id-p-cl', 'discard', agent_id='a4'),  # after the fix, so nothing stays open
+            ctx('id-p-cl', 'discard', agent_id='a4'),  # after the fix
+            ctx('id-p-cl', 'discard', agent_id='a4'),  # confirm the teardown output
             ctx('id-p-cl', 'cleanup', worktrees=[tree(502)])])  # (b): exactly (c)'s folder
         self.assertEqual((row['status'], row['parts']), ('PASS', {'a': True, 'b': True, 'c': True, 'd': True}))
         self.assertEqual(row['c']['cleanupError'], json.dumps({'code': 'agents.teardown_failed', 'detail': {'index': 1, 'exit_code': 3}}))
         record = row['failingDiscard']
-        self.assertEqual((record['discard']['code'], record['stateAfter10s'], record['afterFix']['state']), ('agents.teardown_failed', 'running', 'closed'))
+        self.assertEqual((record['discard']['code'], record['stateAfter10s'], record['afterFix']['state']), ('agents.teardown_failed', 'review', 'closed'))
+        for result in (row['d'], record['afterFix']):
+            self.assertEqual(result['beforeRetry']['discard']['code'], 'agents.state_changed')
+            self.assertTrue(result['beforeRetry']['retained'])
         self.assertEqual({t['state'] for t in daemon.tasks.values()}, {'closed'})
         self.assertNotIn('exit 3', (root / 'P-CL' / '.devbox' / 'devbox.toml').read_text())  # left passing for CL2 and the cleanup
         self.assertEqual(daemon.registered, set())
+
+    def test_cl1_does_not_confirm_unexpected_teardown_output(self):
+        original = FakeClose.teardown
+
+        def unexpected(daemon, task):
+            result = original(daemon, task)
+            if task['id'] == 'a2':
+                (Path(task['worktreePath']) / 's7-teardown.txt').write_text('unexpected')
+            return result
+
+        with patch.object(FakeClose, 'teardown', unexpected):
+            daemon, row, _ = self.run_rows('cl1')
+        self.assertFalse(row['parts']['d'])
+        self.assertEqual([p['id'] for m, p in daemon.calls if m == 'agents.discard'].count('a2'), 1)
 
     def test_cl1_restores_the_passing_teardown_on_error(self):
         original = FakeAgents.agents_review
@@ -228,6 +247,30 @@ class FixR2ClRows(unittest.TestCase):
                 self.run_rows('cl1')
         self.assertNotIn('exit 3', (self.root / 'P-CL' / '.devbox' / 'devbox.toml').read_text())  # a mid-row error leaves it passing
 
+    def test_cl3_needs_positive_submodule_evidence_before_merge_or_terminal_input(self):
+        for check in ({'hasSubmodules': False, 'submodules': 'none'}, {'hasSubmodules': True},
+                      {'hasSubmodules': True, 'submodules': 'unknown'}, {'hasSubmodules': False, 'submodules': 'present'}):
+            with self.subTest(check=check), patch.object(FakeClose, 'agents_discard_check', lambda _d, _p: check):
+                daemon, row, _ = self.run_rows('cl3')
+                self.assertEqual(row['status'], 'FAIL')
+                self.assertFalse(row['parts']['c'])
+                self.assertTrue({'terminal.create', 'agents.merge', 'agents.cleanup'}.isdisjoint(m for m, _ in daemon.calls))
+
+    def test_cl3_never_types_on_blank_or_unstable_shell_and_closes_the_terminal(self):
+        for blank in (True, False):
+            with self.subTest(blank=blank):
+                writes, captures = [], []
+                def capture(tid):
+                    captures.append(tid)
+                    return [] if blank else [str(len(captures))]
+                pane = Fake(begin=lambda _: None, capture=capture, enter_allowed=lambda *a: False,
+                            type_text=lambda *a, **k: writes.append('text'), key=lambda *a, **k: writes.append('key'))
+                daemon, row, _ = self.run_rows('cl3', pane=pane)
+                self.assertEqual(writes, [])
+                self.assertEqual([m for m, _ in daemon.calls].count('terminal.close'), 1)
+                self.assertFalse(row['shell']['typed'])
+                self.assertEqual(row['status'], 'FAIL')
+
     def test_cl3_keeps_its_folder_for_the_refusal(self):
         typed = []
         holder = {}
@@ -237,7 +280,7 @@ class FixR2ClRows(unittest.TestCase):
             holder['daemon'].registered.discard(holder['tree'])
             shutil.rmtree(holder['tree'])
         pane = Fake(begin=lambda case: typed.append(case), type_text=lambda tid, text, cl3_folder=None: typed.append(text), key=enter,
-                    capture=lambda tid, tool=None: [], enter_allowed=lambda tid, rule: rule == 'command')
+                    capture=lambda tid, tool=None: ['fixture $ '], enter_allowed=lambda tid, rule: rule == 'command')
         original = FakeClose.agents_create
 
         def create(self, params):

@@ -190,3 +190,14 @@ fn metadata_stamp_ignores_directory_times_but_not_their_entries() {
     fs::rename(path("git-link"), path(".git")).expect("replace");
     changed("git link replaced");
 }
+
+#[test]
+fn ignored_files_and_directories_share_one_entry_limit() {
+    let mut ignored = Ignored::default();
+    assert!(ignored.insert(b"output/", 2).is_continue());
+    assert!(ignored.insert(b"run.log", 2).is_continue());
+    assert!(ignored.insert(b"extra", 2).is_break());
+    assert!(ignored.directories.contains(Path::new("output")));
+    assert!(ignored.files.contains(Path::new("run.log")));
+    assert!(!ignored.files.contains(Path::new("extra")));
+}

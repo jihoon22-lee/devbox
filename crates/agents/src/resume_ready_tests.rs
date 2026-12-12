@@ -88,6 +88,13 @@ impl Ended {
         let mut binding = Binding::new(1);
         binding.launch_id = Some("first".into());
         if let (Some(thread), "codex") = (session, profile) {
+            crate::watch::Watcher::new(&svc).expect("Codex patterns");
+            let ready = include_str!("../tests/fixtures/codex-0.167.0/resume-ready.txt");
+            fs::write(
+                idle_pane::fake("screen"),
+                ready.split_once("\n---\n").expect("header").1,
+            )
+            .expect("ready");
             let sessions = root.path().join(".codex/sessions");
             fs::create_dir_all(&sessions).expect("owned Codex sessions");
             let rollout = sessions.join(format!("rollout-{thread}.jsonl"));
@@ -489,7 +496,8 @@ case "$5" in
      : > "$live.capturing"
      while [ -f "$live.hold-capture" ]; do sleep 0.01; done
    fi
-   if [ -f "$live.screen" ]; then cat "$live.screen"; fi;;
+   if [ -f "$live.screen" ]; then cat "$live.screen"; fi
+   if [ -f "$live.redraw" ]; then mv "$live.redraw" "$live.screen"; fi;;
 esac
 exit 0
 "#;
@@ -557,3 +565,6 @@ mod prompt_arg;
 
 #[path = "claude_recovery_tests.rs"]
 mod conversation;
+
+#[path = "send_codex_redraw_tests.rs"]
+mod codex_redraw;

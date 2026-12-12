@@ -423,11 +423,11 @@ impl RuntimeService {
     }
 }
 /// Service auto-restart gaps are active/activating or auto-restart substates.
-/// No recorded attempt plus missing unit is an uncertain submission, not no execution.
+/// Missing units need positive evidence of an invocation before a passive seal.
 pub(crate) fn launch_sealed(
     state: ReaderState,
     unit: &devbox_core::systemd::UnitState,
-    has_attempt: bool,
+    has_proof: bool,
 ) -> bool {
     if state != ReaderState::Submitted {
         return false;
@@ -440,7 +440,7 @@ pub(crate) fn launch_sealed(
         return false;
     }
     if unit.load_state == "not-found" {
-        return has_attempt;
+        return has_proof;
     }
     matches!(unit.active_state.as_str(), "inactive" | "failed")
 }

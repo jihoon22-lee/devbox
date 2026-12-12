@@ -8,7 +8,7 @@ export interface AgentDraft {
   prompt: string;
   truncated?: boolean;
   title?: string;
-  /** One no longer registered when the form opens gives way to the usual default project. */
+  /** A missing draft project needs an explicit replacement before the task can start. */
   projectId?: string;
   baseBranch?: string;
   worktree?: boolean;

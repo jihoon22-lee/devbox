@@ -162,15 +162,16 @@ fn windows_observe_proves_exit_before_treating_a_missing_job_as_mismatch() {
         .expect("reused with job present");
     assert!(job < reused);
     assert!(body[..job].contains("reused=true;"));
-    // Missing job: absent or reused PID, or an exit code, proves exit; STILL_ACTIVE stays closed.
+    // Missing job: absent or reused PID, or a signaled process, proves exit.
     assert!(
         body.contains("if(process==IntPtr.Zero || reused) return new DevboxJobState(\"notFound\")")
     );
-    assert!(body.contains(
-        "if(!GetExitCodeProcess(process,out code)) return new DevboxJobState(\"unavailable\")"
-    ));
-    assert!(body.contains("code==259 ? \"identityMismatch\" : \"notFound\""));
-    assert!(body.contains("OpenProcess(0x1000,false,pid)"));
+    assert!(body.contains("return Liveness(process,false);"));
+    assert!(body.contains("OpenProcess(0x101000,false,pid)"));
+    assert!(native.contains("switch(WaitForSingleObject(process,0))"));
+    assert!(native.contains("case 0: return new DevboxJobState(\"notFound\");"));
+    assert!(native.contains("case 258: return holder ?"));
+    assert!(!native.contains("GetExitCodeProcess"));
 }
 #[test]
 fn windows_listener_probe_bounds_ports_and_pairs_only_with_listener_results() {

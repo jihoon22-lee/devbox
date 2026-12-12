@@ -1,5 +1,22 @@
 use super::*;
 
+/// The systemd wrapper can finish before it reaches windows.prepare. Only a
+/// completed invocation newer than the one present at reservation is proof.
+pub(super) fn fresh_exit(execution: &crate::ExecutionConfig, reader: &store::Reader) -> bool {
+    let Ok(store) =
+        crate::exit_record::ExitStore::new(&execution.paths.data_dir.join("runs"), &reader.run_id)
+    else {
+        return false;
+    };
+    let Ok(Some(exit)) = store.read() else {
+        return false;
+    };
+    reader.previous_attempt.as_ref() != Some(&exit.attempt_id)
+        && store
+            .current_attempt()
+            .is_ok_and(|id| id == Some(exit.attempt_id))
+}
+
 impl RuntimeService {
     pub(crate) async fn reconcile_windows_copies(&self) -> R<()> {
         self.reconcile_windows_selection(None).await
@@ -45,19 +62,19 @@ impl RuntimeService {
             }
             let launch = reader.copy.launch_id.clone();
             let key = reader.copy.key.clone();
-            let (copy, attempts, newest) = self
+            let (copy, attempts, observed) = self
                 .db
                 .read(move |tx| {
-                    let newest = store::newest_attempt(tx, &launch)?;
+                    let observed = store::reader(tx, &launch)?;
                     Ok((
                         store::copy(tx, &key)?,
                         store::attempts(tx, &launch)?,
-                        newest,
+                        observed,
                     ))
                 })
                 .await
                 .internal("read Windows consumer proofs")?;
-            let Some(copy) = copy else {
+            let (Some(copy), Some(reader)) = (copy, observed) else {
                 continue;
             };
             for attempt in &attempts {
@@ -89,8 +106,11 @@ impl RuntimeService {
                             // empty (M-3).
                             Some(ControlShape::Holder) => {
                                 let (cadence, control) = (&self.probe_cadence, &attempt.control);
-                                let attempt_run =
-                                    AttemptRun::of(reader.state, newest.as_deref(), &control.nonce);
+                                let attempt_run = AttemptRun::of(
+                                    reader.state,
+                                    reader.newest_nonce.as_deref(),
+                                    &control.nonce,
+                                );
                                 holder_attempt_ended(
                                     execution,
                                     cadence,
@@ -127,9 +147,13 @@ impl RuntimeService {
                 let Ok(unit) = devbox_core::systemd::Systemd.show(&reader.unit).await else {
                     continue;
                 };
-                let can_seal = launch_sealed(reader.state, &unit, !attempts.is_empty());
-                if can_seal {
-                    self.seal_windows_copy(&reader.copy.launch_id).await?;
+                let has_proof = !attempts.is_empty()
+                    || (unit.load_state == "not-found" && fresh_exit(execution, &reader));
+                if launch_sealed(reader.state, &unit, has_proof) {
+                    self.db
+                        .write(move |tx| store::seal_observed(tx, &reader))
+                        .await
+                        .internal("seal observed Windows copy consumer")?;
                 }
             }
         }

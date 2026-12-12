@@ -240,10 +240,10 @@ def main():
             branch_reason = 'Control did not prove an active job with the owned child as member'
         elif not name_vanished and raw(p2, 'observation') == 'active':
             branch = 'NOT_RUN'
-            branch_reason = 'Job name persisted after the root closed its handle; the STILL_ACTIVE(259) branch was not reached'
+            branch_reason = 'Job name persisted after the root closed its handle; the missing-job branch was not reached'
         elif name_vanished and root_alive_p2 and raw(p2, 'observation') == 'identityMismatch' and raw(p2, 'listeners') == 'identityMismatch':
             branch = 'PASS'
-            branch_reason = 'Root alive (exit code 259) with job name gone -> identityMismatch for observation and listeners'
+            branch_reason = 'Root handle not signaled with job name gone -> identityMismatch for observation and listeners'
         else:
             branch = 'FAIL'
             branch_reason = 'Unexpected P2 states'

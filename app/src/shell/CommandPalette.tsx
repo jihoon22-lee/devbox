@@ -38,7 +38,7 @@ export function CommandPalette({
         );
         if (otherDialogs.some((dialog) => !dialog.contains(target))) return;
         event.preventDefault();
-        target.focus();
+        target.focus({ preventScroll: true });
       }}
     >
       {open && <PaletteContents commandFocus={commandFocus} onClose={() => onOpenChange(false)} />}

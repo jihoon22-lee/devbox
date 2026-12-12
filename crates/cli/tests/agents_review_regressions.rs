@@ -189,7 +189,7 @@ async fn discard_refuses_same_head_dirty_content_and_ignored_changes() {
 }
 
 #[tokio::test]
-async fn discard_drops_what_its_teardown_wrote() {
+async fn discard_preserves_teardown_edits_until_the_user_confirms_again() {
     let mut d = fixture(Some(false));
     let repo = d.git_repo("projects/app");
     std::fs::create_dir(Path::new(&repo).join(".devbox")).expect("config directory");
@@ -208,12 +208,30 @@ async fn discard_drops_what_its_teardown_wrote() {
         .wait_for(&client, &id, "idle", Duration::from_secs(10))
         .await;
     let check = call(&client, "agents.discard_check", json!({"id":id})).await;
-    // The folder is checked against the confirmation before the teardown runs. What the teardown
-    // then writes into it, here an edit of a committed file, goes with the folder.
+    // A concurrent edit cannot be distinguished from this command's output.
+    let first = client
+        .raw_call(
+            "agents.discard",
+            json!({"id":id,"expect":discard_expect(&check)}),
+            None,
+        )
+        .await
+        .expect_err("the changed folder needs another confirmation");
+    assert!(format!("{first:?}").contains("agents.state_changed"));
+    let wt = Path::new(idle["worktreePath"].as_str().expect("owned worktree path"));
+    assert_eq!(
+        std::fs::read(wt.join("agent.txt")).expect("preserved edit"),
+        b"changed"
+    );
+    let retained = call(&client, "agents.get", json!({"id":id})).await;
+    assert_eq!(retained["state"], "review");
+    assert_eq!(retained["toolExited"], true);
+    let fresh = call(&client, "agents.discard_check", json!({"id":id})).await;
+    assert_ne!(fresh["fingerprint"], check["fingerprint"]);
     let closed = call(
         &client,
         "agents.discard",
-        json!({"id":id,"expect":discard_expect(&check)}),
+        json!({"id":id,"expect":discard_expect(&fresh)}),
     )
     .await;
     assert_eq!(closed["closedHow"], "discarded");

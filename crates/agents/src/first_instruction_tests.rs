@@ -560,6 +560,30 @@ fn a_task_without_a_prompt_and_a_resume_send_nothing() {
     );
 }
 
+#[test]
+fn restart_does_not_send_an_old_queued_paste_with_a_command_line() {
+    with_fake_tmux(
+        "first_instruction::restart_does_not_send_an_old_queued_paste_with_a_command_line",
+        || async {
+            let f = launched(Some(InstructionDelivery::Queued)).await;
+            f.svc
+                .update("a", |task| {
+                    task.prompt = "first\n  /help".into();
+                    true
+                })
+                .await
+                .expect("old queue");
+            f.svc.settle_first_instructions().await.expect("restart");
+            assert_eq!(
+                delivery(&f.task().await),
+                Some(InstructionDelivery::NotSent)
+            );
+            assert!(calls().is_empty());
+            f.close().await;
+        },
+    );
+}
+
 #[path = "first_instruction_enter_tests.rs"]
 mod entering;
 #[path = "first_instruction_watch_tests.rs"]

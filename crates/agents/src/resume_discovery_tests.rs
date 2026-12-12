@@ -1,17 +1,16 @@
-//! A Codex resume with no thread verified before finds the session as a completion report
-//! does: only a primary session with a turn since the launch is the task's.
+//! A Codex resume with no verified thread cannot assume a shared checkout identifies it.
 use super::*;
 
-/// The first launch had a turn, but its thread was never verified, for example because the
-/// daemon was down while it ran. Resume finds that session and keeps it.
+/// An unbound inline task might share its checkout with another Codex. Even one primary
+/// rollout with a recent turn proves nothing about which launch wrote it.
 #[test]
-fn codex_resume_without_a_stored_thread_discovers_a_turned_session() {
+fn an_unbound_inline_resume_does_not_adopt_another_session_in_the_same_folder() {
     with_fake_tmux(
-        "resume_discovery_tests::codex_resume_without_a_stored_thread_discovers_a_turned_session",
+        "resume_discovery_tests::an_unbound_inline_resume_does_not_adopt_another_session_in_the_same_folder",
         || async {
             let f = codex_fixture().await;
-            let rollout = f.rollout(
-                "primary",
+            f.rollout(
+                "other",
                 "user",
                 "2026-10-13T00:00:01Z",
                 "one",
@@ -19,19 +18,16 @@ fn codex_resume_without_a_stored_thread_discovers_a_turned_session() {
             );
             end_first_launch(&f).await;
             let unbound = f.svc.launch_binding("a").await.expect("binding");
-            assert!(unbound.thread_id.is_none() && unbound.rollout.is_none());
-            let resumed = f.svc.resume("a").await.expect("resume");
-            let script = resume_script(&f, &current_launch(&f).await);
-            assert!(script.contains(" resume 'primary'"), "{script}");
-            let binding = f.svc.launch_binding("a").await.expect("binding");
-            assert_eq!(binding.thread_id.as_deref(), Some("primary"));
-            assert_eq!(binding.rollout, Some(rollout));
-            assert_eq!(resumed.session_id.as_deref(), Some("primary"));
-            f.svc
-                .terminal
-                .close_internal(resumed.terminal_id.as_deref().expect("owned terminal"))
-                .await
-                .expect("remove owned fake terminal");
+            let result = f.svc.resume("a").await;
+            assert!(matches!(
+                result,
+                Err(Fail::Domain(AgentsError::SessionMetadata { .. }))
+            ));
+            assert_eq!(
+                f.svc.launch_binding("a").await.expect("owned fixture"),
+                unbound
+            );
+            assert!(resume_files(&f).is_empty());
         },
     );
 }

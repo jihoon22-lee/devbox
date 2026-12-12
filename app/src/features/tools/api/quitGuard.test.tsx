@@ -8,6 +8,7 @@ import { fileFromDraft } from "./model/fileDraft";
 import { ApiQuitDialog, confirmApiQuit, useQuitGuard } from "./quitGuard";
 import { useApiTabs } from "./store";
 import { FakeBackend } from "./test-backend";
+import { editRequest } from "./test-draft";
 
 const personal = { kind: "personal" } as const;
 const TITLE = "저장하지 않은 API 변경이 있습니다";
@@ -35,6 +36,17 @@ async function editEnvironment() {
   fireEvent.change(screen.getByLabelText("환경 이름"), { target: { value: "dev" } });
 }
 
+test("blank tabs do not block quit, but inactive authentication drafts still do", async () => {
+  const tabs = useApiTabs.getState();
+  const key = tabs.openNew(personal);
+  expect(ask()).toBeUndefined();
+  tabs.setDraft(key, { ...emptyDraft(), auths: { bearer: { token: "fixture" } } });
+  const answer = ask();
+  expect(useQuitGuard.getState().request?.requests).toBe(1);
+  useQuitGuard.getState().request?.answer(false);
+  expect(await answer).toBe(false);
+});
+
 test("quit_guard_names_only_the_kinds_with_changes", async () => {
   render(<ApiQuitDialog />);
   // 저장한 요청 탭은 변경이 아니다. 묻지 않으니 문서 확인이 바로 이어진다.
@@ -45,8 +57,8 @@ test("quit_guard_names_only_the_kinds_with_changes", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 
   act(() => {
-    useApiTabs.getState().openNew(personal);
-    useApiTabs.getState().openNew(personal);
+    editRequest();
+    editRequest();
   });
   let answer = ask();
   expect(screen.getByRole("dialog", { name: TITLE })).toHaveAccessibleDescription(
@@ -65,7 +77,7 @@ test("quit_guard_names_only_the_kinds_with_changes", async () => {
   await answer;
 
   act(() => {
-    useApiTabs.getState().openNew(personal);
+    editRequest();
   });
   answer = ask();
   const dialog = screen.getByRole("dialog", { name: TITLE });
@@ -84,7 +96,7 @@ test("quit_guard_names_only_the_kinds_with_changes", async () => {
 test("quit_guard_cancel_resolves_false_and_discard_resolves_true", async () => {
   render(<ApiQuitDialog />);
   act(() => {
-    useApiTabs.getState().openNew(personal);
+    editRequest();
   });
   const tabs = useApiTabs.getState().tabs;
 

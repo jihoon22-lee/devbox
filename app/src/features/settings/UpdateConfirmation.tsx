@@ -140,13 +140,13 @@ export function UpdateConfirmation({
     <Dialog
       open
       title="업데이트 설치"
-      description="앱을 닫고 업데이트를 설치한 뒤 다시 시작합니다. 설치하는 동안에도 WSL 연결을 유지하므로 WSL의 에이전트 작업과 서비스는 계속 실행됩니다."
+      description="앱을 닫고 업데이트를 설치한 뒤 다시 시작합니다. 현재 연결된 WSL 배포판에는 최대 15분 동안 연결 유지를 시도합니다. 연결이 없거나 유지에 실패하면 작업이 중단될 수 있습니다. 중요한 작업이 실행 중이면 업데이트가 끝날 때까지 해당 배포판의 터미널을 열어 두세요."
       onOpenChange={(open) => {
         if (!open && !busy && !confirming.current) onCancel();
       }}
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        cancel.current?.focus();
+        cancel.current?.focus({ preventScroll: true });
       }}
       footer={
         <>

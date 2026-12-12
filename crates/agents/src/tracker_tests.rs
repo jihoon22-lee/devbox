@@ -388,3 +388,21 @@ fn non_primary_source_objects_are_skipped_before_strict_primary_metadata() {
         .expect("unrelated legitimate source enum is not a primary candidate");
     assert!(primary.matches("primary", "turn"));
 }
+
+#[test]
+fn an_unrelated_rollout_still_spends_the_first_line_read_budget() {
+    let root = tempfile::tempdir().expect("owned fixture");
+    let file = fixture(root.path(), "aux", "cli", "title", "turn");
+    let mut budget = 1;
+    assert_eq!(
+        read(
+            &file,
+            "/owned/work",
+            &launch(),
+            Need::Turn,
+            &mut budget,
+            &mut 0
+        ),
+        Err(Diagnostic::LimitExceeded)
+    );
+}

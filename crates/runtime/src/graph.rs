@@ -231,7 +231,21 @@ pub(crate) async fn prepare(
             .clone();
         validate_definition(&def)?;
         let port_hint = match &def {
-            RunDef::Service(d) => d.ports_hint.first().copied(),
+            RunDef::Service(d) => {
+                // The Windows listener probe must prove the entire set at once.
+                // Reject unsupported sets before any dependency is started.
+                if d.target == RunTarget::Windows {
+                    let mut ports = std::collections::HashSet::new();
+                    if d.ports_hint.iter().any(|port| {
+                        *port == 0
+                            || (ports.insert(*port)
+                                && ports.len() > devbox_protocol::windows::MAX_WINDOWS_PROBE_PORTS)
+                    }) {
+                        return Err(invalid(&id, "invalid Windows ports_hint").into());
+                    }
+                }
+                d.ports_hint.first().copied()
+            }
             _ => None,
         };
         let command_secret = def.command().is_some_and(|s| s.contains("{{secret:"));

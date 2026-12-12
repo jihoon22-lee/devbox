@@ -166,7 +166,7 @@ class WindowsFlows:
         self.run_case('A8', lambda: a8_window.run(self, win, wsl_owned.unit_state))
         w1 = w1_windows.W1(self.rpc, self.load, self.case_result, self.evidence, win, self.answers, self.probe_marker, self.commit_p_win)
         # W1.run's execution order, so an error lands on the row that was running.
-        self.guarded(('W1-D', 'W1-AB', 'W1-G', 'W1-E', 'W1-F', 'W1-H'), w1.run)
+        self.guarded(('W1-D', 'W1-AB', 'W1-G', 'W1-H', 'W1-E', 'W1-F'), w1.run)
         self.run_case('A4', lambda: self.a4(a4_windows_service))
         rows = daemon_rows.DaemonRows(self.rpc, self.load, self.case_result, self.evidence, self.flow_name, daemon=DaemonOps(self), win=win,
                                       counter=self.counter)

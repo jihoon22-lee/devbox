@@ -94,8 +94,8 @@ pub enum SetupTrigger {
     Retry,
     /// [다시 설정] (`redeploy_wsl`).
     Redeploy,
-    /// A distro chosen on the connection screen (`gate_retry` with one). Its `enable --now` has
-    /// just started the daemon, so a forced restart would only add a cold start.
+    /// A distro chosen on the connection screen (`gate_retry` with one). Setup already starts
+    /// a new daemon on first install and can reuse a current one.
     DistroChoice,
 }
 impl SetupTrigger {

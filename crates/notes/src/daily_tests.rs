@@ -344,6 +344,7 @@ async fn dirty_open_target_gets_a_rewrite_request_instead_of_a_disk_write() -> T
         op_id: req.op_id.clone(),
         key: req.key.clone(),
         applied: true,
+        declined_lease_id: None,
     };
     n.svc
         .rewrite_reply(reply)
@@ -408,6 +409,7 @@ async fn an_applied_reply_without_the_saved_entry_is_refused() -> T {
         op_id: req.op_id,
         key: req.key,
         applied: true,
+        declined_lease_id: None,
     };
     n.svc
         .rewrite_reply(reply)

@@ -196,6 +196,16 @@ fn read_existing(path: &Path) -> std::io::Result<Option<(std::fs::Metadata, Vec<
 /// Publishes `body` as a private file and returns whether it changed. A private file that
 /// already holds exactly `body` is left as it is.
 pub fn publish(path: &Path, body: &str, managed: bool) -> std::io::Result<bool> {
+    publish_with(path, body, managed, || Ok(()))
+}
+
+/// Runs the journal hook only for a change, before the new file becomes visible.
+pub fn publish_with(
+    path: &Path,
+    body: &str,
+    managed: bool,
+    before_change: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<bool> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     safe_dir(
         path.parent()
@@ -209,6 +219,7 @@ pub fn publish(path: &Path, body: &str, managed: bool) -> std::io::Result<bool> 
             return Ok(false);
         }
     }
+    before_change()?;
     let temp = path.with_file_name(format!(".devbox-{}", uuid::Uuid::new_v4()));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -266,14 +277,19 @@ pub async fn refresh_with(
     paths: &devbox_core::Paths,
     runner: &impl Runner,
 ) -> Result<(String, bool), String> {
+    let text = login_env(runner).await?;
+    let changed =
+        publish(&paths.instance_config_dir.join("env"), &text, false).map_err(|e| e.to_string())?;
+    Ok((text, changed))
+}
+
+pub async fn login_env(runner: &impl Runner) -> Result<String, String> {
     let raw = runner.run("bash", &["-lc", "env -0"]).await?;
     let text = capture_env(&raw);
     if env_path(&text).is_none() {
         return Err("captured PATH has no absolute entry".into());
     }
-    let changed =
-        publish(&paths.instance_config_dir.join("env"), &text, false).map_err(|e| e.to_string())?;
-    Ok((text, changed))
+    Ok(text)
 }
 
 #[cfg(test)]

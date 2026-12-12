@@ -49,7 +49,7 @@ fn bootstrap_starts_the_holder_before_job_assignment() {
 fn holder_starts_without_inherited_handles_or_a_window() {
     let start = member(
         NATIVE,
-        "public static bool StartHolder(string script,string job,string nonce,string ready,string receipt) {",
+        "public static IntPtr StartHolder(string script,string job,string nonce,string ready,string receipt) {",
     );
     // bInheritHandles=false: an inherited stdio or WSL interop pipe would hold the caller's
     // EOF open for the holder's lifetime. CREATE_NO_WINDOW (0x08000000) shows no window.
@@ -66,7 +66,7 @@ fn holder_starts_without_inherited_handles_or_a_window() {
     assert!(start.contains("\"\\\" -NoProfile -NonInteractive -EncodedCommand \""));
     // Values are base64 literals, so no path character can change the holder script.
     assert!(start.contains("Convert.ToBase64String(new UTF8Encoding(false).GetBytes(values[i]))"));
-    assert!(start.contains("CloseHandle(started.Thread); CloseHandle(started.Process);"));
+    assert!(start.contains("CloseHandle(started.Thread); return started.Process;"));
 }
 #[test]
 fn bootstrap_waits_for_holder_ready_before_assignment() {
@@ -84,7 +84,11 @@ fn bootstrap_waits_for_holder_ready_before_assignment() {
     assert!(assigned < command && command < close);
     // The wait is a bounded poll, not a single check.
     assert!(BOOTSTRAP[start..assign].contains("while("));
-    assert!(BOOTSTRAP[start..assign].contains("Start-Sleep -Milliseconds 50"));
+    let alive = after(BOOTSTRAP, start, "WaitForSingleObject($holder,0)");
+    let wait = after(BOOTSTRAP, ready, "WaitForSingleObject($holder,$delay)");
+    let release = after(BOOTSTRAP, wait, "CloseHandle($holder)");
+    assert!(alive < ready && ready < wait && wait < release && release < assign);
+    assert!(BOOTSTRAP[wait..release].contains("finally"));
 }
 #[test]
 fn bootstrap_fails_with_observer_unavailable_when_the_holder_is_not_ready() {
@@ -231,7 +235,7 @@ fn holder_command_line(shell: &str, values: [&str; 4]) -> String {
 fn the_holder_command_line_fits_create_process_with_a_quarter_to_spare() {
     let start = member(
         NATIVE,
-        "public static bool StartHolder(string script,string job,string nonce,string ready,string receipt) {",
+        "public static IntPtr StartHolder(string script,string job,string nonce,string ready,string receipt) {",
     );
     for expression in [
         r#"string[] values={job,nonce,ready,receipt};"#,
@@ -351,3 +355,33 @@ fn an_rc1_control_decodes_as_legacy_and_can_never_launch() {
 }
 #[path = "holder_liveness_tests.rs"]
 mod liveness;
+
+#[test]
+fn only_a_proven_pre_ready_failure_can_start_one_replacement_holder() {
+    let budget = at(BOOTSTRAP, "$timer=[Diagnostics.Stopwatch]::StartNew()");
+    let attempts = at(BOOTSTRAP, "for($attempt=0;$attempt -lt 2;$attempt++)");
+    let start = at(BOOTSTRAP, "::StartHolder(");
+    let assign = at(BOOTSTRAP, "::AssociateFresh(");
+    let command = at(BOOTSTRAP, "ScriptBlock]::Create");
+    assert!(budget < attempts && attempts < start && start < assign && assign < command);
+    let gate = &BOOTSTRAP[attempts..start];
+    for path in [
+        "holderReadyPath",
+        "assignedPath",
+        "grantPath",
+        "closedPath",
+        "emptiedPath",
+    ] {
+        assert!(gate.contains(&format!("::Exists($o.{path})")), "{path}");
+    }
+    assert!(gate.contains("$timer.ElapsedMilliseconds -ge 15000"));
+    let poll = &BOOTSTRAP[start..assign];
+    assert!(!poll.contains("Stopwatch]::StartNew"));
+    assert!(poll.contains("if($holder -eq [IntPtr]::Zero) { continue }"));
+    assert!(poll.contains("if($ready -or $state -ne 0) { break }"));
+    assert!(poll.contains("[Math]::Min(50"));
+    assert!(poll.contains("finally { [void][DevboxObservation]::CloseHandle($holder) }"));
+    assert!(poll.contains("\n    }\n    if(!$ready) { exit 75 }"));
+    assert_eq!(BOOTSTRAP.matches("::StartHolder(").count(), 1);
+    assert_eq!(BOOTSTRAP.matches("ScriptBlock]::Create").count(), 1);
+}

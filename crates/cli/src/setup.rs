@@ -1,3 +1,4 @@
+mod journal;
 pub mod uninstall;
 #[cfg(test)]
 mod tests {
@@ -16,7 +17,9 @@ mod tests {
 
 pub use devbox_daemon::env_file::capture_env;
 pub(crate) use devbox_daemon::env_file::command;
-use devbox_daemon::env_file::{MARKER, OsRunner, Runner, publish, refresh_with};
+use devbox_daemon::env_file::{MARKER, OsRunner, Runner, login_env};
+#[cfg(test)]
+use devbox_daemon::env_file::{publish, refresh_with};
 use serde::Serialize;
 use std::path::Path;
 pub fn render_units(channel: devbox_protocol::channel::AppChannel) -> Vec<(String, String)> {
@@ -247,49 +250,56 @@ async fn install(
     let channel = paths.instance.channel().config();
     let daemon = channel.daemon_unit;
     let tmux = channel.tmux_unit;
-    if let Err(message) = instance_units(paths) {
-        report.steps.push(Step {
-            id: "units",
-            ok: false,
-            message,
-        });
-        return report;
-    }
+    let units = match instance_units(paths) {
+        Ok(units) => units,
+        Err(message) => {
+            report.steps.push(Step {
+                id: "units",
+                ok: false,
+                message,
+            });
+            return report;
+        }
+    };
+    let mut journal = match journal::Journal::open(&paths.instance_config_dir) {
+        Ok(journal) => journal,
+        Err(e) => {
+            report.steps.push(Step {
+                id: "env",
+                ok: false,
+                message: e.to_string(),
+            });
+            return report;
+        }
+    };
     let socket = format!("{daemon}@{}.socket", paths.instance.as_str());
     let service = format!("{daemon}@{}.service", paths.instance.as_str());
     let tmux_service = format!("{tmux}@{}.service", paths.instance.as_str());
-    // Whether this run rewrote anything the daemon reads when it starts.
-    let mut changed = false;
     let mut fast_current = false;
     for id in ["env", "units", "reload", "enable", "restart"] {
         let result: Result<&str, String> = match id {
-            "env" => refresh_with(paths, runner).await.map(|(_, env)| {
-                changed |= env;
-                ""
+            "env" => login_env(runner).await.and_then(|text| {
+                journal.write(&paths.instance_config_dir.join("env"), &text, false)?;
+                Ok("")
             }),
-            "units" => instance_units(paths).and_then(|units| {
-                let conf = publish(
+            "units" => (|| {
+                journal.write(
                     &paths.instance_config_dir.join("tmux.conf"),
                     devbox_terminal::TMUX_CONF,
                     true,
-                )
-                .map_err(|error| error.to_string())?;
-                changed |= units
-                    .iter()
-                    .try_fold(conf, |any, (name, body)| {
-                        publish(
-                            &paths.xdg_config_home.join("systemd/user").join(name),
-                            body,
-                            true,
-                        )
-                        .map(|unit| unit || any)
-                    })
-                    .map_err(|e| e.to_string())?;
+                )?;
+                for (name, body) in &units {
+                    journal.write(
+                        &paths.xdg_config_home.join("systemd/user").join(name),
+                        body,
+                        true,
+                    )?;
+                }
                 Ok("")
-            }),
+            })(),
             "reload" => {
                 if !force
-                    && !changed
+                    && !journal.changed()
                     && units_already_current(runner, &socket, &service, &tmux_service).await
                 {
                     fast_current = true;
@@ -302,6 +312,23 @@ async fn install(
                 }
             }
             "enable" if fast_current => Ok(SKIPPED),
+            // restart also starts an inactive daemon. Do not launch a short-lived daemon
+            // through enable --now immediately before it. Never restart a live tmux.
+            "enable" if force || journal.changed() => {
+                async {
+                    runner
+                        .run(
+                            "systemctl",
+                            &["--user", "enable", &socket, &service, &tmux_service],
+                        )
+                        .await?;
+                    runner
+                        .run("systemctl", &["--user", "start", &socket, &tmux_service])
+                        .await?;
+                    Ok("")
+                }
+                .await
+            }
             "enable" => runner
                 .run(
                     "systemctl",
@@ -318,10 +345,13 @@ async fn install(
                 .map(|_| ""),
             _ if fast_current => Ok(SKIPPED),
             // After reload and enable: the state read now is the one a restart would replace.
-            _ if !force && !changed && runs_this_install(runner, &service).await => Ok(SKIPPED),
+            _ if !force && !journal.changed() && runs_this_install(runner, &service).await => {
+                Ok(SKIPPED)
+            }
             _ => runner
                 .run("systemctl", &["--user", "restart", &service])
                 .await
+                .and_then(|_| journal.finish())
                 .map(|_| ""),
         };
         let ok = result.is_ok();

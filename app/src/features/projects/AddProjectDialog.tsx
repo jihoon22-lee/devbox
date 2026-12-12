@@ -1,9 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
+import type { Methods, Project } from "../../rpc/gen/rpc";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Button, Dialog, Tabs, useToasts } from "../../ui";
 import { CloneProjectForm } from "./CloneProjectForm";
 import { repositoryName } from "./clone-url";
+import { isRegisteredProject, PROJECT_KEYS, useOptionalProjectData, useProjectList } from "./ProjectData";
 import { ProjectError } from "./ProjectError";
 import s from "./Projects.module.css";
 import { useCurrentProject } from "./store";
@@ -18,6 +20,8 @@ export function AddProjectDialog(props: Props) {
   return props.open ? <AddProjectContent onOpenChange={props.onOpenChange} onAdded={props.onAdded} /> : null;
 }
 function AddProjectContent({ onOpenChange, onAdded }: Pick<Props, "onOpenChange" | "onAdded">) {
+  const shared = useOptionalProjectData();
+  useProjectList(!shared);
   const scan = useRpcQuery("projects.scan", {});
   const add = useRpcMutation("projects.add");
   const clone = useRpcMutation("projects.clone");
@@ -32,7 +36,24 @@ function AddProjectContent({ onOpenChange, onAdded }: Pick<Props, "onOpenChange"
   const cloneName = repositoryName(url.trim());
   const dir = dirOverride ?? (cloneName ? `~/projects/${cloneName}` : "");
   const [addedPaths, setAddedPaths] = useState<string[]>([]);
-  const notifyAdded = (project: { id: string; gitWarnings?: { key: string }[] }) => {
+  // The daemon resolves aliases and symlinks before returning a registered path.
+  const recentPaths = useRef(new Set<string>());
+  const notifyAdded = (project: Project) => {
+    const containsProject = (path: string) =>
+      path !== project.path && project.path.startsWith(path === "/" ? "/" : `${path}/`);
+    // A scan or clone may outlive the list that was visible at submit.
+    const registered = qc.getQueryData<Methods["projects.list"]["result"]>(PROJECT_KEYS[0])?.items;
+    if (
+      registered?.some(({ path, id }) => containsProject(path) && isRegisteredProject(qc, id)) ||
+      [...recentPaths.current].some(containsProject)
+    ) {
+      useToasts.getState().push({
+        tone: "info",
+        title: "하위 프로젝트를 추가했습니다",
+        body: `이 폴더에서 실행 중인 프로세스가 이제 ‘${project.name}’ 프로젝트에 표시될 수 있습니다.`,
+      });
+    }
+    recentPaths.current.add(project.path);
     if (project.gitWarnings?.length) {
       useToasts.getState().push({
         tone: "warn",

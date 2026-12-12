@@ -314,6 +314,7 @@ async fn dirty_open_document_receives_a_rewrite_request_instead_of_disk_write() 
         op_id: op.op_id.clone(),
         key: vault_key("b.md"),
         applied: true,
+        declined_lease_id: None,
     };
     n.svc
         .rewrite_reply(reply)
@@ -357,6 +358,7 @@ async fn an_applied_reply_without_a_fixed_note_counts_as_open() -> T {
         op_id: op.op_id.clone(),
         key: req.key,
         applied: true,
+        declined_lease_id: None,
     };
     n.svc
         .rewrite_reply(reply)
@@ -507,6 +509,7 @@ async fn open_dirty_note_with_editable_and_reference_links_reports_unsupported_a
             op_id: op.op_id.clone(),
             key: vault_key("mixed.md"),
             applied: true,
+            declined_lease_id: None,
         })
         .await
         .map_err(|e| format!("{e:?}"))?;

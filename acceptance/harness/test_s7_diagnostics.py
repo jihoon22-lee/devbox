@@ -17,7 +17,7 @@ from test_s7_support import Fake, FakeClock, NO_LOCK, RpcError, answers, wsl_own
 class FixC1(unittest.TestCase):
     """Item 4: the product omits an empty startupProblems (crates/protocol/src/system.rs:29-31)."""
 
-    def rows(self, info_fails_after_restore=False, win=None):
+    def rows(self, info_fails_after_restore=False, win=None, before_setup=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -28,6 +28,8 @@ class FixC1(unittest.TestCase):
         state = {'problems': None, 'restored': False}
 
         def setup(trigger):
+            if before_setup:
+                before_setup(trigger)
             if trigger == 'redeploy':  # only the restart reloads the config
                 broken = config.read_text() != text
                 state['problems'] = [{'kind': 'config', 'path': str(config)}] if broken else None
@@ -58,15 +60,28 @@ class FixC1(unittest.TestCase):
         self.assertIsNone(row['steps'][-1]['startupProblems'])
         self.assertTrue(row['steps'][-1]['infoError'])
 
+    def test_setup_waits_for_the_native_relaunch_to_finish_its_own_setup(self):
+        calls = []
+
+        def sc2(record, clock):
+            self.assertEqual(record['pid'], 4243)
+            calls.append('first-data')
+            return {'firstDataPainted': [{'run': '4243'}]}
+
+        win = Fake(stop_owned=lambda: {}, launch=lambda: {'pid': 4243}, sc2=sc2)
+        row, _ = self.rows(win=win, before_setup=calls.append)
+        self.assertEqual(calls, ['first-data', 'launch', 'redeploy', 'redeploy'])
+        self.assertEqual(row['status'], 'PASS')
+
     def test_the_relaunch_keeps_its_first_data_and_start_phases(self):
-        """1.0.1: once its last step is done, C1 reads the relaunch's own stderr log through the real parser and keeps the
+        """1.0.1: before the CLI setup steps, C1 reads the relaunch's own stderr log through the real parser and keeps the
         first-data-painted and start-phase lines in `relaunch`. Recorded only: a log it cannot read is kept as the error."""
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, str(tmp))
         log = tmp / 'native-relaunch.stderr.log'
         log.write_text('start-phase run=4243 phase=supervise elapsed_ms=80\nstart-phase run=4243 phase=install-kept elapsed_ms=1830\n'
                        'start-phase run=4243 phase=bridge elapsed_ms=2950\nfirst-data-painted run=4243 elapsed_ms=3400 visible=true\n'
-                       'start-phase run=4243 phase=bridge elapsed_ms=9100\n')  # the daemon restart of setup-redeploy: a reconnect
+                       'start-phase run=4243 phase=bridge elapsed_ms=9100\n')  # a reconnect recorded in the same log
         calls = []
 
         def native(script, timeout=200, **params):

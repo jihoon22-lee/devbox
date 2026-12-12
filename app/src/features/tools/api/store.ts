@@ -60,8 +60,11 @@ export interface ActiveEnvironment {
 const print = (draft: RequestDraft, name: string) => JSON.stringify(fileFromDraft(draft, name));
 export const rootKey = (root: CollectionRoot) => (root.kind === "project" ? `project:${root.projectId}` : "personal");
 export const tabKey = (root: CollectionRoot, path: string) => `${rootKey(root)}:${path}`;
+// Every edit replaces the tab object. Exempt only the exact untouched tab:
+// printing a new request would omit inactive body/auth drafts and can lose edits.
+const untouched = new WeakSet<ApiTab>();
 export function isDirty(tab: ApiTab): boolean {
-  return tab.path === null || print(tab.draft, tab.name) !== tab.saved;
+  return tab.path === null ? !untouched.has(tab) : print(tab.draft, tab.name) !== tab.saved;
 }
 
 interface ApiTabs {
@@ -142,13 +145,20 @@ export const useApiTabs = create<ApiTabs>((set, get) => ({
     const key = `${rootKey(root)}:#new-${untitled}`;
     const draft = emptyDraft();
     const name = `새 요청 ${untitled}`;
-    set({
-      tabs: [
-        ...get().tabs,
-        { id: newTabId(), key, root, path: null, name, draft, digest: null, parsed: null, saved: "", reviewed: true },
-      ],
-      active: key,
-    });
+    const tab: ApiTab = {
+      id: newTabId(),
+      key,
+      root,
+      path: null,
+      name,
+      draft,
+      digest: null,
+      parsed: null,
+      saved: "",
+      reviewed: true,
+    };
+    untouched.add(tab);
+    set({ tabs: [...get().tabs, tab], active: key });
     return key;
   },
   select: (key) => set({ active: key }),

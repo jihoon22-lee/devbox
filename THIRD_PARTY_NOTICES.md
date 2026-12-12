@@ -1,4 +1,4 @@
-<!-- inputs: Cargo.lock=b8e4c99ad550789dd754cd59a31217990ff0d20f278bca438d96b5e961a7615d app/src-tauri/Cargo.lock=3608e617d0633e5792ab77faaf0403b925ecb368fff29ba961badba9e05a5c7a pnpm-lock.yaml=afe4cc486defc4bde869f3da730e6ff58a5de6a33d91e37f45286171280dab69 manifests=10e7c56c9f4fd71ca56d9da19a4cbdff018e9b2707aa510baf626714e64fda03 bundled=63eedfa91bc0aea3ab739a6d5343934b4caa73a5dab90425f0e7732512da8fb5 linked=9c23249c90b12b0efe35bfdce205567b14ce5328dd1b9ab9c03d3209b8c3f064 generator=c5543521e0ec43eae003e81cc923fe511f8b1cf54d90d1ed5d0226e3dcf70f05 -->
+<!-- inputs: Cargo.lock=6edfb8a35bd40eaf9895044cf2427a2e3068533e5f521e71b6c95fde009acda6 app/src-tauri/Cargo.lock=faf82a12e13298ffffad4682bac5b03e3ccee2bb618a34d5ef3bf5c50dddc600 pnpm-lock.yaml=e52bd214a64f37b750e5ff41185f2b030f130fe5a8e736844b07fdc2f3022cc5 manifests=97e9f74ff234ea37c7819ae1d8ac657c91f27954039b625f012962691fb1a7ef bundled=63eedfa91bc0aea3ab739a6d5343934b4caa73a5dab90425f0e7732512da8fb5 linked=9c23249c90b12b0efe35bfdce205567b14ce5328dd1b9ab9c03d3209b8c3f064 generator=71635e212835fa693fffebe3b3de69ed34d8dbc9acc4b37aa6a05fe79255e10a -->
 # Third-party notices
 
 Devbox is licensed under the MIT License (see `LICENSE`). This file lists the third-party software that ships with it, with the license text each package provides. The first line fingerprints the generator source, lock files, manifests, Rust toolchain, Tauri configurations, bundled font files and their license texts, and license records for linked code and the installer. To update this file, run `cargo run -p xtask -- notices`.
@@ -15,9 +15,9 @@ Packages by source:
 
 728 distinct packages in total: a package that two sources share counts once; a crate that the standard library links in is counted apart from the same crate in a lock file. Packages that ship the same license text are listed together under one copy of it, and a package with several license files, for example the license of code it vendors, is listed under each.
 
-Linked code without an entry of its own: the LLVM code the Rust toolchain links in (libunwind and compiler-rt's crtbegin and crtend objects in `devbox-linux`, and the compiler-rt C builtins compiled into `compiler_builtins`, which either binary may contain) is Apache-2.0 WITH LLVM-exception, whose exception lets portions compiled into a program be redistributed without the license's notice conditions, and musl's COPYRIGHT (below) lets its crt files and public headers be used without its notice. `Devbox.exe` also contains the Microsoft Visual C++ runtime (libcmt and libvcruntime), which Tauri links statically by default (`staticVCRuntime`), and calls the Universal C Runtime that Windows provides. Both come from Microsoft's build tools and Windows, not under an open-source license.
+Linked code without an entry of its own: the LLVM code the Rust toolchain links in (libunwind and compiler-rt's crtbegin and crtend objects in `devbox-linux`, and the compiler-rt C builtins compiled into `compiler_builtins`, which either binary may contain) is Apache-2.0 WITH LLVM-exception, whose exception lets portions compiled into a program be redistributed without the license's notice conditions, and musl's COPYRIGHT (below) lets its crt files and public headers be used without its notice. `Devbox.exe` also contains the Microsoft Visual C++ runtime (libcmt and libvcruntime), which Tauri links statically by default (`staticVCRuntime`), and calls the Universal C Runtime that Windows provides. Both come from Microsoft's build tools and Windows, not under an open-source license. For the hosted Visual Studio Enterprise 2026 build, see Microsoft's terms at https://visualstudio.microsoft.com/license-terms/vs2026-ga-pro-enterprise/ and the separate list at https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution. Devbox does not package a standalone Visual C++ Redistributable.
 
-The installer `devbox-<version>-setup.exe` and the `uninstall.exe` it writes into the install folder are built by Tauri's bundler in `@tauri-apps/cli` 2.12.2 with NSIS 3.11, using NSIS's LZMA compression, Tauri's default (Devbox sets none). Their script is generated from the bundler's NSIS templates with Devbox's own `NSIS_HOOK_POSTUNINSTALL` hook (`app/src-tauri/nsis/hooks.nsh`, removing the app's HKCU Run autostart entry on non-update uninstall): tauri-bundler 2.10.2 is Apache-2.0 OR MIT, and its license files name the Cargo-Bundle developers and the Tauri Apps Contributors; the MIT text of the Tauri Apps Contributors is that of the `tauri` crates below. `LicenseRef-NSIS-Modern-UI-2` is the license text of NSIS's Modern UI 2 (Joost Verburg's, below), whose pages both programs show. `nsis_tauri_utils.dll` is a Rust DLL built without `std` (`#![no_std]`): it contains Rust's `core` and `alloc` libraries and the `semver` crate, and links no C runtime. NSIS 3.11's source is at https://github.com/nsis-dev/nsis/tree/v311, which mirrors the NSIS project at https://nsis.sourceforge.io.
+The installer `devbox-<version>-setup.exe` and the `uninstall.exe` it writes into the install folder are built by Tauri's bundler in `@tauri-apps/cli` 2.12.2 with NSIS 3.11, using NSIS's LZMA compression, Tauri's default (Devbox sets none). Their script is generated from the bundler's NSIS templates with Devbox's own `NSIS_HOOK_POSTUNINSTALL` hook (`app/src-tauri/nsis/hooks.nsh`, removing the app's HKCU Run autostart entry on non-update uninstall): tauri-bundler 2.10.2 is Apache-2.0 OR MIT, and its license files name the Cargo-Bundle developers and the Tauri Apps Contributors; the MIT text of the Tauri Apps Contributors is that of the `tauri` crates below. `LicenseRef-NSIS-Modern-UI-2` is the license text of NSIS's Modern UI 2 (Joost Verburg's, below), whose pages both programs show. `nsis_tauri_utils.dll` is a Rust DLL built without `std` (`#![no_std]`): it contains Rust's `core` and `alloc` libraries and the `semver` crate, and links no C runtime. NSIS 3.11's source is at https://github.com/nsis-dev/nsis/tree/v311, which mirrors the NSIS project at https://nsis.sourceforge.io. The unmodified NSIS LZMA module is distributed under the Common Public License 1.0 with the special linking exception reproduced in NSIS COPYING below. The matching source, including LZMADecode.c, is available at https://github.com/nsis-dev/nsis/tree/v311/Source/7zip or in the full archive https://github.com/nsis-dev/nsis/archive/refs/tags/v311.zip.
 
 ## License texts
 
@@ -4625,7 +4625,7 @@ Packages (19):
 - `@chevrotain/types@13.2.0` (npm, Apache-2.0)
 - `@chevrotain/utils@13.2.0` (npm, Apache-2.0)
 - `chevrotain@13.2.0` (npm, Apache-2.0)
-- `dompurify@3.4.17` (npm, (MPL-2.0 OR Apache-2.0))
+- `dompurify@3.5.0` (npm, (MPL-2.0 OR Apache-2.0))
 - `encoding_rs@0.8.42` (Rust, (Apache-2.0 OR MIT) AND BSD-3-Clause)
 - `env_home@0.1.0` (Rust, MIT OR Apache-2.0)
 - `miette@7.6.0` (Rust, Apache-2.0)
@@ -5114,7 +5114,7 @@ DEALINGS IN THE SOFTWARE.
 
 Packages (1):
 
-- `cookie@0.18.2` (Rust, MIT OR Apache-2.0)
+- `cookie@0.18.3` (Rust, MIT OR Apache-2.0)
 
 ```text
 Copyright (c) 2017 Sergio Benitez
@@ -5282,7 +5282,7 @@ Packages (5):
 - `cssparser-macros@0.7.1` (Rust, MPL-2.0)
 - `cssparser@0.37.0` (Rust, MPL-2.0)
 - `cssparser@0.38.0` (Rust, MPL-2.0)
-- `dompurify@3.4.17` (npm, (MPL-2.0 OR Apache-2.0))
+- `dompurify@3.5.0` (npm, (MPL-2.0 OR Apache-2.0))
 - `dtoa-short@0.3.5` (Rust, MPL-2.0)
 
 ```text
@@ -12176,7 +12176,7 @@ DEALINGS IN THE SOFTWARE.
 
 Packages (1):
 
-- `cookie@0.18.2` (Rust, MIT OR Apache-2.0)
+- `cookie@0.18.3` (Rust, MIT OR Apache-2.0)
 
 ```text
                               Apache License
@@ -13913,7 +13913,7 @@ THE SOFTWARE.
 
 Packages (1):
 
-- `dompurify@3.4.17` (npm, (MPL-2.0 OR Apache-2.0))
+- `dompurify@3.5.0` (npm, (MPL-2.0 OR Apache-2.0))
 
 ```text
 /*! @license DOMPurify VERSION | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/VERSION/LICENSE */

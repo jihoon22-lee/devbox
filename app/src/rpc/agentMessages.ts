@@ -270,6 +270,12 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   // The daemon also refuses a name whose work folder exists, so the title names both.
   "agents.branch_exists": (d) => {
     const branch = field(d, "branch");
+    if (branch === "agent") {
+      return {
+        title: "이미 agent 브랜치가 있어 agent/ 아래에 작업 브랜치를 만들 수 없습니다.",
+        action: "저장소에서 기존 agent 브랜치 이름을 변경한 뒤 다시 시작해 주세요.",
+      };
+    }
     return {
       title:
         typeof branch === "string" && branch

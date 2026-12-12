@@ -23,14 +23,14 @@ function FolderChanges({ task, onCompose }: Props) {
   const visible = usePageVisible();
   // The task's own folder, which the daemon finds from the task, read like the status bar's Git chip.
   const status = useRpcQuery(
-    "git.status",
+    "git.overview",
     { target: { projectId: task.projectId, worktreeId: task.id } },
     { enabled: visible, staleTime: 0, refetchInterval: visible ? 15000 : false },
   );
   if (!status.isFetchedAfterMount) return null;
   if (status.error) return <Banner tone="warn">변경을 확인하지 못했습니다</Banner>;
-  if (status.data?.summary.conflicted.length) return null;
-  const count = status.data?.files.length ?? 0;
+  if (status.data?.conflicted) return null;
+  const count = status.data?.changed ?? 0;
   if (!count) return null;
   return (
     <Banner

@@ -239,3 +239,103 @@ async fn capture_completion_rechecks_synced_open_buffer_before_dispatch() {
     tasks.close();
     tasks.wait().await;
 }
+
+#[tokio::test]
+async fn new_rename_supersedes_an_unfinished_response_but_not_a_live_request() {
+    let mut relay = initialized().await;
+    capture(&mut relay, 2, &["a"]);
+    let id = request(&mut relay, 2).await;
+    assert!(!relay.capture_allowed(1));
+    let out = relay
+        .server(
+            &json!({"jsonrpc":"2.0","id":id,"result":{"changes":{"file:///owned/a.rs":[]}}})
+                .to_string(),
+            &access(),
+        )
+        .await
+        .expect("response");
+    let proof = parse(&out.clients[0].1)["result"]["proof"].clone();
+    let identity = crate::WorkspaceIdentity {
+        token: proof["token"].as_str().expect("proof token").into(),
+        root_uri: "file:///owned".into(),
+        generation: "1".into(),
+        request_id: "2".into(),
+    };
+    assert!(relay.proofs.matches(1, relay.root(), 1, &identity));
+    assert!(
+        relay.capture_allowed(1),
+        "no 30 second stall on a missing finish"
+    );
+    capture(&mut relay, 3, &["b"]);
+    assert!(!relay.proofs.matches(1, relay.root(), 1, &identity));
+    assert!(!relay.capture_allowed(1));
+}
+
+#[tokio::test]
+async fn cancel_after_rename_dispatch_completes_the_client_request_exactly_once() {
+    let mut relay = initialized().await;
+    capture(&mut relay, 2, &["a"]);
+    let id = request(&mut relay, 2).await;
+    let cancel = packet(json!({"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":2}}));
+    let out = relay
+        .client(1, cancel.clone(), &access())
+        .await
+        .expect("cancel");
+    assert_eq!(parse(&out.server[0])["params"]["id"], id);
+    assert_eq!(out.clients.len(), 1);
+    assert_eq!(parse(&out.clients[0].1)["id"], 2);
+    assert_eq!(parse(&out.clients[0].1)["error"]["code"], -32800);
+    assert!(relay.capture_allowed(1));
+    assert!(
+        relay
+            .client(1, cancel, &access())
+            .await
+            .expect("repeat")
+            .clients
+            .is_empty()
+    );
+    assert!(
+        relay
+            .server(
+                &json!({"jsonrpc":"2.0","id":id,"result":null}).to_string(),
+                &access()
+            )
+            .await
+            .expect("late")
+            .clients
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn readonly_open_followed_by_editor_open_synchronizes_with_one_did_change() {
+    let mut relay = initialized().await;
+    let open = |text: &str, lease: Option<&str>| {
+        RelayMessage {
+        json:json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///owned/a.rs","languageId":"rust","version":1,"text":text}}}).to_string(),
+        lease_id:lease.map(str::to_owned)
+    }
+    };
+    let first = relay
+        .client(1, open("old reader text", None), &access())
+        .await
+        .expect("reader");
+    assert_eq!(
+        parse(&first.server[0])["params"]["textDocument"]["text"],
+        "disk"
+    );
+    let second = relay
+        .client(2, open("unsaved draft", Some("L")), &access())
+        .await
+        .expect("editor");
+    assert_eq!(second.server.len(), 1);
+    let change = parse(&second.server[0]);
+    assert_eq!(change["method"], "textDocument/didChange");
+    assert_eq!(change["params"]["textDocument"]["version"], 2);
+    assert_eq!(
+        change["params"]["contentChanges"][0]["text"],
+        "unsaved draft"
+    );
+    assert!(relay.documents.snapshots(1).is_empty());
+    assert_eq!(relay.documents.snapshots(2).len(), 1);
+}

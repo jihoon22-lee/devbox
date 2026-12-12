@@ -3,7 +3,7 @@ import s from "./Agents.module.css";
 import { BRANCH_PREFIX, branchNameProblem, titleSlug } from "./model";
 
 const NEEDS_NAME = "제목에 영문이나 숫자가 없어 이름을 만들 수 없습니다. 브랜치 이름을 입력해 주세요.";
-const FROM_TITLE = `${BRANCH_PREFIX} 뒤에 붙는 이름입니다. 직접 고치지 않으면 제목에서 만들고, 겹치면 번호를 붙입니다.`;
+const FROM_TITLE = `${BRANCH_PREFIX} 뒤에 붙는 이름입니다. 직접 고치지 않거나 비우면 제목에서 만들고, 겹치면 번호를 붙입니다.`;
 const AS_EDITED = `${BRANCH_PREFIX} 뒤에 붙는 이름입니다. 고친 이름 그대로 만들고, 이미 있으면 만들지 않습니다.`;
 
 /**

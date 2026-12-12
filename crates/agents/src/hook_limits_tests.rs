@@ -164,7 +164,7 @@ async fn verified_codex_large_attention_preserves_identity_turn_and_near_full_hi
         .event(AgentEventParams {
             agent_id: "a".into(),
             source: HookSource::Codex,
-            launch_id: None,
+            launch_id: f.current_launch("a").await,
             payload: payload.to_string(),
             code: None,
         })

@@ -75,6 +75,15 @@ async fn root(s: &Services, target: &SourceTarget) -> R<PathBuf> {
     s.git.observe(&dir, target).await?;
     Ok(dir)
 }
+// Polls on a task folder refresh an existing watcher without creating a watcher per task.
+async fn status_root(s: &Services, target: &SourceTarget) -> R<PathBuf> {
+    if target.worktree_id.is_none() {
+        return root(s, target).await;
+    }
+    let dir = resolve(s, target).await?;
+    s.git.touch_if_watched(&dir, target).await;
+    Ok(dir)
+}
 async fn done(s: &Services, target: &SourceTarget, result: Result<(), SourceGitError>) -> R<Done> {
     result?;
     s.git.changed(target);
@@ -137,17 +146,12 @@ pub(super) fn register(router: Router<Services>) -> Router<Services> {
             }
             done(&s, &p.target, result).await
         })
+        .register::<GitOverview, _, _>(|s, _, p| async move {
+            let dir = status_root(&s, &p.target).await?;
+            map(&dir, devbox_git::source_queries::overview(&dir).await).await
+        })
         .register::<GitStatus, _, _>(|s, _, p| async move {
-            // A task folder's status is polled by its agent detail, which needs no `git.changed`;
-            // watching it would add a watcher per opened task (each kept for the idle time),
-            // while an existing watcher for that worktree still has its idle timer refreshed.
-            let dir = if p.target.worktree_id.is_some() {
-                let dir = resolve(&s, &p.target).await?;
-                s.git.touch_if_watched(&dir, &p.target).await;
-                dir
-            } else {
-                root(&s, &p.target).await?
-            };
+            let dir = status_root(&s, &p.target).await?;
             map(&dir, devbox_git::source_queries::status(&dir).await).await
         })
         .register::<GitDiff, _, _>(|s, _, p| async move {

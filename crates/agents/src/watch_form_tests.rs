@@ -387,3 +387,56 @@ fn the_real_codex_0_172_0_feedback_list_is_waiting_and_not_a_ready_prompt() {
         assert!(!shows_prompt(shown), "{name}");
     }
 }
+
+#[test]
+fn captured_codex_0_177_3_drafts_and_external_editor_block_followups() {
+    let patterns = codex_patterns();
+    let mut missed = vec![];
+    for (name, capture) in [
+        (
+            "slash",
+            include_str!("../tests/fixtures/codex-0.177.3/slash.txt"),
+        ),
+        (
+            "mention",
+            include_str!("../tests/fixtures/codex-0.177.3/mention.txt"),
+        ),
+        (
+            "editor",
+            include_str!("../tests/fixtures/codex-0.177.3/editor.txt"),
+        ),
+        (
+            "shell",
+            include_str!("../tests/fixtures/codex-0.177.3/shell.txt"),
+        ),
+        (
+            "narrow editor",
+            include_str!("../tests/fixtures/codex-0.177.3/editor-narrow.txt"),
+        ),
+    ] {
+        if !matches_waiting(&patterns, screen(capture)) {
+            missed.push(name);
+        }
+    }
+    for label in [
+        "Input disabled.",
+        "› Input disabled.",
+        "> 1. Sign in with ChatGPT",
+    ] {
+        if !matches_waiting(&patterns, label) {
+            missed.push(label);
+        }
+    }
+    assert!(missed.is_empty(), "missed: {missed:?}");
+    assert!(!matches_waiting(
+        &patterns,
+        "› fix /root or @name\n? for shortcuts"
+    ));
+    assert!(!matches_waiting(&patterns, "› /review\n1\n2\n3\n4\n5\n6"));
+    assert!(matches_waiting(
+        &builtin_patterns("antigravity"),
+        screen(include_str!(
+            "../tests/fixtures/antigravity-1.5.29/login.txt"
+        ))
+    ));
+}

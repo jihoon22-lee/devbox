@@ -117,6 +117,18 @@ async fn an_attempt_a_service_restart_replaced_is_held_while_the_service_runs() 
         .await
         .try_into()
         .expect("two attempts");
+    // Row numbers are not a durable ordering guarantee, e.g. after a database rebuild.
+    let first = old.control.nonce.clone();
+    o.f.db
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE runtime_windows_attempts SET rowid=100 WHERE nonce=?1",
+                [first],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("reorder stored attempt row numbers");
     let probes = |a: &Attempt| {
         let asked = asked.lock().expect("observations");
         asked.iter().filter(|n| **n == a.control.nonce).count()
@@ -285,4 +297,40 @@ async fn a_restarted_daemon_probes_a_held_attempt_at_once() {
     pass(&second).await;
     assert_eq!(observations.load(Ordering::SeqCst), 2);
     second.shutdown().await;
+}
+
+#[tokio::test]
+async fn stopped_launch_with_a_surviving_child_blocks_changed_copy_until_receipt() {
+    let mut o = owned().await;
+    observed(&mut o, ObservationState::NotFound);
+    holder_check(&mut o, ObservationState::Active { count: 1 });
+    let svc = service(&o);
+    let [a] = live(&o, &svc, &[("one", 1)])
+        .await
+        .try_into()
+        .expect("one committed attempt");
+    write_holder(&o, &a, &identity(&a));
+    svc.seal_windows_copy(&a.control.launch_id)
+        .await
+        .expect("seal stopped launch");
+    std::fs::write(o.copy.source.join("input.txt"), "source v2").expect("edit fixture source");
+    let restart = || svc.reserve_windows_copy(o.copy.clone(), "run-live".into(), UNIT.into());
+    assert!(matches!(
+        restart().await,
+        Err(devbox_protocol::Fail::Domain(
+            crate::RuntimeError::WindowsCopyBusy
+        ))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(o.copy.target.join("input.txt")).expect("read unchanged target"),
+        "source v1"
+    );
+    write_receipt(&o, &a, &matching(&a));
+    let next = restart().await.expect("restart after receipt");
+    assert_eq!(
+        std::fs::read_to_string(o.copy.target.join("input.txt")).expect("read refreshed target"),
+        "source v2"
+    );
+    drop(next);
+    svc.shutdown().await;
 }

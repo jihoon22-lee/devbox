@@ -19,33 +19,11 @@ const INSTRUCTION = (count: number) =>
   `작업 폴더에 커밋하지 않은 변경이 ${count}개 있습니다. 변경을 확인하고 알맞은 메시지로 모두 커밋해 주세요.`;
 const SHOWN = /커밋하지 않은 변경|변경 없음|변경을 확인하지 못했습니다/;
 const status = (count: number, conflicted: string[] = []) => ({
-  expect: {
-    state: { branch: "agent/a1", headOid: "h1", upstream: null, upstreamOid: null },
-    indexHash: "i",
-    worktreeHash: "w",
-  },
-  summary: {
-    branch: "agent/a1",
-    ahead: 0,
-    behind: 0,
-    staged: 0,
-    unstaged: count,
-    untracked: 0,
-    conflicted,
-    clean: count === 0,
-  },
-  files: Array.from({ length: count }, (_, index) => {
-    const path = `file${index}.txt`;
-    const conflict = conflicted.includes(path);
-    return {
-      path,
-      oldPath: null,
-      indexStatus: conflict ? "U" : ".",
-      worktreeStatus: conflict ? "U" : "M",
-      conflicted: conflict,
-    };
-  }),
-  warnings: [],
+  branch: "agent/a1",
+  ahead: 0,
+  behind: 0,
+  changed: count,
+  conflicted: conflicted.length > 0,
 });
 /** The task's rebase status, which the notice waits for: here no rebase owns the folder. */
 async function answerRebase(wire: ProjectWire, owned = false) {
@@ -121,10 +99,10 @@ const delivered = () => act(() => new Promise<void>((resolve) => setTimeout(reso
 
 test("shows_task_worktree_changes_and_prepares_commit_instruction_without_sending", async () => {
   const { wire, box } = await showDetail("idle");
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
   // The task's own folder, as conflict resolution reads it: the daemon finds the folder from the task.
-  expect(wire.request("git.status").params).toEqual({ target: { projectId: "a", worktreeId: "a1" } });
-  await act(async () => wire.reply("git.status", status(2)));
+  expect(wire.request("git.overview").params).toEqual({ target: { projectId: "a", worktreeId: "a1" } });
+  await act(async () => wire.reply("git.overview", status(2)));
   const notice = await noticeOf(NOTICE(2));
   await userEvent.click(within(notice).getByRole("button", { name: "커밋 지시 작성" }));
   expect(box).toHaveValue(INSTRUCTION(2));
@@ -138,10 +116,10 @@ test("shows_task_worktree_changes_and_prepares_commit_instruction_without_sendin
 
 test("status를 읽지 못하면 '변경 없음'으로 보이지 않는다", async () => {
   const { wire } = await renderActions(task("a1", "idle"));
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
   // Still reading: neither a count nor a clean folder.
   expect(screen.queryByText(SHOWN)).toBeNull();
-  await act(async () => wire.fail("git.status"));
+  await act(async () => wire.fail("git.overview"));
   const notice = await noticeOf("변경을 확인하지 못했습니다");
   expect(within(notice).queryByRole("button")).toBeNull();
   expect(screen.queryByText(/커밋하지 않은 변경|변경 없음/)).toBeNull();
@@ -152,8 +130,8 @@ test("[커밋 지시 작성] adds the instruction after the draft, and not again
   useDrafts.getState().set("a1", "먼저 테스트를 돌려 주세요");
   const onInstruct = vi.fn();
   const { wire } = await renderActions(task("a1", "idle"), onInstruct);
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(1));
-  await act(async () => wire.reply("git.status", status(2)));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
+  await act(async () => wire.reply("git.overview", status(2)));
   const write = await screen.findByRole("button", { name: "커밋 지시 작성" });
   await userEvent.click(write);
   await userEvent.click(write);
@@ -172,8 +150,8 @@ test.each(["waiting", "idle", "review", "failed"] as const)(
   "an open task in the %s state names its uncommitted changes",
   async (state) => {
     const { wire } = await renderActions(task("a1", state));
-    await waitFor(() => expect(wire.requests("git.status")).toHaveLength(1));
-    await act(async () => wire.reply("git.status", status(1)));
+    await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
+    await act(async () => wire.reply("git.overview", status(1)));
     expect(await noticeOf(NOTICE(1))).toBeInTheDocument();
   },
 );
@@ -188,14 +166,14 @@ test.each([
   // The project's settings are read in the same pass as the folder would be.
   if (item.state !== "closed") await waitFor(() => expect(wire.requests("projects.config")).toHaveLength(1));
   await act(async () => {});
-  expect(wire.requests("git.status")).toHaveLength(0);
+  expect(wire.requests("git.overview")).toHaveLength(0);
   expect(screen.queryByText(SHOWN)).toBeNull();
 });
 
 test("a clean folder shows nothing", async () => {
   const { wire } = await renderActions(task("a1", "idle"));
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(1));
-  await act(async () => wire.reply("git.status", status(0)));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
+  await act(async () => wire.reply("git.overview", status(0)));
   await delivered();
   expect(screen.queryByText(SHOWN)).toBeNull();
   expect(screen.queryByRole("button", { name: "커밋 지시 작성" })).toBeNull();
@@ -207,15 +185,15 @@ test("the folder is read only once the rebase status shows that no rebase owns i
   // The project's settings are read in the same pass: a read of the folder would be here by now.
   await waitFor(() => expect(wire.requests("projects.config")).toHaveLength(1));
   await act(async () => {});
-  expect(wire.requests("git.status")).toHaveLength(0);
+  expect(wire.requests("git.overview")).toHaveLength(0);
   await act(async () => wire.reply("agents.rebase_status", { owned: false, files: [] }));
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
 });
 
 test("an owned rebase shows neither the notice nor its button", async () => {
   const { wire } = await renderActions(task("a1", "idle"));
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(1));
-  await act(async () => wire.reply("git.status", status(2)));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
+  await act(async () => wire.reply("git.overview", status(2)));
   expect(await noticeOf(NOTICE(2))).toBeInTheDocument();
   // [기준 반영] stops on a conflict: the rebase owns the folder until it continues or is undone,
   // and the conflict banner says what to do.
@@ -229,62 +207,62 @@ test("an owned rebase shows neither the notice nor its button", async () => {
   expect(await screen.findByText(/충돌 파일 1개/)).toBeInTheDocument();
   expect(screen.queryByText(SHOWN)).toBeNull();
   expect(screen.queryByRole("button", { name: "커밋 지시 작성" })).toBeNull();
-  expect(wire.requests("git.status")).toHaveLength(1);
+  expect(wire.requests("git.overview")).toHaveLength(1);
 });
 
 test("a folder stopped on conflicted files offers nothing to commit", async () => {
   const item = task("a1", "idle");
   const { wire, rerender } = await renderActions(item);
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
   // The agent's own merge or rebase stopped on a conflict: finishing it comes first.
-  await act(async () => wire.reply("git.status", status(2, ["file0.txt"])));
+  await act(async () => wire.reply("git.overview", status(2, ["file0.txt"])));
   await delivered();
   expect(screen.queryByText(SHOWN)).toBeNull();
   expect(screen.queryByRole("button", { name: "커밋 지시 작성" })).toBeNull();
   // Once the conflict is gone, the next read names the changes.
   rerender({ ...item, activitySeq: 1 });
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(2));
-  await act(async () => wire.reply("git.status", status(1)));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(2));
+  await act(async () => wire.reply("git.overview", status(1)));
   expect(await noticeOf(NOTICE(1))).toBeInTheDocument();
 });
 
 test("a turn that ends reads the folder again and shows no earlier count meanwhile", async () => {
   const item = task("a1", "idle");
   const { wire, rerender } = await renderActions(item);
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(1));
-  await act(async () => wire.reply("git.status", status(2)));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
+  await act(async () => wire.reply("git.overview", status(2)));
   expect(await noticeOf(NOTICE(2))).toBeInTheDocument();
   // Mid-turn changes are normal: nothing is read or shown.
   rerender({ ...item, state: "running", activitySeq: 1 });
   expect(screen.queryByText(SHOWN)).toBeNull();
   await act(async () => {});
-  expect(wire.requests("git.status")).toHaveLength(1);
+  expect(wire.requests("git.overview")).toHaveLength(1);
   // The count from before the turn is no longer known to be true.
   rerender({ ...item, state: "idle", activitySeq: 2 });
   expect(screen.queryByText(SHOWN)).toBeNull();
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(2));
-  await act(async () => wire.reply("git.status", status(0)));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(2));
+  await act(async () => wire.reply("git.overview", status(0)));
   await delivered();
   expect(screen.queryByText(SHOWN)).toBeNull();
   // A task that changes without leaving the state reads again too, once.
   rerender({ ...item, state: "idle", activitySeq: 3 });
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(3));
-  await act(async () => wire.reply("git.status", status(1)));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(3));
+  await act(async () => wire.reply("git.overview", status(1)));
   expect(await noticeOf(NOTICE(1))).toBeInTheDocument();
-  expect(wire.requests("git.status")).toHaveLength(3);
+  expect(wire.requests("git.overview")).toHaveLength(3);
 });
 
 test("an answer to a read started before the task changed is not shown", async () => {
   const item = task("a1", "idle");
   const { wire, rerender } = await renderActions(item);
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(1));
-  const old = wire.request("git.status").id;
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
+  const old = wire.request("git.overview").id;
   rerender({ ...item, state: "waiting", activitySeq: 1 });
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(2));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(2));
   await act(async () => wire.deliver({ type: "response", id: old, result: status(3) }));
   await delivered();
   expect(screen.queryByText(SHOWN)).toBeNull();
-  await act(async () => wire.reply("git.status", status(2)));
+  await act(async () => wire.reply("git.overview", status(2)));
   expect(await noticeOf(NOTICE(2))).toBeInTheDocument();
   expect(screen.queryByText(NOTICE(3))).toBeNull();
 });
@@ -294,17 +272,17 @@ test("the folder is read again every 15 seconds while the page is visible, and n
   let visible = true;
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => (visible ? "visible" : "hidden"));
   const { wire } = await renderActions(task("a1", "idle"));
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(1));
-  await act(async () => wire.reply("git.status", status(1)));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
+  await act(async () => wire.reply("git.overview", status(1)));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(14_900);
   });
-  expect(wire.requests("git.status")).toHaveLength(1);
+  expect(wire.requests("git.overview")).toHaveLength(1);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(200);
   });
-  expect(wire.requests("git.status")).toHaveLength(2);
-  await act(async () => wire.reply("git.status", status(1)));
+  expect(wire.requests("git.overview")).toHaveLength(2);
+  await act(async () => wire.reply("git.overview", status(1)));
   await act(async () => {
     visible = false;
     fireEvent(document, new Event("visibilitychange"));
@@ -312,5 +290,5 @@ test("the folder is read again every 15 seconds while the page is visible, and n
   await act(async () => {
     await vi.advanceTimersByTimeAsync(30_000);
   });
-  expect(wire.requests("git.status")).toHaveLength(2);
+  expect(wire.requests("git.overview")).toHaveLength(2);
 });

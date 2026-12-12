@@ -2,56 +2,75 @@ use crate::{
     GitError,
     model::*,
     remote::failure,
-    run::{git, output},
+    run::{git, git_hash, hash_reader, output},
 };
+use sha2::Digest;
 use std::path::Path;
 pub async fn expect(dir: &Path) -> Result<SourceExpect, GitError> {
     let (state, stage, diff, untracked) = tokio::try_join!(
         crate::remote::state(dir),
-        git(dir, &["ls-files", "--stage", "-z"]),
-        git(
+        git_hash(dir, &["ls-files", "--stage", "-z"]),
+        git_hash(
             dir,
             &["diff", "--no-ext-diff", "--no-textconv", "--binary", "--"],
         ),
         git(dir, &["ls-files", "--others", "--exclude-standard", "-z"]),
     )?;
-    let index_hash = crate::hunks::digest(stage.as_bytes());
-    let mut work = diff.into_bytes();
-    work.extend(untracked.as_bytes());
+    let index_hash = format!("{:x}", stage.finalize());
+    let mut work = diff;
+    work.update(untracked.as_bytes());
     for path in untracked.split_terminator('\0') {
         crate::hunks::safe_path(dir, path).await?;
         let meta = tokio::fs::symlink_metadata(dir.join(path))
             .await
             .map_err(|_| GitError::Internal)?;
-        if meta.len() > crate::run::MAX_OUTPUT as u64 {
-            return Err(GitError::LimitExceeded);
-        }
         if meta.is_symlink() {
-            work.extend(
-                tokio::fs::read_link(dir.join(path))
-                    .await
-                    .map_err(|_| GitError::Internal)?
-                    .as_os_str()
-                    .as_encoded_bytes(),
-            );
+            let target = tokio::fs::read_link(dir.join(path))
+                .await
+                .map_err(|_| GitError::Internal)?;
+            let target = target.as_os_str().as_encoded_bytes();
+            work.update(b"link");
+            work.update((target.len() as u64).to_le_bytes());
+            work.update(target);
         } else {
-            work.extend(
-                crate::hunks::digest(
-                    &tokio::fs::read(dir.join(path))
-                        .await
-                        .map_err(|_| GitError::Internal)?,
-                )
-                .as_bytes(),
-            );
+            work.update(b"file");
+            work.update(hash_reader(open_regular(dir, path).await?).await?);
         }
     }
-    let worktree_hash = crate::hunks::digest(&work);
+    let worktree_hash = format!("{:x}", work.finalize());
     Ok(SourceExpect {
         state,
         index_hash,
         worktree_hash,
     })
 }
+// Do not follow a replacement symlink or wait for a FIFO after the path check.
+#[cfg(target_os = "linux")]
+async fn open_regular(dir: &Path, path: &str) -> Result<tokio::fs::File, GitError> {
+    use rustix::fs::{Mode, OFlags, openat};
+    let parent =
+        crate::conflict_disk::Pinned::open(dir, path).map_err(|_| GitError::InvalidInput)?;
+    let fd = openat(
+        &parent.parent,
+        &parent.name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| GitError::InvalidInput)?;
+    let file = std::fs::File::from(fd);
+    if !file.metadata().map_err(|_| GitError::Internal)?.is_file() {
+        return Err(GitError::InvalidInput);
+    }
+    Ok(tokio::fs::File::from_std(file))
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn open_regular(dir: &Path, path: &str) -> Result<tokio::fs::File, GitError> {
+    tokio::fs::File::open(dir.join(path))
+        .await
+        .map_err(|_| GitError::Internal)
+}
+
 pub async fn guard(dir: &Path, expected: &SourceExpect) -> Result<(), SourceGitError> {
     let current = expect(dir).await.map_err(failure)?;
     if &current != expected {

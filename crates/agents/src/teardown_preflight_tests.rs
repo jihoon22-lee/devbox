@@ -20,14 +20,15 @@ fn teardown_lists_preflight_runner_and_entire_cleanup_selection() {
         "teardown-runner-nul-fails",
     ]);
 }
-/// What a discard's own teardown writes into the work folder goes with the folder: a lock file
-/// made and removed again, a tracked edit or a new file.
+/// A temporary lock can come and go. Persistent writes during teardown cannot be
+/// distinguished from concurrent user edits and require confirmation again.
 #[test]
-fn discard_drops_what_its_own_teardown_wrote() {
+fn discard_preserves_changes_made_during_teardown() {
     cases(&[
         "teardown-discard-scratch",
         "teardown-discard-edited",
         "teardown-discard-wrote",
+        "teardown-discard-command-error",
     ]);
 }
 /// A change made after the user confirmed the discard and before its teardown runs (here, while
@@ -67,7 +68,9 @@ pub(super) async fn case(mode: &str) {
         "printf first > {}",
         crate::plan::sh_quote(first.to_str().expect("owned sentinel"))
     );
-    let command = if mode.ends_with("nul-fails") {
+    let command = if mode.ends_with("command-error") {
+        "exit 7".into()
+    } else if mode.ends_with("nul-fails") {
         "true\0bad".into()
     } else if [
         "scratch",
@@ -239,9 +242,13 @@ pub(super) async fn case(mode: &str) {
         .await
         .expect("owned terminal");
     let terminal_id = terminal.id.clone();
+    let live = mode.ends_with("command-error");
     f.svc
         .update(&task.id, move |t| {
             t.terminal_id = Some(terminal_id);
+            if live {
+                t.state = AgentState::Running;
+            }
             true
         })
         .await
@@ -334,7 +341,29 @@ pub(super) async fn case(mode: &str) {
             .await
             .map(|_| ())
     };
-    if mode.starts_with("teardown-discard-late-") || mode.ends_with("moved") {
+    if live {
+        assert!(
+            matches!(
+                result,
+                Err(Fail::Domain(AgentsError::TeardownFailed {
+                    index: 2,
+                    exit_code: Some(7)
+                }))
+            ),
+            "{result:?}"
+        );
+        let retained = f.svc.get(&task.id).await.expect("retained task");
+        assert!(retained.tool_exited);
+        assert_eq!(retained.state, AgentState::Review);
+        assert!(first.exists() && wt.exists());
+        assert_eq!(reservation(&f, &task).await, Resources::Owned);
+        return;
+    }
+    if mode.starts_with("teardown-discard-late-")
+        || mode.ends_with("moved")
+        || mode.ends_with("edited")
+        || mode.ends_with("wrote")
+    {
         assert!(
             matches!(result, Err(Fail::Domain(AgentsError::StateChanged { .. }))),
             "{result:?}"
@@ -349,6 +378,40 @@ pub(super) async fn case(mode: &str) {
             assert!(!first.exists() && !second.exists());
         } else {
             assert!(first.exists() && second.exists());
+        }
+        if mode.ends_with("edited") {
+            assert_eq!(
+                fs::read(wt.join("tracked")).expect("preserved edit"),
+                b"edited"
+            );
+        }
+        if mode.ends_with("wrote") {
+            assert_eq!(
+                fs::read(wt.join("teardown.log")).expect("preserved file"),
+                b"x"
+            );
+        }
+        if mode.ends_with("wrote") || mode.ends_with("edited") {
+            fs::remove_file(&second).expect("reset command marker");
+            let check = f
+                .svc
+                .discard_check(&task.id)
+                .await
+                .expect("fresh confirmation");
+            f.svc
+                .discard(DiscardAgent {
+                    id: task.id.clone(),
+                    expect: ReviewExpect {
+                        head_oid: check.head_oid,
+                        base_oid: None,
+                        unmerged_commits: Some(check.unmerged_commits),
+                        discard_fingerprint: check.fingerprint,
+                    },
+                })
+                .await
+                .expect("a second confirmation discards the retained change");
+            assert!(!second.exists(), "successful teardown must not be repeated");
+            assert!(!wt.exists());
         }
         if mode.ends_with("late-dirty") {
             assert_eq!(
