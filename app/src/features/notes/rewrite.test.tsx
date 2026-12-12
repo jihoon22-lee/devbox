@@ -122,9 +122,14 @@ test("another window's lease gets no reply from this window", async () => {
 test("a save that ends in a conflict answers not applied and never overwrites the disk", async () => {
   await dirtyJournaled("see [[a]] draft");
   daemon.write(key, "changed outside");
-  act(() => daemon.emit("notes.rewrite_request", request()));
+  const rewrite = request();
+  act(() => daemon.emit("notes.rewrite_request", rewrite));
   await advance(0);
   expect(doc()?.state).toBe("Conflict");
+  // A lost reply and replay after the failed save must not turn it into
+  // a definitive pre-edit refusal.
+  act(() => daemon.emit("notes.rewrite_request", rewrite));
+  await advance(0);
   expect(disk()).toBe("changed outside");
   expect(replies()).toEqual([{ opId: "op1", key, applied: false }]);
 });

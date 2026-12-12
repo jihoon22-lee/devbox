@@ -5,6 +5,7 @@ import { type DocumentsClient, useDocuments } from "../documents/store";
 
 /** The daemon waits 30 s; answer well before it gives up. */
 const REPLY_WITHIN_MS = 20_000;
+const DAEMON_REPLY_WAIT_MS = 30_000;
 
 /**
  * Applies UTF-16 `edits` (JS string offsets are UTF-16 already) from the end so earlier offsets
@@ -88,16 +89,22 @@ export async function handleRewrite(client: DocumentsClient, request: RewriteReq
 
 /** Subscribes this window to rewrite requests; returns the unsubscribe function. */
 export function listenRewrites(client: DocumentsClient): () => void {
-  // Ignore duplicate deliveries during save. They would see a changed seq
-  // and incorrectly signal that the original request never touched the buffer.
-  const pending = new Set<string>();
+  // A replay during save or after a lost reply would see the changed seq and
+  // incorrectly claim that the buffer was never touched. Keep only identifiers
+  // for the daemon's reply window, never the edits or their potentially secret text.
+  const seen = new Map<string, number>();
   return client.subscribe(
     "notes.rewrite_request",
     (_rev, request) => {
+      const now = performance.now();
+      for (const [previous, expiry] of seen) {
+        if (expiry > now) break;
+        seen.delete(previous);
+      }
       const id = JSON.stringify([request.opId, request.leaseId, keyId(request.key)]);
-      if (pending.has(id)) return;
-      pending.add(id);
-      void handleRewrite(client, request).finally(() => pending.delete(id));
+      if (seen.has(id)) return;
+      seen.set(id, now + DAEMON_REPLY_WAIT_MS);
+      void handleRewrite(client, request);
     },
     () => {},
   );
