@@ -27,6 +27,19 @@ async function box(locator: Locator): Promise<Box> {
   if (!found) throw new Error("no box");
   return found;
 }
+/** Opening a popup hides its trigger from role queries. Read both current rectangles in the
+ * same frame via aria-controls, since content may reflow while Playwright waits to click. */
+async function popupBoxes(popup: Locator) {
+  return popup.evaluate((content) => {
+    const trigger = document.querySelector(`button[aria-controls="${CSS.escape(content.id)}"]`);
+    if (!trigger) throw new Error("No trigger for open popup");
+    const rect = (element: Element): Box => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x, y, width, height };
+    };
+    return { trigger: rect(trigger), content: rect(content) };
+  });
+}
 /** Window pixels, which zoom scales: positions compare as they look. */
 function expectInside(content: Box, label: string) {
   expect(content.x, `${label}: left edge`).toBeGreaterThanOrEqual(-0.5);
@@ -59,16 +72,14 @@ test("poppers-open-at-their-trigger-and-selects-keep-one-line-at-each-ui-scale",
   for (const scale of [1, 1.25, 1.5]) {
     await test.step(`UI scale ${scale * 100}%`, async () => {
       await showScale(page, at(`/agents?id=${taskId}`, stack.gatewayUrl), scale);
-      // Menu.tsx aligns the menu's end with its trigger's. Triggers are measured first: an open menu or
-      // list hides the rest of the page from role queries.
+      // Menu.tsx aligns the menu's end with its trigger's.
       const more = page
         .getByRole("article", { name: "에이전트 작업 상세" })
         .getByRole("button", { name: "더 보기", exact: true });
-      const trigger = await box(more);
       await more.click();
       const menu = page.getByRole("menu");
       await expect(menu).toBeVisible();
-      const content = await box(menu);
+      const { trigger, content } = await popupBoxes(menu);
       expectBeside(content, trigger, "[더 보기] menu");
       const end = content.x + content.width - (trigger.x + trigger.width);
       expect(Math.abs(end), "[더 보기] menu end edge").toBeLessThanOrEqual(1);
@@ -111,15 +122,15 @@ test("poppers-open-at-their-trigger-and-selects-keep-one-line-at-each-ui-scale",
       const list = page.getByRole("listbox");
       await project.press("Enter");
       await expect(list).toBeVisible();
-      expectBeside(await box(list), field, "[프로젝트] list");
+      const projectList = await popupBoxes(list);
+      expectBeside(projectList.content, projectList.trigger, "[프로젝트] list");
       await page.keyboard.press("Escape");
       await expect(list).toBeHidden();
       // Short options: the list starts at the trigger's start edge and takes the trigger's width.
       const tool = dialog.getByRole("combobox", { name: "도구", exact: true });
-      const toolField = await box(tool);
       await tool.press("Enter");
       await expect(list).toBeVisible();
-      const toolList = await box(list);
+      const { trigger: toolField, content: toolList } = await popupBoxes(list);
       expectBeside(toolList, toolField, "[도구] list");
       expect(Math.abs(toolList.x - toolField.x), "[도구] list start edge").toBeLessThanOrEqual(1);
       expect(Math.abs(toolList.width - toolField.width), "[도구] list width").toBeLessThanOrEqual(1);
