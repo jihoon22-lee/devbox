@@ -15,9 +15,14 @@ const DELIVERY: Record<Delivery, string> = {
   notSent: "보내지 않음",
 };
 
+// A daemon interruption can leave a pending receipt on a task closed before recovery.
+function deliveryLabel(delivery: Delivery, closed: boolean) {
+  return DELIVERY[closed && delivery === "pending" ? "unknown" : delivery];
+}
+
 /** A first instruction's delivery, with why it was not sent where the task's own record does not show it. */
-function firstDelivery(first: NonNullable<AgentTask["firstInstruction"]>) {
-  const label = DELIVERY[first.delivery];
+function firstDelivery(first: NonNullable<AgentTask["firstInstruction"]>, closed: boolean) {
+  const label = deliveryLabel(first.delivery, closed);
   return first.reason === "unobserved"
     ? `${label}: Devbox가 꺼져 있던 동안의 입력을 알 수 없어 보내지 않았습니다. 필요하면 직접 보내세요.`
     : label;
@@ -82,7 +87,7 @@ export const InstructionsTab = memo(function InstructionsTab({ task }: { task: A
           label="처음 지시"
           atMs={task.createdMs}
           text={task.prompt}
-          delivery={task.firstInstruction && firstDelivery(task.firstInstruction)}
+          delivery={task.firstInstruction && firstDelivery(task.firstInstruction, task.state === "closed")}
           empty="지시문 없이 시작했습니다."
         />
         {followUps.map(({ followUp, index }) => (
@@ -91,7 +96,7 @@ export const InstructionsTab = memo(function InstructionsTab({ task }: { task: A
             label="이어서 보낸 지시"
             atMs={followUp.atMs}
             text={followUp.text}
-            delivery={DELIVERY[followUp.delivery ?? "unknown"]}
+            delivery={deliveryLabel(followUp.delivery ?? "unknown", task.state === "closed")}
           />
         ))}
       </ol>

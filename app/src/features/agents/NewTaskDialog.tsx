@@ -37,13 +37,6 @@ function NewTaskForm({ open, onOpenChange, onCreated }: Props) {
   // Read once: from here on the form is the user's.
   const [draft] = useState(() => useAgentsUi.getState().draft);
   const [projectId, setProjectId] = useState(draft?.projectId ?? current ?? "");
-  // A draft's project that was removed since gives way to the usual default, once, as soon as the list is known.
-  // A project removed after that is never replaced: the form asks for one, as for any project removed meanwhile.
-  const [draftChecked, setDraftChecked] = useState(!draft?.projectId);
-  if (!draftChecked && projects.data) {
-    setDraftChecked(true);
-    if (!projects.data.items.some((p) => p.id === projectId)) setProjectId(current ?? "");
-  }
   // The tool picked in this dialog; until then the project's last tool is the default.
   const [picked, setPicked] = useState<string | null>(null);
   const [title, setTitle] = useState(draft?.title ?? ""),
@@ -70,7 +63,12 @@ function NewTaskForm({ open, onOpenChange, onCreated }: Props) {
   }, []);
   const qc = useQueryClient();
   const inFlight = useRef(false);
-  const validTitle = title.trim().length > 0 && [...title.trim()].length <= 120 && !/[\x00-\x1f\x7f]/.test(title);
+  const titleProblem = /[\x00-\x1f\x7f-\x9f]/.test(title)
+    ? "제목에 제어 문자가 있습니다. 제목을 지우고 다시 입력해 주세요."
+    : [...title.trim()].length > 120
+      ? "제목을 120자 이내로 줄여 주세요."
+      : null;
+  const validTitle = title.trim().length > 0 && !titleProblem;
   // devbox keeps Antigravity's connection beside the work folder, so its tasks always have one.
   const needsFolder = profile?.hooks === "antigravity";
   const useFolder = worktree || needsFolder;
@@ -178,7 +176,19 @@ function NewTaskForm({ open, onOpenChange, onCreated }: Props) {
         >
           <div className={s.field}>
             <label htmlFor={`${uid}-title`}>제목</label>
-            <input id={`${uid}-title`} value={title} onChange={(event) => setTitle(event.target.value)} required />
+            <input
+              id={`${uid}-title`}
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              aria-invalid={titleProblem ? true : undefined}
+              aria-describedby={titleProblem ? `${uid}-title-problem` : undefined}
+              required
+            />
+            {titleProblem && (
+              <p id={`${uid}-title-problem`} className={s.problem}>
+                {titleProblem}
+              </p>
+            )}
           </div>
           <div className={s.pair}>
             <div className={s.field}>
@@ -206,6 +216,9 @@ function NewTaskForm({ open, onOpenChange, onCreated }: Props) {
               />
             </div>
           </div>
+          {draft?.projectId && projects.data && !project && projectId === draft.projectId && (
+            <p role="status">초안의 프로젝트가 목록에 없습니다.</p>
+          )}
           {noProjects && (
             <>
               <p>에이전트 작업을 만들 프로젝트를 등록해 주세요.</p>

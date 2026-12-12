@@ -97,9 +97,16 @@ impl AgentsService {
                 other => git_failure(other),
             })?;
         // A branch `agent/a/b` takes `a` as well: Git cannot make `agent/a` while `agent/a/…` exists.
-        let mut taken: HashSet<String> = devbox_git::branches(Path::new(&project.path))
+        let branches = devbox_git::branches(Path::new(&project.path))
             .await
-            .map_err(git_failure)?
+            .map_err(git_failure)?;
+        if p.worktree && branches.iter().any(|branch| branch == "agent") {
+            return Err(AgentsError::BranchExists {
+                branch: "agent".into(),
+            }
+            .into());
+        }
+        let mut taken: HashSet<String> = branches
             .into_iter()
             .filter_map(|b| {
                 b.strip_prefix("agent/")?

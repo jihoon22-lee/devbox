@@ -166,7 +166,7 @@ test("instruction_history_shows_closed_task_and_delivery_states_without_sending"
   const [first, delivered, pending, unknown] = within(panel).getAllByRole("listitem");
   expect(first).toHaveTextContent("처음 할 일");
   expect(within(delivered!).getByText("전달됨")).toBeInTheDocument();
-  expect(within(pending!).getByText("보내는 중")).toBeInTheDocument();
+  expect(within(pending!).getByText("전달 확인 안 됨")).toBeInTheDocument();
   expect(within(unknown!).getByText("전달 확인 안 됨")).toBeInTheDocument();
   for (const row of [first, delivered, pending, unknown])
     await user.click(within(row!).getByRole("button", { name: "복사" }));
