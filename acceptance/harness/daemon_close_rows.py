@@ -235,30 +235,35 @@ class CloseRows:
                 previous, deadline = None, self.clock.monotonic() + SHELL_ECHO
                 while True:
                     lines = self.pane.capture(tid)
-                    if shell_ready(previous, lines) or self.clock.monotonic() >= deadline:
+                    ready = self.clock.monotonic() < deadline and shell_ready(previous, lines)
+                    if ready or self.clock.monotonic() >= deadline:
                         break
                     previous = lines
                     self.clock.sleep(0.2)
-                self.pane.type_text(tid, command, cl3_folder=tree)
-                echoed, deadline = False, self.clock.monotonic() + SHELL_ECHO
-                while True:
-                    self.pane.capture(tid)
-                    echoed = self.pane.enter_allowed(tid, 'command')
-                    if echoed or self.clock.monotonic() >= deadline:
-                        break
-                    self.clock.sleep(0.2)
-                if echoed:
-                    self.pane.key(tid, 'Enter', 'command')
-                    deadline = self.clock.monotonic() + 30
-                    while (self.worktree_listed(project, tree) or Path(tree).exists()) and self.clock.monotonic() < deadline:
-                        self.clock.sleep(0.5)
-                row['shell'] = {'before': before, 'typed': True, 'echoed': echoed, 'listedAfter': self.worktree_listed(project, tree),
-                                'folderExists': Path(tree).exists()}
-                if not echoed:
-                    row['shell']['why'] = 'the shell did not show the typed command as its last line; no Enter was sent'
+                if not ready:
+                    row['shell'] = {'before': before, 'typed': False, 'why': 'the shell did not settle before the deadline'}
+                else:
+                    self.pane.type_text(tid, command, cl3_folder=tree)
+                    echoed, deadline = False, self.clock.monotonic() + SHELL_ECHO
+                    while True:
+                        self.pane.capture(tid)
+                        echoed = self.pane.enter_allowed(tid, 'command')
+                        if echoed or self.clock.monotonic() >= deadline:
+                            break
+                        self.clock.sleep(0.2)
+                    if echoed:
+                        self.pane.key(tid, 'Enter', 'command')
+                        deadline = self.clock.monotonic() + 30
+                        while (self.worktree_listed(project, tree) or Path(tree).exists()) and self.clock.monotonic() < deadline:
+                            self.clock.sleep(0.5)
+                    row['shell'] = {'before': before, 'typed': True, 'echoed': echoed, 'listedAfter': self.worktree_listed(project, tree),
+                                    'folderExists': Path(tree).exists()}
+                    if not echoed:
+                        row['shell']['why'] = 'the shell did not show the typed command as its last line; no Enter was sent'
             finally:
                 self.rpc('terminal.close', {'id': tid})
-        parts['b'] = all(before.values()) and row['shell'].get('listedAfter') is False and row['shell'].get('folderExists') is False
+        parts['b'] = (all(before.values()) and row['shell'].get('echoed') is True
+                      and row['shell'].get('listedAfter') is False and row['shell'].get('folderExists') is False)
         parts['c'] = True  # verified before the merge
         row['parts'] = parts
         if not all(parts.values()):

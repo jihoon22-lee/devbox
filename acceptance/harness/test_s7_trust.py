@@ -256,6 +256,21 @@ class FixR2ClRows(unittest.TestCase):
                 self.assertFalse(row['parts']['c'])
                 self.assertTrue({'terminal.create', 'agents.merge', 'agents.cleanup'}.isdisjoint(m for m, _ in daemon.calls))
 
+    def test_cl3_never_types_on_blank_or_unstable_shell_and_closes_the_terminal(self):
+        for blank in (True, False):
+            with self.subTest(blank=blank):
+                writes, captures = [], []
+                def capture(tid):
+                    captures.append(tid)
+                    return [] if blank else [str(len(captures))]
+                pane = Fake(begin=lambda _: None, capture=capture, enter_allowed=lambda *a: False,
+                            type_text=lambda *a, **k: writes.append('text'), key=lambda *a, **k: writes.append('key'))
+                daemon, row, _ = self.run_rows('cl3', pane=pane)
+                self.assertEqual(writes, [])
+                self.assertEqual([m for m, _ in daemon.calls].count('terminal.close'), 1)
+                self.assertFalse(row['shell']['typed'])
+                self.assertEqual(row['status'], 'FAIL')
+
     def test_cl3_keeps_its_folder_for_the_refusal(self):
         typed = []
         holder = {}
@@ -265,7 +280,7 @@ class FixR2ClRows(unittest.TestCase):
             holder['daemon'].registered.discard(holder['tree'])
             shutil.rmtree(holder['tree'])
         pane = Fake(begin=lambda case: typed.append(case), type_text=lambda tid, text, cl3_folder=None: typed.append(text), key=enter,
-                    capture=lambda tid, tool=None: [], enter_allowed=lambda tid, rule: rule == 'command')
+                    capture=lambda tid, tool=None: ['fixture $ '], enter_allowed=lambda tid, rule: rule == 'command')
         original = FakeClose.agents_create
 
         def create(self, params):

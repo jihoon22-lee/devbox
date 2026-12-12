@@ -236,7 +236,7 @@ class V101Keys(unittest.TestCase):
     def test_cl3_without_the_echo_presses_no_enter(self):
         typed = []
         pane = Fake(begin=lambda case: None, type_text=lambda tid, text, cl3_folder=None: typed.append(text), key=lambda *a, **k: typed.append('key'),
-                    capture=lambda tid, tool=None: [], enter_allowed=lambda tid, rule: False)
+                    capture=lambda tid, tool=None: ['u@h:~/p$ '], enter_allowed=lambda tid, rule: False)
         helper = test_s7_trust.FixR2ClRows('test_cl3_keeps_its_folder_for_the_refusal')
         try:
             daemon, row, root = helper.run_rows('cl3', pane=pane)
