@@ -21,9 +21,24 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
     title: "삭제하려던 실행 정의가 바뀌었습니다.",
     action: "목록에서 현재 정의를 확인한 뒤 다시 시도해 주세요.",
   },
-  "runtime.def_invalid": {
-    title: "실행 정의가 올바르지 않습니다.",
-    action: "명령과 의존 관계, 예약 시각을 확인해 주세요.",
+  "runtime.def_invalid": (detail) => {
+    switch (field(detail, "reason")) {
+      case "invalid Windows ports_hint":
+        return {
+          title: "Windows 서비스의 준비 상태를 확인할 포트 목록이 올바르지 않습니다.",
+          action: "portsHint에 1부터 65535 사이의 서로 다른 포트를 최대 64개까지 지정해 주세요.",
+        };
+      case "config.local.toml windows.root is required":
+        return {
+          title: "Windows 실행 폴더가 설정되지 않았습니다.",
+          action: "config.local.toml의 [windows]에 root를 지정하고 설정 → 앱 진단 → [다시 설정]을 눌러 주세요.",
+        };
+      default:
+        return {
+          title: "실행 정의가 올바르지 않습니다.",
+          action: "명령과 의존 관계, 예약 시각을 확인해 주세요.",
+        };
+    }
   },
   "runtime.project_not_found": {
     title: "실행 정의의 프로젝트를 찾을 수 없습니다.",
