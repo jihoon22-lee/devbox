@@ -195,3 +195,28 @@ class Release(unittest.TestCase):
             result = subprocess.run(['/bin/bash', '-eo', 'pipefail', '-c', command + '\ntouch built'], cwd=root, env={'PATH':str(root)}, capture_output=True)
             self.assertEqual(result.returncode, 42)
             self.assertFalse((root / 'built').exists())
+
+    def test_linux_packaging_preserves_symbols_and_keeps_line_tables_with_the_build(self):
+        workflow = (ROOT / '.github/workflows/windows.yml').read_text()
+        split = 'bash scripts/package-linux.sh "$target/x86_64-unknown-linux-musl/release/devbox" out/devbox-linux'
+        self.assertIn(split, workflow)
+        self.assertLess(workflow.index(split), workflow.index("hashlib.sha256(Path('out/devbox-linux').read_bytes())"))
+        self.assertIn('name: devbox-linux-symbols', workflow)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            src = root / 'sample.c'
+            src.write_text('#include <stdio.h>\nint main(void) { puts("ready"); return 0; }\n')
+            subprocess.run(['cc', '-g', src, '-o', 'raw'], cwd=root, check=True)
+            original = (root / 'raw').read_bytes()
+            subprocess.run(['bash', ROOT / 'scripts/package-linux.sh', 'raw', 'shipped'],
+                           cwd=root, env=dict(os.environ, RUNNER_TEMP=folder), check=True)
+            self.assertEqual(subprocess.check_output([root / 'shipped']), b'ready\n')
+            self.assertEqual((root / 'raw').read_bytes(), original)
+            self.assertLess((root / 'shipped').stat().st_size, len(original))
+            sections = subprocess.check_output(['readelf', '-SW', 'shipped'], cwd=root)
+            self.assertNotIn(b'.debug_line ', sections)
+            self.assertIn(b'.gnu_debuglink', sections)
+            addr = next(row.split()[0] for row in subprocess.check_output(['nm', 'shipped'], cwd=root).splitlines()
+                        if row.endswith(b' T main'))
+            line = subprocess.check_output(['addr2line', '-e', 'devbox-linux.debug', addr], cwd=root)
+            self.assertIn(b'sample.c:2', line)
