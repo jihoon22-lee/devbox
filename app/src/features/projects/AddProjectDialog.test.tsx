@@ -152,3 +152,33 @@ test("scanned candidate add still closes immediately when onAdded callback is su
   await waitFor(() => expect(onAdded).toHaveBeenCalledWith("a"));
   expect(onOpenChange).toHaveBeenCalledWith(false);
 });
+
+test.each([
+  ["/fixture/devbox/tools", true],
+  ["/fixture/devbox-archive", false],
+] as const)("process attribution follows the registered canonical path %s", async (path, nested) => {
+  const wire = new ProjectWire();
+  for (const item of useToasts.getState().items) useToasts.getState().dismiss(item.id);
+  render(
+    <RpcProvider client={wire.client}>
+      <Harness />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("projects.scan")).toHaveLength(1));
+  await act(async () => {
+    wire.reply("projects.scan", { candidates: [] });
+    wire.reply("projects.list", { rev: "1", items: projects });
+  });
+  await userEvent.type(screen.getByRole("textbox"), "~/alias");
+  await userEvent.click(screen.getByRole("button", { name: "추가" }));
+  await waitFor(() => expect(wire.requests("projects.add")).toHaveLength(1));
+  await act(async () => wire.reply("projects.add", { ...projects[0], id: "child", name: "tools", path }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  const notice = useToasts.getState().items.find((item) => item.title.includes("하위 프로젝트"));
+  if (nested) {
+    expect(notice?.body).toContain("프로세스");
+    expect(notice?.body).toContain("tools");
+  } else {
+    expect(notice).toBeUndefined();
+  }
+});
