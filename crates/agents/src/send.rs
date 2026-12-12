@@ -38,16 +38,17 @@ impl AgentsService {
         crate::limits::input(&p.text)?;
         // Before the task, its pane or tmux is touched: the app and MCP alike.
         crate::limits::pasted(&p.text)?;
-        let _guard = self.actions.lock().await;
-        self.send_guarded(&p, None).await
+        let guard = self.actions.lock().await;
+        self.send_guarded(&p, None, guard).await
     }
     /// The guarded path of every paste into a task's pane, under the action lock. With `first`,
     /// the text is the task's queued first instruction and `first` is the watcher's pass that
     /// saw the tool ready for it (`first_instruction`): the same checks, and stricter ones.
-    pub(crate) async fn send_guarded(
-        &self,
+    pub(crate) async fn send_guarded<'a>(
+        &'a self,
         p: &SendToAgent,
         first: Option<&crate::watch::Snapshot>,
+        guard: tokio::sync::MutexGuard<'a, ()>,
     ) -> Result<AgentTask> {
         let task = self.get(&p.id).await?;
         open(&task)?;
@@ -61,12 +62,17 @@ impl AgentsService {
             }
             .into());
         }
-        if task.tool_exited
-            || !matches!(
-                self.tool_phase(&task).await?,
-                Some(crate::tool_lifecycle::Phase::Tool)
-            )
-        {
+        if task.tool_exited {
+            return Err(AgentsError::BadState {
+                state: "tool-ended".into(),
+            }
+            .into());
+        }
+        let launch = self.launch_binding(&task.id).await?;
+        if !matches!(
+            self.phase_for_binding(&task, &launch)?,
+            Some(crate::tool_lifecycle::Phase::Tool)
+        ) {
             return Err(AgentsError::BadState {
                 state: "tool-ended".into(),
             }
@@ -97,13 +103,51 @@ impl AgentsService {
         // still. Read the pane now, so Enter cannot answer a prompt that is up but not yet
         // reported (Codex's trust prompt rests on "Trust and continue"). Nothing is reserved yet.
         // A first instruction goes in only at the empty prompt box the watcher saw, read again.
-        let blocked = match first {
-            Some(_) => !self.shows_ready_prompt(&task, session).await?,
-            None => self.pane_is_waiting(&task, session).await?,
+        let _guard = if first.is_some() {
+            if !self.shows_ready_prompt(&task, session).await? {
+                return Err(AgentsError::AwaitingInput.into());
+            }
+            guard
+        } else if let Some(before) = self.checked_followup_pane(&task, session).await? {
+            // Codex can still show the old prompt just after typing `!`. Wait for a
+            // redraw outside the global lifecycle lock, then recheck the same launch
+            // and composer under the lock before reserving or loading a single byte.
+            drop(guard);
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let guard = self.actions.lock().await;
+            let current = self.get(&task.id).await?;
+            if current.state == AgentState::Waiting {
+                return Err(AgentsError::AwaitingInput.into());
+            }
+            let latest = self.launch_binding(&task.id).await?;
+            if latest.launch_id != launch.launch_id
+                || self.stop.is_cancelled()
+                || current.terminal_id != task.terminal_id
+                || current.session_id != task.session_id
+                || current.activity_seq != task.activity_seq
+                || current.tool_exited
+                || !matches!(
+                    self.phase_for_binding(&current, &latest)?,
+                    Some(crate::tool_lifecycle::Phase::Tool)
+                )
+            {
+                return Err(AgentsError::BadState {
+                    state: "changed".into(),
+                }
+                .into());
+            }
+            if self
+                .checked_followup_pane(&current, session)
+                .await?
+                .as_ref()
+                != Some(&before)
+            {
+                return Err(AgentsError::AwaitingInput.into());
+            }
+            guard
+        } else {
+            guard
         };
-        if blocked {
-            return Err(AgentsError::AwaitingInput.into());
-        }
         let reservation = self.reserve_instruction(p, &task, first.cloned()).await?;
         // A first instruction is pasted without Enter, which follows only once the pane shows
         // agy's box starting with it, or with agy's placeholder of it (`enter_first_instruction`).

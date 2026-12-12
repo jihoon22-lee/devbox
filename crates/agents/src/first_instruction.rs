@@ -242,10 +242,10 @@ impl AgentsService {
         crate::limits::pasted(&send.text)?;
         // The watcher reads every task's pane in turn: it never waits for an action on another
         // task to end. The instruction stays queued, and the next pass tries again.
-        let Ok(_guard) = self.actions.try_lock() else {
+        let Ok(guard) = self.actions.try_lock() else {
             return Ok(());
         };
-        let sent = self.send_guarded(&send, Some(&seen)).await;
+        let sent = self.send_guarded(&send, Some(&seen), guard).await;
         let launch = seen.binding.as_ref().and_then(|b| b.launch_id.as_deref());
         let outcome = match &sent {
             Ok(_) => "sent",

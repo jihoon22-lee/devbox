@@ -88,10 +88,17 @@ impl AgentsService {
     }
     pub(crate) async fn tool_phase(&self, task: &AgentTask) -> Result<Option<Phase>> {
         let binding = self.launch_binding(&task.id).await?;
-        let Some(launch) = binding.launch_id else {
+        self.phase_for_binding(task, &binding)
+    }
+    pub(crate) fn phase_for_binding(
+        &self,
+        task: &AgentTask,
+        binding: &Binding,
+    ) -> Result<Option<Phase>> {
+        let Some(launch) = binding.launch_id.as_deref() else {
             return Ok(None);
         };
-        let path = self.phase_path(task, &launch);
+        let path = self.phase_path(task, launch);
         // This private marker is only evidence for this launch; absent/unknown
         // evidence never authorizes replacing a live tmux session.
         if path

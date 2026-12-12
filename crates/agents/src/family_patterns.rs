@@ -137,6 +137,11 @@ const CODEX: &[StaticPattern] = &[
         pattern: r"(?m)^[ \t]*(?:› )?Input disabled\.[ \t]*$|^[ \t]*(?:> )?1\. Sign in with ChatGPT[ \t]*$",
         reason: REASON_CHOICE,
     },
+    // Clipped footers can hide "Shell mode"; the composer itself still has a leading bang.
+    StaticPattern {
+        pattern: r"(?m)^!(?:[ \t][^\n]*)?\n─{8,}[ \t]*(?:\n[^\n]* · [^\n]*)?\z",
+        reason: REASON_SHELL,
+    },
     // 11. States of the prompt box itself, where Enter would not hand a send to the task's agent
     //     as a prompt (lines of rust-v0.166.0).
     StaticPattern {

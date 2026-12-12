@@ -98,20 +98,60 @@ pub(crate) fn shows_prompt(capture: &str) -> bool {
             .iter()
             .any(|row| row.contains("Working (") || row.contains("esc to interrupt"))
 }
+/// Only a visible, ordinary Codex composer is safe to recheck. The current UI
+/// draws rules around it. Earlier versions instead show a shortcut footer.
+/// Do not mistake a transcript row above a clipped shell, overlay or editor for input.
+fn codex_input(capture: &str) -> Option<&str> {
+    let rows: Vec<_> = capture
+        .lines()
+        .rev()
+        .map(str::trim_end)
+        .filter(|row| !row.is_empty())
+        .take(10)
+        .collect();
+    let rule = |row: &str| row.starts_with("────────") && row.chars().all(|c| c == '─');
+    let input = if let Some(bottom) = rows.iter().position(|row| rule(row)) {
+        let upper = rows.get(bottom + 2)?;
+        if !rule(upper) || upper.len() != rows[bottom].len() {
+            return None;
+        }
+        if rows[bottom + 1] == "›" {
+            return Some("");
+        }
+        rows[bottom + 1]
+    } else {
+        let footer = rows
+            .iter()
+            .position(|row| row.contains("? for shortcuts"))?;
+        rows[footer + 1..]
+            .iter()
+            .find(|row| row.starts_with("› "))?
+    };
+    let draft = input.strip_prefix("› ")?;
+    let leading = draft.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    (!leading.starts_with(['!', '/', '@', '?'])).then_some(draft)
+}
+
 impl AgentsService {
-    /// Whether the pane of `session` shows, right now, a prompt the watcher would report as
-    /// waiting. A send asks this itself: the watcher reports a prompt only after 2 to about 6 s
-    /// of unchanged output, and the Enter of a send in that gap would answer the prompt. Without
-    /// published patterns (no watcher) or patterns for the profile, there is nothing to match
-    /// and the pane is not read.
-    pub(crate) async fn pane_is_waiting(&self, task: &AgentTask, session: &str) -> Result<bool> {
+    /// Read before reserving. A guarded Codex follow-up must see the same input
+    /// row twice; other families still use one live wait check.
+    pub(crate) async fn checked_followup_pane(
+        &self,
+        task: &AgentTask,
+        session: &str,
+    ) -> Result<Option<String>> {
+        let codex = profile::resolve(&self.profiles, &task.profile)
+            .is_some_and(|p| p.hooks == profile::Hooks::Codex);
         let Some(patterns) = self
             .waiting_patterns
             .get()
             .and_then(|all| all.get(&task.profile))
             .filter(|patterns| !patterns.is_empty())
         else {
-            return Ok(false);
+            if codex {
+                return Err(crate::model::AgentsError::PaneCaptureUnavailable.into());
+            }
+            return Ok(None);
         };
         let tail = self
             .terminal
@@ -122,7 +162,14 @@ impl AgentsService {
                 tracing::warn!(agent_id = %task.id, %error, "capture agent pane before send failed");
                 devbox_protocol::Fail::Domain(crate::model::AgentsError::PaneCaptureUnavailable)
             })?;
-        Ok(matches_waiting(patterns, &tail))
+        if matches_waiting(patterns, &tail) {
+            return Err(crate::model::AgentsError::AwaitingInput.into());
+        }
+        if codex {
+            let input = codex_input(&tail).ok_or(crate::model::AgentsError::AwaitingInput)?;
+            return Ok(Some(input.to_owned()));
+        }
+        Ok(None)
     }
 }
 #[derive(Clone)]

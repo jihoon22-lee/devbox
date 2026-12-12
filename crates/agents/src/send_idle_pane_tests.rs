@@ -10,13 +10,13 @@ const FEEDBACK_LIST: &str = include_str!("../tests/fixtures/codex-0.172.0/feedba
 const READY: &str = include_str!("../tests/fixtures/codex-0.167.0/resume-ready.txt");
 
 /// The fake `tmux`'s file `kind`: `screen` or `calls`.
-fn fake(kind: &str) -> PathBuf {
+pub(super) fn fake(kind: &str) -> PathBuf {
     let live = std::env::var("DEVBOX_RESUME_READY_LIVE").expect("fake");
     PathBuf::from(format!("{live}.{kind}"))
 }
 
 /// The tmux command of every call since the task became Idle, in order.
-fn calls() -> Vec<String> {
+pub(super) fn calls() -> Vec<String> {
     let calls = fs::read_to_string(fake("calls")).unwrap_or_default();
     calls.lines().map(str::to_owned).collect()
 }
@@ -24,7 +24,7 @@ fn calls() -> Vec<String> {
 /// Task `a` of the builtin Codex profile, Idle after its turn ended, in a live terminal whose
 /// tool runs and whose pane shows the fixture `shown`. The service published its waiting
 /// patterns, as a started daemon has (`watch::spawn`).
-async fn idle_showing(shown: &str) -> Ended {
+pub(super) async fn idle_showing(shown: &str) -> Ended {
     let f = Ended::new("codex", Some("primary")).await;
     crate::watch::Watcher::new(&f.svc).expect("builtin waiting patterns");
     f.svc.resume("a").await.expect("resume");
@@ -104,6 +104,7 @@ fn a_send_to_an_idle_codex_task_at_its_ready_prompt_is_delivered() {
                 calls(),
                 [
                     "list-sessions",
+                    "capture-pane",
                     "capture-pane",
                     "load-buffer",
                     "paste-buffer",
