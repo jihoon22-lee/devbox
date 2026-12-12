@@ -1,4 +1,5 @@
 import { check, configFile, field, type Messages, names, row } from "./messageDetail";
+import { responseExportMessage } from "./responseExportMessage";
 
 type Domain = "api" | "webhooks" | "secrets";
 /** Messages for API requests, webhooks and secrets. */
@@ -26,10 +27,7 @@ export const API_MESSAGES: Messages<Domain> = {
     title: "비밀 저장소를 사용할 수 없습니다.",
     action: "앱 연결과 저장소 상태를 확인해 주세요.",
   },
-  "api.response_export_failed": {
-    title: "완료된 응답의 출처를 확인할 수 없습니다.",
-    action: "기록 저장 중이면 잠시 뒤 다시 확인하세요. 이전 세션이나 변경된 기록은 내보내지 않습니다.",
-  },
+  "api.response_export_failed": responseExportMessage,
   "api.invalid_header": (d) => ({
     title: `헤더 ${row(d)}${field(d, "field") === "value" ? "값" : "이름"}이 올바르지 않습니다.`,
     action: check,

@@ -207,6 +207,15 @@ test("response export distinguishes pending history from unavailable provenance 
   expect(messageFor("notes.response_unavailable", { reason: "pending" }).title).toContain("저장");
   expect(messageFor("notes.response_unavailable", { reason: "provenance" }).action).toContain("이전 세션");
   expect(messageFor("notes.append_uncertain").action).toContain("같은 작업");
+  const reasons = ["pending", "origin", "provenance", "history", "incomplete", "redaction", "size", "encoding"];
+  for (const code of ["notes.response_unavailable", "api.response_export_failed"] as const) {
+    const messages = reasons.map((reason) => messageFor(code, { reason }));
+    expect(new Set(messages.map((m) => m.title)).size).toBe(reasons.length);
+    expect(messages.every((m) => m.action)).toBe(true);
+    expect(messageFor(code, { reason: "encoding" }).action).toContain("UTF-8");
+    expect(messageFor(code, { reason: "redaction" }).title).toContain("비밀");
+    expect(JSON.stringify(messageFor(code, { reason: "fixture-sensitive-detail" }))).not.toContain("fixture-sensitive");
+  }
 });
 
 test("no message attaches the wrong particle to 파일", () => {
