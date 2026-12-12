@@ -194,7 +194,10 @@ test("a taken branch name names the branch and says a work folder can be the cau
 test("redaction failure actions distinguish capacity and rejected server input", () => {
   expect(messageFor("api.redaction_failed", { reason: "capacity" }).action).toContain("크기");
   expect(messageFor("api.redaction_failed", { reason: "input" }).action).toContain("서버 응답");
-  expect(messageFor("api.redaction_failed", { reason: "matcher" }).action).toContain("다시 시도");
+  const matcher = messageFor("api.redaction_failed", { reason: "matcher" }).action;
+  expect(matcher).toContain("다시 시도");
+  expect(matcher).toContain("쿠키");
+  expect(matcher).toContain("크기");
   expect(messageFor("api.redaction_failed", { reason: "fixture-sensitive-detail" }).action).not.toContain(
     "fixture-sensitive-detail",
   );

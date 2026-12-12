@@ -62,7 +62,9 @@ export const API_MESSAGES: Messages<Domain> = {
         ? "자격 증명 수나 크기를 줄인 뒤 다시 시도해 주세요."
         : field(d, "reason") === "input"
           ? "서버 응답과 인증 설정을 확인해 주세요."
-          : "다시 시도해 주세요. 문제가 계속되면 앱을 다시 시작해 주세요.",
+          : field(d, "reason") === "matcher"
+            ? "불필요한 쿠키를 지우거나 인증 헤더의 크기를 줄인 뒤 다시 시도해 주세요."
+            : "다시 시도해 주세요. 문제가 계속되면 앱을 다시 시작해 주세요.",
   }),
   "api.tls_invalid": {
     title: "TLS 인증서 설정을 사용할 수 없습니다.",
