@@ -1,4 +1,4 @@
-<!-- inputs: Cargo.lock=a861cd1ebedbfc67eb8f10e5f7a636583b3b242ed085830b554bc2579a203d09 app/src-tauri/Cargo.lock=3608e617d0633e5792ab77faaf0403b925ecb368fff29ba961badba9e05a5c7a pnpm-lock.yaml=afe4cc486defc4bde869f3da730e6ff58a5de6a33d91e37f45286171280dab69 manifests=97e9f74ff234ea37c7819ae1d8ac657c91f27954039b625f012962691fb1a7ef bundled=63eedfa91bc0aea3ab739a6d5343934b4caa73a5dab90425f0e7732512da8fb5 linked=9c23249c90b12b0efe35bfdce205567b14ce5328dd1b9ab9c03d3209b8c3f064 generator=71635e212835fa693fffebe3b3de69ed34d8dbc9acc4b37aa6a05fe79255e10a -->
+<!-- inputs: Cargo.lock=6edfb8a35bd40eaf9895044cf2427a2e3068533e5f521e71b6c95fde009acda6 app/src-tauri/Cargo.lock=faf82a12e13298ffffad4682bac5b03e3ccee2bb618a34d5ef3bf5c50dddc600 pnpm-lock.yaml=e52bd214a64f37b750e5ff41185f2b030f130fe5a8e736844b07fdc2f3022cc5 manifests=97e9f74ff234ea37c7819ae1d8ac657c91f27954039b625f012962691fb1a7ef bundled=63eedfa91bc0aea3ab739a6d5343934b4caa73a5dab90425f0e7732512da8fb5 linked=9c23249c90b12b0efe35bfdce205567b14ce5328dd1b9ab9c03d3209b8c3f064 generator=71635e212835fa693fffebe3b3de69ed34d8dbc9acc4b37aa6a05fe79255e10a -->
 # Third-party notices
 
 Devbox is licensed under the MIT License (see `LICENSE`). This file lists the third-party software that ships with it, with the license text each package provides. The first line fingerprints the generator source, lock files, manifests, Rust toolchain, Tauri configurations, bundled font files and their license texts, and license records for linked code and the installer. To update this file, run `cargo run -p xtask -- notices`.
@@ -4625,7 +4625,7 @@ Packages (19):
 - `@chevrotain/types@13.2.0` (npm, Apache-2.0)
 - `@chevrotain/utils@13.2.0` (npm, Apache-2.0)
 - `chevrotain@13.2.0` (npm, Apache-2.0)
-- `dompurify@3.4.17` (npm, (MPL-2.0 OR Apache-2.0))
+- `dompurify@3.5.0` (npm, (MPL-2.0 OR Apache-2.0))
 - `encoding_rs@0.8.42` (Rust, (Apache-2.0 OR MIT) AND BSD-3-Clause)
 - `env_home@0.1.0` (Rust, MIT OR Apache-2.0)
 - `miette@7.6.0` (Rust, Apache-2.0)
@@ -5114,7 +5114,7 @@ DEALINGS IN THE SOFTWARE.
 
 Packages (1):
 
-- `cookie@0.18.2` (Rust, MIT OR Apache-2.0)
+- `cookie@0.18.3` (Rust, MIT OR Apache-2.0)
 
 ```text
 Copyright (c) 2017 Sergio Benitez
@@ -5282,7 +5282,7 @@ Packages (5):
 - `cssparser-macros@0.7.1` (Rust, MPL-2.0)
 - `cssparser@0.37.0` (Rust, MPL-2.0)
 - `cssparser@0.38.0` (Rust, MPL-2.0)
-- `dompurify@3.4.17` (npm, (MPL-2.0 OR Apache-2.0))
+- `dompurify@3.5.0` (npm, (MPL-2.0 OR Apache-2.0))
 - `dtoa-short@0.3.5` (Rust, MPL-2.0)
 
 ```text
@@ -12176,7 +12176,7 @@ DEALINGS IN THE SOFTWARE.
 
 Packages (1):
 
-- `cookie@0.18.2` (Rust, MIT OR Apache-2.0)
+- `cookie@0.18.3` (Rust, MIT OR Apache-2.0)
 
 ```text
                               Apache License
@@ -13913,7 +13913,7 @@ THE SOFTWARE.
 
 Packages (1):
 
-- `dompurify@3.4.17` (npm, (MPL-2.0 OR Apache-2.0))
+- `dompurify@3.5.0` (npm, (MPL-2.0 OR Apache-2.0))
 
 ```text
 /*! @license DOMPurify VERSION | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/VERSION/LICENSE */
