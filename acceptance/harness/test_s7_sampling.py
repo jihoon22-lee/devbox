@@ -250,7 +250,7 @@ class FixConsoleWatch(unittest.TestCase):
         for needed in ('$WatchSeconds -gt 3600', '$IntervalMs -gt 500', 'Add-Type -TypeDefinition $consoleType', '[Diagnostics.Stopwatch]::StartNew()',
                        '[Console]::Out.Flush()', 'OpenStandardInput', 'IsCompleted'):
             self.assertIn(needed, block)
-        self.assertEqual(text.count('Add-Type -TypeDefinition $consoleType'), 2)  # one type, used by both console actions
+        self.assertEqual(text.count('Add-Type -TypeDefinition $consoleType'), 1)  # only W1-F needs window enumeration
 
 
 class FixR2StopMatches(unittest.TestCase):

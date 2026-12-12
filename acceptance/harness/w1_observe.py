@@ -174,7 +174,16 @@ def holder_proof(directory, run_id, attempt_id):
             or not valid_identity(holder) or holder['pid'] == assigned['pid']
             or any(holder[k] != assigned[k] for k in ('nonce', 'sid', 'sessionId'))):
         return None
-    return assigned, holder
+    files = directory.parent / 'files'
+    if files.is_symlink() or not files.is_dir():
+        return None
+    child = read(files / ('.s7w1h-' + nonce + '.json'))
+    if (not isinstance(child, dict) or set(child) != {'nonce', 'pid', 'creationTime', 'parent'}
+            or child['parent'] != assigned['pid'] or child['nonce'] != nonce
+            or not valid_identity(dict(child, sid=assigned['sid'], sessionId=assigned['sessionId']))
+            or child['pid'] in (assigned['pid'], holder['pid'])):
+        return None
+    return assigned, holder, child
 
 
 def first_of(watch, kind, nonce):
@@ -295,30 +304,23 @@ def phase_evidence(rows):
             'lastKeptBeforeClose': kept[-1] if kept else None, 'phaseErrorTimes': errors[:100]}
 
 
-class ConsoleSampler:
-    """W1-H only: every 500 ms, one PowerShell each, visible console windows and the owned/probe process rows (booleans only).
-    W1-F (a) uses ConsoleWatch instead."""
+def service_copies_closed(db, run_ids):
+    """Every stopped service must have released its own copy before teardown."""
+    with contextlib.closing(open_ro(db)) as connection:
+        return bool(run_ids) and all(
+            connection.execute('SELECT state FROM runtime_windows_readers WHERE run_id=?', (run_id,)).fetchall() == [('closed',)]
+            for run_id in run_ids
+        )
 
-    def __init__(self, sample, clock=time, interval=0.5):
-        self.sample, self.clock, self.interval = sample, clock, interval
-        self.rows = []
-        self.errors = 0
-        self.stop = threading.Event()
-        threading.Thread(target=self._loop, daemon=True).start()
 
-    def _loop(self):
-        while not self.stop.is_set():
-            started = self.clock.monotonic()
-            try:
-                value = self.sample()
-                self.rows.append({'t': round(started, 3), 'windows': value.get('windows') or [], 'processes': value.get('processes') or []})
-            except Exception:
-                self.errors += 1
-            self.stop.wait(max(0.0, self.interval - (self.clock.monotonic() - started)))
-
-    def result(self):
-        self.stop.set()
-        return {'samples': len(self.rows), 'errors': self.errors, 'rows': self.rows[-2000:]}
+def held_attempt(db, run_id, attempt_id, nonce):
+    """Only one committed Windows reader may account for probes during W1-H."""
+    with contextlib.closing(open_ro(db)) as connection:
+        rows = connection.execute(
+            "SELECT r.run_id,a.attempt_id,a.nonce,r.state FROM runtime_windows_attempts a "
+            "JOIN runtime_windows_readers r ON a.launch_id=r.launch_id WHERE a.phase='committed' LIMIT 2"
+        ).fetchall()
+    return rows == [(run_id, attempt_id, nonce, 'sealed')]
 
 
 def console_analysis(samples, bound=WATCH['boundMs']):
@@ -389,13 +391,14 @@ class ConsoleWatch:
 
 
 def probe_starts(rows):
-    """Distinct probe processes (pid + creation) with the time each was first sampled."""
-    first = {}
+    """Distinct Windows process creation times in seconds. Keep reused PIDs distinct."""
+    starts = set()
     for row in rows:
-        for proc in row['processes']:
-            if proc.get('probe'):
-                first.setdefault((proc.get('pid'), proc.get('creation')), row['t'])
-    return sorted(first.values())
+        pid, creation = row.get('pid'), row.get('creation')
+        if type(pid) is not int or pid <= 0 or not isinstance(creation, str) or not re.fullmatch('[1-9][0-9]{0,19}', creation):
+            raise ValueError('invalid probe identity')
+        starts.add((pid, int(creation)))
+    return sorted(created / 10_000_000 for _, created in starts)
 
 
 def spaced(starts, low=50, high=70, need=3):

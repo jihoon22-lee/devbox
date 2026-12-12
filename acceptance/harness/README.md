@@ -263,7 +263,7 @@ only after an independent review of these files.
 | `agents_live.py` | Real-tool rows: fixed texts, `TurnBudget`, `Pane` (tmux and the Enter guard), stop patterns, `trust_probe`. |
 | `daemon_rows.py` | Daemon rows: CS3/CS4/CS5/CS10, SV1, NT1, CL1–CL3, C1, N1-ACCEPT. |
 | `mcp_stdio.py` | The owned `devbox --instance accept mcp` client. It allows only `devbox_agents` and `devbox_agent_send`. |
-| `w1_windows.py` | W1 Windows exec rows: control files, the W1-F console watcher, the W1-H console sampler, the exact holder stop. |
+| `w1_windows.py` | W1 Windows exec rows: control files, the W1-F console watcher, the W1-H probe sampler and the exact holder stop. |
 | `a4_windows_service.py` | A4 Windows service readiness. |
 | `g1_live_member.py`, `g2_probe_timing.py` | G1 and G2 interop gates. The driver runs them in the `fresh` flow. |
 | `a8_window.py` | A8: the `/proc` sampler (the daemon's `docker` children, the accept bridge bytes), the window agent's commands, the run. |

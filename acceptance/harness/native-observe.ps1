@@ -125,17 +125,31 @@ if ($Action -eq 'console-watch') {
   exit
 }
 if ($Action -eq 'console-windows') {
-  # Read-only (changes section 8.3): visible top-level console windows by class, and the process rows whose
-  # command line holds the owned nonce or the probe marker. Only booleans leave; command lines do not.
-  if ($Nonce -notmatch '^[0-9a-z-]{6,64}$' -or $ProbeMarker -notmatch '^[\x20-\x7e]{16,96}$') { throw 'Owned nonce and probe marker required' }
-  Add-Type -TypeDefinition $consoleType
-  $windows=@([S7ConsoleWindows]::Visible() | ForEach-Object { $parts=$_.Split('|'); @{hwnd=[long]$parts[0];pid=[int]$parts[1];class=$parts[2]} })
-  $processes=@(Get-CimInstance Win32_Process | ForEach-Object {
-    $line=[string]$_.CommandLine
-    $byNonce=$line.Contains($Nonce); $byProbe=$line.Contains($ProbeMarker)
-    if ($byNonce -or $byProbe) { @{pid=[int]$_.ProcessId;creation=[string]$_.CreationDate.ToFileTimeUtc();nonce=$byNonce;probe=$byProbe} }
-  })
-  @{windows=$windows;processes=$processes;sampledUtc=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json -Depth 5 -Compress
+  # W1-H: one read-only observer for the sealed attempt. This process also
+  # carries ProbeMarker in its own arguments, so exclude it in the query.
+  if ($Nonce -notmatch '^[0-9a-z-]{6,64}$' -or $ProbeMarker -notmatch '^[\x20-\x7e]{16,96}$' -or
+      $WatchSeconds -lt 1 -or $WatchSeconds -gt 240 -or $IntervalMs -ne 250) { throw 'Owned probe bounds required' }
+  $start=[DateTime]::UtcNow.ToFileTimeUtc()
+  $clock=[Diagnostics.Stopwatch]::StartNew()
+  $seen=@{}
+  $samples=0
+  $filter="Name = 'powershell.exe' AND ProcessId <> $PID"
+  $shell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+  while ($clock.Elapsed.TotalSeconds -lt $WatchSeconds -and $seen.Count -lt 3) {
+    Get-CimInstance Win32_Process -Filter $filter -OperationTimeoutSec 3 | ForEach-Object {
+      if ($_.ExecutablePath -eq $shell -and ([string]$_.CommandLine).Contains($ProbeMarker) -and
+          -not ([string]$_.CommandLine).Contains('-ProbeMarker ')) {
+        $stamp=$_.CreationDate.ToFileTimeUtc()
+        if ($stamp -ge $start) {
+          $key=[string]$_.ProcessId+':'+$stamp
+          $seen[$key]=@{pid=[int]$_.ProcessId;creation=[string]$stamp}
+        }
+      }
+    }
+    $samples++
+    if ($seen.Count -lt 3) { Start-Sleep -Milliseconds $IntervalMs }
+  }
+  @{probes=@($seen.Values);samples=$samples} | ConvertTo-Json -Depth 4 -Compress
   exit
 }
 # fingerprint: prod channel identity only, read-only. A running prod app's DB/log files change by

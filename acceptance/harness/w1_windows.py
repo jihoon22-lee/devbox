@@ -3,13 +3,13 @@ import base64
 import os
 import sqlite3
 import time
-from common import dump, ps_command, ensure_trust, redact_text, require_lock, trust_context
+from common import dump, ensure_trust, identity_gone, identity_states, ps_command, redact_text, require_lock, trust_context
 from pathlib import Path
 from fixture import W1_EDITED_SERVICE, p_win_toml
 from w1_observe import (
-    Background, ConsoleSampler, ConsoleWatch, ControlWatch, LIVE, ORPHAN_SECONDS, PhaseWatch, TIMEOUTS,
-    WATCH, accept_db, control_dir, drvfs, exit_code, first_of, ga_verdict, holder_proof, log_epoch, na_verdict, open_ro,
-    phase_evidence, probe_starts, read_phase, run_token, spaced,
+    Background, ConsoleWatch, ControlWatch, LIVE, ORPHAN_SECONDS, PhaseWatch, TIMEOUTS,
+    WATCH, accept_db, control_dir, drvfs, exit_code, first_of, ga_verdict, held_attempt, holder_proof, log_epoch, na_verdict, open_ro,
+    phase_evidence, probe_starts, read_phase, run_token, service_copies_closed, spaced,
 )
 
 
@@ -161,6 +161,18 @@ class W1:
         return a['control']
 
     # --- (마) --------------------------------------------------------------------------------------
+    def await_services_closed(self):
+        # Keep the stop/edit/restart sequence immediate. Wait only at the end,
+        # once the second service is stopped. No child processes are killed here.
+        run_ids = [r['id'] for r in self.runs['s7w1e']]
+        deadline = self.clock.monotonic() + 85
+        db = accept_db(self.load())
+        while self.clock.monotonic() < deadline:
+            if service_copies_closed(db, run_ids):
+                return True
+            self.clock.sleep(0.5)
+        return False
+
     def e(self, selected):
         first = self.start('s7w1e')
         detail, _ = self.until(first['runId'], lambda d: d.get('state') == 'running' or d.get('state') not in LIVE, 60)
@@ -174,7 +186,14 @@ class W1:
         row = {'first': {'runId': first['runId'], 'state': detail.get('state'), 'stop': stop}, 'trust': trust,
                'second': {'runId': second.get('runId'), 'state': (detail2 or {}).get('state'), 'error': second.get('error')}}
         if 'W1-E' in selected:
-            self.finish('W1-E', 'PASS' if ok else 'FAIL', row, None if ok else 'The second runtime.start did not return a running run')
+            reason = None if ok else 'The second runtime.start did not return a running run'
+            if 'W1-F' not in selected:
+                if second.get('runId'):
+                    self.rpc('runtime.stop', {'runId': second['runId']})
+                row['copiesClosed'] = self.await_services_closed()
+                if not row['copiesClosed']:
+                    ok, reason = False, 'Stopped service copy release not confirmed'
+            self.finish('W1-E', 'PASS' if ok else 'FAIL', row, reason)
         return second.get('runId')
 
     # --- (바) --------------------------------------------------------------------------------------
@@ -191,6 +210,7 @@ class W1:
         if service_run:
             self.rpc('runtime.stop', {'runId': service_run})
             stopped, _ = self.until(service_run, lambda d: d.get('state') not in LIVE, 60)
+        copies_closed = self.await_services_closed()
         files = watch_u.result(u['sent'])
         consoles = self.consoles.result() if self.consoles else {'samples': 0, 'part': None, 'newWindows': [],
                                                                   'error': self.console_error or 'The console watcher did not start'}
@@ -199,7 +219,7 @@ class W1:
         first_line = min(times) if times and None not in times else None
         nonce = watch_u.nonce_for(u['runId'])
         assigned = next((f['mtime'] for f in files['files'] if f['nonce'] == nonce and f['kind'] == 'assigned.json'), None)
-        parts = {'a': consoles['part'],  # I3: console_part()
+        parts = {'a': consoles['part'], 'copiesClosed': copies_closed,  # I3: console_part()
                  'b': bool(exact) and exit_code(final_x) == 7 and (stopped is None or stopped.get('state') == 'stopped') and assigned is not None,
                  # assigned.json before the first output line; not run when the log time is not ISO-8601
                  'order': None if first_line is None or assigned is None else assigned <= first_line}
@@ -224,16 +244,22 @@ class W1:
         started = self.start('s7w1h')
         run_id = started['runId']
         watch = self.watch(started)
-        sampler = ConsoleSampler(lambda: self.win.console_windows(run_token(self.load()['windowsRoot']), self.probe_marker), self.clock)
         row = {'runId': run_id, 'releaseSeconds': None}
+        starts = []
+        child_identity = None
         try:
             deadline = self.clock.monotonic() + TIMEOUTS['probeWatch']
-            while self.clock.monotonic() < deadline:
-                if spaced(probe_starts(sampler.rows))[0]:
-                    break
-                self.clock.sleep(1)
             db = accept_db(self.load())
-            detail = self.detail(run_id)
+            while self.clock.monotonic() < deadline:
+                detail = self.detail(run_id)
+                attempt_id = detail.get('attemptId')
+                nonce = watch.nonce_for(run_id)
+                if (attempt_id and nonce and detail.get('state') == 'exited' and exit_code(detail) == 0
+                        and held_attempt(db, run_id, attempt_id, nonce)):
+                    break
+                self.clock.sleep(0.25)
+            else:
+                raise ValueError('no exclusive sealed Windows reader')
             root = self.load()['windowsRoot']
             run_token(root)
             if (detail.get('id') != run_id or detail.get('defId') != 's7w1h'
@@ -242,10 +268,22 @@ class W1:
             proof = holder_proof(watch.directory, run_id, detail.get('attemptId'))
             if proof is None:
                 raise ValueError('ambiguous or missing holder')
-            assigned, holder = proof
-            nonce = holder['nonce']
+            assigned, holder, child = proof
+            child_identity = [('child', child['pid'], child['creationTime'])]
+            row['child'] = child
+            if nonce != holder['nonce']:
+                raise ValueError('observed assignment changed')
+            seconds = int(deadline - self.clock.monotonic())
+            if seconds < 1:
+                raise ValueError('no time left for the held probes')
+            samples = self.win.console_windows(run_token(root), self.probe_marker, seconds)
+            starts = probe_starts(samples['probes'])
+            row['probeSamples'] = samples['samples']
+            if not held_attempt(db, run_id, attempt_id, nonce):
+                raise ValueError('sealed reader changed while sampling')
             control = detail['windows']['directory'][:-len('\\files')] + '\\control'
-            if (not holder_process_matches(holder, assigned, control)
+            if (identity_states(child_identity).get('child') != 'alive'
+                    or not holder_process_matches(holder, assigned, control)
                     or holder_proof(watch.directory, run_id, detail.get('attemptId')) != proof
                     or read_phase(db, nonce) != 'committed'):
                 raise ValueError('holder ownership or committed phase not proved')
@@ -266,12 +304,20 @@ class W1:
         except (OSError, ValueError, sqlite3.Error, RuntimeError) as error:
             row['proofError'] = type(error).__name__
         finally:
-            samples = sampler.result()
             row['control'] = watch.result(started['sent'])
-        starts = probe_starts(samples['rows'])
+            # The child is read-only to this harness. Even a failed stop waits for
+            # natural exit; its own 300 s safety timeout bounds the wait.
+            if child_identity:
+                limit = started['sent'] + TIMEOUTS['assignedBound'] + 310
+                while True:
+                    row['childExit'] = identity_states(child_identity).get('child')
+                    if identity_gone(row['childExit']) or self.clock.monotonic() >= limit:
+                        break
+                    self.clock.sleep(3)
         ok_a, gaps = spaced(starts)
         release = row['releaseSeconds']
-        parts = {'a': ok_a, 'b': 'proofError' not in row and release is not None and 0 <= release <= TIMEOUTS['release']}
+        parts = {'a': ok_a, 'b': 'proofError' not in row and release is not None and 0 <= release <= TIMEOUTS['release'],
+                 'childExited': identity_gone(row.get('childExit'))}
         row.update(probeStarts=len(starts), probeGaps=gaps, parts=parts)
         self.finish('W1-H', 'PASS' if all(parts.values()) else 'FAIL', row, None if all(parts.values()) else 'Failed parts: ' + ','.join(
             k for k, v in parts.items() if not v))
@@ -293,16 +339,15 @@ class W1:
         try:
             if {'W1-AB', 'W1-G'} & set(wanted):
                 self.ab_g(selected)
+            # Measure the single held task before any long-lived W1-E service.
+            if 'W1-H' in wanted:
+                self.h()
             service = self.e(selected) if {'W1-E', 'W1-F'} & set(wanted) else None
             if 'W1-F' in wanted:
                 self.f(service)
-            elif service:
-                self.rpc('runtime.stop', {'runId': service})
         finally:
             if self.consoles is not None:
                 self.consoles.close()  # never left running past W1-F, also when an earlier row failed
-        if 'W1-H' in wanted:
-            self.h()
 
     def start_consoles(self):
         """I3: W1-F's one watcher, started once, before the first W1 run, and proven to sample (its baseline)."""
