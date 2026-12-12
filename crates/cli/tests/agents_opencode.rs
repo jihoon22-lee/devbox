@@ -6,7 +6,9 @@ use support::{ChildGuard, TestDaemon, exits};
 /// Plays opencode: keeps what the start script handed it and reads instructions line by line.
 const FAKE_OPENCODE: &str = r#"#!/usr/bin/env bash
 printf '%s' "$OPENCODE_CONFIG_CONTENT" > "$HOME/opencode-config"
-printf '%s\n' "$@" > "$HOME/opencode-args"
+for arg do printf '%s\n' "$arg"; done > "$HOME/opencode-args.part"
+mv "$HOME/opencode-args.part" "$HOME/opencode-args"
+if [ -f "$HOME/end-before-session" ]; then exit 0; fi
 while IFS= read -r line; do printf '%s\n' "$line" >> "$HOME/received"; done
 "#;
 
@@ -141,4 +143,62 @@ async fn an_opencode_permission_wait_refuses_sends_until_the_plugin_resolves_it(
         format!("{text}\n")
     );
     assert_eq!(screen(&d).matches(text).count(), 1);
+}
+
+/// The plugin may never have reported a session, even if the initial instruction ran.
+#[tokio::test]
+async fn opencode_resume_without_a_session_never_replays_the_initial_prompt() {
+    let mut d = fixture();
+    let home = d.home.path().to_owned();
+    let marker = home.join("end-before-session");
+    std::fs::write(&marker, "").expect("stop the fixture before the plugin report");
+    let repo = d.git_repo("projects/app");
+    d.launch();
+    let client = d.client().await;
+    let project = d.add_project(&client, &repo).await;
+    let id = d.create_agent(&client, &project, "oc", false).await;
+    let ended = d
+        .wait_for(&client, &id, "review", Duration::from_secs(10))
+        .await;
+    assert!(ended["sessionId"].is_null());
+    let args = home.join("opencode-args");
+    assert_eq!(
+        std::fs::read_to_string(&args).expect("first launch"),
+        "--prompt=fix it\n"
+    );
+    std::fs::remove_file(&args).expect("clear first launch receipt");
+    std::fs::remove_file(marker).expect("allow resumed fixture to stay open");
+    let resumed: Value = serde_json::from_str(
+        &client
+            .raw_call("agents.resume", json!({"id":id}), None)
+            .await
+            .expect("resume"),
+    )
+    .expect("resumed task");
+    assert_eq!(resumed["prompt"], "fix it");
+    support::bounded(async {
+        while !args.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert_eq!(std::fs::read_to_string(args).expect("resume arguments"), "");
+    client
+        .raw_call(
+            "agents.send",
+            json!({"id":id,"text":"user follow-up"}),
+            None,
+        )
+        .await
+        .expect("manual follow-up");
+    support::bounded(async {
+        while std::fs::read_to_string(home.join("received"))
+            .as_deref()
+            .ok()
+            != Some("user follow-up\n")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
 }

@@ -143,9 +143,20 @@ impl AgentsService {
         let phase = self.phase_path(&task, &generation);
         crate::prepare::private_file(&phase, "starting\n", false).internal("resume phase")?;
         let script = data.join(format!("resume-{generation}.sh"));
-        let prompt = data.join(format!("resume-{generation}.md"));
-        let text = crate::prepare::prompt_text(profile.hooks, &task.prompt);
-        crate::prepare::private_file(&prompt, &text, false).internal("resume prompt")?;
+        // An absent session id is no proof that the tool missed its first instruction.
+        // In particular, opencode may exit before its plugin reports the session.
+        let prompt_file = if recovery.is_some()
+            || matches!(
+                profile.hooks,
+                crate::profile::Hooks::Pi | crate::profile::Hooks::Opencode
+            ) {
+            None
+        } else {
+            let prompt = data.join(format!("resume-{generation}.md"));
+            let text = crate::prepare::prompt_text(profile.hooks, &task.prompt);
+            crate::prepare::private_file(&prompt, &text, false).internal("resume prompt")?;
+            Some(prompt.to_string_lossy().into_owned())
+        };
         let settings = if profile.hooks == crate::profile::Hooks::Claude {
             let path = data.join(format!("claude-{generation}.json"));
             crate::prepare::private_file(
@@ -173,10 +184,7 @@ impl AgentsService {
                 .map(Into::into),
             hooks: profile.hooks,
             hook_file: settings,
-            // pi gets the task's prompt only on its first launch. A resume names the session
-            // devbox knows, or starts pi fresh without one: pi may have run the prompt already.
-            prompt_file: (recovery.is_none() && profile.hooks != crate::profile::Hooks::Pi)
-                .then(|| prompt.to_string_lossy().into_owned()),
+            prompt_file,
             // A `promptArg` profile gets the prompt only on its first launch: the tool may have run
             // it already, and a resume runs the command again without it.
             prompt_arg: None,
