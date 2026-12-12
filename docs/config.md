@@ -296,7 +296,7 @@ write = false
 
 `copy`의 경로는 저장소 안 상대 경로다. 폴더면 안의 파일을 모두 복사하고, 저장소에 없는 경로는 건너뛴다. 복사할 파일이 작업 폴더에 이미 있거나(Git이 추적하는 파일은 작업 폴더를 만들 때 이미 생긴다) 심볼릭 링크·특수 파일이면 작업 준비가 실패해 도구를 시작하지 않는다. 작업 폴더 없이 시작한 작업에는 복사하지 않는다.
 
-`[launch]`의 `agents`에서 Antigravity 작업(`hooks = "antigravity"`인 도구, 기본 `antigravity`)에는 `worktree = true`가 있어야 한다. 없으면 시작 구성이 아무것도 시작하지 않고 거절된다([에이전트 도구 프로필](#antigravity)). Codex 작업(`hooks = "codex"`인 도구, 기본 `codex`)에는 `worktree = true`를 쓴다. 작업 폴더 없이 같은 폴더에서 Codex 작업을 둘 이상 시작하거나 그 폴더에서 devbox 밖의 Codex를 쓰면, 첫 턴 전의 작업이 다른 Codex 대화에 묶여 상태·토큰 합계·[재개]가 그 대화를 따라갈 수 있다. Codex 화면 안에서 `/resume`·`/new`로 대화를 바꿔도 완료 보고와 [재개]는 처음 묶인 대화를 따른다(코드에서 읽은 동작이고 실제 Codex에서는 아직 확인하지 않았다, [README 알려진 제한](../README.md#알려진-제한)).
+`[launch]`의 `agents`에서 Antigravity 작업(`hooks = "antigravity"`인 도구, 기본 `antigravity`)에는 `worktree = true`가 있어야 한다. 없으면 시작 구성이 아무것도 시작하지 않고 거절된다([에이전트 도구 프로필](#antigravity)). Codex 작업(`hooks = "codex"`인 도구, 기본 `codex`)에는 `worktree = true`를 권장한다. 작업 폴더 없이 시작하면 현재 실행의 완료 보고와 대화 기록이 일치할 때에만 처음 대화를 연결한다. 연결되기 전에 도구를 닫거나 보고가 오지 않으면 [재개]를 할 수 없다. 작업 폴더가 있으면 보고를 받지 못해도 그 폴더에서 실행 이후 시작한 턴이 있는 대화가 하나뿐일 때 찾을 수 있다. Codex 안에서 `/resume`·`/new`로 대화를 바꾸면 같은 경로에서 새 턴을 마치고 현재 실행의 보고와 기록을 확인한 뒤 새 대화를 따른다. 그전까지는 원래 대화를 유지한다([README 알려진 제한](../README.md#알려진-제한)).
 
 `[[task]]`와 `[[service]]`의 키:
 

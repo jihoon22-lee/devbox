@@ -37,9 +37,8 @@ pub(crate) struct Binding {
     /// tool no instruction: it starts at its prompt with no turn to report. Every launch of agy is
     /// one too, since agy gets no prompt argument. A send, Claude's first
     /// prompt, or the judgement that the tool is ready clears it; a send that never reached the
-    /// tool puts it back. A Codex turn found in its metadata (a prompt typed in the pane) ends the
-    /// wait through `turn_id` instead and may leave this set: every reader also requires `turn_id`
-    /// to be `None`, and nothing clears `turn_id` within a launch.
+    /// tool puts it back. A Codex turn found in its metadata (a prompt typed in the pane) also
+    /// clears this marker when its binding is saved.
     #[serde(default)]
     pub resumed_session: bool,
     pub thread_id: Option<String>,
@@ -271,15 +270,17 @@ fn read(
     let mut file = std::fs::File::open(path).map_err(|_| Diagnostic::Unavailable)?;
     let size = file.metadata().map_err(|_| Diagnostic::Unavailable)?.len();
     let mut line = Vec::new();
-    let first = BufReader::new((&mut file).take(MAX_FIRST_LINE_BYTES + 1))
+    let first = BufReader::new((&mut file).take(MAX_FIRST_LINE_BYTES.min(*budget) + 1))
         .read_until(b'\n', &mut line)
         .map_err(|_| Diagnostic::Unavailable)? as u64;
     if first == 0 {
         return Ok(None);
     }
-    if first > MAX_FIRST_LINE_BYTES {
+    // Even an unrelated session or subagent consumes part of the discovery budget.
+    if first > MAX_FIRST_LINE_BYTES || first > *budget {
         return Err(Diagnostic::LimitExceeded);
     }
+    *budget -= first;
     if line.last() != Some(&b'\n') {
         return Err(Diagnostic::Invalid);
     }
@@ -313,20 +314,16 @@ fn read(
     current.turn_id = None;
     current.turn_started_ms = None;
     if need == Need::Session {
-        if first > *budget {
-            return Err(Diagnostic::LimitExceeded);
-        }
-        *budget -= first;
         return Ok(Some(current));
     }
     // The window starts after the first line at the earliest. Reading from the byte before it
     // drops the line the window cuts and keeps one that starts exactly at the window.
     let start = first.max(size.saturating_sub(TAIL_BYTES));
     let window = size.saturating_sub(start);
-    if first + window > *budget {
+    if window > *budget {
         return Err(Diagnostic::LimitExceeded);
     }
-    *budget -= first + window;
+    *budget -= window;
     file.seek(SeekFrom::Start(start - 1))
         .map_err(|_| Diagnostic::Unavailable)?;
     let mut tail = BufReader::new(file.take(window + 1));

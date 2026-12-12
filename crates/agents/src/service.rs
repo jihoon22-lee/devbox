@@ -322,8 +322,11 @@ impl AgentsService {
                     rev: self.db.rev().to_string(),
                 });
             }
-            let binding = self.refresh_binding(&task, true).await?;
-            if !binding.matches(&candidate.thread_id, &candidate.turn_id) {
+            let report = p.launch_id.as_deref().map(|launch| (launch, &candidate));
+            let binding = self
+                .refresh_binding_inner(&task, true, None, report)
+                .await?;
+            if !binding.is_some_and(|b| b.matches(&candidate.thread_id, &candidate.turn_id)) {
                 return Ok(Done {
                     rev: self.db.rev().to_string(),
                 });

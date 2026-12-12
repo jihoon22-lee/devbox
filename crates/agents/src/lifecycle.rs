@@ -21,7 +21,7 @@ impl AgentsService {
         // Completion candidates, and a resume with no stored thread (see
         // [`Self::resume_thread`]), must always verify current metadata; only the background
         // lifecycle fallback supplies polling state.
-        self.refresh_binding_inner(task, retry, None)
+        self.refresh_binding_inner(task, retry, None, None)
             .await?
             .ok_or_else(|| {
                 AgentsError::SessionMetadata {
@@ -33,8 +33,8 @@ impl AgentsService {
 
     /// The Codex thread a resume continues. A thread verified before is used while its rollout
     /// still names this task's session, without a turn since the last launch: that launch may
-    /// have ended before the user sent anything. Without one, the thread is found as a
-    /// completion report finds it. A session that cannot be verified is an error, never a
+    /// have ended before the user sent anything. Without one, a dedicated worktree can
+    /// recover a unique thread. A session that cannot be verified is an error, never a
     /// fresh start.
     pub(crate) async fn resume_thread(&self, task: &AgentTask) -> Result<String> {
         let binding = self.launch_binding(&task.id).await?;
@@ -60,19 +60,39 @@ impl AgentsService {
             .map_err(|diagnostic| AgentsError::SessionMetadata { diagnostic }.into())
     }
 
-    async fn refresh_binding_inner(
+    pub(crate) async fn refresh_binding_inner(
         &self,
         task: &AgentTask,
         retry: bool,
         mut poll: Option<&mut tracker::Poll>,
+        report: Option<(&str, &crate::hooks::CodexCompletionCandidate)>,
     ) -> Result<Option<Binding>> {
         let id = task.id.clone();
-        let old = self
+        let mut old = self
             .db
             .read(move |tx| store::binding(tx, &id))
             .await
             .internal("read agent binding")?
             .unwrap_or_else(|| Binding::new(task.created_ms));
+        if let Some((launch, candidate)) = report {
+            if launch.is_empty() || old.launch_id.as_deref() != Some(launch) || task.tool_exited {
+                return Ok(None);
+            }
+            // A current launch can change conversations inside Codex. The ID only narrows
+            // the search. The primary session, cwd and latest turn are still verified below.
+            if old.thread_id.as_deref() != Some(candidate.thread_id.as_str()) {
+                old.thread_id = Some(candidate.thread_id.clone());
+                old.rollout = None;
+            }
+        } else if task.worktree_path.is_none() && old.thread_id.is_none() && old.launch_id.is_some()
+        {
+            // In a shared checkout even a single matching rollout may belong to another CLI.
+            // Wait for this launch's notify instead of guessing during a poll or resume.
+            if let Some(poll) = poll {
+                poll.defer();
+            }
+            return Ok(None);
+        }
         let root = self.paths.home.join(".codex/sessions");
         let mut last = tracker::Diagnostic::Missing;
         for attempt in 0..if retry { 3 } else { 1 } {
@@ -93,6 +113,9 @@ impl AgentsService {
             match result {
                 Ok(None) => return Ok(None),
                 Ok(Some(binding)) => {
+                    if report.is_some_and(|(_, c)| !binding.matches(&c.thread_id, &c.turn_id)) {
+                        return Ok(None);
+                    }
                     self.save_binding(&task.id, binding.clone(), retry).await?;
                     return Ok(Some(binding));
                 }
@@ -107,7 +130,7 @@ impl AgentsService {
     /// Saves `saved`, the binding a read of Codex's metadata built from the one stored before it.
     /// A resume or a newer turn stored meanwhile wins. What the metadata does not hold stays as
     /// stored: the task's resources and owned rebase, and whether its resumed launch still waits
-    /// for a first instruction, which a send may have given meanwhile. Unless `retry` (a
+    /// for a first instruction, which a send or a newly observed turn may have given. Unless `retry` (a
     /// completion report's read), a turn found since the stored one counts as a prompt.
     pub(crate) async fn save_binding(&self, id: &str, saved: Binding, retry: bool) -> Result<()> {
         let id = id.to_owned();
@@ -134,7 +157,16 @@ impl AgentsService {
                     if let Some(binding) = &current_binding {
                         saved.resources = binding.resources.clone();
                         saved.owned_rebase = binding.owned_rebase;
-                        saved.resumed_session = binding.resumed_session;
+                        // A poll of the previous thread that finished after a switch must
+                        // not switch back. Nor can a delayed report for an earlier turn.
+                        if binding.thread_id.is_some() && binding.thread_id != saved.thread_id {
+                            if !retry || binding.turn_started_ms >= saved.turn_started_ms {
+                                return Ok(Err(()));
+                            }
+                            current.tokens = None;
+                            current.tokens_truncated = false;
+                        }
+                        saved.resumed_session = binding.resumed_session && saved.turn_id.is_none();
                     }
                     if current_binding.as_ref().and_then(|b| b.turn_started_ms)
                         > saved.turn_started_ms
@@ -273,7 +305,7 @@ impl AgentsService {
                         active.insert(task.id.clone());
                         let poll = polls.entry(task.id.clone()).or_default();
                         if poll.due(Instant::now())
-                            && let Err(error) = svc.refresh_binding_inner(&task, false, Some(poll)).await
+                            && let Err(error) = svc.refresh_binding_inner(&task, false, Some(poll), None).await
                         {
                             // A successful read whose DB publication failed must be
                             // retried even if its file stayed unchanged.
