@@ -6,7 +6,12 @@ function restoreDialogFocus(
   previousFocus: RefObject<HTMLElement | null>,
   contentRef: RefObject<HTMLDivElement | null>,
 ) {
-  const target = previousFocus.current;
+  const previous = previousFocus.current;
+  // A palette command can remove the originating control while navigating.
+  const target =
+    previous?.isConnected && previous !== document.body
+      ? previous
+      : document.querySelector<HTMLElement>("main[tabindex='-1']");
   previousFocus.current = null;
   if (!target?.isConnected) return;
   const otherDialogs = Array.from(document.querySelectorAll("[data-dialog-content]")).filter(
@@ -16,7 +21,7 @@ function restoreDialogFocus(
   if (otherDialogs.some((dialog) => !dialog.contains(target))) return;
   const active = document.activeElement;
   if (active && active !== document.body && active.isConnected && !contentRef.current?.contains(active)) return;
-  target.focus();
+  target.focus({ preventScroll: true });
 }
 
 export function Dialog(props: {

@@ -22,7 +22,7 @@ export function Frame({ project, onOpenPalette }: { project: ReactNode; onOpenPa
       <div className={s.activity}>
         <ActivityBar />
       </div>
-      <main className={s.main}>
+      <main className={s.main} tabIndex={-1}>
         <ConnectionBanner />
         <StartupProblems />
         <div className={s.content}>

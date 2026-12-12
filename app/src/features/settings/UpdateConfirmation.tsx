@@ -146,7 +146,7 @@ export function UpdateConfirmation({
       }}
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        cancel.current?.focus();
+        cancel.current?.focus({ preventScroll: true });
       }}
       footer={
         <>

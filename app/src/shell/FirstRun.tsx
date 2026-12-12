@@ -34,7 +34,7 @@ export function FirstRun({
       onOpenChange={(open) => !open && !pending.current && onCancel()}
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        cancel.current?.focus();
+        cancel.current?.focus({ preventScroll: true });
       }}
       footer={
         <>
