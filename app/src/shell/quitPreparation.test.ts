@@ -8,6 +8,7 @@ import { fileFromDraft } from "../features/tools/api/model/fileDraft";
 import { confirmApiQuit, useQuitGuard } from "../features/tools/api/quitGuard";
 import { isDirty, useApiTabs } from "../features/tools/api/store";
 import { FakeBackend } from "../features/tools/api/test-backend";
+import { editRequest } from "../features/tools/api/test-draft";
 import type { Methods } from "../rpc/gen/rpc";
 import { createQuitPreparation } from "./quitPreparation";
 
@@ -228,7 +229,7 @@ async function editEnvironment() {
 }
 
 test("api_changes_cancelled_quit_acks_unsafe_without_asking_documents", async () => {
-  useApiTabs.getState().openNew(personal);
+  editRequest();
   const documents = documentsCheck(true);
   const blocked = vi.fn();
   const ack = vi.fn(async (round: number, safe: boolean) => {
@@ -257,7 +258,7 @@ test("api_changes_cancelled_quit_acks_unsafe_without_asking_documents", async ()
 });
 
 test("api_changes_discarded_continue_to_documents", async () => {
-  useApiTabs.getState().openNew(personal);
+  editRequest();
   const documents = documentsCheck(true);
   const ack = vi.fn(async () => {});
   const blocked = vi.fn();
@@ -288,7 +289,7 @@ test("no_api_changes_go_straight_to_documents", async () => {
 });
 
 test("api_discard_keeps_drafts_when_documents_cancel", async () => {
-  useApiTabs.getState().openNew(personal);
+  editRequest();
   await editEnvironment();
   const [tab] = useApiTabs.getState().tabs;
   expect(dirtyEnvDraftCount()).toBe(1);
@@ -319,7 +320,7 @@ test("api_discard_keeps_drafts_when_documents_cancel", async () => {
 });
 
 test("native_cancel_closes_an_open_api_prompt_without_an_ack", async () => {
-  useApiTabs.getState().openNew(personal);
+  editRequest();
   const documents = documentsCheck(true);
   const ack = vi.fn(async () => {});
   const blocked = vi.fn();
