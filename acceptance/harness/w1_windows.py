@@ -1,14 +1,38 @@
 """W1 acceptance rows on the installed app."""
+import base64
+import os
 import sqlite3
 import time
-from common import dump, ensure_trust, redact_text, require_lock, trust_context
+from common import dump, ps_command, ensure_trust, redact_text, require_lock, trust_context
 from pathlib import Path
 from fixture import W1_EDITED_SERVICE, p_win_toml
 from w1_observe import (
     Background, ConsoleSampler, ConsoleWatch, ControlWatch, LIVE, ORPHAN_SECONDS, PhaseWatch, TIMEOUTS,
-    WATCH, accept_db, control_dir, drvfs, exit_code, first_of, ga_verdict, log_epoch, na_verdict, open_ro,
+    WATCH, accept_db, control_dir, drvfs, exit_code, first_of, ga_verdict, holder_proof, log_epoch, na_verdict, open_ro,
     phase_evidence, probe_starts, read_phase, run_token, spaced,
 )
+
+
+
+def holder_process_matches(holder, assigned, control):
+    """The process must be the bootstrap's child, running the holder for these exact private paths.
+    Return one boolean. Never export the process command line or inspect unrelated PIDs."""
+    nonce = holder['nonce']
+    prefix = control + '\\' + nonce
+    values = (assigned['jobName'], nonce, prefix + '.holder-ready', prefix + '.emptied.json')
+    line = '$devboxInput=' + ','.join("'" + base64.b64encode(v.encode()).decode('ascii') + "'" for v in values)
+    script = r"""
+$p=Get-CimInstance Win32_Process -Filter 'ProcessId=%d' -ErrorAction Stop
+$ok=$false
+if($p -and $p.ParentProcessId -eq %d -and $p.SessionId -eq %d -and
+   $p.ExecutablePath -eq (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') -and
+   $p.CommandLine -cmatch ' -NoProfile -NonInteractive -EncodedCommand ([a-zA-Z0-9+/=]+)$') {
+  $body=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1]))
+  $ok=$body.StartsWith(("%s" + [char]10),[StringComparison]::Ordinal)
+}
+@{matches=$ok}|ConvertTo-Json -Compress
+""" % (holder['pid'], assigned['pid'], holder['sessionId'], line.replace('$', '`$'))
+    return ps_command(script).get('matches') is True
 
 
 class W1:
@@ -173,7 +197,8 @@ class W1:
         dump(self.evidence / 'console-windows-samples.json', consoles)
         times = [log_epoch(h.get('ts')) for h in exact]
         first_line = min(times) if times and None not in times else None
-        assigned = next((f['mtime'] for f in files['files'] if f['kind'] == 'assigned.json'), None)
+        nonce = watch_u.nonce_for(u['runId'])
+        assigned = next((f['mtime'] for f in files['files'] if f['nonce'] == nonce and f['kind'] == 'assigned.json'), None)
         parts = {'a': consoles['part'],  # I3: console_part()
                  'b': bool(exact) and exit_code(final_x) == 7 and (stopped is None or stopped.get('state') == 'stopped') and assigned is not None,
                  # assigned.json before the first output line; not run when the log time is not ISO-8601
@@ -197,36 +222,57 @@ class W1:
     # --- (아) --------------------------------------------------------------------------------------
     def h(self):
         started = self.start('s7w1h')
+        run_id = started['runId']
         watch = self.watch(started)
         sampler = ConsoleSampler(lambda: self.win.console_windows(run_token(self.load()['windowsRoot']), self.probe_marker), self.clock)
-        deadline = self.clock.monotonic() + TIMEOUTS['probeWatch']
-        while self.clock.monotonic() < deadline:
-            ok, _ = spaced(probe_starts(sampler.rows))
-            if ok:
-                break
-            self.clock.sleep(1)
-        holder = next(iter(watch.assigned.values()), None)
-        row = {'runId': started['runId'], 'holder': holder}
-        if holder is None:
-            sampler.result()
-            watch.result(started['sent'])
-            self.finish('W1-H', 'FAIL', row, 'No holder identity in assigned.json')
-            return
-        stop = self.win.stop_exact('w1-holder', holder['pid'], holder['creationTime'])
-        stopped_at = self.clock.monotonic()
-        release = None
-        while self.clock.monotonic() - stopped_at <= TIMEOUTS['releaseBound']:
-            if watch.first('closed.json') is not None:
-                release = round(watch.first('closed.json') - stopped_at, 3)
-                break
-            self.clock.sleep(0.1)
-        samples = sampler.result()
+        row = {'runId': run_id, 'releaseSeconds': None}
+        try:
+            deadline = self.clock.monotonic() + TIMEOUTS['probeWatch']
+            while self.clock.monotonic() < deadline:
+                if spaced(probe_starts(sampler.rows))[0]:
+                    break
+                self.clock.sleep(1)
+            db = accept_db(self.load())
+            detail = self.detail(run_id)
+            root = self.load()['windowsRoot']
+            run_token(root)
+            if (detail.get('id') != run_id or detail.get('defId') != 's7w1h'
+                    or control_dir(detail, root) != watch.directory):
+                raise ValueError('mismatched Windows task')
+            proof = holder_proof(watch.directory, run_id, detail.get('attemptId'))
+            if proof is None:
+                raise ValueError('ambiguous or missing holder')
+            assigned, holder = proof
+            nonce = holder['nonce']
+            control = detail['windows']['directory'][:-len('\\files')] + '\\control'
+            if (not holder_process_matches(holder, assigned, control)
+                    or holder_proof(watch.directory, run_id, detail.get('attemptId')) != proof
+                    or read_phase(db, nonce) != 'committed'):
+                raise ValueError('holder ownership or committed phase not proved')
+            row.update(nonce=nonce, holder=holder)
+            row['stop'] = self.win.stop_exact('w1-holder', holder['pid'], holder['creationTime'])
+            if row['stop'].get('result') != 'stopped':
+                raise ValueError('exact holder stop not confirmed')
+            stopped_at = self.clock.monotonic()
+            while self.clock.monotonic() - stopped_at <= TIMEOUTS['releaseBound']:
+                phase = read_phase(db, nonce)
+                if os.path.lexists(watch.directory / (nonce + '.closed.json')) or phase not in ('committed', 'closed'):
+                    raise ValueError('denied or unknown attempt')
+                if phase == 'closed':
+                    row['releaseSeconds'] = round(self.clock.monotonic() - stopped_at, 3)
+                    break
+                self.clock.sleep(0.1)
+            row['final'] = self.detail(run_id).get('state')
+        except (OSError, ValueError, sqlite3.Error, RuntimeError) as error:
+            row['proofError'] = type(error).__name__
+        finally:
+            samples = sampler.result()
+            row['control'] = watch.result(started['sent'])
         starts = probe_starts(samples['rows'])
         ok_a, gaps = spaced(starts)
-        row.update(stop=stop, releaseSeconds=release, probeStarts=len(starts), probeGaps=gaps, control=watch.result(started['sent']),
-                   final=self.detail(started['runId']).get('state'))
-        parts = {'a': ok_a, 'b': release is not None and release <= TIMEOUTS['release']}
-        row['parts'] = parts
+        release = row['releaseSeconds']
+        parts = {'a': ok_a, 'b': 'proofError' not in row and release is not None and 0 <= release <= TIMEOUTS['release']}
+        row.update(probeStarts=len(starts), probeGaps=gaps, parts=parts)
         self.finish('W1-H', 'PASS' if all(parts.values()) else 'FAIL', row, None if all(parts.values()) else 'Failed parts: ' + ','.join(
             k for k, v in parts.items() if not v))
 
