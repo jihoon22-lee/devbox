@@ -316,3 +316,33 @@ fn a_first_line_pasted_with_its_indentation_is_told_by_a_row_that_shows_it() {
         assert_eq!(pasted(&draft_with(row), yaml), Pasted::Other, "{row}");
     }
 }
+
+#[test]
+fn interior_blanks_are_counted_before_entering_a_large_paste() {
+    // Synthetic placeholder on the recorded input box. A different count must keep Enter out.
+    let prompt = (1..=21)
+        .map(|line| {
+            if line % 6 == 0 {
+                String::new()
+            } else {
+                format!("step {line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let pane = capture!("pasted-lines");
+    assert_eq!(
+        pasted(
+            &placeholder_with(pane, "> [Pasted text #2 +21 lines]"),
+            &prompt
+        ),
+        Pasted::Leads
+    );
+    assert_eq!(
+        pasted(
+            &placeholder_with(pane, "> [Pasted text #2 +18 lines]"),
+            &prompt
+        ),
+        Pasted::Other
+    );
+}

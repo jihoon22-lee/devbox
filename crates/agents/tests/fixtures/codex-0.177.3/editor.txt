@@ -1,0 +1,8 @@
+# 2026-12-12. codex-cli 0.177.3 --no-daemon --no-alt-screen, 39×20. Ctrl+G로 연 대기용 편집기.
+# PID·네트워크 격리, 빈 홈, 계정·모델 호출 없음. tmux 3.6 capture-pane 끝부분에서 빈 줄을 뺐다.
+---
+───────────────────────────────────────
+› Ask Codex to do anything
+───────────────────────────────────────
+  fixture default · /fixture
+  Save and close external editor to con

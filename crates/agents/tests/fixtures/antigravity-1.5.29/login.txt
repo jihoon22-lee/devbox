@@ -1,0 +1,8 @@
+# 2026-12-12. agy 1.5.29, 105×34. 로그인 대기 화면.
+# PID·네트워크 격리, 빈 홈, 계정·모델 호출 없음. tmux 3.6 capture-pane 끝부분에서 빈 줄을 뺐다.
+---
+ Welcome to the Antigravity CLI. You are currently not signed in.
+ Select login method:
+ > 1. Google OAuth
+   2. Use a Google Cloud project
+   ↑/↓ Navigate · enter Select

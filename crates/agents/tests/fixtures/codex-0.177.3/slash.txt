@@ -1,0 +1,13 @@
+# 2026-12-12. codex-cli 0.177.3 --no-daemon --no-alt-screen, 39×20. /re 입력 뒤 Enter 없이 캡처.
+# PID·네트워크 격리, 빈 홈, 계정·모델 호출 없음. tmux 3.6 capture-pane 끝부분에서 빈 줄을 뺐다.
+---
+› /review  review my current changes
+           and find issues
+  /rename  rename the current thread
+  /resume  resume a saved chat
+  /recap   summarize the current
+           conversation now
+───────────────────────────────────────
+› /re
+───────────────────────────────────────
+  fixture default · /fixture

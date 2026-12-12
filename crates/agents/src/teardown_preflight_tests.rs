@@ -28,6 +28,7 @@ fn discard_preserves_changes_made_during_teardown() {
         "teardown-discard-scratch",
         "teardown-discard-edited",
         "teardown-discard-wrote",
+        "teardown-discard-command-error",
     ]);
 }
 /// A change made after the user confirmed the discard and before its teardown runs (here, while
@@ -67,7 +68,9 @@ pub(super) async fn case(mode: &str) {
         "printf first > {}",
         crate::plan::sh_quote(first.to_str().expect("owned sentinel"))
     );
-    let command = if mode.ends_with("nul-fails") {
+    let command = if mode.ends_with("command-error") {
+        "exit 7".into()
+    } else if mode.ends_with("nul-fails") {
         "true\0bad".into()
     } else if [
         "scratch",
@@ -239,9 +242,13 @@ pub(super) async fn case(mode: &str) {
         .await
         .expect("owned terminal");
     let terminal_id = terminal.id.clone();
+    let live = mode.ends_with("command-error");
     f.svc
         .update(&task.id, move |t| {
             t.terminal_id = Some(terminal_id);
+            if live {
+                t.state = AgentState::Running;
+            }
             true
         })
         .await
@@ -334,6 +341,24 @@ pub(super) async fn case(mode: &str) {
             .await
             .map(|_| ())
     };
+    if live {
+        assert!(
+            matches!(
+                result,
+                Err(Fail::Domain(AgentsError::TeardownFailed {
+                    index: 2,
+                    exit_code: Some(7)
+                }))
+            ),
+            "{result:?}"
+        );
+        let retained = f.svc.get(&task.id).await.expect("retained task");
+        assert!(retained.tool_exited);
+        assert_eq!(retained.state, AgentState::Review);
+        assert!(first.exists() && wt.exists());
+        assert_eq!(reservation(&f, &task).await, Resources::Owned);
+        return;
+    }
     if mode.starts_with("teardown-discard-late-")
         || mode.ends_with("moved")
         || mode.ends_with("edited")

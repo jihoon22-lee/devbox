@@ -120,6 +120,23 @@ const CODEX: &[StaticPattern] = &[
         pattern: r"(?im)^\s*(?:[›>]\s*)?(?:\d+[.)]\s+)?(?:Trust all and continue|Continue without trusting \(hooks won['’]t run\))",
         reason: REASON_HOOKS,
     },
+    // A command or mention draft can capture the pasted text even when the list has
+    // no Enter hint. The prompt box has a lower rule, unlike an item in the history.
+    // See codex-0.177.3/{slash,mention,editor,editor-narrow}.txt.
+    StaticPattern {
+        pattern: r"(?m)^›[ \t]+[/@][^\n]*\n─{8,}[ \t]*$",
+        reason: REASON_DRAFT,
+    },
+    // Ctrl+G can leave the regular prompt on screen while the editor owns input.
+    // Its footer is clipped to the available width, down to 'Save and close e' at 18.
+    StaticPattern {
+        pattern: r"(?m)^[ \t]*Save and close external editor\b|^─{8,}\n(?:  [^\n]*\n)?[ \t]+Save and close e",
+        reason: REASON_OVERLAY,
+    },
+    StaticPattern {
+        pattern: r"(?m)^[ \t]*(?:› )?Input disabled\.[ \t]*$|^[ \t]*(?:> )?1\. Sign in with ChatGPT[ \t]*$",
+        reason: REASON_CHOICE,
+    },
     // 11. States of the prompt box itself, where Enter would not hand a send to the task's agent
     //     as a prompt (lines of rust-v0.166.0).
     StaticPattern {
