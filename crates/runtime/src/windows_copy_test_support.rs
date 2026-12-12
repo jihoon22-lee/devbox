@@ -89,6 +89,7 @@ pub(crate) fn reader(o: &Owned, launch: &str, revision: &str) -> Reader {
         state: ReaderState::Reserved,
         owner: crate::windows_copy_service::process_owner().expect("coordinator identity"),
         previous_attempt: None,
+        newest_nonce: None,
     }
 }
 pub(crate) fn attempt(o: &Owned, r: &Reader, id: &str, n: u8) -> Attempt {

@@ -64,6 +64,10 @@ pub(crate) struct Reader {
     pub state: ReaderState,
     pub owner: ProcessOwner,
     pub previous_attempt: Option<String>,
+    /// Recorded atomically with the wrapper's intent. Older rows use the
+    /// conservative held-attempt cadence until the next intent.
+    #[serde(default)]
+    pub newest_nonce: Option<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -304,18 +308,14 @@ pub(crate) fn attempts(tx: &Transaction<'_>, launch: &str) -> rusqlite::Result<V
         .query_map([launch], |r| decode(r.get(0)?))?
         .collect()
 }
-/// The nonce of the reader's last started attempt. Attempt ids are random, so the order is the
-/// rows' insertion order: each start of a service's wrapper appends one, and updates keep it.
-pub(crate) fn newest_attempt(
-    tx: &Transaction<'_>,
-    launch: &str,
-) -> rusqlite::Result<Option<String>> {
-    tx.query_row(
-        "SELECT nonce FROM runtime_windows_attempts WHERE launch_id=?1 ORDER BY rowid DESC LIMIT 1",
-        [launch],
-        |r| r.get(0),
-    )
-    .optional()
+/// A passive poll can finish after a restart. Do not revoke a newer attempt
+/// using the unit state we observed for its predecessor.
+pub(crate) fn seal_observed(tx: &Transaction<'_>, observed: &Reader) -> rusqlite::Result<()> {
+    let launch = &observed.copy.launch_id;
+    if reader(tx, launch)?.as_ref() == Some(observed) {
+        seal(tx, launch)?;
+    }
+    Ok(())
 }
 pub(crate) fn attempt(tx: &Transaction<'_>, nonce: &str) -> rusqlite::Result<Option<Attempt>> {
     tx.query_row(
@@ -359,10 +359,9 @@ pub(crate) fn intent(tx: &Transaction<'_>, value: &Attempt) -> Decision<Attempt>
     }
     put_attempt(tx, value)?;
     // A new wrapper attempt is positive submission evidence, even if the caller lost the systemd ACK.
-    if reader.state == ReaderState::Dispatching {
-        reader.state = ReaderState::Submitted;
-        put_reader(tx, &reader)?;
-    }
+    reader.state = ReaderState::Submitted;
+    reader.newest_nonce = Some(value.control.nonce.clone());
+    put_reader(tx, &reader)?;
     Ok(Ok(value.clone()))
 }
 pub(crate) fn commit(
