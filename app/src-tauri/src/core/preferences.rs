@@ -1,6 +1,14 @@
 use super::settings::Settings;
 use std::io;
 
+const SAVE_FAILED: &str =
+    "자동 시작 설정을 저장하지 못했습니다. 설정 폴더의 쓰기 권한과 여유 공간을 확인하세요.";
+#[cfg(windows)]
+pub const READ_FAILED: &str = "자동 시작 상태를 확인하지 못했습니다. Windows 설정 → 앱 → 시작 앱에서 Devbox의 상태를 확인하세요.";
+const CHANGE_FAILED: &str =
+    "자동 시작을 변경하지 못했습니다. Windows 설정 → 앱 → 시작 앱에서 Devbox의 상태를 확인하세요.";
+const RESTORE_FAILED: &str = "자동 시작을 원래 상태로 복원하지 못했습니다. Windows 설정 → 앱 → 시작 앱에서 Devbox의 상태를 확인하세요.";
+
 pub fn change_autostart(
     settings: &mut Settings,
     current: bool,
@@ -9,29 +17,22 @@ pub fn change_autostart(
     mut change_os: impl FnMut(bool) -> io::Result<()>,
     persist: impl FnOnce(&Settings) -> io::Result<()>,
 ) -> io::Result<()> {
-    if current != enabled
-        && let Err(error) = change_os(enabled)
-    {
-        if let Err(rollback) = change_os(current) {
-            return Err(io::Error::other(format!(
-                "{error} · 자동 시작 복원 실패: {rollback}"
-            )));
-        }
-        return Err(error);
+    if current != enabled && change_os(enabled).is_err() {
+        return Err(io::Error::other(if change_os(current).is_err() {
+            RESTORE_FAILED
+        } else {
+            CHANGE_FAILED
+        }));
     }
     let old = settings.clone();
     settings.autostart = enabled;
     settings.autostart_asked |= first_run;
-    if let Err(error) = persist(settings) {
+    if persist(settings).is_err() {
         *settings = old;
-        if current != enabled
-            && let Err(rollback) = change_os(current)
-        {
-            return Err(io::Error::other(format!(
-                "{error} · 자동 시작 복원 실패: {rollback}"
-            )));
+        if current != enabled && change_os(current).is_err() {
+            return Err(io::Error::other(format!("{SAVE_FAILED} {RESTORE_FAILED}")));
         }
-        return Err(error);
+        return Err(io::Error::other(SAVE_FAILED));
     }
     Ok(())
 }
@@ -47,9 +48,9 @@ pub fn mark_asked(
         return Ok(());
     }
     settings.autostart_asked = true;
-    if let Err(error) = persist(settings) {
+    if persist(settings).is_err() {
         settings.autostart_asked = false;
-        return Err(error);
+        return Err(io::Error::other(SAVE_FAILED));
     }
     Ok(())
 }
@@ -57,6 +58,52 @@ pub fn mark_asked(
 mod tests {
     use super::*;
     use crate::core::settings;
+
+    #[test]
+    fn autostart_errors_give_recovery_steps_without_echoing_private_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, br#"{"autostart":"private-setting"}"#).unwrap();
+        let failure = settings::with_settings::<()>(&path, |_| panic!("unexpected mutation"))
+            .unwrap_err()
+            .to_string();
+        assert!(!failure.contains("private-setting"));
+        assert!(failure.contains("settings.json") && failure.contains("1행"));
+        for (os_fails, rollback_fails, expected) in [
+            (true, false, "시작 앱"),
+            (false, false, "쓰기 권한"),
+            (false, true, "복원"),
+        ] {
+            let mut settings = Settings::default();
+            let error = change_autostart(
+                &mut settings,
+                false,
+                true,
+                true,
+                |enable| {
+                    if (enable && os_fails) || (!enable && rollback_fails) {
+                        Err(io::Error::other("private-registry"))
+                    } else {
+                        Ok(())
+                    }
+                },
+                |_| Err(io::Error::other("private-save")),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                error.contains(expected) && !error.contains("private-"),
+                "{error}"
+            );
+            assert!(!settings.autostart_asked && !settings.autostart);
+        }
+        let failure = mark_asked(&mut Settings::default(), |_| {
+            Err(io::Error::other("private-save"))
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(failure.contains("쓰기 권한") && !failure.contains("private-"));
+    }
 
     #[test]
     fn asking_later_saves_the_question_and_nothing_else() {
