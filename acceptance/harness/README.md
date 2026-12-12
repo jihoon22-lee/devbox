@@ -531,7 +531,8 @@ the rest otherwise (NOT_RUN `user-active`, after at most 120 s of waiting). Leav
 - the config file bytes are unchanged;
 - the state is normal after the restore.
 
-A plain app relaunch is recorded only. Once the last step is done, C1 reads that launch's stderr log (waiting at most
+A plain app relaunch is recorded only. Before running setup from the CLI, C1 reads that launch's stderr log (waiting at most
 60 s for its first-data-painted line) and keeps its first-data-painted and `start-phase` lines in `relaunch`.
+This gives the app time to release the setup lock even when the existing daemon can already answer requests.
 
 Continue with [the W1 controller step, evidence, interrupted-run recovery and update flow](README-flows.md).

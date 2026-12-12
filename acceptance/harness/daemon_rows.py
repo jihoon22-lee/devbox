@@ -189,6 +189,9 @@ class DaemonRows(CloseRows):
             config.chmod(0o600)
             if self.win:
                 step('app-relaunch', lambda: {'stop': self.win.stop_owned(), 'launch': self.win.launch()})
+                # The existing daemon can answer system.info while the app still holds the setup
+                # journal lock. Wait for this launch's first paint before starting the CLI setup.
+                row['relaunch'] = self.win.sc2(row['steps'][0]['result']['launch'], self.clock)
             step('setup-launch', lambda: self.daemon.setup('launch'))
             problems, data = step('setup-redeploy', lambda: self.daemon.setup('redeploy'))
             named = [p for p in problems or [] if str(config) in json.dumps(p, ensure_ascii=False)]
@@ -201,8 +204,6 @@ class DaemonRows(CloseRows):
             parts['c'] = problems == [] and sha256(data) == row['originalSha256'] and row['steps'][-1]['daemon'].get('ActiveState') == 'active'
             row['parts'] = parts
             row['launchOnlyStartupProblems'] = next((s['startupProblems'] for s in row['steps'] if s['step'] == 'setup-launch'), None)
-            if self.win:  # 1.0.1: the relaunch's SC2 lines, start phases included, read after the last step (recorded only)
-                row['relaunch'] = self.win.sc2(row['steps'][0]['result']['launch'], self.clock)
             failed = [k for k, v in parts.items() if not v]
             if failed:
                 self.finish('C1', 'FAIL', row, 'Failed parts: ' + ','.join(failed))
