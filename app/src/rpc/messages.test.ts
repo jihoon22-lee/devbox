@@ -214,6 +214,9 @@ test("response export distinguishes pending history from unavailable provenance 
     expect(messages.every((m) => m.action)).toBe(true);
     expect(messageFor(code, { reason: "encoding" }).action).toContain("UTF-8");
     expect(messageFor(code, { reason: "redaction" }).title).toContain("비밀");
+    for (const reason of ["constructor", "__proto__", "toString", ["pending"]]) {
+      expect(messageFor(code, { reason })).toEqual(messageFor(code));
+    }
     expect(JSON.stringify(messageFor(code, { reason: "fixture-sensitive-detail" }))).not.toContain("fixture-sensitive");
   }
 });
