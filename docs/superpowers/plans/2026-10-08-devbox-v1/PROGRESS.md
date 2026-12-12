@@ -13,6 +13,7 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 
 ## 1. 현재 위치
 
+- **2026-12-12 · 1.0.3 공개 준비.** [#725](https://github.com/jihoon22-lee/devbox/pull/725) 최종 CI 통과·병합 `3ca1d03d`. Dependabot 경고 5개 해결, 열린 경고 0개, 중복 #717 닫힘. #660·#661·#662·#680을 종료했다. `release/1.0.3` 소스 `e53d6904`는 manifest 4개와 두 Cargo lock의 로컬 버전 30곳 및 배포 고지 입력 지문만 갱신했다. 고지 본문·외부 의존성·pnpm lock 불변. 과제 및 PR 전 브랜치 전체 독립 검토 승인(지적 0). 버전 확인 34/34, 고지 47개와 설치 고지 3개, 릴리스 시험 8개 통과. 전체 로컬 검사 PASS(cgroup 적용). Rust workspace 2,589개 통과(하위 프로세스 재실행 3회 별도, ignored 43), Tauri 244개·Vitest 2,195개·Playwright 37개·Python 37+3개·하네스 313개(선택 실기 1개 미실행) 및 Biome 935개·Clippy·빌드 통과. PR 전 Windows 수용은 NOT_RUN(직전 코드 후보 결과 사용). 병합 뒤 main의 실제 SHA로 격리한 신규 설치와 1.0.2에서의 업데이트를 확인하고 공개한다.
 - **2026-12-12 · 1.0.3 코드 후보** `fix/1.0.3-reliability`에서 #657–#664·#667·#678·#680·#683을 대조했다. 폐기 재확인, Codex 입력·대화 연결, API·노트·LSP, Git 상태 조회, 설치 중단 복구, Windows 실행 생명주기, 의존성 경고 5건과 태그 게시 조건을 보강했다. 릴리스 빌드의 줄 번호 정보는 CI에서 별도 보관한다. 사용자가 이번 버전의 배포를 명시적으로 요청했다. 다음은 코드 PR의 필수 CI·리뷰·병합 후 `release/1.0.3`이다.
   - 과제별 검토 및 소스 `8d06bd0d`까지 PR 전 브랜치 전체 독립 검토 완료. 지적 5건(프로젝트 귀속 알림 경합, 시험 오류 설명, CL3 RPC 이름·셸 대기, 조회 부하) 반영. 전체 검사에서 실패한 Clippy와 CLI 폐기·LSP 취소 통합 시험은 수정 후 해당 검사 모두 PASS. Tauri 244, Vitest 2,191, Playwright 37, 빌드·타입·RPC·Biome PASS. 후속 영향 검사 에이전트 506, 런타임 202, 프로토콜 33, Windows 실기 3, scripts 37, 수용 하네스 312(1 skipped) PASS. 전체 검사에는 메모리 cgroup 적용, 일부 좁은 시험은 미적용.
   - [Windows 48943538489](https://github.com/jihoon22-lee/devbox/actions/runs/48943538489) `8d06bd0d-ad441af3`의 fresh 17/17, 정리 9/9, accept 부재, 잔류·근거 오류 0, prod 불변 PASS. W1-H 간격 68.016·60.023초, 해제 67.933초. 실행 중인 WSL 첫 표시 2,431ms. 16개 프로젝트 유휴 60초 CPU 0.10%, RSS 37.00–38.06MiB. 미추적 파일 256개에서 Git 상태 조회 중앙값 129.14→3.55ms. `5d4dbcaa`의 Codex 지연·셸 입력 및 확장 수용 실패, `14f75d0a`의 W1-F/H 실패 기록은 보존했다. Codex 재검증은 실제로 열린 4개 화면과 셸 입력 차단 6/6 PASS, 미표시 화면 포함 묶음 NOT_RUN. 근거는 `devbox-verification/v103` 및 `s7/runs`에 둔다.
@@ -169,7 +170,6 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 
 | 날짜 | 하네스 | 한 일 | 남긴 상태(브랜치·커밋·다음 단계) |
 |---|---|---|---|
-| 2026-12-06 | Antigravity · 독립 검토 | PR 7(`fix/windows-updater-uninstall-and-presence`) 머지(PR #715 → `089612d5`, 독립 코드·보안 검토 1회 승인, Windows accept `fresh` `4eff7cbe-8eeabbbc` 9/9·`update` `4eff7cbe-142f66ff` 4/4 PASS) | main `089612d5` · PR #715 필수 CI 10/10 PASS. 다음: PR 8(`documents`·`notes`·`search`·`deps`·`webhooks` `#660`) |
 | 2026-12-06 | Antigravity · 독립 검토 | PR 8(`fix/documents-notes-search-deps-webhooks`) 머지(PR #716 → `265f1651`, 독립 코드·보안 검토 1회 승인, Windows accept `810e8a9a-f4c690ab` 9/9 PASS) | main `265f1651` · PR #716 필수 CI 10/10 PASS. 다음: PR 9(프런트엔드 RPC·문서·오류·접근성 `#660`·`#667`) |
 | 2026-12-06 | Antigravity · 독립 검토 | PR 9(`fix/frontend-rpc-documents-errors-and-a11y`) RPC/문서/상태·오류 국문화·150% 배율·대비·접근성, 전체 `check-inner.sh` PASS, Windows 빌드 `47663450783`·accept `f122fe0f-0b06ca23` 9/9 PASS | `fix/frontend-rpc-documents-errors-and-a11y` `f122fe0f` · 다음: PR 9 오픈·리뷰·필수 CI·squash → PR 10(Wave 2 핵심 UX `#667`) |
 | 2026-12-11 | Codex · 독립 검토 | PR 10의 최종 소스 Windows 설치·재실행·제거 수용 확인 | `4233f57c` · 선택 9/9, 정리 9/9, prod 일치. PR #719 검토 반영 후 최종 `7248d595` 수용 9/9, 정리 9/9 |
@@ -179,3 +179,4 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 | 2026-12-11 | Codex · 독립 검토 | 1.0.2 버전·고지 입력 확인 및 1.0.1에서 앱 업데이트·재실행 검증 | `40587983` · next-version 4/4, 정리 9/9·잔류 0·prod 일치. tmux 회귀 시험 수정·독립 검토 승인, 병합 후 실기는 #723 |
 | 2026-12-11 | Codex · 독립 검토 | `68eaf6a8` 신규 설치 9/9·버전 간 업데이트 4/4 확인 후 1.0.2 정식 공개 | 최신판 `v1.0.2` · prod 설치본 해시 일치 · 자동 게시 후속 [#664](https://github.com/jihoon22-lee/devbox/issues/664) |
 | 2026-12-12 | Codex · 독립 검토 | 1.0.3 후속 수정, Windows 실행·Codex 오류 재현 후 수정 및 영향 검사 | `8d06bd0d` fresh 17/17·정리 9/9, 코드 PR 리뷰·병합 후 버전 PR |
+| 2026-12-12 | Codex · 독립 검토 | #725 병합, `release/1.0.3` 버전 34곳·고지 지문 갱신 | `e53d6904` 전체 검사 PASS, 병합 후 신규 설치·업데이트 검증과 태그 공개 |
