@@ -38,11 +38,24 @@ pub struct ObservationControl {
     /// The job holder's ready marker: its [`HolderIdentity`], published once its handle keeps
     /// the job name. An rc.1 control has neither holder field (absent, decoded as `None`); a
     /// present but empty or malformed one is invalid (see [`ControlShape`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present_path",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub holder_ready_path: Option<String>,
     /// The holder's `{"nonce":…}` receipt: the job emptied after a process was assigned.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present_path",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub emptied_path: Option<String>,
+}
+// Only an omitted field means legacy. An explicit JSON null must fail decoding so it
+// cannot opt a malformed row into legacy reconciliation.
+fn present_path<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
 }
 /// How a stored control is judged. Only a `Holder` control can start a command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,8 +66,9 @@ pub enum ControlShape {
     /// it, so it keeps rc.1's rule (`Empty | NotFound` closes) and can never start a command.
     Legacy,
 }
-/// The job holder's own process identity, published in its ready marker. PID with creation
-/// time names one process in every session; SID and session tie it to the bootstrap.
+/// The process identity of the holder from its ready marker, or of the bootstrap
+/// from its assigned receipt when checking across sessions. PID and creation time
+/// identify the process globally. SID and session tie it to the attempt.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HolderIdentity {
@@ -121,7 +135,7 @@ pub enum WindowsProbe {
         assigned: ObservationAssigned,
         ports: Vec<u16>,
     },
-    /// Holder liveness by process identity only: no job lookup and no session gate. Answered
+    /// Holder or bootstrap liveness by process identity, without a job lookup. Answered
     /// with an observation state: gone is `NotFound`, alive is `Active`, unknown is
     /// `Unavailable` and another SID is `IdentityMismatch`.
     Holder {

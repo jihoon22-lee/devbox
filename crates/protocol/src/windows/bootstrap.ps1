@@ -15,11 +15,17 @@ try {
     # The holder keeps the job name while orphaned descendants outlive this process. It starts
     # before this process joins the job, and without it no command runs (I1 would return).
     $holder=[DevboxObservation]::StartHolder($devboxHolder,[string]$o.jobName,[string]$o.nonce,[string]$o.holderReadyPath,[string]$o.emptiedPath)
-    $timer=[Diagnostics.Stopwatch]::StartNew()
     $ready=$false
-    while($holder -and $timer.ElapsedMilliseconds -lt 15000) {
-        if([DevboxObservation]::Exists($o.holderReadyPath)) { $ready=$true; break }
-        Start-Sleep -Milliseconds 50
+    if($holder -ne [IntPtr]::Zero) {
+        try {
+            $timer=[Diagnostics.Stopwatch]::StartNew()
+            while($timer.ElapsedMilliseconds -lt 15000) {
+                # Only WAIT_TIMEOUT proves the holder is still running.
+                if([DevboxObservation]::WaitForSingleObject($holder,0) -ne 258) { break }
+                if([DevboxObservation]::Exists($o.holderReadyPath)) { $ready=$true; break }
+                if([DevboxObservation]::WaitForSingleObject($holder,50) -ne 258) { break }
+            }
+        } finally { [void][DevboxObservation]::CloseHandle($holder) }
     }
     if(!$ready) { exit 75 }
     [DevboxObservation]::AssociateFresh($jobHandle)

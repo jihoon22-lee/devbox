@@ -375,3 +375,105 @@ async fn the_holder_receipt_waits_for_an_orphan_that_outlives_the_bootstrap() {
     assert_eq!(receipt.map(|r| r.nonce), Some(control.nonce.clone()));
     removed.expect("the owned test folder is removed");
 }
+
+/// A terminated process stays queryable through an open handle. Its exit code
+/// alone cannot distinguish exit 259 from STILL_ACTIVE.
+#[tokio::test]
+#[ignore = "requires DEVBOX_TEST_WINDOWS_POWERSHELL with the windows-acceptance lock"]
+async fn a_real_exit_259_is_not_a_live_holder_or_bootstrap() {
+    let executable = std::env::var_os("DEVBOX_TEST_WINDOWS_POWERSHELL").unwrap();
+    let script = concat!(
+        include_str!("../../protocol/src/windows/native.ps1"),
+        r#"
+$exe=[IO.Path]::Combine([Environment]::SystemDirectory,'cmd.exe')
+$info=[Diagnostics.ProcessStartInfo]::new($exe,'/d /q /c "set /p x= & exit /b 259"')
+$info.UseShellExecute=$false
+$info.CreateNoWindow=$true
+$info.RedirectStandardInput=$true
+$info.WorkingDirectory=[Environment]::SystemDirectory
+$c=[Diagnostics.Process]::Start($info)
+try {
+  $stamp=[string]$c.StartTime.ToFileTimeUtc()
+  $job='Local\Devbox.Observe.'+[Guid]::NewGuid().ToString("N")
+  $sid=[DevboxObservation]::Sid(); $session=[DevboxObservation]::Session()
+  $live=[DevboxObservation]::Observe($job,$c.Id,$stamp,$sid,$session)
+  $liveHolder=[DevboxObservation]::Holder($c.Id,$stamp,$sid,$session,$false)
+  $c.StandardInput.WriteLine('done')
+  $c.StandardInput.Close()
+  if(!$c.WaitForExit(5000)){ throw 'timeout' }
+  $gone=[DevboxObservation]::Observe($job,$c.Id,$stamp,$sid,$session)
+  $goneHolder=[DevboxObservation]::Holder($c.Id,$stamp,$sid,$session,$false)
+  [Console]::WriteLine(@($live.State,$liveHolder.State,$c.ExitCode,$gone.State,$goneHolder.State) -join ' ')
+} finally { $c.Dispose() }
+"#
+    );
+    let result = tokio::time::timeout(
+        Duration::from_secs(20),
+        Command::new(executable)
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap().trim(),
+        "identityMismatch active 259 notFound notFound"
+    );
+}
+
+/// A holder that exits before publishing its marker fails promptly. No grant
+/// file is ever supplied and the command must remain unreachable.
+#[tokio::test]
+#[ignore = "requires DEVBOX_TEST_WINDOWS_POWERSHELL and DEVBOX_TEST_WINDOWS_DIR with the windows-acceptance lock"]
+async fn exited_holder_does_not_spend_the_full_ready_timeout() {
+    let executable = std::env::var_os("DEVBOX_TEST_WINDOWS_POWERSHELL").unwrap();
+    let parent = std::env::var("DEVBOX_TEST_WINDOWS_DIR").unwrap();
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let root =
+        devbox_runtime::windows::target_directory(&parent, &format!("devbox-w1-{id}")).unwrap();
+    let owned = OwnedFolder::create(devbox_runtime::windows::windows_to_wsl(&root).unwrap());
+    let observation = ObservationControl::new(format!("w1-{id}"), id, &root);
+    let assigned_path =
+        devbox_runtime::windows::windows_to_wsl(&observation.assigned_path).unwrap();
+    let request = RunWindows {
+        run_id: "w1-run".into(),
+        attempt_id: "w1-attempt".into(),
+        cwd: root,
+        command: "throw 'must not run'".into(),
+        env: Default::default(),
+        ports: vec![],
+        observation,
+    };
+    let script = POWERSHELL_BOOTSTRAP.replace(
+        include_str!("../../protocol/src/windows/holder.ps1"),
+        "exit 0",
+    );
+    assert_ne!(script, POWERSHELL_BOOTSTRAP);
+    let mut child = Command::new(executable)
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::to_vec(&request).unwrap())
+        .await
+        .unwrap();
+    let exit = tokio::time::timeout(
+        Duration::from_millis(OBSERVATION_HOLDER_READY_TIMEOUT_MS),
+        child.wait(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(exit.code(), Some(OBSERVER_UNAVAILABLE_EXIT));
+    assert!(!assigned_path.exists());
+    owned.remove().unwrap();
+}

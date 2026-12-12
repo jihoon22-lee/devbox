@@ -43,7 +43,7 @@ public static class DevboxObservation {
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll", SetLastError=true)]
-    static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+    public static extern uint WaitForSingleObject(IntPtr handle,uint timeout);
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool GetProcessTimes(IntPtr process, out FileTime created, out FileTime exited, out FileTime kernel, out FileTime user);
     [DllImport("kernel32.dll", SetLastError=true)]
@@ -79,7 +79,7 @@ public static class DevboxObservation {
     // Called before AssociateFresh, so the holder runs outside the job. bInheritHandles=false
     // and CREATE_NO_WINDOW: an inherited stdio or WSL interop pipe would hold the caller's EOF
     // open for the holder's lifetime. Values arrive as base64 literals, never as script text.
-    public static bool StartHolder(string script,string job,string nonce,string ready,string receipt) {
+    public static IntPtr StartHolder(string script,string job,string nonce,string ready,string receipt) {
         string[] values={job,nonce,ready,receipt};
         for(int i=0;i<values.Length;i++)
             values[i]="'"+Convert.ToBase64String(new UTF8Encoding(false).GetBytes(values[i]))+"'";
@@ -89,16 +89,24 @@ public static class DevboxObservation {
         var startup=new StartupInfo();
         startup.Size=Marshal.SizeOf(typeof(StartupInfo));
         ProcessInfo started;
-        if(!CreateProcess(shell,command,IntPtr.Zero,IntPtr.Zero,false,0x08000000,IntPtr.Zero,Environment.SystemDirectory,ref startup,out started)) return false;
-        CloseHandle(started.Thread); CloseHandle(started.Process);
-        return true;
+        if(!CreateProcess(shell,command,IntPtr.Zero,IntPtr.Zero,false,0x08000000,IntPtr.Zero,Environment.SystemDirectory,ref startup,out started)) return IntPtr.Zero;
+        CloseHandle(started.Thread); return started.Process;
+    }
+    // A process may exit with 259, the same value as STILL_ACTIVE. Query its signaled
+    // state instead. Both callers request SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION.
+    static DevboxJobState Liveness(IntPtr process,bool holder) {
+        switch(WaitForSingleObject(process,0)) {
+            case 0: return new DevboxJobState("notFound");
+            case 258: return holder ? new DevboxJobState("active",1) : new DevboxJobState("identityMismatch");
+            default: return new DevboxJobState("unavailable");
+        }
     }
     public static DevboxJobState Observe(string name,uint pid,string creation,string sid,uint session) {
         IntPtr process=IntPtr.Zero,job=IntPtr.Zero;
         try {
             if(!String.Equals(Sid(),sid,StringComparison.Ordinal) || Session()!=session)
                 return new DevboxJobState("identityMismatch");
-            process=OpenProcess(0x1000,false,pid);
+            process=OpenProcess(0x101000,false,pid);
             bool reused=false;
             if(process==IntPtr.Zero) {
                 if(Marshal.GetLastWin32Error()!=87) return new DevboxJobState("unavailable");
@@ -109,11 +117,9 @@ public static class DevboxObservation {
             if(job==IntPtr.Zero) {
                 if(Marshal.GetLastWin32Error()!=2) return new DevboxJobState("unavailable");
                 // A PID is reused only after the assigned process object is gone. Another holder can
-                // keep an exited process openable; an exit code proves exit, STILL_ACTIVE(259) does not.
+                // keep an exited process openable. A signaled process proves exit in that case.
                 if(process==IntPtr.Zero || reused) return new DevboxJobState("notFound");
-                uint code;
-                if(!GetExitCodeProcess(process,out code)) return new DevboxJobState("unavailable");
-                return new DevboxJobState(code==259 ? "identityMismatch" : "notFound");
+                return Liveness(process,false);
             }
             if(reused) return new DevboxJobState("identityMismatch");
             if(process!=IntPtr.Zero) {
@@ -131,7 +137,7 @@ public static class DevboxObservation {
     // Holder liveness from the holder's PID, creation time and SID alone. No job lookup and no
     // session gate: Local\ job names are per session, but a PID with its creation time names one
     // process in every session. Mapped onto the existing states: gone (no such PID, a reused PID
-    // or an exit code) is notFound, alive (STILL_ACTIVE, 259) is active with count 1, any other
+    // or a signaled handle) is notFound, alive is active with count 1, any other
     // failure (access denied included) is unavailable, and another SID is identityMismatch. For
     // a job judged identityMismatch (crossSession), only an observer outside the holder's
     // session answers, so only a session-caused mismatch is resolved.
@@ -140,13 +146,11 @@ public static class DevboxObservation {
         try {
             if(!String.Equals(Sid(),sid,StringComparison.Ordinal)) return new DevboxJobState("identityMismatch");
             if(crossSession && Session()==session) return new DevboxJobState("identityMismatch");
-            process=OpenProcess(0x1000,false,pid);
+            process=OpenProcess(0x101000,false,pid);
             if(process==IntPtr.Zero)
                 return new DevboxJobState(Marshal.GetLastWin32Error()==87 ? "notFound" : "unavailable");
             if(!String.Equals(Creation(process),creation,StringComparison.Ordinal)) return new DevboxJobState("notFound");
-            uint code;
-            if(!GetExitCodeProcess(process,out code)) return new DevboxJobState("unavailable");
-            return code==259 ? new DevboxJobState("active",1) : new DevboxJobState("notFound");
+            return Liveness(process,true);
         } catch { return new DevboxJobState("unavailable"); }
         finally { if(process!=IntPtr.Zero) CloseHandle(process); }
     }
