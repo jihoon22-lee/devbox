@@ -483,26 +483,30 @@ def ps_command(script, timeout=60, ps=PS):
 
 
 # Read-only identity check for an exact owned PID + creation FILETIME. Never opens with more than
-# PROCESS_QUERY_LIMITED_INFORMATION, never signals anything.
+# PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, never signals anything.
 IDENTITY_TYPE = r'''
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices;
 public static class S7Identity {
   [StructLayout(LayoutKind.Sequential)] struct FileTime { public uint Low, High; }
   [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle, uint ms);
   [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr process, out uint code);
   [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetProcessTimes(IntPtr process, out FileTime c, out FileTime e, out FileTime k, out FileTime u);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
   public static string State(uint pid, string creation) {
-    IntPtr p=OpenProcess(0x1000,false,pid);
+    IntPtr p=OpenProcess(0x1000|0x00100000,false,pid);
     if(p==IntPtr.Zero) { int e=Marshal.GetLastWin32Error(); return e==87 ? "absent" : "unavailable:"+e; }
     try {
       FileTime c,x,k,u;
       if(!GetProcessTimes(p,out c,out x,out k,out u)) return "unavailable:times";
       string created=(((ulong)c.High<<32)|c.Low).ToString(System.Globalization.CultureInfo.InvariantCulture);
       if(created!=creation) return "reused";
+      uint wait=WaitForSingleObject(p,0);
+      if(wait==258) return "alive";
+      if(wait!=0) return "unavailable:wait";
       uint code; if(!GetExitCodeProcess(p,out code)) return "unavailable:exit";
-      return code==259 ? "alive" : "exited:"+code;
+      return code==259 ? "signaled:259" : "exited:"+code;
     } finally { CloseHandle(p); }
   }
   public static string Creation(uint pid) {
@@ -517,7 +521,7 @@ public static class S7Identity {
 
 def identity_gone(state):
     """The exact owned PID/creation pair is known to have exited or no longer exists."""
-    if state in ('absent', 'reused'):
+    if state in ('absent', 'reused', 'signaled:259'):
         return True
     match = re.fullmatch(r'exited:([0-9]{1,10})', state) if isinstance(state, str) else None
     if not match:
@@ -527,7 +531,7 @@ def identity_gone(state):
 
 
 def identity_states(pairs, timeout=40):
-    """pairs: list of (label, pid, creation). Returns {label: alive|exited:N|absent|reused|unavailable:*}."""
+    """pairs: list of (label, pid, creation). Returns {label: alive|exited:N|signaled:259|absent|reused|unavailable:*}."""
     calls = ';'.join("$o['%s']=[S7Identity]::State([uint32]%d,'%s')" % (label, int(pid), str(int(creation))) for label, pid, creation in pairs)
     return ps_command(IDENTITY_TYPE + "$o=@{};" + calls + ";$o|ConvertTo-Json -Compress", timeout=timeout)
 
@@ -552,8 +556,12 @@ public static class S7ExactStop {
       if(!GetProcessTimes(p,out c,out x,out k,out u)) return "unavailable:times";
       string created=(((ulong)c.High<<32)|c.Low).ToString(System.Globalization.CultureInfo.InvariantCulture);
       if(created!=creation) return "reused-not-stopped";
-      uint code; if(!GetExitCodeProcess(p,out code)) return "unavailable:exit";
-      if(code!=259) return "already-exited:"+code;
+      uint wait=WaitForSingleObject(p,0);
+      if(wait==0) {
+        uint code; if(!GetExitCodeProcess(p,out code)) return "unavailable:exit";
+        return "already-exited:"+code;
+      }
+      if(wait!=258) return "unavailable:wait";
       if(!TerminateProcess(p,1)) return "terminate-failed:"+Marshal.GetLastWin32Error();
       return WaitForSingleObject(p,10000)==0 ? "stopped" : "stop-unconfirmed";
     } finally { CloseHandle(p); }
