@@ -203,12 +203,15 @@ async fn overview_counts_renames_and_two_sided_changes_once_without_reading_larg
     let r = repo();
     let d = r.path();
     git(d, &["mv", "file.txt", "renamed"]);
-    std::fs::write(d.join("renamed"), "modified again").unwrap();
+    std::fs::write(d.join("renamed"), "modified again")
+        .expect("write a second change to the renamed file");
     std::fs::File::create(d.join("large"))
-        .unwrap()
+        .expect("create large untracked file")
         .set_len(9 * 1024 * 1024)
-        .unwrap();
-    let result = devbox_git::source_queries::overview(d).await.unwrap();
+        .expect("set untracked length beyond the display limit");
+    let result = devbox_git::source_queries::overview(d)
+        .await
+        .expect("read the overview");
     assert_eq!(result.changed, 2);
     assert!(!result.conflicted);
     assert_eq!(result.branch.as_deref(), Some("main"));
@@ -220,23 +223,25 @@ async fn source_guards_cover_the_tail_of_large_untracked_files_and_tracked_diffs
     let r = repo();
     let d = r.path();
     for path in ["large.txt", "file.txt"] {
-        let mut file = std::fs::File::create(d.join(path)).unwrap();
+        let mut file = std::fs::File::create(d.join(path)).expect("create a file to hash");
         let line = [b'x'; 8192];
         for _ in 0..1025 {
-            file.write_all(&line).unwrap();
-            file.write_all(b"\n").unwrap();
+            file.write_all(&line).expect("write a long line");
+            file.write_all(b"\n").expect("terminate the long line");
         }
-        let before = devbox_git::source_queries::status(d).await.unwrap();
+        let before = devbox_git::source_queries::status(d)
+            .await
+            .expect("capture the large working tree");
         assert_eq!(before.files.len(), 1);
-        file.seek(SeekFrom::End(-2)).unwrap();
-        file.write_all(b"y").unwrap();
+        file.seek(SeekFrom::End(-2)).expect("seek to the last line");
+        file.write_all(b"y").expect("change the final data byte");
         assert!(matches!(
             branches::guard(d, &before.expect).await,
             Err(devbox_git::model::SourceGitError::StateChanged { .. })
         ));
         drop(file);
         if path == "large.txt" {
-            std::fs::remove_file(d.join(path)).unwrap();
+            std::fs::remove_file(d.join(path)).expect("remove the untracked fixture");
         }
     }
 }
