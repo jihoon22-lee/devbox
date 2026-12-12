@@ -247,6 +247,15 @@ class FixR2ClRows(unittest.TestCase):
                 self.run_rows('cl1')
         self.assertNotIn('exit 3', (self.root / 'P-CL' / '.devbox' / 'devbox.toml').read_text())  # a mid-row error leaves it passing
 
+    def test_cl3_needs_positive_submodule_evidence_before_merge_or_terminal_input(self):
+        for check in ({'hasSubmodules': False, 'submodules': 'none'}, {'hasSubmodules': True},
+                      {'hasSubmodules': True, 'submodules': 'unknown'}, {'hasSubmodules': False, 'submodules': 'present'}):
+            with self.subTest(check=check), patch.object(FakeClose, 'agents_discard_check', lambda _d, _p: check):
+                daemon, row, _ = self.run_rows('cl3')
+                self.assertEqual(row['status'], 'FAIL')
+                self.assertFalse(row['parts']['c'])
+                self.assertTrue({'terminal.create', 'agents.merge', 'agents.cleanup'}.isdisjoint(m for m, _ in daemon.calls))
+
     def test_cl3_keeps_its_folder_for_the_refusal(self):
         typed = []
         holder = {}

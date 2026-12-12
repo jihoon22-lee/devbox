@@ -250,7 +250,9 @@ class FakeClose(FakeAgents):
 
     def agents_discard_check(self, params):
         task = self.tasks[params['id']]
-        return {'headOid': 'h', 'unmergedCommits': 0, 'fingerprint': 'f', 'dirtyFiles': 1, 'hasSubmodules': (Path(task['worktreePath']) / 'sub' / '.git').exists()}
+        present = (Path(task['worktreePath']) / 'sub' / '.git').exists()
+        return {'headOid': 'h', 'unmergedCommits': 0, 'fingerprint': 'f', 'dirtyFiles': 1,
+                'hasSubmodules': present, 'submodules': 'present' if present else 'none'}
 
     def agents_merge(self, params):
         task = self.tasks[params['id']]

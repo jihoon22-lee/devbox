@@ -163,8 +163,8 @@ class CloseRows:
 
     # --- CL3 --------------------------------------------------------------------------------------
     def cl3(self):
-        """CL3 keeps its folder for the refusal (Ruling 84, round 2 item 8). Run 2 discarded the task, and discard removes a
-        submodule worktree with --force by design (the dialog warns; Fix D round 3), so nothing was left to refuse.
+        """CL3 requires positive identification of the initialized submodule and keeps the worktree for
+        the cleanup refusal. The product also refuses to discard this worktree.
 
         The prepared folder gets `submodule update --init` and one commit; agents.discard_check is recorded while the task
         is open (c). agents.review and the squash merge follow: the automatic cleanup must be refused with
@@ -187,6 +187,11 @@ class CloseRows:
         daemon_case_helpers.git_owned(tree, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
         self.commit_file(tree, 's7-cl3.txt', 'CL3')
         row.update(task=task['id'], worktree=tree, discardCheck=self.rpc('agents.discard_check', {'id': task['id']}))
+        check = row['discardCheck']
+        if check.get('hasSubmodules') is not True or check.get('submodules') != 'present':
+            row['parts'] = {'c': False}
+            self.finish('CL3', 'FAIL', row, 'Discard check did not identify the initialized submodule')
+            return
         row['merge'] = self.squash_merge(task, project_id, row)
         closed = self.wait_closed(task['id'])
         row['closed'] = {'state': closed.get('state'), 'cleanupError': closed.get('cleanupError')}
@@ -218,8 +223,8 @@ class CloseRows:
                        and error_code_of(refusal) == 'agents.worktree_has_submodules' and path == tree and command in (message or ''))}
         # (b): the folder must be there, and listed, before anything is typed.
         before = {'folderExists': Path(tree).exists(), 'listed': self.worktree_listed(project, tree)}
-        if not all(before.values()):
-            row['shell'] = {'before': before, 'typed': False, 'why': 'the folder must exist and be listed before the typed command'}
+        if not parts['a'] or not all(before.values()):
+            row['shell'] = {'before': before, 'typed': False, 'why': 'cleanup refusal and a listed, existing folder are required before typing'}
         else:
             terminal = self.rpc('terminal.create', {'projectId': project_id, 'cwd': str(project), 'title': 's7-cl3'})
             tid = terminal['id']
@@ -254,7 +259,7 @@ class CloseRows:
             finally:
                 self.rpc('terminal.close', {'id': tid})
         parts['b'] = all(before.values()) and row['shell'].get('listedAfter') is False and row['shell'].get('folderExists') is False
-        parts['c'] = row['discardCheck'].get('hasSubmodules') is not None
+        parts['c'] = True  # verified before the merge
         row['parts'] = parts
         if not all(parts.values()):
             self.finish('CL3', 'FAIL', row, 'Failed parts: ' + ','.join(k for k, v in parts.items() if not v))
