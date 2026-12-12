@@ -41,6 +41,8 @@ pub struct AgentsService {
     pub(crate) use_scope: bool,
     pub(crate) reservations: Mutex<()>,
     pub(crate) actions: Mutex<()>,
+    /// One completed teardown awaiting a fresh, matching discard confirmation.
+    pub(crate) discard_retry: Mutex<Option<[u8; 32]>>,
     pub(crate) cleanup_after_close: bool,
     pub(crate) hook_files: Mutex<()>,
     pub(crate) shell: Arc<dyn crate::command_path::ShellProbe>,
@@ -104,6 +106,7 @@ impl AgentsService {
             use_scope: runtime.use_scope,
             reservations: Mutex::new(()),
             actions: Mutex::new(()),
+            discard_retry: Default::default(),
             cleanup_after_close: runtime.cleanup_after_close,
             hook_files: Mutex::new(()),
             shell: runtime.shell,

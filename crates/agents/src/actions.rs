@@ -525,33 +525,35 @@ impl AgentsService {
         self.verify_discard_snapshot(&hashed, &wt, &p.expect.head_oid, &base)
             .await?;
         let usage = self.closure_usage(&task.id).await;
-        self.teardown_commands(&task, &snapshot).await?;
-        // The teardown may have committed, moved a ref or replaced the folder, so the pins are
-        // checked again, the confirmed base included. What it wrote into the folder is not: it
-        // goes with the folder, which is what discard means.
+        let commands = snapshot
+            .as_ref()
+            .map(|s| s.config().agent.teardown.as_slice())
+            .unwrap_or_default();
+        let receipt = self.discard_retry.lock().await.take();
+        // Repeating a teardown which rewrites its log would invalidate every confirmation.
+        if !task.tool_exited || receipt != Some(hashed.receipt(&task, commands, &hashed.stamp)) {
+            self.teardown_commands(&task, &snapshot).await?;
+        }
+        // A concurrent writer can change a file while teardown is running. We cannot
+        // distinguish that edit from teardown output, so require a fresh confirmation
+        // for either, even when all Git refs are unchanged.
         self.owned_worktree(&task).await?;
         self.check_expect(&task, repo, &wt, &branch, &p.expect)
             .await?;
         let base = devbox_git::run::resolve(repo, &task.base_branch)
             .await
             .map_err(git_failure)?;
-        if base != hashed.base {
-            let unmerged = devbox_git::mutate::unmerged_count(repo, &p.expect.head_oid, &base)
-                .await
-                .map_err(git_failure)?;
-            return Err(AgentsError::StateChanged {
-                head: p.expect.head_oid.clone(),
-                base,
-                unmerged,
-            }
-            .into());
-        }
-        // An approved teardown may have initialized a submodule without moving HEAD or the base.
+        // Keep the specific refusal for a submodule initialized by teardown.
         crate::discard_snapshot::require_discardable_submodules(&wt).await?;
-        // A teardown can also change index flags without moving either ref.
-        devbox_git::mutate::require_visible_changes(&wt)
-            .await
-            .map_err(git_failure)?;
+        let stamp = self
+            .verified_discard_stamp(&hashed, &wt, &p.expect.head_oid, &base)
+            .await?;
+        if stamp != hashed.stamp {
+            if !commands.is_empty() {
+                *self.discard_retry.lock().await = Some(hashed.receipt(&task, commands, &stamp));
+            }
+            return Err(crate::discard_snapshot::changed(&wt, &p.expect.head_oid, &base).await);
+        }
         // Freeze the confirmed outcome before cleanup can remove its Git resources.
         self.close_record(
             &task.id,
