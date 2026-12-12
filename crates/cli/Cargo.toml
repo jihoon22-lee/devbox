@@ -22,7 +22,6 @@ devbox-runtime.workspace = true
 devbox-search.workspace = true
 devbox-secrets.workspace = true
 devbox-terminal.workspace = true
-aho-corasick.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 bytes.workspace = true

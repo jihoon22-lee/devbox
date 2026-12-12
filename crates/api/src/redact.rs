@@ -1,13 +1,11 @@
 //! 이 요청에서 쓴 비밀 값을 응답 헤더·본문·오류·기록에서 `[REDACTED]`로 바꾼다.
-use aho_corasick::{AhoCorasick, MatchKind};
-use std::sync::Arc;
+use devbox_secrets::redact::{Matcher, Stream};
 
 const MASK: &[u8] = crate::REDACTED.as_bytes();
 
 #[derive(Clone, Default)]
 pub(crate) struct Redactor {
-    ac: Option<Arc<AhoCorasick>>,
-    longest: usize,
+    matcher: Option<Matcher>,
     blocked: bool,
 }
 
@@ -15,7 +13,6 @@ mod credentials;
 mod seeds;
 use crate::ApiError;
 use seeds::Seeds;
-use zeroize::{Zeroize, Zeroizing};
 
 /// All sessions own bounded seeds; construction/extension failure never falls back to raw output.
 pub(crate) struct Redaction {
@@ -137,14 +134,9 @@ impl Redactor {
         if patterns.is_empty() {
             return Ok(Self::default());
         }
-        let longest = patterns.iter().map(Vec::len).max().unwrap_or(0);
-        let ac = AhoCorasick::builder()
-            .match_kind(MatchKind::Standard)
-            .build(patterns.iter())
-            .map_err(|_| seeds::failed("matcher"))?;
+        let matcher = Matcher::compile(&patterns).ok_or_else(|| seeds::failed("matcher"))?;
         Ok(Self {
-            ac: Some(Arc::new(ac)),
-            longest,
+            matcher: Some(matcher),
             blocked: false,
         })
     }
@@ -169,125 +161,38 @@ impl Redactor {
     pub(crate) fn contains(&self, text: &str) -> bool {
         self.blocked
             || self
-                .ac
+                .matcher
                 .as_ref()
-                .is_some_and(|ac| ac.find(text.as_bytes()).is_some())
+                .is_some_and(|matcher| matcher.contains(text.as_bytes()))
     }
 
     pub(crate) fn stream(&self) -> StreamRedactor {
         StreamRedactor {
-            ac: self.ac.clone(),
-            hold: self.longest.saturating_sub(1),
-            buf: Zeroizing::new(Vec::new()),
-            in_redacted: 0,
+            stream: self.matcher.as_ref().map(Matcher::stream),
             blocked: self.blocked,
         }
     }
 }
 
-/// 조각 경계에 걸친 값을 놓치지 않도록 가장 긴 값−1바이트를 다음 조각까지 보류한다.
 pub(crate) struct StreamRedactor {
-    ac: Option<Arc<AhoCorasick>>,
-    hold: usize,
-    buf: Zeroizing<Vec<u8>>,
-    /// Leading bytes of `buf` already covered by an emitted `[REDACTED]`.
-    in_redacted: usize,
+    stream: Option<Stream>,
     blocked: bool,
-}
-
-fn append_zeroized(buf: &mut Vec<u8>, bytes: &[u8]) {
-    if bytes.is_empty() {
-        return;
-    }
-    let needed = buf.len().saturating_add(bytes.len());
-    if needed > buf.capacity() {
-        let cap = needed.checked_next_power_of_two().unwrap_or(needed);
-        let mut next = Vec::with_capacity(cap);
-        next.extend_from_slice(buf);
-        buf.zeroize();
-        *buf = next;
-    }
-    buf.extend_from_slice(bytes);
 }
 
 impl StreamRedactor {
     pub(crate) fn push(&mut self, chunk: &[u8]) -> Vec<u8> {
-        if self.blocked {
-            return if chunk.is_empty() {
-                vec![]
-            } else {
-                MASK.to_vec()
-            };
+        if self.blocked && !chunk.is_empty() {
+            return MASK.to_vec();
         }
-        let Some(ac) = self.ac.clone() else {
-            return chunk.to_vec();
-        };
-        append_zeroized(&mut self.buf, chunk);
-        let cut = self.buf.len().saturating_sub(self.hold);
-        self.drain(&ac, cut)
+        self.stream
+            .as_mut()
+            .map_or_else(|| chunk.to_vec(), |stream| stream.push(chunk, false))
     }
 
     pub(crate) fn finish(&mut self) -> Vec<u8> {
-        match self.ac.clone() {
-            Some(ac) => {
-                let end = self.buf.len();
-                self.drain(&ac, end)
-            }
-            None => std::mem::take(&mut *self.buf),
-        }
-    }
-
-    /// `cut` 앞에서 시작한 일치는 모두 버퍼 안에 있다(그보다 긴 값은 hold 안에서 시작).
-    fn drain(&mut self, ac: &AhoCorasick, cut: usize) -> Vec<u8> {
-        if cut == 0 {
-            return Vec::new();
-        }
-        let mut spans: Vec<(usize, usize)> = ac
-            .find_overlapping_iter(&self.buf[..])
-            .map(|m| (m.start(), m.end()))
-            .collect();
-        spans.sort_unstable();
-        let mut merged: Vec<(usize, usize, bool)> = Vec::new();
-        if self.in_redacted > 0 {
-            merged.push((0, self.in_redacted, true));
-        }
-        for (start, end) in spans {
-            if let Some(last) = merged.last_mut()
-                && start < last.1
-            {
-                last.1 = last.1.max(end);
-            } else {
-                merged.push((start, end, false));
-            }
-        }
-        let mut out = Vec::with_capacity(cut + MASK.len());
-        let mut pos = 0;
-        let mut next_in_redacted = 0;
-        for (start, end, emitted) in merged {
-            if start >= cut {
-                break;
-            }
-            if start > pos {
-                out.extend_from_slice(&self.buf[pos..start]);
-            }
-            if !emitted {
-                out.extend_from_slice(MASK);
-            }
-            if end > cut {
-                pos = cut;
-                next_in_redacted = end - cut;
-                break;
-            }
-            pos = end;
-        }
-        if next_in_redacted == 0 && pos < cut {
-            out.extend_from_slice(&self.buf[pos..cut]);
-            pos = cut;
-        }
-        self.buf[..pos].zeroize();
-        self.buf.drain(..pos);
-        self.in_redacted = next_in_redacted;
-        out
+        self.stream
+            .as_mut()
+            .map_or_else(Vec::new, |stream| stream.push(&[], true))
     }
 }
 
@@ -320,6 +225,16 @@ mod tests {
                 .text("plain"),
             "plain"
         );
+    }
+
+    #[test]
+    fn releases_non_prefix_bytes_immediately_even_with_longer_credentials() {
+        let r = Redactor::new(["abc", "bcd", "credential-with-long-tail"]).expect("bounded");
+        let mut stream = r.stream();
+        assert_eq!(stream.push(b"ready\nxxab"), b"ready\nxx");
+        assert_eq!(stream.push(b"c"), b"[REDACTED]");
+        assert_eq!(stream.push(b"d!"), b"!");
+        assert!(stream.finish().is_empty());
     }
 
     #[test]

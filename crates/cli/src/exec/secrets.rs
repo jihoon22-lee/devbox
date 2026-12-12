@@ -1,5 +1,6 @@
 //! Secret input never enters argv, diagnostic text, or files. Mask bytes before line splitting.
-use aho_corasick::{AhoCorasick, MatchKind};
+use devbox_secrets::redact::Matcher;
+pub use devbox_secrets::redact::Stream as Redactor;
 use std::{collections::BTreeMap, ffi::OsString, fmt::Write as _, os::unix::ffi::OsStringExt};
 use tokio::io::AsyncReadExt;
 use zeroize::{Zeroize, Zeroizing};
@@ -29,7 +30,7 @@ impl Drop for Secrets {
 }
 impl Secrets {
     pub async fn read() -> Result<Self, SecretError> {
-        let mut bytes = Zeroizing::new(Vec::new());
+        let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_INPUT + 1));
         tokio::io::stdin()
             .take((MAX_INPUT + 1) as u64)
             .read_to_end(&mut bytes)
@@ -104,130 +105,13 @@ impl Secrets {
                 }
             }
         }
-        let longest = patterns.iter().map(|p| p.len()).max().unwrap_or(0);
-        let matcher = if patterns.is_empty() {
-            None
-        } else {
-            Some(
-                AhoCorasick::builder()
-                    .match_kind(MatchKind::Standard)
-                    .build(patterns.iter().map(|p| p.as_slice()))
-                    .map_err(|_| SecretError::Matcher)?,
-            )
-        };
-        Ok(Redactor {
-            matcher,
-            patterns,
-            longest,
-            pending: Vec::new(),
-            in_redacted: 0,
-        })
+        let views: Vec<&[u8]> = patterns.iter().map(|p| p.as_slice()).collect();
+        Ok(Matcher::compile(&views)
+            .ok_or(SecretError::Matcher)?
+            .stream())
     }
 }
-pub struct Redactor {
-    matcher: Option<AhoCorasick>,
-    // Kept (zeroized on drop) to tell whether a held tail can still begin a secret.
-    patterns: Vec<Zeroizing<Vec<u8>>>,
-    longest: usize,
-    pending: Vec<u8>,
-    /// Leading bytes of `pending` already covered by an emitted `[REDACTED]`.
-    in_redacted: usize,
-}
-impl Drop for Redactor {
-    fn drop(&mut self) {
-        self.pending.zeroize();
-    }
-}
-fn append_zeroized(buf: &mut Vec<u8>, bytes: &[u8]) {
-    if bytes.is_empty() {
-        return;
-    }
-    let needed = buf.len().saturating_add(bytes.len());
-    if needed > buf.capacity() {
-        let cap = needed.checked_next_power_of_two().unwrap_or(needed);
-        let mut next = Vec::with_capacity(cap);
-        next.extend_from_slice(buf);
-        buf.zeroize();
-        *buf = next;
-    }
-    buf.extend_from_slice(bytes);
-}
-impl Redactor {
-    pub fn push(&mut self, bytes: &[u8], eof: bool) -> Vec<u8> {
-        let Some(matcher) = &self.matcher else {
-            return bytes.to_vec();
-        };
-        append_zeroized(&mut self.pending, bytes);
-        let safe_end = if eof {
-            self.pending.len()
-        } else {
-            hold_start(&self.pending, &self.patterns, self.longest)
-        };
-        if safe_end == 0 {
-            return Vec::new();
-        }
-        let mut spans: Vec<(usize, usize)> = matcher
-            .find_overlapping_iter(&self.pending)
-            .map(|m| (m.start(), m.end()))
-            .collect();
-        spans.sort_unstable();
-        let mut merged: Vec<(usize, usize, bool)> = Vec::new();
-        if self.in_redacted > 0 {
-            merged.push((0, self.in_redacted, true));
-        }
-        for (start, end) in spans {
-            if let Some(last) = merged.last_mut()
-                && start < last.1
-            {
-                last.1 = last.1.max(end);
-            } else {
-                merged.push((start, end, false));
-            }
-        }
-        let mut output = Vec::new();
-        let mut consumed = 0;
-        let mut next_in_redacted = 0;
-        for (start, end, emitted) in merged {
-            if start >= safe_end {
-                break;
-            }
-            if start > consumed {
-                output.extend_from_slice(&self.pending[consumed..start]);
-            }
-            if !emitted {
-                output.extend_from_slice(b"[REDACTED]");
-            }
-            if end > safe_end {
-                consumed = safe_end;
-                next_in_redacted = end - safe_end;
-                break;
-            }
-            consumed = end;
-        }
-        if next_in_redacted == 0 && consumed < safe_end {
-            output.extend_from_slice(&self.pending[consumed..safe_end]);
-            consumed = safe_end;
-        }
-        self.pending[..consumed].zeroize();
-        self.pending.drain(..consumed);
-        self.in_redacted = next_in_redacted;
-        output
-    }
-}
-/// Earliest offset whose rest of `pending` is a proper prefix of a pattern, so later output could
-/// still complete a secret there; `pending.len()` if there is none. Every match that starts before
-/// it is already fully visible, so interval-union redaction decides it identically to one pass.
-fn hold_start(pending: &[u8], patterns: &[Zeroizing<Vec<u8>>], longest: usize) -> usize {
-    let len = pending.len();
-    (len.saturating_sub(longest.saturating_sub(1))..len)
-        .find(|&start| {
-            let tail = &pending[start..];
-            patterns
-                .iter()
-                .any(|pattern| pattern.len() > tail.len() && pattern.starts_with(tail))
-        })
-        .unwrap_or(len)
-}
+
 #[cfg(test)]
 mod tests {
     use super::*;

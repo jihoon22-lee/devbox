@@ -1,6 +1,7 @@
 pub mod crypto;
 pub mod keystore;
 mod model;
+pub mod redact;
 mod service;
 mod store;
 use devbox_protocol::{Exporter, method};

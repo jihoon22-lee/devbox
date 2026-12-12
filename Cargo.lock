@@ -739,7 +739,6 @@ dependencies = [
 name = "devbox-api"
 version = "1.0.2"
 dependencies = [
- "aho-corasick",
  "bytes",
  "cookie_store",
  "data-encoding",
@@ -788,7 +787,6 @@ dependencies = [
 name = "devbox-cli"
 version = "1.0.2"
 dependencies = [
- "aho-corasick",
  "anyhow",
  "axum",
  "bytes",

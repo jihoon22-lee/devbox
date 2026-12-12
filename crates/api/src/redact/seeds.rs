@@ -1,5 +1,5 @@
 //! Operation-owned raw values and bounded byte variants. Seeds and pattern buffers are
-//! allocated at their final size and zeroized on drop; matcher-internal copies are not.
+//! allocated at their final size and zeroized on drop.
 use crate::ApiError;
 use zeroize::{Zeroize, Zeroizing};
 pub(crate) const MAX_SEEDS: usize = 1024;
