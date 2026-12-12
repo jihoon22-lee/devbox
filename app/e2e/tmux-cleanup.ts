@@ -33,7 +33,7 @@ export function requireUnusedTmuxSocket(instance: string) {
   if (socket) throw new Error(`Fixture tmux socket already exists: ${socket.path}`);
 }
 
-async function acceptsConnections(path: string): Promise<boolean> {
+async function socketMayBeActive(path: string): Promise<boolean> {
   return new Promise((resolve, reject) => {
     const probe = createConnection(path);
     probe.once("connect", () => {
@@ -42,6 +42,9 @@ async function acceptsConnections(path: string): Promise<boolean> {
     });
     probe.once("error", (error: NodeJS.ErrnoException) => {
       if (error.code === "ECONNREFUSED" || error.code === "ENOENT") resolve(false);
+      // tmux may reset a connection as it exits. Recheck ownership and probe again
+      // within the existing deadline before removing anything.
+      else if (error.code === "ECONNRESET") resolve(true);
       else reject(error);
     });
     probe.setTimeout(1000, () => probe.destroy(new Error("Timed out checking fixture socket")));
@@ -64,7 +67,7 @@ function stillOwned(instance: string, original: NonNullable<ReturnType<typeof ca
 async function removeStoppedSocket(instance: string, original: NonNullable<ReturnType<typeof captureSocket>>) {
   const deadline = Date.now() + 1000;
   while (stillOwned(instance, original)) {
-    if (!(await acceptsConnections(original.path))) {
+    if (!(await socketMayBeActive(original.path))) {
       if (stillOwned(instance, original)) {
         try {
           unlinkSync(original.path);
