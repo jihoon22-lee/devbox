@@ -288,11 +288,11 @@ async fn read_only_attach_reports_the_actual_grid_without_resizing_it() {
     closed.cancel();
 }
 
-/// Every attach asks the instance's running server for its version. `tmux -V` only names the
+/// Every writable attach asks the instance's running server for its version. `tmux -V` only names the
 /// binary on PATH, and the server can be older: it outlives a tmux upgrade or a PATH change.
 #[cfg(unix)]
 #[tokio::test]
-async fn extended_keys_come_from_the_running_server_on_every_attach() {
+async fn only_writable_attachments_query_the_running_server_for_extended_keys() {
     const CHILD: &str = "DEVBOX_TEST_TERMINAL_SERVER_VERSION";
     if let Some(dir) = std::env::var_os(CHILD) {
         server_version_child(dir.into()).await;
@@ -317,6 +317,7 @@ for arg in "$@"; do
     case "$arg" in
         -V) exec cat "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/client-version" ;;
         '#{{version}}')
+            touch "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/queried"
             read -r version < "$DEVBOX_TEST_TERMINAL_SERVER_VERSION/server-version"
             if [ "$version" = fail ]; then echo 'fixture: no version' >&2; exit 1; fi
             echo "$version"
@@ -336,7 +337,7 @@ exec {real} "$@"
     child
         .args([
             "--exact",
-            "extended_keys_come_from_the_running_server_on_every_attach",
+            "only_writable_attachments_query_the_running_server_for_extended_keys",
             "--nocapture",
         ])
         .env(CHILD, fixture.path())
@@ -367,12 +368,13 @@ async fn server_version_child(dir: std::path::PathBuf) {
         })
         .await
         .expect("create");
-    for (client, server, expected) in [
+    for (client, server, read_only, expected) in [
         // A 3.4 server that outlived an upgrade of the binary to 3.6.
-        ("tmux 3.6", "3.4", false),
+        ("tmux 3.6", "3.4", false, false),
         // A failed question is false, and is not kept: the next attach asks again.
-        ("tmux 3.6", "fail", false),
-        ("tmux 3.4", "3.6", true),
+        ("tmux 3.6", "fail", false, false),
+        ("tmux 3.4", "3.6", false, true),
+        ("tmux 3.4", "3.6", true, false),
     ] {
         std::fs::write(dir.join("client-version"), format!("{client}\n")).expect("version");
         std::fs::write(dir.join("server-version"), format!("{server}\n")).expect("version");
@@ -401,11 +403,16 @@ async fn server_version_child(dir: std::path::PathBuf) {
                     id: terminal.id.clone(),
                     cols: 80,
                     rows: 24,
-                    read_only: true,
+                    read_only,
                 },
             )
             .await
             .expect("attach");
+        let probe = dir.join("queried");
+        assert_eq!(probe.exists(), !read_only);
+        if !read_only {
+            std::fs::remove_file(probe).unwrap();
+        }
         assert_eq!(
             attached.extended_keys, expected,
             "tmux -V {client:?}, server {server:?}"

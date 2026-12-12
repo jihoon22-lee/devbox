@@ -113,8 +113,8 @@ impl TerminalService {
         {
             return Err(TerminalError::NotFound { id: p.id }.into());
         }
-        // Asked on every attach and never kept: the server can be replaced while the daemon runs.
-        let extended_keys = self.tmux.extended_keys(&p.id).await;
+        // Asked on every writable attach and never kept: the server can be replaced while the daemon runs.
+        let extended_keys = !p.read_only && self.tmux.extended_keys(&p.id).await;
         if ctx.cancel.is_cancelled() {
             return Err(TerminalError::StreamUnavailable {}.into());
         }
