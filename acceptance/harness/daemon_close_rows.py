@@ -35,12 +35,31 @@ class CloseRows:
         except Exception as error:
             return {'cleanup': 'refused', 'code': error_code(error), 'error': redact_text(str(error), 300)}
 
+    def discard_with_output(self, project, project_id, task, row):
+        """Only confirm a second time for the expected side effect in the owned CL1 fixture."""
+        first = self.discard(task['id'], project_id, row)
+        before = {'discard': first, 'retained': False}
+        result = {'discard': first, 'beforeRetry': before}
+        if first.get('code') != 'agents.state_changed':
+            return result
+        current = self.rpc('agents.get', {'id': task['id']})
+        gone = self.gone(project, task)
+        tree = Path(task['worktreePath'])
+        output = tree / 's7-teardown.txt'
+        before['retained'] = (current.get('state') == 'review' and current.get('toolExited') is True
+                              and all(current.get(k) == task[k] for k in ('id', 'worktreePath', 'branch'))
+                              and not any(gone.values()) and not tree.is_symlink() and not output.is_symlink()
+                              and output.is_file() and output.stat().st_size == 3 and output.read_bytes() == b's7\n')
+        if before['retained']:
+            result['discard'] = self.discard(task['id'], project_id, row, unchanged_head=first['check']['headOid'])
+        return result
+
     def cl1(self):
         """CL1 on the product's three designed paths (plan row CL1, 10-s7-s8-release.md:1041; Ruling 84, round 2 item 7).
 
         (a) A task with one commit, agents.review and the squash merge: the automatic cleanup (cleanup_after_close) runs
         the passing teardown, which writes s7-teardown.txt, and the folder and branch are gone with no cleanupError.
-        (d) A discard of a task whose passing teardown writes the file: accepted, not agents.state_changed, closed as
+        (d) A discard of a task whose passing teardown writes the file: agents.state_changed, retained, then confirmed again and closed as
         discarded, folder and branch gone. (c) The (a) merge with P_CL_FAILING_TOML: closed, cleanupError
         agents.teardown_failed, listed in agents.cleanup_candidates. (b) With P_CL_TOML committed again, the cleanup
         preview of exactly (c)'s candidate folder and agents.cleanup of exactly it and its branch, as Settings -> Agents
@@ -61,7 +80,7 @@ class CloseRows:
         row['a'].update(state=closed.get('state'), closedHow=closed.get('closedHow'), cleanupError=closed.get('cleanupError'), **self.gone(project, a))
         # (d): discard, passing teardown.
         d = self.shell_task('CL1', 'P-CL', row)
-        row['d'] = {'id': d['id'], 'worktree': d['worktreePath'], 'branch': d.get('branch'), 'discard': self.discard(d['id'], project_id, row)}
+        row['d'] = {'id': d['id'], 'worktree': d['worktreePath'], 'branch': d.get('branch'), **self.discard_with_output(project, project_id, d, row)}
         closed = self.wait_closed(d['id']) if 'task' in row['d']['discard'] else self.rpc('agents.get', {'id': d['id']})
         row['d'].update(state=closed.get('state'), closedHow=closed.get('closedHow'), cleanupError=closed.get('cleanupError'), **self.gone(project, d))
         try:
@@ -80,9 +99,10 @@ class CloseRows:
         finally:
             self.commit_project_toml('P-CL', P_CL_TOML)
         if 'task' not in refused:  # still open: discard it again with the passing teardown
-            again = self.discard(f['id'], project_id, row)
+            confirmation = self.discard_with_output(project, project_id, f, row)
+            again = confirmation['discard']
             after = self.wait_closed(f['id']) if 'task' in again else self.rpc('agents.get', {'id': f['id']})
-            row['failingDiscard']['afterFix'] = {'discard': again, 'state': after.get('state'), 'closedHow': after.get('closedHow')}
+            row['failingDiscard']['afterFix'] = {**confirmation, 'state': after.get('state'), 'closedHow': after.get('closedHow')}
         # (b): the manual cleanup of exactly (c)'s candidates.
         listed = self.candidates(project_id)
         trees = [w for w in listed.get('worktrees') or [] if w == c['worktreePath']]
@@ -95,7 +115,7 @@ class CloseRows:
                  'b': rb.get('cleanup') == 'accepted' and bool(trees) and rb['worktreeGone'] and rb['branchGone'],
                  'c': (rc['state'] == 'closed' and code(rc['cleanupError']) == 'agents.teardown_failed'
                        and c['worktreePath'] in (rc['candidates'].get('worktrees') or [])),
-                 'd': ('task' in rd['discard'] and rd['discard'].get('code') != 'agents.state_changed' and rd['state'] == 'closed'
+                 'd': (rd['beforeRetry']['retained'] and 'task' in rd['discard'] and rd['state'] == 'closed'
                        and rd['closedHow'] == 'discarded' and rd['worktreeGone'] and rd['branchGone'])}
         row['parts'] = parts
         self.finish('CL1', 'PASS' if all(parts.values()) else 'FAIL', row, None if all(parts.values()) else 'Failed parts: ' + ','.join(k for k, v in parts.items() if not v))

@@ -99,11 +99,15 @@ class DaemonRows(CloseRows):
                                                                                    'present' if tree and Path(tree).exists() else 'absent'))
             self.clock.sleep(0.5)
 
-    def discard(self, agent_id, project_id, row=None):
+    def discard(self, agent_id, project_id, row=None, *, unchanged_head=None):
         """As the app's review action (useReviewAction.ts:65-75): the discard preview with the task id, then
         agents.discard_check, then agents.discard with its expect."""
         self.ensure(row, trust_context(project_id, 'discard', agent_id=agent_id))
         check = self.rpc('agents.discard_check', {'id': agent_id})
+        if unchanged_head is not None and (check.get('headOid') != unchanged_head or not check.get('fingerprint')
+                                           or check.get('dirtyFiles') != 1 or check.get('unmergedCommits') != 0
+                                           or check.get('hasSubmodules') is not False):
+            return {'check': check, 'error': 'Unexpected change before second discard confirmation'}
         expect = {'headOid': check['headOid'], 'unmergedCommits': check['unmergedCommits']}
         if check.get('fingerprint') is not None:
             expect['discardFingerprint'] = check['fingerprint']

@@ -204,17 +204,36 @@ class FixR2ClRows(unittest.TestCase):
         self.assertEqual(self.previewed(daemon), [
             ctx('id-p-cl', 'create', worktree=True), ctx('id-p-cl', 'merge', agent_id='a1'),  # (a)
             ctx('id-p-cl', 'create', worktree=True), ctx('id-p-cl', 'discard', agent_id='a2'),  # (d)
+            ctx('id-p-cl', 'discard', agent_id='a2'),  # confirm the teardown output
             ctx('id-p-cl', 'create', worktree=True), ctx('id-p-cl', 'merge', agent_id='a3'),  # (c)
             ctx('id-p-cl', 'create', worktree=True), ctx('id-p-cl', 'discard', agent_id='a4'),  # record only: refused
-            ctx('id-p-cl', 'discard', agent_id='a4'),  # after the fix, so nothing stays open
+            ctx('id-p-cl', 'discard', agent_id='a4'),  # after the fix
+            ctx('id-p-cl', 'discard', agent_id='a4'),  # confirm the teardown output
             ctx('id-p-cl', 'cleanup', worktrees=[tree(502)])])  # (b): exactly (c)'s folder
         self.assertEqual((row['status'], row['parts']), ('PASS', {'a': True, 'b': True, 'c': True, 'd': True}))
         self.assertEqual(row['c']['cleanupError'], json.dumps({'code': 'agents.teardown_failed', 'detail': {'index': 1, 'exit_code': 3}}))
         record = row['failingDiscard']
-        self.assertEqual((record['discard']['code'], record['stateAfter10s'], record['afterFix']['state']), ('agents.teardown_failed', 'running', 'closed'))
+        self.assertEqual((record['discard']['code'], record['stateAfter10s'], record['afterFix']['state']), ('agents.teardown_failed', 'review', 'closed'))
+        for result in (row['d'], record['afterFix']):
+            self.assertEqual(result['beforeRetry']['discard']['code'], 'agents.state_changed')
+            self.assertTrue(result['beforeRetry']['retained'])
         self.assertEqual({t['state'] for t in daemon.tasks.values()}, {'closed'})
         self.assertNotIn('exit 3', (root / 'P-CL' / '.devbox' / 'devbox.toml').read_text())  # left passing for CL2 and the cleanup
         self.assertEqual(daemon.registered, set())
+
+    def test_cl1_does_not_confirm_unexpected_teardown_output(self):
+        original = FakeClose.teardown
+
+        def unexpected(daemon, task):
+            result = original(daemon, task)
+            if task['id'] == 'a2':
+                (Path(task['worktreePath']) / 's7-teardown.txt').write_text('unexpected')
+            return result
+
+        with patch.object(FakeClose, 'teardown', unexpected):
+            daemon, row, _ = self.run_rows('cl1')
+        self.assertFalse(row['parts']['d'])
+        self.assertEqual([p['id'] for m, p in daemon.calls if m == 'agents.discard'].count('a2'), 1)
 
     def test_cl1_restores_the_passing_teardown_on_error(self):
         original = FakeAgents.agents_review

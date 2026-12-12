@@ -146,9 +146,11 @@ only after an independent review of these files.
   - CL1 (a): a task with one commit, `agents.review` and the squash merge; the automatic cleanup runs the passing
     teardown. (c): the same with the failing teardown leaves `cleanupError` `agents.teardown_failed` and a cleanup
     candidate. (b): with the passing teardown committed again, the cleanup preview and `agents.cleanup` of exactly
-    (c)'s candidates. (d): a discard with the passing teardown.
+    (c)'s candidates. (d): a passing teardown writes `s7-teardown.txt`. The first discard must return
+    `agents.state_changed` and leave the task in review with its branch and worktree. Only after checking that
+    output, a fresh preview and a new discard check may the harness confirm again and verify removal.
   - CL1 record only (`failingDiscard`): a discard with the failing teardown is refused with
-    `agents.teardown_failed`; the task's state 10 s later; then the second discard after the fix. A row error never
+    `agents.teardown_failed`; the task's state 10 s later; then the same two-step discard after the fix. A row error never
     leaves the failing teardown committed.
   - CL3 never discards. The squash merge's automatic cleanup must be refused with `agents.worktree_has_submodules`,
     and the folder must stay under `submodules`. `agents.cleanup` of it must be refused the same way, naming the
