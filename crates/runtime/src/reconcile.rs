@@ -187,8 +187,9 @@ impl RuntimeService {
                     _ = stopped.cancelled() => break,
                     event = changes.recv() => { if event.is_none() { break; } },
                     _ = tokio::time::sleep_until(deadline), if needs_poll => {
-                        next_poll = Some(tokio::time::Instant::now() + Duration::from_secs(10));
+                        let started = std::time::Instant::now();
                         if service.reconcile_windows_copies().await.is_err() {tracing::warn!("Windows copy reconciliation unavailable");}
+                        next_poll = Some(service.probe_cadence.next_poll(started).into());
                         if let Ok(ids) = service.db.read(run_store::live_service_ids).await {
                             for id in ids {
                                 if service.reconcile_one(&id).await.is_err() {
