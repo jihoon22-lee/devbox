@@ -350,3 +350,30 @@ async fn nul_records_stream_large_listings_chunk_boundaries_and_early_break() {
         "{failed:?}"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn nul_record_cap_charges_all_bytes_even_for_empty_records() {
+    use std::ops::ControlFlow;
+    let fixture = tempfile::tempdir().expect("owned fixture");
+    // Spans multiple chunks, with empty records that do not invoke the callback.
+    let args = [
+        "-c",
+        "alias.fixture-cap=!head -c 70000 /dev/zero && printf 'path\\0'",
+        "fixture-cap",
+    ];
+    let mut count = 0;
+    git_nul_records_capped(fixture.path(), &args, 70_005, |entry| {
+        count += 1;
+        assert_eq!(entry, b"path");
+        Ok(ControlFlow::<()>::Continue(()))
+    })
+    .await
+    .expect("listing exactly at the cap");
+    assert_eq!(count, 1);
+    let over = git_nul_records_capped(fixture.path(), &args, 70_004, |_| {
+        Ok(ControlFlow::<()>::Continue(()))
+    })
+    .await;
+    assert!(matches!(over, Err(GitError::LimitExceeded)), "{over:?}");
+}

@@ -11,6 +11,7 @@ use std::{
     collections::HashSet,
     fs::{self, File, Metadata, OpenOptions},
     io::Read,
+    ops::ControlFlow,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -113,18 +114,16 @@ struct Ignored {
     directories: HashSet<PathBuf>,
 }
 impl Ignored {
-    fn parse(listing: &[u8]) -> Self {
-        let mut ignored = Self::default();
-        for path in listing
-            .split(|&byte| byte == 0)
-            .filter(|path| !path.is_empty())
-        {
-            match path.strip_suffix(b"/") {
-                Some(directory) => ignored.directories.insert(listed(directory)),
-                None => ignored.files.insert(listed(path)),
-            };
+    fn insert(&mut self, path: &[u8], max_entries: usize) -> ControlFlow<()> {
+        // Bound the sets even for a listing of millions of very short names.
+        if self.files.len() + self.directories.len() >= max_entries {
+            return ControlFlow::Break(());
         }
-        ignored
+        match path.strip_suffix(b"/") {
+            Some(directory) => self.directories.insert(listed(directory)),
+            None => self.files.insert(listed(path)),
+        };
+        ControlFlow::Continue(())
     }
 }
 /// A listed name as the walk sees it, byte for byte: names need not be UTF-8.

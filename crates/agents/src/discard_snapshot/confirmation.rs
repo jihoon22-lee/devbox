@@ -85,15 +85,31 @@ pub(crate) async fn changed(dir: &Path, head: &str, base: &str) -> Fail<AgentsEr
         Err(error) => git_failure(error),
     }
 }
-/// A Git listing of paths in `dir`, as bytes. Past [`MAX_LISTING`] the snapshot is unavailable.
-async fn listing(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+/// Store each ignored path once. The walk checks membership by path and sorts its own
+/// entries, so Git's output order does not affect the fingerprint.
+async fn ignored_paths(dir: &Path) -> Result<Ignored> {
     #[cfg(test)]
     let cap = probe::listing_cap(dir).unwrap_or(MAX_LISTING);
     #[cfg(not(test))]
     let cap = MAX_LISTING;
-    match devbox_git::run::git_bytes(dir, args, cap).await {
+    let args = [
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+        "-z",
+    ];
+    let mut ignored = Ignored::default();
+    match devbox_git::run::git_nul_records_capped(dir, &args, cap, |entry| {
+        Ok(ignored.insert(entry, LIMITS.entries))
+    })
+    .await
+    {
+        Ok(None) => Ok(ignored),
+        Ok(Some(())) => Err(unavailable("entries_or_depth")),
         Err(devbox_git::GitError::LimitExceeded) => Err(unavailable("listing_bytes")),
-        listed => listed.map_err(git_failure),
+        Err(error) => Err(git_failure(error)),
     }
 }
 /// Streams `git ls-files --stage -z` directly into SHA-256 without buffering the full index.
@@ -122,18 +138,7 @@ fn settled<T>(result: Result<T>) -> Result<Option<T>> {
 impl AgentsService {
     async fn snapshot(&self, dir: &Path, head: &str, base: &str) -> Result<DiscardSnapshot> {
         let index_before = index_digest(dir).await?;
-        let ignored = listing(
-            dir,
-            &[
-                "ls-files",
-                "--others",
-                "--ignored",
-                "--exclude-standard",
-                "--directory",
-                "-z",
-            ],
-        )
-        .await?;
+        let ignored = ignored_paths(dir).await?;
         let submodules = submodules(dir).await;
         if !submodules.blocks_discard() {
             devbox_git::mutate::require_visible_changes(dir)
@@ -143,12 +148,10 @@ impl AgentsService {
         let mut seed = format!("{head}\0{base}\0{}\0", submodules.as_str()).into_bytes();
         seed.extend_from_slice(&index_before);
         let directory = dir.to_owned();
-        let walked = tokio::task::spawn_blocking(move || {
-            hash(&directory, &seed, &Ignored::parse(&ignored), LIMITS)
-        })
-        .await
-        .internal("hash discard snapshot")?
-        .map_err(unavailable)?;
+        let walked = tokio::task::spawn_blocking(move || hash(&directory, &seed, &ignored, LIMITS))
+            .await
+            .internal("hash discard snapshot")?
+            .map_err(unavailable)?;
         if index_digest(dir).await? != index_before {
             return Err(unavailable("index_changed"));
         }

@@ -316,6 +316,18 @@ const MAX_RECORD_BYTES: usize = 256 * 1024;
 pub async fn git_nul_records<T, F>(
     dir: &Path,
     args: &[&str],
+    on_entry: F,
+) -> Result<Option<T>, GitError>
+where
+    F: FnMut(&[u8]) -> Result<std::ops::ControlFlow<T>, GitError>,
+{
+    git_nul_records_capped(dir, args, usize::MAX, on_entry).await
+}
+/// Same streaming parser, with an additional bound on raw stdout, including NUL separators.
+pub async fn git_nul_records_capped<T, F>(
+    dir: &Path,
+    args: &[&str],
+    mut remaining: usize,
     mut on_entry: F,
 ) -> Result<Option<T>, GitError>
 where
@@ -354,6 +366,7 @@ where
                     }
                     return Ok(None);
                 }
+                remaining = remaining.checked_sub(n).ok_or(GitError::LimitExceeded)?;
                 let mut slice = &chunk[..n];
                 while let Some(pos) = slice.iter().position(|byte| *byte == 0) {
                     if record.len().saturating_add(pos) > MAX_RECORD_BYTES {
