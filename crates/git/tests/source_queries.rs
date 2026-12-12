@@ -213,3 +213,30 @@ async fn overview_counts_renames_and_two_sided_changes_once_without_reading_larg
     assert!(!result.conflicted);
     assert_eq!(result.branch.as_deref(), Some("main"));
 }
+
+#[tokio::test]
+async fn source_guards_cover_the_tail_of_large_untracked_files_and_tracked_diffs() {
+    use std::io::{Seek, SeekFrom, Write};
+    let r = repo();
+    let d = r.path();
+    for path in ["large.txt", "file.txt"] {
+        let mut file = std::fs::File::create(d.join(path)).unwrap();
+        let line = [b'x'; 8192];
+        for _ in 0..1025 {
+            file.write_all(&line).unwrap();
+            file.write_all(b"\n").unwrap();
+        }
+        let before = devbox_git::source_queries::status(d).await.unwrap();
+        assert_eq!(before.files.len(), 1);
+        file.seek(SeekFrom::End(-2)).unwrap();
+        file.write_all(b"y").unwrap();
+        assert!(matches!(
+            branches::guard(d, &before.expect).await,
+            Err(devbox_git::model::SourceGitError::StateChanged { .. })
+        ));
+        drop(file);
+        if path == "large.txt" {
+            std::fs::remove_file(d.join(path)).unwrap();
+        }
+    }
+}
