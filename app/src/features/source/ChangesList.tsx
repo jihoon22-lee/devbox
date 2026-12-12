@@ -1,5 +1,6 @@
 import type { FileChange, SourceFile, SourceTarget } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
+import { usePageVisible } from "../../shell/visibility";
 import { Banner, Button } from "../../ui";
 import { gitError } from "./gitState";
 export type SourceSelection = { path: string; staged: boolean; conflicted: boolean };
@@ -49,7 +50,15 @@ function ReviewChanges({ files, selectedPath, onSelectPath, isSeen, className, i
   );
 }
 function SourceChanges({ target, selected, onSelect }: SourceChangesProps) {
-  const status = useRpcQuery("git.status", { target }, { staleTime: 0 });
+  const visible = usePageVisible();
+  const status = useRpcQuery(
+    "git.status",
+    { target },
+    {
+      staleTime: 0,
+      refetchInterval: visible ? 15000 : false,
+    },
+  );
   const files = status.data?.files ?? [];
   const groups: { name: string; staged: boolean; files: SourceFile[] }[] = [
     { name: "충돌", staged: false, files: files.filter((file) => file.conflicted) },

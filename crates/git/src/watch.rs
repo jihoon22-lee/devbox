@@ -19,7 +19,7 @@ const QUIET: Duration = Duration::from_millis(300);
 /// A watcher no `git.*` call has used for this long stops. Correctness does not depend on the
 /// value, because the stop is reported like a change (see the module text); it only sets how long
 /// an unused watcher lingers and how often a view that never polls is asked to re-read. The app
-/// reads `git.status` of the current project every 15 s while its window is visible
+/// reads `git.overview` of the current project every 15 s while its window is visible
 /// (`app/src/features/source/GitStatus.tsx`), so at 5 minutes (20 missed polls) a visible window
 /// never loses that watcher. A view that stays mounted without polling re-reads on the last
 /// report and so starts a new watcher every 5 minutes. With no such view (the window hidden on

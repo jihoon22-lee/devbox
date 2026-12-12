@@ -27,6 +27,60 @@ pub struct SourceBranch {
     pub remote: bool,
     pub upstream: Option<String>,
 }
+/// A read-only display poll needs neither file contents nor the guards used by mutations.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceOverview {
+    pub branch: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub changed: u32,
+    pub conflicted: bool,
+}
+pub async fn overview(dir: &Path) -> Result<SourceOverview, GitError> {
+    let mut result = SourceOverview::default();
+    let mut rename_origin = false;
+    crate::run::git_nul_records::<(), _>(
+        dir,
+        &[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--untracked-files=all",
+            "-z",
+        ],
+        |entry| {
+            if rename_origin {
+                // A type-2 entry consumes another record, even if the old path looks like a header.
+                rename_origin = false;
+            } else if entry.starts_with(b"# ") {
+                let header = std::str::from_utf8(entry).map_err(|_| GitError::InvalidEncoding)?;
+                let summary = crate::status::parse_status(header)?;
+                if entry.starts_with(b"# branch.head ") {
+                    result.branch = summary.branch;
+                } else if entry.starts_with(b"# branch.ab ") {
+                    result.ahead = summary.ahead;
+                    result.behind = summary.behind;
+                }
+            } else if let [kind @ (b'1' | b'2' | b'u' | b'?'), b' ', ..] = entry {
+                result.changed = result
+                    .changed
+                    .checked_add(1)
+                    .ok_or(GitError::LimitExceeded)?;
+                result.conflicted |= *kind == b'u';
+                rename_origin = *kind == b'2';
+            } else if !entry.starts_with(b"! ") {
+                return Err(GitError::InvalidOutput);
+            }
+            Ok(std::ops::ControlFlow::Continue(()))
+        },
+    )
+    .await?;
+    if rename_origin {
+        return Err(GitError::InvalidOutput);
+    }
+    Ok(result)
+}
 pub async fn status(dir: &Path) -> Result<SourceStatus, GitError> {
     let expect = crate::branches::expect(dir).await?;
     let (out, warnings) = tokio::try_join!(

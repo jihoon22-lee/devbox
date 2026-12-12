@@ -174,17 +174,17 @@ test("Git chip shows current branch counts and isolates a late former-project st
       <StatusBar />
     </RpcProvider>,
   );
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(1));
-  const old = wire.request("git.status").id;
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
+  const old = wire.request("git.overview").id;
   act(() => useCurrentProject.setState({ id: "q" }));
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(2));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(2));
   await act(async () => {
     wire.deliver({
       type: "response",
       id: old,
-      result: { summary: { branch: "old", ahead: 99, behind: 99 }, files: [] },
+      result: { branch: "old", ahead: 99, behind: 99, changed: 0, conflicted: false },
     });
-    wire.reply("git.status", { summary: { branch: "current", ahead: 2, behind: 3 }, files: [{}, {}] });
+    wire.reply("git.overview", { branch: "current", ahead: 2, behind: 3, changed: 2, conflicted: false });
   });
   const chip = await screen.findByRole("button", { name: "Git current ↑2 ↓3 · 변경 2 · 소스로 이동" });
   expect(chip).toHaveTextContent("current ↑2 ↓3 · 변경 2");
@@ -221,9 +221,9 @@ test("a long Git cell shrinks with an ellipsis and keeps its full text in the ti
       <StatusBar />
     </RpcProvider>,
   );
-  await waitFor(() => expect(wire.requests("git.status")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
   const branch = "feature/a-very-long-branch-name-that-would-push-the-other-cells-out";
-  await act(async () => wire.reply("git.status", { summary: { branch, ahead: 1, behind: 0 }, files: [] }));
+  await act(async () => wire.reply("git.overview", { branch, ahead: 1, behind: 0, changed: 0, conflicted: false }));
   const chip = await screen.findByRole("button", { name: `Git ${branch} ↑1 ↓0 · 변경 0 · 소스로 이동` });
   expect(chip).toHaveStyle({ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: "0" });
   expect(chip).toHaveAttribute("title", `Git ${branch} ↑1 ↓0 · 변경 0`);

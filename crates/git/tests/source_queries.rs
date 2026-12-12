@@ -197,3 +197,19 @@ async fn stale_branch_oid_returns_current_source_state() {
         matches!(error,devbox_git::model::SourceGitError::StateChanged{current}if current==e.state)
     );
 }
+
+#[tokio::test]
+async fn overview_counts_renames_and_two_sided_changes_once_without_reading_large_contents() {
+    let r = repo();
+    let d = r.path();
+    git(d, &["mv", "file.txt", "renamed"]);
+    std::fs::write(d.join("renamed"), "modified again").unwrap();
+    std::fs::File::create(d.join("large"))
+        .unwrap()
+        .set_len(9 * 1024 * 1024)
+        .unwrap();
+    let result = devbox_git::source_queries::overview(d).await.unwrap();
+    assert_eq!(result.changed, 2);
+    assert!(!result.conflicted);
+    assert_eq!(result.branch.as_deref(), Some("main"));
+}
