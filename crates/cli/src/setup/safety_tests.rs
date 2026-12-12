@@ -222,7 +222,13 @@ impl Runner for FakeRunner {
 }
 #[tokio::test]
 async fn setup_orders_commands_and_stops_after_each_failure() {
-    for fail in [None, Some("daemon-reload"), Some("enable"), Some("restart")] {
+    for fail in [
+        None,
+        Some("daemon-reload"),
+        Some("enable"),
+        Some(" start "),
+        Some("restart"),
+    ] {
         let temp = tempfile::tempdir().expect("create fixture directory");
         let paths = devbox_core::paths::Paths::resolve(
             devbox_core::paths::Instance::parse("test-setup").expect("parse fixture instance"),
@@ -238,7 +244,7 @@ async fn setup_orders_commands_and_stops_after_each_failure() {
         let expected = match fail {
             None => 5,
             Some("daemon-reload") => 3,
-            Some("enable") => 4,
+            Some("enable" | " start ") => 4,
             _ => 5,
         };
         assert_eq!(report.steps.len(), expected);
@@ -247,7 +253,10 @@ async fn setup_orders_commands_and_stops_after_each_failure() {
             fail.is_none()
         );
         let calls = runner.calls.lock().expect("lock fixture state");
-        assert_eq!(calls.len(), expected - 1);
+        assert_eq!(
+            calls.len(),
+            expected - usize::from(matches!(fail, Some("daemon-reload" | "enable")))
+        );
         if expected >= 4 {
             assert!(calls[2].contains("devbox-tmux@test-setup.service"));
             assert!(
@@ -255,10 +264,7 @@ async fn setup_orders_commands_and_stops_after_each_failure() {
                     .iter()
                     .any(|call| call.contains("restart devbox-tmux@"))
             );
-            assert!(
-                calls[2]
-                    .contains("enable --now devbox@test-setup.socket devbox@test-setup.service")
-            );
+            assert!(calls[2].contains("enable devbox@test-setup.socket devbox@test-setup.service"));
         }
     }
 }

@@ -29,6 +29,7 @@ struct Manager {
     show_all: Option<String>,
     proc: PathBuf,
     calls: std::sync::Mutex<Vec<String>>,
+    fail: Option<&'static str>,
 }
 impl Manager {
     fn new(show: Option<String>) -> Self {
@@ -38,6 +39,7 @@ impl Manager {
             show_all: None,
             proc: "/proc".into(),
             calls: Default::default(),
+            fail: None,
         }
     }
     fn with_all(show: Option<String>, show_all: Option<String>) -> Self {
@@ -51,6 +53,9 @@ impl Runner for Manager {
     async fn run(&self, cmd: &str, args: &[&str]) -> Result<Vec<u8>, String> {
         let call = format!("{cmd} {}", args.join(" "));
         self.calls.lock().expect("calls").push(call.clone());
+        if self.fail == Some(call.as_str()) {
+            return Err("fixture interruption".into());
+        }
         match cmd {
             "bash" => Ok(self.env.to_vec()),
             _ if call == SHOW => self
@@ -343,4 +348,64 @@ fn publication_reports_whether_the_file_changed() {
     let foreign = temp.path().join("foreign.service");
     std::fs::write(&foreign, "PATH=\"/bin\"\n").expect("owned file");
     assert!(publish(&foreign, "PATH=\"/bin\"\n", true).is_err());
+}
+
+#[tokio::test]
+async fn interrupted_install_retries_restart_even_if_all_files_and_units_now_match() {
+    for failure in [RELOAD, RESTART] {
+        let home = tempfile::tempdir().expect("owned home");
+        let paths = installed(home.path()).await;
+        let update = || Manager {
+            env: b"PATH=/new/path:/usr/bin\0",
+            ..current()
+        };
+        let failed = Manager {
+            fail: Some(failure),
+            ..update()
+        };
+        let report = install(&paths, &failed, false).await;
+        assert!(!report.steps.last().unwrap().ok);
+        let path = paths.instance_config_dir.join("env");
+        let written = stamp(&path);
+        let (step, calls) = reinstall(&paths, update(), false).await;
+        assert_eq!(stamp(&path), written);
+        assert!(restarted(&step, &calls), "{failure}: {calls:?}");
+        let (step, _) = reinstall(&paths, update(), false).await;
+        assert!(skipped(&step));
+    }
+}
+
+#[tokio::test]
+async fn first_install_starts_the_daemon_once_and_preserves_tmux() {
+    let home = tempfile::tempdir().expect("owned home");
+    let paths = devbox_core::Paths::resolve(
+        devbox_core::Instance::parse("test-restart").unwrap(),
+        &FakeEnv(home.path().into()),
+    )
+    .unwrap();
+    let manager = Manager::new(None);
+    let report = install(&paths, &manager, false).await;
+    assert!(report.steps.iter().all(|step| step.ok));
+    let calls = manager.calls.into_inner().unwrap();
+    let starts = calls
+        .iter()
+        .filter(|call| {
+            call.contains("devbox@test-restart.service")
+                && (call.contains("enable --now")
+                    || call.contains(" start ")
+                    || call.contains(" restart "))
+        })
+        .count();
+    assert_eq!(starts, 1, "{calls:?}");
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.contains(" start ")
+                && call.contains("devbox-tmux@test-restart.service"))
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.contains("restart devbox-tmux"))
+    );
 }

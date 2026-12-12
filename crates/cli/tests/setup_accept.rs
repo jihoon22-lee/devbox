@@ -104,7 +104,7 @@ fn accept_setup_leaves_prod_binary_and_template_untouched() {
     let calls = std::fs::read_to_string(home.join("systemctl-calls")).expect("fixture result");
     assert_eq!(
         calls,
-        "--user daemon-reload \n--user enable --now devbox-accept@accept.socket devbox-accept@accept.service devbox-accept-tmux@accept.service \n--user restart devbox-accept@accept.service \n"
+        "--user daemon-reload \n--user enable devbox-accept@accept.socket devbox-accept@accept.service devbox-accept-tmux@accept.service \n--user start devbox-accept@accept.socket devbox-accept-tmux@accept.service \n--user restart devbox-accept@accept.service \n"
     );
 }
 

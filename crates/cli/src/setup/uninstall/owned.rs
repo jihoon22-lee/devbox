@@ -84,14 +84,17 @@ impl Directory {
         Ok(())
     }
 }
-pub(super) struct OwnedFile {
+pub(in crate::setup) struct OwnedFile {
     parent: Directory,
     name: OsString,
     dev: u64,
     ino: u64,
 }
 impl OwnedFile {
-    pub(super) fn new(path: PathBuf, metadata: &Metadata) -> Result<Self, UninstallError> {
+    pub(in crate::setup) fn new(
+        path: PathBuf,
+        metadata: &Metadata,
+    ) -> Result<Self, UninstallError> {
         let parent = Directory::open(path.parent().ok_or(UninstallError::ForeignFile)?)?;
         let name = path
             .file_name()
@@ -106,7 +109,7 @@ impl OwnedFile {
         result.validate()?;
         Ok(result)
     }
-    pub(super) fn validate(&self) -> Result<(), UninstallError> {
+    pub(in crate::setup) fn validate(&self) -> Result<(), UninstallError> {
         self.parent.validate()?;
         let stat = fstatat(
             self.parent.file.as_ref(),
@@ -119,7 +122,7 @@ impl OwnedFile {
         }
         Ok(())
     }
-    pub(super) fn remove(self) -> Result<(), UninstallError> {
+    pub(in crate::setup) fn remove(self) -> Result<(), UninstallError> {
         self.validate()?;
         unlinkat(
             self.parent.file.as_ref(),
