@@ -320,7 +320,7 @@ write = false
 | `restart` | `"no"` | 끝났을 때 다시 시작할지: `"no"`·`"onFailure"`·`"always"`. `"on-failure"`·`"on_failure"`도 받는다 |
 | `restartSec` | `1` | 다시 시작하기 전에 기다리는 초. 되풀이되면 30초까지 늘어난다 |
 | `startLimit` | `{ burst = 5, intervalSec = 60 }` | `intervalSec`초 안에 `burst`번 넘게 시작하면 더 시작하지 않는다 |
-| `portsHint` | 없음 | 서비스가 열 포트. 준비 확인에 쓰고 첫 포트를 `DEVBOX_PORT`로 넘긴다 |
+| `portsHint` | 없음 | 서비스가 열 포트. 준비 확인에 쓰고 첫 포트를 `DEVBOX_PORT`로 넘긴다. Windows 서비스에는 1–65535 사이의 포트를 중복을 빼고 최대 64개까지 지정할 수 있다 |
 | `readyTimeoutSec` | `60` | 준비를 기다리는 최대 초. 넘으면 준비되지 않은 것으로 끝난다 |
 
 `[[schedule]]`의 키:
