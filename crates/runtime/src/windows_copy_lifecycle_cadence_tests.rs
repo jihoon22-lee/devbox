@@ -128,7 +128,7 @@ async fn an_attempt_a_service_restart_replaced_is_held_while_the_service_runs() 
             Ok(())
         })
         .await
-        .unwrap();
+        .expect("reorder stored attempt row numbers");
     let probes = |a: &Attempt| {
         let asked = asked.lock().expect("observations");
         asked.iter().filter(|n| **n == a.control.nonce).count()
@@ -305,10 +305,15 @@ async fn stopped_launch_with_a_surviving_child_blocks_changed_copy_until_receipt
     observed(&mut o, ObservationState::NotFound);
     holder_check(&mut o, ObservationState::Active { count: 1 });
     let svc = service(&o);
-    let [a] = live(&o, &svc, &[("one", 1)]).await.try_into().unwrap();
+    let [a] = live(&o, &svc, &[("one", 1)])
+        .await
+        .try_into()
+        .expect("one committed attempt");
     write_holder(&o, &a, &identity(&a));
-    svc.seal_windows_copy(&a.control.launch_id).await.unwrap();
-    std::fs::write(o.copy.source.join("input.txt"), "source v2").unwrap();
+    svc.seal_windows_copy(&a.control.launch_id)
+        .await
+        .expect("seal stopped launch");
+    std::fs::write(o.copy.source.join("input.txt"), "source v2").expect("edit fixture source");
     let restart = || svc.reserve_windows_copy(o.copy.clone(), "run-live".into(), UNIT.into());
     assert!(matches!(
         restart().await,
@@ -317,13 +322,13 @@ async fn stopped_launch_with_a_surviving_child_blocks_changed_copy_until_receipt
         ))
     ));
     assert_eq!(
-        std::fs::read_to_string(o.copy.target.join("input.txt")).unwrap(),
+        std::fs::read_to_string(o.copy.target.join("input.txt")).expect("read unchanged target"),
         "source v1"
     );
     write_receipt(&o, &a, &matching(&a));
-    let next = restart().await.unwrap();
+    let next = restart().await.expect("restart after receipt");
     assert_eq!(
-        std::fs::read_to_string(o.copy.target.join("input.txt")).unwrap(),
+        std::fs::read_to_string(o.copy.target.join("input.txt")).expect("read refreshed target"),
         "source v2"
     );
     drop(next);

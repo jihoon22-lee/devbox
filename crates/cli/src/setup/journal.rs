@@ -93,11 +93,14 @@ mod tests {
 
     #[test]
     fn parallel_childs_copy_of_descriptor_does_not_keep_setup_locked() {
-        let home = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().expect("owned config directory");
         let dir = home.path();
-        let first = Journal::open(dir).unwrap();
+        let first = Journal::open(dir).expect("acquire setup lock");
         // fork duplicates open file descriptions until the child's exec/exit.
-        let _copy = first.directory.try_clone().unwrap();
+        let _copy = first
+            .directory
+            .try_clone()
+            .expect("copy inherited descriptor");
         assert!(Journal::open(dir).is_err());
         drop(first);
         assert!(Journal::open(dir).is_ok());
@@ -105,15 +108,18 @@ mod tests {
 
     #[test]
     fn foreign_markers_and_links_cannot_be_consumed() {
-        let home = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().expect("owned config directory");
         let dir = home.path();
         let marker = dir.join(".setup-pending");
-        std::fs::write(&marker, "not managed").unwrap();
+        std::fs::write(&marker, "not managed").expect("write foreign marker");
         assert!(Journal::open(dir).is_err());
-        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "not managed");
+        assert_eq!(
+            std::fs::read_to_string(&marker).expect("preserved marker contents"),
+            "not managed"
+        );
         let target = dir.join("target");
-        std::fs::rename(&marker, &target).unwrap();
-        std::os::unix::fs::symlink(&target, &marker).unwrap();
+        std::fs::rename(&marker, &target).expect("rename marker target");
+        std::os::unix::fs::symlink(&target, &marker).expect("create marker symlink");
         assert!(Journal::open(dir).is_err());
         assert!(marker.is_symlink());
     }

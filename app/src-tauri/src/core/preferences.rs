@@ -61,11 +61,12 @@ mod tests {
 
     #[test]
     fn autostart_errors_give_recovery_steps_without_echoing_private_values() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("owned settings directory");
         let path = dir.path().join("settings.json");
-        std::fs::write(&path, br#"{"autostart":"private-setting"}"#).unwrap();
+        std::fs::write(&path, br#"{"autostart":"private-setting"}"#)
+            .expect("write malformed settings");
         let failure = settings::with_settings::<()>(&path, |_| panic!("unexpected mutation"))
-            .unwrap_err()
+            .expect_err("invalid autostart setting must be rejected")
             .to_string();
         assert!(!failure.contains("private-setting"));
         assert!(failure.contains("settings.json") && failure.contains("1행"));
@@ -89,7 +90,7 @@ mod tests {
                 },
                 |_| Err(io::Error::other("private-save")),
             )
-            .unwrap_err()
+            .expect_err("failed autostart operation must be reported")
             .to_string();
             assert!(
                 error.contains(expected) && !error.contains("private-"),
@@ -100,7 +101,7 @@ mod tests {
         let failure = mark_asked(&mut Settings::default(), |_| {
             Err(io::Error::other("private-save"))
         })
-        .unwrap_err()
+        .expect_err("failed first-run save must be reported")
         .to_string();
         assert!(failure.contains("쓰기 권한") && !failure.contains("private-"));
     }

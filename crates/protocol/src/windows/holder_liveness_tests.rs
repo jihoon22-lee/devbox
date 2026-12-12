@@ -340,12 +340,14 @@ fn csharp_blocks_avoid_csharp6_syntax() {
 #[test]
 fn explicitly_null_holder_fields_never_downgrade_to_legacy() {
     for key in ["holderReadyPath", "emptiedPath", "both"] {
-        let mut wire = serde_json::to_value(control()).unwrap();
+        let mut wire = serde_json::to_value(control()).expect("serialize observation control");
         for field in ["holderReadyPath", "emptiedPath"] {
             if key == "both" || key == field {
                 wire[field] = serde_json::Value::Null;
             } else {
-                wire.as_object_mut().unwrap().remove(field);
+                wire.as_object_mut()
+                    .expect("observation control object")
+                    .remove(field);
             }
         }
         assert!(serde_json::from_value::<ObservationControl>(wire).is_err());

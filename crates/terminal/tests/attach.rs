@@ -411,7 +411,7 @@ async fn server_version_child(dir: std::path::PathBuf) {
         let probe = dir.join("queried");
         assert_eq!(probe.exists(), !read_only);
         if !read_only {
-            std::fs::remove_file(probe).unwrap();
+            std::fs::remove_file(probe).expect("remove version probe marker");
         }
         assert_eq!(
             attached.extended_keys, expected,

@@ -364,7 +364,7 @@ async fn interrupted_install_retries_restart_even_if_all_files_and_units_now_mat
             ..update()
         };
         let report = install(&paths, &failed, false).await;
-        assert!(!report.steps.last().unwrap().ok);
+        assert!(!report.steps.last().expect("failed setup step").ok);
         let path = paths.instance_config_dir.join("env");
         let written = stamp(&path);
         let (step, calls) = reinstall(&paths, update(), false).await;
@@ -379,14 +379,14 @@ async fn interrupted_install_retries_restart_even_if_all_files_and_units_now_mat
 async fn first_install_starts_the_daemon_once_and_preserves_tmux() {
     let home = tempfile::tempdir().expect("owned home");
     let paths = devbox_core::Paths::resolve(
-        devbox_core::Instance::parse("test-restart").unwrap(),
+        devbox_core::Instance::parse("test-restart").expect("owned setup instance"),
         &FakeEnv(home.path().into()),
     )
-    .unwrap();
+    .expect("owned setup paths");
     let manager = Manager::new(None);
     let report = install(&paths, &manager, false).await;
     assert!(report.steps.iter().all(|step| step.ok));
-    let calls = manager.calls.into_inner().unwrap();
+    let calls = manager.calls.into_inner().expect("recorded manager calls");
     let starts = calls
         .iter()
         .filter(|call| {

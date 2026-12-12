@@ -381,7 +381,8 @@ async fn the_holder_receipt_waits_for_an_orphan_that_outlives_the_bootstrap() {
 #[tokio::test]
 #[ignore = "requires DEVBOX_TEST_WINDOWS_POWERSHELL with the windows-acceptance lock"]
 async fn a_real_exit_259_is_not_a_live_holder_or_bootstrap() {
-    let executable = std::env::var_os("DEVBOX_TEST_WINDOWS_POWERSHELL").unwrap();
+    let executable = std::env::var_os("DEVBOX_TEST_WINDOWS_POWERSHELL")
+        .expect("explicit Windows PowerShell path");
     let script = concat!(
         include_str!("../../protocol/src/windows/native.ps1"),
         r#"
@@ -416,11 +417,13 @@ try {
             .output(),
     )
     .await
-    .unwrap()
-    .unwrap();
+    .expect("exit-code fixture deadline")
+    .expect("run exit-code fixture");
     assert!(result.status.success());
     assert_eq!(
-        String::from_utf8(result.stdout).unwrap().trim(),
+        String::from_utf8(result.stdout)
+            .expect("UTF-8 process states")
+            .trim(),
         "identityMismatch active 259 notFound notFound"
     );
 }
@@ -430,15 +433,18 @@ try {
 #[tokio::test]
 #[ignore = "requires DEVBOX_TEST_WINDOWS_POWERSHELL and DEVBOX_TEST_WINDOWS_DIR with the windows-acceptance lock"]
 async fn exited_holder_does_not_spend_the_full_ready_timeout() {
-    let executable = std::env::var_os("DEVBOX_TEST_WINDOWS_POWERSHELL").unwrap();
-    let parent = std::env::var("DEVBOX_TEST_WINDOWS_DIR").unwrap();
+    let executable = std::env::var_os("DEVBOX_TEST_WINDOWS_POWERSHELL")
+        .expect("explicit Windows PowerShell path");
+    let parent = std::env::var("DEVBOX_TEST_WINDOWS_DIR").expect("owned Windows parent directory");
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let root =
-        devbox_runtime::windows::target_directory(&parent, &format!("devbox-w1-{id}")).unwrap();
-    let owned = OwnedFolder::create(devbox_runtime::windows::windows_to_wsl(&root).unwrap());
+    let root = devbox_runtime::windows::target_directory(&parent, &format!("devbox-w1-{id}"))
+        .expect("resolve owned Windows path");
+    let owned = OwnedFolder::create(
+        devbox_runtime::windows::windows_to_wsl(&root).expect("map owned Windows folder"),
+    );
     let observation = ObservationControl::new(format!("w1-{id}"), id, &root);
-    let assigned_path =
-        devbox_runtime::windows::windows_to_wsl(&observation.assigned_path).unwrap();
+    let assigned_path = devbox_runtime::windows::windows_to_wsl(&observation.assigned_path)
+        .expect("map assignment receipt");
     let request = RunWindows {
         run_id: "w1-run".into(),
         attempt_id: "w1-attempt".into(),
@@ -458,22 +464,22 @@ async fn exited_holder_does_not_spend_the_full_ready_timeout() {
         .stdin(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .unwrap();
+        .expect("start bootstrap with short-lived holder");
     child
         .stdin
         .take()
-        .unwrap()
-        .write_all(&serde_json::to_vec(&request).unwrap())
+        .expect("piped bootstrap input")
+        .write_all(&serde_json::to_vec(&request).expect("encode bootstrap request"))
         .await
-        .unwrap();
+        .expect("send bootstrap request");
     let exit = tokio::time::timeout(
         Duration::from_millis(OBSERVATION_HOLDER_READY_TIMEOUT_MS),
         child.wait(),
     )
     .await
-    .unwrap()
-    .unwrap();
+    .expect("detect holder exit before the ready timeout")
+    .expect("wait for bootstrap exit");
     assert_eq!(exit.code(), Some(OBSERVER_UNAVAILABLE_EXIT));
     assert!(!assigned_path.exists());
-    owned.remove().unwrap();
+    owned.remove().expect("remove owned folder");
 }

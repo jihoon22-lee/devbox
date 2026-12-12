@@ -394,23 +394,27 @@ async fn passive_poll_cannot_seal_a_restarted_reader_after_a_new_intent() {
     let next = attempt(&o, &r, "new-attempt", 1);
     o.f.db
         .write(move |tx| {
-            store::reserve(tx, &identity, &r)?.unwrap();
-            store::publish(tx, &r.copy)?.unwrap();
-            store::submit(tx, &r.copy)?.unwrap();
-            store::launched(tx, &r.copy)?.unwrap();
-            let observed = store::reader(tx, &r.copy.launch_id)?.unwrap();
-            store::intent(tx, &next)?.unwrap();
+            store::reserve(tx, &identity, &r)?.expect("reserve copy");
+            store::publish(tx, &r.copy)?.expect("publish revision");
+            store::submit(tx, &r.copy)?.expect("dispatch wrapper");
+            store::launched(tx, &r.copy)?.expect("acknowledge wrapper launch");
+            let observed = store::reader(tx, &r.copy.launch_id)?.expect("reader before poll");
+            store::intent(tx, &next)?.expect("record replacement intent");
             store::seal_observed(tx, &observed)?;
             assert_eq!(
-                store::reader(tx, &r.copy.launch_id)?.unwrap().state,
+                store::reader(tx, &r.copy.launch_id)?
+                    .expect("reader after stale poll")
+                    .state,
                 store::ReaderState::Submitted
             );
             assert_eq!(
-                store::attempt(tx, &next.control.nonce)?.unwrap().phase,
+                store::attempt(tx, &next.control.nonce)?
+                    .expect("replacement attempt")
+                    .phase,
                 store::AttemptPhase::Intent
             );
             Ok(())
         })
         .await
-        .unwrap();
+        .expect("persist restart and passive poll");
 }

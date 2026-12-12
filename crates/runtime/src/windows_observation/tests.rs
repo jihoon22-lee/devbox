@@ -338,9 +338,10 @@ async fn an_exit_before_prepare_is_submission_evidence_only_for_a_fresh_wrapper(
     let mut r = reader(&o, "early", "revision");
     r.state = ReaderState::Submitted;
     r.previous_attempt = Some("old".into());
-    let store = ExitStore::new(&o.config.paths.data_dir.join("runs"), &r.run_id).unwrap();
+    let store = ExitStore::new(&o.config.paths.data_dir.join("runs"), &r.run_id)
+        .expect("resolve owned exit store");
     for id in ["old", "new"] {
-        store.begin(id).unwrap();
+        store.begin(id).expect("begin wrapper invocation");
         assert!(!reconcile::fresh_exit(&o.config, &r));
         store
             .finish(&ExitRecord {
@@ -351,7 +352,7 @@ async fn an_exit_before_prepare_is_submission_evidence_only_for_a_fresh_wrapper(
                 by: ExitSource::Wrapper,
                 service_result: None,
             })
-            .unwrap();
+            .expect("record wrapper exit");
         assert_eq!(reconcile::fresh_exit(&o.config, &r), id == "new");
     }
 }

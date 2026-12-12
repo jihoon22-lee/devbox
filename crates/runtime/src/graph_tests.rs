@@ -340,7 +340,7 @@ async fn windows_service_preflights_the_distinct_listener_set() {
                 }),
             })
             .await
-            .unwrap();
+            .expect("define Windows service with port hints");
         let response = f
             .runs
             .authorize_run_graph(&StartRun {

@@ -380,23 +380,25 @@ mod tests {
             ]
             .map(String::from)
             .into();
-            let child = spawn_detached(&command).unwrap();
+            let child = spawn_detached(&command).expect("spawn keep-connection fixture");
             let mut keep = KeepConnection(Some(child));
             let observed = native::duplicate(
-                native::raw(keep.0.as_ref().unwrap()),
+                native::raw(keep.0.as_ref().expect("fixture process handle")),
                 (PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION).0,
                 false,
             )
-            .unwrap();
+            .expect("duplicate query handle");
             if committed {
                 keep.release();
             }
             drop(keep);
             let handle = native::raw(&observed);
-            assert!(native::wait(handle, Duration::from_secs(30)).unwrap());
+            assert!(
+                native::wait(handle, Duration::from_secs(30)).expect("observe fixture termination")
+            );
             let mut code = 0;
             // SAFETY: observed owns a queryable handle to this exited fixture.
-            unsafe { GetExitCodeProcess(handle, &mut code) }.unwrap();
+            unsafe { GetExitCodeProcess(handle, &mut code) }.expect("read fixture exit code");
             assert_eq!(code == 42, committed);
         }
     }
