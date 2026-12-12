@@ -85,7 +85,7 @@ fn bootstrap_waits_for_holder_ready_before_assignment() {
     // The wait is a bounded poll, not a single check.
     assert!(BOOTSTRAP[start..assign].contains("while("));
     let alive = after(BOOTSTRAP, start, "WaitForSingleObject($holder,0)");
-    let wait = after(BOOTSTRAP, ready, "WaitForSingleObject($holder,50)");
+    let wait = after(BOOTSTRAP, ready, "WaitForSingleObject($holder,$delay)");
     let release = after(BOOTSTRAP, wait, "CloseHandle($holder)");
     assert!(alive < ready && ready < wait && wait < release && release < assign);
     assert!(BOOTSTRAP[wait..release].contains("finally"));
@@ -355,3 +355,33 @@ fn an_rc1_control_decodes_as_legacy_and_can_never_launch() {
 }
 #[path = "holder_liveness_tests.rs"]
 mod liveness;
+
+#[test]
+fn only_a_proven_pre_ready_failure_can_start_one_replacement_holder() {
+    let budget = at(BOOTSTRAP, "$timer=[Diagnostics.Stopwatch]::StartNew()");
+    let attempts = at(BOOTSTRAP, "for($attempt=0;$attempt -lt 2;$attempt++)");
+    let start = at(BOOTSTRAP, "::StartHolder(");
+    let assign = at(BOOTSTRAP, "::AssociateFresh(");
+    let command = at(BOOTSTRAP, "ScriptBlock]::Create");
+    assert!(budget < attempts && attempts < start && start < assign && assign < command);
+    let gate = &BOOTSTRAP[attempts..start];
+    for path in [
+        "holderReadyPath",
+        "assignedPath",
+        "grantPath",
+        "closedPath",
+        "emptiedPath",
+    ] {
+        assert!(gate.contains(&format!("::Exists($o.{path})")), "{path}");
+    }
+    assert!(gate.contains("$timer.ElapsedMilliseconds -ge 15000"));
+    let poll = &BOOTSTRAP[start..assign];
+    assert!(!poll.contains("Stopwatch]::StartNew"));
+    assert!(poll.contains("if($holder -eq [IntPtr]::Zero) { continue }"));
+    assert!(poll.contains("if($ready -or $state -ne 0) { break }"));
+    assert!(poll.contains("[Math]::Min(50"));
+    assert!(poll.contains("finally { [void][DevboxObservation]::CloseHandle($holder) }"));
+    assert!(poll.contains("\n    }\n    if(!$ready) { exit 75 }"));
+    assert_eq!(BOOTSTRAP.matches("::StartHolder(").count(), 1);
+    assert_eq!(BOOTSTRAP.matches("ScriptBlock]::Create").count(), 1);
+}

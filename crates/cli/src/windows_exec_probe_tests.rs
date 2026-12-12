@@ -483,3 +483,79 @@ async fn exited_holder_does_not_spend_the_full_ready_timeout() {
     assert!(!assigned_path.exists());
     owned.remove().expect("remove owned folder");
 }
+
+/// The first real child exits before publishing its marker. The second is the
+/// production holder. A command that itself exits 75 must still run only once.
+#[tokio::test]
+#[ignore = "requires DEVBOX_TEST_WINDOWS_POWERSHELL and DEVBOX_TEST_WINDOWS_DIR with the windows-acceptance lock"]
+async fn a_dead_pre_ready_holder_is_replaced_without_replaying_the_command() {
+    let executable = std::env::var_os("DEVBOX_TEST_WINDOWS_POWERSHELL")
+        .expect("explicit Windows PowerShell path");
+    let parent = std::env::var("DEVBOX_TEST_WINDOWS_DIR").expect("owned Windows parent directory");
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let root = devbox_runtime::windows::target_directory(&parent, &format!("devbox-w1-{id}"))
+        .expect("resolve owned Windows path");
+    let wsl = |p: &str| devbox_runtime::windows::windows_to_wsl(p).expect("map owned fixture");
+    let owned = OwnedFolder::create(wsl(&root));
+    let calls = wsl(&root).join("calls");
+    let observation = ObservationControl::new(format!("w1-{id}"), id, &root);
+    let assignment = wsl(&observation.assigned_path);
+    let grant = wsl(&observation.grant_path);
+    let emptied = wsl(observation.emptied_path.as_deref().expect("receipt"));
+    let request = RunWindows {
+        run_id: "w1-run".into(),
+        attempt_id: "w1-attempt".into(),
+        cwd: root,
+        command: "[IO.File]::AppendAllText((Join-Path (Get-Location).ProviderPath 'calls'),'once'); exit 75".into(),
+        env: Default::default(),
+        ports: vec![],
+        observation,
+    };
+    let script = POWERSHELL_BOOTSTRAP.replacen(
+        "::StartHolder($devboxHolder,",
+        "::StartHolder($(if($attempt -eq 0){'exit 0'}else{$devboxHolder}),",
+        1,
+    );
+    assert_ne!(script, POWERSHELL_BOOTSTRAP);
+    let mut child = Command::new(executable)
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("start bootstrap with a single early holder failure");
+    child
+        .stdin
+        .take()
+        .expect("bootstrap input")
+        .write_all(&serde_json::to_vec(&request).expect("encode owned request"))
+        .await
+        .expect("send request");
+    appears(&assignment, Duration::from_secs(30))
+        .await
+        .expect("replacement assigned");
+    assert!(!calls.exists());
+    let bytes = std::fs::read(&assignment).expect("read assignment");
+    let receipt = serde_json::from_slice(&bytes).expect("typed assignment");
+    assert!(request.observation.accepts(
+        &RunIdentity {
+            run_id: request.run_id.clone(),
+            attempt_id: request.attempt_id.clone(),
+        },
+        &receipt
+    ));
+    publish(&grant, &bytes).expect("grant this assignment once");
+    let exit = tokio::time::timeout(Duration::from_secs(20), child.wait())
+        .await
+        .expect("granted bootstrap deadline")
+        .expect("command exit");
+    assert_eq!(exit.code(), Some(75));
+    assert!(bootstrap_error(75, Some(&assignment)).is_none());
+    appears(&emptied, Duration::from_secs(10))
+        .await
+        .expect("holder observed exit");
+    assert_eq!(
+        std::fs::read_to_string(calls).expect("invocation count"),
+        "once"
+    );
+    owned.remove().expect("remove owned fixture");
+}
