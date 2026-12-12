@@ -1,6 +1,8 @@
 use super::{Server, protocol::*};
 use crate::client::ClientError;
-use devbox_agents::{AgentsListMethod, AgentsSend, ListAgents, SendToAgent, state::AgentState};
+use devbox_agents::{
+    AgentsListMethod, AgentsSend, ListAgents, SendToAgent, contains_command_line, state::AgentState,
+};
 use devbox_projects::{ListProjects, ProjectsList};
 use devbox_protocol::Method;
 use devbox_protocol::message::ClientKind;
@@ -113,9 +115,9 @@ impl Server {
                 }
                 // No pane check can see this: the screen is a plain prompt. Every task gets it,
                 // whatever its tool; the app's own sends skip it.
-                if runs_as_command(&args.text) {
+                if contains_command_line(&args.text) {
                     return Ok(ToolResult::error(
-                        "보낼 글이 `!`나 `/`로 시작하면 도구가 셸 명령이나 도구 명령으로 실행할 수 있어 보내지 않았습니다. 앞에 다른 말을 붙여 다시 보내세요.",
+                        "보낼 글에 `!`나 `/`로 시작하는 줄이 있어 보내지 않았습니다. 명령으로 실행될 수 있으니 해당 줄 앞에 설명을 붙여 다시 보내세요.",
                     ));
                 }
                 match self.rpc::<AgentsSend>(&args).await {
@@ -172,14 +174,6 @@ impl Server {
             }
         }
     }
-}
-/// Codex, Claude Code and pi run a text that starts with "!" as a shell command, and the tools
-/// run one that starts with "/" as their own command, after any blanks. A blank is whatever Rust
-/// or JavaScript trims: Codex is Rust, and Claude Code, opencode and pi are JavaScript, whose
-/// trimStart also drops U+FEFF.
-fn runs_as_command(text: &str) -> bool {
-    text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
-        .starts_with(['!', '/'])
 }
 fn message_for(error: &ClientError) -> Cow<'static, str> {
     Cow::Borrowed(match error {
@@ -323,14 +317,14 @@ mod tests {
         let javascript = "\t\n\u{b}\u{c}\r \u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
         let rust = (char::MIN..=char::MAX).filter(|c| c.is_whitespace());
         for blank in javascript.chars().chain(rust) {
-            assert!(runs_as_command(&format!("{blank}!ls")), "{blank:?}");
+            assert!(contains_command_line(&format!("{blank}!ls")), "{blank:?}");
             assert!(
-                runs_as_command(&format!("{blank}{blank}/clear")),
+                contains_command_line(&format!("{blank}{blank}/clear")),
                 "{blank:?}"
             );
         }
-        assert!(!runs_as_command("hello !ls"));
-        assert!(!runs_as_command("fix /tmp/x"));
+        assert!(!contains_command_line("hello !ls"));
+        assert!(!contains_command_line("fix /tmp/x"));
     }
     #[test]
     fn run_task_schema_advertises_optional_worktree() {

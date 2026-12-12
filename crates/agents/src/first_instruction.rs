@@ -112,7 +112,7 @@ fn sends_first(profile: &ToolProfile) -> bool {
 
 /// A prompt devbox will paste is checked before anything is reserved. Like every pasted text it
 /// may hold no control character, which would act as a key in the tool's terminal. And it may
-/// not start with `!` or `/`: the tool would run it as a shell or tool command, where the other
+/// not have a line starting with `!` or `/`: the tool would run it as a shell or tool command, where the other
 /// tools get the same prompt as an argument and read it as an instruction. Leading blanks and
 /// line breaks do not hide the first character, as for an instruction sent over MCP.
 pub(crate) fn admit(profile: &ToolProfile, prompt: &str) -> Result<()> {
@@ -120,8 +120,7 @@ pub(crate) fn admit(profile: &ToolProfile, prompt: &str) -> Result<()> {
         return Ok(());
     }
     crate::limits::pasted(prompt)?;
-    let text = prompt.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
-    if text.starts_with(['!', '/']) {
+    if crate::contains_command_line(prompt) {
         return Err(AgentsError::FirstInstructionCommand {
             tool: profile.label.clone(),
         }
@@ -194,6 +193,8 @@ pub(crate) fn why(task: &AgentTask, hook: bool) -> &'static str {
         "the daemon was down and the pane may hold a prompt"
     } else if task.tool_exited || task.state == AgentState::Closed {
         ENDED
+    } else if is(task, InstructionDelivery::NotSent) && crate::contains_command_line(&task.prompt) {
+        "the queued prompt includes a command line"
     } else if hook {
         "a hook of the launch arrived"
     } else {
@@ -402,6 +403,14 @@ impl AgentsService {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .extend(noted.map(|task| task.id.clone()));
         for task in tasks {
+            // Older versions checked only the first line. Never replay such a queued prompt.
+            if is_queued(&task) && crate::contains_command_line(&task.prompt) {
+                self.update(&task.id, |task| {
+                    crate::contains_command_line(&task.prompt) && cancel(task, now_ms())
+                })
+                .await?;
+                continue;
+            }
             if !is(&task, InstructionDelivery::Pending) {
                 continue;
             }
@@ -476,6 +485,8 @@ mod tests {
             "  /help",
             "\n\t !ls",
             "\u{feff}/quit",
+            "task\n\u{feff}/help",
+            "task\r !test",
             "!",
             "/",
         ] {

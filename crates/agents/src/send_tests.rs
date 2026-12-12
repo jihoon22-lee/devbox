@@ -241,6 +241,8 @@ fn opencode_exit_words_match_only_exact_exit_commands() {
         ("exit", Some("exit")),
         ("  quit \n", Some("quit")),
         ("\u{feff}:q\r\n", Some(":q")),
+        ("line\r quit\nnext", Some("quit")),
+        ("step one\n\u{feff}:q", Some(":q")),
         ("exit the loop", None),
         ("please quit now", None),
         (":qa", None),

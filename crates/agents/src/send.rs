@@ -397,12 +397,14 @@ fn restore_marker(
     Some(binding)
 }
 fn opencode_exit_command(text: &str) -> Option<&'static str> {
-    match text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}') {
-        "exit" => Some("exit"),
-        "quit" => Some("quit"),
-        ":q" => Some(":q"),
-        _ => None,
-    }
+    text.split(['\r', '\n']).find_map(|line| {
+        match line.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}') {
+            "exit" => Some("exit"),
+            "quit" => Some("quit"),
+            ":q" => Some(":q"),
+            _ => None,
+        }
+    })
 }
 #[cfg(test)]
 #[path = "send_tests.rs"]

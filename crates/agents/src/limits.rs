@@ -21,7 +21,7 @@ pub fn input(text: &str) -> Result<()> {
 }
 /// A send is pasted into the agent's terminal, where a control character acts as a key: Ctrl-U
 /// erases the prompt box, and ESC [201~ ends the bracketed paste, so what follows it is typed.
-/// Tab and line breaks stay text. A task's first prompt is not pasted and has `input` alone.
+/// Commands at the start of a pasted line are checked separately for MCP and queued prompts.
 pub(crate) fn pasted(text: &str) -> Result<()> {
     // `is_control` is exactly C0, DEL and C1.
     if text
@@ -31,6 +31,14 @@ pub(crate) fn pasted(text: &str) -> Result<()> {
         return Err(AgentsError::ControlCharacters.into());
     }
     Ok(())
+}
+/// Without bracketed paste, either CR or LF can submit a line. Each following line
+/// may start a new shell or tool command. Trim as both Rust and JS (including BOM) do.
+pub fn contains_command_line(text: &str) -> bool {
+    text.split(['\r', '\n']).any(|line| {
+        line.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+            .starts_with(['!', '/'])
+    })
 }
 // PR titles are independently editable argv values, not task-title slugs.
 pub(crate) fn pr_title(title: &str) -> Result<()> {

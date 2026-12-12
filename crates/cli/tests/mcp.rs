@@ -382,7 +382,7 @@ async fn agent_send_reports_awaiting_input() {
 }
 
 /// What `devbox_agent_send` says when a tool could run the text as a command.
-const RUNS_AS_COMMAND: &str = "보낼 글이 `!`나 `/`로 시작하면 도구가 셸 명령이나 도구 명령으로 실행할 수 있어 보내지 않았습니다. 앞에 다른 말을 붙여 다시 보내세요.";
+const RUNS_AS_COMMAND: &str = "보낼 글에 `!`나 `/`로 시작하는 줄이 있어 보내지 않았습니다. 명령으로 실행될 수 있으니 해당 줄 앞에 설명을 붙여 다시 보내세요.";
 /// What it says when the daemon refuses a control character, which the pane would take as a key.
 const CONTROL_CHARACTERS: &str = "보낼 글에 제어 문자가 있어 보내지 않았습니다. 제어 문자는 터미널에서 키 입력으로 처리됩니다. 탭·줄바꿈 말고 다른 제어 문자(터미널 출력의 색 코드 등)를 지운 뒤 다시 보내세요.";
 #[tokio::test]
@@ -408,7 +408,15 @@ async fn agent_send_refuses_text_a_tool_would_run_as_a_command() {
     let mut m = Mcp::start(&d);
     // Codex, Claude Code and pi run a leading "!" as a shell command, and each tool runs a
     // leading "/" as its own command, whatever blanks or line breaks come first.
-    for text in ["!ls", "  /clear", "\n!x", "\u{feff}!ls"] {
+    for text in [
+        "!ls",
+        "  /clear",
+        "\n!x",
+        "\u{feff}!ls",
+        "ordinary\r!test",
+        "ordinary\n \u{feff}/clear",
+        "ordinary\r\n\t!test",
+    ] {
         let refused = m.tool("devbox_agent_send", json!({"id":id,"text":text}));
         assert_eq!(refused["result"]["isError"], true, "{text:?}");
         assert_eq!(
@@ -436,7 +444,10 @@ async fn agent_send_refuses_text_a_tool_would_run_as_a_command() {
         assert!(!buffers.contains(text), "{text}");
     }
     // The same characters later in the text are sent as before.
-    for (sent_before, text) in ["hello !ls", "fix /tmp/x"].into_iter().enumerate() {
+    for (sent_before, text) in ["hello !ls", "fix /tmp/x", "step one\nstep two"]
+        .into_iter()
+        .enumerate()
+    {
         let sent = body(&m.tool("devbox_agent_send", json!({"id":id,"text":text})));
         let follow_ups = sent["followUps"].as_array().expect("owned fixture");
         assert_eq!(follow_ups.len(), sent_before + 1, "{text}");
@@ -450,7 +461,13 @@ fn agent_send_refuses_such_text_before_any_daemon_call() {
     d.write_config("[mcp]\nwrite=true\n");
     let mut m = Mcp::start(&d);
     // JavaScript's trimStart, which Claude Code, opencode and pi may use, also drops U+FEFF.
-    for text in ["!ls", "\u{feff}!ls"] {
+    for text in [
+        "!ls",
+        "\u{feff}!ls",
+        "ordinary\r!test",
+        "ordinary\n \u{feff}/clear",
+        "ordinary\r\n\t!test",
+    ] {
         let refused = m.tool("devbox_agent_send", json!({"id":"owned","text":text}));
         assert_eq!(
             refused["result"]["content"][0]["text"], RUNS_AS_COMMAND,
