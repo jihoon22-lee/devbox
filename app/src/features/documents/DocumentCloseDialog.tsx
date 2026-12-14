@@ -10,6 +10,7 @@ export function DocumentCloseDialog() {
   const deletedNotes = request.docs.every((doc) => doc.state === "Orphaned" && doc.policy.kind === "note");
   const recovery = request.docs.some((doc) => doc.state === "Recovering");
   const readOnly = request.docs.some((doc) => doc.state === "ReadOnly");
+  const merging = request.docs.some((doc) => doc.mergeDraft);
   const canSave = request.docs.every(
     (doc) => ["Dirty", "Saving", "Clean", "Orphaned"].includes(doc.state) && !!doc.leaseId,
   );
@@ -32,7 +33,7 @@ export function DocumentCloseDialog() {
           <Button ref={cancel} onClick={() => request.answer()}>
             취소
           </Button>
-          <Button disabled={recovery || readOnly} onClick={() => request.answer("keep")}>
+          <Button disabled={recovery || readOnly || merging} onClick={() => request.answer("keep")}>
             초안 유지
           </Button>
           <Button variant="danger" onClick={() => request.answer(recovery ? "discardAll" : "discard")}>
@@ -50,6 +51,9 @@ export function DocumentCloseDialog() {
         ))}
       </ul>
       {readOnly && <p>다른 창의 초안은 바꾸지 않습니다. 편집기로 돌아가 여기로 가져온 뒤 저장할 수 있습니다.</p>}
+      {merging && (
+        <p>직접 병합 중입니다. 버리면 병합 중인 내용도 사라집니다. 남기려면 편집기로 돌아가 병합을 마쳐 주세요.</p>
+      )}
       {recovery && <p>복구할 초안이 있습니다. 편집기로 돌아가 먼저 복원하거나 비교할 수 있습니다.</p>}
     </Dialog>
   );

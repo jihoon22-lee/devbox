@@ -28,6 +28,7 @@ export interface Doc {
   wasDeleted?: boolean;
   pendingExternal: (DiskRev | null)[];
   conflictRev?: DiskRev | null;
+  mergeDraft?: { text: string; rev: Doc["conflictRev"]; editSeq: number };
   disk?: { rev: DiskRev | null; text: string | null; readOnly?: ReadOnly };
   /** Disk content refusal is independent of another window holding the lease. */
   diskReadOnly?: ReadOnly;
@@ -69,6 +70,7 @@ export type DocEvent =
   | { type: "diskLoaded"; rev: DiskRev | null; text: string | null; readOnly?: ReadOnly | null }
   | { type: "restore"; which?: "other" }
   | { type: "discard" }
+  | { type: "mergeDraft"; draft?: Doc["mergeDraft"] }
   | { type: "resolve"; choice: "mine" | "disk" | "merged"; text?: string }
   | { type: "leaseLost"; reason: LeaseLoss; leaseId?: string }
   | { type: "take" }
@@ -166,9 +168,9 @@ function offline(d: Doc, baseRev: DiskRev | null = d.diskRev): Step {
 }
 
 // Both a new draft and an externally deleted file can have a null base. Only the former autosaves.
-const draftState = (d: Doc) => (d.wasDeleted && !d.diskRev ? "Orphaned" : "Dirty");
+const draftState = (d: Doc) => (d.mergeDraft ? "Conflict" : d.wasDeleted && !d.diskRev ? "Orphaned" : "Dirty");
 // A foreign journal can postpone the comparison until the user chooses one draft.
-const afterRecovery = (next: Doc): Effect[] => (next.state === "Orphaned" ? [readDisk(next)] : autosave(next));
+const afterRecovery = (next: Doc): Effect[] => (next.state === "Dirty" ? autosave(next) : [readDisk(next)]);
 const orphaned = (d: Doc) =>
   out({ ...d, state: "Orphaned", wasDeleted: true, diskRev: null, retry: false, error: undefined });
 
@@ -299,6 +301,7 @@ function reclaimed(d: Doc, c: Claimed): Step {
   const offered = foreignJournal(next, d, c);
   if (offered) return offered;
   if (d.state === "ReadOnly") next = { ...next, state: unsaved(d) ? draftState(d) : "Clean" };
+  if (next.state === "Conflict" && next.mergeDraft) return diskLoaded(next, c.rev, c.text);
   if (next.state === "Orphaned" && c.rev) return diskLoaded({ ...next, retry: false }, c.rev, c.text);
   if (next.state === "Dirty" && d.diskRev && !c.rev) return orphaned(next);
   if (next.state === "Recovering" && next.recovery?.text === undefined)
@@ -375,7 +378,7 @@ function diskLoaded(d: Doc, rev: DiskRev | null, text: string | null, readOnly?:
       if (!unsaved(d)) return diskLoaded({ ...d, state: "Clean" }, rev, text, readOnly);
       return out({ ...classified, state: "Conflict", conflictRev: rev, disk });
     case "Conflict":
-      if (!diskReadOnly && rev && text === d.text) {
+      if (!d.mergeDraft && !diskReadOnly && rev && text === d.text) {
         const done: Doc = { ...classified, state: "Clean", diskRev: rev, savedSeq: d.editSeq, retry: false };
         return out({ ...done, conflictRev: undefined, disk: undefined }, [drop(d, d.journalSeq)]);
       }
@@ -418,7 +421,6 @@ function saveFailed(d: Doc, e: DocEvent & { type: "saveFailed" }): Step {
 }
 
 function resolve(d: Doc, e: DocEvent & { type: "resolve" }): Step {
-  if (d.state !== "Conflict") return out(d);
   const rev = d.conflictRev ?? null;
   if (e.choice === "mine")
     return startSave({ ...d, diskRev: rev, disk: undefined, diskReadOnly: undefined, conflictRev: undefined });
@@ -564,8 +566,10 @@ export function reduce(d: Doc, e: DocEvent): Step {
         { ...d, state: d.diskReadOnly ? "ReadOnly" : "Clean", readOnly: d.diskReadOnly, recovery: undefined },
         [drop(d, d.journalSeq)],
       );
+    case "mergeDraft":
+      return d.state === "Conflict" ? out({ ...d, mergeDraft: e.draft }) : out(d);
     case "resolve":
-      return resolve(d, e);
+      return d.state === "Conflict" ? resolve({ ...d, mergeDraft: undefined }, e) : out(d);
     case "leaseLost":
       return staleLease(d, e.leaseId) ? out(d) : loseLease(d, e.reason);
     case "take":

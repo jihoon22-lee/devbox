@@ -32,6 +32,7 @@ const sameTarget = (before: Doc, after?: Doc) =>
   before.id === after.id &&
   before.state === after.state &&
   before.leaseId === after.leaseId &&
+  before.mergeDraft === after.mergeDraft &&
   before.editSeq === after.editSeq &&
   keyId(before.key) === keyId(after.key);
 
@@ -81,7 +82,11 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
 
   const dispatch = (id: string, event: DocEvent) => {
     const doc = get().docs[id];
-    if (!doc || ((get().windowClosing || get().closingDocs[id]) && event.type === "edit")) return;
+    if (
+      !doc ||
+      ((get().windowClosing || get().closingDocs[id]) && (event.type === "edit" || event.type === "mergeDraft"))
+    )
+      return;
     const step = reduce(doc, event);
     if (step.doc.state === "Closed") {
       const { [id]: _closed, ...rest } = get().docs;
@@ -122,6 +127,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
         if ((initial.state === "Orphaned" || doc.state === "Orphaned") && !sameTarget(initial, doc)) return false;
         if (needsCloseChoice(doc)) {
           if (!choice) return false;
+          if (doc.mergeDraft && choice === "keep") return false;
           if (doc.state === "Recovering" && doc.editSeq > doc.savedSeq && choice !== "discardAll") return false;
           if (choice === "save") {
             if (doc.state !== "Dirty" && doc.state !== "Orphaned" && doc.state !== "Clean") return false;

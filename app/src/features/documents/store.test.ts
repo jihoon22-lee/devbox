@@ -75,6 +75,21 @@ test("autosave_journals_after_300ms_and_saves_after_1s", async () => {
   expect(daemon.journals.size).toBe(0);
 });
 
+test("a rejected explicit merge save keeps the journal without another timer save", async () => {
+  await openClean();
+  docs().edit(key, "mine");
+  const rev = daemon.write(key, "disk change");
+  daemon.emit("documents.changed", { key, rev });
+  await settle();
+  daemon.failing.set("documents.save", "documents.too_large");
+  docs().resolve(key, "merged", "both");
+  docs().save(key);
+  await advance(1500);
+  expect(daemon.count("documents.save")).toBe(1);
+  expect(doc()).toMatchObject({ text: "both", state: "Dirty", error: "documents.too_large" });
+  expect(daemon.journals.get(keyId(key))?.text).toBe("both");
+});
+
 test("a document opened right after connect is claimed once", async () => {
   stop();
   stop = docs().connect(daemon, { journal, windowId: "main" });
