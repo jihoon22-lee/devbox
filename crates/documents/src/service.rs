@@ -3,8 +3,9 @@ use crate::lease::{Acquired, Format, LeaseView, Leases};
 use crate::ledger::{ClaimedDirs, TmpLedger};
 use crate::model::*;
 use crate::scope::{Resolved, ScopeError, WriteScope, in_trash, is_internal, validate};
-use crate::sys::{self, DiskFile, SysError, classify, encode_text, escaped_len};
+use crate::sys::{self, DiskFile, SysError, classify, escaped_len};
 use crate::watch::Watch;
+use crate::write::{Contents, write_checked};
 use crate::{MAX_WIRE_TEXT, R};
 use devbox_core::Hub;
 use devbox_protocol::router::BoxFuture;
@@ -427,13 +428,6 @@ impl DocumentsService {
         let _namespace = self.s.namespace.read().await;
         let (lease, _guard) = self.lock_lease(&p.lease_id).await?;
         self.check_text(&p.text, lease.kind)?;
-        let bytes = encode_text(&p.text, lease.eol, lease.bom);
-        if bytes.len() as u64 > lease.kind.limit() {
-            return Err(DocumentsError::TooLarge {
-                limit: lease.kind.limit(),
-            }
-            .into());
-        }
         let scope = self.policy_scope(&lease.key, lease.kind).await;
         let Located::At(r) = scope.locate(lease.key.clone(), true, false).await? else {
             return Err(DocumentsError::NotFound.into());
@@ -447,7 +441,12 @@ impl DocumentsService {
         let stop = false;
         let (s, seq) = (self.s.clone(), p.seq);
         let (rev, key, abs) = blocking(move || {
-            let rev = write_checked(&s, &r, &bytes, p.expect, p.base_rev, stop)?;
+            let contents = Contents::Text {
+                text: &p.text,
+                limit: lease.kind.limit(),
+                lease_format: Some((lease.eol, lease.bom)),
+            };
+            let rev = write_checked(&s, &r, contents, p.expect, p.base_rev, stop)?;
             if s.journals.drop_upto(&r.key, seq).is_err() {
                 tracing::warn!("saved document journal was not removed");
             }
@@ -549,38 +548,4 @@ impl DocumentsService {
             read_only: o.content.read_only.map(|reason| ReadOnly { reason }),
         })
     }
-}
-/// CAS check and publish under the caller's document lock.
-pub(crate) fn write_checked(
-    s: &Shared,
-    r: &Resolved,
-    bytes: &[u8],
-    expect: Expect,
-    base: Option<DiskRev>,
-    stop: bool,
-) -> R<DiskRev> {
-    let current = sys::read_at(&r.dir, &r.name, 0).map_err(sys_fail)?;
-    let base = match (expect, current) {
-        (Expect::Absent, Some(_)) => return Err(DocumentsError::Exists.into()),
-        (Expect::Absent, None) => None,
-        (Expect::Present, None) => return Err(DocumentsError::Conflict { rev: None }.into()),
-        (Expect::Present, Some(cur)) => match base {
-            Some(base) if base.same_content(&cur.rev) => Some(cur.rev),
-            _ => return Err(DocumentsError::Conflict { rev: Some(cur.rev) }.into()),
-        },
-    };
-    sys::atomic_replace(
-        &r.dir,
-        &r.dir_path,
-        &r.name,
-        bytes,
-        base.as_ref(),
-        &s.ledger,
-        &sys::Probe {
-            stop_after_tmp: stop,
-            after_exchange: None,
-            after_undo: None,
-        },
-    )
-    .map_err(sys_fail)
 }

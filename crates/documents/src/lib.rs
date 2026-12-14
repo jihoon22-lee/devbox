@@ -22,6 +22,7 @@ mod service;
 mod startup;
 mod sys;
 mod watch;
+mod write;
 pub use commits::{COMMIT_HISTORY, CommittedChanges};
 use devbox_protocol::{Done, Exporter, method, topic};
 pub use files::EditState;
@@ -72,6 +73,8 @@ pub(crate) type R<T> = Result<T, devbox_protocol::Fail<DocumentsError>>;
 mod files_tests;
 #[cfg(test)]
 mod fixture;
+#[cfg(test)]
+mod format_tests;
 #[cfg(test)]
 mod journal_tests;
 #[cfg(test)]

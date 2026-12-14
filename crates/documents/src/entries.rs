@@ -1,6 +1,7 @@
 //! Source file operations share the document namespace and lease locks. Destructive
 //! operations pin the parent fd and compare the inspected entry before deleting it.
-use crate::service::{Located, blocking, sys_fail, write_checked};
+use crate::service::{Located, blocking, sys_fail};
+use crate::write::{Contents, write_checked};
 use crate::{
     DiskRev, DocKey, DocumentsError, DocumentsService, EntryInfo, EntryKind, Expect, R, ReadOnly,
     sys,
@@ -84,7 +85,7 @@ impl DocumentsService {
         }
         let s = self.s.clone();
         blocking(move || {
-            write_checked(&s, &r, b"", Expect::Absent, None, false)?;
+            write_checked(&s, &r, Contents::Bytes(b""), Expect::Absent, None, false)?;
             s.commits.record(r.key.clone());
             inspect(&r.dir, &r.name, r.key.clone())
         })
