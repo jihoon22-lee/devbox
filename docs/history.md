@@ -36,6 +36,8 @@ S8-2가 [PROGRESS](superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md)를 200줄
 - S0–S7-13: S7 머지 `842fa82e`. [고정 링크](https://github.com/jihoon22-lee/devbox/blob/842fa82e403231e67fc4dfb7e0d64b2ecc2af1d2/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) · `git show 842fa82e:docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md`
 - S7-14–S7-16과 S8 착수(S8-0이 이 브랜치에 기록): S8-2a 첫 커밋 `71b42eb4`(전문을 담은 마지막 PROGRESS). [고정 링크](https://github.com/jihoon22-lee/devbox/blob/71b42eb44b663e193d32f49f5759d27771a05e25/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) · `git show 71b42eb4:docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md`. S8 PR은 squash로 머지했으므로 이 커밋은 PR [#653](https://github.com/jihoon22-lee/devbox/pull/653)(squash `08dffcd3`)에만 남는다.
 
+- 1.0.3 공개 및 후속 시험 수정까지의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/c06291eb2bc478fc79efcb2d0980ccaa20495341/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (`c06291eb`, 2026-12-12).
+
 ## v0.9 기록
 
 - `72ff50c7`(#637, 2026-10-06): `v0.9.0` 태그(`bc48a839`, #636) 다음의 main 커밋이고 v1 계획의 기준이다. v0.9 네 제품의 코드, v0.9의 `docs/history.md`(그 이전 계획·감사 목록), 2026-10-03 계획과 추적표(`docs/superpowers/plans/2026-10-03-product-readiness/`)가 있다. [고정 링크](https://github.com/jihoon22-lee/devbox/tree/72ff50c7d992fccb54ca51d796cfa7f5b29c7caa) · `git show 72ff50c7:docs/history.md`

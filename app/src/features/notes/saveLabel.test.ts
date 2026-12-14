@@ -46,3 +46,10 @@ test("manual code buffers say unsaved until a save starts", () => {
   expect(saveLabel(doc({ policy: { kind: "code" }, state: "Dirty", editSeq: 1 }), true)).toBe("저장하지 않음 · Ctrl+S");
   expect(saveLabel(doc({ policy: { kind: "code" }, state: "Saving", editSeq: 1 }), true)).toBe("저장 중");
 });
+
+test("a deleted note explains how to recreate it, even before a new edit", () => {
+  const removed = { state: "Orphaned", diskRev: null } as const;
+  expect(saveLabel(doc(removed), true)).toBe("삭제됨 · Ctrl+S로 다시 만들기");
+  expect(saveLabel(doc({ ...removed, editSeq: 1 }), true)).toBe("삭제됨 · Ctrl+S로 다시 만들기");
+  expect(saveLabel(doc({ ...removed, editSeq: 1, error: "documents.too_large" }), true)).toBe("저장 실패");
+});

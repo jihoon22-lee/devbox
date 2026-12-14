@@ -1,0 +1,257 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { keyId, memoryJournal, type OfflineJournal } from "./offlineJournal";
+import { useDocuments } from "./store";
+import { FakeDocumentsDaemon } from "./test-daemon";
+
+const key = { root: "vault", path: "note.md" };
+const code = { root: "project:p", path: "a.ts" };
+const docs = () => useDocuments.getState();
+let daemon: FakeDocumentsDaemon;
+let journal: OfflineJournal;
+let stop: () => void;
+let id: string;
+beforeEach(async () => {
+  vi.useFakeTimers();
+  daemon = new FakeDocumentsDaemon();
+  journal = memoryJournal();
+  daemon.write(key, "disk");
+  stop = docs().connect(daemon, { journal, windowId: "main" });
+  id = docs().open(key, { kind: "note" });
+  await docs().settled();
+});
+afterEach(() => {
+  stop();
+  vi.useRealTimers();
+});
+function remove() {
+  daemon.files.delete(keyId(key));
+  daemon.emit("documents.changed", { key, rev: null });
+  expect(docs().find(key)?.state).toBe("Orphaned");
+}
+
+test("quit never recreates a deleted, unedited note or asks to save it", async () => {
+  remove();
+  const prompt = vi.fn();
+  expect(await docs().prepareWindowClose(prompt)).toBe(true);
+  expect(prompt).not.toHaveBeenCalled();
+  expect(daemon.count("documents.save")).toBe(0);
+  expect(daemon.files.has(keyId(key))).toBe(false);
+  expect(daemon.leases.size).toBe(0);
+});
+
+test("a deleted note with edits blocks quit without an explicit choice", async () => {
+  docs().edit(key, "draft");
+  remove();
+  expect(await docs().prepareWindowClose()).toBe(false);
+  expect(await docs().prepareWindowClose(async () => undefined)).toBe(false);
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(daemon.count("documents.save")).toBe(0);
+  expect(docs().find(key)).toMatchObject({ state: "Orphaned", text: "draft" });
+  expect(docs().windowClosing).toBe(false);
+});
+
+test("an explicit recreation saves the latest draft only if the file is absent", async () => {
+  remove();
+  docs().edit(key, "replacement");
+  const choose = vi.fn(async () => ({ [id]: "save" as const }));
+  expect(await docs().prepareWindowClose(choose)).toBe(true);
+  expect(choose).toHaveBeenCalledWith([expect.objectContaining({ id })], expect.any(AbortSignal));
+  expect(daemon.of("documents.save")).toEqual([expect.objectContaining({ text: "replacement", expect: "absent" })]);
+  expect(daemon.files.get(keyId(key))?.text).toBe("replacement");
+});
+
+test("a save decision for code does not authorize recreation of a deleted note", async () => {
+  daemon.write(code, "disk");
+  const codeId = docs().open(code, { kind: "code" });
+  await docs().settled();
+  docs().edit(code, "code draft");
+  docs().edit(key, "note draft");
+  remove();
+  expect(await docs().prepareWindowClose(async () => ({ [codeId]: "save" }))).toBe(false);
+  expect(daemon.count("documents.save")).toBe(0);
+  expect(docs().find(code)?.text).toBe("code draft");
+  expect(docs().find(key)?.text).toBe("note draft");
+});
+
+test("keep acknowledges the same draft journaled just before external deletion", async () => {
+  docs().edit(key, "draft");
+  await vi.advanceTimersByTimeAsync(350);
+  await docs().settled();
+  expect(daemon.journals.get(keyId(key))?.baseRev).toEqual(docs().find(key)?.diskRev);
+  remove();
+  expect(await docs().prepareWindowClose(async () => ({ [id]: "keep" }))).toBe(true);
+  expect(daemon.count("documents.save")).toBe(0);
+  docs().cancelWindowClose();
+  await docs().settled();
+  expect(docs().find(key)).toMatchObject({ state: "Recovering", recovery: { text: "draft" } });
+});
+
+test("offline keep stores a recoverable draft and writes no file", async () => {
+  docs().edit(key, "offline");
+  remove();
+  daemon.disconnect();
+  expect(await docs().prepareWindowClose(async () => ({ [id]: "keep" }))).toBe(true);
+  expect(await journal.get(key)).toMatchObject({ kind: "draft", text: "offline" });
+  expect(daemon.count("documents.save")).toBe(0);
+});
+
+test("discard needs an acknowledgement and removes only the draft", async () => {
+  docs().edit(key, "discard");
+  remove();
+  await vi.advanceTimersByTimeAsync(350);
+  await docs().settled();
+  expect(daemon.journals.has(keyId(key))).toBe(true);
+  daemon.failing.set("documents.journal_drop", "internal");
+  expect(await docs().prepareWindowClose(async () => ({ [id]: "discard" }))).toBe(false);
+  expect(docs().find(key)?.text).toBe("discard");
+  daemon.failing.clear();
+  expect(await docs().prepareWindowClose(async () => ({ [id]: "discard" }))).toBe(true);
+  expect(daemon.journals.has(keyId(key))).toBe(false);
+  expect(await journal.get(key)).toBeUndefined();
+  expect(daemon.count("documents.save")).toBe(0);
+});
+
+test("the recreated file and our draft survive a change while choosing", async () => {
+  docs().edit(key, "draft");
+  remove();
+  const closed = await docs().prepareWindowClose(async () => {
+    const rev = daemon.write(key, "another change");
+    daemon.emit("documents.changed", { key, rev });
+    return { [id]: "discard" };
+  });
+  expect(closed).toBe(false);
+  expect(daemon.count("documents.journal_drop")).toBe(0);
+  expect(daemon.files.get(keyId(key))?.text).toBe("another change");
+  expect(docs().find(key)).toMatchObject({ state: "Conflict", text: "draft" });
+});
+
+test("failed recreation needs a new choice rather than autosaving on the next close", async () => {
+  docs().edit(key, "draft");
+  remove();
+  daemon.failing.set("documents.save", "documents.too_large");
+  expect(await docs().prepareWindowClose(async () => ({ [id]: "save" }))).toBe(false);
+  daemon.failing.clear();
+  expect(await docs().prepareWindowClose()).toBe(false);
+  expect(docs().find(key)).toMatchObject({ state: "Orphaned", text: "draft" });
+  expect(daemon.count("documents.save")).toBe(1);
+});
+
+test("a pending save retry cannot recreate a deleted file on reconnect", async () => {
+  docs().edit(key, "draft");
+  daemon.failing.set("documents.save", "internal");
+  docs().save(key);
+  await docs().settled();
+  expect(docs().find(key)?.retry).toBe(true);
+  remove();
+  daemon.failing.clear();
+  daemon.disconnect();
+  daemon.reconnect();
+  await docs().settled();
+  expect(daemon.files.has(keyId(key))).toBe(false);
+  expect(docs().find(key)).toMatchObject({ state: "Orphaned", text: "draft" });
+});
+
+async function transferLease() {
+  const leaseId = docs().find(key)!.leaseId!;
+  const owner = await daemon.call("documents.take", { key, policy: { kind: "note" }, windowId: "other" });
+  daemon.emit("documents.lease_lost", { key, leaseId });
+  await docs().settled();
+  expect(docs().find(key)).toMatchObject({ state: "ReadOnly", readOnly: { reason: "leased_elsewhere" } });
+  return owner.leaseId!;
+}
+
+test("taking an edited orphan back from another window still requires a recreation choice", async () => {
+  docs().edit(key, "my draft");
+  remove();
+  await transferLease();
+  docs().take(key);
+  await docs().settled();
+  expect(docs().find(key)).toMatchObject({ state: "Orphaned", text: "my draft", diskRev: null });
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(await docs().prepareWindowClose()).toBe(false);
+  expect(daemon.count("documents.save")).toBe(0);
+});
+
+test.each(["take", "reconnect"])(
+  "an orphan with edits compares against a newly present file after %s",
+  async (mode) => {
+    docs().edit(key, "my draft");
+    remove();
+    if (mode === "take") await transferLease();
+    else daemon.disconnect();
+    const rev = daemon.write(key, "new version");
+    if (mode === "take") docs().take(key);
+    else daemon.reconnect();
+    await docs().settled();
+    expect(docs().find(key)).toMatchObject({
+      state: "Conflict",
+      text: "my draft",
+      conflictRev: rev,
+      disk: { rev, text: "new version" },
+    });
+    expect(await docs().prepareWindowClose()).toBe(false);
+    expect(daemon.count("documents.save")).toBe(0);
+  },
+);
+
+test("reconnecting an unedited orphan reloads a reappearing file", async () => {
+  remove();
+  daemon.disconnect();
+  const rev = daemon.write(key, "new version");
+  daemon.reconnect();
+  await docs().settled();
+  expect(docs().find(key)).toMatchObject({ state: "Clean", text: "new version", diskRev: rev });
+  expect(daemon.count("documents.save")).toBe(0);
+});
+
+test("keeping my orphan over another window's journal is not permission to recreate it", async () => {
+  docs().edit(key, "my draft");
+  remove();
+  const leaseId = await transferLease();
+  await daemon.call("documents.journal", { leaseId, seq: 8, baseRev: null, text: "their draft" });
+  docs().take(key);
+  await docs().settled();
+  expect(docs().find(key)).toMatchObject({ state: "Recovering", text: "my draft", recovery: { text: "their draft" } });
+  docs().discard(key);
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(docs().find(key)).toMatchObject({ state: "Orphaned", text: "my draft" });
+  expect(daemon.count("documents.save")).toBe(0);
+});
+
+test("a new draft without a disk revision still autosaves after a lease transfer", async () => {
+  docs().close(key);
+  await docs().settled();
+  daemon.files.delete(keyId(key));
+  docs().open(key, { kind: "note" });
+  await docs().settled();
+  docs().edit(key, "new draft");
+  await transferLease();
+  docs().take(key);
+  await docs().settled();
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(daemon.files.get(keyId(key))?.text).toBe("new draft");
+});
+
+test.each(["mine", "theirs"])(
+  "taking a deleted note back checks the disk after choosing %s in recovery",
+  async (choice) => {
+    docs().edit(key, "my draft");
+    remove();
+    const leaseId = await transferLease();
+    const rev = daemon.write(key, "new disk");
+    await daemon.call("documents.journal", { leaseId, seq: 8, baseRev: rev, text: "their draft" });
+    docs().take(key);
+    await docs().settled();
+    expect(docs().find(key)?.state).toBe("Recovering");
+    if (choice === "mine") docs().discard(key);
+    else docs().restore(key);
+    await docs().settled();
+    expect(docs().find(key)).toMatchObject({
+      state: "Conflict",
+      text: choice === "mine" ? "my draft" : "their draft",
+      conflictRev: rev,
+      disk: { rev, text: "new disk" },
+    });
+    expect(daemon.count("documents.save")).toBe(0);
+  },
+);
