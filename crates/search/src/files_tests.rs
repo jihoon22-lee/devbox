@@ -131,14 +131,16 @@ fn fuzzy_highlight_offsets_survive_non_bmp_letters_and_the_range_limit() {
 
 #[test]
 fn rank_keeps_the_best_within_limit() {
-    let candidates = (0..10)
+    let candidates: Vec<_> = (0..10)
         .map(|i| ("vault".to_string(), format!("x{i}/note.md")))
         .chain([("vault".to_string(), "note.md".to_string())])
         .collect();
     let (hits, truncated) = files::rank(
         "note",
         None,
-        candidates,
+        candidates
+            .iter()
+            .map(|(root, path)| (root.as_str(), path.as_str())),
         false,
         3,
         &tokio_util::sync::CancellationToken::new(),
@@ -314,10 +316,15 @@ fn rank_stops_when_cancelled() {
         .map(|i| ("vault".to_string(), format!("d{}/note{i}.md", i % 97)))
         .collect();
     let cancel = tokio_util::sync::CancellationToken::new();
-    let (hits, _) = files::rank("note", None, candidates.clone(), false, 10, &cancel);
+    let paths = || {
+        candidates
+            .iter()
+            .map(|(root, path)| (root.as_str(), path.as_str()))
+    };
+    let (hits, _) = files::rank("note", None, paths(), false, 10, &cancel);
     assert_eq!(hits.len(), 10, "control");
     cancel.cancel();
-    let (hits, _) = files::rank("note", None, candidates, false, 10, &cancel);
+    let (hits, _) = files::rank("note", None, paths(), false, 10, &cancel);
     assert!(hits.is_empty(), "a cancelled ranking returns nothing");
 }
 

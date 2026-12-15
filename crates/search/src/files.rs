@@ -265,54 +265,138 @@ impl FileNames {
 mod scoring;
 pub use scoring::score;
 
-/// The best `limit` of `candidates` (`(root, path)`), by regex match when
-/// `matcher` is given (shorter paths first), else by [`score`].
-pub(crate) fn rank(
+// The heap's maximum is the worst retained candidate. Break ties by path and
+// root, independent of the order in which projects completed their listings.
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+struct Candidate<'a> {
+    score: std::cmp::Reverse<i64>,
+    path: &'a str,
+    root: &'a str,
+    ranges: Vec<(u32, u32)>,
+}
+
+impl Candidate<'_> {
+    fn stem(&self) -> &str {
+        let name = self.path.rsplit('/').next().unwrap_or(self.path);
+        // View.tsx, View.test.tsx and View.module.css are one related family.
+        name.split_once('.')
+            .filter(|(stem, _)| !stem.is_empty())
+            .map_or(name, |(stem, _)| stem)
+    }
+
+    fn into_hit(self) -> SearchHit {
+        SearchHit {
+            root: self.root.to_owned(),
+            snippet: self.path.to_owned(),
+            path: self.path.to_owned(),
+            title: None,
+            line: None,
+            ranges_utf16: self.ranges,
+        }
+    }
+}
+
+const FIRST_CHOICES: usize = 5;
+// Less than the basename-prefix bonus. Do not push strong direct hits behind
+// weak matches for the sake of diversity.
+const NEAR_TIE: i64 = 40;
+
+fn consider_choice<'a>(choices: &mut Vec<Candidate<'a>>, hit: &Candidate<'a>, sensitive: bool) {
+    if choices.len() == FIRST_CHOICES && choices.last().is_some_and(|worst| worst <= hit) {
+        return;
+    }
+    let stem = hit.stem();
+    let same = choices.iter().position(|item| {
+        if sensitive {
+            item.stem() == stem
+        } else {
+            item.stem().eq_ignore_ascii_case(stem)
+        }
+    });
+    if let Some(i) = same {
+        if &choices[i] <= hit {
+            return;
+        }
+        choices.remove(i);
+    }
+    choices.push(hit.clone());
+    choices.sort_unstable();
+    choices.truncate(FIRST_CHOICES);
+}
+
+fn spread_choices<'a>(top: &mut Vec<Candidate<'a>>, choices: Vec<Candidate<'a>>) {
+    for (index, choice) in choices.into_iter().take(top.len()).enumerate() {
+        if top[index].score.0 - choice.score.0 > NEAR_TIE {
+            break;
+        }
+        if let Some(pos) = top[index..].iter().position(|hit| hit == &choice) {
+            top[index..=index + pos].rotate_right(1);
+        } else {
+            top.pop();
+            top.insert(index, choice);
+        }
+    }
+}
+
+/// Return a bounded, deterministic prefix. Only final hits own copies of the
+/// names in the project listings; regex and explicit path queries keep strict order.
+pub(crate) fn rank<'a>(
     query: &str,
     matcher: Option<&RegexMatcher>,
-    candidates: Vec<(String, String)>,
+    candidates: impl IntoIterator<Item = (&'a str, &'a str)>,
     case_sensitive: bool,
     limit: usize,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> (Vec<SearchHit>, bool) {
     let mut scorer = scoring::FileScorer::new(query, case_sensitive);
-    let mut scored: Vec<(i64, SearchHit)> = candidates
-        .into_iter()
-        .enumerate()
-        .take_while(|(i, _)| i % 1024 != 0 || !cancel.is_cancelled())
-        .filter_map(|(_, (root, path))| {
-            let (s, ranges_utf16) = match matcher {
-                Some(m) => {
-                    let found = find_all(m, &path, MAX_RANGES);
-                    let first = found.first()?;
-                    let unit = |b: usize| path[..b].encode_utf16().count() as u32;
-                    let ranges = found.iter().map(|r| (unit(r.start), unit(r.end))).collect();
-                    (-(path.len() as i64) - first.start as i64, ranges)
-                }
-                None => scorer.score(&path)?,
-            };
-            Some((
-                s,
-                SearchHit {
-                    root,
-                    snippet: path.clone(),
-                    path,
-                    title: None,
-                    line: None,
-                    ranges_utf16,
-                },
-            ))
-        })
-        .collect();
-    scored.sort_by(|(a, x), (b, y)| {
-        b.cmp(a)
-            .then_with(|| x.path.cmp(&y.path))
-            .then_with(|| x.root.cmp(&y.root))
-    });
+    let mut top = std::collections::BinaryHeap::new();
+    let diversify = matcher.is_none() && !query.contains(['/', '\\', '.']);
+    let mut choices = Vec::new();
+    let mut total = 0usize;
+    for (i, (root, path)) in candidates.into_iter().enumerate() {
+        if i % 256 == 0 && cancel.is_cancelled() {
+            return (Vec::new(), false);
+        }
+        let (score, ranges) = match matcher {
+            Some(m) => {
+                let found = find_all(m, path, MAX_RANGES);
+                let Some(first) = found.first() else { continue };
+                let unit = |b: usize| path[..b].encode_utf16().count() as u32;
+                let ranges = found.iter().map(|r| (unit(r.start), unit(r.end))).collect();
+                (-(path.len() as i64) - first.start as i64, ranges)
+            }
+            None => {
+                let Some(hit) = scorer.score(path) else {
+                    continue;
+                };
+                hit
+            }
+        };
+        total += 1;
+        let hit = Candidate {
+            score: std::cmp::Reverse(score),
+            path,
+            root,
+            ranges,
+        };
+        if diversify {
+            consider_choice(&mut choices, &hit, case_sensitive);
+        }
+        if top.len() < limit {
+            top.push(hit);
+        } else if let Some(mut worst) = top.peek_mut()
+            && hit < *worst
+        {
+            *worst = hit;
+        }
+    }
     if cancel.is_cancelled() {
         return (Vec::new(), false);
     }
-    let truncated = scored.len() > limit;
-    scored.truncate(limit);
-    (scored.into_iter().map(|(_, h)| h).collect(), truncated)
+    let mut top = top.into_sorted_vec();
+    spread_choices(&mut top, choices);
+    (
+        top.into_iter().map(Candidate::into_hit).collect(),
+        total > limit,
+    )
 }

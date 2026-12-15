@@ -110,7 +110,8 @@ impl FileScorer {
                 let start = i + 1 - q.len();
                 let bonus = 100 * i64::from(word_start(path, start))
                     + 200 * i64::from(start >= name)
-                    + 80 * i64::from(start == name);
+                    + 80 * i64::from(start == name)
+                    + 120 * i64::from(start == name && i + 1 == path.len());
                 if best.is_none_or(|(prior, _)| bonus > prior) {
                     best = Some((bonus, start));
                 }
