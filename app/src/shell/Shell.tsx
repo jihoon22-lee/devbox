@@ -17,6 +17,7 @@ import { subscribeNativeNavigation } from "../features/notifications/native";
 import { ProblemsPanel } from "../features/problems/ProblemsPanel";
 import { ProjectDataProvider } from "../features/projects/ProjectData";
 import { ProjectSwitcher, ProjectTitle } from "../features/projects/ProjectSwitcher";
+import { WorkspaceOwner } from "../features/projects/workspace";
 import { BottomLogs } from "../features/runs/BottomLogs";
 import { RunStopUndo } from "../features/runs/RunStopUndo";
 import { RunsPage } from "../features/runs/RunsPage";
@@ -228,7 +229,9 @@ export function Shell() {
       <AgentDataProvider>
         {ownsAttention && <AttentionBridge location={attentionLocation} />}
         <ActivityUplink />
-        <RouterProvider router={router} />
+        <WorkspaceOwner value={ownsAttention}>
+          <RouterProvider router={router} />
+        </WorkspaceOwner>
         <AgentCommands
           navigate={(id) =>
             void router.navigate({

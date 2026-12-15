@@ -138,6 +138,23 @@ test("a narrow window hides the bottom panel without overwriting the saved choic
   switchTo("a");
   expect(useLayout.getState()).toMatchObject({ bottomOpen: true, bottomTab: "problems" });
 });
+test("a change in another window blocks pending writes even before the preference event arrives", () => {
+  unbind = bindProjectPanels();
+  switchTo("p");
+  localStorage.setItem("devbox.workspace.enabled", "false");
+  useLayout.getState().setListWidth(394);
+  writeWorkspace("p", "files", { tabs: [{ path: "private.md" }] });
+  writeWorkspace("p", "run", { runId: "late" });
+  expect(Object.keys(localStorage).filter((key) => key.startsWith("devbox.workspace.v1."))).toEqual([]);
+  window.dispatchEvent(new StorageEvent("storage", { key: "devbox.workspace.enabled", newValue: "false" }));
+  expect(useWorkspace.getState().enabled).toBe(false);
+  localStorage.setItem("devbox.workspace.enabled", "true");
+  window.dispatchEvent(new StorageEvent("storage", { key: "devbox.workspace.enabled", newValue: "true" }));
+  expect(useWorkspace.getState().enabled).toBe(true);
+  useLayout.getState().setListWidth(302);
+  expect(readWorkspace("p", "panels")).toMatchObject({ listWidth: 302 });
+});
+
 test("a disabled or inaccessible store never prevents a switch", () => {
   unbind = bindProjectPanels();
   switchTo("a");

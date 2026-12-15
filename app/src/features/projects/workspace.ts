@@ -1,3 +1,4 @@
+import { createContext } from "react";
 import { create } from "zustand";
 
 // Main-window restoration stores small, independently validated snapshots.
@@ -19,6 +20,16 @@ function initial() {
   }
 }
 export const useWorkspace = create(initial);
+/** The host window keeps its identity when a shortcut changes its route. */
+export const WorkspaceOwner = createContext(true);
+
+export function watchWorkspacePreference() {
+  const sync = (event: StorageEvent) => {
+    if (event.key === preference || event.key === null) useWorkspace.setState(initial());
+  };
+  window.addEventListener("storage", sync);
+  return () => window.removeEventListener("storage", sync);
+}
 
 function unavailable() {
   if (!useWorkspace.getState().unavailable) useWorkspace.setState({ unavailable: true });
@@ -54,7 +65,14 @@ export function forgetWorkspace(id: string) {
   }
 }
 function canUse(id: string) {
-  return useWorkspace.getState().enabled && allowed(id) && !removed.has(id);
+  if (!useWorkspace.getState().enabled || !allowed(id) || removed.has(id)) return false;
+  // A debounced write may run before another window's storage event arrives.
+  try {
+    return localStorage.getItem(preference) !== "false";
+  } catch {
+    unavailable();
+    return false;
+  }
 }
 function decode(raw: string | null): { at: number; data: unknown } | undefined {
   if (!raw || raw.length > maxChars) return;

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { useCurrentProject } from "../features/projects/store";
-import { readWorkspace, useWorkspace, writeWorkspace } from "../features/projects/workspace";
+import { readWorkspace, useWorkspace, watchWorkspacePreference, writeWorkspace } from "../features/projects/workspace";
 
 interface Layout {
   listWidth: number;
@@ -123,6 +123,7 @@ export const useLayout = create<Layout>()(
 );
 /** Bind once in the main window. Apply a switch before React mounts the next project's children. */
 export function bindProjectPanels() {
+  const unwatch = watchWorkspacePreference();
   let global = panelState(useLayout.getState());
   const apply = (panel: ReturnType<typeof readPanels>) => {
     if (panel.bottomOpen && autoCollapse(window.innerWidth, frameHeight ?? window.innerHeight).bottom) {
@@ -156,6 +157,7 @@ export function bindProjectPanels() {
   return () => {
     off();
     preference();
+    unwatch();
     if (owner) {
       owner = undefined;
       apply(readPanels(undefined, global));

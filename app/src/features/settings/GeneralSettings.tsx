@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { SECTIONS } from "../../shell/sections";
 import { ActivityConsent } from "../activity/Consent";
-import { setWorkspaceEnabled, useWorkspace } from "../projects/workspace";
+import { setWorkspaceEnabled, useWorkspace, WorkspaceOwner } from "../projects/workspace";
 import { NativeAutostartSettings } from "./NativeSettings";
 import { isNative } from "./nativePreferences";
 import {
@@ -62,7 +62,7 @@ function NumberPreference({
 
 export function GeneralSettings() {
   const preferences = usePreferences();
-  const workspace = useWorkspace();
+  const owner = useContext(WorkspaceOwner);
   return (
     <section className={form.controls} aria-label="일반 설정">
       <h3>일반</h3>
@@ -109,6 +109,15 @@ export function GeneralSettings() {
           </select>
         </label>
       </p>
+      {owner ? <WorkspaceSettings /> : <p>프로젝트별 작업 환경 기억은 주 창의 설정 → 일반에서 변경할 수 있습니다.</p>}
+    </section>
+  );
+}
+
+function WorkspaceSettings() {
+  const workspace = useWorkspace();
+  return (
+    <>
       <label>
         <input type="checkbox" checked={workspace.enabled} onChange={(e) => setWorkspaceEnabled(e.target.checked)} />
         프로젝트별 작업 환경 기억
@@ -120,6 +129,6 @@ export function GeneralSettings() {
       {workspace.unavailable && (
         <p role="alert">작업 환경 설정을 저장하거나 불러오지 못했습니다. 브라우저 저장 공간과 권한을 확인하세요.</p>
       )}
-    </section>
+    </>
   );
 }
