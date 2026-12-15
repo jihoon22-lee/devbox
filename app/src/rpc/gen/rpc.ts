@@ -178,6 +178,7 @@ export type DaemonInfo = { version: string, instance: string, pid: number, start
  * What runs on defaults or is off since this daemon started; absent when nothing is.
  */
 startupProblems?: Array<StartupProblem>, };
+export type DaemonPerformance = { cpuPercent: number, rssBytes: number, sampleMs: number, };
 export type DailyNote = { path: string, created: boolean, };
 export type DailyParams = { 
 /**
@@ -1049,6 +1050,7 @@ export interface Methods {
   "secrets.status": { kind: "query"; confirm: "none"; params: Empty; result: PublicKeyStatus; error: SecretsError };
   "system.doctor": { kind: "query"; confirm: "none"; params: PingParams; result: DoctorReport; error: SystemError };
   "system.info": { kind: "query"; confirm: "none"; params: PingParams; result: DaemonInfo; error: SystemError };
+  "system.performance": { kind: "query"; confirm: "none"; params: PingParams; result: DaemonPerformance; error: SystemError };
   "system.ping": { kind: "query"; confirm: "none"; params: PingParams; result: Pong; error: SystemError };
   "system.refresh_env": { kind: "mutation"; confirm: "none"; params: PingParams; result: RefreshEnvResult; error: SystemError };
   "terminal.attach": { kind: "stream"; confirm: "none"; params: AttachSession; result: TerminalAttached; error: TerminalError };
@@ -1266,6 +1268,7 @@ export const METHOD_INFO = {
   "secrets.status": { kind: "query", confirm: "none" },
   "system.doctor": { kind: "query", confirm: "none" },
   "system.info": { kind: "query", confirm: "none" },
+  "system.performance": { kind: "query", confirm: "none" },
   "system.ping": { kind: "query", confirm: "none" },
   "system.refresh_env": { kind: "mutation", confirm: "none" },
   "terminal.attach": { kind: "stream", confirm: "none" },

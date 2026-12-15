@@ -25,7 +25,7 @@ common-dir of one PC.
 ### Installed terminal timings
 
 SC10 is opt-in and never mixed with the ordinary fresh or update runs. Start with a clean checkout at the verified
-Windows build SHA. Build the two-module probe using `pnpm --filter app exec vite build --config acceptance/vite.config.ts`
+Windows build SHA. Build the probe using `pnpm --filter app exec vite build --config acceptance/vite.config.ts`
 under the resource guard. Verify the resulting `app/dist/acceptance/terminal-probe.js` against the fixed SHA-256 in
 both `sc10.py` and `native-cdp.ps1` before approving either helper. Changes to the probe require independent review.
 The probe stays out of shipped assets. Use the fresh procedure below with exactly `--cases A1,A2,SC10,A6,A7,M4`.
@@ -34,6 +34,10 @@ Only this explicit run adds a process-local debug port to a fresh accept launch.
 The client checks ownership, the loopback listener, the pinned bytes, and the exact labels of two temporary agent
 popouts. The existing terminal probe opens synthetic sessions in one and measures ping latency in the other. The
 driver recomputes the percentiles from `cases/SC10.json`, including late replies. The probe closes its own sessions.
+After those intervals and session cleanup, the pinned probe opens Settings and the performance tab in the owned
+accept main window. It checks the app identifier before clicking. Only numeric readings leave the panel.
+`cases/SC10.json` records `performanceView` separately from the terminal budget and compares the displayed bridge
+and visible first agent-list paint to the same process's A2 trace. Check both results independently.
 The ordinary owned-process teardown closes both windows with the test app and verifies that the port is gone.
 See the [measurement description](../../app/acceptance/README.md). No prod WebView is inspected.
 

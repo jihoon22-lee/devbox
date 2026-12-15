@@ -20,6 +20,23 @@ def result():
 
 
 class TerminalAcceptance(unittest.TestCase):
+    def test_installed_view_matches_the_same_native_process_after_measurement(self):
+        trace = {"firstDataPainted": [{"run": "71", "elapsed_ms": 2100, "visible": "true"}],
+                 "startPhases": [{"run": "71", "phase": "bridge", "elapsed_ms": 1800}]}
+        sample = dict(cpuPercent=12.5, rssMiB=38.0, p50Ms=1.6, p95Ms=2.7,
+                      active=7, firstMs=2100, bridgeMs=1800)
+        self.assertEqual(sc10.performance_reading(sample, 71, trace), {**sample, "status": "PASS"})
+        for field, invalid in [("cpuPercent", -1), ("rssMiB", 0), ("active", True),
+                               ("p95Ms", 1.5), ("firstMs", 2200), ("bridgeMs", 1802),
+                               ("p50Ms", float("nan")), ("extra", "no raw text")]:
+            report = sc10.performance_reading({**sample, field: invalid}, 71, trace)
+            self.assertEqual(report, {"status": "FAIL"})
+        self.assertEqual(sc10.performance_reading(sample, 72, trace), {"status": "FAIL"})
+        self.assertEqual(sc10.performance_reading(None, 71, trace), {"status": "NOT_RUN"})
+        source = (evidence.BASE / "native-cdp.ps1").read_text()
+        self.assertLess(source.index("await q.cleanup()"), source.index("devboxSC10.performanceView()"))
+        self.assertIn("if ($cleaned -and -not $failureAt)", source)
+
     def test_bound_case_is_never_default_or_mixed_with_other_activity(self):
         self.assertNotIn("SC10", driver_support.selected_cases("fresh"))
         self.assertEqual(driver_support.selected_cases("fresh", "A1,A2,SC10,A6,A7,M4"), list(sc10.CASES))
@@ -103,6 +120,23 @@ class TerminalAcceptance(unittest.TestCase):
                 saved = json.loads((evidence_dir / "cases/SC10.json").read_text())
                 self.assertEqual(saved["cleanupIds"], failed["cleanupIds"])
                 self.assertEqual(saved["echo"]["samples"], failed["echo"]["samples"])
+                trace = {"firstDataPainted": [{"run": "71", "elapsed_ms": 2100, "visible": "true"}],
+                         "startPhases": [{"run": "71", "phase": "bridge", "elapsed_ms": 1800}]}
+                (evidence_dir / "sc2-candidate.json").write_text(json.dumps(trace))
+                view = dict(cpuPercent=12.5, rssMiB=38.0, p50Ms=1.6, p95Ms=2.7,
+                            active=7, firstMs=2100, bridgeMs=1800)
+                for invalid in [dict(appPid=72), dict(port=39235), dict(labels=[]), dict(cleaned=False),
+                                dict(failureAt="cleanup"), dict(cleanupIds=["left"]), {}]:
+                    with self.subTest(invalid=invalid):
+                        payload = result()
+                        payload.update(invalid, performanceView=view)
+                        # A slow terminal alone does not invalidate the independent view reading.
+                        payload["flood"]["recoveryMs"] = 1001
+                        runner.native = Mock(return_value=payload)
+                        sc10.run(runner)
+                        self.assertEqual(runner.case_result.call_args.args[:2], ("SC10", "FAIL"))
+                        saved = json.loads((evidence_dir / "cases/SC10.json").read_text())
+                        self.assertEqual(saved["performanceView"]["status"], "FAIL" if invalid else "PASS")
                 stage.write_text("foreign")
                 with self.assertRaises(FileExistsError):
                     sc10.run(runner)

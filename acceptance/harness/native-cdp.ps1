@@ -157,7 +157,7 @@ if ($Action -eq 'sc10') {
   $data=[IO.File]::ReadAllBytes($fixture)
   $hash=[Security.Cryptography.SHA256]::Create()
   try {$actual=([BitConverter]::ToString($hash.ComputeHash($data))).Replace('-','').ToLowerInvariant()} finally {$hash.Dispose()}
-  if ($actual -cne '5f4bb842a589e254f72bdcc3f722f724a78ca9b6215d72bff67f7123594576da') {throw 'Probe digest mismatch'}
+  if ($actual -cne 'a96aa679817ba933e95335b9e1103e933c845babd099456d91c3067e7a2f3442') {throw 'Probe digest mismatch'}
   $probe=[Text.Encoding]::UTF8.GetString($data)
   $labelA='popout-agent-736331302d61'
   $labelB='popout-agent-736331302d62'
@@ -205,7 +205,14 @@ if ($Action -eq 'sc10') {
       $cleaned=$true
     } catch {$failureAt='cleanup'}
   }
-  @{appPid=$owners[0];port=$Port;labels=$labels;echo=$echo;flood=$flood;pings=$pings;
+  # Separate UI evidence: no clicks while echo, flood or pings are being timed.
+  $view=$null
+  if ($cleaned -and -not $failureAt) {
+    try {
+      $view=Measure-Window $main[0] 'main' ($probe+"`n"+'return await devboxSC10.performanceView()')
+    } catch {$view=@{failed=$true}}
+  }
+  @{appPid=$owners[0];port=$Port;labels=$labels;echo=$echo;flood=$flood;pings=$pings;performanceView=$view;
     cleaned=$cleaned;failureAt=$failureAt;cleanupIds=$cleanupIds.ToArray()} | ConvertTo-Json -Depth 8 -Compress
   exit
 }

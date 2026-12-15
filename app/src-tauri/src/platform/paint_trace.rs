@@ -4,11 +4,14 @@
 //! `start-phase` lines break the cold start into its steps on the same clock.
 use crate::core::{
     connection::IpcError,
-    paint_trace::{FirstData, PaletteTraces, StartPhase, TraceEnd, start_phase_line},
+    paint_trace::{
+        FirstData, PaletteTraces, StartPhase, StartupTimings, TraceEnd, confirmed_visible,
+        start_phase_line,
+    },
 };
 use serde::Deserialize;
 use std::{
-    sync::{Mutex, OnceLock},
+    sync::{LazyLock, Mutex, OnceLock},
     time::Instant,
 };
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -19,6 +22,7 @@ pub struct PaintTrace {
 }
 /// The process start that `first-data-painted` measures from; start phases share it.
 static STARTED: OnceLock<Instant> = OnceLock::new();
+static TIMINGS: LazyLock<Mutex<StartupTimings>> = LazyLock::new(Mutex::default);
 impl PaintTrace {
     pub fn new(started: Instant) -> Self {
         let _ = STARTED.set(started);
@@ -31,12 +35,20 @@ impl PaintTrace {
 /// One `start-phase` line for a finished step of the start sequence.
 pub fn start_phase(phase: StartPhase) {
     if let Some(started) = STARTED.get() {
-        eprintln!(
-            "{}",
-            start_phase_line(std::process::id(), phase, started.elapsed())
-        );
+        let elapsed = started.elapsed();
+        TIMINGS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .phase(phase, elapsed);
+        eprintln!("{}", start_phase_line(std::process::id(), phase, elapsed));
     }
 }
+#[tauri::command]
+pub fn startup_timings(window: WebviewWindow) -> Result<StartupTimings, IpcError> {
+    super::preferences::main_only(&window)?;
+    Ok(TIMINGS.lock().unwrap_or_else(|e| e.into_inner()).clone())
+}
+
 pub fn palette_trace(app: &AppHandle, received: Instant) -> u64 {
     let state = app.state::<PaintTrace>();
     let mut traces = state.palette.lock().unwrap_or_else(|e| e.into_inner());
@@ -103,8 +115,12 @@ pub fn first_data_painted(
         .unwrap_or_else(|e| e.into_inner())
         .finish(now)
     {
-        // A minimized autostart launch paints hidden; that sample is not a visible cold start.
-        let visible = window.is_visible().unwrap_or(false);
+        // Windows may report a minimized window as visible.
+        let visible = confirmed_visible(window.is_visible().ok(), window.is_minimized().ok());
+        TIMINGS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .paint(elapsed, visible);
         eprintln!(
             "first-data-painted run={} elapsed_ms={} visible={visible}",
             std::process::id(),

@@ -66,6 +66,11 @@ test("registers open agent tasks, direct settings tabs, and current-project laun
     diagCmd?.run();
     expect(useSettingsUi.getState().tab).toBe("diagnostics");
     expect(navSettings).toHaveBeenCalledOnce();
+    const performance = list.get("settings.tab.performance");
+    expect(performance?.label).toBe("설정: 성능");
+    performance?.run();
+    expect(useSettingsUi.getState().tab).toBe("performance");
+    expect(navSettings).toHaveBeenCalledTimes(2);
 
     const launchCmd = list.get("projects.launch");
     expect(launchCmd?.label).toBe("시작 구성 실행 · devbox");

@@ -19,6 +19,7 @@ const SETTINGS_TAB_COMMANDS: readonly { id: SettingsTab; label: string }[] = [
   { id: "secrets", label: "설정: 비밀" },
   { id: "shortcuts", label: "설정: 단축키" },
   { id: "diagnostics", label: "설정: 앱 진단" },
+  { id: "performance", label: "설정: 성능" },
   { id: "about", label: "설정: 정보" },
 ];
 

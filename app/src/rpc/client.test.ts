@@ -49,6 +49,95 @@ function setup(ready = true) {
   if (ready) t.welcome();
   return { t, c };
 }
+describe("local diagnostics", () => {
+  let now: number;
+  beforeEach(() => {
+    now = 1;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test("out-of-order responses count once without exposing parameters, error details or the diagnostic probe", async () => {
+    const { t, c } = setup();
+    const secret = "/private/owned-value";
+    const first = c.call("projects.add", { path: secret });
+    const id = t.last().id;
+    now += 7;
+    const next = c.call("system.ping", {});
+    now += 5;
+    t.deliver({ type: "response", id: t.last().id, result: {} });
+    t.deliver({ type: "response", id, result: { secret } });
+    t.deliver({ type: "response", id, result: null });
+    await Promise.all([first, next]);
+    const probe = c.call("system.performance", {});
+    now += 500;
+    t.deliver({ type: "response", id: t.last().id, result: {} });
+    await probe;
+    for (const code of ["cancelled", "internal"]) {
+      const bad = c.call("projects.add", { path: secret });
+      t.deliver({ type: "response", id: t.last().id, error: { code, detail: secret }, diagnosticId: secret });
+      await expect(bad).rejects.toMatchObject({ code });
+    }
+    expect(c.diagnostics().rpc).toEqual({ succeeded: 2, samples: 2, p50Ms: 5, p95Ms: 12, failed: 1, cancelled: 1 });
+    expect(JSON.stringify(c.diagnostics())).not.toContain(secret);
+    c.stop();
+  });
+
+  test("nearest-rank latency uses only the most recent 256 successful calls", async () => {
+    const { t, c } = setup();
+    expect(c.diagnostics().rpc).toMatchObject({ samples: 0, p50Ms: null, p95Ms: null });
+    for (let i = -30; i < 256; i++) {
+      const p = c.call("system.ping", {});
+      now += i < 0 ? 5000 : i + 1;
+      t.deliver({ type: "response", id: t.last().id, result: null });
+      await p;
+    }
+    expect(c.diagnostics().rpc).toMatchObject({ succeeded: 286, samples: 256, p50Ms: 128, p95Ms: 244 });
+    c.stop();
+  });
+
+  test("only a lost ready connection counts, with recovery measured through subscription acknowledgement", async () => {
+    const { t, c } = setup(false);
+    t.emit("closed");
+    t.emit("open");
+    const off = c.subscribe("projects.changed", vi.fn(), vi.fn());
+    t.welcome();
+    now = 20;
+    expect(c.diagnostics().subscriptions).toEqual({ requested: 1, active: 0, waiting: 1, rejected: 0 });
+    t.deliver({ type: "subscribed", id: t.last().id, subId: 7, rev: "1" });
+    const pending = c.call("system.ping", {});
+    now = 50;
+    t.emit("closed");
+    t.emit("closed");
+    await expect(pending).rejects.toMatchObject({ code: "connection_lost" });
+    t.emit("open");
+    t.welcome("new");
+    now = 175;
+    expect(c.diagnostics().connection).toMatchObject({ firstReadyMs: 20, disconnects: 1, reconnects: 0 });
+    t.deliver({ type: "subscribed", id: t.last().id, subId: 8, rev: "1" });
+    expect(c.diagnostics().connection).toMatchObject({
+      firstReadyMs: 20,
+      disconnects: 1,
+      reconnects: 1,
+      lastRecoveryMs: 125,
+    });
+    expect(c.diagnostics().rpc.failed).toBe(1);
+    const denied = c.subscribe("projects.changed", vi.fn(), vi.fn());
+    t.deliver({ type: "response", id: t.last().id, error: { code: "not_found" } });
+    expect(c.diagnostics().subscriptions).toEqual({ requested: 2, active: 1, waiting: 0, rejected: 1 });
+    denied();
+    off();
+    expect(c.diagnostics().subscriptions).toEqual({ requested: 0, active: 0, waiting: 0, rejected: 0 });
+    c.stop();
+    c.start();
+    t.welcome();
+    expect(c.diagnostics().connection).toMatchObject({ disconnects: 1, reconnects: 1 });
+    c.stop();
+  });
+});
+
 test("start/stop are idempotent and can restart without duplicate listeners", async () => {
   const { t, c } = setup();
   c.start();

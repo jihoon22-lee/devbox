@@ -78,6 +78,31 @@ test("client discovery refuses browser/main and reads an existing native React p
   }
 });
 
+test("a browser, a production app or a popout never opens settings for the acceptance probe", async () => {
+  const { performanceView } = await import("../acceptance/terminal-probe");
+  const invoke = vi.fn(async () => "io.github.jihoon22lee.devbox");
+  const settings = document.createElement("nav");
+  settings.setAttribute("aria-label", "섹션");
+  const button = document.createElement("button");
+  button.setAttribute("aria-label", "설정");
+  const clicked = vi.fn();
+  button.onclick = clicked;
+  settings.append(button);
+  document.body.append(settings);
+  try {
+    await expect(performanceView()).rejects.toThrow();
+    for (const label of ["main", "popout-owned"]) {
+      vi.stubGlobal("__TAURI_INTERNALS__", { metadata: { currentWindow: { label } }, invoke });
+      await expect(performanceView()).rejects.toThrow();
+    }
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("plugin:app|identifier");
+    expect(clicked).not.toHaveBeenCalled();
+  } finally {
+    settings.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 test("a ping started during output remains in p95 even if it finishes after output", () => {
   const fast = Array.from({ length: 19 }, () => ({ started: 10, finished: 40, ms: 30 }));
   const slow = [

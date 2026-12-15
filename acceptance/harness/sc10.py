@@ -9,7 +9,7 @@ from common import dump
 from update_fixture import debug_port
 
 # Reviewed IIFE from the locked Vite build. The approval covers both helpers pinning this digest.
-PROBE_SHA256 = "5f4bb842a589e254f72bdcc3f722f724a78ca9b6215d72bff67f7123594576da"
+PROBE_SHA256 = "a96aa679817ba933e95335b9e1103e933c845babd099456d91c3067e7a2f3442"
 CASES = ("A1", "A2", "SC10", "A6", "A7", "M4")
 LABELS = ["popout-agent-736331302d61", "popout-agent-736331302d62"]
 
@@ -41,11 +41,16 @@ def duration(value):
     return value
 
 
-def evaluate(row, pid, port):
-    """Derive the verdict from both windows' measurements, ignoring renderer verdict flags."""
-    if (row["appPid"] != pid or row["port"] != port or row["labels"] != LABELS
+def require_identity(row, pid, port):
+    if (type(row["appPid"]) is not int or type(row["port"]) is not int
+            or row["appPid"] != pid or row["port"] != port or row["labels"] != LABELS
             or row["cleaned"] is not True or row.get("failureAt") or row.get("cleanupIds")):
         raise ValueError("Terminal measurement identity or cleanup mismatch")
+
+
+def evaluate(row, pid, port):
+    """Derive the verdict from both windows' measurements, ignoring renderer verdict flags."""
+    require_identity(row, pid, port)
     echo, flood = row["echo"], row["flood"]
     values = sorted(duration(t) for t in echo["samples"])
     if len(values) != 200 or echo["warmup"] != 10 or echo["inputBytes"] != 1:
@@ -73,6 +78,27 @@ def evaluate(row, pid, port):
             "pass": p50 <= 10 and p95 <= 25 and ping <= 100 and recovery <= 1000}
 
 
+def performance_reading(sample, pid, trace):
+    """Cross-check the displayed values against A2. Never preserve free-form page output."""
+    if sample is None:
+        return {"status": "NOT_RUN"}
+    try:
+        if set(sample) != {"bridgeMs", "firstMs", "cpuPercent", "rssMiB", "p50Ms", "p95Ms", "active"}:
+            raise ValueError("Unexpected fields")
+        for value in sample.values():
+            duration(value)
+        first = trace["firstDataPainted"][0]
+        bridge = next(p for p in trace["startPhases"] if p["phase"] == "bridge")
+        if (str(pid) != first["run"] or str(pid) != bridge["run"] or first["visible"] != "true"
+                or first["elapsed_ms"] != sample["firstMs"] or bridge["elapsed_ms"] != sample["bridgeMs"]
+                or sample["p50Ms"] > sample["p95Ms"] or sample["rssMiB"] <= 0
+                or type(sample["active"]) is not int or sample["active"] <= 0):
+            raise ValueError("Incomplete or mismatched readings")
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, StopIteration, OverflowError):
+        return {"status": "FAIL"}
+    return {**sample, "status": "PASS"}
+
+
 def run(session):
     digest = PROBE_SHA256
     port = debug_port(session.token)
@@ -92,6 +118,15 @@ def run(session):
             raise ValueError("Measurement staging changed; retained")
         path.unlink()
     row["probeSha256"] = digest
+    view = row.pop("performanceView", None)
+    row["performanceView"] = {"status": "NOT_RUN"}
+    if view is not None:
+        try:
+            require_identity(row, launch["pid"], port)
+            trace = json.loads((session.evidence / "sc2-candidate.json").read_text())
+            row["performanceView"] = performance_reading(view, launch["pid"], trace)
+        except (ValueError, KeyError, TypeError, OSError):
+            row["performanceView"] = {"status": "FAIL"}
     name = "cases/SC10.json"
     dump(session.evidence / name, row)
     try:

@@ -95,6 +95,7 @@ pub fn run() {
             platform::capture::capture_open,
             platform::paint_trace::palette_painted,
             platform::paint_trace::first_data_painted,
+            platform::paint_trace::startup_timings,
             platform::activity::activity_tray,
             platform::update::update_status,
             platform::update::update_check,
