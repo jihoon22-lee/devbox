@@ -225,4 +225,5 @@ export async function pingUntilStopped() {
 export function stopPings() {
   pingsRunning = false;
 }
+export { performanceView } from "./performance-view";
 export { floodVerdict };

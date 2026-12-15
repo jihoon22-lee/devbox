@@ -111,6 +111,61 @@ test("failure and a lost connection never hide local numbers or pass a previous 
   expect(region("연결과 구독").getByText("복구 1회")).toBeVisible();
 });
 
+test.each(["visible", "panel", "cpu", "bridge", "subscription", "tab"])(
+  "the isolated Windows probe reads only visible numeric timings (%s)",
+  async (scenario) => {
+    const { performanceView } = await import("../../../acceptance/terminal-probe");
+    native.invoke.mockImplementation(async (command) => {
+      if (command === "plugin:app|identifier") return "io.github.jihoon22lee.devbox.accept";
+      if (command === "startup_timings")
+        return {
+          attempts: 1,
+          phases: { bridge: 1705 },
+          firstData: { elapsedMs: 2221, visible: true },
+        };
+      return true;
+    });
+    Object.assign(window, {
+      __TAURI_INTERNALS__: { metadata: { currentWindow: { label: "main" } }, invoke: native.invoke },
+    });
+    const open = vi.fn();
+    render(
+      <nav aria-label="섹션">
+        <button type="button" aria-label="설정" onClick={open}>
+          설정
+        </button>
+      </nav>,
+    );
+    const wire = mount();
+    await waitFor(() => expect(wire.requests(method)).toHaveLength(1));
+    await act(async () => {
+      wire.reply("projects.list", { rev: "1", items: projects });
+      wire.reply(method, sample);
+    });
+    await screen.findByText("40.00 MiB");
+    if (scenario !== "visible") {
+      if (scenario === "panel") screen.getByRole("tabpanel", { name: "성능" }).hidden = true;
+      if (scenario === "cpu") screen.getByText("136.25%").style.display = "none";
+      if (scenario === "bridge") screen.getByText("1,705 ms").style.opacity = "0";
+      if (scenario === "subscription") screen.getByText(/활성 1개/).style.visibility = "hidden";
+      if (scenario === "tab") screen.getByRole("tab", { name: "성능" }).hidden = true;
+      await expect(performanceView()).rejects.toThrow("Hidden");
+      return;
+    }
+    const reading = await performanceView();
+    expect(open).toHaveBeenCalledOnce();
+    expect(reading).toEqual({
+      cpuPercent: 136.25,
+      rssMiB: 40,
+      active: 1,
+      p50Ms: expect.any(Number),
+      p95Ms: expect.any(Number),
+      bridgeMs: 1705,
+      firstMs: 2221,
+    });
+  },
+);
+
 test("invalid numbers and a failed native read do not expose raw diagnostics or replace the local counters", async () => {
   Object.assign(window, { __TAURI_INTERNALS__: {} });
   native.invoke.mockImplementation(async (name) => {
