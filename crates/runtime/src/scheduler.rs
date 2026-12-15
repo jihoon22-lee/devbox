@@ -1,23 +1,112 @@
 //! Event-driven scheduling. Each due occurrence is durably claimed before launching a worker.
-use crate::{schedule_model::ScheduleClaim, schedule_service::next, service::project_error, *};
+use crate::{
+    schedule_model::ScheduleClaim,
+    schedule_service::{ScheduleFailure, next},
+    service::project_error,
+    *,
+};
 use chrono::Utc;
 use devbox_core::HubMessage;
 use devbox_projects::{ListProjects, TrustPreviewStatus};
 use devbox_protocol::{Fail, Internal};
-use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc, time::Duration};
-use tokio::{sync::Mutex, task::JoinSet};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{sync::Mutex, task::JoinSet, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 type Runner =
     Arc<dyn Fn(PreparedGraph) -> Pin<Box<dyn Future<Output = R<Run>> + Send>> + Send + Sync>;
 type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+enum Wake {
+    Startup,
+    All,
+    Project(String),
+    Due,
+}
+
+/// Calendar occurrences use wall time. An outage must expire independently of
+/// wall-clock corrections, and must not turn a late live tick into a missed one.
+#[derive(Clone, Copy)]
+struct Retry {
+    at: Instant,
+    seconds: u64,
+    startup: Option<i64>,
+}
+
+impl Retry {
+    fn after(previous: Option<Self>, startup: Option<i64>) -> Self {
+        let seconds = previous.map_or(1, |retry| (retry.seconds * 2).min(30));
+        Self {
+            at: Instant::now() + Duration::from_secs(seconds),
+            seconds,
+            startup,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Pending {
+    Occurrence(i64),
+    Retry(Retry),
+}
+
+impl Pending {
+    fn ready(self, now: i64, instant: Instant) -> bool {
+        match self {
+            Self::Occurrence(at) => at <= now,
+            Self::Retry(retry) => retry.at <= instant,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Timers {
+    projects: HashMap<String, Pending>,
+    discovery: Option<Retry>,
+}
+
+impl Timers {
+    async fn wait(&self, now: i64) -> Wake {
+        let instant = Instant::now();
+        let deadline = self
+            .projects
+            .values()
+            .map(|item| match item {
+                Pending::Occurrence(at) => {
+                    instant + Duration::from_millis(at.saturating_sub(now).max(0) as u64)
+                }
+                Pending::Retry(retry) => retry.at,
+            })
+            .chain(self.discovery.map(|retry| retry.at))
+            .min();
+        let Some(at) = deadline else {
+            return std::future::pending().await;
+        };
+        if at > instant {
+            tokio::time::sleep_until(at).await;
+        }
+        if self
+            .discovery
+            .is_some_and(|retry| retry.at <= Instant::now())
+        {
+            Wake::All
+        } else {
+            Wake::Due
+        }
+    }
+}
+
 pub struct Scheduler {
     service: Arc<RuntimeService>,
     clock: Clock,
     runner: Runner,
     workers: Mutex<JoinSet<()>>,
     tick_lock: Mutex<()>,
-    project_next: Mutex<HashMap<String, Option<i64>>>,
 }
 impl Scheduler {
     pub fn new(service: Arc<RuntimeService>) -> Self {
@@ -55,89 +144,114 @@ impl Scheduler {
             runner,
             workers: Mutex::new(JoinSet::new()),
             tick_lock: Mutex::new(()),
-            project_next: Mutex::new(HashMap::new()),
         }
     }
-    /// `startup` applies the missed policy; regular wakeups execute a due tick even if late.
+    /// An explicit scan reports errors to its caller. The background loop also
+    /// keeps the failed timers, without discarding other projects' deadlines.
     pub async fn tick(&self, startup: bool) -> R<Option<i64>> {
-        let _guard = self.tick_lock.lock().await;
-        while self.workers.lock().await.try_join_next().is_some() {}
-        let now = (self.clock)();
-        let projects = self
-            .service
+        let mut timers = Timers::default();
+        self.scan(&mut timers, if startup { Wake::Startup } else { Wake::All })
+            .await?;
+        Ok(timers
             .projects
-            .list(ListProjects {})
-            .await
-            .map_err(project_error)?
-            .items;
-        let mut next_map = HashMap::with_capacity(projects.len());
-        for project in projects {
-            let next = self.tick_project(&project.id, now, startup).await?;
-            next_map.insert(project.id, next);
-        }
-        let mut cached = self.project_next.lock().await;
-        *cached = next_map;
-        Ok(earliest_from(&cached))
+            .values()
+            .filter_map(|timer| match timer {
+                Pending::Occurrence(at) => Some(*at),
+                Pending::Retry(_) => None,
+            })
+            .min())
     }
-    /// Re-evaluates only one changed project so unrelated `devbox.toml` files are not reread.
-    async fn tick_for(&self, project_id: &str) -> R<Option<i64>> {
+
+    async fn scan(&self, timers: &mut Timers, wake: Wake) -> R<()> {
         let _guard = self.tick_lock.lock().await;
         while self.workers.lock().await.try_join_next().is_some() {}
         let now = (self.clock)();
-        let next = self.tick_project(project_id, now, false).await?;
-        let exists = self
-            .service
-            .projects
-            .get(project_id)
-            .await
-            .map_err(project_error)?
-            .is_some();
-        let mut cached = self.project_next.lock().await;
-        if exists {
-            cached.insert(project_id.to_owned(), next);
-        } else {
-            cached.remove(project_id);
-        }
-        Ok(earliest_from(&cached))
-    }
-    /// Re-evaluates only projects whose cached next occurrence is due at or before `now`.
-    async fn tick_due(&self) -> R<Option<i64>> {
-        let _guard = self.tick_lock.lock().await;
-        while self.workers.lock().await.try_join_next().is_some() {}
-        let now = (self.clock)();
-        let due: Vec<String> = {
-            let cached = self.project_next.lock().await;
-            cached
-                .iter()
-                .filter_map(|(id, at)| at.filter(|at| *at <= now).map(|_| id.clone()))
-                .collect()
-        };
-        if due.is_empty() {
-            return Ok(earliest_from(&*self.project_next.lock().await));
-        }
-        for project_id in due {
-            let next = self.tick_project(&project_id, now, false).await?;
-            let exists = self
-                .service
-                .projects
-                .get(&project_id)
-                .await
-                .map_err(project_error)?
-                .is_some();
-            let mut cached = self.project_next.lock().await;
-            if exists {
-                cached.insert(project_id, next);
-            } else {
-                cached.remove(&project_id);
+        let instant = Instant::now();
+        let mut startup = matches!(wake, Wake::Startup).then_some(now);
+        let ids = match wake {
+            Wake::Startup | Wake::All => {
+                if let Some(retry) = timers.discovery {
+                    if retry.at > instant {
+                        return Ok(());
+                    }
+                    startup = retry.startup;
+                }
+                let projects = match self.service.projects.list(ListProjects {}).await {
+                    Ok(list) => list.items,
+                    Err(error) => {
+                        timers.discovery = Some(Retry::after(timers.discovery, startup));
+                        return Err(project_error(error));
+                    }
+                };
+                timers.discovery = None;
+                let ids: HashSet<_> = projects.iter().map(|project| &project.id).collect();
+                timers.projects.retain(|id, _| ids.contains(id));
+                projects
+                    .into_iter()
+                    .map(|project| project.id)
+                    .collect::<Vec<_>>()
             }
+            Wake::Project(id) => {
+                // The first full scan establishes the missed-policy boundary.
+                if timers
+                    .discovery
+                    .is_some_and(|retry| retry.startup.is_some())
+                {
+                    return Ok(());
+                }
+                vec![id]
+            }
+            Wake::Due => timers
+                .projects
+                .iter()
+                .filter(|(_, timer)| timer.ready(now, instant))
+                .map(|(id, _)| id.clone())
+                .collect(),
+        };
+        let mut failure = None;
+        let mut writer_busy = false;
+        for id in ids {
+            let previous = match timers.projects.get(&id) {
+                Some(Pending::Retry(retry)) if retry.at > instant => continue,
+                Some(Pending::Retry(retry)) => Some(*retry),
+                _ => None,
+            };
+            let cutoff = previous.and_then(|retry| retry.startup).or(startup);
+            if !writer_busy {
+                match self.tick_project(&id, now, cutoff).await {
+                    Ok(Some(at)) => {
+                        timers.projects.insert(id, Pending::Occurrence(at));
+                        continue;
+                    }
+                    Ok(None) => {
+                        timers.projects.remove(&id);
+                        continue;
+                    }
+                    Err(error) => {
+                        writer_busy = error.writer_busy();
+                        failure.get_or_insert(error.into());
+                    }
+                }
+            }
+            // A locked SQLite writer is shared by the rest of the batch.
+            // Preserve each deadline's startup policy without waiting N times.
+            timers
+                .projects
+                .insert(id, Pending::Retry(Retry::after(previous, cutoff)));
         }
-        Ok(earliest_from(&*self.project_next.lock().await))
+        failure.map_or(Ok(()), Err)
     }
-    async fn tick_project(&self, project_id: &str, now: i64, startup: bool) -> R<Option<i64>> {
+    async fn tick_project(
+        &self,
+        project_id: &str,
+        now: i64,
+        startup: Option<i64>,
+    ) -> Result<Option<i64>, ScheduleFailure> {
         let mut earliest = None;
         let state = match self.service.projects.run_config_status(project_id).await {
             Ok(state) => state,
-            Err(_) => return Ok(None), // invalid project bytes never authorize or run cached definitions
+            Err(Fail::Domain(_)) => return Ok(None), // Never authorize cached definitions.
+            Err(error) => return Err(project_error(error).into()),
         };
         let (local, _) = self.service.local(project_id).await?;
         let merged = match merge(state.config.definitions(), local) {
@@ -193,7 +307,9 @@ impl Scheduler {
                                 schedule_store::approved(tx, &pid, &id, &approval_stamp)
                             })
                             .await
-                            .internal("reset approved schedule notification")?;
+                            .map_err(|e| {
+                                ScheduleFailure::Write("reset approved schedule notification", e)
+                            })?;
                     }
                     previous.cursor
                 }
@@ -207,13 +323,17 @@ impl Scheduler {
                             schedule_store::establish(tx, &pid, &id, &encoded, now, &approval_stamp)
                         })
                         .await
-                        .internal("establish schedule baseline")?;
+                        .map_err(|e| ScheduleFailure::Write("establish schedule baseline", e))?;
                     now
                 }
             };
             let mut future = next(def, cursor)?;
             if let Some(at) = future.filter(|at| *at <= now) {
-                let outcome = if startup && at < now && def.missed == MissedPolicy::Skip {
+                // A retry can straddle the first live occurrence. Coalesce only
+                // through startup, leaving the next live deadline in the queue.
+                let missed = startup.filter(|cutoff| at < *cutoff);
+                let through = missed.unwrap_or(now);
+                let outcome = if missed.is_some() && def.missed == MissedPolicy::Skip {
                     ScheduleOutcome::SkippedMissed
                 } else {
                     ScheduleOutcome::Claimed
@@ -229,10 +349,10 @@ impl Scheduler {
                     .service
                     .db
                     .write(move |tx| {
-                        schedule_store::claim(tx, &stored, &encoded, cursor, now, outcome)
+                        schedule_store::claim(tx, &stored, &encoded, cursor, through, outcome)
                     })
                     .await
-                    .internal("claim schedule occurrence")?;
+                    .map_err(|e| ScheduleFailure::Write("claim schedule occurrence", e))?;
                 if claimed {
                     self.service.changed(project_id, rev);
                     if outcome == ScheduleOutcome::Claimed {
@@ -277,7 +397,7 @@ impl Scheduler {
                         }
                     }
                 }
-                future = next(def, now)?;
+                future = next(def, through)?;
             }
             if let Some(next) = future {
                 earliest = Some(earliest.map_or(next, |prior: i64| prior.min(next)));
@@ -303,58 +423,30 @@ impl Scheduler {
         let mut approvals = scheduler.service.hub.subscribe("projects.changed");
         let cancel = CancellationToken::new();
         let stopped = cancel.clone();
-        let mut next = scheduler.tick(true).await?;
+        let mut timers = Timers::default();
+        if scheduler.scan(&mut timers, Wake::Startup).await.is_err() {
+            tracing::warn!("schedule startup scan incomplete; retrying");
+        }
         let join = tokio::spawn(async move {
-            let mut retry = None;
             loop {
                 let now = (scheduler.clock)();
-                let delay =
-                    next.map(|at| Duration::from_millis(at.saturating_sub(now).max(0) as u64));
-                let deadline = retry.unwrap_or_else(|| {
-                    tokio::time::Instant::now() + delay.unwrap_or(Duration::from_secs(86400))
-                });
-                enum Wake {
-                    All,
-                    Project(String),
-                    Due,
-                }
                 let wake = tokio::select! {
-                    _=stopped.cancelled()=>break,
-                    event=changes.recv()=>match event {
+                    _ = stopped.cancelled() => break,
+                    wake = timers.wait(now) => wake,
+                    event = changes.recv() => match event {
                         None => break,
                         Some(HubMessage::Event { payload, .. }) => {
-                            if retry.is_none()
-                                && let Ok(change) = serde_json::from_str::<RuntimeChange>(payload.as_ref())
-                            {
-                                Wake::Project(change.project_id)
-                            } else {
-                                Wake::All
+                            match serde_json::from_str::<RuntimeChange>(payload.as_ref()) {
+                                Ok(change) => Wake::Project(change.project_id),
+                                Err(_) => Wake::All,
                             }
                         }
                         Some(HubMessage::Resync) => Wake::All,
                     },
-                    event=approvals.recv()=>if event.is_none(){break} else { Wake::All },
-                    _=tokio::time::sleep_until(deadline), if next.is_some() || retry.is_some()=>{
-                        if retry.is_some() { Wake::All } else { Wake::Due }
-                    },
+                    event = approvals.recv() => if event.is_none() {break} else { Wake::All },
                 };
-                let result = match wake {
-                    Wake::All => scheduler.tick(false).await,
-                    Wake::Project(id) => scheduler.tick_for(&id).await,
-                    Wake::Due => scheduler.tick_due().await,
-                };
-                match result {
-                    Ok(value) => {
-                        next = value;
-                        retry = None;
-                    }
-                    Err(_) => {
-                        tracing::warn!("schedule recomputation failed");
-                        next = None;
-                        // A failed scan has no reliable next occurrence. Retry on a
-                        // monotonic deadline, distinct from a successful empty scan.
-                        retry = Some(tokio::time::Instant::now() + Duration::from_secs(1));
-                    }
+                if scheduler.scan(&mut timers, wake).await.is_err() {
+                    tracing::warn!("schedule recomputation incomplete; retrying");
                 }
             }
             scheduler.stop().await;
@@ -362,9 +454,19 @@ impl Scheduler {
         Ok(crate::watch::WatchHandle { cancel, join })
     }
 }
-fn earliest_from(map: &HashMap<String, Option<i64>>) -> Option<i64> {
-    map.values().flatten().copied().min()
+#[cfg(test)]
+#[test]
+fn scheduler_monotonic_backoff_is_bounded() {
+    let mut previous = None;
+    for seconds in [1, 2, 4, 8, 16, 30, 30] {
+        let before = Instant::now();
+        let retry = Retry::after(previous, None);
+        assert_eq!(retry.seconds, seconds);
+        assert!(retry.at >= before + Duration::from_secs(seconds));
+        previous = Some(retry);
+    }
 }
+
 #[cfg(test)]
 pub(crate) fn test_scheduler(
     service: Arc<RuntimeService>,

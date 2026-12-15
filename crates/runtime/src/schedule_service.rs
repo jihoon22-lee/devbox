@@ -1,7 +1,41 @@
 use crate::{schedule_model::ScheduleClaim, service::project_error, *};
 use chrono::{DateTime, Local, Utc};
-use devbox_core::notify::{Notification, NotificationReason, raise};
-use devbox_protocol::Internal;
+use devbox_core::{
+    CoreError,
+    notify::{Notification, NotificationReason, raise},
+};
+use devbox_protocol::{Fail, Internal};
+
+/// Keep the typed writer error until the scheduler has decided whether other
+/// projects can still make progress in this scan.
+#[derive(Debug)]
+pub(crate) enum ScheduleFailure {
+    Write(&'static str, CoreError),
+    Other(Fail<RuntimeError>),
+}
+
+impl ScheduleFailure {
+    pub(crate) fn writer_busy(&self) -> bool {
+        use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+        matches!(self, Self::Write(_, CoreError::Db(error))
+            if matches!(error.sqlite_error_code(), Some(DatabaseBusy | DatabaseLocked)))
+    }
+}
+
+impl From<Fail<RuntimeError>> for ScheduleFailure {
+    fn from(error: Fail<RuntimeError>) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<ScheduleFailure> for Fail<RuntimeError> {
+    fn from(error: ScheduleFailure) -> Self {
+        match error {
+            ScheduleFailure::Write(context, cause) => Self::Internal(format!("{context}: {cause}")),
+            ScheduleFailure::Other(error) => error,
+        }
+    }
+}
 
 pub(crate) fn next(def: &ScheduleDef, after: i64) -> R<Option<i64>> {
     let after =
@@ -34,13 +68,17 @@ pub(crate) fn timestamp(ms: i64) -> String {
         .to_rfc3339()
 }
 impl RuntimeService {
-    pub(crate) async fn remove_schedule_state(&self, project: &str, id: &str) -> R<()> {
+    pub(crate) async fn remove_schedule_state(
+        &self,
+        project: &str,
+        id: &str,
+    ) -> Result<(), ScheduleFailure> {
         let project = project.to_owned();
         let id = id.to_owned();
         self.db
             .write(move |tx| schedule_store::remove(tx, &project, &id))
             .await
-            .internal("remove schedule cursor")?;
+            .map_err(|e| ScheduleFailure::Write("remove schedule cursor", e))?;
         Ok(())
     }
 
@@ -90,7 +128,7 @@ impl RuntimeService {
         claim: ScheduleClaim,
         outcome: ScheduleOutcome,
         run: Option<String>,
-    ) -> R<()> {
+    ) -> Result<(), ScheduleFailure> {
         let event_claim = claim.clone();
         let event_run = run.clone();
         let hub = self.hub.clone();
@@ -120,7 +158,8 @@ impl RuntimeService {
                 },
             )
             .await
-            .internal("record schedule result")??;
+            .map_err(|e| ScheduleFailure::Write("record schedule result", e))?
+            .map_err(Fail::Domain)?;
         Ok(())
     }
 }
