@@ -25,6 +25,17 @@ export type ClosePrompt = (docs: Doc[], signal: AbortSignal) => Promise<Record<s
 export const needsCloseChoice = (doc: Doc) =>
   doc.editSeq > doc.savedSeq || doc.state === "Recovering" || doc.state === "Conflict" || doc.state === "Orphaned";
 
+// A journal tick may update the same draft while a prompt is visible. A move, lease
+// change, new edit or a file reappearing invalidates the decision instead.
+const sameTarget = (before: Doc, after?: Doc) =>
+  after &&
+  before.id === after.id &&
+  before.state === after.state &&
+  before.leaseId === after.leaseId &&
+  before.mergeDraft === after.mergeDraft &&
+  before.editSeq === after.editSeq &&
+  keyId(before.key) === keyId(after.key);
+
 export interface DocumentsStore {
   docs: Record<string, Doc>;
   windowClosing: boolean;
@@ -71,7 +82,11 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
 
   const dispatch = (id: string, event: DocEvent) => {
     const doc = get().docs[id];
-    if (!doc || ((get().windowClosing || get().closingDocs[id]) && event.type === "edit")) return;
+    if (
+      !doc ||
+      ((get().windowClosing || get().closingDocs[id]) && (event.type === "edit" || event.type === "mergeDraft"))
+    )
+      return;
     const step = reduce(doc, event);
     if (step.doc.state === "Closed") {
       const { [id]: _closed, ...rest } = get().docs;
@@ -109,8 +124,10 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
         const doc = get().docs[id];
         if (!doc) return true;
         if (runner !== own || keyId(doc.key) !== keyId(key)) return false;
+        if ((initial.state === "Orphaned" || doc.state === "Orphaned") && !sameTarget(initial, doc)) return false;
         if (needsCloseChoice(doc)) {
           if (!choice) return false;
+          if (doc.mergeDraft && choice === "keep") return false;
           if (doc.state === "Recovering" && doc.editSeq > doc.savedSeq && choice !== "discardAll") return false;
           if (choice === "save") {
             if (doc.state !== "Dirty" && doc.state !== "Orphaned" && doc.state !== "Clean") return false;
@@ -165,24 +182,39 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
       // save the latest buffer; never use journalSeq (scheduled, not durable) as an ACK.
       await own?.settled();
       if (runner !== own) return fail();
-      const code = Object.values(get().docs).filter((doc) => doc.policy.kind === "code");
-      const dirty = code.filter(needsCloseChoice);
-      const choices = dirty.length && choose ? await choose(dirty, request.signal).catch(() => undefined) : undefined;
-      if ((dirty.length && !choices) || request.signal.aborted || runner !== own) return fail();
-      for (const doc of code) {
-        if (request.signal.aborted || (needsCloseChoice(doc) && !choices?.[doc.id])) return fail();
-        if (!(await get().closeSafely(doc.key, choices?.[doc.id]))) return fail();
+      const opened = Object.values(get().docs);
+      const code = opened.filter((doc) => doc.policy.kind === "code");
+      const deleted = opened.filter(
+        (doc) => doc.policy.kind === "note" && doc.state === "Orphaned" && doc.editSeq > doc.savedSeq,
+      );
+      // A single button applies to every listed file. Ask separately before recreating
+      // notes, and collect both decisions before touching any draft.
+      const choices: Record<string, CloseChoice> = {};
+      for (const group of [code.filter(needsCloseChoice), deleted]) {
+        if (!group.length) continue;
+        const answer = await choose?.(group, request.signal).catch(() => undefined);
+        if (!answer || request.signal.aborted || runner !== own) return fail();
+        for (const doc of group) {
+          const choice = answer[doc.id];
+          if (!choice) return fail();
+          choices[doc.id] = choice;
+        }
+      }
+      for (const doc of [...code, ...deleted]) {
+        if (request.signal.aborted || runner !== own || !sameTarget(doc, get().docs[doc.id])) return fail();
+        if (!(await get().closeSafely(doc.key, choices[doc.id]))) return fail();
         closedForWindow.push({ key: doc.key, policy: doc.policy });
       }
       if (request.signal.aborted) return fail();
       for (const doc of Object.values(get().docs)) {
-        if (doc.policy.kind === "note" && (doc.state === "Dirty" || doc.state === "Orphaned"))
-          dispatch(doc.id, { type: "save" });
+        if (doc.policy.kind === "note" && doc.state === "Dirty") dispatch(doc.id, { type: "save" });
       }
       await own?.settled();
       if (runner !== own) return fail();
       const safe = Object.values(get().docs).every(
-        (doc) => (doc.state === "Clean" || doc.state === "ReadOnly") && doc.editSeq <= doc.savedSeq,
+        (doc) =>
+          (doc.state === "Clean" || doc.state === "ReadOnly" || doc.state === "Orphaned") &&
+          doc.editSeq <= doc.savedSeq,
       );
       if (!safe) return fail();
       own?.cancelAll();

@@ -41,7 +41,7 @@ pub enum Acquired {
     Elsewhere,
     Cancelled,
 }
-/// Line-ending choice recorded at claim time and reused by saves.
+/// Claim-time format, also used when explicitly recreating a missing document.
 #[derive(Debug, Clone, Copy)]
 pub struct Format {
     pub kind: DocKind,

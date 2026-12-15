@@ -4,7 +4,8 @@
 //! `O_NOFOLLOW` directory chain as text documents.
 use crate::model::*;
 use crate::scope::{in_trash, is_internal};
-use crate::service::{DocumentsService, Located, blocking, sys_fail, write_checked};
+use crate::service::{DocumentsService, Located, blocking, sys_fail};
+use crate::write::{Contents, encode_checked, write_checked};
 use crate::{CODE_LIMIT, R, sys};
 use devbox_protocol::Internal;
 use rustix::fs::FileType;
@@ -26,13 +27,27 @@ impl DocumentsService {
             return Err(DocumentsError::InvalidInput.into());
         }
         self.check_text(text, DocKind::Note)?;
-        if sys::encode_text(text, lease.eol, lease.bom).len() as u64 > crate::NOTE_LIMIT {
-            return Err(DocumentsError::TooLarge {
-                limit: crate::NOTE_LIMIT,
-            }
-            .into());
-        }
-        Ok(())
+        let max_wire = self.s.max_wire;
+        let located = self.locate(key.clone(), false, false).await?;
+        let text = text.to_owned();
+        blocking(move || {
+            let current = match located {
+                Located::At(r) if r.key == lease.key => {
+                    sys::read_at(&r.dir, &r.name, crate::NOTE_LIMIT).map_err(sys_fail)?
+                }
+                Located::Missing(k) if k == lease.key => None,
+                _ => return Err(DocumentsError::Conflict { rev: None }.into()),
+            };
+            encode_checked(
+                &text,
+                crate::NOTE_LIMIT,
+                Some((lease.eol, lease.bom)),
+                current.as_ref(),
+                max_wire,
+            )?;
+            Ok(())
+        })
+        .await
     }
 
     /// Reads a regular file (a final symlink is followed only inside the roots).
@@ -66,7 +81,10 @@ impl DocumentsService {
         };
         let _guard = self.s.leases.lock(&r.key).await;
         let (s, bytes) = (self.s.clone(), bytes.to_vec());
-        blocking(move || write_checked(&s, &r, &bytes, Expect::Absent, None, false)).await
+        blocking(move || {
+            write_checked(&s, &r, Contents::Bytes(&bytes), Expect::Absent, None, false)
+        })
+        .await
     }
 
     /// Lease-less CAS write for other domains (link rewriting, attachments,
@@ -99,17 +117,12 @@ impl DocumentsService {
         let _guard = self.s.leases.lock(&r.key).await;
         let (s, text) = (self.s.clone(), text.to_owned());
         blocking(move || {
-            let current = sys::read_at(&r.dir, &r.name, CODE_LIMIT).map_err(sys_fail)?;
-            let (eol, bom) = current
-                .as_ref()
-                .and_then(|f| f.bytes.as_ref())
-                .and_then(sys::decode_text)
-                .map_or((Eol::Lf, false), |(_, eol, bom)| (eol, bom));
-            let bytes = sys::encode_text(&text, eol, bom);
-            if bytes.len() as u64 > limit {
-                return Err(DocumentsError::TooLarge { limit }.into());
-            }
-            write_checked(&s, &r, &bytes, expect, base, false)
+            let contents = Contents::Text {
+                text: &text,
+                limit,
+                lease_format: None,
+            };
+            write_checked(&s, &r, contents, expect, base, false)
         })
         .await
     }

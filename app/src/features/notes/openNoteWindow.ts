@@ -32,6 +32,10 @@ async function release(path: string): Promise<boolean> {
 
 /** Opens the note in its own window (`/popout/note/<path>`); this window lets go of it first. */
 export async function openNotePopout(path: string): Promise<void> {
+  if (useDocuments.getState().find(noteKey(path))?.state === "Orphaned") {
+    useToasts.getState().push({ tone: "warn", title: "삭제된 노트입니다. Ctrl+S로 다시 만든 뒤 새 창으로 여세요" });
+    return;
+  }
   if (!(await release(path))) {
     useToasts.getState().push({ tone: "warn", title: "충돌이나 복구할 초안을 먼저 정리한 뒤 새 창으로 여세요" });
     return;

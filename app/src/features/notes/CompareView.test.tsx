@@ -55,19 +55,93 @@ test("[내 것 유지] saves the buffer over the newer disk", async () => {
   expect(doc()?.state).toBe("Clean");
 });
 
-test("[직접 병합] saves the merged text", async () => {
-  render(<CompareView docKey={key} />);
+const code = { root: "project:p", path: "index.ts" };
+async function mergeCode() {
+  daemon.write(code, "initial");
+  docs().open(code, { kind: "code" });
+  await docs().settled();
+  docs().edit(code, "mine");
+  const rev = daemon.write(code, "disk");
+  daemon.emit("documents.changed", { key: code, rev });
+  await docs().settled();
+  render(<CompareView docKey={code} />);
+  await enterMerge();
+  return rev;
+}
+async function enterMerge() {
   await userEvent.click(screen.getByRole("button", { name: "직접 병합" }));
   const box = screen.getByRole("textbox", { name: "병합한 내용" });
   await userEvent.clear(box);
   await userEvent.type(box, "merged");
+}
+async function saveMerge() {
   await userEvent.click(screen.getByRole("button", { name: "병합한 내용 저장" }));
-  docs().save(key);
   await docs().settled();
+}
+
+test("the merge button saves a note immediately without a second save", async () => {
+  render(<CompareView docKey={key} />);
+  await enterMerge();
+  await saveMerge();
   expect(daemon.files.get(keyId(key))?.text).toBe("merged");
+  expect(daemon.count("documents.save")).toBe(1);
+  expect(doc()?.state).toBe("Clean");
 });
 
-test("manual merge is discarded when switching to another conflicted note", async () => {
+test("the same button commits code once against the compared version", async () => {
+  const rev = await mergeCode();
+  await saveMerge();
+  expect(daemon.of("documents.save")).toEqual([expect.objectContaining({ baseRev: rev, text: "merged" })]);
+  expect(daemon.files.get(keyId(code))?.text).toBe("merged");
+  expect(docs().find(code)?.state).toBe("Clean");
+});
+
+test("a failed merged code save keeps the edited text and error", async () => {
+  await mergeCode();
+  daemon.failing.set("documents.save", "documents.too_large");
+  await saveMerge();
+  expect(docs().find(code)).toMatchObject({ text: "merged", state: "Dirty", error: "documents.too_large" });
+  expect(daemon.files.get(keyId(code))?.text).toBe("disk");
+});
+
+test("keeping only the original journal cannot close a code tab during a manual merge", async () => {
+  await mergeCode();
+  let closed = true;
+  await act(async () => {
+    closed = await docs().closeSafely(code, "keep");
+  });
+  expect(closed).toBe(false);
+  expect(screen.getByRole("textbox", { name: "병합한 내용" })).toHaveValue("merged");
+  expect(daemon.count("documents.save")).toBe(0);
+});
+
+test("a second write before the save reaches disk returns to comparison with the merged draft", async () => {
+  await mergeCode();
+  const rev = daemon.write(code, "new revision");
+  await saveMerge();
+  expect(docs().find(code)).toMatchObject({ text: "merged", state: "Conflict", conflictRev: rev });
+  expect(daemon.files.get(keyId(code))?.text).toBe("new revision");
+});
+
+test.each(["another edit", "mine"])(
+  "a disk update to %s during a merge keeps the new draft for review",
+  async (text) => {
+    await mergeCode();
+    const rev = daemon.write(code, text);
+    await act(async () => {
+      daemon.emit("documents.changed", { key: code, rev });
+      await docs().settled();
+    });
+    expect(screen.getByRole("textbox", { name: "병합한 내용" })).toHaveValue("merged");
+    expect(screen.getByRole("button", { name: "병합한 내용 저장" })).toBeDisabled();
+    expect(daemon.count("documents.save")).toBe(0);
+    await userEvent.click(screen.getByRole("button", { name: "새 변경 확인" }));
+    await saveMerge();
+    expect(daemon.of("documents.save")).toEqual([expect.objectContaining({ baseRev: rev, text: "merged" })]);
+  },
+);
+
+test("switching documents keeps a manual merge with its original document", async () => {
   const b = { root: "vault", path: "b.md" };
   daemon.write(b, "original b");
   docs().open(b, { kind: "note" });
@@ -77,15 +151,17 @@ test("manual merge is discarded when switching to another conflicted note", asyn
   daemon.emit("documents.changed", { key: b, rev });
   await docs().settled();
   const view = render(<CompareView docKey={key} />);
-  await userEvent.click(screen.getByRole("button", { name: "직접 병합" }));
+  await enterMerge();
   view.rerender(<CompareView docKey={b} />);
   expect(screen.queryByRole("textbox", { name: "병합한 내용" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "직접 병합" }));
   expect(screen.getByRole("textbox", { name: "병합한 내용" })).toHaveValue("mine b");
   await userEvent.click(screen.getByRole("button", { name: "병합한 내용 저장" }));
-  await act(async () => {
-    docs().save(b);
-    await docs().settled();
-  });
+  await docs().settled();
   expect(daemon.files.get(keyId(b))?.text).toBe("mine b");
+  view.rerender(<CompareView docKey={key} />);
+  expect(screen.getByRole("textbox", { name: "병합한 내용" })).toHaveValue("merged");
+  await userEvent.click(screen.getByRole("button", { name: "취소" }));
+  expect(screen.queryByRole("textbox", { name: "병합한 내용" })).toBeNull();
+  expect(doc()).toMatchObject({ state: "Conflict", text: "line one\nmine\n" });
 });

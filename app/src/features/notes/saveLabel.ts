@@ -19,8 +19,7 @@ function savedAt(doc: Doc): string {
 }
 
 /**
- * The note header's save state. Five words only: saved, saving, kept on this device while
- * disconnected, failed, and conflict. Recovering, read-only and loading show their own panels instead.
+ * The note header's save state. Recovering, read-only and loading show their own panels instead.
  */
 export function saveLabel(doc: Doc, online: boolean): string | null {
   const unsaved = doc.editSeq > doc.savedSeq;
@@ -32,6 +31,10 @@ export function saveLabel(doc: Doc, online: boolean): string | null {
     case "Dirty":
     case "Saving":
     case "Orphaned":
+      if (doc.state === "Orphaned" && doc.policy.kind === "note") {
+        if (doc.error && online && !OFFLINE.has(doc.error)) return "저장 실패";
+        return "삭제됨 · Ctrl+S로 다시 만들기";
+      }
       if (!unsaved) return doc.state === "Orphaned" ? null : "저장 중";
       if (!online || doc.retry || (doc.error && OFFLINE.has(doc.error))) return "연결 끊김 · 이 기기에 임시 저장";
       // Refused for another reason (too large, …): the edit stays here until the next save starts.

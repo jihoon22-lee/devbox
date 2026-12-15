@@ -26,7 +26,9 @@ export function durableClose(client: DocumentsClient, journal: OfflineJournal, w
           return (
             saved.seq === draft.seq &&
             saved.text === draft.text &&
-            JSON.stringify(saved.baseRev) === JSON.stringify(draft.baseRev)
+            // External deletion clears diskRev but can leave this exact edit in
+            // the journal with its original base. The lease and text still match.
+            (doc.state === "Orphaned" || JSON.stringify(saved.baseRev) === JSON.stringify(draft.baseRev))
           );
         } catch {
           return false;

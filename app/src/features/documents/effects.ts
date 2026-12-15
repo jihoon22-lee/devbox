@@ -132,6 +132,12 @@ export function createEffectRunner(deps: EffectDeps) {
         await client.call("documents.release", { leaseId: e.leaseId }).catch(() => undefined);
         return;
       case "save":
+        // An explicit save consumes the current debounce. Keep the journal timer
+        // so a failed write can still leave a recoverable draft.
+        if (saveTimers.has(id)) {
+          timers.clear(saveTimers.get(id));
+          saveTimers.delete(id);
+        }
         try {
           const { rev } = await client.call("documents.save", {
             leaseId: e.leaseId,

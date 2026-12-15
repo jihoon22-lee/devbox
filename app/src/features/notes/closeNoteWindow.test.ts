@@ -153,3 +153,13 @@ test("a removed store document is not permission to destroy before release effec
   await closing;
   expect(destroy).toHaveBeenCalledOnce();
 });
+
+test("the native note popout closes without writing a deleted unedited file", async () => {
+  daemon.files.delete(keyId(key));
+  daemon.emit("documents.changed", { key, rev: null });
+  await noteCloseHandler(destroy, blocked)(event());
+  expect(destroy).toHaveBeenCalledOnce();
+  expect(blocked).not.toHaveBeenCalled();
+  expect(daemon.count("documents.save")).toBe(0);
+  expect(daemon.files.has(keyId(key))).toBe(false);
+});

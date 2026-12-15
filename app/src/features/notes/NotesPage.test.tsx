@@ -177,3 +177,28 @@ test("note selection opens a draft agent task without executing it", async () =>
   expect(wire.requests("agents.create")).toHaveLength(0);
   useAgentsUi.getState().setCreating(false);
 });
+
+test("handing an externally deleted draft to a popout cannot silently recreate it", async () => {
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  show();
+  await userEvent.click(await screen.findByRole("button", { name: "Alpha" }));
+  await waitFor(() => expect(editor()).toHaveTextContent("alpha body"));
+  const view = EditorView.findFromDOM(editor());
+  act(() => {
+    view?.dispatch({ changes: { from: 0, insert: "edited " } });
+    wire.docs.files.clear();
+    wire.emit("documents.changed", { key: a, rev: null });
+  });
+  await userEvent.click(screen.getByRole("button", { name: "새 창으로 열기" }));
+  expect(wire.docs.count("documents.save")).toBe(0);
+  expect(open).not.toHaveBeenCalled();
+  expect(editor()).toHaveTextContent("edited alpha body");
+  expect(screen.getByRole("status", { name: "저장 상태" })).toHaveTextContent("삭제됨");
+  await act(async () => {
+    fireEvent.keyDown(editor(), { key: "s", code: "KeyS", ctrlKey: true });
+    await useDocuments.getState().settled();
+  });
+  expect(wire.docs.of("documents.save")).toEqual([
+    expect.objectContaining({ expect: "absent", text: "edited alpha body" }),
+  ]);
+});
