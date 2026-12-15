@@ -72,11 +72,11 @@ pub enum StartPhase {
     Systemd,
     /// The same systemd probe confirmed the user manager.
     UserManager,
-    /// The bundled Linux binary was read from the install folder.
+    /// The bundled daemon metadata is ready. With a sidecar, the executable can stay unread.
     BundleRead,
-    /// Its SHA-256 was computed on Windows.
+    /// The installer has an expected SHA-256 (bundled or computed), before asking WSL.
     BundleHash,
-    /// The installed binary already had that SHA-256, so nothing was sent.
+    /// WSL accepted the existing binary, without a transfer.
     InstallKept,
     /// The binary was sent and published.
     InstallSent,

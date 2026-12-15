@@ -231,7 +231,17 @@ test.each(["main", "popout-agent-owned"])("native startup is restricted to the m
     name === "startup_timings"
       ? {
           attempts: 2,
-          phases: { supervise: 440, systemd: 700, "install-kept": 1120, bridge: 2100 },
+          phases: {
+            supervise: 440,
+            systemd: 700,
+            "user-manager": 700,
+            "bundle-read": 805,
+            "bundle-hash": 806,
+            "install-kept": 1120,
+            setup: 1720,
+            doctor: 1720,
+            bridge: 2100,
+          },
           firstData: { elapsedMs: 2310, visible: false },
         }
       : true,
@@ -241,6 +251,10 @@ test.each(["main", "popout-agent-owned"])("native startup is restricted to the m
   const startup = region("앱 시작");
   if (label === "main") {
     expect(await startup.findByText("2,100 ms")).toBeVisible();
+    expect(startup.getByText("내장 데몬 정보 준비")).toBeVisible();
+    expect(startup.getByText("설치용 해시 준비")).toBeVisible();
+    expect(startup.queryByText(/무결성 확인/)).not.toBeInTheDocument();
+    expect(startup.getByText(/같은 명령/)).toBeVisible();
     expect(startup.getByText("설치본 유지")).toBeVisible();
     expect(startup.getByText(/숨김/)).toBeVisible();
     expect(startup.getByText("2,310 ms")).toBeVisible();
