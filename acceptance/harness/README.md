@@ -22,6 +22,21 @@ common-dir of one PC.
 - **Not wired into CI.** Run the harness tests by hand (`python3 -B -m unittest discover`), as §1 says.
 - The text below still says rc.2 in places and uses that run's paths; it is kept as written.
 
+### Installed terminal timings
+
+SC10 is opt-in and never mixed with the ordinary fresh or update runs. Start with a clean checkout at the verified
+Windows build SHA. Build the two-module probe using `pnpm --filter app exec vite build --config acceptance/vite.config.ts`
+under the resource guard. Verify the resulting `app/dist/acceptance/terminal-probe.js` against the fixed SHA-256 in
+both `sc10.py` and `native-cdp.ps1` before approving either helper. Changes to the probe require independent review.
+The probe stays out of shipped assets. Use the fresh procedure below with exactly `--cases A1,A2,SC10,A6,A7,M4`.
+
+Only this explicit run adds a process-local debug port to a fresh accept launch. Its first paint is marked instrumented.
+The client checks ownership, the loopback listener, the pinned bytes, and the exact labels of two temporary agent
+popouts. The existing terminal probe opens synthetic sessions in one and measures ping latency in the other. The
+driver recomputes the percentiles from `cases/SC10.json`, including late replies. The probe closes its own sessions.
+The ordinary owned-process teardown closes both windows with the test app and verifies that the port is gone.
+See the [measurement description](../../app/acceptance/README.md). No prod WebView is inspected.
+
 ### Changes for 1.0.1 (the code here differs from the imported run copy)
 
 Each item is a lesson of the 1.0.0 acceptance.
@@ -272,7 +287,7 @@ only after an independent review of these files.
 | `native-lifecycle.ps1` | Install from the owned stage, upgrade, launch, stop, uninstall with the 30 s registration poll; `update-begin`, `update-observe`, `update-adopt` and `-Foreign` for the update flow. |
 | `native-window.ps1` | A8's window agent: `native-lifecycle.ps1`'s ownership checks (line for line), the window type (read-only user32 calls and the three fixed posts), and the commands. |
 | `process-launch.ps1` | Handle-list launcher (start, start-and-wait for the self-check, and A8's second start, which it never stops). |
-| `native-cdp.ps1` | The one client of the owned app's WebView2 debug port: five update commands, bounded waits. |
+| `native-cdp.ps1` | The only client of the owned app's WebView2 debug port. It uses five update commands or the dedicated SC10 probe, with bounded waits. |
 | `update_fixture.py` | The accept update fixture as the product reads it, and the update shape. Pure. |
 | `update_flow.py` | The `update` flow: the app's commands in the screen's order, the runner watch, the connection gap, UP1 and UP2. |
 | `foreign_files.py` | The owned marker files of UP2 and A7: plant, read back, compare, remove. Pure. |
