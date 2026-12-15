@@ -177,6 +177,17 @@ fn clone_command(dir: &std::fs::File, args: &[&str]) -> Command {
         .env_remove("GIT_SSH");
     command
 }
+/// Patch reads after a hunk stage must not take index.lock against a commit.
+/// GIT_OPTIONAL_LOCKS=0 alone still allows diff to write the stat cache.
+/// Keep this off --name-status and --quiet, which need the content refresh.
+pub(crate) const PATCH_DIFF: [&str; 5] = [
+    "-c",
+    "diff.autoRefreshIndex=false",
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+];
+
 pub(crate) fn command(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command

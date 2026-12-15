@@ -7,13 +7,12 @@ use crate::{
 use sha2::Digest;
 use std::path::Path;
 pub async fn expect(dir: &Path) -> Result<SourceExpect, GitError> {
+    let mut patch = crate::run::PATCH_DIFF.to_vec();
+    patch.extend(["--binary", "--"]);
     let (state, stage, diff, untracked) = tokio::try_join!(
         crate::remote::state(dir),
         git_hash(dir, &["ls-files", "--stage", "-z"]),
-        git_hash(
-            dir,
-            &["diff", "--no-ext-diff", "--no-textconv", "--binary", "--"],
-        ),
+        git_hash(dir, &patch),
         git(dir, &["ls-files", "--others", "--exclude-standard", "-z"]),
     )?;
     let index_hash = format!("{:x}", stage.finalize());
