@@ -14,6 +14,28 @@ SPEC.loader.exec_module(DOGFOOD)
 SHA = 'a' * 40
 
 class Dogfood(unittest.TestCase):
+    def test_installer_policy_matches_the_updater_and_skips_oversized_reads(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            installer = directory / 'Devbox-setup.exe'
+            receipt = dict(source_sha=SHA, run_id='42', repository=DOGFOOD.REPO,
+                           workflow='.github/workflows/windows.yml', version='1.0.0-dev', channel='prod',
+                           installers={installer.name: hashlib.sha256(b'').hexdigest()})
+            (directory / 'receipt.json').write_text(json.dumps(receipt))
+            for size in (0, 256 * 1024 * 1024 + 1):
+                with installer.open('wb') as file:
+                    file.truncate(size)
+                with self.subTest(size=size), patch.object(hashlib, 'file_digest', side_effect=AssertionError('read installer')):
+                    with self.assertRaisesRegex(ValueError, 'Installer size'):
+                        DOGFOOD.verify(directory, SHA, 42)
+
+    def test_bundler_uses_fast_decompression_without_changing_install_mode(self):
+        config = json.loads((ROOT / 'app/src-tauri/tauri.conf.json').read_text())
+        nsis = config['bundle']['windows']['nsis']
+        self.assertEqual(nsis.get('compression'), 'zlib')
+        self.assertEqual(nsis['installMode'], 'currentUser')
+        self.assertEqual(nsis['installerHooks'], './nsis/hooks.nsh')
+
     def test_provenance_channel_and_download_isolation(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

@@ -13,6 +13,8 @@ import time
 from urllib.parse import quote
 
 REPO = 'jihoon22-lee/devbox'
+# Match the installed updater's release::MAX_INSTALLER before testing or publishing.
+MAX_INSTALLER = 256 * 1024 * 1024
 
 def command(*args):
     return subprocess.check_output(args, text=True).strip()
@@ -33,7 +35,11 @@ def verify(directory, sha, run, channel='prod'):
         path = directory / name
         if Path(name).name != name or '/' in name or '\\' in name or not name.endswith('.exe') or path.is_symlink():
             raise ValueError('Invalid installer filename')
-        if hashlib.sha256(path.read_bytes()).hexdigest() != expected.lower():
+        if not path.is_file() or not 0 < path.stat().st_size <= MAX_INSTALLER:
+            raise ValueError('Installer size is outside the updater limit')
+        with path.open('rb') as file:
+            actual = hashlib.file_digest(file, 'sha256').hexdigest()
+        if actual != expected.lower():
             raise ValueError('Installer SHA256 mismatch')
     return receipt
 
