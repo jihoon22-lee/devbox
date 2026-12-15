@@ -13,7 +13,6 @@ import { NotesWire } from "../notes/test-wire";
 import { ProjectDataProvider } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
 import { sourceSearch } from "./editor/location";
-import { emptyTabs } from "./editor/tabs";
 import { useSourceGit } from "./gitState";
 import { SourceRoute } from "./SourcePage";
 import { SourceSession } from "./session";
@@ -52,7 +51,7 @@ function show() {
     nextCursor: null,
   });
   useCurrentProject.setState({ id: "p" });
-  useSource.setState({ layout: emptyTabs(), recent: [], locations: {}, quickOpen: false });
+  useSource.setState({ layouts: new Map(), recent: [], locations: {}, quickOpen: false });
   const router = buildRouter(
     {
       frame: () => <Outlet />,

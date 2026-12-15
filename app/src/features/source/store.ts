@@ -7,14 +7,19 @@ import { needsCloseChoice, useDocuments } from "../documents/store";
 import { type CodeLocation, validCodeKey } from "./editor/location";
 import { emptyTabs, reduceTabs, type TabEvent, type Tabs } from "./editor/tabs";
 
+const blank = emptyTabs();
+type SourceEvent = Exclude<TabEvent, { type: "activate" }> | { type: "activate"; root: string; id: string };
 interface SourceState {
-  layout: Tabs;
+  layouts: ReadonlyMap<string, Tabs>;
   recent: DocKey[];
   locations: Record<string, CodeLocation & { request: number }>;
   quickOpen: boolean;
-  send(event: TabEvent): void;
+  send(event: SourceEvent): void;
   open(key: DocKey, options?: { pinned?: boolean; location?: CodeLocation }): Promise<void>;
   close(key: DocKey, choice?: CloseChoice): Promise<boolean>;
+}
+export function projectTabs(state: SourceState, root: string): Tabs {
+  return state.layouts.get(root) ?? blank;
 }
 function recentFiles(): DocKey[] {
   try {
@@ -27,14 +32,25 @@ function recentFiles(): DocKey[] {
 let sequence = 0;
 let opening = Promise.resolve();
 export const useSource = create<SourceState>((set, get) => ({
-  layout: emptyTabs(),
+  layouts: new Map(),
   recent: recentFiles(),
   locations: {},
   quickOpen: false,
   send(event) {
-    const layout = reduceTabs(get().layout, event);
+    const root = event.type === "activate" ? event.root : event.type === "rename" ? event.from.root : event.key.root;
+    if (!root.startsWith("project:") || (event.type === "rename" && event.to.root !== root)) return;
+    const current = projectTabs(get(), root);
+    if (!current.tabs.length && event.type !== "open" && event.type !== "rename") return;
+    const layout = reduceTabs(current, event);
+    if (layout === current) return;
+    const layouts = new Map(get().layouts);
+    if (layout.tabs.length) layouts.set(root, layout);
+    else layouts.delete(root);
     if (event.type !== "rename") {
-      set({ layout });
+      if (event.type === "closed") {
+        const { [keyId(event.key)]: _closed, ...locations } = get().locations;
+        set({ layouts, locations });
+      } else set({ layouts });
       return;
     }
     const recent = get().recent.map((key) => movedKey(key, event.from, event.to) ?? key);
@@ -45,7 +61,7 @@ export const useSource = create<SourceState>((set, get) => ({
         return [key ? keyId(key) : id, value];
       }),
     );
-    set({ layout, recent, locations });
+    set({ layouts, recent, locations });
     try {
       localStorage.setItem("devbox.source.recent", JSON.stringify(recent));
     } catch {
@@ -56,7 +72,7 @@ export const useSource = create<SourceState>((set, get) => ({
     const run = async () => {
       if (!validCodeKey(key)) throw new Error("파일 경로가 올바르지 않습니다.");
       if (useDocuments.getState().windowClosing) return;
-      const current = get().layout;
+      const current = projectTabs(get(), key.root);
       const exists = current.tabs.some((t) => keyId(t.key) === keyId(key));
       if (!exists) {
         const preview = current.tabs.find((t) => t.group === current.group && !t.pinned);

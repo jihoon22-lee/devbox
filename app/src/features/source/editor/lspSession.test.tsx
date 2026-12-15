@@ -8,7 +8,7 @@ import { EditorHost } from "../../documents/EditorHost";
 import { memoryJournal } from "../../documents/offlineJournal";
 import { useDocuments } from "../../documents/store";
 import { FakeDocumentsDaemon } from "../../documents/test-daemon";
-import { useSource } from "../store";
+import { projectTabs, useSource } from "../store";
 import { useEditorLsp } from "./lsp";
 import { capturedContext } from "./lspProof.fixture";
 import { connectLsp, type EditorLspSession } from "./lspSession";
@@ -247,7 +247,9 @@ test("F12 opens the returned project file and a late formatting reply cannot edi
     range: { start: { line: 0, character: 6 }, end: { line: 0, character: 12 } },
   });
   fireEvent.keyDown(input, { key: "F12", code: "F12" });
-  await waitFor(() => expect(useSource.getState().layout.tabs.some((t) => t.key.path === "other.ts")).toBe(true));
+  await waitFor(() =>
+    expect(projectTabs(useSource.getState(), key.root).tabs.some((t) => t.key.path === "other.ts")).toBe(true),
+  );
   daemon.deferred.add("textDocument/formatting");
   fireEvent.keyDown(input, { key: "F", keyCode: 70, code: "KeyF", shiftKey: true, altKey: true });
   await waitFor(() => expect(daemon.messages().some((m) => m.method === "textDocument/formatting")).toBe(true));

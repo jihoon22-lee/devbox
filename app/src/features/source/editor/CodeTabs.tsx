@@ -6,7 +6,7 @@ import { keyId } from "../../documents/offlineJournal";
 import { needsCloseChoice, useDocuments } from "../../documents/store";
 import { openPopout } from "../../terminal/popout";
 import s from "../source.module.css";
-import { useSource } from "../store";
+import { projectTabs, useSource } from "../store";
 import { CodeEditor } from "./CodeEditor";
 import type { Group } from "./tabs";
 
@@ -19,7 +19,7 @@ export async function closeCodeTab(key: DocKey) {
     useToasts.getState().push({ tone: "warn", title: "파일을 닫지 못했습니다. 저장 상태를 확인하세요." });
 }
 export function CodeTabs({ root }: { root: string }) {
-  const layout = useSource((s) => s.layout);
+  const layout = useSource((s) => projectTabs(s, root));
   const [dragging, setDragging] = useState(false);
   const groups: Group[] = layout.tabs.some((t) => t.group === 1 && t.key.root === root) ? [0, 1] : [0];
   return (
@@ -47,7 +47,9 @@ export function CodeTabs({ root }: { root: string }) {
   );
 }
 function EditorGroup({ group, root }: { group: Group; root: string }) {
-  const { layout, locations, send } = useSource();
+  const layout = useSource((s) => projectTabs(s, root));
+  const locations = useSource((s) => s.locations);
+  const send = useSource((s) => s.send);
   const [dragging, setDragging] = useState<string>();
   const tabs = layout.tabs.filter((t) => t.group === group && t.key.root === root);
   const active = tabs.find((t) => t.id === layout.active[group]) ?? tabs[0];
@@ -92,7 +94,7 @@ function EditorGroup({ group, root }: { group: Group; root: string }) {
               role="tab"
               aria-selected={tab.id === active?.id}
               title={`${tab.key.root}/${tab.key.path}`}
-              onClick={() => send({ type: "activate", id: tab.id })}
+              onClick={() => send({ type: "activate", root, id: tab.id })}
               onDoubleClick={() => send({ type: "pin", key: tab.key })}
               onKeyDown={(e) => {
                 if (e.altKey && e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
