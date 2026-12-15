@@ -1,6 +1,6 @@
 use crate::{R, RuntimeService, service::project_error};
 use devbox_projects::{ListProjects, TrustPreviewStatus};
-use devbox_protocol::Internal;
+use devbox_protocol::Fail;
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -12,6 +12,10 @@ use tokio::{sync::mpsc, task::JoinHandle, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) const WATCHER_RETRY: Duration = Duration::from_secs(30);
+
+#[cfg(test)]
+#[path = "watch_retry_tests.rs"]
+mod retry_tests;
 
 pub(crate) struct WatchHandle {
     pub(crate) cancel: CancellationToken,
@@ -77,6 +81,34 @@ struct Watching {
     watched: BTreeSet<PathBuf>,
     /// Directories whose failure was already warned about, so repeats stay quiet.
     failed: BTreeSet<PathBuf>,
+}
+
+impl Watching {
+    // Poll slowly when inotify itself is unavailable. A transient database
+    // outage on a working watch gets a faster retry, capped at that interval.
+    fn next_scan(
+        &self,
+        result: R<bool>,
+        poll: Duration,
+        backoff: &mut Duration,
+    ) -> Option<Instant> {
+        match result {
+            Ok(incomplete) => {
+                *backoff = Duration::from_secs(1);
+                incomplete.then(|| Instant::now() + poll)
+            }
+            Err(_) => {
+                let delay = if self.watcher.is_none() {
+                    poll
+                } else {
+                    (*backoff).min(poll)
+                };
+                *backoff = delay.saturating_mul(2).min(poll);
+                tracing::warn!(?delay, "execution config scan incomplete; retrying");
+                Some(Instant::now() + delay)
+            }
+        }
+    }
 }
 
 pub(crate) enum ConfigObservation {
@@ -149,15 +181,14 @@ impl RuntimeService {
             failed: BTreeSet::new(),
         };
         let mut project_events = self.hub.subscribe("projects.changed");
-        let incomplete = self.refresh(&mut state, &interesting, false).await?;
+        let initial = self.refresh(&mut state, &interesting, false).await;
+        let mut backoff = Duration::from_secs(1);
+        let mut rearm = state.next_scan(initial, retry, &mut backoff);
         let cancel = CancellationToken::new();
         let stopped = cancel.clone();
         let service = self.clone();
         let join = tokio::spawn(async move {
             let mut deadline = None;
-            // While watching is missing or incomplete, one timer retries it at most
-            // once per `retry`; it also re-reads definitions as a polling fallback.
-            let mut rearm = incomplete.then(|| Instant::now() + retry);
             loop {
                 let wait = deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(86400));
                 let rearm_at = rearm.unwrap_or(wait);
@@ -195,14 +226,8 @@ impl RuntimeService {
                     },
                     _ = tokio::time::sleep_until(wait), if deadline.is_some() => {
                         deadline = None;
-                        rearm = match service.refresh(&mut state, &interesting, true).await {
-                            Ok(true) => Some(Instant::now() + retry),
-                            Ok(false) => None,
-                            Err(_) => {
-                                tracing::warn!("refresh execution definitions failed");
-                                Some(Instant::now() + retry)
-                            }
-                        };
+                        let result = service.refresh(&mut state, &interesting, true).await;
+                        rearm = state.next_scan(result, retry, &mut backoff);
                     },
                 }
             }
@@ -342,30 +367,45 @@ impl RuntimeService {
             .lock()
             .await
             .retain(|id, _| ids.contains(id));
+        let mut writer_failed = false;
+        let mut pending = false;
         for project in projects {
             let _guard = self.project_lock(&project.id).await;
             let fingerprint = match self.projects.run_config_status(&project.id).await {
                 Ok(state) => fingerprint(&state.digest, &state.trust),
+                Err(Fail::Internal(_)) => {
+                    pending = true;
+                    continue;
+                }
                 Err(error) => format!("invalid:{error:?}"),
             };
-            let previous = self.observation.lock().await.insert(
-                project.id.clone(),
-                ConfigObservation::Observed(fingerprint.clone()),
-            );
-            let changed = match previous {
-                Some(ConfigObservation::Observed(prior)) => prior != fingerprint,
-                Some(ConfigObservation::Listed(prior)) => publish || prior != fingerprint,
+            let changed = match self.observation.lock().await.get(&project.id) {
+                Some(ConfigObservation::Observed(prior)) => *prior != fingerprint,
+                Some(ConfigObservation::Listed(prior)) => publish || *prior != fingerprint,
                 Some(ConfigObservation::ReadersDiffer) => true,
                 None => publish,
             };
             if changed {
-                let (_, rev) = self
-                    .db
-                    .write(|_| Ok(()))
-                    .await
-                    .internal("record external definition change")?;
+                // All projects share the writer. Do not pay the SQLite busy
+                // timeout for each one when the first commit cannot proceed.
+                if writer_failed {
+                    continue;
+                }
+                let Ok(((), rev)) = self.db.write(|_| Ok(())).await else {
+                    writer_failed = true;
+                    continue;
+                };
                 self.changed(&project.id, rev);
             }
+            // List/define share this project lock. Keep the previous observation
+            // on errors so the next scan can publish the same edit after repair.
+            self.observation
+                .lock()
+                .await
+                .insert(project.id, ConfigObservation::Observed(fingerprint));
+        }
+        if pending || writer_failed {
+            return Err(Fail::Internal("execution config snapshots pending".into()));
         }
         Ok(incomplete)
     }
