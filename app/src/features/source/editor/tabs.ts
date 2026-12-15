@@ -1,6 +1,7 @@
 import type { DocKey } from "../../../rpc/gen/rpc";
 import { movedKey } from "../../documents/effects";
 import { keyId } from "../../documents/offlineJournal";
+import type { FilePosition } from "./position";
 
 export type Group = 0 | 1;
 export interface CodeTab {
@@ -8,6 +9,7 @@ export interface CodeTab {
   key: DocKey;
   pinned: boolean;
   restored?: boolean;
+  view?: FilePosition;
   group: Group;
 }
 export interface Tabs {

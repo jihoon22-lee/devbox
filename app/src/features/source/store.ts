@@ -5,6 +5,7 @@ import type { CloseChoice } from "../documents/machine";
 import { keyId } from "../documents/offlineJournal";
 import { needsCloseChoice, useDocuments } from "../documents/store";
 import { type CodeLocation, validCodeKey } from "./editor/location";
+import type { FilePosition } from "./editor/position";
 import { emptyTabs, reduceTabs, type TabEvent, type Tabs } from "./editor/tabs";
 import { readFileTabs, saveFileTabs } from "./editor/workspace";
 
@@ -34,9 +35,62 @@ function recentFiles(): DocKey[] {
 let sequence = 0;
 let opening = Promise.resolve();
 let mainWindow = false;
+// These values change on almost every keystroke. Keep them outside reactive
+// state and coalesce storage writes, including scroll events from both panes.
+const views = new Map<string, FilePosition>();
+const presented = new Map<string, string>();
+const pending = new Set<string>();
+let timer: ReturnType<typeof setTimeout> | undefined;
+function flushViews() {
+  clearTimeout(timer);
+  timer = undefined;
+  for (const root of pending) saveFileTabs(root, projectTabs(useSource.getState(), root), views);
+  pending.clear();
+}
+function tabFor(key: DocKey) {
+  if (!mainWindow) return;
+  return useSource
+    .getState()
+    .layouts.get(key.root)
+    ?.tabs.find((t) => t.key.path === key.path);
+}
+export function editorPosition(key: DocKey, instance: string) {
+  const tab = tabFor(key);
+  if (!tab) return;
+  const live = views.get(tab.id);
+  const initial = presented.get(tab.id) !== instance;
+  presented.set(tab.id, instance);
+  return { value: live ?? tab.view, initial };
+}
+export function recordPosition(key: DocKey, change: Partial<FilePosition>) {
+  const tab = tabFor(key);
+  if (!tab || useDocuments.getState().windowClosing) return;
+  const prior = views.get(tab.id) ?? tab.view;
+  const next = { head: 0, top: 0, left: 0, ...prior, ...change };
+  views.set(tab.id, next);
+  if (next.head === (prior?.head ?? 0) && next.top === (prior?.top ?? 0) && next.left === (prior?.left ?? 0)) return;
+  pending.add(key.root);
+  timer ??= setTimeout(flushViews, 300);
+}
+export function consumedLocation(id: string, request: number) {
+  const current = useSource.getState().locations;
+  if (current[id]?.request !== request) return;
+  const { [id]: _applied, ...locations } = current;
+  useSource.setState({ locations });
+}
 export function bindSourceWorkspace() {
   mainWindow = true;
+  const hidden = () => {
+    if (document.hidden) flushViews();
+  };
+  window.addEventListener("pagehide", flushViews);
+  document.addEventListener("visibilitychange", hidden);
   return () => {
+    window.removeEventListener("pagehide", flushViews);
+    document.removeEventListener("visibilitychange", hidden);
+    flushViews();
+    views.clear();
+    presented.clear();
     mainWindow = false;
   };
 }
@@ -61,8 +115,18 @@ export const useSource = create<SourceState>((set, get) => ({
     const layouts = new Map(get().layouts);
     if (layout.tabs.length) layouts.set(root, layout);
     else layouts.delete(root);
-    if (mainWindow && !useDocuments.getState().windowClosing && (current.tabs.length || layout.tabs.length))
-      saveFileTabs(root, layout);
+    if (mainWindow && !useDocuments.getState().windowClosing && (current.tabs.length || layout.tabs.length)) {
+      if (event.type === "closed" || event.type === "open") {
+        const remaining = new Set(layout.tabs.map((t) => t.id));
+        for (const tab of current.tabs)
+          if (!remaining.has(tab.id)) {
+            views.delete(tab.id);
+            presented.delete(tab.id);
+          }
+      }
+      pending.delete(root);
+      saveFileTabs(root, layout, views);
+    }
     if (event.type !== "rename") {
       if (event.type === "closed") {
         const { [keyId(event.key)]: _closed, ...locations } = get().locations;
@@ -131,6 +195,7 @@ export const useSource = create<SourceState>((set, get) => ({
 /** Mounted once per window alongside the existing NotesSession; never reconnect the document store twice. */
 export function syncDocumentTabs() {
   return useDocuments.subscribe((now, before) => {
+    if (now.windowClosing && !before.windowClosing) flushViews();
     for (const doc of Object.values(now.docs)) {
       const old = before.docs[doc.id];
       if (old && keyId(old.key) !== keyId(doc.key))

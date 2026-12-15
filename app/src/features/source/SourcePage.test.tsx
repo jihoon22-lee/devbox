@@ -1,8 +1,9 @@
 import { isolateHistory } from "@codemirror/commands";
+import { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { createMemoryHistory, Outlet, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
@@ -27,14 +28,15 @@ beforeAll(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   localStorage.clear();
   useSourceGit.setState({ entries: {}, confirmation: undefined });
 });
 const a = { root: "project:p", path: "a.ts" },
   b = { root: "project:p", path: "b.ts" };
-function show(restore = false, initial = "/source") {
+function show(restore = false, initial = "/source", textA = "alpha") {
   const wire = new NotesWire();
-  wire.docs.write(a, "alpha");
+  wire.docs.write(a, textA);
   wire.docs.write(b, "beta");
   wire.handlers["files.stat"] = ({ key }) => {
     const file = key as typeof a;
@@ -131,6 +133,106 @@ test.each([
   fireEvent.click(screen.getByRole("button", { name: path + " 닫기" }));
   await waitFor(() => expect(screen.queryByRole("tab", { name: path })).not.toBeInTheDocument());
   expect(localStorage.getItem("devbox.workspace.v1.files.p")).toBeNull();
+});
+
+test.each([false, true])("a restored or linked caret cannot split an emoji (linked %s)", async (linked) => {
+  const tabs = [{ path: "a.ts", group: 0, pinned: true, active: true, view: { head: 1, top: 0, left: 0 } }];
+  localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs, group: 0 } }));
+  show(true, linked ? "/source?root=project%3Ap&path=a.ts&line=1&column=2" : "/source", "😀b");
+  const input = await screen.findByRole("textbox", { name: "코드 편집기" });
+  await waitFor(() => expect(input).toHaveTextContent("😀b"));
+  const view = EditorView.findFromDOM(input)!;
+  act(() => view.dispatch(view.state.replaceSelection("a")));
+  expect(view.state.doc.toString()).toBe("a😀b");
+});
+
+test("window close cancellation restores the cursor for the new document instance", async () => {
+  show(true);
+  fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
+  const input = await screen.findByRole("textbox", { name: "코드 편집기" });
+  await waitFor(() => expect(input).toHaveTextContent("alpha"));
+  const old = useDocuments.getState().find(a)!.id;
+  act(() => EditorView.findFromDOM(input)!.dispatch({ selection: { anchor: 4 } }));
+  await act(async () => expect(await useDocuments.getState().prepareWindowClose()).toBe(true));
+  await act(async () => {
+    useDocuments.getState().cancelWindowClose();
+    await useDocuments.getState().settled();
+  });
+  expect(useDocuments.getState().find(a)?.id).not.toBe(old);
+  await waitFor(() => expect(input).toHaveTextContent("alpha"));
+  expect(EditorView.findFromDOM(input)!.state.selection.main.head).toBe(4);
+});
+
+test("remounting the same open document preserves multiple selections", async () => {
+  show(true);
+  fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
+  const input = await screen.findByRole("textbox", { name: "코드 편집기" });
+  await waitFor(() => expect(input).toHaveTextContent("alpha"));
+  const view = EditorView.findFromDOM(input)!;
+  act(() => {
+    view.dispatch({ effects: StateEffect.appendConfig.of(EditorState.allowMultipleSelections.of(true)) });
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.range(0, 1), EditorSelection.range(2, 4)]) });
+  });
+  fireEvent.click(screen.getByRole("button", { name: "다른 쪽으로 이동" }));
+  const next = await screen.findByRole("textbox", { name: "코드 편집기" });
+  await waitFor(() => expect(next).toHaveTextContent("alpha"));
+  expect(EditorView.findFromDOM(next)!.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+    [0, 1],
+    [2, 4],
+  ]);
+});
+
+test("a burst of cursor and scroll events persists just the final position on page hide", async () => {
+  show(true);
+  fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
+  const input = await screen.findByRole("textbox", { name: "코드 편집기" });
+  await waitFor(() => expect(input).toHaveTextContent("alpha"));
+  const view = EditorView.findFromDOM(input)!;
+  const name = "devbox.workspace.v1.files.p";
+  const writes = vi.spyOn(Storage.prototype, "setItem");
+  const count = () => writes.mock.calls.filter(([key]) => key === name).length;
+  act(() => {
+    for (let i = 0; i < 80; i++) view.dispatch({ selection: { anchor: 0, head: i % 6 } });
+    view.scrollDOM.scrollTop = 120;
+    view.scrollDOM.scrollLeft = 17;
+    fireEvent.scroll(view.scrollDOM);
+  });
+  expect(count()).toBe(0);
+  fireEvent(window, new Event("pagehide"));
+  expect(count()).toBe(1);
+  const disk = localStorage.getItem(name)!;
+  expect(JSON.parse(disk).data.tabs[0].view).toEqual({ head: 1, top: 120, left: 17 });
+  expect(disk).not.toContain("alpha");
+  fireEvent(window, new Event("pagehide"));
+  expect(count()).toBe(1);
+});
+
+test("restored cursor is clamped to changed text, with independent horizontal and vertical scroll", async () => {
+  const tabs = [{ path: "a.ts", group: 0, pinned: true, active: true, view: { head: 900, top: 105, left: 26 } }];
+  localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs, group: 0 } }));
+  const { wire } = show(true);
+  const input = await screen.findByRole("textbox", { name: "코드 편집기" });
+  await waitFor(() => expect(input).toHaveTextContent("alpha"));
+  const view = EditorView.findFromDOM(input)!;
+  expect(view.state.selection.main.head).toBe(5);
+  expect([view.scrollDOM.scrollTop, view.scrollDOM.scrollLeft]).toEqual([105, 26]);
+  expect(wire.requests("documents.save")).toHaveLength(0);
+  expect(wire.requests("lsp.open")).toHaveLength(0);
+});
+
+test("a deep link overrides restoration exactly once, keeping later manual cursor movement", async () => {
+  const tabs = [{ path: "a.ts", group: 0, pinned: true, active: true, view: { head: 4, top: 90, left: 27 } }];
+  localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs, group: 0 } }));
+  show(true, "/source?root=project%3Ap&path=a.ts&line=1&column=2");
+  const read = () => EditorView.findFromDOM(screen.getByRole("textbox", { name: "코드 편집기" }))!;
+  await waitFor(() => expect(read().state.selection.main.head).toBe(1));
+  act(() => read().dispatch({ selection: { anchor: 3 } }));
+  fireEvent.click(screen.getByRole("button", { name: "b.ts" }));
+  await waitFor(() => expect(read().state.doc.toString()).toBe("beta"));
+  fireEvent.click(screen.getByRole("tab", { name: "a.ts" }));
+  await waitFor(() => expect(read().state.doc.toString()).toBe("alpha"));
+  expect(read().state.selection.main.head).toBe(3);
+  expect([read().scrollDOM.scrollTop, read().scrollDOM.scrollLeft]).toEqual([0, 0]);
 });
 
 test("real source tabs keep independent undo through group moves and section navigation", async () => {

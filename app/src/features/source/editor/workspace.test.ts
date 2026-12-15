@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { keyId } from "../../documents/offlineJournal";
 import { useDocuments } from "../../documents/store";
 import { setWorkspaceEnabled } from "../../projects/workspace";
-import { bindSourceWorkspace, projectTabs, useSource } from "../store";
+import { bindSourceWorkspace, projectTabs, recordPosition, syncDocumentTabs, useSource } from "../store";
 import { emptyTabs, reduceTabs } from "./tabs";
 import { readFileTabs, saveFileTabs } from "./workspace";
 
@@ -100,4 +100,45 @@ test("a popout, disabled preference or existing open layout cannot replace the w
   setWorkspaceEnabled(false);
   s.send({ type: "open", key: key("new"), pinned: true });
   expect(localStorage.getItem(name)).toBeNull();
+});
+
+test("positions follow renames, never resurrect a closed tab, and flush on window close", () => {
+  off = bindSourceWorkspace();
+  const s = useSource.getState();
+  s.send({ type: "open", key: key("a"), pinned: true });
+  recordPosition(key("a"), { head: 10, top: 100, left: 2 });
+  s.send({ type: "rename", from: key("a"), to: key("b") });
+  expect(readFileTabs(root).tabs[0]?.view).toEqual({ head: 10, top: 100, left: 2 });
+  s.send({ type: "open", key: key("a"), pinned: true });
+  expect(readFileTabs(root).tabs[1]?.view).toBeUndefined();
+  recordPosition(key("a"), { head: 3 });
+  s.send({ type: "closed", key: key("a") });
+  s.send({ type: "closed", key: key("b") });
+  window.dispatchEvent(new Event("pagehide"));
+  expect(localStorage.getItem(name)).toBeNull();
+  s.send({ type: "open", key: key("a") });
+  expect(readFileTabs(root).tabs[0]?.view).toBeUndefined();
+  const sync = syncDocumentTabs();
+  try {
+    recordPosition(key("a"), { head: 9, top: 235 });
+    useDocuments.setState({ windowClosing: true });
+    expect(readFileTabs(root).tabs[0]?.view).toEqual({ head: 9, top: 235, left: 0 });
+  } finally {
+    sync();
+  }
+});
+
+test("view metadata is numeric, finite and cannot carry extra fields", () => {
+  const views = [
+    { head: -1, top: 0, left: 0 },
+    { head: 1, top: "4", left: 1 },
+    { head: 3, top: 0, left: 1e12 },
+    { head: 7, top: 3, left: 1, text: "private" },
+  ];
+  const tabs = views.map((view, i) => ({ path: String(i), group: 0, pinned: true, view }));
+  localStorage.setItem(name, JSON.stringify({ at: 1, data: { tabs } }));
+  const layout = readFileTabs(root);
+  expect(layout.tabs.map((t) => t.view)).toEqual([undefined, undefined, undefined, { head: 7, top: 3, left: 1 }]);
+  saveFileTabs(root, layout);
+  expect(localStorage.getItem(name)).not.toContain("private");
 });
