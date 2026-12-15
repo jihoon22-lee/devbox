@@ -109,6 +109,10 @@ const storage = createJSONStorage(() => ({
   },
 }));
 type Receipt = { key: string; attention: NonNullable<Notice["attention"]> };
+interface NoticeHistory {
+  items: Notice[];
+  receipts: Receipt[];
+}
 
 // Other notice kinds can evict a read task before the daemon stops reporting it.
 // Keep only the last task identities, never an extra copy of the notification text.
@@ -134,7 +138,7 @@ function readHistory(saved: unknown) {
   return history(notices(data?.items), data?.receipts);
 }
 
-function latest(fallback: Pick<Store, "items" | "receipts">) {
+function latest(fallback: NoticeHistory) {
   if (unsaved) return fallback;
   try {
     const raw = localStorage.getItem(storageKey);
@@ -146,9 +150,7 @@ function latest(fallback: Pick<Store, "items" | "receipts">) {
   }
 }
 const unread = (items: Notice[]) => items.filter((item) => !item.read).length;
-interface Store {
-  items: Notice[];
-  receipts: Receipt[];
+interface Store extends NoticeHistory {
   unread: number;
   idleSnoozeUntilMs: number;
   push: (notice: NoticeInput) => void;
