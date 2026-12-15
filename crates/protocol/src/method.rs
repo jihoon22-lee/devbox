@@ -126,13 +126,28 @@ macro_rules! __method_confirm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::{PingParams, Pong, SystemError};
+    use crate::system::{DaemonPerformance, Performance, PingParams, Pong, SystemError};
     use ts_rs::TS;
 
     crate::method!(Undo = "test.undo", mutation(reversible), PingParams => Pong, SystemError);
     crate::method!(Watch = "test.watch", subscription, PingParams => Pong, SystemError);
     crate::method!(Read = "test.read", stream, PingParams => Pong, SystemError);
     crate::topic!(Changed = "test.changed", Done);
+
+    #[test]
+    fn performance_is_a_read_only_query_with_only_numeric_measurements() {
+        assert_eq!(Performance::KIND, MethodKind::Query);
+        assert_eq!(Performance::CONFIRM, Confirm::None);
+        let sample: <Performance as Method>::Output = DaemonPerformance {
+            cpu_percent: 123.5,
+            rss_bytes: 42_000_000,
+            sample_ms: 512,
+        };
+        assert_eq!(
+            serde_json::to_value(sample).expect("serialize measurements"),
+            serde_json::json!({"cpuPercent":123.5, "rssBytes":42_000_000, "sampleMs":512})
+        );
+    }
 
     #[test]
     fn declarations_expose_metadata_and_export_types() {
@@ -150,6 +165,7 @@ mod tests {
             [
                 "system.ping",
                 "system.info",
+                "system.performance",
                 "system.doctor",
                 "system.refresh_env",
                 "test.undo"
