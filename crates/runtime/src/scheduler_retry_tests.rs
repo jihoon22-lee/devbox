@@ -37,12 +37,10 @@ async fn scheduler_approval_errors_are_distinct_from_invalid_configuration() {
     assert_eq!(h.scheduler.tick(false).await.expect("dormant"), None);
 }
 
-#[tokio::test]
-async fn scheduler_approval_retry_recovers_100_projects_without_stalling_a_healthy_one() {
-    let h = Harness::new(MissedPolicy::RunOnce).await;
+async fn add_scheduled_projects(h: &Harness, count: usize) {
     let source = h.f.project.clone();
     let mut projects = Vec::new();
-    for i in 0..100 {
+    for i in 0..count {
         let name = if i == 0 {
             "healthy".to_owned()
         } else {
@@ -69,6 +67,73 @@ async fn scheduler_approval_retry_recovers_100_projects_without_stalling_a_healt
         })
         .await
         .expect("add owned projects");
+}
+
+#[tokio::test]
+async fn scheduler_shared_writer_lock_defers_the_batch_after_one_attempt() {
+    static ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+    let h = Harness::new(MissedPolicy::Skip).await;
+    add_scheduled_projects(&h, 1).await;
+    h.scheduler.tick(true).await.expect("two baseline cursors");
+    h.f.db
+        .write(|tx| {
+            tx.busy_handler(Some(|_| {
+                ATTEMPTS.fetch_add(1, Ordering::SeqCst);
+                false
+            }))
+        })
+        .await
+        .expect("count each lock attempt instead of sleeping");
+    let other =
+        rusqlite::Connection::open(h.f.root.path().join("index.db")).expect("owned connection");
+    other.execute_batch("BEGIN IMMEDIATE").expect("hold writer");
+    h.advance(1);
+    let scheduler = make_scheduler(&h.f, h.now.clone(), h.started.clone());
+    let handle = scheduler.start().await.expect("start with locked database");
+    let attempts = ATTEMPTS.load(Ordering::SeqCst);
+    assert_eq!(h.count(), 0);
+    h.now.fetch_add(1000, Ordering::SeqCst);
+    other.execute_batch("ROLLBACK").expect("release writer");
+    let recovered = tokio::time::timeout(Duration::from_secs(4), async {
+        while h.count() < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    handle.stop().await;
+    assert_eq!(
+        attempts, 1,
+        "one busy handler invocation for the entire batch"
+    );
+    assert!(recovered.is_ok());
+    assert_eq!(h.count(), 2);
+}
+
+#[tokio::test]
+async fn scheduler_a_single_rejected_claim_does_not_defer_unrelated_projects() {
+    let h = Harness::new(MissedPolicy::Skip).await;
+    add_scheduled_projects(&h, 1).await;
+    h.scheduler.tick(true).await.expect("two baseline cursors");
+    h.f.db
+        .write(|tx| {
+            tx.execute_batch(
+                "CREATE TEMP TRIGGER fail_claim BEFORE INSERT ON runtime_schedule_claims
+         WHEN NEW.project_id='healthy' BEGIN SELECT RAISE(ABORT,'one rejected claim'); END;",
+            )
+        })
+        .await
+        .expect("reject first claim only");
+    h.advance(1);
+    assert!(h.scheduler.tick(false).await.is_err());
+    h.scheduler.drain().await;
+    assert_eq!(h.count(), 1);
+    assert_eq!(h.outcome().await, Some(ScheduleOutcome::Running));
+}
+
+#[tokio::test]
+async fn scheduler_approval_retry_recovers_100_projects_without_stalling_a_healthy_one() {
+    let h = Harness::new(MissedPolicy::RunOnce).await;
+    add_scheduled_projects(&h, 100).await;
     h.scheduler
         .tick(true)
         .await

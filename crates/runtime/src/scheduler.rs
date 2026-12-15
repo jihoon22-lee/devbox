@@ -1,5 +1,10 @@
 //! Event-driven scheduling. Each due occurrence is durably claimed before launching a worker.
-use crate::{schedule_model::ScheduleClaim, schedule_service::next, service::project_error, *};
+use crate::{
+    schedule_model::ScheduleClaim,
+    schedule_service::{ScheduleFailure, next},
+    service::project_error,
+    *,
+};
 use chrono::Utc;
 use devbox_core::HubMessage;
 use devbox_projects::{ListProjects, TrustPreviewStatus};
@@ -204,6 +209,7 @@ impl Scheduler {
                 .collect(),
         };
         let mut failure = None;
+        let mut writer_busy = false;
         for id in ids {
             let previous = match timers.projects.get(&id) {
                 Some(Pending::Retry(retry)) if retry.at > instant => continue,
@@ -211,20 +217,27 @@ impl Scheduler {
                 _ => None,
             };
             let cutoff = previous.and_then(|retry| retry.startup).or(startup);
-            match self.tick_project(&id, now, cutoff).await {
-                Ok(Some(at)) => {
-                    timers.projects.insert(id, Pending::Occurrence(at));
-                }
-                Ok(None) => {
-                    timers.projects.remove(&id);
-                }
-                Err(error) => {
-                    timers
-                        .projects
-                        .insert(id, Pending::Retry(Retry::after(previous, cutoff)));
-                    failure.get_or_insert(error);
+            if !writer_busy {
+                match self.tick_project(&id, now, cutoff).await {
+                    Ok(Some(at)) => {
+                        timers.projects.insert(id, Pending::Occurrence(at));
+                        continue;
+                    }
+                    Ok(None) => {
+                        timers.projects.remove(&id);
+                        continue;
+                    }
+                    Err(error) => {
+                        writer_busy = error.writer_busy();
+                        failure.get_or_insert(error.into());
+                    }
                 }
             }
+            // A locked SQLite writer is shared by the rest of the batch.
+            // Preserve each deadline's startup policy without waiting N times.
+            timers
+                .projects
+                .insert(id, Pending::Retry(Retry::after(previous, cutoff)));
         }
         failure.map_or(Ok(()), Err)
     }
@@ -233,12 +246,12 @@ impl Scheduler {
         project_id: &str,
         now: i64,
         startup: Option<i64>,
-    ) -> R<Option<i64>> {
+    ) -> Result<Option<i64>, ScheduleFailure> {
         let mut earliest = None;
         let state = match self.service.projects.run_config_status(project_id).await {
             Ok(state) => state,
             Err(Fail::Domain(_)) => return Ok(None), // Never authorize cached definitions.
-            Err(error) => return Err(project_error(error)),
+            Err(error) => return Err(project_error(error).into()),
         };
         let (local, _) = self.service.local(project_id).await?;
         let merged = match merge(state.config.definitions(), local) {
@@ -294,7 +307,9 @@ impl Scheduler {
                                 schedule_store::approved(tx, &pid, &id, &approval_stamp)
                             })
                             .await
-                            .internal("reset approved schedule notification")?;
+                            .map_err(|e| {
+                                ScheduleFailure::Write("reset approved schedule notification", e)
+                            })?;
                     }
                     previous.cursor
                 }
@@ -308,7 +323,7 @@ impl Scheduler {
                             schedule_store::establish(tx, &pid, &id, &encoded, now, &approval_stamp)
                         })
                         .await
-                        .internal("establish schedule baseline")?;
+                        .map_err(|e| ScheduleFailure::Write("establish schedule baseline", e))?;
                     now
                 }
             };
@@ -337,7 +352,7 @@ impl Scheduler {
                         schedule_store::claim(tx, &stored, &encoded, cursor, through, outcome)
                     })
                     .await
-                    .internal("claim schedule occurrence")?;
+                    .map_err(|e| ScheduleFailure::Write("claim schedule occurrence", e))?;
                 if claimed {
                     self.service.changed(project_id, rev);
                     if outcome == ScheduleOutcome::Claimed {
