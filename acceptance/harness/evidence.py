@@ -37,7 +37,7 @@ FLOWS = {
                   'H2X-FEEDBACK', 'H2X-SCREENS', 'H2X-SHELLMARK', 'P1X', 'SN2', 'CL1', 'CL2', 'CL3', 'C1', 'K1X-TMUXUP', 'M4'],
     'wsl-upgrade': ['U1', 'U1X', 'CS5'],
     # 1.0.1 (#678): A8 runs right after A2, on the window as A2 left it, and leaves it so.
-    'fresh': ['G1', 'G2', 'A1', 'A2', 'SC10', 'A8', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'A4', 'N1-ACCEPT', 'CS3', 'CS10', 'C1',
+    'fresh': ['G1', 'G2', 'A1', 'A2', 'A8', 'SC10', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'A4', 'N1-ACCEPT', 'CS3', 'CS10', 'C1',
               'A6', 'A7', 'R-SC2', 'M4'],
     'upgrade': ['U1', 'U1X', 'CS5', 'R-SC2'],
     # 1.0.1 (D5): the app's own update from the baseline install to the candidate installer (UP1), the foreign files
