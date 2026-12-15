@@ -109,13 +109,25 @@ pub fn run() {
         .setup(|app| {
             #[cfg(debug_assertions)]
             app.deep_link().register_all()?;
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|config| config.label == "main")
+                .ok_or_else(|| std::io::Error::other("missing main window configuration"))?;
+            let main = tauri::WebviewWindowBuilder::from_config(app.handle(), config)?;
             if let Err(error) = platform::tray::initialize(app.handle()) {
                 eprintln!("Cannot create tray; closing main will exit: {error}");
             }
             platform::shortcuts::initialize(app.handle());
             platform::activity::initialize(app.handle());
-            platform::capture::initialize(app.handle());
             let reveal_after_update = platform::update::initialize(app.handle());
+            // WSL can start while the two WebViews are created. A late renderer reads
+            // gate_status after subscribing. A setup error cancels the supervisor.
+            let startup = connection::start(app.handle().clone());
+            main.build()?;
+            platform::capture::initialize(app.handle());
             let focus = platform::notify::handle_arguments(
                 app.handle(),
                 &std::env::args().collect::<Vec<_>>(),
@@ -124,7 +136,7 @@ pub fn run() {
             let minimized =
                 std::env::args_os().any(|arg| arg == "--minimized") && !reveal_after_update;
             window::configure_main(app.handle(), focus, minimized)?;
-            connection::start(app.handle().clone());
+            startup.disarm();
             Ok(())
         })
         .on_window_event(|window, event| {
