@@ -1,5 +1,5 @@
 import { type QueryClient, skipToken, useQuery } from "@tanstack/react-query";
-import { createContext, type ReactNode, useContext, useEffect } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useRef } from "react";
 import type { Methods } from "../../rpc/gen/rpc";
 import { compareRev, useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useCurrentProject } from "./store";
@@ -38,11 +38,17 @@ export function useProjectList(enabled = true) {
 /** One query/subscription owner for the title and switcher mounted by Shell. */
 export function ProjectDataProvider({ children }: { children: ReactNode }) {
   const list = useProjectList();
+  const previous = useRef<Set<string>>(new Set());
   useTopicInvalidation("projects.changed", PROJECT_KEYS);
   useEffect(() => {
     if (!list.data || list.isFetching || list.isError) return;
+    // Another window may have removed a project. Only a complete, successful
+    // list confirms disappearance. Leave open documents and drafts alone.
+    const registered = new Set(list.data.items.map((project) => project.id));
+    for (const id of previous.current) if (!registered.has(id)) forgetWorkspace(id);
+    previous.current = registered;
     const currentId = useCurrentProject.getState().id;
-    if (currentId && !list.data.items.some((project) => project.id === currentId)) {
+    if (currentId && !registered.has(currentId)) {
       useCurrentProject.getState().set(undefined);
     }
   }, [list.data, list.isFetching, list.isError]);

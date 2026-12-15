@@ -25,7 +25,16 @@ export const WorkspaceOwner = createContext(true);
 
 export function watchWorkspacePreference() {
   const sync = (event: StorageEvent) => {
-    if (event.key === preference || event.key === null) useWorkspace.setState(initial());
+    if (event.key !== preference) return;
+    try {
+      // A clear is not consent to recreate the open tabs. Read the latest
+      // explicit choice in case multiple changes arrived together.
+      const value = localStorage.getItem(preference);
+      if (value === "true" || value === "false")
+        useWorkspace.setState({ enabled: value === "true", unavailable: false });
+    } catch {
+      unavailable();
+    }
   };
   window.addEventListener("storage", sync);
   return () => window.removeEventListener("storage", sync);
@@ -44,15 +53,17 @@ function keys(area: Part) {
   return matches;
 }
 export function setWorkspaceEnabled(enabled: boolean) {
-  useWorkspace.setState({ enabled, unavailable: false });
+  let failed = false;
   try {
     if (!enabled) {
       for (const part of parts) for (const key of keys(part)) localStorage.removeItem(key);
     }
     localStorage.setItem(preference, String(enabled));
   } catch {
-    unavailable();
+    failed = true;
   }
+  // Notify owners after the preference is visible to their guarded writes.
+  useWorkspace.setState({ enabled, unavailable: failed });
 }
 export function forgetWorkspace(id: string) {
   if (!allowed(id)) return;
@@ -91,7 +102,7 @@ export function readWorkspace(id: string, part: Part): unknown {
     unavailable();
   }
 }
-export function writeWorkspace(id: string, part: Part, data: object | undefined) {
+export function writeWorkspace(id: string, part: Part, data: object | undefined, mode: "update" | "upsert" = "upsert") {
   if (!canUse(id)) return;
   const key = prefix + part + "." + id;
   try {
@@ -107,6 +118,7 @@ export function writeWorkspace(id: string, part: Part, data: object | undefined)
     }
     const fresh = localStorage.getItem(key) === null;
     if (fresh) {
+      if (mode === "update") return;
       const old = keys(part);
       if (old.length >= maxProjects) {
         const sorted = old

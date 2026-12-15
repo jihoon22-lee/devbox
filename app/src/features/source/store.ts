@@ -4,6 +4,7 @@ import { movedKey } from "../documents/effects";
 import type { CloseChoice } from "../documents/machine";
 import { keyId } from "../documents/offlineJournal";
 import { needsCloseChoice, useDocuments } from "../documents/store";
+import { useWorkspace } from "../projects/workspace";
 import { type CodeLocation, validCodeKey } from "./editor/location";
 import type { FilePosition } from "./editor/position";
 import { emptyTabs, reduceTabs, type TabEvent, type Tabs } from "./editor/tabs";
@@ -44,7 +45,8 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 function flushViews() {
   clearTimeout(timer);
   timer = undefined;
-  for (const root of pending) saveFileTabs(root, projectTabs(useSource.getState(), root), views);
+  // Another window can remove the record before the project refresh reaches us.
+  for (const root of pending) saveFileTabs(root, projectTabs(useSource.getState(), root), views, "update");
   pending.clear();
 }
 function tabFor(key: DocKey) {
@@ -80,12 +82,20 @@ export function consumedLocation(id: string, request: number) {
 }
 export function bindSourceWorkspace() {
   mainWindow = true;
+  const off = useWorkspace.subscribe((now, before) => {
+    if (now.enabled === before.enabled) return;
+    pending.clear();
+    if (!now.enabled || now.unavailable || useDocuments.getState().windowClosing) return;
+    // Only explicit opt-in can seed records for tabs that remained open while disabled.
+    for (const [root, layout] of useSource.getState().layouts) saveFileTabs(root, layout, views);
+  });
   const hidden = () => {
     if (document.hidden) flushViews();
   };
   window.addEventListener("pagehide", flushViews);
   document.addEventListener("visibilitychange", hidden);
   return () => {
+    off();
     window.removeEventListener("pagehide", flushViews);
     document.removeEventListener("visibilitychange", hidden);
     flushViews();

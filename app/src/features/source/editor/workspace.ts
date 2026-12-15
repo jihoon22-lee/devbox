@@ -38,7 +38,12 @@ export function readFileTabs(root: string): Tabs {
   return layout;
 }
 
-export function saveFileTabs(root: string, layout: Tabs, positions?: ReadonlyMap<string, FilePosition>) {
+export function saveFileTabs(
+  root: string,
+  layout: Tabs,
+  positions?: ReadonlyMap<string, FilePosition>,
+  mode: "update" | "upsert" = "upsert",
+) {
   if (!root.startsWith("project:")) return;
   // Prioritize the visible editors, then newer tabs. Preserve the displayed order.
   const entries = layout.tabs.flatMap((t, index) =>
@@ -66,5 +71,5 @@ export function saveFileTabs(root: string, layout: Tabs, positions?: ReadonlyMap
     if (selected.length === limit) break;
   }
   const tabs = selected.sort((a, b) => a.index - b.index).map(({ index: _, ...row }) => row);
-  writeWorkspace(root.slice(8), "files", tabs.length ? { group: layout.group, tabs } : undefined);
+  writeWorkspace(root.slice(8), "files", tabs.length ? { group: layout.group, tabs } : undefined, mode);
 }

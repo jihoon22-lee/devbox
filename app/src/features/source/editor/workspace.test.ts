@@ -115,6 +115,32 @@ test.each([false, true])(
   },
 );
 
+test("opting back in resumes cursor-only saves on tabs that stayed open", () => {
+  off = bindSourceWorkspace();
+  const s = useSource.getState();
+  s.send({ type: "open", key: key("stay.ts"), pinned: true });
+  s.send({ type: "open", key: key("close.ts"), pinned: true });
+  setWorkspaceEnabled(false);
+  s.send({ type: "closed", key: key("close.ts") });
+  recordPosition(key("stay.ts"), { head: 3 });
+  window.dispatchEvent(new Event("pagehide"));
+  expect(localStorage.getItem(name)).toBeNull();
+  setWorkspaceEnabled(true);
+  recordPosition(key("stay.ts"), { head: 4 });
+  window.dispatchEvent(new Event("pagehide"));
+  expect(readFileTabs(root).tabs.map((tab) => [tab.key.path, tab.view?.head])).toEqual([["stay.ts", 4]]);
+});
+
+test("a delayed cursor flush cannot recreate the file record before a remote removal reaches the project list", () => {
+  off = bindSourceWorkspace();
+  useSource.getState().send({ type: "open", key: key("owned.ts"), pinned: true });
+  expect(localStorage.getItem(name)).not.toBeNull();
+  recordPosition(key("owned.ts"), { head: 3 });
+  localStorage.removeItem(name);
+  window.dispatchEvent(new Event("pagehide"));
+  expect(localStorage.getItem(name)).toBeNull();
+});
+
 test("a replaced preview forgets a pending link when the missing document has no lease to close", () => {
   off = bindSourceWorkspace();
   const s = useSource.getState();

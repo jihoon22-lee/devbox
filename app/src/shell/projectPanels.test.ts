@@ -138,6 +138,15 @@ test("a narrow window hides the bottom panel without overwriting the saved choic
   switchTo("a");
   expect(useLayout.getState()).toMatchObject({ bottomOpen: true, bottomTab: "problems" });
 });
+test.each([null, "devbox.workspace.enabled"])("clearing preferences elsewhere is not an opt-in (%s)", (key) => {
+  unbind = bindProjectPanels();
+  setWorkspaceEnabled(false);
+  if (key) localStorage.removeItem(key);
+  else localStorage.clear();
+  window.dispatchEvent(new StorageEvent("storage", { key, newValue: null }));
+  expect(useWorkspace.getState().enabled).toBe(false);
+});
+
 test("a change in another window blocks pending writes even before the preference event arrives", () => {
   unbind = bindProjectPanels();
   switchTo("p");
