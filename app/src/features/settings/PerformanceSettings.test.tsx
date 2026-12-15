@@ -181,6 +181,40 @@ test("invalid numbers and a failed native read do not expose raw diagnostics or 
   expect(document.body.textContent).not.toMatch(/private-path|NaN|136.25%/);
 });
 
+test("ten unacknowledged timeouts settle locally and release every diagnostic request", async () => {
+  vi.useFakeTimers();
+  try {
+    const wire = new ProjectWire();
+    const calls = vi.spyOn(wire.client, "call");
+    const settled: string[] = [];
+    mount(wire);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    for (let i = 0; i < 10; i++) {
+      if (i) fireEvent.click(screen.getByRole("button", { name: "다시 측정" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      const last = calls.mock.calls.findLastIndex(([name]) => name === method);
+      const result = calls.mock.results[last];
+      if (!result || result.type !== "return") throw Error("Expected a pending sample");
+      void result.value.catch((error: { code: string }) => settled.push(error.code));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5100);
+      });
+    }
+    expect(wire.requests(method)).toHaveLength(10);
+    expect(wire.sent.filter((item) => item.type === "cancel")).toHaveLength(10);
+    const pending = Reflect.get(wire.client, "pending") as Map<unknown, unknown>;
+    expect(wire.requests(method).filter(({ id }) => pending.has(id))).toHaveLength(0);
+    expect(settled).toEqual(Array(10).fill("cancelled"));
+    expect(wire.client.diagnostics().rpc).toMatchObject({ failed: 0, cancelled: 0 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("an unresponsive daemon sample times out without blocking local refresh or accepting late data", async () => {
   vi.useFakeTimers();
   try {

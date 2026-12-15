@@ -179,14 +179,17 @@ export class RpcClient {
     if (!this.running || !this.live || !this.welcomed || this.state !== "ready")
       return Promise.reject(new RpcError("connection_lost"));
     const id = this.allocateId();
+    const probe = method === "system.performance";
     return new Promise((resolve, reject) => {
-      // Cancellation is cooperative: an accepted mutation may still commit and return success.
       const abort = () => {
+        // A read-only CPU probe can be forgotten even if the daemon never replies.
+        // Keep cooperative cancellation elsewhere: a mutation may still commit.
+        if (probe) this.take(id, "cancelled")?.reject(new RpcError("cancelled"));
         this.send({ type: "cancel", id });
       };
       this.pending.set(id, {
         // The diagnostic query deliberately waits to measure process CPU.
-        started: method === "system.performance" ? undefined : performance.now(),
+        started: probe ? undefined : performance.now(),
         resolve: resolve as (v: unknown) => void,
         reject,
         cleanup: () => opts.signal?.removeEventListener("abort", abort),
