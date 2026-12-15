@@ -290,7 +290,8 @@ test.each(["main", "popout-agent-owned"])("native startup is restricted to the m
     expect(startup.queryByText(/무결성 확인/)).not.toBeInTheDocument();
     expect(startup.getByText(/같은 명령/)).toBeVisible();
     expect(startup.getByText("설치본 유지")).toBeVisible();
-    expect(startup.getByText(/숨김/)).toBeVisible();
+    expect(startup.getByText(/숨김.*최소화.*상태 미확인/)).toBeVisible();
+    expect(startup.queryByText("에이전트 목록 첫 표시")).toBeNull();
     expect(startup.getByText("2,310 ms")).toBeVisible();
     expect(startup.getByText(/시도 2회/)).toBeVisible();
   } else {

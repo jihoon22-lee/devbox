@@ -58,6 +58,11 @@ impl FirstData {
             .then(|| now.saturating_duration_since(self.started))
     }
 }
+/// Only count a visible startup if both native window state queries succeeded.
+pub fn confirmed_visible(visible: Option<bool>, minimized: Option<bool>) -> bool {
+    matches!((visible, minimized), (Some(true), Some(false)))
+}
+
 /// The steps of a start, in the order the supervisor finishes them. Each is logged with the time
 /// since process start (the clock of `first-data-painted`), so a step's own cost is the
 /// difference from the line before it. [다시 시도] and [다시 설정] run the steps again, and each
@@ -222,6 +227,31 @@ mod tests {
         assert_eq!(report.phases["install-kept"], 4600);
         assert!(!report.phases.contains_key("install-sent"));
         assert!(report.first_data.is_none());
+    }
+
+    #[test]
+    fn startup_counts_only_a_confirmed_visible_and_restored_window() {
+        for visible in [Some(true), Some(false), None] {
+            for minimized in [Some(true), Some(false), None] {
+                assert_eq!(
+                    confirmed_visible(visible, minimized),
+                    visible == Some(true) && minimized == Some(false),
+                    "visible={visible:?} minimized={minimized:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn startup_minimized_window_is_checked_at_first_data() {
+        let native = include_str!("../platform/paint_trace.rs")
+            .split_whitespace()
+            .collect::<String>();
+        assert!(native.contains(
+            "letvisible=confirmed_visible(window.is_visible().ok(),window.is_minimized().ok());"
+        ));
+        assert!(native.contains(".paint(elapsed,visible);"));
+        assert!(native.contains("elapsed_ms={}visible={visible}"));
     }
 
     #[test]

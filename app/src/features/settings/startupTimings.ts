@@ -38,7 +38,7 @@ async function readStartup() {
   });
   if (firstData)
     rows.push({
-      label: firstData.visible ? "에이전트 목록 첫 표시" : "에이전트 목록 첫 그리기 (숨김)",
+      label: firstData.visible ? "에이전트 목록 첫 표시" : "에이전트 목록 첫 그리기 (숨김·최소화 또는 상태 미확인)",
       ms: firstData.elapsedMs,
     });
   return { attempts, rows };

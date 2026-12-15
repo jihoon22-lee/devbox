@@ -5,7 +5,8 @@
 use crate::core::{
     connection::IpcError,
     paint_trace::{
-        FirstData, PaletteTraces, StartPhase, StartupTimings, TraceEnd, start_phase_line,
+        FirstData, PaletteTraces, StartPhase, StartupTimings, TraceEnd, confirmed_visible,
+        start_phase_line,
     },
 };
 use serde::Deserialize;
@@ -114,8 +115,8 @@ pub fn first_data_painted(
         .unwrap_or_else(|e| e.into_inner())
         .finish(now)
     {
-        // A minimized autostart launch paints hidden; that sample is not a visible cold start.
-        let visible = window.is_visible().unwrap_or(false);
+        // Windows may report a minimized window as visible.
+        let visible = confirmed_visible(window.is_visible().ok(), window.is_minimized().ok());
         TIMINGS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
