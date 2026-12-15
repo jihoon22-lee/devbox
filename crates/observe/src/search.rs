@@ -14,11 +14,21 @@ use std::{
 use tokio_util::sync::CancellationToken;
 const PAGE_BYTES: usize = 768 * 1024;
 const SCAN_BYTES: u64 = 8 * 1024 * 1024;
+// Even a single byte can be a record with a timestamp and source to parse.
+const SCAN_ROWS: usize = 65_536;
+
+#[cfg(test)]
+#[path = "reverse_tests.rs"]
+mod tests;
 
 struct Reverse {
     file: File,
     cursor: SourceCursor,
     scanned: u64,
+    rows_left: usize,
+    scan_floor: u64,
+    block_start: u64,
+    block: Vec<u8>,
 }
 impl Reverse {
     fn open(
@@ -64,8 +74,34 @@ impl Reverse {
                 offset,
             },
             scanned: 0,
+            rows_left: SCAN_ROWS,
+            scan_floor: offset.saturating_sub(SCAN_BYTES),
+            block_start: offset,
+            block: Vec::new(),
         })
     }
+    /// Reuse the unread prefix of the last block. A short row must not charge
+    /// the same block to the request budget all over again.
+    fn read_before(&mut self, end: u64) -> R<&[u8]> {
+        if end <= self.block_start || end - self.block_start > self.block.len() as u64 {
+            let start = end.saturating_sub(8192);
+            let size = end - start;
+            if self.scanned + size > crate::sources::MAX_DISCARD_LINE as u64 {
+                return Err(ObserveError::LimitExceeded.into());
+            }
+            self.block.resize(size as usize, 0);
+            self.file
+                .seek(SeekFrom::Start(start))
+                .internal("seek reverse log")?;
+            self.file
+                .read_exact(&mut self.block)
+                .internal("read reverse log")?;
+            self.block_start = start;
+            self.scanned += size;
+        }
+        Ok(&self.block[..(end - self.block_start) as usize])
+    }
+
     fn previous(&mut self, cancel: &CancellationToken) -> R<Option<(u64, LogLine)>> {
         let end = self.cursor.offset;
         if end == 0 {
@@ -73,40 +109,23 @@ impl Reverse {
         }
         let mut position = end;
         let mut reversed = Vec::new();
-        let mut first = true;
         let mut overflow = false;
-        'scan: while position > 0 {
+        while position > 0 {
             if cancel.is_cancelled() {
                 return Err(ObserveError::SourceUnavailable.into());
             }
-            let start = position.saturating_sub(8192);
-            let mut block = vec![0; (position - start) as usize];
-            self.file
-                .seek(SeekFrom::Start(start))
-                .internal("seek reverse log")?;
-            self.file
-                .read_exact(&mut block)
-                .internal("read reverse log")?;
-            self.scanned += block.len() as u64;
-            if self.scanned > 64 * 1024 * 1024 {
-                return Err(ObserveError::LimitExceeded.into());
-            }
-            for (index, byte) in block.into_iter().enumerate().rev() {
-                position = start + index as u64;
-                if first && byte == b'\n' {
-                    first = false;
-                    continue;
-                }
-                first = false;
-                if byte == b'\n' {
-                    position += 1;
-                    break 'scan;
-                }
-                if reversed.len() < MAX_LINE {
-                    reversed.push(byte);
-                } else {
-                    overflow = true;
-                }
+            let block = self.read_before(position)?;
+            // Ignore at most one terminating LF, including at a block boundary.
+            let skip = usize::from(position == end && block.last() == Some(&b'\n'));
+            let bytes = &block[..block.len() - skip];
+            let start = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+            let piece = &bytes[start..];
+            let remaining = MAX_LINE - reversed.len();
+            overflow |= piece.len() > remaining;
+            reversed.extend(piece.iter().rev().take(remaining).copied());
+            position -= (skip + piece.len()) as u64;
+            if start > 0 {
+                break;
             }
         }
         reversed.reverse();
@@ -121,10 +140,12 @@ impl Reverse {
         Ok(Some((position, line)))
     }
     fn head(&mut self, filter: &Filter, cancel: &CancellationToken) -> R<Option<(u64, LogLine)>> {
-        while self.cursor.offset > 0 && self.scanned < SCAN_BYTES {
+        // Finish a physical line straddling the boundary before returning a cursor.
+        while self.cursor.offset > self.scan_floor && self.rows_left > 0 {
             let Some((start, line)) = self.previous(cancel)? else {
                 return Ok(None);
             };
+            self.rows_left -= 1;
             if filter.accepts(&line) {
                 return Ok(Some((start, line)));
             }
@@ -214,8 +235,14 @@ pub(crate) async fn search(
             .collect::<R<Vec<_>>>()?;
         let mut result = SearchResult {
             items: vec![],
-            next_cursor: None,
+            next_cursor: Some(SearchCursor {
+                sources: readers.iter().map(|r| r.cursor.clone()).collect(),
+            }),
         };
+        // Only offsets change, and those decrease. Reserve the serialized
+        // envelope with the largest possible cursor and add each escaped row once.
+        let mut encoded = serde_json::to_vec(&result).internal("measure log search cursor")?;
+        let mut bytes = encoded.len();
         while result.items.len() < p.limit as usize {
             // A scan-budget stop must not let another source overtake unknown history.
             if readers
@@ -248,29 +275,30 @@ pub(crate) async fn search(
                 line.text.truncate(boundary);
                 line.text.push_str(" [log line truncated]");
             }
+            encoded.clear();
+            serde_json::to_writer(&mut encoded, &line).internal("measure log search row")?;
+            let size = encoded.len() + usize::from(!result.items.is_empty());
+            if bytes + size > PAGE_BYTES {
+                if result.items.is_empty() {
+                    return Err(ObserveError::LimitExceeded.into());
+                }
+                break; // The unconsumed head is still at its original cursor.
+            }
+            bytes += size;
             result.items.push(line);
-            let previous = readers[index].cursor.offset;
             readers[index].cursor.offset = position;
-            result.next_cursor = Some(SearchCursor {
-                sources: readers.iter().map(|r| r.cursor.clone()).collect(),
-            });
-            if serde_json::to_vec(&result)
-                .internal("measure log search page")?
-                .len()
-                > PAGE_BYTES
-            {
-                result.items.pop();
-                readers[index].cursor.offset = previous;
+            if result.items.len() == p.limit as usize {
                 break;
             }
             heads[index] = readers[index].head(&filter, &cancel)?;
         }
-        result.next_cursor = readers
-            .iter()
-            .any(|r| r.cursor.offset > 0)
-            .then(|| SearchCursor {
-                sources: readers.iter().map(|r| r.cursor.clone()).collect(),
-            });
+        if readers.iter().all(|reader| reader.cursor.offset == 0) {
+            result.next_cursor = None;
+        } else if let Some(cursor) = &mut result.next_cursor {
+            for (saved, reader) in cursor.sources.iter_mut().zip(&readers) {
+                saved.offset = reader.cursor.offset;
+            }
+        }
         Ok(result)
     })
     .await
