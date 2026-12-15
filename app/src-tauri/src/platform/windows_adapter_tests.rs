@@ -4,23 +4,58 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
+// Reserve both addresses inspected by the production probe. Nothing listens
+// until the test explicitly promotes one of the bound sockets to a listener.
+fn loopback_pair() -> (u16, tokio::net::TcpSocket, tokio::net::TcpSocket) {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    use tokio::net::TcpSocket;
+
+    // An ephemeral IPv4 port can already belong to an unrelated IPv6 socket.
+    // Allocate the pair before making any probe or assertion.
+    for _ in 0..16 {
+        let v4 = TcpSocket::new_v4().expect("owned IPv4 socket");
+        v4.bind((Ipv4Addr::LOCALHOST, 0).into())
+            .expect("bind owned IPv4 port");
+        let port = v4.local_addr().expect("owned address").port();
+        let v6 = TcpSocket::new_v6().expect("owned IPv6 socket");
+        match v6.bind((Ipv6Addr::LOCALHOST, port).into()) {
+            Ok(()) => return (port, v4, v6),
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(error) => panic!("bind owned IPv6 port: {error}"),
+        }
+    }
+    panic!("no shared loopback port available");
+}
+
+fn assert_loopback_reserved(port: u16) {
+    let v4 = tokio::net::TcpSocket::new_v4().expect("owned IPv4 socket");
+    let v6 = tokio::net::TcpSocket::new_v6().expect("owned IPv6 socket");
+    assert!(
+        v4.bind((std::net::Ipv4Addr::LOCALHOST, port).into())
+            .is_err(),
+        "IPv4 port released before probe"
+    );
+    assert!(
+        v6.bind((std::net::Ipv6Addr::LOCALHOST, port).into())
+            .is_err(),
+        "IPv6 port was not reserved"
+    );
+}
+
 #[tokio::test]
 async fn windows_native_probe_accepts_ipv6_only_loopback() {
-    let listener = tokio::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0))
-        .await
-        .expect("fixture result");
-    assert!(loopback_port_open(listener.local_addr().expect("fixture result").port()).await);
+    let (port, _v4, v6) = loopback_pair();
+    let _listener = v6.listen(1).expect("listen on IPv6 only");
+    assert!(loopback_port_open(port).await);
 }
 
 #[tokio::test]
 async fn windows_native_probe_accepts_ipv4_and_rejects_closed_loopback() {
-    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-        .await
-        .expect("fixture result");
-    let port = listener.local_addr().expect("fixture result").port();
-    assert!(loopback_port_open(port).await);
-    drop(listener);
+    let (port, v4, _v6) = loopback_pair();
+    assert_loopback_reserved(port);
     assert!(!loopback_port_open(port).await);
+    let _listener = v4.listen(1).expect("listen on IPv4 only");
+    assert!(loopback_port_open(port).await);
 }
 
 struct HeldReader(Arc<AtomicBool>);

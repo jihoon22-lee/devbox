@@ -261,120 +261,142 @@ impl FileNames {
     }
 }
 
-fn word_start(chars: &[char], i: usize) -> bool {
-    i == 0
-        || !chars[i - 1].is_alphanumeric()
-        || (chars[i - 1].is_lowercase() && chars[i].is_uppercase())
-}
-fn fold(c: char, case_sensitive: bool) -> char {
-    if case_sensitive {
-        c
-    } else {
-        c.to_lowercase().next().unwrap_or(c)
-    }
-}
-/// `[from, to)` character spans → UTF-16 ranges.
-fn utf16_spans(chars: &[char], spans: &[(usize, usize)]) -> Vec<(u32, u32)> {
-    let unit = |i: usize| chars[..i].iter().map(|c| c.len_utf16() as u32).sum::<u32>();
-    spans
-        .iter()
-        .take(MAX_RANGES)
-        .map(|&(a, b)| (unit(a), unit(b)))
-        .collect()
+#[path = "file_score.rs"]
+mod scoring;
+pub use scoring::score;
+
+// The heap's maximum is the worst retained candidate. Break ties by path and
+// root, independent of the order in which projects completed their listings.
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+struct Candidate<'a> {
+    score: std::cmp::Reverse<i64>,
+    path: &'a str,
+    root: &'a str,
+    ranges: Vec<(u32, u32)>,
 }
 
-/// Fuzzy score of `query` against `path` (higher is better) and the matched
-/// characters as UTF-16 ranges; `None` when not every query character appears in order.
-/// A substring beats a scattered match; the file name, word starts and short paths add.
-pub fn score(query: &str, path: &str, case_sensitive: bool) -> Option<(i64, Vec<(u32, u32)>)> {
-    let q: Vec<char> = query
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .map(|c| fold(c, case_sensitive))
-        .collect();
-    let chars: Vec<char> = path.chars().collect();
-    let folded: Vec<char> = chars.iter().map(|c| fold(*c, case_sensitive)).collect();
-    if q.is_empty() || q.len() > folded.len() {
-        return None;
+impl Candidate<'_> {
+    fn stem(&self) -> &str {
+        let name = self.path.rsplit('/').next().unwrap_or(self.path);
+        // View.tsx, View.test.tsx and View.module.css are one related family.
+        name.split_once('.')
+            .filter(|(stem, _)| !stem.is_empty())
+            .map_or(name, |(stem, _)| stem)
     }
-    let name_at = chars.iter().rposition(|c| *c == '/').map_or(0, |i| i + 1);
-    let penalty = chars.len() as i64;
-    let best = (0..=folded.len() - q.len())
-        .filter(|&i| folded[i..i + q.len()] == q[..])
-        .map(|i| {
-            let bonus = 100 * i64::from(word_start(&chars, i)) + 200 * i64::from(i >= name_at);
-            (1000 + bonus - penalty, i)
-        })
-        .max_by_key(|&(s, i)| (s, std::cmp::Reverse(i)));
-    if let Some((s, i)) = best {
-        return Some((s, utf16_spans(&chars, &[(i, i + q.len())])));
-    }
-    // Scattered: each query character at the next word start, else the next occurrence.
-    let (mut at, mut spans, mut s) = (0usize, Vec::<(usize, usize)>::new(), 0i64);
-    for c in &q {
-        let next = (at..folded.len())
-            .find(|&i| folded[i] == *c && word_start(&chars, i))
-            .or_else(|| (at..folded.len()).find(|&i| folded[i] == *c))?;
-        s += 20 * i64::from(word_start(&chars, next)) + 10 * i64::from(next >= name_at);
-        match spans.last_mut() {
-            Some((_, end)) if *end == next => *end += 1,
-            _ => spans.push((next, next + 1)),
+
+    fn into_hit(self) -> SearchHit {
+        SearchHit {
+            root: self.root.to_owned(),
+            snippet: self.path.to_owned(),
+            path: self.path.to_owned(),
+            title: None,
+            line: None,
+            ranges_utf16: self.ranges,
         }
-        at = next + 1;
     }
-    Some((
-        s - penalty - 5 * spans.len() as i64,
-        utf16_spans(&chars, &spans),
-    ))
 }
 
-/// The best `limit` of `candidates` (`(root, path)`), by regex match when
-/// `matcher` is given (shorter paths first), else by [`score`].
-pub(crate) fn rank(
+const FIRST_CHOICES: usize = 5;
+// Less than the basename-prefix bonus. Do not push strong direct hits behind
+// weak matches for the sake of diversity.
+const NEAR_TIE: i64 = 40;
+
+fn consider_choice<'a>(choices: &mut Vec<Candidate<'a>>, hit: &Candidate<'a>, sensitive: bool) {
+    if choices.len() == FIRST_CHOICES && choices.last().is_some_and(|worst| worst <= hit) {
+        return;
+    }
+    let stem = hit.stem();
+    let same = choices.iter().position(|item| {
+        if sensitive {
+            item.stem() == stem
+        } else {
+            item.stem().eq_ignore_ascii_case(stem)
+        }
+    });
+    if let Some(i) = same {
+        if &choices[i] <= hit {
+            return;
+        }
+        choices.remove(i);
+    }
+    choices.push(hit.clone());
+    choices.sort_unstable();
+    choices.truncate(FIRST_CHOICES);
+}
+
+fn spread_choices<'a>(top: &mut Vec<Candidate<'a>>, choices: Vec<Candidate<'a>>) {
+    for (index, choice) in choices.into_iter().take(top.len()).enumerate() {
+        if top[index].score.0 - choice.score.0 > NEAR_TIE {
+            break;
+        }
+        if let Some(pos) = top[index..].iter().position(|hit| hit == &choice) {
+            top[index..=index + pos].rotate_right(1);
+        } else {
+            top.pop();
+            top.insert(index, choice);
+        }
+    }
+}
+
+/// Return a bounded, deterministic prefix. Only final hits own copies of the
+/// names in the project listings; regex and explicit path queries keep strict order.
+pub(crate) fn rank<'a>(
     query: &str,
     matcher: Option<&RegexMatcher>,
-    candidates: Vec<(String, String)>,
+    candidates: impl IntoIterator<Item = (&'a str, &'a str)>,
     case_sensitive: bool,
     limit: usize,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> (Vec<SearchHit>, bool) {
-    let mut scored: Vec<(i64, SearchHit)> = candidates
-        .into_iter()
-        .enumerate()
-        .take_while(|(i, _)| i % 1024 != 0 || !cancel.is_cancelled())
-        .filter_map(|(_, (root, path))| {
-            let (s, ranges_utf16) = match matcher {
-                Some(m) => {
-                    let found = find_all(m, &path, MAX_RANGES);
-                    let first = found.first()?;
-                    let unit = |b: usize| path[..b].encode_utf16().count() as u32;
-                    let ranges = found.iter().map(|r| (unit(r.start), unit(r.end))).collect();
-                    (-(path.len() as i64) - first.start as i64, ranges)
-                }
-                None => score(query, &path, case_sensitive)?,
-            };
-            Some((
-                s,
-                SearchHit {
-                    root,
-                    snippet: path.clone(),
-                    path,
-                    title: None,
-                    line: None,
-                    ranges_utf16,
-                },
-            ))
-        })
-        .collect();
-    scored.sort_by(|(a, x), (b, y)| {
-        b.cmp(a)
-            .then_with(|| x.path.cmp(&y.path))
-            .then_with(|| x.root.cmp(&y.root))
-    });
+    let mut scorer = scoring::FileScorer::new(query, case_sensitive);
+    let mut top = std::collections::BinaryHeap::new();
+    let diversify = matcher.is_none() && !query.contains(['/', '\\', '.']);
+    let mut choices = Vec::new();
+    let mut total = 0usize;
+    for (i, (root, path)) in candidates.into_iter().enumerate() {
+        if i % 256 == 0 && cancel.is_cancelled() {
+            return (Vec::new(), false);
+        }
+        let (score, ranges) = match matcher {
+            Some(m) => {
+                let found = find_all(m, path, MAX_RANGES);
+                let Some(first) = found.first() else { continue };
+                let unit = |b: usize| path[..b].encode_utf16().count() as u32;
+                let ranges = found.iter().map(|r| (unit(r.start), unit(r.end))).collect();
+                (-(path.len() as i64) - first.start as i64, ranges)
+            }
+            None => {
+                let Some(hit) = scorer.score(path) else {
+                    continue;
+                };
+                hit
+            }
+        };
+        total += 1;
+        let hit = Candidate {
+            score: std::cmp::Reverse(score),
+            path,
+            root,
+            ranges,
+        };
+        if diversify {
+            consider_choice(&mut choices, &hit, case_sensitive);
+        }
+        if top.len() < limit {
+            top.push(hit);
+        } else if let Some(mut worst) = top.peek_mut()
+            && hit < *worst
+        {
+            *worst = hit;
+        }
+    }
     if cancel.is_cancelled() {
         return (Vec::new(), false);
     }
-    let truncated = scored.len() > limit;
-    scored.truncate(limit);
-    (scored.into_iter().map(|(_, h)| h).collect(), truncated)
+    let mut top = top.into_sorted_vec();
+    spread_choices(&mut top, choices);
+    (
+        top.into_iter().map(Candidate::into_hit).collect(),
+        total > limit,
+    )
 }

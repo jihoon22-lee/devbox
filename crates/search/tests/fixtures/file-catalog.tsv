@@ -1,0 +1,418 @@
+.	AGENTS.md	CLAUDE.md	CONVENTIONS.md	Cargo.lock	Cargo.toml	LICENSE	README.md	SECURITY.md
+.	THIRD_PARTY_NOTICES.md	biome.json	package.json	pnpm-lock.yaml	pnpm-workspace.yaml	rust-toolchain.toml
+acceptance/harness	README-flows.md	README.md	a4_windows_service.py	a8_decision.py	a8_window.py	agent_inputs.py	agent_observations.py	agent_pane.py
+acceptance/harness	agent_session.py	agent_shell_rows.py	agent_trust_rows.py	agents_live.py	bind_source.py	common.py	coordinator.py	daemon_case_helpers.py
+acceptance/harness	daemon_close_rows.py	daemon_rows.py	driver.py	driver_cleanup.py	driver_support.py	driver_windows.py	evidence.py	fixture.py
+acceptance/harness	foreign_files.py	g1_live_member.py	g2_probe_timing.py	installed_binary.py	matrix-text.json	mcp_stdio.py	native-cdp.ps1	native-lifecycle.ps1
+acceptance/harness	native-observe.ps1	native-window.ps1	owned_rpc.py	process-launch.ps1	teardown.py	test_cs3_relaunch.py	test_launch_doctor.py	test_probe_job_handles.py
+acceptance/harness	test_s7_a8.py	test_s7_a8_fakes.py	test_s7_a8_run.py	test_s7_agent_fakes.py	test_s7_artifacts.py	test_s7_cleanup.py	test_s7_close.py	test_s7_daemon.py
+acceptance/harness	test_s7_diagnostics.py	test_s7_driver.py	test_s7_fixture.py	test_s7_harness.py	test_s7_keys.py	test_s7_native.py	test_s7_pane.py	test_s7_sampling.py
+acceptance/harness	test_s7_startup.py	test_s7_support.py	test_s7_trust.py	test_s7_update.py	test_s7_update_fakes.py	test_s7_update_flow.py	test_w1_holder.py	test_worktree_orphans.py
+acceptance/harness	update_fixture.py	update_flow.py	validate.py	w1_observe.py	w1_windows.py	wsl-owned.py	wsl_daemon.py
+app	README.md	index.html	package.json	playwright.config.ts	tsconfig.json	vite.config.ts
+app/acceptance	README.md	measurement.ts	sc6-measurement.ts	sc6.config.ts	sc6.spec.ts	terminal-probe.ts	vite.config.ts
+app/e2e	agents.spec.ts	api-fixture-server.ts	api.spec.ts	bottom-logs.spec.ts	contrast.spec.ts	global-setup.ts	launch.spec.ts	layout.spec.ts
+app/e2e	notes.spec.ts	pane-shutdown.ts	pixels.ts	projects.spec.ts	reconnect.spec.ts	rpc.ts	runs.spec.ts	runtime-resources.ts
+app/e2e	search.spec.ts	source.spec.ts	support.ts	terminal.spec.ts	tmux-cleanup.ts	tmux-diagnostics.ts	tools.spec.ts	vite-readiness.ts
+app/src-tauri	Cargo.lock	Cargo.toml	build.rs	tauri.accept.conf.json	tauri.conf.json	tauri.dev.conf.json
+app/src-tauri/capabilities	code-popout.json	default.json	note-popout.json
+app/src-tauri/icons	128x128.png	32x32.png	icon.ico
+app/src-tauri/nsis	hooks.nsh
+app/src-tauri/src/core	activity.rs	activity_consent_tests.rs	activity_tests.rs	bridge.rs	channel.rs	connection.rs	deploy.rs	deploy_install_tests.rs
+app/src-tauri/src/core	deploy_tests.rs	diagnostics.rs	external.rs	geometry.rs	install.rs	intents.rs	log_tail.rs	maintenance.rs
+app/src-tauri/src/core	mod.rs	native_activity.rs	native_activity_tests.rs	notify.rs	paint_trace.rs	popout.rs	preferences.rs	presence.rs
+app/src-tauri/src/core	process.rs	quit.rs	secrets.rs	secrets_tests.rs	self_check.rs	settings.rs	shortcuts.rs	shutdown.rs
+app/src-tauri/src/core	source_external.rs	supervision.rs	update.rs	windows.rs	windows_tests.rs	wsl.rs
+app/src-tauri/src/core/shortcuts	startup.rs
+app/src-tauri/src/core/update	fixture.rs	http.rs	http_tests.rs	install.rs	release.rs	runner.rs	runner_files.rs	runner_files_tests.rs
+app/src-tauri/src/core/update	runner_recovery.rs	runner_recovery_tests.rs	runner_state_tests.rs	service.rs	service_install_tests.rs	service_tests.rs	storage.rs	storage_tests.rs
+app/src-tauri/src	lib.rs	main.rs
+app/src-tauri/src/platform	activity.rs	capture.rs	connection.rs	deploy.rs	external.rs	external_editor.rs	install.rs	intents.rs
+app/src-tauri/src/platform	job.rs	mod.rs	native_activity.rs	notify.rs	paint_trace.rs	popout.rs	preferences.rs	presence.rs
+app/src-tauri/src/platform	quit.rs	secrets.rs	shortcuts.rs	supervisor.rs	tray.rs	update.rs	update_install.rs	update_runner.rs
+app/src-tauri/src/platform	window.rs	windows.rs	windows_adapter_tests.rs	windows_probe.rs	windows_probe_tests.rs	windows_tracking_tests.rs	wsl.rs	wsl_cleanup.rs
+app/src-tauri/src/platform/native_activity	native.rs	native_tests.rs
+app/src-tauri/src/platform/update_runner	execute.rs	native.rs	recovery.rs
+app/src	App.native.test.tsx	App.test.tsx	App.tsx	agent-fixture.test.ts	main.tsx	modulePaths.test.ts	pane-shutdown.test.ts	sc10-measurement.test.ts
+app/src	sc6-measurement.test.ts	test-setup.ts	tmux-cleanup.test.ts	tmux-diagnostics.test.ts	tmux-finalizers.test.ts	vite-readiness.test.ts
+app/src/assets/fonts	D2Coding.woff2	LICENSE-D2Coding.txt
+app/src/features/activity	ActivityBars.tsx	ActivityDay.test.tsx	ActivityDay.tsx	ActivityTables.tsx	ActivityView.tsx	ActivityWeek.tsx	Consent.test.tsx	Consent.tsx
+app/src/features/activity	RulesEditor.test.tsx	RulesEditor.tsx	dates.ts	nativeState.ts	uplink.test.ts	uplink.ts	useActivityStatus.ts
+app/src/features/agents	AgentCommands.tsx	AgentData.pagination.test.tsx	AgentData.tsx	AgentEmpty.tsx	AgentFilterBar.tsx	AgentGrid.module.css	AgentGrid.test.tsx	AgentGrid.tsx
+app/src/features/agents	AgentList.test.tsx	AgentList.tsx	AgentRow.test.tsx	AgentRow.tsx	AgentStateMark.tsx	Agents.module.css	AgentsPage.test.tsx	AgentsPage.tsx
+app/src/features/agents	BranchName.tsx	ConversationRecovery.tsx	NewTaskDialog.antigravity.test.tsx	NewTaskDialog.draft.test.tsx	NewTaskDialog.test.tsx	NewTaskDialog.tsx	TemplateButtons.tsx	TokenMetrics.tsx
+app/src/features/agents	hooks.test.tsx	hooks.ts	lastProfile.ts	model.test.ts	model.ts	test-fixtures.ts	ui.ts
+app/src/features/agents/detail	AgentActions.lifecycle.test.tsx	AgentActions.test.tsx	AgentActions.tsx	AgentDetail.test.tsx	AgentDetail.tsx	AgentHeader.test.tsx	AgentHeader.tsx	ChangesSeen.test.tsx
+app/src/features/agents/detail	ChangesTab.test.tsx	ChangesTab.tsx	CleanupNotice.tsx	CommitsTab.test.tsx	CommitsTab.tsx	Compose.test.tsx	Compose.tsx	Detail.module.css
+app/src/features/agents/detail	InstructionsTab.test.tsx	InstructionsTab.tsx	QueryError.tsx	RebaseRecovery.test.tsx	ReviewDialogs.tsx	ReviewRefresh.test.tsx	RunTab.test.tsx	RunTab.tsx
+app/src/features/agents/detail	UncommittedNotice.test.tsx	UncommittedNotice.tsx	data.ts	drafts.ts	failureLogs.test.ts	failureLogs.ts	links.test.ts	links.ts
+app/src/features/agents/detail	quote.ts	reviewPatch.test.ts	reviewPatch.ts	reviewSignature.ts	seen.ts	storage.test.ts	storage.ts	useReviewAction.ts
+app/src/features/agents/detail	workspaceActions.ts
+app/src/features/agents/harness	opencodePlugin.test.ts	piExtension.test.ts
+app/src/features/capture	CaptureWindow.test.tsx	CaptureWindow.tsx	capture.test.ts	capture.ts
+app/src/features/documents	DocumentCloseDialog.test.tsx	DocumentCloseDialog.tsx	EditorHost.test.tsx	EditorHost.tsx	closePrompt.ts	closeSafe.test.ts	closeSafe.writers.test.ts	durableClose.ts
+app/src/features/documents	editorExtensions.ts	editorStates.ts	effects.ts	journalWriter.ts	machine-test-kit.ts	machine.test.ts	machine.ts	machine.unsaved.test.ts
+app/src/features/documents	machine.windows.test.ts	offlineJournal.ts	readonly-refresh.test.ts	saved.test.ts	store.test.ts	store.ts	test-daemon.ts	windowId.ts
+app/src/features/notes	Backlinks.tsx	CompareView.test.tsx	CompareView.tsx	InsertSummary.test.tsx	InsertSummary.tsx	NoteEditor.tsx	NoteTaskButton.tsx	NoteTree.test.tsx
+app/src/features/notes	NoteTree.tsx	NoteView.tsx	NotesCommands.test.tsx	NotesCommands.tsx	NotesErrorState.tsx	NotesList.tsx	NotesPage.test.tsx	NotesPage.tsx
+app/src/features/notes	PopoutNote.tsx	Preview.test.tsx	Preview.tsx	ReadOnlyBar.tsx	RecoveryView.tsx	RenameDialog.tsx	RenameReport.tsx	RenderedPreview.tsx
+app/src/features/notes	SaveStatus.tsx	TagList.tsx	actions.ts	closeNoteWindow.test.ts	closeNoteWindow.ts	lineDiff.ts	mermaidMath.test.ts	mermaidNetwork.test.tsx
+app/src/features/notes	mermaidPolicy.ts	notePaths.ts	noteTask.test.ts	noteTask.ts	notes.module.css	notesOff.test.tsx	openNoteWindow.ts	pasteImage.test.ts
+app/src/features/notes	pasteImage.ts	renameStatus.ts	rewrite.test.tsx	rewrite.ts	safeHtml.ts	safeSvg.test.ts	safeSvg.ts	saveLabel.test.ts
+app/src/features/notes	saveLabel.ts	selection.ts	session.tsx	test-wire.ts	trash.test.tsx	trash.ts	treeRows.ts	useNoteTree.ts
+app/src/features/notes	wikiComplete.test.ts	wikiComplete.ts
+app/src/features/notifications	AttentionBridge.native.test.tsx	AttentionBridge.test.tsx	AttentionBridge.tsx	NotificationCenter.module.css	NotificationCenter.test.tsx	NotificationCenter.tsx	native.test.ts	native.ts
+app/src/features/notifications	store.test.ts	store.ts
+app/src/features/problems	ProblemsPanel.test.tsx	ProblemsPanel.tsx
+app/src/features/projects	AddProjectAction.test.tsx	AddProjectAction.tsx	AddProjectDialog.test.tsx	AddProjectDialog.tsx	CloneProject.test.tsx	CloneProjectForm.tsx	ProjectCard.tsx	ProjectCards.test.tsx
+app/src/features/projects	ProjectData.test.tsx	ProjectData.tsx	ProjectError.tsx	ProjectExternal.test.tsx	ProjectSummaryRefresh.test.tsx	ProjectSwitcher.test.tsx	ProjectSwitcher.tsx	ProjectTrust.module.css
+app/src/features/projects	ProjectTrustDialog.test.tsx	ProjectTrustDialog.tsx	Projects.module.css	RunTrustDefinitions.test.tsx	RunTrustDefinitions.tsx	clone-url.test.ts	clone-url.ts	store.test.ts
+app/src/features/projects	store.ts	test-wire.ts	trust-fixtures.ts	useProjectTrust.tsx	visibleTrustText.ts
+app/src/features/runs	BottomLogs.test.tsx	BottomLogs.tsx	ContainerList.test.tsx	ContainerList.tsx	DefineDialog.module.css	DefineDialog.test.tsx	DefineDialog.tsx	LogBody.test.tsx
+app/src/features/runs	LogBody.tsx	LogSources.tsx	LogView.module.css	LogView.selection.test.tsx	LogView.test.tsx	LogView.tsx	ObservationNavigation.tsx	ObservationTables.test.tsx
+app/src/features/runs	ObservationTables.tsx	ObserveActions.test.tsx	ObservePolling.test.tsx	PastRunPicker.tsx	ProcessTermination.tsx	RunChips.tsx	RunDetailHeader.tsx	RunFailureTaskAction.test.tsx
+app/src/features/runs	RunFailureTaskAction.tsx	RunList.test.tsx	RunList.tsx	RunStopUndo.tsx	RunSuggestions.tsx	RunsNavigation.test.tsx	RunsPage.empty.test.tsx	RunsPage.module.css
+app/src/features/runs	RunsPage.tsx	SystemOverview.test.tsx	SystemOverview.tsx	UserUnits.test.tsx	UserUnits.tsx	definition-form.test.ts	definition-form.ts	logColors.ts
+app/src/features/runs	model.test.ts	model.ts	openLogLocation.ts	pinnedSources.test.ts	pinnedSources.ts	runPresentation.ts	runtime-fixture.test.ts	search.ts
+app/src/features/runs	systemMetrics.ts	test-wire.ts	useLogLines.ts	useRunActions.tsx
+app/src/features/search	CodePreview.test.tsx	CodePreview.tsx	ProjectScope.tsx	SavedSearches.tsx	SearchCommands.test.tsx	SearchCommands.tsx	SearchPage.tsx	SearchResults.tsx
+app/src/features/search	SearchTab.test.tsx	search.module.css	searchChunk.ts	useSearchStream.test.tsx	useSearchStream.ts
+app/src/features/settings	AboutSettings.test.tsx	AboutSettings.tsx	ActivitySettings.test.tsx	ActivitySettings.tsx	AgentCleanup.test.tsx	AgentCleanup.tsx	AgentsSettings.test.tsx	AgentsSettings.tsx
+app/src/features/settings	DiagnosticsSettings.tsx	GeneralSettings.test.tsx	GeneralSettings.tsx	NativeSettings.test.tsx	NativeSettings.tsx	NotesSettings.tsx	QueryResult.tsx	SecretsSettings.test.tsx
+app/src/features/settings	SecretsSettings.tsx	SettingsCommands.test.tsx	SettingsCommands.tsx	SettingsForm.module.css	SettingsPage.test.tsx	SettingsPage.tsx	ShortcutsSettings.tsx	Update.install.test.tsx
+app/src/features/settings	Update.test.tsx	Update.tsx	UpdateConfirmation.tsx	nativePreferences.ts	nativeUpdate.test.tsx	nativeUpdate.ts	open.test.ts	open.ts
+app/src/features/settings	preferences.test.ts	preferences.ts	secretMutation.ts
+app/src/features/source	BlameGutter.tsx	BranchList.tsx	ChangesList.test.tsx	ChangesList.tsx	CleanupPanel.tsx	CommitBox.tsx	FileOperationDialog.tsx	FileTree.test.tsx
+app/src/features/source	FileTree.tsx	GitControls.tsx	GitPanels.test.tsx	GitSnapshot.tsx	GitStatus.tsx	GitWorkflow.test.tsx	LogView.tsx	PopoutCode.test.tsx
+app/src/features/source	PopoutCode.tsx	Preview.test.tsx	Preview.tsx	SourceCommands.tsx	SourceDiff.test.tsx	SourceDiff.tsx	SourceGitSession.tsx	SourceNavigation.tsx
+app/src/features/source	SourcePage.empty.test.tsx	SourcePage.test.tsx	SourcePage.tsx	StashPanel.tsx	externalEditor.test.ts	externalEditor.ts	gitConfirmation.ts	gitState.test.ts
+app/src/features/source	gitState.ts	openLocation.test.ts	openLocation.ts	operationRestart.test.tsx	previewHelpers.ts	session.tsx	sharedReview.test.tsx	source.module.css
+app/src/features/source	store.test.ts	store.ts
+app/src/features/source/deps	DependencyLens.test.tsx	DependencyLens.tsx	deps.module.css	model.ts
+app/src/features/source/editor	CodeEditor.test.tsx	CodeEditor.transforms.test.tsx	CodeEditor.tsx	CodeTabs.tsx	LspStatus.test.tsx	LspStatus.tsx	QuickOpen.tsx	extensions.ts
+app/src/features/source/editor	languages.test.ts	languages.ts	location.test.ts	location.ts	lsp.ts	lspCommands.ts	lspContent.test.tsx	lspContent.ts
+app/src/features/source/editor	lspFiles.ts	lspFreshness.test.ts	lspProof.fixture.ts	lspProof.ts	lspSession.test.tsx	lspSession.ts	lspTransport.test.ts	lspTransport.ts
+app/src/features/source/editor	lspWorkspace.test.tsx	lspWorkspace.ts	quickOpen.test.ts	quickOpenRanking.ts	tabs.rename.test.ts	tabs.test.ts	tabs.ts
+app/src/features/source/merge	MergePanel.test.tsx	MergePanel.tsx	MergeView.tsx	merge.module.css	model.test.ts	model.ts
+app/src/features/terminal	BottomTerminal.test.tsx	BottomTerminal.tsx	NewSessionMenu.tsx	PaneTree.tsx	PopoutTerminal.tsx	SessionList.agent.test.tsx	SessionList.lifecycle.test.tsx	SessionList.tsx
+app/src/features/terminal	SessionPagination.test.tsx	TerminalCommands.tsx	TerminalPage.module.css	TerminalPage.test.tsx	TerminalPage.tsx	TerminalSearch.tsx	TerminalView.module.css	TerminalView.selection.test.tsx
+app/src/features/terminal	TerminalView.test.tsx	TerminalView.tsx	bottomSession.test.ts	bottomSession.ts	createFailure.ts	focus.ts	initial-history.test.ts	initial-history.ts
+app/src/features/terminal	keys.test.ts	keys.ts	link.test.ts	link.ts	osc.test.ts	osc.ts	popout.test.ts	popout.ts
+app/src/features/terminal	store.test.ts	store.ts	terminal-view-fixture.ts	terminalActions.test.ts	terminalActions.ts	theme.ts	useOsc7.ts	usePopoutTitle.test.tsx
+app/src/features/terminal	usePopoutTitle.ts	useSessions.test.tsx	useSessions.ts
+app/src/features/tools	ToolsCommands.test.tsx	ToolsCommands.tsx	ToolsList.tsx	ToolsPage.connection.test.tsx	ToolsPage.runnerRoots.test.tsx	ToolsPage.test.tsx	ToolsPage.tsx	search.ts
+app/src/features/tools/api	Api.module.css	ApiWorkspace.tsx	AuthEditor.tsx	BodyEditor.tsx	CodegenDialog.test.tsx	CodegenDialog.tsx	CollectionTree.tsx	EnvEditor.loads.test.tsx
+app/src/features/tools/api	EnvEditor.roots.test.tsx	EnvEditor.test.tsx	EnvEditor.tsx	HistoryList.tsx	ImportDialog.test.tsx	ImportDialog.tsx	ParamTable.tsx	RequestAuthorization.test.tsx
+app/src/features/tools/api	RequestEditor.lifecycle.test.tsx	RequestEditor.test.tsx	RequestEditor.tsx	RequestTabs.tsx	ResponseCompare.tsx	ResponseNoteAction.test.tsx	ResponseNoteAction.tsx	ResponseOrigin.tsx
+app/src/features/tools/api	ResponseView.test.tsx	ResponseView.tsx	RunPlanView.tsx	RunnerPanel.test.tsx	RunnerPanel.tsx	RunnerView.tsx	SaveDialogs.tsx	UrlBar.tsx
+app/src/features/tools/api	backend.tsx	envDraftStore.ts	importPlan.ts	moveSecrets.test.ts	moveSecrets.ts	profileFile.tsx	quitGuard.test.tsx	quitGuard.tsx
+app/src/features/tools/api	reviewGate.test.tsx	rpcBackend.authorization.test.ts	rpcBackend.ts	sendAuthorization.ts	sendEvents.ts	sendState.ts	store.ts	test-backend.ts
+app/src/features/tools/api	test-draft.ts	toolEnv.ts	useCollections.ts	useNarrow.ts	useSave.ts	useSend.source.test.tsx	useSend.ts
+app/src/features/tools/api/grpc	GrpcPanel.test.tsx	GrpcPanel.tsx	MethodPicker.tsx	grpcDrafts.test.ts	grpcDrafts.ts	useGrpcCalls.ts
+app/src/features/tools/api/lib	assertionRegex.ts	assertionRegex.worker.ts	assertions.test.ts	assertions.ts	binary.test.ts	binary.ts	captures.test.ts	captures.ts
+app/src/features/tools/api/lib	cookies.test.ts	cookies.ts	form.ts	headers.test.ts	headers.ts	importTransaction.test.ts	importTransaction.ts	jsonPath.test.ts
+app/src/features/tools/api/lib	jsonPath.ts	limits.ts	lineDiff.test.ts	lineDiff.ts	multipart.test.ts	multipart.ts	references.ts	secretPatterns.ts
+app/src/features/tools/api/lib	storage.test.ts	storage.ts	template.ts
+app/src/features/tools/api/lib/codegen	codegen.test.ts	go.ts	index.ts	javascript.ts	plan.ts	python.ts	rust.ts	shell.ts
+app/src/features/tools/api/lib/codegen	syntax.test.ts	targets.test.ts
+app/src/features/tools/api/lib/graphql	build.ts	graphql.test.ts	limits.ts	mask.ts	response.ts	variables.ts
+app/src/features/tools/api/lib/importers	bruno.test.ts	bruno.ts	curl.test.ts	curl.ts	har.test.ts	har.ts	index.test.ts	index.ts
+app/src/features/tools/api/lib/importers	insomnia.test.ts	insomnia.ts	model.ts	parsing.ts	postman.test.ts	postman.ts	preview.test.ts	preview.ts
+app/src/features/tools/api/lib/importers/fixtures	insomnia-v4.json	postman-v21.json
+app/src/features/tools/api/lib/openapi	bodies.ts	document.test.ts	document.ts	limits.ts	openapi.test.ts	operations.ts	parameters.ts	preview.ts
+app/src/features/tools/api/lib/openapi	security.ts	shared.ts
+app/src/features/tools/api/mcp	McpCatalog.tsx	McpPanel.test.tsx	McpPanel.tsx	session.test.ts	session.ts	useMcpSession.ts
+app/src/features/tools/api/model	codegenSupport.test.ts	draft.test.ts	draft.ts	envFile.test.ts	envFile.ts	fileDraft.ts	formImport.test.ts	fromTemplate.test.ts
+app/src/features/tools/api/model	fromTemplate.ts	masked.test.ts	masked.ts	queryAuthCodegen.test.ts	requestFile.test.ts	requestFile.ts	reviewContract.test.ts	stored.ts
+app/src/features/tools/api/model	storedShape.ts	toTemplate.test.ts	toTemplate.ts
+app/src/features/tools/api/realtime	MessageComposer.tsx	MessageList.tsx	SsePanel.test.tsx	SsePanel.tsx	TargetFields.tsx	WsPanel.test.tsx	WsPanel.tsx	messages.test.ts
+app/src/features/tools/api/realtime	messages.ts	useRealtime.ts
+app/src/features/tools/api/runner	plan.ts	runner.test.ts	runner.ts	session.ts
+app/src/features/tools/env	DoctorList.tsx	EnvCheck.test.tsx	EnvCheck.tsx	NativeMaintenance.tsx	SupportBundle.tsx	installAction.ts
+app/src/features/tools/transforms	SelectionMenu.module.css	SelectionMenu.test.tsx	SelectionMenu.tsx	ToolPicker.tsx	Transforms.module.css	TransformsPage.test.tsx	TransformsPage.tsx	catalog.ts
+app/src/features/tools/transforms	clipboardOwnership.test.tsx	detect.test.ts	detect.ts	handoff.integration.test.tsx	handoff.test.ts	handoff.ts	recent.ts	registry.test.ts
+app/src/features/tools/transforms	registry.ts
+app/src/features/tools/transforms/fixtures	tools-v090.json
+app/src/features/tools/transforms/frame	ToolActions.tsx	ToolInput.tsx	ToolOutput.tsx	TransformerTool.tsx	bounds.test.tsx	common.test.tsx	index.ts	testActions.ts
+app/src/features/tools/transforms/frame	useToolAction.ts
+app/src/features/tools/transforms/lib	browser.test.ts	browser.ts	browserTypes.ts	byteCodec.test.ts	byteCodec.ts	hash.ts	hmac.test.ts	hmac.ts
+app/src/features/tools/transforms/lib	ids.test.ts	ids.ts	jsonLossless.test.ts	jsonTypescript.test.ts	jsonTypescript.ts	jsonYaml.test.ts	jsonYaml.ts	jwt.test.ts
+app/src/features/tools/transforms/lib	jwt.ts	jwtTypes.ts	lineDiff.ts	lorem.test.ts	lorem.ts	markdownTable.test.ts	markdownTable.ts	md5.test.ts
+app/src/features/tools/transforms/lib	md5.ts	qr.test.ts	qr.ts	radix.test.ts	radix.ts	regex.test.ts	regex.ts	regex.worker.fixture.mjs
+app/src/features/tools/transforms/lib	regex.worker.test.ts	regex.worker.ts	regexEngine.ts	textEncoding.test.ts	textEncoding.ts	transformers.test.ts	transformers.ts
+app/src/features/tools/transforms/tools	ByteCodecTool.test.tsx	ByteCodecTool.tsx	HmacTool.test.tsx	HmacTool.tsx	JsonTypescriptTool.test.tsx	JsonTypescriptTool.tsx	JsonYamlTool.test.tsx	JsonYamlTool.tsx
+app/src/features/tools/transforms/tools	JwtTool.test.tsx	JwtTool.tsx	LoremTool.test.tsx	LoremTool.tsx	MarkdownTableTool.test.tsx	MarkdownTableTool.tsx	QrOptions.tsx	QrTool.test.tsx
+app/src/features/tools/transforms/tools	QrTool.tsx	RadixTool.test.tsx	RadixTool.tsx	RegexTool.tsx	TextEncodingTool.test.tsx	TextTools.tsx	diff.test.tsx	diff.tsx
+app/src/features/tools/transforms/tools	outputPolicy.test.ts	qrConfiguration.ts	security.test.tsx	security.tsx	useQrState.ts
+app/src/features/tools/webhooks	ListenerForm.tsx	ReceivedDetail.tsx	ReceivedList.tsx	RuleEditor.tsx	WebhooksPanel.test.tsx	WebhooksPanel.tsx	fixtureToRule.ts	reviewRegressions.test.tsx
+app/src/features/tools/webhooks	toRequest.test.ts	toRequest.ts
+app/src/rpc	RpcProvider.tsx	agentMessages.ts	agentPages.ts	apiMessages.ts	cleanupMessages.ts	client-streams-strict.test.ts	client-streams.ts	client.test.ts
+app/src/rpc	client.ts	connection.ts	frame.test.ts	frame.ts	knowledgeMessages.ts	messageDetail.ts	messages.test.ts	messages.ts
+app/src/rpc	orderedSender.test.ts	orderedSender.ts	problemPages.test.ts	problemPages.ts	query.integration.test.tsx	query.test.ts	query.ts	responseExportMessage.ts
+app/src/rpc	revisions.ts	runtimePages.test.ts	runtimePages.ts	server-message.ts	sourceMessages.ts	stream.test.ts	systemMessages.test.ts	systemMessages.ts
+app/src/rpc	terminalPages.ts	transport-tauri.test.ts	transport-tauri.ts	transport-ws.test.ts	transport-ws.ts
+app/src/rpc/gen	rpc.ts
+app/src/shell	ActivityBar.tsx	BottomPanel.module.css	BottomPanel.tsx	CommandPalette.module.css	CommandPalette.test.tsx	CommandPalette.tsx	ConnectionBanner.test.tsx	ConnectionBanner.tsx
+app/src/shell	ConnectionGate.test.tsx	ConnectionGate.tsx	FirstRun.test.tsx	FirstRun.tsx	Frame.module.css	Frame.tsx	GateDetails.tsx	NativeMainController.test.tsx
+app/src/shell	NativeMainController.tsx	NativeQuitPreparation.test.tsx	NativeQuitPreparation.tsx	QuitConfirmation.tsx	SectionBoundary.test.tsx	SectionBoundary.tsx	SectionLayout.module.css	SectionLayout.tsx
+app/src/shell	Shell.agents.test.tsx	Shell.bottom.test.tsx	Shell.launch.test.tsx	Shell.layout.test.tsx	Shell.native.test.tsx	Shell.projects.test.tsx	Shell.timing.test.tsx	Shell.tools.test.tsx
+app/src/shell	Shell.tsx	StartupProblems.test.tsx	StartupProblems.tsx	StatusBar.module.css	StatusBar.test.tsx	StatusBar.tsx	TitleBar.tsx	commands.ts
+app/src/shell	external.test.ts	external.ts	fileLocation.test.ts	fileLocation.ts	keymap.test.tsx	keymap.ts	layout.integration.test.tsx	layout.test.ts
+app/src/shell	layout.ts	nativeRuntime.palette.test.tsx	nativeRuntime.test.ts	nativeRuntime.ts	paintTrace.ts	quitPreparation.test.ts	quitPreparation.ts	router.test.tsx
+app/src/shell	router.tsx	sections.tsx	uiShortcuts.test.tsx	uiShortcuts.ts	useAutoCollapse.ts	visibility.test.tsx	visibility.ts
+app/src/styles	fonts.css
+app/src/ui	Badge.module.css	Badge.tsx	Banner.module.css	Banner.tsx	Button.module.css	Button.tsx	ConfirmDialog.tsx	DataTable.module.css
+app/src/ui	DataTable.tsx	Dialog.module.css	Dialog.tsx	DiffView.module.css	DiffView.test.tsx	DiffView.tsx	EmptyState.tsx	ErrorState.tsx
+app/src/ui	IconButton.tsx	Kbd.tsx	KeyValueEditor.module.css	KeyValueEditor.test.tsx	KeyValueEditor.tsx	Menu.module.css	Menu.tsx	NoticeIcon.tsx
+app/src/ui	Select.module.css	Select.tsx	SplitPane.module.css	SplitPane.tsx	StatusDot.module.css	StatusDot.tsx	Tabs.module.css	Tabs.tsx
+app/src/ui	TextArea.module.css	TextArea.tsx	Toast.module.css	Toast.test.tsx	Toast.tsx	Tooltip.module.css	Tooltip.tsx	VirtualList.module.css
+app/src/ui	VirtualList.test.tsx	VirtualList.tsx	diff.test.ts	diff.ts	global.css	index.ts	primitives.test.tsx	tokens.css
+app/src/ui	ui.test.tsx	useResize.ts
+app/src/ui/code	CodeView.test.tsx	CodeView.tsx	languages.ts	phrases.ts	theme.ts
+crates/activity	Cargo.toml
+crates/activity/src	dto.rs	export.rs	fixture.rs	ingest_tests.rs	lib.rs	rules.rs	service.rs	service_tests.rs
+crates/activity/src	shutdown_tests.rs	store.rs	store_tests.rs	writer.rs
+crates/activity/src/model	attribution.rs	event.rs	idle.rs	mod.rs	privacy.rs	sessionizer.rs
+crates/agents	Cargo.toml
+crates/agents/assets	opencode-plugin.ts	pi-extension.ts
+crates/agents/src	action_cleanup.rs	action_review_tests.rs	actions.rs	agent_test_tests.rs	antigravity.rs	antigravity_box_tests.rs	antigravity_cleanup_tests.rs	antigravity_folder_tests.rs
+crates/agents/src	antigravity_hook_tests.rs	antigravity_service.rs	antigravity_service_tests.rs	antigravity_session_tests.rs	antigravity_tests.rs	approval_wait_tests.rs	approvals.rs	approvals_tests.rs
+crates/agents/src	artifacts.rs	base_ref_tests.rs	bounded.rs	branch_name_tests.rs	claude_recovery.rs	claude_recovery_tests.rs	cleanup.rs	cleanup_left_tests.rs
+crates/agents/src	cleanup_safety.rs	close_review_tests.rs	closed_review.rs	codex_correlation_tests.rs	command_path.rs	command_path_tests.rs	copy_error.rs	correlation_tests.rs
+crates/agents/src	create.rs	discard_cas_tests.rs	discard_persistence_tests.rs	discard_probe.rs	discard_scan_tests.rs	discard_snapshot.rs	discard_snapshot_tests.rs	events.rs
+crates/agents/src	family_patterns.rs	first_instruction.rs	first_instruction_enter_tests.rs	first_instruction_tests.rs	first_instruction_watch_tests.rs	hidden_index_tests.rs	hook_launch_tests.rs	hook_limits_tests.rs
+crates/agents/src	hooks.rs	inline_discard_tests.rs	lib.rs	lifecycle.rs	limits.rs	listing.rs	lookup_lock_tests.rs	manual_cleanup_tests.rs
+crates/agents/src	merge_retry_tests.rs	metrics.rs	model.rs	model_tests.rs	pi_service_tests.rs	plan.rs	plugin_event.rs	plugin_launch_tests.rs
+crates/agents/src	plugin_service_tests.rs	pr_title_tests.rs	prepare.rs	prepare_binding_tests.rs	prepare_reconcile_tests.rs	profile.rs	prompt_arg.rs	prompt_arg_tests.rs
+crates/agents/src	queries.rs	ready.rs	ready_tests.rs	rebase_review_tests.rs	resource_checkout_fixture.rs	resource_tests.rs	resources.rs	resources_tests.rs
+crates/agents/src	resume.rs	resume_discovery_tests.rs	resume_prompt_arg_tests.rs	resume_ready_tests.rs	resume_review_tests.rs	resume_rollback_tests.rs	run_worktree.rs	run_worktree_tests.rs
+crates/agents/src	send.rs	send_antigravity_pane_tests.rs	send_codex_redraw_tests.rs	send_idle_pane_tests.rs	send_tests.rs	service.rs	service_tests.rs	squash_cleanup_tests.rs
+crates/agents/src	squash_message_tests.rs	start.rs	start_antigravity_tests.rs	start_pi_tests.rs	start_prompt_tests.rs	state.rs	store.rs	teardown_harness.rs
+crates/agents/src	teardown_preflight_tests.rs	teardown_submodule_tests.rs	teardown_undo_tests.rs	token_refresh_path_tests.rs	token_refresh_tests.rs	tool_lifecycle.rs	tool_recovery_tests.rs	tracker.rs
+crates/agents/src	tracker_poll.rs	tracker_poll_tests.rs	tracker_tests.rs	usage.rs	usage_antigravity.rs	usage_antigravity_tests.rs	usage_pi.rs	usage_pi_tests.rs
+crates/agents/src	usage_plugins.rs	usage_tests.rs	watch.rs	watch_antigravity_tests.rs	watch_dialog_tests.rs	watch_family_tests.rs	watch_fixture.rs	watch_form_tests.rs
+crates/agents/src	watch_prompt_tests.rs	watch_tests.rs
+crates/agents/src/actions	test.rs
+crates/agents/src/discard_snapshot	confirmation.rs
+crates/agents/src/prepare	resources.rs
+crates/agents/tests/fixtures/antigravity-1.5.17	README.md	approval-six-options.txt	approval.txt	draft.txt	hook-post-invocation.json	hook-pre-invocation.json	hook-pre-tool-use.json	hook-session-start.json
+crates/agents/tests/fixtures/antigravity-1.5.17	hook-stop.json	idle-after-approve.txt	idle-after-clearing-draft.txt	idle-after-decline.txt	idle-after-panel.txt	idle-after-trust.txt	idle-after-user-turn.txt	idle-default-statusline.txt
+crates/agents/tests/fixtures/antigravity-1.5.17	idle-interrupted.txt	idle-resumed.txt	idle.txt	login.txt	pasted-chars.txt	pasted-lines.txt	queued.txt	selection-hooks.txt
+crates/agents/tests/fixtures/antigravity-1.5.17	selection-model.txt	shell-mode-draft.txt	shell-mode.txt	slash-draft.txt	slash-menu.txt	transcript_full.jsonl	trust-default-statusline.txt	trust.txt
+crates/agents/tests/fixtures/antigravity-1.5.17	working-statusline.txt	working-tip.txt	working.txt
+crates/agents/tests/fixtures/antigravity-1.5.29	login.txt
+crates/agents/tests/fixtures/claude-2.1.308	shell-mode.txt	trust.txt	working.txt
+crates/agents/tests/fixtures/codex-0.164.0	hooks-review.txt	trust.txt	working.txt
+crates/agents/tests/fixtures/codex-0.166.0	approval-additional-permissions.txt	approval-cross-thread.txt	approval-exec-prefix.txt	approval-exec.txt	approval-mcp-form.txt	approval-mcp-message.txt	approval-mcp-tool.txt	approval-mcp.txt
+crates/agents/tests/fixtures/codex-0.166.0	approval-network.txt	approval-patch.txt	approval-permissions.txt	approval-question-confirm.txt	approval-question.txt	approval-url.txt	approval-user-verification.txt	approval-write-stdin.txt
+crates/agents/tests/fixtures/codex-0.166.0	decision-daybreak.txt	decision-misalignment-review.txt	decision-misalignment.txt	decision-plan.txt	decision-rate-limit.txt	decision-safety-confirm.txt	decision-safety-retry.txt	dialog-archive-session.txt
+crates/agents/tests/fixtures/codex-0.166.0	dialog-delete-session.txt	dialog-delete-worktree.txt	dialog-enable-feature.txt	dialog-full-access.txt	dialog-precaution-review.txt	dialog-remove-marketplace.txt	dialog-replace-goal.txt	dialog-restart-server.txt
+crates/agents/tests/fixtures/codex-0.166.0	dialog-resume-goal-200x50.txt	dialog-resume-goal.txt	dialog-retry.txt	dialog-task-action.txt	dialog-update-daemon.txt	dialog-upload-logs.txt	dialog-usage-reset.txt	feedback-note.txt
+crates/agents/tests/fixtures/codex-0.166.0	form-command-center.txt	form-custom-prompt.txt	form-experimental-features.txt	form-history-search.txt	form-hooks.txt	form-keymap-capture.txt	form-keymap.txt	form-memories.txt
+crates/agents/tests/fixtures/codex-0.166.0	form-mention.txt	form-plugin-detail.txt	form-plugins.txt	form-question.txt	form-reasoning.txt	form-settings.txt	form-shell-mode.txt	form-side-thread-status-line.txt
+crates/agents/tests/fixtures/codex-0.166.0	form-side-thread.txt	form-skills.txt	form-status-line.txt	form-subagent-thread.txt	form-usage-report.txt	form-warnings.txt	fullscreen-history.txt	overlay-keypress-inspector.txt
+crates/agents/tests/fixtures/codex-0.166.0	overlay-patch.txt	overlay-transcript-browsing.txt	signin-api-key.txt	signin-gov-cloud.txt	startup-cwd.txt	startup-daemon.txt	startup-import.txt	startup-model.txt
+crates/agents/tests/fixtures/codex-0.166.0	startup-resume.txt	startup-unarchive.txt	startup-update.txt	trust-existing-task.txt	trust-restricted.txt
+crates/agents/tests/fixtures/codex-0.167.0	resume-ready.txt
+crates/agents/tests/fixtures/codex-0.172.0	feedback-list.txt
+crates/agents/tests/fixtures/codex-0.177.3	editor-narrow.txt	editor.txt	mention.txt	shell.txt	slash.txt
+crates/agents/tests/fixtures/opencode-1.19.3	events.jsonl	export.json	shell-mode.txt
+crates/agents/tests/fixtures/pi-1.3.0	after-trust-l1.txt	after-trust-l2.txt	after-trust-l3.txt	events.jsonl	session.jsonl	trust.txt
+crates/agents/tests/fixtures	plugin-report-emoji-cut.json
+crates/api	Cargo.toml
+crates/api/src	auth.rs	cookies.rs	error.rs	events.rs	lib.rs	model.rs	oauth_loopback.rs	redact.rs
+crates/api/src	response_export.rs	service.rs	store.rs	template.rs	template_tests.rs	tls.rs	validate.rs
+crates/api/src/collections	export.rs	files.rs	mod.rs	model.rs	reviews.rs	storage_guard.rs	watch.rs
+crates/api/src/grpc	call.rs	codec.rs	connect.rs	describe.rs	metadata.rs	mod.rs
+crates/api/src/history	files.rs	index.rs	mod.rs	proof.rs	sanitize.rs
+crates/api/src/http	body.rs	build.rs	mod.rs	redirect.rs	stream.rs
+crates/api/src/mcp	http.rs	mod.rs	oauth.rs	profile.rs	session.rs	stdio.rs
+crates/api/src/realtime	buffer.rs	mod.rs	sse.rs	sse_parse.rs	ws.rs
+crates/api/src/redact	credentials.rs	seeds.rs
+crates/api/src/response_export	format.rs	receipts.rs
+crates/api/tests/collection_fixture	mod.rs
+crates/api/tests	collection_raw_storage.rs	collections.rs	collections_watch.rs	grpc.rs	grpc_credentials.rs	grpc_limits.rs	history.rs	http_auth.rs
+crates/api/tests	http_body.rs	http_capture.rs	http_credential_early_history.rs	http_credentials.rs	http_graphql.rs	http_logs.rs	http_redirect.rs	http_send.rs
+crates/api/tests	http_tls.rs	mcp_credentials.rs	mcp_http.rs	mcp_http_guards.rs	mcp_stdio.rs	mcp_stdio_guards.rs	realtime.rs	realtime_credentials.rs
+crates/api/tests	realtime_limits.rs	realtime_logs.rs	realtime_sse.rs	response_export.rs
+crates/api/tests/fixtures	raw-storage-token-cases.json	review-contract.json
+crates/api/tests/support	api.rs	grpc.rs	lines.rs	mcp.rs	mod.rs	realtime.rs	tls.rs
+crates/cli	Cargo.toml
+crates/cli/src	agent_event.rs	bridge.rs	client.rs	doctor.rs	exec.rs	exec_attempt.rs	gateway.rs	lib.rs
+crates/cli/src	main.rs	mcp.rs	note.rs	project.rs	run_exited.rs	secrets.rs	setup.rs	windows_exec.rs
+crates/cli/src	windows_exec_probe_tests.rs	windows_exec_ready_tests.rs
+crates/cli/src/client	queue.rs	stream.rs
+crates/cli/src/exec	secrets.rs
+crates/cli/src/mcp	input.rs	notes.rs	protocol.rs	runs.rs	tools.rs
+crates/cli/src/setup	journal.rs	restart_tests.rs	safety_tests.rs	uninstall.rs
+crates/cli/src/setup/uninstall	owned.rs
+crates/cli/tests	activity.rs	agent_event.rs	agent_event_launch.rs	agent_lifecycle_regressions.rs	agent_scope.rs	agents.rs	agents_actions.rs	agents_actions_safety.rs
+crates/cli/tests	agents_antigravity.rs	agents_cleanup.rs	agents_codex.rs	agents_metrics.rs	agents_opencode.rs	agents_pane_prompt.rs	agents_pi.rs	agents_review_regressions.rs
+crates/cli/tests	agents_watch.rs	api_mcp.rs	api_realtime.rs	api_send.rs	bridge_gateway.rs	bridge_stdio.rs	daemon.rs	docs_config_examples.rs
+crates/cli/tests	doctor_environment.rs	doctor_version.rs	documents.rs	lsp.rs	mcp.rs	mcp_notes.rs	mcp_runs.rs	notes.rs
+crates/cli/tests	observe.rs	problems.rs	project_cli.rs	project_ownership_regressions.rs	projects_clone_auth.rs	projects_clone_filters.rs	projects_clone_hooks.rs	projects_clone_review.rs
+crates/cli/tests	projects_launch.rs	projects_launch_antigravity.rs	projects_launch_runtime.rs	projects_trust.rs	refresh_env.rs	run_logs.rs	runtime_agent_test.rs	runtime_attempt_race.rs
+crates/cli/tests	runtime_containers.rs	runtime_definitions.rs	runtime_detect.rs	runtime_lifecycle.rs	runtime_path_identity.rs	runtime_readiness.rs	runtime_recovery.rs	runtime_schedules.rs
+crates/cli/tests	runtime_secrets.rs	runtime_shutdown.rs	runtime_wrapper.rs	search.rs	secrets_rpc.rs	setup_accept.rs	setup_uninstall.rs	source_files.rs
+crates/cli/tests	source_git.rs	streams.rs	survival.rs	terminal_attach.rs	terminal_latency.rs	terminal_sessions.rs
+crates/cli/tests/daemon_cases	channels.rs	client.rs	socket.rs
+crates/cli/tests/mcp_cases	paging.rs	server.rs	support.rs
+crates/cli/tests/project_trust_cases	cleanup.rs	snapshot.rs
+crates/cli/tests/runtime_lifecycle_cases	dependencies.rs
+crates/cli/tests/runtime_wrapper_cases	background.rs	problems.rs	redaction.rs
+crates/cli/tests/support	agents.rs	mod.rs	runtime.rs	runtime_windows_wrapper.rs
+crates/core	Cargo.toml
+crates/core/src	config.rs	db.rs	hub.rs	index_db.rs	input.rs	lib.rs	log.rs	notify.rs
+crates/core/src	paths.rs	project_root.rs	run_log.rs	sql_enum.rs	systemd.rs
+crates/core/src/config	lenient.rs	lenient_tests.rs
+crates/core/src/db	tests.rs
+crates/core/tests	index_db.rs	panic_hook.rs
+crates/daemon	Cargo.toml
+crates/daemon/src	agent_test.rs	debug.rs	dedupe.rs	env_file.rs	exe.rs	hostname.rs	knowledge.rs	knowledge_routes.rs
+crates/daemon/src	launch.rs	lib.rs	locations.rs	logs.rs	lsp.rs	observe.rs	outbox.rs	problems.rs
+crates/daemon/src	response_note.rs	response_note_tests.rs	routes.rs	secret_routes.rs	server.rs	socket.rs	source_deps.rs	source_deps_tests.rs
+crates/daemon/src	source_external.rs	source_git.rs	source_routes.rs	startup.rs	state.rs	streams.rs	summary.rs	summary_tests.rs
+crates/daemon/src	support_bundle.rs	support_bundle_tests.rs	system.rs	tools_routes.rs	trust.rs	windows_broker.rs	windows_observation.rs	windows_observation_tests.rs
+crates/daemon/src	windows_observe.rs	windows_observe_tests.rs	windows_routes.rs
+crates/daemon/src/doctor	agent_cli.rs	agent_cli_tests.rs	environment.rs	environment_tests.rs	gh_tests.rs	mod.rs	os.rs	runner.rs
+crates/daemon/src/doctor/fixtures	gh-auth-status-old.txt
+crates/daemon/src/server	tests.rs
+crates/daemon/src/windows_broker	probes.rs
+crates/deps	Cargo.toml
+crates/deps/src	input.rs	lib.rs	locks.rs	model.rs	osv.rs	rpc.rs	service.rs
+crates/deps/src/locks	cargo.rs	go.rs	node.rs	pnpm.rs	python.rs	yarn.rs
+crates/deps/tests	declarations.rs	lock_limits.rs	locks.rs	network_tls.rs	osv.rs	service.rs
+crates/deps/tests/fixtures	Cargo.lock	go.sum	npm.json	pnpm.yaml	poetry.lock	uv.lock	yarn.lock
+crates/documents	Cargo.toml
+crates/documents/src	capture.rs	capture_budget.rs	capture_io.rs	capture_io_tests.rs	capture_tests.rs	code_authority.rs	commits.rs	entries.rs
+crates/documents/src	entry_model.rs	entry_tests.rs	files.rs	files_tests.rs	fixture.rs	journal.rs	journal_tests.rs	lease.rs
+crates/documents/src	lease_tests.rs	ledger.rs	lib.rs	model.rs	policy_scope.rs	rename.rs	rename_tests.rs	scope.rs
+crates/documents/src	service.rs	service_tests.rs	startup.rs	sweep_tests.rs	sys.rs	sys_tests.rs	watch.rs
+crates/git	Cargo.toml
+crates/git/src	blame.rs	branches.rs	cleanup.rs	conflict_disk.rs	conflict_model.rs	conflicts.rs	diff.rs	hunks.rs
+crates/git/src	implicit_checkout.rs	lib.rs	model.rs	mutate.rs	pull_request.rs	remote.rs	rpc.rs	run.rs
+crates/git/src	run_tests.rs	safety.rs	service.rs	source_queries.rs	squash_index.rs	stash.rs	status.rs	undo.rs
+crates/git/src	watch.rs
+crates/git/src/run	stream.rs
+crates/git/tests	branch_cleanup.rs	mutate.rs	normal_merge_rejected.rs	pr_reconcile.rs	query.rs	rename_patches.rs	source_conflict_modes.rs	source_conflicts.rs
+crates/git/tests	source_hunks.rs	source_operations.rs	source_queries.rs	source_remote.rs	source_safety.rs	source_watch.rs	squash_index.rs	squash_rejected.rs
+crates/git/tests	undo.rs
+crates/git/tests/source_conflicts	edge_cases.rs
+crates/git/tests/source_support	mod.rs
+crates/git/tests/support	mutate_safety.rs
+crates/lsp	Cargo.toml
+crates/lsp/examples	fake_lsp.rs
+crates/lsp/src	actor.rs	adapters.rs	capture.rs	diagnostics.rs	framing.rs	lib.rs	model.rs	process.rs
+crates/lsp/src	relay.rs	relay_documents.rs	servers.rs	service.rs	supervisor.rs	uri.rs	usage.rs	wire.rs
+crates/lsp/src	workspace.rs
+crates/lsp/src/relay	diagnostics.rs	freshness_tests.rs	tests.rs	version_tests.rs	workspace.rs
+crates/lsp/src/workspace	tests.rs
+crates/lsp/tests	capture.rs	service.rs
+crates/lsp/tests/support	mod.rs
+crates/mux	Cargo.toml
+crates/mux/src	lib.rs
+crates/notes	Cargo.toml
+crates/notes/src	attachments.rs	code_spans.rs	daily.rs	daily_guard_tests.rs	daily_ops.rs	daily_tests.rs	fixture.rs	frontmatter.rs
+crates/notes/src	index.rs	index_tests.rs	lib.rs	links.rs	model.rs	ops.rs	rename.rs	rename_edits.rs
+crates/notes/src	rename_guard_tests.rs	rename_journal.rs	rename_resume.rs	rename_tests.rs	render.rs	render_tests.rs	response_append.rs	response_append_dirty_tests.rs
+crates/notes/src	response_append_recovery_tests.rs	response_append_tests.rs	response_journal.rs	response_model.rs	scope_tests.rs	service.rs	settings.rs	sink_tests.rs
+crates/notes/src	templates.rs	tree.rs	updates.rs	vault.rs	vault_tests.rs
+crates/observe	Cargo.toml
+crates/observe/src	container.rs	container_tests.rs	docker_ports.rs	host.rs	host_model.rs	host_service.rs	lib.rs	logs.rs
+crates/observe/src	logs_tests.rs	model.rs	ports.rs	ports_tests.rs	problem_ingest.rs	problem_ingest_tests.rs	problem_lsp.rs	problem_model.rs
+crates/observe/src	problem_store.rs	problems.rs	problems_tests.rs	processes.rs	processes_tests.rs	search.rs	service.rs	sources.rs
+crates/observe/src	stream_tests.rs	system.rs	system_tests.rs	unit_model.rs	unit_scan_tests.rs	unit_timer_tests.rs	units.rs	units_tests.rs
+crates/observe/src/fixtures	container-logs.py
+crates/projects	Cargo.toml
+crates/projects/src	actions.rs	clone_target.rs	cloning.rs	config.rs	copy_target.rs	external_editor.rs	file_model.rs	files.rs
+crates/projects/src	files_tests.rs	lib.rs	model.rs	preview.rs	prompts.rs	run_config.rs	run_edit.rs	run_ownership_tests.rs
+crates/projects/src	store.rs	tests.rs	trust.rs	trust_tests.rs
+crates/projects/src/config	copy.rs	tests.rs
+crates/projects/src/run_edit	tests.rs
+crates/protocol	Cargo.toml
+crates/protocol/fixtures	envelopes.json
+crates/protocol/src	channel.rs	debug.rs	error.rs	frame.rs	lib.rs	message.rs	method.rs	router.rs
+crates/protocol/src	secrets.rs	stream.rs	system.rs	windows.rs
+crates/protocol/src/stream	tests.rs
+crates/protocol/src/windows	bootstrap.ps1	holder.ps1	holder_liveness_tests.rs	holder_tests.rs	native.ps1	observation.rs	probe.ps1	tests.rs
+crates/runtime	Cargo.toml
+crates/runtime/fixtures/detect/bun	bun.lock	package.json
+crates/runtime/fixtures/detect/cargo	Cargo.toml
+crates/runtime/fixtures/detect/compose-legacy	docker-compose.yml
+crates/runtime/fixtures/detect/compose	compose.yaml
+crates/runtime/fixtures/detect/just	justfile
+crates/runtime/fixtures/detect/make	Makefile
+crates/runtime/fixtures/detect/npm	package-lock.json	package.json
+crates/runtime/fixtures/detect/pnpm	package.json	pnpm-lock.yaml
+crates/runtime/fixtures/detect/yarn	package.json	yarn.lock
+crates/runtime/src	agent_test.rs	agent_test_tests.rs	container_model.rs	containers.rs	containers_tests.rs	cron.rs	cron_tests.rs	defs.rs
+crates/runtime/src	defs_tests.rs	dependency.rs	dependency_tests.rs	detect.rs	detect_tests.rs	execution.rs	exit_record.rs	graph.rs
+crates/runtime/src	graph_tests.rs	launch.rs	launch_tests.rs	lib.rs	log_observation.rs	logfile.rs	logfile_tests.rs	model.rs
+crates/runtime/src	reconcile.rs	run_model.rs	run_store.rs	run_ui_tests.rs	schedule_model.rs	schedule_service.rs	schedule_store.rs	scheduler.rs
+crates/runtime/src	scheduler_retry_tests.rs	scheduler_tests.rs	secret_input.rs	service.rs	service_tests.rs	store.rs	undefine_tests.rs	unit_lookup.rs
+crates/runtime/src	unit_lookup_tests.rs	watch.rs	windows.rs	windows_copy.rs	windows_copy_identity_tests.rs	windows_copy_lifecycle_cadence_tests.rs	windows_copy_lifecycle_holder_tests.rs	windows_copy_lifecycle_isolation_tests.rs
+crates/runtime/src	windows_copy_lifecycle_receipt_tests.rs	windows_copy_lifecycle_tests.rs	windows_copy_service.rs	windows_copy_store.rs	windows_copy_store_tests.rs	windows_copy_test_support.rs	windows_observation.rs	windows_probe_cadence.rs
+crates/runtime/src	windows_ready.rs	windows_ready_tests.rs	windows_tests.rs
+crates/runtime/src/execution	records.rs
+crates/runtime/src/service_tests	watch_startup.rs
+crates/runtime/src/windows_observation	reconcile.rs	tests.rs
+crates/search	Cargo.toml
+crates/search/src	code.rs	code_tests.rs	files.rs	files_tests.rs	fixture.rs	fts.rs	fts_tests.rs	lib.rs
+crates/search/src	matcher.rs	model.rs	saved.rs	service.rs	service_tests.rs	settings.rs	snippet.rs
+crates/secrets	Cargo.toml
+crates/secrets/src	crypto.rs	crypto_tests.rs	initialization_tests.rs	keystore.rs	keystore_tests.rs	lib.rs	model.rs	redact.rs
+crates/secrets/src	service.rs	store.rs	store_tests.rs
+crates/terminal	Cargo.toml
+crates/terminal/assets	tmux.conf
+crates/terminal/src	attach.rs	attach_gate.rs	attach_history.rs	lib.rs	limits.rs	listing.rs	model.rs	service.rs
+crates/terminal/src	store.rs	tmux.rs	tmux_tests.rs
+crates/terminal/tests	attach.rs	attach_close_continuity.rs	attach_continuity.rs	attach_resize_cancellation.rs	attach_resize_continuity.rs	channel_activation.rs	command_limits.rs	create_failure.rs
+crates/terminal/tests	service.rs	title_limits.rs	tmux.rs
+crates/terminal/tests/support	mod.rs
+crates/test-support	Cargo.toml
+crates/test-support/src	executable.rs	lib.rs	tmux.rs
+crates/tools	Cargo.toml
+crates/tools/src/doctor	agent_tools.rs	checks.rs	checks_tests.rs	extended.rs	extension_tests.rs	mod.rs	probe.rs	wsl.rs
+crates/tools/src	error.rs	install.rs	install_tests.rs	lib.rs	support.rs
+crates/tools/src/support	archive.rs	files.rs	paths.rs	redact.rs	summary.rs
+crates/tools/tests	support_bundle.rs
+crates/tools/tests/support_bundle	paths.rs
+crates/webhooks	Cargo.toml
+crates/webhooks/src	address.rs	error.rs	history.rs	history_tests.rs	lib.rs	listener.rs	matcher.rs	model.rs
+crates/webhooks/src	rules.rs	rules_tests.rs	sequence.rs	service.rs	store.rs
+crates/webhooks/tests	listener.rs
+crates/win	Cargo.toml
+crates/win/src	activity.rs	activity_buffer.rs	activity_tests.rs	dpapi.rs	lib.rs	sysbin.rs	taskbar.rs	toast.rs
+docs/adr	0001-four-products.md	0002-suite-installation.md	0003-session-guard.md	0004-native-owned-authority.md	0005-bounded-io.md	0006-filesystem-safety.md	0007-data-namespaces.md	0008-secrets.md
+docs/adr	0009-suite-connection.md	0010-release-contract.md	0011-verification-policy.md	0012-operation-log.md	0013-drop-v07-migration.md	0014-typed-ipc.md	0015-devbox-agent.md	0016-personal-security-scope.md
+docs/adr	0017-rebuild-single-app-wsl-daemon.md	0018-v1-release-gate-and-scope.md	README.md
+docs	config.md	guide.md	history.md	ui-terms.md
+docs/superpowers/plans/2026-10-08-devbox-v1	01-design.md	PROGRESS.md
+scripts	banned-words.sh	build-linux.sh	check-inner.sh	check.sh	ci-scope.sh	dev-session.py	dev.sh	dogfood.py
+scripts	dogfood.sh	e2e.sh	loc.sh	package-linux.sh	release.py	sweep.sh	verify-entry.sh	verify-resources.py
+scripts	win-build.ps1	win-dev.ps1	win-package.ps1	win-sync.ps1
+scripts/tests	test_dev_session.py	test_dogfood.py	test_release.py	test_scaffold.py	test_verification.py	windows-orchestration.ps1
+xtask	Cargo.toml	loc.py
+xtask/notices/linked/Microsoft.Web.WebView2-1.0.3800.47	LICENSE.txt
+xtask/notices/linked/musl-1.2.5	COPYRIGHT
+xtask/notices/linked/nsis-3.11	COPYING	Modern-UI-2-License.txt	NSISdl-License.txt
+xtask/notices/linked/nsis_tauri_utils-0.5.3	LICENSE_APACHE-2.0	LICENSE_MIT
+xtask/notices/linked/rust-std-1.98.1	COPYRIGHT-library-in-tree.txt
+xtask/notices/linked/rust-std-1.98.1/addr2line-0.25.1	LICENSE-APACHE	LICENSE-MIT
+xtask/notices/linked/rust-std-1.98.1/adler2-2.0.1	LICENSE-0BSD	LICENSE-APACHE	LICENSE-MIT
+xtask/notices/linked/rust-std-1.98.1/cfg-if-1.0.4	LICENSE-APACHE	LICENSE-MIT
+xtask/notices/linked/rust-std-1.98.1/compiler_builtins-0.1.160	LICENSE.txt
+xtask/notices/linked/rust-std-1.98.1/compiler_builtins-0.1.160/libm	LICENSE.txt
+xtask/notices/linked/rust-std-1.98.1/gimli-0.32.3	LICENSE-APACHE	LICENSE-MIT
+xtask/notices/linked/rust-std-1.98.1/hashbrown-0.17.1	LICENSE-APACHE	LICENSE-MIT
+xtask/notices/linked/rust-std-1.98.1/libc-0.2.185	LICENSE-APACHE	LICENSE-MIT
+xtask/notices/linked/rust-std-1.98.1/licenses	Apache-2.0.txt	BSD-2-Clause.txt	MIT.txt	Unicode-3.0.txt
+xtask/notices/linked/rust-std-1.98.1/memchr-2.7.6	LICENSE-MIT	UNLICENSE
+xtask/notices/linked/rust-std-1.98.1/miniz_oxide-0.8.9	LICENSE	LICENSE-APACHE.md	LICENSE-MIT.md	LICENSE-ZLIB.md
+xtask/notices/linked/rust-std-1.98.1/object-0.37.3	LICENSE-APACHE	LICENSE-MIT
+xtask/notices/linked/rust-std-1.98.1/rustc-demangle-0.1.27	LICENSE-APACHE	LICENSE-MIT
+xtask/src	main.rs	notices.rs	ts.rs
+xtask/src/notices	bundled.rs	fingerprint.rs	fixture.rs	license_files.rs	linked.rs	sources.rs
+xtask/src/notices/linked	tests.rs
+xtask/tests/fixtures/notices	cargo-metadata.json	pnpm-licenses.json
+xtask/tests	installer_notices.rs	test_loc.py

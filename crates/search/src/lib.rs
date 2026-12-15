@@ -42,6 +42,8 @@ pub(crate) type R<T> = Result<T, devbox_protocol::Fail<SearchError>>;
 #[cfg(test)]
 mod code_tests;
 #[cfg(test)]
+mod file_quality_tests;
+#[cfg(test)]
 mod files_tests;
 #[cfg(test)]
 mod fixture;

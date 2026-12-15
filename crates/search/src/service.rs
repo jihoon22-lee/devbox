@@ -444,17 +444,12 @@ impl SearchService {
         chunks: &Chunks,
         last: bool,
     ) -> bool {
-        let mut candidates: Vec<(String, String)> = if self.s.notes_enabled {
-            match self.s.notes.paths().await {
-                Ok(paths) => paths
-                    .into_iter()
-                    .map(|path| ("vault".to_string(), path))
-                    .collect(),
-                Err(_) => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        };
+        let mut listings = Vec::new();
+        if self.s.notes_enabled
+            && let Ok(paths) = self.s.notes.paths().await
+        {
+            listings.push((String::from("vault"), Arc::new(paths)));
+        }
         let mut truncated = false;
         for root in &p.roots {
             // Each listing may run `git` for up to its timeout; a closed stream stops here.
@@ -468,7 +463,7 @@ impl SearchService {
                 .await;
             truncated |= listing.truncated;
             let id = format!("project:{}", root.id);
-            candidates.extend(listing.names.iter().map(|n| (id.clone(), n.clone())));
+            listings.push((id, listing.names));
         }
         // Scoring 100,000 names takes a while: off the async threads, and cancellable.
         let (text, matcher, cancel) = (
@@ -478,6 +473,9 @@ impl SearchService {
         );
         let (case_sensitive, limit) = (p.case_sensitive, p.limit);
         let ranked = tokio::task::spawn_blocking(move || {
+            let candidates = listings.iter().flat_map(|(root, names)| {
+                names.iter().map(move |path| (root.as_str(), path.as_str()))
+            });
             let ranked = crate::files::rank(
                 &text,
                 matcher.as_ref(),

@@ -38,15 +38,109 @@ fn fuzzy_score_prefers_substrings_and_word_starts() {
 }
 
 #[test]
+fn fuzzy_score_only_prefers_word_starts_that_allow_the_remaining_query() {
+    let ranges = |query: &str, path: &str| score(query, path, false).map(|x| x.1);
+    assert_eq!(ranges("ame", "README.md"), Some(vec![(2, 3), (4, 6)]));
+    assert_eq!(ranges(" a M e ", "🚀README.md"), Some(vec![(4, 5), (6, 8)]));
+    assert_eq!(
+        ranges("가나다", "😀가_나_다.나"),
+        Some(vec![(2, 3), (4, 5), (6, 7)])
+    );
+    assert_eq!(
+        ranges("abc", "xa_a_B_c.a"),
+        Some(vec![(3, 4), (5, 6), (7, 8)])
+    );
+    assert_eq!(
+        ranges("aaab", "axaxaxb.a"),
+        Some(vec![(0, 1), (2, 3), (4, 5), (6, 7)])
+    );
+    assert_eq!(ranges("aaab", "axa.b"), None);
+    assert_eq!(ranges("  ", "abc"), None);
+    assert_eq!(score("ame", "README.md", true), None);
+}
+
+#[test]
+fn fuzzy_score_agrees_with_an_independent_subsequence_oracle() {
+    let mut wrong = 0;
+    let mut checked = 0;
+    for mut code in 0..4usize.pow(6) {
+        let mut path = String::new();
+        for _ in 0..6 {
+            path.push(['a', 'B', 'b', '_'][code % 4]);
+            code /= 4;
+        }
+        for query in ["aaa", "aab", "aba", "abb", "baa", "bab", "bba", "bbb"] {
+            let mut haystack = path.bytes().map(|b| b.to_ascii_lowercase());
+            let exists = query.bytes().all(|c| haystack.any(|x| x == c));
+            let found = score(query, &path, false);
+            checked += 1;
+            wrong += usize::from(exists != found.is_some());
+            if let Some((_, ranges)) = found {
+                let highlight: String = ranges
+                    .iter()
+                    .map(|&(from, to)| &path[from as usize..to as usize])
+                    .collect();
+                assert_eq!(highlight.to_ascii_lowercase(), query);
+            }
+        }
+    }
+    assert_eq!(wrong, 0, "{wrong} mismatches in {checked} combinations");
+}
+
+#[test]
+fn fuzzy_score_favors_a_filename_prefix_and_a_compact_basename_match() {
+    let value = |q: &str, p: &str| score(q, p, false).expect("valid match").0;
+    assert!(
+        value("search", "app/src/features/editor/SearchPanel.tsx")
+            > value("search", "src/QuickSearch.tsx")
+    );
+    assert!(
+        value("fc", "deep/project/src/features/forms/FormChooser.tsx")
+            > value("fc", "fast/code.rs")
+    );
+    assert!(value("abc", "src/a_b_c.rs") > value("abc", "src/a_verylong_b_other_c.rs"));
+    let (_, hit) = score("rd", "repo/docs/src/ReadData.ts", false).expect("basename");
+    assert_eq!(hit, [(14, 15), (18, 19)]);
+}
+
+#[test]
+fn fuzzy_overlapping_matches_keep_the_best_basename_and_prefer_a_literal_path() {
+    let (_, ranges) = score("aba", "ababa/ABaba.ts", false).expect("overlapping matches");
+    assert_eq!(ranges, [(6, 9)]);
+    assert_eq!(
+        score("aba", "ababa/ABaba.ts", true)
+            .expect("case-sensitive")
+            .1,
+        [(8, 11)]
+    );
+    let (_, ranges) = score("🚀/a", "dir/🚀/app", false).expect("directory match");
+    assert_eq!(ranges, [(4, 8)]);
+    assert!(score("x", &"é".repeat(128), false).is_none());
+}
+
+#[test]
+fn fuzzy_highlight_offsets_survive_non_bmp_letters_and_the_range_limit() {
+    let (_, hit) = score("📁노트", "경로/📁노트.md", false).expect("unicode substring");
+    assert_eq!(hit, [(3, 7)]);
+    let (_, hit) = score("β다", "경로/😀Β_🚀다.txt", false).expect("unicode subsequence");
+    assert_eq!(hit, [(5, 6), (9, 10)]);
+    let (_, hit) = score(&"x".repeat(50), &"x_".repeat(50), true).expect("long subsequence");
+    assert_eq!(hit.len(), crate::snippet::MAX_RANGES);
+    assert_eq!(hit.last(), Some(&(62, 63)));
+}
+
+#[test]
 fn rank_keeps_the_best_within_limit() {
-    let candidates = (0..10)
+    let candidates: Vec<_> = (0..10)
         .map(|i| ("vault".to_string(), format!("x{i}/note.md")))
         .chain([("vault".to_string(), "note.md".to_string())])
         .collect();
     let (hits, truncated) = files::rank(
         "note",
         None,
-        candidates,
+        candidates
+            .iter()
+            .map(|(root, path)| (root.as_str(), path.as_str())),
         false,
         3,
         &tokio_util::sync::CancellationToken::new(),
@@ -222,10 +316,15 @@ fn rank_stops_when_cancelled() {
         .map(|i| ("vault".to_string(), format!("d{}/note{i}.md", i % 97)))
         .collect();
     let cancel = tokio_util::sync::CancellationToken::new();
-    let (hits, _) = files::rank("note", None, candidates.clone(), false, 10, &cancel);
+    let paths = || {
+        candidates
+            .iter()
+            .map(|(root, path)| (root.as_str(), path.as_str()))
+    };
+    let (hits, _) = files::rank("note", None, paths(), false, 10, &cancel);
     assert_eq!(hits.len(), 10, "control");
     cancel.cancel();
-    let (hits, _) = files::rank("note", None, candidates, false, 10, &cancel);
+    let (hits, _) = files::rank("note", None, paths(), false, 10, &cancel);
     assert!(hits.is_empty(), "a cancelled ranking returns nothing");
 }
 
