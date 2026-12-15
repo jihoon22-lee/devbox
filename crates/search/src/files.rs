@@ -261,81 +261,9 @@ impl FileNames {
     }
 }
 
-fn word_start(chars: &[char], i: usize) -> bool {
-    i == 0
-        || !chars[i - 1].is_alphanumeric()
-        || (chars[i - 1].is_lowercase() && chars[i].is_uppercase())
-}
-fn fold(c: char, case_sensitive: bool) -> char {
-    if case_sensitive {
-        c
-    } else {
-        c.to_lowercase().next().unwrap_or(c)
-    }
-}
-/// `[from, to)` character spans → UTF-16 ranges.
-fn utf16_spans(chars: &[char], spans: &[(usize, usize)]) -> Vec<(u32, u32)> {
-    let unit = |i: usize| chars[..i].iter().map(|c| c.len_utf16() as u32).sum::<u32>();
-    spans
-        .iter()
-        .take(MAX_RANGES)
-        .map(|&(a, b)| (unit(a), unit(b)))
-        .collect()
-}
-
-/// Fuzzy score of `query` against `path` (higher is better) and the matched
-/// characters as UTF-16 ranges; `None` when not every query character appears in order.
-/// A substring beats a scattered match; the file name, word starts and short paths add.
-pub fn score(query: &str, path: &str, case_sensitive: bool) -> Option<(i64, Vec<(u32, u32)>)> {
-    let q: Vec<char> = query
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .map(|c| fold(c, case_sensitive))
-        .collect();
-    let chars: Vec<char> = path.chars().collect();
-    let folded: Vec<char> = chars.iter().map(|c| fold(*c, case_sensitive)).collect();
-    if q.is_empty() || q.len() > folded.len() {
-        return None;
-    }
-    let name_at = chars.iter().rposition(|c| *c == '/').map_or(0, |i| i + 1);
-    let penalty = chars.len() as i64;
-    let best = (0..=folded.len() - q.len())
-        .filter(|&i| folded[i..i + q.len()] == q[..])
-        .map(|i| {
-            let bonus = 100 * i64::from(word_start(&chars, i)) + 200 * i64::from(i >= name_at);
-            (1000 + bonus - penalty, i)
-        })
-        .max_by_key(|&(s, i)| (s, std::cmp::Reverse(i)));
-    if let Some((s, i)) = best {
-        return Some((s, utf16_spans(&chars, &[(i, i + q.len())])));
-    }
-    // A word start is useful only if the rest of the query still fits after it.
-    // Match backwards once to bound each forward choice by its last viable index.
-    let mut latest = vec![0; q.len()];
-    let mut before = folded.len();
-    for (index, &c) in q.iter().enumerate().rev() {
-        before = folded[..before]
-            .iter()
-            .rposition(|&candidate| candidate == c)?;
-        latest[index] = before;
-    }
-    let (mut at, mut spans, mut s) = (0usize, Vec::<(usize, usize)>::new(), 0i64);
-    for (c, last) in q.iter().zip(latest) {
-        let next = (at..=last)
-            .find(|&i| folded[i] == *c && word_start(&chars, i))
-            .or_else(|| (at..=last).find(|&i| folded[i] == *c))?;
-        s += 20 * i64::from(word_start(&chars, next)) + 10 * i64::from(next >= name_at);
-        match spans.last_mut() {
-            Some((_, end)) if *end == next => *end += 1,
-            _ => spans.push((next, next + 1)),
-        }
-        at = next + 1;
-    }
-    Some((
-        s - penalty - 5 * spans.len() as i64,
-        utf16_spans(&chars, &spans),
-    ))
-}
+#[path = "file_score.rs"]
+mod scoring;
+pub use scoring::score;
 
 /// The best `limit` of `candidates` (`(root, path)`), by regex match when
 /// `matcher` is given (shorter paths first), else by [`score`].
@@ -347,6 +275,7 @@ pub(crate) fn rank(
     limit: usize,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> (Vec<SearchHit>, bool) {
+    let mut scorer = scoring::FileScorer::new(query, case_sensitive);
     let mut scored: Vec<(i64, SearchHit)> = candidates
         .into_iter()
         .enumerate()
@@ -360,7 +289,7 @@ pub(crate) fn rank(
                     let ranges = found.iter().map(|r| (unit(r.start), unit(r.end))).collect();
                     (-(path.len() as i64) - first.start as i64, ranges)
                 }
-                None => score(query, &path, case_sensitive)?,
+                None => scorer.score(&path)?,
             };
             Some((
                 s,

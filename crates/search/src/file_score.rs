@@ -1,0 +1,182 @@
+use crate::snippet::MAX_RANGES;
+
+// A nearby word boundary is more informative than a convenient letter in a
+// different component. Bound the lookahead to keep matching linear.
+const WORD_LOOKAHEAD: usize = 8;
+
+fn fold(c: char, case_sensitive: bool) -> char {
+    if case_sensitive {
+        c
+    } else if c.is_ascii() {
+        c.to_ascii_lowercase()
+    } else {
+        c.to_lowercase().next().unwrap_or(c)
+    }
+}
+
+fn word_start<T: Copy + Into<char>>(path: &[T], i: usize) -> bool {
+    if i == 0 {
+        return true;
+    }
+    let prev = path[i - 1].into();
+    !prev.is_alphanumeric() || (prev.is_lowercase() && path[i].into().is_uppercase())
+}
+
+/// Walk matched and unmatched spans once, including astral characters.
+fn utf16(path: &str, spans: &mut [(u32, u32)]) {
+    let mut chars = path.chars();
+    let (mut previous, mut units) = (0, 0);
+    for (from, to) in spans {
+        for boundary in [from, to] {
+            units += chars
+                .by_ref()
+                .take((*boundary - previous) as usize)
+                .map(|c| c.len_utf16() as u32)
+                .sum::<u32>();
+            previous = *boundary;
+            *boundary = units;
+        }
+    }
+}
+
+/// Query and scratch space are shared by all candidates in a single ranking.
+pub(crate) struct FileScorer {
+    query: Vec<char>,
+    prefix: Vec<usize>,
+    latest: Vec<usize>,
+    sensitive: bool,
+}
+
+impl FileScorer {
+    pub(crate) fn new(text: &str, sensitive: bool) -> Self {
+        let query: Vec<_> = text
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .map(|c| fold(c, sensitive))
+            .collect();
+        // KMP failure links also cover overlapping substring matches.
+        let mut prefix = vec![0; query.len()];
+        for i in 1..query.len() {
+            let mut j = prefix[i - 1];
+            while j > 0 && query[i] != query[j] {
+                j = prefix[j - 1];
+            }
+            prefix[i] = j + usize::from(query[i] == query[j]);
+        }
+        Self {
+            query,
+            prefix,
+            latest: Vec::new(),
+            sensitive,
+        }
+    }
+
+    pub(crate) fn score(&mut self, path: &str) -> Option<(i64, Vec<(u32, u32)>)> {
+        if self.query.is_empty() || self.query.len() > path.len() {
+            return None;
+        }
+        if path.is_ascii() {
+            return self.match_path(path.as_bytes());
+        }
+        let chars: Vec<_> = path.chars().collect();
+        let (score, mut ranges) = self.match_path(&chars)?;
+        utf16(path, &mut ranges);
+        Some((score, ranges))
+    }
+
+    fn match_path<T: Copy + Into<char>>(&mut self, path: &[T]) -> Option<(i64, Vec<(u32, u32)>)> {
+        let q = &self.query;
+        if q.len() > path.len() {
+            return None;
+        }
+        let name = path
+            .iter()
+            .rposition(|&c| c.into() == '/')
+            .map_or(0, |i| i + 1);
+        let penalty = path.len() as i64;
+        let folded = |i: usize| fold(path[i].into(), self.sensitive);
+        let mut matched = 0;
+        let mut best = None;
+        for i in 0..path.len() {
+            let c = folded(i);
+            while matched > 0 && c != q[matched] {
+                matched = self.prefix[matched - 1];
+            }
+            if c != q[matched] {
+                continue;
+            }
+            matched += 1;
+            if matched == q.len() {
+                let start = i + 1 - q.len();
+                let bonus = 100 * i64::from(word_start(path, start))
+                    + 200 * i64::from(start >= name)
+                    + 80 * i64::from(start == name);
+                if best.is_none_or(|(prior, _)| bonus > prior) {
+                    best = Some((bonus, start));
+                }
+                if start == name {
+                    break;
+                }
+                matched = self.prefix[matched - 1];
+            }
+        }
+        if let Some((bonus, start)) = best {
+            return Some((
+                1000 + bonus - penalty,
+                vec![(start as u32, (start + q.len()) as u32)],
+            ));
+        }
+
+        // A backwards pass bounds every choice by the last position that
+        // still has a viable suffix. Prefer the basename if it fits there.
+        self.latest.resize(q.len(), 0);
+        let mut before = path.len();
+        for (slot, &c) in self.latest.iter_mut().zip(q).rev() {
+            before = (0..before).rfind(|&i| folded(i) == c)?;
+            *slot = before;
+        }
+        let in_name = self.latest[0] >= name;
+        let mut at = if in_name { name } else { 0 };
+        let mut ranges: Vec<(u32, u32)> = Vec::new();
+        let mut score = 200 * i64::from(in_name);
+        let mut start = 0;
+        for (index, (&c, &last)) in q.iter().zip(&self.latest).enumerate() {
+            let first = (at..=last).find(|&i| folded(i) == c)?;
+            // Keep contiguous fragments. Prefer a nearby word start over an
+            // interior letter, but never scan the same long suffix per letter.
+            let next = if index > 0 && first == at {
+                first
+            } else {
+                (first..=last.min(first + WORD_LOOKAHEAD))
+                    .find(|&i| folded(i) == c && word_start(path, i))
+                    .unwrap_or(first)
+            };
+            if index == 0 {
+                start = next;
+                score += 80 * i64::from(next == name);
+            }
+            score += 20 * i64::from(word_start(path, next)) + 10 * i64::from(next >= name);
+            if index > 0 && at == next {
+                if let Some((_, end)) = ranges.last_mut()
+                    && *end == next as u32
+                {
+                    *end += 1;
+                }
+            } else {
+                score -= 5;
+                if ranges.len() < MAX_RANGES {
+                    ranges.push((next as u32, (next + 1) as u32));
+                }
+            }
+            at = next + 1;
+        }
+        let gaps = at - start - q.len();
+        Some((score.min(900) - penalty - 2 * gaps as i64, ranges))
+    }
+}
+
+/// Higher scores favor substrings, basename prefixes and compact word matches.
+/// The returned half-open ranges count UTF-16 code units.
+pub fn score(query: &str, path: &str, case_sensitive: bool) -> Option<(i64, Vec<(u32, u32)>)> {
+    FileScorer::new(query, case_sensitive).score(path)
+}

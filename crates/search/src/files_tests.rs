@@ -88,6 +88,48 @@ fn fuzzy_score_agrees_with_an_independent_subsequence_oracle() {
 }
 
 #[test]
+fn fuzzy_score_favors_a_filename_prefix_and_a_compact_basename_match() {
+    let value = |q: &str, p: &str| score(q, p, false).expect("valid match").0;
+    assert!(
+        value("search", "app/src/features/editor/SearchPanel.tsx")
+            > value("search", "src/QuickSearch.tsx")
+    );
+    assert!(
+        value("fc", "deep/project/src/features/forms/FormChooser.tsx")
+            > value("fc", "fast/code.rs")
+    );
+    assert!(value("abc", "src/a_b_c.rs") > value("abc", "src/a_verylong_b_other_c.rs"));
+    let (_, hit) = score("rd", "repo/docs/src/ReadData.ts", false).expect("basename");
+    assert_eq!(hit, [(14, 15), (18, 19)]);
+}
+
+#[test]
+fn fuzzy_overlapping_matches_keep_the_best_basename_and_prefer_a_literal_path() {
+    let (_, ranges) = score("aba", "ababa/ABaba.ts", false).expect("overlapping matches");
+    assert_eq!(ranges, [(6, 9)]);
+    assert_eq!(
+        score("aba", "ababa/ABaba.ts", true)
+            .expect("case-sensitive")
+            .1,
+        [(8, 11)]
+    );
+    let (_, ranges) = score("🚀/a", "dir/🚀/app", false).expect("directory match");
+    assert_eq!(ranges, [(4, 8)]);
+    assert!(score("x", &"é".repeat(128), false).is_none());
+}
+
+#[test]
+fn fuzzy_highlight_offsets_survive_non_bmp_letters_and_the_range_limit() {
+    let (_, hit) = score("📁노트", "경로/📁노트.md", false).expect("unicode substring");
+    assert_eq!(hit, [(3, 7)]);
+    let (_, hit) = score("β다", "경로/😀Β_🚀다.txt", false).expect("unicode subsequence");
+    assert_eq!(hit, [(5, 6), (9, 10)]);
+    let (_, hit) = score(&"x".repeat(50), &"x_".repeat(50), true).expect("long subsequence");
+    assert_eq!(hit.len(), crate::snippet::MAX_RANGES);
+    assert_eq!(hit.last(), Some(&(62, 63)));
+}
+
+#[test]
 fn rank_keeps_the_best_within_limit() {
     let candidates = (0..10)
         .map(|i| ("vault".to_string(), format!("x{i}/note.md")))
