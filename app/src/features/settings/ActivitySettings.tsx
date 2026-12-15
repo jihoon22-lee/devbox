@@ -4,6 +4,7 @@ import { messageText } from "../../rpc/messages";
 import { useRpcMutation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button } from "../../ui";
+import { ActivityAliases } from "../activity/ActivityAliases";
 import { ActivityControls } from "../activity/Consent";
 import { localDate } from "../activity/dates";
 import { RulesEditor } from "../activity/RulesEditor";
@@ -22,6 +23,7 @@ export function ActivitySettings() {
       {status?.state === "storage_failed" && <p role="alert">저장 중단 · {status.pending}건 대기</p>}
       {!!status?.dropped && <p>저장하지 못한 관찰 {status.dropped}건</p>}
       <RulesEditor />
+      <ActivityAliases />
       <h3>활동 기록 내보내기</h3>
       <label>
         시작 날짜 <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />

@@ -2,6 +2,27 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "./support";
 
+test("activity aliases survive reload and stay out of the project list", async ({ page, stack }) => {
+  const projectId = await stack.gammaProjectId();
+  await page.goto(`/settings?tab=activity&gateway=${encodeURIComponent(stack.gatewayUrl)}`);
+  const picker = page.getByRole("combobox", { name: "별칭을 설정할 프로젝트" });
+  await picker.selectOption(projectId);
+  const input = page.getByRole("textbox", { name: "창 제목 별칭" });
+  await input.fill("주문 처리\nNorth API");
+  await page.getByRole("button", { name: "별칭 저장" }).click();
+  await expect(page.getByText("별칭을 저장했습니다.")).toBeVisible();
+  await page.reload();
+  await picker.selectOption(projectId);
+  await expect(input).toHaveValue("주문 처리\nNorth API");
+  expect(JSON.stringify(await stack.rpc("projects.list", {}))).not.toContain("North API");
+  await stack.rpc("projects.set_activity_aliases", {
+    id: projectId,
+    expected: ["주문 처리", "North API"],
+    aliases: [],
+  });
+  await expect(input).toHaveValue("");
+});
+
 test("scan, persist across reload, and remove only the registration", async ({ page, stack }, testInfo) => {
   await page.goto(`/?gateway=${encodeURIComponent(stack.gatewayUrl)}`);
   await expect(page.getByText("데몬 연결됨")).toBeVisible();

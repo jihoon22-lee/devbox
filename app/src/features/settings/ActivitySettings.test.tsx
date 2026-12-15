@@ -19,6 +19,7 @@ afterEach(() => {
 
 test("storage_failure_shows_banner_tray_and_one_notice", async () => {
   const wire = new NotesWire();
+  wire.handlers["projects.activity_profiles"] = () => ({ rev: "1", items: [] });
   wire.handlers["activity.status"] = () => ({ rev: "1", state: "ok", pending: 0, dropped: 0, lastError: null });
   wire.handlers["activity.rules"] = () => ({
     rev: "1",
@@ -52,4 +53,6 @@ test("storage_failure_shows_banner_tray_and_one_notice", async () => {
   );
   await waitFor(() => expect(screen.queryByText("저장 중단 · 3건 대기")).toBeNull());
   expect(native.invoke).toHaveBeenCalledWith("activity_tray", { storageFailed: false, pending: 0 });
+  expect(await screen.findByRole("heading", { name: "프로젝트별 별칭" })).toBeVisible();
+  expect(screen.getByText(/프로젝트를 등록하면/)).toBeVisible();
 });
