@@ -47,7 +47,7 @@ startingSinceMs: number | null,
 firstInstruction?: FirstInstruction, };
 export type AgentTest = { runId: string, };
 export type AgentUsage = { tokens: Tokens | null, truncated: boolean, };
-export type AgentsAttention = { id: string, state: AgentState, message: string, title?: string, profile?: string, projectId?: string, };
+export type AgentsAttention = { id: string, state: AgentState, message: string, atMs?: number, seq?: number, title?: string, profile?: string, projectId?: string, };
 export type AgentsChanged = { rev: string, id: string, };
 export type AgentsError = { "code": "agents.title_invalid" } | { "code": "agents.slug_exhausted" } | { "code": "agents.not_found", "detail": { id: string, } } | { "code": "agents.project_not_found", "detail": { id: string, } } | { "code": "agents.profile_not_found", "detail": { id: string, } } | { "code": "agents.bad_state", "detail": { state: string, } } | { "code": "agents.worktree_dirty", "detail": { files: Array<string>, } } | { "code": "agents.worktree_changes_hidden" } | { "code": "agents.base_dirty", "detail": { files: Array<string>, } } | { "code": "agents.base_not_checked_out", "detail": { branch: string, } } | { "code": "agents.conflict", "detail": { files: Array<string>, } } | { "code": "agents.unmerged_commits", "detail": { count: number, } } | { "code": "agents.gh_missing" } | { "code": "agents.not_repo" } | { "code": "agents.state_changed", "detail": { head: string, base: string, unmerged: number, } } | { "code": "agents.operation_in_progress" } | { "code": "agents.unsafe_worktree" } | { "code": "agents.branch_exists", "detail": { branch: string, } } | { "code": "agents.worktree_add_partial", "detail": { branch: string, path: string, path_exists: boolean, branch_exists: boolean | null, worktree_registered: boolean | null, } } | { "code": "agents.invalid_input" } | { "code": "agents.session_missing" } | { "code": "agents.session_metadata", "detail": { diagnostic: Diagnostic, } } | { "code": "agents.input_too_large", "detail": { limit_bytes: number, } } | { "code": "agents.control_characters" } | { "code": "agents.pr_title_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.squash_message_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.teardown_command_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.teardown_command_invalid" } | { "code": "agents.teardown_failed", "detail": { index: number, exit_code: number | null, } } | { "code": "agents.worktree_has_submodules", "detail": { path: string, } } | { "code": "agents.delivery_unknown" } | { "code": "agents.awaiting_input" } | { "code": "agents.tool_starting" } | { "code": "agents.claude_conversation_unavailable" } | { "code": "agents.resume_unavailable" } | { "code": "agents.review_unavailable" } | { "code": "agents.discard_snapshot_unavailable", "detail": { reason: string, } } | { "code": "agents.list_changed" } | { "code": "agents.project_trust_required", "detail": { id: string, } } | { "code": "agents.tool_missing", "detail": { command: string, } } | { "code": "agents.work_folder_required", "detail": { tool: string, } } | { "code": "agents.hooks_folder_exists", "detail": { path: string, } } | { "code": "agents.first_instruction_command", "detail": { tool: string, } } | { "code": "agents.prompt_option", "detail": { tool: string, } } | { "code": "agents.copy_failed", "detail": { path: string | null, reason: string, } } | { "code": "agents.pane_capture_unavailable" } | { "code": "agents.exit_command_blocked", "detail": { command: string, } };
 export type AgentsList = { rev: string, items: Array<AgentTask>, nextAfterId?: string, };
@@ -65,7 +65,7 @@ export type AttachImage = { notePath: string, name: string,
 data: string, };
 export type AttachSession = { id: string, cols: number, rows: number, readOnly: boolean, };
 export type Attached = { path: string, markdown: string, };
-export type Attention = { kind: string, message: string, atMs: number, previousIdle?: PreviousIdleAttention, };
+export type Attention = { kind: string, message: string, atMs: number, seq?: number, previousIdle?: PreviousIdleAttention, };
 export type AuditFailure = "network" | "http" | "invalidResponse" | "incomplete" | "limitExceeded" | "inputChanged";
 export type AuditJob = { id: string, projectId: string, fingerprint: string, state: AuditState, completed: number, total: number, cached: boolean, error: AuditFailure | null, result: AuditReport | null, lastSuccess: AuditReport | null, };
 export type AuditPackage = { ecosystem: Ecosystem, name: string, version: string, advisories: Array<Advisory>, };
@@ -480,7 +480,7 @@ export type PrAgent = { id: string, title: string | null, body: string | null, e
 export type Pressure = { some: PressureLine | null, full: PressureLine | null, };
 export type PressureLine = { avg10: number, avg60: number, avg300: number, totalUs: number, };
 export type PreviewFile = { key: DocKey, text?: string, };
-export type PreviousIdleAttention = "absent" | { "notice": { message: string, atMs: number, } };
+export type PreviousIdleAttention = "absent" | { "notice": { message: string, atMs: number, seq?: number, } };
 export type PrivacyRules = { 
 /**
  * Exact process names (case-insensitive). A match drops the session.

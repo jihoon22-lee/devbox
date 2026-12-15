@@ -115,6 +115,33 @@ fn output_attention_has_provenance_and_hook_promotes_same_state() {
     assert!(t.attention.is_none());
 }
 #[test]
+fn attention_order_survives_clock_regression_and_idle_restore() {
+    let mut t = task();
+    t.state = AgentState::Running;
+    assert!(apply_event(
+        &mut t,
+        &AgentEvent::TurnComplete { message: None },
+        42
+    ));
+    let idle = t.attention.clone();
+    assert_eq!(
+        idle.as_ref().expect("idle notice").seq,
+        Some(t.activity_seq)
+    );
+    assert!(apply_event(
+        &mut t,
+        &AgentEvent::OutputWaiting { reason: None },
+        41
+    ));
+    assert_eq!(
+        t.attention.as_ref().expect("dialog notice").seq,
+        Some(t.activity_seq)
+    );
+    assert!(apply_event(&mut t, &AgentEvent::IdleDialogDismissed, 41));
+    assert_eq!(t.attention, idle);
+}
+
+#[test]
 fn dismissing_an_idle_dialog_keeps_legacy_tasks_without_an_idle_notice() {
     let mut t = task();
     t.state = AgentState::Idle;
@@ -155,6 +182,7 @@ fn output_resumed_leaves_every_non_waiting_task_state_byte_identical() {
         t.state = state;
         t.attention = attention.map(|kind| Attention {
             previous_idle: None,
+            seq: None,
             kind: kind.into(),
             message: "kept".into(),
             at_ms: 1,
@@ -171,6 +199,7 @@ fn output_resumed_leaves_every_non_waiting_task_state_byte_identical() {
         t.state = AgentState::Waiting;
         t.attention = Some(Attention {
             previous_idle: None,
+            seq: None,
             kind: kind.into(),
             message: "approve".into(),
             at_ms: 1,

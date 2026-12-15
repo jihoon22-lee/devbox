@@ -11,6 +11,8 @@ export interface Notice {
   kind: "agent" | "run" | "error";
   title: string;
   body: string;
+  // Occurrence on the daemon. atMs remains local delivery time for click/read guards.
+  attention?: { atMs: number; seq?: number };
   atMs: number;
   read: boolean;
   target?: NoticeTarget;
@@ -35,6 +37,12 @@ export function safeTarget(value: unknown): NoticeTarget | undefined {
     if (to === "/agents" && (candidate.view === "list" || candidate.view === "grid")) cleaned.view = candidate.view;
   }
   return { to: to as NoticeTarget["to"], ...(Object.keys(cleaned).length ? { search: cleaned } : {}) };
+}
+function occurrence(value: unknown): Notice["attention"] {
+  if (!value || typeof value !== "object") return;
+  const { atMs, seq } = value as Record<string, unknown>;
+  if (typeof atMs !== "number" || !Number.isSafeInteger(atMs) || atMs < 0 || atMs > 8_640_000_000_000_000) return;
+  return typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 0 ? { atMs, seq } : { atMs };
 }
 function notices(value: unknown): Notice[] {
   if (!Array.isArray(value)) return [];
@@ -64,6 +72,7 @@ function notices(value: unknown): Notice[] {
       title: item.title,
       body: item.body,
       atMs: item.atMs,
+      attention: item.kind === "agent" ? occurrence(item.attention) : undefined,
       read: item.read,
       ...(typeof item.id === "string" ? { id: item.id } : {}),
       target: safeTarget(item.target),

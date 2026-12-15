@@ -13,6 +13,9 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 
 ## 1. 현재 위치
 
+- **5단계 · 알림·이벤트 수명 관리** `fix/notification-lifecycle`에서 진행한다. [#731](https://github.com/jihoon22-lee/devbox/pull/731)의 첫 10분 자동 리뷰 요약 0건, 자동 리뷰 NOT_RUN(꺼짐). 개설 후 독립 코드·보안 검토 1회 승인, 지적·차단·이월 0건. 최종 필수 CI와 E2E PASS(866초), main `9dbe18c9` 병합 및 전용 작업 폴더·브랜치 정리.
+  - #731 CI 수정 최종 `04791903` [Windows 49481282265](https://github.com/jihoon22-lee/devbox/actions/runs/49481282265) `04791903-1a61e0f9` 신규 설치 9/9·정리 9/9 PASS, 잔류·근거 오류 0·prod 일치. 첫 표시 3,858ms·재실행 2,034ms. 첫 표시 SC2 초과. Windows 개별 검색 화면은 NOT_RUN.
+  - 재연결 때 같은 문구의 새 알림(1초·61초 뒤)을 0/2→2/2 복구, 중복 0건. 작업별 발생 시각·순번을 전달·저장하고 구형은 시각으로 비교한다. 독립 검토 지적 2건(목록보다 늦은 pi 알림과 같은 밀리초·시계 역행 시 누락) 재현 후 읽지 않은 첫 이벤트만 Windows 전달, 이전 대기 복원도 검증. Rust 24건·화면 42건·타입 PASS 및 재검토 승인(`05/attention-*.log`).
 - **4단계 · 파일명 검색 정확도·속도** `fix/search-quality`에서 진행한다. [#730](https://github.com/jihoon22-lee/devbox/pull/730)의 첫 10분 자동 리뷰 요약 0건, 자동 리뷰 NOT_RUN(꺼짐). 개설 후 독립 코드·보안 검토 1회 승인, 지적·차단·이월 0건. 최종 필수 CI와 E2E PASS(753초), main `e59c2982` 병합 및 전용 작업 폴더·브랜치 정리.
   - #730 CI 수정 후 최종 `51bc9ee5` [Windows 49464880023](https://github.com/jihoon22-lee/devbox/actions/runs/49464880023) `51bc9ee5-d9edfa5a` 신규 설치 9/9·정리 9/9 PASS, 잔류·근거 오류 0·prod 일치. 첫 표시 2,991ms·재실행 2,018ms. Windows 개별 Git 버튼은 NOT_RUN, E2E로 확인했다.
   - 단어 시작을 우선할 때 뒤에 남은 검색어가 들어갈 마지막 위치를 넘지 않게 했다. `c06291eb` 2,247경로 367,927조합 누락 35,151 → 0(재현율 100%), 독립 대조 32,768건 오답 1,085 → 0. 영향 15건 PASS·별도 검토 승인. 200건 상위 5개 적중은 141 → 153건, 10만 경로 p95 89.72ms로 추가 개선 대상(`devbox-verification/v104/04/fuzzy-*.log`, `04/score-*.json`).
