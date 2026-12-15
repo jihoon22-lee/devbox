@@ -8,6 +8,7 @@ import { DiagnosticsSettings } from "./DiagnosticsSettings";
 import { GeneralSettings } from "./GeneralSettings";
 import { NotesSettings } from "./NotesSettings";
 import { SETTINGS_TABS, type SettingsTab, useSettingsUi } from "./open";
+import { PerformanceSettings } from "./PerformanceSettings";
 import { SecretsSettings } from "./SecretsSettings";
 import { ShortcutsSettings } from "./ShortcutsSettings";
 
@@ -19,6 +20,7 @@ const items = [
   { id: "secrets", label: "비밀" },
   { id: "shortcuts", label: "단축키" },
   { id: "diagnostics", label: "앱 진단" },
+  { id: "performance", label: "성능" },
   { id: "about", label: "정보" },
 ];
 export function SettingsPage() {
@@ -35,6 +37,7 @@ export function SettingsPage() {
         {tab === "secrets" && <SecretsSettings />}
         {tab === "shortcuts" && <ShortcutsSettings />}
         {tab === "diagnostics" && <DiagnosticsSettings />}
+        {tab === "performance" && <PerformanceSettings />}
         {tab === "about" && <AboutSettings />}
       </div>
     </div>
