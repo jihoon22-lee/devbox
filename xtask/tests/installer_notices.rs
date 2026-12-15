@@ -77,7 +77,6 @@ fn tauri_configs_still_match_the_installer_described_in_the_notices() {
             "/bundle/fileAssociations",
             "/bundle/file-associations",
             "/bundle/windows/nsis/template",
-            "/bundle/windows/nsis/compression",
             "/bundle/windows/nsis/installer-hooks",
         ] {
             assert!(
@@ -86,6 +85,12 @@ fn tauri_configs_still_match_the_installer_described_in_the_notices() {
             );
         }
         let hooks = config.pointer("/bundle/windows/nsis/installerHooks");
+        let compression = config.pointer("/bundle/windows/nsis/compression");
+        assert_eq!(
+            compression,
+            (name == "tauri.conf.json").then_some(&serde_json::json!("zlib")),
+            "review the NSIS decoder notices for {name}"
+        );
         if name == "tauri.conf.json" {
             assert_eq!(
                 hooks.and_then(serde_json::Value::as_str),
@@ -127,8 +132,8 @@ fn tauri_configs_still_match_the_installer_described_in_the_notices() {
 fn notices_link_the_actual_decoder_and_the_build_tool_terms() {
     let notices = include_str!("../../THIRD_PARTY_NOTICES.md");
     for expected in [
-        "https://github.com/nsis-dev/nsis/tree/v311/Source/7zip",
-        "SPECIAL EXCEPTION FOR LZMA COMPRESSION MODULE",
+        "https://github.com/nsis-dev/nsis/blob/v311/Source/zlib/INFBLOCK.C",
+        "The zlib compression module for NSIS is licensed under the zlib/libpng license.",
         "https://visualstudio.microsoft.com/license-terms/vs2026-ga-pro-enterprise/",
         "https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution",
     ] {

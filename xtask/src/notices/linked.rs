@@ -59,7 +59,7 @@ const TAURI_CLI: &str = "2.12.2";
 /// The notices print it below the list of sources, above the license texts. Both parts state facts only.
 /// For the Visual C++ runtime, `staticVCRuntime` defaults to true in tauri-utils and `app/src-tauri/build.rs`
 /// keeps the default. The runtime's distribution terms are tracked in issue #663. For the installer, checked at the
-/// Tauri CLI's tag and in the two downloads (branch review I-1): `tauri.conf.json` sets no NSIS compression,
+/// Tauri CLI's tag and in the two downloads (branch review I-1): `tauri.conf.json` now selects zlib,
 /// and `nsis_tauri_utils.dll` is `#![no_std]`, imports only Windows system DLLs and starts at its own
 /// `DllMain`.
 pub const WITHOUT_ENTRY: &str = "Linked code without an entry of its own: the LLVM code the Rust toolchain \
@@ -75,8 +75,8 @@ pub const WITHOUT_ENTRY: &str = "Linked code without an entry of its own: the LL
     https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution. Devbox does not package a \
     standalone Visual C++ Redistributable.\n\n\
     The installer `devbox-<version>-setup.exe` and the `uninstall.exe` it writes into the install folder are \
-    built by Tauri's bundler in `@tauri-apps/cli` 2.12.2 with NSIS 3.11, using NSIS's LZMA compression, \
-    Tauri's default (Devbox sets none). Their script is generated from the bundler's NSIS templates with \
+    built by Tauri's bundler in `@tauri-apps/cli` 2.12.2 with NSIS 3.11, using NSIS's zlib compression as \
+    selected in `tauri.conf.json`. Their script is generated from the bundler's NSIS templates with \
     Devbox's own `NSIS_HOOK_POSTUNINSTALL` hook (`app/src-tauri/nsis/hooks.nsh`, removing the app's HKCU Run \
     autostart entry on non-update uninstall): \
     tauri-bundler 2.10.2 is Apache-2.0 OR MIT, and its license files name the Cargo-Bundle developers and the \
@@ -85,9 +85,8 @@ pub const WITHOUT_ENTRY: &str = "Linked code without an entry of its own: the LL
     pages both programs show. `nsis_tauri_utils.dll` is a Rust DLL built without `std` (`#![no_std]`): it \
     contains Rust's `core` and `alloc` libraries and the `semver` crate, and links no C runtime. NSIS 3.11's \
     source is at https://github.com/nsis-dev/nsis/tree/v311, which mirrors the NSIS project at \
-    https://nsis.sourceforge.io. The unmodified NSIS LZMA module is distributed under the Common Public \
-    License 1.0 with the special linking exception reproduced in NSIS COPYING below. The matching source, \
-    including LZMADecode.c, is available at https://github.com/nsis-dev/nsis/tree/v311/Source/7zip \
+    https://nsis.sourceforge.io. The NSIS zlib decoder uses the zlib/libpng license in the complete \
+    NSIS COPYING below. Its source is available at https://github.com/nsis-dev/nsis/blob/v311/Source/zlib/INFBLOCK.C \
     or in the full archive https://github.com/nsis-dev/nsis/archive/refs/tags/v311.zip.";
 
 /// What fixes the version of a row, so that a test can tell when the row is stale.
@@ -272,14 +271,14 @@ pub const LINKED: [Linked; 16] = [
         files: &["LICENSE.txt"],
     },
     // NSIS 3.11 (`NSIS_URL`), which builds the installer and its `uninstall.exe`: its installer code, its
-    // LZMA decompressor, the Modern UI 2 pages and the plug-ins the script calls, NSISdl among them. The
-    // SPDX ids are those whose templates the texts match: `COPYING` the zlib/libpng, bzip2 and CPL-1.0 texts
-    // and the LZMA exception, NSISdl's `License.txt` Zlib. Modern UI 2's `License.txt` is a zlib text with
+    // zlib decompressor, the Modern UI 2 pages and the plug-ins the script calls, NSISdl among them.
+    // Keep COPYING verbatim including the unused compression modules. Only the zlib module is selected.
+    // NSISdl's `License.txt` is Zlib. Modern UI 2's `License.txt` is a zlib text with
     // "Altered versions" and "any distribution", which matches no template, hence the `LicenseRef-`.
     Linked {
         name: "nsis",
         version: "3.11",
-        license: "Zlib AND bzip2-1.0.6 AND CPL-1.0 WITH LZMA-exception AND LicenseRef-NSIS-Modern-UI-2",
+        license: "Zlib AND LicenseRef-NSIS-Modern-UI-2",
         binaries: Binaries::Installer,
         pin: Pin::Npm(TAURI_CLI_PACKAGE, TAURI_CLI),
         dir: "nsis-3.11",

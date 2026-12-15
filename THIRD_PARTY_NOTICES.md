@@ -1,4 +1,4 @@
-<!-- inputs: Cargo.lock=09c1f9531ca8b985c4fef175fb068aec0d10109c3347a2659f086672583a4a01 app/src-tauri/Cargo.lock=6cbc70b60c1bafe0007dd1f9fff9ea5378d4a974768572127a571b193ce32cde pnpm-lock.yaml=e52bd214a64f37b750e5ff41185f2b030f130fe5a8e736844b07fdc2f3022cc5 manifests=d723d07da9891a92a884d669ad6f63745b44644bee901bbe7a0b5c62e0129b93 bundled=63eedfa91bc0aea3ab739a6d5343934b4caa73a5dab90425f0e7732512da8fb5 linked=9c23249c90b12b0efe35bfdce205567b14ce5328dd1b9ab9c03d3209b8c3f064 generator=71635e212835fa693fffebe3b3de69ed34d8dbc9acc4b37aa6a05fe79255e10a -->
+<!-- inputs: Cargo.lock=09c1f9531ca8b985c4fef175fb068aec0d10109c3347a2659f086672583a4a01 app/src-tauri/Cargo.lock=6cbc70b60c1bafe0007dd1f9fff9ea5378d4a974768572127a571b193ce32cde pnpm-lock.yaml=e52bd214a64f37b750e5ff41185f2b030f130fe5a8e736844b07fdc2f3022cc5 manifests=8d07b22432b29fd5f102bc8cad558d8ab8b56daa1e8dcbf530d551d30771b884 bundled=63eedfa91bc0aea3ab739a6d5343934b4caa73a5dab90425f0e7732512da8fb5 linked=35c8ec8affee5d2a5f7ca903497cea14970e5d3f6894f9af53ea5c46840acb8f generator=ae49f70f5bf8d4968f513d0243cf9ae0f5e2699d769fd05dbe9338d4dd9829f2 -->
 # Third-party notices
 
 Devbox is licensed under the MIT License (see `LICENSE`). This file lists the third-party software that ships with it, with the license text each package provides. The first line fingerprints the generator source, lock files, manifests, Rust toolchain, Tauri configurations, bundled font files and their license texts, and license records for linked code and the installer. To update this file, run `cargo run -p xtask -- notices`.
@@ -17,7 +17,7 @@ Packages by source:
 
 Linked code without an entry of its own: the LLVM code the Rust toolchain links in (libunwind and compiler-rt's crtbegin and crtend objects in `devbox-linux`, and the compiler-rt C builtins compiled into `compiler_builtins`, which either binary may contain) is Apache-2.0 WITH LLVM-exception, whose exception lets portions compiled into a program be redistributed without the license's notice conditions, and musl's COPYRIGHT (below) lets its crt files and public headers be used without its notice. `Devbox.exe` also contains the Microsoft Visual C++ runtime (libcmt and libvcruntime), which Tauri links statically by default (`staticVCRuntime`), and calls the Universal C Runtime that Windows provides. Both come from Microsoft's build tools and Windows, not under an open-source license. For the hosted Visual Studio Enterprise 2026 build, see Microsoft's terms at https://visualstudio.microsoft.com/license-terms/vs2026-ga-pro-enterprise/ and the separate list at https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution. Devbox does not package a standalone Visual C++ Redistributable.
 
-The installer `devbox-<version>-setup.exe` and the `uninstall.exe` it writes into the install folder are built by Tauri's bundler in `@tauri-apps/cli` 2.12.2 with NSIS 3.11, using NSIS's LZMA compression, Tauri's default (Devbox sets none). Their script is generated from the bundler's NSIS templates with Devbox's own `NSIS_HOOK_POSTUNINSTALL` hook (`app/src-tauri/nsis/hooks.nsh`, removing the app's HKCU Run autostart entry on non-update uninstall): tauri-bundler 2.10.2 is Apache-2.0 OR MIT, and its license files name the Cargo-Bundle developers and the Tauri Apps Contributors; the MIT text of the Tauri Apps Contributors is that of the `tauri` crates below. `LicenseRef-NSIS-Modern-UI-2` is the license text of NSIS's Modern UI 2 (Joost Verburg's, below), whose pages both programs show. `nsis_tauri_utils.dll` is a Rust DLL built without `std` (`#![no_std]`): it contains Rust's `core` and `alloc` libraries and the `semver` crate, and links no C runtime. NSIS 3.11's source is at https://github.com/nsis-dev/nsis/tree/v311, which mirrors the NSIS project at https://nsis.sourceforge.io. The unmodified NSIS LZMA module is distributed under the Common Public License 1.0 with the special linking exception reproduced in NSIS COPYING below. The matching source, including LZMADecode.c, is available at https://github.com/nsis-dev/nsis/tree/v311/Source/7zip or in the full archive https://github.com/nsis-dev/nsis/archive/refs/tags/v311.zip.
+The installer `devbox-<version>-setup.exe` and the `uninstall.exe` it writes into the install folder are built by Tauri's bundler in `@tauri-apps/cli` 2.12.2 with NSIS 3.11, using NSIS's zlib compression as selected in `tauri.conf.json`. Their script is generated from the bundler's NSIS templates with Devbox's own `NSIS_HOOK_POSTUNINSTALL` hook (`app/src-tauri/nsis/hooks.nsh`, removing the app's HKCU Run autostart entry on non-update uninstall): tauri-bundler 2.10.2 is Apache-2.0 OR MIT, and its license files name the Cargo-Bundle developers and the Tauri Apps Contributors; the MIT text of the Tauri Apps Contributors is that of the `tauri` crates below. `LicenseRef-NSIS-Modern-UI-2` is the license text of NSIS's Modern UI 2 (Joost Verburg's, below), whose pages both programs show. `nsis_tauri_utils.dll` is a Rust DLL built without `std` (`#![no_std]`): it contains Rust's `core` and `alloc` libraries and the `semver` crate, and links no C runtime. NSIS 3.11's source is at https://github.com/nsis-dev/nsis/tree/v311, which mirrors the NSIS project at https://nsis.sourceforge.io. The NSIS zlib decoder uses the zlib/libpng license in the complete NSIS COPYING below. Its source is available at https://github.com/nsis-dev/nsis/blob/v311/Source/zlib/INFBLOCK.C or in the full archive https://github.com/nsis-dev/nsis/archive/refs/tags/v311.zip.
 
 ## License texts
 
@@ -342,7 +342,7 @@ THE SOFTWARE.
 
 Packages (1):
 
-- `nsis@3.11` (in the installer `devbox-<version>-setup.exe` and the `uninstall.exe` it writes into the install folder, Zlib AND bzip2-1.0.6 AND CPL-1.0 WITH LZMA-exception AND LicenseRef-NSIS-Modern-UI-2)
+- `nsis@3.11` (in the installer `devbox-<version>-setup.exe` and the `uninstall.exe` it writes into the install folder, Zlib AND LicenseRef-NSIS-Modern-UI-2)
 
 ```text
 Copyright © 2002-2025 Joost Verburg
@@ -8817,7 +8817,7 @@ DEALINGS IN THE SOFTWARE.
 
 Packages (1):
 
-- `nsis@3.11` (in the installer `devbox-<version>-setup.exe` and the `uninstall.exe` it writes into the install folder, Zlib AND bzip2-1.0.6 AND CPL-1.0 WITH LZMA-exception AND LicenseRef-NSIS-Modern-UI-2)
+- `nsis@3.11` (in the installer `devbox-<version>-setup.exe` and the `uninstall.exe` it writes into the install folder, Zlib AND LicenseRef-NSIS-Modern-UI-2)
 
 ```text
 COPYRIGHT
@@ -21067,7 +21067,7 @@ DEALINGS IN THE SOFTWARE.
 
 Packages (1):
 
-- `nsis@3.11` (in the installer `devbox-<version>-setup.exe` and the `uninstall.exe` it writes into the install folder, Zlib AND bzip2-1.0.6 AND CPL-1.0 WITH LZMA-exception AND LicenseRef-NSIS-Modern-UI-2)
+- `nsis@3.11` (in the installer `devbox-<version>-setup.exe` and the `uninstall.exe` it writes into the install folder, Zlib AND LicenseRef-NSIS-Modern-UI-2)
 
 ```text
 NSISdl 1.1 - HTTP downloading plugin for NSIS
