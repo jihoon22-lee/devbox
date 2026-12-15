@@ -32,10 +32,21 @@ export function detectLanguage(path: string, text: string): string | undefined {
 export function detectIndent(text: string): string {
   let tabs = 0;
   const widths = new Map<number, number>();
-  for (const line of text.split("\n").slice(0, 500)) {
-    if (/^\t+\S/.test(line)) tabs++;
-    const spaces = /^( +)\S/.exec(line)?.[1]?.length;
-    if (spaces && spaces <= 8) widths.set(spaces, (widths.get(spaces) ?? 0) + 1);
+  let start = 0;
+  for (let row = 0; row < 500 && start < text.length; row++) {
+    const first = text[start];
+    if (first === " " || first === "\t") {
+      let end = start + 1;
+      while (text[end] === first && (first === "\t" || end - start < 8)) end++;
+      if (/\S/.test(text.charAt(end))) {
+        const width = end - start;
+        if (first === "\t") tabs++;
+        else widths.set(width, (widths.get(width) ?? 0) + 1);
+      }
+    }
+    const next = text.indexOf("\n", start);
+    if (next < 0) break;
+    start = next + 1;
   }
   const candidates = [...widths].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
   if (tabs > (candidates[0]?.[1] ?? 0)) return "\t";
