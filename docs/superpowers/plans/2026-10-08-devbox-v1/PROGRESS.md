@@ -72,6 +72,7 @@ devbox의 진행 상태를 적는 **유일한 원장**이다. 계획 문서의 �
 - 작업 환경 새로고침·복원은 브라우저에서 검증했다. Windows 최소화 상태의 첫 표시·개별 알림 클릭·실제 작업 내역을 이용한 복원은 NOT_RUN. 자세한 재현과 실패·수정·미실행 기록은 [1–8단계](https://github.com/jihoon22-lee/devbox/blob/c057fef275ac1f624cb74eaf5da3cb72ea1302f4/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md)와 [9–11단계](https://github.com/jihoon22-lee/devbox/blob/b3962a284dd85bcd2561e2b83c0ad54b7dc73650/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md)에 있다.
 - 임시 검증 코드와 중간 설치본 17세트(119개 파일, 2,081,243,001바이트)를 대조해 제거했다. 기존 사용자 자료·공유 캐시와 다음 업데이트 검증에 필요한 마지막 설치본은 보존했다. `docs/record-v1.0.4`에서 공개·운영 결과와 사용 안내를 기록한다.
 - 기존 문서에서 새 버전 안내 누락을 확인하고 README와 원장을 보완했다. 독립 검토 지적 2건(설정 명칭·운영 관측 근거 위치)은 재현 뒤 수정해 재검토 승인을 받았다. 공개 해시·배포 버전·근거 경로·기존 기록 보존 대조 PASS(`12/docs-*.log`).
+  - `b3962a28..d395469c` 문서 브랜치 전체 독립 코드·보안 검토 승인, 추가 지적·차단 0건. README·이력·원장 3개와 `code=false` 확인, Biome PASS. 전체 제품 검사와 Windows 수용은 NOT_RUN(문서 전용).
 
 1.0.3까지의 공개·검증 내역은 [이전 원장](../../../history.md)에 보관했다.
 
