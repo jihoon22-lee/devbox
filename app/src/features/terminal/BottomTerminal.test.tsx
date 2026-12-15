@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { useLayout } from "../../shell/layout";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire } from "../projects/test-wire";
 import { BottomTerminal } from "./BottomTerminal";
@@ -26,6 +27,7 @@ const session = (id: string, projectId: string | null = null): Session => ({
 beforeEach(() => {
   localStorage.clear();
   useCurrentProject.getState().set(undefined);
+  useLayout.setState({ bottomOpen: false, bottomTab: "terminal", restoreBottom: false });
 });
 function mount() {
   const wire = new ProjectWire();
@@ -38,6 +40,36 @@ function mount() {
   );
   return wire;
 }
+test.each(["missing", "ended", "another project"])(
+  "a restored bottom panel never creates a replacement for %s",
+  async (kind) => {
+    localStorage.setItem("devbox.layout", JSON.stringify({ version: 0, state: { bottomOpen: true } }));
+    await useLayout.persist.rehydrate();
+    if (kind !== "missing") localStorage.setItem("devbox.bottomTerminal.none", "old");
+    const wire = mount();
+    await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
+    const items =
+      kind === "missing" ? [] : [{ ...session("old", kind === "ended" ? null : "p"), alive: kind !== "ended" }];
+    await act(async () => wire.reply("terminal.list", { rev: "1", items }));
+    const open = await screen.findByRole("button", { name: "새 하단 터미널 열기" });
+    expect(wire.requests("terminal.create")).toHaveLength(0);
+    expect(screen.queryByText("terminal old")).not.toBeInTheDocument();
+    await userEvent.click(open);
+    await waitFor(() => expect(wire.requests("terminal.create")).toHaveLength(1));
+    expect(wire.request("terminal.create").params).toMatchObject({ command: null, attachZellij: null });
+  },
+);
+test("a restored bottom panel reconnects its remembered live session", async () => {
+  localStorage.setItem("devbox.layout", JSON.stringify({ version: 0, state: { bottomOpen: true } }));
+  await useLayout.persist.rehydrate();
+  localStorage.setItem("devbox.bottomTerminal.none", "kept");
+  const wire = mount();
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
+  expect(screen.queryByText("terminal kept")).not.toBeInTheDocument();
+  await act(async () => wire.reply("terminal.list", { rev: "1", items: [session("kept")] }));
+  expect(await screen.findByText("terminal kept")).toBeVisible();
+  expect(wire.requests("terminal.create")).toHaveLength(0);
+});
 test("StrictMode creates once, retains a just-created ID through list refresh, and remembers per project", async () => {
   const wire = mount();
   await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));

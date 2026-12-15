@@ -60,6 +60,18 @@ async function replyList(wire: ProjectWire, items: Session[]) {
   await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(0));
   await act(async () => wire.reply("terminal.list", { rev: "1", items }));
 }
+test("a restored pane waits for an owned live session before attaching", async () => {
+  useTerminalLayout.getState().update("none", (layout) => openTab(openTab(layout, "kept"), "foreign"));
+  const wire = mount();
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
+  expect(screen.queryByText("focus foreign")).not.toBeInTheDocument();
+  await replyList(wire, [session("kept"), session("foreign", "p")]);
+  expect(await screen.findByText("focus kept")).toBeVisible();
+  expect(screen.queryByText("focus foreign")).not.toBeInTheDocument();
+  expect(wire.requests("terminal.create")).toHaveLength(0);
+  expect(wire.requests("terminal.close")).toHaveLength(0);
+});
+
 test("no-project filters the all-project RPC, closes panes without ending sessions, and confirms session ending", async () => {
   const wire = mount();
   await replyList(wire, [session("s1"), session("other", "p")]);
@@ -110,7 +122,7 @@ test("in-flight split captures its project/focused CWD and survives switching pr
   useTerminalLayout.getState().update(projectKey("p"), (layout) => openTab(layout, "s1"));
   const wire = mount();
   await replyList(wire, [session("s1", "p")]);
-  await userEvent.click(screen.getByRole("button", { name: "focus s1" }));
+  await userEvent.click(await screen.findByRole("button", { name: "focus s1" }));
   fireEvent.keyDown(window, { code: "KeyE", ctrlKey: true, shiftKey: true });
   await waitFor(() => expect(wire.requests("terminal.create")).toHaveLength(1));
   expect(wire.request("terminal.create").params).toMatchObject({ projectId: "p", cwd: "/cwd/s1" });
@@ -200,7 +212,7 @@ test("session menu merges an existing session into a split beside the focused pa
   useTerminalLayout.getState().update("none", (layout) => openTab(openTab(layout, "s1"), "s2"));
   const wire = mount();
   await replyList(wire, [session("s1"), session("s2")]);
-  await userEvent.click(screen.getByRole("button", { name: "focus s2" }));
+  await userEvent.click(await screen.findByRole("button", { name: "focus s2" }));
   await userEvent.click(screen.getByRole("button", { name: "s1 메뉴" }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "현재 칸 오른쪽으로" }));
   const layout = useTerminalLayout.getState().byProject.none!;

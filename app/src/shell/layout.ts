@@ -8,6 +8,8 @@ interface Layout {
   /** A narrow frame hid the list. Never saved, so widening the frame shows the list again. */
   listAutoCollapsed: boolean;
   bottomOpen: boolean;
+  /** A restored panel can attach but must never create a new shell on mount. */
+  restoreBottom: boolean;
   bottomTab: string;
   bottomHeight: number;
   toggleList(): void;
@@ -53,13 +55,14 @@ export const useLayout = create<Layout>()(
       listCollapsed: false,
       listAutoCollapsed: false,
       bottomOpen: false,
+      restoreBottom: false,
       bottomTab: "terminal",
       bottomHeight: 260,
       // A hidden list always opens, even one the user collapsed before the frame narrowed.
       toggleList: () =>
         set((s) => (isListCollapsed(s) ? { listCollapsed: false, listAutoCollapsed: false } : { listCollapsed: true })),
-      toggleBottom: () => set((s) => ({ bottomOpen: !s.bottomOpen })),
-      setBottomTab: (tab) => set({ bottomTab: tab }),
+      toggleBottom: () => set((s) => ({ bottomOpen: !s.bottomOpen, restoreBottom: false })),
+      setBottomTab: (tab) => set({ bottomTab: tab, restoreBottom: false }),
       setListWidth: (px) => {
         if (Number.isFinite(px)) set({ listWidth: clampSize(px, 180, 480) });
       },
@@ -88,7 +91,9 @@ export const useLayout = create<Layout>()(
             ? { bottomHeight: clampSize(saved.bottomHeight, 120, 600) }
             : {}),
           ...(typeof saved.listCollapsed === "boolean" ? { listCollapsed: saved.listCollapsed } : {}),
-          ...(typeof saved.bottomOpen === "boolean" ? { bottomOpen: saved.bottomOpen } : {}),
+          ...(typeof saved.bottomOpen === "boolean"
+            ? { bottomOpen: saved.bottomOpen, restoreBottom: saved.bottomOpen }
+            : {}),
         };
       },
     },

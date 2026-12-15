@@ -104,7 +104,7 @@ export function Shell() {
         void invoke("hide_main").catch(() => {});
         return;
       }
-      useLayout.setState({ bottomOpen: true, bottomTab: "terminal" });
+      useLayout.setState({ bottomOpen: true, bottomTab: "terminal", restoreBottom: false });
       useNativeRuntime.setState((state) => ({ bottomFocus: state.bottomFocus + 1 }));
     });
   }, [ownsAttention]);

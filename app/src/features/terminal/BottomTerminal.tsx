@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { compareRev } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
+import { useLayout } from "../../shell/layout";
 import { useNativeRuntime } from "../../shell/nativeRuntime";
 import { Button, EmptyState, ErrorState } from "../../ui";
 import { useCurrentProject } from "../projects/store";
@@ -25,6 +26,9 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
   const [error, setError] = useState(false);
   const [ended, setEnded] = useState(false);
   const [prepared, setPrepared] = useState(false);
+  const restoring = useLayout((state) => state.restoreBottom);
+  const [requested, request] = useState(false);
+  const attachOnly = restoring && !requested;
   const snapshot = useRef(list);
   const createdRev = useRef<string | undefined>(undefined);
   const confirmed = useRef<string | undefined>(undefined);
@@ -40,6 +44,7 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
       setPrepared(true);
       return;
     }
+    if (attachOnly) return;
     let disposed = false;
     createdRev.current = snapshot.current.data?.rev;
     void ensureBottomSession(client, project, async () => {
@@ -64,7 +69,7 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
     return () => {
       disposed = true;
     };
-  }, [client, project, projectId, canPrepare, prepared, ended, error]);
+  }, [client, project, projectId, canPrepare, prepared, ended, error, attachOnly]);
   useEffect(() => {
     if (!prepared || !id || !list.data || list.isError || list.isFetching) return;
     const session = list.items.find((item) => item.id === id);
@@ -83,6 +88,7 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
     }
   }, [client, project, prepared, id, list.data, list.items, list.isError, list.isFetching]);
   const retryCreate = () => {
+    request(true);
     setError(false);
     setEnded(false);
     setPrepared(false);
@@ -112,6 +118,13 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
           setId(undefined);
           setEnded(true);
         }}
+      />
+    );
+  if (attachOnly && list.data && !list.items.some((row) => row.alive && row.id === id))
+    return (
+      <EmptyState
+        title="다시 연결할 하단 터미널이 없습니다"
+        action={<Button onClick={retryCreate}>새 하단 터미널 열기</Button>}
       />
     );
   return <EmptyState title="터미널을 준비하고 있습니다" />;
