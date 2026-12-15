@@ -145,7 +145,11 @@ function EditorGroup({ group, root }: { group: Group; root: string }) {
             </Button>
           </div>
           {active.restored ? (
-            <RestoredEditor key={active.id} docKey={active.key} location={locations[keyId(active.key)]} />
+            <RestoredEditor
+              key={JSON.stringify([active.id, active.recheck])}
+              docKey={active.key}
+              location={locations[keyId(active.key)]}
+            />
           ) : (
             <CodeEditor docKey={active.key} location={locations[keyId(active.key)]} />
           )}

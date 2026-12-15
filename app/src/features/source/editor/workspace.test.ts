@@ -78,6 +78,54 @@ test("persist at most 64 tabs while keeping active editors and excluding other r
   expect(restored.active).toEqual([keyId(key("f89")), keyId(key("f0"))]);
   expect(readFileTabs("project:other").tabs).toHaveLength(0);
 });
+test.each([false, true])(
+  "a move replaces only the destination placeholder and never reuses its cursor (folder=%s)",
+  (folder) => {
+    const from = key(folder ? "src" : "src.md");
+    const to = key(folder ? "dest" : "dest.md");
+    const original = folder ? key("src/doc.md") : from;
+    const dest = folder ? key("dest/doc.md") : to;
+    const tabs = [
+      { path: original.path, group: 0, pinned: true, active: true },
+      { path: dest.path, group: 1, pinned: true, active: true },
+      { path: "untouched.md", group: 1, pinned: true, active: false },
+    ];
+    localStorage.setItem(name, JSON.stringify({ at: 1, data: { tabs, group: 1 } }));
+    off = bindSourceWorkspace();
+    const s = useSource.getState();
+    s.resume(root);
+    recordPosition(original, { head: 4 });
+    recordPosition(dest, { head: 90 });
+    useSource.setState({
+      locations: {
+        [keyId(original)]: { line: 2, column: 1, request: 8 },
+        [keyId(dest)]: { line: 7, column: 1, request: 6 },
+      },
+    });
+    s.send({ type: "rename", from, to });
+    const live = projectTabs(useSource.getState(), root);
+    expect(live.tabs.map((t) => t.key)).toEqual([dest, key("untouched.md")]);
+    expect(live.active).toEqual([keyId(original), keyId(key("untouched.md"))]);
+    expect(live.group).toBe(0);
+    expect(useSource.getState().locations).toEqual({ [keyId(dest)]: { line: 2, column: 1, request: 8 } });
+    expect(readFileTabs(root).tabs[0]?.view?.head).toBe(4);
+    s.send({ type: "rename", from: dest, to: key("next.md") });
+    s.send({ type: "open", key: dest, pinned: true });
+    expect(readFileTabs(root).tabs.find((t) => t.key.path === dest.path)?.view).toBeUndefined();
+  },
+);
+
+test("a replaced preview forgets a pending link when the missing document has no lease to close", () => {
+  off = bindSourceWorkspace();
+  const s = useSource.getState();
+  const gone = key("gone.md");
+  s.send({ type: "open", key: gone });
+  useSource.setState({ locations: { [keyId(gone)]: { line: 23, column: 1, request: 1 } } });
+  s.send({ type: "open", key: key("other.md") });
+  s.send({ type: "open", key: gone });
+  expect(useSource.getState().locations).toEqual({});
+});
+
 test("a move before displaying the project updates a saved path without claiming the file", () => {
   saveFileTabs(root, reduceTabs(emptyTabs(), { type: "open", key: key("dir/saved.ts") }));
   off = bindSourceWorkspace();

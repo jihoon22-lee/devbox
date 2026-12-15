@@ -146,6 +146,55 @@ test.each([false, true])("a restored or linked caret cannot split an emoji (link
   expect(view.state.doc.toString()).toBe("a😀b");
 });
 
+test.each(["file", "symlink"])("explicitly opening a recreated %s rechecks a visible missing tab", async (kind) => {
+  const key = { ...a, path: "gone.ts" };
+  const tabs = [{ path: key.path, group: 0, pinned: true, active: true }];
+  localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs, group: 0 } }));
+  const { wire } = show(true);
+  await screen.findByText("저장된 파일을 다시 열 수 없습니다");
+  expect(wire.requests("documents.claim")).toHaveLength(0);
+  wire.docs.write(key, "new file");
+  wire.handlers["files.stat"] = () => ({ key, kind, readOnly: null, rev: { size: 8 } });
+  await act(() => useSource.getState().open(key, { pinned: true }));
+  await waitFor(() => expect(wire.requests("files.stat")).toHaveLength(2));
+  if (kind === "file") {
+    const input = await screen.findByRole("textbox", { name: "코드 편집기" });
+    await waitFor(() => expect(input).toHaveTextContent("new file"));
+    expect(wire.requests("documents.claim")).toHaveLength(1);
+  } else {
+    await screen.findByText("저장된 파일을 다시 열 수 없습니다");
+    expect(wire.requests("documents.claim")).toHaveLength(0);
+  }
+  expect(wire.requests("lsp.open")).toHaveLength(0);
+});
+
+test("renaming into a missing restored split keeps exactly one editor, all edits and the original undo history", async () => {
+  const gone = { ...a, path: "gone.ts" };
+  const tabs = [
+    { path: gone.path, group: 1, pinned: true, active: true },
+    { path: a.path, group: 0, pinned: true, active: true },
+  ];
+  localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs, group: 1 } }));
+  const { wire } = show(true);
+  await screen.findByText("저장된 파일을 다시 열 수 없습니다");
+  const source = await screen.findByRole("textbox", { name: "코드 편집기" });
+  await waitFor(() => expect(source).toHaveTextContent("alpha"));
+  type(source, " draft");
+  const id = useDocuments.getState().find(a)!.id;
+  act(() => useDocuments.getState().dispatch(id, { type: "moved", to: gone }));
+  await screen.findAllByRole("tab", { name: "gone.ts" });
+  const editors = screen.getAllByRole("textbox", { name: "코드 편집기" });
+  type(editors[0]!, " one");
+  type(editors.at(-1)!, " two");
+  expect(useDocuments.getState().find(gone)).toMatchObject({ id, text: "alpha draft one two" });
+  expect(editors).toEqual([source]);
+  expect(screen.getAllByRole("tab", { name: "gone.ts" })).toHaveLength(1);
+  fireEvent.keyDown(source, { key: "z", code: "KeyZ", ctrlKey: true });
+  expect(useDocuments.getState().find(gone)?.text).toBe("alpha draft one");
+  expect(wire.requests("documents.claim")).toHaveLength(1);
+  expect(wire.requests("documents.save")).toHaveLength(0);
+});
+
 test("window close cancellation restores the cursor for the new document instance", async () => {
   show(true);
   fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));

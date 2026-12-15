@@ -115,28 +115,30 @@ export const useSource = create<SourceState>((set, get) => ({
     const layouts = new Map(get().layouts);
     if (layout.tabs.length) layouts.set(root, layout);
     else layouts.delete(root);
+    const discarded = new Set<string>();
+    if (event.type === "closed" || event.type === "open" || event.type === "rename") {
+      const remaining = new Set(layout.tabs.map((t) => t.id));
+      for (const tab of current.tabs)
+        if (!remaining.has(tab.id)) {
+          views.delete(tab.id);
+          presented.delete(tab.id);
+          discarded.add(keyId(tab.key));
+        }
+    }
     if (mainWindow && !useDocuments.getState().windowClosing && (current.tabs.length || layout.tabs.length)) {
-      if (event.type === "closed" || event.type === "open") {
-        const remaining = new Set(layout.tabs.map((t) => t.id));
-        for (const tab of current.tabs)
-          if (!remaining.has(tab.id)) {
-            views.delete(tab.id);
-            presented.delete(tab.id);
-          }
-      }
       pending.delete(root);
       saveFileTabs(root, layout, views);
     }
+    const pendingLocations = discarded.size
+      ? Object.fromEntries(Object.entries(get().locations).filter(([id]) => !discarded.has(id)))
+      : get().locations;
     if (event.type !== "rename") {
-      if (event.type === "closed") {
-        const { [keyId(event.key)]: _closed, ...locations } = get().locations;
-        set({ layouts, locations });
-      } else set({ layouts });
+      set({ layouts, locations: pendingLocations });
       return;
     }
     const recent = get().recent.map((key) => movedKey(key, event.from, event.to) ?? key);
     const locations = Object.fromEntries(
-      Object.entries(get().locations).map(([id, value]) => {
+      Object.entries(pendingLocations).map(([id, value]) => {
         const [root, path] = JSON.parse(id) as [string, string];
         const key = movedKey({ root, path }, event.from, event.to);
         return [key ? keyId(key) : id, value];
@@ -169,7 +171,8 @@ export const useSource = create<SourceState>((set, get) => ({
       // A retained URL can target a restored tab. Activate it without bypassing
       // the file check or claiming a path that has since been removed.
       if (!existing?.restored) useDocuments.getState().open(key, { kind: "code" });
-      get().send({ type: "open", key, pinned: options.pinned });
+      const recheck = existing?.restored && !useDocuments.getState().find(key);
+      get().send({ type: "open", key, pinned: options.pinned, recheck });
       const recent = [key, ...get().recent.filter((known) => keyId(known) !== keyId(key))].slice(0, 100);
       const location = options.location;
       set({
