@@ -70,6 +70,13 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y tmux
       - run: command -v systemd-analyze
       - run: python3 scripts/verify-resources.py -- cargo test --workspace --locked --no-fail-fast
+      - run: python3 scripts/verify-resources.py -- python3 -B scripts/performance.py --suite search --ci --output "$RUNNER_TEMP/search.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance-search
+          path: ${{ runner.temp }}/search.json
+          retention-days: 7
   systemd-tests:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -128,6 +135,13 @@ jobs:
       - run: pnpm exec biome ci .
       - run: python3 scripts/verify-resources.py -- pnpm --filter app typecheck
       - run: python3 scripts/verify-resources.py -- pnpm --filter app test
+      - run: python3 scripts/verify-resources.py -- python3 -B scripts/performance.py --suite ui --ci --output "$RUNNER_TEMP/ui.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance-ui
+          path: ${{ runner.temp }}/ui.json
+          retention-days: 7
       - run: python3 scripts/verify-resources.py -- pnpm --filter app build
   e2e:
     needs: changes

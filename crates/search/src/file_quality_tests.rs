@@ -51,7 +51,7 @@ fn file_top_five_on_200_fixed_queries() {
         hits += usize::from(first.iter().any(|p| p == expected));
     }
     assert_eq!(total, 200);
-    eprintln!("file top five: {hits}/{total}");
+    eprintln!("devbox-metric {}", serde_json::json!({"fileTop5": hits}));
     assert!(
         hits >= 190,
         "only {hits} of {total} labels in the first five"
@@ -137,6 +137,51 @@ fn file_recall_on_every_three_letter_subsequence_of_the_frozen_stems() {
         }
     }
     assert_eq!(checked, 367_927);
+    eprintln!(
+        "devbox-metric {}",
+        serde_json::json!({"fileRecall": checked})
+    );
+}
+
+#[test]
+#[ignore = "pnpm perf measures an optimized search crate against fixed inputs"]
+fn measure_filename_search() {
+    use std::{hint::black_box, time::Instant};
+    let mut names = paths();
+    names.sort_unstable();
+    let candidates: Vec<_> = (0..100_000)
+        .map(|i| format!("project-{i}/{}", names[i % names.len()]))
+        .collect();
+    let measure = |work: &dyn Fn()| {
+        let mut times = Vec::with_capacity(30);
+        for i in 0..33 {
+            let begin = Instant::now();
+            work();
+            let ms = begin.elapsed().as_secs_f64() * 1000.0;
+            if i >= 3 {
+                times.push(ms);
+            }
+        }
+        times
+    };
+    let scores = measure(&|| {
+        let matches = candidates
+            .iter()
+            .filter(|p| files::score(black_box("src"), p, false).is_some())
+            .count();
+        assert_eq!(matches, 86_383);
+    });
+    let token = CancellationToken::new();
+    let ranking = measure(&|| {
+        let entries = candidates.iter().map(|p| ("project:fixture", p.as_str()));
+        let (hits, truncated) = files::rank(black_box("src"), None, entries, false, 50, &token);
+        assert!(truncated);
+        assert_eq!(black_box(hits).len(), 50);
+    });
+    eprintln!(
+        "devbox-metric {}",
+        serde_json::json!({"fileScore100k": scores, "top50of100k": ranking})
+    );
 }
 
 #[test]

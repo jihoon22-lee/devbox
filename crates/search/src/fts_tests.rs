@@ -5,6 +5,58 @@ use devbox_core::HubMessage;
 use std::time::Duration;
 
 #[tokio::test]
+async fn korean_corpus_matches_all_and_only_exact_substrings() -> T {
+    let corpus = [
+        "데몬재시작",
+        "프로젝트설정",
+        "한글검색기",
+        "터미널입력",
+        "설정파일",
+        "자동저장",
+        "알림서비스",
+        "코드리뷰",
+        "승인절차",
+        "활동기록",
+        "브리지연결",
+        "에이전트작업",
+    ];
+    let s = fixture();
+    let mut queries = std::collections::BTreeSet::new();
+    for (i, body) in corpus.iter().enumerate() {
+        s.index_note(&format!("{i}.md"), "fixture", body).await?;
+        let chars: Vec<_> = body.chars().collect();
+        for n in 1..=chars.len() {
+            queries.extend(chars.windows(n).map(|part| part.iter().collect::<String>()));
+        }
+    }
+    let mut count = 0;
+    for query in &queries {
+        let hits = s.notes(query, 20).await?;
+        let mut actual = Vec::new();
+        for hit in hits.items {
+            assert!(!hit.ranges_utf16.is_empty());
+            actual.push(hit.path);
+        }
+        let mut expected: Vec<_> = corpus
+            .iter()
+            .enumerate()
+            .filter(|(_, text)| text.contains(query))
+            .map(|(i, _)| format!("{i}.md"))
+            .collect();
+        expected.sort_unstable();
+        actual.sort_unstable();
+        assert_eq!(actual, expected, "query {query}");
+        count += actual.len();
+    }
+    assert_eq!((queries.len(), count), (159, 167));
+    eprintln!(
+        "devbox-metric {}",
+        serde_json::json!({"koreanQueries":queries.len(),"koreanHits":count})
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn korean_substring_matches_in_note_fts() -> T {
     let s = fixture();
     s.index_note("a.md", "제목", "어제 데몬재시작 했다").await?;
