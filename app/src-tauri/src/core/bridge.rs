@@ -59,11 +59,13 @@ mod tests {
     async fn broken_stdin_and_stderr_failure_are_visible_and_reaped() {
         for script in [
             "exec 0<&-; printf 'DEVBOX-BRIDGE/1\\n'; exec sleep 30",
+            "printf 'DEVBOX-BRIDGE/1\\n'; read -r first; exec 0<&-; exec sleep 30",
             "printf WSL_E_ACCESS_DENIED >&2; exit 1",
         ] {
             let mut command = tokio::process::Command::new("sh");
             command.args(["-c", script]);
             let mut child = command
+                .kill_on_drop(true)
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
@@ -72,16 +74,27 @@ mod tests {
             let pid = child.id().unwrap();
             let (tx, rx) = mpsc::channel(2);
             let (events, _incoming) = mpsc::channel(2);
-            tx.send(vec![0; 65536]).await.unwrap();
-            let error = tokio::time::timeout(
-                Duration::from_secs(2),
-                drive(&mut child, rx, events, CancellationToken::new()),
-            )
+            // The pipe can accept the entire first frame before its last reader closes.
+            // Keep the bounded queue supplied until drive observes the disconnect.
+            tx.send(b"first\n".to_vec()).await.unwrap();
+            let send = async { while tx.send(vec![0; 65536]).await.is_ok() {} };
+            let error = tokio::time::timeout(Duration::from_secs(2), async {
+                let ((), result) = tokio::join!(
+                    send,
+                    drive(&mut child, rx, events, CancellationToken::new())
+                );
+                result
+            })
             .await
             .unwrap()
             .unwrap_err();
             if script.contains("ACCESS_DENIED") {
                 assert!(error.to_string().contains("WSL_E_ACCESS_DENIED"));
+            } else {
+                assert!(
+                    matches!(&error, ShellError::Io(e) if e.kind() == std::io::ErrorKind::BrokenPipe),
+                    "{error}"
+                );
             }
             assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
         }
