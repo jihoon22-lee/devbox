@@ -301,13 +301,20 @@ async fn a_save_during_startup_scan_remains_pending_after_its_snapshot() -> T {
         editor_save(&n, "source.md", 1, "---\ntitle: DuringScan\n---\nnew"),
     )
     .await??;
+    let revision = n.docs.commit_revision();
+    assert!(revision > n.svc.s.committed.load(std::sync::atomic::Ordering::SeqCst));
     sink.release.notify_one();
     startup.await?;
-    wait_title(&n, "source.md", "DuringScan").await?;
-    assert_eq!(
-        n.svc.s.committed.load(std::sync::atomic::Ordering::SeqCst),
-        n.docs.commit_revision()
-    );
+    // The index write is visible before the background consumer advances its cursor.
+    // Observe that consumer without forcing catch-up from the test.
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while n.svc.s.committed.load(std::sync::atomic::Ordering::SeqCst) != revision {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .map_err(|_| "startup consumer did not acknowledge the save")?;
+    assert_eq!(n.index_title("source.md").await?, "DuringScan");
     Ok(())
 }
 
