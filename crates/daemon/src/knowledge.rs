@@ -194,7 +194,10 @@ fn project_names(projects: Arc<ProjectsService>) -> devbox_activity::ProjectName
         let projects = projects.clone();
         let distro = distro.clone();
         Box::pin(async move {
-            match projects.list(devbox_projects::ListProjects {}).await {
+            match projects
+                .activity_profiles(devbox_projects::ListProjects {})
+                .await
+            {
                 Ok(list) => list
                     .items
                     .into_iter()
@@ -203,7 +206,7 @@ fn project_names(projects: Arc<ProjectsService>) -> devbox_activity::ProjectName
                             p.id,
                             p.path,
                             distro.as_deref(),
-                            Vec::new(),
+                            p.aliases,
                         )
                     })
                     .collect(),

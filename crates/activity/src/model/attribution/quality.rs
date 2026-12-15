@@ -37,6 +37,22 @@ fn profiles() -> Vec<ProjectMatch> {
 }
 
 #[test]
+fn filesystem_root_can_use_an_alias_without_claiming_all_paths() {
+    let root = ProjectMatch::folder(
+        "root".to_owned(),
+        "/".to_owned(),
+        Some("Ubuntu"),
+        vec!["시스템 작업".to_owned()],
+    )
+    .expect("root with explicit alias");
+    let profiles = [root];
+    assert!(attribute_title("시스템 작업 — Terminal", &profiles).is_some());
+    for title in ["/", "/work/other/file", "//wsl.localhost/Ubuntu/home/other"] {
+        assert!(attribute_title(title, &profiles).is_none());
+    }
+}
+
+#[test]
 fn siblings_whose_names_continue_after_spaces_or_punctuation_are_not_children() {
     let projects = profiles();
     for title in [

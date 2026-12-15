@@ -17,6 +17,14 @@ impl ProjectMatch {
         distro: Option<&str>,
         mut aliases: Vec<String>,
     ) -> Option<Self> {
+        if path == "/" {
+            // The filesystem root has no folder name and must not claim every absolute path.
+            return Some(Self {
+                project_id,
+                basenames: aliases,
+                roots: Vec::new(),
+            });
+        }
         let name = path.rsplit('/').next()?;
         if !path.starts_with('/') || name.is_empty() {
             return None;

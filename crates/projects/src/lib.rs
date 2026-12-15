@@ -38,9 +38,16 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 2,
         sql: store::MIGRATION_2,
     },
+    Migration {
+        domain: "projects",
+        version: 3,
+        sql: store::MIGRATION_3,
+    },
 ];
 
 method!(pub ProjectsList = "projects.list", query, ListProjects => ProjectList, ProjectsError);
+method!(pub ProjectsActivityProfiles = "projects.activity_profiles", query, ListProjects => ActivityProjects, ProjectsError);
+method!(pub ProjectsSetActivityAliases = "projects.set_activity_aliases", mutation, SetActivityAliases => Done, ProjectsError);
 method!(pub ProjectsAdd = "projects.add", mutation, AddProject => Project, ProjectsError);
 method!(pub ProjectsRemove = "projects.remove", mutation(always), RemoveProject => Done, ProjectsError);
 method!(pub ProjectsScan = "projects.scan", query, ScanProjects => ScanResult, ProjectsError);
@@ -57,6 +64,8 @@ topic!(pub ProjectsChangedTopic = "projects.changed", ProjectsChanged);
 pub fn export<X: Exporter>(x: &mut X) {
     files::export(x);
     x.method::<ProjectsList>();
+    x.method::<ProjectsActivityProfiles>();
+    x.method::<ProjectsSetActivityAliases>();
     x.method::<ProjectsAdd>();
     x.method::<ProjectsRemove>();
     x.method::<ProjectsScan>();
@@ -286,6 +295,8 @@ impl ProjectsService {
     }
 }
 
+#[cfg(test)]
+mod aliases_tests;
 #[cfg(test)]
 mod run_ownership_tests;
 #[cfg(test)]

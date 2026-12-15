@@ -206,6 +206,64 @@ async fn stored(d: &TestDaemon) -> Vec<devbox_activity::Session> {
 }
 
 #[tokio::test]
+async fn project_aliases_are_applied_to_future_sessions_and_do_not_enter_project_lists() {
+    use serde_json::{Value, json};
+    let d = TestDaemon::start();
+    let c = d.client().await;
+    let path = d.git_repo("projects/owned-activity");
+    let added: Value = serde_json::from_str(
+        &c.raw_call("projects.add", json!({"path":path}), None)
+            .await
+            .expect("add"),
+    )
+    .expect("project");
+    let id = added["id"].as_str().expect("id");
+    let save = |expected: Vec<&str>, aliases: Vec<&str>| json!({"id":id,"expected":expected,"aliases":aliases});
+    bounded(c.raw_call(
+        "projects.set_activity_aliases",
+        save(vec![], vec![TITLE]),
+        None,
+    ))
+    .await
+    .expect("set alias");
+    let list = bounded(c.raw_call("projects.list", json!({}), None))
+        .await
+        .expect("project list");
+    assert!(!list.contains(TITLE));
+    let profiles: Value = serde_json::from_str(
+        &bounded(c.raw_call("projects.activity_profiles", json!({}), None))
+            .await
+            .expect("profiles"),
+    )
+    .expect("profiles response");
+    assert_eq!(profiles["items"][0]["aliases"], json!([TITLE]));
+    assert_eq!(accepted(renderer_ingest(&d).await), 2);
+    bounded(c.raw_call(
+        "projects.set_activity_aliases",
+        save(vec![TITLE], vec![]),
+        None,
+    ))
+    .await
+    .expect("clear alias");
+    let mut newer = ingest();
+    newer.batch.as_mut().expect("batch").run_id = "owned-run-2".into();
+    for event in &mut newer.events {
+        event.at_ms += 7_200_000;
+        event.last_input_ms += 7_200_000;
+    }
+    assert_eq!(
+        accepted(renderer_send(&d, &newer, "activity-second-run").await),
+        2
+    );
+    let sessions = stored(&d).await;
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(sessions[0].project_id.as_deref(), Some(id));
+    assert!(sessions[1].project_id.is_none());
+    let logs = std::fs::read_to_string(d.home.path().join("stderr.log")).expect("fixture log");
+    assert!(!logs.contains(TITLE));
+}
+
+#[tokio::test]
 async fn replayed_batch_is_ignored() {
     let mut d = TestDaemon::start();
     assert_eq!(

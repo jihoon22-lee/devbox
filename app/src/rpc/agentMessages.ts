@@ -312,6 +312,14 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   "projects.not_directory": (d) => ({ title: `폴더가 아닙니다: ${path(d)}` }),
   "projects.already_exists": (d) => ({ title: `이미 등록한 프로젝트입니다: ${path(d)}` }),
   "projects.not_found": { title: "프로젝트를 찾을 수 없습니다.", action: "목록을 다시 확인해 주세요." },
+  "projects.invalid_activity_aliases": {
+    title: "활동 기록 별칭을 확인해 주세요.",
+    action: "글자나 숫자를 포함해 64자 이내로, 서로 다른 별칭을 8개까지 입력하세요. 경로 구분자는 쓸 수 없습니다.",
+  },
+  "projects.activity_aliases_changed": {
+    title: "다른 곳에서 이 프로젝트의 별칭을 바꿨습니다.",
+    action: "현재 별칭을 확인한 뒤 다시 저장해 주세요.",
+  },
   "projects.configuration_invalid": {
     title: "프로젝트 설정을 읽을 수 없습니다.",
     action: ".devbox/devbox.toml의 내용을 확인해 주세요.",

@@ -3,6 +3,8 @@
 
 export type ActivityChanged = { rev: string, };
 export type ActivityError = { "code": "activity.invalid_rules", "detail": { problems: Array<InvalidRule>, } } | { "code": "activity.invalid_range" } | { "code": "activity.invalid_input" } | { "code": "activity.config_unavailable" } | { "code": "activity.config_invalid", "detail": { file: string, } };
+export type ActivityProject = { id: string, path: string, aliases: Array<string>, };
+export type ActivityProjects = { rev: string, items: Array<ActivityProject>, };
 export type ActivityStatus = { rev: string, state: StorageState, 
 /**
  * Closed sessions waiting to be written.
@@ -521,7 +523,7 @@ export type ProjectSummary = { id: string, branch?: string, dirty: boolean | nul
 export type ProjectSummaryIssue = { message: string, };
 export type ProjectSummaryList = { items: Array<ProjectSummary>, };
 export type ProjectsChanged = { rev: string, };
-export type ProjectsError = { "code": "projects.path_invalid", "detail": { path: string, } } | { "code": "projects.not_directory", "detail": { path: string, } } | { "code": "projects.already_exists", "detail": { path: string, } } | { "code": "projects.not_found", "detail": { id: string, } } | { "code": "projects.in_use", "detail": { id: string, } } | { "code": "projects.configuration_invalid", "detail": { message: string, } } | { "code": "projects.launch_profile_not_found", "detail": { id: string, } } | { "code": "projects.launch_tool_missing", "detail": { command: string, } } | { "code": "projects.launch_work_folder_required", "detail": { tool: string, } } | { "code": "projects.launch_failed", "detail": { terminals: number, agents: number, services: number, run_ids: Array<string>, message: string, } } | { "code": "projects.clone_invalid_url" } | { "code": "projects.clone_target_exists", "detail": { path: string, } } | { "code": "projects.clone_failed", "detail": { path: string, message: string, } } | { "code": "projects.unsafe_prompt_path", "detail": { path: string, } } | { "code": "projects.prompt_limit_exceeded", "detail": { max_files: number, max_bytes: number, } } | { "code": "projects.prompt_invalid_encoding", "detail": { name: string, } } | { "code": "projects.trust_required", "detail": { id: string, } } | { "code": "projects.trust_preview_stale", "detail": { id: string, } } | { "code": "projects.trust_context_invalid" };
+export type ProjectsError = { "code": "projects.path_invalid", "detail": { path: string, } } | { "code": "projects.not_directory", "detail": { path: string, } } | { "code": "projects.already_exists", "detail": { path: string, } } | { "code": "projects.not_found", "detail": { id: string, } } | { "code": "projects.invalid_activity_aliases" } | { "code": "projects.activity_aliases_changed" } | { "code": "projects.in_use", "detail": { id: string, } } | { "code": "projects.configuration_invalid", "detail": { message: string, } } | { "code": "projects.launch_profile_not_found", "detail": { id: string, } } | { "code": "projects.launch_tool_missing", "detail": { command: string, } } | { "code": "projects.launch_work_folder_required", "detail": { tool: string, } } | { "code": "projects.launch_failed", "detail": { terminals: number, agents: number, services: number, run_ids: Array<string>, message: string, } } | { "code": "projects.clone_invalid_url" } | { "code": "projects.clone_target_exists", "detail": { path: string, } } | { "code": "projects.clone_failed", "detail": { path: string, message: string, } } | { "code": "projects.unsafe_prompt_path", "detail": { path: string, } } | { "code": "projects.prompt_limit_exceeded", "detail": { max_files: number, max_bytes: number, } } | { "code": "projects.prompt_invalid_encoding", "detail": { name: string, } } | { "code": "projects.trust_required", "detail": { id: string, } } | { "code": "projects.trust_preview_stale", "detail": { id: string, } } | { "code": "projects.trust_context_invalid" };
 export type PromptList = { items: Array<ProjectPrompt>, };
 export type PublicKeyStatus = { locked: boolean, keyMismatch: boolean, };
 export type RangeActivity = { rev: string, days: Array<DayTotal>, apps: Array<AppMs>, projects: Array<ProjectMs>, };
@@ -713,6 +715,7 @@ export type ServersResult = { items: Array<ServerInfo>, inotify: InotifyInfo, };
 export type ServiceDef = { id: string, command: string, cwd: string | null, env: { [key in string]: string }, target: RunTarget, dependsOn: Array<string>, worktree: string | null, secrets: Array<string>, restart: RestartPolicy, restartSec: number, startLimit: StartLimit, portsHint: Array<number>, readyTimeoutSec: number, };
 export type SessionKind = "shell" | "agent";
 export type SessionList = { rev: string, items: Array<TerminalSession>, nextAfterId?: string, };
+export type SetActivityAliases = { id: string, expected: Array<string>, aliases: Array<string>, };
 export type SetFavorite = { id: string, favorite: boolean, };
 export type SetRules = { rules: PrivacyRules, 
 /**
@@ -1004,6 +1007,7 @@ export interface Methods {
   "observe.resolve_location": { kind: "query"; confirm: "none"; params: ResolveFileLocation; result: FileLocation; error: ObserveError };
   "observe.system": { kind: "query"; confirm: "none"; params: ObserveQuery; result: SystemInfo; error: ObserveError };
   "observe.units": { kind: "query"; confirm: "none"; params: ObserveQuery; result: UnitsResult; error: ObserveError };
+  "projects.activity_profiles": { kind: "query"; confirm: "none"; params: ListProjects; result: ActivityProjects; error: ProjectsError };
   "projects.add": { kind: "mutation"; confirm: "none"; params: AddProject; result: Project; error: ProjectsError };
   "projects.clone": { kind: "mutation"; confirm: "none"; params: CloneProject; result: Project; error: ProjectsError };
   "projects.config": { kind: "query"; confirm: "none"; params: GetProjectConfig; result: ProjectConfigResult; error: ProjectsError };
@@ -1012,6 +1016,7 @@ export interface Methods {
   "projects.prompts": { kind: "query"; confirm: "none"; params: ProjectPrompts; result: PromptList; error: ProjectsError };
   "projects.remove": { kind: "mutation"; confirm: "always"; params: RemoveProject; result: Done; error: ProjectsError };
   "projects.scan": { kind: "query"; confirm: "none"; params: ScanProjects; result: ScanResult; error: ProjectsError };
+  "projects.set_activity_aliases": { kind: "mutation"; confirm: "none"; params: SetActivityAliases; result: Done; error: ProjectsError };
   "projects.set_favorite": { kind: "mutation"; confirm: "none"; params: SetFavorite; result: Done; error: ProjectsError };
   "projects.summary": { kind: "query"; confirm: "none"; params: SummaryProjects; result: ProjectSummaryList; error: ProjectsError };
   "projects.trust_approve": { kind: "mutation"; confirm: "none"; params: TrustApprove; result: Done; error: ProjectsError };
@@ -1219,6 +1224,7 @@ export const METHOD_INFO = {
   "observe.resolve_location": { kind: "query", confirm: "none" },
   "observe.system": { kind: "query", confirm: "none" },
   "observe.units": { kind: "query", confirm: "none" },
+  "projects.activity_profiles": { kind: "query", confirm: "none" },
   "projects.add": { kind: "mutation", confirm: "none" },
   "projects.clone": { kind: "mutation", confirm: "none" },
   "projects.config": { kind: "query", confirm: "none" },
@@ -1227,6 +1233,7 @@ export const METHOD_INFO = {
   "projects.prompts": { kind: "query", confirm: "none" },
   "projects.remove": { kind: "mutation", confirm: "always" },
   "projects.scan": { kind: "query", confirm: "none" },
+  "projects.set_activity_aliases": { kind: "mutation", confirm: "none" },
   "projects.set_favorite": { kind: "mutation", confirm: "none" },
   "projects.summary": { kind: "query", confirm: "none" },
   "projects.trust_approve": { kind: "mutation", confirm: "none" },
@@ -1450,12 +1457,14 @@ export const RPC_ERROR_CODES = [
   "observe.source_unavailable",
   "observe.state_changed",
   "observe.stream_unsupported",
+  "projects.activity_aliases_changed",
   "projects.already_exists",
   "projects.clone_failed",
   "projects.clone_invalid_url",
   "projects.clone_target_exists",
   "projects.configuration_invalid",
   "projects.in_use",
+  "projects.invalid_activity_aliases",
   "projects.launch_failed",
   "projects.launch_profile_not_found",
   "projects.launch_tool_missing",
