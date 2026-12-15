@@ -309,12 +309,21 @@ pub fn score(query: &str, path: &str, case_sensitive: bool) -> Option<(i64, Vec<
     if let Some((s, i)) = best {
         return Some((s, utf16_spans(&chars, &[(i, i + q.len())])));
     }
-    // Scattered: each query character at the next word start, else the next occurrence.
+    // A word start is useful only if the rest of the query still fits after it.
+    // Match backwards once to bound each forward choice by its last viable index.
+    let mut latest = vec![0; q.len()];
+    let mut before = folded.len();
+    for (index, &c) in q.iter().enumerate().rev() {
+        before = folded[..before]
+            .iter()
+            .rposition(|&candidate| candidate == c)?;
+        latest[index] = before;
+    }
     let (mut at, mut spans, mut s) = (0usize, Vec::<(usize, usize)>::new(), 0i64);
-    for c in &q {
-        let next = (at..folded.len())
+    for (c, last) in q.iter().zip(latest) {
+        let next = (at..=last)
             .find(|&i| folded[i] == *c && word_start(&chars, i))
-            .or_else(|| (at..folded.len()).find(|&i| folded[i] == *c))?;
+            .or_else(|| (at..=last).find(|&i| folded[i] == *c))?;
         s += 20 * i64::from(word_start(&chars, next)) + 10 * i64::from(next >= name_at);
         match spans.last_mut() {
             Some((_, end)) if *end == next => *end += 1,

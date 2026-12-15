@@ -38,6 +38,56 @@ fn fuzzy_score_prefers_substrings_and_word_starts() {
 }
 
 #[test]
+fn fuzzy_score_only_prefers_word_starts_that_allow_the_remaining_query() {
+    let ranges = |query: &str, path: &str| score(query, path, false).map(|x| x.1);
+    assert_eq!(ranges("ame", "README.md"), Some(vec![(2, 3), (4, 6)]));
+    assert_eq!(ranges(" a M e ", "🚀README.md"), Some(vec![(4, 5), (6, 8)]));
+    assert_eq!(
+        ranges("가나다", "😀가_나_다.나"),
+        Some(vec![(2, 3), (4, 5), (6, 7)])
+    );
+    assert_eq!(
+        ranges("abc", "xa_a_B_c.a"),
+        Some(vec![(3, 4), (5, 6), (7, 8)])
+    );
+    assert_eq!(
+        ranges("aaab", "axaxaxb.a"),
+        Some(vec![(0, 1), (2, 3), (4, 5), (6, 7)])
+    );
+    assert_eq!(ranges("aaab", "axa.b"), None);
+    assert_eq!(ranges("  ", "abc"), None);
+    assert_eq!(score("ame", "README.md", true), None);
+}
+
+#[test]
+fn fuzzy_score_agrees_with_an_independent_subsequence_oracle() {
+    let mut wrong = 0;
+    let mut checked = 0;
+    for mut code in 0..4usize.pow(6) {
+        let mut path = String::new();
+        for _ in 0..6 {
+            path.push(['a', 'B', 'b', '_'][code % 4]);
+            code /= 4;
+        }
+        for query in ["aaa", "aab", "aba", "abb", "baa", "bab", "bba", "bbb"] {
+            let mut haystack = path.bytes().map(|b| b.to_ascii_lowercase());
+            let exists = query.bytes().all(|c| haystack.any(|x| x == c));
+            let found = score(query, &path, false);
+            checked += 1;
+            wrong += usize::from(exists != found.is_some());
+            if let Some((_, ranges)) = found {
+                let highlight: String = ranges
+                    .iter()
+                    .map(|&(from, to)| &path[from as usize..to as usize])
+                    .collect();
+                assert_eq!(highlight.to_ascii_lowercase(), query);
+            }
+        }
+    }
+    assert_eq!(wrong, 0, "{wrong} mismatches in {checked} combinations");
+}
+
+#[test]
 fn rank_keeps_the_best_within_limit() {
     let candidates = (0..10)
         .map(|i| ("vault".to_string(), format!("x{i}/note.md")))
