@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { LogLine } from "../../rpc/gen/rpc";
 import { ansiToSpans, ansiToText, followState, LogDecoder, retainLogLines } from "./model";
 
 // Read from disk: Vitest turns every CSS import, `?raw` included, into an empty string.
@@ -172,4 +173,26 @@ test("bounds retained rows and total text while keeping the newest records", () 
       rows.slice(0, 100).map((row) => ({ ...row, text: "x".repeat(100_000) })),
     ).length,
   ).toBeLessThan(100);
+});
+
+test.each([
+  [10, 51],
+  [3000, 8],
+])("keeps every row of the requested older page with %i characters per line", (size, count) => {
+  const base = {
+    src: { kind: "run" as const, runId: "fixture" },
+    ts: "2026-12-15T04:00:00Z",
+    stream: "stdout" as const,
+    text: "a".repeat(size),
+  };
+  let rows: LogLine[] = [];
+  for (let page = 1; page <= count; page++) {
+    const older = Array.from({ length: 200 }, () => ({ ...base }));
+    rows = retainLogLines(older, rows, "oldest");
+    expect(older.filter((line, i) => rows[i] === line)).toHaveLength(200);
+    expect(rows.length).toBeLessThanOrEqual(10_000);
+  }
+  expect(rows.length).toBeLessThan(200 * count);
+  const weight = base.text.length + base.ts.length + "run:fixture".length;
+  expect(rows.length).toEqual(Math.min(10_000, Math.floor((4 * 1024 * 1024) / weight)));
 });

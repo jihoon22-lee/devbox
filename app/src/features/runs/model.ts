@@ -207,16 +207,18 @@ export class LogDecoder {
     if (this.pending.length) throw new Error("로그 줄을 끝까지 받지 못했습니다.");
   }
 }
-export function retainLogLines(previous: LogLine[], incoming: LogLine[]): LogLine[] {
-  const all = [...previous, ...incoming];
+/** Keep chronological order. Only the live stream discards older rows. */
+export function retainLogLines(earlier: LogLine[], later: LogLine[], keep: "newest" | "oldest" = "newest"): LogLine[] {
+  const all = [...earlier, ...later];
   let length = 0;
-  let start = all.length;
-  while (start > 0 && all.length - start < 10_000) {
-    const next = all[start - 1]!;
+  let count = 0;
+  while (count < all.length && count < 10_000) {
+    const next = all[keep === "oldest" ? count : all.length - count - 1]!;
     const size = next.text.length + next.ts.length + sourceKey(next.src).length;
     if (length + size > 4 * 1024 * 1024) break;
     length += size;
-    start--;
+    count++;
   }
-  return all.slice(start);
+  if (count === all.length) return all;
+  return keep === "oldest" ? all.slice(0, count) : all.slice(all.length - count);
 }

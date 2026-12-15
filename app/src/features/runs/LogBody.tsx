@@ -1,7 +1,11 @@
 import type { ReactNode } from "react";
 import type { LogLine, LogSource } from "../../rpc/gen/rpc";
 import s from "./LogView.module.css";
+import { logLocations } from "./logLocations";
 import { ansiToSpans, sourceKey } from "./model";
+
+// Both the live reader and logs.search use this suffix when clipping a record.
+const daemonMarker = " [log line truncated]";
 
 export interface LogLocation {
   path: string;
@@ -19,7 +23,11 @@ export function LogBody({
   onOpenLocation?: (location: LogLocation) => void;
 }) {
   // A single unusually long line must not create millions of DOM nodes.
-  const spans = ansiToSpans(line.text.slice(0, 32_768));
+  const limit = 32_768;
+  const truncated = line.text.length > limit;
+  const clipped = line.text.endsWith(daemonMarker);
+  const bodyEnd = clipped ? line.text.length - daemonMarker.length : line.text.length;
+  const spans = ansiToSpans(line.text.slice(0, Math.min(limit, bodyEnd)));
   const plain = spans.map((span) => span.text).join("");
   const content: ReactNode[] = [];
   let spanIndex = 0;
@@ -50,37 +58,29 @@ export function LogBody({
     }
     return parts;
   };
-  const expression = /("([^"\r\n]+)"|'([^'\r\n]+)'|(?:[A-Za-z]:[\\/])?[^\s"'<>()[\]{}:]+):([1-9]\d*)(?::([1-9]\d*))?/gu;
   let start = 0;
   if (onOpenLocation) {
-    for (const match of plain.matchAll(expression)) {
-      // A URL's authority/port is not a file location.
-      if (match.index > 0 && plain[match.index - 1] === ":") continue;
-      const row = Number(match[4]);
-      const column = match[5] === undefined ? undefined : Number(match[5]);
-      const end = match.index + match[0].length;
-      if (onOpenLocation && Number.isSafeInteger(row) && (column === undefined || Number.isSafeInteger(column))) {
-        content.push(...styled(start, match.index));
-        content.push(
-          <button
-            key={`location-${match.index}`}
-            type="button"
-            className={s.location}
-            aria-label={match[0]}
-            onClick={() =>
-              onOpenLocation({
-                path: match[2] ?? match[3] ?? match[1]!,
-                line: row,
-                ...(column === undefined ? {} : { column }),
-                source: line.src,
-              })
-            }
-          >
-            {styled(match.index, end)}
-          </button>,
-        );
-        start = end;
-      }
+    for (const link of logLocations(plain, truncated || clipped)) {
+      content.push(...styled(start, link.start));
+      content.push(
+        <button
+          key={`location-${link.start}`}
+          type="button"
+          className={s.location}
+          aria-label={link.label}
+          onClick={() =>
+            onOpenLocation({
+              path: link.path,
+              line: link.line,
+              ...(link.column === undefined ? {} : { column: link.column }),
+              source: line.src,
+            })
+          }
+        >
+          {styled(link.start, link.end)}
+        </button>,
+      );
+      start = link.end;
     }
   }
   content.push(...styled(start, plain.length));
@@ -96,7 +96,8 @@ export function LogBody({
       <span className={s.stream}>{line.stream}</span>
       <span className={s.body}>
         {content}
-        {line.text.length > 32_768 && <span className={s.truncated}> … (표시 길이 제한)</span>}
+        {clipped && !truncated && <span className={s.truncated}>{daemonMarker}</span>}
+        {truncated && <span className={s.truncated}> … (표시 길이 제한)</span>}
       </span>
     </div>
   );

@@ -116,13 +116,8 @@ async fn fingerprint(dir: &Path, path: &str) -> Result<FileExpect, GitError> {
 pub async fn snapshot(dir: &Path, path: &str, staged: bool) -> Result<DiffSnapshot, GitError> {
     let old_path = renamed_from(dir, path).await?;
     let expect = combined_fingerprint(dir, path, old_path.as_deref()).await?;
-    let mut args = vec![
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-color",
-        "--no-renames",
-    ];
+    let mut args = crate::run::PATCH_DIFF.to_vec();
+    args.extend(["--no-color", "--no-renames"]);
     if staged {
         args.push("--cached");
     }
