@@ -5,6 +5,7 @@ import type { StreamHandlers } from "../../rpc/client-streams";
 import type { SearchQuery } from "../../rpc/gen/rpc";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { NotesWire } from "../notes/test-wire";
+import { recordSearch, searchTimings } from "./timings";
 import { useSearchStream } from "./useSearchStream";
 
 const query: SearchQuery = {
@@ -16,9 +17,9 @@ const query: SearchQuery = {
   limit: 20,
 };
 afterEach(cleanup);
-const data = (text: string, rev = "1") =>
+const data = (text: string, rev = "1", done = true) =>
   new TextEncoder().encode(
-    `${JSON.stringify({ scope: "notes", rev, done: true, truncated: false, items: [{ root: "vault", path: "a.md", title: text, line: null, snippet: text, rangesUtf16: [] }] })}\n`,
+    `${JSON.stringify({ scope: "notes", rev, done, truncated: false, items: [{ root: "vault", path: "a.md", title: text, line: null, snippet: text, rangesUtf16: [] }] })}\n`,
   );
 function setup() {
   const wire = new NotesWire();
@@ -34,6 +35,82 @@ function setup() {
   });
   return { ...hook, wire, streams };
 }
+test("only a current completed stream counts once, even with a partial frame and duplicates", async () => {
+  const { streams, wire, rerender, unmount } = setup();
+  let now = 100;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  try {
+    await waitFor(() => expect(streams).toHaveLength(1));
+    const params: SearchQuery = { ...query, text: "private query", scopes: ["notes", "files"], projectIds: ["p"] };
+    rerender({ params });
+    await waitFor(() => expect(streams).toHaveLength(2));
+    const nextScope = new TextEncoder().encode(
+      `${JSON.stringify({ scope: "files", rev: "1", done: true, truncated: false, items: [] })}\n`,
+    );
+    const ok = new Uint8Array([...data("private excerpt", "1", false), ...nextScope]);
+    const ack = vi.fn();
+    act(() => {
+      streams[0]!.handlers.onData(ok, ack);
+      streams[1]!.handlers.onData(ok.slice(0, 9), ack);
+    });
+    expect(searchTimings(wire.client)).toEqual([]);
+    now += 33;
+    act(() => {
+      streams[1]!.handlers.onData(ok.slice(9), ack);
+      streams[1]!.handlers.onData(ok, ack);
+    });
+    const rows = searchTimings(wire.client);
+    expect(rows).toEqual([{ id: "p", lastMs: 33, succeeded: 1, samples: 1, p50Ms: 33, p95Ms: 33 }]);
+    expect(ack).toHaveBeenCalledTimes(4);
+    unmount();
+    expect(searchTimings(wire.client)).toEqual(rows);
+    expect(searchTimings(new NotesWire().client)).toEqual([]);
+    expect(JSON.stringify(rows)).not.toMatch(/private|a\.md/);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("a failed stream has no completion time, a successful retry does", async () => {
+  const { result, streams, wire } = setup();
+  await waitFor(() => expect(streams).toHaveLength(1));
+  act(() => streams[0]!.handlers.onData(new TextEncoder().encode("invalid\n"), vi.fn()));
+  act(() => streams[0]!.handlers.onData(data("late"), vi.fn()));
+  expect(searchTimings(wire.client)).toEqual([]);
+  act(() => result.current.retry());
+  await waitFor(() => expect(streams).toHaveLength(2));
+  act(() => streams[1]!.handlers.onData(data("ok"), vi.fn()));
+  expect(searchTimings(wire.client)).toMatchObject([{ id: ":notes", samples: 1 }]);
+});
+
+test("multi-project and vault scopes never give a project credit for the whole run", () => {
+  const client = new NotesWire().client;
+  recordSearch(client, ["notes"], ["p"], 9);
+  recordSearch(client, ["code"], ["p", "q"], 12);
+  recordSearch(client, ["files"], null, 3);
+  recordSearch(client, ["code"], ["../private.md"], 22);
+  expect(searchTimings(client).map(({ id }) => id)).toEqual([":all", ":multiple", ":notes"]);
+});
+
+test("only recent numeric samples and a bounded set of project IDs remain until the daemon changes", () => {
+  const wire = new NotesWire();
+  const client = wire.client;
+  for (let i = 0; i < 70; i++) recordSearch(client, ["files"], ["p" + i], i);
+  for (let i = 0; i < 300; i++) recordSearch(client, ["code"], ["p7"], i);
+  const rows = searchTimings(client);
+  expect(rows).toHaveLength(64);
+  expect(rows[0]).toMatchObject({ id: "p7", lastMs: 299, samples: 256, succeeded: 301, p50Ms: 171, p95Ms: 287 });
+  expect(rows.some((row) => row.id === "p5")).toBe(false);
+  expect(rows[1]?.id).toBe("p69");
+  client.start();
+  wire.deliver({ type: "welcome", protocol: 1, version: "1.0.0-dev", daemonId: "first" });
+  wire.close();
+  wire.connect();
+  wire.deliver({ type: "welcome", protocol: 1, version: "1.0.0-dev", daemonId: "next" });
+  expect(searchTimings(client)).toEqual([]);
+  client.stop();
+});
+
 test("split UTF-8 JSON frames are decoded and every frame acknowledged", async () => {
   const { result, streams } = setup();
   await waitFor(() => expect(streams).toHaveLength(1));

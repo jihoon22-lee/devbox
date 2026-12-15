@@ -5,6 +5,7 @@ import type { Scope, SearchHit, SearchQuery } from "../../rpc/gen/rpc";
 import { compareRev } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { hitKey, readSearchChunk } from "./searchChunk";
+import { recordSearch } from "./timings";
 
 export type SearchGroups = Record<Scope, SearchHit[]>;
 const groups = (): SearchGroups => ({ notes: [], files: [], code: [] });
@@ -36,6 +37,7 @@ export function useSearchStream(query: SearchQuery | undefined) {
     if (!query || state !== "ready") return;
     const start = () => {
       run?.stream?.end();
+      const started = performance.now();
       const own = { busy: true, done: false, stream: undefined as ClientStream | undefined };
       run = own;
       const accumulated: Snapshot = empty();
@@ -79,6 +81,7 @@ export function useSearchStream(query: SearchQuery | undefined) {
                 if (chunk.done) {
                   own.done = true;
                   own.busy = false;
+                  recordSearch(client, query.scopes, query.projectIds, performance.now() - started);
                   successful = snapshot;
                   own.stream?.end();
                   setRefreshing(false);
