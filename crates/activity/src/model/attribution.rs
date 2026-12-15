@@ -65,7 +65,67 @@ fn boundary(ch: char) -> bool {
     ch.is_whitespace() || "()[]{}<>\"'‘’“”|,:;=·•—–「」【】".contains(ch)
 }
 
-fn matches_path(title: &str, root: &str, before: Option<char>) -> bool {
+fn absolute(text: &str) -> bool {
+    text.starts_with('/')
+        || (text.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            && text.as_bytes().get(1..3) == Some(b":/"))
+}
+
+fn closing_delimiter(text: &str, open: char, close: char) -> Option<usize> {
+    let mut depth = 1;
+    for (offset, ch) in text.char_indices() {
+        if ch == close {
+            depth -= 1;
+            if depth == 0 {
+                return Some(offset);
+            }
+        } else if ch == open {
+            depth += 1;
+        }
+    }
+    None
+}
+
+/// Check a quoted path as a single candidate, excluding its contents from the
+/// later title-label pass even if no project owns that path.
+fn wrapped_paths(title: &str) -> (Vec<&str>, String) {
+    let mut paths = Vec::new();
+    let mut plain = String::with_capacity(title.len());
+    let mut cursor = 0;
+    for (start, open) in title.char_indices() {
+        if start < cursor {
+            continue;
+        }
+        let close = match open {
+            '"' | '\'' => open,
+            '‘' => '’',
+            '“' => '”',
+            '「' => '」',
+            '(' => ')',
+            '[' => ']',
+            '【' => '】',
+            '{' => '}',
+            '<' => '>',
+            _ => continue,
+        };
+        let from = start + open.len_utf8();
+        if !absolute(&title[from..]) {
+            continue;
+        }
+        plain.push_str(&title[cursor..start]);
+        plain.push('|');
+        let Some(length) = closing_delimiter(&title[from..], open, close) else {
+            return (paths, plain);
+        };
+        let end = from + length;
+        paths.push(&title[from..end]);
+        cursor = end + close.len_utf8();
+    }
+    plain.push_str(&title[cursor..]);
+    (paths, plain)
+}
+
+fn matches_path(title: &str, root: &str, wrapped: bool) -> bool {
     let Some(prefix) = title.get(..root.len()) else {
         return false;
     };
@@ -77,16 +137,8 @@ fn matches_path(title: &str, root: &str, before: Option<char>) -> bool {
     if !tail.starts_with('/') {
         // Spaces and opening parentheses can continue a sibling's folder name.
         // Require an actual title separator or the end of a quoted/bracketed path.
-        if let Some(open) = before.filter(|c| "\"'‘“「".contains(*c)) {
-            let close = match open {
-                '‘' => '’',
-                '“' => '”',
-                '「' => '」',
-                _ => open,
-            };
-            if !tail.starts_with(close) {
-                return false;
-            }
+        if wrapped {
+            return tail.is_empty();
         }
         let unwrapped = tail.trim_start_matches(|c| ")]}>\"'’”」】".contains(c));
         let rest = unwrapped.trim_start();
@@ -108,9 +160,7 @@ fn matches_path(title: &str, root: &str, before: Option<char>) -> bool {
             .split(['|', '—', '–', '·', '•'])
             .next()
             .unwrap_or_default();
-        return !label.contains('/')
-            || label.starts_with('/')
-            || label.as_bytes().get(1..3) == Some(b":/");
+        return !label.contains('/') || absolute(label);
     }
     // A title with traversal is not a canonical descendant.
     !tail.split('/').any(|part| {
@@ -159,21 +209,26 @@ impl<'a> Matcher<'a> {
                     .collect::<Vec<_>>()
                     .join("|");
             }
-            for (start, ch) in title.char_indices() {
-                let tail = &title[start..];
-                if ch != '/' && !(ch.is_ascii_alphabetic() && tail[1..].starts_with(":/")) {
-                    continue;
+            let (wrapped, plain) = wrapped_paths(&title);
+            let starts = plain.char_indices().filter_map(|(start, _)| {
+                let tail = &plain[start..];
+                if !absolute(tail)
+                    || plain[..start]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| !boundary(c) || c == ':')
+                {
+                    return None;
                 }
-                let before = title[..start].chars().next_back();
-                if before.is_some_and(|c| !boundary(c) || c == ':') {
-                    continue;
-                }
+                Some((tail, false))
+            });
+            for (tail, exact) in wrapped.into_iter().map(|path| (path, true)).chain(starts) {
                 let mut longest = None;
                 for &(root, project) in &self.roots {
                     if longest.is_some_and(|len| len > root.len()) {
                         break;
                     }
-                    if !matches_path(tail, root, before) {
+                    if !matches_path(tail, root, exact) {
                         continue;
                     }
                     if found.is_some_and(|other| other.project_id != project.project_id) {
@@ -187,7 +242,7 @@ impl<'a> Matcher<'a> {
                 return found;
             }
             // Keep separate editor labels, never infer from words inside an unrelated path.
-            title = title
+            title = plain
                 .replace(" - ", "|")
                 .split(separators)
                 .filter(|part| !part.contains('/'))

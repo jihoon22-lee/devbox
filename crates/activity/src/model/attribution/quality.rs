@@ -37,6 +37,71 @@ fn profiles() -> Vec<ProjectMatch> {
 }
 
 #[test]
+fn a_wrapped_path_is_one_unit_even_when_the_folder_name_has_separators() {
+    let projects = profiles();
+    for (open, close) in [
+        ('"', '"'),
+        ('“', '”'),
+        ('\'', '\''),
+        ('(', ')'),
+        ('[', ']'),
+        ('「', '」'),
+    ] {
+        for path in [
+            r"C:\Elsewhere\Legacy - Web",
+            "/archive/Legacy — Web",
+            "/work/web - Copy",
+        ] {
+            let foreign = format!("{open}{path}{close}");
+            assert!(
+                attribute_title(&foreign, &projects).is_none(),
+                "foreign path"
+            );
+            assert_eq!(
+                attribute_title(&format!("{foreign} — 메모"), &projects)
+                    .map(|p| p.project_id.as_str()),
+                Some("memo")
+            );
+        }
+        let second = format!("{open}/work/south/api{close}");
+        for title in [
+            format!("/work/north/api | {second}"),
+            format!("{second} — /work/north/api"),
+            format!("{open}/work/north/api{close} - {second}"),
+        ] {
+            assert!(
+                attribute_title(&title, &projects).is_none(),
+                "ambiguous candidate"
+            );
+        }
+        assert_eq!(
+            attribute_title(&format!("api | {second}"), &projects).map(|p| p.project_id.as_str()),
+            Some("south")
+        );
+    }
+}
+
+#[test]
+fn nested_parentheses_do_not_split_a_path_or_hide_its_registered_root() {
+    let projects = profiles();
+    assert!(attribute_title(r"(C:\elsewhere\Legacy (archived) - Web)", &projects).is_none());
+    let row = ProjectMatch::folder(
+        "archived".into(),
+        "/work/web (archived)".into(),
+        None,
+        vec![],
+    )
+    .expect("fixture");
+    assert!(attribute_title("(/work/web (archived)/src/other)", &[row]).is_some());
+}
+
+#[test]
+fn two_explicit_paths_are_ambiguous_even_when_one_is_quoted() {
+    let projects = profiles();
+    assert!(attribute_title(r#"/work/north/api | "/work/south/api""#, &projects).is_none());
+}
+
+#[test]
 fn filesystem_root_can_use_an_alias_without_claiming_all_paths() {
     let root = ProjectMatch::folder(
         "root".to_owned(),
