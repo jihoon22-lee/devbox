@@ -247,7 +247,7 @@ export function Shell() {
         <ToolsCommands navigate={(search) => router.navigate({ to: "/tools", search })} />
         {ownsAttention && <SearchCommands navigate={() => void router.navigate({ to: "/search" })} />}
         <NotesCommands navigate={() => void router.navigate({ to: "/notes" })} />
-        <SourceSession />
+        <SourceSession restore={ownsAttention} />
         <SourceCommands navigate={() => void router.navigate({ to: "/source" })} />
         <SettingsCommands
           paletteOpen={palette}

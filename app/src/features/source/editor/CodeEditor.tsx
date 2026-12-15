@@ -18,7 +18,15 @@ import { detectIndent, detectLanguage } from "./languages";
 import { type CodeLocation, offsetAt } from "./location";
 import { useEditorLsp } from "./lsp";
 
-export function CodeEditor({ docKey, location }: { docKey: DocKey; location?: CodeLocation & { request?: number } }) {
+export function CodeEditor({
+  docKey,
+  location,
+  restored = false,
+}: {
+  docKey: DocKey;
+  location?: CodeLocation & { request?: number };
+  restored?: boolean;
+}) {
   const [preview, setPreview] = useState(false);
   const viewRef = useRef<EditorView | null>(null);
   const [hasSelection, setHasSelection] = useState(false);
@@ -34,9 +42,11 @@ export function CodeEditor({ docKey, location }: { docKey: DocKey; location?: Co
   const key = useMemo(() => ({ root: docKey.root, path: docKey.path }), [docKey.root, docKey.path]);
   const doc = useDocuments((state) => Object.values(state.docs).find((item) => keyId(item.key) === id));
   useEffect(() => {
-    useDocuments.getState().open(key, { kind: "code" });
+    if (!useDocuments.getState().windowClosing) useDocuments.getState().open(key, { kind: "code" });
   }, [key]);
-  const lsp = useEditorLsp(key);
+  // Restoring a tab must not spawn a language server without user interaction.
+  const [engaged, setEngaged] = useState(false);
+  const lsp = useEditorLsp(key, !restored || engaged);
   const indent = detectIndent(doc?.text ?? "");
   const extensions = useMemo(
     () => [codeExtensions(indent), lsp.extension, selectionUpdates],
@@ -95,7 +105,11 @@ export function CodeEditor({ docKey, location }: { docKey: DocKey; location?: Co
       <RecoveryView docKey={key} />
       {doc?.state === "Orphaned" && <p role="status">파일이 삭제되었습니다. 저장하면 현재 내용을 다시 만듭니다.</p>}
       <div className={`${s.editorBody} ${preview && canPreview(key.path) ? s.withPreview : ""}`}>
-        <div className={s.codePane}>
+        <div
+          className={s.codePane}
+          onPointerDownCapture={() => setEngaged(true)}
+          onKeyDownCapture={() => setEngaged(true)}
+        >
           <EditorHost
             docKey={key}
             language={detectLanguage(key.path, doc?.text ?? "")}

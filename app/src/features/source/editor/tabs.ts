@@ -7,6 +7,7 @@ export interface CodeTab {
   id: string;
   key: DocKey;
   pinned: boolean;
+  restored?: boolean;
   group: Group;
 }
 export interface Tabs {

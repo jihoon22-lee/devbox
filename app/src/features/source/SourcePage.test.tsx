@@ -3,6 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { createMemoryHistory, Outlet, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, test } from "vitest";
+import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
 import { DocumentCloseDialog } from "../documents/DocumentCloseDialog";
@@ -26,14 +27,20 @@ beforeAll(() => {
 });
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   useSourceGit.setState({ entries: {}, confirmation: undefined });
 });
 const a = { root: "project:p", path: "a.ts" },
   b = { root: "project:p", path: "b.ts" };
-function show() {
+function show(restore = false, initial = "/source") {
   const wire = new NotesWire();
   wire.docs.write(a, "alpha");
   wire.docs.write(b, "beta");
+  wire.handlers["files.stat"] = ({ key }) => {
+    const file = key as typeof a;
+    if (file.path === "gone.ts") throw new RpcError("files.not_found");
+    return { key: file, kind: file.path === "link.ts" ? "symlink" : "file", readOnly: null, rev: { size: 5 } };
+  };
   wire.docs.write({ root: "project:q", path: "q.ts" }, "other project");
   wire.handlers["projects.list"] = () => ({
     rev: "1",
@@ -59,14 +66,14 @@ function show() {
       settings: () => <p>설정</p>,
       popouts: [],
     },
-    createMemoryHistory({ initialEntries: ["/source"] }),
+    createMemoryHistory({ initialEntries: [initial] }),
   );
   const journal = memoryJournal();
   render(
     <RpcProvider client={wire.client}>
       <ProjectDataProvider>
         <NotesSession journal={journal} />
-        <SourceSession />
+        <SourceSession restore={restore} />
         <DocumentCloseDialog />
         <RouterProvider router={router} />
       </ProjectDataProvider>
@@ -80,6 +87,51 @@ function type(input: HTMLElement, text: string) {
     view.dispatch({ changes: { from: view.state.doc.length, insert: text }, annotations: isolateHistory.of("full") }),
   );
 }
+
+test("restore the active split, checking files lazily without automatically starting language tools", async () => {
+  const tabs = [
+    { path: "a.ts", group: 0, pinned: true, active: true },
+    { path: "unused.ts", group: 0, pinned: true, active: false },
+    { path: "b.ts", group: 1, pinned: true, active: true },
+  ];
+  localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs, group: 1 } }));
+  const { wire } = show(true);
+  await screen.findByRole("article", { name: "파일 a.ts" });
+  await screen.findByRole("article", { name: "파일 b.ts" });
+  await waitFor(() => expect(wire.requests("documents.claim")).toHaveLength(2));
+  await act(() => useDocuments.getState().settled());
+  expect(wire.requests("files.stat")).toHaveLength(2);
+  expect(wire.requests("files.stat").map(({ key }) => key)).toEqual(expect.arrayContaining([a, b]));
+  expect(wire.requests("lsp.open")).toHaveLength(0);
+  expect(wire.requests("terminal.create")).toHaveLength(0);
+  expect(wire.requests("documents.save")).toHaveLength(0);
+  expect(screen.getByRole("tab", { name: "unused.ts" })).toHaveAttribute("aria-selected", "false");
+  const left = within(screen.getByRole("article", { name: "파일 a.ts" })).getByRole("textbox", { name: "코드 편집기" });
+  fireEvent.focus(left);
+  expect(JSON.parse(localStorage.getItem("devbox.workspace.v1.files.p")!).data.group).toBe(0);
+  expect(wire.requests("lsp.open")).toHaveLength(0);
+  fireEvent.pointerDown(left);
+  await waitFor(() => expect(wire.requests("lsp.open")).toHaveLength(1));
+});
+
+test.each([
+  ["gone.ts", false],
+  ["link.ts", false],
+  ["gone.ts", true],
+  ["link.ts", true],
+] as const)("never claims a missing or symbolic restored file (%s, linked %s)", async (path, linked) => {
+  localStorage.setItem(
+    "devbox.workspace.v1.files.p",
+    JSON.stringify({ at: 10, data: { tabs: [{ path, group: 0, pinned: true, active: true }], group: 0 } }),
+  );
+  const { wire } = show(true, linked ? `/source?root=project%3Ap&path=${path}&line=2` : "/source");
+  await screen.findByText("저장된 파일을 다시 열 수 없습니다");
+  expect(wire.requests("documents.claim")).toHaveLength(0);
+  expect(wire.requests("files.create")).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: path + " 닫기" }));
+  await waitFor(() => expect(screen.queryByRole("tab", { name: path })).not.toBeInTheDocument());
+  expect(localStorage.getItem("devbox.workspace.v1.files.p")).toBeNull();
+});
 
 test("real source tabs keep independent undo through group moves and section navigation", async () => {
   const { router } = show();

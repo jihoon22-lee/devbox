@@ -60,6 +60,7 @@ export function SourcePage() {
 }
 function ProjectSource({ project }: { project: Project }) {
   const root = `project:${project.id}`;
+  useEffect(() => useSource.getState().resume(root), [root]);
   const target = { projectId: project.id };
   const [selected, setSelected] = useState<SourceSelection>();
   const [panel, setPanel] = useState<"editor" | "diff" | "log" | "blame" | "cleanup" | "deps">("editor");
