@@ -1,10 +1,12 @@
 import { isolateHistory } from "@codemirror/commands";
+import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { DocPolicy } from "../../rpc/gen/rpc";
 import { EditorHost } from "./EditorHost";
+import { cacheEditor, editorSaves, editorStates } from "./editorStates";
 import { memoryJournal } from "./offlineJournal";
 import { useDocuments } from "./store";
 import { FakeDocumentsDaemon } from "./test-daemon";
@@ -87,6 +89,56 @@ test("each document keeps its own undo history across switches (AU-K1)", () => {
   expect(docs().find(b)?.text).toBe("beta three");
   rendered.rerender(<EditorHost docKey={b} />);
   expect(editor().view.state.doc.toString()).toBe("beta three");
+});
+
+test("typing with 20 tabs does not stringify the 19 inactive buffers", async () => {
+  const keys = [b, ...Array.from({ length: 18 }, (_, i) => ({ root: "vault", path: `tab-${i}.md` }))];
+  for (const key of keys.slice(1)) {
+    daemon.write(key, "other\n".repeat(200));
+    docs().open(key, note);
+  }
+  await docs().settled();
+  render(<EditorHost docKey={a} />);
+  const { view } = editor();
+  const reads = keys.map((key) => {
+    const doc = docs().find(key)!;
+    const state = EditorState.create({ doc: doc.text });
+    cacheEditor(doc.id, state);
+    return vi.spyOn(state.doc, "toString");
+  });
+  const id = docs().find(b)!.id;
+  editorSaves.set(id, vi.fn());
+  try {
+    type(view, "x");
+    expect(docs().find(a)?.text).toBe("alphax");
+    expect(reads.reduce((n, read) => n + read.mock.calls.length, 0)).toBe(0);
+    await act(async () => {
+      docs().close(b);
+      await docs().settled();
+    });
+    expect(editorStates.has(id)).toBe(false);
+    expect(editorSaves.has(id)).toBe(false);
+  } finally {
+    for (const read of reads) read.mockRestore();
+  }
+});
+
+test("an inactive external reload updates the cached state and remains undoable after switching back", async () => {
+  const rendered = render(<EditorHost docKey={a} />);
+  rendered.rerender(<EditorHost docKey={b} />);
+  const rev = daemon.write(a, "outside");
+  await act(async () => {
+    daemon.emit("documents.changed", { key: a, rev });
+    await docs().settled();
+  });
+  expect(editor().view.state.doc.toString()).toBe("beta");
+  rendered.rerender(<EditorHost docKey={a} />);
+  const { content, view } = editor();
+  expect(view.state.doc.toString()).toBe("outside");
+  expect(docs().find(a)).toMatchObject({ state: "Clean", editSeq: 0 });
+  undo(content);
+  expect(view.state.doc.toString()).toBe("alpha");
+  expect(docs().find(a)).toMatchObject({ state: "Dirty", text: "alpha" });
 });
 
 test("the per-document state survives the StrictMode effect remount", () => {
