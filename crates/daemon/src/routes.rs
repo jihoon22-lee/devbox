@@ -26,6 +26,11 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
                 startup_problems: s.startup.problems(s.activity.records_nothing()),
             })
         })
+        .register::<devbox_protocol::system::Performance, _, _>(|_, _, _| async move {
+            devbox_observe::daemon_performance()
+                .await
+                .map_err(devbox_protocol::Fail::Domain)
+        })
         .register::<devbox_protocol::system::Doctor, _, _>(|s, _, _| async move {
             let probe = crate::doctor::OsProbe::new(
                 s.paths.instance_config_dir.join("env"),

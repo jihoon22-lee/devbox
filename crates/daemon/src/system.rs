@@ -81,6 +81,45 @@ pub async fn refresh_env(s: Arc<Services>) -> Result<RefreshEnvResult, Fail<Syst
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn performance_query_returns_only_process_measurements_and_honours_cancellation() {
+        use devbox_protocol::Ctx;
+        use serde_json::value::RawValue;
+
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Numbers {
+            cpu_percent: f64,
+            rss_bytes: u64,
+            sample_ms: u64,
+        }
+        let dir = tempfile::tempdir().expect("owned home");
+        let router = crate::routes::router(crate::build_services_for_test(dir.path()));
+        let query = |cancel| {
+            router.dispatch(
+                "system.performance",
+                Ctx {
+                    channel: 1,
+                    cancel,
+                    streams: None,
+                },
+                RawValue::from_string("{}".into()).expect("empty query"),
+            )
+        };
+        let response = query(CancellationToken::new())
+            .await
+            .expect("performance sample");
+        let sample: Numbers =
+            serde_json::from_str(response.get()).expect("three numeric fields only");
+        assert!(sample.cpu_percent.is_finite() && sample.cpu_percent >= 0.0);
+        assert!(sample.rss_bytes > 0);
+        assert!(sample.sample_ms >= 450);
+        let token = CancellationToken::new();
+        token.cancel();
+        let error = query(token).await.expect_err("cancelled sample");
+        assert_eq!(error.error.code, "cancelled");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn managed_restart_waits_one_second_and_requests_graceful_drain() {
         let runtime = Runtime::new(true);

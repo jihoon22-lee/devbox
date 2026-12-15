@@ -78,6 +78,16 @@ domain_error! {
 method!(pub Ping = "system.ping", query, PingParams => Pong, SystemError);
 method!(pub Info = "system.info", query, PingParams => DaemonInfo, SystemError);
 
+/// This daemon process, excluding children. CPU uses one core as 100%.
+#[derive(Debug, Deserialize, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonPerformance {
+    pub cpu_percent: f64,
+    pub rss_bytes: u64,
+    pub sample_ms: u64,
+}
+method!(pub Performance = "system.performance", query, PingParams => DaemonPerformance, SystemError);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Status {
@@ -107,6 +117,7 @@ method!(pub RefreshEnv = "system.refresh_env", mutation, PingParams => RefreshEn
 pub fn export<X: Exporter>(x: &mut X) {
     x.method::<Ping>();
     x.method::<Info>();
+    x.method::<Performance>();
     x.method::<Doctor>();
     x.method::<RefreshEnv>();
 }
