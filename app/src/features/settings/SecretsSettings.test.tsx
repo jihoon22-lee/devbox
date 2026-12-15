@@ -11,6 +11,24 @@ import { SettingsPage } from "./SettingsPage";
 beforeEach(() => vi.stubGlobal("crypto", webcrypto));
 afterEach(() => vi.unstubAllGlobals());
 
+// A click can finish before Web Crypto returns. Control that ordering without a timer.
+function holdDigest() {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.stubGlobal("crypto", {
+    randomUUID: () => webcrypto.randomUUID(),
+    subtle: {
+      async digest(...args: Parameters<typeof webcrypto.subtle.digest>) {
+        await gate;
+        return webcrypto.subtle.digest(...args);
+      },
+    },
+  });
+  return release;
+}
+
 test("settings exposes the secrets settings tab", () => {
   useSettingsUi.getState().setTab("general");
   render(<SettingsPage />);
@@ -49,9 +67,12 @@ test("secret values clear on dispatch even on error and never enter lists or que
   const input = screen.getByLabelText("비밀 값");
   expect(input).toHaveAttribute("type", "password");
   fireEvent.change(input, { target: { value: "owned-secret-only" } });
+  const release = holdDigest();
   await userEvent.dblClick(screen.getByRole("button", { name: "값 저장" }));
   expect(input).toHaveValue("");
-  expect(wire.requests("secrets.set")).toHaveLength(1);
+  expect(wire.requests("secrets.set")).toHaveLength(0);
+  release();
+  await waitFor(() => expect(wire.requests("secrets.set")).toHaveLength(1));
   expect(wire.request("secrets.set").params).toEqual({ name: "TOKEN", value: "owned-secret-only" });
   expect(wire.request("secrets.set").clientRequestId).toEqual(expect.any(String));
   await act(async () => wire.fail("secrets.set"));
@@ -95,8 +116,12 @@ test("mismatch offers password recovery and confirmed reset while ordinary value
   const recovery = screen.getByLabelText("복구 문자열");
   expect(recovery).toHaveAttribute("type", "password");
   fireEvent.change(recovery, { target: { value: "OWND-RECV" } });
+  const release = holdDigest();
   await userEvent.click(screen.getByRole("button", { name: "키 복구" }));
   expect(recovery).toHaveValue("");
+  expect(wire.requests("secrets.import_key")).toHaveLength(0);
+  release();
+  await waitFor(() => expect(wire.requests("secrets.import_key")).toHaveLength(1));
   expect(wire.request("secrets.import_key").params).toEqual({ recovery: "OWND-RECV" });
   await act(async () => wire.fail("secrets.import_key"));
   expect(recovery).toHaveValue("");
@@ -108,8 +133,11 @@ test("mismatch offers password recovery and confirmed reset while ordinary value
   await userEvent.click(within(dialog).getByRole("button", { name: "취소" }));
   expect(wire.requests("secrets.reset")).toHaveLength(0);
   await userEvent.click(screen.getByRole("button", { name: "비밀 다시 입력" }));
+  const releaseReset = holdDigest();
   await userEvent.dblClick(screen.getByRole("button", { name: "모든 값 초기화" }));
-  expect(wire.requests("secrets.reset")).toHaveLength(1);
+  expect(wire.requests("secrets.reset")).toHaveLength(0);
+  releaseReset();
+  await waitFor(() => expect(wire.requests("secrets.reset")).toHaveLength(1));
   expect(wire.request("secrets.reset").params).toEqual({});
   await act(async () => wire.reply("secrets.reset", { rev: "2" }));
   expect(await screen.findByText(/초기화했습니다/)).toBeInTheDocument();
@@ -121,8 +149,11 @@ test("delete always confirms the selected name and refreshes only after success"
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText(/TOKEN의 이 PC 값을 삭제/)).toBeInTheDocument();
   expect(wire.requests("secrets.delete")).toHaveLength(0);
+  const release = holdDigest();
   await userEvent.dblClick(within(dialog).getByRole("button", { name: "삭제" }));
-  expect(wire.requests("secrets.delete")).toHaveLength(1);
+  expect(wire.requests("secrets.delete")).toHaveLength(0);
+  release();
+  await waitFor(() => expect(wire.requests("secrets.delete")).toHaveLength(1));
   expect(wire.request("secrets.delete").params).toEqual({ name: "TOKEN" });
   await act(async () => wire.reply("secrets.delete", { rev: "3" }));
   expect(await screen.findByText("이 PC의 값을 삭제했습니다")).toBeInTheDocument();
