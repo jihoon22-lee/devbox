@@ -23,6 +23,26 @@ test("retains the latest 100 items and derives unread", () => {
   useNotifications.getState().clear();
   expect(useNotifications.getState().unread).toBe(0);
 });
+test("recent agent receipts keep only bounded identity fields and clear with history", async () => {
+  const store = useNotifications.getState();
+  for (let i = 0; i < 102; i++)
+    store.push({
+      key: `agent:${i}`,
+      kind: "agent",
+      title: "작업",
+      body: "알림",
+      attention: { atMs: i, seq: 1 },
+    });
+  for (let i = 0; i < 100; i++) store.pushOnce({ key: `run:${i}`, kind: "run", title: "", body: "" });
+  await useNotifications.persist.rehydrate();
+  const raw = () => JSON.parse(localStorage.getItem("devbox.notifications")!).state;
+  expect(raw().receipts).toHaveLength(100);
+  expect(raw().receipts[0]).toEqual({ key: "agent:101", attention: { atMs: 101, seq: 1 } });
+  expect(raw().receipts.at(-1).key).toBe("agent:2");
+  store.clear();
+  expect(raw().receipts).toEqual([]);
+});
+
 test("hydration validates items, bounds history and refuses unsafe targets", async () => {
   const valid = { key: "a", kind: "agent", title: "작업", body: "", atMs: 1, read: false };
   localStorage.setItem(

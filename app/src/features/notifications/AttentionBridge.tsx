@@ -7,7 +7,7 @@ import { useActivityHealth } from "../activity/useActivityStatus";
 import { useAgentData } from "../agents/AgentData";
 import { STATE_LABEL, toolLabel } from "../agents/model";
 import { nativeAttention, nativeBadge, type RunNavigation } from "./native";
-import { type Notice, useNotifications } from "./store";
+import { NOTICE_LIMIT, type Notice, type NoticeInput, useNotifications } from "./store";
 
 const runReason: Record<NotificationReason, string> = {
   startLimit: "서비스 재시작 한도 초과",
@@ -34,7 +34,7 @@ function compareOccurrence(a: Occurrence, b: Occurrence) {
 function recordAttention(
   client: object,
   id: string,
-  source: "live" | "list",
+  source: "live" | { batch: NoticeInput[] },
   { atMs, seq, message }: { atMs?: number; seq?: number; message: string },
   title: string,
   body: string,
@@ -50,7 +50,10 @@ function recordAttention(
     const previous = seen.get(id);
     const saved = previous === undefined ? store.items.find((item) => item.key === key) : undefined;
     const known = previous && "stamp" in previous ? previous : undefined;
-    const latest = known?.stamp ?? saved?.attention;
+    const latest =
+      known?.stamp ??
+      saved?.attention ??
+      (previous === undefined ? store.receipts.find((item) => item.key === key)?.attention : undefined);
     if (latest) {
       const order = compareOccurrence(stamp, latest);
       if (order <= 0) {
@@ -68,10 +71,10 @@ function recordAttention(
       previous && "received" in previous
         ? previous.message === message && stamp.atMs <= previous.received
         : saved && !latest && saved.title === title && saved.body === body && stamp.atMs <= saved.atMs;
-    seen.set(id, { stamp, awaitingLive: !legacy && source === "list" });
+    seen.set(id, { stamp, awaitingLive: !legacy && source !== "live" });
     if (legacy) return false;
   }
-  store.push({
+  const notice: NoticeInput = {
     key,
     id,
     kind: "agent",
@@ -79,7 +82,9 @@ function recordAttention(
     body,
     attention: stamp,
     target: { to: "/agents", search: { id, view: "list" } },
-  });
+  };
+  if (source === "live") store.push(notice);
+  else source.batch.push(notice);
   return source === "live";
 }
 /**
@@ -177,13 +182,21 @@ export function AttentionBridge({
     const projects = qc.getQueryData<Methods["projects.list"]["result"]>(["projects.list", {}]);
     const profiles =
       data.profiles.data ?? qc.getQueryData<Methods["agents.profiles"]["result"]>(["agents.profiles", {}]);
-    for (const task of data.tasks) {
-      if ((task.state !== "waiting" && task.state !== "idle" && task.state !== "failed") || !task.attention) continue;
+    // Compare the entire snapshot against the same read history. Input order is by task ID.
+    const batch: NoticeInput[] = [];
+    const waiting = data.tasks.flatMap((task) =>
+      (task.state === "waiting" || task.state === "idle" || task.state === "failed") && task.attention
+        ? [{ task, attention: task.attention }]
+        : [],
+    );
+    waiting.sort((a, b) => b.attention.atMs - a.attention.atMs);
+    for (const { task, attention } of waiting.slice(0, NOTICE_LIMIT)) {
       const project = projects?.items.find((item) => item.id === task.projectId)?.name;
-      const body = `${bodyPrefix(task.profile, task.attention.message, project, profiles?.items)}${task.attention.message}`;
+      const body = `${bodyPrefix(task.profile, attention.message, project, profiles?.items)}${attention.message}`;
       const title = `${task.title} · ${STATE_LABEL[task.state]}`;
-      recordAttention(client, task.id, "list", task.attention, title, body);
+      recordAttention(client, task.id, { batch }, attention, title, body);
     }
+    useNotifications.getState().pushBatch(batch);
   }, [client, qc, state, data.list.data, data.tasks, data.profiles.data]);
   useEffect(
     () =>
