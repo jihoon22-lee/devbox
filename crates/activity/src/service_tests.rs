@@ -15,6 +15,50 @@ fn rules(redact: &[&str]) -> SetRules {
     }
 }
 
+#[tokio::test]
+async fn stored_attribution_sees_neither_masked_paths_nor_a_word_cut_short() -> T {
+    let a = fixture();
+    *a.projects.lock().expect("projects") = vec![
+        ProjectMatch::folder(
+            "one".into(),
+            "/work/one/api".into(),
+            None,
+            vec!["go".into()],
+        )
+        .expect("one"),
+        ProjectMatch::folder("two".into(), "/work/two/api".into(), None, vec![]).expect("two"),
+        ProjectMatch::named("mask", &["redacted"]),
+    ];
+    a.svc
+        .set_rules(rules(&["/work/two/api"]))
+        .await
+        .map_err(fail)?;
+    let long = format!("{} google", "x".repeat(MAX_TITLE_BYTES - 3));
+    for (at, title) in [
+        (1000, "/work/one/api"),
+        (2000, "/work/two/api"),
+        (3000, "api"),
+        (4000, long.as_str()),
+        (5000, "go"),
+    ] {
+        a.ingest(a.fg("code.exe", title, at, at))
+            .await
+            .map_err(fail)?;
+    }
+    a.ingest(a.pause(6000)).await.map_err(fail)?;
+    a.flush().await;
+    let rows = a.sessions().await;
+    assert_eq!(rows[1].title, "[redacted]");
+    assert!(rows[3].title.ends_with(" go"));
+    assert_eq!(
+        rows.iter()
+            .map(|s| s.project_id.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("one"), None, None, None, Some("one")]
+    );
+    Ok(())
+}
+
 /// AU-K2 through the daemon path: the idle tail after the last input is not activity.
 #[tokio::test]
 async fn ingest_with_idle_tail_stores_end_at_last_input() -> T {
@@ -332,10 +376,7 @@ async fn replayed_batch_after_restart_keeps_session_ids() -> T {
 async fn day_sums_clipped_sessions_by_app_project_title_and_hour() -> T {
     use chrono::TimeZone;
     let a = fixture();
-    *a.projects.lock().expect("projects") = vec![ProjectMatch {
-        project_id: "p1".into(),
-        basenames: vec!["devbox".into()],
-    }];
+    *a.projects.lock().expect("projects") = vec![ProjectMatch::named("p1", &["devbox"])];
     let date = chrono::NaiveDate::from_ymd_opt(2026, 3, 10).expect("date");
     let at = |h: u32, m: u32| {
         chrono::Local
