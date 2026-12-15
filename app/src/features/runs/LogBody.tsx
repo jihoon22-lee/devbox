@@ -4,6 +4,9 @@ import s from "./LogView.module.css";
 import { logLocations } from "./logLocations";
 import { ansiToSpans, sourceKey } from "./model";
 
+// Both the live reader and logs.search use this suffix when clipping a record.
+const daemonMarker = " [log line truncated]";
+
 export interface LogLocation {
   path: string;
   line: number;
@@ -22,7 +25,9 @@ export function LogBody({
   // A single unusually long line must not create millions of DOM nodes.
   const limit = 32_768;
   const truncated = line.text.length > limit;
-  const spans = ansiToSpans(line.text.slice(0, limit));
+  const clipped = line.text.endsWith(daemonMarker);
+  const bodyEnd = clipped ? line.text.length - daemonMarker.length : line.text.length;
+  const spans = ansiToSpans(line.text.slice(0, Math.min(limit, bodyEnd)));
   const plain = spans.map((span) => span.text).join("");
   const content: ReactNode[] = [];
   let spanIndex = 0;
@@ -55,7 +60,7 @@ export function LogBody({
   };
   let start = 0;
   if (onOpenLocation) {
-    for (const link of logLocations(plain, truncated)) {
+    for (const link of logLocations(plain, truncated || clipped)) {
       content.push(...styled(start, link.start));
       content.push(
         <button
@@ -91,6 +96,7 @@ export function LogBody({
       <span className={s.stream}>{line.stream}</span>
       <span className={s.body}>
         {content}
+        {clipped && !truncated && <span className={s.truncated}>{daemonMarker}</span>}
         {truncated && <span className={s.truncated}> … (표시 길이 제한)</span>}
       </span>
     </div>

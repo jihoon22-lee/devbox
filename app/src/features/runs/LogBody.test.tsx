@@ -49,6 +49,23 @@ test("never creates a link to a row number cut off by the display limit", () => 
   expect(screen.getByText(/표시 길이 제한/)).toBeVisible();
 });
 
+test.each(["file.ts:1", "file.ts:12:", "file.ts:12:3"])(
+  "does not link the final coordinate cut off by the daemon (%s)",
+  (suffix) => {
+    const prefix = "safe.ts:4 " + "한".repeat(21_830);
+    const text = `${prefix} ${suffix} [log line truncated]`;
+    const { container } = render(<LogBody line={{ ...line, text }} onOpenLocation={vi.fn()} />);
+    expect(screen.getAllByRole("button").map((link) => link.textContent)).toEqual(["safe.ts:4"]);
+    expect(container).toHaveTextContent("[log line truncated]");
+  },
+);
+
+test("the display cap can also fall inside the daemon's truncation marker", () => {
+  const text = " ".repeat(32_768 - "file.ts:2 [log".length) + "file.ts:2 [log line truncated]";
+  render(<LogBody line={{ ...line, text }} onOpenLocation={vi.fn()} />);
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
 test("only produces valid RPC coordinates and keeps finding links after URL authorities", () => {
   const text = 'x://host:80 "https://service":44 src/a:4294967296 b:3:4294967296 src/c.rs:4294967295:1';
   render(<LogBody line={{ ...line, text }} onOpenLocation={vi.fn()} />);
