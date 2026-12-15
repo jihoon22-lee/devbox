@@ -160,6 +160,38 @@ async function transferLease() {
   return owner.leaseId!;
 }
 
+test.each(["after transfer", "during transfer"])(
+  "a deletion %s does not turn an old file into a new draft",
+  async (when) => {
+    if (when === "after transfer") await transferLease();
+    daemon.files.delete(keyId(key));
+    if (when === "during transfer") await transferLease();
+    else daemon.emit("documents.changed", { key, rev: null });
+    await docs().settled();
+    expect(docs().find(key)).toMatchObject({ state: "ReadOnly", text: "disk" });
+    docs().take(key);
+    await docs().settled();
+    expect(docs().find(key)).toMatchObject({ state: "Orphaned", text: "disk" });
+    docs().edit(key, "draft");
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(await docs().prepareWindowClose()).toBe(false);
+    expect(daemon.count("documents.save")).toBe(0);
+    expect(daemon.files.has(keyId(key))).toBe(false);
+  },
+);
+
+test("a delayed creation notification must not clear deletion before a successful disk read", async () => {
+  remove();
+  const rev = daemon.write(key, "temporary");
+  daemon.files.delete(keyId(key));
+  daemon.emit("documents.changed", { key, rev });
+  await docs().settled();
+  expect(docs().find(key)).toMatchObject({ state: "Orphaned", text: "disk" });
+  docs().edit(key, "draft");
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(daemon.count("documents.save")).toBe(0);
+});
+
 test("taking an edited orphan back from another window still requires a recreation choice", async () => {
   docs().edit(key, "my draft");
   remove();

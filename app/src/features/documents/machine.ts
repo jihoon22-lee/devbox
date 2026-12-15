@@ -277,7 +277,9 @@ function foreignJournal(next: Doc, d: Doc, c: Claimed): Step | undefined {
 /** A claim after reconnect, expiry or [take]: the buffer and its base rev stay. */
 function reclaimed(d: Doc, c: Claimed): Step {
   if (c.readOnly || !c.leaseId) {
-    const keep = unsaved(d) || d.state === "Recovering" || d.state === "Orphaned";
+    // A missing file while another window holds the lease is still an external
+    // deletion. Retain the last readable base until we can reclaim and compare.
+    const keep = unsaved(d) || d.state === "Recovering" || d.state === "Orphaned" || (!c.rev && !!d.diskRev);
     const text = keep ? d.text : (c.text ?? d.text);
     const diskReadOnly = fileRefusal(c.readOnly);
     const next: Doc = {
@@ -328,7 +330,7 @@ function external(d: Doc, rev: DiskRev | null): Step {
       return out({ ...d, state: "Conflict", conflictRev: rev, disk: undefined }, [readDisk(d)]);
     case "Orphaned":
       if (!rev) return out(d);
-      if (!unsaved(d)) return out({ ...d, state: "Clean" }, [readDisk(d)]);
+      if (!unsaved(d)) return out(d, [readDisk(d)]);
       return out({ ...d, state: "Conflict", conflictRev: rev, disk: undefined }, [readDisk(d)]);
     case "Conflict":
       return out({ ...d, conflictRev: rev, disk: undefined }, [readDisk(d)]);
@@ -367,7 +369,7 @@ function diskLoaded(d: Doc, rev: DiskRev | null, text: string | null, readOnly?:
       if (diskReadOnly) return out({ ...classified, readOnly: diskReadOnly, disk, retry: false });
       // Readable again: claim proves the current lease/format before enabling edits.
       if (d.diskReadOnly) return out({ ...d, disk }, [claim(d)]);
-      if (unsaved(d) || !changed) return out(d);
+      if (unsaved(d) || !changed || !rev) return out(d);
       return out({ ...classified, diskRev: rev, text: text ?? "" }, text === d.text ? [] : [apply(text ?? "")]);
     case "Dirty":
       if (!changed && !diskReadOnly) return out(d);
