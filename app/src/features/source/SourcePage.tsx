@@ -33,7 +33,7 @@ import { SourceDiff } from "./SourceDiff";
 import { SourceNavigation, type SourceSection } from "./SourceNavigation";
 import { invalidateProjectTrees } from "./session";
 import s from "./source.module.css";
-import { useSource } from "./store";
+import { projectTabs, useSource } from "./store";
 export function SourceRoute() {
   const search = sourceSearch(useSearch({ strict: false }) as Record<string, unknown>);
   useEffect(() => {
@@ -60,12 +60,14 @@ export function SourcePage() {
 }
 function ProjectSource({ project }: { project: Project }) {
   const root = `project:${project.id}`;
+  useEffect(() => useSource.getState().resume(root), [root]);
   const target = { projectId: project.id };
   const [selected, setSelected] = useState<SourceSelection>();
   const [panel, setPanel] = useState<"editor" | "diff" | "log" | "blame" | "cleanup" | "deps">("editor");
-  const active = useSource((state) =>
-    state.layout.tabs.find((tab) => tab.key.root === root && tab.id === state.layout.active[state.layout.group]),
-  );
+  const active = useSource((state) => {
+    const layout = projectTabs(state, root);
+    return layout.tabs.find((tab) => tab.id === layout.active[layout.group]);
+  });
   const locationRequest = useSource((state) => (active ? state.locations[keyId(active.key)]?.request : undefined));
   useEffect(() => {
     if (locationRequest !== undefined) setPanel("editor");

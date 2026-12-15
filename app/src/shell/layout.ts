@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { useCurrentProject } from "../features/projects/store";
+import { readWorkspace, useWorkspace, watchWorkspacePreference, writeWorkspace } from "../features/projects/workspace";
 
 interface Layout {
   listWidth: number;
@@ -8,6 +10,9 @@ interface Layout {
   /** A narrow frame hid the list. Never saved, so widening the frame shows the list again. */
   listAutoCollapsed: boolean;
   bottomOpen: boolean;
+  bottomAutoCollapsed: boolean;
+  /** A restored panel can attach but must never create a new shell on mount. */
+  restoreBottom: boolean;
   bottomTab: string;
   bottomHeight: number;
   toggleList(): void;
@@ -23,7 +28,44 @@ export function clampSize(value: number, min: number, max: number): number {
 export function isListCollapsed(layout: { listCollapsed: boolean; listAutoCollapsed: boolean }): boolean {
   return layout.listCollapsed || layout.listAutoCollapsed;
 }
-const storage = createJSONStorage(() => ({
+const panelState = ({
+  listWidth,
+  listCollapsed,
+  bottomOpen,
+  bottomAutoCollapsed,
+  bottomHeight,
+  bottomTab,
+}: Layout) => ({
+  listWidth,
+  listCollapsed,
+  bottomOpen: bottomOpen || bottomAutoCollapsed,
+  bottomHeight,
+  bottomTab,
+});
+
+function readPanels(value: unknown, fallback: ReturnType<typeof panelState>) {
+  const panel = { ...fallback };
+  if (value && typeof value === "object") {
+    const v = value as Record<string, unknown>;
+    if (typeof v.listWidth === "number" && Number.isFinite(v.listWidth))
+      panel.listWidth = clampSize(v.listWidth, 180, 480);
+    if (typeof v.bottomHeight === "number" && Number.isFinite(v.bottomHeight))
+      panel.bottomHeight = clampSize(v.bottomHeight, 120, 600);
+    if (typeof v.listCollapsed === "boolean") panel.listCollapsed = v.listCollapsed;
+    if (typeof v.bottomOpen === "boolean") panel.bottomOpen = v.bottomOpen;
+    if (v.bottomTab === "terminal" || v.bottomTab === "logs" || v.bottomTab === "problems")
+      panel.bottomTab = v.bottomTab;
+  }
+  return { ...panel, restoreBottom: panel.bottomOpen, bottomAutoCollapsed: false };
+}
+
+let owner: string | undefined;
+let switching = false;
+let frameHeight: number | undefined;
+export function observeFrameHeight(height?: number) {
+  frameHeight = height;
+}
+const storage = createJSONStorage<ReturnType<typeof panelState>>(() => ({
   getItem: (name: string) => {
     try {
       return localStorage.getItem(name);
@@ -32,8 +74,10 @@ const storage = createJSONStorage(() => ({
     }
   },
   setItem: (name: string, value: string) => {
+    if (switching) return;
     try {
-      localStorage.setItem(name, value);
+      if (owner) writeWorkspace(owner, "panels", JSON.parse(value).state);
+      else localStorage.setItem(name, value);
     } catch {
       /* Layout still works without storage. */
     }
@@ -53,13 +97,15 @@ export const useLayout = create<Layout>()(
       listCollapsed: false,
       listAutoCollapsed: false,
       bottomOpen: false,
+      bottomAutoCollapsed: false,
+      restoreBottom: false,
       bottomTab: "terminal",
       bottomHeight: 260,
       // A hidden list always opens, even one the user collapsed before the frame narrowed.
       toggleList: () =>
         set((s) => (isListCollapsed(s) ? { listCollapsed: false, listAutoCollapsed: false } : { listCollapsed: true })),
-      toggleBottom: () => set((s) => ({ bottomOpen: !s.bottomOpen })),
-      setBottomTab: (tab) => set({ bottomTab: tab }),
+      toggleBottom: () => set((s) => ({ bottomOpen: !s.bottomOpen, restoreBottom: false, bottomAutoCollapsed: false })),
+      setBottomTab: (tab) => set({ bottomTab: tab, restoreBottom: false }),
       setListWidth: (px) => {
         if (Number.isFinite(px)) set({ listWidth: clampSize(px, 180, 480) });
       },
@@ -70,30 +116,55 @@ export const useLayout = create<Layout>()(
     {
       name: "devbox.layout",
       storage,
-      partialize: ({ listWidth, listCollapsed, bottomOpen, bottomHeight }) => ({
-        listWidth,
-        listCollapsed,
-        bottomOpen,
-        bottomHeight,
-      }),
-      merge: (persisted, current) => {
-        if (!persisted || typeof persisted !== "object") return current;
-        const saved = persisted as Record<string, unknown>;
-        return {
-          ...current,
-          ...(typeof saved.listWidth === "number" && Number.isFinite(saved.listWidth)
-            ? { listWidth: clampSize(saved.listWidth, 180, 480) }
-            : {}),
-          ...(typeof saved.bottomHeight === "number" && Number.isFinite(saved.bottomHeight)
-            ? { bottomHeight: clampSize(saved.bottomHeight, 120, 600) }
-            : {}),
-          ...(typeof saved.listCollapsed === "boolean" ? { listCollapsed: saved.listCollapsed } : {}),
-          ...(typeof saved.bottomOpen === "boolean" ? { bottomOpen: saved.bottomOpen } : {}),
-        };
-      },
+      partialize: panelState,
+      merge: (saved, current) => ({ ...current, ...readPanels(saved, panelState(current)) }),
     },
   ),
 );
+/** Bind once in the main window. Apply a switch before React mounts the next project's children. */
+export function bindProjectPanels() {
+  const unwatch = watchWorkspacePreference();
+  let global = panelState(useLayout.getState());
+  const apply = (panel: ReturnType<typeof readPanels>) => {
+    if (panel.bottomOpen && autoCollapse(window.innerWidth, frameHeight ?? window.innerHeight).bottom) {
+      panel.bottomOpen = false;
+      panel.bottomAutoCollapsed = true;
+    }
+    switching = true;
+    try {
+      useLayout.setState(panel);
+    } finally {
+      switching = false;
+    }
+  };
+  const switchProject = () => {
+    const next = useWorkspace.getState().enabled ? useCurrentProject.getState().id : undefined;
+    if (next === owner) {
+      if (!next && useLayout.getState().bottomOpen) useLayout.setState({ restoreBottom: true });
+      return;
+    }
+    if (!owner) global = panelState(useLayout.getState());
+    owner = next;
+    apply(readPanels(next ? readWorkspace(next, "panels") : undefined, global));
+  };
+  switchProject();
+  const off = useCurrentProject.subscribe((now, before) => {
+    if (now.id !== before.id) switchProject();
+  });
+  const preference = useWorkspace.subscribe((now, before) => {
+    if (now.enabled !== before.enabled) switchProject();
+  });
+  return () => {
+    off();
+    preference();
+    unwatch();
+    if (owner) {
+      owner = undefined;
+      apply(readPanels(undefined, global));
+    }
+  };
+}
+
 export function autoCollapse(width: number, height: number) {
   return { list: width < 1100, bottom: height < 760 };
 }

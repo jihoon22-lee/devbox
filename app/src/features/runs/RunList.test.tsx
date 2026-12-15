@@ -21,6 +21,7 @@ function show(wire: RunWire) {
   );
 }
 afterEach(() => {
+  localStorage.removeItem("devbox.workspace.v1.run.p");
   for (const toast of useToasts.getState().items) useToasts.getState().dismiss(toast.id);
 });
 test("open_run_detail_follows_restart and retains a selected run beyond the latest page", async () => {

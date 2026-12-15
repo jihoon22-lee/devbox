@@ -37,6 +37,7 @@ S8-2가 [PROGRESS](superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md)를 200줄
 - S7-14–S7-16과 S8 착수(S8-0이 이 브랜치에 기록): S8-2a 첫 커밋 `71b42eb4`(전문을 담은 마지막 PROGRESS). [고정 링크](https://github.com/jihoon22-lee/devbox/blob/71b42eb44b663e193d32f49f5759d27771a05e25/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) · `git show 71b42eb4:docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md`. S8 PR은 squash로 머지했으므로 이 커밋은 PR [#653](https://github.com/jihoon22-lee/devbox/pull/653)(squash `08dffcd3`)에만 남는다.
 
 - 1.0.3 공개 및 후속 시험 수정까지의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/c06291eb2bc478fc79efcb2d0980ccaa20495341/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (`c06291eb`, 2026-12-12).
+- 1.0.4 보강과 활동 기록 판정까지의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/c057fef275ac1f624cb74eaf5da3cb72ea1302f4/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (c057fef2, #735).
 
 ## v0.9 기록
 

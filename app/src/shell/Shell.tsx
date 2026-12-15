@@ -1,7 +1,7 @@
 import { RouterProvider } from "@tanstack/react-router";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { ActivityUplink } from "../features/activity/uplink";
 import { AgentCommands } from "../features/agents/AgentCommands";
 import { AgentDataProvider } from "../features/agents/AgentData";
@@ -17,6 +17,7 @@ import { subscribeNativeNavigation } from "../features/notifications/native";
 import { ProblemsPanel } from "../features/problems/ProblemsPanel";
 import { ProjectDataProvider } from "../features/projects/ProjectData";
 import { ProjectSwitcher, ProjectTitle } from "../features/projects/ProjectSwitcher";
+import { WorkspaceOwner } from "../features/projects/workspace";
 import { BottomLogs } from "../features/runs/BottomLogs";
 import { RunStopUndo } from "../features/runs/RunStopUndo";
 import { RunsPage } from "../features/runs/RunsPage";
@@ -45,7 +46,7 @@ import { CommandPalette, type PaletteTrace } from "./CommandPalette";
 import { useCommands } from "./commands";
 import { Frame } from "./Frame";
 import { type Binding, useKeymap } from "./keymap";
-import { useLayout } from "./layout";
+import { bindProjectPanels, useLayout } from "./layout";
 import { consumeNativeIntents, useNativeRuntime } from "./nativeRuntime";
 import { buildRouter } from "./router";
 import { SECTIONS } from "./sections";
@@ -58,6 +59,9 @@ export function Shell() {
       : !window.name.startsWith("popout-") && !window.location.pathname.startsWith("/popout/"),
   );
   const [palette, setPalette] = useState(false);
+  useLayoutEffect(() => {
+    if (ownsAttention) return bindProjectPanels();
+  }, [ownsAttention]);
   const [paletteTrace, setPaletteTrace] = useState<PaletteTrace>();
   const [projects, setProjects] = useState(false);
   const router = useMemo(
@@ -104,7 +108,7 @@ export function Shell() {
         void invoke("hide_main").catch(() => {});
         return;
       }
-      useLayout.setState({ bottomOpen: true, bottomTab: "terminal" });
+      useLayout.setState({ bottomOpen: true, bottomTab: "terminal", restoreBottom: false, bottomAutoCollapsed: false });
       useNativeRuntime.setState((state) => ({ bottomFocus: state.bottomFocus + 1 }));
     });
   }, [ownsAttention]);
@@ -225,7 +229,9 @@ export function Shell() {
       <AgentDataProvider>
         {ownsAttention && <AttentionBridge location={attentionLocation} />}
         <ActivityUplink />
-        <RouterProvider router={router} />
+        <WorkspaceOwner value={ownsAttention}>
+          <RouterProvider router={router} />
+        </WorkspaceOwner>
         <AgentCommands
           navigate={(id) =>
             void router.navigate({
@@ -244,7 +250,7 @@ export function Shell() {
         <ToolsCommands navigate={(search) => router.navigate({ to: "/tools", search })} />
         {ownsAttention && <SearchCommands navigate={() => void router.navigate({ to: "/search" })} />}
         <NotesCommands navigate={() => void router.navigate({ to: "/notes" })} />
-        <SourceSession />
+        <SourceSession restore={ownsAttention} />
         <SourceCommands navigate={() => void router.navigate({ to: "/source" })} />
         <SettingsCommands
           paletteOpen={palette}

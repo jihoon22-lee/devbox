@@ -45,6 +45,7 @@ function show(wire: RunWire, run: Run) {
 }
 const fixButton = () => screen.findByRole("button", { name: "에이전트로 고치기" });
 afterEach(() => {
+  localStorage.removeItem("devbox.workspace.v1.run.p");
   cleanup();
   useAgentsUi.getState().setCreating(false);
   useCurrentProject.getState().set(undefined);

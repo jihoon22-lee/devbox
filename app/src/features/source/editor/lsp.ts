@@ -38,12 +38,12 @@ export function lspLanguage(path: string, text: string): { server: Language; id:
 }
 
 /** An immutable client per stream generation prevents old requests from mutating a new editor. */
-export function useEditorLsp(key: DocKey) {
+export function useEditorLsp(key: DocKey, enabled = true) {
   const { client, state } = useRpcSession();
   const doc = useDocuments((s) =>
     Object.values(s.docs).find((d) => d.key.root === key.root && d.key.path === key.path),
   );
-  const language = lspLanguage(key.path, doc?.text ?? "");
+  const language = enabled ? lspLanguage(key.path, doc?.text ?? "") : undefined;
   const server = language?.server,
     languageId = language?.id;
   const lease = doc?.leaseId;

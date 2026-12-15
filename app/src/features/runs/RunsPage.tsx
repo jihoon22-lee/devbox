@@ -14,21 +14,25 @@ import { ObservationNavigation } from "./ObservationNavigation";
 import { type LogEditorTarget, type OpenCodeLocation, useLogLocationOpener } from "./openLogLocation";
 import { usePinnedLogSources } from "./pinnedSources";
 import { RunDetailHeader } from "./RunDetailHeader";
-import { RunList, type RunSelection } from "./RunList";
+import { RunList } from "./RunList";
 import { RunSuggestions } from "./RunSuggestions";
 import s from "./RunsPage.module.css";
 import { SystemOverview } from "./SystemOverview";
 import { type RunsSearch, runsSearch } from "./search";
 import { useRunActions } from "./useRunActions";
+import { useRunWorkspace } from "./useRunWorkspace";
+
 export function RunsPage() {
   const search = runsSearch(useSearch({ strict: false }));
   const navigate = useNavigate();
   const currentProject = useCurrentProject((state) => state.id);
-  const navigationKey = useRouterState({
+  const entry = useRouterState({
     select: (state) => `${state.location.state.__TSR_key}:${state.location.state.runActivation ?? ""}`,
   });
+  const navigationKey = JSON.stringify([entry, search.projectId, search.runId, search.task]);
   const [appliedNavigation, setAppliedNavigation] = useState<string>();
-  const projectId = appliedNavigation === navigationKey ? currentProject : (search.projectId ?? currentProject);
+  const incoming = appliedNavigation !== navigationKey;
+  const projectId = incoming ? (search.projectId ?? currentProject) : currentProject;
   useEffect(() => {
     if (search.projectId) useCurrentProject.getState().set(search.projectId);
     setAppliedNavigation(navigationKey);
@@ -48,9 +52,9 @@ export function RunsPage() {
           />
         ) : projectId ? (
           <ProjectRuns
-            key={`${projectId}:${navigationKey}`}
+            key={JSON.stringify([projectId, navigationKey])}
             projectId={projectId}
-            target={search.projectId === projectId ? search : undefined}
+            target={incoming && search.projectId === projectId ? search : undefined}
             onOpenCode={(key, location) => void navigate({ to: "/source", search: { ...key, ...location } })}
             onOpenAgent={(agentId) => void navigate({ to: "/agents", search: { id: agentId, view: "list" } })}
           />
@@ -60,10 +64,6 @@ export function RunsPage() {
       </div>
     </div>
   );
-}
-function targetSelection(target?: RunsSearch): RunSelection | undefined {
-  if (target?.runId) return { definitionId: "", runId: target.runId };
-  return target?.task ? { definitionId: target.task } : undefined;
 }
 export function ProjectRuns({
   projectId,
@@ -80,26 +80,16 @@ export function ProjectRuns({
   const list = useRpcQuery("runtime.list", { projectId, cursor: null });
   const containers = useRpcQuery("runtime.containers", {}, { refetchInterval: 5000 });
   const schedules = useRpcQuery("runtime.schedules", { projectId }, { refetchInterval: 10000 });
-  const [selection, setSelection] = useState<RunSelection | undefined>(() => targetSelection(target));
-  const targetRunId = target?.runId;
-  const targetTask = target?.task;
-  useEffect(() => {
-    setSelection(targetSelection({ runId: targetRunId, task: targetTask }));
-  }, [targetRunId, targetTask]);
+  const { selection, setSelection, definition, runId, detail, run, mismatch } = useRunWorkspace(
+    projectId,
+    target,
+    list.data,
+  );
   const [editor, setEditor] = useState<{ definition?: Definition; suggestion?: Suggestion }>();
   const [detect, setDetect] = useState(false);
   const [externalEditor, setExternalEditor] = useState<LogEditorTarget>(onOpenCode ? "devbox" : "vscode");
   const openLocation = useLogLocationOpener(client, projectId, externalEditor, onOpenCode);
   const suggestions = useRpcQuery("runtime.detect", { projectId }, { enabled: detect });
-  const definition =
-    selection && "definitionId" in selection
-      ? list.data?.defs.find((row) => row.def.id === selection.definitionId)
-      : undefined;
-  const runId =
-    selection && "definitionId" in selection
-      ? (selection.runId ?? list.data?.runs.find((run) => run.defId === selection.definitionId)?.id)
-      : undefined;
-  const detail = useRpcQuery("runtime.get", { runId: runId ?? "" }, { enabled: !!runId });
   useTopicInvalidation("runtime.changed", [
     ["runtime.list", { projectId, cursor: null }],
     ["runtime.get"],
@@ -111,22 +101,13 @@ export function ProjectRuns({
     onDeleted: (deletedId) =>
       setSelection((cur) => (cur && "definitionId" in cur && cur.definitionId === deletedId ? undefined : cur)),
   });
-  useEffect(() => {
-    if (!selection && list.data?.defs[0]) setSelection({ definitionId: list.data.defs[0].def.id });
-  }, [selection, list.data]);
-  const run = detail.data?.run;
-  // Known from the selection before a picked run's detail arrives.
   const defId = run?.defId ?? definition?.def.id;
-  useEffect(() => {
-    if (run && selection && "definitionId" in selection && !selection.definitionId && selection.runId === run.id)
-      setSelection({ definitionId: run.defId, runId: run.id });
-  }, [run, selection]);
   const container =
     selection && "containerId" in selection
       ? containers.data?.items.find((row) => row.id === selection.containerId)
       : undefined;
-  const sources: LogSource[] = runId
-    ? [{ kind: "run", runId }]
+  const sources: LogSource[] = run
+    ? [{ kind: "run", runId: run.id }]
     : container
       ? [{ kind: "container", id: container.id }]
       : [];
@@ -245,7 +226,11 @@ export function ProjectRuns({
               onPinSources={(sources) => usePinnedLogSources.getState().set(projectId, sources)}
               onOpenLocation={openLocation}
             />
-          ) : definition && !runId ? (
+          ) : mismatch ? (
+            <Banner tone="warn">이 프로젝트의 실행 기록을 찾을 수 없습니다.</Banner>
+          ) : runId ? (
+            !detail.isError && <p role="status">실행 기록 불러오는 중…</p>
+          ) : definition ? (
             <EmptyState
               title={`${definition.def.id} 실행 기록이 없습니다`}
               body="목록에서 시작하면 로그와 종료 결과가 여기에 나타납니다."

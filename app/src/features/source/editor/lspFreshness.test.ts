@@ -5,7 +5,6 @@ import { FakeDocumentsDaemon } from "../../documents/test-daemon";
 import { useSource } from "../store";
 import { capturedContext } from "./lspProof.fixture";
 import { applyWorkspaceEdit, projectUris } from "./lspWorkspace";
-import { emptyTabs } from "./tabs";
 
 const a = { root: "project:p", path: "a.ts" };
 const b = { root: "project:p", path: "b.ts" };
@@ -19,7 +18,7 @@ const edit = {
 let stop = () => {};
 afterEach(() => {
   stop();
-  useSource.setState({ layout: emptyTabs(), recent: [], locations: {} });
+  useSource.setState({ layouts: new Map(), recent: [], locations: {} });
 });
 async function setup(openTarget = false) {
   const rpc = new FakeDocumentsDaemon();

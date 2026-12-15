@@ -1,13 +1,15 @@
 import { type DragEvent, useState } from "react";
 import type { DocKey } from "../../../rpc/gen/rpc";
+import { useRpcQuery } from "../../../rpc/query";
 import { Button, EmptyState, useToasts } from "../../../ui";
 import { chooseDocumentClose } from "../../documents/closePrompt";
 import { keyId } from "../../documents/offlineJournal";
 import { needsCloseChoice, useDocuments } from "../../documents/store";
 import { openPopout } from "../../terminal/popout";
 import s from "../source.module.css";
-import { useSource } from "../store";
+import { projectTabs, useSource } from "../store";
 import { CodeEditor } from "./CodeEditor";
+import type { CodeLocation } from "./location";
 import type { Group } from "./tabs";
 
 export async function closeCodeTab(key: DocKey) {
@@ -19,7 +21,7 @@ export async function closeCodeTab(key: DocKey) {
     useToasts.getState().push({ tone: "warn", title: "파일을 닫지 못했습니다. 저장 상태를 확인하세요." });
 }
 export function CodeTabs({ root }: { root: string }) {
-  const layout = useSource((s) => s.layout);
+  const layout = useSource((s) => projectTabs(s, root));
   const [dragging, setDragging] = useState(false);
   const groups: Group[] = layout.tabs.some((t) => t.group === 1 && t.key.root === root) ? [0, 1] : [0];
   return (
@@ -47,7 +49,9 @@ export function CodeTabs({ root }: { root: string }) {
   );
 }
 function EditorGroup({ group, root }: { group: Group; root: string }) {
-  const { layout, locations, send } = useSource();
+  const layout = useSource((s) => projectTabs(s, root));
+  const locations = useSource((s) => s.locations);
+  const send = useSource((s) => s.send);
   const [dragging, setDragging] = useState<string>();
   const tabs = layout.tabs.filter((t) => t.group === group && t.key.root === root);
   const active = tabs.find((t) => t.id === layout.active[group]) ?? tabs[0];
@@ -64,6 +68,10 @@ function EditorGroup({ group, root }: { group: Group; root: string }) {
   return (
     <section
       className={s.group}
+      onFocusCapture={(event) => {
+        if (active && layout.group !== group && event.target.closest("article"))
+          send({ type: "activate", root, id: active.id });
+      }}
       aria-label={`${group === 0 ? "왼쪽" : "오른쪽"} 편집기`}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => drop(e, tabs.length)}
@@ -92,7 +100,7 @@ function EditorGroup({ group, root }: { group: Group; root: string }) {
               role="tab"
               aria-selected={tab.id === active?.id}
               title={`${tab.key.root}/${tab.key.path}`}
-              onClick={() => send({ type: "activate", id: tab.id })}
+              onClick={() => send({ type: "activate", root, id: tab.id })}
               onDoubleClick={() => send({ type: "pin", key: tab.key })}
               onKeyDown={(e) => {
                 if (e.altKey && e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
@@ -136,11 +144,38 @@ function EditorGroup({ group, root }: { group: Group; root: string }) {
               새 창으로
             </Button>
           </div>
-          <CodeEditor docKey={active.key} location={locations[keyId(active.key)]} />
+          {active.restored ? (
+            <RestoredEditor
+              key={JSON.stringify([active.id, active.recheck])}
+              docKey={active.key}
+              location={locations[keyId(active.key)]}
+            />
+          ) : (
+            <CodeEditor docKey={active.key} location={locations[keyId(active.key)]} />
+          )}
         </>
       ) : (
         <EmptyState title="파일을 선택하세요" body="파일을 이쪽으로 끌어 편집기를 나눌 수 있습니다." />
       )}
     </section>
   );
+}
+
+function RestoredEditor({ docKey, location }: { docKey: DocKey; location?: CodeLocation & { request: number } }) {
+  const open = useDocuments((s) => !!s.find(docKey));
+  const closing = useDocuments((s) => s.windowClosing);
+  const file = useRpcQuery("files.stat", { key: docKey }, { enabled: !open && !closing, staleTime: 0 });
+  if (!open) {
+    if (closing || file.isFetching || !file.isFetchedAfterMount)
+      return <EmptyState title="저장된 파일을 확인하는 중…" />;
+    if (file.isError || !file.data || file.data.kind !== "file" || keyId(file.data.key) !== keyId(docKey))
+      return (
+        <EmptyState
+          title="저장된 파일을 다시 열 수 없습니다"
+          body="파일이 이동되거나 삭제되었는지 확인하세요."
+          action={<Button onClick={() => void file.refetch()}>다시 확인</Button>}
+        />
+      );
+  }
+  return <CodeEditor docKey={docKey} location={location} restored />;
 }

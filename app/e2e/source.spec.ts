@@ -27,6 +27,62 @@ test.beforeEach(async ({ stack }) => {
   writeFileSync(join(stack.home, "bin/typescript-language-server"), FAKE_LSP, { mode: 0o700 });
 });
 
+test("project split, cursor and viewport return after reload without starting a terminal", async ({ page, stack }) => {
+  const id = await stack.gammaProjectId();
+  const folder = join(stack.home, "projects/gamma");
+  const content = "private synthetic row\n".repeat(600) + "last-row";
+  writeFileSync(join(folder, "workspace.txt"), content);
+  await page.addInitScript(
+    (projectId) =>
+      localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id: projectId }, version: 0 })),
+    id,
+  );
+  await page.goto(`/source?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
+  await page.getByRole("button", { name: "initial.txt", exact: true }).click();
+  await page.getByRole("button", { name: "탭 고정" }).click();
+  await page.getByRole("button", { name: "workspace.txt", exact: true }).click();
+  await page.getByRole("button", { name: "다른 쪽으로 이동" }).click();
+  const left = page.getByRole("region", { name: "왼쪽 편집기" });
+  const right = page.getByRole("region", { name: "오른쪽 편집기" });
+  const editor = right.getByRole("textbox", { name: "코드 편집기" });
+  const scroll = () => right.locator(".cm-scroller").evaluate((el) => el.scrollTop);
+  await expect(editor).toContainText("private synthetic row");
+  await editor.focus();
+  await page.keyboard.press("Control+End");
+  await expect.poll(scroll).toBeGreaterThan(2000);
+  const snapshot = () =>
+    page.evaluate((projectId) => localStorage.getItem("devbox.workspace.v1.files." + projectId), id);
+  await expect
+    .poll(
+      async () =>
+        JSON.parse((await snapshot()) ?? "null")?.data.tabs.find((t: { group: number }) => t.group === 1)?.view?.head,
+    )
+    .toBe(content.length);
+  expect(await snapshot()).not.toContain("private synthetic row");
+  await page.reload();
+  await expect(left.getByRole("tab", { name: "initial.txt" })).toHaveAttribute("aria-selected", "true");
+  await expect(right.getByRole("tab", { name: "workspace.txt" })).toHaveAttribute("aria-selected", "true");
+  await expect.poll(scroll).toBeGreaterThan(2000);
+  await expect(editor).toContainText("last-row");
+  await editor.focus();
+  await expect
+    .poll(() =>
+      editor.evaluate((el) => {
+        const selection = el.ownerDocument.getSelection();
+        if (!selection?.anchorNode || !el.contains(selection.anchorNode)) return "";
+        const line = el.querySelector(".cm-line:last-child");
+        if (!line || !line.contains(selection.anchorNode)) return "";
+        const range = el.ownerDocument.createRange();
+        range.setStart(line, 0);
+        range.setEnd(selection.anchorNode, selection.anchorOffset);
+        return range.toString();
+      }),
+    )
+    .toBe("last-row");
+  expect((await stack.rpc("terminal.list", { projectId: id })).items).toHaveLength(0);
+  expect(readFileSync(join(folder, "workspace.txt"), "utf8")).toBe(content);
+});
+
 // Authored in S4-2; run with the assembled S4 branch at S4-9.
 test("code preserves undo, saves, stages one hunk and commits the selected change", async ({ page, stack }) => {
   const projectId = await stack.gammaProjectId();

@@ -36,6 +36,9 @@ export function TerminalPage() {
   const [focusRequest, setFocusRequest] = useState<{ session: string; version: number }>();
   const active = layout.tabs.find((tab) => tab.id === layout.active);
   const visible = active ? sessionsIn(active.root) : [];
+  // Restored pane IDs are local preferences. Only attach after the project-scoped
+  // list confirms them. Keep the last confirmed panes mounted during a refresh.
+  const attachable = visible.every((id) => sessions.items.some((item) => item.id === id && item.alive));
   const lastFocused = focusState.byProject[project];
   const focused = lastFocused && visible.includes(lastFocused) ? lastFocused : visible[0];
   const create = useCreateSession();
@@ -208,19 +211,25 @@ export function TerminalPage() {
               }
             />
             <div className={s.body}>
-              <PaneTree
-                key={active.id}
-                pane={active.root}
-                focused={focused}
-                focusRequest={focusRequest}
-                onFocus={(id) => {
-                  focusState.focus(project, id);
-                  setFocusRequest((current) => (current && current.session !== id ? undefined : current));
-                }}
-                onCwd={focusState.setCwd}
-                onRatio={(path, ratio) => update(project, (current) => setRatio(current, active.id, path, ratio))}
-                onEnded={(id) => update(project, (current) => closePane(current, id))}
-              />
+              {attachable ? (
+                <PaneTree
+                  key={active.id}
+                  pane={active.root}
+                  focused={focused}
+                  focusRequest={focusRequest}
+                  onFocus={(id) => {
+                    focusState.focus(project, id);
+                    setFocusRequest((current) => (current && current.session !== id ? undefined : current));
+                  }}
+                  onCwd={focusState.setCwd}
+                  onRatio={(path, ratio) => update(project, (current) => setRatio(current, active.id, path, ratio))}
+                  onEnded={(id) => update(project, (current) => closePane(current, id))}
+                />
+              ) : (
+                <EmptyState
+                  title={sessions.isError ? "터미널 목록을 확인하지 못했습니다" : "저장된 터미널을 확인하는 중…"}
+                />
+              )}
             </div>
           </>
         ) : (

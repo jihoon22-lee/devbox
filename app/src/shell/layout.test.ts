@@ -14,6 +14,18 @@ test("breakpoints and persisted toggles", () => {
     listCollapsed: true,
   });
 });
+test("only user panels persist their active tab and restored panels never auto-create shells", async () => {
+  useLayout.getState().setBottomTab("logs");
+  useLayout.getState().toggleBottom();
+  const saved = localStorage.getItem("devbox.layout")!;
+  expect(JSON.parse(saved).state.bottomTab).toBe("logs");
+  useLayout.setState({ bottomOpen: false, bottomTab: "terminal" });
+  localStorage.setItem("devbox.layout", saved);
+  await useLayout.persist.rehydrate();
+  expect(useLayout.getState()).toMatchObject({ bottomTab: "logs", bottomOpen: true, restoreBottom: true });
+  useLayout.getState().setBottomTab("terminal");
+  expect(useLayout.getState().restoreBottom).toBe(false);
+});
 test("rehydration accepts only finite clamped primitives and preserves actions", async () => {
   localStorage.setItem(
     "devbox.layout",
