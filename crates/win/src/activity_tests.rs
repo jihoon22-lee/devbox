@@ -1,5 +1,39 @@
 use super::*;
 
+fn caption(text: &str) -> Option<String> {
+    read_caption(|buffer| {
+        let mut count = 0;
+        for unit in text.encode_utf16().take(buffer.len() - 1) {
+            buffer[count] = unit;
+            count += 1;
+        }
+        buffer[count] = 0;
+        count as i32
+    })
+}
+
+#[test]
+fn a_truncated_window_title_never_creates_an_apparent_project_word() {
+    let prefix = "x".repeat(4093);
+    assert!(caption(&format!("{prefix} google")).is_none());
+    assert!(caption(&format!("{prefix} go ")).is_none());
+    assert!(caption(&format!("{}😀", "x".repeat(4095))).is_none());
+    assert!(read_caption(|_| 0).is_none());
+    assert!(
+        read_caption(|buf| {
+            buf[0] = 0xd800;
+            1
+        })
+        .is_none()
+    );
+    assert!(read_caption(|_| -1).is_none());
+    assert!(read_caption(|_| i32::MAX).is_none());
+    assert!(caption("   ").is_none());
+    assert_eq!(caption("  메모  ").as_deref(), Some("메모"));
+    let exact = format!("{prefix} go");
+    assert_eq!(caption(&exact).as_deref(), Some(exact.as_str()));
+}
+
 fn win(app: &str, title: &str) -> Window {
     (app.into(), Some(title.into()))
 }

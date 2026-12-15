@@ -40,6 +40,12 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
             super::system::refresh_env(s).await
         })
         .register::<projects::ProjectsList, _, _>(|s, _, p| async move { s.projects.list(p).await })
+        .register::<projects::ProjectsActivityProfiles, _, _>(|s, _, p| async move {
+            s.projects.activity_profiles(p).await
+        })
+        .register::<projects::ProjectsSetActivityAliases, _, _>(|s, _, p| async move {
+            s.projects.set_activity_aliases(p).await
+        })
         .register::<projects::ProjectsAdd, _, _>(|s, _, p| async move { s.projects.add(p).await })
         .register::<projects::ProjectsRemove, _, _>(
             |s, _, p| async move { s.projects.remove(p).await },

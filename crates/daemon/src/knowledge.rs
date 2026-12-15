@@ -187,21 +187,27 @@ fn pc_name(configured: Option<String>) -> PcName {
     })
 }
 
-/// Registered project folder names as activity attribution candidates.
+/// Registered paths and folder names as activity attribution candidates.
 fn project_names(projects: Arc<ProjectsService>) -> devbox_activity::ProjectNames {
+    let distro = std::env::var("WSL_DISTRO_NAME").ok();
     Arc::new(move || {
         let projects = projects.clone();
+        let distro = distro.clone();
         Box::pin(async move {
-            match projects.list(devbox_projects::ListProjects {}).await {
+            match projects
+                .activity_profiles(devbox_projects::ListProjects {})
+                .await
+            {
                 Ok(list) => list
                     .items
                     .into_iter()
                     .filter_map(|p| {
-                        let name = Path::new(&p.path).file_name()?.to_str()?.to_owned();
-                        Some(devbox_activity::model::attribution::ProjectMatch {
-                            project_id: p.id,
-                            basenames: vec![name],
-                        })
+                        devbox_activity::model::attribution::ProjectMatch::folder(
+                            p.id,
+                            p.path,
+                            distro.as_deref(),
+                            p.aliases,
+                        )
                     })
                     .collect(),
                 Err(_) => {

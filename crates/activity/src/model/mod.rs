@@ -1,5 +1,5 @@
 //! Pure activity logic ported from v0.9.0 `activity-engine` (`core/{sessionizer,
-//! idle,privacy,attribution}.rs`, behavior unchanged) plus the wire observation.
+//! idle,privacy,attribution}.rs`) plus the wire observation and project path matching.
 //! Builds without the `daemon` feature so the Windows app reuses it.
 pub mod attribution;
 pub mod event;

@@ -1,16 +1,271 @@
-//! 활동 → 프로젝트 귀속 (순수 로직).
-//!
-//! [설계] 귀속 규칙: 세션 창 제목에서 각 프로젝트 디렉터리 basename을
-//! 대소문자 무시 substring 매치한다. **가장 긴 basename**이 이긴다
-//! (중첩 프로젝트에서 모호성 최소화). 한 세션은 최대 한 프로젝트에 귀속 —
-//! 중복 집계가 없다. 매치 없으면 미귀속.
+//! Match complete project paths first, then distinct names in the privacy-filtered title.
+//! A collision or two unrelated project references leave the session unassigned.
+use super::privacy::REDACTED;
 
-/// 프로젝트 매치 후보. `basenames`는 이 프로젝트를 식별할 수 있는 이름들이다
-/// (디렉터리 basename + 사용자 별칭). 긴 것이 우선한다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectMatch {
     pub project_id: String,
-    pub basenames: Vec<String>,
+    basenames: Vec<String>,
+    roots: Vec<String>,
+}
+
+impl ProjectMatch {
+    /// Use only registered paths, never resolve a title against the filesystem.
+    pub fn folder(
+        project_id: String,
+        path: String,
+        distro: Option<&str>,
+        mut aliases: Vec<String>,
+    ) -> Option<Self> {
+        if path == "/" {
+            // The filesystem root has no folder name and must not claim every absolute path.
+            return Some(Self {
+                project_id,
+                basenames: aliases,
+                roots: Vec::new(),
+            });
+        }
+        let name = path.rsplit('/').next()?;
+        if !path.starts_with('/') || name.is_empty() {
+            return None;
+        }
+        aliases.insert(0, name.to_owned());
+        let mut roots = Vec::new();
+        if let Some(suffix) = path.strip_prefix("/mnt/")
+            && let Some((drive, rest)) = suffix.split_once('/')
+            && drive.len() == 1
+            && drive.as_bytes()[0].is_ascii_lowercase()
+        {
+            roots.push(format!("{drive}:/{rest}"));
+        }
+        if let Some(distro) = distro.filter(|s| !s.is_empty() && !s.contains(['/', '\\'])) {
+            roots.push(format!("//wsl.localhost/{distro}{path}"));
+            roots.push(format!("//wsl$/{distro}{path}"));
+        }
+        roots.push(path);
+        Some(Self {
+            project_id,
+            basenames: aliases,
+            roots,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn named(project_id: &str, names: &[&str]) -> Self {
+        Self {
+            project_id: project_id.into(),
+            basenames: names.iter().map(|name| (*name).to_owned()).collect(),
+            roots: Vec::new(),
+        }
+    }
+}
+
+fn boundary(ch: char) -> bool {
+    // Punctuation internal to file names (., -, _, /) and combining marks are not boundaries.
+    ch.is_whitespace() || "()[]{}<>\"'‘’“”|,:;=·•—–「」【】".contains(ch)
+}
+
+fn absolute(text: &str) -> bool {
+    text.starts_with('/')
+        || (text.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            && text.as_bytes().get(1..3) == Some(b":/"))
+}
+
+fn closing_delimiter(text: &str, open: char, close: char) -> Option<usize> {
+    let mut depth = 1;
+    for (offset, ch) in text.char_indices() {
+        if ch == close {
+            depth -= 1;
+            if depth == 0 {
+                return Some(offset);
+            }
+        } else if ch == open {
+            depth += 1;
+        }
+    }
+    None
+}
+
+/// Check a quoted path as a single candidate, excluding its contents from the
+/// later title-label pass even if no project owns that path.
+fn wrapped_paths(title: &str) -> (Vec<&str>, String) {
+    let mut paths = Vec::new();
+    let mut plain = String::with_capacity(title.len());
+    let mut cursor = 0;
+    for (start, open) in title.char_indices() {
+        if start < cursor {
+            continue;
+        }
+        let close = match open {
+            '"' | '\'' => open,
+            '‘' => '’',
+            '“' => '”',
+            '「' => '」',
+            '(' => ')',
+            '[' => ']',
+            '【' => '】',
+            '{' => '}',
+            '<' => '>',
+            _ => continue,
+        };
+        let from = start + open.len_utf8();
+        if !absolute(&title[from..]) {
+            continue;
+        }
+        plain.push_str(&title[cursor..start]);
+        plain.push('|');
+        let Some(length) = closing_delimiter(&title[from..], open, close) else {
+            return (paths, plain);
+        };
+        let end = from + length;
+        paths.push(&title[from..end]);
+        cursor = end + close.len_utf8();
+    }
+    plain.push_str(&title[cursor..]);
+    (paths, plain)
+}
+
+fn matches_path(title: &str, root: &str, wrapped: bool) -> bool {
+    let Some(prefix) = title.get(..root.len()) else {
+        return false;
+    };
+    let drive = root.as_bytes().get(1) == Some(&b':');
+    if !(prefix == root || (drive && prefix.eq_ignore_ascii_case(root))) {
+        return false;
+    }
+    let tail = &title[root.len()..];
+    if !tail.starts_with('/') {
+        // Spaces and opening parentheses can continue a sibling's folder name.
+        // Require an actual title separator or the end of a quoted/bracketed path.
+        if wrapped {
+            return tail.is_empty();
+        }
+        let unwrapped = tail.trim_start_matches(|c| ")]}>\"'’”」】".contains(c));
+        let rest = unwrapped.trim_start();
+        if rest.is_empty() || (tail.len() != unwrapped.len() && rest.len() < unwrapped.len()) {
+            return true;
+        }
+        // A separator followed by another part of the same path (e.g. " - Copy/src")
+        // does not end the directory. Separate absolute paths are evaluated independently.
+        let Some(separator) = rest.chars().next() else {
+            return false;
+        };
+        if !matches!(separator, '|' | '—' | '–' | '·' | '•')
+            && !(rest.len() < unwrapped.len() && rest.starts_with("- "))
+        {
+            return false;
+        }
+        let label = rest[separator.len_utf8()..]
+            .trim_start()
+            .split(['|', '—', '–', '·', '•'])
+            .next()
+            .unwrap_or_default();
+        return !label.contains('/') || absolute(label);
+    }
+    // A title with traversal is not a canonical descendant.
+    !tail.split('/').any(|part| {
+        part == ".."
+            || part
+                .strip_prefix("..")
+                .and_then(|s| s.chars().next())
+                .is_some_and(boundary)
+    })
+}
+
+pub(crate) struct Matcher<'a> {
+    roots: Vec<(&'a str, &'a ProjectMatch)>,
+    names: Vec<(String, &'a ProjectMatch)>,
+}
+
+impl<'a> Matcher<'a> {
+    pub(crate) fn new(profiles: &'a [ProjectMatch]) -> Self {
+        let mut roots = Vec::new();
+        let mut names = Vec::new();
+        for p in profiles {
+            for root in &p.roots {
+                roots.push((root.as_str(), p));
+            }
+            for name in &p.basenames {
+                if !name.trim().is_empty() {
+                    names.push((name.to_lowercase(), p));
+                }
+            }
+        }
+        // At each path position only its deepest registered directory can own it.
+        roots.sort_by_key(|(root, _)| std::cmp::Reverse(root.len()));
+        Self { roots, names }
+    }
+
+    pub(crate) fn find(&self, title: &str) -> Option<&'a ProjectMatch> {
+        let mut title = title.replace(REDACTED, "\0").replace('\\', "/");
+        let mut found: Option<&ProjectMatch> = None;
+        if title.contains('/') {
+            // A query parameter may itself look like an absolute project path.
+            let separators = ['|', '—', '–', '·', '•'];
+            if title.contains("://") {
+                title = title
+                    .split(separators)
+                    .filter(|part| !part.contains("://"))
+                    .collect::<Vec<_>>()
+                    .join("|");
+            }
+            let (wrapped, plain) = wrapped_paths(&title);
+            let starts = plain.char_indices().filter_map(|(start, _)| {
+                let tail = &plain[start..];
+                if !absolute(tail)
+                    || plain[..start]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| !boundary(c) || c == ':')
+                {
+                    return None;
+                }
+                Some((tail, false))
+            });
+            for (tail, exact) in wrapped.into_iter().map(|path| (path, true)).chain(starts) {
+                let mut longest = None;
+                for &(root, project) in &self.roots {
+                    if longest.is_some_and(|len| len > root.len()) {
+                        break;
+                    }
+                    if !matches_path(tail, root, exact) {
+                        continue;
+                    }
+                    if found.is_some_and(|other| other.project_id != project.project_id) {
+                        return None;
+                    }
+                    found = Some(project);
+                    longest = Some(root.len());
+                }
+            }
+            if found.is_some() {
+                return found;
+            }
+            // Keep separate editor labels, never infer from words inside an unrelated path.
+            title = plain
+                .replace(" - ", "|")
+                .split(separators)
+                .filter(|part| !part.contains('/'))
+                .collect::<Vec<_>>()
+                .join("|");
+        }
+        let lower = title.to_lowercase();
+        for (name, project) in &self.names {
+            if lower.match_indices(name).any(|(start, _)| {
+                lower[..start].chars().next_back().is_none_or(boundary)
+                    && lower[start + name.len()..]
+                        .chars()
+                        .next()
+                        .is_none_or(boundary)
+            }) {
+                if found.is_some_and(|other| other.project_id != project.project_id) {
+                    return None;
+                }
+                found = Some(*project);
+            }
+        }
+        found
+    }
 }
 
 /// 귀속 결과 하나.
@@ -23,21 +278,9 @@ pub struct Attribution {
     pub duration_ms: i64,
 }
 
-/// 세션 제목을 프로젝트에 귀속한다. 가장 긴 basename 매치를 반환한다.
+/// Return the one project identified by the displayed title.
 pub fn attribute_title<'a>(title: &str, profiles: &'a [ProjectMatch]) -> Option<&'a ProjectMatch> {
-    let title_lower = title.to_lowercase();
-    profiles
-        .iter()
-        .filter_map(|p| {
-            p.basenames
-                .iter()
-                .filter(|b| !b.is_empty() && title_lower.contains(&b.to_lowercase()))
-                .map(|b| b.len())
-                .max()
-                .map(|length| (p, length))
-        })
-        .max_by_key(|(_, length)| *length)
-        .map(|(profile, _)| profile)
+    Matcher::new(profiles).find(title)
 }
 
 /// 세션 목록을 프로젝트별로 집계한다. 미귀속은 별도로 반환한다.
@@ -48,8 +291,9 @@ pub fn attribute_sessions(
     use std::collections::HashMap;
     let mut map: HashMap<String, (usize, i64)> = HashMap::new();
     let mut unattributed = (0usize, 0i64);
+    let matcher = Matcher::new(profiles);
     for (_app, title, duration) in sessions {
-        match attribute_title(title, profiles) {
+        match matcher.find(title) {
             Some(profile) => {
                 let entry = map.entry(profile.project_id.clone()).or_insert((0, 0));
                 entry.0 += 1;
@@ -81,14 +325,14 @@ pub fn attribute_sessions(
 }
 
 #[cfg(test)]
+mod quality;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     fn profile(id: &str, names: &[&str]) -> ProjectMatch {
-        ProjectMatch {
-            project_id: id.into(),
-            basenames: names.iter().map(|s| s.to_string()).collect(),
-        }
+        ProjectMatch::named(id, names)
     }
 
     #[test]

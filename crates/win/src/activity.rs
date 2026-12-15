@@ -152,6 +152,22 @@ impl Tracker {
     }
 }
 
+fn read_caption(copy: impl FnOnce(&mut [u16]) -> i32) -> Option<String> {
+    // Reserve a lookahead unit and the NUL. A full previous buffer could be the
+    // start of a longer word. Discard it before trimming or applying privacy rules.
+    const LIMIT: usize = 4096;
+    let mut buffer = [0u16; LIMIT + 2];
+    let copied = usize::try_from(copy(&mut buffer)).ok()?;
+    if copied == 0 || copied > LIMIT {
+        return None;
+    }
+    let title = String::from_utf16(&buffer[..copied])
+        .ok()?
+        .trim()
+        .to_owned();
+    (!title.is_empty()).then_some(title)
+}
+
 #[cfg(test)]
 #[path = "activity_tests.rs"]
 mod tests;
@@ -311,13 +327,8 @@ mod native {
     /// `WM_GETTEXT`, so the hook thread cannot wait on devbox's own UI thread
     /// while that thread joins it (`stop`).
     fn title(hwnd: HWND) -> Option<String> {
-        let mut buffer = [0u16; 4097];
         // SAFETY: the slice is live and its length bounds the copy; a stale handle yields 0.
-        let copied = unsafe { InternalGetWindowText(hwnd, &mut buffer) }.max(0) as usize;
-        let title = String::from_utf16_lossy(&buffer[..copied.min(buffer.len() - 1)])
-            .trim()
-            .to_string();
-        (!title.is_empty()).then_some(title)
+        super::read_caption(|buffer| unsafe { InternalGetWindowText(hwnd, buffer) })
     }
 
     fn foreground() -> Option<(HWND, Window)> {

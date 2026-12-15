@@ -24,6 +24,28 @@ pub struct ProjectList {
 #[derive(Debug, Deserialize, Serialize, TS)]
 pub struct ListProjects {}
 
+/// Activity-specific labels stay out of projects.list, including the MCP project overview.
+#[derive(Debug, Deserialize, Serialize, TS)]
+pub struct ActivityProject {
+    pub id: String,
+    pub path: String,
+    pub aliases: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, TS)]
+pub struct ActivityProjects {
+    pub rev: String,
+    pub items: Vec<ActivityProject>,
+}
+
+#[derive(Debug, Deserialize, Serialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SetActivityAliases {
+    pub id: String,
+    pub expected: Vec<String>,
+    pub aliases: Vec<String>,
+}
+
 #[derive(Debug, Deserialize, Serialize, TS)]
 pub struct AddProject {
     pub path: String,
@@ -160,6 +182,8 @@ domain_error! {
         NotDirectory { path: String } = "projects.not_directory",
         AlreadyExists { path: String } = "projects.already_exists",
         NotFound { id: String } = "projects.not_found",
+        InvalidActivityAliases = "projects.invalid_activity_aliases",
+        ActivityAliasesChanged = "projects.activity_aliases_changed",
         InUse { id: String } = "projects.in_use",
         ConfigurationInvalid { message: String } = "projects.configuration_invalid",
         LaunchProfileNotFound { id: String } = "projects.launch_profile_not_found",

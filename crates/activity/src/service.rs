@@ -1,7 +1,7 @@
 //! `ActivityService`: ingest → sessionizer → privacy rules (again, server side) →
 //! project attribution → batched writer, plus rules, status, summaries, exports.
 use crate::model::ClosedSession;
-use crate::model::attribution::{ProjectMatch, attribute_title};
+use crate::model::attribution::{Matcher, ProjectMatch};
 use crate::model::event::{Observation, ObservationKind};
 use crate::model::privacy::CompiledRules;
 use crate::model::sessionizer::Sessionizer;
@@ -286,16 +286,20 @@ impl ActivityService {
         projects: &[ProjectMatch],
     ) -> Vec<Session> {
         let rules = self.rules.read().expect("activity rules").compiled.clone();
+        let matcher = std::cell::LazyCell::new(|| Matcher::new(projects));
         closed
             .into_iter()
             .filter(|(_, s)| s.end_ts > s.start_ts)
             .filter_map(|(id, s)| {
                 // Rules see the whole app name and title; only the result is cut.
                 let (app, title) = rules.apply(&s.app, &s.title)?;
+                // A truncated title can end halfway through a project name or hide another match.
+                let project_id = if title.is_empty() || title.len() > MAX_TITLE_BYTES {
+                    None
+                } else {
+                    matcher.find(&title).map(|p| p.project_id.clone())
+                };
                 let (app, title) = (cut(app, MAX_APP_BYTES), cut(title, MAX_TITLE_BYTES));
-                let project_id = (!title.is_empty())
-                    .then(|| attribute_title(&title, projects).map(|p| p.project_id.clone()))
-                    .flatten();
                 Some(Session {
                     id,
                     app,

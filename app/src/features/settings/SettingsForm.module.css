@@ -1,4 +1,4 @@
-.controls :where(input:not([type="checkbox"]), select) {
+.controls :where(input:not([type="checkbox"]), select, textarea) {
   min-height: var(--control-md);
   max-width: 100%;
   padding-inline: var(--space-2);
@@ -13,4 +13,21 @@
 }
 .controls label {
   line-height: 1.6;
+}
+.aliasField {
+  display: grid;
+  gap: var(--space-1);
+  max-width: 40rem;
+  margin-block: var(--space-3);
+}
+.aliasField :where(select, textarea) {
+  width: 100%;
+  min-width: 0;
+}
+.aliasField textarea {
+  resize: vertical;
+  padding-block: var(--space-2);
+}
+.aliasValue {
+  overflow-wrap: anywhere;
 }

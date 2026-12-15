@@ -97,14 +97,8 @@ async fn shutdown_uses_current_privacy_rules_then_project_attribution() -> T {
     use crate::model::privacy::PrivacyRules;
     let a = fixture();
     *a.projects.lock().expect("fixture projects") = vec![
-        ProjectMatch {
-            project_id: "raw-secret-project".into(),
-            basenames: vec!["secret project".into()],
-        },
-        ProjectMatch {
-            project_id: "visible-project".into(),
-            basenames: vec!["project".into()],
-        },
+        ProjectMatch::named("raw-secret-project", &["secret project"]),
+        ProjectMatch::named("visible-project", &["project"]),
     ];
     a.ingest(a.fg("code.exe", "secret project", 1_000, 1_000))
         .await

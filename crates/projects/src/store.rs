@@ -19,6 +19,36 @@ CREATE TABLE projects_command_trust (
   approved_ms INTEGER NOT NULL
 );";
 
+// Newlines delimit aliases. The writer rejects all control characters, including CR and LF.
+pub const MIGRATION_3: &str =
+    "ALTER TABLE projects_projects ADD COLUMN activity_aliases TEXT NOT NULL DEFAULT '';";
+
+pub fn activity_profiles(tx: &Transaction) -> rusqlite::Result<Vec<crate::ActivityProject>> {
+    let mut stmt = tx.prepare("SELECT id, path, activity_aliases FROM projects_projects ORDER BY favorite DESC, name, path, id")?;
+    let rows = stmt.query_map([], |r| {
+        Ok(crate::ActivityProject {
+            id: r.get(0)?,
+            path: r.get(1)?,
+            aliases: r.get::<_, String>(2)?.lines().map(str::to_owned).collect(),
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn set_activity_aliases(
+    tx: &Transaction,
+    change: &crate::SetActivityAliases,
+) -> rusqlite::Result<usize> {
+    tx.execute(
+        "UPDATE projects_projects SET activity_aliases=?2 WHERE id=?1 AND activity_aliases=?3",
+        params![
+            change.id,
+            change.aliases.join("\n"),
+            change.expected.join("\n")
+        ],
+    )
+}
+
 pub(crate) struct ApprovalIdentity {
     path: String,
     digest: String,
