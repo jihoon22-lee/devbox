@@ -2,6 +2,7 @@ import { type ClientStream, ClientStreams, type StreamHandlers } from "./client-
 import { decodeFrame, FRAME, jsonFrame } from "./frame";
 import type { Methods, RpcErrorCode, Topics } from "./gen/rpc";
 import { parseServerMessage, type ServerMessage } from "./server-message";
+import { type Outcome, RpcTimings } from "./timings";
 export type TransportState = "connecting" | "open" | "closed";
 export interface Transport {
   connect(): void;
@@ -25,7 +26,13 @@ export class RpcError extends Error {
     this.name = "RpcError";
   }
 }
-type Pending = { resolve: (v: unknown) => void; reject: (e: RpcError) => void; cleanup?: () => void; subKey?: number };
+type Pending = {
+  resolve: (v: unknown) => void;
+  reject: (e: RpcError) => void;
+  cleanup?: () => void;
+  subKey?: number;
+  started?: number;
+};
 type Sub = {
   topic: string;
   onEvent: (rev: string, payload: unknown) => void;
@@ -34,6 +41,7 @@ type Sub = {
   retryTimer?: ReturnType<typeof setTimeout>;
   retryAttempt?: number;
   failed?: boolean;
+  rejected?: boolean;
 };
 const PERMANENT_SUBSCRIBE_ERRORS: ReadonlySet<string> = new Set([
   "method_not_found",
@@ -63,6 +71,7 @@ export class RpcClient {
   private pending = new Map<number, Pending>();
   private subs = new Map<number, Sub>();
   private bySubId = new Map<number, number>();
+  private timings = new RpcTimings();
   private stateCbs = new Set<(s: ClientState) => void>();
   private attemptCbs = new Set<(failed: number) => void>();
   private welcomeCbs = new Set<(count: number) => void>();
@@ -118,6 +127,7 @@ export class RpcClient {
   stop(): void {
     if (!this.running) return;
     this.running = false;
+    this.timings.stop();
     if (this.retryTimer !== undefined) clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     this.retryAttempt = 0;
@@ -125,6 +135,16 @@ export class RpcClient {
     this.offs = [];
     this.onClosed();
     this.transport.close();
+  }
+  diagnostics() {
+    const requested = this.subs.size;
+    const active = this.bySubId.size;
+    let rejected = 0;
+    for (const sub of this.subs.values()) if (sub.rejected) rejected++;
+    return {
+      ...this.timings.snapshot(),
+      subscriptions: { requested, active, waiting: requested - active - rejected, rejected },
+    };
   }
   onState(cb: (s: ClientState) => void): () => void {
     this.stateCbs.add(cb);
@@ -165,6 +185,8 @@ export class RpcClient {
         this.send({ type: "cancel", id });
       };
       this.pending.set(id, {
+        // The diagnostic query deliberately waits to measure process CPU.
+        started: method === "system.performance" ? undefined : performance.now(),
         resolve: resolve as (v: unknown) => void,
         reject,
         cleanup: () => opts.signal?.removeEventListener("abort", abort),
@@ -291,16 +313,19 @@ export class RpcClient {
   }
   private setState(s: ClientState): void {
     if (this.state === s) return;
+    if (s === "ready") this.timings.ready();
     this.state = s;
     for (const cb of this.stateCbs) notify(() => cb(s));
   }
-  private take(id: number): Pending | undefined {
+  private take(id: number, outcome: Outcome): Pending | undefined {
     const p = this.pending.get(id);
     this.pending.delete(id);
+    if (p?.started !== undefined) this.timings.finish(p.started, outcome);
     p?.cleanup?.();
     return p;
   }
   private onClosed(): void {
+    if (this.running && this.state === "ready") this.timings.disconnected();
     // Only an open attempt can fail; a stop, and the close a failure itself causes, are not attempts.
     if (this.running && this.live && !this.welcomed) this.setFailedAttempts(this.failedAttempts + 1);
     this.connectionEpoch++;
@@ -309,7 +334,7 @@ export class RpcClient {
     this.welcomed = false;
     this.restoring = false;
     this.streams.reset();
-    for (const id of this.pending.keys()) this.take(id)?.reject(new RpcError("connection_lost"));
+    for (const id of this.pending.keys()) this.take(id, "failure")?.reject(new RpcError("connection_lost"));
     this.bySubId.clear();
     for (const sub of this.subs.values()) {
       sub.subId = undefined;
@@ -317,6 +342,7 @@ export class RpcClient {
       sub.retryTimer = undefined;
       sub.retryAttempt = 0;
       sub.failed = false;
+      sub.rejected = false;
     }
     if (this.state !== "versionMismatch") this.setState(this.everReady ? "reconnecting" : "connecting");
   }
@@ -406,11 +432,13 @@ export class RpcClient {
           this.failConnection();
           return;
         }
-        this.take(msg.id);
+        this.take(msg.id, !msg.error ? "success" : msg.error.code === "cancelled" ? "cancelled" : "failure");
         if (msg.error) {
           p.reject(new RpcError(msg.error.code, msg.error.detail, msg.diagnosticId));
-          if (p.subKey !== undefined && !PERMANENT_SUBSCRIBE_ERRORS.has(msg.error.code)) {
-            this.scheduleSubscribeRetry(p.subKey);
+          if (p.subKey !== undefined) {
+            const sub = this.subs.get(p.subKey);
+            if (sub && PERMANENT_SUBSCRIBE_ERRORS.has(msg.error.code)) sub.rejected = true;
+            else this.scheduleSubscribeRetry(p.subKey);
           }
         } else p.resolve(msg.result);
         this.finishRegistration();
@@ -422,7 +450,7 @@ export class RpcClient {
           this.failConnection();
           return;
         }
-        this.take(msg.id);
+        this.take(msg.id, "success");
         const sub = this.subs.get(p.subKey);
         if (sub) {
           if (sub.retryTimer !== undefined) {
