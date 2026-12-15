@@ -3,6 +3,23 @@ import userEvent from "@testing-library/user-event";
 import { GeneralSettings } from "./GeneralSettings";
 import { setTerminalFont, setUiScale } from "./preferences";
 
+test("turning off project restoration forgets only the new workspace metadata", () => {
+  localStorage.setItem("devbox.workspace.v1.panels.a", "{}");
+  localStorage.setItem("devbox.workspace.v1.panels.b", "{}");
+  localStorage.setItem("devbox.source.recent", "[]");
+  localStorage.setItem("devbox.terminalLayout", "existing");
+  render(<GeneralSettings />);
+  const remember = screen.getByRole("checkbox", { name: "프로젝트별 작업 환경 기억" });
+  expect(remember).toBeChecked();
+  fireEvent.click(remember);
+  expect(remember).not.toBeChecked();
+  expect(localStorage.getItem("devbox.workspace.v1.panels.a")).toBeNull();
+  expect(localStorage.getItem("devbox.workspace.v1.panels.b")).toBeNull();
+  expect(localStorage.getItem("devbox.source.recent")).toBe("[]");
+  expect(localStorage.getItem("devbox.terminalLayout")).toBe("existing");
+  fireEvent.click(remember);
+});
+
 test("general settings apply and persist bounded appearance preferences", () => {
   render(<GeneralSettings />);
   fireEvent.change(screen.getByLabelText("테마"), { target: { value: "light" } });

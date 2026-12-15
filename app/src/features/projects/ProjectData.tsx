@@ -3,6 +3,7 @@ import { createContext, type ReactNode, useContext, useEffect } from "react";
 import type { Methods } from "../../rpc/gen/rpc";
 import { compareRev, useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useCurrentProject } from "./store";
+import { forgetWorkspace } from "./workspace";
 export const PROJECT_KEYS = [["projects.list", {}], ["projects.summary", {}], ["projects.config"]] as const;
 const REMOVED_KEY = ["projects.removed"];
 type RemovedProjects = Record<string, string>;
@@ -15,6 +16,7 @@ export function isRegisteredProject(qc: QueryClient, id: string) {
 const Context = createContext<ReturnType<typeof useProjectList> | null>(null);
 /** Session cache survives popup unmounts and resets with the RPC daemon identity. */
 export function recordProjectRemoval(qc: QueryClient, id: string, rev: string) {
+  forgetWorkspace(id);
   qc.setQueryData<RemovedProjects>(REMOVED_KEY, (old) => ({ ...old, [id]: rev }));
 }
 /** Also the fallback for screens outside the shell provider, which has no `projects.changed` invalidation. */
