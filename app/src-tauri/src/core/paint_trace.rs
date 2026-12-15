@@ -104,6 +104,45 @@ impl StartPhase {
         }
     }
 }
+/// Milliseconds since the same instant as SC2. Keep the attempt reaching
+/// the first bridge, then ignore further supervisor starts and reconnects.
+#[derive(Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupTimings {
+    attempts: u32,
+    phases: std::collections::BTreeMap<&'static str, u64>,
+    first_data: Option<PaintTiming>,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PaintTiming {
+    elapsed_ms: u64,
+    visible: bool,
+}
+
+impl StartupTimings {
+    pub fn phase(&mut self, phase: StartPhase, elapsed: Duration) {
+        if self.phases.contains_key(StartPhase::Bridge.name()) {
+            return;
+        }
+        if phase == StartPhase::Supervise {
+            self.attempts = self.attempts.saturating_add(1);
+            self.phases.clear();
+        }
+        self.phases
+            .entry(phase.name())
+            .or_insert(elapsed.as_millis() as u64);
+    }
+
+    pub fn paint(&mut self, elapsed: Duration, visible: bool) {
+        self.first_data.get_or_insert(PaintTiming {
+            elapsed_ms: elapsed.as_millis() as u64,
+            visible,
+        });
+    }
+}
+
 /// One log line per finished step: identifiers and numbers only.
 pub fn start_phase_line(run: u32, phase: StartPhase, elapsed: Duration) -> String {
     format!(
@@ -146,6 +185,63 @@ mod tests {
             assert!(!start_phase_line(1, phase, Duration::ZERO).starts_with("first-data-painted"));
         }
     }
+    #[test]
+    fn startup_timings_stop_at_first_bridge_and_mark_hidden_agent_paint() {
+        let ms = Duration::from_millis;
+        let mut report = StartupTimings::default();
+        report.phase(StartPhase::Supervise, ms(12));
+        report.phase(StartPhase::Distro, ms(20));
+        report.phase(StartPhase::Bridge, ms(1150));
+        for i in 1..=10_000 {
+            report.phase(StartPhase::Bridge, ms(2000 + i));
+            report.phase(StartPhase::Supervise, ms(3000 + i));
+        }
+        report.paint(ms(1512), false);
+        report.paint(ms(6400), true);
+        assert_eq!(report.phases.len(), 3);
+        assert_eq!(report.phases["bridge"], 1150);
+        assert_eq!(report.phases["supervise"], 12);
+        let encoded = serde_json::to_string(&report).expect("typed timings");
+        assert_eq!(
+            encoded,
+            r#"{"attempts":1,"phases":{"bridge":1150,"distro":20,"supervise":12},"firstData":{"elapsedMs":1512,"visible":false}}"#
+        );
+    }
+
+    #[test]
+    fn startup_retry_does_not_mix_failed_phases_into_the_successful_attempt() {
+        let ms = Duration::from_millis;
+        let mut report = StartupTimings::default();
+        report.phase(StartPhase::Supervise, ms(12));
+        report.phase(StartPhase::InstallSent, ms(500));
+        report.phase(StartPhase::Supervise, ms(4100));
+        report.phase(StartPhase::InstallKept, ms(4600));
+        report.phase(StartPhase::Bridge, ms(5000));
+        assert_eq!(report.attempts, 2);
+        assert_eq!(report.phases["supervise"], 4100);
+        assert_eq!(report.phases["install-kept"], 4600);
+        assert!(!report.phases.contains_key("install-sent"));
+        assert!(report.first_data.is_none());
+    }
+
+    #[test]
+    fn startup_timings_query_is_registered_and_main_window_only() {
+        let handlers = include_str!("../lib.rs");
+        assert!(handlers.contains("platform::paint_trace::startup_timings,"));
+        let source = include_str!("../platform/paint_trace.rs")
+            .split_whitespace()
+            .collect::<String>();
+        let command = source
+            .split_once("#[tauri::command]pubfnstartup_timings(")
+            .expect("read-only timings command")
+            .1
+            .split('}')
+            .next()
+            .expect("command body");
+        assert!(command.contains("super::preferences::main_only(&window)?;"));
+        assert!(command.contains("Ok("));
+    }
+
     #[test]
     fn native_connection_overlaps_webviews_and_is_guarded_until_setup_succeeds() {
         let config: serde_json::Value =
