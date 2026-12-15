@@ -181,10 +181,12 @@ async fn mcp_logs_never_include_secret_values() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs owned systemd user fixture"]
 async fn mcp_run_task_requires_trust_and_cannot_approve() {
-    let mut f = RuntimeFixture::new();
-    f.daemon.stop();
-    f.daemon.write_config("[mcp]\nwrite=true\n");
-    f.daemon.launch();
+    // Binding the socket precedes writing its ownership record. Configure before the
+    // single launch, so the fixture never kills a daemon in the middle of that write.
+    let mut daemon = TestDaemon::fixture();
+    daemon.extra_env.retain(|(key, _)| key != "DEVBOX_NO_SCOPE");
+    daemon.write_config("[mcp]\nwrite=true\n");
+    let f = RuntimeFixture::with_daemon(daemon);
     let client = f.daemon.client().await;
     let project = f.project(&client).await;
     let path = f.daemon.home.path().join("project/.devbox/devbox.toml");
