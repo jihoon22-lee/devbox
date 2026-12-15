@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { RpcError } from "../../rpc/client";
 import { messageText } from "../../rpc/messages";
+import { useTopicInvalidation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button, Tabs } from "../../ui";
 import { useNoteSelection } from "../notes/selection";
@@ -9,9 +10,13 @@ import { ActivityWeek } from "./ActivityWeek";
 import { ActivityControls } from "./Consent";
 import { localDate } from "./dates";
 import { useActivityStatus } from "./useActivityStatus";
+
+const periods = [["activity.day"], ["activity.range"]] as const;
+
 export function ActivityView() {
   const control = useActivityStatus();
-  const { client, state } = useRpcSession();
+  const { client, state, qc } = useRpcSession();
+  useTopicInvalidation("activity.changed", periods);
   const [date, setDate] = useState(localDate);
   const [view, setView] = useState("day");
   const [noteBusy, setNoteBusy] = useState(false);
@@ -22,8 +27,10 @@ export function ActivityView() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      // Changes while this view is closed are not observed. Refresh on return, not in the background.
+      for (const queryKey of periods) void qc.invalidateQueries({ queryKey, refetchType: "none" });
     };
-  }, []);
+  }, [qc]);
   const runNoteAction = async (kind: "daily" | "summary") => {
     if (busyRef.current) return;
     busyRef.current = true;

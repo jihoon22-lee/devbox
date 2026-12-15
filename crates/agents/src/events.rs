@@ -24,6 +24,8 @@ pub(crate) fn announce(hub: &Hub, task: &AgentTask, rev: u64) {
         &AgentsAttention {
             id: task.id.clone(),
             state: task.state,
+            at_ms: task.attention.as_ref().map(|a| a.at_ms),
+            seq: task.attention.as_ref().and_then(|a| a.seq),
             message: task
                 .attention
                 .as_ref()
@@ -125,10 +127,15 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
     if matches!(event, AgentEvent::IdleDialogDismissed) && transitioned {
         t.attention = t.attention.take().and_then(|a| match a.previous_idle? {
             PreviousIdleAttention::Absent => None,
-            PreviousIdleAttention::Notice { message, at_ms } => Some(Attention {
+            PreviousIdleAttention::Notice {
+                message,
+                at_ms,
+                seq,
+            } => Some(Attention {
                 kind: "idle".into(),
                 message,
                 at_ms,
+                seq,
                 previous_idle: None,
             }),
         });
@@ -158,6 +165,7 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
                 Some(a) => PreviousIdleAttention::Notice {
                     message: a.message,
                     at_ms: a.at_ms,
+                    seq: a.seq,
                 },
                 None => PreviousIdleAttention::Absent,
             });
@@ -166,6 +174,7 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
                 kind: kind.into(),
                 message,
                 at_ms: now,
+                seq: Some(t.activity_seq.wrapping_add(1)),
             });
         }
     } else if transitioned {

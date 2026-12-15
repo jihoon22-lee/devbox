@@ -11,11 +11,14 @@ export interface Notice {
   kind: "agent" | "run" | "error";
   title: string;
   body: string;
+  // Occurrence on the daemon. atMs remains local delivery time for click/read guards.
+  attention?: { atMs: number; seq?: number };
   atMs: number;
   read: boolean;
   target?: NoticeTarget;
 }
 export type NoticeInput = Omit<Notice, "atMs" | "read">;
+export const NOTICE_LIMIT = 100;
 const paths = new Set(["/agents", "/terminal", "/runs", "/source", "/notes", "/tools", "/settings"]);
 export function safeTarget(value: unknown): NoticeTarget | undefined {
   if (!value || typeof value !== "object") return;
@@ -35,6 +38,12 @@ export function safeTarget(value: unknown): NoticeTarget | undefined {
     if (to === "/agents" && (candidate.view === "list" || candidate.view === "grid")) cleaned.view = candidate.view;
   }
   return { to: to as NoticeTarget["to"], ...(Object.keys(cleaned).length ? { search: cleaned } : {}) };
+}
+function occurrence(value: unknown): Notice["attention"] {
+  if (!value || typeof value !== "object") return;
+  const { atMs, seq } = value as Record<string, unknown>;
+  if (typeof atMs !== "number" || !Number.isSafeInteger(atMs) || atMs < 0 || atMs > 8_640_000_000_000_000) return;
+  return typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 0 ? { atMs, seq } : { atMs };
 }
 function notices(value: unknown): Notice[] {
   if (!Array.isArray(value)) return [];
@@ -64,11 +73,12 @@ function notices(value: unknown): Notice[] {
       title: item.title,
       body: item.body,
       atMs: item.atMs,
+      attention: item.kind === "agent" ? occurrence(item.attention) : undefined,
       read: item.read,
       ...(typeof item.id === "string" ? { id: item.id } : {}),
       target: safeTarget(item.target),
     });
-    if (items.length === 100) break;
+    if (items.length === NOTICE_LIMIT) break;
   }
   return items;
 }
@@ -98,23 +108,53 @@ const storage = createJSONStorage(() => ({
     }
   },
 }));
-function latestItems(fallback: Notice[]) {
+type Receipt = { key: string; attention: NonNullable<Notice["attention"]> };
+interface NoticeHistory {
+  items: Notice[];
+  receipts: Receipt[];
+}
+
+// Other notice kinds can evict a read task before the daemon stops reporting it.
+// Keep only the last task identities, never an extra copy of the notification text.
+function history(items: Notice[], previous: unknown) {
+  const receipts: Receipt[] = [];
+  const keys = new Set<string>();
+  for (const group of [items, Array.isArray(previous) ? previous : []]) {
+    for (const item of group) {
+      if (receipts.length === NOTICE_LIMIT) break;
+      const key = item?.key;
+      if (typeof key !== "string" || !key.startsWith("agent:") || key.length > 70 || keys.has(key)) continue;
+      const attention = occurrence(item.attention);
+      if (!attention) continue;
+      receipts.push({ key, attention });
+      keys.add(key);
+    }
+  }
+  return { items, receipts, unread: unread(items) };
+}
+
+function readHistory(saved: unknown) {
+  const data = saved as { items?: unknown; receipts?: unknown } | null;
+  return history(notices(data?.items), data?.receipts);
+}
+
+function latest(fallback: NoticeHistory) {
   if (unsaved) return fallback;
   try {
     const raw = localStorage.getItem(storageKey);
     if (raw === null) return fallback;
     const saved: unknown = JSON.parse(raw);
-    return notices((saved as { state?: { items?: unknown } } | null)?.state?.items);
+    return readHistory((saved as { state?: unknown } | null)?.state);
   } catch {
     return fallback;
   }
 }
 const unread = (items: Notice[]) => items.filter((item) => !item.read).length;
-interface Store {
-  items: Notice[];
+interface Store extends NoticeHistory {
   unread: number;
   idleSnoozeUntilMs: number;
   push: (notice: NoticeInput) => void;
+  pushBatch: (newestFirst: NoticeInput[]) => void;
   pushOnce: (notice: NoticeInput) => boolean;
   markRead: (key: string) => void;
   markReadIfUnchanged: (key: string, beforeOrAtMs: number) => void;
@@ -127,45 +167,45 @@ export const useNotifications = create<Store>()(
   persist(
     (set, get) => ({
       items: [],
+      receipts: [],
       unread: 0,
       idleSnoozeUntilMs: 0,
-      push: (notice) => {
-        const items = notices([
-          { ...notice, atMs: Date.now(), read: false },
-          ...latestItems(get().items).filter((item) => item.key !== notice.key),
-        ]);
-        set({ items, unread: unread(items) });
+      push: (notice) => get().pushBatch([notice]),
+      pushBatch: (newestFirst) => {
+        if (!newestFirst.length) return;
+        const previous = latest(get());
+        const atMs = Date.now();
+        const items = notices([...newestFirst.map((notice) => ({ ...notice, atMs, read: false })), ...previous.items]);
+        set(history(items, previous.receipts));
       },
       pushOnce: (notice) => {
-        const previous = latestItems(get().items);
-        if (previous.some((item) => item.key === notice.key)) return false;
-        const items = notices([{ ...notice, atMs: Date.now(), read: false }, ...previous]);
-        set({ items, unread: unread(items) });
+        const previous = latest(get());
+        if (previous.items.some((item) => item.key === notice.key)) return false;
+        const items = notices([{ ...notice, atMs: Date.now(), read: false }, ...previous.items]);
+        set(history(items, previous.receipts));
         return true;
       },
-      markRead: (key) => {
-        const items = latestItems(get().items).map((item) => (item.key === key ? { ...item, read: true } : item));
-        set({ items, unread: unread(items) });
-      },
+      markRead: (key) => get().markReadIfUnchanged(key, Number.POSITIVE_INFINITY),
       markReadIfUnchanged: (key, beforeOrAtMs) => {
-        const items = latestItems(get().items).map((item) =>
+        const previous = latest(get());
+        const items = previous.items.map((item) =>
           item.key === key && item.atMs <= beforeOrAtMs ? { ...item, read: true } : item,
         );
-        set({ items, unread: unread(items) });
+        set({ items, receipts: previous.receipts, unread: unread(items) });
       },
-      markAllRead: () => set({ items: latestItems(get().items).map((item) => ({ ...item, read: true })), unread: 0 }),
-      clear: () => set({ items: [], unread: 0 }),
+      markAllRead: () => {
+        const previous = latest(get());
+        set({ items: previous.items.map((item) => ({ ...item, read: true })), receipts: previous.receipts, unread: 0 });
+      },
+      clear: () => set({ items: [], receipts: [], unread: 0 }),
       snoozeIdle: (durationMs) => set({ idleSnoozeUntilMs: Date.now() + Math.max(0, durationMs) }),
       clearIdleSnooze: () => set({ idleSnoozeUntilMs: 0 }),
     }),
     {
       name: storageKey,
       storage,
-      partialize: (state) => ({ items: state.items }),
-      merge: (saved, current) => {
-        const items = notices((saved as { items?: unknown } | null)?.items);
-        return { ...current, items, unread: unread(items) };
-      },
+      partialize: ({ items, receipts }) => ({ items, receipts }),
+      merge: (saved, current) => ({ ...current, ...readHistory(saved) }),
     },
   ),
 );
@@ -176,7 +216,10 @@ window.addEventListener("storage", (event) => {
   if (unsaved || (event.key !== storageKey && event.key !== null)) return;
   if (event.storageArea && event.storageArea !== localStorage) return;
   const current = useNotifications.getState();
-  const items = latestItems([]);
-  if (JSON.stringify(items) !== JSON.stringify(current.items))
-    useNotifications.setState({ items, unread: unread(items) });
+  const { items, receipts } = latest({ items: [], receipts: [] });
+  if (
+    JSON.stringify(items) !== JSON.stringify(current.items) ||
+    JSON.stringify(receipts) !== JSON.stringify(current.receipts)
+  )
+    useNotifications.setState({ items, receipts, unread: unread(items) });
 });

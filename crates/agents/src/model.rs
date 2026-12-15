@@ -10,6 +10,10 @@ pub struct Attention {
     pub kind: String,
     pub message: String,
     pub at_ms: i64,
+    // Snapshot of the activity epoch at creation. Unrelated later task updates keep it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub seq: Option<u64>,
     // A pane dialog can temporarily cover an idle task. Keep the notice it should return to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -20,7 +24,13 @@ pub struct Attention {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PreviousIdleAttention {
     Absent,
-    Notice { message: String, at_ms: i64 },
+    Notice {
+        message: String,
+        at_ms: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        seq: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -222,6 +232,13 @@ pub struct AgentsAttention {
     pub id: String,
     pub state: AgentState,
     pub message: String,
+    // Same occurrence as agents.list, including when that snapshot arrives first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub seq: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub title: Option<String>,

@@ -1,6 +1,6 @@
 use devbox_protocol::Topic;
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::Notify;
 
 pub const QUEUE: usize = 256;
@@ -15,7 +15,6 @@ pub enum HubMessage {
 struct State {
     events: VecDeque<HubMessage>,
     lagged: bool,
-    receiver_closed: bool,
     publisher_closed: bool,
 }
 
@@ -25,13 +24,18 @@ struct Sub {
     notify: Notify,
 }
 
+// Publish snapshots the list to wake without a lock. Only a concurrent membership change copies it.
+type Registry = Mutex<HashMap<Arc<str>, Arc<Vec<Arc<Sub>>>>>;
+
 #[derive(Default)]
 pub struct Hub {
-    subs: Mutex<HashMap<String, Vec<Arc<Sub>>>>,
+    subs: Arc<Registry>,
 }
 
 pub struct HubReceiver {
     sub: Arc<Sub>,
+    topic: Arc<str>,
+    registry: Weak<Registry>,
 }
 
 impl Hub {
@@ -41,59 +45,59 @@ impl Hub {
 
     pub fn subscribe(&self, topic: &str) -> HubReceiver {
         let sub = Arc::new(Sub::default());
-        self.subs
-            .lock()
-            .expect("hub lock")
-            .entry(topic.to_owned())
-            .or_default()
-            .push(sub.clone());
-        HubReceiver { sub }
+        let topic: Arc<str> = topic.into();
+        let mut subs = self.subs.lock().expect("hub lock");
+        Arc::make_mut(subs.entry(topic.clone()).or_default()).push(sub.clone());
+        HubReceiver {
+            sub,
+            topic,
+            registry: Arc::downgrade(&self.subs),
+        }
     }
 
     pub fn publish<T: Topic>(&self, rev: u64, payload: &T::Payload) {
         let payload: Arc<str> = serde_json::to_string(payload)
             .expect("topic payloads serialize")
             .into();
-        let mut subs = self.subs.lock().expect("hub lock");
-        if let Some(list) = subs.get_mut(T::NAME) {
-            list.retain(|sub| {
-                let mut state = sub.state.lock().expect("subscription lock");
-                if state.receiver_closed {
-                    return false;
+        let subs = self.subs.lock().expect("hub lock");
+        let Some(list) = subs.get(T::NAME).cloned() else {
+            return;
+        };
+        // Queue under the registry lock to preserve publication order across subscribers.
+        for sub in list.iter() {
+            let mut state = sub.state.lock().expect("subscription lock");
+            // Pending resync subsumes every publication until it is consumed.
+            if !state.lagged {
+                if state.events.len() == QUEUE {
+                    state.events.clear();
+                    state.lagged = true;
+                } else {
+                    state.events.push_back(HubMessage::Event {
+                        rev,
+                        payload: payload.clone(),
+                    });
                 }
-                // Pending resync subsumes every publication until it is consumed.
-                if !state.lagged {
-                    if state.events.len() == QUEUE {
-                        state.events.clear();
-                        state.lagged = true;
-                    } else {
-                        state.events.push_back(HubMessage::Event {
-                            rev,
-                            payload: payload.clone(),
-                        });
-                    }
-                }
-                drop(state);
-                sub.notify.notify_one();
-                true
-            });
+            }
+        }
+        drop(subs);
+        for sub in list.iter() {
+            sub.notify.notify_one();
         }
     }
 
     pub fn subscriber_count(&self, topic: &str) -> usize {
-        let mut subs = self.subs.lock().expect("hub lock");
-        subs.get_mut(topic)
-            .map(|list| {
-                list.retain(|sub| !sub.state.lock().expect("subscription lock").receiver_closed);
-                list.len()
-            })
-            .unwrap_or(0)
+        self.subs
+            .lock()
+            .expect("hub lock")
+            .get(topic)
+            .map_or(0, |list| list.len())
     }
 }
 
 impl Drop for Hub {
     fn drop(&mut self) {
-        for sub in self.subs.get_mut().expect("hub lock").values().flatten() {
+        let subs = std::mem::take(&mut *self.subs.lock().expect("hub lock"));
+        for sub in subs.values().flat_map(|list| list.iter()) {
             sub.state
                 .lock()
                 .expect("subscription lock")
@@ -129,9 +133,17 @@ impl HubReceiver {
 
 impl Drop for HubReceiver {
     fn drop(&mut self) {
-        let mut state = self.sub.state.lock().expect("subscription lock");
-        state.receiver_closed = true;
-        state.events.clear();
+        let Some(registry) = self.registry.upgrade() else {
+            return;
+        };
+        let mut subs = registry.lock().expect("hub lock");
+        if let Some(list) = subs.get_mut(&self.topic) {
+            if list.len() == 1 {
+                subs.remove(&self.topic);
+            } else if let Some(index) = list.iter().position(|sub| Arc::ptr_eq(sub, &self.sub)) {
+                Arc::make_mut(list).swap_remove(index);
+            }
+        }
     }
 }
 
@@ -226,6 +238,57 @@ mod tests {
         for n in 0..QUEUE as u32 {
             assert_eq!(receive(&mut receiver).await, event(n));
         }
+    }
+
+    #[test]
+    fn quiet_topics_release_every_receiver_without_a_publish_or_count() {
+        let hub = Hub::new();
+        let keep = hub.subscribe("test.ping");
+        for _ in 0..10_000 {
+            drop(hub.subscribe("test.ping"));
+        }
+        let retained = hub.subs.lock().expect("hub lock")["test.ping"].len() - 1;
+        assert_eq!(retained, 0, "retained after drop");
+        drop(keep);
+        assert!(hub.subs.lock().expect("hub lock").is_empty());
+    }
+
+    #[test]
+    fn publication_releases_registry_before_waking_a_receiver() {
+        use std::task::{Context, Wake, Waker};
+        struct Unsubscribe(Arc<Hub>, Mutex<Option<HubReceiver>>);
+        impl Wake for Unsubscribe {
+            fn wake(self: Arc<Self>) {
+                // Test a synchronous unsubscribe without deadlocking if the lock is still held.
+                if self.0.subs.try_lock().is_ok() {
+                    self.1.lock().expect("another receiver").take();
+                }
+            }
+        }
+        let hub = Arc::new(Hub::new());
+        let mut first = hub.subscribe("test.ping");
+        let second = hub.subscribe("test.ping");
+        let third = hub.subscribe("test.ping");
+        let waker = Waker::from(Arc::new(Unsubscribe(hub.clone(), Mutex::new(Some(second)))));
+        let mut cx = Context::from_waker(&waker);
+        {
+            let mut recv = std::pin::pin!(first.recv());
+            assert!(recv.as_mut().poll(&mut cx).is_pending());
+            hub.publish::<PingTopic>(1, &Ping { n: 1 });
+            assert_eq!(
+                recv.as_mut().poll(&mut cx),
+                std::task::Poll::Ready(event(1))
+            );
+        }
+        assert_eq!(
+            hub.subscriber_count("test.ping"),
+            2,
+            "unsubscribe during wake"
+        );
+        drop(first);
+        assert_eq!(hub.subscriber_count("test.ping"), 1);
+        drop(third);
+        assert_eq!(hub.subscriber_count("test.ping"), 0);
     }
 
     #[test]

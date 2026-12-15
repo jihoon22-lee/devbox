@@ -17,6 +17,15 @@ async fn report(f: &Fixture, payload: &str) -> Done {
 const NEEDS_BASH: &str = r#"{"v":1,"event":"needsInput","message":"bash"}"#;
 const RESOLVED: &str = r#"{"v":1,"event":"inputResolved"}"#;
 
+#[test]
+fn attention_from_previous_daemons_has_no_occurrence_time() {
+    let notice: crate::model::AgentsAttention =
+        serde_json::from_str(r#"{"id":"a","state":"waiting","message":"approve"}"#)
+            .expect("legacy attention");
+    assert_eq!(notice.at_ms, None);
+    assert_eq!(notice.seq, None);
+}
+
 #[tokio::test]
 async fn an_opencode_permission_wait_ends_when_the_plugin_resolves_it() {
     let f = Fixture::new().await;
@@ -51,6 +60,12 @@ async fn a_wait_shown_again_after_an_answer_changes_its_copy_without_a_second_no
     match attention.recv().await {
         Some(devbox_core::HubMessage::Event { payload, .. }) => {
             assert!(payload.contains("opencode 승인 요청: bash"), "{payload}");
+            let saved = f.svc.get("a").await.expect("waiting task");
+            let at_ms = saved.attention.expect("persisted notice").at_ms;
+            let event: crate::model::AgentsAttention =
+                serde_json::from_str(&payload).expect("attention event");
+            assert_eq!(event.at_ms, Some(at_ms));
+            assert_eq!(event.seq, Some(saved.activity_seq));
         }
         other => panic!("{other:?}"),
     }

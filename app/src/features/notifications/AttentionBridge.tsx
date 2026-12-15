@@ -7,7 +7,7 @@ import { useActivityHealth } from "../activity/useActivityStatus";
 import { useAgentData } from "../agents/AgentData";
 import { STATE_LABEL, toolLabel } from "../agents/model";
 import { nativeAttention, nativeBadge, type RunNavigation } from "./native";
-import { useNotifications } from "./store";
+import { NOTICE_LIMIT, type Notice, type NoticeInput, useNotifications } from "./store";
 
 const runReason: Record<NotificationReason, string> = {
   startLimit: "서비스 재시작 한도 초과",
@@ -16,7 +16,9 @@ const runReason: Record<NotificationReason, string> = {
 };
 // Keep replay identity for the RPC session even after the user clears visible history.
 const seenRunEvents = new WeakMap<object, Set<string>>();
-const seenAttentionEvents = new WeakMap<object, Map<string, { atMs: number; message: string; approx?: boolean }>>();
+type Occurrence = NonNullable<Notice["attention"]>;
+type SeenAttention = { stamp: Occurrence; awaitingLive: boolean } | { received: number; message: string };
+const seenAttentionEvents = new WeakMap<object, Map<string, SeenAttention>>();
 function attentionMap(client: object) {
   let map = seenAttentionEvents.get(client);
   if (!map) {
@@ -24,6 +26,66 @@ function attentionMap(client: object) {
     seenAttentionEvents.set(client, map);
   }
   return map;
+}
+function compareOccurrence(a: Occurrence, b: Occurrence) {
+  return a.seq !== undefined && b.seq !== undefined ? a.seq - b.seq : a.atMs - b.atMs;
+}
+// Return true only for the first live delivery of an unread occurrence.
+function recordAttention(
+  client: object,
+  id: string,
+  source: "live" | { batch: NoticeInput[] },
+  { atMs, seq, message }: { atMs?: number; seq?: number; message: string },
+  title: string,
+  body: string,
+) {
+  const key = `agent:${id}`;
+  const seen = attentionMap(client);
+  const store = useNotifications.getState();
+  const stamp = atMs === undefined ? undefined : { atMs, seq };
+  if (!stamp) {
+    // Older daemons do not carry occurrence time on live events.
+    seen.set(id, { received: Date.now(), message });
+  } else {
+    const previous = seen.get(id);
+    const saved = previous === undefined ? store.items.find((item) => item.key === key) : undefined;
+    const known = previous && "stamp" in previous ? previous : undefined;
+    const latest =
+      known?.stamp ??
+      saved?.attention ??
+      (previous === undefined ? store.receipts.find((item) => item.key === key)?.attention : undefined);
+    if (latest) {
+      const order = compareOccurrence(stamp, latest);
+      if (order <= 0) {
+        if (!known) seen.set(id, { stamp: latest, awaitingLive: false });
+        if (order < 0 || source !== "live" || !known?.awaitingLive) return false;
+        // pi trust prompts are announced after a delay. The list may already show the notice.
+        known.awaitingLive = false;
+        return store.items.some(
+          (item) => item.key === key && !item.read && item.attention && compareOccurrence(stamp, item.attention) === 0,
+        );
+      }
+    }
+    // A matching legacy receipt can only identify the first snapshot. Then use daemon order.
+    const legacy =
+      previous && "received" in previous
+        ? previous.message === message && stamp.atMs <= previous.received
+        : saved && !latest && saved.title === title && saved.body === body && stamp.atMs <= saved.atMs;
+    seen.set(id, { stamp, awaitingLive: !legacy && source !== "live" });
+    if (legacy) return false;
+  }
+  const notice: NoticeInput = {
+    key,
+    id,
+    kind: "agent",
+    title,
+    body,
+    attention: stamp,
+    target: { to: "/agents", search: { id, view: "list" } },
+  };
+  if (source === "live") store.push(notice);
+  else source.batch.push(notice);
+  return source === "live";
 }
 /**
  * True when the daemon wrote the message with the tool's own name in front ("opencode 승인 요청",
@@ -91,7 +153,7 @@ export function AttentionBridge({
           const profiles = qc.getQueryData<Methods["agents.profiles"]["result"]>(["agents.profiles", {}]);
           const body = `${bodyPrefix(profileId, event.message, project, profiles?.items)}${event.message}`;
           const title = `${task?.title ?? event.title ?? "에이전트 작업"} · ${STATE_LABEL[event.state]}`;
-          attentionMap(client).set(event.id, { atMs: Date.now(), message: event.message, approx: true });
+          if (!recordAttention(client, event.id, "live", event, title, body)) return;
           const current = location();
           const idleSnoozed = event.state === "idle" && useNotifications.getState().idleSnoozeUntilMs > Date.now();
           if (!idleSnoozed) {
@@ -107,14 +169,6 @@ export function AttentionBridge({
                 current.search.view === "list",
             });
           }
-          useNotifications.getState().push({
-            key: `agent:${event.id}`,
-            id: event.id,
-            kind: "agent",
-            title,
-            body,
-            target: { to: "/agents", search: { id: event.id, view: "list" } },
-          });
         },
         () => {
           void qc.invalidateQueries({ queryKey: ["agents.list", { includeClosedHours: 24 }] });
@@ -125,41 +179,24 @@ export function AttentionBridge({
   // Catch up attention items entered while disconnected or before mount (1:CB-07).
   useEffect(() => {
     if (state !== "ready" || !data.list.data) return;
-    const seen = attentionMap(client);
     const projects = qc.getQueryData<Methods["projects.list"]["result"]>(["projects.list", {}]);
     const profiles =
       data.profiles.data ?? qc.getQueryData<Methods["agents.profiles"]["result"]>(["agents.profiles", {}]);
-    const existing = new Map(useNotifications.getState().items.map((item) => [item.key, item]));
-    for (const task of data.tasks) {
-      if ((task.state !== "waiting" && task.state !== "idle" && task.state !== "failed") || !task.attention) continue;
-      const prev = seen.get(task.id);
-      if (prev) {
-        if (!prev.approx && prev.atMs === task.attention.atMs) continue;
-        if (
-          prev.approx &&
-          prev.message === task.attention.message &&
-          Math.abs(prev.atMs - task.attention.atMs) < 60_000
-        ) {
-          seen.set(task.id, { atMs: task.attention.atMs, message: task.attention.message });
-          continue;
-        }
-      }
-      seen.set(task.id, { atMs: task.attention.atMs, message: task.attention.message });
+    // Compare the entire snapshot against the same read history. Input order is by task ID.
+    const batch: NoticeInput[] = [];
+    const waiting = data.tasks.flatMap((task) =>
+      (task.state === "waiting" || task.state === "idle" || task.state === "failed") && task.attention
+        ? [{ task, attention: task.attention }]
+        : [],
+    );
+    waiting.sort((a, b) => b.attention.atMs - a.attention.atMs);
+    for (const { task, attention } of waiting.slice(0, NOTICE_LIMIT)) {
       const project = projects?.items.find((item) => item.id === task.projectId)?.name;
-      const body = `${bodyPrefix(task.profile, task.attention.message, project, profiles?.items)}${task.attention.message}`;
+      const body = `${bodyPrefix(task.profile, attention.message, project, profiles?.items)}${attention.message}`;
       const title = `${task.title} · ${STATE_LABEL[task.state]}`;
-      const key = `agent:${task.id}`;
-      const persisted = existing.get(key);
-      if (persisted && persisted.title === title && persisted.body === body) continue;
-      useNotifications.getState().push({
-        key,
-        id: task.id,
-        kind: "agent",
-        title,
-        body,
-        target: { to: "/agents", search: { id: task.id, view: "list" } },
-      });
+      recordAttention(client, task.id, { batch }, attention, title, body);
     }
+    useNotifications.getState().pushBatch(batch);
   }, [client, qc, state, data.list.data, data.tasks, data.profiles.data]);
   useEffect(
     () =>

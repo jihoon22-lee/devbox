@@ -1,11 +1,10 @@
 import { messageText } from "../../rpc/messages";
-import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
+import { useRpcQuery } from "../../rpc/query";
 import { Button } from "../../ui";
 import { ActivityBars } from "./ActivityBars";
 import { ActivityTables } from "./ActivityTables";
 import { duration } from "./dates";
 export function ActivityDay({ date }: { date: string }) {
-  useTopicInvalidation("activity.changed", [["activity.day", { date }]]);
   const query = useRpcQuery("activity.day", { date });
   if (query.error)
     return (

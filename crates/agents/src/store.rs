@@ -187,6 +187,7 @@ mod tests {
             reason: Some("reason".into()),
             attention: Some(Attention {
                 previous_idle: None,
+                seq: None,
                 kind: "input".into(),
                 message: "질문".into(),
                 at_ms: 1,
