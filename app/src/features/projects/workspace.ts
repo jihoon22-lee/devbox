@@ -4,7 +4,7 @@ import { create } from "zustand";
 // Existing terminal sessions, recent files and unsaved edits have separate owners.
 const prefix = "devbox.workspace.v1.";
 const preference = "devbox.workspace.enabled";
-const parts = ["panels", "files"] as const;
+const parts = ["panels", "files", "run"] as const;
 type Part = (typeof parts)[number];
 const maxChars = 32_768;
 const maxProjects = 64;

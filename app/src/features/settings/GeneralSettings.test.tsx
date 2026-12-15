@@ -6,6 +6,8 @@ import { setTerminalFont, setUiScale } from "./preferences";
 test("turning off project restoration forgets only the new workspace metadata", () => {
   localStorage.setItem("devbox.workspace.v1.panels.a", "{}");
   localStorage.setItem("devbox.workspace.v1.panels.b", "{}");
+  localStorage.setItem("devbox.workspace.v1.files.a", "{}");
+  localStorage.setItem("devbox.workspace.v1.run.b", "{}");
   localStorage.setItem("devbox.source.recent", "[]");
   localStorage.setItem("devbox.terminalLayout", "existing");
   render(<GeneralSettings />);
@@ -15,6 +17,8 @@ test("turning off project restoration forgets only the new workspace metadata", 
   expect(remember).not.toBeChecked();
   expect(localStorage.getItem("devbox.workspace.v1.panels.a")).toBeNull();
   expect(localStorage.getItem("devbox.workspace.v1.panels.b")).toBeNull();
+  expect(localStorage.getItem("devbox.workspace.v1.files.a")).toBeNull();
+  expect(localStorage.getItem("devbox.workspace.v1.run.b")).toBeNull();
   expect(localStorage.getItem("devbox.source.recent")).toBe("[]");
   expect(localStorage.getItem("devbox.terminalLayout")).toBe("existing");
   fireEvent.click(remember);

@@ -21,6 +21,7 @@ beforeEach(() => {
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
 });
 afterEach(() => {
+  localStorage.removeItem("devbox.workspace.v1.run.p");
   cleanup();
   useNotifications.getState().clear();
   useCurrentProject.getState().set(undefined);
@@ -52,6 +53,23 @@ function setup(wire: RunWire) {
   );
   return router;
 }
+test("returning to a project keeps the user's later selection instead of replaying a prior link", async () => {
+  const wire = new RunWire();
+  wire.selected = { ...runFixture, id: "prior", pid: 888 };
+  useCurrentProject.getState().set("p");
+  const router = setup(wire);
+  await act(async () => router.navigate({ to: "/runs", search: { projectId: "p", runId: "prior" } }));
+  await screen.findByText("PID 888");
+  wire.selected = runFixture;
+  await userEvent.click(await screen.findByRole("button", { name: "web 로그" }));
+  await screen.findByText("PID 111");
+  act(() => useCurrentProject.getState().set("q"));
+  await waitFor(() => expect(wire.request("runtime.list", -1).params).toMatchObject({ projectId: "q" }));
+  act(() => useCurrentProject.getState().set("p"));
+  expect(await screen.findByText("PID 111")).toBeVisible();
+  expect(screen.queryByText("PID 888")).not.toBeInTheDocument();
+});
+
 test("notification center selects the exact project and historical run beyond the current list", async () => {
   const wire = new RunWire();
   wire.selected = { ...runFixture, id: "historical-run", projectId: "프로젝트/1", defId: "검사/test", pid: 987 };
