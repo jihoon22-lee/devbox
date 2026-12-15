@@ -30,7 +30,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: bash scripts/ci-scope.sh
   rust:
-    name: Rust (Cargo workspace)
+    name: Rust checks and acceptance scripts
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
@@ -55,7 +55,39 @@ jobs:
       - run: |
           python3 scripts/verify-resources.py -- cargo test --manifest-path app/src-tauri/Cargo.toml --locked --lib core:: -- --test-threads=4
       - run: python3 scripts/verify-resources.py -- cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: bash scripts/banned-words.sh
+      - run: python3 scripts/verify-resources.py -- cargo run -q -p xtask -- gen-ts --check
+  workspace-tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: dtolnay/rust-toolchain@1.98.1
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y tmux
+      - run: command -v systemd-analyze
       - run: python3 scripts/verify-resources.py -- cargo test --workspace --locked --no-fail-fast
+      - run: python3 scripts/verify-resources.py -- python3 -B scripts/performance.py --suite search --ci --output "$RUNNER_TEMP/search.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance-search
+          path: ${{ runner.temp }}/search.json
+          retention-days: 7
+  systemd-tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.1
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y tmux
+      - run: command -v systemd-analyze
       - name: Run owned systemd integration tests
         run: |
           runner_uid=$(id -u)
@@ -66,8 +98,27 @@ jobs:
             --test mcp_runs --test projects_launch_runtime --test run_logs --test runtime_attempt_race \
             --test runtime_lifecycle --test runtime_path_identity --test runtime_readiness --test runtime_recovery \
             --test runtime_schedules --test runtime_secrets -- --ignored --test-threads=1
-      - run: bash scripts/banned-words.sh
-      - run: python3 scripts/verify-resources.py -- cargo run -q -p xtask -- gen-ts --check
+  rust-gate:
+    name: Rust (Cargo workspace)
+    needs: [changes, rust, workspace-tests, systemd-tests]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          SCOPE: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          CHECKS: ${{ needs.rust.result }}
+          WORKSPACE: ${{ needs.workspace-tests.result }}
+          SYSTEMD: ${{ needs.systemd-tests.result }}
+        run: |
+          [[ "$SCOPE" == success ]] || exit 1
+          case "$CODE" in
+            true) expected=success ;;
+            false) expected=skipped ;;
+            *) exit 1 ;;
+          esac
+          [[ "$CHECKS" == "$expected" && "$WORKSPACE" == "$expected" && "$SYSTEMD" == "$expected" ]]
   frontend:
     name: Frontend (pnpm)
     needs: changes
@@ -84,6 +135,13 @@ jobs:
       - run: pnpm exec biome ci .
       - run: python3 scripts/verify-resources.py -- pnpm --filter app typecheck
       - run: python3 scripts/verify-resources.py -- pnpm --filter app test
+      - run: python3 scripts/verify-resources.py -- python3 -B scripts/performance.py --suite ui --ci --output "$RUNNER_TEMP/ui.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance-ui
+          path: ${{ runner.temp }}/ui.json
+          retention-days: 7
       - run: python3 scripts/verify-resources.py -- pnpm --filter app build
   e2e:
     needs: changes
@@ -110,7 +168,7 @@ jobs:
   # Rust (Windows) is enforced independently by windows.yml; this aggregate is supplemental.
   ci-ok:
     if: always()
-    needs: [changes, rust, frontend, e2e]
+    needs: [changes, rust-gate, frontend, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

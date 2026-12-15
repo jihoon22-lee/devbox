@@ -37,7 +37,7 @@ FLOWS = {
                   'H2X-FEEDBACK', 'H2X-SCREENS', 'H2X-SHELLMARK', 'P1X', 'SN2', 'CL1', 'CL2', 'CL3', 'C1', 'K1X-TMUXUP', 'M4'],
     'wsl-upgrade': ['U1', 'U1X', 'CS5'],
     # 1.0.1 (#678): A8 runs right after A2, on the window as A2 left it, and leaves it so.
-    'fresh': ['G1', 'G2', 'A1', 'A2', 'A8', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'A4', 'N1-ACCEPT', 'CS3', 'CS10', 'C1',
+    'fresh': ['G1', 'G2', 'A1', 'A2', 'A8', 'SC10', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'A4', 'N1-ACCEPT', 'CS3', 'CS10', 'C1',
               'A6', 'A7', 'R-SC2', 'M4'],
     'upgrade': ['U1', 'U1X', 'CS5', 'R-SC2'],
     # 1.0.1 (D5): the app's own update from the baseline install to the candidate installer (UP1), the foreign files
@@ -53,7 +53,7 @@ UPDATE_SHAPES = ('same-version', 'next-version')
 CASES = list(dict.fromkeys(c for flow in FLOWS.values() for c in flow))
 # Case prerequisites inside one flow (changes §8.0). In the fresh flow every installed case needs the
 # install (A1) and the launch (A2); the WSL flows start their daemon before any case.
-_INSTALLED = {'A8', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'A4', 'N1-ACCEPT', 'CS3', 'CS10', 'C1', 'R-SC2'}
+_INSTALLED = {'SC10', 'A8', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'A4', 'N1-ACCEPT', 'CS3', 'CS10', 'C1', 'R-SC2'}
 NEEDS = {
     'fresh': {'A2': {'A1'}, 'A6': {'A1'}, 'A7': {'A1'}, 'M4': {'A1'}, **{case: {'A1', 'A2'} for case in _INSTALLED}},
     'upgrade': {},
@@ -63,7 +63,7 @@ NEEDS = {
     'wsl-upgrade': {},
 }
 # Cases that PASS only on the installed Windows app (changes §2, evidence.py:58-69).
-REQUIRES_NATIVE = {'A1', 'A2', 'A4', 'A6', 'A7', 'A8', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'CS10', 'N1-ACCEPT', 'R-SC2', 'UP1',
+REQUIRES_NATIVE = {'A1', 'A2', 'A4', 'A6', 'A7', 'A8', 'W1-AB', 'W1-G', 'W1-F', 'W1-E', 'W1-H', 'W1-D', 'CS10', 'SC10', 'N1-ACCEPT', 'R-SC2', 'UP1',
                    'UP2'}
 # The user answers a PASS needs (matrix Q1, Q2, Q5); the gate is `trust_answer`.
 TRUST_GATED = {'H1': ('Q1',), 'H1X-SHELL': ('Q1',), 'H1X-HELP': ('Q1',), 'P1': ('Q1',), 'H2': ('Q2',), 'H2X-RESUME': ('Q2',),

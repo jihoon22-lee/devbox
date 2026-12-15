@@ -8,6 +8,7 @@
   "scripts": {
     "check": "bash scripts/check.sh",
     "dev": "bash scripts/dev.sh",
+    "perf": "python3 scripts/verify-resources.py --wait -- python3 -B scripts/performance.py",
     "gen": "cargo run -q -p xtask -- gen-ts"
   },
   "devDependencies": {

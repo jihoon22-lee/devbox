@@ -150,16 +150,25 @@ class WindowsFlows:
                          installerSha256=self.chains['candidate']['installerSha256'], bundledLinuxSha256=identity['bundledLinuxSha256'], prodComparison=comparison)
         if 'A2' not in self.cases:
             return
-        proof, sc2 = self.launch_and_prove('candidate')
+        launch_params = {}
+        if 'SC10' in self.cases:
+            from update_fixture import debug_port
+            launch_params['CdpPort'] = debug_port(self.token)
+        proof, sc2 = self.launch_and_prove('candidate', **launch_params)
         self.matrix['gates']['native_identity'] = {'status': 'PASS', 'evidence': ['native-launch-candidate.json', 'installed-identity-candidate.json']}
         self.matrix['gates']['fixture'] = {'status': 'PASS', 'evidence': ['instance-proof-candidate.json']}
         self.matrix['gates']['trust_answer'] = {'status': 'PASS', 'evidence': ['review-approval-used.json']}
         first = sc2['firstDataPainted']
         self.case_result('A2', 'PASS' if first else 'FAIL', ['native-launch-candidate.json', 'instance-proof-candidate.json', 'sc2-candidate.json'],
                          None if first else 'No first-data-painted line within 60 s of an owned launch', surface='installed-native',
-                         measurement={'firstDataPainted': first, 'startPhases': sc2['startPhases'],
+                         measurement={'firstDataPainted': first, 'startPhases': sc2['startPhases'], 'instrumented': 'SC10' in self.cases,
                                       'condition': 'cold app process, WSL running, accept daemon first start after setup'})
         self.sc2 = (self.binding['candidate']['version'], first)
+        if 'SC10' in self.cases:
+            import sc10
+            if first:
+                self.run_case('SC10', lambda: sc10.run(self))
+            return
         win = NativeOps(self)
         # 1.0.1 (#678): A8 needs the window as A2 left it (shown, first data painted) and leaves it so for the rows after it.
         import a8_window

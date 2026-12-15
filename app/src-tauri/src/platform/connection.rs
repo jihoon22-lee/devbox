@@ -144,13 +144,14 @@ impl Connection {
         true
     }
 }
-pub fn start(app: AppHandle) {
+pub fn start(app: AppHandle) -> tokio_util::sync::DropGuard {
     let connection = app.state::<Connection>().inner().clone();
     let owned = connection.clone();
     let task = tauri::async_runtime::spawn(async move {
         supervise(app, owned).await;
     });
     *connection.0.task.lock().expect("supervisor task") = Some(task);
+    connection.0.stop.clone().drop_guard()
 }
 async fn supervise(app: AppHandle, conn: Connection) {
     crate::core::supervision::run(

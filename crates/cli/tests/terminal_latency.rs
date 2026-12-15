@@ -57,6 +57,7 @@ async fn one_byte_input_matches_pty_tmux_return_without_claiming_windows_sc10() 
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     samples.sort_by(f64::total_cmp);
+    eprintln!("devbox-metric {}", json!({"linuxPty": samples}));
     eprintln!(
         "SC10 Linux diagnostic only (daemon→PTY→tmux→return; excludes frontend/Tauri/WindowsWSL): n={} warmup=10 p50={:.3}ms p95={:.3}ms; full-path verdict requires app/acceptance",
         samples.len(),

@@ -33,6 +33,19 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: bash scripts/ci-scope.sh
+  linux-tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.SOURCE_SHA }}" }
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with: { targets: x86_64-unknown-linux-musl }
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools tmux
+      - run: python3 scripts/verify-resources.py -- cargo test --locked -p devbox-cli -p devbox-daemon --lib --release --target x86_64-unknown-linux-musl
   linux-bin:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -47,7 +60,6 @@ jobs:
         with: { node-version: 24 }
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y musl-tools tmux
-      - run: python3 scripts/verify-resources.py -- cargo test --locked -p devbox-cli -p devbox-daemon --lib --release --target x86_64-unknown-linux-musl
       - run: bash scripts/build-linux.sh release
       - run: |
           mkdir out
@@ -101,9 +113,9 @@ jobs:
           & ./scripts/win-package.ps1 -Mode verify
   windows:
     name: Rust (Windows)
-    needs: [changes, linux-bin, windows-verify]
+    needs: [changes, linux-tests, linux-bin, windows-verify]
     if: always()
-    runs-on: ${{ (github.event_name == 'pull_request' || needs.changes.outputs.code != 'true' || needs.linux-bin.result != 'success') && 'ubuntu-24.04' || 'windows-2025' }}
+    runs-on: ${{ (github.event_name == 'pull_request' || needs.changes.outputs.code != 'true' || needs.linux-tests.result != 'success' || needs.linux-bin.result != 'success') && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 45
     steps:
       - name: Fail closed on PR scope, Linux, or Windows verification errors
@@ -113,10 +125,11 @@ jobs:
           SCOPE: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           LINUX: ${{ needs.linux-bin.result }}
+          MUSL: ${{ needs.linux-tests.result }}
           VERIFY: ${{ needs.windows-verify.result }}
         run: |
           if [[ "$SCOPE" != success || ( "$CODE" != true && "$CODE" != false ) ]]; then echo 'Scope gate failed' >&2; exit 1; fi
-          if [[ "$CODE" == true && ( "$LINUX" != success || "$VERIFY" != success ) ]]; then echo 'Linux or Windows PR verification failed' >&2; exit 1; fi
+          if [[ "$CODE" == true && ( "$LINUX" != success || "$MUSL" != success || "$VERIFY" != success ) ]]; then echo 'Linux or Windows PR verification failed' >&2; exit 1; fi
       - name: Fail closed on scope or Linux build errors
         if: github.event_name != 'pull_request'
         shell: bash
@@ -124,9 +137,10 @@ jobs:
           SCOPE: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           LINUX: ${{ needs.linux-bin.result }}
+          MUSL: ${{ needs.linux-tests.result }}
         run: |
           if [[ "$SCOPE" != success || ( "$CODE" != true && "$CODE" != false ) ]]; then echo 'Scope gate failed' >&2; exit 1; fi
-          if [[ "$CODE" == true && "$LINUX" != success ]]; then echo 'Linux resource build failed' >&2; exit 1; fi
+          if [[ "$CODE" == true && ( "$LINUX" != success || "$MUSL" != success ) ]]; then echo 'Linux build or tests failed' >&2; exit 1; fi
       - uses: actions/checkout@v4
         if: github.event_name != 'pull_request' && needs.changes.outputs.code == 'true'
         with: { ref: "${{ env.SOURCE_SHA }}" }
@@ -176,10 +190,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   release:
-    needs: [changes, linux-bin, windows]
+    needs: [changes, linux-tests, linux-bin, windows]
     # windows-verify runs only on PRs. A skipped ancestor must not suppress a valid tag.
     if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
-      needs.changes.result == 'success' && needs.linux-bin.result == 'success' &&
+      needs.changes.result == 'success' && needs.linux-tests.result == 'success' && needs.linux-bin.result == 'success' &&
       needs.windows.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

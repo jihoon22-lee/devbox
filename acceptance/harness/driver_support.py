@@ -66,7 +66,11 @@ def timed_out(error):
 def selected_cases(flow, value=None):
     """A unique, flow-ordered subset of the flow's case list whose NEEDS are selected too (changes §8.0)."""
     allowed = FLOWS[flow]
-    cases = list(allowed) if not value else value.split(',')
+    cases = [case for case in allowed if case != 'SC10'] if not value else value.split(',')
+    if 'SC10' in cases:
+        import sc10
+        if tuple(cases) != sc10.CASES:
+            raise ValueError('SC10 requires its own explicit fresh run with installation and cleanup')
     if not cases or any(c not in allowed for c in cases) or cases != [c for c in allowed if c in cases] or len(set(cases)) != len(cases):
         raise ValueError('Explicit unique ordered case IDs from ' + ','.join(allowed))
     for case in cases:
@@ -179,6 +183,9 @@ def gates(args, root=None):
         shape = update_fixture.check_shape(args.update_shape, sides['baseline']['version'], sides['candidate']['version'])
     approval = approval_binding(binding_bytes, args.flow, args.cases, answers_bytes, sides['candidate'], sides.get('baseline'), args.windows_local,
                                 update_shape=shape, distro=args.distro)
+    if 'SC10' in args.cases:
+        import sc10
+        sc10.approved_bytes(args.worktree, sc10.PROBE_SHA256)
     review = verify_review(BASE, args.review, approval)
     return {'binding': binding, 'answers': answers, 'sides': sides, 'approval': approval, 'review': review, 'root': str(root)}
 

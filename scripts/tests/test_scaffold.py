@@ -149,7 +149,7 @@ class WorkflowScope(unittest.TestCase):
 
     def test_acceptance_suite_checks_out_its_historical_baseline(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        rust_job = workflow.split("\n  rust:\n", 1)[1].split("\n  frontend:\n", 1)[0]
+        rust_job = workflow.split("\n  rust:\n", 1)[1].split("\n  workspace-tests:\n", 1)[0]
         checkout = rust_job.split("uses: actions/checkout@", 1)[1].split("\n      - ", 1)[0]
         self.assertIn("fetch-depth: 0", checkout)
         self.assertIn("-m unittest discover -s acceptance/harness", rust_job)

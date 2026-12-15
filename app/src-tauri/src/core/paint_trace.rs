@@ -64,27 +64,27 @@ impl FirstData {
 /// bridge reconnect logs `bridge` again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartPhase {
-    /// Supervision began: Tauri, the tray and the main window exist.
+    /// Supervision began. The main window can still be initializing.
     Supervise,
     /// The distro list from the registry and the saved choice.
     Distro,
     /// `wsl.exe` 1: PID 1 is systemd.
     Systemd,
-    /// `wsl.exe` 2: the user manager answered.
+    /// The same systemd probe confirmed the user manager.
     UserManager,
     /// The bundled Linux binary was read from the install folder.
     BundleRead,
     /// Its SHA-256 was computed on Windows.
     BundleHash,
-    /// `wsl.exe` 3: the installed binary already had that SHA-256, so nothing was sent.
+    /// The installed binary already had that SHA-256, so nothing was sent.
     InstallKept,
-    /// `wsl.exe` 3: the binary was sent and published.
+    /// The binary was sent and published.
     InstallSent,
-    /// `wsl.exe` 4: `setup --json`.
+    /// The combined setup and doctor command returned.
     Setup,
-    /// `wsl.exe` 5: the startup doctor.
+    /// The same command confirmed the startup doctor.
     Doctor,
-    /// `wsl.exe` 6: the bridge answered.
+    /// The bridge answered.
     Bridge,
 }
 impl StartPhase {
@@ -146,6 +146,50 @@ mod tests {
             assert!(!start_phase_line(1, phase, Duration::ZERO).starts_with("first-data-painted"));
         }
     }
+    #[test]
+    fn native_connection_overlaps_webviews_and_is_guarded_until_setup_succeeds() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.conf.json")).expect("app configuration");
+        let windows = config["app"]["windows"]
+            .as_array()
+            .expect("configured windows");
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0]["label"], "main");
+        assert_eq!(
+            windows[0]["create"], false,
+            "avoid Tauri's pre-setup WebView wait"
+        );
+        assert_eq!(
+            windows[0]["visible"], false,
+            "apply window settings before reveal"
+        );
+        let app = include_str!("../lib.rs")
+            .split_whitespace()
+            .collect::<String>();
+        assert_eq!(app.matches("connection::start(").count(), 1);
+        let mut rest = app.as_str();
+        for mark in [
+            "platform::update_runner::entry()",
+            "tauri_plugin_single_instance::init(",
+            ".setup(|app|",
+            "platform::update::initialize(app.handle())",
+            "letstartup=connection::start(app.handle().clone());",
+            "main.build()?;",
+            "platform::capture::initialize(app.handle())",
+            "window::configure_main(app.handle(),focus,minimized)?;",
+            "startup.disarm();",
+        ] {
+            rest = rest
+                .split_once(mark)
+                .unwrap_or_else(|| panic!("missing or late {mark}"))
+                .1;
+        }
+        let connection = include_str!("../platform/connection.rs")
+            .split_whitespace()
+            .collect::<String>();
+        assert!(connection.contains("connection.0.stop.clone().drop_guard()"));
+    }
+
     #[test]
     fn the_start_logs_its_phases_in_the_order_it_runs_them() {
         // The call sites are Windows-only code: the MSVC check compiles them, and this pins their

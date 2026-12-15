@@ -169,7 +169,7 @@ fn npm_mismatches(pnpm_lock: &str) -> Vec<String> {
                      compare the zip's COPYING with COPYING at that NSIS tag and read the DLL's machine and \
                      imports; put that COPYING and LICENSE_MIT and LICENSE_APACHE-2.0 of \
                      tauri-apps/nsis-tauri-utils at the DLL's tag in xtask/notices/linked/, update the rows, \
-                     TAURI_CLI and WITHOUT_ENTRY (the bundler's version and license, the default compression) \
+                     TAURI_CLI and WITHOUT_ENTRY (the bundler's version and license, the selected compression) \
                      and run `cargo run -p xtask -- notices`",
                     if locked.is_empty() {
                         "at no version".to_string()
@@ -257,7 +257,7 @@ fn the_committed_notices_list_every_linked_component_with_its_license_texts() {
             "Tauri's bundler in `{TAURI_CLI_PACKAGE}` {TAURI_CLI} with NSIS {}",
             nsis.version
         ),
-        "NSIS's LZMA compression, Tauri's default (Devbox sets none)",
+        "NSIS's zlib compression as selected in `tauri.conf.json`",
         "generated from the bundler's NSIS templates",
         "tauri-bundler 2.10.2 is Apache-2.0 OR MIT",
         "name the Cargo-Bundle developers and the Tauri Apps Contributors",

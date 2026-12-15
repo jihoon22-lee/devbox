@@ -178,15 +178,17 @@ class Release(unittest.TestCase):
         # The PR-only windows-verify ancestor is skipped on a tag. Without a status
         # function GitHub adds implicit success(), which skipped the v1.0.2 publisher.
         condition = ' '.join(release.split('    if: ', 1)[1].split('    runs-on:', 1)[0].split())
-        self.assertEqual(condition, """${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.changes.result == 'success' && needs.linux-bin.result == 'success' && needs.windows.result == 'success' }}""")
-        for required in ["needs: [changes, linux-bin, windows]", 'fetch-depth: 0', 'name: devbox-setup, path: installer', 'GH_TOKEN: ${{ github.token }}']:
+        self.assertEqual(condition, """${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.changes.result == 'success' && needs.linux-tests.result == 'success' && needs.linux-bin.result == 'success' && needs.windows.result == 'success' }}""")
+        for required in ["needs: [changes, linux-tests, linux-bin, windows]", 'fetch-depth: 0', 'name: devbox-setup, path: installer', 'GH_TOKEN: ${{ github.token }}']:
             self.assertIn(required, release)
         self.assertNotIn('always()', release)
         self.assertEqual(workflow.count('contents: write'), 1)
         self.assertIn('fetch-depth: 0', workflow.split('  linux-bin:')[0])
         command = next(line.split('- run: ')[1] for line in workflow.splitlines() if 'cargo test --locked -p devbox-cli' in line)
         self.assertEqual(command, 'python3 scripts/verify-resources.py -- cargo test --locked -p devbox-cli -p devbox-daemon --lib --release --target x86_64-unknown-linux-musl')
-        self.assertLess(workflow.index(command), workflow.index('bash scripts/build-linux.sh release'))
+        tests = workflow.split('  linux-tests:\n')[1].split('  linux-bin:\n')[0]
+        self.assertIn(command, tests)
+        self.assertNotIn('continue-on-error', tests)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             fake = root / 'python3'
