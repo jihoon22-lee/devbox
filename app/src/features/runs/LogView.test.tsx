@@ -151,6 +151,62 @@ test("closes malformed streams and offers a retry without rendering unvalidated 
   await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(2));
 });
 
+test("the previous page stays visible after the text cap, and live output still follows the tail", async () => {
+  const { wire } = await setup();
+  act(() => deliver(wire, "live row"));
+  fireEvent.change(screen.getByLabelText("로그 검색"), { target: { value: "match" } });
+  const ts = "2026-10-20T00:00:00Z";
+  const row = (page: number, index: number) => ({
+    src: source,
+    ts,
+    stream: "stderr",
+    text: `match ${page}/${index} `.padEnd(3000, "x"),
+  });
+  for (let page = 1; page <= 8; page++) {
+    fireEvent.click(screen.getByText(page === 1 ? "지난 로그 검색" : "이전 결과"));
+    expect(wire.request("logs.search", -1).params).toMatchObject({
+      limit: 200,
+      ...(page === 1 ? {} : { before: { sources: [{ offset: 9 - page }] } }),
+    });
+    await act(async () =>
+      wire.reply("logs.search", {
+        items: Array.from({ length: 200 }, (_, i) => row(page, i)),
+        nextCursor: page === 8 ? null : { sources: [{ source, identity: "a", stream: "stdout", offset: 8 - page }] },
+      }),
+    );
+  }
+  expect(screen.getByRole("log").textContent?.includes("match 8/199 ")).toBe(true);
+  expect(screen.getByText(/최근 검색 결과 \d+줄/)).toBeVisible();
+  expect(screen.queryByText("이전 결과")).toBeNull();
+  fireEvent.click(screen.getByText("실시간 로그"));
+  expect(screen.queryByText(/최근 검색 결과/)).toBeNull();
+  expect(screen.getByText("live row")).toBeVisible();
+});
+
+test("a filtered-out page advances the cursor without resetting the visible results", async () => {
+  const { wire } = await setup();
+  fireEvent.change(screen.getByLabelText("로그 검색"), { target: { value: "match" } });
+  fireEvent.change(screen.getByLabelText("스트림"), { target: { value: "stderr" } });
+  const page = async (offset: number, stream: string) => {
+    fireEvent.click(screen.getByText(offset === 2 ? "지난 로그 검색" : "이전 결과"));
+    await act(async () =>
+      wire.reply("logs.search", {
+        items: [{ src: source, ts: "2026-10-20T00:00:00Z", text: `match ${offset}`, stream }],
+        nextCursor: offset ? { sources: [{ source, identity: "a", stream: "stdout", offset }] } : null,
+      }),
+    );
+  };
+  await page(2, "stderr");
+  const log = screen.getByRole("log");
+  await page(1, "stdout");
+  expect(screen.getByRole("log")).toBe(log);
+  expect(log).toHaveTextContent("match 2");
+  await page(0, "stderr");
+  expect(wire.request("logs.search", -1).params).toMatchObject({ before: { sources: [{ offset: 1 }] } });
+  expect(screen.getByRole("log")).toHaveTextContent(/match 0.*match 2/);
+  expect(screen.queryByText("match 1")).toBeNull();
+});
+
 test("search stream filtering is local and changing sources ignores a pending search response", async () => {
   const { wire } = await setup();
   fireEvent.change(screen.getByLabelText("로그 검색"), { target: { value: "match" } });

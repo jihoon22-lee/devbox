@@ -20,6 +20,12 @@ export interface LogViewProps {
   onPinSources?: (sources: LogSource[]) => void;
   onOpenLocation?: (location: LogLocation) => void | Promise<void>;
 }
+interface SearchWindow {
+  lines: LogLine[];
+  next: SearchCursor | null;
+  omitted: number;
+  anchor: number;
+}
 export function LogView({ sources, ...options }: LogViewProps) {
   const identity = JSON.stringify(sources);
   return <LogSession key={`${options.projectId ?? ""}:${identity}`} sources={sources} {...options} />;
@@ -43,7 +49,7 @@ function LogSession({
   const [follow, setFollow] = useState(true);
   const [retry, setRetry] = useState(0);
   const live = useLogLines(sources, filter, retry);
-  const [search, setSearch] = useState<{ lines: LogLine[]; next: SearchCursor | null } | null>(null);
+  const [search, setSearch] = useState<SearchWindow | null>(null);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const searchRequest = useRef<{ controller: AbortController; id: number } | null>(null);
@@ -98,10 +104,18 @@ function LogSession({
       if (serial.current !== id) return;
       // logs.search does not expose a stream filter; apply it to each returned page.
       const lines = result.items.filter((line) => !stream || line.stream === stream).reverse();
-      setSearch((old) => ({
-        lines: before ? retainLogLines(lines, old?.lines ?? []) : lines,
-        next: result.nextCursor,
-      }));
+      setSearch((old) => {
+        const previous = before ? old : null;
+        const later = previous?.lines ?? [];
+        const kept = retainLogLines(lines, later, "oldest");
+        return {
+          lines: kept,
+          next: result.nextCursor,
+          omitted: (previous?.omitted ?? 0) + lines.length + later.length - kept.length,
+          // Show the requested page at the top. A filtered-out batch only advances the cursor.
+          anchor: lines.length ? id : (previous?.anchor ?? id),
+        };
+      });
       setFollow(false);
     } catch {
       if (serial.current === id) setError("로그를 검색하지 못했습니다. 검색식과 소스를 확인해 주세요.");
@@ -220,6 +234,11 @@ function LogSession({
           {search && (
             <div className={s.toolbar}>
               <span>검색 결과 {search.lines.length}줄</span>
+              {search.omitted > 0 && (
+                <span role="status">
+                  표시 한도로 최근 검색 결과 {search.omitted}줄을 숨겼습니다. 다시 검색하면 볼 수 있습니다.
+                </span>
+              )}
               {search.next && (
                 <Button size="sm" disabled={searching} onClick={() => void find(search.next ?? undefined)}>
                   이전 결과
@@ -249,6 +268,7 @@ function LogSession({
           onSend={(text) => void sendToTransforms(text, "log")}
         >
           <VirtualList
+            key={search?.anchor ?? "live"}
             items={lines}
             follow={follow && search === null}
             label="로그 줄"
