@@ -11,6 +11,86 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: native.listen }));
 afterEach(cleanup);
 
+function activity() {
+  const wire = new NotesWire();
+  let revision = "1";
+  const totals = (period: string) => ({
+    rev: revision,
+    apps: [{ app: `${period}-${revision}`, ms: 60000 }],
+    projects: [],
+  });
+  wire.handlers["activity.status"] = () => ({ rev: "1", state: "ok", pending: 0, dropped: 0, lastError: null });
+  wire.handlers["activity.day"] = ({ date }) => ({ ...totals("day"), date, totalMs: 60000, titles: [], hours: [] });
+  wire.handlers["activity.range"] = () => ({ ...totals("week"), days: [] });
+  native.invoke.mockResolvedValue({ consent: true, paused: false, legacyKnowledge: false });
+  const host = (open: boolean) => <RpcProvider client={wire.client}>{open && <ActivityView />}</RpcProvider>;
+  const view = render(host(true));
+  return {
+    wire,
+    show: (open: boolean) => view.rerender(host(open)),
+    change: async (rev: string) => {
+      revision = rev;
+      await act(async () => wire.emit("activity.changed", { rev }, rev));
+    },
+  };
+}
+
+test.each(["일", "주"])(
+  "an update while viewing %s invalidates the other activity tab without background requests",
+  async (active) => {
+    const { wire, change } = activity();
+    const select = (name: string) => userEvent.click(screen.getByRole("tab", { name }));
+    await screen.findByText("day-1");
+    await select("주");
+    await screen.findByText("week-1");
+    if (active === "일") await select("일");
+    await change("2");
+    await screen.findByText(active === "일" ? "day-2" : "week-2");
+    const other = active === "일" ? "activity.range" : "activity.day";
+    expect(wire.requests(other)).toHaveLength(1);
+    await select(active === "일" ? "주" : "일");
+    await screen.findByText(active === "일" ? "week-2" : "day-2");
+    await change("2");
+    await select(active);
+    expect(wire.requests("activity.range")).toHaveLength(2);
+    expect(wire.requests("activity.day")).toHaveLength(2);
+  },
+);
+
+test("a change while away from the activity view is reflected on immediate return", async () => {
+  const { show, change } = activity();
+  await screen.findByText("day-1");
+  show(false);
+  await change("2");
+  show(true);
+  expect(await screen.findByText("day-2")).toBeVisible();
+});
+
+test("later changes reach cached dates and a cancelled day response cannot overwrite the next revision", async () => {
+  const { wire, change } = activity();
+  await screen.findByText("day-1");
+  const input = screen.getByLabelText("활동 날짜") as HTMLInputElement;
+  const first = input.value;
+  const load = wire.handlers["activity.day"]!;
+  let release!: () => void;
+  wire.handlers["activity.day"] = (params) => {
+    const data = load(params);
+    return new Promise((resolve) => {
+      release = () => resolve(data);
+    });
+  };
+  fireEvent.change(input, { target: { value: "2020-01-02" } });
+  expect(wire.requests("activity.day")).toHaveLength(2);
+  wire.handlers["activity.day"] = load;
+  await change("2");
+  await screen.findByText("day-2");
+  await act(async () => release());
+  expect(screen.queryByText("day-1")).toBeNull();
+  fireEvent.change(input, { target: { value: first } });
+  await screen.findByText("day-2");
+  expect(wire.requests("activity.day")).toHaveLength(4);
+});
+
 test("late_day_response_does_not_override_tracking_status", async () => {
   const wire = new NotesWire();
   let day!: (v: unknown) => void;

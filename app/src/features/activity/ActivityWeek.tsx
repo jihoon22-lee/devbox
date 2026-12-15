@@ -1,12 +1,11 @@
 import { messageText } from "../../rpc/messages";
-import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
+import { useRpcQuery } from "../../rpc/query";
 import { Button } from "../../ui";
 import { ActivityBars } from "./ActivityBars";
 import { ActivityTables } from "./ActivityTables";
 import { shiftDate } from "./dates";
 export function ActivityWeek({ date }: { date: string }) {
   const params = { from: shiftDate(date, -6), to: date };
-  useTopicInvalidation("activity.changed", [["activity.range", params]]);
   const query = useRpcQuery("activity.range", params);
   if (query.error)
     return (
