@@ -284,6 +284,9 @@ impl NoteSink for PausedSink {
     fn removed(&self, paths: Vec<String>) -> BoxFuture<()> {
         self.seen.removed(paths)
     }
+    fn retain(&self, paths: Vec<String>) -> BoxFuture<()> {
+        self.seen.retain(paths)
+    }
 }
 
 #[tokio::test]
@@ -371,5 +374,60 @@ async fn bounded_commit_history_lag_rescans_and_keeps_saves_during_that_scan_pen
         "AfterLagSnapshot",
         "---\ntitle: AfterLagSnapshot\n---\nlatest"
     )));
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_prunes_a_note_that_cannot_be_read_and_defers_completion() -> T {
+    use std::time::Duration;
+    let mut n = Nx::empty();
+    for i in 0..crate::updates::BATCH {
+        n.write(&format!("{i}.md"), "ok");
+    }
+    n.write("z.md", "unchanged");
+    let sink = PausedSink::new();
+    n.restart_with(sink.clone(), true);
+    // After enumeration, make the second batch unreadable even for root.
+    let svc = n.svc.clone();
+    let run = tokio::spawn(async move { svc.replay().await });
+    tokio::time::timeout(Duration::from_secs(4), sink.reached.notified()).await?;
+    let last = n.vault().join("z.md");
+    let original = n.vault().join("z.tmp");
+    std::fs::rename(&last, &original)?;
+    std::os::unix::fs::symlink(&original, &last)?;
+    sink.release.notify_one();
+    let result = tokio::time::timeout(Duration::from_secs(4), run).await??;
+    std::fs::remove_file(&last)?;
+    std::fs::rename(&original, &last)?;
+    let seen = sink.seen.take();
+    assert!(seen.contains(&Seen::Removed(vec!["z.md".into()])));
+    assert!(!seen.iter().any(|e| matches!(e, Seen::Retain(_))));
+    assert!(result.is_err());
+    n.svc.replay().await.map_err(|e| format!("{e:?}"))?;
+    let seen = sink.seen.take();
+    assert!(seen.contains(&indexed("z.md", "z", "unchanged")));
+    assert!(
+        matches!(seen.last(), Some(Seen::Retain(paths)) if paths.len() == crate::updates::BATCH + 1)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_finishes_after_deletion_and_for_title_only_notes() -> T {
+    let mut n = fixture(&[("gone.md", "gone")]).await;
+    std::fs::remove_file(n.vault().join("gone.md"))?;
+    n.write("binary.md", [0xff]);
+    std::fs::File::create(n.vault().join("large.md"))?.set_len(devbox_documents::NOTE_LIMIT + 1)?;
+    let sink = Arc::new(Recorder::default());
+    n.restart_with(sink.clone(), true);
+    n.svc.replay().await.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        sink.take(),
+        [
+            indexed("binary.md", "binary", ""),
+            indexed("large.md", "large", ""),
+            Seen::Retain(vec!["binary.md".into(), "large.md".into()])
+        ]
+    );
     Ok(())
 }

@@ -35,6 +35,9 @@ async fn korean_corpus_matches_all_and_only_exact_substrings() -> T {
         let mut actual = Vec::new();
         for hit in hits.items {
             assert!(!hit.ranges_utf16.is_empty());
+            for r in hit.ranges_utf16 {
+                assert_eq!(hl(&hit.snippet, r), *query);
+            }
             actual.push(hit.path);
         }
         let mut expected: Vec<_> = corpus
@@ -230,14 +233,16 @@ async fn search_index_rebuilds_only_its_domain_when_version_changes() -> T {
         (count("search_docs").await?, count("search_notes").await?),
         (1, 1)
     );
-    let (_, rebuilt) = NoteIndex::open(s.index.clone(), 2)?;
+    let next_version = crate::fts::SCHEMA_VERSION + 1;
+    let (index, rebuilt) = NoteIndex::open(s.index.clone(), next_version)?;
     assert!(rebuilt);
     assert_eq!(
         (count("search_docs").await?, count("search_notes").await?),
         (0, 0)
     );
     assert_eq!((count("notes_x").await?, count("api_y").await?), (1, 1));
-    let (_, again) = NoteIndex::open(s.index.clone(), 2)?;
+    index.retain(Vec::new(), true).await?;
+    let (_, again) = NoteIndex::open(s.index.clone(), next_version)?;
     assert!(!again, "the same version keeps the domain");
     Ok(())
 }
@@ -376,6 +381,8 @@ async fn note_results_are_bounded_and_inputs_checked() -> T {
 async fn failed_index_writes_are_replayed_on_the_next_start() -> T {
     let mut s = fixture();
     s.index_note("gone.md", "g", "ghost words").await?;
+    s.svc.retain(vec!["gone.md".into()]).await;
+    assert!(!s.base.join("search-reindex").exists());
     s.svc
         .s
         .fail_writes
@@ -410,5 +417,177 @@ async fn failed_index_writes_are_replayed_on_the_next_start() -> T {
     );
     s.reopen();
     assert!(!s.svc.rebuilt());
+    Ok(())
+}
+
+#[tokio::test]
+async fn mixed_boundaries_match_titles_and_bodies_with_title_weight() -> T {
+    let s = fixture();
+    let pairs = [
+        ("서버", "API"),
+        ("배포", "CI"),
+        ("빌드", "ID"),
+        ("장애", "500"),
+        ("결제", "RPC"),
+        ("런타임", "SDK"),
+        ("버전", "v2"),
+        ("작업", "123"),
+        ("연결", "HTTP"),
+        ("환경", "WSL"),
+        ("로컬", "DB"),
+        ("로그인", "OAuth"),
+    ];
+    for (ko, ascii) in pairs {
+        let term = format!("{ko}{ascii}");
+        s.index_note(&format!("a-{ko}.md"), "memo", &term).await?;
+        s.index_note(&format!("z-{ko}.md"), &term, "memo").await?;
+        s.index_note(&format!("guard-{ko}.md"), "memo", &format!("{ko}X{ascii}"))
+            .await?;
+    }
+    let controls = fixture();
+    for (ko, ascii) in pairs {
+        let term = format!("{ko}{ascii}");
+        let folded = term.to_ascii_lowercase();
+        let prefix = &term[..term.len() - 1];
+        for (query, expected) in [
+            (term.as_str(), term.as_str()),
+            (&folded, &term),
+            (prefix, prefix),
+            (ascii, ascii),
+        ] {
+            let hits = s.notes(query, 10).await?;
+            let [title, body] = hits.items.as_slice() else {
+                panic!("expected a title and body hit for {query}: {hits:?}");
+            };
+            assert_eq!(title.path, format!("z-{ko}.md"));
+            assert_eq!(title.title, term);
+            assert_eq!(title.snippet, "memo");
+            assert!(title.ranges_utf16.is_empty());
+            assert_eq!(body.path, format!("a-{ko}.md"));
+            assert_eq!(body.snippet, term);
+            let marked: String = body
+                .ranges_utf16
+                .iter()
+                .map(|&r| hl(&body.snippet, r))
+                .collect();
+            assert_eq!(marked, expected);
+        }
+        for control in [
+            format!("{ascii}{ko}"),
+            format!("{ko} {ascii}"),
+            format!("{ko}-{ascii}"),
+        ] {
+            controls.index_note("same.md", "memo", &control).await?;
+            let hits = controls.notes(&control, 10).await?;
+            assert_eq!(hits.items.len(), 1, "{control}");
+            assert_eq!(hits.items[0].snippet, control);
+            assert!(!hits.items[0].ranges_utf16.is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn mixed_boundaries_preserve_raw_offsets_and_scan_text() -> T {
+    let s = fixture();
+    let body = "🌲🎵 서버XAPI 서버API2와장애500";
+    s.index_note("one.md", "서버API", body).await?;
+    let hits = s.notes("ap", 10).await?;
+    assert_eq!(hits.items.len(), 1);
+    let hit = &hits.items[0];
+    assert_eq!(hit.snippet, body);
+    assert_eq!(hit.ranges_utf16, [(14, 16)]);
+    let hits = s.notes("서버ap 장애50", 10).await?;
+    assert_eq!(hits.items.len(), 1);
+    assert_eq!(
+        hits.items[0].ranges_utf16,
+        [(5, 7), (12, 14), (14, 16), (19, 21), (21, 23)]
+    );
+    for text in ["서버API OR 장애500", "title:서버API", "서버API NOT 장애500"] {
+        assert!(s.notes(text, 10).await?.items.is_empty());
+    }
+    for (text, regex) in [("서버API2", false), ("서버API[0-9]", true)] {
+        let chunks = s
+            .run(SearchQuery {
+                regex,
+                case_sensitive: true,
+                ..q(text, &[Scope::Notes])
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        let hit = &chunks[0].items[0];
+        assert_eq!(hit.snippet, body);
+        assert_eq!(hit.ranges_utf16, [(12, 18)]);
+    }
+    // Superscript digits are alphanumeric but outside the regex word class.
+    s.index_note("one.md", "memo", "xAPI²API API").await?;
+    let hits = s.notes("API", 10).await?;
+    assert_eq!(hits.items[0].ranges_utf16, [(5, 8), (9, 12)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mixed_boundaries_replay_v1_notes_and_keep_subsequent_changes() -> T {
+    let mut s = fixture();
+    s.svc.retain(Vec::new()).await;
+    let query = q("서버API", &[Scope::Notes]);
+    s.svc
+        .save(SaveSearch {
+            name: "saved".into(),
+            query: query.clone(),
+        })
+        .await
+        .map_err(fail)?;
+    s.index.ensure_domain(
+        "search",
+        1,
+        "CREATE TABLE search_docs(id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, hash TEXT NOT NULL);
+         CREATE VIRTUAL TABLE search_notes USING fts5(title, body, grams, tokenize='unicode61');",
+    )?;
+    s.index
+        .write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO search_docs VALUES (1, 'old.md', 'oldhash');
+             INSERT INTO search_notes(rowid, title, body, grams)
+             VALUES (1, '서버API', '장애500', '서버 버 장애 애');",
+            )
+        })
+        .await?;
+    s.reopen();
+    assert!(s.svc.rebuilt(), "version 1 needs a full feed");
+    assert!(s.notes("서버", 10).await?.items.is_empty());
+    s.index_note("old.md", "서버API", "장애500").await?;
+    s.svc.retain(vec!["old.md".into()]).await;
+    s.reopen();
+    assert!(!s.svc.rebuilt());
+    let saved = s.svc.saved(NoParams {}).await.map_err(fail)?;
+    assert_eq!(saved.items[0].query, query);
+    assert_eq!(s.notes("서버API", 10).await?.items.len(), 1);
+    assert_eq!(s.notes("장애500", 10).await?.items.len(), 1);
+    s.index_note("old.md", "새글", "복구200").await?;
+    assert!(s.notes("서버API", 10).await?.items.is_empty());
+    assert!(s.notes("장애500", 10).await?.items.is_empty());
+    assert_eq!(s.notes("복구200", 10).await?.items.len(), 1);
+    s.svc.remove_notes(vec!["old.md".into()]).await;
+    s.index_note("new.md", "새글", "다른글").await?;
+    assert!(s.notes("복구200", 10).await?.items.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn mixed_boundaries_resume_an_interrupted_index_rebuild() -> T {
+    let mut s = fixture();
+    assert!(s.svc.rebuilt());
+    s.index_note("a.md", "t", "서버API").await?;
+    s.reopen();
+    assert!(s.svc.rebuilt(), "full feed was interrupted before retain");
+    s.index_note("a.md", "t", "서버API").await?;
+    assert_eq!(s.svc.rev(), 0, "unchanged rows retained across restart");
+    s.index_note("b.md", "t", "장애500").await?;
+    s.svc.retain(vec!["a.md".into(), "b.md".into()]).await;
+    s.reopen();
+    assert!(!s.svc.rebuilt());
+    assert_eq!(s.notes("서버API", 10).await?.items.len(), 1);
+    assert_eq!(s.notes("장애500", 10).await?.items.len(), 1);
     Ok(())
 }

@@ -556,3 +556,31 @@ async fn ensure_domain_rebuilds_intradomain_foreign_keys_in_any_drop_order() {
         "same-domain rebuild failures: {failures:?}"
     );
 }
+
+#[tokio::test]
+async fn ensure_domain_with_replay_checks_only_the_current_version() -> Result<(), CoreError> {
+    fn pending(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<bool> {
+        tx.query_row("SELECT EXISTS(SELECT 1 FROM search_replay)", [], |r| {
+            r.get(0)
+        })
+    }
+    let (_dir, db) = fixture();
+    let schema = "CREATE TABLE search_replay(id INTEGER PRIMARY KEY);
+                  INSERT INTO search_replay VALUES(1);";
+    assert!(db.ensure_domain("search", 1, "CREATE TABLE search_old(id);")?);
+    let broken = format!("{schema} INSERT INTO search_replay VALUES(1);");
+    assert!(
+        db.ensure_domain_with_replay("search", 2, &broken, pending)
+            .is_err()
+    );
+    assert!(!db.ensure_domain("search", 1, "INVALID SQL")?);
+    db.write(|tx| tx.execute("INSERT INTO search_old VALUES(1)", []))
+        .await?;
+    assert!(db.ensure_domain_with_replay("search", 2, schema, pending)?);
+    assert!(!db.ensure_domain("search", 2, "INVALID SQL")?);
+    assert!(db.ensure_domain_with_replay("search", 2, "INVALID SQL", pending)?);
+    db.write(|tx| tx.execute("DELETE FROM search_replay", []))
+        .await?;
+    assert!(!db.ensure_domain_with_replay("search", 2, "INVALID SQL", pending)?);
+    Ok(())
+}

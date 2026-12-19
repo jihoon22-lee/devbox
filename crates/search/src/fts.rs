@@ -3,17 +3,26 @@
 use crate::model::NoteHit;
 use crate::snippet::{MAX_RANGES, excerpt, find_all};
 use devbox_core::{CoreError, IndexDb};
+use grep_matcher::Matcher;
 use grep_regex::RegexMatcher;
+use regex_syntax::is_word_character;
 use rusqlite::{OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
+use std::ops::Range;
 use tokio_util::sync::CancellationToken;
 
-/// `search_docs` maps a vault path to its FTS row and content hash (R8: a
-/// same-content reindex changes nothing). `grams` holds Hangul syllable bigrams.
+/// Keep the source text once for display and literal/regex scans. Only the
+/// contentless FTS index sees synthetic word breaks and Hangul bigrams.
+/// Commit the pending feed with the schema, before any note can be sent.
 pub const SEARCH_SCHEMA: &str = "
-CREATE TABLE search_docs(id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, hash TEXT NOT NULL);
-CREATE VIRTUAL TABLE search_notes USING fts5(title, body, grams, tokenize='unicode61');";
-pub(crate) const SCHEMA_VERSION: u32 = 1;
+CREATE TABLE search_replay(id INTEGER PRIMARY KEY CHECK(id = 1));
+INSERT INTO search_replay VALUES (1);
+CREATE TABLE search_docs(id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, hash TEXT NOT NULL,
+                         title TEXT NOT NULL, body TEXT NOT NULL);
+CREATE VIRTUAL TABLE search_notes USING fts5(title, body, grams, tokenize='unicode61',
+                                             content='', contentless_delete=1);";
+pub(crate) const SCHEMA_VERSION: u32 = 2;
 /// Note excerpt characters, and characters shown before the first match.
 const NOTE_SNIPPET: usize = 160;
 const NOTE_LEAD: usize = 40;
@@ -30,6 +39,69 @@ pub struct IndexedNote {
 
 fn hangul(c: char) -> bool {
     ('\u{AC00}'..='\u{D7A3}').contains(&c)
+}
+
+fn prefix_char(c: char) -> bool {
+    !hangul(c) && c.is_alphanumeric()
+}
+
+/// unicode61 joins 서버API into one token. Start a new word where the query's
+/// non-Hangul prefix begins. The reverse direction already matches by prefix.
+fn indexed_text(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::new();
+    let mut start = 0;
+    let mut after_hangul = false;
+    for (i, c) in text.char_indices() {
+        if after_hangul && prefix_char(c) {
+            out.push_str(&text[start..i]);
+            out.push(' ');
+            start = i;
+        }
+        after_hangul = hangul(c);
+    }
+    if start == 0 {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[start..]);
+    Cow::Owned(out)
+}
+
+/// Check the word boundary in the source so a prefix after Hangul can match
+/// without shifting any byte offsets. Hangul runs still match substrings.
+fn fts_matches(marks: &RegexMatcher, body: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut offset = 0;
+    while let Ok(Some(m)) = marks.find_at(body.as_bytes(), offset) {
+        let Some(first) = body[m.start()..m.end()].chars().next() else {
+            break;
+        };
+        // Preserve the previous Unicode `\b` check, adding only the break
+        // immediately after a Hangul syllable.
+        let prev = body[..m.start()].chars().next_back();
+        let word = is_word_character(first);
+        if prefix_char(first)
+            && !prev.is_some_and(hangul)
+            && prev.is_some_and(is_word_character) == word
+        {
+            // No prefix can start until the next boundary or change of run.
+            let Some(next) =
+                body[m.start()..].find(|c| !prefix_char(c) || is_word_character(c) != word)
+            else {
+                break;
+            };
+            offset = m.start() + next;
+            continue;
+        }
+        found.push(m.start()..m.end());
+        if found.len() == MAX_RANGES {
+            break;
+        }
+        offset = m.end();
+    }
+    found
 }
 
 /// Bigrams of each Hangul syllable run plus the run's last syllable, which also
@@ -98,16 +170,12 @@ pub(crate) fn fts_query(text: &str) -> Option<FtsQuery> {
                 } else {
                     format!("grams : \"{g}\"")
                 });
-                highlights.push(regex_syntax::escape(&run));
             } else if run.chars().any(char::is_alphanumeric) {
                 exprs.push(format!("{{title body}} : {}", build_fts_query(&run)));
-                let word = if run.starts_with(char::is_alphanumeric) {
-                    "\\b"
-                } else {
-                    ""
-                };
-                highlights.push(format!("{word}{}", regex_syntax::escape(&run)));
+            } else {
+                continue;
             }
+            highlights.push(regex_syntax::escape(&run));
         }
     }
     if exprs.is_empty() {
@@ -160,16 +228,16 @@ fn upsert_one(tx: &Transaction<'_>, n: &IndexedNote) -> rusqlite::Result<bool> {
         Some((_, old)) if old == digest => return Ok(false),
         Some((id, _)) => {
             tx.execute(
-                "UPDATE search_docs SET hash = ?2 WHERE id = ?1",
-                params![id, digest],
+                "UPDATE search_docs SET hash = ?2, title = ?3, body = ?4 WHERE id = ?1",
+                params![id, digest, n.title, body],
             )?;
             tx.execute("DELETE FROM search_notes WHERE rowid = ?1", [id])?;
             id
         }
         None => {
             tx.execute(
-                "INSERT INTO search_docs(path, hash) VALUES (?1, ?2)",
-                params![n.path, digest],
+                "INSERT INTO search_docs(path, hash, title, body) VALUES (?1, ?2, ?3, ?4)",
+                params![n.path, digest, n.title, body],
             )?;
             tx.last_insert_rowid()
         }
@@ -177,14 +245,13 @@ fn upsert_one(tx: &Transaction<'_>, n: &IndexedNote) -> rusqlite::Result<bool> {
     let grams = format!("{} {}", grams(&n.title), grams(body));
     tx.execute(
         "INSERT INTO search_notes(rowid, title, body, grams) VALUES (?1, ?2, ?3, ?4)",
-        params![id, n.title, body, grams],
+        params![id, indexed_text(&n.title), indexed_text(body), grams],
     )?;
     Ok(true)
 }
 
-fn hit(path: String, title: String, body: &str, marks: &RegexMatcher) -> NoteHit {
-    let found = find_all(marks, body, MAX_RANGES);
-    let (snippet, ranges_utf16) = excerpt(body, &found, NOTE_SNIPPET, NOTE_LEAD);
+fn hit(path: String, title: String, body: &str, found: &[Range<usize>]) -> NoteHit {
+    let (snippet, ranges_utf16) = excerpt(body, found, NOTE_SNIPPET, NOTE_LEAD);
     NoteHit {
         path,
         title: title.chars().take(MAX_TITLE_CHARS).collect(),
@@ -198,9 +265,13 @@ pub(crate) struct NoteIndex {
     db: IndexDb,
 }
 impl NoteIndex {
-    /// Synchronous; `true` when the domain was (re)created and needs every note.
+    /// New and interrupted rebuilds both need a full feed.
     pub fn open(db: IndexDb, version: u32) -> Result<(Self, bool), CoreError> {
-        let rebuilt = db.ensure_domain("search", version, SEARCH_SCHEMA)?;
+        let rebuilt = db.ensure_domain_with_replay("search", version, SEARCH_SCHEMA, |tx| {
+            tx.query_row("SELECT EXISTS(SELECT 1 FROM search_replay)", [], |r| {
+                r.get(0)
+            })
+        })?;
         Ok((Self { db }, rebuilt))
     }
     /// `true` when any stored content changed. A leading BOM is not indexed.
@@ -237,20 +308,33 @@ impl NoteIndex {
             })
             .await
     }
-    /// Removes every note not in `paths`; `true` when any existed.
-    pub async fn retain(&self, paths: Vec<String>) -> Result<bool, CoreError> {
+    /// Prune and finish a successful feed in one transaction. Only changes to
+    /// notes count towards the search revision.
+    pub async fn retain(&self, paths: Vec<String>, complete: bool) -> Result<bool, CoreError> {
         self.db
             .write(move |tx| {
-                let keep: std::collections::HashSet<String> = paths.into_iter().collect();
+                let mut keep: std::collections::HashSet<String> =
+                    paths.into_iter().filter(|p| indexable(p)).collect();
                 let all: Vec<(i64, String)> = tx
                     .prepare("SELECT id, path FROM search_docs")?
                     .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
                     .collect::<rusqlite::Result<_>>()?;
                 let mut changed = false;
-                for (id, _) in all.into_iter().filter(|(_, p)| !keep.contains(p)) {
+                for (id, path) in all {
+                    if keep.remove(&path) {
+                        continue;
+                    }
                     tx.execute("DELETE FROM search_notes WHERE rowid = ?1", [id])?;
                     tx.execute("DELETE FROM search_docs WHERE id = ?1", [id])?;
                     changed = true;
+                }
+                // A promised row is missing. Roll back pruning and let the
+                // service record a failed write, just like a failed batch.
+                if !keep.is_empty() {
+                    return Err(rusqlite::Error::QueryReturnedNoRows);
+                }
+                if complete {
+                    tx.execute("DELETE FROM search_replay", [])?;
                 }
                 Ok(changed)
             })
@@ -269,9 +353,9 @@ impl NoteIndex {
                 match mode {
                     Mode::Fts(expr, marks) => {
                         let mut st = tx.prepare(
-                            "SELECT d.path, n.title, n.body FROM (SELECT rowid AS id, bm25(search_notes, 4.0, 1.0, 1.0) AS score
+                            "SELECT d.path, d.title, d.body FROM (SELECT rowid AS id, bm25(search_notes, 4.0, 1.0, 1.0) AS score
                                FROM search_notes WHERE search_notes MATCH ?1 ORDER BY score LIMIT ?2) m
-                             JOIN search_notes n ON n.rowid = m.id JOIN search_docs d ON d.id = m.id
+                             JOIN search_docs d ON d.id = m.id
                              ORDER BY m.score, d.path",
                         )?;
                         let mut rows = st.query(params![expr, limit as i64 + 1])?;
@@ -280,12 +364,13 @@ impl NoteIndex {
                                 break;
                             }
                             let body: String = r.get(2)?;
-                            out.push(hit(r.get(0)?, r.get(1)?, &body, &marks));
+                            let found = fts_matches(&marks, &body);
+                            out.push(hit(r.get(0)?, r.get(1)?, &body, &found));
                         }
                     }
                     Mode::Scan(m) => {
                         let mut st = tx.prepare(
-                            "SELECT d.path, n.title, n.body FROM search_docs d JOIN search_notes n ON n.rowid = d.id ORDER BY d.path",
+                            "SELECT path, title, body FROM search_docs ORDER BY path",
                         )?;
                         let mut rows = st.query([])?;
                         while let Some(r) = rows.next()? {
@@ -293,10 +378,11 @@ impl NoteIndex {
                                 break;
                             }
                             let (title, body): (String, String) = (r.get(1)?, r.get(2)?);
-                            if find_all(&m, &body, 1).is_empty() && find_all(&m, &title, 1).is_empty() {
+                            let found = find_all(&m, &body, MAX_RANGES);
+                            if found.is_empty() && find_all(&m, &title, 1).is_empty() {
                                 continue;
                             }
-                            out.push(hit(r.get(0)?, title, &body, &m));
+                            out.push(hit(r.get(0)?, title, &body, &found));
                         }
                     }
                 }

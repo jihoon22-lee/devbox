@@ -33,6 +33,19 @@ impl IndexDb {
         version: u32,
         create_sql: &str,
     ) -> Result<bool, CoreError> {
+        self.ensure_domain_with_replay(domain, version, create_sql, |_| Ok(false))
+    }
+
+    /// Like [`Self::ensure_domain`], but also requests a feed for an unfinished
+    /// rebuild. Only a matching version runs `needs_replay`, a read-only check
+    /// of this domain's state in the same transaction as the version check.
+    pub fn ensure_domain_with_replay(
+        &self,
+        domain: &str,
+        version: u32,
+        create_sql: &str,
+        needs_replay: fn(&Transaction<'_>) -> rusqlite::Result<bool>,
+    ) -> Result<bool, CoreError> {
         if !domain
             .as_bytes()
             .first()
@@ -56,7 +69,7 @@ impl IndexDb {
                     |row| row.get(0),
                 ).optional()?;
                 if stored == Some(version) {
-                    return Ok(false);
+                    return needs_replay(&tx);
                 }
                 // Parent tables can precede their children in SQLite's table list.
                 // Check domain-local references only once the rebuild is complete.

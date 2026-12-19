@@ -7,7 +7,7 @@ use crate::{NotesChangedTopic, R};
 use devbox_protocol::{Fail, Internal};
 use std::sync::atomic::Ordering;
 const CHANGED_PATHS: usize = 256;
-const BATCH: usize = 500;
+pub(crate) const BATCH: usize = 500;
 
 impl NotesService {
     /// Catch up to a snapshot taken before any IO. No Documents namespace or
@@ -120,29 +120,45 @@ impl NotesService {
         let (files, _) = tokio::task::spawn_blocking(move || vault::scan(&root))
             .await
             .internal("scan note vault")?;
-        let mut sent = Vec::with_capacity(files.len());
+        let mut incomplete = false;
         for batch in files.chunks(BATCH) {
             let (root, batch) = (vault.clone(), batch.to_vec());
-            let notes = tokio::task::spawn_blocking(move || {
-                batch
-                    .into_iter()
-                    .filter_map(|rel| {
-                        let (hash, text) = vault::read_note(&root, &rel)?;
-                        let title = analyze(&rel, hash, text.as_deref()).title;
-                        Some(SinkNote {
-                            path: rel,
-                            title,
-                            body: text.unwrap_or_default(),
-                        })
-                    })
-                    .collect::<Vec<_>>()
+            let (notes, unreadable) = tokio::task::spawn_blocking(move || {
+                let mut notes = Vec::with_capacity(batch.len());
+                let mut unreadable = Vec::new();
+                for rel in batch {
+                    let Some((hash, text)) = vault::read_note(&root, &rel) else {
+                        unreadable.push(rel);
+                        continue;
+                    };
+                    let title = analyze(&rel, hash, text.as_deref()).title;
+                    notes.push(SinkNote {
+                        path: rel,
+                        title,
+                        body: text.unwrap_or_default(),
+                    });
+                }
+                (notes, unreadable)
             })
             .await
             .internal("read note vault")?;
-            sent.extend(notes.iter().map(|n| n.path.clone()));
-            self.s.sink.indexed(notes).await;
+            if !unreadable.is_empty() {
+                // Hide stale text now. A listed file may be readable again
+                // next start even though its content hash has not changed.
+                incomplete = true;
+                self.s.sink.removed(unreadable).await;
+            }
+            if !notes.is_empty() {
+                self.s.sink.indexed(notes).await;
+            }
         }
-        self.s.sink.retain(sent).await;
+        if incomplete {
+            // Only a complete feed may clear the sink's replay request.
+            return Err(Fail::Internal(
+                "note replay could not read all listed files".into(),
+            ));
+        }
+        self.s.sink.retain(files).await;
         Ok(())
     }
 
