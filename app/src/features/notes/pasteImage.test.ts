@@ -54,3 +54,33 @@ test("a failed attach inserts nothing and reports the error", async () => {
   expect(onError).toHaveBeenCalledTimes(1);
   expect(v.state.doc.toString()).toBe("text");
 });
+
+test("a paste cannot start attaching when the target is locked while reading the file", async () => {
+  const v = editor("before", 0);
+  let editable = true;
+  const attach = vi.fn(async () => ({ path: "img.png", markdown: "![](img.png)" }));
+  const onError = vi.fn();
+  const image = new File([new Uint8Array(PNG)], "img.png", { type: "image/png" });
+  const pasting = pasteImage(v, image, { notePath: "a.md", attach, onError, stillCurrent: () => editable });
+  editable = false;
+  await pasting;
+  expect(attach).not.toHaveBeenCalled();
+  expect(onError).toHaveBeenCalledWith(expect.stringContaining("첨부하지 않았습니다"));
+  expect(v.state.doc.toString()).toBe("before");
+});
+
+test("the CodeMirror read-only flag blocks a pending paste even without a store lock", async () => {
+  const v = editor("before", 0);
+  const onError = vi.fn();
+  const image = new File([new Uint8Array(PNG)], "img.png", { type: "image/png" });
+  await pasteImage(v, image, {
+    notePath: "a.md",
+    attach: async () => {
+      v.setState(EditorState.create({ doc: "before", extensions: [EditorState.readOnly.of(true)] }));
+      return { path: "img.png", markdown: "![](img.png)" };
+    },
+    onError,
+  });
+  expect(v.state.doc.toString()).toBe("before");
+  expect(onError).toHaveBeenCalledWith(expect.stringMatching(/저장.*링크를 넣지 않았습니다/));
+});

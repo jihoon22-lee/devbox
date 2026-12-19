@@ -4,6 +4,7 @@ import { useToasts } from "../../ui";
 import { useDocuments } from "../documents/store";
 import { showError } from "./actions";
 import { VAULT } from "./notePaths";
+import { runNoteTransition } from "./noteTransition";
 
 /**
  * Moves a note to the vault trash. `notes.delete` is reversible, so there is no confirmation;
@@ -11,9 +12,14 @@ import { VAULT } from "./notePaths";
  * so the undo survives navigation. An open note with unsaved edits is left alone.
  */
 export async function moveToTrash(client: RpcClient, path: string): Promise<boolean> {
+  return runNoteTransition(path, () => trash(client, path));
+}
+
+async function trash(client: RpcClient, path: string): Promise<boolean> {
   const key = { root: VAULT, path };
   const docs = useDocuments.getState();
   const open = docs.find(key);
+  if (open && docs.closingDocs[open.id]) return false;
   if (open && (open.editSeq > open.savedSeq || open.state === "Saving" || open.state === "Recovering")) {
     useToasts.getState().push({ tone: "warn", title: "저장되지 않은 내용이 있어 휴지통으로 옮기지 않았습니다" });
     return false;

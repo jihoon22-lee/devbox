@@ -7,6 +7,7 @@ import { EditorHost } from "../documents/EditorHost";
 import { keyId, memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { FakeDocumentsDaemon } from "../documents/test-daemon";
+import { openNotePopout } from "./openNoteWindow";
 import { applyEdits, listenRewrites } from "./rewrite";
 
 const key = { root: "vault", path: "b.md" };
@@ -178,4 +179,15 @@ test("a duplicate response rewrite cannot apply the same append twice", async ()
   expect(replies()).toEqual([{ opId: "op1", key, applied: true }]);
   expect(disk()?.match(/response-once/g)).toHaveLength(1);
   expect(doc()?.text.match(/response-once/g)).toHaveLength(1);
+});
+
+test("a rewrite cannot claim success for a note frozen for handoff", async () => {
+  vi.spyOn(window, "open").mockReturnValue(null);
+  await dirtyJournaled("see [[a]] draft");
+  const rewrite = request();
+  const handingOff = openNotePopout(key.path);
+  daemon.emit("notes.rewrite_request", rewrite);
+  await handingOff;
+  expect(replies()).toEqual([{ opId: "op1", key, applied: false, declinedLeaseId: rewrite.leaseId }]);
+  expect(disk()).toBe("see [[a]] draft");
 });

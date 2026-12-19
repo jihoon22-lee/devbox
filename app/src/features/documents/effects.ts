@@ -70,12 +70,14 @@ export function createEffectRunner(deps: EffectDeps) {
   const writer = journalWriter(journal);
   const journalTimers = new Map<string, unknown>();
   const saveTimers = new Map<string, unknown>();
-  const pending = new Set<Promise<unknown>>();
+  type Owners = string | string[] | undefined;
+  const pending = new Map<Promise<unknown>, Owners>();
+  let connectionId = Symbol();
   // A lease can be revoked before its claim reply or the device read reaches the store.
   const claims = new Map<string, Set<string>>();
   let replaying: Promise<Map<string, Promise<void>>> | undefined;
-  const track = (work: Promise<unknown>) => {
-    pending.add(work);
+  const track = (work: Promise<unknown>, owners?: Owners) => {
+    pending.set(work, owners);
     void work.finally(() => pending.delete(work));
   };
 
@@ -242,19 +244,47 @@ export function createEffectRunner(deps: EffectDeps) {
 
   return {
     durable: durableClose(client, journal, writer, (doc) => dispatch(doc.id, { type: "journalSubmitted" })),
+    get connectionId() {
+      return client.state === "ready" ? connectionId : undefined;
+    },
     cancelClaims() {
+      connectionId = Symbol();
       claims.clear();
     },
     leaseLost(id: string, leaseId: string) {
       claims.get(id)?.add(leaseId);
     },
+    async stillLeased(leaseId: string) {
+      try {
+        const { lost } = await client.call("documents.renew", { leaseIds: [leaseId] });
+        return !lost.includes(leaseId);
+      } catch {
+        return false;
+      }
+    },
+    renew(leased: { id: string; leaseId: string }[]) {
+      if (!leased.length || client.state !== "ready") return;
+      const leaseIds = leased.map((d) => d.leaseId);
+      track(
+        client.call("documents.renew", { leaseIds }).then(
+          ({ lost }) => {
+            for (const { id, leaseId } of leased) {
+              if (lost.includes(leaseId)) dispatch(id, { type: "leaseLost", reason: "expired", leaseId });
+            }
+          },
+          () => {},
+        ),
+        leased.map(({ id }) => id),
+      );
+    },
     moveClaim(doc: Doc, key: DocKey, moved: Promise<void>) {
       // Invalidate old-path lookups immediately. A rename preserves the daemon lease,
       // so recheck the new path after the device move without taking a successor's lease.
-      if (claims.has(doc.id)) track(claim(doc.id, { type: "claim", key, policy: doc.policy, take: false }, moved));
+      if (claims.has(doc.id))
+        track(claim(doc.id, { type: "claim", key, policy: doc.policy, take: false }, moved), doc.id);
     },
     run(id: string, effects: Effect[]) {
-      for (const effect of effects) track(perform(id, effect));
+      for (const effect of effects) track(perform(id, effect), id);
     },
     /** Retries daemon drops that failed earlier; runs before any save after a reconnect. */
     async flushTombstones() {
@@ -296,8 +326,16 @@ export function createEffectRunner(deps: EffectDeps) {
       this.cancelClaims();
       for (const id of new Set([...journalTimers.keys(), ...saveTimers.keys()])) this.cancel(id);
     },
-    async settled() {
-      while (pending.size) await Promise.allSettled([...pending]);
+    async settled(id?: string) {
+      // Reconnect affects the whole session. Renewals and moves affect only their participants.
+      while (pending.size) {
+        const work = [...pending].flatMap(([task, owners]) => {
+          const applies = !id || !owners || (typeof owners === "string" ? owners === id : owners.includes(id));
+          return applies ? [task] : [];
+        });
+        if (!work.length) return;
+        await Promise.allSettled(work);
+      }
     },
   };
 }

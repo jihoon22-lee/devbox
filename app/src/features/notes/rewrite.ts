@@ -78,6 +78,7 @@ export async function handleRewrite(client: DocumentsClient, request: RewriteReq
         () => {},
         () => {},
       );
+  if (store.closingDocs[doc.id] || store.windowClosing) return reply(false, request.leaseId);
   const current = (doc.state === "Dirty" || doc.state === "Saving") && doc.editSeq === request.journalSeq;
   const next = current ? applyEdits(doc.text, request.edits) : null;
   if (next === null || !fitsNoteRewrite(doc, next)) return reply(false, request.leaseId);

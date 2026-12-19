@@ -2,7 +2,8 @@ import type { Extension } from "@codemirror/state";
 import { useEffect, useMemo, useRef } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { useToasts } from "../../ui";
-import { EditorHost } from "../documents/EditorHost";
+import { EDITABLE, EditorHost } from "../documents/EditorHost";
+import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { noteKey } from "./notePaths";
 import { imagePaste } from "./pasteImage";
@@ -33,11 +34,28 @@ export function NoteEditor({ path, candidates }: { path: string; candidates: Wik
       ),
       imagePaste(() => {
         const at = current.current;
+        const original = useDocuments.getState().find(noteKey(at));
+        if (!original) return null;
+        const { id, leaseId } = original;
         return {
           notePath: at,
           attach: (params) => client.call("notes.attach", params),
           onError: (title) => useToasts.getState().push({ tone: "danger", title }),
-          stillCurrent: () => current.current === at,
+          // The same view can already show a replacement document at the same path.
+          // Check the store synchronously, even before React has applied its read-only state.
+          stillCurrent: (view) => {
+            const store = useDocuments.getState();
+            const doc = store.find(noteKey(at));
+            return (
+              current.current === at &&
+              doc?.id === id &&
+              doc.leaseId === leaseId &&
+              activeEditors.get(id) === view &&
+              EDITABLE.has(doc.state) &&
+              !store.windowClosing &&
+              !store.closingDocs[id]
+            );
+          },
         };
       }),
     ],

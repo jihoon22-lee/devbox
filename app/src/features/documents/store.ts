@@ -66,11 +66,15 @@ const settledTarget = (before: Doc, after: Doc) =>
     (after.state === "Dirty" || after.state === "Clean") &&
     sameEdit(before, after));
 
+// A failed transfer keeps the same editor locked until a new claim settles its ownership.
+type CloseLock = true | "reclaiming" | "claimFailed";
+
 export interface DocumentsStore {
   docs: Record<string, Doc>;
   windowClosing: boolean;
-  closingDocs: Record<string, boolean>;
-  closeSafely(key: DocKey, choice?: CloseChoice, shown?: Doc): Promise<boolean>;
+  closingDocs: Record<string, CloseLock>;
+  /** During handoff, keep the editor locked and recoverable until the destination accepts it. */
+  closeSafely(key: DocKey, choice?: CloseChoice, shown?: Doc, handoff?: () => Promise<boolean>): Promise<boolean>;
   abortWindowClose(owner?: symbol): void;
   /** Freeze edits and await actual saves, including older in-flight writes. False keeps buffers visible. */
   prepareWindowClose(choose?: ClosePrompt, owner?: symbol): Promise<boolean>;
@@ -109,22 +113,40 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
   let closeRequest:
     | { owner?: symbol; controller: AbortController; reopen: { key: DocKey; policy: DocPolicy }[] }
     | undefined;
+  // Rolling back a window close must not revive a handoff from before it started.
+  let closeRound = 0;
   const savedListeners = new Set<(ack: SavedDocument) => void>();
   const editors = new Set<(id: string, text: string) => void>();
+  const releasing = new Map<string, { leaseId: string }>();
 
-  const dispatch = (id: string, event: DocEvent) => {
+  const unlocked = (id: string) => {
+    const { [id]: _closing, ...rest } = get().closingDocs;
+    return rest;
+  };
+  const dispatch = (id: string, input: DocEvent) => {
     const doc = get().docs[id];
+    const lock = get().closingDocs[id];
     if (
       !doc ||
-      ((get().windowClosing || get().closingDocs[id]) && (event.type === "edit" || event.type === "mergeDraft"))
+      ((get().windowClosing || lock) && (input.type === "edit" || input.type === "mergeDraft" || input.type === "take"))
     )
       return;
+    if (input.type === "save" && (lock === "reclaiming" || (lock === "claimFailed" && get().windowClosing))) return;
+    // Ctrl+S can retry a failed claim, but it cannot write without a confirmed lease.
+    const event: DocEvent = lock === "claimFailed" && input.type === "save" ? { type: "reconnected" } : input;
     const step = reduce(doc, event);
+    let closingDocs = get().closingDocs;
+    if (lock === "reclaiming" || lock === "claimFailed") {
+      // The runner already filters stale claims, including replies after moves and disconnects.
+      if (event.type === "claimed" || step.doc.state === "ReadOnly") closingDocs = unlocked(id);
+      else if (event.type === "claimFailed") closingDocs = { ...closingDocs, [id]: "claimFailed" };
+      else if (event.type === "reconnected") closingDocs = { ...closingDocs, [id]: "reclaiming" };
+    }
     if (step.doc.state === "Closed") {
       const { [id]: _closed, ...rest } = get().docs;
-      set({ docs: rest });
+      set({ docs: rest, closingDocs: lock ? unlocked(id) : closingDocs });
       runner?.cancel(id);
-    } else if (step.doc !== doc) set({ docs: { ...get().docs, [id]: step.doc } });
+    } else if (step.doc !== doc) set({ docs: { ...get().docs, [id]: step.doc }, closingDocs });
     runner?.run(id, step.effects);
   };
   const byKey = (key: DocKey, event: DocEvent) => {
@@ -142,7 +164,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
     abortWindowClose(owner) {
       if (closeRequest && closeRequest.owner === owner) closeRequest.controller.abort();
     },
-    async closeSafely(key, choice, shown) {
+    async closeSafely(key, choice, shown, handoff) {
       const initial = get().find(key);
       if (shown && !sameTarget(shown, initial)) return false;
       if (!initial) return true;
@@ -150,13 +172,38 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
       const own = runner;
       if (!own) return false;
       const id = initial.id;
+      const connection = own.connectionId;
+      const round = closeRound;
+      const connected = () => runner === own && !!connection && own.connectionId === connection;
+      const active = () => (handoff ? connected() && round === closeRound && !get().windowClosing : runner === own);
+      if (!active()) return false;
+      const settle = () => own.settled(handoff ? id : undefined);
+      // Conflict comparison can also return Clean when the disk matches. A handoff
+      // of an edited buffer requires the actual reply for this lease and edit.
+      let acknowledged = initial.editSeq <= initial.savedSeq;
+      const off =
+        handoff && !acknowledged
+          ? get().subscribeSaved((ack) => {
+              if (
+                ack.id === id &&
+                ack.leaseId === initial.leaseId &&
+                ack.seq === initial.editSeq &&
+                ack.text === initial.text
+              )
+                acknowledged = true;
+            })
+          : undefined;
+      let releaseRequest: { leaseId: string } | undefined;
+      let released: string | undefined;
       set({ closingDocs: { ...get().closingDocs, [id]: true } });
-      own.cancel(id);
+      // Handoff always saves. The save consumes its debounce, but a move before
+      // that point must leave the original autosave and journal timers intact.
+      if (!handoff) own.cancel(id);
       try {
-        await own.settled();
+        await settle();
         const doc = get().docs[id];
         if (!doc) return !choice && !get().find(key);
-        if (runner !== own || keyId(doc.key) !== keyId(key)) return false;
+        if (!active() || keyId(doc.key) !== keyId(key)) return false;
         if ((choice || initial.state === "Orphaned" || doc.state === "Orphaned") && !settledTarget(initial, doc))
           return false;
         let confirmed = doc;
@@ -167,7 +214,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
           if (choice === "save") {
             if (doc.state !== "Dirty" && doc.state !== "Orphaned" && doc.state !== "Clean") return false;
             if (doc.state !== "Clean") dispatch(id, { type: "save" });
-            await own.settled();
+            await settle();
             const saved = get().docs[id];
             if (!saved || saved.state !== "Clean" || saved.editSeq > saved.savedSeq || !sameEdit(doc, saved))
               return false;
@@ -182,16 +229,54 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
           }
         }
         const current = get().docs[id];
-        if (!current || runner !== own || !sameTarget(confirmed, current)) return false;
-        if (!(await own.durable.release(current))) return false;
-        if (runner !== own || !sameTarget(current, get().docs[id])) return false;
+        if (!current || !active() || !sameTarget(confirmed, current) || (handoff && !acknowledged)) return false;
+        // Renewing an already released lease would reclaim it while the reply is pending.
+        if (handoff && current.leaseId) {
+          releaseRequest = { leaseId: current.leaseId };
+          releasing.set(id, releaseRequest);
+        }
+        if (!(await own.durable.release(current))) {
+          // Even a cancelled handoff may have released the lease before the reply was lost.
+          // On disconnect, onState hands the lock to the reconnect claim instead.
+          if (handoff && current.leaseId && connected() && !(await own.stillLeased(current.leaseId)))
+            released = current.leaseId;
+          return false;
+        }
+        const unchanged = () => active() && sameTarget(current, get().docs[id]);
+        if (handoff) {
+          released = current.leaseId;
+          await settle();
+          if (!unchanged()) return false;
+          try {
+            if (!(await handoff())) return false;
+          } finally {
+            // A readable-again file or reconnect can start another claim during native creation.
+            if (runner === own) await settle();
+          }
+        }
+        if (!unchanged()) return false;
         const { [id]: _closed, ...rest } = get().docs;
         set({ docs: rest });
         own.cancel(id);
         return true;
       } finally {
-        const { [id]: _closing, ...rest } = get().closingDocs;
-        set({ closingDocs: rest });
+        off?.();
+        // A reconnect can hand this document to a later close before native creation returns.
+        const ownsClose = !releaseRequest || releasing.get(id) === releaseRequest;
+        if (releaseRequest && ownsClose) releasing.delete(id);
+        if (ownsClose && get().closingDocs[id] === true) {
+          const retained = get().docs[id];
+          if (released && retained?.leaseId === released && runner === own) {
+            // Keep the editor locked across the new claim of its current key. Never take a peer's lease.
+            set({ closingDocs: { ...get().closingDocs, [id]: "reclaiming" } });
+            dispatch(id, { type: "leaseLost", reason: "expired", leaseId: released });
+          } else if (released && retained && runner === own && !retained.leaseId && retained.state !== "ReadOnly") {
+            set({ closingDocs: { ...get().closingDocs, [id]: "claimFailed" } });
+          } else {
+            if (handoff && retained && runner === own) own.run(id, pendingJournal(retained));
+            set({ closingDocs: unlocked(id) });
+          }
+        }
       }
     },
     cancelWindowClose(owner) {
@@ -203,6 +288,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
     },
     async prepareWindowClose(choose, owner) {
       if (get().windowClosing) return false;
+      closeRound++;
       const request = new AbortController();
       const closedForWindow: { key: DocKey; policy: DocPolicy }[] = [];
       closeRequest = { owner, controller: request, reopen: closedForWindow };
@@ -267,7 +353,9 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
         journal,
         windowId: deps.windowId ?? windowId(),
         timers: deps.timers ?? browserTimers,
-        dispatch,
+        dispatch: (id, event) => {
+          if (runner === own) dispatch(id, event);
+        },
         acceptsOffline: (id) => {
           const doc = get().docs[id];
           return doc && (doc.state === "Loading" || !!doc.awaitingJournal);
@@ -298,10 +386,15 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
           "documents.moved",
           (_rev, p) => {
             const moved = own.moveOffline(p.from, p.to);
-            own.track(moved);
-            for (const doc of Object.values(get().docs)) {
+            const affected = Object.values(get().docs).flatMap((doc) => {
               const to = movedKey(doc.key, p.from, p.to);
-              if (!to) continue;
+              return to ? [{ doc, to }] : [];
+            });
+            own.track(
+              moved,
+              affected.map(({ doc }) => doc.id),
+            );
+            for (const { doc, to } of affected) {
               dispatch(doc.id, { type: "moved", to });
               own.moveClaim(doc, to, moved);
             }
@@ -333,6 +426,18 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
         client.onState((state) => {
           if (state !== "ready") {
             own.cancelClaims();
+            // The daemon may have released the lease before the transport dropped the reply.
+            // Only these transfers stay locked offline. The next claim unlocks or offers retry.
+            if (runner === own && releasing.size) {
+              const { docs, closingDocs } = get();
+              const next = { ...closingDocs };
+              for (const id of releasing.keys()) {
+                if (!docs[id] || docs[id].state === "ReadOnly" || next[id] !== true) continue;
+                next[id] = "reclaiming";
+                releasing.delete(id);
+              }
+              set({ closingDocs: next });
+            }
             ready = false;
             return;
           }
@@ -343,20 +448,12 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
         }),
       );
       const renew = setInterval(() => {
-        const leased = Object.values(get().docs).flatMap((d) => (d.leaseId ? [{ id: d.id, leaseId: d.leaseId }] : []));
-        if (!leased.length || client.state !== "ready") return;
-        const leaseIds = leased.map((d) => d.leaseId);
-        own.track(
-          client.call("documents.renew", { leaseIds }).then(
-            ({ lost }) => {
-              const current = get().docs;
-              for (const { id, leaseId } of leased) {
-                if (lost.includes(leaseId) && current[id]?.leaseId === leaseId) {
-                  dispatch(id, { type: "leaseLost", reason: "expired", leaseId });
-                }
-              }
-            },
-            () => {},
+        const { docs, closingDocs } = get();
+        own.renew(
+          Object.values(docs).flatMap(({ id, leaseId }) =>
+            leaseId && releasing.get(id)?.leaseId !== leaseId && closingDocs[id] !== "reclaiming"
+              ? [{ id, leaseId }]
+              : [],
           ),
         );
       }, deps.renewMs ?? 20_000);

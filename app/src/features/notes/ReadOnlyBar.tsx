@@ -16,7 +16,29 @@ const REASONS = {
 /** Read-only notes say why; one held by another window can be taken over ([여기로 가져오기] = `documents.take`). */
 export function ReadOnlyBar({ docKey }: { docKey: DocKey }) {
   const doc = useDocuments((st) => Object.values(st.docs).find((d) => keyId(d.key) === keyId(docKey)));
-  if (!doc || doc.state !== "ReadOnly") return null;
+  const lock = useDocuments((st) => doc && st.closingDocs[doc.id]);
+  const closing = useDocuments((st) => st.windowClosing);
+  if (!doc) return null;
+  if (lock === "claimFailed") {
+    const retry = () => {
+      const docs = useDocuments.getState();
+      if (!docs.windowClosing && docs.closingDocs[doc.id] === "claimFailed")
+        docs.dispatch(doc.id, { type: "reconnected" });
+    };
+    return (
+      <Banner
+        tone="danger"
+        actions={
+          <Button size="sm" disabled={closing} onClick={retry}>
+            다시 시도
+          </Button>
+        }
+      >
+        편집권을 확인하지 못해 읽기 전용으로 열어 두었습니다. 다시 시도하거나 Ctrl+S를 눌러 주세요.
+      </Banner>
+    );
+  }
+  if (doc.state !== "ReadOnly") return null;
   const reason = doc.readOnly?.reason;
   const takeable = reason === "leased_elsewhere";
   return (
@@ -24,7 +46,7 @@ export function ReadOnlyBar({ docKey }: { docKey: DocKey }) {
       tone="info"
       actions={
         takeable && (
-          <Button size="sm" onClick={() => useDocuments.getState().take(docKey)}>
+          <Button size="sm" disabled={closing || !!lock} onClick={() => useDocuments.getState().take(docKey)}>
             여기로 가져오기
           </Button>
         )

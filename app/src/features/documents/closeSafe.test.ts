@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { chooseDocumentClose, useClosePrompt } from "./closePrompt";
 import { keyId, memoryJournal, type OfflineJournal } from "./offlineJournal";
 import { useDocuments } from "./store";
 import { FakeDocumentsDaemon } from "./test-daemon";
@@ -99,6 +100,81 @@ test("native cancel while choosing leaves the code buffer and makes no save", as
   expect(daemon.count("documents.save")).toBe(0);
   expect(docs().find(key)?.text).toBe("unapproved");
 });
+
+test.each(["late release", "lost release", "late acceptance", "late refusal"])(
+  "note handoff with %s overlapping a cancelled code prompt keeps the editor",
+  async (reply) => {
+    const note = { root: "vault", path: "note.md" };
+    daemon.write(note, "disk");
+    const id = docs().open(note, { kind: "note" });
+    await docs().settled();
+    docs().edit(note, "latest");
+    docs().edit(key, "unapproved");
+    const call = daemon.call.bind(daemon);
+    let resume!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const native = reply === "late acceptance" || reply === "late refusal";
+    vi.spyOn(daemon, "call").mockImplementation(async (method, params) => {
+      const result = await call(method, params);
+      if (!native && method === "documents.release") {
+        await wait;
+        if (reply === "lost release") throw new Error("release reply lost");
+      }
+      return result;
+    });
+    const open = vi.fn(async () => {
+      await wait;
+      if (reply === "late acceptance")
+        await call("documents.claim", { key: note, policy: { kind: "note" }, windowId: "peer" });
+      return reply !== "late refusal";
+    });
+    const transfer = docs().closeSafely(note, "save", docs().find(note), open);
+    await vi.waitFor(() => expect(native ? open.mock.calls.length : daemon.count("documents.release")).toBe(1), {
+      interval: 1,
+    });
+    const owner = Symbol();
+    const closing = docs().prepareWindowClose(chooseDocumentClose, owner);
+    await vi.waitFor(() => expect(useClosePrompt.getState().request).toBeDefined(), { interval: 1 });
+    docs().abortWindowClose(Symbol());
+    docs().cancelWindowClose(Symbol());
+    expect(docs().windowClosing).toBe(true);
+    if (reply === "lost release") {
+      resume();
+      await transfer;
+    }
+    docs().abortWindowClose(owner);
+    expect(await closing).toBe(false);
+    expect(docs().windowClosing).toBe(false);
+    expect(docs().find(key)?.text).toBe("unapproved");
+    docs().edit(key, "resumed");
+    if (reply !== "lost release") {
+      expect(docs().closingDocs[id]).toBe(true);
+      docs().edit(note, "no lease");
+      resume();
+    }
+    expect(await transfer).toBe(false);
+    await docs().settled();
+    expect(open).toHaveBeenCalledTimes(native ? 1 : 0);
+    expect(docs().find(key)?.text).toBe("resumed");
+    expect(docs().find(note)).toMatchObject({ id, text: "latest" });
+    expect(docs().closingDocs).toEqual({});
+    if (reply === "late acceptance") {
+      expect(docs().find(note)?.state).toBe("ReadOnly");
+      expect(daemon.count("documents.take")).toBe(0);
+      docs().take(note);
+      await docs().settled();
+    }
+    expect(daemon.leases.get(docs().find(note)!.leaseId!)?.window).toBe("main");
+    docs().edit(note, "resumed");
+    docs().save(note);
+    await docs().settled();
+    expect(daemon.files.get(keyId(note))?.text).toBe("resumed");
+    expect(daemon.files.get(keyId(key))?.text).toBe("disk");
+  },
+);
+
 test("failed save never closes or drops a recoverable draft", async () => {
   docs().edit(key, "draft");
   daemon.failing.set("documents.save", "documents.conflict");

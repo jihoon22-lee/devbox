@@ -8,7 +8,15 @@ import { saveLabel } from "./saveLabel";
 export function SaveStatus({ docKey }: { docKey: DocKey }) {
   const { state } = useRpcSession();
   const doc = useDocuments((st) => Object.values(st.docs).find((d) => keyId(d.key) === keyId(docKey)));
-  const label = doc ? saveLabel(doc, state === "ready") : null;
+  const lock = useDocuments((st) => doc && st.closingDocs[doc.id]);
+  const label =
+    lock === "claimFailed"
+      ? "편집권 확인 실패"
+      : lock === "reclaiming"
+        ? "편집권 확인 중"
+        : doc
+          ? saveLabel(doc, state === "ready")
+          : null;
   return (
     <span className={s.saveStatus} role="status" aria-label="저장 상태" data-state={doc?.state}>
       {label}

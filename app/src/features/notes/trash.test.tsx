@@ -6,6 +6,7 @@ import { useToasts } from "../../ui";
 import { ToastHost } from "../../ui/Toast";
 import { memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
+import { openNotePopout } from "./openNoteWindow";
 import { NotesWire } from "./test-wire";
 import { moveToTrash } from "./trash";
 
@@ -23,8 +24,8 @@ beforeEach(() => {
   render(<ToastHost />);
 });
 afterEach(() => {
-  for (const toast of useToasts.getState().items) useToasts.getState().dismiss(toast.id);
   cleanup();
+  for (const toast of useToasts.getState().items) useToasts.getState().dismiss(toast.id);
   stop();
   wire.client.stop();
   vi.useRealTimers();
@@ -78,4 +79,32 @@ test("an open note with unsaved edits is not trashed; an open clean note is clos
   expect(wire.requests("notes.delete")).toEqual([{ path: "a.md" }]);
   expect(useDocuments.getState().find(key)).toBeUndefined();
   expect(wire.docs.leases.size).toBe(0);
+});
+
+test.each(["trash", "handoff"])("a pending %s blocks a competing operation on the same note", async (first) => {
+  await ready();
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const docs = useDocuments.getState();
+  docs.open(key, { kind: "note" });
+  await docs.settled();
+  let resume!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const call = wire.docs.call.bind(wire.docs);
+  vi.spyOn(wire.docs, "call").mockImplementation(async (method, params) => {
+    if (method === "documents.release") await blocked;
+    return call(method, params);
+  });
+  await act(async () => {
+    const trash = () => moveToTrash(wire.client, key.path);
+    const handoff = () => openNotePopout(key.path);
+    const one = first === "trash" ? trash() : handoff();
+    const two = first === "trash" ? handoff() : trash();
+    resume();
+    await Promise.all([one, two]);
+  });
+  expect(wire.requests("notes.delete")).toHaveLength(first === "trash" ? 1 : 0);
+  expect(open).toHaveBeenCalledTimes(first === "trash" ? 0 : 1);
+  expect(wire.docs.count("documents.release")).toBe(1);
 });

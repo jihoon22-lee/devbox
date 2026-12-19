@@ -5,9 +5,9 @@ import userEvent from "@testing-library/user-event";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
-import { TooltipProvider } from "../../ui";
+import { TooltipProvider, useToasts } from "../../ui";
 import { useAgentsUi } from "../agents/ui";
-import { memoryJournal } from "../documents/offlineJournal";
+import { keyId, memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { openPopout } from "../terminal/popout";
 import { NotesPage } from "./NotesPage";
@@ -202,3 +202,230 @@ test("handing an externally deleted draft to a popout cannot silently recreate i
     expect.objectContaining({ expect: "absent", text: "edited alpha body" }),
   ]);
 });
+
+test("a rejected release preserves the live editor, cursor and undo history", async () => {
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  wire.docs.failing.set("documents.release", "internal");
+  show();
+  await userEvent.click(await screen.findByRole("button", { name: "Alpha" }));
+  await waitFor(() => expect(editor()).toHaveTextContent("alpha body"));
+  const view = EditorView.findFromDOM(editor())!;
+  act(() => view.dispatch({ changes: { from: 0, insert: "edited " }, selection: { anchor: 3, head: 7 } }));
+  await userEvent.click(screen.getByRole("button", { name: "새 창으로 열기" }));
+  await waitFor(() => expect(wire.docs.count("documents.release")).toBe(1));
+  expect(open).not.toHaveBeenCalled();
+  expect(editor()).toHaveAttribute("aria-readonly", "false");
+  expect(editor()).toHaveTextContent("edited alpha body");
+  expect(EditorView.findFromDOM(editor())).toBe(view);
+  expect(view.state.selection.main).toMatchObject({ anchor: 3, head: 7 });
+  fireEvent.keyDown(editor(), { key: "z", code: "KeyZ", ctrlKey: true });
+  expect(view.state.doc.toString()).toBe("alpha body");
+  expect(useDocuments.getState().find(a)?.text).toBe("alpha body");
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+function nativeOpen(create: () => Promise<string>) {
+  const invoke = vi.fn(async (name: string) => {
+    if (name !== "popout_create") throw new Error("unexpected command");
+    return create();
+  });
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  return invoke;
+}
+
+test("native creation disables the take action on the retained read-only editor", async () => {
+  await wire.docs.call("documents.claim", { key: a, policy: { kind: "note" }, windowId: "peer" });
+  show();
+  await userEvent.click(await screen.findByRole("button", { name: "Alpha" }));
+  const take = await screen.findByRole("button", { name: "여기로 가져오기" });
+  let resume!: () => void;
+  const native = nativeOpen(
+    () =>
+      new Promise((resolve) => {
+        resume = () => resolve("popout-note-612e6d64");
+      }),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "새 창으로 열기" }));
+  await waitFor(() => expect(native).toHaveBeenCalled());
+  const disabled = take.hasAttribute("disabled");
+  await userEvent.click(take);
+  await act(async () => resume());
+  expect(disabled).toBe(true);
+  expect(wire.docs.count("documents.take")).toBe(0);
+});
+
+test.each(["button", "Ctrl+S"])(
+  "native rejection and failed reclaim allow retry by %s in the same editor",
+  async (method) => {
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: "Alpha" }));
+    await waitFor(() => expect(editor()).toHaveTextContent("alpha body"));
+    const view = EditorView.findFromDOM(editor())!;
+    act(() => view.dispatch({ changes: { from: 0, insert: "edited " }, selection: { anchor: 3, head: 7 } }));
+    const native = nativeOpen(async () => {
+      wire.docs.failing.set("documents.claim", "internal");
+      throw new Error("blocked");
+    });
+    await userEvent.click(screen.getByRole("button", { name: "새 창으로 열기" }));
+    await waitFor(() => expect(native).toHaveBeenCalled());
+    await act(() => useDocuments.getState().settled());
+    expect(editor()).toHaveAttribute("aria-readonly", "true");
+    expect(screen.getByRole("status", { name: "저장 상태" })).toHaveTextContent("편집권 확인 실패");
+    expect(screen.getByRole("alert")).toHaveTextContent("편집권");
+    const retry = screen.getByRole("button", { name: "다시 시도" });
+    wire.docs.failing.delete("documents.claim");
+    if (method === "button") await userEvent.click(retry);
+    else
+      await act(async () => {
+        fireEvent.keyDown(editor(), { key: "s", code: "KeyS", ctrlKey: true });
+        await useDocuments.getState().settled();
+      });
+    await waitFor(() => expect(editor()).toHaveAttribute("aria-readonly", "false"));
+    expect(wire.docs.count("documents.claim")).toBe(3);
+    expect(EditorView.findFromDOM(editor())).toBe(view);
+    expect(view.state.selection.main).toMatchObject({ anchor: 3, head: 7 });
+    expect(wire.docs.files.get(keyId(a))?.text).toBe("edited alpha body");
+    fireEvent.keyDown(editor(), { key: "z", code: "KeyZ", ctrlKey: true });
+    await act(async () => {
+      fireEvent.keyDown(editor(), { key: "s", code: "KeyS", ctrlKey: true });
+      await useDocuments.getState().settled();
+    });
+    expect(wire.docs.files.get(keyId(a))?.text).toBe("alpha body");
+    expect(wire.docs.count("documents.take")).toBe(0);
+  },
+);
+
+function pastePhoto() {
+  const image = new File(["fixture"], "f.png", { type: "image/png" });
+  fireEvent.paste(editor(), { clipboardData: { files: [image], getData: () => "", types: ["Files"] } });
+}
+
+test.each(["creating", "failed", "retried", "other", "replaced"])(
+  "late image reply after %s cannot edit a different or locked note",
+  async (stage) => {
+    let finish!: () => void;
+    const attached = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    wire.handlers["notes.attach"] = async () => {
+      await attached;
+      return { path: "assets/f.png", markdown: "![f](assets/f.png)" };
+    };
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: "Alpha" }));
+    await waitFor(() => expect(editor()).toHaveTextContent("alpha body"));
+    const view = EditorView.findFromDOM(editor())!;
+    act(() => view.dispatch({ selection: { anchor: 1, head: 4 } }));
+    pastePhoto();
+    await waitFor(() => expect(wire.requests("notes.attach")).toHaveLength(1));
+    const docs = useDocuments.getState();
+    let rejectNative: (() => void) | undefined;
+    if (stage === "other") {
+      await userEvent.click(screen.getByRole("button", { name: "Beta" }));
+      await waitFor(() => expect(editor()).toHaveTextContent("beta body"));
+    } else if (stage === "replaced") {
+      await act(async () => {
+        await docs.closeSafely(a);
+        docs.open(a, { kind: "note" });
+        await docs.settled();
+      });
+    } else {
+      const native = nativeOpen(async () => {
+        if (stage === "creating")
+          return new Promise<string>((_, reject) => {
+            rejectNative = () => reject(new Error("blocked"));
+          });
+        wire.docs.failing.set("documents.claim", "internal");
+        throw new Error("blocked");
+      });
+      await userEvent.click(screen.getByRole("button", { name: "새 창으로 열기" }));
+      await waitFor(() => expect(native).toHaveBeenCalled());
+      if (stage === "retried") {
+        wire.docs.failing.delete("documents.claim");
+        await userEvent.click(await screen.findByRole("button", { name: "다시 시도" }));
+        await waitFor(() => expect(editor()).toHaveAttribute("aria-readonly", "false"));
+      } else expect(editor()).toHaveAttribute("aria-readonly", "true");
+    }
+    const previous = useToasts.getState().items.at(-1)?.id ?? 0;
+    await act(async () => finish());
+    const inserted = view.state.doc.toString();
+    const notice = useToasts.getState().items.find((item) => item.id > previous);
+    if (rejectNative)
+      await act(async () => {
+        rejectNative?.();
+        await docs.settled();
+      });
+    const active = stage === "other" ? b : a;
+    expect(inserted).toBe(wire.docs.files.get(keyId(active))?.text);
+    expect(inserted).toBe(docs.find(active)?.text);
+    expect(notice?.title).toMatch(/저장.*링크를 넣지 않았습니다/);
+    if (stage === "retried") {
+      // A new paste belongs to the restored lease and should save normally.
+      pastePhoto();
+      await waitFor(() => expect(docs.find(a)?.text).toContain("![f](assets/f.png)"));
+      await act(async () => {
+        fireEvent.keyDown(editor(), { key: "s", code: "KeyS", ctrlKey: true });
+        await docs.settled();
+      });
+      expect(wire.requests("notes.attach")).toHaveLength(2);
+      expect(wire.docs.files.get(keyId(a))?.text).toBe(view.state.doc.toString());
+    }
+  },
+);
+
+test.each(["immediate", "delayed", "success"])(
+  "a disconnected release waits for the %s reconnect claim",
+  async (stage) => {
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: "Alpha" }));
+    await waitFor(() => expect(editor()).toHaveTextContent("alpha body"));
+    const native = nativeOpen(async () => "popout-note-612e6d64");
+    const call = wire.docs.call.bind(wire.docs);
+    let resume!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    vi.spyOn(wire.docs, "call").mockImplementation(async (method, params) => {
+      const reply = await call(method, params);
+      if (method === "documents.release") await blocked;
+      return reply;
+    });
+    const docs = useDocuments.getState();
+    await userEvent.click(screen.getByRole("button", { name: "새 창으로 열기" }));
+    await waitFor(() => expect(wire.docs.count("documents.release")).toBe(1));
+    const reconnect = () => {
+      if (stage !== "success") wire.docs.failing.set("documents.claim", "internal");
+      wire.docs.reconnect();
+      wire.connect();
+    };
+    await act(async () => {
+      wire.close();
+      wire.docs.disconnect();
+      resume();
+      if (stage === "immediate") reconnect();
+      await docs.settled();
+    });
+    if (stage !== "immediate") await act(async () => reconnect());
+    await waitFor(() => expect(wire.docs.count("documents.claim")).toBe(2));
+    await act(() => docs.settled());
+    expect(wire.client.state).toBe("ready");
+    expect(native).not.toHaveBeenCalled();
+    if (stage === "success") {
+      expect(wire.docs.leases.has(docs.find(a)!.leaseId!)).toBe(true);
+      expect(editor()).toHaveAttribute("aria-readonly", "false");
+      return;
+    }
+    expect(docs.find(a)?.leaseId).toBeUndefined();
+    expect(editor()).toHaveAttribute("aria-readonly", "true");
+    expect(screen.getByRole("status", { name: "저장 상태" })).toHaveTextContent("편집권 확인 실패");
+    wire.docs.failing.delete("documents.claim");
+    await act(async () => {
+      fireEvent.keyDown(editor(), { key: "s", code: "KeyS", ctrlKey: true });
+      await docs.settled();
+    });
+    expect(wire.docs.count("documents.claim")).toBe(3);
+    expect(wire.docs.leases.has(docs.find(a)!.leaseId!)).toBe(true);
+    expect(editor()).toHaveAttribute("aria-readonly", "false");
+  },
+);
