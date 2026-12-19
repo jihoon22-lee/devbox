@@ -69,10 +69,12 @@ test("offline_draft_that_differs_from_disk_is_a_recovery_candidate", () => {
 });
 
 test("tombstone_suppresses_an_older_server_journal_and_reissues_the_drop", () => {
-  const journal = { seq: 4, baseRev: d1, text: "dropped", deferred: false };
-  const step = opened({ journal }, note, { kind: "tombstone", dropUpto: 4 });
+  const journal = { seq: 4, baseRev: d1, text: "dropped", deferred: false, origin: "confirmed" };
+  const step = opened({ journal }, note, { kind: "tombstone", dropUpto: 4, origin: journal.origin });
   expect(step.doc.state).toBe("Clean");
-  expect(drops(step.effects)).toEqual([{ type: "journalDrop", key, uptoSeq: 4, leaseId: "L1" }]);
+  expect(drops(step.effects)).toEqual([
+    { type: "journalDrop", key, uptoSeq: 4, leaseId: "L1", origin: journal.origin },
+  ]);
   const edited = run(step.doc, { type: "edit", text: "ab" }, { type: "journalTick" });
   expect(edited.effects).toContainEqual(expect.objectContaining({ type: "journal", seq: 5 }));
 });

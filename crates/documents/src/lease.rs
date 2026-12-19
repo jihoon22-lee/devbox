@@ -18,6 +18,7 @@ pub type OnDrop = Arc<dyn Fn(&DocKey, &str, bool) + Send + Sync>;
 struct Lease {
     key: DocKey,
     window: String,
+    journal_origin: String,
     kind: DocKind,
     eol: Eol,
     bom: bool,
@@ -30,6 +31,7 @@ struct Lease {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeaseView {
     pub id: String,
+    pub journal_origin: String,
     pub key: DocKey,
     pub kind: DocKind,
     pub eol: Eol,
@@ -67,6 +69,7 @@ pub struct Leases {
 fn view(id: &str, l: &Lease) -> LeaseView {
     LeaseView {
         id: id.into(),
+        journal_origin: l.journal_origin.clone(),
         key: l.key.clone(),
         kind: l.kind,
         eol: l.eol,
@@ -168,6 +171,8 @@ impl Leases {
         let lease = Lease {
             key: key.clone(),
             window: window.into(),
+            // Durable journal provenance is public to later holders. Never persist the bearer id.
+            journal_origin: uuid::Uuid::new_v4().simple().to_string(),
             kind: format.kind,
             eol: format.eol,
             bom: format.bom,

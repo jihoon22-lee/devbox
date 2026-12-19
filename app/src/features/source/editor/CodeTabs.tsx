@@ -16,9 +16,12 @@ export async function closeCodeTab(key: DocKey) {
   const doc = useDocuments.getState().find(key);
   const choices =
     doc && needsCloseChoice(doc) ? await chooseDocumentClose([doc], new AbortController().signal) : undefined;
-  if (doc && needsCloseChoice(doc) && !choices) return;
-  if (!(await useSource.getState().close(key, doc ? choices?.[doc.id] : undefined)))
-    useToasts.getState().push({ tone: "warn", title: "파일을 닫지 못했습니다. 저장 상태를 확인하세요." });
+  if (doc && needsCloseChoice(doc) && !choices) return false;
+  if (await useSource.getState().close(key, doc ? choices?.[doc.id] : undefined, doc)) return true;
+  useToasts
+    .getState()
+    .push({ tone: "warn", title: "파일을 닫지 못했습니다. 편집 내용과 복구본을 확인한 뒤 다시 선택하세요." });
+  return false;
 }
 export function CodeTabs({ root }: { root: string }) {
   const layout = useSource((s) => projectTabs(s, root));

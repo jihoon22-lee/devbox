@@ -3,7 +3,7 @@ import type { DiskRev, DocKey, Methods, ReadOnly, Topics } from "../../rpc/gen/r
 import { keyId } from "./offlineJournal";
 import type { DocumentsClient } from "./store";
 
-type Journal = { seq: number; baseRev: DiskRev | null; text: string };
+type Journal = { origin?: string; seq: number; baseRev: DiskRev | null; text: string };
 /** The union of every documents request field this fake reads. */
 type Params = {
   key: DocKey;
@@ -15,6 +15,8 @@ type Params = {
   text: string;
   seq: number;
   uptoSeq: number;
+  origin?: string;
+  pendingOrigin?: string;
 };
 type Call = { method: string; params: Record<string, unknown> };
 type Sub = { topic: string; onEvent: (rev: string, payload: unknown) => void; onResync: () => void };
@@ -36,13 +38,14 @@ export class FakeDocumentsDaemon implements DocumentsClient {
   files = new Map<string, { rev: DiskRev; text: string }>();
   journals = new Map<string, Journal>();
   readOnlyFiles = new Map<string, ReadOnly>();
-  leases = new Map<string, { key: DocKey; window: string; floor: number }>();
+  leases = new Map<string, { key: DocKey; window: string; floor: number; origin: string }>();
   calls: Call[] = [];
   /** Methods that fail with this code while set (for example `documents.journal_drop`). */
   failing = new Map<string, string>();
   private subs = new Set<Sub>();
   private states = new Set<(s: ClientState) => void>();
   private nextLease = 1;
+  private nextLegacy = 1;
   private rev = 1;
 
   write(key: DocKey, text: string): DiskRev {
@@ -156,18 +159,21 @@ export class FakeDocumentsDaemon implements DocumentsClient {
             journal: null,
           };
         if (holder) this.leases.delete(holder[0]);
+        const journalOrigin = `writer-${this.nextLease}`;
         const leaseId = `L${this.nextLease++}`;
-        this.leases.set(leaseId, { key, window: p.windowId, floor: 0 });
+        this.leases.set(leaseId, { key, window: p.windowId, floor: 0, origin: journalOrigin });
         const j = this.journals.get(keyId(key));
+        if (j && !j.origin) j.origin = `legacy-${this.nextLegacy++}`;
         return {
           key,
           leaseId,
+          journalOrigin,
           rev: file?.rev ?? null,
           text: file?.text ?? "",
           eol: "lf",
           bom: false,
           readOnly: null,
-          journal: j ? { seq: j.seq, baseRev: j.baseRev, text: j.text, deferred: false } : null,
+          journal: j ? { ...j, deferred: false } : null,
         };
       }
       case "documents.save": {
@@ -190,7 +196,7 @@ export class FakeDocumentsDaemon implements DocumentsClient {
         const { key } = lease;
         const j = this.journals.get(keyId(key));
         if ((j && p.seq <= j.seq) || p.seq <= lease.floor) throw new RpcError("documents.stale_journal");
-        this.journals.set(keyId(key), { seq: p.seq, baseRev: p.baseRev, text: p.text });
+        this.journals.set(keyId(key), { origin: lease.origin, seq: p.seq, baseRev: p.baseRev, text: p.text });
         return { rev: `${this.rev}` };
       }
       case "documents.journal_drop": {
@@ -199,7 +205,13 @@ export class FakeDocumentsDaemon implements DocumentsClient {
         if (holder && holder[0] !== p.leaseId) throw new RpcError("documents.lease_lost", { reason: "taken" });
         if (holder) holder[1].floor = Math.max(holder[1].floor, p.uptoSeq);
         const j = this.journals.get(id);
-        if (j && j.seq <= p.uptoSeq) this.journals.delete(id);
+        if (
+          j &&
+          j.seq <= p.uptoSeq &&
+          j.origin &&
+          (j.origin === p.origin || j.origin === p.pendingOrigin || (holder && j.origin === holder[1].origin))
+        )
+          this.journals.delete(id);
         return { rev: `${this.rev}` };
       }
       case "documents.journal_read": {

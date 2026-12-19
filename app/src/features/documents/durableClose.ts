@@ -1,19 +1,26 @@
+import { dropOrigins, journalBase } from "./drafts";
 import { journalWriter, sameEntry } from "./journalWriter";
 import type { Doc } from "./machine";
 import { entrySeq, type OfflineJournal } from "./offlineJournal";
 import type { DocumentsClient } from "./store";
 
 /** Closing needs an acknowledged durable write, unlike best-effort background journaling. */
-export function durableClose(client: DocumentsClient, journal: OfflineJournal, writer = journalWriter(journal)) {
+export function durableClose(
+  client: DocumentsClient,
+  journal: OfflineJournal,
+  writer = journalWriter(journal),
+  submitted?: (doc: Doc) => void,
+) {
   return {
     async keep(doc: Doc): Promise<boolean> {
       // Once another window owns the lease, neither shared journal is ours to replace.
       if (doc.state === "Recovering" || doc.state === "ReadOnly") return false;
-      const draft = { kind: "draft", seq: doc.editSeq, baseRev: doc.diskRev, text: doc.text } as const;
+      const draft = { kind: "draft", seq: doc.editSeq, baseRev: journalBase(doc), text: doc.text } as const;
       if (client.state === "ready") {
         if (!doc.leaseId) return false;
         try {
-          // Online writes use the daemon's lease CAS, never an unconditional shared IndexedDB put.
+          // Record the attempt even if the write lands but the reply never arrives.
+          submitted?.(doc);
           await client
             .call("documents.journal", {
               leaseId: doc.leaseId,
@@ -52,13 +59,14 @@ export function durableClose(client: DocumentsClient, journal: OfflineJournal, w
       try {
         // After a take, both shared journals belong to the new owner. Only forget this buffer.
         if (doc.state === "ReadOnly" && !doc.leaseId) return true;
-        const tombstone = { kind: "tombstone", dropUpto: uptoSeq } as const;
+        const tombstone = { kind: "tombstone", dropUpto: uptoSeq, ...dropOrigins(doc) } as const;
         if (!(await writer.put(doc.key, tombstone, (current) => !current || entrySeq(current) <= uptoSeq)))
           return false;
         if (!sameEntry(await journal.get(doc.key), tombstone)) return false;
         await client.call("documents.journal_drop", {
           key: doc.key,
           uptoSeq,
+          ...dropOrigins(doc),
           ...(doc.leaseId ? { leaseId: doc.leaseId } : {}),
         });
         await writer.drop(doc.key, tombstone);

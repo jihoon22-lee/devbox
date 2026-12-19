@@ -2,7 +2,7 @@ mod support;
 use devbox_protocol::stream::STREAM_WINDOW;
 use devbox_protocol::system::{Ping, PingParams};
 use std::time::Duration;
-use support::{TestDaemon, bounded};
+use support::{TestDaemon, bounded, read_credit};
 
 #[tokio::test]
 async fn stalled_stream_preserves_ping_and_resumes_on_small_credit() {
@@ -12,8 +12,7 @@ async fn stalled_stream_preserves_ping_and_resumes_on_small_credit() {
         bounded(client.open_stream("debug.echo", serde_json::json!({"bytes": 4 * 1024 * 1024})))
             .await
             .expect("fixture operation succeeds");
-    let initial = stream.read_available(Duration::from_millis(150)).await;
-    assert_eq!(initial.len(), STREAM_WINDOW as usize);
+    read_credit(&stream, STREAM_WINDOW).await;
     bounded(client.call::<Ping>(&PingParams {}))
         .await
         .expect("fixture operation succeeds");
@@ -21,13 +20,7 @@ async fn stalled_stream_preserves_ping_and_resumes_on_small_credit() {
         .credit(1024)
         .await
         .expect("fixture operation succeeds");
-    assert_eq!(
-        stream
-            .read_available(Duration::from_millis(150))
-            .await
-            .len(),
-        1024
-    );
+    read_credit(&stream, 1024).await;
     client
         .close_channel()
         .await
@@ -72,13 +65,7 @@ async fn closing_and_dropping_stalled_streams_preserve_sibling_stream_and_rpc() 
         ))
         .await
         .expect("open stalled stream");
-        assert_eq!(
-            stalled
-                .read_available(Duration::from_millis(100))
-                .await
-                .len(),
-            STREAM_WINDOW as usize
-        );
+        read_credit(&stalled, STREAM_WINDOW).await;
         if explicitly_close {
             stalled.close().await.expect("close only stream");
             assert!(stalled.wait_end(Duration::from_secs(1)).await);
@@ -211,13 +198,7 @@ async fn dropping_client_stream_releases_credit_stalled_server_producer() {
         )
         .await
         .expect("stream");
-    assert_eq!(
-        stream
-            .read_available(Duration::from_millis(100))
-            .await
-            .len(),
-        STREAM_WINDOW as usize
-    );
+    read_credit(&stream, STREAM_WINDOW).await;
     drop(stream);
     let _ = tokio::time::timeout(Duration::from_millis(100), input_received).await;
     let released = tokio::time::timeout(Duration::from_millis(100), closed.cancelled())

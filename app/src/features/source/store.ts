@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { DocKey } from "../../rpc/gen/rpc";
 import { movedKey } from "../documents/effects";
-import type { CloseChoice } from "../documents/machine";
+import type { CloseChoice, Doc } from "../documents/machine";
 import { keyId } from "../documents/offlineJournal";
 import { needsCloseChoice, useDocuments } from "../documents/store";
 import { useWorkspace } from "../projects/workspace";
@@ -20,7 +20,7 @@ interface SourceState {
   resume(root: string): void;
   send(event: SourceEvent): void;
   open(key: DocKey, options?: { pinned?: boolean; location?: CodeLocation }): Promise<void>;
-  close(key: DocKey, choice?: CloseChoice): Promise<boolean>;
+  close(key: DocKey, choice?: CloseChoice, shown?: Doc): Promise<boolean>;
 }
 export function projectTabs(state: SourceState, root: string): Tabs {
   return state.layouts.get(root) ?? blank;
@@ -199,8 +199,8 @@ export const useSource = create<SourceState>((set, get) => ({
     opening = next.catch(() => {});
     return next;
   },
-  async close(key, choice) {
-    if (!(await useDocuments.getState().closeSafely(key, choice))) return false;
+  async close(key, choice, shown) {
+    if (!(await useDocuments.getState().closeSafely(key, choice, shown))) return false;
     get().send({ type: "closed", key });
     return true;
   },
