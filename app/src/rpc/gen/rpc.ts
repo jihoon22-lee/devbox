@@ -476,6 +476,8 @@ export type OpenLsp = { projectId: string, language: Language, };
 export type OpenSourceEditor = { key: DocKey, editor: SourceEditor, };
 export type Pair = { name: string, value: string, };
 export type Part = { "kind": "text", name: string, value: string, contentType: string | null, } | { "kind": "file", name: string, path: string, fileName: string | null, contentType: string | null, };
+export type PendingScheduleNotices = { items: Array<Notification>, };
+export type PendingScheduleNoticesQuery = Record<symbol, never>;
 export type PingParams = Record<symbol, never>;
 export type Pong = { daemonId: string, version: string, uptimeMs: number, };
 export type PortInfo = { port: number, proto: string, addr: string, pid: number | null, process: string | null, startTimeMs: number | null, runId: string | null, containerId: string | null, projectId: string | null, };
@@ -1029,6 +1031,7 @@ export interface Methods {
   "runtime.exited": { kind: "mutation"; confirm: "always"; params: Exited; result: Done; error: RuntimeError };
   "runtime.get": { kind: "query"; confirm: "none"; params: RunId; result: RunDetail; error: RuntimeError };
   "runtime.list": { kind: "query"; confirm: "none"; params: ListRuns; result: DefinitionList; error: RuntimeError };
+  "runtime.pending_schedule_notices": { kind: "query"; confirm: "none"; params: PendingScheduleNoticesQuery; result: PendingScheduleNotices; error: RuntimeError };
   "runtime.restart": { kind: "mutation"; confirm: "none"; params: RunId; result: Run; error: RuntimeError };
   "runtime.runs": { kind: "query"; confirm: "none"; params: RunsQuery; result: RunsResult; error: RuntimeError };
   "runtime.schedules": { kind: "query"; confirm: "none"; params: SchedulesQuery; result: SchedulesResult; error: RuntimeError };
@@ -1247,6 +1250,7 @@ export const METHOD_INFO = {
   "runtime.exited": { kind: "mutation", confirm: "always" },
   "runtime.get": { kind: "query", confirm: "none" },
   "runtime.list": { kind: "query", confirm: "none" },
+  "runtime.pending_schedule_notices": { kind: "query", confirm: "none" },
   "runtime.restart": { kind: "mutation", confirm: "none" },
   "runtime.runs": { kind: "query", confirm: "none" },
   "runtime.schedules": { kind: "query", confirm: "none" },
