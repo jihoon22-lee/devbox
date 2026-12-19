@@ -280,3 +280,171 @@ test.each(["method_not_found", "internal", null])(
     }
   },
 );
+
+function evictRuns() {
+  store().pushBatch(
+    Array.from({ length: NOTICE_LIMIT }, (_, i) => ({
+      key: `other:${i}`,
+      kind: "error",
+      title: "오류",
+      body: "",
+    })),
+  );
+  store().markAllRead();
+  expect(store().items.every((item) => item.kind === "error")).toBe(true);
+}
+const approvals = (count: number) => Array.from({ length: count }, (_, i) => pending(`schedule-p-job${i}-1000`));
+
+test.each([100, 101, 200, 2048])(
+  "keeps %i unresolved approvals across eviction, restarts and a single new episode",
+  async (n) => {
+    const batch = approvals(n);
+    const first = await mount();
+    await first.wire.snapshot(...batch);
+    expect(announced()).toEqual(batch.map((item) => item.id));
+    expect(store().items).toHaveLength(NOTICE_LIMIT);
+    expect(store().unread).toBe(NOTICE_LIMIT);
+    store().markAllRead();
+    act(() => first.wire.emit(pending("unrelated")));
+    evictRuns();
+    first.unmount();
+    vi.clearAllMocks();
+
+    for (const change of [false, true, false]) {
+      await useNotifications.persist.rehydrate();
+      const { wire, unmount } = await mount();
+      const next = pending("schedule-p-job0-2000");
+      if (change) batch[0] = next;
+      await wire.snapshot(...batch);
+      expect(announced()).toEqual(change ? [next.id] : []);
+      expect(store().unread).toBe(change ? 1 : 0);
+      const saved = JSON.parse(localStorage.getItem("devbox.notifications")!).state;
+      expect(saved.pendingScheduleIds).toEqual(batch.map((item) => item.id));
+      evictRuns();
+      unmount();
+      vi.clearAllMocks();
+    }
+  },
+);
+
+test("a snapshot keeps newer live deliveries, drops resolved IDs and cannot undo clear in this session", async () => {
+  const batch = approvals(200);
+  const { wire, unmount } = await mount();
+  const latest = pending("during-query");
+  act(() => wire.emit(latest));
+  await wire.snapshot(...batch);
+  const saved = () => JSON.parse(localStorage.getItem("devbox.notifications")!).state.pendingScheduleIds;
+  expect(saved()).toContain(latest.id);
+  evictRuns();
+  expect(localStorage.getItem("devbox.notifications")).not.toContain("검사");
+  await act(async () => wire.resync());
+  await wire.snapshot(latest);
+  expect(saved()).toEqual([latest.id]);
+  store().clear();
+  await act(async () => wire.resync());
+  await wire.snapshot(latest);
+  expect(saved()).toEqual([]);
+  expect(announced()).toHaveLength(201);
+  unmount();
+  await useNotifications.persist.rehydrate();
+  const fresh = await mount();
+  await fresh.wire.snapshot(latest);
+  expect(announced().slice(201)).toEqual([latest.id]);
+});
+
+test("live approvals survive restart before the first snapshot returns", async () => {
+  const batch = approvals(200);
+  const first = await mount();
+  act(() => {
+    for (const event of batch) first.wire.emit(event);
+  });
+  expect(announced()).toEqual(batch.map((event) => event.id));
+  evictRuns();
+  first.unmount();
+  await useNotifications.persist.rehydrate();
+  const { wire } = await mount();
+  await wire.snapshot(...batch);
+  expect(announced()).toHaveLength(batch.length);
+  expect(store().unread).toBe(0);
+});
+
+test("a superseded or failed response cannot discard pending approval IDs", async () => {
+  const batch = approvals(200);
+  const { wire } = await mount();
+  await wire.snapshot(...batch);
+  evictRuns();
+  await act(async () => wire.resync());
+  await act(async () => wire.resync());
+  await wire.snapshot();
+  await act(async () => wire.fail(method));
+  expect(JSON.parse(localStorage.getItem("devbox.notifications")!).state.pendingScheduleIds).toEqual(
+    batch.map((item) => item.id),
+  );
+});
+
+test("a clear during refresh keeps old approvals dismissed for this session only", async () => {
+  const batch = approvals(200);
+  const first = await mount();
+  await first.wire.snapshot(...batch);
+  evictRuns();
+  first.unmount();
+  vi.clearAllMocks();
+  await useNotifications.persist.rehydrate();
+  const { wire, unmount } = await mount();
+  store().clear();
+  const next = pending("schedule-p-job201-2000");
+  await wire.snapshot(...batch, next);
+  expect(announced()).toEqual([next.id]);
+  expect(store().pendingScheduleIds).toEqual([next.id]);
+  unmount();
+  await useNotifications.persist.rehydrate();
+  const fresh = await mount();
+  await fresh.wire.snapshot(...batch, next);
+  expect(announced().slice(1)).toEqual(batch.map((item) => item.id));
+});
+
+test.each(["temporarily missing", "new after a full list"])(
+  "restores all seen approvals when they return in a current snapshot (%s)",
+  async (scenario) => {
+    const { wire, unmount } = await mount();
+    const active = approvals(101);
+    if (scenario === "temporarily missing") {
+      await wire.snapshot(...active);
+      await act(async () => wire.resync());
+      await wire.snapshot();
+      expect(store().pendingScheduleIds).toEqual([]);
+      await act(async () => wire.resync());
+    } else {
+      await wire.snapshot(...Array.from({ length: 2048 }, (_, i) => pending(`schedule-p-job${i}-500`)));
+      vi.clearAllMocks();
+      await act(async () => wire.resync());
+      act(() => {
+        for (const item of active) wire.emit(item);
+      });
+    }
+    await wire.snapshot(...active);
+    expect(announced()).toEqual(active.map(({ id }) => id));
+    evictRuns();
+    unmount();
+    await useNotifications.persist.rehydrate();
+    const next = await mount();
+    await next.wire.snapshot(...active);
+    expect(announced().slice(active.length)).toEqual([]);
+    expect(store().pendingScheduleIds).toEqual(active.map(({ id }) => id));
+  },
+);
+
+test("a one-ID overflow stays in recent receipts without growing the pending list", async () => {
+  const active = approvals(2049);
+  const first = await mount();
+  await first.wire.snapshot(...active);
+  expect(announced()).toHaveLength(active.length);
+  expect(store().pendingScheduleIds).toHaveLength(2048);
+  expect(store().scheduleReceipts).toHaveLength(NOTICE_LIMIT);
+  evictRuns();
+  first.unmount();
+  await useNotifications.persist.rehydrate();
+  const next = await mount();
+  await next.wire.snapshot(...active);
+  expect(announced().slice(active.length)).toEqual([]);
+});

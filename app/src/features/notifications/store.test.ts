@@ -214,3 +214,159 @@ test("a second window sees schedule receipts when only the receipts changed", ()
   ).toBe(false);
   expect(useNotifications.getState().items).toHaveLength(0);
 });
+
+const pendingHistory = () => JSON.parse(localStorage.getItem("devbox.notifications")!).state.pendingScheduleIds;
+const scheduleApproval = (id: string) => ({
+  key: `run:${id}`,
+  id,
+  kind: "run" as const,
+  title: "예약 실행 승인 필요",
+  body: "확인 필요",
+  scheduleApproval: true,
+});
+
+test("pending approval IDs are validated and bounded separately from recent receipts", async () => {
+  const ids = Array.from({ length: 2049 }, (_, i) => `schedule-p-job${i}-1000`);
+  const pendingScheduleIds = ["", 7, "\0", "a".repeat(257), { command: "do not keep" }, ids[0], ...ids];
+  localStorage.setItem(
+    "devbox.notifications",
+    JSON.stringify({ state: { items: [], receipts: [], pendingScheduleIds }, version: 0 }),
+  );
+  await useNotifications.persist.rehydrate();
+  const store = useNotifications.getState();
+  store.markAllRead();
+  expect(pendingHistory()).toEqual(ids.slice(0, 2048));
+  expect(store.pushOnce(scheduleApproval(ids[0]!))).toBe(false);
+  expect(store.pushOnce(scheduleApproval(ids.at(-1)!))).toBe(true);
+  expect(pendingHistory()).toEqual(ids.slice(0, 2048));
+  store.clear();
+  expect(pendingHistory()).toEqual([]);
+});
+
+test("a pending-only storage event and stale popout mutations keep the newest IDs", () => {
+  const item = scheduleApproval("from-main");
+  const remote = JSON.stringify({ state: { items: [], receipts: [], pendingScheduleIds: [item.id] }, version: 0 });
+  localStorage.setItem("devbox.notifications", remote);
+  const store = useNotifications.getState();
+  store.snoozeIdle(500);
+  expect(pendingHistory()).toEqual([item.id]);
+  store.clearIdleSnooze();
+  store.clear();
+  localStorage.setItem("devbox.notifications", remote);
+  window.dispatchEvent(new StorageEvent("storage", { key: "devbox.notifications", storageArea: localStorage }));
+  expect(useNotifications.getState()).toMatchObject({ pendingScheduleIds: [item.id] });
+  store.push({ key: "error", kind: "error", title: "오류", body: "" });
+  expect(store.pushOnce(item)).toBe(false);
+  expect(pendingHistory()).toEqual([item.id]);
+});
+
+test("denied writes keep pending IDs in memory during rehydration, then retry on a later write", async () => {
+  const store = useNotifications.getState();
+  const denied = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("quota");
+  });
+  const approvals = Array.from({ length: 200 }, (_, i) => scheduleApproval(`schedule-p-job${i}-1000`));
+  store.pushOnceBatch(approvals);
+  await useNotifications.persist.rehydrate();
+  expect(store.pushOnceBatch(approvals)).toEqual([]);
+  denied.mockRestore();
+  store.markAllRead();
+  expect(pendingHistory()).toEqual(approvals.map(({ id }) => id));
+});
+
+test("an unreadable storage event cannot erase memory or write an empty history back", async () => {
+  const item = scheduleApproval("already-delivered");
+  const store = useNotifications.getState();
+  store.pushOnce(item);
+  const write = vi.spyOn(Storage.prototype, "setItem");
+  const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("denied");
+  });
+  window.dispatchEvent(new StorageEvent("storage", { key: "devbox.notifications", storageArea: localStorage }));
+  await useNotifications.persist.rehydrate();
+  expect(write).not.toHaveBeenCalled();
+  expect(useNotifications.getState().pendingScheduleIds).toEqual([item.id]);
+  read.mockRestore();
+  expect(pendingHistory()).toEqual([item.id]);
+});
+
+test("a current snapshot can retire only IDs known when its read started", () => {
+  const store = useNotifications.getState();
+  const old = scheduleApproval("resolved");
+  const main = scheduleApproval("main");
+  const other = scheduleApproval("other");
+  store.pushOnce(old);
+  const atStart = new Set(useNotifications.getState().pendingScheduleIds);
+  const updated = { pendingScheduleIds: [old.id, other.id], items: [], receipts: [], scheduleReceipts: [] };
+  localStorage.setItem("devbox.notifications", JSON.stringify({ state: updated, version: 0 }));
+  expect(store.pushOnceBatch([main], { ids: [main.id], atStart })).toEqual([main]);
+  expect(pendingHistory()).toEqual([main.id, other.id]);
+  store.pushOnceBatch([], { ids: [], atStart: new Set(pendingHistory()) });
+  expect(pendingHistory()).toEqual([]);
+});
+
+function failNextWrite() {
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("quota");
+  });
+}
+
+function setRemoteHistory(state: object) {
+  localStorage.setItem("devbox.notifications", JSON.stringify({ state, version: 0 }));
+  window.dispatchEvent(new StorageEvent("storage", { key: "devbox.notifications", storageArea: localStorage }));
+}
+
+test("a popout recovers an unsaved error without overwriting a main window approval or read mark", () => {
+  const store = useNotifications.getState();
+  const old = scheduleApproval("old");
+  store.pushOnce(old);
+  failNextWrite();
+  store.push({ key: "local", kind: "error", title: "오류", body: "" });
+  const approval = scheduleApproval("main");
+  setRemoteHistory({
+    items: [
+      { ...approval, atMs: Date.now(), read: false },
+      { ...useNotifications.getState().items[1], read: true },
+    ],
+    receipts: [],
+    scheduleReceipts: [approval.id, old.id],
+    pendingScheduleIds: [approval.id],
+  });
+  store.push({ key: "second", kind: "error", title: "오류", body: "" });
+  const saved = useNotifications.getState();
+  expect(pendingHistory()).toEqual([approval.id]);
+  expect(saved.items.find((item) => item.key === old.key)?.read).toBe(true);
+  expect(saved.items.map((item) => item.key)).toEqual(expect.arrayContaining(["local", "second", approval.key]));
+  expect(store.pushOnce(approval)).toBe(false);
+});
+
+test("another window clearing all notifications wins over stale unsaved history", () => {
+  const store = useNotifications.getState();
+  const old = scheduleApproval("before-clear");
+  store.pushOnce(old);
+  failNextWrite();
+  store.push({ key: "local", kind: "error", title: "오류", body: "" });
+  const before = JSON.parse(localStorage.getItem("devbox.notifications")!).state;
+  setRemoteHistory({
+    items: [],
+    receipts: [],
+    scheduleReceipts: [],
+    pendingScheduleIds: [],
+    clearGeneration: (before.clearGeneration ?? 0) + 1,
+  });
+  store.push({ key: "new", kind: "error", title: "오류", body: "" });
+  expect(pendingHistory()).toEqual([]);
+  expect(useNotifications.getState().items.map((item) => item.key)).toEqual(["new"]);
+});
+
+test("merging a failed write never applies a read mark to a newer occurrence in the same millisecond", () => {
+  vi.spyOn(Date, "now").mockReturnValue(1000);
+  const store = useNotifications.getState();
+  const item = { key: "agent:a", kind: "agent" as const, title: "대기", body: "", attention: { atMs: 900, seq: 1 } };
+  store.push(item);
+  store.markAllRead();
+  failNextWrite();
+  store.push({ ...item, attention: { atMs: 900, seq: 2 } });
+  store.push({ key: "error", kind: "error", title: "오류", body: "" });
+  expect(useNotifications.getState().items[1]).toMatchObject({ attention: { seq: 2 }, read: false });
+});

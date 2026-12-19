@@ -20,6 +20,9 @@ export interface Notice {
 // Only the occurrence ID goes into schedule history. The flag is not persisted.
 export type NoticeInput = Omit<Notice, "atMs" | "read"> & { scheduleApproval?: boolean };
 export const NOTICE_LIMIT = 100;
+// Persist only occurrence IDs for unresolved schedules. At most 512 Ki code units
+// before JSON encoding, independent of the display and recent receipt lists.
+export const PENDING_SCHEDULE_LIMIT = 2048;
 const paths = new Set(["/agents", "/terminal", "/runs", "/source", "/notes", "/tools", "/settings"]);
 export function safeTarget(value: unknown): NoticeTarget | undefined {
   if (!value || typeof value !== "object") return;
@@ -84,21 +87,21 @@ function notices(value: unknown): Notice[] {
   return items;
 }
 const storageKey = "devbox.notifications";
-let unsaved = false;
+// If a write fails, remember only which pending IDs we started from. Another
+// window can still save a delivery, read mark or clear before our next write.
+let pendingBeforeFailure: Set<string> | undefined;
 const storage = createJSONStorage(() => ({
-  getItem: (name: string) => {
-    try {
-      return localStorage.getItem(name);
-    } catch {
-      return null;
-    }
-  },
+  // Zustand treats a failed read as failed hydration. Returning null instead
+  // would make a temporary denial indistinguishable from an explicit clear.
+  getItem: (name: string) => localStorage.getItem(name),
   setItem: (name: string, value: string) => {
     try {
       localStorage.setItem(name, value);
-      unsaved = false;
+      pendingBeforeFailure = undefined;
     } catch {
-      unsaved = true; /* A readable old value must not overwrite newer memory. */
+      const before = readStorage();
+      if (before) pendingBeforeFailure = new Set(before.pendingScheduleIds);
+      else pendingBeforeFailure ??= new Set();
     }
   },
   removeItem: (name: string) => {
@@ -114,15 +117,28 @@ interface NoticeHistory {
   items: Notice[];
   receipts: Receipt[];
   scheduleReceipts: string[];
+  pendingScheduleIds: string[];
+  clearGeneration: number;
+  unread: number;
 }
 
-function scheduleIds(...groups: unknown[]) {
+interface ScheduleSnapshot {
+  ids: string[];
+  atStart: ReadonlySet<string>;
+  seen?: ReadonlyMap<string, number>;
+}
+
+function sameIds(a: string[], b: string[]) {
+  return a.length === b.length && a.every((id, i) => id === b[i]);
+}
+
+function scheduleIds(limit: number, ...groups: unknown[]) {
   const ids = new Set<string>();
   for (const group of groups) {
     if (!Array.isArray(group)) continue;
     for (const id of group) {
       if (typeof id === "string" && id.length <= 256 && id.trim() && !id.includes("\0")) ids.add(id);
-      if (ids.size === NOTICE_LIMIT) return [...ids];
+      if (ids.size === limit) return [...ids];
     }
   }
   return [...ids];
@@ -130,7 +146,13 @@ function scheduleIds(...groups: unknown[]) {
 
 // Other notice kinds can evict a read task before the daemon stops reporting it.
 // Keep only the last task identities, never an extra copy of the notification text.
-function history(items: Notice[], previous: unknown, scheduleReceipts: string[]) {
+function history(
+  items: Notice[],
+  previous: unknown,
+  scheduleReceipts: string[],
+  pendingScheduleIds: string[],
+  clearGeneration: number,
+) {
   const receipts: Receipt[] = [];
   const keys = new Set<string>();
   for (const group of [items, Array.isArray(previous) ? previous : []]) {
@@ -144,11 +166,11 @@ function history(items: Notice[], previous: unknown, scheduleReceipts: string[])
       keys.add(key);
     }
   }
-  return { items, receipts, scheduleReceipts, unread: unread(items) };
+  return { items, receipts, scheduleReceipts, pendingScheduleIds, clearGeneration, unread: unread(items) };
 }
 
-function readHistory(saved: unknown) {
-  const data = saved as { items?: unknown; receipts?: unknown; scheduleReceipts?: unknown } | null;
+function readHistory(saved: unknown, legacyGeneration = 0) {
+  const data = saved as Partial<NoticeHistory> | null;
   const items = notices(data?.items);
   // Older stores recorded only the displayed title to distinguish a trust skip from a failure.
   const approvals =
@@ -158,34 +180,95 @@ function readHistory(saved: unknown) {
         ? [item.id]
         : [],
     );
-  return history(items, data?.receipts, scheduleIds(approvals));
+  const recent = scheduleIds(NOTICE_LIMIT, approvals);
+  const pending = scheduleIds(PENDING_SCHEDULE_LIMIT, data?.pendingScheduleIds ?? recent);
+  const generation = data?.clearGeneration;
+  return history(
+    items,
+    data?.receipts,
+    recent,
+    pending,
+    typeof generation === "number" && Number.isSafeInteger(generation) && generation >= 0
+      ? generation
+      : legacyGeneration,
+  );
+}
+
+function readStorage(legacyGeneration = 0) {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (raw === null) return;
+    const saved: unknown = JSON.parse(raw);
+    return readHistory((saved as { state?: unknown } | null)?.state, legacyGeneration);
+  } catch {
+    return;
+  }
+}
+
+function reconcile(saved: NoticeHistory, local: NoticeHistory) {
+  const before = pendingBeforeFailure;
+  if (!before || saved.clearGeneration > local.clearGeneration) return saved;
+  if (saved.clearGeneration < local.clearGeneration) return local;
+
+  // An ID present before the failure can be retired by either window. For
+  // additions keep both windows' deliveries without restoring resolved ones.
+  const localPending = new Set(local.pendingScheduleIds);
+  const pending = scheduleIds(
+    PENDING_SCHEDULE_LIMIT,
+    saved.pendingScheduleIds.filter((id) => !before.has(id) || localPending.has(id)),
+    local.pendingScheduleIds.filter((id) => !before.has(id)),
+  );
+  const byKey = new Map(local.items.map((item) => [item.key, item]));
+  for (const item of saved.items) {
+    const current = byKey.get(item.key);
+    if (!current || item.atMs > current.atMs) byKey.set(item.key, item);
+    else if (item.atMs === current.atMs) {
+      // Two occurrences can share a delivery millisecond. Prefer a read mark
+      // only for the same occurrence, never for its successor.
+      const a = item.attention,
+        b = current.attention;
+      const order = a?.seq !== undefined && b?.seq !== undefined ? a.seq - b.seq : (a?.atMs ?? 0) - (b?.atMs ?? 0);
+      if (order > 0 || (order === 0 && item.read)) byKey.set(item.key, item);
+    }
+  }
+  const items = notices([...byKey.values()].sort((a, b) => b.atMs - a.atMs));
+  return history(
+    items,
+    [...local.receipts, ...saved.receipts],
+    scheduleIds(NOTICE_LIMIT, local.scheduleReceipts, saved.scheduleReceipts),
+    pending,
+    local.clearGeneration,
+  );
 }
 
 function latest(fallback: NoticeHistory) {
-  if (unsaved) return fallback;
-  try {
-    const raw = localStorage.getItem(storageKey);
-    if (raw === null) return fallback;
-    const saved: unknown = JSON.parse(raw);
-    return readHistory((saved as { state?: unknown } | null)?.state);
-  } catch {
-    return fallback;
-  }
+  const saved = readStorage(fallback.clearGeneration);
+  return saved ? reconcile(saved, fallback) : fallback;
 }
 const unread = (items: Notice[]) => items.filter((item) => !item.read).length;
-function prepend(previous: NoticeHistory, newestFirst: NoticeInput[]) {
+function prepend(previous: NoticeHistory, newestFirst: NoticeInput[], pending?: string[]) {
   const atMs = Date.now();
   const items = notices([...newestFirst.map((notice) => ({ ...notice, atMs, read: false })), ...previous.items]);
   const approvals = newestFirst.flatMap((item) => (item.kind === "run" && item.scheduleApproval ? [item.id] : []));
-  return history(items, previous.receipts, scheduleIds(approvals, previous.scheduleReceipts));
+  // Live delivery can precede the first snapshot. Preserve confirmed pending IDs
+  // first, even if the next live event overflows the separate recent history.
+  return history(
+    items,
+    previous.receipts,
+    scheduleIds(NOTICE_LIMIT, approvals, previous.scheduleReceipts),
+    pending ??
+      (approvals.length
+        ? scheduleIds(PENDING_SCHEDULE_LIMIT, previous.pendingScheduleIds, approvals)
+        : previous.pendingScheduleIds),
+    previous.clearGeneration,
+  );
 }
 interface Store extends NoticeHistory {
-  unread: number;
   idleSnoozeUntilMs: number;
   push: (notice: NoticeInput) => void;
   pushBatch: (newestFirst: NoticeInput[]) => void;
   pushOnce: (notice: NoticeInput) => boolean;
-  pushOnceBatch: <T extends NoticeInput>(newestFirst: T[]) => T[];
+  pushOnceBatch: <T extends NoticeInput>(newestFirst: T[], snapshot?: ScheduleSnapshot) => T[];
   markRead: (key: string) => void;
   markReadIfUnchanged: (key: string, beforeOrAtMs: number) => void;
   markAllRead: () => void;
@@ -196,28 +279,56 @@ interface Store extends NoticeHistory {
 export const useNotifications = create<Store>()(
   persist(
     (set, get) => ({
-      items: [],
-      receipts: [],
-      scheduleReceipts: [],
-      unread: 0,
+      ...readHistory(null),
       idleSnoozeUntilMs: 0,
       push: (notice) => get().pushBatch([notice]),
       pushBatch: (newestFirst) => {
         if (newestFirst.length) set(prepend(latest(get()), newestFirst));
       },
       pushOnce: (notice) => get().pushOnceBatch([notice]).length > 0,
-      pushOnceBatch: (newestFirst) => {
-        if (!newestFirst.length) return [];
+      pushOnceBatch: (newestFirst, snapshot) => {
+        if (!newestFirst.length && !snapshot) return [];
         // Check the whole snapshot against the same persisted list before evicting its tail.
         const previous = latest(get());
         const keys = new Set(previous.items.map((item) => item.key));
         for (const id of previous.scheduleReceipts) keys.add(`run:${id}`);
+        for (const id of previous.pendingScheduleIds) keys.add(`run:${id}`);
         const fresh = newestFirst.filter(({ key }) => {
           if (keys.has(key)) return false;
           keys.add(key);
           return true;
         });
-        if (fresh.length) set(prepend(previous, fresh));
+        // A complete, current response retires missing IDs. Keep deliveries
+        // made while it was in flight, including ones written by another window.
+        // A temporarily missing ID can be known only to this session. Only an
+        // explicit clear since its first delivery prevents restoring it.
+        const active =
+          snapshot &&
+          scheduleIds(
+            PENDING_SCHEDULE_LIMIT + NOTICE_LIMIT,
+            snapshot.ids.filter(
+              (id) => keys.has(`run:${id}`) || snapshot.seen?.get(`run:${id}`) === previous.clearGeneration,
+            ),
+            previous.pendingScheduleIds.filter((id) => !snapshot.atStart.has(id)),
+          );
+        const pending = active?.slice(0, PENDING_SCHEDULE_LIMIT);
+        const next = fresh.length ? prepend(previous, fresh, pending) : { ...previous };
+        if (pending) next.pendingScheduleIds = pending;
+        // At capacity avoid filling both lists with the same IDs. Protect the
+        // overflow in the existing recent ring without increasing either bound.
+        if (active && active.length > PENDING_SCHEDULE_LIMIT)
+          next.scheduleReceipts = scheduleIds(
+            NOTICE_LIMIT,
+            active.slice(PENDING_SCHEDULE_LIMIT),
+            next.scheduleReceipts,
+          );
+        if (
+          fresh.length ||
+          pendingBeforeFailure ||
+          !sameIds(next.pendingScheduleIds, previous.pendingScheduleIds) ||
+          !sameIds(next.scheduleReceipts, previous.scheduleReceipts)
+        )
+          set(next);
         return fresh;
       },
       markRead: (key) => get().markReadIfUnchanged(key, Number.POSITIVE_INFINITY),
@@ -226,22 +337,33 @@ export const useNotifications = create<Store>()(
         const items = previous.items.map((item) =>
           item.key === key && item.atMs <= beforeOrAtMs ? { ...item, read: true } : item,
         );
-        set({ items, receipts: previous.receipts, scheduleReceipts: previous.scheduleReceipts, unread: unread(items) });
+        set({ ...previous, items, unread: unread(items) });
       },
       markAllRead: () => {
         const previous = latest(get());
         const items = previous.items.map((item) => ({ ...item, read: true }));
-        set({ items, receipts: previous.receipts, scheduleReceipts: previous.scheduleReceipts, unread: 0 });
+        set({ ...previous, items, unread: 0 });
       },
-      clear: () => set({ items: [], receipts: [], scheduleReceipts: [], unread: 0 }),
-      snoozeIdle: (durationMs) => set({ idleSnoozeUntilMs: Date.now() + Math.max(0, durationMs) }),
-      clearIdleSnooze: () => set({ idleSnoozeUntilMs: 0 }),
+      clear: () => set(readHistory(null, latest(get()).clearGeneration + 1)),
+      snoozeIdle: (durationMs) => set({ ...latest(get()), idleSnoozeUntilMs: Date.now() + Math.max(0, durationMs) }),
+      clearIdleSnooze: () => set({ ...latest(get()), idleSnoozeUntilMs: 0 }),
     }),
     {
       name: storageKey,
       storage,
-      partialize: ({ items, receipts, scheduleReceipts }) => ({ items, receipts, scheduleReceipts }),
-      merge: (saved, current) => ({ ...current, ...readHistory(saved) }),
+      partialize: ({ items, receipts, scheduleReceipts, pendingScheduleIds, clearGeneration }) => ({
+        items,
+        receipts,
+        scheduleReceipts,
+        pendingScheduleIds,
+        clearGeneration,
+      }),
+      merge: (saved, current) => {
+        const stored = readHistory(saved, current.clearGeneration);
+        const history = reconcile(stored, current);
+        if (pendingBeforeFailure) pendingBeforeFailure = new Set(stored.pendingScheduleIds);
+        return { ...current, ...history };
+      },
     },
   ),
 );
@@ -249,14 +371,8 @@ export const useNotifications = create<Store>()(
 // A popout may retain errors too. Read the latest persisted list before mutations,
 // then refresh other windows on storage events so they do not overwrite stale history.
 window.addEventListener("storage", (event) => {
-  if (unsaved || (event.key !== storageKey && event.key !== null)) return;
+  if (event.key !== storageKey && event.key !== null) return;
   if (event.storageArea && event.storageArea !== localStorage) return;
-  const current = useNotifications.getState();
-  const { items, receipts, scheduleReceipts } = latest({ items: [], receipts: [], scheduleReceipts: [] });
-  if (
-    JSON.stringify(items) !== JSON.stringify(current.items) ||
-    JSON.stringify(receipts) !== JSON.stringify(current.receipts) ||
-    JSON.stringify(scheduleReceipts) !== JSON.stringify(current.scheduleReceipts)
-  )
-    useNotifications.setState({ items, receipts, scheduleReceipts, unread: unread(items) });
+  // Rehydrate without writing the value back over newer work in another window.
+  void useNotifications.persist.rehydrate();
 });

@@ -9,22 +9,28 @@ import { useActivityHealth } from "../activity/useActivityStatus";
 import { useAgentData } from "../agents/AgentData";
 import { STATE_LABEL, toolLabel } from "../agents/model";
 import { nativeAttention, nativeBadge, type RunNavigation } from "./native";
-import { NOTICE_LIMIT, type Notice, type NoticeInput, useNotifications } from "./store";
+import { NOTICE_LIMIT, type Notice, type NoticeInput, PENDING_SCHEDULE_LIMIT, useNotifications } from "./store";
 
 const runReason: Record<NotificationReason, string> = {
   startLimit: "서비스 재시작 한도 초과",
   schedule_failed: "예약 실행 실패",
   schedule_trust_required: "예약 실행 승인 필요",
 };
-// Keep replay identity for the RPC session even after the user clears visible history.
-const seenRunEvents = new WeakMap<RpcClient, Set<string>>();
-function deliverRunEvents(seen: Set<string>, events: Notification[]) {
+// Keep replay identity after clear for up to two full rounds in this RPC session.
+const seenRunEvents = new WeakMap<RpcClient, Map<string, number>>();
+function rememberRun(seen: Map<string, number>, key: string, generation: number) {
+  if (seen.has(key)) return false;
+  seen.set(key, generation);
+  if (seen.size > PENDING_SCHEDULE_LIMIT * 2) seen.delete(seen.keys().next().value!);
+  return true;
+}
+function deliverRunEvents(seen: Map<string, number>, events: Notification[], atStart?: ReadonlySet<string>) {
+  const store = useNotifications.getState();
   const batch = [];
   for (const event of events) {
     // A manual restart or a later approval episode can reuse the run or task ID.
     const key = `run:${event.id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (!rememberRun(seen, key, store.clearGeneration)) continue;
     const target: RunNavigation = {
       to: "/runs",
       search: {
@@ -38,7 +44,8 @@ function deliverRunEvents(seen: Set<string>, events: Notification[]) {
     const scheduleApproval = event.reason === "schedule_trust_required";
     batch.push({ key, id: event.id, kind: "run" as const, title, body, target, scheduleApproval });
   }
-  for (const { id, title, body, target } of useNotifications.getState().pushOnceBatch(batch)) {
+  const snapshot = atStart && { ids: events.map(({ id }) => id), atStart, seen };
+  for (const { id, title, body, target } of store.pushOnceBatch(batch, snapshot)) {
     void nativeAttention({ id, title, body, visible: false, target });
   }
 }
@@ -48,11 +55,12 @@ function useRunNotifications(client: RpcClient) {
   const { refetch } = useRpcQuery("runtime.pending_schedule_notices", {}, { enabled: false });
   useEffect(() => {
     // Hydrated notices can be cleared or evicted before the first response arrives.
-    const seen = seenRunEvents.get(client) ?? new Set<string>();
+    const seen = seenRunEvents.get(client) ?? new Map<string, number>();
     seenRunEvents.set(client, seen);
-    const { items, scheduleReceipts } = useNotifications.getState();
-    for (const item of items) if (item.kind === "run") seen.add(item.key);
-    for (const id of scheduleReceipts) seen.add(`run:${id}`);
+    const { items, scheduleReceipts, pendingScheduleIds, clearGeneration } = useNotifications.getState();
+    for (const item of items) if (item.kind === "run") rememberRun(seen, item.key, clearGeneration);
+    for (const id of scheduleReceipts) rememberRun(seen, `run:${id}`, clearGeneration);
+    for (const id of pendingScheduleIds) rememberRun(seen, `run:${id}`, clearGeneration);
     let disposed = false;
     let fetching = false;
     let queuedFor: number | undefined;
@@ -67,12 +75,14 @@ function useRunNotifications(client: RpcClient) {
       do {
         queuedFor = undefined;
         const connection = client.welcomeCount;
+        const atStart = new Set(useNotifications.getState().pendingScheduleIds);
         const result = await refetch();
         if (disposed || client.state !== "ready") break;
         if (queuedFor === undefined && connection === client.welcomeCount && result.isSuccess) {
           deliverRunEvents(
             seen,
             result.data.items.filter((item) => item.reason === "schedule_trust_required"),
+            atStart,
           );
         }
       } while (queuedFor === client.welcomeCount);
