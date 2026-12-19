@@ -72,12 +72,15 @@ impl Pipe {
     }
 }
 pub(crate) struct ContainerSource {
-    source: LogSource,
     child: Child,
+    output: ContainerOutput,
+}
+
+pub(crate) struct ContainerOutput {
+    source: LogSource,
     pipes: [Pipe; 2],
     heads: [Option<LogLine>; 2],
-    pub done: bool,
-    stopped: bool,
+    closed: CancellationToken,
 }
 impl ContainerSource {
     pub(crate) fn open(
@@ -109,14 +112,40 @@ impl ContainerSource {
         let out = child.stdout.take().expect("piped docker stdout");
         let err = child.stderr.take().expect("piped docker stderr");
         Ok(Self {
-            source: source.clone(),
             child,
-            pipes: [Pipe::new(out, offset), Pipe::new(err, offset)],
-            heads: [None, None],
-            done: false,
-            stopped: false,
+            output: ContainerOutput {
+                source: source.clone(),
+                pipes: [Pipe::new(out, offset), Pipe::new(err, offset)],
+                heads: [None, None],
+                closed: CancellationToken::new(),
+            },
         })
     }
+
+    /// The pipes can still contain records after the process exits. Reap the
+    /// child independently of the reader without dropping either pipe.
+    pub(crate) fn into_live(self) -> (ContainerOutput, impl Future<Output = ()>) {
+        let Self { mut child, output } = self;
+        let closed = output.closed.clone();
+        let reap = async move {
+            tokio::select! {
+                _ = child.wait() => (),
+                _ = closed.cancelled() => stop(&mut child).await,
+            }
+        };
+        (output, reap)
+    }
+}
+
+impl ContainerOutput {
+    pub(crate) fn done(&self) -> bool {
+        self.closed.is_cancelled()
+    }
+
+    pub(crate) fn close(&self) {
+        self.closed.cancel();
+    }
+
     pub(crate) fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<R<Option<LogLine>>> {
         let mut ended = 0;
         for i in 0..2 {
@@ -151,20 +180,21 @@ impl ContainerSource {
             return Poll::Ready(Ok(self.heads[index].take()));
         }
         if ended == 2 {
-            self.done = true;
+            self.close();
             Poll::Ready(Ok(None))
         } else {
             Poll::Pending
         }
     }
-    pub(crate) async fn stop(&mut self) {
-        if std::mem::replace(&mut self.stopped, true) {
-            return;
-        }
-        // Only this docker logs process is ours; no container management commands.
-        let _ = self.child.start_kill();
-        let _ = self.child.wait().await;
-    }
+}
+
+async fn stop(child: &mut Child) {
+    // Only this docker logs process is ours; no container management commands.
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+}
+
+impl ContainerSource {
     pub(crate) async fn snapshot(
         mut self,
         cancel: CancellationToken,
@@ -182,7 +212,7 @@ impl ContainerSource {
             loop {
                 let line = tokio::select! {
                     _ = cancel.cancelled() => return Err(ObserveError::SourceUnavailable.into()),
-                    line = std::future::poll_fn(|cx| self.poll_next(cx)) => line?,
+                    line = std::future::poll_fn(|cx| self.output.poll_next(cx)) => line?,
                 };
                 let Some(line) = line else {
                     break;
@@ -216,7 +246,7 @@ impl ContainerSource {
             Ok(temp)
         }
         .await;
-        self.stop().await;
+        stop(&mut self.child).await;
         result
     }
 }

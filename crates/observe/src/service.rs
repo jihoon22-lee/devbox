@@ -1,5 +1,5 @@
 use crate::{container::ContainerSource, logs::Filter, sources::FileSource, *};
-use devbox_protocol::{Ctx, Internal, StreamOpened};
+use devbox_protocol::{Ctx, Internal, StreamOpened, frame::MAX_STREAM_CHUNK, stream::StreamTx};
 use notify::{RecursiveMode, Watcher};
 use std::{
     path::PathBuf,
@@ -8,6 +8,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     task::Poll,
+    time::{Duration, Instant},
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -90,67 +91,99 @@ impl ObserveService {
         // No source is read and no credit is awaited before the RPC returns.
         self.tasks.spawn(async move {
             let mut containers = vec![];
-            let result = async {
-                for (i, source) in p.sources.iter().enumerate() {
-                    if matches!(source, LogSource::Container { .. }) {
-                        containers.push((i, ContainerSource::open(&docker, source, true, matches!(p.from, LogFrom::Tail(_)), match p.from { LogFrom::Offset { offset } => offset, _ => 0 })?));
-                    }
+            let mut reapers = vec![];
+            let (tail, offset) = match p.from {
+                LogFrom::Tail(_) => (true, 0),
+                LogFrom::Offset { offset } => (false, offset),
+            };
+            let started: R<()> = p.sources.iter().enumerate().try_for_each(|(i, source)| {
+                if !matches!(source, LogSource::Container { .. })
+                    || stop.is_cancelled() || closed.is_cancelled()
+                {
+                    return Ok(());
                 }
+                let child = ContainerSource::open(&docker, source, true, tail, offset)?;
+                let (output, reap) = child.into_live();
+                containers.push((i, output));
+                reapers.push(Box::pin(reap));
+                Ok(())
+            });
+            let result = async {
+                started?;
                 let mut heads = vec![None; p.sources.len()];
                 let mut refresh = true;
+                let mut frames = LogFrames::new(&ends.tx);
+                let mut rows = 0;
                 loop {
                     if refresh {
                         for (_, file) in &mut files { file.refresh().await?; }
                         sync_watches(&mut watcher, &mut parents, &files)?;
                         refresh = false;
                     }
-                    for (i, file) in &mut files {
-                        if heads[*i].is_none() {
-                            let before = file.bytes_read;
-                            let next = file.next().await;
-                            read_bytes.fetch_add(file.bytes_read - before, Ordering::Relaxed);
-                            heads[*i] = next?;
+                    let head = frames.next_head(async {
+                        for (i, file) in &mut files {
+                            if heads[*i].is_none() {
+                                let before = file.bytes_read;
+                                let next = file.next().await;
+                                read_bytes.fetch_add(file.bytes_read - before, Ordering::Relaxed);
+                                heads[*i] = next?;
+                            }
                         }
-                    }
-                    // Poll each pipe once to collect the currently available frontier.
-                    std::future::poll_fn(|cx| {
-                        for (i, source) in &mut containers {
-                            if heads[*i].is_none() && !source.done
-                                && let Poll::Ready(line) = source.poll_next(cx) { heads[*i] = line?; }
-                        }
-                        Poll::Ready(Ok::<_, devbox_protocol::Fail<ObserveError>>(()))
+                        // Poll each pipe once to collect the currently available frontier.
+                        std::future::poll_fn(|cx| {
+                            for (i, source) in &mut containers {
+                                if heads[*i].is_none() && !source.done()
+                                    && let Poll::Ready(line) = source.poll_next(cx) { heads[*i] = line?; }
+                            }
+                            Poll::Ready(Ok::<_, devbox_protocol::Fail<ObserveError>>(()))
+                        }).await?;
+                        Ok(crate::logs::oldest_head(&heads))
                     }).await?;
-                    for (_, child) in &mut containers { if child.done { child.stop().await; } }
-                    if let Some(i) = crate::logs::oldest_head(&heads) {
+                    if let Some(i) = head {
                         let line = heads[i].take().expect("selected head");
                         if filter.accepts(&line) {
-                            let mut bytes = serde_json::to_vec(&line).internal("encode log line")?;
-                            bytes.push(b'\n');
-                            ends.tx.write(&bytes).await.map_err(|_| ObserveError::SourceUnavailable)?;
+                            frames.push(&line).await?;
                         }
-                        tokio::task::yield_now().await;
+                        // Keep cancellation responsive even when every row is filtered out.
+                        rows += 1;
+                        if rows == 32 || line.text.len() >= MAX_STREAM_CHUNK {
+                            rows = 0;
+                            tokio::task::yield_now().await;
+                        }
                         continue;
                     }
-                    if files.is_empty() && containers.iter().all(|(_, c)| c.done) { return Ok(()); }
+                    frames.first = true;
+                    if files.is_empty() && containers.iter().all(|(_, c)| c.done()) { return Ok(()); }
                     tokio::select! {
                         _ = events.recv() => refresh = true,
                         result = std::future::poll_fn(|cx| {
                             let mut ready = false;
                             for (i, source) in &mut containers {
-                                if !source.done && let Poll::Ready(line) = source.poll_next(cx) { heads[*i] = line?; ready = true; }
+                                if !source.done() && let Poll::Ready(line) = source.poll_next(cx) { heads[*i] = line?; ready = true; }
                             }
                             if ready { Poll::Ready(Ok::<_, devbox_protocol::Fail<ObserveError>>(())) } else { Poll::Pending }
                         }) => result?,
                     }
                 }
             };
+            // Poll at most one waiter per source in this same task. A blocked
+            // write must not hold up wait() or cause another read for credit.
+            let stream = async {
+                tokio::pin!(result);
+                std::future::poll_fn(|cx| {
+                    let progress = result.as_mut().poll(cx);
+                    reapers.retain_mut(|reap| reap.as_mut().poll(cx).is_pending());
+                    progress
+                }).await
+            };
             let outcome: R<()> = tokio::select! {
                 _ = stop.cancelled() => Ok(()),
                 _ = closed.cancelled() => Ok(()),
-                outcome = result => outcome,
+                outcome = stream => outcome,
             };
-            // Reap every owned child even when cancellation interrupts credit or idle reads.
-            for (_, child) in &mut containers { child.stop().await; }
+            // Finish even an interrupted kill/wait before dropping the stream.
+            for (_, output) in &containers { output.close(); }
+            for reap in reapers { reap.await; }
             drop(watcher);
             if let Err(error) = outcome { tracing::debug!(?error, "log stream ended"); }
             ends.tx.finish().await;
@@ -189,6 +222,86 @@ impl Drop for ObserveService {
     }
 }
 
+/// One bounded batch in the source task. Credit waits stop further reads.
+struct LogFrames<'a> {
+    tx: &'a StreamTx,
+    pending: Vec<u8>,
+    since: Instant,
+    first: bool,
+}
+
+impl<'a> LogFrames<'a> {
+    fn new(tx: &'a StreamTx) -> Self {
+        Self {
+            tx,
+            pending: Vec::new(),
+            since: Instant::now(),
+            first: true,
+        }
+    }
+
+    async fn push(&mut self, line: &LogLine) -> R<()> {
+        let mut bytes = match serde_json::to_vec(line).internal("encode log line") {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.flush().await?;
+                return Err(error);
+            }
+        };
+        bytes.push(b'\n');
+        if self.pending.len() + bytes.len() > MAX_STREAM_CHUNK {
+            self.flush().await?;
+        }
+        if self.first || bytes.len() >= MAX_STREAM_CHUNK {
+            self.first = false;
+            // StreamTx splits a large record at the frame or credit limit.
+            return self
+                .tx
+                .write(&bytes)
+                .await
+                .map_err(|_| ObserveError::SourceUnavailable.into());
+        }
+        if self.pending.is_empty() {
+            self.since = Instant::now();
+        }
+        self.pending.extend_from_slice(&bytes);
+        Ok(())
+    }
+
+    async fn flush(&mut self) -> R<()> {
+        if !self.pending.is_empty() {
+            self.tx
+                .write(&self.pending)
+                .await
+                .map_err(|_| ObserveError::SourceUnavailable)?;
+            self.pending.clear();
+        }
+        Ok(())
+    }
+
+    async fn next_head(
+        &mut self,
+        read: impl Future<Output = R<Option<usize>>>,
+    ) -> R<Option<usize>> {
+        if self.pending.is_empty() {
+            return read.await;
+        }
+        // Batch only immediately available rows. Flush before waiting on I/O,
+        // going idle, finishing or reporting an error. Resume the same read.
+        tokio::pin!(read);
+        let polled = std::future::poll_fn(|cx| Poll::Ready(read.as_mut().poll(cx))).await;
+        if !matches!(polled, Poll::Ready(Ok(Some(_))))
+            || self.since.elapsed() >= Duration::from_millis(16)
+        {
+            self.flush().await?;
+        }
+        match polled {
+            Poll::Ready(head) => head,
+            Poll::Pending => read.await,
+        }
+    }
+}
+
 fn sync_watches(
     watcher: &mut notify::RecommendedWatcher,
     parents: &mut std::collections::HashSet<PathBuf>,
@@ -210,4 +323,59 @@ fn sync_watches(
     }
     *parents = wanted;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stream_tests::Open;
+    use devbox_protocol::stream::StreamOpener;
+
+    #[tokio::test]
+    async fn flushes_before_a_read_waits_and_when_busy_or_failing() {
+        let open = Open::new(4096);
+        let ends = open.open().expect("stream");
+        let mut frames = LogFrames::new(&ends.tx);
+        let line = LogLine {
+            src: LogSource::Run { run_id: "r".into() },
+            ts: "2026-01-01T00:00:00Z".into(),
+            stream: LogStream::Stdout,
+            text: "한".into(),
+        };
+        let mut record = serde_json::to_vec(&line).expect("ndjson");
+        record.push(b'\n');
+        frames.push(&line).await.expect("first");
+        frames.push(&line).await.expect("buffered");
+        assert_eq!(open.data(), record);
+
+        let next = frames
+            .next_head(async {
+                tokio::task::yield_now().await;
+                assert_eq!(open.data(), record.repeat(2));
+                Ok(Some(1))
+            })
+            .await
+            .expect("resume read");
+        assert_eq!(next, Some(1));
+
+        frames.push(&line).await.expect("busy");
+        frames.since -= Duration::from_millis(16);
+        let next = frames
+            .next_head(async { Ok(Some(0)) })
+            .await
+            .expect("ready");
+        assert_eq!(next, Some(0));
+        assert_eq!(open.data(), record.repeat(3));
+
+        frames.push(&line).await.expect("before error");
+        assert!(matches!(
+            frames
+                .next_head(async { Err(ObserveError::SourceUnavailable.into()) })
+                .await,
+            Err(devbox_protocol::Fail::Domain(
+                ObserveError::SourceUnavailable
+            ))
+        ));
+        assert_eq!(open.data(), record.repeat(4));
+    }
 }

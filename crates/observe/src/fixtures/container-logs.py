@@ -8,9 +8,15 @@ pending.write_text(str(os.getpid()))
 pending.replace(root/'pid')
 assert sys.argv[1:3] == ['logs', '--timestamps'], sys.argv
 mode=sys.argv[-1]
-assert mode in ['history','live','idle','eof','failure','tabs']
+assert mode in ['history','live','idle','eof','failure','tabs','closed']
 if mode in ['idle','live']:
     if mode == 'live': os.write(1,b'2026-01-01T00:00:01Z '+b'x'*1000000+b'\n')
+    signal.pause()
+elif mode == 'closed':
+    os.write(1,b'2026-01-01T00:00:01Z a\n2026-01-01T00:00:02Z b\n2026-01-01T00:00:03Z c\n')
+    os.close(1)
+    os.close(2)
+    (root/'closed').touch()
     signal.pause()
 elif mode == 'failure': sys.exit(1)
 elif mode == 'tabs':

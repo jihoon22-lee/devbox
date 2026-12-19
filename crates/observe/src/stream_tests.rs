@@ -183,3 +183,136 @@ async fn follows_allowed_symlink_target_append_and_replaces_watch_parent() {
     open.closed.cancel();
     service.shutdown().await;
 }
+
+#[tokio::test]
+async fn coalesces_filtered_bursts_after_the_first_match_in_merge_order() {
+    use devbox_protocol::frame::MAX_STREAM_CHUNK;
+    let temp = tempfile::tempdir().expect("fixture");
+    let mut runs = vec![];
+    for id in ["a", "b"] {
+        let path = temp.path().join(id);
+        let mut data = String::from("2026-01-01T00:00:00Z\te\tignored\n");
+        for i in 0..500 {
+            data.push_str(&format!("2026-01-01T00:00:01.{i:03}Z\to\t한{id}{i}\n"));
+        }
+        std::fs::write(&path, data).expect("write run");
+        runs.push(ResolvedSource {
+            source: LogSource::Run { run_id: id.into() },
+            path: Some(path),
+        });
+    }
+    let open = Open::new(256 * 1024);
+    let service = ObserveService::default();
+    service
+        .open(
+            open.ctx(),
+            OpenLogs {
+                sources: runs.iter().map(|run| run.source.clone()).collect(),
+                from: LogFrom::Offset { offset: 0 },
+                filter: Some(LogFilter {
+                    streams: Some(vec![LogStream::Stdout]),
+                    ..Default::default()
+                }),
+            },
+            runs,
+            vec![],
+        )
+        .await
+        .expect("open stream");
+    // The final partial frame must arrive without another file event.
+    until(|| String::from_utf8_lossy(&open.data()).contains("한b499")).await;
+    service.shutdown().await;
+    let data = open.data();
+    assert_eq!(data.last(), Some(&b'\n'));
+    let lines: Vec<LogLine> = std::str::from_utf8(&data)
+        .expect("utf8")
+        .lines()
+        .map(|row| serde_json::from_str(row).expect("ndjson"))
+        .collect();
+    assert_eq!(lines.len(), 1000);
+    for (i, line) in lines.iter().enumerate() {
+        let id = if i % 2 == 0 { "a" } else { "b" };
+        assert_eq!(line.text, format!("한{id}{}", i / 2));
+        assert_eq!(line.src, LogSource::Run { run_id: id.into() });
+    }
+    let frames = open.sink.0.lock().expect("frames");
+    let bodies: Vec<_> = frames
+        .iter()
+        .map(|f| parse_stream(&f.body).expect("stream frame"))
+        .filter_map(|(_, flags, body)| (flags != FLAG_FIN).then_some(body))
+        .collect();
+    assert_eq!(
+        bodies[0],
+        data.split_inclusive(|&b| b == b'\n').next().expect("first")
+    );
+    assert!(bodies.iter().all(|body| body.len() <= MAX_STREAM_CHUNK));
+    assert!(bodies.len() < 100, "{} data frames", bodies.len());
+}
+
+#[tokio::test]
+async fn mixed_burst_resumes_inside_utf8_across_credit_and_frame_limits() {
+    use devbox_protocol::frame::MAX_STREAM_CHUNK;
+    let temp = tempfile::tempdir().expect("fixture");
+    let path = temp.path().join("run");
+    let source = LogSource::Run { run_id: "a".into() };
+    let ts = "2026-01-01T00:00:00Z";
+    let mut input = String::new();
+    let mut expected = vec![];
+    for text in [
+        "first".into(),
+        "\t\"second\"".into(),
+        "한".repeat(60_000),
+        "끝".into(),
+    ] {
+        input.push_str(&format!("{ts}\to\t{text}\n"));
+        serde_json::to_writer(
+            &mut expected,
+            &LogLine {
+                src: source.clone(),
+                ts: ts.into(),
+                stream: LogStream::Stdout,
+                text,
+            },
+        )
+        .expect("encode record");
+        expected.push(b'\n');
+    }
+    std::fs::write(&path, input).expect("write fixture");
+    let service = ObserveService::default();
+    let open = Open::new(0);
+    service
+        .open(
+            open.ctx(),
+            OpenLogs {
+                sources: vec![source.clone()],
+                from: LogFrom::Offset { offset: 0 },
+                filter: None,
+            },
+            vec![ResolvedSource {
+                source,
+                path: Some(path),
+            }],
+            vec![],
+        )
+        .await
+        .expect("open stream");
+    until(|| service.file_bytes_read() > 0).await;
+    assert!(open.data().is_empty());
+    let first_han = expected.iter().position(|&b| b >= 0x80).expect("multibyte");
+    let split = first_han + 3 * 25_000 + 1;
+    assert!(std::str::from_utf8(&expected[..split]).is_err());
+    open.credit.add(split as u32);
+    until(|| open.data().len() >= split).await;
+    assert_eq!(open.data(), &expected[..split]);
+    open.credit.add((expected.len() - split) as u32);
+    until(|| open.data().len() >= expected.len()).await;
+    assert_eq!(open.data(), expected);
+    open.closed.cancel();
+    service.shutdown().await;
+    let frames = open.sink.0.lock().expect("frames");
+    assert!(
+        frames
+            .iter()
+            .any(|f| parse_stream(&f.body).expect("frame").2.len() == MAX_STREAM_CHUNK)
+    );
+}

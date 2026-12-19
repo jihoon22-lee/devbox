@@ -40,6 +40,9 @@ pub(crate) fn timestamp(ts: &str) -> i128 {
 /// Merge the available backlog frontier. Idle sources do not block live output;
 /// a future arrival may have an earlier time. Equal times use source request order.
 pub(crate) fn oldest_head(heads: &[Option<LogLine>]) -> Option<usize> {
+    if let [head] = heads {
+        return head.as_ref().map(|_| 0);
+    }
     heads
         .iter()
         .enumerate()
@@ -65,45 +68,45 @@ pub(crate) fn parse(src: &LogSource, raw: &[u8], stream: LogStream) -> LogLine {
 pub(crate) fn parse_snapshot(src: &LogSource, raw: &[u8], stream: LogStream) -> LogLine {
     parse_as(src, raw, stream, RecordFormat::Run)
 }
-fn parse_as(src: &LogSource, raw: &[u8], stream: LogStream, format: RecordFormat) -> LogLine {
-    let text = String::from_utf8_lossy(raw);
-    let text = text.trim_end_matches(['\n', '\r']);
-    let mut result = LogLine {
-        src: src.clone(),
-        ts: Utc::now().to_rfc3339(),
-        stream,
-        text: text.into(),
-    };
+fn parse_as(src: &LogSource, raw: &[u8], mut stream: LogStream, format: RecordFormat) -> LogLine {
+    let decoded = String::from_utf8_lossy(raw);
+    let mut text = decoded.trim_end_matches(['\n', '\r']);
+    let mut stamp = None;
     match format {
         RecordFormat::Run => {
             let mut parts = text.splitn(3, '\t');
-            if let (Some(ts), Some(stream), Some(text)) = (parts.next(), parts.next(), parts.next())
+            if let (Some(ts), Some(tag), Some(body)) = (parts.next(), parts.next(), parts.next())
                 && DateTime::parse_from_rfc3339(ts).is_ok()
             {
-                result.ts = ts.into();
-                result.stream = match stream {
+                stamp = Some(ts);
+                stream = match tag {
                     "e" => LogStream::Stderr,
                     "s" => LogStream::System,
                     _ => LogStream::Stdout,
                 };
-                result.text = if result.stream == LogStream::System
-                    && devbox_core::run_log::Rotation::parse(text).is_some()
+                text = if stream == LogStream::System
+                    && devbox_core::run_log::Rotation::parse(body).is_some()
                 {
-                    devbox_core::run_log::ROTATION_NOTICE.into()
+                    devbox_core::run_log::ROTATION_NOTICE
                 } else {
-                    text.into()
+                    body
                 };
             }
         }
         RecordFormat::Docker => {
-            if let Some((ts, text)) = text.split_once(' ')
+            if let Some((ts, body)) = text.split_once(' ')
                 && DateTime::parse_from_rfc3339(ts).is_ok()
             {
-                result.ts = ts.into();
-                result.text = text.into();
+                stamp = Some(ts);
+                text = body;
             }
         }
         RecordFormat::File => (),
     }
-    result
+    LogLine {
+        src: src.clone(),
+        ts: stamp.map_or_else(|| Utc::now().to_rfc3339(), str::to_owned),
+        stream,
+        text: text.into(),
+    }
 }

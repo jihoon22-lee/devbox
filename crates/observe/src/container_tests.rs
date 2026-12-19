@@ -280,3 +280,83 @@ async fn docker_tabs_survive_live_stream_and_snapshot_search() {
     );
     service.shutdown().await;
 }
+
+#[tokio::test]
+async fn container_reaps_closed_pipes_before_an_uncredited_batch_can_finish() {
+    for cancel in [false, true] {
+        let temp = tempfile::tempdir().expect("fixture");
+        let service = ObserveService::new(docker(temp.path()));
+        let open = Open::new(0);
+        let target = source("closed");
+        let mut first = serde_json::to_vec(&LogLine {
+            src: target.source.clone(),
+            ts: "2026-01-01T00:00:01Z".into(),
+            stream: LogStream::Stdout,
+            text: "a".into(),
+        })
+        .expect("encode");
+        first.push(b'\n');
+        service
+            .open(
+                open.ctx(),
+                OpenLogs {
+                    sources: vec![target.source.clone()],
+                    from: LogFrom::Offset { offset: 0 },
+                    filter: None,
+                },
+                vec![target],
+                vec![],
+            )
+            .await
+            .expect("open stream");
+        // Let the child close both pipes while its first row still lacks credit.
+        until(|| temp.path().join("closed").exists()).await;
+        open.credit.add(first.len() as u32 + 1);
+        until(|| open.data().len() > first.len()).await;
+        until(|| !alive(temp.path())).await;
+        assert!(!open.finished());
+        assert_eq!(open.data(), [first, vec![b'{']].concat());
+        if cancel {
+            open.closed.cancel();
+        } else {
+            open.credit.add(4096);
+            until(|| open.finished()).await;
+            let rows: Vec<_> = open
+                .data()
+                .split(|&b| b == b'\n')
+                .filter(|row| !row.is_empty())
+                .map(|row| serde_json::from_slice::<LogLine>(row).expect("row").text)
+                .collect();
+            assert_eq!(rows, ["a", "b", "c"]);
+        }
+        service.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn container_reaps_natural_exit_while_first_row_waits_for_credit() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let service = ObserveService::new(docker(temp.path()));
+    let open = Open::new(0);
+    let target = source("eof");
+    service
+        .open(
+            open.ctx(),
+            OpenLogs {
+                sources: vec![target.source.clone()],
+                from: LogFrom::Offset { offset: 0 },
+                filter: None,
+            },
+            vec![target],
+            vec![],
+        )
+        .await
+        .expect("open stream");
+    until(|| temp.path().join("toggle").exists() && !alive(temp.path())).await;
+    assert!(open.data().is_empty());
+    assert!(!open.finished());
+    open.credit.add(4096);
+    until(|| open.finished()).await;
+    assert_eq!(open.data().iter().filter(|&&b| b == b'\n').count(), 6);
+    service.shutdown().await;
+}
