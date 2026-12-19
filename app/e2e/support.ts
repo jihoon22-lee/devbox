@@ -16,6 +16,7 @@ import { RuntimeResources } from "./runtime-resources";
 import { stopOwnedTmux } from "./tmux-cleanup";
 import { TmuxDiagnostics } from "./tmux-diagnostics";
 import { viteAnnounced } from "./vite-readiness";
+import { endpoints, ViteCache } from "./workers";
 
 const { version } = packageJson;
 
@@ -53,7 +54,10 @@ export class Stack {
   readonly home = mkdtempSync(join(tmpdir(), "devbox-e2e-"));
   readonly instance = `test-${randomBytes(6).toString("hex")}`;
   readonly token = randomBytes(24).toString("hex");
-  readonly gatewayUrl = `ws://127.0.0.1:1461/ws?token=${this.token}`;
+  private readonly web: ReturnType<typeof endpoints>;
+  private readonly workerCache?: ViteCache;
+  private ownCache?: ViteCache;
+  readonly gatewayUrl: string;
   readonly children: FixtureChild[] = [];
   readonly logs = new Map<string, string>();
   readonly env: NodeJS.ProcessEnv;
@@ -61,9 +65,12 @@ export class Stack {
   private closing?: Promise<void>;
   readonly runtime?: RuntimeResources;
   readonly tmux: TmuxDiagnostics;
-  constructor(options: { runtime?: boolean } = {}) {
+  constructor(options: { runtime?: boolean; parallelIndex?: number; viteCache?: ViteCache } = {}) {
     this.env = { ...process.env, HOME: this.home, DEVBOX_INSTANCE: this.instance };
     try {
+      this.web = endpoints(options.parallelIndex ?? 0);
+      this.workerCache = options.viteCache;
+      this.gatewayUrl = `ws://${this.web.host}:${this.web.gatewayPort}/ws?token=${this.token}`;
       this.env.DEVBOX_NO_SCOPE = "1";
       this.env.GIT_CONFIG_NOSYSTEM = "1";
       this.env.GIT_CONFIG_GLOBAL = join(this.home, ".gitconfig");
@@ -272,30 +279,50 @@ export class Stack {
     this.start("gateway", binary, [
       "dev-gateway",
       "--port",
-      "1461",
+      String(this.web.gatewayPort),
       "--token",
       this.token,
       "--origin",
-      "http://localhost:1460",
+      this.web.origin,
     ]);
     // Emitted only after our gateway binds. An occupied port cannot satisfy this probe.
     await this.ready(async () => {
-      if (!this.logs.get("gateway")?.includes(`dev-gateway ${this.gatewayUrl}`))
+      if (!this.logs.get("gateway")?.split(/\r?\n/).includes(`dev-gateway ${this.gatewayUrl}`))
         throw new Error("Gateway has not bound");
     });
-    this.start("vite", process.execPath, [resolve("node_modules/vite/bin/vite.js"), "--port", "1460", "--strictPort"], {
-      ...this.env,
-      VITE_DEVBOX_INSTANCE: this.instance,
-      VITE_DEVBOX_WS: this.gatewayUrl,
-    });
+    const cache = this.workerCache ?? (this.ownCache ??= new ViteCache());
+    this.start(
+      "vite",
+      process.execPath,
+      [
+        resolve("node_modules/vite/bin/vite.js"),
+        "--config",
+        "e2e/vite.config.ts",
+        "--host",
+        this.web.host,
+        "--port",
+        String(this.web.port),
+        "--strictPort",
+      ],
+      {
+        ...this.env,
+        DEVBOX_E2E_VITE_CACHE: cache.ownedPath(),
+        VITE_DEVBOX_INSTANCE: this.instance,
+        VITE_DEVBOX_WS: this.gatewayUrl,
+      },
+    );
     await this.ready(async () => {
-      if (!viteAnnounced(this.logs.get("vite") ?? "", 1460)) throw new Error("Vite has not bound");
-      const response = await fetch("http://localhost:1460", { signal: AbortSignal.timeout(1_000) });
+      if (!viteAnnounced(this.logs.get("vite") ?? "", this.web.port)) throw new Error("Vite has not bound");
+      const response = await fetch(this.web.origin, { signal: AbortSignal.timeout(1_000), redirect: "error" });
       if (!response.ok) throw new Error(`Vite status ${response.status}`);
+      if (response.headers.get("X-Devbox-E2E-Instance") !== this.instance) throw new Error("Unexpected Vite instance");
     });
   }
   diagnostics() {
-    return [...this.logs].map(([name, log]) => `${name}:\n${log}`).join("\n");
+    return [...this.logs]
+      .map(([name, log]) => `${name}:\n${log}`)
+      .join("\n")
+      .replaceAll(this.token, "[redacted]");
   }
   close() {
     this.closing ??= this.teardown();
@@ -305,11 +332,19 @@ export class Stack {
     try {
       const stopped = await Promise.allSettled(this.children.map(stop));
       const failed = stopped.find((result) => result.status === "rejected");
-      if (failed?.status === "rejected") throw failed.reason;
+      if (failed?.status === "rejected") {
+        if (this.workerCache) this.workerCache.preserve = true;
+        throw failed.reason;
+      }
       // Daemon restarts preserve sessions; only fixture teardown kills its exact server.
       this.logs.set("tmux", this.tmux.capture("before-cleanup"));
       await stopOwnedTmux(this.instance, this.env);
+      this.ownCache?.close();
     } catch (error) {
+      if (this.ownCache) {
+        this.ownCache.preserve = true;
+        this.ownCache.close();
+      }
       this.logs.set("fixture", `Cleanup failed; inspect preserved HOME at ${this.home}`);
       throw error;
     } finally {
@@ -323,10 +358,22 @@ export class Stack {
   }
 }
 
-export const test = base.extend<{ stack: Stack; runtimeEnabled: boolean }>({
+export const test = base.extend<{ stack: Stack; runtimeEnabled: boolean }, { viteCache: ViteCache }>({
   runtimeEnabled: [false, { option: true }],
-  stack: async ({ runtimeEnabled }, use, info) => {
-    const stack = new Stack({ runtime: runtimeEnabled });
+  viteCache: [
+    async ({}, use) => {
+      const cache = new ViteCache();
+      try {
+        await use(cache);
+      } finally {
+        cache.close();
+      }
+    },
+    { scope: "worker" },
+  ],
+  baseURL: async ({}, use, info) => use(endpoints(info.parallelIndex).origin),
+  stack: async ({ runtimeEnabled, viteCache }, use, info) => {
+    const stack = new Stack({ runtime: runtimeEnabled, parallelIndex: info.parallelIndex, viteCache });
     try {
       await stack.launch();
       await use(stack);

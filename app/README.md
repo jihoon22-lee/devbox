@@ -17,7 +17,8 @@ pnpm dev
 
 `pnpm --filter app e2e`는 같은 supervisor 아래 Chromium 시나리오를 실행한다.
 먼저 `pnpm --filter app exec playwright install chromium`으로 브라우저를 준비한다.
-1460·1461 포트를 사용하며 테스트마다 임시 HOME/XDG와 고유 인스턴스를 만들고 정리한다.
+최대 두 워커가 파일별로 병렬 실행한다. 워커마다 `127.0.0.1`의 화면·gateway 포트(1460·1461 또는 1462·1463)와 Vite 의존성 캐시를 따로 쓴다.
+`--workers=1` 또는 `DEVBOX_VERIFY_WORKERS=1`이면 1460·1461만 쓴다. 테스트마다 임시 HOME/XDG, 고유 인스턴스, 데몬, gateway와 Vite 서버를 새로 만들고 정리한다.
 점유 포트의 프로세스를 종료하거나 재사용하지 않는다. 실패 로그·trace와 성공한 프로젝트 여정의 MainFrame·전환기·제거 확인 화면은 `test-results/`에 남는다.
 CI의 `e2e-diagnostics` 산출물에서도 확인한다.
 

@@ -1,14 +1,14 @@
 import { defineConfig } from "@playwright/test";
+import { workerLimit } from "./e2e/workers";
 
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: false,
-  workers: 1,
+  workers: workerLimit(),
   retries: 0,
   timeout: 45_000,
   globalSetup: "./e2e/global-setup.ts",
   use: {
-    baseURL: "http://localhost:1460",
     locale: "ko-KR",
     viewport: { width: 1280, height: 800 },
     trace: "retain-on-failure",
