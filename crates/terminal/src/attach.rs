@@ -45,7 +45,7 @@ impl Attachments {
             (attachment.session.clone(), attachment.tmux.clone())
         };
         let lease = self.gates.enter(&session, &tmux).await?;
-        let (tmux, pid, closed, cleanup_under_lease) = {
+        let (tmux, pid, tx, cleanup_under_lease) = {
             let map = self.clients.lock().expect("attachments");
             let attachment = map.get(&id).ok_or_else(missing)?;
             if attachment.read_only {
@@ -58,7 +58,7 @@ impl Attachments {
             (
                 attachment.tmux.clone(),
                 attachment.pid,
-                attachment.tx.closed(),
+                attachment.tx.clone(),
                 attachment.cleanup_under_lease.clone(),
             )
         };
@@ -66,6 +66,7 @@ impl Attachments {
         // before tmux has processed SIGWINCH and applied the new pane grid.
         tokio::spawn(async move {
             lease.record(pid);
+            let closed = tx.closed();
             let result = tokio::select! {
                 _ = closed.cancelled() => Err(missing().into()),
                 result = resize_ack(&tmux, pid, cols, rows) => result,
@@ -74,7 +75,10 @@ impl Attachments {
                 // Stop the owned client on failed ACK, and retain its session
                 // gate until tmux removed the peer and all queued resize input.
                 cleanup_under_lease.send_replace(true);
-                closed.cancel();
+                // finish closes the writer before queuing FIN. Wait only for
+                // closure so a full outbox cannot hold the session lease.
+                tokio::spawn(async move { tx.finish().await });
+                closed.cancelled().await;
                 if let Err(Fail::Internal(reason)) = lease.cleanup(&tmux).await {
                     tracing::warn!(stream = id, reason, "terminal resize cleanup unresolved");
                 }
