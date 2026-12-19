@@ -2,7 +2,7 @@ import { type ErrorCode, RpcError } from "../../rpc/client";
 import type { DiskRev, DocKey, LeaseLoss } from "../../rpc/gen/rpc";
 import { durableClose } from "./durableClose";
 import { journalWriter } from "./journalWriter";
-import type { DocEvent, Effect } from "./machine";
+import type { Doc, DocEvent, Effect } from "./machine";
 import { entrySeq, keyId, type OfflineEntry, type OfflineJournal, pendingDrop, type Tombstone } from "./offlineJournal";
 import type { DocumentsClient } from "./store";
 
@@ -28,7 +28,7 @@ export interface EffectDeps {
   windowId: string;
   timers: Timers;
   dispatch(id: string, event: DocEvent): void;
-  acceptsOffline(id: string): boolean;
+  acceptsOffline(id: string): boolean | undefined;
   applyText(id: string, text: string): void;
   saved?(ack: SavedDocument): void;
 }
@@ -71,26 +71,39 @@ export function createEffectRunner(deps: EffectDeps) {
   const journalTimers = new Map<string, unknown>();
   const saveTimers = new Map<string, unknown>();
   const pending = new Set<Promise<unknown>>();
+  // A lease can be revoked before its claim reply or the device read reaches the store.
+  const claims = new Map<string, Set<string>>();
   let replaying: Promise<Map<string, Promise<void>>> | undefined;
   const track = (work: Promise<unknown>) => {
     pending.add(work);
     void work.finally(() => pending.delete(work));
   };
 
-  async function claim(id: string, e: Effect & { type: "claim" }) {
+  async function claim(id: string, e: Effect & { type: "claim" }, moved?: Promise<void>): Promise<void> {
+    const lost = new Set<string>();
+    claims.set(id, lost);
+    const current = () => claims.get(id) === lost;
     try {
+      if (moved) await moved;
       if (replaying) await (await replaying).get(keyId(e.key));
+      if (!current()) return;
       const params = { key: e.key, policy: e.policy, windowId: deps.windowId };
-      const [claimed, offline] = await Promise.all([
-        e.take ? client.call("documents.take", params) : client.call("documents.claim", params),
-        journal.get(e.key).catch(() => undefined),
-      ]);
-      // Only the initial lease consumes this snapshot, including a first open that was read-only.
-      // A later reclaim cannot grant permission to replace an unseen foreign draft.
-      if (claimed.leaseId && deps.acceptsOffline(id)) writer.observed(e.key, offline);
+      const claimed = await client.call(e.take ? "documents.take" : "documents.claim", params);
+      const revoked = () => !!claimed.leaseId && lost.has(claimed.leaseId);
+      const active = () => current() && !revoked();
+      // Read after the handoff. A failed read cannot prove that a peer removed the old recovery.
+      const offline =
+        claimed.leaseId && active()
+          ? await writer.readClaim(e.key, () => (active() ? deps.acceptsOffline(id) : undefined))
+          : undefined;
+      if (!current()) return;
+      // Observe the successor without taking its lease back.
+      if (revoked()) return claim(id, { ...e, take: false });
       dispatch(id, { type: "claimed", claimed, offline });
     } catch (error) {
-      dispatch(id, { type: "claimFailed", code: codeOf(error) });
+      if (current()) dispatch(id, { type: "claimFailed", code: codeOf(error) });
+    } finally {
+      if (current()) claims.delete(id);
     }
   }
 
@@ -189,6 +202,8 @@ export function createEffectRunner(deps: EffectDeps) {
         return;
       case "journalDrop":
         return dropBoth(e);
+      case "replayDrop":
+        return daemonDrop(e.key, e.marker, e.entry, e.leaseId);
       case "offlineJournal":
         return keepOffline(e);
       case "readDisk":
@@ -227,6 +242,17 @@ export function createEffectRunner(deps: EffectDeps) {
 
   return {
     durable: durableClose(client, journal, writer, (doc) => dispatch(doc.id, { type: "journalSubmitted" })),
+    cancelClaims() {
+      claims.clear();
+    },
+    leaseLost(id: string, leaseId: string) {
+      claims.get(id)?.add(leaseId);
+    },
+    moveClaim(doc: Doc, key: DocKey, moved: Promise<void>) {
+      // Invalidate old-path lookups immediately. A rename preserves the daemon lease,
+      // so recheck the new path after the device move without taking a successor's lease.
+      if (claims.has(doc.id)) track(claim(doc.id, { type: "claim", key, policy: doc.policy, take: false }, moved));
+    },
     run(id: string, effects: Effect[]) {
       for (const effect of effects) track(perform(id, effect));
     },
@@ -267,6 +293,7 @@ export function createEffectRunner(deps: EffectDeps) {
       }
     },
     cancelAll() {
+      this.cancelClaims();
       for (const id of new Set([...journalTimers.keys(), ...saveTimers.keys()])) this.cancel(id);
     },
     async settled() {

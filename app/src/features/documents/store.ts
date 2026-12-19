@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { RpcClient } from "../../rpc/client";
 import type { DocKey, DocPolicy } from "../../rpc/gen/rpc";
+import { pendingJournal } from "./drafts";
 import {
   browserTimers,
   createEffectRunner,
@@ -171,7 +172,11 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
             confirmed = saved;
           } else {
             const durable = choice === "keep" ? await own.durable.keep(doc) : await own.durable.discard(doc);
-            if (!durable) return false;
+            if (!durable) {
+              const latest = get().docs[id];
+              if (runner === own && choice === "keep" && latest) own.run(id, pendingJournal(latest));
+              return false;
+            }
           }
         }
         const current = get().docs[id];
@@ -261,7 +266,10 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
         windowId: deps.windowId ?? windowId(),
         timers: deps.timers ?? browserTimers,
         dispatch,
-        acceptsOffline: (id) => get().docs[id]?.state === "Loading" || !!get().docs[id]?.awaitingJournal,
+        acceptsOffline: (id) => {
+          const doc = get().docs[id];
+          return doc && (doc.state === "Loading" || !!doc.awaitingJournal);
+        },
         saved: (ack) => {
           if (runner !== own) return;
           for (const listener of savedListeners) {
@@ -287,11 +295,14 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
         client.subscribe(
           "documents.moved",
           (_rev, p) => {
+            const moved = own.moveOffline(p.from, p.to);
+            own.track(moved);
             for (const doc of Object.values(get().docs)) {
               const to = movedKey(doc.key, p.from, p.to);
-              if (to) dispatch(doc.id, { type: "moved", to });
+              if (!to) continue;
+              dispatch(doc.id, { type: "moved", to });
+              own.moveClaim(doc, to, moved);
             }
-            own.track(own.moveOffline(p.from, p.to));
           },
           () => {},
         ),
@@ -299,6 +310,8 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
         client.subscribe(
           "documents.lease_lost",
           (_rev, p) => {
+            const pending = get().find(p.key);
+            if (pending) own.leaseLost(pending.id, p.leaseId);
             const doc = Object.values(get().docs).find((d) => d.leaseId === p.leaseId);
             if (doc) dispatch(doc.id, { type: "leaseLost", reason: "expired", leaseId: p.leaseId });
           },
@@ -317,6 +330,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
       offs.push(
         client.onState((state) => {
           if (state !== "ready") {
+            own.cancelClaims();
             ready = false;
             return;
           }

@@ -1,7 +1,7 @@
 import type { ErrorCode } from "../../rpc/client";
 import type { Claimed, DiskRev, DocKey, DocPolicy, Eol, Expect, LeaseLoss, ReadOnly } from "../../rpc/gen/rpc";
 import * as drafts from "./drafts";
-import { type DropOrigins, entrySeq, type OfflineEntry } from "./offlineJournal";
+import { type DropOrigins, entrySeq, type OfflineEntry, type Tombstone } from "./offlineJournal";
 
 export type { Draft } from "./drafts";
 
@@ -28,7 +28,7 @@ export interface Doc {
   journalSeq: number;
   /** Public write origin of the last lease, distinct from its private leaseId. */
   journalOrigin?: string;
-  submittedOrigin?: string;
+  submitted?: { seq: number; origin?: string };
   awaitingJournal?: boolean;
   /** Last daemon journal observed or acknowledged, including across a reconnect. */
   serverJournal?: { seq: number; origin?: string };
@@ -55,7 +55,8 @@ export interface Doc {
 
 export type DocEvent =
   | { type: "open"; key: DocKey; policy: DocPolicy }
-  | { type: "claimed"; claimed: Claimed; offline?: OfflineEntry }
+  /** null means the device journal was empty. An omitted snapshot is unknown. */
+  | { type: "claimed"; claimed: Claimed; offline?: OfflineEntry | null }
   | { type: "claimFailed"; code: ErrorCode }
   | { type: "edit"; text: string }
   | { type: "journalTick" }
@@ -89,6 +90,7 @@ export type Effect =
   | { type: "journalRead"; leaseId: string }
   /** Drops both the daemon journal and this device's offline entry; there is no one-sided drop. */
   | ({ type: "journalDrop"; key: DocKey; uptoSeq: number; leaseId?: string } & DropOrigins)
+  | { type: "replayDrop"; key: DocKey; leaseId: string; marker: Tombstone; entry: OfflineEntry }
   | { type: "offlineJournal"; key: DocKey; seq: number; baseRev: DiskRev | null; text: string }
   | { type: "scheduleJournal"; ms: 300 }
   | { type: "scheduleSave"; ms: 1000 }
@@ -158,13 +160,6 @@ function startSave(d: Doc): Step {
   ]);
 }
 
-/** Keeps the newest edit on this device; `journalSeq` covers every seq handed to either journal. */
-function offline(d: Doc, baseRev: DiskRev | null = d.diskRev): Step {
-  return out({ ...d, journalSeq: Math.max(d.journalSeq, d.editSeq) }, [
-    { type: "offlineJournal", key: d.key, seq: d.editSeq, baseRev: drafts.journalBase(d, baseRev), text: d.text },
-  ]);
-}
-
 // Both a new draft and an externally deleted file can have a null base. Only the former autosaves.
 const draftState = (d: Doc) => (d.mergeDraft ? "Conflict" : d.deletedRev && !d.diskRev ? "Orphaned" : "Dirty");
 // A foreign journal can postpone the comparison until the user chooses one draft.
@@ -189,16 +184,6 @@ function edit(d: Doc, text: string): Step {
   const next = { ...d, text, state, editSeq: d.editSeq + 1, closeRequested: false };
   const effects: Effect[] = [{ type: "scheduleJournal", ms: 300 }];
   return out(next, state === "Dirty" ? [...effects, ...autosave(d)] : effects);
-}
-
-const submitted = (d: Doc): Doc => ({ ...d, journalSeq: d.editSeq, submittedOrigin: d.journalOrigin });
-
-function journalTick(d: Doc): Step {
-  if (!EDITING.has(d.state) || d.editSeq <= d.journalSeq) return out(d);
-  if (!d.leaseId) return offline(d);
-  return out(submitted(d), [
-    { type: "journal", leaseId: d.leaseId, seq: d.editSeq, baseRev: drafts.journalBase(d), text: d.text },
-  ]);
 }
 
 /** Loading → Clean, Recovering or ReadOnly. Sequences continue above every journal already written. */
@@ -248,13 +233,13 @@ function loaded(d: Doc, c: Claimed, entry: OfflineEntry | undefined): Step {
 }
 
 /** A different writer's draft must be offered before any retry, even if its sequence restarted. */
-function foreignJournal(next: Doc, d: Doc, c: Claimed): Step | undefined {
+function foreignJournal(next: Doc, d: Doc, c: Claimed, local?: drafts.Draft): Step | undefined {
   const j = c.journal;
   if (!c.leaseId || (!d.recovery && (!j || drafts.knownJournal(d, j)))) return undefined;
   const mine = unsaved(d) || d.state === "Conflict";
   const shown = mine ? d.text : (c.text ?? "");
   const comparison = !mine && !c.rev && next.deletedRev ? null : shown;
-  const recovery = drafts.candidates(comparison, drafts.pendingLocal(d), j ? drafts.serverDraft(j) : undefined);
+  const recovery = drafts.candidates(comparison, local, j ? drafts.serverDraft(j) : undefined);
   if (!recovery) return undefined;
   const base: Doc = {
     ...next,
@@ -271,12 +256,12 @@ function foreignJournal(next: Doc, d: Doc, c: Claimed): Step | undefined {
   if (j?.deferred) effects.push({ type: "journalRead", leaseId: c.leaseId });
   if (!mine) return out(doc, effects);
   // The daemon journal is theirs now: keep our buffer on this device until the user picks.
-  const kept = offline(doc);
+  const kept = drafts.offline(doc);
   return out(kept.doc, [...effects, ...kept.effects]);
 }
 
 /** A claim after reconnect, expiry or [take]: the buffer and its base rev stay. */
-function reclaimed(d: Doc, c: Claimed): Step {
+function reclaimed(d: Doc, { claimed: c, local, floor }: ReturnType<typeof drafts.reclaimJournal>): Step {
   if (c.readOnly || !c.leaseId) {
     // A missing file while another window holds the lease is still an external
     // deletion. Retain the last readable base until we can reclaim and compare.
@@ -300,11 +285,11 @@ function reclaimed(d: Doc, c: Claimed): Step {
     readOnly: undefined,
     diskReadOnly: undefined,
     error: undefined,
-    ...drafts.above(d, c.journal?.seq ?? 0),
+    ...drafts.above(d, floor),
   };
-  const missing = drafts.missingBase(d, c.rev, drafts.pendingLocal(d), c.journal);
+  const missing = drafts.missingBase(d, c.rev, local, c.journal);
   if (missing) next = drafts.markDeleted(next, missing);
-  const offered = foreignJournal(next, d, c);
+  const offered = foreignJournal(next, d, c, local);
   if (offered) return offered;
   // The new claim is authoritative for daemon drafts. Local candidates were carried forward above.
   if (d.state === "ReadOnly" || d.state === "Recovering")
@@ -317,7 +302,6 @@ function reclaimed(d: Doc, c: Claimed): Step {
     return out({ ...next, diskRev: c.rev, text }, text === d.text ? [] : [apply(text)]);
   }
   if ((next.state === "Dirty" || next.state === "Orphaned") && next.retry) return startSave(next);
-  if (next.editSeq > next.journalSeq) return out(next, [{ type: "scheduleJournal", ms: 300 }]);
   return out(next);
 }
 
@@ -423,7 +407,7 @@ function saveFailed(d: Doc, e: DocEvent & { type: "saveFailed" }): Step {
   if (e.code === "documents.conflict")
     return out({ ...base, state: "Conflict", conflictRev: e.rev ?? null, disk: undefined }, [readDisk(d)]);
   if (e.code === "documents.lease_lost") return loseLease({ ...base, retry: true }, e.reason ?? "expired");
-  if (TRANSIENT.has(e.code)) return offline({ ...base, retry: true, error: e.code }, d.inflight.baseRev);
+  if (TRANSIENT.has(e.code)) return drafts.offline({ ...base, retry: true, error: e.code }, d.inflight.baseRev);
   return out({ ...base, error: e.code });
 }
 
@@ -477,7 +461,7 @@ function close(d: Doc, asked: CloseChoice | undefined): Step {
   const upto = d.leaseId ? Math.max(d.journalSeq, d.editSeq) : d.journalSeq;
   if (choice === "discard") return out(closed(d), [drafts.drop(d, upto), ...release(d)]);
   if (choice === "keep") {
-    const draft = d.editSeq > d.journalSeq ? offline(d).effects : [];
+    const draft = d.editSeq > d.journalSeq ? drafts.offline(d).effects : [];
     return out(closed(d), [...draft, ...release(d)]);
   }
   if (d.state === "Saving") return out({ ...d, closing: true, closeRequested: false });
@@ -497,30 +481,37 @@ export function reduce(d: Doc, e: DocEvent): Step {
             claim({ ...d, key: e.key, policy: e.policy }),
           ])
         : out(d);
-    case "claimed":
-      if (d.state === "Loading" || (d.awaitingJournal && e.claimed.leaseId)) return loaded(d, e.claimed, e.offline);
-      return d.state === "Closed" ? out(d) : reclaimed(d, e.claimed);
+    case "claimed": {
+      if (d.state === "Loading" || (d.awaitingJournal && e.claimed.leaseId))
+        return loaded(d, e.claimed, e.offline ?? undefined);
+      if (d.state === "Closed") return out(d);
+      const journal = drafts.reclaimJournal(d, e);
+      const step = reclaimed(d, journal);
+      if (journal.replay) step.effects.unshift(journal.replay);
+      step.effects.push(...drafts.pendingJournal(step.doc));
+      return step;
+    }
     case "claimFailed":
       return d.state === "Closed" ? out(d) : out({ ...d, error: e.code });
     case "edit":
       return edit(d, e.text);
     case "journalTick":
-      return journalTick(d);
+      return EDITING.has(d.state) && drafts.needsJournal(d) ? drafts.journalTick(d) : out(d);
     case "journalSubmitted":
-      return out(submitted(d));
+      return out(drafts.submitted(d));
     case "journalOk":
       if (staleLease(d, e.leaseId) || e.seq < (d.serverJournal?.seq ?? 0)) return out(d);
-      return out({ ...d, submittedOrigin: undefined, serverJournal: { seq: e.seq, origin: d.journalOrigin } });
+      return out({ ...d, submitted: undefined, serverJournal: { seq: e.seq, origin: d.journalOrigin } });
     case "journalFailed":
       if (staleLease(d, e.leaseId)) return out(d);
       if (e.code === "documents.lease_lost") return loseLease(d, e.reason ?? "expired");
       if (!EDITING.has(d.state)) return out(d);
       if (e.code === "documents.stale_journal") {
         // Another lease wrote a higher seq: keep the edit on this device and reseed from a claim.
-        const kept = offline(d);
+        const kept = drafts.offline(d);
         return out(kept.doc, [...kept.effects, claim(d)]);
       }
-      return TRANSIENT.has(e.code) ? offline(d) : out(d);
+      return TRANSIENT.has(e.code) ? drafts.offline(d) : out(d);
     case "journalLoaded": {
       if (d.state !== "Recovering" || staleLease(d, e.leaseId)) return out(d);
       const loaded = drafts.fillDeferred(d, e);
@@ -541,7 +532,7 @@ export function reduce(d: Doc, e: DocEvent): Step {
     case "reconnected":
       if (d.state === "Closed" || d.state === "ReadOnly") return out(d);
       if (d.state === "Saving") {
-        const kept = offline(
+        const kept = drafts.offline(
           {
             ...d,
             state: draftState(d),

@@ -40,9 +40,21 @@ export function journalWriter(journal: OfflineJournal) {
     return !!expected && !!previous && swap(afterDrop(expected), entry);
   };
   return {
-    observed(key: DocKey, entry: OfflineEntry | undefined) {
-      if (entry) known.set(keyId(key), entry);
-      else known.delete(keyId(key));
+    /** Serialize the observation with our writes. Only the first lease offers a stored draft for review.
+     * Reclaim can forget a removed snapshot, never adopt another window's replacement. */
+    readClaim(key: DocKey, first: () => boolean | undefined) {
+      const id = keyId(key);
+      return serial(id, async () => {
+        const entry = await journal.get(key).then(
+          (value) => value ?? null,
+          () => undefined,
+        );
+        const initial = first();
+        if (initial === undefined) return;
+        if (initial && entry) known.set(id, entry);
+        else if (initial || entry === null) known.delete(id);
+        return entry;
+      });
     },
     put(key: DocKey, entry: OfflineEntry, allow: (current: OfflineEntry | undefined) => boolean) {
       return serial(keyId(key), () => write(key, entry, allow));
@@ -63,7 +75,7 @@ export function journalWriter(journal: OfflineJournal) {
         const draft = afterDrop(expected);
         const matches = (stored: OfflineEntry | undefined) => sameEntry(stored, expected);
         const cleared = draft ? await journal.putIf(key, draft, matches) : await journal.dropIf(key, matches);
-        if (cleared && matches(known.get(id))) {
+        if (cleared && (!draft || matches(known.get(id)))) {
           if (draft) known.set(id, draft);
           else known.delete(id);
         }

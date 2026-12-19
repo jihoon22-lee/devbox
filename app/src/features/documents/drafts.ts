@@ -1,5 +1,5 @@
 import type { Claimed, DiskRev, JournalView } from "../../rpc/gen/rpc";
-import type { Doc, DocEvent, Effect } from "./machine";
+import type { Doc, DocEvent, Effect, Step } from "./machine";
 import { type DropOrigins, type OfflineEntry, pendingDrop } from "./offlineJournal";
 
 /** A journal draft; `text` is missing until a deferred daemon journal has been read. */
@@ -28,17 +28,44 @@ export const markDeleted = (d: Doc, deletedRev = d.diskRev ?? d.deletedRev): Doc
 // Preserve deletion evidence in later drafts. File saves still use the actual, missing disk revision.
 export const journalBase = (d: Doc, base = d.diskRev) => base ?? d.deletedRev ?? null;
 
+/** The journal timer advances only for a scheduled write. A close attempt can fail before sending. */
+export const submitted = (d: Doc): Doc => ({ ...d, submitted: { seq: d.editSeq, origin: d.journalOrigin } });
+
+export function offline(d: Doc, baseRev: DiskRev | null = d.diskRev): Step {
+  return {
+    doc: { ...d, journalSeq: Math.max(d.journalSeq, d.editSeq) },
+    effects: [{ type: "offlineJournal", key: d.key, seq: d.editSeq, baseRev: journalBase(d, baseRev), text: d.text }],
+  };
+}
+
+export const needsJournal = (d: Doc) => d.editSeq > Math.max(d.savedSeq, d.journalSeq);
+
+/** A failed keep cancels the old debounce. Resume only the backup, including after a claim
+ * discovers a deletion or a conflict. Neither transition grants permission to write the file. */
+export function pendingJournal(d: Doc): Effect[] {
+  if (!needsJournal(d) || (d.state !== "Dirty" && d.state !== "Conflict" && d.state !== "Orphaned")) return [];
+  return [{ type: "scheduleJournal", ms: 300 }];
+}
+
+export function journalTick(d: Doc): Step {
+  if (!d.leaseId) return offline(d);
+  return {
+    doc: { ...submitted(d), journalSeq: d.editSeq },
+    effects: [{ type: "journal", leaseId: d.leaseId, seq: d.editSeq, baseRev: journalBase(d), text: d.text }],
+  };
+}
+
 /** The daemon refuses a drop while another window holds the lease, so it carries ours when we have one. */
 export const drop = (d: Doc, uptoSeq: number): Effect => ({
   type: "journalDrop",
   key: d.key,
-  uptoSeq,
+  uptoSeq: Math.max(uptoSeq, d.submitted?.seq ?? 0),
   leaseId: d.leaseId,
   ...dropOrigins(d),
 });
 export const journalHistory = (c: Claimed) => ({
   journalOrigin: c.journalOrigin,
-  submittedOrigin: undefined,
+  submitted: undefined,
   serverJournal: c.journal ? { seq: c.journal.seq, origin: c.journal.origin } : undefined,
 });
 
@@ -56,7 +83,8 @@ export function above(d: Doc, seq: number): Pick<Doc, "editSeq" | "savedSeq" | "
 /** Until a journal reply arrives either the observed draft or our submitted write may be on disk. */
 export function dropOrigins(d: Doc): DropOrigins {
   const origin = d.serverJournal ? d.serverJournal.origin : d.journalOrigin;
-  return { origin, pendingOrigin: d.submittedOrigin !== origin ? d.submittedOrigin : undefined };
+  const pending = d.submitted?.origin;
+  return { origin, pendingOrigin: pending !== origin ? pending : undefined };
 }
 
 export function discardLimit(entry: OfflineEntry | undefined, j: JournalView | null) {
@@ -71,7 +99,7 @@ export function knownJournal(d: Doc, j: JournalView) {
   return (
     !!j.origin &&
     ((d.serverJournal?.origin === j.origin && d.serverJournal.seq === j.seq) ||
-      (d.journalOrigin === j.origin && j.seq <= d.journalSeq))
+      (d.journalOrigin === j.origin && j.seq <= Math.max(d.journalSeq, d.submitted?.seq ?? 0)))
   );
 }
 
@@ -93,6 +121,31 @@ export function pendingLocal(d: Doc): Draft | undefined {
   if (!d.recovery) return;
   const { other, ...first } = d.recovery;
   return first.local ? first : other?.local ? other : undefined;
+}
+
+/** A failed lookup cannot retire a recovery. Otherwise the same draft must still exist,
+ * even if another renderer has since acknowledged its separate pending drop. */
+function retainedLocal(d: Doc, entry?: OfflineEntry | null) {
+  const candidate = pendingLocal(d);
+  if (!candidate || entry === undefined) return candidate;
+  if (entry?.kind !== "draft" || candidate.seq !== entry.seq || candidate.text !== entry.text) return;
+  const a = candidate.baseRev;
+  const b = entry.baseRev;
+  if (a === b || (a && b && a.hash === b.hash && a.size === b.size && a.ino === b.ino && a.mtimeNs === b.mtimeNs))
+    return candidate;
+}
+
+/** Replay only the named daemon draft, without adopting a shared local entry. */
+export function reclaimJournal(d: Doc, { claimed, offline }: DocEvent & { type: "claimed" }) {
+  const local = retainedLocal(d, offline);
+  const { leaseId, journal } = claimed;
+  const marker = pendingDrop(offline ?? undefined);
+  const limit = discardLimit(offline ?? undefined, journal);
+  if (leaseId && journal && offline && marker && limit > 0 && journal.seq <= limit) {
+    const replay: Effect = { type: "replayDrop", key: d.key, leaseId, marker, entry: offline };
+    return { claimed: { ...claimed, journal: null }, local, floor: marker.dropUpto, replay };
+  }
+  return { claimed, local, floor: journal?.seq ?? 0 };
 }
 
 /** Equal sequence numbers are possible for a local draft and a deferred server draft. */
