@@ -2,15 +2,55 @@ use super::*;
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn clone_runner_allows_transfer_past_query_deadline() {
+    use std::os::fd::AsRawFd;
+
     let fixture = tempfile::tempdir().expect("owned fixture");
     let directory = std::fs::File::open(fixture.path()).expect("owned fixture");
-    // An owned Git alias models a slow transfer without any network or global config.
-    let result = clone_output(
-        &directory,
-        &["-c", "alias.fixture-clone=!sleep 31", "fixture-clone"],
-    )
-    .await
-    .expect("clone should outlive the 30-second query deadline");
+    // Only the test should release Git. Fail if its directory fd disappears or the test stalls.
+    let owner = format!("/proc/{}/fd/{}", std::process::id(), directory.as_raw_fd());
+    let pending = fixture.path().join("transferring");
+    let args = [
+        "-c",
+        r#"alias.fixture-clone=!transfer() {
+            : > "$1" || exit 1
+            remaining=500
+            while test -d "$2" && test "$remaining" -gt 0; do
+                test -f "$1" || return 0
+                sleep .01 || break
+                remaining=$((remaining - 1))
+            done
+            rm -f -- "$1"
+            exit 1
+        }; transfer"#,
+        "fixture-clone",
+        pending.to_str().expect("owned path"),
+        &owner,
+    ];
+    let transfer = clone_output(&directory, &args);
+    tokio::pin!(transfer);
+    let started = async {
+        while !pending.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        result = &mut transfer => panic!("transfer ended before startup: {result:?}"),
+        ready = tokio::time::timeout(Duration::from_secs(5), started) => {
+            ready.expect("Git alias started");
+        }
+    }
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(31)).await;
+    tokio::time::resume();
+    // Poll past the deadline before releasing Git. A ready child can win over an expired timeout.
+    tokio::time::timeout(Duration::from_millis(1), &mut transfer)
+        .await
+        .expect_err("transfer must still be in flight");
+    std::fs::remove_file(&pending).expect("release Git alias");
+    let result = tokio::time::timeout(Duration::from_secs(5), transfer)
+        .await
+        .expect("Git alias exited")
+        .expect("clone should outlive the 30-second query deadline");
     assert_eq!(result.0, 0);
 }
 #[cfg(target_os = "linux")]
