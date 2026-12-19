@@ -3,6 +3,7 @@ use crate::snippet::MAX_RANGES;
 // A nearby word boundary is more informative than a convenient letter in a
 // different component. Bound the lookahead to keep matching linear.
 const WORD_LOOKAHEAD: usize = 8;
+const WORD_START_BONUS: i64 = 20;
 
 fn fold(c: char, case_sensitive: bool) -> char {
     if case_sensitive {
@@ -140,6 +141,7 @@ impl FileScorer {
         let mut at = if in_name { name } else { 0 };
         let mut ranges: Vec<(u32, u32)> = Vec::new();
         let mut score = 200 * i64::from(in_name);
+        let mut interior_skips = 0;
         let mut start = 0;
         for (index, (&c, &last)) in q.iter().zip(&self.latest).enumerate() {
             let first = (at..=last).find(|&i| folded(i) == c)?;
@@ -152,11 +154,16 @@ impl FileScorer {
                     .find(|&i| folded(i) == c && word_start(path, i))
                     .unwrap_or(first)
             };
+            let boundary = word_start(path, next);
             if index == 0 {
                 start = next;
                 score += 80 * i64::from(next == name);
+            } else if in_name && !boundary {
+                // Allow one omitted letter per gap. Longer jumps into a word
+                // are weaker evidence than jumping to another initial.
+                interior_skips += (next - at).saturating_sub(1);
             }
-            score += 20 * i64::from(word_start(path, next)) + 10 * i64::from(next >= name);
+            score += WORD_START_BONUS * i64::from(boundary) + 10 * i64::from(next >= name);
             if index > 0 && at == next {
                 if let Some((_, end)) = ranges.last_mut()
                     && *end == next as u32
@@ -172,7 +179,9 @@ impl FileScorer {
             at = next + 1;
         }
         let gaps = at - start - q.len();
-        Some((score.min(900) - penalty - 2 * gaps as i64, ranges))
+        // Cap the extra penalty at the basename prefix bonus.
+        let gap_penalty = 2 * gaps as i64 + WORD_START_BONUS * interior_skips.min(4) as i64;
+        Some((score.min(900) - penalty - gap_penalty, ranges))
     }
 }
 

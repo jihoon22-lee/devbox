@@ -104,6 +104,19 @@ fn fuzzy_score_favors_a_filename_prefix_and_a_compact_basename_match() {
 }
 
 #[test]
+fn fuzzy_score_caps_long_interior_gaps_across_the_whole_basename() {
+    let value = |q: &str, p: &str| score(q, p, false).expect("valid match").0;
+    // Same gaps and path lengths, only the word boundaries differ.
+    assert_eq!(value("abc", "axBxC") - value("abc", "axbxc"), 40);
+    assert_eq!(value("abc", "axxBxxC") - value("abc", "axxbxxc"), 80);
+    assert_eq!(
+        value("abc", "axxxxBxxxxC") - value("abc", "axxxxbxxxxc"),
+        120
+    );
+    assert_eq!(value("ab", "a/xxB") - value("ab", "a/xxb"), 20);
+}
+
+#[test]
 fn fuzzy_overlapping_matches_keep_the_best_basename_and_prefer_a_literal_path() {
     let (_, ranges) = score("aba", "ababa/ABaba.ts", false).expect("overlapping matches");
     assert_eq!(ranges, [(6, 9)]);
@@ -120,6 +133,12 @@ fn fuzzy_overlapping_matches_keep_the_best_basename_and_prefer_a_literal_path() 
 
 #[test]
 fn fuzzy_highlight_offsets_survive_non_bmp_letters_and_the_range_limit() {
+    let (points, hit) = score("문제", "문서📁과제", false).expect("interior gap");
+    assert_eq!(hit, [(0, 1), (5, 6)]);
+    assert_eq!(
+        points,
+        score("문제", "문서함과제", false).expect("same gap").0
+    );
     let (_, hit) = score("📁노트", "경로/📁노트.md", false).expect("unicode substring");
     assert_eq!(hit, [(3, 7)]);
     let (_, hit) = score("β다", "경로/😀Β_🚀다.txt", false).expect("unicode subsequence");
