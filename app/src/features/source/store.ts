@@ -5,7 +5,7 @@ import type { CloseChoice, Doc } from "../documents/machine";
 import { keyId } from "../documents/offlineJournal";
 import { needsCloseChoice, useDocuments } from "../documents/store";
 import { useWorkspace } from "../projects/workspace";
-import { type CodeLocation, validCodeKey } from "./editor/location";
+import { type CodeLocation, toDocKey, validCodeKey } from "./editor/location";
 import type { FilePosition } from "./editor/position";
 import { emptyTabs, reduceTabs, type TabEvent, type Tabs } from "./editor/tabs";
 import { readFileTabs, saveFileTabs } from "./editor/workspace";
@@ -28,7 +28,7 @@ export function projectTabs(state: SourceState, root: string): Tabs {
 function recentFiles(): DocKey[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem("devbox.source.recent") ?? "[]");
-    return Array.isArray(value) ? value.filter(validCodeKey).slice(0, 100) : [];
+    return Array.isArray(value) ? value.filter(validCodeKey).slice(0, 100).map(toDocKey) : [];
   } catch {
     return [];
   }
@@ -161,9 +161,10 @@ export const useSource = create<SourceState>((set, get) => ({
       /* Memory state remains current. */
     }
   },
-  open(key, options = {}) {
+  open(file, options = {}) {
     const run = async () => {
-      if (!validCodeKey(key)) throw new Error("파일 경로가 올바르지 않습니다.");
+      if (!validCodeKey(file)) throw new Error("파일 경로가 올바르지 않습니다.");
+      const key = toDocKey(file);
       if (useDocuments.getState().windowClosing) return;
       get().resume(key.root);
       const current = projectTabs(get(), key.root);

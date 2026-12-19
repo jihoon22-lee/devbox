@@ -34,6 +34,15 @@ test("another project's preview never closes the first project's document", asyn
   expect(useDocuments.getState().find(a)).toBeUndefined();
   expect(useDocuments.getState().find(other)?.text).toBe("different project");
 });
+test("opening a richer record keeps only a document key in requests, tabs and recent storage", async () => {
+  const hit = { ...a, title: null, line: null, snippet: a.path, rangesUtf16: [] };
+  await useSource.getState().open(hit);
+  await useDocuments.getState().settled();
+  expect(useDocuments.getState().find(a)?.key).toStrictEqual(a);
+  expect(projectTabs(useSource.getState(), a.root).tabs[0]?.key).toStrictEqual(a);
+  expect(useSource.getState().recent).toStrictEqual([a]);
+  expect(JSON.parse(localStorage.getItem("devbox.source.recent")!)).toStrictEqual([a]);
+});
 test("the active split and preview target belong to the selected project", async () => {
   const source = useSource.getState();
   await source.open(a, { pinned: true });
