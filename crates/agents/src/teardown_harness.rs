@@ -1,6 +1,7 @@
 //! Cases of a closed task's cleanup, each run alone in a child process of the test executable.
 //! The child's PATH starts with owned wrappers:
 //! - `bash` without profile files, since the teardown runs `bash -lc`, which would read the user's;
+//! - a mock `gh` that only lists and creates fixture pull requests;
 //! - a transparent `git` that notes the arguments of each `git clean` and, when a removal starts,
 //!   whether the fixture's ignored file is still in the folder. In a `ref-lock` mode it also fails
 //!   the first deletion of `refs/heads/agent/review`, as a lock another Git process holds would,
@@ -69,6 +70,16 @@ case " $* " in
    esac;;
 esac
 exec "$DEVBOX_UNDO_REAL_GIT" "$@"
+"#,
+    );
+    devbox_test_support::write_executable(
+        &root.path().join("gh"),
+        r#"#!/bin/sh
+case "$1 $2" in
+  "pr list") exit 0;;
+  "pr create") printf '%s\n' https://example.invalid/pr/1;;
+  *) exit 2;;
+esac
 "#,
     );
     let path = std::env::join_paths(std::iter::once(root.path().to_owned()).chain(

@@ -214,7 +214,7 @@ def daemon_error(code, detail):
 
 class FakeClose(FakeAgents):
     """Round 2 items 7 and 8: the product's designed close paths (crates/agents/src/actions.rs:402-540, S7-13 Fix D). The
-    squash merge runs the automatic cleanup (cleanup_after_close): a passing teardown removes the folder and branch, a
+    squash merge runs the automatic cleanup (cleanup_after_close): new output keeps the folder and branch, a
     failing one leaves cleanupError teardown_failed and a candidate, an initialized submodule is refused with
     worktree_has_submodules and kept. A discard whose teardown fails is refused with teardown_failed; the task stays open."""
 
@@ -239,7 +239,8 @@ class FakeClose(FakeAgents):
         return self.view(agent_id)
 
     def teardown(self, task):
-        if (self.project_dir(task['projectId']) / '.devbox' / 'devbox.toml').exists():
+        config = self.project_dir(task['projectId']) / '.devbox' / 'devbox.toml'
+        if config.exists() and 's7-teardown.txt' in config.read_text():
             (Path(task['worktreePath']) / 's7-teardown.txt').write_text('s7\n')
         return not self.failing(task['projectId'])
 
@@ -261,6 +262,8 @@ class FakeClose(FakeAgents):
             task['cleanupError'] = json.dumps({'code': 'agents.worktree_has_submodules', 'detail': {'path': task['worktreePath']}})
         elif not self.teardown(task):
             task['cleanupError'] = json.dumps({'code': 'agents.teardown_failed', 'detail': {'index': 1, 'exit_code': 3}})
+        elif (Path(task['worktreePath']) / 's7-teardown.txt').exists():
+            task['cleanupError'] = json.dumps({'code': 'agents.worktree_dirty', 'detail': {'files': ['s7-teardown.txt']}})
         else:
             self.remove(task)
         return self.view(params['id'])
@@ -280,7 +283,7 @@ class FakeClose(FakeAgents):
     def agents_cleanup_candidates(self, params):
         closed = [t for t in self.tasks.values() if t['projectId'] == params['projectId'] and t['state'] == 'closed' and Path(t['worktreePath']).exists()]
         held = [t for t in closed if 'worktree_has_submodules' in (t['cleanupError'] or '')]
-        free = [t for t in closed if t not in held]
+        free = [t for t in closed if t not in held and not (Path(t['worktreePath']) / 's7-teardown.txt').exists()]
         trees, branches = [t['worktreePath'] for t in free], [t['branch'] for t in free if t['branch'] in self.branches]
         return {'worktrees': trees, 'branches': branches, 'offBase': trees + branches, 'submodules': [t['worktreePath'] for t in held]}
 
@@ -291,6 +294,8 @@ class FakeClose(FakeAgents):
                 raise daemon_error('agents.worktree_has_submodules', {'path': tree})
             if not self.teardown(task):
                 raise daemon_error('agents.teardown_failed', {'index': 1, 'exit_code': 3})
+            if (Path(tree) / 's7-teardown.txt').exists():
+                raise daemon_error('agents.worktree_dirty', {'files': ['s7-teardown.txt']})
             self.remove(task)
         return {}
 

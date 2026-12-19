@@ -138,32 +138,24 @@ async fn case(mode: String) {
     match mode {
         "submodule-auto" => {
             let (sub, unpushed) = add_submodule(&f, &wt).await;
-            let ran = approve_teardown(&f, &task, &wt, &["printf x > teardown.log"]).await;
+            let ran = approve_teardown(&f, &task, &wt, &[":"]).await;
             let closed = close(&f, &task, MergeKind::Merge).await;
             assert!(ran.exists(), "the teardown still runs");
             assert_eq!(note_of(&closed), refused(&wt));
-            assert!(wt.join("teardown.log").exists(), "nothing is undone");
             untouched(&f, &wt, &sub, &unpushed, "unpushed\n").await;
             assert_eq!(reservation(&f, &task).await, Resources::Owned);
-            // What the teardown wrote stays, so the folder is in no list: only the task's notice
-            // says how to remove it, and the advice to force never stands next to a changed folder.
             let options = listed(&f).await;
-            assert!(
-                options.worktrees.is_empty()
-                    && options.submodules.is_empty()
-                    && options.branches.is_empty(),
-                "{options:?}"
-            );
+            assert_eq!(options.submodules, [wt.to_string_lossy()]);
+            assert!(options.worktrees.is_empty() && options.branches.is_empty());
         }
         "submodule-manual" | "submodule-edit" => {
             set_cleanup(&mut f, false);
             let (sub, unpushed) = add_submodule(&f, &wt).await;
             close(&f, &task, MergeKind::Merge).await;
-            // `git restore` would reset the submodule and detach its HEAD under this setting
-            // unless it is told not to recurse; nothing may get that far here.
+            // Keep the submodule attached even when recursive Git commands are enabled.
             git(&f.repo, &["config", "submodule.recurse", "true"]);
             let teardown = if mode == "submodule-manual" {
-                "printf x > teardown.log"
+                ":"
             } else {
                 "printf x > teardown.log && printf teardown >> lib/file.txt"
             };
@@ -193,50 +185,45 @@ async fn case(mode: String) {
                 );
                 assert!(!ran.exists());
             }
-            // Asked for anyway with its branch, as a list read before the submodule was there
-            // would offer them: the teardown runs, then cleanup refuses with the code before the
-            // undo and keeps it as the task's note.
+            // Only an unchanged folder may get the instructions for forced removal.
             let result = f.svc.cleanup(request).await;
             let Err(Fail::Domain(error)) = &result else {
                 panic!("a domain error: {result:?}");
             };
+            assert!(ran.exists(), "the teardown still runs");
+            let closed = f.svc.get(&task.id).await.expect("task");
+            if mode == "submodule-edit" {
+                assert!(matches!(error, AgentsError::WorktreeDirty { .. }));
+                assert!(closed.cleanup_error.is_none());
+                assert!(wt.join("teardown.log").exists());
+                untouched(&f, &wt, &sub, &unpushed, "unpushed\nteardown").await;
+                return;
+            }
             assert_eq!(
                 serde_json::to_value(error).expect("error JSON"),
                 refused(&wt)
             );
-            assert!(ran.exists(), "the teardown still runs");
-            assert_eq!(
-                note_of(&f.svc.get(&task.id).await.expect("task")),
-                refused(&wt)
+            assert_eq!(note_of(&closed), refused(&wt));
+            untouched(&f, &wt, &sub, &unpushed, "unpushed\n").await;
+            // The user then removes the folder as the note says. Run from the project folder,
+            // `git worktree remove --force` deletes the folder and `.git/worktrees/<name>`,
+            // submodule store included. A test never forces a removal, so it deletes this
+            // owned folder and prunes its registration, which leaves the same.
+            fs::remove_dir_all(&wt).expect("owned folder");
+            git(&f.repo, &["worktree", "prune"]);
+            let options = listed(&f).await;
+            assert_eq!(options.branches, ["agent/review"]);
+            assert!(
+                options.worktrees.is_empty() && options.submodules.is_empty(),
+                "{options:?}"
             );
-            assert!(wt.join("teardown.log").exists(), "nothing is undone");
-            let file = if mode == "submodule-manual" {
-                "unpushed\n"
-            } else {
-                "unpushed\nteardown"
-            };
-            untouched(&f, &wt, &sub, &unpushed, file).await;
-            if mode == "submodule-manual" {
-                // The user then removes the folder as the note says. Run from the project folder,
-                // `git worktree remove --force` deletes the folder and `.git/worktrees/<name>`,
-                // submodule store included. A test never forces a removal, so it deletes this
-                // owned folder and prunes its registration, which leaves the same.
-                fs::remove_dir_all(&wt).expect("owned folder");
-                git(&f.repo, &["worktree", "prune"]);
-                let options = listed(&f).await;
-                assert_eq!(options.branches, ["agent/review"]);
-                assert!(
-                    options.worktrees.is_empty() && options.submodules.is_empty(),
-                    "{options:?}"
-                );
-                f.svc
-                    .cleanup(offered(&f, &options))
-                    .await
-                    .expect("cleanup of the branch left");
-                assert!(!has_branch(&f).await);
-                assert_eq!(reservation(&f, &task).await, Resources::Planned);
-                assert_eq!(f.svc.get(&task.id).await.expect("task").cleanup_error, None);
-            }
+            f.svc
+                .cleanup(offered(&f, &options))
+                .await
+                .expect("cleanup of the branch left");
+            assert!(!has_branch(&f).await);
+            assert_eq!(reservation(&f, &task).await, Resources::Planned);
+            assert_eq!(f.svc.get(&task.id).await.expect("task").cleanup_error, None);
         }
         "submodule-dirty" => {
             // The user's own file was there before cleanup: those changes are named, since the

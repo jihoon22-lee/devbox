@@ -65,6 +65,19 @@ class FixClRows(unittest.TestCase):
         self.assertEqual((row['status'], row['parts']), ('PASS', {'a': True, 'b': True, 'c': True}))
         self.assertTrue((Path(tree).parent).is_dir() and not Path(tree).exists())
 
+    def test_cl2_rejects_off_base_without_the_branch(self):
+        candidates = FakeAgents.agents_cleanup_candidates
+
+        def omit_branch(daemon, params):
+            result = candidates(daemon, params)
+            result['offBase'] = result['worktrees']
+            return result
+
+        with patch.object(FakeAgents, 'agents_cleanup_candidates', omit_branch):
+            _, row, _ = self.run_row('cl2')
+        self.assertEqual(row['status'], 'FAIL')
+        self.assertFalse(row['parts']['a'])
+
     def test_shell_task_waits_for_the_prepared_folder(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

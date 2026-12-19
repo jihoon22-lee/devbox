@@ -1,19 +1,12 @@
-//! A closed task's cleanup runs the project's teardown in the work folder, then removes the folder
-//! without force. What the teardown leaves in a folder that was clean at the closed head is undone
-//! first; a folder with changes of its own, or one the undo cannot account for, is refused as
-//! before (Ruling 61). Folders with submodules are in `teardown_submodule_tests`.
+//! Cleanup never undoes a change just because it appeared during an approved teardown.
+//! Folders with submodules are covered in `teardown_submodule_tests`.
 use super::{teardown_harness::*, *};
 
 #[test]
-fn cleanup_undoes_what_its_teardown_left_in_a_clean_folder_and_removes_it() {
+fn cleanup_keeps_what_teardown_left_in_a_clean_folder() {
     cases(
-        "teardown_undo_tests::cleanup_undoes_what_its_teardown_left_in_a_clean_folder_and_removes_it",
-        &[
-            "auto-untracked",
-            "manual-untracked",
-            "auto-tracked",
-            "auto-ignored",
-        ],
+        "teardown_undo_tests::cleanup_keeps_what_teardown_left_in_a_clean_folder",
+        &["auto-untracked", "manual-untracked", "auto-tracked"],
         case,
     );
 }
@@ -39,22 +32,17 @@ fn a_failing_teardown_names_its_command_and_keeps_the_folder() {
     );
 }
 
-/// A teardown that writes into a folder that was clean at the closed head and then fails: what it
-/// wrote is undone after the same checks as before a removal, so the folder stays in the cleanup
-/// list and a fixed teardown cleans it up. The failure is still `agents.teardown_failed` and the
-/// folder stays. A teardown that also moved HEAD keeps what it left.
+/// Keep a failed teardown's changes until the user saves them elsewhere and fixes the command.
 #[test]
-fn a_failed_teardown_leaves_the_folder_as_it_was_and_listed() {
+fn a_failed_teardown_keeps_its_changes_and_allows_cleanup_after_they_are_saved() {
     cases(
-        "teardown_undo_tests::a_failed_teardown_leaves_the_folder_as_it_was_and_listed",
+        "teardown_undo_tests::a_failed_teardown_keeps_its_changes_and_allows_cleanup_after_they_are_saved",
         &["failed-auto", "failed-manual", "failed-head-moved"],
         case,
     );
 }
 
-/// `git status` does not show an edit to a file marked assume-unchanged or skip-worktree, so the
-/// folder looks clean while it holds one, maybe the user's. Then nothing is undone: the removal
-/// refuses what the teardown left, as it did before the undo existed.
+/// A hidden edit stays, even if teardown also writes a visible file.
 #[test]
 fn cleanup_never_undoes_an_edit_git_status_does_not_show() {
     cases(
@@ -64,15 +52,11 @@ fn cleanup_never_undoes_an_edit_git_status_does_not_show() {
     );
 }
 
-/// A sparse checkout marks every entry outside its cone skip-worktree, with no file in the folder:
-/// such an entry holds no edit, so the undo still runs and the folder goes. An entry outside the
-/// cone whose file is there again can hold the user's edit: Git shows it unless told to expect such
-/// files, and then nothing is undone. With no entry inside the cone, `git restore` would match
-/// nothing, so nothing is undone either, and the removal refuses what is left.
+/// A sparse checkout is removable only when it contains no persistent changes.
 #[test]
-fn the_undo_keeps_to_what_a_sparse_checkout_leaves_out() {
+fn cleanup_preserves_edits_in_sparse_checkouts() {
     cases(
-        "teardown_undo_tests::the_undo_keeps_to_what_a_sparse_checkout_leaves_out",
+        "teardown_undo_tests::cleanup_preserves_edits_in_sparse_checkouts",
         &[
             "sparse",
             "sparse-materialized",
@@ -103,14 +87,13 @@ async fn case(mode: String) {
     match mode {
         "sparse" => {
             narrow(&wt, &["--cone", "keep"]);
-            let ran = approve_teardown(&f, &task, &wt, &["printf x > teardown.log"]).await;
+            let ran = approve_teardown(&f, &task, &wt, &["touch scratch && rm scratch"]).await;
             let closed = close(&f, &task, MergeKind::Squash).await;
             assert!(ran.exists(), "the teardown ran");
             assert_eq!(closed.cleanup_error, None, "{closed:?}");
             assert!(!wt.exists());
             assert!(!has_branch(&f).await);
-            let cleaned = receipt("clean");
-            assert_eq!(cleaned.len(), 1, "{cleaned:?}");
+            assert!(receipt("clean").is_empty());
         }
         "sparse-materialized" | "sparse-materialized-shown" => {
             set_cleanup(&mut f, false);
@@ -170,59 +153,46 @@ async fn case(mode: String) {
             assert!(receipt("clean").is_empty(), "nothing was undone");
             assert!(has_branch(&f).await);
         }
-        "auto-untracked" | "auto-tracked" | "auto-ignored" => {
-            let teardown = match mode {
-                "auto-tracked" => "printf edited > tracked && git add tracked",
-                _ => "printf x > teardown.log",
+        "auto-untracked" | "auto-tracked" | "manual-untracked" => {
+            let (command, name, expected) = match mode {
+                "auto-tracked" => (
+                    "printf edited > tracked && git add tracked",
+                    "tracked",
+                    "edited",
+                ),
+                _ => ("printf x > teardown.log", "teardown.log", "x"),
             };
-            if mode == "auto-ignored" {
-                fs::write(wt.join(".gitignore"), "ignored.log\n").expect("owned ignore file");
-                git(&wt, &["add", ".gitignore"]);
-                git(&wt, &["commit", "-qm", "ignore"]);
-                fs::write(wt.join("ignored.log"), "ignored\n").expect("ignored file");
-            }
-            let ran = approve_teardown(&f, &task, &wt, &[teardown]).await;
-            let closed = close(&f, &task, MergeKind::Squash).await;
+            let ran = approve_teardown(&f, &task, &wt, &[command]).await;
+            let note = if mode == "manual-untracked" {
+                set_cleanup(&mut f, false);
+                close(&f, &task, MergeKind::Merge).await;
+                let result = f.svc.cleanup(offered(&f, &listed(&f).await)).await;
+                let Err(Fail::Domain(error)) = &result else {
+                    panic!("expected a retained folder: {result:?}");
+                };
+                serde_json::to_value(error).expect("cleanup error")
+            } else {
+                note_of(&close(&f, &task, MergeKind::Squash).await)
+            };
             assert!(ran.exists(), "the teardown ran");
-            assert_eq!(closed.cleanup_error, None, "{closed:?}");
-            assert!(!wt.exists());
-            assert!(!has_branch(&f).await);
-            assert_eq!(reservation(&f, &task).await, Resources::Planned);
-            // Untracked files that are not ignored go, with one `-f` and no `-x`.
-            let cleaned = receipt("clean");
-            assert_eq!(cleaned.len(), 1, "{cleaned:?}");
-            assert!(cleaned[0].ends_with(" clean -f -d"), "{cleaned:?}");
-            if mode == "auto-ignored" {
-                // The ignored file was still there when the removal started: it goes with the
-                // folder, never before.
-                assert_eq!(receipt("remove"), ["kept"]);
+            assert_eq!(note["code"], "agents.worktree_dirty", "{note}");
+            assert_eq!(note["detail"]["files"], serde_json::json!([name]));
+            assert_eq!(
+                fs::read_to_string(wt.join(name)).expect("kept file"),
+                expected
+            );
+            if mode == "auto-tracked" {
+                assert_eq!(
+                    devbox_git::run::git(&wt, &["show", ":tracked"])
+                        .await
+                        .expect("index"),
+                    expected
+                );
             }
-        }
-        "manual-untracked" => {
-            set_cleanup(&mut f, false);
-            close(&f, &task, MergeKind::Merge).await;
-            let ran = approve_teardown(&f, &task, &wt, &["printf x > teardown.log"]).await;
-            let listed = f
-                .svc
-                .cleanup_candidates(CleanupCandidates {
-                    project_id: f.project.clone(),
-                })
-                .await
-                .expect("candidates");
-            assert_eq!(listed.worktrees, [wt.to_string_lossy().into_owned()]);
-            assert_eq!(listed.branches, ["agent/review"]);
-            f.svc
-                .cleanup(CleanupAgents {
-                    project_id: f.project.clone(),
-                    worktrees: listed.worktrees,
-                    branches: listed.branches,
-                })
-                .await
-                .expect("cleanup of the listed task");
-            assert!(ran.exists(), "the teardown ran");
-            assert!(!wt.exists());
-            assert!(!has_branch(&f).await);
-            assert_eq!(reservation(&f, &task).await, Resources::Planned);
+            assert!(has_branch(&f).await);
+            assert_eq!(reservation(&f, &task).await, Resources::Owned);
+            assert!(receipt("clean").is_empty() && receipt("remove").is_empty());
+            assert!(listed(&f).await.worktrees.is_empty());
         }
         "user-file" => {
             // The user's own file was in the folder before cleanup started: nothing is undone.
@@ -255,7 +225,7 @@ async fn case(mode: String) {
             assert!(receipt("clean").is_empty());
         }
         "nested" => {
-            // The teardown makes a nested repository: a single `-f` leaves it, so the folder stays.
+            // Preserve both a nested repository and the new file alongside it.
             let ran = approve_teardown(
                 &f,
                 &task,
@@ -267,7 +237,11 @@ async fn case(mode: String) {
             assert!(ran.exists(), "the teardown ran");
             let note = note_of(&closed);
             assert_eq!(note["code"], "agents.worktree_dirty", "{note}");
-            assert_eq!(note["detail"]["files"], serde_json::json!(["vendor/tool/"]));
+            assert_eq!(
+                note["detail"]["files"],
+                serde_json::json!(["teardown.log", "vendor/tool/"])
+            );
+            assert!(wt.join("teardown.log").exists());
             assert!(wt.join("vendor/tool/.git").is_dir());
             assert_eq!(
                 fs::read_to_string(wt.join("vendor/tool/data")).expect("nested file"),
@@ -409,20 +383,25 @@ async fn case(mode: String) {
                 };
                 assert_eq!(serde_json::to_value(error).expect("error JSON"), note);
             }
-            // The failed command's file is undone: the folder is clean at the closed head again.
-            assert!(!wt.join("t.log").exists());
-            assert!(devbox_git::status(&wt).await.expect("status").clean);
+            assert_eq!(fs::read(wt.join("t.log")).expect("preserved file"), b"x");
+            assert!(receipt("clean").is_empty() && receipt("remove").is_empty());
+            let options = listed(&f).await;
+            assert!(options.worktrees.is_empty() && options.branches.is_empty());
+            assert!(has_branch(&f).await);
+            // The user saves the file outside the folder and fixes the command.
+            let saved = f.root.path().join("saved.log");
+            fs::rename(wt.join("t.log"), &saved).expect("save outside");
+            let ran = approve_teardown(&f, &task, &wt, &[":"]).await;
             let options = listed(&f).await;
             assert_eq!(options.worktrees, [wt.to_string_lossy().into_owned()]);
             assert_eq!(options.branches, ["agent/review"]);
-            // Fixed, the teardown runs again and the folder and branch go.
-            let ran = approve_teardown(&f, &task, &wt, &["printf x > t.log"]).await;
             fs::remove_file(&ran).expect("marker of the failed run");
             f.svc
                 .cleanup(offered(&f, &options))
                 .await
                 .expect("cleanup with the fixed teardown");
             assert!(ran.exists(), "the fixed teardown ran");
+            assert_eq!(fs::read(saved).expect("saved copy"), b"x");
             assert!(!wt.exists());
             assert!(!has_branch(&f).await);
             assert_eq!(f.svc.get(&task.id).await.expect("task").cleanup_error, None);

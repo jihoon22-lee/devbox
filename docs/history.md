@@ -38,7 +38,8 @@ S8-2가 [PROGRESS](superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md)를 200줄
 
 - 1.0.3 공개 및 후속 시험 수정까지의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/c06291eb2bc478fc79efcb2d0980ccaa20495341/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (`c06291eb`, 2026-12-12).
 - 1.0.4 보강과 활동 기록 판정까지의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/c057fef275ac1f624cb74eaf5da3cb72ea1302f4/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (c057fef2, #735).
-- 1.0.4의 작업 환경 복원·성능 진단·정식판 준비까지의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/b3962a284dd85bcd2561e2b83c0ad54b7dc73650/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (`b3962a28`, [#738](https://github.com/jihoon22-lee/devbox/pull/738), 2026-12-16). 태그와 실제 배포 결과는 [현재 원장](superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md#1-현재-위치)에 있다.
+- 1.0.4의 작업 환경 복원·성능 진단·정식판 준비까지의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/b3962a284dd85bcd2561e2b83c0ad54b7dc73650/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (`b3962a28`, [#738](https://github.com/jihoon22-lee/devbox/pull/738), 2026-12-16).
+- 1.0.4 정식 공개, 운영 업데이트와 수용·성능 측정값을 담은 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/6973664a0eb6d7ea2d60a205fa1226c7e7085aa6/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (`6973664a`, [#739](https://github.com/jihoon22-lee/devbox/pull/739), 2026-12-16).
 
 ## v0.9 기록
 

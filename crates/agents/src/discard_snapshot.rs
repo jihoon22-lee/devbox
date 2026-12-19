@@ -346,6 +346,14 @@ fn hash(dir: &Path, seed: &[u8], ignored: &Ignored, limits: Limits) -> ScanResul
 fn metadata_stamp(dir: &Path, limits: Limits) -> ScanResult<String> {
     walk(dir, b"", &Ignored::default(), false, limits).map(|walked| walked.stamp)
 }
+/// Ordinary cleanup also needs to see changes Git ignores. Use the same bounded walk as
+/// discard verification, without reading file contents or requiring a discard confirmation.
+pub(crate) async fn cleanup_stamp(dir: &Path) -> ScanResult<String> {
+    let dir = dir.to_owned();
+    tokio::task::spawn_blocking(move || metadata_stamp(&dir, LIMITS))
+        .await
+        .map_err(|_| "worker_failed")?
+}
 mod confirmation;
 pub(crate) use confirmation::{changed, require_discardable_submodules};
 

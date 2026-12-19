@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { WORKTREE_DELETE_WARNING } from "../../rpc/agentMessages";
 import { cleanupMessage } from "../../rpc/cleanupMessages";
 import { RpcError } from "../../rpc/client";
 import type { Methods } from "../../rpc/gen/rpc";
@@ -12,14 +13,13 @@ import { QueryResult } from "./QueryResult";
 type Params = Methods["agents.cleanup"]["params"];
 /**
  * Next to an item the daemon lists in `offBase`: a task closed by squash or PR whose automatic
- * cleanup stopped. Its branch's own commits are not on the base branch, so "safe" in the list's
- * heading holds for it only with this said.
+ * cleanup stopped. Its branch's individual commits are absent from the base branch.
  */
 const OFF_BASE = "스쿼시·PR로 닫힘 — 브랜치의 개별 커밋은 기준 브랜치에 없습니다";
 /**
  * The daemon lists apart (`submodules`) a closed task's work folder that passes every check but
  * holds initialized submodules: Git removes it only with force, which devbox never uses. It is
- * shown with how to remove it, outside the safe items, and cannot be selected.
+ * shown with how to remove it, outside the selectable items.
  */
 const KEPT = "직접 지울 작업 폴더";
 export function AgentCleanup({ projectId }: { projectId: string }) {
@@ -141,14 +141,21 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
     }));
   };
   const available = selection();
+  const warningId = candidates.data?.worktrees.length ? `${noteId}-ignored` : undefined;
+  const summary = `현재 프로젝트의 작업 폴더 ${snapshot?.worktrees.length ?? 0}개와 브랜치 ${snapshot?.branches.length ?? 0}개를 삭제합니다.`;
   return (
     <section aria-label="정리 후보">
       <h3>현재 프로젝트의 정리 후보</h3>
-      <p>닫힌 작업이 소유한 안전한 항목만 표시합니다. 삭제할 작업 폴더와 브랜치를 선택하세요.</p>
+      <p>닫힌 작업의 폴더와 브랜치 중 삭제할 항목을 선택하세요.</p>
       <QueryResult pending={candidates.isPending} error={candidates.error} retry={() => void candidates.refetch()}>
         {(["worktrees", "branches"] as const).map((kind) => (
-          <fieldset key={kind} disabled={cleanup.isPending || preparing || !!snapshot}>
+          <fieldset
+            key={kind}
+            disabled={cleanup.isPending || preparing || !!snapshot}
+            aria-describedby={kind === "worktrees" ? warningId : undefined}
+          >
             <legend>{kind === "worktrees" ? "작업 폴더" : "브랜치"}</legend>
+            {kind === "worktrees" && warningId && <p id={warningId}>{WORKTREE_DELETE_WARNING}</p>}
             {candidates.data?.[kind].map((value, index) => {
               const note = offBase.has(value) ? `${noteId}-${kind}-${index}` : undefined;
               return (
@@ -208,7 +215,7 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
       <ConfirmDialog
         open={!!snapshot}
         title="선택 항목 정리"
-        body={`현재 프로젝트의 작업 폴더 ${snapshot?.worktrees.length ?? 0}개와 브랜치 ${snapshot?.branches.length ?? 0}개를 삭제합니다.`}
+        body={snapshot?.worktrees.length ? `${summary} ${WORKTREE_DELETE_WARNING}` : summary}
         confirmLabel="정리"
         disabled={cleanup.isPending || needsRecheck}
         onConfirm={() => void confirm()}

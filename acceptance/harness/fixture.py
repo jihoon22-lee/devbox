@@ -37,10 +37,12 @@ WINDOWS_ROOT = re.compile(r'C:\\dev\\devbox-s7-accept-[a-z0-9-]+')
 GIT_ENV = {'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1', 'PATH': '/usr/bin:/bin'}
 IDENTITY = (('user.name', 's7-accept'), ('user.email', 's7-accept@invalid'), ('commit.gpgSign', 'false'), ('core.hooksPath', '/dev/null'))
 README = 's7 accept fixture project\n'
-# Fixed project texts (matrix rows CL1/CL2, SV1, W1). P-CL's failing variant and P-WIN's edited service
+# Fixed project texts (matrix rows CL1/CL2, SV1, W1). P-CL's teardown variants and P-WIN's edited service
 # are the only edits a case may commit.
 P_CL_TOML = '[agent]\nteardown = ["sh -c \'echo s7 > s7-teardown.txt\'"]\n'
-P_CL_FAILING_TOML = '[agent]\nteardown = ["sh -c \'echo s7 > s7-teardown.txt; exit 3\'"]\n'
+# The retry case needs an unchanged folder after failure and a clean manual cleanup.
+P_CL_FAILING_TOML = '[agent]\nteardown = ["exit 3"]\n'
+P_CL_CLEAN_TOML = '[agent]\nteardown = ["true"]\n'
 P_SV_TOML = '[[service]]\nid = "s7sv1"\ncommand = "sh -c \'echo s7-sv1-up; exec sleep 600\'"\n'
 # Leave a child in this job after the bootstrap and WSL wrapper have exited. The
 # child waits only on this attempt's holder handle and self-expires after 5 minutes.

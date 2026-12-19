@@ -1,24 +1,11 @@
-import { CLEANUP_ACTION, CLEANUP_LIST, teardownFailed } from "./agentMessages";
+import { CLEANUP_ACTION, CLEANUP_LIST, SAVE_WORKTREE_CHANGES, teardownFailed } from "./agentMessages";
 import type { ErrorCode } from "./client";
 import { files, type Message } from "./messageDetail";
 import { messageFor } from "./messages";
 
-/**
- * `agents.worktree_dirty` where a closed task's cleanup stopped. Cleanup first undoes what changed
- * during it in a work folder that was clean before, so what stops it are changes it does not
- * delete: the user's own, from before cleanup started, or what the undo leaves alone, such as a
- * nested repository the teardown made, which it makes again on every retry. A commit would move the
- * folder off the head the task closed with, which takes it out of the cleanup list for good, so the
- * copy says not to. The teardown is to blame only for what comes back: from a folder cleared as the
- * copy says, the retry undoes the files the teardown writes. The table keeps the copy for a merge
- * or PR. The action ends where the next step goes, which depends on where it is shown, and the
- * hint for a change that comes back follows that step.
- */
-const CLEANUP_DIRTY: Message = {
-  title: "작업 폴더에 devbox가 지우지 않는 변경이 남아 있습니다.",
-  action: "남은 파일은 옮기거나 지우고 바뀐 파일은 되돌린 뒤(커밋하지 말고)",
-};
-const CLEANUP_DIRTY_AGAIN = "다시 정리해도 같은 것이 또 생기면 정리 명령부터 고치세요.";
+// Cleanup cannot distinguish teardown output from concurrent edits. A new commit would
+// also move the branch off the head needed to offer this folder in the cleanup list.
+const CLEANUP_DIRTY = `Git이 무시하는 파일도 확인하고 ${SAVE_WORKTREE_CHANGES} 정리 명령이 파일을 남기면 명령을 수정하세요. 폴더를 작업 종료 시점의 상태로 맞춘 뒤`;
 
 /**
  * `agents.operation_in_progress` where a closed task's cleanup stopped: the work folder holds a
@@ -44,15 +31,18 @@ const CLEANUP_OPERATION = {
 export function cleanupMessage(code: ErrorCode, detail: unknown, where: "notice" | "list"): Message {
   const again = where === "notice" ? `${CLEANUP_LIST}에서 다시 정리하세요.` : "다시 정리하세요.";
   if (code === "agents.worktree_dirty") {
-    const names = where === "list" ? files(detail) : "";
-    const action = `${CLEANUP_DIRTY.action} ${again} ${CLEANUP_DIRTY_AGAIN}`;
-    return { ...CLEANUP_DIRTY, action: names ? `${action} 변경 파일: ${names}` : action };
+    const names = files(detail);
+    const title = names
+      ? "작업 폴더에 변경이 있어 폴더와 브랜치를 남겼습니다."
+      : "작업 폴더가 그대로인지 확인할 수 없어 폴더와 브랜치를 남겼습니다.";
+    const action = `${CLEANUP_DIRTY} ${again}`;
+    return { title, action: where === "list" && names ? `${action} 변경 파일: ${names}` : action };
   }
   if (code === "agents.operation_in_progress") {
     const { title, action, finished } = CLEANUP_OPERATION;
     return { title, action: `${action} ${again} ${finished}` };
   }
-  if (code === "agents.teardown_failed") return teardownFailed(detail, again);
+  if (code === "agents.teardown_failed") return teardownFailed(detail, where);
   const message = messageFor(code, detail);
   if (where === "list") return message;
   // A folder devbox does not remove: the notice keeps how to remove it, then points to the list.

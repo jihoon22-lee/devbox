@@ -4,7 +4,7 @@ import json
 from agents_live import SHELL_ECHO, shell_ready
 from common import redact_text, require_lock, trust_context
 from daemon_case_helpers import error_code, error_code_of, git_owned, submodule_message
-from fixture import P_CL_FAILING_TOML, P_CL_TOML
+from fixture import P_CL_CLEAN_TOML, P_CL_FAILING_TOML, P_CL_TOML
 from pathlib import Path
 
 
@@ -35,6 +35,13 @@ class CloseRows:
         except Exception as error:
             return {'cleanup': 'refused', 'code': error_code(error), 'error': redact_text(str(error), 300)}
 
+    @staticmethod
+    def kept_output(task):
+        tree = Path(task['worktreePath'])
+        output = tree / 's7-teardown.txt'
+        return (not tree.is_symlink() and not output.is_symlink() and output.is_file()
+                and output.stat().st_size == 3 and output.read_bytes() == b's7\n')
+
     def discard_with_output(self, project, project_id, task, row):
         """Only confirm a second time for the expected side effect in the owned CL1 fixture."""
         first = self.discard(task['id'], project_id, row)
@@ -44,12 +51,9 @@ class CloseRows:
             return result
         current = self.rpc('agents.get', {'id': task['id']})
         gone = self.gone(project, task)
-        tree = Path(task['worktreePath'])
-        output = tree / 's7-teardown.txt'
         before['retained'] = (current.get('state') == 'review' and current.get('toolExited') is True
                               and all(current.get(k) == task[k] for k in ('id', 'worktreePath', 'branch'))
-                              and not any(gone.values()) and not tree.is_symlink() and not output.is_symlink()
-                              and output.is_file() and output.stat().st_size == 3 and output.read_bytes() == b's7\n')
+                              and not any(gone.values()) and self.kept_output(task))
         if before['retained']:
             result['discard'] = self.discard(task['id'], project_id, row, unchanged_head=first['check']['headOid'])
         return result
@@ -58,10 +62,10 @@ class CloseRows:
         """CL1 on the product's three designed paths (plan row CL1, 10-s7-s8-release.md:1041; Ruling 84, round 2 item 7).
 
         (a) A task with one commit, agents.review and the squash merge: the automatic cleanup (cleanup_after_close) runs
-        the passing teardown, which writes s7-teardown.txt, and the folder and branch are gone with no cleanupError.
+        the passing teardown, which writes s7-teardown.txt. The task closes but the file, folder and branch survive.
         (d) A discard of a task whose passing teardown writes the file: agents.state_changed, retained, then confirmed again and closed as
         discarded, folder and branch gone. (c) The (a) merge with P_CL_FAILING_TOML: closed, cleanupError
-        agents.teardown_failed, listed in agents.cleanup_candidates. (b) With P_CL_TOML committed again, the cleanup
+        agents.teardown_failed, listed in agents.cleanup_candidates. (b) With P_CL_CLEAN_TOML committed, the cleanup
         preview of exactly (c)'s candidate folder and agents.cleanup of exactly it and its branch, as Settings -> Agents
         does: folder and branch gone. Record only (S7-13 Fix D; actions.rs:402-540; P-OBS-1): a discard with the failing
         teardown is refused with agents.teardown_failed and the task stays open; its state 10 s later; then, with the
@@ -104,15 +108,22 @@ class CloseRows:
             after = self.wait_closed(f['id']) if 'task' in again else self.rpc('agents.get', {'id': f['id']})
             row['failingDiscard']['afterFix'] = {**confirmation, 'state': after.get('state'), 'closedHow': after.get('closedHow')}
         # (b): the manual cleanup of exactly (c)'s candidates.
+        self.commit_project_toml('P-CL', P_CL_CLEAN_TOML)
         listed = self.candidates(project_id)
         trees = [w for w in listed.get('worktrees') or [] if w == c['worktreePath']]
-        branches = [b for b in listed.get('branches') or [] if b.split('/')[-1] == (c.get('branch') or '').split('/')[-1]]
+        branches = [b for b in listed.get('branches') or [] if b == c['branch']]
         row['b'] = self.clean(project_id, trees, branches, row)
         row['b'].update(selected={'worktrees': trees, 'branches': branches}, **self.gone(project, c))
+        row['a'].update(outputKept=self.kept_output(a), registered=self.worktree_listed(project, a['worktreePath']),
+                        **self.gone(project, a))
         code = lambda value: (json.loads(value).get('code') if isinstance(value, str) and value.startswith('{') else None)
         ra, rb, rc, rd = row['a'], row['b'], row['c'], row['d']
-        parts = {'a': ra['state'] == 'closed' and 'error' not in ra['merge'] and not ra['cleanupError'] and ra['worktreeGone'] and ra['branchGone'],
-                 'b': rb.get('cleanup') == 'accepted' and bool(trees) and rb['worktreeGone'] and rb['branchGone'],
+        parts = {'a': (ra['state'] == 'closed' and ra['closedHow'] == 'merged' and 'error' not in ra['merge']
+                       and code(ra['cleanupError']) == 'agents.worktree_dirty' and ra['outputKept']
+                       and ra['registered'] and not ra['worktreeGone'] and not ra['branchGone']
+                       and a['worktreePath'] not in (listed.get('worktrees') or [])
+                       and a['branch'] not in (listed.get('branches') or [])),
+                 'b': rb.get('cleanup') == 'accepted' and bool(trees) and bool(branches) and rb['worktreeGone'] and rb['branchGone'],
                  'c': (rc['state'] == 'closed' and code(rc['cleanupError']) == 'agents.teardown_failed'
                        and c['worktreePath'] in (rc['candidates'].get('worktrees') or [])),
                  'd': (rd['beforeRetry']['retained'] and 'task' in rd['discard'] and rd['state'] == 'closed'
@@ -148,15 +159,16 @@ class CloseRows:
         branch = task.get('branch', '')
         row['a'] = {'candidates': listed, 'state': closed.get('state'), 'cleanupError': closed.get('cleanupError')}
         off = listed.get('offBase') or []
-        self.commit_project_toml('P-CL', P_CL_TOML)
+        self.commit_project_toml('P-CL', P_CL_CLEAN_TOML)
         listed = self.candidates(project_id)
         trees = [w for w in listed.get('worktrees') or [] if w == str(tree)]
-        branches = [b for b in listed.get('branches') or [] if b.split('/')[-1] == branch.split('/')[-1]]
+        branches = [b for b in listed.get('branches') or [] if b == branch]
         row['b'] = self.clean(project_id, trees, branches, row)
         row['b'].update(worktreeGone=not tree.exists(), branchGone=not self.branch_listed(project, 'agent/' + branch.split('/')[-1]))
         code = lambda value: (json.loads(value).get('code') if isinstance(value, str) and value.startswith('{') else None)
-        parts = {'a': str(tree) in off and any(b.split('/')[-1] == branch.split('/')[-1] for b in off),
-                 'b': row['b'].get('cleanup') == 'accepted' and row['b']['worktreeGone'] and row['b']['branchGone'],
+        parts = {'a': str(tree) in off and branch in off,
+                 'b': (bool(trees) and bool(branches) and row['b'].get('cleanup') == 'accepted'
+                       and row['b']['worktreeGone'] and row['b']['branchGone']),
                  'c': code(row['a']['cleanupError']) == 'agents.teardown_failed'}
         row['parts'] = parts
         self.finish('CL2', 'PASS' if all(parts.values()) else 'FAIL', row, None if all(parts.values()) else 'Failed parts: ' + ','.join(k for k, v in parts.items() if not v))
