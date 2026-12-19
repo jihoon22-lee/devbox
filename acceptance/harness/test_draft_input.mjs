@@ -1,0 +1,260 @@
+// Both scripts run in isolated fake windows sharing only the fresh profile. No browser or debug port.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createContext, runInContext } from "node:vm";
+
+const file = new URL("./native-cdp.ps1", import.meta.url);
+const probe = readFileSync(file, "ascii").split("$draftScript=@'\n")[1].split("\n'@")[0];
+const origin = "http://tauri.localhost";
+const binding = "a".repeat(40) + ":39001:31";
+const capture = "popout-capture-main";
+const paths = { main: "/", [capture]: "/popout/capture", "popout-note-73372d64726166742e6d64": "/popout/note/s7-draft.md" };
+const monitor = join(process.argv[2], "app/src-tauri/src/platform/draft_input.js");
+
+function profile() {
+  const values = new Map();
+  const channels = new Set();
+  class Channel {
+    constructor(name) { this.name = name; channels.add(this) }
+    postMessage(data) {
+      for (const other of channels) {
+        if (other !== this && this.name === other.name) {
+          queueMicrotask(() => other.onmessage?.({ data }));
+        }
+      }
+    }
+    close() { channels.delete(this) }
+  }
+  return (label, prepare = () => {}, install = true) => {
+    const draft = { lease: 5, revision: 0, hasDraft: false };
+    const field = { isConnected: true, value: "" };
+    const responses = {
+      "plugin:app|identifier": "io.github.jihoon22lee.devbox.accept",
+      "plugin:window|is_visible": label !== capture, capture_has_draft: draft,
+    };
+    const events = new Map();
+    let inspectFrames;
+    const counts = new Map();
+    const navigation = { type: "navigate" };
+    let elapsed = 0;
+    const t = {
+      metadata: { currentWindow: { label }, currentWebview: { label } },
+      invoke: async name => {
+        assert.ok(Object.hasOwn(responses, name));
+        return responses[name];
+      },
+    };
+    const env = {
+      __TAURI_INTERNALS__: t, length: 0, closed: false, opener: null,
+      location: { origin, href: origin + paths[label] },
+      navigator: { userActivation: { hasBeenActive: false } },
+      performance: {
+        now: () => elapsed, getEntriesByType: type => type === "navigation" ? [navigation] : [],
+        eventCounts: { get: name => counts.has(name) ? counts.get(name) : 0 },
+      },
+      crypto, BroadcastChannel: Channel,
+      MutationObserver: class { constructor(callback) { inspectFrames = callback } observe() {} },
+      setTimeout: (fn, ms) => {
+        if (ms !== 100) return setTimeout(fn, ms);
+        elapsed += ms;
+        fn();
+      },
+      clearTimeout,
+      addEventListener: (name, fn, capture) => {
+        if (capture === true || capture?.capture) events.set(name, fn);
+      },
+      localStorage: {
+        getItem: key => values.get(key) ?? null,
+        setItem: (key, value) => values.set(key, value),
+        removeItem: key => values.delete(key),
+      },
+      sessionStorage: { getItem: () => null },
+      document: {
+        readyState: "loading", documentElement: null, referrer: "",
+        querySelector: () => field, querySelectorAll: q => q.includes("textarea") ? [field] : [],
+      },
+    };
+    const context = createContext(env);
+    runInContext("globalThis.top = globalThis.window = globalThis", context);
+    const installMonitor = () => runInContext(readFileSync(monitor, "utf8"), context)(binding);
+    const call = (step, request = binding) => runInContext(probe, context)(step, origin, request);
+    const fire = (name, trusted = true) => events.get(name)({ isTrusted: trusted });
+    const test = { draft, field, responses, t, counts, navigation, env, values, fire, call, installMonitor, frames: (records = []) => inspectFrames(records) };
+    prepare(test);
+    if (install) installMonitor();
+    env.document.documentElement = {};
+    env.document.readyState = "complete";
+    events.get("DOMContentLoaded")?.({ isTrusted: true });
+    if (label === "main") env.location.href = origin + "/agents?view=list";
+    return test;
+  };
+}
+
+// No user activation alone is insufficient proof when the document-start code did not run.
+assert.equal(await profile()("main", undefined, false).call("start"), "state");
+
+async function fixture(step, expected, setup = () => {}) {
+  const make = profile();
+  const main = make("main"), hidden = make(capture);
+  const view = step === "empty" ? hidden : main;
+  setup(view);
+  assert.equal(await view.call(step), expected);
+  if (step === "empty" && expected === "checked") {
+    view.fire("keydown");
+    assert.equal(await view.call("first"), "interrupted");
+    assert.equal(view.field.value, "");
+  }
+}
+await fixture("start", "checked");
+await fixture("empty", "checked");
+await fixture("start", "checked", ({ env }) => { env.navigator.userActivation.hasBeenActive = true });
+await fixture("start", "origin", ({ env }) => { env.location.origin = "private" });
+await fixture("start", "route", ({ env }) => { env.location.href += "&private" });
+await fixture("start", "windowLabel", ({ t }) => { t.metadata.currentWindow.label = "private" });
+await fixture("start", "webviewLabel", ({ t }) => { t.metadata.currentWebview.label = "private" });
+await fixture("start", "identifier", ({ responses }) => { responses["plugin:app|identifier"] = "private" });
+await fixture("empty", "visibility", ({ responses }) => { responses["plugin:window|is_visible"] = true });
+await fixture("start", "dialog", ({ env }) => { env.document.querySelectorAll = () => [{}] });
+await fixture("start", "lease", ({ draft }) => { draft.lease = 0 });
+await fixture("start", "revision", ({ draft }) => { draft.revision = 1 });
+await fixture("start", "draftFlag", ({ draft }) => { draft.hasDraft = true });
+await fixture("empty", "timeout", ({ env }) => { env.document.querySelector = () => null });
+await fixture("empty", "field", ({ field }) => { field.disabled = true });
+await fixture("empty", "field", ({ field }) => { field.value = "private" });
+await fixture("empty", "storage", ({ env }) => { env.sessionStorage.getItem = () => "private" });
+await fixture("empty", "storage", ({ env }) => { env.sessionStorage.getItem = () => { throw Error("private") } });
+await fixture("start", "interrupted", ({ values }) => { values.set("s7.draft.interrupted", "1") });
+await fixture("start", "identifier", ({ t }) => { t.invoke = async () => { throw Error("private") } });
+await fixture("reconfirmed", "prompt", ({ draft, env }) => {
+  Object.assign(draft, { revision: 2, hasDraft: true });
+  env.__s7Draft = { lease: 5, revision: 1, original: { discard: {} } };
+});
+
+// Unknown or positive activation at creation, missed input, and reloaded documents fail closed.
+for (const change of [
+  ({ env }) => { env.navigator.userActivation.hasBeenActive = true },
+  ({ env }) => { delete env.navigator.userActivation },
+  ({ env }) => { delete env.performance.eventCounts },
+  ({ counts }) => { counts.set("pointerup", undefined) },
+  ({ counts }) => { counts.set("touchend", 1) },
+  ({ counts }) => { counts.set("keydown", 1) },
+  ({ navigation }) => { navigation.type = "reload" },
+  ({ env }) => { env.document.readyState = "complete" },
+  ({ env }) => { env.document.documentElement = {} },
+  ({ env }) => { env.top = {} },
+  ({ env }) => { env.length = 1 },
+  ({ env }) => { env.location.href = origin + "/agents" },
+  ({ env }) => { env.location.origin = "https://private.invalid" },
+  ({ t }) => { t.metadata.currentWebview.label = capture },
+  ({ env }) => { env.__s7DraftInput = () => "checked" },
+  ({ env }) => { env.localStorage.setItem = () => { throw Error("private") } },
+  ({ env }) => { env.localStorage.setItem = () => {} },
+  ({ env }) => { delete env.BroadcastChannel },
+]) {
+  const make = profile(), main = make("main", change);
+  make(capture);
+  assert.notEqual(await main.call("start"), "checked");
+}
+
+for (const name of ["pointerdown", "pointerup", "mousedown", "mouseup", "keydown", "keyup", "touchstart",
+                    "touchend", "click", "contextmenu", "input", "beforeinput", "compositionstart",
+                    "compositionupdate", "compositionend", "cut", "paste", "drop", "wheel"]) {
+  const make = profile(), main = make("main");
+  main.fire(name);  // Before capture initialization, A2 and CDP.
+  const hidden = make(capture);
+  assert.equal(await main.call("start"), "interrupted");
+  assert.equal(await hidden.call("empty"), "interrupted");
+  assert.equal(main.values.get("s7.draft.interrupted"), "1");
+  assert.ok([...main.values.values()].every(value => value === "1"));
+}
+for (const change of [
+  ({ env }) => { env.document.documentElement = {} },
+  ({ env }) => { env.navigator.userActivation = { hasBeenActive: true } },
+  ({ env }) => { env.length = 1 },
+  ({ env }) => { env.localStorage.getItem = () => { throw Error("private") } },
+  ({ env }) => { env.performance.eventCounts = { get: () => 0 } },
+  ({ values }) => { values.clear() },
+  ({ counts }) => { counts.set("touchend", 1) },
+  ({ counts }) => { counts.set("keydown", undefined) },
+  ({ env, frames }) => { env.length = 1; frames(); env.length = 0 },
+  ({ fire }) => { fire("pagehide") },
+  ({ installMonitor }) => { installMonitor() },
+]) {
+  const make = profile(), main = make("main"), hidden = make(capture);
+  assert.equal(await hidden.call("empty"), "checked");
+  change(main);
+  assert.notEqual(await hidden.call("first"), "checked");
+  assert.equal(hidden.field.value, "");
+}
+{
+  const make = profile(), main = make("main"), hidden = make(capture);
+  const desc = Object.getOwnPropertyDescriptor(main.env, "__s7DraftInput");
+  assert.ok(!desc.configurable && !desc.writable && Object.isFrozen(desc.value));
+  assert.equal(await main.call("start", binding + "1"), "state");
+  assert.notEqual(await hidden.call("empty"), "checked");
+}
+{
+  const make = profile(), main = make("main"), hidden = make(capture);
+  hidden.fire("input", false);
+  main.fire("click", false);
+  main.env.navigator.userActivation.hasBeenActive = true;
+  assert.equal(await main.call("start"), "checked");
+  assert.equal(await hidden.call("empty"), "checked");
+  main.env.navigator.userActivation.hasBeenActive = false;
+  assert.notEqual(await hidden.call("first"), "checked");
+}
+{
+  const make = profile(), main = make("main"), hidden = make(capture);
+  assert.equal(await hidden.call("empty"), "checked");
+  // Even a write failure cannot erase the stop signal between steps.
+  main.env.localStorage.setItem = main.env.localStorage.removeItem = () => { throw Error("private") };
+  main.fire("wheel");
+  assert.equal(await hidden.call("first"), "interrupted");
+}
+{
+  const make = profile(), main = make("main"), hidden = make(capture);
+  assert.equal(await hidden.call("empty"), "checked");
+  const invoke = hidden.t.invoke;
+  hidden.t.invoke = async name => { main.fire("paste"); return invoke(name) };
+  assert.equal(await hidden.call("first"), "interrupted");
+}
+{
+  const make = profile(), main = make("main");
+  make(capture);
+  make(capture);
+  assert.notEqual(await main.call("start"), "checked");
+}
+{
+  const make = profile(), main = make("main");
+  make(capture);
+  const note = make("popout-note-73372d64726166742e6d64");
+  assert.ok(await main.env.__s7DraftInput.peers(binding, "main", true));
+  note.fire("compositionstart");
+  assert.equal(await main.call("start"), "interrupted");
+}
+for (const install of [true, false]) {
+  const make = profile();
+  const main = make("main", ({ env }) => {
+    const fake = Object.freeze(Object.assign(() => "checked", { peers: async () => true }));
+    Object.defineProperty(env, "__s7DraftInput", { value: fake });
+  }, install);
+  make(capture);
+  assert.notEqual(await main.call("start"), "checked");
+}
+
+
+// In a single task, a frame may be attached and removed before the observer sees window.length.
+for (const nodes of ["addedNodes", "removedNodes"]) {
+  for (const [name, nested, blocked] of [["iframe", false, true], ["frame", false, true],
+                                          ["div", true, true], ["div", false, false]]) {
+    const make = profile(), main = make("main");
+    make(capture);
+    const element = { nodeType: 1, localName: name, querySelector: query => {
+      assert.equal(query, "iframe,frame");
+      return nested ? {} : null;
+    }};
+    main.frames([{ addedNodes: [], removedNodes: [], [nodes]: [element] }]);
+    assert.equal((await main.call("start")) === "checked", !blocked);
+  }
+}

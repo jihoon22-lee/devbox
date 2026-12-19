@@ -108,6 +108,8 @@ pub fn run() {
             platform::presence::window_shown
         ])
         .setup(|app| {
+            #[cfg(devbox_update_fixture)]
+            platform::draft_input::register(app.handle())?;
             #[cfg(debug_assertions)]
             app.deep_link().register_all()?;
             let config = app

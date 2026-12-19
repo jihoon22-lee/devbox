@@ -47,13 +47,24 @@ Use the reviewed fresh procedure with exactly `--cases A1,A2,DRAFT,A6,A7,M4`. Th
 its own approval. It stages one fixed note in the owned vault and starts the candidate with the process-local
 debug port. A2 is marked instrumented. The note popout and the main window can take focus.
 
+Only this launch passes a DRAFT argument to the owned accept executable. The launch helper checks the approval,
+helper hashes, fresh profile, source and port derived from the run directory name. The ownership marker has a
+separate token. The accept build checks its compiled source, the argument and exact loopback flags before
+registering a Tauri document-start script. Production builds exclude it.
+
+The first top-level document in each expected window must start without user activation. Host script execution
+can also set sticky activation later. Every check requires uninterrupted capture listeners and zero trusted input
+counts for the monitored Event Timing events, including the activation triggers. Each step checks the process,
+port and source binding and requires fresh replies from the other windows. Missing evidence, document replacement,
+frames, unavailable storage or a trusted input stop the probe. The fresh profile stores only ready and stop flags
+for these checks. No event data or counts leave the document.
+
 The fixed WebView steps check the owned listener, accept identifier, origin, labels and routes. They edit only
 an initially empty hidden capture. The main window receives `devbox://quit`. After a second synthetic edit, the
 probe clicks the previous confirmation once, verifies the new warning and the retained draft, cancels and
 clears only its own text. Once `s7-draft.md` is ready, it rechecks that Agents is still selected in the main
 window. It focuses the note editor and dispatches a synthetic Ctrl+6 to that editor only.
 Main must move from `/agents` to `/tools` while the same note editor stays open. A failed guard stops further input.
-If a WebView detects trusted input, it sets a stop flag in the fresh accept profile shared by these windows.
 
 `cases/DRAFT.json` contains the owned PID, port and boolean checks. On a failed check, `failure.step` identifies
 the first unfinished step and `failure.reason` gives a fixed code. The driver rejects unknown codes, extra fields

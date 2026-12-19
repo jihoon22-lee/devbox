@@ -13,10 +13,12 @@ from driver_windows import WindowsFlows
 import evidence
 import fixture
 import validate
-from test_s7_support import matrix
+from test_s7_support import WORKTREE, matrix
 from update_fixture import debug_port
 
 CASES = 'A1,A2,DRAFT,A6,A7,M4'
+RUN_TOKEN = 'aaaaaaaa-01234567'
+OWNER_TOKEN = 'owned-0123456789ab'
 CHECKS = ('empty', 'prompt', 'reconfirmed', 'preserved', 'cancelled', 'cleared', 'noteOpened', 'mainAgents', 'shortcut', 'mainTools', 'noteStayed')
 
 
@@ -49,29 +51,29 @@ class DraftProbe(unittest.TestCase):
     def test_separate_instrumented_launch_only_after_first_paint(self):
         for paint in ([], [{'run': '31'}]):
             with self.subTest(paint=paint):
-                session = SimpleNamespace(cases=CASES.split(','), token='trial', matrix={'gates': {}},
+                session = SimpleNamespace(cases=CASES.split(','), token=RUN_TOKEN, matrix={'gates': {}},
                                           chains={'candidate': {'installerSha256': 'abc'}}, binding={'candidate': {'version': '1'}},
                                           install=Mock(return_value=({'bundledLinuxSha256': 'abc'}, {})), case_result=Mock(),
                                           launch_and_prove=Mock(return_value=({}, {'firstDataPainted': paint, 'startPhases': []})),
                                           run_case=Mock())
                 WindowsFlows.fresh_flow(session, None, None)
-                session.launch_and_prove.assert_called_once_with('candidate', CdpPort=debug_port('trial'))
+                session.launch_and_prove.assert_called_once_with('candidate', CdpPort=debug_port(RUN_TOKEN))
                 self.assertTrue(session.case_result.call_args.kwargs['measurement']['instrumented'])
                 self.assertEqual([c.args[0] for c in session.run_case.call_args_list], ['DRAFT'] if paint else [])
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        root = Path(folder.name)
-        (root / 'cases').mkdir()
-        self.port = debug_port('trial')
+        root = Path(folder.name) / RUN_TOKEN
+        (root / 'cases').mkdir(parents=True)
+        self.port = debug_port(RUN_TOKEN)
         self.launch = root / 'native-launch-candidate.json'
         self.record = dict(pid=31, cdpPort=self.port, updateFixture='')
         self.launch.write_text(json.dumps(self.record))
         self.trace = root / 'sc2-candidate.json'
         self.trace.write_text(json.dumps({'firstDataPainted': [{'run': '31', 'visible': 'true'}]}))
-        self.session = SimpleNamespace(token='trial', cases=CASES.split(','), flow_name='fresh', answers={'Q0': True},
-                                       evidence=root, ownership=root / 'owned.json', windows=str, case_result=Mock(),
+        self.session = SimpleNamespace(token=RUN_TOKEN, cases=CASES.split(','), flow_name='fresh', answers={'Q0': True},
+                                       evidence=root, ownership=root / ('ownership-' + OWNER_TOKEN + '.json'), windows=str, case_result=Mock(),
                                        native=Mock(return_value=self.reply()))
         self.saved = root / 'cases' / 'DRAFT.json'
 
@@ -129,67 +131,51 @@ class DraftProbe(unittest.TestCase):
             self.assertNotIn('private', str(self.session.case_result.call_args))
 
     def test_synthetic_webviews_classify_guards_without_forwarding_errors_or_input(self):
-        source = (evidence.BASE / 'native-cdp.ps1').read_text(encoding='ascii')
-        script = source.split("$draftScript=@'\n", 1)[1].split("\n'@", 1)[0]
-        # Feed the same expression to Node with fake storage, DOM and Tauri. No browser or debug connection.
-        program = 'const probe=' + script + ';\n' + r'''
-import assert from "node:assert/strict";
-const origin="https://tauri.localhost";
-const capture="popout-capture-main";
-const fixture=async(step,expected,setup=()=>{})=>{
-  const label=["empty","first"].includes(step)?capture:"main";
-  const draft={lease:5,revision:0,hasDraft:false};
-  const field={isConnected:true,value:""};
-  const responses={"plugin:app|identifier":"io.github.jihoon22lee.devbox.accept",
-    "plugin:window|is_visible":label==="main",capture_has_draft:draft};
-  const events={};
-  let elapsed=0;
-  const t={metadata:{currentWindow:{label},currentWebview:{label}},invoke:async name=>{
-    assert.ok(Object.hasOwn(responses,name));
-    return responses[name];
-  }};
-  const env={window:globalThis,top:globalThis,__TAURI_INTERNALS__:t,__s7Draft:undefined,
-    location:{origin,href:origin+(label==="main"?"/agents?view=list":"/popout/capture")},
-    navigator:{userActivation:{hasBeenActive:false}},performance:{now:()=>elapsed},
-    setTimeout:resolve=>{elapsed+=100;resolve()},addEventListener:(name,fn)=>{events[name]=fn},
-    localStorage:{getItem:()=>null,setItem:()=>{}},sessionStorage:{getItem:()=>null},
-    document:{querySelector:()=>field,querySelectorAll:q=>q.includes("textarea")?[field]:[]}};
-  for(const [key,value] of Object.entries(env))Object.defineProperty(globalThis,key,{value,configurable:true,writable:true});
-  setup({draft,field,responses,t});
-  assert.equal(await probe(step,origin),expected);
-  if(step==="empty"&&expected==="checked"){
-    events.keydown({isTrusted:true});
-    assert.equal(await probe("first",origin),"interrupted");
-    assert.equal(field.value,"");
-  }
-};
-await fixture("start","checked");
-await fixture("empty","checked");
-await fixture("start","activation",()=>{navigator.userActivation.hasBeenActive=true});
-await fixture("start","origin",()=>{location.origin="private"});
-await fixture("start","route",()=>{location.href+="&private"});
-await fixture("start","windowLabel",({t})=>{t.metadata.currentWindow.label="private"});
-await fixture("start","webviewLabel",({t})=>{t.metadata.currentWebview.label="private"});
-await fixture("start","identifier",({responses})=>{responses["plugin:app|identifier"]="private"});
-await fixture("empty","visibility",({responses})=>{responses["plugin:window|is_visible"]=true});
-await fixture("start","dialog",()=>{document.querySelectorAll=()=>[{}]});
-await fixture("start","lease",({draft})=>{draft.lease=0});
-await fixture("start","revision",({draft})=>{draft.revision=1});
-await fixture("start","draftFlag",({draft})=>{draft.hasDraft=true});
-await fixture("empty","timeout",()=>{document.querySelector=()=>null});
-await fixture("empty","field",({field})=>{field.disabled=true});
-await fixture("empty","field",({field})=>{field.value="private"});
-await fixture("empty","storage",()=>{sessionStorage.getItem=()=>"private"});
-await fixture("empty","storage",()=>{sessionStorage.getItem=()=>{throw Error("private")}});
-await fixture("start","interrupted",()=>{localStorage.getItem=()=>"private"});
-await fixture("start","identifier",({t})=>{t.invoke=async()=>{throw Error("private")}});
-await fixture("reconfirmed","prompt",({draft})=>{
-  Object.assign(draft,{revision:2,hasDraft:true});
-  window.__s7Draft={lease:5,revision:1,original:{discard:{}}};
-});
-'''
-        result = subprocess.run(['node', '--input-type=module'], input=program, text=True, capture_output=True, timeout=15)
-        self.assertEqual(result.returncode, 0, 'Synthetic guard or failure classification mismatch')
+        subprocess.run(['node', evidence.BASE / 'test_draft_input.mjs', WORKTREE], check=True, timeout=15)
+
+    def test_draft_port_uses_the_run_directory_not_the_fixture_owner(self):
+        plan = fixture.fixture_plan('a' * 40, OWNER_TOKEN, 'windows', r'C:\dev\devbox-s7-accept-' + RUN_TOKEN,
+                                    home=self.session.evidence)
+        self.assertEqual(self.session.ownership.parent.name, self.session.token)
+        self.assertEqual(self.session.ownership.name, 'ownership-' + plan['token'] + '.json')
+        owner_port = debug_port(plan['token'])
+        self.assertNotEqual(self.port, owner_port)
+        self.launch.write_text(json.dumps(dict(self.record, cdpPort=owner_port)))
+        with self.assertRaises(ValueError):
+            self.probe()
+        self.session.native.assert_not_called()
+        # Check the native side of the same handoff without starting PowerShell.
+        launch = (evidence.BASE / 'native-lifecycle.ps1').read_text(encoding='ascii').split("if ($Action -eq 'launch') {")[1]
+        self.assertEqual(re.findall(r'ASCII\.GetBytes\(([^)]+)\)', launch), ['$runToken'])
+        for guard in ('$runToken=Split-Path -Leaf (Split-Path -Parent $Ownership)', '$m.sourceSha.Substring(0,8)',
+                      r"\A[0-9a-f]{8}-[0-9a-f]{8}\z", "'ownership-'+$m.token+'.json'",
+                      r"$local+'\DevboxAccept-s7-'+$runToken", r"'C:\dev\devbox-s7-accept-'+$runToken",
+                      '$native.windowsRoot', '$m.nativePreflight.windowsRoot'):
+            self.assertIn(guard, launch.split('ASCII.GetBytes', 1)[0])
+
+    def test_only_an_approved_fresh_capture_can_start_input_monitoring(self):
+        launch = (evidence.BASE / 'native-lifecycle.ps1').read_text(encoding='ascii').split("if ($Action -eq 'launch') {")[1]
+        before, _, after = launch.partition('Start-OwnedLoggedProcess -Executable $exe')
+        for gate in ('review-approval-used.json', CASES, '$m.answers.Q0', '$m.phaseSha', '$native.sourceSha',
+                     '$native.installedSelfCheck', '$native.channel', '$m.draftProbe', '$CdpPort -lt 39000',
+                     '$CdpPort -gt 39899', '$env:DEVBOX_UPDATE_FIXTURE', '$native.processes', '$UpdateFixture',
+                     '$m.sourceSha -cnotmatch', '--devbox-draft-probe=', 'Check-Owner $data', 'Check-Owner $roaming',
+                     '$review.helperSha256.$helper', '$env:WEBVIEW2_USER_DATA_FOLDER', '$native.autoStarted'):
+            self.assertIn(gate, before)
+        self.assertIn('-Arguments $launchArgs', after.splitlines()[0])
+        root = Path(WORKTREE) / 'app' / 'src-tauri' / 'src'
+        app = (root / 'lib.rs').read_text()
+        setup = app.split('.setup(|app|', 1)[1].split('main.build()?;', 1)[0]
+        self.assertRegex(setup, r'#\[cfg\(devbox_update_fixture\)\]\s+platform::draft_input::register\(app.handle\(\)\)\?;')
+
+        platform = root / 'platform'
+        self.assertIn('#[cfg(devbox_update_fixture)]\npub mod draft_input;', (platform / 'mod.rs').read_text())
+        registration = (platform / 'draft_input.rs').read_text()
+        for gate in ('args.len() != 1', 'io.github.jihoon22lee.devbox.accept', 'DEVBOX_UPDATE_FIXTURE_SOURCE',
+                     'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', 'WEBVIEW2_USER_DATA_FOLDER', 'std::process::id()',
+                     'include_str!("draft_input.js")', '.js_init_script(js)'):
+            self.assertIn(gate, registration)
+        self.assertNotIn('invoke_handler', registration)
 
     def test_update_launch_wrong_scope_never_reach_cdp(self):
         for change in ({'cdpPort': 0}, {'updateFixture': 'foreign'}):
@@ -255,7 +241,7 @@ await fixture("reconfirmed","prompt",({draft})=>{
         for guard in ('review-approval-used.json', CASES, 'plugin:app|identifier', 'io.github.jihoon22lee.devbox.accept',
                       'metadata?.currentWindow?.label', 'location.origin', 'popout-capture-main', 'popout-note-' + b's7-draft.md'.hex(),
                       'capture_has_draft', 'devbox.capture.draft', 'plugin:event|emit_to', 'devbox://quit', 's7-draft.md',
-                      'Digit6', 'isTrusted', 'userActivation', 'mainTools', 'noteStayed', 'Confirm-Listener'):
+                      'Digit6', '__s7DraftInput', 'verifyPeers', 'mainTools', 'noteStayed', 'Confirm-Listener'):
             self.assertIn(guard, source)
         for forbidden in ('quit_app', 'quit_prepared', 'quit_window_ready', 'notes.append', 'Input.dispatch',
                           'capture_open', 'SendKeys', 'Browser.close', 'sessionStorage.setItem', 'sessionStorage.removeItem'):

@@ -34,6 +34,7 @@ if ($Action -eq 'draft' -or $m.draftProbe) {
   $review=Get-Content -LiteralPath (Join-Path (Split-Path $Ownership) 'review-approval-used.json') -Raw -Encoding UTF8 | ConvertFrom-Json
   $runs=@($native.processes | Where-Object { $_.cdpPort })
   if ($Action -cne 'draft' -or $Command -or $Generation -ne -1 -or $ConfirmationId -ne -1 -or $TimeoutMs -ne 15000 -or
+      $m.sourceSha -isnot [string] -or $m.sourceSha -cnotmatch '\A[0-9a-f]{40}\z' -or
       $m.draftProbe -isnot [bool] -or !$m.draftProbe -or $m.mode -cne 'windows' -or $m.flow -cne 'fresh' -or $m.upgrade -or
       $m.answers.Q0 -isnot [bool] -or !$m.answers.Q0 -or $m.phase -cne 'candidate' -or $m.phaseSha -cne $m.sourceSha -or
       $review.status -cne 'APPROVE' -or $review.binding.flow -cne 'fresh' -or $review.binding.baseline -or
@@ -161,9 +162,10 @@ function Invoke-Page($page,$expression) {
   return $value
 }
 if ($Action -eq 'draft') {
-  # Only the fixed step names below can enter the script. No page data is interpolated.
+  # Fixed step and origin, validated hex source and integers only. No page data is interpolated.
+  $draftBinding=$m.sourceSha+':'+$Port+':'+$owners[0]
   $draftScript=@'
-(async (step,origin)=>{
+(async (step,origin,binding)=>{
   // Never return an exception or a DOM value. Only a failed check chooses a fixed code.
   let reason="script";
   const fail=code=>{reason=code;throw Error("guard")};
@@ -177,8 +179,9 @@ if ($Action -eq 'draft') {
   const note=["noteReady","shortcut","noteStayed"].includes(step);
   const noteLabel="popout-note-73372d64726166742e6d64";
   const label=capture?"popout-capture-main":note?noteLabel:"main";
-  const stopped="s7.draft.interrupted";
-  let identified=false;
+  const marker=Object.getOwnPropertyDescriptor(window,"__s7DraftInput");
+  const watch=marker?.value;
+  const withNote=note || step==="mainAgents" || step==="mainTools";
   const end=performance.now()+10000;
   function guard(){
     check(!window.closed && window===window.top,"window");
@@ -186,30 +189,34 @@ if ($Action -eq 'draft') {
     check(location.origin===origin,"origin");
     check(t?.metadata?.currentWindow?.label===label,"windowLabel");
     check(t?.metadata?.currentWebview?.label===label,"webviewLabel");
-    check(navigator.userActivation?.hasBeenActive===false,"activation");
-    check(!window.__s7Draft?.interrupted,"interrupted");
-    if(identified)check(stored("localStorage",stopped)===null,"interrupted");
+    check(typeof watch==="function" && typeof watch.peers==="function" && !marker.configurable &&
+          !marker.writable && Object.isFrozen(watch) && window.__s7DraftInput===watch,"state");
+    const status=watch(binding,label);
+    if(status!=="checked")fail(["activation","interrupted","storage"].includes(status)?status:"state");
+    // A pre-existing lookalike function cannot vouch for the document-start marker.
+    check(stored("localStorage","s7.draft.interrupted")===null,"interrupted");
+    check(stored("localStorage","s7.draft.ready."+(capture?"c":note?"n":"m"))==="1","storage");
     const path=location.href.slice(origin.length);
     check(capture?path==="/popout/capture":note?path==="/popout/note/s7-draft.md":
       path==="/agents"||path==="/agents?view=list"||(step==="mainTools"&&path==="/tools"),"route");
   }
+  async function verifyPeers(){
+    guard();
+    const ok=await watch.peers(binding,label,withNote);
+    guard();
+    check(ok===true,"interrupted");
+  }
   guard();
   check(await t.invoke("plugin:app|identifier").catch(()=>fail("identifier"))==="io.github.jihoon22lee.devbox.accept","identifier");
-  identified=true;
-  check(await t.invoke("plugin:window|is_visible",{label}).catch(()=>fail("visibility"))===!capture,"visibility");
   guard();
+  check(await t.invoke("plugin:window|is_visible",{label}).catch(()=>fail("visibility"))===!capture,"visibility");
+  await verifyPeers();
   if(["start","empty","noteReady"].includes(step)){
-    check(!window.__s7Draft,"state");
-    // Share one stop bit in the fresh accept profile only if a trusted input was seen.
-    const state=window.__s7Draft={interrupted:false};
-    for(const name of ["pointerdown","keydown","click","input","beforeinput","compositionstart","paste","wheel"]){
-      window.addEventListener(name,e=>{
-        if(e.isTrusted){state.interrupted=true;localStorage.setItem(stopped,"1")}
-      },true);
-    }
+    check(!("__s7Draft" in window),"state");
+    Object.defineProperty(window,"__s7Draft",{value:{}});
   }
   const s=window.__s7Draft;
-  check(s&&!s.interrupted,"state");
+  check(s,"state");
   async function waitFor(test){
     for(let i=0;i<100;i++){
       guard();
@@ -302,21 +309,21 @@ if ($Action -eq 'draft') {
       await revision(0);
     } else if(step==="prompt"){
       await revision(1);
-      guard();
+      await verifyPeers();
       check(!dialogs().length,"dialog");
       await t.invoke("plugin:event|emit_to",{target:{kind:"AnyLabel",label:"main"},event:"devbox://quit",payload:null})
         .catch(()=>fail("prompt"));
       s.original=await waitFor(()=>prompt(false));
     } else if(step==="reconfirmed"){
       await revision(2);
-      guard();
+      await verifyPeers();
       check(!s.clicked && prompt(false)?.discard===s.original.discard,"prompt");
       s.clicked=true;
       s.original.discard.click();
       await waitFor(()=>prompt(true));
     } else if(step==="cancelled"){
       await revision(2);
-      guard();
+      await verifyPeers();
       check(s.clicked && prompt(true)?.cancel===s.original.cancel,"prompt");
       s.original.cancel.click();
       await waitFor(()=>!dialogs().length);
@@ -326,7 +333,7 @@ if ($Action -eq 'draft') {
       check(!dialogs().length,"dialog");
     } else if(step==="noteOpened"){
       await revision(3);
-      guard();
+      await verifyPeers();
       check(!dialogs().length,"dialog");
       check(await t.invoke("popout_create",{kind:"note",id:"s7-draft.md"}).catch(()=>fail("note"))===noteLabel,"note");
     } else if(step==="mainAgents"){
@@ -342,7 +349,7 @@ if ($Action -eq 'draft') {
       await revision(3);
     } else throw Error("step");
   }
-  guard();
+  await verifyPeers();
   return "checked";
   } catch {return reason}
 })
@@ -359,7 +366,7 @@ if ($Action -eq 'draft') {
         $page.id -cnotmatch '^[A-Za-z0-9-]+$') {throw 'Invalid draft step'}
     $failure.reason='socketAddress'
     if ($page.webSocketDebuggerUrl -cne ('ws://127.0.0.1:'+$Port+'/devtools/page/'+$page.id)) {throw 'Invalid draft socket'}
-    $expression=$draftScript+'("'+$step+'","'+$draftOrigin+'")'
+    $expression=$draftScript+'("'+$step+'","'+$draftOrigin+'","'+$draftBinding+'")'
     $answer=Invoke-Page $page $expression
     if ([string]::Equals($answer,'checked',[StringComparison]::Ordinal)) {return}
     foreach ($code in $pageReasons) {
