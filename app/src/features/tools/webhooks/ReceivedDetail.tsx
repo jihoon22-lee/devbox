@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { WebhookReceivedDetail } from "../../../rpc/gen/rpc";
 import { Button } from "../../../ui";
 import { CodeView } from "../../../ui/code/CodeView";
+import { useApiClosing } from "../api/editLock";
 export function ReceivedDetail({
   detail,
   onReplay,
@@ -19,6 +20,7 @@ export function ReceivedDetail({
   } catch {
     text = `Base64: ${detail.bodyBase64}`;
   }
+  const closing = useApiClosing();
   const truncated = detail.previewTruncated || detail.received.truncated;
   return (
     <section aria-label="수신 상세">
@@ -37,7 +39,7 @@ export function ReceivedDetail({
       <CodeView ariaLabel="수신 본문" value={text} readOnly />
       {truncated && <p role="status">본문이 잘려 다시 보내기와 fixture 저장을 사용할 수 없습니다.</p>}
       <p>API 편집기에서 전송 대상을 확인한 뒤 보내세요. 프로젝트에 저장할 때 인증 정보 등 비밀 값은 가려집니다.</p>
-      <Button disabled={truncated} onClick={onReplay}>
+      <Button disabled={truncated || closing} onClick={onReplay}>
         API 요청으로 열기
       </Button>
       <label>

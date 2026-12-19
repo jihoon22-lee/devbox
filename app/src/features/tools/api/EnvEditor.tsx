@@ -10,6 +10,7 @@ import type { CollectionRoot } from "../../../rpc/gen/rpc";
 import { Banner, Button, ConfirmDialog } from "../../../ui";
 import s from "./Api.module.css";
 import { useApiBackend } from "./backend";
+import { apiDraftWrite, beginApiRead, useApiClosing, useApiEditor } from "./editLock";
 import {
   dirtyEnvDraftCount,
   type Editing,
@@ -62,6 +63,7 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
 
   const patch = (next: RootDraft | ((current: RootDraft) => RootDraft)) =>
     useEnvDrafts.setState((state) => {
+      if (useApiClosing.getState()) return state;
       const current = state.byRoot[key] ?? {};
       return {
         byRoot: { ...state.byRoot, [key]: typeof next === "function" ? next(current) : { ...current, ...next } },
@@ -83,12 +85,15 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
   const guarded = (action: () => void) => (dirty ? setAsk(() => action) : action());
 
   const load = async (path: string) => {
+    const current = beginApiRead();
+    if (!current) return;
     const owner = reads.current;
     const generation = ++owner.generation;
     // Immutable editing identity is the draft revision, including edits reverted
     // to their old text and save/review acknowledgements that advance metadata.
     const revision = useEnvDrafts.getState().byRoot[key]?.editing;
     const ownsRead = () =>
+      current() &&
       reads.current === owner &&
       owner.key === key &&
       owner.generation === generation &&
@@ -116,7 +121,7 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
       if (ownsRead()) patch({ notice: errorText(error, "환경 파일을 읽지 못했습니다.") });
     }
   };
-  const confirmReview = async () => {
+  const confirmReview = apiDraftWrite(async () => {
     if (!editing?.path || !editing.digest) return;
     const target = editing;
     try {
@@ -128,7 +133,7 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
     const latest = useEnvDrafts.getState().byRoot[key]?.editing;
     if (latest && latest.path === target.path && latest.digest === target.digest)
       apply({ ...latest, unreviewed: false });
-  };
+  });
   const createEnv = () =>
     apply({
       draft: newDraft(),
@@ -140,7 +145,7 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
       baseline: snapshot("새 환경", []),
     });
 
-  const save = async () => {
+  const save = apiDraftWrite(async () => {
     if (!editing || writing.current) return;
     writing.current = true;
     setSaving(true);
@@ -205,10 +210,10 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
       writing.current = false;
       setSaving(false);
     }
-  };
+  });
 
   return (
-    <div className={s.table}>
+    <div className={s.table} {...useApiEditor()}>
       <div className={s.bar}>
         <label className={s.bar}>
           환경

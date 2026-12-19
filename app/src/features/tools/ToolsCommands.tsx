@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { useCommands } from "../../shell/commands";
 import { useToasts } from "../../ui";
 import { useCurrentProject } from "../projects/store";
+import { useApiClosing } from "./api/editLock";
 import { useApiTabs } from "./api/store";
 import type { ToolsSearch } from "./search";
 import { claimTransformIntent, registerTransformsNavigation, sendToTransforms } from "./transforms/handoff";
@@ -41,6 +42,7 @@ export function ToolsCommands({ navigate }: { navigate: (search: ToolsSearch) =>
         id: "tools.api.new",
         label: "새 API 요청",
         run: () => {
+          if (useApiClosing.getState()) return;
           const id = project();
           useApiTabs.getState().openNew(id ? { kind: "project", projectId: id } : { kind: "personal" });
           go.current({ view: "api" });

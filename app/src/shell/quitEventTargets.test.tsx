@@ -11,7 +11,7 @@ const documents = vi.hoisted(() => ({
 }));
 const api = vi.hoisted(() => vi.fn());
 vi.mock("../features/documents/store", () => ({ useDocuments: { getState: () => documents } }));
-vi.mock("../features/tools/api/quitGuard", () => ({ confirmApiQuit: api }));
+vi.mock("../features/tools/api/quitGuard", () => ({ prepareApiQuit: api }));
 
 const CAPTURE = "popout-capture-main";
 const PREPARE = "devbox://prepare-quit";

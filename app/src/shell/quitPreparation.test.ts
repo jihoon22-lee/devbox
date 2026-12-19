@@ -204,7 +204,7 @@ test("startup without a connected document session safely acknowledges an empty 
 
 const personal = { kind: "personal" } as const;
 const documentsCheck = (safe: boolean) => ({
-  prepareWindowClose: vi.fn(async () => safe),
+  prepareWindowClose: vi.fn(async (_choose?: unknown, _owner?: symbol) => safe),
   cancelWindowClose: vi.fn(),
   abortWindowClose: vi.fn(),
 });
@@ -358,4 +358,136 @@ test("a rollback delivered before prepare leaves the next document and API round
   expect(documents.cancelWindowClose).not.toHaveBeenCalled();
   handler.cancel(8);
   expect(documents.cancelWindowClose).toHaveBeenCalledTimes(1);
+});
+
+test.each(["resolve", "reject"])(
+  "rollback releases a lost ACK and its late %s cannot affect a new round",
+  async (reply) => {
+    const documents = documentsCheck(true);
+    const blocked = vi.fn();
+    let finish!: () => void;
+    const ack = vi.fn(async (round: number, safe: boolean) => {
+      if (round === 1 && safe)
+        await new Promise<void>((resolve, reject) => {
+          finish = reply === "resolve" ? resolve : () => reject(new Error("late reply"));
+        });
+    });
+    const handler = createQuitPreparation(documents, ack, blocked);
+    const old = handler.prepare(1);
+    await Promise.resolve();
+    expect(ack.mock.calls).toEqual([[1, true]]);
+    handler.cancel(1);
+    expect(documents.cancelWindowClose).toHaveBeenCalledOnce();
+    await handler.prepare(2);
+    expect(ack.mock.calls).toEqual([
+      [1, true],
+      [2, true],
+    ]);
+    blocked.mockClear();
+    finish();
+    await old;
+    handler.cancel(1);
+    await handler.prepare(1);
+    await handler.prepare(2);
+    expect(documents.cancelWindowClose).toHaveBeenCalledOnce();
+    expect(blocked).not.toHaveBeenCalled();
+    expect(ack.mock.calls).toEqual([
+      [1, true],
+      [2, true],
+    ]);
+    handler.cancel(2);
+    expect(documents.cancelWindowClose).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("a lost refusal cannot hold the next round or release a different document close", async () => {
+  const documents = documentsCheck(true);
+  const ack = vi.fn(async (round: number, _safe: boolean) => {
+    if (round === 5) await new Promise(() => {});
+  });
+  const ask = vi.fn().mockResolvedValueOnce(false);
+  const handler = createQuitPreparation(documents, ack, vi.fn(), ask);
+  void handler.prepare(5);
+  await Promise.resolve();
+  expect(ack.mock.calls).toEqual([[5, false]]);
+  handler.cancel(5);
+  await handler.prepare(6);
+  expect(ack.mock.calls).toEqual([
+    [5, false],
+    [6, true],
+  ]);
+  expect(documents.abortWindowClose).not.toHaveBeenCalled();
+  expect(documents.cancelWindowClose).not.toHaveBeenCalled();
+  handler.cancel(6);
+});
+
+test.each([false, true])(
+  "a rejected document preparation releases only its own lock, cancelled first=%s",
+  async (cancelFirst) => {
+    const documents = documentsCheck(true);
+    let fail!: () => void;
+    documents.prepareWindowClose.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((_resolve, reject) => {
+          fail = () => reject(new Error("document close failed"));
+        }),
+    );
+    const ack = vi.fn(async () => {});
+    const handler = createQuitPreparation(documents, ack, vi.fn());
+    const pending = handler.prepare(7);
+    const owner = documents.prepareWindowClose.mock.calls[0]![1];
+    expect(owner).toEqual(expect.any(Symbol));
+    if (cancelFirst) {
+      handler.cancel(7);
+      expect(documents.abortWindowClose).toHaveBeenCalledWith(owner);
+      expect(documents.cancelWindowClose).not.toHaveBeenCalled();
+    }
+    fail();
+    await pending;
+    if (!cancelFirst) handler.cancel(7);
+    expect(ack.mock.calls).toEqual(cancelFirst ? [] : [[7, false]]);
+    expect(documents.cancelWindowClose).toHaveBeenCalledExactlyOnceWith(owner);
+    await handler.prepare(8);
+    expect(ack).toHaveBeenCalledWith(8, true);
+    handler.cancel(8);
+  },
+);
+
+test("a lost native ACK does not keep the saved document closed after rollback", async () => {
+  const daemon = new FakeDocumentsDaemon();
+  const main = await documentWindow(daemon, "main");
+  try {
+    const docs = main.store.getState();
+    docs.edit(main.key, "saved first");
+    let acknowledge!: () => void;
+    const first = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    const ack = vi.fn(async (round: number, safe: boolean) => {
+      if (round === 1 && safe) {
+        acknowledge();
+        await new Promise(() => {});
+      }
+    });
+    const handler = createQuitPreparation(docs, ack, vi.fn());
+    void handler.prepare(1);
+    await first;
+    expect(docs.find(main.key)).toBeUndefined();
+    handler.cancel(1);
+    expect(main.store.getState().windowClosing).toBe(false);
+    expect(docs.find(main.key)).toBeDefined();
+    await docs.settled();
+    expect(docs.find(main.key)?.text).toBe("saved first");
+    docs.edit(main.key, "saved second");
+    await handler.prepare(2);
+    expect(ack.mock.calls).toEqual([
+      [1, true],
+      [2, true],
+    ]);
+    expect(daemon.files.get(keyId(main.key))?.text).toBe("saved second");
+    handler.cancel(2);
+    await docs.settled();
+  } finally {
+    main.stop();
+  }
 });

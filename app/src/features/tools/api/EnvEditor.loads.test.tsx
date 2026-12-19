@@ -4,6 +4,7 @@ import { afterEach, expect, it } from "vitest";
 import type { CollectionRoot } from "../../../rpc/gen/rpc";
 import { ApiBackendProvider } from "./backend";
 import { EnvEditor, resetEnvDrafts } from "./EnvEditor";
+import { prepareApiQuit } from "./quitGuard";
 import { useApiTabs } from "./store";
 import { FakeBackend } from "./test-backend";
 
@@ -346,4 +347,53 @@ it("a late save that left secret values out names its environment instead of spe
   ).toBeInTheDocument();
   expect(screen.getByLabelText("환경 이름")).toHaveValue("beta");
   expect(backend.text(personal, "env/alpha.json")).toContain('"secret": true');
+});
+
+it.each(["unmount", "root", "draft", "selection"])(
+  "a pending environment read invalidated by %s cannot block future exit",
+  async (action) => {
+    const { backend, unmount, view, rerender, user } = setup();
+    const pending = holdRead(backend);
+    await choose("a");
+    expect(backend.read).toHaveBeenCalledOnce();
+    if (action === "unmount") unmount();
+    if (action === "root") rerender(view(project));
+    if (action === "draft") await user.click(screen.getByRole("button", { name: "새 환경" }));
+    if (action === "selection") await loaded("b");
+    try {
+      for (let round = 0; round < 2; round++) {
+        const owner = new AbortController();
+        try {
+          act(() => {
+            expect(prepareApiQuit(owner.signal)).toBeUndefined();
+          });
+        } finally {
+          act(() => owner.abort());
+        }
+      }
+      if (action === "draft") await user.type(screen.getByLabelText("환경 이름"), " edited");
+    } finally {
+      await pending.finish();
+    }
+    if (action === "draft") expect(screen.getByLabelText("환경 이름")).toHaveValue("새 환경 edited");
+    else if (action === "selection") expect(active()?.name).toBe("b");
+    else expect(active()).toBeNull();
+  },
+);
+
+it("a pending environment read cannot publish after quit and rollback", async () => {
+  const { backend } = setup();
+  const pending = holdRead(backend);
+  await choose("a");
+  const owner = new AbortController();
+  try {
+    act(() => {
+      expect(prepareApiQuit(owner.signal)).toBeUndefined();
+    });
+  } finally {
+    act(() => owner.abort());
+    await pending.finish();
+  }
+  expect(active()).toBeNull();
+  expect(selection()).toHaveValue("");
 });

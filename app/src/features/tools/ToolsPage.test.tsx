@@ -1,9 +1,12 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { ApiBackendProvider } from "./api/backend";
 import { emptyDraft, setBodyKind } from "./api/model/draft";
+import { fileFromDraft } from "./api/model/fileDraft";
+import { prepareApiQuit } from "./api/quitGuard";
 import { useApiTabs } from "./api/store";
 import { FakeBackend } from "./api/test-backend";
+import { bumpCollections } from "./api/useCollections";
 import { type ToolsSearch, toolsSearch } from "./search";
 import { ToolsView } from "./ToolsPage";
 
@@ -120,4 +123,131 @@ it("tools_list_environment_summary_names_the_current_environment", () => {
   expect(screen.getByText("환경 · 없음")).toBeInTheDocument();
   act(() => useApiTabs.getState().setEnvironment({ name: "dev", variables: [] }));
   expect(screen.getByText("환경 · dev")).toBeInTheDocument();
+});
+
+it.each(["same", "other", "none"])(
+  "a request path arriving during native close retries only the current route (%s)",
+  async (route) => {
+    const backend = new FakeBackend();
+    const root = { kind: "personal" } as const;
+    const first = "first.request.json";
+    const next = route === "same" ? first : route === "other" ? "other.request.json" : undefined;
+    const text = JSON.stringify(fileFromDraft(emptyDraft(), "A"));
+    const digest = backend.seed(root, first, text);
+    if (next && next !== first) backend.seed(root, next, text);
+    let release!: () => void;
+    backend.read.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ text, digest, reviewed: true });
+        }),
+    );
+    const view = (path?: string) => (
+      <ApiBackendProvider backend={backend}>
+        <ToolsView search={{ view: "api", root: "personal", path }} projectId={undefined} navigate={() => {}} />
+      </ApiBackendProvider>
+    );
+    const { rerender } = render(view(first));
+    expect(backend.read).toHaveBeenCalledOnce();
+    const owner = new AbortController();
+    try {
+      act(() => {
+        expect(prepareApiQuit(owner.signal)).toBeUndefined();
+      });
+      rerender(view(next));
+      await act(async () => release());
+      expect(useApiTabs.getState().tabs).toHaveLength(0);
+      expect(backend.read).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => owner.abort());
+    }
+    expect(useApiTabs.getState().tabs.map((tab) => tab.path)).toEqual(next ? [next] : []);
+    await act(async () => bumpCollections());
+    expect(backend.read.mock.calls.map(([, path]) => path)).toEqual(next ? [first, next] : [first]);
+    expect(backend.send).not.toHaveBeenCalled();
+    expect(backend.write).not.toHaveBeenCalled();
+  },
+);
+
+it("a collection click from before quit cannot replace a new name draft after rollback", async () => {
+  const backend = new FakeBackend();
+  const root = { kind: "personal" } as const;
+  const text = JSON.stringify(fileFromDraft(emptyDraft(), "A"));
+  const digest = backend.seed(root, "first.request.json", text);
+  let finish!: () => void;
+  backend.read.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ text, digest, reviewed: true });
+      }),
+  );
+  useApiTabs.getState().openNew(root);
+  render(
+    <ApiBackendProvider backend={backend}>
+      <ToolsView search={{ view: "api" }} projectId={undefined} navigate={() => {}} />
+    </ApiBackendProvider>,
+  );
+  fireEvent.click(await screen.findByRole("treeitem", { name: "first" }));
+  expect(backend.read).toHaveBeenCalledOnce();
+  const owner = new AbortController();
+  try {
+    act(() => {
+      expect(prepareApiQuit(owner.signal)).toBeUndefined();
+    });
+  } finally {
+    await act(async () => owner.abort());
+  }
+  fireEvent.click(screen.getByRole("button", { name: "새 요청으로 저장" }));
+  const input = screen.getByLabelText("요청 이름");
+  fireEvent.change(input, { target: { value: "after rollback" } });
+  await act(async () => finish());
+  expect(input).toBeInTheDocument();
+  expect(input).toHaveValue("after rollback");
+  expect(useApiTabs.getState().tabs).toHaveLength(1);
+});
+
+it.each(["edited", "composing"])("a route retry cannot discard a new name (%s)", async (mode) => {
+  const backend = new FakeBackend();
+  const root = { kind: "personal" } as const;
+  const path = "retry.request.json";
+  const text = JSON.stringify(fileFromDraft(emptyDraft(), "A"));
+  const digest = backend.seed(root, path, text);
+  let finish!: () => void;
+  backend.read.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ text, digest, reviewed: true });
+      }),
+  );
+  useApiTabs.getState().openNew(root);
+  const owner = new AbortController();
+  try {
+    act(() => {
+      expect(prepareApiQuit(owner.signal)).toBeUndefined();
+    });
+    render(
+      <ApiBackendProvider backend={backend}>
+        <ToolsView search={{ view: "api", root: "personal", path }} projectId={undefined} navigate={() => {}} />
+      </ApiBackendProvider>,
+    );
+    expect(backend.read).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => owner.abort());
+  }
+  expect(backend.read).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "새 요청으로 저장" }));
+  const name = screen.getByLabelText("요청 이름");
+  if (mode === "edited") fireEvent.change(name, { target: { value: "new name" } });
+  else fireEvent.compositionStart(name);
+  await act(async () => finish());
+  expect(name).toBeInTheDocument();
+  if (mode === "composing") {
+    fireEvent.compositionEnd(name);
+    fireEvent.change(name, { target: { value: "new name" } });
+  }
+  expect(name).toHaveValue("new name");
+  expect(useApiTabs.getState().tabs).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  await act(async () => bumpCollections());
+  expect(useApiTabs.getState().tabs.at(-1)?.path).toBe(path);
 });

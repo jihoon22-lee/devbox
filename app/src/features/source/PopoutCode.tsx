@@ -1,7 +1,6 @@
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import { EmptyState, useToasts } from "../../ui";
-import { chooseDocumentClose } from "../documents/closePrompt";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { noteCloseHandler } from "../notes/closeNoteWindow";
@@ -28,11 +27,7 @@ export function PopoutCode() {
       .then(async ({ getCurrentWindow }) => {
         if (disposed) return;
         const current = getCurrentWindow();
-        const close = noteCloseHandler(
-          () => current.destroy(),
-          blocked,
-          () => useDocuments.getState().prepareWindowClose(chooseDocumentClose),
-        );
+        const close = noteCloseHandler(() => current.destroy(), blocked);
         const stop = await current.onCloseRequested(async (event) => {
           if (host.current) host.current.inert = true;
           await close(event);

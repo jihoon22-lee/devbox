@@ -1,7 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ApiWorkspace } from "../features/tools/api/ApiWorkspace";
+import { ApiBackendProvider } from "../features/tools/api/backend";
+import { EnvEditor, resetEnvDrafts } from "../features/tools/api/EnvEditor";
+import { useEnvDrafts } from "../features/tools/api/envDraftStore";
+import { emptyDraft } from "../features/tools/api/model/draft";
+import { fileFromDraft } from "../features/tools/api/model/fileDraft";
 import { ApiQuitDialog, useQuitGuard } from "../features/tools/api/quitGuard";
 import { useApiTabs } from "../features/tools/api/store";
+import { FakeBackend } from "../features/tools/api/test-backend";
 import { editRequest } from "../features/tools/api/test-draft";
 import { NativeQuitPreparation } from "./NativeQuitPreparation";
 
@@ -41,6 +48,7 @@ afterEach(() => {
   cleanup();
   useQuitGuard.getState().request?.answer(false);
   useApiTabs.getState().reset();
+  resetEnvDrafts();
 });
 
 test.each(["main", "popout-note-owned", "popout-code-owned"])(
@@ -109,3 +117,248 @@ test.each(["popout-note-owned", "popout-code-owned"])(
     expect(useQuitGuard.getState().request).toBeUndefined();
   },
 );
+
+const personal = { kind: "personal" } as const;
+const prepare = (round: number) => act(async () => listeners.get("devbox://prepare-quit")?.({ payload: round }));
+const cancel = (round: number) => act(async () => listeners.get("devbox://cancel-quit")?.({ payload: round }));
+const acknowledgements = () =>
+  mocks.invoke.mock.calls.filter(([command]) => command === "quit_prepared").map(([, args]) => args);
+async function tools() {
+  const backend = new FakeBackend();
+  useApiTabs.getState().openNew(personal);
+  render(
+    <>
+      <NativeQuitPreparation />
+      <ApiQuitDialog />
+      <ApiBackendProvider backend={backend}>
+        <EnvEditor root={personal} />
+        <ApiWorkspace />
+      </ApiBackendProvider>
+    </>,
+  );
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("quit_window_ready"));
+  fireEvent.click(screen.getByRole("button", { name: "새 환경" }));
+  return { backend, url: screen.getByLabelText("URL"), env: screen.getByLabelText("환경 이름") };
+}
+
+test.each([false, true])(
+  "freezes every API draft before document preparation and through rollback, dirty=%s",
+  async (dirty) => {
+    const { backend, url, env } = await tools();
+    const value = dirty ? "https://prior.invalid/" : "";
+    if (dirty) {
+      fireEvent.change(url, { target: { value } });
+      fireEvent.change(env, { target: { value: "prior" } });
+    }
+    const tabs = useApiTabs.getState().tabs;
+    const drafts = useEnvDrafts.getState().byRoot;
+    let finish!: (safe: boolean) => void;
+    mocks.prepare.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await prepare(7);
+    if (dirty) fireEvent.click(screen.getByRole("button", { name: "변경 버리고 종료" }));
+    await waitFor(() => expect(mocks.prepare).toHaveBeenCalledOnce());
+    expect(acknowledgements()).toEqual([]);
+    expect(url.closest("[inert]")).not.toBeNull();
+    expect(env.closest("[inert]")).not.toBeNull();
+    await act(async () => finish(true));
+    expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: true }]);
+    await cancel(6);
+    // jsdom dispatches even on inert elements. The store must reject stale callbacks as well.
+    fireEvent.change(url, { target: { value: "https://after.invalid/" } });
+    fireEvent.change(env, { target: { value: "after" } });
+    fireEvent.click(screen.getByRole("button", { name: "변수 추가" }));
+    act(() => {
+      const state = useApiTabs.getState();
+      const tab = tabs[0]!;
+      state.setDraft(tab.key, { ...emptyDraft(), url: "https://key.invalid/" });
+      state.setDraftById(tab.id, { ...emptyDraft(), url: "https://id.invalid/" });
+      state.update(tab.key, { name: "webhook", draft: emptyDraft() });
+      state.updateById(tab.id, { draft: emptyDraft() });
+      state.close(tab.key);
+      state.openNew(personal);
+    });
+    expect(useApiTabs.getState().tabs).toBe(tabs);
+    expect(useEnvDrafts.getState().byRoot).toBe(drafts);
+    expect(backend.write).not.toHaveBeenCalled();
+    expect(backend.send).not.toHaveBeenCalled();
+    expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: true }]);
+    await cancel(7);
+    expect(url.closest("[inert]")).toBeNull();
+    expect(env.closest("[inert]")).toBeNull();
+    expect(url).toHaveValue(value);
+    fireEvent.change(url, { target: { value: "https://resumed.invalid/" } });
+    fireEvent.change(env, { target: { value: "resumed" } });
+    expect(useApiTabs.getState().tabs[0]?.draft.url).toBe("https://resumed.invalid/");
+    expect(useEnvDrafts.getState().byRoot.personal?.editing?.name).toBe("resumed");
+  },
+);
+
+test.each(["url", "env"] as const)(
+  "a changed %s with the same dirty count cannot reuse a discard prompt",
+  async (field) => {
+    const input = (await tools())[field];
+    fireEvent.change(input, { target: { value: "prior" } });
+    await prepare(7);
+    const discard = screen.getByRole("button", { name: "변경 버리고 종료" });
+    fireEvent.change(input, { target: { value: "changed" } });
+    fireEvent.click(discard);
+    await act(async () => {});
+    expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: false }]);
+    expect(mocks.prepare).not.toHaveBeenCalled();
+    await cancel(7);
+    expect(screen.getByRole("alert")).toHaveTextContent(/API.*다시 시도/);
+    expect(input).toHaveValue("changed");
+    await prepare(8);
+    expect(useQuitGuard.getState().request).toBeDefined();
+  },
+);
+
+test.each(["url", "env"] as const)(
+  "an unfinished %s composition refuses native quit without losing its final input",
+  async (field) => {
+    const input = (await tools())[field];
+    fireEvent.compositionStart(input);
+    await prepare(7);
+    expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: false }]);
+    expect(mocks.prepare).not.toHaveBeenCalled();
+    await cancel(7);
+    expect(screen.getByRole("alert")).toHaveTextContent(/API.*다시 시도/);
+    fireEvent.compositionEnd(input);
+    fireEvent.change(input, { target: { value: "조합" } });
+    await prepare(8);
+    expect(useQuitGuard.getState().request).toBeDefined();
+    expect(input).toHaveValue("조합");
+  },
+);
+
+test("a pending environment write prevents approval even if its current values have reverted", async () => {
+  const { backend, env } = await tools();
+  let release!: () => void;
+  backend.write.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve({ digest: "d1", rev: "1" });
+      }),
+  );
+  fireEvent.change(env, { target: { value: "saving" } });
+  fireEvent.click(screen.getByRole("button", { name: "환경 저장" }));
+  expect(backend.write).toHaveBeenCalledOnce();
+  fireEvent.change(env, { target: { value: "새 환경" } });
+  await prepare(7);
+  expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: false }]);
+  await cancel(7);
+  expect(screen.getByRole("alert")).toHaveTextContent(/API.*다시 시도/);
+  await act(async () => release());
+  await prepare(8);
+  expect(useQuitGuard.getState().request?.environments).toBe(1);
+});
+
+test("a request write cannot turn an unchanged URL into an unapproved edit after close", async () => {
+  const { backend } = await tools();
+  const path = "a.request.json";
+  const saved = JSON.stringify(fileFromDraft(emptyDraft(), "A"));
+  const digest = backend.seed(personal, path, saved);
+  act(() => {
+    useApiTabs.getState().openFile(personal, path, saved, digest);
+  });
+  const url = screen.getByLabelText("URL");
+  let release!: () => void;
+  backend.write.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve({ digest: "d2", rev: "2" });
+      }),
+  );
+  fireEvent.change(url, { target: { value: "https://saving.invalid/" } });
+  fireEvent.click(screen.getByRole("button", { name: "저장" }));
+  expect(backend.write).toHaveBeenCalledOnce();
+  fireEvent.change(url, { target: { value: "" } });
+  await prepare(7);
+  expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: false }]);
+  await cancel(7);
+  expect(screen.getByRole("alert")).toHaveTextContent(/API.*다시 시도/);
+  await act(async () => release());
+  await prepare(8);
+  expect(useQuitGuard.getState().request?.requests).toBe(1);
+});
+
+test("a reply arriving after rollback cannot thaw the next API freeze", async () => {
+  const { url } = await tools();
+  let late!: () => void;
+  mocks.invoke.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        late = () => reject(new Error("late refusal"));
+      }),
+  );
+  await prepare(7);
+  expect(url.closest("[inert]")).not.toBeNull();
+  await cancel(7);
+  expect(url.closest("[inert]")).toBeNull();
+  await prepare(8);
+  await act(async () => late());
+  expect(acknowledgements()).toEqual([
+    { round: 7, lease: 42, safe: true },
+    { round: 8, lease: 42, safe: true },
+  ]);
+  expect(url.closest("[inert]")).not.toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  await cancel(8);
+  expect(url.closest("[inert]")).toBeNull();
+});
+
+test("a just-ended IME composition can still deliver an input event", async () => {
+  const { url } = await tools();
+  fireEvent.compositionStart(url);
+  fireEvent.compositionEnd(url);
+  await prepare(7);
+  expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: false }]);
+  fireEvent.change(url, { target: { value: "조합" } });
+  await cancel(7);
+  expect(useApiTabs.getState().tabs[0]?.draft.url).toBe("조합");
+});
+
+test.each([false, true])("an edited Save As name refuses exit until the dialog is closed, saved=%s", async (saved) => {
+  const { backend } = await tools();
+  if (saved) {
+    const path = "a.request.json";
+    const text = JSON.stringify(fileFromDraft(emptyDraft(), "A"));
+    act(() => {
+      useApiTabs.getState().openFile(personal, path, text, backend.seed(personal, path, text));
+    });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "새 요청으로 저장" }));
+  const name = screen.getByLabelText("요청 이름");
+  fireEvent.change(name, { target: { value: "owned name" } });
+  await prepare(7);
+  expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: false }]);
+  expect(mocks.prepare).not.toHaveBeenCalled();
+  expect(JSON.stringify(mocks.invoke.mock.calls)).not.toContain("owned name");
+  await cancel(7);
+  expect(name).toHaveValue("owned name");
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  await prepare(8);
+  expect(acknowledgements().at(-1)).toEqual({ round: 8, lease: 42, safe: true });
+  expect(backend.write).not.toHaveBeenCalled();
+  expect(backend.send).not.toHaveBeenCalled();
+  await cancel(8);
+});
+
+test("an untouched Save As dialog stays locked on native approval and remains usable after rollback", async () => {
+  await tools();
+  fireEvent.click(screen.getByRole("button", { name: "새 요청으로 저장" }));
+  const name = screen.getByLabelText("요청 이름");
+  const original = name.getAttribute("value");
+  await prepare(7);
+  expect(acknowledgements()).toEqual([{ round: 7, lease: 42, safe: true }]);
+  expect(name).toBeDisabled();
+  fireEvent.change(name, { target: { value: "late edit" } });
+  await cancel(7);
+  expect(name).toHaveValue(original);
+  expect(name).toBeEnabled();
+});

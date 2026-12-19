@@ -2,6 +2,8 @@ import { act, render, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { useCommands } from "../../shell/commands";
 import { useToasts } from "../../ui";
+import { prepareApiQuit } from "./api/quitGuard";
+import { useApiTabs } from "./api/store";
 import { ToolsCommands } from "./ToolsCommands";
 import { useTransformHandoff } from "./transforms/handoff";
 
@@ -48,4 +50,26 @@ it("reads clipboard on demand and hands the text to transforms without putting i
   await waitFor(() => expect(navigate).toHaveBeenCalledWith({ view: "transforms", tool: "json-format" }));
   expect(useTransformHandoff.getState().pending?.text).toBe('{"clipboard":"fixture-value"}');
   view.unmount();
+});
+
+it("a new request cannot navigate away from the current screen during native exit", () => {
+  const navigate = vi.fn();
+  const view = render(<ToolsCommands navigate={navigate} />);
+  const owner = new AbortController();
+  try {
+    act(() => {
+      prepareApiQuit(owner.signal);
+    });
+    act(() => useCommands.getState().items.get("tools.api.new")?.run());
+    expect(navigate).not.toHaveBeenCalled();
+    expect(useApiTabs.getState().tabs).toHaveLength(0);
+    act(() => owner.abort());
+    act(() => useCommands.getState().items.get("tools.api.new")?.run());
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(useApiTabs.getState().tabs).toHaveLength(1);
+  } finally {
+    view.unmount();
+    owner.abort();
+    useApiTabs.getState().reset();
+  }
 });

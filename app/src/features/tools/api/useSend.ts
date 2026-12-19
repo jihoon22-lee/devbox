@@ -7,6 +7,7 @@
  */
 import { messageText } from "../../../rpc/messages";
 import { SendFailure, useApiBackend } from "./backend";
+import { useApiClosing } from "./editLock";
 import { authorizationUrl } from "./sendAuthorization";
 import { originOf, prepareSend } from "./sendState";
 import { abortSend, beginSend, endSend, isSending, ownsSend, rootKey, sendReviewNeeded, useApiTabs } from "./store";
@@ -16,6 +17,7 @@ export const ENV_REVIEW_BLOCK = "환경 파일을 검토한 뒤 보낼 수 있�
 export function useSend() {
   const backend = useApiBackend();
   async function send(id: string) {
+    if (useApiClosing.getState()) return;
     const { tabs, environment, session, updateById } = useApiTabs.getState();
     const tab = tabs.find((t) => t.id === id);
     if (!tab) return;
@@ -107,6 +109,7 @@ export function useSend() {
     dismissReview: (id: string) => useApiTabs.getState().updateById(id, { askSendReview: false }),
     /** 사용자가 확인함: 프로젝트 파일은 연 digest로 검토를 기록하고(실패하거나 그사이 파일이 바뀌면 보내지 않음) 보낸다. */
     async confirmReview(id: string) {
+      if (useApiClosing.getState()) return;
       const { tabs, updateById } = useApiTabs.getState();
       const tab = tabs.find((t) => t.id === id);
       if (!tab) return;

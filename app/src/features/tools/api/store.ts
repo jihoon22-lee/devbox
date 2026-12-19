@@ -2,6 +2,7 @@
 import { create } from "zustand";
 import type { CollectionRoot, Pair } from "../../../rpc/gen/rpc";
 import type { SendAuthorization, SentResponse } from "./backend";
+import { canOpenApiFile, useApiClosing } from "./editLock";
 import { emptyDraft, type RequestDraft } from "./model/draft";
 import { draftFromFile, fileFromDraft } from "./model/fileDraft";
 import { type ParsedRequestFile, parseRequestFile } from "./model/requestFile";
@@ -72,7 +73,7 @@ interface ApiTabs {
   active?: string;
   environment: ActiveEnvironment | null;
   session: Session;
-  openFile(root: CollectionRoot, path: string, text: string, digest: string, reviewed?: boolean): string;
+  openFile(root: CollectionRoot, path: string, text: string, digest: string, reviewed?: boolean): string | undefined;
   openNew(root: CollectionRoot): string;
   select(key: string): void;
   close(key: string): void;
@@ -119,6 +120,7 @@ export const useApiTabs = create<ApiTabs>((set, get) => ({
   environment: null,
   session: new Session(),
   openFile(root, path, text, digest, reviewed = true) {
+    if (!canOpenApiFile()) return;
     const key = tabKey(root, path);
     if (!get().tabs.some((tab) => tab.key === key)) {
       const parsed = parseRequestFile(text);
@@ -143,6 +145,7 @@ export const useApiTabs = create<ApiTabs>((set, get) => ({
   openNew(root) {
     untitled += 1;
     const key = `${rootKey(root)}:#new-${untitled}`;
+    if (useApiClosing.getState()) return key;
     const draft = emptyDraft();
     const name = `새 요청 ${untitled}`;
     const tab: ApiTab = {
@@ -161,15 +164,25 @@ export const useApiTabs = create<ApiTabs>((set, get) => ({
     set({ tabs: [...get().tabs, tab], active: key });
     return key;
   },
-  select: (key) => set({ active: key }),
+  select(key) {
+    if (!useApiClosing.getState()) set({ active: key });
+  },
   close(key) {
+    if (useApiClosing.getState()) return;
     const closing = get().tabs.find((tab) => tab.key === key);
     if (closing) abortSend(closing.id);
     const tabs = get().tabs.filter((tab) => tab.key !== key);
     set({ tabs, active: get().active === key ? tabs.at(-1)?.key : get().active });
   },
-  update: (key, patch) => set({ tabs: get().tabs.map((tab) => (tab.key === key ? { ...tab, ...patch } : tab)) }),
-  updateById: (id, patch) => set({ tabs: get().tabs.map((tab) => (tab.id === id ? { ...tab, ...patch } : tab)) }),
+  update(key, patch) {
+    const tab = get().tabs.find((tab) => tab.key === key);
+    if (tab) get().updateById(tab.id, patch);
+  },
+  updateById(id, patch) {
+    // Let an in-flight send finish, but never replace a confirmed draft or its baseline.
+    if (useApiClosing.getState() && ("draft" in patch || "name" in patch || "saved" in patch)) return;
+    set({ tabs: get().tabs.map((tab) => (tab.id === id ? { ...tab, ...patch } : tab)) });
+  },
   setDraft: (key, draft) => get().update(key, { draft, notice: undefined }),
   setDraftById: (id, draft) => get().updateById(id, { draft, notice: undefined }),
   reload(id, file) {
@@ -187,6 +200,7 @@ export const useApiTabs = create<ApiTabs>((set, get) => ({
     });
   },
   markSaved(id, saved) {
+    if (useApiClosing.getState()) return;
     const parsed = parseRequestFile(saved.text);
     const tab = get().tabs.find((t) => t.id === id);
     if (!tab) return;
@@ -202,8 +216,10 @@ export const useApiTabs = create<ApiTabs>((set, get) => ({
               digest: saved.digest,
               parsed,
               saved: print(saved.draft, saved.name),
-              reviewed: true,
+              // A successful write does not record project review for the new digest.
+              reviewed: t.root.kind === "personal",
               conflict: false,
+              notice: undefined,
             }
           : t,
       ),

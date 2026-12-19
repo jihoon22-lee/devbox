@@ -5,6 +5,7 @@ import { Banner, Button, ConfirmDialog, Tabs } from "../../../ui";
 import s from "./Api.module.css";
 import { AuthEditor } from "./AuthEditor";
 import { BodyEditor } from "./BodyEditor";
+import { useApiEditor } from "./editLock";
 import type { RequestDraft, Row } from "./model/draft";
 import { ParamTable } from "./ParamTable";
 import { MaskedDialog, SaveAsNewDialog } from "./SaveDialogs";
@@ -36,6 +37,7 @@ function rowErrors(tab: ApiTab, list: keyof typeof ROWS): Record<number, string>
 }
 
 export function RequestEditor({ tab }: { tab: ApiTab }) {
+  const editor = useApiEditor();
   const [section, setSection] = useState<Section>(() => (tab.draft.bodyKind === "graphql" ? "body" : "query"));
   const [confirmReload, setConfirmReload] = useState(false);
   const setDraft = (draft: RequestDraft) => useApiTabs.getState().setDraftById(tab.id, draft);
@@ -53,6 +55,7 @@ export function RequestEditor({ tab }: { tab: ApiTab }) {
   );
   return (
     <div
+      {...editor}
       className={s.pane}
       onKeyDown={(event) => {
         if (!event.ctrlKey || event.altKey) return;
@@ -142,7 +145,10 @@ export function RequestEditor({ tab }: { tab: ApiTab }) {
       {section === "auth" && <AuthEditor draft={tab.draft} onChange={setDraft} />}
       <SaveAsNewDialog
         open={save.askName}
-        initial={tab.path ? `${tab.name} 복사` : tab.name}
+        name={save.name}
+        listing={save.listing}
+        error={save.nameError}
+        onNameChange={save.changeName}
         onCancel={save.cancelName}
         onSave={(name) => void save.confirmName(name)}
       />
