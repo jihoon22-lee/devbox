@@ -146,16 +146,87 @@ async fn project_ids_limit_code_and_file_names() -> T {
     for id in ["a", "b"] {
         write(&s.project(id).join("needle.txt"), "needle\n");
     }
+    s.index_note("needle.md", "note", "needle").await?;
     let chunks = s
         .run(SearchQuery {
             project_ids: Some(vec!["b".into()]),
-            ..q("needle", &[Scope::Code, Scope::Files])
+            ..q("needle", &[Scope::Code, Scope::Files, Scope::Notes])
         })
         .await
         .map_err(|e| e.to_string())?;
+    assert_eq!(
+        found(&chunks, Scope::Notes),
+        [("vault".into(), "needle.md".into())]
+    );
     let want = [("project:b".to_string(), "needle.txt".to_string())];
     assert_eq!(found(&chunks, Scope::Code), want);
     assert_eq!(found(&chunks, Scope::Files), want);
+    Ok(())
+}
+
+#[tokio::test]
+async fn project_ids_exclude_vault_paths_before_the_quick_open_limit() -> T {
+    let s = fixture();
+    let p = s.project("p");
+    write(&p.join("src/ts-alpha.ts"), "");
+    write(&p.join("src/ts-beta.ts"), "");
+    let mut query = q("ts", &[Scope::Files]);
+    query.limit = 300;
+    s.svc
+        .index_notes(
+            (0..query.limit)
+                .map(|i| IndexedNote {
+                    path: format!("ts{i:03}.md"),
+                    title: "note".into(),
+                    body: String::new(),
+                })
+                .collect(),
+        )
+        .await;
+    // In a global search these shorter vault paths fill the entire result window.
+    let global = s.run(query.clone()).await.map_err(|e| e.to_string())?;
+    let hits = found(&global, Scope::Files);
+    assert_eq!(hits.len(), query.limit as usize);
+    assert!(hits.iter().all(|(root, _)| root == "vault"));
+    assert!(global.last().is_some_and(|c| c.done && c.truncated));
+
+    query.project_ids = Some(vec!["p".into()]);
+    let scoped = s.run(query).await.map_err(|e| e.to_string())?;
+    let hits = found(&scoped, Scope::Files);
+    assert_eq!(hits.len(), 2);
+    assert_eq!(
+        hits,
+        [
+            ("project:p".into(), "src/ts-alpha.ts".into()),
+            ("project:p".into(), "src/ts-beta.ts".into())
+        ]
+    );
+    assert!(scoped.last().is_some_and(|c| c.done && !c.truncated));
+    Ok(())
+}
+
+#[tokio::test]
+async fn project_ids_restrict_regex_file_names_even_for_all_or_no_projects() -> T {
+    let s = fixture();
+    for id in ["a", "b"] {
+        write(&s.project(id).join("same.md"), "");
+    }
+    s.index_note("same.md", "note", "").await?;
+    let mut query = q(r"^same\.md$", &[Scope::Files]);
+    query.regex = true;
+    query.project_ids = Some(vec!["a".into(), "b".into()]);
+    let chunks = s.run(query.clone()).await.map_err(|e| e.to_string())?;
+    assert_eq!(
+        found(&chunks, Scope::Files),
+        [
+            ("project:a".into(), "same.md".into()),
+            ("project:b".into(), "same.md".into())
+        ]
+    );
+    query.project_ids = Some(Vec::new());
+    let empty = s.run(query).await.map_err(|e| e.to_string())?;
+    assert_eq!(empty.len(), 1);
+    assert!(empty[0].done && empty[0].items.is_empty() && !empty[0].truncated);
     Ok(())
 }
 
