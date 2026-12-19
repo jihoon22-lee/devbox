@@ -221,7 +221,7 @@ function loaded(d: Doc, c: Claimed, entry: OfflineEntry | undefined): Step {
   const shown = deleted ? d.text : disk;
   const effects: Effect[] = d.state === "ReadOnly" && shown !== d.text ? [apply(shown)] : [];
   const seen = Math.max(c.journal?.seq ?? 0, entry ? entrySeq(entry) : 0);
-  const candidate = drafts.candidates(disk, local, server);
+  const candidate = drafts.candidates(deleted ? null : disk, local, server);
   const base: Doc = {
     ...d,
     ...format,
@@ -253,7 +253,8 @@ function foreignJournal(next: Doc, d: Doc, c: Claimed): Step | undefined {
   if (!c.leaseId || (!d.recovery && (!j || drafts.knownJournal(d, j)))) return undefined;
   const mine = unsaved(d) || d.state === "Conflict";
   const shown = mine ? d.text : (c.text ?? "");
-  const recovery = drafts.candidates(shown, drafts.pendingLocal(d), j ? drafts.serverDraft(j) : undefined);
+  const comparison = !mine && !c.rev && next.deletedRev ? null : shown;
+  const recovery = drafts.candidates(comparison, drafts.pendingLocal(d), j ? drafts.serverDraft(j) : undefined);
   if (!recovery) return undefined;
   const base: Doc = {
     ...next,

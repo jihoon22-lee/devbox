@@ -83,8 +83,8 @@ export function serverDraft(j: JournalView): Draft {
   return { seq: j.seq, baseRev: j.baseRev, text: j.deferred ? undefined : (j.text ?? ""), origin: j.origin };
 }
 
-/** Keep both independent drafts unless the text is identical or already in the buffer. */
-export function candidates(shown: string, ...drafts: (Draft | undefined)[]): Doc["recovery"] {
+/** A deleted file has no text to compare (null). An intentionally empty draft still matters. */
+export function candidates(shown: string | null, ...drafts: (Draft | undefined)[]): Doc["recovery"] {
   const [first, second] = drafts.filter((x): x is Draft => !!x && x.text !== shown).sort((a, b) => b.seq - a.seq);
   return first && (second && second.text !== first.text ? { ...first, other: second } : first);
 }
@@ -102,6 +102,6 @@ export function fillDeferred(d: Doc, e: DocEvent & { type: "journalLoaded" }) {
   const pending = [first, other].find((x) => x && x.text === undefined && x.seq === e.seq && x.origin === e.origin);
   if (!pending) return;
   // After deletion the visible old text is no longer a copy on disk.
-  const shown = d.deletedRev && !d.diskRev && d.editSeq === d.savedSeq ? "" : d.text;
+  const shown = d.deletedRev && !d.diskRev && d.editSeq === d.savedSeq ? null : d.text;
   return { recovery: candidates(shown, pendingLocal(d), { ...pending, text: e.text }) };
 }

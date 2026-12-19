@@ -490,3 +490,25 @@ test("restoring another window's new draft still allows note autosave", () => {
     expect.objectContaining({ type: "save", expect: "absent", text: journal.text }),
   );
 });
+
+test("an empty deferred journal is distinct from a deleted file", () => {
+  const journal = { seq: 1, text: null, origin: "old", baseRev: d1, deferred: true };
+  const loaded = run(opened({ journal, rev: null, text: "" }).doc, {
+    type: "journalLoaded",
+    leaseId: "L1",
+    seq: 1,
+    origin: "old",
+    baseRev: d1,
+    text: "",
+  });
+  expect(loaded.doc).toMatchObject({ state: "Recovering", recovery: { text: "" } });
+  expect(loaded.effects).toEqual([]);
+});
+
+test.each([d1, null])("an empty file or new note still matches an empty draft (rev=%j)", (rev) => {
+  const journal = { seq: 1, text: "", origin: "other", baseRev: rev, deferred: false };
+  const initial = opened({ journal, rev, text: "" });
+  expect(initial.doc.state).toBe("Clean");
+  const edited = run(initial.doc, { type: "edit", text: "content" }, { type: "saveTick" });
+  expect(edited.doc.state).toBe("Saving");
+});

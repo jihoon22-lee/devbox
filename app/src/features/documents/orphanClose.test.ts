@@ -445,3 +445,31 @@ test.each(["journal", "keep", "offline"])(
     expect(docs().find(key)).toMatchObject({ state: "Orphaned", text: "still deleted" });
   },
 );
+
+test.each(["reopen", "take"])("an intentionally empty note survives deletion and %s", async (how) => {
+  if (how === "take") {
+    const baseRev = docs().find(key)!.diskRev;
+    const leaseId = await transferLease();
+    await daemon.call("documents.journal", { leaseId, seq: 1, baseRev, text: "" });
+    daemon.files.delete(keyId(key));
+    await daemon.call("documents.release", { leaseId });
+    docs().take(key);
+  } else {
+    docs().edit(key, "");
+    await vi.advanceTimersByTimeAsync(300);
+    await docs().settled();
+    remove();
+    expect(await docs().prepareWindowClose(async () => ({ [id]: "keep" }))).toBe(true);
+    docs().cancelWindowClose();
+  }
+  await docs().settled();
+  expect(docs().find(key)).toMatchObject({ state: "Recovering", recovery: { text: "" } });
+  docs().edit(key, "must not replace");
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(daemon.journals.get(keyId(key))?.text).toBe("");
+  docs().restore(key);
+  await vi.advanceTimersByTimeAsync(1200);
+  await docs().settled();
+  expect(docs().find(key)).toMatchObject({ state: "Orphaned", text: "" });
+  expect(daemon.count("documents.save")).toBe(0);
+});
