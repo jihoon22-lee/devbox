@@ -50,12 +50,15 @@ pub fn show(app: &AppHandle) {
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     let result = ensure(app).and_then(|window| {
-        window.center()?;
-        super::window::disable_browser_accelerators_and_show(&window, true, true)?;
-        app.emit_to(LABEL, "capture://show", ())
+        super::window::disable_browser_accelerators_and_show(&window, true, true)
     });
     if let Err(error) = result {
         eprintln!("Cannot show quick capture: {error}");
+    }
+}
+pub(super) fn shown(app: &AppHandle) {
+    if let Err(error) = app.emit_to(LABEL, "capture://show", ()) {
+        eprintln!("Cannot notify quick capture: {error}");
     }
 }
 fn only_capture(window: &WebviewWindow) -> Result<(), IpcError> {

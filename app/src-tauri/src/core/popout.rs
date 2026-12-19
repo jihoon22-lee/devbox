@@ -199,6 +199,71 @@ mod tests {
         assert!(!allows_popout_title("capture"));
     }
     #[test]
+    fn reused_popouts_never_enter_destructive_initialization() {
+        let popout = include_str!("../platform/popout.rs");
+        let window = include_str!("../platform/window.rs");
+        assert!(
+            !window.contains(".destroy()"),
+            "never discard a live window from a WebView callback"
+        );
+        let (reuse, build) = popout.split_once("WebviewWindowBuilder::new").unwrap();
+        assert!(reuse.contains("window.is_visible()?"));
+        assert!(!reuse.contains(".destroy()"));
+        assert!(build.contains(".visible(false)"));
+        assert!(build.contains("window.is_visible(), Ok(false)"));
+        assert_eq!(build.matches(".destroy()").count(), 1);
+    }
+
+    #[test]
+    fn webview_callbacks_release_wry_lock_before_window_events() {
+        let window = include_str!("../platform/window.rs")
+            .split_whitespace()
+            .collect::<String>();
+        // Wry holds window_id while the callback runs. Presence listeners evaluate
+        // script through that same lock, even when called on the UI thread.
+        let callbacks = window.split(".with_webview(").skip(1).collect::<Vec<_>>();
+        assert_eq!(
+            callbacks.len(),
+            1,
+            "share the COM-only callback across windows"
+        );
+        let callback = callbacks[0].split_once("})").unwrap().0;
+        assert!(callback.contains("disable_browser_accelerators(webview)"));
+        for reentrant in [
+            "run_on_main_thread(",
+            "show_window(",
+            "focus_window(",
+            "report(",
+            "emit_to(",
+        ] {
+            assert!(
+                !callback.contains(reentrant),
+                "{reentrant} while Wry holds window_id"
+            );
+        }
+        let capture = include_str!("../platform/capture.rs");
+        assert!(
+            capture.contains(".run_on_main_thread(") || window.contains(".run_on_main_thread(")
+        );
+    }
+
+    #[test]
+    fn popout_display_errors_do_not_log_path_bearing_window_labels() {
+        for source in [
+            include_str!("../platform/window.rs"),
+            include_str!("../platform/popout.rs"),
+        ] {
+            for log in source.split("eprintln!(").skip(1) {
+                let args = log.split(");").next().unwrap().split("),").next().unwrap();
+                assert!(
+                    !args.contains("label"),
+                    "a short note path is reversible from its label"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn sanitize_popout_title_strips_controls_caps_length_and_appends_brand() {
         assert_eq!(sanitize_popout_title(""), "Devbox");
         assert_eq!(sanitize_popout_title("   \n\t  "), "Devbox");

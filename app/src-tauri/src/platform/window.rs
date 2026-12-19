@@ -48,59 +48,89 @@ pub(crate) fn disable_browser_accelerators_and_show(
     reveal: bool,
 ) -> tauri::Result<()> {
     let ready_window = window.clone();
-    // with_webview dispatches onto the UI thread; waiting for it here can deadlock.
-    // Only reveal the window after the actual COM operation succeeds.
-    window.with_webview(move |webview| {
-        // A show requested just before a quit round can reach the UI thread after it starts.
-        let capture = ready_window.label() == super::capture::LABEL;
-        if capture && reveal && !super::capture::can_show(ready_window.app_handle()) {
-            return;
-        }
-        // SAFETY: Tauri supplies this window's live controller on its UI thread.
-        let result = unsafe {
-            webview
-                .controller()
-                .CoreWebView2()
-                .and_then(|core| core.Settings())
-                .and_then(|settings| settings.cast::<ICoreWebView2Settings3>())
-                .and_then(|settings| settings.SetAreBrowserAcceleratorKeysEnabled(false))
-        };
+    // capture_open may run on a worker. Dispatch the entire operation, never a
+    // second UI task from inside with_webview (Wry would run it inline).
+    window.run_on_main_thread(move || {
         let is_main = ready_window.label() == "main";
-        if let Err(error) = result {
-            eprintln!(
-                "Cannot disable WebView2 browser accelerators ({}): {error}",
-                ready_window.label()
-            );
+        if let Err(error) = configure_webview(&ready_window) {
+            eprintln!("Cannot disable WebView2 browser accelerators: {error}");
             if is_main {
                 ready_window.app_handle().exit(1);
-            } else if !capture {
-                let _ = ready_window.destroy();
             }
             return;
         }
-        if reveal {
-            if let Err(error) = ready_window.show() {
-                eprintln!("Cannot show window ({}): {error}", ready_window.label());
-                if is_main {
-                    ready_window.app_handle().exit(1);
-                } else if !capture {
-                    let _ = ready_window.destroy();
-                }
+        // A queued show can outlive the start of a quit round.
+        let show_capture = reveal && ready_window.label() == super::capture::LABEL;
+        if show_capture {
+            if !super::capture::can_show(ready_window.app_handle()) {
                 return;
             }
-            let minimized = ready_window.is_minimized().unwrap_or(false);
-            report(&ready_window, Signal::Revealed { minimized });
-        }
-        if focus {
-            match ready_window
-                .unminimize()
-                .and_then(|()| ready_window.set_focus())
-            {
-                Ok(()) => report(&ready_window, Signal::Focused),
-                Err(error) => eprintln!("Cannot focus window: {error}"),
+            if let Err(error) = ready_window.center() {
+                eprintln!("Cannot center quick capture: {error}");
+                return;
             }
         }
+        if reveal && let Err(error) = show_window(&ready_window) {
+            eprintln!("Cannot show window: {error}");
+            if is_main {
+                ready_window.app_handle().exit(1);
+            }
+            return;
+        }
+        if focus && let Err(error) = focus_window(&ready_window) {
+            eprintln!("Cannot focus window: {error}");
+        }
+        if show_capture {
+            super::capture::shown(ready_window.app_handle());
+        }
     })
+}
+
+fn disable_browser_accelerators(
+    webview: tauri::webview::PlatformWebview,
+) -> windows::core::Result<()> {
+    // SAFETY: Tauri supplies this window's live controller on its UI thread.
+    unsafe {
+        webview
+            .controller()
+            .CoreWebView2()
+            .and_then(|core| core.Settings())
+            .and_then(|settings| settings.cast::<ICoreWebView2Settings3>())
+            .and_then(|settings| settings.SetAreBrowserAcceleratorKeysEnabled(false))
+    }
+}
+
+/// Wry runs the callback inline on the UI thread while holding its window_id lock.
+/// Only touch COM there. Showing, focusing or emitting events may take the same lock.
+/// Never wait on the UI thread or let a late callback reveal a window.
+fn configure_webview(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    window.with_webview(move |webview| {
+        let _ = tx.send(disable_browser_accelerators(webview).is_ok());
+    })?;
+    if rx.try_recv() != Ok(true) {
+        return Err(std::io::Error::other("WebView2 configuration failed").into());
+    }
+    Ok(())
+}
+
+pub(super) fn reveal_new_popout(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    configure_webview(window)?;
+    show_window(window)
+}
+
+fn show_window(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    window.show()?;
+    let minimized = window.is_minimized().unwrap_or(false);
+    report(window, Signal::Revealed { minimized });
+    Ok(())
+}
+
+pub(super) fn focus_window(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    window.unminimize()?;
+    window.set_focus()?;
+    report(window, Signal::Focused);
+    Ok(())
 }
 
 pub fn focus_main(app: &AppHandle) {

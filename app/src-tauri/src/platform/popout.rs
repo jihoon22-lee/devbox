@@ -31,14 +31,32 @@ pub async fn popout_create(
     app.run_on_main_thread(move || {
         let result = super::quit::window_admission(&ui, || {
             let window = match ui.get_webview_window(&label) {
-                Some(window) => window,
-                None => WebviewWindowBuilder::new(&ui, &label, WebviewUrl::App(path.into()))
-                    .title("Devbox")
-                    .inner_size(1000.0, 700.0)
-                    .min_inner_size(480.0, 320.0)
-                    .build()?,
+                Some(window) => {
+                    // A hidden popout is still initializing or queued for destruction.
+                    // Never reveal it or bypass the close protocol on an existing editor.
+                    if !window.is_visible()? {
+                        return Err(std::io::Error::other("popout is not ready").into());
+                    }
+                    window
+                }
+                None => {
+                    let window =
+                        WebviewWindowBuilder::new(&ui, &label, WebviewUrl::App(path.into()))
+                            .title("Devbox")
+                            .inner_size(1000.0, 700.0)
+                            .min_inner_size(480.0, 320.0)
+                            .visible(false)
+                            .build()?;
+                    if let Err(error) = super::window::reveal_new_popout(&window) {
+                        if matches!(window.is_visible(), Ok(false)) {
+                            window.destroy()?;
+                        }
+                        return Err(error);
+                    }
+                    window
+                }
             };
-            super::window::disable_browser_accelerators_and_show(&window, true, true)?;
+            super::window::focus_window(&window)?;
             Ok(label)
         })
         .map_err(|_| IpcError::new("앱 종료를 준비 중이거나 창을 열 수 없습니다"));
