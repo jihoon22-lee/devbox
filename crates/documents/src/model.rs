@@ -75,6 +75,9 @@ pub struct JournalView {
     pub text: Option<String>,
     /// True when `text` did not fit the response budget; read it with `documents.journal_read`.
     pub deferred: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -105,6 +108,10 @@ pub struct Claimed {
     pub bom: bool,
     pub read_only: Option<ReadOnly>,
     pub journal: Option<JournalView>,
+    // Identifies writes by this lease without granting any rights to the holder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub journal_origin: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -176,6 +183,14 @@ pub struct DropJournal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub lease_id: Option<String>,
+    // The journal this drop covers when replayed after the lease ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<String>,
+    // A write by a different lease may also have reached the daemon before its reply was lost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pending_origin: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -183,6 +198,9 @@ pub struct JournalText {
     pub seq: u64,
     pub base_rev: Option<DiskRev>,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -287,3 +287,55 @@ test.each(["mine", "theirs"])(
     expect(daemon.count("documents.save")).toBe(0);
   },
 );
+
+test.each([
+  ["reclaimed", "restore"],
+  ["reclaimed", "discard"],
+  ["first lease", "restore"],
+  ["first lease", "discard"],
+  ["while comparing", "restore"],
+  ["while comparing", "discard"],
+] as const)("a deleted note requires explicit recreation after %s and %s", async (when, choice) => {
+  docs().edit(key, "a");
+  docs().edit(key, "aa");
+  await vi.advanceTimersByTimeAsync(300);
+  await docs().settled();
+  docs().save(key);
+  await docs().settled();
+  expect(docs().find(key)).toMatchObject({ state: "Clean", journalSeq: 2 });
+  const leaseId = await transferLease();
+  if (when === "first lease") {
+    docs().close(key);
+    await docs().settled();
+    id = docs().open(key, { kind: "note" });
+    await docs().settled();
+    expect(docs().find(key)?.state).toBe("ReadOnly");
+  }
+  const erase = async () => {
+    daemon.files.delete(keyId(key));
+    daemon.emit("documents.changed", { key, rev: null });
+    await docs().settled();
+  };
+  if (when !== "while comparing") await erase();
+  await daemon.call("documents.journal", { leaseId, seq: 1, baseRev: null, text: "other draft" });
+  await daemon.call("documents.release", { leaseId });
+  docs().take(key);
+  await docs().settled();
+  if (when === "while comparing") await erase();
+  expect(docs().find(key)).toMatchObject({ state: "Recovering", recovery: { text: "other draft" } });
+  if (choice === "restore") docs().restore(key);
+  else {
+    docs().discard(key);
+    expect(docs().find(key)?.text).toBe("aa");
+    docs().edit(key, "my replacement");
+  }
+  await vi.advanceTimersByTimeAsync(1200);
+  await docs().settled();
+  const text = choice === "restore" ? "other draft" : "my replacement";
+  expect(daemon.files.has(keyId(key))).toBe(false);
+  expect(daemon.count("documents.save")).toBe(1);
+  expect(docs().find(key)).toMatchObject({ state: "Orphaned", text, diskRev: null });
+  expect(await docs().prepareWindowClose()).toBe(false);
+  expect(await docs().prepareWindowClose(async () => ({ [id]: "save" }))).toBe(true);
+  expect(daemon.of("documents.save").at(-1)).toMatchObject({ text, expect: "absent" });
+});

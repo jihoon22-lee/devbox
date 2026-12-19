@@ -24,6 +24,8 @@ async fn journal_rejects_older_seq_and_drop_is_cas() -> T {
     let err = domain(fx.svc.journal(entry(&c, 5, "again\n")).await);
     assert_eq!(err, DocumentsError::StaleJournal);
     let drop = |upto_seq| DropJournal {
+        pending_origin: None,
+        origin: c.journal_origin.clone(),
         key: key("a.md"),
         upto_seq,
         lease_id: c.lease_id.clone(),
@@ -67,6 +69,8 @@ async fn journal_survives_restart_and_dropped_journal_is_not_recovered() -> T {
     // Conflict -> "disk version": the screen drops up to its journal seq (AR-F13).
     fx.svc
         .journal_drop(DropJournal {
+            pending_origin: None,
+            origin: journal.origin.clone(),
             key: recovered.key.clone(),
             upto_seq: 3,
             lease_id: recovered.lease_id.clone(),
@@ -161,11 +165,25 @@ async fn journal_drop_is_refused_unless_the_caller_holds_the_lease() -> T {
         .await
         .map_err(|e| format!("{e:?}"))?
         .expect("live owner");
+    // A request from an older client has no proof that this lease saw w1's draft.
+    fx.svc
+        .journal_drop(DropJournal {
+            pending_origin: None,
+            key: key("a.md"),
+            upto_seq: 1,
+            origin: None,
+            lease_id: w2.lease_id.clone(),
+        })
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(fx.journals().len(), 1);
     fx.svc
         .journal(entry(&w2, 2, "w2 draft\n"))
         .await
         .map_err(|e| format!("{e:?}"))?;
     let drop = |lease_id: Option<String>| DropJournal {
+        pending_origin: None,
+        origin: w2.journal_origin.clone(),
         key: key("a.md"),
         upto_seq: 9,
         lease_id,
@@ -188,9 +206,38 @@ async fn journal_drop_is_refused_unless_the_caller_holds_the_lease() -> T {
         })
         .await
         .map_err(|e| format!("{e:?}"))?;
-    // Nobody holds it any more: a retried drop (offline tombstone) goes through.
+    // Stale drops, including an old lease's delayed release and legacy tombstones,
+    // must not erase a successor's acknowledged draft even when nobody holds the key.
+    for (lease_id, origin) in [
+        (w1.lease_id.clone(), w1.journal_origin.clone()),
+        (None, w1.journal_origin.clone()),
+        (None, None),
+    ] {
+        fx.svc
+            .journal_drop(DropJournal {
+                origin,
+                ..drop(lease_id)
+            })
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(fx.journals().len(), 1);
+    }
+    // A lost reply can leave either the observed journal or the unconfirmed write.
+    // The ceiling still protects a later write by either origin.
+    let mut pending = DropJournal {
+        origin: w1.journal_origin.clone(),
+        pending_origin: w2.journal_origin.clone(),
+        ..drop(None)
+    };
+    pending.upto_seq = 1;
     fx.svc
-        .journal_drop(drop(None))
+        .journal_drop(pending.clone())
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(fx.journals().len(), 1);
+    pending.upto_seq = 2;
+    fx.svc
+        .journal_drop(pending)
         .await
         .map_err(|e| format!("{e:?}"))?;
     assert!(fx.journals().is_empty());
@@ -204,6 +251,8 @@ async fn journal_drop_by_the_holder_rejects_a_late_older_journal() -> T {
     let c = claimed(&fx.svc, "a.md", "w1").await;
     fx.svc
         .journal_drop(DropJournal {
+            pending_origin: None,
+            origin: c.journal_origin.clone(),
             key: key("a.md"),
             upto_seq: 5,
             lease_id: c.lease_id.clone(),
@@ -219,5 +268,84 @@ async fn journal_drop_by_the_holder_rejects_a_late_older_journal() -> T {
         .await
         .map_err(|e| format!("{e:?}"))?;
     assert_eq!(fx.journals().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn journal_origin_survives_restart_without_disclosing_a_lease() -> T {
+    let mut fx = Fx::with(|config| config.max_wire_text = 9);
+    fx.write("a.md", "disk");
+    let first = claimed(&fx.svc, "a.md", "w1").await;
+    fx.svc
+        .journal(entry(&first, 1, "a draft"))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let wire = serde_json::to_value(&first)?;
+    let origin = wire["journalOrigin"]
+        .as_str()
+        .expect("a separate journal origin");
+    assert_ne!(Some(origin), first.lease_id.as_deref());
+    let stored = std::fs::read_to_string(&fx.journals()[0])?;
+    assert!(!stored.contains(first.lease_id.as_deref().expect("lease")));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stored)?["origin"],
+        origin
+    );
+    fx.restart();
+    let next = claimed(&fx.svc, "a.md", "w1").await;
+    assert_ne!(serde_json::to_value(&next)?["journalOrigin"], origin);
+    let view = next.journal.expect("deferred journal");
+    assert!(view.deferred);
+    assert_eq!(serde_json::to_value(view)?["origin"], origin);
+    let full = fx
+        .svc
+        .journal_read(LeaseRef {
+            lease_id: next.lease_id.expect("lease"),
+        })
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(serde_json::to_value(full)?["origin"], origin);
+    Ok(())
+}
+
+#[tokio::test]
+async fn journal_without_an_origin_remains_recoverable() -> T {
+    let mut fx = Fx::new();
+    let c = claimed(&fx.svc, "legacy.md", "w1").await;
+    fx.svc
+        .journal(entry(&c, 1, "kept"))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let path = fx.journals().pop().expect("journal file");
+    let mut stored = serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path)?)?;
+    stored
+        .as_object_mut()
+        .expect("journal object")
+        .remove("origin");
+    std::fs::write(&path, serde_json::to_vec(&stored)?)?;
+    let before = std::fs::read(&path)?;
+    fx.restart();
+    let drop = |origin| DropJournal {
+        pending_origin: None,
+        origin,
+        key: key("legacy.md"),
+        lease_id: None,
+        upto_seq: 5,
+    };
+    fx.svc
+        .journal_drop(drop(None))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let next = claimed(&fx.svc, "legacy.md", "w2").await;
+    let journal = next.journal.expect("previous format");
+    assert!(journal.origin.is_some());
+    assert_eq!(journal.text.as_deref(), Some("kept"));
+    assert_eq!(std::fs::read(&path)?, before);
+    fx.restart();
+    fx.svc
+        .journal_drop(drop(journal.origin))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(fx.journals().is_empty());
     Ok(())
 }

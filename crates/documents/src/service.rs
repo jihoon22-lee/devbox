@@ -318,7 +318,8 @@ impl DocumentsService {
         }
         let rev = o.file.as_ref().map(|f| f.rev.clone());
         let key = o.located.key().clone();
-        let reply = |lease_id, text, read_only, journal| Claimed {
+        let reply = |lease_id, journal_origin, text, read_only, journal| Claimed {
+            journal_origin,
             key: key.clone(),
             lease_id,
             rev: rev.clone(),
@@ -329,7 +330,13 @@ impl DocumentsService {
             journal,
         };
         if let Some(reason) = o.content.read_only {
-            return Ok(Some(reply(None, None, Some(ReadOnly { reason }), None)));
+            return Ok(Some(reply(
+                None,
+                None,
+                None,
+                Some(ReadOnly { reason }),
+                None,
+            )));
         }
         let format = Format {
             kind,
@@ -342,6 +349,7 @@ impl DocumentsService {
             Acquired::Elsewhere => {
                 let reason = ReadOnlyReason::LeasedElsewhere;
                 Ok(Some(reply(
+                    None,
                     None,
                     o.content.text.clone(),
                     Some(ReadOnly { reason }),
@@ -359,6 +367,7 @@ impl DocumentsService {
                 let journal = o.journal.clone().map(|j| {
                     let fits = cost + escaped_len(&j.text) <= self.s.max_wire;
                     JournalView {
+                        origin: j.origin,
                         seq: j.seq,
                         base_rev: j.base_rev,
                         text: fits.then_some(j.text),
@@ -367,6 +376,7 @@ impl DocumentsService {
                 });
                 Ok(Some(reply(
                     Some(lease.id),
+                    Some(lease.journal_origin),
                     o.content.text.clone(),
                     None,
                     journal,
@@ -447,7 +457,7 @@ impl DocumentsService {
                 lease_format: Some((lease.eol, lease.bom)),
             };
             let rev = write_checked(&s, &r, contents, p.expect, p.base_rev, stop)?;
-            if s.journals.drop_upto(&r.key, seq).is_err() {
+            if s.journals.drop_upto(&r.key, seq, |_| true).is_err() {
                 tracing::warn!("saved document journal was not removed");
             }
             Ok((rev, r.key.clone(), r.abs()))
@@ -480,7 +490,8 @@ impl DocumentsService {
             if p.seq <= lease.saved_seq || current.is_some_and(|j| p.seq <= j.seq) {
                 return Err(DocumentsError::StaleJournal.into());
             }
-            let journal = JournalStore::create(&lease.key, p.seq, p.base_rev, p.text);
+            let journal =
+                JournalStore::create(&lease.key, lease.journal_origin, p.seq, p.base_rev, p.text);
             s.journals
                 .write(&journal)
                 .internal("write document journal")
@@ -492,19 +503,29 @@ impl DocumentsService {
         let _namespace = self.s.namespace.read().await;
         validate(&p.key).map_err(scope_fail)?;
         let _guard = self.s.leases.lock(&p.key).await;
-        // Only the lease holder (or anyone, once nobody holds it) may drop the journal.
-        match self.s.leases.holder(&p.key) {
+        // A live holder can drop its own pending writes and the origin it claimed.
+        // Delayed drops after release can only remove that exact origin.
+        let writer = match self.s.leases.holder(&p.key) {
             Some(id) if p.lease_id.as_deref() != Some(id.as_str()) => {
                 return Err(lost(LeaseLoss::Taken));
             }
-            // A journal write still in flight at or below the drop is stale from now on.
-            Some(id) => self.s.leases.saved(&id, p.upto_seq),
-            None => {}
-        }
+            Some(id) => {
+                let lease = self.s.leases.get(&id).map_err(lost)?;
+                // Prevent an in-flight older write from recreating the dropped journal.
+                self.s.leases.saved(&id, p.upto_seq);
+                Some(lease.journal_origin)
+            }
+            None => None,
+        };
         let s = self.s.clone();
         blocking(move || {
             s.journals
-                .drop_upto(&p.key, p.upto_seq)
+                .drop_upto(&p.key, p.upto_seq, |j| {
+                    j.origin.is_some()
+                        && (j.origin == p.origin
+                            || j.origin == p.pending_origin
+                            || j.origin == writer)
+                })
                 .internal("drop document journal")
         })
         .await?;
@@ -528,6 +549,7 @@ impl DocumentsService {
             .into());
         }
         Ok(JournalText {
+            origin: journal.origin,
             seq: journal.seq,
             base_rev: journal.base_rev,
             text: journal.text,

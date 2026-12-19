@@ -1,10 +1,15 @@
 import { createStore, del, entries, get, set, type UseStore } from "idb-keyval";
-import type { DiskRev, DocKey } from "../../rpc/gen/rpc";
+import type { DiskRev, DocKey, DropJournal } from "../../rpc/gen/rpc";
 
-/** This device's copy of a document journal: the latest draft, or a drop the server has not confirmed. */
+export type DropOrigins = Pick<DropJournal, "origin" | "pendingOrigin">;
+export type Tombstone = DropOrigins & { kind: "tombstone"; dropUpto: number };
+
+/** A retained local draft can coexist with a pending discard of a different daemon draft. */
 export type OfflineEntry =
-  | { kind: "draft"; seq: number; baseRev: DiskRev | null; text: string }
-  | { kind: "tombstone"; dropUpto: number };
+  | { kind: "draft"; seq: number; baseRev: DiskRev | null; text: string; pendingDrop?: Tombstone }
+  | Tombstone;
+
+export const pendingDrop = (entry?: OfflineEntry) => (entry?.kind === "draft" ? entry.pendingDrop : entry);
 
 export interface OfflineJournal {
   put(key: DocKey, entry: OfflineEntry): Promise<void>;
@@ -31,11 +36,10 @@ interface Backend {
   update(id: string, change: (value: Stored | undefined) => Stored | undefined): Promise<void>;
 }
 
-function journalOver(backend: Backend): OfflineJournal {
-  // One document's operations run in order so a drop never races the put before it.
+/** Serialize one document's operations without blocking any other document. */
+export function serialByKey() {
   const chains = new Map<string, Promise<unknown>>();
-  let moves: Promise<unknown> = Promise.resolve();
-  const serial = <T>(id: string, task: () => Promise<T>): Promise<T> => {
+  return <T>(id: string, task: () => Promise<T>): Promise<T> => {
     const next = (chains.get(id) ?? Promise.resolve()).then(task, task);
     const settled = next.catch(() => {});
     chains.set(id, settled);
@@ -44,6 +48,11 @@ function journalOver(backend: Backend): OfflineJournal {
     });
     return next;
   };
+}
+
+function journalOver(backend: Backend): OfflineJournal {
+  const serial = serialByKey();
+  let moves: Promise<unknown> = Promise.resolve();
   const journal: OfflineJournal = {
     put: (key, entry) => serial(keyId(key), () => backend.set(keyId(key), { key, entry })),
     putIf: (key, entry, replace) =>

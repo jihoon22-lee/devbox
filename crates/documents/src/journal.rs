@@ -11,6 +11,8 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JournalFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     pub key: DocKey,
     pub seq: u64,
     pub base_rev: Option<DiskRev>,
@@ -40,17 +42,31 @@ impl JournalStore {
         h.update(key.path.as_bytes());
         format!("{}.json", hex(&h.finalize()))
     }
+    /// Give pre-origin files a repeatable identity without modifying them on read.
+    /// An old, sequence-only tombstone cannot prove that it targeted these bytes.
+    fn decode(bytes: &[u8]) -> Option<JournalFile> {
+        let mut journal = serde_json::from_slice::<JournalFile>(bytes).ok()?;
+        if journal.origin.as_deref().is_none_or(str::is_empty) {
+            journal.origin = Some(format!("legacy-{}", hex(&Sha256::digest(bytes))));
+        }
+        Some(journal)
+    }
     pub fn load(&self, key: &DocKey) -> io::Result<Option<JournalFile>> {
         match std::fs::read(self.dir.join(Self::name(key))) {
-            Ok(bytes) => Ok(serde_json::from_slice::<JournalFile>(&bytes)
-                .ok()
-                .filter(|j| &j.key == key)),
+            Ok(bytes) => Ok(Self::decode(&bytes).filter(|j| &j.key == key)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }
     }
-    pub fn create(key: &DocKey, seq: u64, base_rev: Option<DiskRev>, text: String) -> JournalFile {
+    pub fn create(
+        key: &DocKey,
+        origin: String,
+        seq: u64,
+        base_rev: Option<DiskRev>,
+        text: String,
+    ) -> JournalFile {
         JournalFile {
+            origin: Some(origin),
             key: key.clone(),
             seq,
             base_rev,
@@ -88,10 +104,15 @@ impl JournalStore {
                 .or(Ok(())),
         }
     }
-    /// Compare-and-delete: removes the journal only when its seq is `<= upto`.
-    pub fn drop_upto(&self, key: &DocKey, upto: u64) -> io::Result<bool> {
+    /// A sequence ceiling is meaningful only within the intended journal history.
+    pub fn drop_upto(
+        &self,
+        key: &DocKey,
+        upto: u64,
+        matches: impl FnOnce(&JournalFile) -> bool,
+    ) -> io::Result<bool> {
         match self.load(key)? {
-            Some(j) if j.seq <= upto => self.remove(key).map(|()| true),
+            Some(j) if j.seq <= upto && matches(&j) => self.remove(key).map(|()| true),
             _ => Ok(false),
         }
     }
@@ -109,7 +130,7 @@ impl JournalStore {
                 continue;
             }
             if let Ok(bytes) = std::fs::read(entry.path())
-                && let Ok(journal) = serde_json::from_slice::<JournalFile>(&bytes)
+                && let Some(journal) = Self::decode(&bytes)
                 && Self::name(&journal.key) == name
             {
                 out.push(journal);

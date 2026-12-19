@@ -236,7 +236,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
         windowId: deps.windowId ?? windowId(),
         timers: deps.timers ?? browserTimers,
         dispatch,
-        isLoading: (id) => get().docs[id]?.state === "Loading",
+        acceptsOffline: (id) => get().docs[id]?.state === "Loading" || !!get().docs[id]?.awaitingJournal,
         saved: (ack) => {
           if (runner !== own) return;
           for (const listener of savedListeners) {

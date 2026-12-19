@@ -89,7 +89,7 @@ export type ChangeStatus = "added" | "modified" | "deleted" | "renamed" | "unmer
 export type Check = { id: string, status: Status, message: string, fix: string | null, };
 export type CheckRef = { id: string, };
 export type ClaimDocument = { key: DocKey, policy: DocPolicy, windowId: string, };
-export type Claimed = { key: DocKey, leaseId: string | null, rev: DiskRev | null, text: string | null, eol: Eol, bom: boolean, readOnly: ReadOnly | null, journal: JournalView | null, };
+export type Claimed = { key: DocKey, leaseId: string | null, rev: DiskRev | null, text: string | null, eol: Eol, bom: boolean, readOnly: ReadOnly | null, journal: JournalView | null, journalOrigin?: string, };
 export type CleanupAgents = { projectId: string, worktrees: Array<string>, branches: Array<string>, };
 export type CleanupCandidate = { path: string | null, branch: string, oid: string, };
 export type CleanupCandidates = { projectId: string, };
@@ -245,7 +245,7 @@ export type DropJournal = { key: DocKey, uptoSeq: number,
  * The caller's lease. While another live lease holds the key the drop is refused, so a
  * read-only window can never remove the holder's journal.
  */
-leaseId?: string, };
+leaseId?: string, origin?: string, pendingOrigin?: string, };
 export type EchoParams = { bytes: number, };
 export type Ecosystem = "npm" | "cargo" | "go" | "python";
 export type Empty = Record<symbol, never>;
@@ -398,12 +398,12 @@ export type InvalidRule = { field: RuleField,
  */
 index: number, problem: RuleProblem, };
 export type JobQuery = { projectId: string, id: string, };
-export type JournalText = { seq: number, baseRev: DiskRev | null, text: string, };
+export type JournalText = { seq: number, baseRev: DiskRev | null, text: string, origin?: string, };
 export type JournalView = { seq: number, baseRev: DiskRev | null, text: string | null, 
 /**
  * True when `text` did not fit the response budget; read it with `documents.journal_read`.
  */
-deferred: boolean, };
+deferred: boolean, origin?: string, };
 export type KeyPlacement = "header" | "query";
 export type KillProcess = { pid: number, signal: KillSignal, expect: ProcessExpectation, };
 export type KillResult = { pid: number, };

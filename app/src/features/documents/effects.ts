@@ -3,7 +3,7 @@ import type { DiskRev, DocKey, LeaseLoss } from "../../rpc/gen/rpc";
 import { durableClose } from "./durableClose";
 import { journalWriter } from "./journalWriter";
 import type { DocEvent, Effect } from "./machine";
-import { entrySeq, type OfflineEntry, type OfflineJournal } from "./offlineJournal";
+import { entrySeq, keyId, type OfflineEntry, type OfflineJournal, pendingDrop, type Tombstone } from "./offlineJournal";
 import type { DocumentsClient } from "./store";
 
 export interface Timers {
@@ -28,7 +28,7 @@ export interface EffectDeps {
   windowId: string;
   timers: Timers;
   dispatch(id: string, event: DocEvent): void;
-  isLoading(id: string): boolean;
+  acceptsOffline(id: string): boolean;
   applyText(id: string, text: string): void;
   saved?(ack: SavedDocument): void;
 }
@@ -71,6 +71,7 @@ export function createEffectRunner(deps: EffectDeps) {
   const journalTimers = new Map<string, unknown>();
   const saveTimers = new Map<string, unknown>();
   const pending = new Set<Promise<unknown>>();
+  let replaying: Promise<Map<string, Promise<void>>> | undefined;
   const track = (work: Promise<unknown>) => {
     pending.add(work);
     void work.finally(() => pending.delete(work));
@@ -78,41 +79,45 @@ export function createEffectRunner(deps: EffectDeps) {
 
   async function claim(id: string, e: Effect & { type: "claim" }) {
     try {
+      if (replaying) await (await replaying).get(keyId(e.key));
       const params = { key: e.key, policy: e.policy, windowId: deps.windowId };
       const [claimed, offline] = await Promise.all([
         e.take ? client.call("documents.take", params) : client.call("documents.claim", params),
         journal.get(e.key).catch(() => undefined),
       ]);
-      // Only Loading consumes this snapshot as recovery. Reclaim keeps an existing buffer
-      // and ignores offline, so it cannot grant permission to replace an unseen foreign draft.
-      if (claimed.leaseId && deps.isLoading(id)) writer.observed(e.key, offline);
+      // Only the initial lease consumes this snapshot, including a first open that was read-only.
+      // A later reclaim cannot grant permission to replace an unseen foreign draft.
+      if (claimed.leaseId && deps.acceptsOffline(id)) writer.observed(e.key, offline);
       dispatch(id, { type: "claimed", claimed, offline });
     } catch (error) {
       dispatch(id, { type: "claimFailed", code: codeOf(error) });
     }
   }
 
-  /** Tombstone first, then the daemon drop; the tombstone goes only after the daemon confirmed (AR-F13). */
-  async function dropBoth(key: DocKey, uptoSeq: number, leaseId?: string) {
-    const tombstone = { kind: "tombstone", dropUpto: uptoSeq } as const;
+  /** Persist the decision before dropping the daemon draft, retaining a newer local copy (AR-F13). */
+  async function dropBoth({ key, uptoSeq, leaseId, origin, pendingOrigin }: Effect & { type: "journalDrop" }) {
+    const marker: Tombstone = { kind: "tombstone", dropUpto: uptoSeq, origin, pendingOrigin };
+    let recorded: OfflineEntry | undefined;
     try {
-      if (!(await writer.put(key, tombstone, (existing) => !existing || entrySeq(existing) <= uptoSeq))) return;
+      recorded = await writer.markDrop(key, marker);
     } catch {
-      // Without IndexedDB there is nothing on this device to resurrect; still drop on the daemon.
+      // Without IndexedDB still attempt the conditional drop on the daemon.
     }
-    await daemonDrop(key, uptoSeq, leaseId, tombstone);
+    await daemonDrop(key, marker, recorded, leaseId);
   }
-  /** On success, or when another window holds the lease (its journal is not ours to drop), the tombstone goes. */
-  async function daemonDrop(key: DocKey, uptoSeq: number, leaseId?: string, expected?: OfflineEntry) {
-    try {
-      await client.call("documents.journal_drop", leaseId ? { key, uptoSeq, leaseId } : { key, uptoSeq });
-    } catch (error) {
-      // Offline or failing: the tombstone stays and is retried before any save after the next reconnect.
-      // A lease-less retry refused because another window holds the lease also keeps it: a later
-      // drop made with a lease clears it.
-      if (codeOf(error) !== "documents.lease_lost" || !leaseId) return;
+
+  async function daemonDrop(key: DocKey, marker: Tombstone, recorded?: OfflineEntry, leaseId?: string) {
+    const { dropUpto: uptoSeq, origin, pendingOrigin } = marker;
+    // An old sequence-only tombstone cannot authorize deleting an unseen draft after upgrade.
+    if (leaseId || origin || pendingOrigin) {
+      try {
+        await client.call("documents.journal_drop", { key, uptoSeq, leaseId, origin, pendingOrigin });
+      } catch {
+        // Even a lease transfer can leave the same draft behind. Retry only its named origins.
+        return;
+      }
     }
-    if (expected) await writer.drop(key, expected).catch(() => undefined);
+    if (recorded) await writer.drop(key, recorded).catch(() => undefined);
   }
 
   async function keepOffline(e: Effect & { type: "offlineJournal" }) {
@@ -163,7 +168,7 @@ export function createEffectRunner(deps: EffectDeps) {
         try {
           const { leaseId, seq, baseRev, text } = e;
           await client.call("documents.journal", { leaseId, seq, baseRev, text });
-          dispatch(id, { type: "journalOk", seq: e.seq });
+          dispatch(id, { type: "journalOk", seq: e.seq, leaseId: e.leaseId });
         } catch (error) {
           dispatch(id, {
             type: "journalFailed",
@@ -177,13 +182,13 @@ export function createEffectRunner(deps: EffectDeps) {
       case "journalRead":
         try {
           const j = await client.call("documents.journal_read", { leaseId: e.leaseId });
-          dispatch(id, { type: "journalLoaded", seq: j.seq, baseRev: j.baseRev, text: j.text });
+          dispatch(id, { type: "journalLoaded", leaseId: e.leaseId, ...j });
         } catch {
           // Recovering stays; the user can still discard the unreadable draft.
         }
         return;
       case "journalDrop":
-        return dropBoth(e.key, e.uptoSeq, e.leaseId);
+        return dropBoth(e);
       case "offlineJournal":
         return keepOffline(e);
       case "readDisk":
@@ -221,16 +226,28 @@ export function createEffectRunner(deps: EffectDeps) {
   }
 
   return {
-    durable: durableClose(client, journal, writer),
+    durable: durableClose(client, journal, writer, (doc) => dispatch(doc.id, { type: "journalSubmitted" })),
     run(id: string, effects: Effect[]) {
       for (const effect of effects) track(perform(id, effect));
     },
     /** Retries daemon drops that failed earlier; runs before any save after a reconnect. */
     async flushTombstones() {
-      const entries = await journal.list().catch(() => []);
-      for (const { key, entry } of entries) {
-        if (entry.kind === "tombstone") await daemonDrop(key, entry.dropUpto, undefined, entry);
-      }
+      // A simultaneous open must observe the post-replay local snapshot. Do not block
+      // unrelated documents on a slow daemon response.
+      const batch = journal
+        .list()
+        .catch(() => [])
+        .then((entries) => {
+          const drops = new Map<string, Promise<void>>();
+          for (const { key, entry } of entries) {
+            const marker = pendingDrop(entry);
+            if (marker) drops.set(keyId(key), daemonDrop(key, marker, entry));
+          }
+          return drops;
+        });
+      replaying = batch;
+      await Promise.all((await batch).values());
+      if (replaying === batch) replaying = undefined;
     },
     /** Carries this device's journal entries along a rename (CV-F03): new key first, then the old one goes. */
     async moveOffline(from: DocKey, to: DocKey) {

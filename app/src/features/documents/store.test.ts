@@ -40,6 +40,8 @@ async function editAcrossADisconnect() {
   docs().edit(key, "disk1");
   await advance(300);
   expect(daemon.journals.size).toBe(1);
+  const origin = daemon.journals.get(keyId(key))!.origin;
+  expect(origin).toBeTruthy();
   daemon.disconnect();
   for (const text of ["disk12", "disk123", "disk1234"]) docs().edit(key, text);
   await advance(1000);
@@ -48,6 +50,7 @@ async function editAcrossADisconnect() {
   daemon.reconnect();
   await settle();
   expect(doc()).toMatchObject({ state: "Conflict", text: "disk1234", disk: { text: "outside" } });
+  return origin;
 }
 async function reopen() {
   docs().close(key);
@@ -100,13 +103,13 @@ test("a document opened right after connect is claimed once", async () => {
 });
 
 test("take_disk_also_clears_the_offline_journal_and_reconnect_does_not_resave", async () => {
-  await editAcrossADisconnect();
+  const origin = await editAcrossADisconnect();
   const saves = daemon.count("documents.save");
   docs().resolve(key, "disk");
   await settle();
   expect(doc()).toMatchObject({ state: "Clean", text: "outside" });
   expect(await journal.get(key)).toBeUndefined();
-  expect(daemon.of("documents.journal_drop")).toEqual([{ key, uptoSeq: 4, leaseId: doc()?.leaseId }]);
+  expect(daemon.of("documents.journal_drop")).toEqual([{ key, origin, uptoSeq: 4, leaseId: doc()?.leaseId }]);
   expect(daemon.journals.size).toBe(0);
   daemon.disconnect();
   daemon.reconnect();
@@ -116,12 +119,12 @@ test("take_disk_also_clears_the_offline_journal_and_reconnect_does_not_resave", 
 });
 
 test("server_drop_failure_is_retried_from_a_tombstone", async () => {
-  await editAcrossADisconnect();
+  const origin = await editAcrossADisconnect();
   daemon.disconnect();
   docs().resolve(key, "disk");
   await settle();
   expect(daemon.of("documents.journal_drop")).toEqual([expect.objectContaining({ key, uptoSeq: 4 })]);
-  expect(await journal.get(key)).toEqual({ kind: "tombstone", dropUpto: 4 });
+  expect(await journal.get(key)).toEqual({ kind: "tombstone", dropUpto: 4, origin });
   expect(daemon.journals.size).toBe(1);
   const before = daemon.calls.length;
   const saves = daemon.count("documents.save");
@@ -131,7 +134,7 @@ test("server_drop_failure_is_retried_from_a_tombstone", async () => {
   expect(after.filter((m) => m === "documents.journal_drop")).toHaveLength(1);
   expect(after.indexOf("documents.journal_drop")).toBeLessThan(after.indexOf("documents.claim"));
   // The retry runs before any reclaim, so it carries no lease (nobody holds the document).
-  expect(daemon.of("documents.journal_drop").at(-1)).toEqual({ key, uptoSeq: 4 });
+  expect(daemon.of("documents.journal_drop").at(-1)).toEqual({ key, origin, uptoSeq: 4 });
   expect(daemon.count("documents.save")).toBe(saves);
   expect(await journal.get(key)).toBeUndefined();
   expect(daemon.journals.size).toBe(0);
@@ -145,9 +148,11 @@ test("recovering_discard_and_close_discard_clear_both_journals", async () => {
   docs().open(key, note);
   await settle();
   expect(doc()).toMatchObject({ state: "Recovering", recovery: { seq: 3, text: "offline draft" } });
+  const origin = daemon.journals.get(keyId(key))?.origin;
+  expect(origin).toBeTruthy();
   docs().discard(key);
   await settle();
-  expect(daemon.of("documents.journal_drop")).toEqual([{ key, uptoSeq: 3, leaseId: doc()?.leaseId }]);
+  expect(daemon.of("documents.journal_drop")).toEqual([{ key, uptoSeq: 3, leaseId: doc()?.leaseId, origin }]);
   expect(daemon.journals.size).toBe(0);
   expect(await journal.get(key)).toBeUndefined();
   expect((await reopen())?.state).toBe("Clean");
