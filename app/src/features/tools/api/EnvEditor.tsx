@@ -35,6 +35,7 @@ import {
 } from "./model/envFile";
 import { ParamTable } from "./ParamTable";
 import { DirtyMark } from "./RequestTabs";
+import { creationPath, failedWrite, type WriteTarget, writeWarning } from "./saveOutcome";
 import { rootKey, useApiTabs } from "./store";
 import { bumpCollections, useCollections } from "./useCollections";
 
@@ -47,8 +48,6 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
   const draft = useEnvDrafts((state) => state.byRoot[key]) ?? {};
   const { editing, notice } = draft;
   const [ask, setAsk] = useState<() => void>();
-  const [saving, setSaving] = useState(false);
-  const writing = useRef(false);
   const reads = useRef({ key, generation: 0 });
   useLayoutEffect(() => {
     const owner = { key, generation: 0 };
@@ -81,8 +80,21 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
       );
   }, [editing]);
   const apply = (next: Editing | undefined) => patch({ editing: next });
+  // A final input event can arrive before React renders a write acknowledgement.
+  const edit = (update: Partial<Pick<Editing, "name" | "rows">>) =>
+    patch((current) =>
+      current.editing && current.editing.draft === editing?.draft
+        ? { ...current, editing: { ...current.editing, ...update } }
+        : current,
+    );
   /** 저장하지 않은 변경이 있으면 먼저 묻는다. */
-  const guarded = (action: () => void) => (dirty ? setAsk(() => action) : action());
+  const guarded = (action: () => void) => {
+    const revision = useEnvDrafts.getState().byRoot[key]?.editing;
+    if (!isDirtyEnv(revision)) return action();
+    setAsk(() => () => {
+      if (useEnvDrafts.getState().byRoot[key]?.editing === revision) action();
+    });
+  };
 
   const load = async (path: string) => {
     const current = beginApiRead();
@@ -131,24 +143,25 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
       return;
     }
     const latest = useEnvDrafts.getState().byRoot[key]?.editing;
-    if (latest && latest.path === target.path && latest.digest === target.digest)
+    if (latest?.draft === target.draft && latest.path === target.path && latest.digest === target.digest)
       apply({ ...latest, unreviewed: false });
   });
   const createEnv = () =>
-    apply({
-      draft: newDraft(),
-      path: null,
-      digest: null,
-      name: "새 환경",
-      rows: [],
-      secretIds: [],
-      baseline: snapshot("새 환경", []),
+    patch({
+      notice: undefined,
+      editing: {
+        draft: newDraft(),
+        path: null,
+        digest: null,
+        name: "새 환경",
+        rows: [],
+        secretIds: [],
+        baseline: snapshot("새 환경", []),
+      },
     });
 
   const save = apiDraftWrite(async () => {
-    if (!editing || writing.current) return;
-    writing.current = true;
-    setSaving(true);
+    if (!editing || editing.saving || useEnvDrafts.getState().byRoot[key]?.editing !== editing) return;
     // 쓰는 내용을 지금 고정한다. 쓰는 동안 고친 행은 dirty로 남는다.
     const target = editing;
     const isBlank = (r: { name: string; value: string }) => r.name.trim() === "" && r.value === "";
@@ -164,13 +177,22 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
         ...(r.enabled ? {} : { enabled: false as const }),
       })),
     };
+    let attempt: WriteTarget | undefined;
     try {
       const { text, cleared, clearedIndices } = serializeEnvFile(file);
       const clearedRowIds = new Set(clearedIndices.map((i) => activeRows[i]!.id));
       const clearedValues = new Map(activeRows.filter((r) => clearedRowIds.has(r.id)).map((r) => [r.id, r.value]));
       const writtenRows = activeRows.map((r) => (clearedRowIds.has(r.id) ? { ...r, value: "" } : r));
-      const path = target.path ?? envFilePath(target.name, new Set(list.items.map((item) => item.path.toLowerCase())));
+      const used = new Set(list.items.map((item) => item.path.toLowerCase()));
+      const path =
+        target.path ?? creationPath(target.unconfirmed, target.name, used, () => envFilePath(target.name, used));
       const expect = target.digest ? { kind: "digest" as const, digest: target.digest } : { kind: "absent" as const };
+      attempt = { path, name: target.name, kind: expect.kind };
+      apply({
+        ...target,
+        saving: attempt,
+        secretIds: markClearedSecrets(target.secretIds, activeRows, cleared, clearedIndices),
+      });
       const written = await backend.write(root, path, text, expect);
       let reviewed = root.kind !== "project";
       let reviewError: unknown;
@@ -183,18 +205,19 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
         }
       }
       const latest = useEnvDrafts.getState().byRoot[key]?.editing;
-      const current = !!latest && latest.draft === target.draft;
+      const current = latest?.saving === attempt;
       if (current) {
         const syncedRows = latest.rows
           .filter((r) => !(droppedBlankIds.has(r.id) && isBlank(r)))
           .map((r) => (clearedValues.get(r.id) === r.value ? { ...r, value: "" } : r));
         apply({
           ...latest,
+          saving: undefined,
+          unconfirmed: undefined,
           path,
           digest: written.digest,
           rows: syncedRows,
           baseline: snapshot(target.name, writtenRows),
-          secretIds: markClearedSecrets(latest.secretIds, activeRows, cleared, clearedIndices),
           unreviewed: !reviewed,
         });
       }
@@ -205,10 +228,12 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
       });
       bumpCollections();
     } catch (error) {
+      if (attempt) {
+        const latest = useEnvDrafts.getState().byRoot[key]?.editing;
+        if (latest?.saving !== attempt) return;
+        apply({ ...latest, ...failedWrite(attempt, error) });
+      }
       patch({ notice: errorText(error, "환경 형식이 올바르지 않습니다.") });
-    } finally {
-      writing.current = false;
-      setSaving(false);
     }
   });
 
@@ -257,16 +282,30 @@ export function EnvEditor({ root }: { root: CollectionRoot }) {
               className={s.input}
               aria-label="환경 이름"
               value={editing.name}
-              onChange={(event) => apply({ ...editing, name: event.target.value })}
+              onChange={(event) => edit({ name: event.target.value })}
             />
           )}
-          <ParamTable label="변수" rows={editing.rows} onChange={(rows) => apply({ ...editing, rows })} />
+          <ParamTable label="변수" rows={editing.rows} onChange={(rows) => edit({ rows })} />
           <div>
-            <Button size="sm" disabled={!editing.name.trim() || saving} onClick={() => void save()}>
+            <Button size="sm" disabled={!editing.name.trim() || !!editing.saving} onClick={() => void save()}>
               환경 저장
             </Button>
           </div>
         </>
+      )}
+      {editing?.unconfirmed && (
+        <Banner
+          tone="warn"
+          actions={
+            editing.path && (
+              <Button size="sm" disabled={!!editing.saving} onClick={() => guarded(() => void load(editing.path!))}>
+                다시 읽기
+              </Button>
+            )
+          }
+        >
+          {writeWarning(editing.unconfirmed, editing.path)}
+        </Banner>
       )}
       {notice && (
         <p role="status" className={s.muted}>

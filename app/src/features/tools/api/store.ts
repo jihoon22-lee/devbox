@@ -7,6 +7,7 @@ import { emptyDraft, type RequestDraft } from "./model/draft";
 import { draftFromFile, fileFromDraft } from "./model/fileDraft";
 import { type ParsedRequestFile, parseRequestFile } from "./model/requestFile";
 import { Session } from "./runner/session";
+import type { DraftWrites } from "./saveOutcome";
 import type { ResponseOriginInfo } from "./sendState";
 
 export interface SendResult {
@@ -21,7 +22,7 @@ export interface HttpAuthorization extends SendAuthorization {
   error?: string;
 }
 
-export interface ApiTab {
+export interface ApiTab extends DraftWrites {
   /** 탭이 열려 있는 동안 바뀌지 않는 id(송신·화면 key). `key`는 저장 경로가 바뀌면 같이 바뀐다. */
   id: string;
   key: string;
@@ -61,10 +62,23 @@ export interface ActiveEnvironment {
 const print = (draft: RequestDraft, name: string) => JSON.stringify(fileFromDraft(draft, name));
 export const rootKey = (root: CollectionRoot) => (root.kind === "project" ? `project:${root.projectId}` : "personal");
 export const tabKey = (root: CollectionRoot, path: string) => `${rootKey(root)}:${path}`;
+/** Open drafts and writes awaiting a reply still own their paths after a file disappears. */
+export function takenByAnotherTab(source: ApiTab, path: string) {
+  const target = path.toLowerCase();
+  return useApiTabs
+    .getState()
+    .tabs.some(
+      (tab) =>
+        tab.id !== source.id &&
+        rootKey(tab.root) === rootKey(source.root) &&
+        (tab.path?.toLowerCase() === target || tab.saving?.path.toLowerCase() === target),
+    );
+}
 // Every edit replaces the tab object. Exempt only the exact untouched tab:
 // printing a new request would omit inactive body/auth drafts and can lose edits.
 const untouched = new WeakSet<ApiTab>();
 export function isDirty(tab: ApiTab): boolean {
+  if (tab.saving || tab.unconfirmed) return true;
   return tab.path === null ? !untouched.has(tab) : print(tab.draft, tab.name) !== tab.saved;
 }
 
@@ -85,7 +99,10 @@ interface ApiTabs {
   reload(id: string, file: { text: string; digest: string; reviewed: boolean }): void;
   setDraft(key: string, draft: RequestDraft): void;
   /** 저장 완료. `saved`는 실제로 쓴 초안으로 계산한다(쓰는 동안 고친 내용은 dirty로 남는다). */
-  markSaved(id: string, saved: { path: string; name: string; digest: string; text: string; draft: RequestDraft }): void;
+  markSaved(
+    id: string,
+    saved: { path: string; name: string; digest: string; text: string; draft: RequestDraft },
+  ): boolean;
   setEnvironment(environment: ActiveEnvironment | null): void;
   reset(): void;
 }
@@ -170,8 +187,9 @@ export const useApiTabs = create<ApiTabs>((set, get) => ({
   close(key) {
     if (useApiClosing.getState()) return;
     const closing = get().tabs.find((tab) => tab.key === key);
-    if (closing) abortSend(closing.id);
-    const tabs = get().tabs.filter((tab) => tab.key !== key);
+    if (!closing) return;
+    abortSend(closing.id);
+    const tabs = get().tabs.filter((tab) => tab.id !== closing.id);
     set({ tabs, active: get().active === key ? tabs.at(-1)?.key : get().active });
   },
   update(key, patch) {
@@ -195,16 +213,25 @@ export const useApiTabs = create<ApiTabs>((set, get) => ({
       digest: file.digest,
       saved: print(draft, parsed.file.name),
       reviewed: get().tabs.find((tab) => tab.id === id)?.root.kind === "personal" || file.reviewed,
+      saving: undefined,
+      unconfirmed: undefined,
       conflict: false,
       notice: undefined,
     });
   },
   markSaved(id, saved) {
-    if (useApiClosing.getState()) return;
+    if (useApiClosing.getState()) return false;
     const parsed = parseRequestFile(saved.text);
     const tab = get().tabs.find((t) => t.id === id);
-    if (!tab) return;
+    if (!tab) return false;
     const newKey = tabKey(tab.root, saved.path);
+    if (tab.key !== newKey && takenByAnotherTab(tab, saved.path)) {
+      get().updateById(id, {
+        saving: undefined,
+        notice: "저장한 파일을 다른 탭에서 편집 중이라 현재 탭을 그대로 두었습니다. 다른 탭에서 파일을 확인해 주세요.",
+      });
+      return false;
+    }
     set({
       tabs: get().tabs.map((t) =>
         t.id === id
@@ -216,6 +243,8 @@ export const useApiTabs = create<ApiTabs>((set, get) => ({
               digest: saved.digest,
               parsed,
               saved: print(saved.draft, saved.name),
+              saving: undefined,
+              unconfirmed: undefined,
               // A successful write does not record project review for the new digest.
               reviewed: t.root.kind === "personal",
               conflict: false,
@@ -225,6 +254,7 @@ export const useApiTabs = create<ApiTabs>((set, get) => ({
       ),
       active: get().active === tab.key ? newKey : get().active,
     });
+    return true;
   },
   setEnvironment: (environment) => set({ environment }),
   reset() {

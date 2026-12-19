@@ -2,8 +2,9 @@ import { create } from "zustand";
 import { messageText } from "../../../rpc/messages";
 import { SendFailure } from "./backend";
 import type { Row } from "./model/draft";
+import type { DraftWrites } from "./saveOutcome";
 
-export interface Editing {
+export interface Editing extends DraftWrites {
   /**
    * Which draft this is. Edits, saves and review acknowledgements copy it forward; reading a file
    * or starting a new environment gives a new one. `path` cannot tell drafts apart: two new
@@ -34,7 +35,7 @@ export const resetEnvDrafts = () => useEnvDrafts.setState({ byRoot: {} });
 export const snapshot = (name: string, rows: Row[]) =>
   JSON.stringify([name, rows.map((r) => [r.enabled, r.name, r.value])]);
 export const isDirtyEnv = (editing: Editing | undefined) =>
-  !!editing && snapshot(editing.name, editing.rows) !== editing.baseline;
+  !!editing && (!!editing.saving || !!editing.unconfirmed || snapshot(editing.name, editing.rows) !== editing.baseline);
 /** 저장하지 않은 환경 초안 수(루트마다 하나). 앱 종료 확인(`quitGuard`)이 센다. */
 export const dirtyEnvDraftCount = () =>
   Object.values(useEnvDrafts.getState().byRoot).filter((draft) => isDirtyEnv(draft.editing)).length;
