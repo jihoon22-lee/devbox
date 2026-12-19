@@ -1,5 +1,5 @@
 //! WebSocket 세션(S5-4): 왕복·닫기·흐름 제어·연결 전 검사·비밀 가림·TLS·자원 해제.
-mod support;
+use crate::support;
 use devbox_api::*;
 use futures::{SinkExt, StreamExt};
 use std::sync::atomic::Ordering;

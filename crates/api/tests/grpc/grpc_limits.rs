@@ -1,5 +1,5 @@
 //! gRPC 응답 상한(S5-5 검토 1): 응답 메시지 4MiB 디코딩 상한, 서버 스트림 10,000개 상한.
-mod support;
+use crate::support;
 use devbox_api::*;
 use serde_json::Value;
 use std::time::Duration;

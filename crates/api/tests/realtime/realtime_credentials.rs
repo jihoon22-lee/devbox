@@ -1,5 +1,5 @@
 //! Owned loopback credential boundaries; ordinary literal response text stays readable.
-mod support;
+use crate::support;
 use devbox_api::*;
 use futures::{SinkExt, StreamExt};
 use std::time::Duration;

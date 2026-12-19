@@ -1,5 +1,5 @@
 //! History must mask recognized input even when the outgoing request never starts.
-mod support;
+use crate::support;
 use devbox_api::*;
 use std::time::Duration;
 use support::api::*;

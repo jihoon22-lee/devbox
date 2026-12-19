@@ -1,5 +1,5 @@
 //! GraphQL 송신·엔드포인트 검사·취소(v0.9.0 http-client-engine 이식).
-mod support;
+use crate::support;
 use devbox_api::*;
 use std::time::Duration;
 use support::api::*;

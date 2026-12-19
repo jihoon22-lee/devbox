@@ -1,6 +1,6 @@
 //! WebSocket 세션 상한·자원(S5-4): 느린 화면의 버림 수 보고, 잘못된 입력·큰 메시지의 실패, 닫기 → 소켓·세션 자리 해제.
-//! `realtime.rs`가 600줄을 넘지 않게 나눈 바이너리다.
-mod support;
+//! `realtime.rs`가 600줄을 넘지 않게 나눈 모듈이다.
+use crate::support;
 use devbox_api::*;
 use futures::{SinkExt, StreamExt};
 use std::sync::atomic::Ordering;

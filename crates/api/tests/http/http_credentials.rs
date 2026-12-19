@@ -1,5 +1,5 @@
 //! Owned localhost credential-echo regressions; fixtures never use personal credentials.
-mod support;
+use crate::support;
 use devbox_api::*;
 use support::api::*;
 use support::{Reply, Seen, Server, handler};

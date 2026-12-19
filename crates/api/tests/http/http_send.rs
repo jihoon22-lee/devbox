@@ -1,5 +1,5 @@
 //! 송신 전 검사(CV-F05)·본문·인코딩·비밀·취소.
-mod support;
+use crate::support;
 use devbox_api::*;
 use support::Server;
 use support::api::*;

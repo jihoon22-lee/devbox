@@ -1,5 +1,5 @@
 //! 리디렉션: origin 경계·본문·시한 하나(v0.9.0 http-client-engine 이식).
-mod support;
+use crate::support;
 use devbox_api::*;
 use std::time::{Duration, Instant};
 use support::api::*;

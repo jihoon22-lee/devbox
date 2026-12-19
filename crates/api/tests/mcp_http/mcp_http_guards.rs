@@ -1,7 +1,7 @@
 //! MCP HTTP 방어(S5-5 검토 1): SSE 답의 MCP 상한(4MiB, 실시간 SSE의 64KiB 줄 상한과 별개), 인가 서버
 //! `issuer`(RFC 8414 §3.3)·보호 자원 `resource`(RFC 9728 §3.3) 일치, OAuth 요청은 MCP 연결의 TLS 설정(검증 끔·
 //! 클라이언트 인증서)을 쓰지 않음. 모두 소유 127.0.0.1:0 fixture.
-mod support;
+use crate::support;
 use devbox_api::*;
 use serde_json::json;
 use std::time::Duration;

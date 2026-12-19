@@ -1,6 +1,6 @@
 //! MCP streamable HTTP + OAuth 2.1(S5-5): 소유 hyper 인가 서버·MCP 서버(127.0.0.1:0). 시험이 브라우저 역할로
 //! `Authorize{url}`을 따라가 콜백에 code를 넘긴다. PKCE S256·state·resource·loopback redirect·토큰 메모리 보관.
-mod support;
+use crate::support;
 use devbox_api::*;
 use serde_json::Value;
 use std::time::Duration;

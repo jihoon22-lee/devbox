@@ -1,5 +1,5 @@
 //! SSE 세션(S5-4): 재연결·Last-Event-ID·닫기·연결 전 검사·가림·상한.
-mod support;
+use crate::support;
 use devbox_api::*;
 use std::time::Duration;
 use support::api::*;

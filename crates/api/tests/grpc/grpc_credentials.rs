@@ -1,5 +1,5 @@
 //! Credential inference applies only to actual accepted metadata names, never arbitrary JSON.
-mod support;
+use crate::support;
 use devbox_api::*;
 use std::time::Duration;
 use support::api::*;

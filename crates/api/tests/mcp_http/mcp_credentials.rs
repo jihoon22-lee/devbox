@@ -1,5 +1,5 @@
 //! MCP actual HTTP headers share credential policy; ordinary MCP JSON is not inferred secret.
-mod support;
+use crate::support;
 use devbox_api::*;
 use serde_json::json;
 use std::time::Duration;
