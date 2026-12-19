@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize};
+use tauri::{AppHandle, Listener, Manager, PhysicalPosition, PhysicalSize};
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
 use windows::core::Interface;
 
@@ -11,6 +11,10 @@ pub fn configure_main(app: &AppHandle, focus: bool, minimized: bool) -> tauri::R
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| tauri::Error::Io(std::io::Error::other("main window is missing")))?;
+    // A popout asks the main Shell to navigate. Restore even a hidden or minimized host
+    // without granting webviews permission to show other windows.
+    let host = app.clone();
+    window.listen("devbox://open-main", move |_| focus_main(&host));
     if let Some(monitor) = window.current_monitor()? {
         let area = monitor.work_area();
         let scale = monitor.scale_factor();

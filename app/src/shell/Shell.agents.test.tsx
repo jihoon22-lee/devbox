@@ -168,7 +168,7 @@ test("duplicates_closed_task_from_its_project_only_after_explicit_start", async 
       prompt: "원래 지시",
     });
   } finally {
-    useCurrentProject.getState().set(undefined);
+    act(() => useCurrentProject.getState().set(undefined));
   }
 });
 
@@ -266,7 +266,6 @@ test("agent popout mounts full detail without frame and retains gateway/renderer
 });
 
 test("the popout agent window offers no [같은 지시로 새 작업]; the main detail does", async () => {
-  // After [시작] the form opens the new task in the window it was started from; a popout would become the agents page.
   const popout = await setup("/popout/agent/w?gateway=ws%3A%2F%2Ffixture&renderer=dom");
   const detail = await screen.findByRole("article", { name: "에이전트 작업 상세" });
   expect(detail).toHaveTextContent("작업 w");
@@ -304,8 +303,19 @@ test("grid selection keeps routing search and popout grid never mounts attention
   vi.unstubAllGlobals();
 });
 
-test("a popout keeps attention ownership disabled after global section and waiting navigation", async () => {
+test("a browser popout asks the existing main window to navigate and keeps the grid and attention ownership", async () => {
   document.title = "분리 창";
+  const requests: unknown[] = [];
+  const main = Object.assign(new EventTarget(), {
+    name: "",
+    location: new URL("/agents?gateway=ws%3A%2F%2Ffixture", location.origin),
+    focus: vi.fn(),
+  });
+  main.addEventListener("devbox://open-main", (event) => {
+    event.preventDefault();
+    requests.push((event as CustomEvent<unknown>).detail);
+  });
+  vi.stubGlobal("opener", main);
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -316,12 +326,13 @@ test("a popout keeps attention ownership disabled after global section and waiti
   const { wire, view } = await setup("/popout/agents-grid?gateway=ws%3A%2F%2Ffixture&renderer=dom");
   await screen.findByRole("button", { name: "작업 w 터미널 미리보기" });
   fireEvent.keyDown(window, { code: "KeyJ", ctrlKey: true, shiftKey: true });
-  await waitFor(() => expect(window.location.pathname).toBe("/agents"));
-  expect(window.location.search).toContain("id=w");
-  expect(wire.sent.filter((message) => message.topic === "agents.attention")).toHaveLength(0);
-  expect(document.title).toBe("분리 창");
   fireEvent.keyDown(window, { code: "Digit2", ctrlKey: true });
-  await waitFor(() => expect(window.location.pathname).toBe("/terminal"));
+  expect(requests).toEqual(["agents.nextWaiting", "go./terminal"]);
+  expect(main.focus).toHaveBeenCalledTimes(2);
+  expect(window.location.pathname).toBe("/popout/agents-grid");
+  expect(window.location.search).toContain("renderer=dom");
+  expect(screen.getByRole("button", { name: "작업 w 터미널 미리보기" })).toBeVisible();
+  expect(document.title).toBe("분리 창");
   expect(wire.sent.filter((message) => message.topic === "agents.attention")).toHaveLength(0);
   view.unmount();
   Object.defineProperty(window, "__TAURI_INTERNALS__", {
@@ -330,7 +341,8 @@ test("a popout keeps attention ownership disabled after global section and waiti
   });
   try {
     const native = await setup("/agents?gateway=ws%3A%2F%2Ffixture&renderer=dom");
-    await screen.findByRole("button", { name: "에이전트 3(입력 대기 1)" });
+    await screen.findByText("이 화면은 주 창에서 열 수 있습니다");
+    expect(screen.queryByRole("navigation", { name: "섹션" })).toBeNull();
     expect(native.wire.sent.filter((message) => message.topic === "agents.attention")).toHaveLength(0);
     native.view.unmount();
   } finally {

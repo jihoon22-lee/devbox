@@ -15,6 +15,19 @@ import { EmptyState } from "../ui";
 import { SECTIONS } from "./sections";
 
 const paths = new Set([...SECTIONS.map((section) => section.path), "/settings"]);
+const documentKind = (path: string) => /^\/popout\/(note|code)\/[^/]+\/?$/.exec(path)?.[1];
+
+/** Keep the current close listener mounted. Only note links and document moves change a popout's path. */
+export function protectPopoutHistory(history: RouterHistory) {
+  const path = history.location.pathname;
+  const kind = documentKind(path);
+  return history.block({
+    enableBeforeUnload: false,
+    blockerFn: ({ nextLocation }) =>
+      kind ? documentKind(nextLocation.pathname) !== kind : nextLocation.pathname !== path,
+  });
+}
+
 export function lastSection(): string {
   try {
     const path = localStorage.getItem("devbox.lastSection");
@@ -31,6 +44,7 @@ function remember(path: string) {
   }
 }
 export interface RouterParts {
+  popoutLabel?: string;
   frame: () => ReactNode;
   pages: Partial<
     Record<
@@ -56,15 +70,15 @@ export function buildRouter(
       : partsOrFrame;
   const history = typeof partsOrFrame === "function" ? legacyHistory : (settingsOrHistory as RouterHistory | undefined);
   const rootRoute = createRootRoute({
-    component: () => <RouterFrame frame={parts.frame} />,
+    component: parts.popoutLabel ? Outlet : () => <RouterFrame frame={parts.frame} />,
     validateSearch: (search: Record<string, unknown>): { gateway?: string; renderer?: "dom" } => ({
       ...(typeof search.gateway === "string" ? { gateway: search.gateway } : {}),
       ...(search.renderer === "dom" ? { renderer: "dom" as const } : {}),
     }),
     search: { middlewares: [retainSearchParams(["gateway", "renderer"])] },
-    notFoundComponent: () => (
-      <EmptyState title="화면을 찾을 수 없습니다" action={<Link to="/agents">에이전트로 이동</Link>} />
-    ),
+    notFoundComponent: parts.popoutLabel
+      ? () => <EmptyState title="이 화면은 주 창에서 열 수 있습니다" />
+      : () => <EmptyState title="화면을 찾을 수 없습니다" action={<Link to="/agents">에이전트로 이동</Link>} />,
   });
   const index = createRoute({
     getParentRoute: () => rootRoute,
@@ -99,11 +113,13 @@ export function buildRouter(
     onEnter: () => remember("/settings"),
     component: parts.settings,
   });
-  const popoutRoutes = parts.popouts.map((popout) =>
-    createRoute({ getParentRoute: () => rootRoute, path: popout.path, component: popout.component }),
-  );
+  const popoutRoutes = parts.popouts
+    .filter(({ path }) => !parts.popoutLabel || parts.popoutLabel.startsWith(`popout-${path.split("/")[2]}-`))
+    .map((popout) => createRoute({ getParentRoute: () => rootRoute, path: popout.path, component: popout.component }));
   return createRouter({
-    routeTree: rootRoute.addChildren([index, ...sectionRoutes, searchRoute, settingsRoute, ...popoutRoutes]),
+    routeTree: rootRoute.addChildren(
+      parts.popoutLabel ? popoutRoutes : [index, ...sectionRoutes, searchRoute, settingsRoute, ...popoutRoutes],
+    ),
     history,
   });
 }

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useCurrentProject } from "../features/projects/store";
 import { readWorkspace, setWorkspaceEnabled, writeWorkspace } from "../features/projects/workspace";
 import { RunWire, runFixture } from "../features/runs/test-wire";
@@ -36,26 +36,24 @@ function mountShell(path: string) {
   );
   return wire;
 }
-test("a popout reaching a normal route cannot restore or overwrite the main run", async () => {
+test("a named popout reaching a normal route cannot restore or overwrite the main run", async () => {
   writeWorkspace("p", "run", { runId: "saved" });
   const wire = mountShell("/runs?renderer=dom");
-  await screen.findByText("PID 111");
-  expect(wire.requests("runtime.get").map((row) => row.params)).toEqual([{ runId: runFixture.id }]);
-  fireEvent.click(await screen.findByRole("button", { name: "web 로그" }));
-  await waitFor(() => expect(screen.getByText("PID 111")).toBeVisible());
+  await screen.findByText("이 화면은 주 창에서 열 수 있습니다");
+  expect(wire.requests("runtime.get")).toHaveLength(0);
+  expect(screen.queryByRole("button", { name: "web 로그" })).toBeNull();
   expect(readWorkspace("p", "run")).toEqual({ runId: "saved" });
 });
 test("a popout cannot change the main workspace preference, including after navigation", async () => {
   const wire = mountShell("/settings?tab=general&renderer=dom");
-  await screen.findByRole("region", { name: "일반 설정" });
+  await screen.findByText("이 화면은 주 창에서 열 수 있습니다");
   expect(screen.queryByRole("checkbox", { name: "프로젝트별 작업 환경 기억" })).not.toBeInTheDocument();
   writeWorkspace("p", "run", { runId: "saved" });
   await act(async () => {
     fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true });
   });
-  await screen.findByText("PID 111");
-  fireEvent.click(await screen.findByRole("button", { name: "web 로그" }));
-  expect(wire.requests("runtime.get").map((row) => row.params)).toEqual([{ runId: runFixture.id }]);
+  expect(window.location.pathname).toBe("/settings");
+  expect(wire.requests("runtime.get")).toHaveLength(0);
   expect(readWorkspace("p", "run")).toEqual({ runId: "saved" });
 });
 test("the main shell retains control of project restoration", async () => {

@@ -8,9 +8,11 @@ import { useAgentsUi } from "./ui";
 export function AgentCommands({
   navigate,
   currentId,
+  forward,
 }: {
   navigate: (id?: string) => void;
   currentId: () => string | undefined;
+  forward?: (command: "agents.new" | "agents.nextWaiting") => void;
 }) {
   const data = useAgentData();
   const { creating, setCreating } = useAgentsUi();
@@ -26,6 +28,7 @@ export function AgentCommands({
         scope: "app",
         label: "새 에이전트 작업",
         run: () => {
+          if (forward) return forward("agents.new");
           setCreating(true);
           actions.current.navigate();
         },
@@ -38,12 +41,13 @@ export function AgentCommands({
         scope: "app",
         label: "다음 입력 대기",
         run: () => {
+          if (forward) return forward("agents.nextWaiting");
           const id = nextWaiting(actions.current.data.groups, actions.current.currentId());
           if (id) actions.current.navigate(id);
         },
       },
     ],
-    [setCreating],
+    [setCreating, forward],
   );
   useKeymap(bindings);
   const register = useCommands((state) => state.register);
@@ -60,6 +64,7 @@ export function AgentCommands({
   }, [bindings, register]);
   const profiles = data.profiles.data?.items;
   useEffect(() => {
+    if (forward) return;
     const cleanups = data.tasks
       .filter((task) => task.state !== "closed")
       .map((task) =>
@@ -70,6 +75,6 @@ export function AgentCommands({
         }),
       );
     return () => cleanups.forEach((cleanup) => cleanup());
-  }, [data.tasks, profiles, register]);
+  }, [data.tasks, profiles, register, forward]);
   return <NewTaskDialog open={creating} onOpenChange={setCreating} onCreated={(id) => actions.current.navigate(id)} />;
 }
