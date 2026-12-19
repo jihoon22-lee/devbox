@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SearchQuery } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
 import { Dialog } from "../../../ui";
@@ -8,7 +8,7 @@ import s from "../source.module.css";
 import { useSource } from "../store";
 import { rankFiles, trimFileQuery } from "./quickOpenRanking";
 
-// Keep arrow navigation inside the list without scrolling the dialog or moving input focus.
+// Scroll only the list, keeping the dialog and input focus in place.
 function revealRow(list: HTMLUListElement | null, index: number) {
   const row = list?.children[index];
   if (!list || !(row instanceof HTMLElement)) return;
@@ -40,15 +40,22 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
   const pending = searching && !current;
   const refreshing = pending || (current && result.refreshing);
   const error = current && result.error;
+  const emptySearch = result.truncated.includes("files")
+    ? "검색 결과가 너무 많습니다. 검색어를 더 구체적으로 입력하세요."
+    : "일치하는 파일이 없습니다.";
   const files = useMemo(
     () => (pending ? [] : rankFiles(text, result.groups.files, recent, `project:${projectId}`)),
     [pending, text, result.groups.files, recent, projectId],
   );
-  // A refreshed result can move or remove the highlighted file.
+  // Partial results can reorder. Pin only a completed default or an explicit arrow choice.
   const selected = selection === undefined ? 0 : files.findIndex((file) => keyId(file) === selection);
   useEffect(() => {
-    if (selection === undefined && files[0]) setSelection(keyId(files[0]));
-  }, [files, selection]);
+    if (!refreshing && !error && selection === undefined && files[0]) setSelection(keyId(files[0]));
+  }, [files, selection, refreshing, error]);
+  useLayoutEffect(() => {
+    // A new result can change the height of earlier rows even at the same selected index.
+    if (files[selected]) revealRow(list.current, selected);
+  }, [files, selected]);
   const choose = (index: number) => {
     const file = files[index];
     if (!file || refreshing || error) return;
@@ -77,7 +84,7 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
             const file = files[index];
             if (file) {
               setSelection(keyId(file));
-              revealRow(list.current, index);
+              if (index === selected) revealRow(list.current, index);
             }
           }
           if (e.key === "Enter") {
@@ -105,7 +112,7 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
         ))}
       </ul>
       {!files.length && !refreshing && !error && (
-        <p>{searching ? "일치하는 파일이 없습니다." : "최근에 연 파일이 없습니다. 파일 이름을 입력하세요."}</p>
+        <p>{searching ? emptySearch : "최근에 연 파일이 없습니다. 파일 이름을 입력하세요."}</p>
       )}
     </Dialog>
   );

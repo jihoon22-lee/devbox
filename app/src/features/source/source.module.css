@@ -129,7 +129,7 @@
   background: var(--selection);
 }
 .results {
-  /* Row offsets used by arrow navigation are relative to this scroll container. */
+  /* Selected row offsets are relative to this scroll container. */
   position: relative;
   list-style: none;
   padding: 0;
@@ -139,6 +139,8 @@
 .results button {
   text-align: left;
   width: 100%;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
   border: 0;
   background: none;
   color: inherit;

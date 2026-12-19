@@ -51,12 +51,12 @@ async function show(recent: DocKey[] = []) {
   const input = () => screen.getByRole("textbox", { name: "파일 이름" });
   const change = (value: string) => fireEvent.change(input(), { target: { value } });
   const press = (key: string) => fireEvent.keyDown(input(), { key });
-  const deliver = (index: number, keys: DocKey[], rev = "1", done = true) => {
+  const deliver = (index: number, keys: DocKey[], rev = "1", done = true, truncated = false) => {
     const chunk: SearchChunk = {
       scope: "files",
       rev,
       done,
-      truncated: false,
+      truncated,
       items: keys.map((key) => ({ ...key, title: null, line: null, snippet: key.path, rangesUtf16: [[0, 1]] })),
     };
     act(() => streams[index]!.onData(new TextEncoder().encode(`${JSON.stringify(chunk)}\n`), () => {}));
@@ -138,7 +138,118 @@ test("arrow navigation scrolls just enough to reveal a clipped row while keeping
   expect(list.scrollTop).toBe(20);
   press("ArrowUp");
   expect(list.scrollTop).toBe(0);
+  list.scrollTop = 20;
+  press("ArrowUp");
+  expect(list.scrollTop).toBe(0);
   expect(input).toHaveFocus();
+});
+
+test("result changes reveal the same key after insertion, wrapping and deletion without scrolling its dialog", async () => {
+  const { streams, wire, change, press, deliver, claimed } = await show();
+  change("ts");
+  await waitFor(() => expect(streams).toHaveLength(1));
+  deliver(0, [a, b]);
+  press("ArrowDown");
+  const list = screen.getByRole("listbox");
+  const row = list.children[1]!;
+  const dialog = screen.getByRole("dialog");
+  dialog.scrollTop = 10;
+  Object.defineProperty(list, "clientHeight", { value: 40 });
+  Object.defineProperties(row, {
+    offsetHeight: { value: 20 },
+    offsetTop: {
+      get: () => Array.from(list.children).indexOf(row) * 20 + (list.firstChild?.textContent === "wrapped.ts" ? 40 : 0),
+    },
+  });
+  const refresh = async (keys: DocKey[], rev: string, scroll: number) => {
+    const index = streams.length;
+    act(() => wire.emit("search.changed", { rev }));
+    await waitFor(() => expect(streams).toHaveLength(index + 1));
+    deliver(index, keys, rev);
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent(b.path);
+    expect(list.scrollTop).toBe(scroll);
+    expect(dialog.scrollTop).toBe(10);
+    expect(screen.getByRole("textbox", { name: "파일 이름" })).toHaveFocus();
+  };
+  await refresh([{ ...a, path: "short.ts" }, a, b], "2", 20);
+  await refresh([{ ...a, path: "wrapped.ts" }, a, b], "3", 60);
+  await refresh([b, a], "4", 0);
+  press("Enter");
+  await claimed(b);
+});
+
+test("clearing a scrolled search reveals the first recent file and ignores a late chunk", async () => {
+  const { streams, change, press, deliver, claimed } = await show([b]);
+  change("ts");
+  await waitFor(() => expect(streams).toHaveLength(1));
+  deliver(0, [a], "1", false);
+  const list = screen.getByRole("listbox");
+  list.scrollTop = 80;
+  change("");
+  deliver(0, [a]);
+  expect(screen.getByRole("option", { selected: true })).toHaveTextContent(b.path);
+  expect(list.scrollTop).toBe(0);
+  press("Enter");
+  await claimed(b);
+});
+
+test.each([false, true])(
+  "a split response waits to pin its first result unless an arrow chose it (%s)",
+  async (arrow) => {
+    const { streams, wire, change, press, deliver, claimed } = await show([b]);
+    change("ts");
+    await waitFor(() => expect(streams).toHaveLength(1));
+    deliver(0, [a], "1", false);
+    const partial = screen.getByRole("option", { name: a.path });
+    expect(partial).toBeDisabled();
+    fireEvent.click(partial);
+    press("Enter");
+    expect(wire.requests("documents.claim")).toHaveLength(0);
+    if (arrow) press("ArrowUp");
+    deliver(0, [b]);
+    expect(screen.getAllByRole("option").map((item) => item.textContent)).toEqual([b.path, a.path]);
+    const target = arrow ? a : b;
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent(target.path);
+    press("Enter");
+    await claimed(target);
+  },
+);
+
+test("a failed partial result cannot pin the default selection on retry", async () => {
+  const { streams, wire, change, press, deliver, claimed } = await show();
+  change("ts");
+  await waitFor(() => expect(streams).toHaveLength(1));
+  deliver(0, [a], "1", false);
+  act(() => streams[0]!.onEnd());
+  expect(screen.getByRole("alert")).toBeVisible();
+  press("Enter");
+  expect(wire.requests("documents.claim")).toHaveLength(0);
+  act(() => wire.emit("search.changed", { rev: "2" }));
+  await waitFor(() => expect(streams).toHaveLength(2));
+  deliver(1, [b, a], "2");
+  expect(screen.getByRole("option", { selected: true })).toHaveTextContent(b.path);
+  press("Enter");
+  await claimed(b);
+});
+
+test("truncated results with no project hits ask for a narrower search and never open stale recents", async () => {
+  const { streams, wire, change, press, deliver } = await show([a]);
+  change("ts");
+  await waitFor(() => expect(streams).toHaveLength(1));
+  deliver(0, [other], "1", false, true);
+  expect(screen.getByRole("status")).toHaveTextContent("파일 찾는 중");
+  deliver(0, []);
+  expect(screen.queryByText("일치하는 파일이 없습니다.")).toBeNull();
+  expect(screen.getByText(/검색어를 더 구체적으로 입력하세요/)).toBeVisible();
+  press("Enter");
+  expect(wire.requests("documents.claim")).toHaveLength(0);
+  act(() => wire.emit("search.changed", { rev: "2" }));
+  await waitFor(() => expect(streams).toHaveLength(2));
+  deliver(1, [], "2");
+  expect(screen.getByText("일치하는 파일이 없습니다.")).toBeVisible();
+  change("");
+  expect(screen.queryByText(/검색어를 더 구체적으로 입력하세요/)).toBeNull();
+  expect(screen.getByRole("option", { selected: true })).toHaveTextContent(a.path);
 });
 
 test("typing hides prior matches immediately, ignoring Enter and late chunks until new matches arrive", async () => {
@@ -174,23 +285,26 @@ test("a project switch cancels the prior search, including a late result with th
   await claimed(other);
 });
 
-test("refresh keeps the highlighted file by key and cannot open the previous snapshot", async () => {
-  const { streams, wire, change, press, deliver, claimed } = await show();
-  change("ts");
-  await waitFor(() => expect(streams).toHaveLength(1));
-  deliver(0, [a, b]);
-  press("ArrowDown");
-  act(() => wire.emit("search.changed", { rev: "2" }));
-  await waitFor(() => expect(streams).toHaveLength(2));
-  expect(screen.getByRole("option", { selected: true })).toHaveTextContent(b.path);
-  expect(screen.getByRole("option", { selected: true })).toBeDisabled();
-  press("Enter");
-  expect(screen.getByRole("dialog")).toBeVisible();
-  deliver(1, [b, a], "2");
-  expect(screen.getByRole("option", { selected: true })).toHaveTextContent(b.path);
-  press("Enter");
-  await claimed(b);
-});
+test.each([false, true])(
+  "refresh preserves a completed selection by key (arrow %s) and blocks old results",
+  async (arrow) => {
+    const { streams, wire, change, press, deliver, claimed } = await show();
+    change("ts");
+    await waitFor(() => expect(streams).toHaveLength(1));
+    deliver(0, arrow ? [a, b] : [b, a]);
+    if (arrow) press("ArrowDown");
+    act(() => wire.emit("search.changed", { rev: "2" }));
+    await waitFor(() => expect(streams).toHaveLength(2));
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent(b.path);
+    expect(screen.getByRole("option", { selected: true })).toBeDisabled();
+    press("Enter");
+    expect(screen.getByRole("dialog")).toBeVisible();
+    deliver(1, arrow ? [b, a] : [a, b], "2");
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent(b.path);
+    press("Enter");
+    await claimed(b);
+  },
+);
 
 test("when a refresh removes the highlighted file, Enter cannot open a replacement by position", async () => {
   const { streams, wire, change, press, deliver, claimed } = await show();
