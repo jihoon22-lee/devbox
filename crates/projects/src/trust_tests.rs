@@ -389,3 +389,47 @@ async fn trust_approval_publishes_the_committed_project_revision() {
         matches!(next,std::task::Poll::Ready(Some(devbox_core::HubMessage::Event{rev,..})) if rev.to_string()==done.rev)
     );
 }
+
+#[tokio::test]
+async fn run_snapshot_check_keeps_the_current_marker_without_authorizing_stale_bytes_or_scope() {
+    let t = tempfile::tempdir().expect("owned fixture");
+    let original = "[[task]]\nid='build'\ncommand='echo approved'\n";
+    config(t.path(), original);
+    let s = service(t.path());
+    let p = s
+        .add(AddProject {
+            path: t.path().join("project").display().to_string(),
+        })
+        .await
+        .expect("register");
+    let first = s.check_run_snapshot(&p.id).await.expect("not approved");
+    assert!(first.authorized.is_none() && first.approval_stamp.is_none());
+    let view = preview(&s, &p.id).await;
+    approve(&s, &view).await;
+    let approved = s.check_run_snapshot(&p.id).await.expect("approved");
+    let frozen = approved.authorized.expect("approved snapshot");
+    let stamp = approved.approval_stamp.expect("approval marker");
+    config(t.path(), "[[task]]\nid='build'\ncommand='echo external'\n");
+    let stale = s.check_run_snapshot(&p.id).await.expect("external edit");
+    assert!(stale.authorized.is_none());
+    assert_eq!(stale.approval_stamp.as_deref(), Some(stamp.as_str()));
+    assert_eq!(
+        frozen.config().run_config().tasks[0].command,
+        "echo approved"
+    );
+    config(t.path(), original);
+    for update in [
+        "UPDATE projects_command_trust SET scope_version=1",
+        "UPDATE projects_command_trust SET scope_version=2,canonical_path='different'",
+    ] {
+        s.db.write(move |tx| tx.execute(update, []))
+            .await
+            .expect("mutate owned approval");
+        let denied = s.check_run_snapshot(&p.id).await.expect("stale consent");
+        let state = s.run_config_status(&p.id).await.expect("stale status");
+        assert!(denied.authorized.is_none());
+        assert_ne!(denied.approval_stamp.as_deref(), Some(stamp.as_str()));
+        assert_eq!(denied.approval_stamp, state.approval_stamp);
+        assert!(matches!(state.trust, TrustPreviewStatus::ApprovalRequired));
+    }
+}

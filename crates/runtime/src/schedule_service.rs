@@ -4,6 +4,7 @@ use devbox_core::{
     CoreError,
     notify::{Notification, NotificationReason, raise},
 };
+use devbox_projects::TrustPreviewStatus;
 use devbox_protocol::{Fail, Internal};
 
 /// Keep the typed writer error until the scheduler has decided whether other
@@ -82,6 +83,66 @@ impl RuntimeService {
         Ok(())
     }
 
+    /// A read-only view of unresolved skips. No timers, authorization, launch
+    /// preparation or event publication are involved in recovering a notice.
+    pub async fn pending_schedule_notices(&self) -> R<PendingScheduleNotices> {
+        let projects = self
+            .db
+            .read(schedule_store::pending_projects)
+            .await
+            .internal("read projects with pending schedule notices")?;
+        let mut items = Vec::new();
+        for project in projects {
+            let _guard = self.project_lock(&project).await;
+            let state = match self.projects.run_config_status(&project).await {
+                Ok(state) if matches!(state.trust, TrustPreviewStatus::ApprovalRequired) => state,
+                Ok(_) | Err(Fail::Domain(_)) => continue,
+                Err(error) => return Err(project_error(error)),
+            };
+            // An edit may have removed and re-added a definition while we
+            // waited. Read its marker together with the local definitions.
+            let id = project.clone();
+            let stamp = state.approval_stamp.unwrap_or_default();
+            let (pending, local) = self
+                .db
+                .read(move |tx| {
+                    Ok((
+                        schedule_store::pending(tx, &id, &stamp, state.approved_ms)?,
+                        store::definitions(tx, &id)?,
+                    ))
+                })
+                .await
+                .map_err(|_| Fail::Internal("read pending schedule definitions".into()))?;
+            let Ok(merged) = merge(state.config.definitions(), local) else {
+                continue;
+            };
+            for definition in &merged.defs {
+                let RunDef::Schedule(schedule) = &definition.def else {
+                    continue;
+                };
+                let Some(notice) = pending.get(&schedule.id) else {
+                    continue;
+                };
+                if !merged.matches_schedule_notice(&notice.definition, definition.source, schedule)
+                {
+                    continue;
+                }
+                let claim = ScheduleClaim {
+                    project_id: project.clone(),
+                    schedule_id: schedule.id.clone(),
+                    at: notice.at,
+                    task: schedule.task.clone(),
+                };
+                items.push(schedule_notification(
+                    &claim,
+                    ScheduleOutcome::SkippedTrust,
+                    None,
+                ));
+            }
+        }
+        Ok(PendingScheduleNotices { items })
+    }
+
     pub async fn schedules(&self, p: SchedulesQuery) -> R<SchedulesResult> {
         let state = self
             .projects
@@ -129,18 +190,37 @@ impl RuntimeService {
         outcome: ScheduleOutcome,
         run: Option<String>,
     ) -> Result<(), ScheduleFailure> {
+        self.record_schedule_result(claim, outcome, run, None).await
+    }
+
+    pub(crate) async fn skip_unapproved_schedule(
+        &self,
+        claim: ScheduleClaim,
+        stamp: String,
+    ) -> Result<(), ScheduleFailure> {
+        self.record_schedule_result(claim, ScheduleOutcome::SkippedTrust, None, Some(stamp))
+            .await
+    }
+
+    async fn record_schedule_result(
+        &self,
+        claim: ScheduleClaim,
+        outcome: ScheduleOutcome,
+        run: Option<String>,
+        rejected_stamp: Option<String>,
+    ) -> Result<(), ScheduleFailure> {
         let event_claim = claim.clone();
         let event_run = run.clone();
         let hub = self.hub.clone();
         self.db
             .write_checked_with_commit(
                 move |tx| {
-                    Ok(Ok::<_, RuntimeError>(schedule_store::finish(
-                        tx,
-                        &claim,
-                        outcome,
-                        run.as_deref(),
-                    )?))
+                    let (changed, mut alert) =
+                        schedule_store::finish(tx, &claim, outcome, run.as_deref())?;
+                    if changed && let Some(stamp) = rejected_stamp {
+                        alert = schedule_store::mark_trust_notice(tx, &claim, &stamp)?;
+                    }
+                    Ok(Ok::<_, RuntimeError>((changed, alert)))
                 },
                 move |(changed, alert), rev| {
                     if *alert {
@@ -170,22 +250,26 @@ pub(crate) fn schedule_alert(
     outcome: ScheduleOutcome,
     run_id: Option<String>,
 ) {
-    raise(
-        hub,
-        rev,
-        &Notification {
-            id: format!(
-                "schedule-{}-{}-{}",
-                claim.project_id, claim.schedule_id, claim.at
-            ),
-            project_id: claim.project_id.clone(),
-            task: Some(claim.task.clone()),
-            run_id,
-            reason: if outcome == ScheduleOutcome::SkippedTrust {
-                NotificationReason::ScheduleTrustRequired
-            } else {
-                NotificationReason::ScheduleFailed
-            },
+    raise(hub, rev, &schedule_notification(claim, outcome, run_id));
+}
+
+fn schedule_notification(
+    claim: &ScheduleClaim,
+    outcome: ScheduleOutcome,
+    run_id: Option<String>,
+) -> Notification {
+    Notification {
+        id: format!(
+            "schedule-{}-{}-{}",
+            claim.project_id, claim.schedule_id, claim.at
+        ),
+        project_id: claim.project_id.clone(),
+        task: Some(claim.task.clone()),
+        run_id,
+        reason: if outcome == ScheduleOutcome::SkippedTrust {
+            NotificationReason::ScheduleTrustRequired
+        } else {
+            NotificationReason::ScheduleFailed
         },
-    );
+    }
 }

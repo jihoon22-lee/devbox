@@ -132,6 +132,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_runtime::RuntimeSchedules, _, _>(|s, _, p| async move {
             s.runs.schedules(p).await
         })
+        .register::<devbox_runtime::RuntimePendingScheduleNotices, _, _>(|s, _, _| async move {
+            s.runs.pending_schedule_notices().await
+        })
         .register::<devbox_runtime::RuntimeGet, _, _>(|s, _, p| async move { s.runs.get(p).await })
         .register::<devbox_runtime::RuntimeSummary, _, _>(|s, _, p| async move {
             s.runs.summary(p).await
@@ -288,6 +291,39 @@ pub fn declared() -> NameCollector {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn pending_schedule_notices_is_a_read_only_query_without_targets() {
+        let home = tempfile::tempdir().expect("owned home");
+        let services = crate::build_services_for_test(home.path());
+        let revision = services.db.rev();
+        let router = super::router(services.clone());
+        let method = "runtime.pending_schedule_notices";
+        assert_eq!(
+            router.kind_of(method),
+            Some(devbox_protocol::MethodKind::Query)
+        );
+        let query = |params: &str| {
+            router.dispatch(
+                method,
+                devbox_protocol::Ctx {
+                    channel: 1,
+                    cancel: tokio_util::sync::CancellationToken::new(),
+                    streams: None,
+                },
+                serde_json::value::RawValue::from_string(params.into()).expect("query params"),
+            )
+        };
+        let result = query("{}").await.expect("notice query");
+        let notices: devbox_runtime::PendingScheduleNotices =
+            serde_json::from_str(result.get()).expect("notice response");
+        assert!(notices.items.is_empty());
+        let err = query(r#"{"projectId":"fixture"}"#)
+            .await
+            .expect_err("no query targets");
+        assert_eq!(err.error.code, "invalid_params");
+        assert_eq!(services.db.rev(), revision);
+    }
+
     #[test]
     fn every_declared_method_is_routed() {
         let declared = super::declared();

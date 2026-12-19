@@ -53,7 +53,7 @@ pub(crate) struct ApprovalIdentity {
     path: String,
     digest: String,
     scope: u32,
-    at: i64,
+    pub(crate) at: i64,
 }
 impl ApprovalIdentity {
     pub(crate) fn stamp(&self) -> String {

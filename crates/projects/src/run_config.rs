@@ -202,6 +202,8 @@ pub struct RunConfigState {
     /// Opaque identity of the persisted consent record, even when current bytes are stale.
     /// It is a change marker, never an authorization capability.
     pub approval_stamp: Option<String>,
+    /// Wall time of that same approval, for older schedule notices without an ID.
+    pub approved_ms: Option<i64>,
     pub config: RunConfig,
     pub trust: crate::TrustPreviewStatus,
     pub digest: String,

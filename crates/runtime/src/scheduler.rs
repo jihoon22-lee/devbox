@@ -274,12 +274,12 @@ impl Scheduler {
                 self.service.remove_schedule_state(project_id, &id).await?;
             }
         }
-        for definition in merged.defs {
+        for definition in &merged.defs {
             let RunDef::Schedule(def) = &definition.def else {
                 continue;
             };
             let encoded =
-                serde_json::to_string(&definition).internal("encode schedule definition")?;
+                serde_json::to_string(definition).internal("encode schedule definition")?;
             let pid = project_id.to_owned();
             let id = def.id.clone();
             let previous = self
@@ -289,14 +289,16 @@ impl Scheduler {
                 .await
                 .internal("read schedule cursor")?;
             let approval_stamp = state.approval_stamp.clone().unwrap_or_default();
+            let keep_notice = previous.as_ref().is_some_and(|prior| {
+                prior.has_notice
+                    && prior.approval_stamp == approval_stamp
+                    && matches!(state.trust, TrustPreviewStatus::ApprovalRequired)
+                    && merged.matches_schedule_notice(&prior.definition, definition.source, def)
+            });
             let cursor = match previous {
                 Some(previous) if previous.definition == encoded => {
                     if previous.approval_stamp != approval_stamp
-                        || previous.trust_notified
-                            && matches!(
-                                state.trust,
-                                TrustPreviewStatus::Approved | TrustPreviewStatus::NotRequired
-                            )
+                        || previous.has_notice && !keep_notice
                     {
                         let pid = project_id.to_owned();
                         let id = def.id.clone();
@@ -304,7 +306,7 @@ impl Scheduler {
                         self.service
                             .db
                             .write(move |tx| {
-                                schedule_store::approved(tx, &pid, &id, &approval_stamp)
+                                schedule_store::clear_notice(tx, &pid, &id, &approval_stamp)
                             })
                             .await
                             .map_err(|e| {
@@ -320,7 +322,15 @@ impl Scheduler {
                     self.service
                         .db
                         .write(move |tx| {
-                            schedule_store::establish(tx, &pid, &id, &encoded, now, &approval_stamp)
+                            schedule_store::establish(
+                                tx,
+                                &pid,
+                                &id,
+                                &encoded,
+                                now,
+                                &approval_stamp,
+                                keep_notice,
+                            )
                         })
                         .await
                         .map_err(|e| ScheduleFailure::Write("establish schedule baseline", e))?;
@@ -360,7 +370,7 @@ impl Scheduler {
                         // its immutable graph is the only input handed to the runner.
                         match self
                             .service
-                            .authorize_schedule(project_id, &definition)
+                            .authorize_schedule(project_id, definition)
                             .await
                         {
                             Ok(mut graph) => {
@@ -381,13 +391,8 @@ impl Scheduler {
                                     }
                                 });
                             }
-                            Err(Fail::Domain(
-                                RuntimeError::ProjectTrustRequired { .. }
-                                | RuntimeError::ProjectConfigChanged { .. },
-                            )) => {
-                                self.service
-                                    .finish_schedule(claim, ScheduleOutcome::SkippedTrust, None)
-                                    .await?;
+                            Err(graph::GraphFailure::ApprovalRequired(stamp)) => {
+                                self.service.skip_unapproved_schedule(claim, stamp).await?;
                             }
                             Err(_) => {
                                 self.service

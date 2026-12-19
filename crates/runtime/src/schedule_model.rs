@@ -2,6 +2,15 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct PendingScheduleNoticesQuery {}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct PendingScheduleNotices {
+    pub items: Vec<devbox_core::notify::Notification>,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SchedulesQuery {
     pub project_id: String,
