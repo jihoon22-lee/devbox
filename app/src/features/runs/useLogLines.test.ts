@@ -1,0 +1,182 @@
+import { act, renderHook } from "@testing-library/react";
+import type { ClientState } from "../../rpc/client";
+import type { ClientStream, StreamHandlers } from "../../rpc/client-streams";
+import type { OpenLogs } from "../../rpc/gen/rpc";
+import { LiveLogBuffer } from "./model";
+import { useLogLines } from "./useLogLines";
+
+const session = vi.hoisted(() => ({
+  client: {
+    welcomeCount: 1,
+    openStream: vi.fn<(method: string, params: OpenLogs, handlers: StreamHandlers) => Promise<ClientStream>>(),
+  },
+  state: "ready" as ClientState,
+  generation: 1,
+}));
+vi.mock("../../rpc/RpcProvider", () => ({ useRpcSession: () => session }));
+
+const source = { kind: "run", runId: "fixture" } as const;
+const row = (text: string) => ({ src: source, ts: "2026-12-20T00:00:00Z", stream: "stdout", text });
+const frame = (text: string) => new TextEncoder().encode(`${JSON.stringify(row(text))}\n`);
+const handlers = (index = 0) => session.client.openStream.mock.calls[index]![2];
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  session.generation = 1;
+  session.client.welcomeCount = 1;
+  session.state = "ready";
+  session.client.openStream.mockReset().mockImplementation(async (_, __, { onEnd }) => ({
+    streamId: 1,
+    end: vi.fn(onEnd),
+    write: vi.fn(),
+  }));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+test("publishes the first row immediately, then batches without delaying credit or mutating published rows", () => {
+  const published = vi.spyOn(LiveLogBuffer.prototype, "snapshot");
+  const { result } = renderHook(() => useLogLines([source], {}, 0));
+  const { onData } = handlers();
+  const ack = vi.fn();
+  const bytes = frame("한글 🐈");
+  const split = bytes.indexOf(0xf0) + 1;
+  const initial = result.current;
+  act(() => onData(bytes.subarray(0, split), ack));
+  expect(result.current).toBe(initial);
+  act(() => onData(bytes.subarray(split), ack));
+  const first = result.current.lines;
+  expect(first).toEqual([row("한글 🐈")]);
+  for (let i = 0; i < 100; i++) act(() => onData(bytes, ack));
+  expect(ack).toHaveBeenCalledTimes(102);
+  expect(result.current.lines).toBe(first);
+  expect(published).toHaveBeenCalledTimes(1);
+  act(() => vi.advanceTimersByTime(20));
+  expect(published).toHaveBeenCalledTimes(2);
+  expect(first).toHaveLength(1);
+  expect(result.current.lines).toEqual(Array(101).fill(row("한글 🐈")));
+});
+
+test.each([
+  ["FIN", [], null],
+  ["truncation", [123], "로그 줄을 끝까지 받지 못했습니다."],
+  ["bad JSON", [123, 10], "로그를 읽지 못했습니다. 다시 연결해 주세요."],
+  ["bad UTF-8", [255], "로그를 읽지 못했습니다. 다시 연결해 주세요."],
+] as const)("flushes valid rows through %s and ignores late callbacks", (end, suffix, error) => {
+  const { result } = renderHook(() => useLogLines([source], {}, 0));
+  const { onData, onEnd } = handlers();
+  const ack = vi.fn();
+  act(() => {
+    onData(frame("first"), ack);
+    onData(frame("buffered"), ack);
+    onData(Uint8Array.from([...frame("last"), ...suffix]), ack);
+    if (end === "FIN" || end === "truncation") onEnd();
+  });
+  expect(result.current).toMatchObject({ lines: ["first", "buffered", "last"].map(row), error, ended: true });
+  const finished = result.current;
+  act(() => {
+    onData(frame("late"), ack);
+    onEnd();
+    vi.advanceTimersByTime(100);
+  });
+  expect(result.current).toBe(finished);
+  expect(ack).toHaveBeenCalledTimes(4);
+});
+
+test("keeps publishing during sustained traffic even without animation frames", () => {
+  const { result } = renderHook(() => useLogLines([source], {}, 0));
+  const { onData } = handlers();
+  const ack = vi.fn();
+  vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+  act(() => onData(frame("first"), ack));
+  for (let i = 0; i < 40; i++) {
+    act(() => {
+      onData(frame(String(i)), ack);
+      vi.advanceTimersByTime(1);
+    });
+  }
+  expect(result.current.lines.length).toBeGreaterThan(20);
+  act(() => vi.advanceTimersByTime(20));
+  expect(result.current.lines.at(-1)).toEqual(row("39"));
+  expect(ack).toHaveBeenCalledTimes(41);
+});
+
+test.each(["batched", "separate"])("ignores stale stream callbacks after a %s reconnection", async (timing) => {
+  let rejectOpen!: (error: Error) => void;
+  session.client.openStream.mockImplementationOnce(
+    () =>
+      new Promise<ClientStream>((_, reject) => {
+        rejectOpen = reject;
+      }),
+  );
+  const { result, rerender } = renderHook(() => useLogLines([source], {}, 0));
+  const stale = handlers();
+  if (timing === "separate") {
+    session.state = "reconnecting";
+    rerender();
+    expect(result.current.connected).toBe(false);
+    expect(session.client.openStream).toHaveBeenCalledTimes(1);
+  }
+  session.client.welcomeCount++;
+  session.state = "ready";
+  rerender();
+  expect(session.client.openStream).toHaveBeenCalledTimes(2);
+  act(() => handlers(1).onData(frame("new"), vi.fn()));
+  const ack = vi.fn();
+  await act(async () => {
+    stale.onData(frame("old"), ack);
+    stale.onEnd();
+    rejectOpen(new Error("late failure"));
+  });
+  expect(ack).toHaveBeenCalledTimes(1);
+  expect(session.client.openStream).toHaveBeenCalledTimes(2);
+  expect(result.current).toEqual({ lines: [row("new")], connected: true, ended: false, error: null });
+});
+
+test("cancels pending publication and closes each stream on replacement and unmount", async () => {
+  const initialProps = { runId: "fixture", text: "", retry: 0 };
+  const { result, rerender, unmount } = renderHook(
+    ({ runId, text, retry }) => useLogLines([{ kind: "run", runId }], { text }, retry),
+    { initialProps },
+  );
+  const ack = vi.fn();
+  const replace = async (props: typeof initialProps, generation = 1) => {
+    const index = session.client.openStream.mock.calls.length - 1;
+    const active = handlers(index);
+    const opened = await session.client.openStream.mock.results[index]!.value;
+    act(() => {
+      active.onData(frame("shown"), ack);
+      active.onData(frame("pending"), ack);
+    });
+    expect(result.current.lines).toEqual([row("shown")]);
+    session.generation = generation;
+    rerender(props);
+    expect(opened.end).toHaveBeenCalledTimes(1);
+    const next = result.current;
+    expect(next).toMatchObject({ lines: [], ended: false, error: null });
+    act(() => {
+      active.onData(frame("stale"), ack);
+      active.onEnd();
+      vi.advanceTimersByTime(20);
+    });
+    expect(result.current).toBe(next);
+  };
+  const changed = { ...initialProps, runId: "new" };
+  await replace(changed);
+  await replace({ ...changed, text: "different" });
+  const retry = { ...changed, text: "different", retry: 1 };
+  await replace(retry);
+  await replace(retry, 2);
+  const active = handlers(4);
+  const opened = await session.client.openStream.mock.results[4]!.value;
+  act(() => {
+    active.onData(frame("first"), ack);
+    active.onData(frame("pending"), ack);
+  });
+  unmount();
+  active.onData(frame("disposed"), ack);
+  expect(opened.end).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(ack).toHaveBeenCalledTimes(15);
+});

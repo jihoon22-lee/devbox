@@ -168,18 +168,35 @@ function isSource(value: unknown): value is LogSource {
     ("kind" in value && value.kind === "container" && "id" in value && typeof value.id === "string")
   );
 }
+const MAX_RECORD_LENGTH = 20 * 1024 * 1024;
+const MAX_LOG_LINES = 10_000;
+const MAX_LOG_LENGTH = 4 * 1024 * 1024;
+const logLength = (line: LogLine) => line.text.length + line.ts.length + sourceKey(line.src).length;
+
 /** NDJSON records may span many transport frames, including a split UTF-8 character. */
 export class LogDecoder {
   private decoder = new TextDecoder("utf-8", { fatal: true });
   private pending = "";
   push(bytes: Uint8Array): LogLine[] {
-    this.pending += this.decoder.decode(bytes, { stream: true });
     const lines: LogLine[] = [];
+    this.read(bytes, (line) => lines.push(line));
+    return lines;
+  }
+  read(bytes: Uint8Array, accept: (line: LogLine) => void): number {
+    let count = 0;
     let start = 0;
-    let end = this.pending.indexOf("\n");
-    while (end >= 0) {
-      if (end - start > 20 * 1024 * 1024) throw new Error("로그 줄이 표시 한도를 초과했습니다.");
-      const value: unknown = JSON.parse(this.pending.slice(start, end));
+    // LF cannot occur inside a UTF-8 character. Scan only new bytes and commit
+    // each complete record before decoding any malformed suffix in the frame.
+    while (start < bytes.length) {
+      const lf = bytes.indexOf(10, start);
+      const end = lf < 0 ? bytes.length : lf + 1;
+      const chunk = start === 0 && end === bytes.length ? bytes : bytes.subarray(start, end);
+      this.pending += this.decoder.decode(chunk, { stream: true });
+      if (this.pending.length > MAX_RECORD_LENGTH + (lf < 0 ? 0 : 1))
+        throw new Error("로그 줄이 표시 한도를 초과했습니다.");
+      if (lf < 0) break;
+      const value: unknown = JSON.parse(this.pending);
+      this.pending = "";
       if (
         !value ||
         typeof value !== "object" ||
@@ -194,17 +211,54 @@ export class LogDecoder {
         typeof value.text !== "string"
       )
         throw new Error("로그 형식을 읽을 수 없습니다.");
-      lines.push(value as LogLine);
-      start = end + 1;
-      end = this.pending.indexOf("\n", start);
+      accept(value as LogLine);
+      count++;
+      start = end;
     }
-    this.pending = this.pending.slice(start);
-    if (this.pending.length > 20 * 1024 * 1024) throw new Error("로그 줄이 표시 한도를 초과했습니다.");
-    return lines;
+    return count;
   }
   finish(): void {
     this.pending += this.decoder.decode();
     if (this.pending.length) throw new Error("로그 줄을 끝까지 받지 못했습니다.");
+  }
+}
+
+/** Each row enters and leaves the ring at most once. Only published views copy the retained references. */
+export class LiveLogBuffer {
+  private decoder = new LogDecoder();
+  private rows: ({ line: LogLine; length: number } | undefined)[] = [];
+  private head = 0;
+  private count = 0;
+  private length = 0;
+  private published?: LogLine[];
+
+  push(bytes: Uint8Array): boolean {
+    return this.decoder.read(bytes, this.append) > 0;
+  }
+  finish(): void {
+    this.decoder.finish();
+  }
+  private append = (line: LogLine) => {
+    this.published = undefined;
+    const length = logLength(line);
+    while (this.count && (this.count === MAX_LOG_LINES || this.length + length > MAX_LOG_LENGTH)) {
+      this.length -= this.rows[this.head]!.length;
+      this.rows[this.head] = undefined;
+      this.head = (this.head + 1) % MAX_LOG_LINES;
+      this.count--;
+    }
+    if (length > MAX_LOG_LENGTH) return;
+    this.rows[(this.head + this.count) % MAX_LOG_LINES] = { line, length };
+    this.count++;
+    this.length += length;
+  };
+  snapshot(): LogLine[] {
+    if (!this.published) {
+      const lines = new Array<LogLine>(this.count);
+      for (let i = 0; i < this.count; i++) lines[i] = this.rows[(this.head + i) % MAX_LOG_LINES]!.line;
+      this.published = lines;
+    }
+    return this.published;
   }
 }
 /** Keep chronological order. Only the live stream discards older rows. */
@@ -212,10 +266,10 @@ export function retainLogLines(earlier: LogLine[], later: LogLine[], keep: "newe
   const all = [...earlier, ...later];
   let length = 0;
   let count = 0;
-  while (count < all.length && count < 10_000) {
+  while (count < all.length && count < MAX_LOG_LINES) {
     const next = all[keep === "oldest" ? count : all.length - count - 1]!;
-    const size = next.text.length + next.ts.length + sourceKey(next.src).length;
-    if (length + size > 4 * 1024 * 1024) break;
+    const size = logLength(next);
+    if (length + size > MAX_LOG_LENGTH) break;
     length += size;
     count++;
   }
