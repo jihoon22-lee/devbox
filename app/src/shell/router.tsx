@@ -113,13 +113,13 @@ export function buildRouter(
     onEnter: () => remember("/settings"),
     component: parts.settings,
   });
+  // A conditional around the entire child list drops the section search types from router inference.
+  const mainRoutes = parts.popoutLabel ? [] : [index, ...sectionRoutes, searchRoute, settingsRoute];
   const popoutRoutes = parts.popouts
     .filter(({ path }) => !parts.popoutLabel || parts.popoutLabel.startsWith(`popout-${path.split("/")[2]}-`))
     .map((popout) => createRoute({ getParentRoute: () => rootRoute, path: popout.path, component: popout.component }));
   return createRouter({
-    routeTree: rootRoute.addChildren(
-      parts.popoutLabel ? popoutRoutes : [index, ...sectionRoutes, searchRoute, settingsRoute, ...popoutRoutes],
-    ),
+    routeTree: rootRoute.addChildren([...mainRoutes, ...popoutRoutes]),
     history,
   });
 }
