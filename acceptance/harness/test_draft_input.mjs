@@ -26,7 +26,7 @@ function profile() {
     }
     close() { channels.delete(this) }
   }
-  return (label, prepare = () => {}, install = true) => {
+  return (label, prepare = () => {}, install = true, phase = "complete") => {
     const draft = { lease: 5, revision: 0, hasDraft: false };
     const field = { isConnected: true, value: "" };
     const responses = {
@@ -83,9 +83,16 @@ function profile() {
     const test = { draft, field, responses, t, counts, navigation, env, values, fire, call, installMonitor, frames: (records = []) => inspectFrames(records) };
     prepare(test);
     if (install) installMonitor();
-    env.document.documentElement = {};
-    env.document.readyState = "complete";
-    events.get("DOMContentLoaded")?.({ isTrusted: true });
+    test.interactive = () => {
+      env.document.documentElement ??= { nodeType: 1, localName: "html", querySelector: () => null };
+      env.document.readyState = "interactive";
+    };
+    test.complete = () => {
+      events.get("DOMContentLoaded")?.({ isTrusted: true });
+      env.document.readyState = "complete";
+    };
+    if (phase !== "loading") test.interactive();
+    if (phase === "complete") test.complete();
     if (label === "main") env.location.href = origin + "/agents?view=list";
     return test;
   };
@@ -257,4 +264,53 @@ for (const nodes of ["addedNodes", "removedNodes"]) {
     main.frames([{ addedNodes: [], removedNodes: [], [nodes]: [element] }]);
     assert.equal((await main.call("start")) === "checked", !blocked);
   }
+}
+
+// popout_create can return while a deferred script still holds up DOMContentLoaded.
+// The new note receives the main window's probe even before a reply from it is required.
+async function openNote(phase, intervene) {
+  const make = profile(), main = make("main");
+  make(capture);
+  assert.equal(await main.call("start"), "checked");
+  main.draft.revision = 3;
+  const invoke = main.t.invoke;
+  let note;
+  main.t.invoke = async name => {
+    if (name !== "popout_create") return invoke(name);
+    const label = "popout-note-73372d64726166742e6d64";
+    note = make(label, undefined, true, phase);
+    intervene?.(note);
+    return label;
+  };
+  const result = await main.call("noteOpened");
+  return { main, note, result };
+}
+for (const phase of ["loading", "complete", "interactive"]) {
+  const { main, note, result } = await openNote(phase);
+  assert.equal(result, "checked", phase);
+  if (phase === "loading") note.interactive();
+  if (phase !== "complete") note.complete();
+  assert.equal(await main.env.__s7DraftInput.peers(binding, "main", true), true);
+}
+for (const change of [
+  note => note.fire("keydown"),
+  note => note.fire("click"),
+  note => { note.env.document.documentElement = null },
+  note => { note.env.document.readyState = "complete" }, // Missing DOMContentLoaded.
+  note => { note.frames(); note.env.document.documentElement = {} },
+  note => { note.frames([{target: note.env.document, addedNodes: [], removedNodes: [note.env.document.documentElement]}]) },
+  note => { note.complete(); note.complete() },
+]) {
+  assert.equal((await openNote("interactive", change)).result, "interrupted");
+}
+for (const change of [
+  note => note.fire("input"),
+  note => { note.env.document.documentElement = {} },
+  note => { note.env.document = { ...note.env.document } },
+]) {
+  const { main, note, result } = await openNote("interactive");
+  assert.equal(result, "checked");
+  change(note);
+  note.complete();
+  assert.equal(await main.env.__s7DraftInput.peers(binding, "main", true), false);
 }

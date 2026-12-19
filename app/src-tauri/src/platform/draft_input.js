@@ -26,6 +26,18 @@
       location.href !== origin + path || document.readyState !== "loading" || document.documentElement ||
       document.referrer || window.opener || window.length !== 0 || "__s7DraftInput" in window) return stop("state");
 
+  // A peer can ask after parsing but before deferred scripts let DOMContentLoaded fire.
+  // Bind the first root independently of that event, then require both to survive.
+  const page = document;
+  let loaded = false;
+  function sameDocument() {
+    if (document !== page) return false;
+    root ??= page.documentElement;
+    if (root !== page.documentElement) return false;
+    if (page.readyState === "loading") return !loaded;
+    return !!root && (page.readyState === "interactive" || (loaded && page.readyState === "complete"));
+  }
+
   // A late listener alone cannot exclude earlier input. Require Event Timing evidence from the
   // beginning of this document as well, including every activation-triggering event.
   const counted = [
@@ -43,15 +55,18 @@
       window.addEventListener(name, () => stop("state"), true);
     }
     window.addEventListener("DOMContentLoaded", () => {
-      if (root) stop("state");
-      root = document.documentElement;
+      if (loaded) return stop("state");
+      loaded = true;
+      if (!sameDocument()) stop("state");
     }, true);
     // Child input would escape our listeners. A frame can be removed before observer delivery.
     const hasFrame = node => node.nodeType === 1 &&
       (node.localName === "iframe" || node.localName === "frame" || node.querySelector("iframe,frame"));
     new MutationObserver(records => {
       try {
-        if (window.length || records.some(r => [...r.addedNodes, ...r.removedNodes].some(hasFrame))) stop("state");
+        if (window.length || !sameDocument() || records.some(r =>
+          (r.target === page && [...r.removedNodes].some(node => node.nodeType === 1)) ||
+          [...r.addedNodes, ...r.removedNodes].some(hasFrame))) stop("state");
       } catch { stop("state") }
     }).observe(document, { childList: true, subtree: true });
     window.addEventListener("storage", event => {
@@ -60,7 +75,6 @@
     }, true);
   } catch { return stop("state") }
 
-  const page = document;
   const navigation = performance.getEntriesByType("navigation");
   const activation = navigator.userActivation;
   const counts = performance.eventCounts;
@@ -68,11 +82,10 @@
   let activated = false;
   function inspect(request, expected) {
     if (failure) return failure;
-    if (request !== binding || expected !== label || document !== page || window.length !== 0 ||
+    if (request !== binding || expected !== label || !sameDocument() || window.length !== 0 ||
         window.closed || window.top !== window || location.origin !== origin ||
         window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label !== label ||
-        window.__TAURI_INTERNALS__?.metadata?.currentWebview?.label !== label ||
-        (root ? root !== document.documentElement : document.readyState !== "loading")) return stop("state");
+        window.__TAURI_INTERNALS__?.metadata?.currentWebview?.label !== label) return stop("state");
     try {
       const active = activation?.hasBeenActive;
       if (typeof active !== "boolean" || (activated && !active) || activation !== navigator.userActivation ||
