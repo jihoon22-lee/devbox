@@ -2,7 +2,10 @@
 import os, sys, signal
 from pathlib import Path
 root=Path(__file__).parent
-(root/'pid').write_text(str(os.getpid()))
+# Publish only a complete PID, even if the stream is closed during startup.
+pending=root/f'pid.{os.getpid()}'
+pending.write_text(str(os.getpid()))
+pending.replace(root/'pid')
 assert sys.argv[1:3] == ['logs', '--timestamps'], sys.argv
 mode=sys.argv[-1]
 assert mode in ['history','live','idle','eof','failure','tabs']

@@ -1,5 +1,6 @@
 use crate::stream_tests::{Open, until};
 use crate::*;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 fn docker(root: &Path) -> PathBuf {
@@ -22,10 +23,32 @@ fn ctx() -> devbox_protocol::Ctx {
         streams: None,
     }
 }
-fn alive(root: &Path) -> bool {
-    root.join("pid").exists()
-        && std::fs::read_to_string(root.join("pid"))
-            .is_ok_and(|pid| Path::new("/proc").join(pid).exists())
+fn child_pid(root: &Path) -> Option<NonZeroU32> {
+    std::fs::read_to_string(root.join("pid")).ok()?.parse().ok()
+}
+fn alive(pid: NonZeroU32) -> bool {
+    Path::new("/proc")
+        .join(pid.to_string())
+        .try_exists()
+        .expect("check fake Docker process")
+}
+async fn running_child(root: &Path) -> NonZeroU32 {
+    // Check the same process after cancellation even if its marker disappears.
+    let mut pid = None;
+    until(|| {
+        pid = child_pid(root);
+        pid.is_some_and(alive)
+    })
+    .await;
+    pid.expect("running fake Docker process")
+}
+#[test]
+fn container_pid_rejects_empty_and_invalid_markers() {
+    let temp = tempfile::tempdir().expect("fixture result");
+    for invalid in ["", "0", "self", "..", "4294967296"] {
+        std::fs::write(temp.path().join("pid"), invalid).expect("write PID marker");
+        assert!(child_pid(temp.path()).is_none(), "invalid PID {invalid:?}");
+    }
 }
 #[tokio::test]
 async fn container_snapshot_search_has_stable_pipe_cursors_and_equal_timestamps() {
@@ -62,7 +85,7 @@ async fn container_snapshot_search_has_stable_pipe_cursors_and_equal_timestamps(
         ["f", "d", "c", "e", "b", "a"]
     );
     assert_eq!(rows[0].1, LogStream::Stderr);
-    assert!(!alive(temp.path()));
+    assert!(!alive(child_pid(temp.path()).expect("fake Docker PID")));
     service.shutdown().await;
 }
 #[tokio::test]
@@ -86,10 +109,7 @@ async fn container_only_eof_delivers_backlog_then_fin_and_reaps_child() {
             .await
             .expect("fixture result");
         until(|| open.finished()).await;
-        assert!(
-            temp.path().join("pid").is_file(),
-            "fake Docker must have started in {id} mode"
-        );
+        let pid = child_pid(temp.path()).expect("fake Docker PID");
         if id == "eof" {
             let rows: Vec<LogLine> = open
                 .data()
@@ -102,7 +122,7 @@ async fn container_only_eof_delivers_backlog_then_fin_and_reaps_child() {
                 ["a", "b", "c", "d", "e", "f"]
             );
         }
-        assert!(!alive(temp.path()));
+        assert!(!alive(pid), "fake Docker still running in {id} mode");
         service.shutdown().await;
     }
 }
@@ -126,9 +146,9 @@ async fn container_close_reaps_owned_child_during_idle_and_credit_wait() {
             )
             .await
             .expect("fixture result");
-        until(|| alive(temp.path())).await;
+        let pid = running_child(temp.path()).await;
         open.closed.cancel();
-        until(|| !alive(temp.path())).await;
+        until(|| !alive(pid)).await;
         service.shutdown().await;
     }
 }
@@ -155,10 +175,10 @@ async fn container_search_cancellation_reaps_owned_child() {
         )
         .await
     });
-    until(|| alive(temp.path())).await;
+    let pid = running_child(temp.path()).await;
     cancel.cancel();
     assert!(task.await.expect("fixture result").is_err());
-    assert!(!alive(temp.path()));
+    assert!(!alive(pid));
     service.shutdown().await;
 }
 #[tokio::test]
