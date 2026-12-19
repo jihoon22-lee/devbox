@@ -3,10 +3,11 @@ use devbox_cli::client::Client;
 use devbox_observe::{LogLine, LogSource, SearchLogs, SearchResult};
 use devbox_protocol::{
     message::ClientKind,
+    stream::STREAM_WINDOW,
     system::{Ping, PingParams},
 };
 use std::{io::Write, sync::Arc, time::Duration};
-use support::bounded;
+use support::{bounded, read_credit};
 
 struct Fixture {
     daemon: support::TestDaemon,
@@ -69,23 +70,41 @@ async fn slow_client_pauses_reading_not_the_daemon() {
     ))
     .await
     .expect("open must return without credit");
-    bounded(fixture.client.call::<Ping>(&PingParams {}))
-        .await
-        .expect("ping while credit is zero");
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    let initial = read_credit(&stream, STREAM_WINDOW).await;
     let first = fixture.services.observe.file_bytes_read();
     assert!(
         first > 256 * 1024 && first <= (256 + 108) * 1024,
         "prefetch includes the initial 256KiB credit window plus one head and 8KiB chunk: {first}"
     );
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    bounded(fixture.client.call::<Ping>(&PingParams {}))
+        .await
+        .expect("ping while credit is zero");
+    assert!(
+        stream
+            .read_available(Duration::from_millis(40))
+            .await
+            .is_empty()
+    );
     assert_eq!(
         fixture.services.observe.file_bytes_read(),
         first,
         "zero credit stops file consumption"
     );
-    stream.credit(256 * 1024).await.expect("fixture result");
-    let line = stream.read_until(b"\n", Duration::from_secs(2)).await;
+    let mut line = initial
+        .rsplit(|b| *b == b'\n')
+        .next()
+        .expect("partial row")
+        .to_vec();
+    assert!(!line.is_empty(), "the initial window splits a log row");
+    stream
+        .credit(STREAM_WINDOW)
+        .await
+        .expect("replenish credit");
+    line.extend(read_credit(&stream, STREAM_WINDOW).await);
+    assert!(
+        fixture.services.observe.file_bytes_read() > first,
+        "credit resumes file consumption"
+    );
     let row: LogLine =
         serde_json::from_slice(line.split(|b| *b == b'\n').next().expect("fixture value"))
             .expect("JSONL across 64KiB transport chunks");

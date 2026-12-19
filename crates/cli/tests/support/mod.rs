@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-use devbox_cli::client::Client;
+use devbox_cli::client::{Client, ClientStream};
 use devbox_core::{Env, Instance, Paths};
 use devbox_protocol::message::ClientKind;
 use std::path::PathBuf;
@@ -165,6 +165,31 @@ pub async fn bounded<T>(future: impl std::future::Future<Output = T>) -> T {
         .await
         .expect("operation deadline")
 }
+
+/// Drain exactly the granted bytes without replenishing credit. A quiet interval
+/// is meaningful only after the producer has exhausted its allowance.
+pub async fn read_credit(stream: &ClientStream, credit: u32) -> Vec<u8> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut bytes = Vec::with_capacity(credit as usize);
+    while bytes.len() < credit as usize && tokio::time::Instant::now() < deadline {
+        bytes.extend(stream.read_available(Duration::from_millis(20)).await);
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        bytes.len(),
+        credit as usize,
+        "stream must fill exactly its credit"
+    );
+    assert!(
+        stream
+            .read_available(Duration::from_millis(40))
+            .await
+            .is_empty(),
+        "stream sent more data without credit"
+    );
+    bytes
+}
+
 pub fn exits(mut child: ChildGuard) -> std::process::ExitStatus {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {

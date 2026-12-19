@@ -1,10 +1,13 @@
 //! 실제 데몬 `api.send` 스트림 왕복(127.0.0.1 소유 fixture 서버).
 mod support;
+use devbox_api::SendEvent;
 use devbox_protocol::stream::STREAM_WINDOW;
 use devbox_protocol::system::{Ping, PingParams};
 use std::time::Duration;
-use support::{TestDaemon, bounded};
+use support::{TestDaemon, bounded, read_credit};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const BODY_SIZE: usize = 1024 * 1024;
 
 /// 요청 하나를 받아 1MiB 본문으로 답하는 소유 서버.
 async fn fixture() -> (u16, tokio::task::JoinHandle<Vec<u8>>) {
@@ -20,7 +23,7 @@ async fn fixture() -> (u16, tokio::task::JoinHandle<Vec<u8>>) {
             stream.read_exact(&mut byte).await.expect("request head");
             head.push(byte[0]);
         }
-        let body = vec![b'a'; 1024 * 1024];
+        let body = vec![b'a'; BODY_SIZE];
         let reply = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
             body.len()
@@ -35,15 +38,40 @@ async fn fixture() -> (u16, tokio::task::JoinHandle<Vec<u8>>) {
     (port, task)
 }
 
-fn kinds(bytes: &[u8]) -> Vec<String> {
-    bytes
+fn assert_response(bytes: &[u8]) {
+    assert!(bytes.ends_with(b"\n"), "complete last NDJSON line");
+    let events: Vec<SendEvent> = bytes
         .split(|b| *b == b'\n')
         .filter(|line| !line.is_empty())
-        .map(|line| {
-            let event: serde_json::Value = serde_json::from_slice(line).expect("NDJSON event");
-            event["type"].as_str().expect("event type").to_owned()
-        })
-        .collect()
+        .map(|line| serde_json::from_slice(line).expect("NDJSON event"))
+        .collect();
+    let [
+        SendEvent::Started { .. },
+        SendEvent::Head { status: 200, .. },
+        body @ ..,
+        SendEvent::End { size_bytes, .. },
+    ] = events.as_slice()
+    else {
+        panic!("expected started, HTTP 200 head, body and end");
+    };
+    assert_eq!(*size_bytes, BODY_SIZE as i64);
+    let mut received = 0;
+    for event in body {
+        let SendEvent::Body { data_base64 } = event else {
+            panic!("unexpected event within body");
+        };
+        // The fixture sends only 'a'. Each triple is YWFh, with independent
+        // padding for the final one or two bytes of each body event.
+        let tail = data_base64.trim_start_matches("YWFh");
+        received += (data_base64.len() - tail.len()) / 4 * 3
+            + match tail {
+                "" => 0,
+                "YQ==" => 1,
+                "YWE=" => 2,
+                _ => panic!("unexpected response bytes"),
+            };
+    }
+    assert_eq!(received, BODY_SIZE, "all body bytes arrive before FIN");
 }
 
 #[tokio::test]
@@ -65,30 +93,26 @@ async fn api_send_streams_started_head_body_end_and_other_rpcs_answer_under_back
     let stream = bounded(client.open_stream("api.send", params))
         .await
         .expect("open api.send");
-    let initial = stream.read_available(Duration::from_millis(300)).await;
-    assert_eq!(
-        initial.len(),
-        STREAM_WINDOW as usize,
-        "the daemon stops at the credit window"
-    );
+    let mut all = read_credit(&stream, STREAM_WINDOW).await;
     bounded(client.call::<Ping>(&PingParams {}))
         .await
         .expect("ping while credit is exhausted");
-    let mut all = initial;
-    loop {
-        stream.credit(STREAM_WINDOW).await.expect("credit");
-        let more = stream.read_available(Duration::from_millis(300)).await;
-        if more.is_empty() {
-            break;
+    bounded(async {
+        let mut consumed = STREAM_WINDOW;
+        loop {
+            stream.credit(consumed).await.expect("credit");
+            let more = stream.read_until(b"\n", Duration::from_secs(5)).await;
+            if more.is_empty() {
+                assert!(stream.wait_end(Duration::ZERO).await, "expected stream FIN");
+                break;
+            }
+            assert!(more.len() <= STREAM_WINDOW as usize);
+            consumed = more.len() as u32;
+            all.extend(more);
         }
-        all.extend(more);
-    }
-    assert!(stream.wait_end(Duration::from_secs(2)).await);
-    let kinds = kinds(&all);
-    assert_eq!(kinds.first().map(String::as_str), Some("started"));
-    assert_eq!(kinds.get(1).map(String::as_str), Some("head"));
-    assert_eq!(kinds.last().map(String::as_str), Some("end"));
-    assert!(kinds[2..kinds.len() - 1].iter().all(|k| k == "body"));
+    })
+    .await;
+    assert_response(&all);
     let head = String::from_utf8(bounded(server).await.expect("fixture")).expect("utf8");
     assert!(head.contains("x-trace: daemon"));
     let rejected = bounded(client.raw_call(
