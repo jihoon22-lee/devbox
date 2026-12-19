@@ -66,7 +66,9 @@ def timed_out(error):
 def selected_cases(flow, value=None):
     """A unique, flow-ordered subset of the flow's case list whose NEEDS are selected too (changes §8.0)."""
     allowed = FLOWS[flow]
-    cases = [case for case in allowed if case != 'SC10'] if not value else value.split(',')
+    cases = [case for case in allowed if case not in ('SC10', 'DRAFT')] if not value else value.split(',')
+    if 'DRAFT' in cases and (flow != 'fresh' or tuple(cases) != ev.DRAFT_CASES):
+        raise ValueError('DRAFT requires its own explicit fresh run with installation and cleanup')
     if 'SC10' in cases:
         import sc10
         if tuple(cases) != sc10.CASES:

@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('targets','invoke','sc10')][string]$Action,
+  [ValidateSet('targets','invoke','sc10','draft')][string]$Action,
   [string]$Ownership, [int]$Port=0,
   [ValidateSet('update_status','update_check','update_download','update_install_summary','update_install_confirm')][string]$Command,
   [long]$Generation=-1, [long]$ConfirmationId=-1, [int]$TimeoutMs=15000
@@ -13,6 +13,7 @@ param(
 # - SC10 is a separate performance-only launch. Its pinned probe uses two owned popouts and creates/closes
 #   only the benchmark's terminal sessions through their ordinary RPC clients. The owned app is ended by
 #   native-lifecycle.ps1 (stop-owned), and assert-stopped proves the port closed.
+# - DRAFT has a separate fresh approval. Only fixed steps in the owned main, hidden capture and test note.
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=New-Object Text.UTF8Encoding
 $m=Get-Content -LiteralPath $Ownership -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -29,6 +30,21 @@ $owners=@($native.processes | Where-Object { $_ -and [int]$_.cdpPort -eq $Port -
   if ($p -and $p.Path -ieq $exe -and $p.StartTime.ToUniversalTime().ToString('o') -eq $_.startedUtc) { $p.Id }
 })
 if ($owners.Count -ne 1) {throw 'The debug port does not belong to exactly one running owned app'}
+if ($Action -eq 'draft' -or $m.draftProbe) {
+  $review=Get-Content -LiteralPath (Join-Path (Split-Path $Ownership) 'review-approval-used.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  $runs=@($native.processes | Where-Object { $_.cdpPort })
+  if ($Action -cne 'draft' -or $Command -or $Generation -ne -1 -or $ConfirmationId -ne -1 -or $TimeoutMs -ne 15000 -or
+      $m.draftProbe -isnot [bool] -or !$m.draftProbe -or $m.mode -cne 'windows' -or $m.flow -cne 'fresh' -or $m.upgrade -or
+      $m.answers.Q0 -isnot [bool] -or !$m.answers.Q0 -or $m.phase -cne 'candidate' -or $m.phaseSha -cne $m.sourceSha -or
+      $review.status -cne 'APPROVE' -or $review.binding.flow -cne 'fresh' -or $review.binding.baseline -or
+      $review.binding.candidate.sha -cne $m.sourceSha -or $review.binding.cases.Count -ne 6 -or
+      ($review.binding.cases -join ',') -cne 'A1,A2,DRAFT,A6,A7,M4' -or
+      $native.channel -cne 'accept' -or $native.token -cne $m.token -or $native.sourceSha -cne $m.sourceSha -or
+      $native.install -ine $install -or $native.update -or $runs.Count -ne 1 -or $runs[0].pid -ne $owners[0] -or
+      $Port -lt 39000 -or $Port -gt 39899 -or @($native.processes | Where-Object {$_.updateFixture}).Count) {
+    throw 'Dedicated fresh draft launch required'
+  }
+}
 $listeners=@(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
 if (-not $listeners.Count) {throw 'The owned debug port is not listening'}
 foreach ($listener in $listeners) {
@@ -49,7 +65,7 @@ function Await($task,[int]$milliseconds,[string]$what) {
   if (-not $done) {throw ($what+' timed out')}
 }
 function Confirm-Listener {
-  if ($Action -ne 'sc10') {return}
+  if ($Action -notin @('sc10','draft')) {return}
   # A measurement uses several sockets. Refuse a PID change or port takeover between them.
   $app=Get-Process -Id $owners[0] -ErrorAction Stop
   $same=@($native.processes | Where-Object { $_.pid -eq $app.Id -and $_.startedUtc -eq $app.StartTime.ToUniversalTime().ToString('o') })
@@ -65,6 +81,7 @@ function Read-Pages {
   $request.Timeout=5000
   $request.ReadWriteTimeout=5000
   $request.Proxy=$null
+  if ($Action -eq 'draft') {$request.AllowAutoRedirect=$false}
   $response=$request.GetResponse()
   try {
     $reader=New-Object IO.StreamReader($response.GetResponseStream(),[Text.Encoding]::UTF8)
@@ -82,6 +99,7 @@ function Invoke-Page($page,$expression) {
   if ($socketUrl -notmatch ('^ws://127\.0\.0\.1:'+$Port+'/devtools/page/[A-Za-z0-9-]+$')) {throw 'The page debugger address is not on the owned port'}
   $message=@{id=1;method='Runtime.evaluate';params=@{expression=$expression;awaitPromise=$true;returnByValue=$true}} | ConvertTo-Json -Depth 5 -Compress
   $socket=New-Object Net.WebSockets.ClientWebSocket
+  if ($Action -eq 'draft') {$socket.Options.Proxy=$null}
   $cancel=New-Object Threading.CancellationTokenSource
   $cancel.CancelAfter($TimeoutMs+15000)
   $reply=$null
@@ -112,6 +130,7 @@ function Invoke-Page($page,$expression) {
     $socket.Dispose()
     $cancel.Dispose()
   }
+  if ($Action -eq 'draft' -and ($reply.error -or $reply.result.exceptionDetails)) {throw 'Draft check failed'}
   if ($reply.error) {throw ('Debug protocol error: '+[string]$reply.error.message)}
   if ($reply.result.exceptionDetails) {
     if ($Action -eq 'sc10') {
@@ -129,6 +148,244 @@ function Invoke-Page($page,$expression) {
   $limit=if ($Action -eq 'sc10') {4194304} else {65536}
   if (-not $value -or $value.Length -gt $limit) {throw 'Page reply missing or too large'}
   return $value
+}
+if ($Action -eq 'draft') {
+  # Only the fixed step names below can enter the script. No page data is interpolated.
+  $draftScript=@'
+(async (step,origin)=>{
+  const t=window.__TAURI_INTERNALS__;
+  const capture=["empty","first","replace","preserved","clear"].includes(step);
+  const note=["noteReady","shortcut","noteStayed"].includes(step);
+  const noteLabel="popout-note-73372d64726166742e6d64";
+  const label=capture?"popout-capture-main":note?noteLabel:"main";
+  const stopped="s7.draft.interrupted";
+  let identified=false;
+  const end=performance.now()+10000;
+  const check=ok=>{if(!ok)throw Error("guard")};
+  function guard(){
+    check(!window.closed && performance.now()<end && window===window.top && location.origin===origin &&
+      t?.metadata?.currentWindow?.label===label && t?.metadata?.currentWebview?.label===label &&
+      !navigator.userActivation.hasBeenActive && !window.__s7Draft?.interrupted);
+    if(identified)check(localStorage.getItem(stopped)===null);
+    const path=location.href.slice(origin.length);
+    check(capture?path==="/popout/capture":note?path==="/popout/note/s7-draft.md":
+      path==="/agents"||path==="/agents?view=list"||(step==="mainTools"&&path==="/tools"));
+  }
+  guard();
+  check(await t.invoke("plugin:app|identifier")==="io.github.jihoon22lee.devbox.accept");
+  identified=true;
+  check(await t.invoke("plugin:window|is_visible",{label})===!capture);
+  guard();
+  if(["start","empty","noteReady"].includes(step)){
+    check(!window.__s7Draft);
+    // Share one stop bit in the fresh accept profile only if a trusted input was seen.
+    const state=window.__s7Draft={interrupted:false};
+    for(const name of ["pointerdown","keydown","click","input","beforeinput","compositionstart","paste","wheel"]){
+      window.addEventListener(name,e=>{
+        if(e.isTrusted){state.interrupted=true;localStorage.setItem(stopped,"1")}
+      },true);
+    }
+  }
+  const s=window.__s7Draft;
+  check(s&&!s.interrupted);
+  async function waitFor(test){
+    for(let i=0;i<100;i++){
+      guard();
+      const ok=await test();
+      guard();
+      if(ok)return ok;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    throw Error("timeout");
+  }
+  const dialogs=()=>document.querySelectorAll('[role="dialog"],[role="alertdialog"],[role="menu"]');
+  if(capture){
+    const key="devbox.capture.draft";
+    const before="s7-draft-first", after="s7-draft-second";
+    const selector='main[data-capture-ready] textarea[aria-label="\ucea1\ucc98\ud560 \ub0b4\uc6a9"]';
+    if(step==="empty")await waitFor(()=>document.querySelector(selector));
+    const fields=document.querySelectorAll(selector);
+    const field=fields[0];
+    check(fields.length===1 && !field.disabled && !dialogs().length);
+    if(step==="empty")s.field=field;
+    function exact(text){
+      guard();
+      check(field===s.field && field.isConnected && field.value===text && sessionStorage.getItem(key)===(text||null));
+    }
+    function change(oldText,text){
+      exact(oldText);
+      // Let the installed React handler update the session, storage and native revision.
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(field,text);
+      field.dispatchEvent(new Event("input",{bubbles:true}));
+      exact(text);
+    }
+    if(step==="empty")exact("");
+    if(step==="first")change("",before);
+    if(step==="replace")change(before,after);
+    if(step==="preserved")exact(after);
+    if(step==="clear")change(after,"");
+  } else if(note){
+    const editor=()=>document.querySelector('article [data-keyscope="editor"] [role="textbox"][contenteditable="true"][aria-readonly="false"]');
+    const ready=()=>!dialogs().length && document.querySelector('article h2[title="s7-draft.md"]') &&
+      document.querySelector('article [role="status"][data-state="Clean"]') &&
+      editor()?.textContent==="s7-draft-fixture";
+    if(step==="noteReady"){
+      await waitFor(ready);
+      s.editor=editor();
+    }
+    check(ready() && s.editor===editor() && !s.editor.closest("[inert]"));
+    if(step==="shortcut"){
+      check(!s.sent);
+      s.editor.focus({preventScroll:true});
+      guard();
+      check(document.activeElement===s.editor && s.editor===editor() && ready());
+      s.sent=true;
+      const key=new KeyboardEvent("keydown",{key:"6",code:"Digit6",ctrlKey:true,bubbles:true,cancelable:true});
+      check(!s.editor.dispatchEvent(key) && key.defaultPrevented);
+    }
+    if(step==="noteStayed")check(s.sent);
+  } else {
+    async function revision(n){
+      await waitFor(async()=>{
+        let draft;
+        try { draft=await t.invoke("capture_has_draft") }
+        catch { check(n===0); return false }
+        check(Number.isSafeInteger(draft.lease) && draft.lease>0);
+        if(n===0)s.lease=draft.lease;
+        check(draft.lease===s.lease && Number.isSafeInteger(draft.revision) &&
+          (draft.revision===n || draft.revision===s.revision));
+        check(draft.hasDraft===(draft.revision===1||draft.revision===2));
+        if(draft.revision!==n)return false;
+        s.revision=n;
+        return true;
+      });
+    }
+    function prompt(changed){
+      const all=dialogs(), d=all[0];
+      if(all.length!==1 || !d.matches('[role="dialog"][data-dialog-content][data-state="open"]') ||
+         d.querySelector("h2")?.textContent!=="devbox \uc885\ub8cc")return;
+      const text=d.querySelector("[data-dialog-body]")?.textContent||"";
+      if(!text.includes("\ube60\ub978 \ucea1\ucc98\uc5d0 \uc800\uc7a5\ud558\uc9c0 \uc54a\uc740 \ucd08\uc548\uc774 \uc788\uc2b5\ub2c8\ub2e4. \uc885\ub8cc\ud558\uba74 \uc0ac\ub77c\uc9d1\ub2c8\ub2e4.") ||
+         text.includes("\ube60\ub978 \ucea1\ucc98 \ub0b4\uc6a9\uc774 \ubc14\ub00c\uc5c8\uc2b5\ub2c8\ub2e4. \ub2e4\uc2dc \ud655\uc778\ud558\uc138\uc694.")!==changed)return;
+      const buttons=[...d.querySelectorAll("button")];
+      const labels=["\ucde8\uc18c","\ucea1\ucc98 \uc5f4\uae30","\ubc84\ub9ac\uace0 \uc885\ub8cc"];
+      if(buttons.length!==3 || buttons.some((b,i)=>b.disabled || b.textContent!==labels[i] ||
+         b.closest('[hidden],[inert],[aria-hidden="true"]') || !b.getClientRects().length))return;
+      return {cancel:buttons[0],discard:buttons[2]};
+    }
+    if(step==="start"){
+      check(!dialogs().length);
+      await revision(0);
+    } else if(step==="prompt"){
+      await revision(1);
+      guard();
+      check(!dialogs().length);
+      await t.invoke("plugin:event|emit_to",{target:{kind:"AnyLabel",label:"main"},event:"devbox://quit",payload:null});
+      s.original=await waitFor(()=>prompt(false));
+    } else if(step==="reconfirmed"){
+      await revision(2);
+      guard();
+      check(!s.clicked && prompt(false)?.discard===s.original.discard);
+      s.clicked=true;
+      s.original.discard.click();
+      await waitFor(()=>prompt(true));
+    } else if(step==="cancelled"){
+      await revision(2);
+      guard();
+      check(s.clicked && prompt(true)?.cancel===s.original.cancel);
+      s.original.cancel.click();
+      await waitFor(()=>!dialogs().length);
+      await revision(2);
+    } else if(step==="cleared"){
+      await revision(3);
+      check(!dialogs().length);
+    } else if(step==="noteOpened"){
+      await revision(3);
+      guard();
+      check(!dialogs().length);
+      check(await t.invoke("popout_create",{kind:"note",id:"s7-draft.md"})===noteLabel);
+    } else if(step==="mainAgents"){
+      // Opening a note can take time. The shortcut must still start on the agents list.
+      await revision(3);
+      check(location.pathname==="/agents" && !dialogs().length &&
+        document.querySelector('nav button[aria-label="\uc5d0\uc774\uc804\ud2b8"][aria-pressed="true"]'));
+      s.agentsBeforeShortcut=true;
+    } else if(step==="mainTools"){
+      check(s.agentsBeforeShortcut);
+      await waitFor(()=>location.pathname==="/tools" && !dialogs().length &&
+        document.querySelector('nav button[aria-label="\ub3c4\uad6c"][aria-pressed="true"]'));
+      await revision(3);
+    } else throw Error("step");
+  }
+  guard();
+  return "checked";
+})
+'@
+  function Invoke-DraftStep($page,$step) {
+    if ($step -cnotin @('start','empty','first','prompt','replace','reconfirmed','preserved','cancelled','clear','cleared',
+                        'noteOpened','noteReady','mainAgents','shortcut','mainTools','noteStayed') -or
+        $draftOrigin -cnotin @('http://tauri.localhost','https://tauri.localhost') -or
+        $page.id -cnotmatch '^[A-Za-z0-9-]+$' -or
+        $page.webSocketDebuggerUrl -cne ('ws://127.0.0.1:'+$Port+'/devtools/page/'+$page.id)) {throw 'Invalid draft step'}
+    $expression=$draftScript+'("'+$step+'","'+$draftOrigin+'")'
+    if ((Invoke-Page $page $expression) -cne 'checked') {throw 'Unconfirmed draft step'}
+  }
+  $checks=@{empty=$false;prompt=$false;reconfirmed=$false;preserved=$false;cancelled=$false;cleared=$false;
+            noteOpened=$false;mainAgents=$false;shortcut=$false;mainTools=$false;noteStayed=$false}
+  try {
+    $targets=@(Read-Pages)
+    $draftMain=@($targets | Where-Object {$_.url -cmatch '^https?://tauri\.localhost/agents(?:\?view=list)?$'})
+    if ($targets.Count -ne 2 -or $draftMain.Count -ne 1) {throw 'Fresh main and capture required'}
+    $draftOrigin=([Uri]$draftMain[0].url).GetLeftPart([System.UriPartial]::Authority)
+    $capture=@($targets | Where-Object {$_.url -ceq ($draftOrigin+'/popout/capture')})
+    if ($capture.Count -ne 1 -or $capture[0].id -eq $draftMain[0].id) {throw 'Distinct capture required'}
+    Invoke-DraftStep $draftMain[0] 'start'
+    Invoke-DraftStep $capture[0] 'empty'
+    $checks.empty=$true
+    Invoke-DraftStep $capture[0] 'first'
+    Invoke-DraftStep $draftMain[0] 'prompt'
+    $checks.prompt=$true
+    Invoke-DraftStep $capture[0] 'replace'
+    Invoke-DraftStep $draftMain[0] 'reconfirmed'
+    $checks.reconfirmed=$true
+    Invoke-DraftStep $capture[0] 'preserved'
+    $checks.preserved=$true
+    Invoke-DraftStep $draftMain[0] 'cancelled'
+    $checks.cancelled=$true
+    Invoke-DraftStep $capture[0] 'clear'
+    Invoke-DraftStep $draftMain[0] 'cleared'
+    $checks.cleared=$true
+    Invoke-DraftStep $draftMain[0] 'noteOpened'
+    $end=[DateTime]::UtcNow.AddSeconds(20)
+    do {
+      $targets=@(Read-Pages)
+      $note=@($targets | Where-Object {$_.url -ceq ($draftOrigin+'/popout/note/s7-draft.md')})
+      if ($targets.Count -gt 3 -or $note.Count -gt 1) {throw 'Unexpected page'}
+      if ($note.Count -eq 1) {break}
+      if ([DateTime]::UtcNow -ge $end) {throw 'Owned note unavailable'}
+      Start-Sleep -Milliseconds 150
+    } while ($true)
+    if ($targets.Count -ne 3 -or $note[0].id -in @($draftMain[0].id,$capture[0].id) -or
+        @($targets | Where-Object {$_.id -ceq $draftMain[0].id -and $_.url -ceq $draftMain[0].url}).Count -ne 1 -or
+        @($targets | Where-Object {$_.id -ceq $capture[0].id -and $_.url -ceq $capture[0].url}).Count -ne 1) {
+      throw 'Unexpected draft window change'
+    }
+    Invoke-DraftStep $note[0] 'noteReady'
+    $checks.noteOpened=$true
+    Invoke-DraftStep $draftMain[0] 'mainAgents'
+    $checks.mainAgents=$true
+    Invoke-DraftStep $note[0] 'shortcut'
+    $checks.shortcut=$true
+    Invoke-DraftStep $draftMain[0] 'mainTools'
+    $checks.mainTools=$true
+    Invoke-DraftStep $note[0] 'noteStayed'
+    Confirm-Listener
+    $checks.noteStayed=$true
+  } catch {
+    # No more input on failure. The ordinary owned teardown closes all three pages and proves the port gone.
+  }
+  @{appPid=$owners[0];port=$Port;checks=$checks} | ConvertTo-Json -Depth 4 -Compress
+  exit
 }
 $pages=@(Read-Pages)
 $rows=@($pages | ForEach-Object { @{id=[string]$_.id;url=([string]$_.url).Split('?')[0];title=[string]$_.title} })
