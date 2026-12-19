@@ -7,7 +7,6 @@ import { messageText } from "../../rpc/messages";
 import { useRpc } from "../../rpc/RpcProvider";
 import { SectionLayout } from "../../shell/SectionLayout";
 import { Button, Dialog, useToasts } from "../../ui";
-import { chooseDocumentClose } from "../documents/closePrompt";
 import { keyId } from "../documents/offlineJournal";
 import { needsCloseChoice, useDocuments } from "../documents/store";
 import { NoProjectState } from "../projects/AddProjectAction";
@@ -21,7 +20,7 @@ import { ChangesList, type SourceSelection } from "./ChangesList";
 import { CleanupPanel } from "./CleanupPanel";
 import { CommitBox } from "./CommitBox";
 import { DependencyLens } from "./deps/DependencyLens";
-import { CodeTabs } from "./editor/CodeTabs";
+import { CodeTabs, closeCodeTab } from "./editor/CodeTabs";
 import { sourceSearch } from "./editor/location";
 import { openExternalEditor } from "./externalEditor";
 import { type FileOperation, FileOperationDialog } from "./FileOperationDialog";
@@ -114,11 +113,7 @@ function ProjectSource({ project }: { project: Project }) {
       }
       if (kind === "delete") {
         const doc = useDocuments.getState().find(entry.key);
-        if (doc && needsCloseChoice(doc)) {
-          const choices = await chooseDocumentClose([doc], new AbortController().signal);
-          if (!choices) return;
-          if (!(await useSource.getState().close(entry.key, choices[doc.id]))) throw new Error("close failed");
-        }
+        if (doc && needsCloseChoice(doc) && !(await closeCodeTab(entry.key))) return;
       }
       const key =
         kind === "create"

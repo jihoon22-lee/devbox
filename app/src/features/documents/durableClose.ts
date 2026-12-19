@@ -1,4 +1,4 @@
-import { dropOrigins } from "./drafts";
+import { dropOrigins, journalBase } from "./drafts";
 import { journalWriter, sameEntry } from "./journalWriter";
 import type { Doc } from "./machine";
 import { entrySeq, type OfflineJournal } from "./offlineJournal";
@@ -15,7 +15,7 @@ export function durableClose(
     async keep(doc: Doc): Promise<boolean> {
       // Once another window owns the lease, neither shared journal is ours to replace.
       if (doc.state === "Recovering" || doc.state === "ReadOnly") return false;
-      const draft = { kind: "draft", seq: doc.editSeq, baseRev: doc.diskRev, text: doc.text } as const;
+      const draft = { kind: "draft", seq: doc.editSeq, baseRev: journalBase(doc), text: doc.text } as const;
       if (client.state === "ready") {
         if (!doc.leaseId) return false;
         try {

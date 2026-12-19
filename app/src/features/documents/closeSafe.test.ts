@@ -170,3 +170,69 @@ test("a lease transfer during the keep acknowledgement leaves the old buffer ope
   expect(await docs().closeSafely(key, "keep")).toBe(false);
   expect(docs().find(key)?.text).toBe("old buffer");
 });
+
+test("a pending claim cannot redirect a discard to a different recovery", async () => {
+  expect(await docs().closeSafely(key)).toBe(true);
+  const baseRev = daemon.files.get(keyId(key))!.rev;
+  daemon.journals.set(keyId(key), { origin: "previous", seq: 3, text: "first", baseRev });
+  docs().open(key, { kind: "code" });
+  await docs().settled();
+  const before = docs().find(key)!;
+  expect(before.recovery?.text).toBe("first");
+  const other = await daemon.call("documents.take", { key, policy: { kind: "code" }, windowId: "other" });
+  const leaseId = other.leaseId!;
+  await daemon.call("documents.journal_drop", { key, leaseId, uptoSeq: 3, origin: "previous" });
+  await daemon.call("documents.journal", { leaseId, baseRev, seq: 4, text: "replacement" });
+  await daemon.call("documents.release", { leaseId });
+  daemon.emit("documents.lease_lost", { key, leaseId: before.leaseId! });
+  expect(await docs().closeSafely(key, "discardAll")).toBe(false);
+  expect(docs().find(key)?.recovery?.text).toBe("replacement");
+  expect(daemon.journals.get(keyId(key))?.text).toBe("replacement");
+  expect(daemon.count("documents.journal_drop")).toBe(1);
+  expect(await docs().closeSafely(key, "discardAll")).toBe(true);
+});
+
+test.each(["primary", "secondary"])("window close refuses a changed %s draft under the same lease", async (which) => {
+  expect(await docs().closeSafely(key)).toBe(true);
+  const baseRev = daemon.files.get(keyId(key))!.rev;
+  const seq = which === "primary" ? 3 : 1;
+  await journal.put(key, { kind: "draft", seq: 2, baseRev, text: "local" });
+  daemon.journals.set(keyId(key), { origin: "previous", seq, text: "first", baseRev });
+  docs().open(key, { kind: "code" });
+  await docs().settled();
+  const before = docs().find(key)!;
+  const closed = await docs().prepareWindowClose(async () => {
+    const next = { origin: "replacement", seq, text: "later draft", baseRev };
+    daemon.journals.set(keyId(key), next);
+    docs().dispatch(before.id, {
+      type: "claimed",
+      claimed: {
+        key,
+        leaseId: before.leaseId!,
+        journalOrigin: before.journalOrigin,
+        journal: { ...next, deferred: false },
+        rev: baseRev,
+        text: "disk",
+        eol: "lf",
+        bom: false,
+        readOnly: null,
+      },
+    });
+    return { [before.id]: "discardAll" };
+  });
+  expect(closed).toBe(false);
+  expect(daemon.count("documents.journal_drop")).toBe(0);
+  expect(daemon.journals.get(keyId(key))?.text).toBe("later draft");
+  expect(await journal.get(key)).toMatchObject({ text: "local" });
+});
+
+test.each(["save", "keep", "discard"] as const)("an old %s choice cannot act on a later edit", async (choice) => {
+  docs().edit(key, "seen in the dialog");
+  const shown = docs().find(key)!;
+  docs().edit(key, "not approved");
+  expect(await docs().closeSafely(key, choice, shown)).toBe(false);
+  expect(docs().find(key)?.text).toBe("not approved");
+  expect(daemon.count("documents.save")).toBe(0);
+  expect(daemon.count("documents.journal_drop")).toBe(0);
+  expect(daemon.count("documents.journal")).toBe(0);
+});

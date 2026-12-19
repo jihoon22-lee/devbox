@@ -9,7 +9,7 @@ import {
   type SavedDocument,
   type Timers,
 } from "./effects";
-import { type CloseChoice, closedDoc, type Doc, type DocEvent, reduce } from "./machine";
+import { type CloseChoice, closedDoc, type Doc, type DocEvent, type Draft, reduce, sameRev } from "./machine";
 import { indexedDbJournal, keyId, type OfflineJournal } from "./offlineJournal";
 import { windowId } from "./windowId";
 
@@ -25,22 +25,51 @@ export type ClosePrompt = (docs: Doc[], signal: AbortSignal) => Promise<Record<s
 export const needsCloseChoice = (doc: Doc) =>
   doc.editSeq > doc.savedSeq || doc.state === "Recovering" || doc.state === "Conflict" || doc.state === "Orphaned";
 
-// A journal tick may update the same draft while a prompt is visible. A move, lease
-// change, new edit or a file reappearing invalidates the decision instead.
-const sameTarget = (before: Doc, after?: Doc) =>
-  after &&
+const sameDraft = (a?: Draft, b?: Draft) =>
+  a === b ||
+  (!!a &&
+    !!b &&
+    a.origin === b.origin &&
+    a.local === b.local &&
+    a.seq === b.seq &&
+    a.text === b.text &&
+    sameRev(a.baseRev, b.baseRev));
+
+// A journal tick may update durability without changing the edit the user chose.
+const sameEdit = (before: Doc, after: Doc) =>
   before.id === after.id &&
-  before.state === after.state &&
+  keyId(before.key) === keyId(after.key) &&
+  before.policy.kind === after.policy.kind &&
   before.leaseId === after.leaseId &&
-  before.mergeDraft === after.mergeDraft &&
+  before.journalOrigin === after.journalOrigin &&
   before.editSeq === after.editSeq &&
-  keyId(before.key) === keyId(after.key);
+  before.text === after.text &&
+  before.mergeDraft === after.mergeDraft &&
+  sameDraft(before.recovery, after.recovery) &&
+  sameDraft(before.recovery?.other, after.recovery?.other);
+
+const sameTarget = (before: Doc, after?: Doc) =>
+  !!after &&
+  sameEdit(before, after) &&
+  before.state === after.state &&
+  sameRev(before.diskRev, after.diskRev) &&
+  sameRev(before.deletedRev, after.deletedRev) &&
+  sameRev(before.conflictRev, after.conflictRev);
+
+// An older in-flight save can finish while close waits. It must cover only the
+// submitted edit and leave the approved buffer and lease unchanged.
+const settledTarget = (before: Doc, after: Doc) =>
+  sameTarget(before, after) ||
+  (before.state === "Saving" &&
+    before.inflight?.seq === after.savedSeq &&
+    (after.state === "Dirty" || after.state === "Clean") &&
+    sameEdit(before, after));
 
 export interface DocumentsStore {
   docs: Record<string, Doc>;
   windowClosing: boolean;
   closingDocs: Record<string, boolean>;
-  closeSafely(key: DocKey, choice?: CloseChoice): Promise<boolean>;
+  closeSafely(key: DocKey, choice?: CloseChoice, shown?: Doc): Promise<boolean>;
   abortWindowClose(): void;
   /** Freeze edits and await actual saves, including older in-flight writes. False keeps buffers visible. */
   prepareWindowClose(choose?: ClosePrompt): Promise<boolean>;
@@ -110,8 +139,9 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
     abortWindowClose() {
       closeRequest?.abort();
     },
-    async closeSafely(key, choice) {
+    async closeSafely(key, choice, shown) {
       const initial = get().find(key);
+      if (shown && !sameTarget(shown, initial)) return false;
       if (!initial) return true;
       if (get().closingDocs[initial.id]) return false;
       const own = runner;
@@ -122,9 +152,11 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
       try {
         await own.settled();
         const doc = get().docs[id];
-        if (!doc) return true;
+        if (!doc) return !choice && !get().find(key);
         if (runner !== own || keyId(doc.key) !== keyId(key)) return false;
-        if ((initial.state === "Orphaned" || doc.state === "Orphaned") && !sameTarget(initial, doc)) return false;
+        if ((choice || initial.state === "Orphaned" || doc.state === "Orphaned") && !settledTarget(initial, doc))
+          return false;
+        let confirmed = doc;
         if (needsCloseChoice(doc)) {
           if (!choice) return false;
           if (doc.mergeDraft && choice === "keep") return false;
@@ -134,25 +166,18 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
             if (doc.state !== "Clean") dispatch(id, { type: "save" });
             await own.settled();
             const saved = get().docs[id];
-            if (!saved || saved.state !== "Clean" || saved.editSeq > saved.savedSeq) return false;
+            if (!saved || saved.state !== "Clean" || saved.editSeq > saved.savedSeq || !sameEdit(doc, saved))
+              return false;
+            confirmed = saved;
           } else {
             const durable = choice === "keep" ? await own.durable.keep(doc) : await own.durable.discard(doc);
             if (!durable) return false;
           }
         }
         const current = get().docs[id];
-        if (
-          !current ||
-          runner !== own ||
-          keyId(current.key) !== keyId(doc.key) ||
-          current.editSeq !== doc.editSeq ||
-          current.leaseId !== doc.leaseId
-        )
-          return false;
+        if (!current || runner !== own || !sameTarget(confirmed, current)) return false;
         if (!(await own.durable.release(current))) return false;
-        const latest = get().docs[id];
-        if (runner !== own || !latest || keyId(latest.key) !== keyId(current.key) || latest.editSeq !== current.editSeq)
-          return false;
+        if (runner !== own || !sameTarget(current, get().docs[id])) return false;
         const { [id]: _closed, ...rest } = get().docs;
         set({ docs: rest });
         own.cancel(id);
@@ -202,7 +227,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
       }
       for (const doc of [...code, ...deleted]) {
         if (request.signal.aborted || runner !== own || !sameTarget(doc, get().docs[doc.id])) return fail();
-        if (!(await get().closeSafely(doc.key, choices[doc.id]))) return fail();
+        if (!(await get().closeSafely(doc.key, choices[doc.id], doc))) return fail();
         closedForWindow.push({ key: doc.key, policy: doc.policy });
       }
       if (request.signal.aborted) return fail();

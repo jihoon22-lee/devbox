@@ -11,6 +11,23 @@ export interface Draft {
   text?: string;
 }
 
+/** A window opened after deletion can learn the missing file's history only from a kept draft. */
+export function missingBase(d: Doc, rev: DiskRev | null, local?: Draft, server?: Pick<Draft, "baseRev"> | null) {
+  if (rev) return;
+  return d.diskRev ?? d.deletedRev ?? local?.baseRev ?? server?.baseRev ?? undefined;
+}
+
+export const markDeleted = (d: Doc, deletedRev = d.diskRev ?? d.deletedRev): Doc => ({
+  ...d,
+  deletedRev,
+  diskRev: null,
+  retry: false,
+  error: undefined,
+});
+
+// Preserve deletion evidence in later drafts. File saves still use the actual, missing disk revision.
+export const journalBase = (d: Doc, base = d.diskRev) => base ?? d.deletedRev ?? null;
+
 /** The daemon refuses a drop while another window holds the lease, so it carries ours when we have one. */
 export const drop = (d: Doc, uptoSeq: number): Effect => ({
   type: "journalDrop",
@@ -85,6 +102,6 @@ export function fillDeferred(d: Doc, e: DocEvent & { type: "journalLoaded" }) {
   const pending = [first, other].find((x) => x && x.text === undefined && x.seq === e.seq && x.origin === e.origin);
   if (!pending) return;
   // After deletion the visible old text is no longer a copy on disk.
-  const shown = d.wasDeleted && !d.diskRev && d.editSeq === d.savedSeq ? "" : d.text;
+  const shown = d.deletedRev && !d.diskRev && d.editSeq === d.savedSeq ? "" : d.text;
   return { recovery: candidates(shown, pendingLocal(d), { ...pending, text: e.text }) };
 }

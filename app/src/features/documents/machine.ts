@@ -34,7 +34,7 @@ export interface Doc {
   serverJournal?: { seq: number; origin?: string };
   inflight?: { seq: number; baseRev: DiskRev | null; expect: Expect };
   /** A missing base after deletion still requires consent after a lease transfer or recovery. */
-  wasDeleted?: boolean;
+  deletedRev?: DiskRev;
   pendingExternal: (DiskRev | null)[];
   conflictRev?: DiskRev | null;
   mergeDraft?: { text: string; rev: Doc["conflictRev"]; editSeq: number };
@@ -161,17 +161,16 @@ function startSave(d: Doc): Step {
 /** Keeps the newest edit on this device; `journalSeq` covers every seq handed to either journal. */
 function offline(d: Doc, baseRev: DiskRev | null = d.diskRev): Step {
   return out({ ...d, journalSeq: Math.max(d.journalSeq, d.editSeq) }, [
-    { type: "offlineJournal", key: d.key, seq: d.editSeq, baseRev, text: d.text },
+    { type: "offlineJournal", key: d.key, seq: d.editSeq, baseRev: drafts.journalBase(d, baseRev), text: d.text },
   ]);
 }
 
 // Both a new draft and an externally deleted file can have a null base. Only the former autosaves.
-const draftState = (d: Doc) => (d.mergeDraft ? "Conflict" : d.wasDeleted && !d.diskRev ? "Orphaned" : "Dirty");
+const draftState = (d: Doc) => (d.mergeDraft ? "Conflict" : d.deletedRev && !d.diskRev ? "Orphaned" : "Dirty");
 // A foreign journal can postpone the comparison until the user chooses one draft.
 const afterRecovery = (next: Doc): Effect[] => (next.state === "Dirty" ? autosave(next) : [readDisk(next)]);
-const deletedBase = (d: Doc): Doc => ({ ...d, wasDeleted: true, diskRev: null, retry: false, error: undefined });
-const orphaned = (d: Doc) => out({ ...deletedBase(d), state: "Orphaned" });
-const unedited = (d: Doc) => (d.diskReadOnly ? "ReadOnly" : d.wasDeleted && !d.diskRev ? "Orphaned" : "Clean");
+const orphaned = (d: Doc) => out({ ...drafts.markDeleted(d), state: "Orphaned" });
+const unedited = (d: Doc) => (d.diskReadOnly ? "ReadOnly" : d.deletedRev && !d.diskRev ? "Orphaned" : "Clean");
 
 function loseLease(d: Doc, reason: LeaseLoss): Step {
   const base = { ...d, leaseId: undefined, inflight: undefined };
@@ -197,7 +196,9 @@ const submitted = (d: Doc): Doc => ({ ...d, journalSeq: d.editSeq, submittedOrig
 function journalTick(d: Doc): Step {
   if (!EDITING.has(d.state) || d.editSeq <= d.journalSeq) return out(d);
   if (!d.leaseId) return offline(d);
-  return out(submitted(d), [{ type: "journal", leaseId: d.leaseId, seq: d.editSeq, baseRev: d.diskRev, text: d.text }]);
+  return out(submitted(d), [
+    { type: "journal", leaseId: d.leaseId, seq: d.editSeq, baseRev: drafts.journalBase(d), text: d.text },
+  ]);
 }
 
 /** Loading → Clean, Recovering or ReadOnly. Sequences continue above every journal already written. */
@@ -213,18 +214,19 @@ function loaded(d: Doc, c: Claimed, entry: OfflineEntry | undefined): Step {
       text: c.text ?? "",
     });
   const disk = c.text ?? "";
-  const deleted = !!d.diskRev && !c.rev;
-  const shown = deleted ? d.text : disk;
-  const effects: Effect[] = d.state === "ReadOnly" && shown !== d.text ? [apply(shown)] : [];
   const tomb = drafts.discardLimit(entry, c.journal);
   const server = c.journal && c.journal.seq > tomb ? drafts.serverDraft(c.journal) : undefined;
+  const local = drafts.localDraft(entry);
+  const deleted = drafts.missingBase(d, c.rev, local, server);
+  const shown = deleted ? d.text : disk;
+  const effects: Effect[] = d.state === "ReadOnly" && shown !== d.text ? [apply(shown)] : [];
   const seen = Math.max(c.journal?.seq ?? 0, entry ? entrySeq(entry) : 0);
-  const candidate = drafts.candidates(disk, drafts.localDraft(entry), server);
+  const candidate = drafts.candidates(disk, local, server);
   const base: Doc = {
     ...d,
     ...format,
     state: deleted ? "Orphaned" : "Clean",
-    wasDeleted: deleted,
+    deletedRev: deleted,
     awaitingJournal: undefined,
     leaseId: c.leaseId,
     ...drafts.journalHistory(c),
@@ -257,14 +259,13 @@ function foreignJournal(next: Doc, d: Doc, c: Claimed): Step | undefined {
     ...next,
     state: "Recovering",
     recovery,
-    retry: !!j?.deferred && d.retry,
+    retry: !!j?.deferred && next.retry,
     closeRequested: false,
     closing: false,
     inflight: undefined,
   };
   // A missing file still needs explicit recreation after either recovery choice.
-  const deleted = !c.rev && (d.diskRev || d.wasDeleted);
-  const doc = deleted ? deletedBase(base) : mine ? base : { ...base, diskRev: c.rev, text: shown };
+  const doc = mine || (!c.rev && next.deletedRev) ? base : { ...base, diskRev: c.rev, text: shown };
   const effects: Effect[] = doc.text === d.text ? [] : [apply(doc.text)];
   if (j?.deferred) effects.push({ type: "journalRead", leaseId: c.leaseId });
   if (!mine) return out(doc, effects);
@@ -300,16 +301,17 @@ function reclaimed(d: Doc, c: Claimed): Step {
     error: undefined,
     ...drafts.above(d, c.journal?.seq ?? 0),
   };
+  const missing = drafts.missingBase(d, c.rev, drafts.pendingLocal(d), c.journal);
+  if (missing) next = drafts.markDeleted(next, missing);
   const offered = foreignJournal(next, d, c);
   if (offered) return offered;
   // The new claim is authoritative for daemon drafts. Local candidates were carried forward above.
   if (d.state === "ReadOnly" || d.state === "Recovering")
-    next = { ...next, state: unsaved(d) ? draftState(d) : unedited(next), recovery: undefined };
+    next = { ...next, state: unsaved(d) ? draftState(next) : unedited(next), recovery: undefined };
   if (next.state === "Conflict" && next.mergeDraft) return diskLoaded(next, c.rev, c.text);
   if (next.state === "Orphaned" && c.rev) return diskLoaded({ ...next, retry: false }, c.rev, c.text);
-  if (next.state === "Dirty" && d.diskRev && !c.rev) return orphaned(next);
-  if (next.state === "Clean" && (d.state === "ReadOnly" || !sameRev(c.rev, d.diskRev))) {
-    if (!c.rev) return d.diskRev || d.wasDeleted ? orphaned(next) : out(next);
+  if (missing && (next.state === "Dirty" || next.state === "Clean")) return orphaned(next);
+  if (next.state === "Clean" && c.rev && (d.state === "ReadOnly" || !sameRev(c.rev, d.diskRev))) {
     const text = c.text ?? "";
     return out({ ...next, diskRev: c.rev, text }, text === d.text ? [] : [apply(text)]);
   }
@@ -359,7 +361,7 @@ function diskLoaded(d: Doc, rev: DiskRev | null, text: string | null, readOnly?:
       return out({ ...classified, diskRev: rev, text: text ?? "" }, text === d.text ? [] : [apply(text ?? "")]);
     case "Recovering":
       // A deletion during comparison keeps the last readable text and all pending choices.
-      if (!rev && d.diskRev) return out(deletedBase(classified));
+      if (!rev && d.diskRev) return out(drafts.markDeleted(classified));
       if (diskReadOnly || unsaved(d)) return out({ ...classified, disk });
       if (!changed) return out({ ...classified, disk: undefined });
       return out(
@@ -400,6 +402,7 @@ function saveOk(d: Doc, rev: DiskRev, leaseId?: string): Step {
   const next: Doc = {
     ...d,
     diskRev: rev,
+    deletedRev: undefined,
     savedSeq: seq,
     inflight: undefined,
     pendingExternal: [],

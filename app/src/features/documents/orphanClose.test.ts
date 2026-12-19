@@ -339,3 +339,109 @@ test.each([
   expect(await docs().prepareWindowClose(async () => ({ [id]: "save" }))).toBe(true);
   expect(daemon.of("documents.save").at(-1)).toMatchObject({ text, expect: "absent" });
 });
+
+test.each([
+  ["reopen", "restore"],
+  ["reopen", "discard"],
+  ["first lease", "restore"],
+  ["first lease", "discard"],
+  ["offline", "restore"],
+  ["offline", "discard"],
+] as const)("an old draft base proves deletion on %s before %s", async (mode, choice) => {
+  const baseRev = docs().find(key)!.diskRev;
+  if (mode === "first lease") {
+    expect(await docs().closeSafely(key)).toBe(true);
+    const other = await daemon.call("documents.claim", { key, policy: { kind: "note" }, windowId: "other" });
+    const leaseId = other.leaseId!;
+    await daemon.call("documents.journal", { leaseId, seq: 1, baseRev, text: "draft" });
+    daemon.files.delete(keyId(key));
+    id = docs().open(key, { kind: "note" });
+    await docs().settled();
+    expect(docs().find(key)).toMatchObject({ state: "ReadOnly", diskRev: null });
+    await daemon.call("documents.release", { leaseId });
+    docs().take(key);
+  } else {
+    if (mode === "offline") daemon.disconnect();
+    docs().edit(key, "draft");
+    await vi.advanceTimersByTimeAsync(300);
+    await docs().settled();
+    if (mode === "offline") {
+      expect(await journal.get(key)).toMatchObject({ kind: "draft", baseRev });
+      stop();
+      daemon.files.delete(keyId(key));
+      daemon.reconnect();
+      stop = docs().connect(daemon, { journal, windowId: "reopened" });
+      docs().open(key, { kind: "note" });
+    } else {
+      remove();
+      expect(await docs().prepareWindowClose(async () => ({ [id]: "keep" }))).toBe(true);
+      docs().cancelWindowClose();
+    }
+  }
+  await docs().settled();
+  const recovered = docs().find(key)!;
+  expect(recovered).toMatchObject({ state: "Recovering", diskRev: null, recovery: { baseRev, text: "draft" } });
+  if (choice === "restore") docs().restore(key);
+  else {
+    docs().discard(key);
+    docs().edit(key, "replacement");
+  }
+  await vi.advanceTimersByTimeAsync(1200);
+  await docs().settled();
+  expect(daemon.files.has(keyId(key))).toBe(false);
+  expect(daemon.count("documents.save")).toBe(0);
+  expect(docs().find(key)?.state).toBe("Orphaned");
+  expect(await docs().prepareWindowClose(async () => ({ [recovered.id]: "save" }))).toBe(true);
+  expect(daemon.of("documents.save")).toEqual([
+    expect.objectContaining({ text: choice === "restore" ? "draft" : "replacement", expect: "absent" }),
+  ]);
+});
+
+test("taking a formerly new note back respects a newer draft's disk base", async () => {
+  expect(await docs().closeSafely(key)).toBe(true);
+  daemon.files.delete(keyId(key));
+  docs().open(key, { kind: "note" });
+  await docs().settled();
+  const leaseId = await transferLease();
+  const baseRev = daemon.write(key, "created elsewhere");
+  await daemon.call("documents.journal", { leaseId, seq: 1, baseRev, text: "other draft" });
+  daemon.files.delete(keyId(key));
+  docs().take(key);
+  await docs().settled();
+  expect(docs().find(key)?.state).toBe("Recovering");
+  docs().restore(key);
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(daemon.count("documents.save")).toBe(0);
+  expect(docs().find(key)).toMatchObject({ state: "Orphaned", text: "other draft" });
+});
+
+test.each(["journal", "keep", "offline"])(
+  "preserving an orphan via %s retains deletion evidence across another reopen",
+  async (mode) => {
+    docs().edit(key, "before deletion");
+    await vi.advanceTimersByTimeAsync(300);
+    await docs().settled();
+    remove();
+    expect(await docs().prepareWindowClose(async () => ({ [id]: "keep" }))).toBe(true);
+    docs().cancelWindowClose();
+    await docs().settled();
+    docs().restore(key);
+    await docs().settled();
+    expect(docs().find(key)?.state).toBe("Orphaned");
+    docs().edit(key, "still deleted");
+    if (mode === "offline") daemon.disconnect();
+    if (mode !== "keep") await vi.advanceTimersByTimeAsync(300);
+    await docs().settled();
+    const reopened = docs().find(key)!;
+    expect(await docs().prepareWindowClose(async () => ({ [reopened.id]: "keep" }))).toBe(true);
+    if (mode === "offline") daemon.reconnect();
+    docs().cancelWindowClose();
+    await docs().settled();
+    expect(docs().find(key)?.recovery?.text).toBe("still deleted");
+    docs().restore(key);
+    await vi.advanceTimersByTimeAsync(1200);
+    await docs().settled();
+    expect(daemon.count("documents.save")).toBe(0);
+    expect(docs().find(key)).toMatchObject({ state: "Orphaned", text: "still deleted" });
+  },
+);

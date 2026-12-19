@@ -472,3 +472,37 @@ test("renders as a named section landmark instead of nesting a second main landm
   expect(screen.queryByRole("main")).toBeNull();
   expect(screen.getByRole("region", { name: "소스 파일" }).tagName).toBe("SECTION");
 });
+
+test.each(["tab", "delete"])("the %s close decision cannot discard a successor's recovery", async (action) => {
+  const { wire } = show();
+  const id = JSON.stringify([a.root, a.path]);
+  const baseRev = wire.docs.files.get(id)!.rev;
+  wire.docs.journals.set(id, { origin: "previous", seq: 3, text: "first draft", baseRev });
+  fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
+  await waitFor(() => expect(useDocuments.getState().find(a)?.recovery?.text).toBe("first draft"));
+  if (action === "tab") fireEvent.click(screen.getByRole("button", { name: "a.ts 닫기" }));
+  else {
+    fireEvent.contextMenu(screen.getByRole("button", { name: "a.ts" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "삭제" }));
+  }
+  const dialog = await screen.findByRole("dialog", { name: "저장하지 않은 파일" });
+  const before = useDocuments.getState().find(a)!;
+  await act(async () => {
+    const other = await wire.docs.call("documents.take", { key: a, policy: { kind: "code" }, windowId: "other" });
+    const leaseId = other.leaseId!;
+    await wire.docs.call("documents.journal_drop", { key: a, leaseId, uptoSeq: 3, origin: "previous" });
+    await wire.docs.call("documents.journal", { leaseId, seq: 4, text: "new draft", baseRev });
+    await wire.docs.call("documents.release", { leaseId });
+    wire.emit("documents.lease_lost", { key: a, leaseId: before.leaseId! });
+    await useDocuments.getState().settled();
+  });
+  expect(useDocuments.getState().find(a)?.recovery?.text).toBe("new draft");
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "복구본까지 버리기" }));
+    await useDocuments.getState().settled();
+  });
+  expect(wire.requests("documents.journal_drop")).toHaveLength(0);
+  expect(wire.docs.journals.get(id)?.text).toBe("new draft");
+  expect(screen.getByRole("tab", { name: "a.ts" })).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "파일 삭제" })).toBeNull();
+});
