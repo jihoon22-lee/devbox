@@ -220,6 +220,8 @@ class Session(WindowsFlows, SessionCleanup):
     def stage_fixture(self, mode, proof):
         extra = {'flow': self.flow_name, 'answers': self.answers, 'baselineSha': (self.sides.get('baseline') or {}).get('sha'),
                  'linuxArtifacts': {side: chain['linux'] for side, chain in self.chains.items()}, 'phase': None, 'phaseSha': None, 'phaseVersion': None}
+        if self.flow_name == 'fresh' and tuple(self.cases) == ev.DRAFT_CASES:
+            extra['draftProbe'] = True
         self.ownership = Path(self.coordinator.phase('stage-fixture', lambda: stage(self.args.candidate_sha, self.evidence, mode, proof, root=self.root,
                                                                                     upgrade=self.flow_name in UPGRADE_FLOWS, extra=extra)))
         self.outcome['ownership'] = str(self.ownership)

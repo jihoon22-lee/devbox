@@ -4,6 +4,7 @@ import type { CollectionRoot } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
 import s from "./Api.module.css";
 import { SendFailure, useApiBackend } from "./backend";
+import { beginApiRead } from "./editLock";
 import { DirtyMark } from "./RequestTabs";
 import { isDirty, tabKey, useApiTabs } from "./store";
 import { isRequestPath, requestStem, useCollections } from "./useCollections";
@@ -17,11 +18,15 @@ export function CollectionTree({ root, label }: { root: CollectionRoot; label?: 
   const name = label ?? (root.kind === "personal" ? "개인 컬렉션" : "프로젝트 컬렉션");
   const items = list.items.filter((item) => isRequestPath(item.path)).sort((a, b) => a.path.localeCompare(b.path));
   const open = async (path: string) => {
+    const current = beginApiRead();
+    if (!current) return;
     setError(undefined);
     try {
       const file = await backend.read(root, path);
+      if (!current()) return;
       useApiTabs.getState().openFile(root, path, file.text, file.digest, file.reviewed);
     } catch (failure) {
+      if (!current()) return;
       const code = failure instanceof SendFailure ? failure.code : "internal";
       setError(
         messageText(

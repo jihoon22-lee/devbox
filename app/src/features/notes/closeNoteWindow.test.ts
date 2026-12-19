@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Methods } from "../../rpc/gen/rpc";
+import { createQuitPreparation } from "../../shell/quitPreparation";
+import { useClosePrompt } from "../documents/closePrompt";
 import { keyId, memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { FakeDocumentsDaemon } from "../documents/test-daemon";
@@ -162,4 +164,68 @@ test("the native note popout closes without writing a deleted unedited file", as
   expect(blocked).not.toHaveBeenCalled();
   expect(daemon.count("documents.save")).toBe(0);
   expect(daemon.files.has(keyId(key))).toBe(false);
+});
+
+test.each(["note", "code"] as const)(
+  "app rollback keeps the independent %s destroy frozen until its own failure",
+  async (kind) => {
+    const keyToClose = kind === "note" ? key : { root: "project:p", path: "fixture.ts" };
+    if (kind === "code") {
+      daemon.write(keyToClose, "disk");
+      docs().open(keyToClose, { kind });
+      await docs().settled();
+    }
+    let reject!: () => void;
+    let started!: () => void;
+    const destroying = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    destroy.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, fail) => {
+          reject = () => fail(new Error("destroy failed"));
+          started();
+        }),
+    );
+    const closing = noteCloseHandler(destroy, blocked)(event());
+    await destroying;
+    const ack = vi.fn(async () => {});
+    const app = createQuitPreparation(docs(), ack, vi.fn());
+    await app.prepare(4);
+    expect(ack).toHaveBeenCalledWith(4, false);
+    app.cancel(4);
+    await docs().settled();
+    expect(docs().windowClosing).toBe(true);
+    docs().edit(keyToClose, "unapproved");
+    expect(docs().find(keyToClose)).toBeUndefined();
+    reject();
+    await closing;
+    await docs().settled();
+    expect(docs().windowClosing).toBe(false);
+    expect(docs().find(keyToClose)?.text).toBe("disk");
+    docs().edit(keyToClose, "resumed");
+    expect(docs().find(keyToClose)?.text).toBe("resumed");
+  },
+);
+
+test("app cancellation cannot abort an independent file close prompt", async () => {
+  const code = { root: "project:p", path: "fixture.ts" };
+  daemon.write(code, "disk");
+  docs().open(code, { kind: "code" });
+  await docs().settled();
+  docs().edit(code, "draft");
+  const closing = noteCloseHandler(destroy, blocked)(event());
+  await turns();
+  const prompt = useClosePrompt.getState().request;
+  expect(prompt).toBeDefined();
+  const app = createQuitPreparation(docs(), async () => {}, vi.fn());
+  const preparing = app.prepare(4);
+  app.cancel(4);
+  await preparing;
+  expect(useClosePrompt.getState().request).toBe(prompt);
+  expect(docs().windowClosing).toBe(true);
+  prompt?.answer();
+  await closing;
+  expect(docs().windowClosing).toBe(false);
+  expect(docs().find(code)?.text).toBe("draft");
 });

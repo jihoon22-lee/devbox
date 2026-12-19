@@ -2,8 +2,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { StrictMode } from "react";
 import { profiles, task } from "../features/agents/test-fixtures";
 import { ProjectWire, projects } from "../features/projects/test-wire";
+import { useApiTabs } from "../features/tools/api/store";
+import { useTransformHandoff } from "../features/tools/transforms/handoff";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
+import { useCommands } from "./commands";
 import { useLayout } from "./layout";
 import { Shell } from "./Shell";
 
@@ -13,11 +16,12 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: mocks.label }) }));
 vi.mock("../features/terminal/TerminalView", () => ({ TerminalView: () => <div /> }));
 const intent = (sequence: number, id: string) => ({ sequence, to: "/agents", search: { id, view: "list" } });
+const nativeReply = async (name: string) => (name === "activity_drain" ? { events: [] } : undefined);
 beforeEach(() => {
   mocks.invoke.mockReset();
   mocks.listen.mockReset();
   mocks.label = "main";
-  mocks.invoke.mockResolvedValue(undefined);
+  mocks.invoke.mockImplementation(nativeReply);
   mocks.listen.mockResolvedValue(vi.fn());
   Object.assign(window, { __TAURI_INTERNALS__: {} });
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
@@ -28,12 +32,14 @@ beforeEach(() => {
     "ResizeObserver",
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );
 });
 afterEach(() => {
   cleanup();
+  useApiTabs.getState().reset();
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   window.history.replaceState({}, "", "/");
   vi.unstubAllGlobals();
@@ -75,8 +81,8 @@ async function setup() {
 test("main Shell consumes cold intent after mounting and second-instance activation opens list detail from grid", async () => {
   window.history.replaceState({}, "", "/notes?gateway=ws%3A%2F%2Ffixture&renderer=dom");
   const listeners = trackListeners();
-  mocks.invoke.mockImplementation((name) =>
-    Promise.resolve(name === "pending_navigation" ? intent(1, "a1") : undefined),
+  mocks.invoke.mockImplementation(async (name) =>
+    name === "pending_navigation" ? intent(1, "a1") : nativeReply(name),
   );
   const { wire, view } = await setup();
   await waitFor(() => expect(window.location.search).toContain("id=a1"));
@@ -84,12 +90,16 @@ test("main Shell consumes cold intent after mounting and second-instance activat
   expect(window.location.pathname).toBe("/agents");
   expect(window.location.search).toContain("view=list");
   expect(window.location.search).toContain("gateway=");
-  // One navigation subscription for the window, the status bar's single updater subscription
-  // (devbox://update) and the one question whether this window is on screen (devbox://window-shown).
+  // The pending native notification queue and direct popout requests have separate listeners.
   await waitFor(() => expect(listeners.count("devbox://update")).toBe(1));
   await waitFor(() => expect(listeners.count("devbox://window-shown")).toBe(1));
   expect(listeners.count("devbox://navigate")).toBe(1);
-  expect(listeners.names().sort()).toEqual(["devbox://navigate", "devbox://update", "devbox://window-shown"]);
+  expect(listeners.names().sort()).toEqual([
+    "devbox://navigate",
+    "devbox://open-main",
+    "devbox://update",
+    "devbox://window-shown",
+  ]);
   const subscriptions = wire.sent.filter((message) => message.topic === "agents.attention");
   fireEvent.click(screen.getByRole("button", { name: "격자" }));
   await waitFor(() => expect(window.location.search).toContain("view=grid"));
@@ -100,23 +110,160 @@ test("main Shell consumes cold intent after mounting and second-instance activat
   view.unmount();
   expect(listeners.names()).toEqual([]);
 });
-test("popout identity does not subscribe to navigation or invoke native counts on an ordinary section route", async () => {
-  mocks.label = "popout-agent-a1";
-  window.history.replaceState({}, "", "/agents?renderer=dom");
+test("the main window runs only navigation requests, preserving its own connection, dialog and API ownership", async () => {
+  window.history.replaceState({}, "", "/agents?gateway=ws%3A%2F%2Ffixture&renderer=dom");
   const listeners = trackListeners();
   const { wire, view } = await setup();
-  // Any window that renders the status bar follows the all-window updater broadcast and its own
-  // on-screen state; nothing else is subscribed.
-  const allowed = ["devbox://update", "devbox://window-shown"];
-  await waitFor(() => expect(listeners.names().sort()).toEqual(allowed));
-  expect(mocks.listen.mock.calls.every(([name]) => allowed.includes(name))).toBe(true);
-  // The only native calls are two read-only questions: the updater snapshot and whether this
-  // window is on screen. No navigation or count commands.
-  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("update_status"));
-  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("window_shown"));
-  expect([...new Set(mocks.invoke.mock.calls.map(([name]) => name))].sort()).toEqual(["update_status", "window_shown"]);
-  // The updater snapshot is still read once; only the on-screen question may be asked again (on focus).
-  expect(mocks.invoke.mock.calls.filter(([name]) => name === "update_status")).toHaveLength(1);
+  await waitFor(() => expect(listeners.count("devbox://open-main")).toBe(1));
+  const receive = (payload: unknown) => act(async () => listeners.emit("devbox://open-main", payload));
+  const unsafe = vi.fn();
+  const stop = useCommands.getState().register({ id: "projects.launch", label: "시작 구성 실행", run: unsafe });
+  await receive("projects.launch");
+  await receive("tools.api.new");
+  await receive("term.new");
+  await receive("go./tools?path=invalid");
+  expect(unsafe).not.toHaveBeenCalled();
+  expect(wire.requests("terminal.create")).toHaveLength(0);
+  expect(useApiTabs.getState().tabs).toHaveLength(0);
+  expect(window.location.pathname).toBe("/agents");
+  stop();
+  await receive("go./notes");
+  await waitFor(() => expect(window.location.pathname).toBe("/notes"));
+  expect(window.location.search).toContain("gateway=");
+  await receive("agents.nextWaiting");
+  await waitFor(() => expect(window.location.search).toContain("id=a1"));
+  await receive("palette");
+  const search = await screen.findByRole("combobox", { name: "명령 검색" });
+  await receive("go./tools");
+  expect(window.location.pathname).toBe("/agents");
+  fireEvent.change(search, { target: { value: "새 API 요청" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  await waitFor(() => expect(window.location.pathname).toBe("/tools"));
+  expect(useApiTabs.getState().tabs).toHaveLength(1);
+  expect(window.location.search).toContain("renderer=dom");
+  view.unmount();
+  expect(listeners.names()).toEqual([]);
+});
+
+test("a popout must not replace the current transform input without consent, including consecutive requests", async () => {
+  await import("../features/tools/transforms/TransformsPage");
+  window.history.replaceState({}, "", "/tools?view=transforms&tool=json-format");
+  const listeners = trackListeners();
+  await setup();
+  const input = await screen.findByRole("textbox", { name: "입력" });
+  const draft = '{"draft":"owned"}';
+  const selection = { text: '{"from":"editor"}', source: "editor" };
+  const another = { text: '{"from":"terminal"}', source: "terminal" };
+  fireEvent.change(input, { target: { value: draft } });
+  const writes = vi.spyOn(Storage.prototype, "setItem");
+  const sendBoth = () =>
+    act(async () => {
+      listeners.emit("devbox://open-main", selection);
+      listeners.emit("devbox://open-main", another);
+    });
+  await sendBoth();
+  expect(screen.getByRole("textbox", { name: "입력", hidden: true })).toHaveValue(draft);
+  expect(await screen.findByRole("dialog", { name: "분리 창에서 선택한 내용을 열까요?" })).not.toHaveTextContent(
+    selection.text,
+  );
+  expect(input).toHaveValue(draft);
+  expect(useTransformHandoff.getState().pending).toBeNull();
+  expect(screen.getByRole("button", { name: "취소" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  expect(input).toHaveValue(draft);
+  expect(useTransformHandoff.getState().pending).toBeNull();
+  await sendBoth();
+  fireEvent.click(screen.getByRole("button", { name: "변환 도구에서 열기" }));
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "입력" })).toHaveValue(selection.text));
+  expect(JSON.stringify(writes.mock.calls)).not.toContain("editor");
+  expect(location.href).not.toContain("editor");
+});
+
+test("a popout section shortcut keeps the current WebSocket URL until the main window approves", async () => {
+  window.history.replaceState({}, "", "/tools?view=api&tool=websocket");
+  const listeners = trackListeners();
+  const { wire } = await setup();
+  const input = await screen.findByRole("textbox", { name: "URL" });
+  fireEvent.change(input, { target: { value: "wss://example.invalid" } });
+  const receive = (value: unknown) => act(async () => listeners.emit("devbox://open-main", value));
+  await receive("go./notes");
+  expect(location.pathname).toBe("/tools");
+  expect(await screen.findByRole("dialog", { name: "분리 창에서 요청한 화면을 열까요?" })).toHaveTextContent(
+    "노트 열기",
+  );
+  await receive("agents.new");
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  expect(input).toHaveValue("wss://example.invalid");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await receive("go./notes");
+  await receive("go./runs");
+  expect(screen.getByRole("dialog")).toHaveTextContent("노트 열기");
+  fireEvent.click(screen.getByRole("button", { name: "화면 열기" }));
+  await waitFor(() => expect(location.pathname).toBe("/notes"));
+  expect(wire.requests("agents.create")).toHaveLength(0);
+});
+
+test("a popout task link waits for confirmation without saving the current webhook rule", async () => {
+  window.history.replaceState({}, "", "/tools?view=webhooks");
+  const listeners = trackListeners();
+  const { wire } = await setup();
+  await waitFor(() => expect(wire.requests("webhooks.listeners")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("webhooks.listeners", { items: [{ id: "one", port: 8081, lan: false, running: false, addresses: [] }] }),
+  );
+  const input = await screen.findByRole("textbox", { name: "응답 본문" });
+  fireEvent.change(input, { target: { value: "fixture-draft" } });
+  await act(async () => listeners.emit("devbox://open-main", { agent: "created" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent("에이전트 작업 열기");
+  expect(dialog).not.toHaveTextContent("fixture-draft");
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(input).toHaveValue("fixture-draft");
+  expect(wire.requests("webhooks.rule_upsert")).toHaveLength(0);
+  expect(wire.requests("webhooks.start")).toHaveLength(0);
+  expect(location.pathname).toBe("/tools");
+});
+
+test("a persistent gRPC method list permits the popout palette without changing the current view", async () => {
+  window.history.replaceState({}, "", "/tools?view=api&tool=grpc");
+  const listeners = trackListeners();
+  await setup();
+  await screen.findByRole("listbox", { name: "메서드" });
+  const input = screen.getByRole("textbox", { name: "메서드 필터" });
+  fireEvent.change(input, { target: { value: "owned" } });
+  await act(async () => listeners.emit("devbox://open-main", "palette"));
+  await screen.findByRole("combobox", { name: "명령 검색" });
+  expect(input).toHaveValue("owned");
+  expect(location.pathname).toBe("/tools");
+});
+
+test("a settings draft stays in place on cancelling a popout request and no shortcut is applied", async () => {
+  window.history.replaceState({}, "", "/settings?tab=shortcuts");
+  const listeners = trackListeners();
+  mocks.invoke.mockImplementation(async (name) =>
+    name === "shortcut_status"
+      ? { palette: "Ctrl+Alt+P", capture: "Ctrl+Alt+N", bottomTerminal: null }
+      : nativeReply(name),
+  );
+  await setup();
+  const input = await screen.findByRole("textbox", { name: "명령 팔레트 전역 단축키" });
+  fireEvent.change(input, { target: { value: "Ctrl+Alt+J" } });
+  await act(async () => listeners.emit("devbox://open-main", "settings.tab.general"));
+  fireEvent.click(await screen.findByRole("button", { name: "취소" }));
+  expect(input).toHaveValue("Ctrl+Alt+J");
+  expect(mocks.invoke.mock.calls.some(([name]) => name === "configure_shortcuts")).toBe(false);
+});
+test("a native popout cannot load a main section, subscribe to navigation or invoke native counts", async () => {
+  mocks.label = "popout-agent-a1";
+  window.history.replaceState({}, "", "/tools?renderer=dom");
+  const listeners = trackListeners();
+  const { wire, view } = await setup();
+  await screen.findByText("이 화면은 주 창에서 열 수 있습니다");
+  expect(screen.queryByRole("navigation", { name: "섹션" })).toBeNull();
+  expect(useCommands.getState().items.has("tools.api.new")).toBe(false);
+  expect(listeners.names()).toEqual([]);
+  expect(mocks.invoke).not.toHaveBeenCalled();
   expect(wire.sent.filter((message) => message.topic === "agents.attention")).toHaveLength(0);
   view.unmount();
   expect(listeners.names()).toEqual([]);

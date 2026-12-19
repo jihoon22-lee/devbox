@@ -257,6 +257,8 @@ def delegate_windows(evidence, source_sha, root):
 
 
 PROFILE = {'id': 's7-shell', 'label': 's7 shell', 'command': 'bash', 'hooks': 'none'}
+DRAFT_NOTE = 's7-draft.md'
+DRAFT_TEXT = 's7-draft-fixture'
 
 
 def fixture_plan(sha, token, mode, windows_root=None, home=HOME, upgrade=False):
@@ -295,6 +297,9 @@ def validate_plan(m):
         raise ValueError('Fixture must be the private owned directory ' + str(fixture_root(token)))
     if Path(m['vaultPath']).parent != root or m['markerPath'] != 's7-vault-' + token + '.md' or m['markerText'] != token + '\n' + m['sourceSha'] + '\n':
         raise ValueError('Exact owned notes vault/marker required')
+    if 'draftProbe' in m and (m['draftProbe'] is not True or m['mode'] != 'windows' or m.get('flow') != 'fresh'
+                              or m.get('upgrade') is not False or m.get('answers', {}).get('Q0') is not True):
+        raise ValueError('Draft probe needs an approved fresh Windows fixture')
     config = tomllib.loads(m['configText'])
     if (config.get('notes') != {'vault': m['vaultPath']} or 'windows' in config or config.get('mcp', {}).get('write') is not True
             or config.get('agents', {}).get('cleanup_after_close') is not True or config.get('agents', {}).get('profiles') != [PROFILE]
@@ -319,6 +324,8 @@ def verify_staged(m):
     vault = Path(m['vaultPath'])
     marker = vault / m['markerPath']
     owned = [(config, 0o600), (vault, 0o700), (marker, 0o600)] + ([(local, 0o600)] if m['mode'] == 'windows' else [])
+    if m.get('draftProbe'):
+        owned.append((vault / DRAFT_NOTE, 0o600))
     for path, mode in owned:
         st = path.lstat()
         if path.is_symlink() or st.st_uid != os.getuid() or st.st_mode & 0o777 != mode:
@@ -327,6 +334,11 @@ def verify_staged(m):
         raise ValueError('The WSL fixture must not have config.local.toml')
     if config.read_text() != m['configText'] or marker.read_text() != m['markerText'] or (m['mode'] == 'windows' and local.read_text() != m['configLocalText']):
         raise ValueError('Preinstalled configuration/marker changed')
+    if m.get('draftProbe'):
+        note = vault / DRAFT_NOTE
+        st = note.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_size != len(DRAFT_TEXT) or note.read_bytes() != DRAFT_TEXT.encode():
+            raise ValueError('Owned draft note changed')
     return {'status': 'PASS', 'vaultPath': str(vault), 'mode': m['mode'], 'configLocal': str(local) if m['mode'] == 'windows' else None,
             'sourceSha': m['sourceSha']}
 
@@ -402,6 +414,8 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None):
     vault = Path(m['vaultPath'])
     vault.mkdir(mode=0o700)
     write_owned(vault / m['markerPath'], m['markerText'])
+    if m.get('draftProbe'):
+        write_owned(vault / DRAFT_NOTE, DRAFT_TEXT)
     config = Path(m['configPath'])
     owned_dir(config.parent)
     write_owned(config, m['configText'])

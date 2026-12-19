@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Button, ConfirmDialog, Tabs } from "../../../ui";
 import s from "./Api.module.css";
-import { isDirty, useApiTabs } from "./store";
+import { type ApiTab, isDirty, useApiTabs } from "./store";
 
 export function DirtyMark() {
   return (
@@ -16,8 +16,8 @@ export function RequestTabs() {
   const tabs = useApiTabs((state) => state.tabs);
   const active = useApiTabs((state) => state.active);
   const { select, close, openNew } = useApiTabs.getState();
-  const [closing, setClosing] = useState<string>();
-  const closingTab = tabs.find((tab) => tab.key === closing);
+  const [closing, setClosing] = useState<ApiTab>();
+  const closingTab = tabs.find((tab) => tab.id === closing?.id);
   return (
     <>
       <Tabs
@@ -31,8 +31,8 @@ export function RequestTabs() {
         active={active}
         onSelect={select}
         onClose={(key) => {
-          const tab = tabs.find((t) => t.key === key);
-          if (tab && isDirty(tab)) setClosing(key);
+          const tab = useApiTabs.getState().tabs.find((t) => t.key === key);
+          if (tab && isDirty(tab)) setClosing(tab);
           else close(key);
         }}
         actions={
@@ -52,7 +52,7 @@ export function RequestTabs() {
         confirmLabel="변경 버리고 닫기"
         onCancel={() => setClosing(undefined)}
         onConfirm={() => {
-          if (closing) close(closing);
+          if (closing && useApiTabs.getState().tabs.includes(closing)) close(closing.key);
           setClosing(undefined);
         }}
       />

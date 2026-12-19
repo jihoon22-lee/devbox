@@ -162,12 +162,6 @@ pub async fn prepare(
         .app_local_data_dir()
         .map_err(|_| RunnerError::Storage)?
         .join("updates");
-    // Verify both startup inspection and Tauri use exactly the same channel directory.
-    if std::fs::canonicalize(&root).map_err(|_| RunnerError::Storage)?
-        != std::fs::canonicalize(native::local_root()?).map_err(|_| RunnerError::Storage)?
-    {
-        return Err(RunnerError::Identity.into());
-    }
     let stop = cancel.child_token();
     let _cancel_on_drop = CancelOnDrop(stop.clone());
     let work_stop = stop.clone();
@@ -212,6 +206,13 @@ fn prepare_blocking(
     source: SealedSource,
     cancel: CancellationToken,
 ) -> std::result::Result<Prepared, PrepareFailure> {
+    // Do the channel directory check on the worker so slow filesystem lookups
+    // cannot prevent the coordinator from observing cancellation or its deadline.
+    if std::fs::canonicalize(&root).map_err(|_| RunnerError::Storage)?
+        != std::fs::canonicalize(native::local_root()?).map_err(|_| RunnerError::Storage)?
+    {
+        return Err(RunnerError::Identity.into());
+    }
     let process = native::current_process()?;
     let parent = native::identity(native::raw(&process))?;
     let parent_exe = native::image(native::raw(&process))?;

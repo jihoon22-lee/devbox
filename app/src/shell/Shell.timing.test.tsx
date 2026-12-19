@@ -14,7 +14,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) })
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: mocks.label }) }));
 vi.mock("../features/terminal/TerminalView", () => ({ TerminalView: () => <div /> }));
 beforeEach(() => {
-  mocks.invoke.mockReset().mockResolvedValue(undefined);
+  mocks.invoke.mockReset().mockImplementation(async (name) => (name === "activity_drain" ? { events: [] } : undefined));
   mocks.label = "main";
   Object.assign(window, { __TAURI_INTERNALS__: {} });
   useNativeRuntime.setState({ intents: [] });
@@ -59,9 +59,10 @@ async function respond(wire: ProjectWire) {
   });
 }
 test("popouts never acknowledge first data paint before main does", async () => {
-  mocks.label = "popout-agent-a1";
+  mocks.label = "popout-agents-grid-main";
+  window.history.replaceState({}, "", "/popout/agents-grid");
   await mount();
-  expect(await screen.findByText("에이전트 작업이 없습니다")).toBeVisible();
+  expect(await screen.findByText("열린 에이전트 작업이 없습니다")).toBeVisible();
   await frames();
   expect(calls("first_data_painted")).toHaveLength(0);
 });

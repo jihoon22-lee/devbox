@@ -2,18 +2,24 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { type CaptureDraft, captureReply } from "../features/capture/capture";
 import { appPreferences, isNative, markAutostartAsked, setAutostart } from "../features/settings/nativePreferences";
 import { Button } from "../ui";
 import { FirstRun } from "./FirstRun";
 import { useNativeRuntime } from "./nativeRuntime";
 import { QuitConfirmation, type QuitReasons } from "./QuitConfirmation";
 
-/** The draft lives only in the hidden capture window; a failed question counts as none. */
-const captureHasDraft = () =>
-  invoke<boolean>("capture_has_draft").then(
-    (draft) => draft === true,
-    () => false,
-  );
+async function readCapture(): Promise<CaptureDraft | null> {
+  const draft = await captureReply(invoke<CaptureDraft>("capture_has_draft"));
+  return draft &&
+    Number.isSafeInteger(draft.lease) &&
+    draft.lease >= 0 &&
+    Number.isSafeInteger(draft.revision) &&
+    draft.revision >= 0 &&
+    typeof draft.hasDraft === "boolean"
+    ? draft
+    : null;
+}
 
 /** Mount outside ConnectionGate so tray quit is always available, including startup failures. */
 export function NativeMainController({ ready }: { ready: boolean }) {
@@ -22,29 +28,46 @@ export function NativeMainController({ ready }: { ready: boolean }) {
   const [quit, setQuit] = useState<QuitReasons | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"checking" | "committing">();
   const firstRunChecked = useRef(false);
-  const pending = useRef(false);
-  /** One quit at a time. `recheck` first asks again whether quick capture holds a draft now. */
-  const exit = useCallback(async (recheck = false) => {
-    if (pending.current) return;
-    pending.current = true;
-    setBusy(true);
+  const request = useRef<{ checking: boolean; committing: boolean } | undefined>(undefined);
+  const dismiss = useCallback(() => {
+    if (request.current?.committing) return;
+    request.current = undefined;
+    setBusy(undefined);
+    setQuit(undefined);
+  }, []);
+  const exit = async () => {
+    const own = request.current;
+    if (!quit || !own || own.checking || own.committing) return;
+    own.checking = true;
+    setBusy("checking");
     setError(null);
     try {
-      // Capture stays open to the user while the dialog asks: a draft written meanwhile is asked about.
-      if (recheck && (await captureHasDraft())) {
-        setQuit((reasons) => reasons && { ...reasons, captureDraft: true });
+      const capture = await readCapture();
+      if (request.current !== own) return;
+      const expected = quit.capture;
+      if (
+        !capture ||
+        !expected ||
+        capture.lease !== expected.lease ||
+        capture.revision !== expected.revision ||
+        capture.hasDraft !== expected.hasDraft
+      ) {
+        setQuit({ tasks: quit.tasks, capture, changed: !!capture && !!expected });
         return;
       }
-      await invoke("quit_app");
+      own.committing = true;
+      setBusy("committing");
+      await invoke("quit_app", { capture });
     } catch {
-      setError("종료하지 못했습니다. 다시 시도하세요.");
+      setQuit({ tasks: quit.tasks, capture: null, failed: true });
     } finally {
-      pending.current = false;
-      setBusy(false);
+      own.checking = false;
+      own.committing = false;
+      if (request.current === own) setBusy(undefined);
     }
-  }, []);
+  };
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries native listener registration.
   useEffect(() => {
     if (!main) return;
@@ -52,13 +75,15 @@ export function NativeMainController({ ready }: { ready: boolean }) {
     let lease: number | undefined;
     const cleanups: (() => void)[] = [];
     const requestQuit = async () => {
-      const captureDraft = await captureHasDraft();
-      if (cancelled) return;
+      if (request.current) return;
+      const own = { checking: false, committing: false };
+      request.current = own;
+      const capture = await readCapture();
+      if (cancelled || request.current !== own) return;
       const snapshot = useNativeRuntime.getState();
       const tasks = snapshot.snapshotCurrent || (snapshot.openTasks ?? 0) > 0 ? snapshot.openTasks : null;
-      const reasons = { tasks, captureDraft };
       setFirstRun(false);
-      setQuit(reasons);
+      setQuit({ tasks, capture });
     };
     void (async () => {
       try {
@@ -98,10 +123,11 @@ export function NativeMainController({ ready }: { ready: boolean }) {
     })();
     return () => {
       cancelled = true;
+      request.current = undefined;
       cleanups.forEach((off) => off());
       if (lease !== undefined) void invoke("app_intents_not_ready", { leaseId: lease }).catch(() => {});
     };
-  }, [main, attempt, exit]);
+  }, [main, attempt]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries the native preference read.
   useEffect(() => {
     if (!main || !ready || firstRunChecked.current) return;
@@ -155,14 +181,14 @@ export function NativeMainController({ ready }: { ready: boolean }) {
       <QuitConfirmation
         reasons={quit}
         busy={busy}
-        onCancel={() => !pending.current && setQuit(undefined)}
+        onCancel={dismiss}
         onOpenCapture={() => {
-          if (pending.current) return;
-          setQuit(undefined);
+          if (request.current?.checking) return;
+          dismiss();
           // Native logs a failure to show the window, as for the tray item; nothing quits either way.
           void invoke("capture_open").catch(() => {});
         }}
-        onConfirm={() => void exit(quit?.captureDraft === false)}
+        onConfirm={() => void exit()}
       />
     </>
   );

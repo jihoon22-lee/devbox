@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button, EmptyState, SplitPane, Tabs } from "../../../ui";
 import s from "./Api.module.css";
 import { CodegenDialog } from "./CodegenDialog";
+import { useApiClosing } from "./editLock";
 import { HistoryList } from "./HistoryList";
 import { RequestEditor } from "./RequestEditor";
 import { RequestTabs } from "./RequestTabs";
@@ -20,7 +21,7 @@ export function ApiWorkspace() {
   const [codegen, setCodegen] = useState(false);
   const current = tab?.result ? new TextDecoder().decode(tab.result.response.body) : undefined;
   return (
-    <div className={s.workspace}>
+    <div className={s.workspace} inert={useApiClosing()}>
       <RequestTabs />
       {tab ? (
         <SplitPane dir={narrow ? "column" : "row"} ratio={ratio} onRatio={setRatio} label="요청·응답 크기 조절">

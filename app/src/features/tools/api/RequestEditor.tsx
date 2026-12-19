@@ -5,9 +5,11 @@ import { Banner, Button, ConfirmDialog, Tabs } from "../../../ui";
 import s from "./Api.module.css";
 import { AuthEditor } from "./AuthEditor";
 import { BodyEditor } from "./BodyEditor";
+import { useApiEditor } from "./editLock";
 import type { RequestDraft, Row } from "./model/draft";
 import { ParamTable } from "./ParamTable";
 import { MaskedDialog, SaveAsNewDialog } from "./SaveDialogs";
+import { writeWarning } from "./saveOutcome";
 import { approveHttpAuthorization, authorizationHost } from "./sendAuthorization";
 import { type ApiTab, isDirty, useApiTabs } from "./store";
 import { UrlBar } from "./UrlBar";
@@ -36,11 +38,13 @@ function rowErrors(tab: ApiTab, list: keyof typeof ROWS): Record<number, string>
 }
 
 export function RequestEditor({ tab }: { tab: ApiTab }) {
+  const editor = useApiEditor();
   const [section, setSection] = useState<Section>(() => (tab.draft.bodyKind === "graphql" ? "body" : "query"));
-  const [confirmReload, setConfirmReload] = useState(false);
+  const [confirmReload, setConfirmReload] = useState<ApiTab>();
   const setDraft = (draft: RequestDraft) => useApiTabs.getState().setDraftById(tab.id, draft);
   const environment = useApiTabs((state) => state.environment);
   const save = useSave(tab);
+  const canReload = tab.unconfirmed ? tab.unconfirmed.path === tab.path : tab.conflict;
   const sender = useSend();
   const send = () => void sender.send(tab.id);
   const rows = (list: keyof typeof ROWS) => (
@@ -53,6 +57,7 @@ export function RequestEditor({ tab }: { tab: ApiTab }) {
   );
   return (
     <div
+      {...editor}
       className={s.pane}
       onKeyDown={(event) => {
         if (!event.ctrlKey || event.altKey) return;
@@ -115,18 +120,23 @@ export function RequestEditor({ tab }: { tab: ApiTab }) {
           이 PC에서 아직 검토하지 않은 파일입니다. 비밀 참조·파일 경로를 확인한 뒤 저장하거나 보내면 검토로 기록합니다.
         </Banner>
       )}
-      {tab.notice && (
+      {(tab.notice || tab.unconfirmed) && (
         <Banner
           tone="warn"
           actions={
-            tab.conflict ? (
-              <Button size="sm" onClick={() => (isDirty(tab) ? setConfirmReload(true) : void save.reload())}>
+            canReload ? (
+              <Button
+                size="sm"
+                disabled={save.busy}
+                onClick={() => (isDirty(tab) ? setConfirmReload(tab) : void save.reload(tab))}
+              >
                 다시 읽기
               </Button>
             ) : undefined
           }
         >
-          {tab.conflict ? `${tab.notice} 다시 읽으면 고친 내용은 사라집니다.` : tab.notice}
+          {tab.unconfirmed && <span>{writeWarning(tab.unconfirmed, tab.path)} </span>}
+          {tab.conflict && !tab.unconfirmed ? `${tab.notice} 다시 읽으면 고친 내용은 사라집니다.` : tab.notice}
         </Banner>
       )}
       <Tabs
@@ -142,7 +152,10 @@ export function RequestEditor({ tab }: { tab: ApiTab }) {
       {section === "auth" && <AuthEditor draft={tab.draft} onChange={setDraft} />}
       <SaveAsNewDialog
         open={save.askName}
-        initial={tab.path ? `${tab.name} 복사` : tab.name}
+        name={save.name}
+        listing={save.listing}
+        error={save.nameError}
+        onNameChange={save.changeName}
         onCancel={save.cancelName}
         onSave={(name) => void save.confirmName(name)}
       />
@@ -165,14 +178,14 @@ export function RequestEditor({ tab }: { tab: ApiTab }) {
         onConfirm={() => void sender.confirmReview(tab.id)}
       />
       <ConfirmDialog
-        open={confirmReload}
+        open={!!confirmReload}
         title="파일을 다시 읽을까요?"
         body="저장하지 않은 변경은 사라지고 파일의 지금 내용으로 바뀝니다."
         confirmLabel="다시 읽기"
-        onCancel={() => setConfirmReload(false)}
+        onCancel={() => setConfirmReload(undefined)}
         onConfirm={() => {
-          setConfirmReload(false);
-          void save.reload();
+          setConfirmReload(undefined);
+          if (confirmReload) void save.reload(confirmReload);
         }}
       />
       <MaskedDialog

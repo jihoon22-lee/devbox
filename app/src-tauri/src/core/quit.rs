@@ -1,5 +1,16 @@
 use std::collections::BTreeMap;
 
+pub const CAPTURE: &str = "popout-capture-main";
+
+/// No text leaves the capture WebView. A lease distinguishes reloads with the same revision.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureDraft {
+    pub lease: u64,
+    pub revision: u64,
+    pub has_draft: bool,
+}
+
 pub fn note_window(label: &str) -> bool {
     label == "main" || label.starts_with("popout-note-") || label.starts_with("popout-code-")
 }
@@ -7,6 +18,7 @@ pub fn note_window(label: &str) -> bool {
 pub struct Quit {
     sequence: u64,
     registrations: BTreeMap<String, u64>,
+    capture: Option<CaptureDraft>,
     round: Option<Round>,
     pub approved: bool,
     epoch: u64,
@@ -16,6 +28,7 @@ pub struct Quit {
 struct Round {
     id: u64,
     windows: BTreeMap<String, (u64, Option<bool>)>,
+    capture: CaptureDraft,
     failed: bool,
 }
 #[derive(Debug, PartialEq)]
@@ -78,9 +91,15 @@ impl Quit {
     pub fn sealed(&self) -> bool {
         self.sealed
     }
+    pub fn can_show_capture(&self) -> bool {
+        !self.sealed && self.round.is_none()
+    }
     pub fn hold(&mut self) {
         self.sealed = true;
         self.approved = false;
+        if let Some(round) = &mut self.round {
+            round.failed = true;
+        }
     }
     pub fn register(&mut self, label: &str) -> u64 {
         if self.sealed && self.approved {
@@ -103,6 +122,10 @@ impl Quit {
         if self.sealed {
             return;
         }
+        if label == CAPTURE {
+            self.registrations.remove(CAPTURE);
+            self.capture = None;
+        }
         if self.approved {
             self.round = None;
         }
@@ -113,8 +136,47 @@ impl Quit {
             round.failed = true;
         }
     }
+    pub fn capture_draft(&self, present: bool) -> Option<CaptureDraft> {
+        if present {
+            self.capture
+                .filter(|draft| self.registrations.get(CAPTURE) == Some(&draft.lease))
+        } else if self.registrations.contains_key(CAPTURE) {
+            None
+        } else {
+            Some(CaptureDraft::default())
+        }
+    }
+    pub fn report_capture(&mut self, draft: CaptureDraft) -> bool {
+        if self.registrations.get(CAPTURE) != Some(&draft.lease) {
+            return false;
+        }
+        if let Some(current) = self.capture
+            && current.lease == draft.lease
+            && current.revision >= draft.revision
+        {
+            return current == draft;
+        }
+        if self.sealed && self.approved {
+            return false;
+        }
+        // Also invalidates outstanding install tickets and any round already awaiting ACKs.
+        self.mutated();
+        self.capture = Some(draft);
+        true
+    }
+    /// Installation never has permission to discard a capture.
     pub fn start(&mut self, labels: Vec<String>) -> Option<u64> {
+        let capture = self.capture_draft(labels.iter().any(|label| label == CAPTURE))?;
+        if capture.has_draft {
+            return None;
+        }
+        self.start_confirmed(labels, capture)
+    }
+    pub fn start_confirmed(&mut self, labels: Vec<String>, capture: CaptureDraft) -> Option<u64> {
         if self.round.is_some() || self.approved || self.sealed || self.pending_windows > 0 {
+            return None;
+        }
+        if self.capture_draft(labels.iter().any(|label| label == CAPTURE))? != capture {
             return None;
         }
         let windows: Option<BTreeMap<_, _>> = labels
@@ -129,11 +191,15 @@ impl Quit {
         self.round = Some(Round {
             id: self.sequence,
             windows: windows?,
+            capture,
             failed: false,
         });
         Some(self.sequence)
     }
     pub fn ack(&mut self, label: &str, lease: u64, id: u64, safe: bool) {
+        if label == CAPTURE {
+            return;
+        }
         let Some(round) = &mut self.round else {
             return;
         };
@@ -147,6 +213,32 @@ impl Quit {
             *answer = Some(safe);
         }
     }
+    /// Only a frozen capture renderer can acknowledge its own generation.
+    pub fn ack_capture(&mut self, id: u64, draft: CaptureDraft, safe: bool) -> bool {
+        let Some(round) = self.round.as_mut().filter(|round| round.id == id) else {
+            return false;
+        };
+        let Some((lease, answer)) = round.windows.get_mut(CAPTURE) else {
+            return false;
+        };
+        if *lease != draft.lease || round.failed {
+            return false;
+        }
+        if !self.sealed {
+            *answer = Some(safe && *answer != Some(false) && draft == round.capture);
+        }
+        *answer == Some(true)
+    }
+    pub fn capture_ready(&self, id: u64) -> bool {
+        self.round.as_ref().is_some_and(|round| {
+            round.id == id
+                && !round.failed
+                && round
+                    .windows
+                    .get(CAPTURE)
+                    .is_none_or(|(_, answer)| *answer == Some(true))
+        })
+    }
     pub fn status(&self, id: u64, labels: &[String]) -> Status {
         let Some(round) = &self.round else {
             return Status::Failed;
@@ -154,6 +246,7 @@ impl Quit {
         if self.pending_windows > 0
             || round.id != id
             || round.failed
+            || self.capture_draft(round.windows.contains_key(CAPTURE)) != Some(round.capture)
             || labels.len() != round.windows.len()
             || labels
                 .iter()
@@ -183,6 +276,14 @@ mod tests {
     use super::*;
     fn windows() -> Vec<String> {
         vec!["main".into(), "popout-note-a".into()]
+    }
+    #[test]
+    fn capture_without_a_report_cannot_approve_quit_or_install() {
+        let mut quit = Quit::default();
+        let label = "popout-capture-main";
+        quit.register("main");
+        quit.register(label);
+        assert!(quit.start(vec!["main".into(), label.into()]).is_none());
     }
     #[test]
     fn all_windows_must_ack_same_round_and_lease() {
@@ -317,3 +418,7 @@ mod tests {
         assert!(quit.start(labels).is_some());
     }
 }
+
+#[cfg(test)]
+#[path = "quit_capture_tests.rs"]
+mod capture_tests;

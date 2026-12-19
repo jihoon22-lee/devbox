@@ -24,7 +24,7 @@ import { RunsPage } from "../features/runs/RunsPage";
 import { runsSearch } from "../features/runs/search";
 import { SearchCommands } from "../features/search/SearchCommands";
 import { SearchRoute } from "../features/search/SearchPage";
-import { openSettings, registerSettingsNavigation } from "../features/settings/open";
+import { openSettings, registerSettingsNavigation, useSettingsUi } from "../features/settings/open";
 import { restorePreferences } from "../features/settings/preferences";
 import { SettingsCommands } from "../features/settings/SettingsCommands";
 import { SettingsRoute } from "../features/settings/SettingsPage";
@@ -40,6 +40,7 @@ import { TerminalPage } from "../features/terminal/TerminalPage";
 import { toolsSearch } from "../features/tools/search";
 import { ToolsCommands } from "../features/tools/ToolsCommands";
 import { ToolsPage } from "../features/tools/ToolsPage";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ToastHost } from "../ui/Toast";
 import { registerBottomTab } from "./BottomPanel";
 import { CommandPalette, type PaletteTrace } from "./CommandPalette";
@@ -48,25 +49,32 @@ import { Frame } from "./Frame";
 import { type Binding, useKeymap } from "./keymap";
 import { bindProjectPanels, useLayout } from "./layout";
 import { consumeNativeIntents, useNativeRuntime } from "./nativeRuntime";
-import { buildRouter } from "./router";
+import { forwardSelections, type MainNavigationPrompt, openMain, receiveMainNavigation } from "./openMain";
+import { buildRouter, protectPopoutHistory } from "./router";
 import { SECTIONS } from "./sections";
 import { uiBindings } from "./uiShortcuts";
+
+// Browser popouts opened directly in a tab have no target name. Pin their initial kind too.
+function windowLabel() {
+  if ("__TAURI_INTERNALS__" in window) return getCurrentWindow().label;
+  if (window.name.startsWith("popout-")) return window.name;
+  return location.pathname.startsWith("/popout/") ? `popout-${location.pathname.split("/")[2]}-` : "main";
+}
+
 export function Shell() {
-  // Window identity survives navigation; browser popouts also have a stable target name.
-  const [ownsAttention] = useState(() =>
-    "__TAURI_INTERNALS__" in window
-      ? getCurrentWindow().label === "main"
-      : !window.name.startsWith("popout-") && !window.location.pathname.startsWith("/popout/"),
-  );
+  const [label] = useState(windowLabel);
+  const ownsAttention = label === "main";
   const [palette, setPalette] = useState(false);
   useLayoutEffect(() => {
     if (ownsAttention) return bindProjectPanels();
   }, [ownsAttention]);
   const [paletteTrace, setPaletteTrace] = useState<PaletteTrace>();
   const [projects, setProjects] = useState(false);
+  const forward = ownsAttention ? undefined : openMain;
   const router = useMemo(
     () =>
       buildRouter({
+        popoutLabel: ownsAttention ? undefined : label,
         frame: () => (
           <Frame project={<ProjectTitle onOpen={() => setProjects(true)} />} onOpenPalette={() => setPalette(true)} />
         ),
@@ -89,9 +97,30 @@ export function Shell() {
           { path: "/popout/code/$key", component: PopoutCode },
         ],
       }),
-    [],
+    [ownsAttention, label],
   );
   const attentionLocation = useMemo(() => () => router.state.location, [router]);
+  const showAgent = useMemo(
+    () => (id?: string) => {
+      if (forward) {
+        if (id) forward({ agent: id });
+        return;
+      }
+      void router.navigate({
+        to: "/agents",
+        search: (previous: Record<string, unknown>) => ({ ...previous, id, view: "list" }),
+      });
+    },
+    [router, forward],
+  );
+  const [request, setRequest] = useState<MainNavigationPrompt>();
+  useEffect(
+    () => (ownsAttention ? receiveMainNavigation(showAgent, setRequest) : forwardSelections()),
+    [ownsAttention, showAgent],
+  );
+  useLayoutEffect(() => {
+    if (!ownsAttention) return protectPopoutHistory(router.history);
+  }, [ownsAttention, router]);
   useEffect(() => {
     if (ownsAttention) return subscribeNativeNavigation((target) => router.navigate(target));
   }, [ownsAttention, router]);
@@ -112,7 +141,14 @@ export function Shell() {
       useNativeRuntime.setState((state) => ({ bottomFocus: state.bottomFocus + 1 }));
     });
   }, [ownsAttention]);
-  useEffect(() => registerSettingsNavigation(() => void router.navigate({ to: "/settings" })), [router]);
+  useEffect(
+    () =>
+      registerSettingsNavigation(() =>
+        forward ? forward(`settings.tab.${useSettingsUi.getState().tab}`) : void router.navigate({ to: "/settings" }),
+      ),
+    [router, forward],
+  );
+  const showPalette = useMemo(() => () => (forward ? forward("palette") : setPalette(true)), [forward]);
   const bindings = useMemo<Binding[]>(
     () => [
       ...uiBindings(),
@@ -122,7 +158,7 @@ export function Shell() {
         ctrl: true,
         scope: "app" as const,
         label: `${section.label} 열기`,
-        run: () => void router.navigate({ to: section.path }),
+        run: () => (forward ? forward(`go.${section.path}`) : void router.navigate({ to: section.path })),
       })),
       {
         id: "palette",
@@ -131,7 +167,7 @@ export function Shell() {
         shift: true,
         scope: "app",
         label: "명령 팔레트",
-        run: () => setPalette(true),
+        run: showPalette,
       },
       {
         id: "projects.open",
@@ -140,10 +176,10 @@ export function Shell() {
         shift: true,
         scope: "app",
         label: "프로젝트 전환",
-        run: () => setProjects(true),
+        run: () => (forward ? forward("projects.open") : setProjects(true)),
       },
-      { id: "palette.f1", code: "F1", scope: "app", label: "명령 팔레트", run: () => setPalette(true) },
-      { id: "palette.k", code: "KeyK", ctrl: true, scope: "app", label: "명령 팔레트", run: () => setPalette(true) },
+      { id: "palette.f1", code: "F1", scope: "app", label: "명령 팔레트", run: showPalette },
+      { id: "palette.k", code: "KeyK", ctrl: true, scope: "app", label: "명령 팔레트", run: showPalette },
       { id: "nav.back", code: "ArrowLeft", alt: true, scope: "app", label: "뒤로", run: () => router.history.back() },
       {
         id: "nav.forward",
@@ -154,7 +190,7 @@ export function Shell() {
         run: () => router.history.forward(),
       },
     ],
-    [router],
+    [router, forward, showPalette],
   );
   useKeymap(bindings);
   useEffect(() => registerBottomTab({ id: "terminal", label: "터미널", render: () => <BottomTerminal /> }), []);
@@ -233,12 +269,8 @@ export function Shell() {
           <RouterProvider router={router} />
         </WorkspaceOwner>
         <AgentCommands
-          navigate={(id) =>
-            void router.navigate({
-              to: "/agents",
-              search: (previous: Record<string, unknown>) => ({ ...previous, id, view: "list" }),
-            })
-          }
+          forward={forward}
+          navigate={showAgent}
           currentId={() => {
             const search = router.state.location.search as Record<string, unknown>;
             return router.state.location.pathname === "/agents" && typeof search.id === "string"
@@ -246,35 +278,49 @@ export function Shell() {
               : undefined;
           }}
         />
-        <TerminalCommands navigate={() => void router.navigate({ to: "/terminal" })} />
-        <ToolsCommands navigate={(search) => router.navigate({ to: "/tools", search })} />
-        {ownsAttention && <SearchCommands navigate={() => void router.navigate({ to: "/search" })} />}
         <NotesCommands navigate={() => void router.navigate({ to: "/notes" })} />
         <SourceSession restore={ownsAttention} />
-        <SourceCommands navigate={() => void router.navigate({ to: "/source" })} />
-        <SettingsCommands
-          paletteOpen={palette}
-          onLaunched={(result) => {
-            if (result.terminals > 0) void router.navigate({ to: "/terminal" });
-            else if (result.agents > 0) void router.navigate({ to: "/agents" });
-            else if (result.services > 0) void router.navigate({ to: "/runs" });
-          }}
-        />
+        <SourceCommands forward={forward} navigate={() => void router.navigate({ to: "/source" })} />
         <RunStopUndo />
         <ToastHost />
-        <CommandPalette
-          open={palette}
-          trace={paletteTrace}
-          onOpenChange={(open) => {
-            setPalette(open);
-            if (!open) setPaletteTrace(undefined);
-          }}
-        />
-        <ProjectSwitcher
-          open={projects}
-          onOpenChange={setProjects}
-          onLaunched={() => void router.navigate({ to: "/terminal" })}
-        />
+        {ownsAttention && (
+          <>
+            {request && (
+              <ConfirmDialog
+                open
+                title={request.selection ? "분리 창에서 선택한 내용을 열까요?" : "분리 창에서 요청한 화면을 열까요?"}
+                body={`[${request.label}] 요청을 수락하면 주 창에서 저장하지 않은 입력 내용이 사라질 수 있습니다.`}
+                confirmLabel={request.selection ? "변환 도구에서 열기" : "화면 열기"}
+                onConfirm={() => request.answer(true)}
+                onCancel={() => request.answer(false)}
+              />
+            )}
+            <TerminalCommands navigate={() => void router.navigate({ to: "/terminal" })} />
+            <ToolsCommands navigate={(search) => router.navigate({ to: "/tools", search })} />
+            <SearchCommands navigate={() => void router.navigate({ to: "/search" })} />
+            <SettingsCommands
+              paletteOpen={palette}
+              onLaunched={(result) => {
+                if (result.terminals > 0) void router.navigate({ to: "/terminal" });
+                else if (result.agents > 0) void router.navigate({ to: "/agents" });
+                else if (result.services > 0) void router.navigate({ to: "/runs" });
+              }}
+            />
+            <CommandPalette
+              open={palette}
+              trace={paletteTrace}
+              onOpenChange={(open) => {
+                setPalette(open);
+                if (!open) setPaletteTrace(undefined);
+              }}
+            />
+            <ProjectSwitcher
+              open={projects}
+              onOpenChange={setProjects}
+              onLaunched={() => void router.navigate({ to: "/terminal" })}
+            />
+          </>
+        )}
       </AgentDataProvider>
     </ProjectDataProvider>
   );

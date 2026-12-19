@@ -7,6 +7,7 @@ import { useCurrentProject } from "../projects/store";
 import { DiagnosticsSettings } from "../settings/DiagnosticsSettings";
 import { ApiWorkspace } from "./api/ApiWorkspace";
 import { ApiBackendProvider, useApiBackend } from "./api/backend";
+import { useApiClosing } from "./api/editLock";
 import { GrpcPanel } from "./api/grpc/GrpcPanel";
 import { ImportDialog } from "./api/ImportDialog";
 import { McpPanel } from "./api/mcp/McpPanel";
@@ -41,27 +42,28 @@ export function ToolsView({
   ];
   const { root, path } = search;
   const revision = useCollectionRevision();
+  const closing = useApiClosing();
   const request = useMemo(() => ({ backend, root, path, opened: false }), [backend, root, path]);
   // A navigation opens its path once. Failed reads can retry after Welcome,
   // but later refreshes must not select this path over the user's current tab.
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision invalidates pending read-only navigation.
   useEffect(() => {
-    if (!request.path || request.opened) return;
+    if (closing || !request.path || request.opened) return;
     let live = true;
     const target = rootOf(request.root);
     const path = request.path;
     request.backend.read(target, path).then(
       (file) => {
         if (!live) return;
-        useApiTabs.getState().openFile(target, path, file.text, file.digest, file.reviewed);
-        request.opened = true;
+        const key = useApiTabs.getState().openFile(target, path, file.text, file.digest, file.reviewed);
+        request.opened = key !== undefined;
       },
       () => {},
     );
     return () => {
       live = false;
     };
-  }, [request, revision]);
+  }, [request, revision, closing]);
   const runnerRoot = view === "api" && search.tool === "runner" ? rootOf(search.root) : undefined;
   const body =
     view === "webhooks" ? (

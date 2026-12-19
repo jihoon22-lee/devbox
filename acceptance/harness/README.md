@@ -30,7 +30,7 @@ under the resource guard. Verify the resulting `app/dist/acceptance/terminal-pro
 both `sc10.py` and `native-cdp.ps1` before approving either helper. Changes to the probe require independent review.
 The probe stays out of shipped assets. Use the fresh procedure below with exactly `--cases A1,A2,SC10,A6,A7,M4`.
 
-Only this explicit run adds a process-local debug port to a fresh accept launch. Its first paint is marked instrumented.
+This explicit run adds a process-local debug port to a fresh accept launch. Its first paint is marked instrumented.
 The client checks ownership, the loopback listener, the pinned bytes, and the exact labels of two temporary agent
 popouts. The existing terminal probe opens synthetic sessions in one and measures ping latency in the other. The
 driver recomputes the percentiles from `cases/SC10.json`, including late replies. The probe closes its own sessions.
@@ -40,6 +40,38 @@ accept main window. It checks the app identifier before clicking. Only numeric r
 and visible first agent-list paint to the same process's A2 trace. Check both results independently.
 The ordinary owned-process teardown closes both windows with the test app and verifies that the port is gone.
 See the [measurement description](../../app/acceptance/README.md). No prod WebView is inspected.
+
+### Installed draft protection
+
+Use the reviewed fresh procedure with exactly `--cases A1,A2,DRAFT,A6,A7,M4`. This separate run requires Q0 and
+its own approval. It stages one fixed note in the owned vault and starts the candidate with the process-local
+debug port. A2 is marked instrumented. The note popout and the main window can take focus.
+
+Only this launch passes a DRAFT argument to the owned accept executable. The launch helper checks the approval,
+helper hashes, fresh profile, source and port derived from the run directory name. The ownership marker has a
+separate token. The accept build checks its compiled source, the argument and exact loopback flags before
+registering a Tauri document-start script. Production builds exclude it.
+
+The first top-level document in each expected window must start without user activation. Host script execution
+can also set sticky activation later. Every check requires uninterrupted capture listeners and zero trusted input
+counts for the monitored Event Timing events, including the activation triggers. Each step checks the process,
+port and source binding and requires fresh replies from the other windows. Missing evidence, document replacement,
+frames, unavailable storage or a trusted input stop the probe. The fresh profile stores only ready and stop flags
+for these checks. No event data or counts leave the document.
+
+The fixed WebView steps check the owned listener, accept identifier, origin, labels and routes. They edit only
+an initially empty hidden capture. The main window receives `devbox://quit`. After a second synthetic edit, the
+probe clicks the previous confirmation once, verifies the new warning and the retained draft, cancels and
+clears only its own text. Once `s7-draft.md` is ready, it rechecks that Agents is still selected in the main
+window. It focuses the note editor and dispatches a synthetic Ctrl+6 to that editor only.
+Main must move from `/agents` to `/tools` while the same note editor stays open. A failed guard stops further input.
+
+`cases/DRAFT.json` contains the owned PID, port and boolean checks. On a failed check, `failure.step` identifies
+the first unfinished step and `failure.reason` gives a fixed code. The driver rejects unknown codes, extra fields
+and checks that completed out of order. The probe never records page addresses, titles, contents or error text.
+The synthetic WebView tests run the embedded JavaScript in Node without connecting to a browser. Ordinary teardown
+closes the owned app, verifies port closure and removes the fixture. DRAFT does not submit a capture, approve
+the replacement draft, install an update or test physical keyboard handling.
 
 ### Changes for 1.0.1 (the code here differs from the imported run copy)
 
@@ -292,7 +324,8 @@ only after an independent review of these files.
 | `native-lifecycle.ps1` | Install from the owned stage, upgrade, launch, stop, uninstall with the 30 s registration poll; `update-begin`, `update-observe`, `update-adopt` and `-Foreign` for the update flow. |
 | `native-window.ps1` | A8's window agent: `native-lifecycle.ps1`'s ownership checks (line for line), the window type (read-only user32 calls and the three fixed posts), and the commands. |
 | `process-launch.ps1` | Handle-list launcher (start, start-and-wait for the self-check, and A8's second start, which it never stops). |
-| `native-cdp.ps1` | The only client of the owned app's WebView2 debug port. It uses five update commands or the dedicated SC10 probe, with bounded waits. |
+| `native-cdp.ps1` | The only client of the owned app's WebView2 debug port. It uses five update commands or a dedicated SC10 or DRAFT probe, with bounded waits. |
+| `draft_probe.py` | DRAFT launch checks, ordered evidence and the allowed failure codes. |
 | `update_fixture.py` | The accept update fixture as the product reads it, and the update shape. Pure. |
 | `update_flow.py` | The `update` flow: the app's commands in the screen's order, the runner watch, the connection gap, UP1 and UP2. |
 | `foreign_files.py` | The owned marker files of UP2 and A7: plant, read back, compare, remove. Pure. |

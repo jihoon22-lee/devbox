@@ -5,6 +5,7 @@ import { afterEach, expect, it } from "vitest";
 import type { CollectionRoot } from "../../../rpc/gen/rpc";
 import { ApiWorkspace } from "./ApiWorkspace";
 import { ApiBackendProvider, SendFailure, type SentResponse } from "./backend";
+import { prepareApiQuit } from "./quitGuard";
 import { useApiTabs } from "./store";
 import { FakeBackend, textResponse } from "./test-backend";
 
@@ -289,4 +290,32 @@ it("move_to_secret_blocked_by_another_save_still_applies_the_reference", async (
   expect(screen.getByText(/다른 저장이 진행 중이라 저장하지 않았습니다/)).toBeInTheDocument();
   await act(async () => hold.release());
   await waitFor(() => expect(backend.write).toHaveBeenCalledOnce());
+});
+
+it("a delayed request reload cannot block exit or replace edits made after rollback", async () => {
+  const backend = new FakeBackend();
+  open(backend, personal, "a.request.json", "A");
+  const tab = useApiTabs.getState().tabs[0]!;
+  useApiTabs.getState().updateById(tab.id, { notice: "conflict", conflict: true });
+  const held = gate();
+  backend.read.mockImplementationOnce(async () => {
+    await held.opened;
+    return { text: text("A", "https://late.invalid/"), digest: "d2", reviewed: true };
+  });
+  setup(backend);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "다시 읽기" }));
+  expect(backend.read).toHaveBeenCalledOnce();
+  const owner = new AbortController();
+  try {
+    act(() => {
+      expect(prepareApiQuit(owner.signal)).toBeUndefined();
+    });
+    act(() => owner.abort());
+    await user.type(screen.getByLabelText("URL"), "/edited");
+  } finally {
+    act(() => owner.abort());
+    await act(async () => held.release());
+  }
+  expect(screen.getByLabelText("URL")).toHaveValue("https://x.test/a/edited");
 });

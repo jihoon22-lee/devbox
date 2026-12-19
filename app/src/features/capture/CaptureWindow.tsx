@@ -1,36 +1,28 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { useStore } from "zustand";
 import { RpcError } from "../../rpc/client";
 import { messageText } from "../../rpc/messages";
 import { useRpcMutation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button } from "../../ui";
-import {
-  captureKey,
-  hideCapture,
-  readCaptureDraft,
-  reportCaptureDraft,
-  saveCaptureDraft,
-  submitCapture,
-} from "./capture";
+import { useCaptureSession } from "./CaptureSession";
+import { captureKey, hideCapture, saveCaptureDraft, submitCapture } from "./capture";
 
 export function CaptureWindow() {
   const { state } = useRpcSession();
   const append = useRpcMutation("notes.append");
-  const [text, setText] = useState(readCaptureDraft);
+  const session = useCaptureSession();
+  const { text, input, busy, frozen } = useStore(session);
+  const disabled = busy || frozen !== null || text === null;
   const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
-  const pending = useRef(false);
-  const input = useRef<HTMLTextAreaElement>(null);
   const change = (value: string) => {
-    setText(value);
-    if (!saveCaptureDraft(value)) setError("임시 내용을 보관하지 못했습니다. 이 창을 닫지 말고 저장해 주세요.");
+    if (!session.getState().change(value))
+      setError("임시 내용을 보관하지 못했습니다. 이 창을 닫지 말고 저장해 주세요.");
   };
-  // The session keeps a draft across a reload of this window; say once what it holds now.
-  useEffect(() => reportCaptureDraft(readCaptureDraft()), []);
   useEffect(() => {
     let live = true;
     let frame = 0;
@@ -74,9 +66,9 @@ export function CaptureWindow() {
       offFocus?.();
       document.removeEventListener("visibilitychange", shown);
     };
-  }, []);
+  }, [input]);
   const hide = async () => {
-    if (!saveCaptureDraft(text)) {
+    if (text === null || !saveCaptureDraft(text)) {
       setError("임시 내용을 보관하지 못했습니다. 이 창을 닫지 말고 저장해 주세요.");
       return;
     }
@@ -87,18 +79,24 @@ export function CaptureWindow() {
     }
   };
   const submit = async () => {
-    if (pending.current || !text.trim() || state !== "ready") return;
-    pending.current = true;
-    setBusy(true);
+    const current = session.getState();
+    if (current.busy || current.composing || current.frozen !== null || !current.text?.trim() || state !== "ready")
+      return;
+    session.setState({ busy: true });
     setError(undefined);
     try {
-      await submitCapture(text, append.mutateAsync, hideCapture, change);
+      await submitCapture(
+        current.text,
+        append.mutateAsync,
+        hideCapture,
+        change,
+        () => session.getState().revision === current.revision,
+      );
     } catch (failure) {
       const e = failure instanceof RpcError ? failure : new RpcError("internal");
       setError(messageText(e.code, e.detail, e.diagnosticId));
     } finally {
-      pending.current = false;
-      setBusy(false);
+      session.setState({ busy: false });
     }
   };
   return (
@@ -111,8 +109,10 @@ export function CaptureWindow() {
         ref={input}
         aria-label="캡처할 내용"
         rows={4}
-        value={text}
-        disabled={busy}
+        value={text ?? ""}
+        disabled={disabled}
+        onCompositionStart={() => session.setState({ composing: true })}
+        onCompositionEnd={() => session.setState({ composing: false })}
         onChange={(event) => change(event.currentTarget.value)}
         style={{ width: "100%", resize: "none" }}
         onKeyDown={(event) => {
@@ -124,15 +124,17 @@ export function CaptureWindow() {
           });
           if (action === "none") return;
           event.preventDefault();
-          if (event.repeat || busy) return;
+          if (event.repeat || disabled || session.getState().composing) return;
           if (action === "hide") void hide();
           else void submit();
         }}
       />
       <p>Enter로 저장 · Shift+Enter로 줄바꿈 · Esc로 숨기기</p>
-      <Button disabled={busy || state !== "ready" || !text.trim()} onClick={() => void submit()}>
+      <Button disabled={disabled || state !== "ready" || !text?.trim()} onClick={() => void submit()}>
         {busy ? "저장 중…" : "저장"}
       </Button>
+      {frozen !== null && <p role="status">앱 종료를 준비하는 동안에는 입력할 수 없습니다.</p>}
+      {text === null && <p role="alert">빠른 캡처 초안을 읽지 못했습니다. 다시 확인하고 있습니다.</p>}
       {state !== "ready" && <p role="status">데몬에 연결되면 저장할 수 있습니다. 입력한 내용은 유지됩니다.</p>}
       {error && <p role="alert">{error}</p>}
     </main>

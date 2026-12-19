@@ -1,6 +1,5 @@
 //! Native installation orchestration; irreversible authorization stays under Rust locks.
 use super::{
-    capture::Capture,
     connection::Connection,
     native_activity::Activity,
     quit::{self, QuitState},
@@ -46,16 +45,28 @@ pub fn update_install_confirm(
         return Err(UpdateError::StaleOperation);
     }
     let lifecycle = app.state::<QuitState>();
-    let quit = lifecycle.state.lock().expect("quit state");
+    let mut quit = lifecycle.state.lock().expect("quit state");
     if quit.sealed() {
         return Err(UpdateError::StaleOperation);
     }
     let (native, epoch) = app.state::<Activity>().refresh();
-    let work =
-        state
-            .inner()
-            .0
-            .begin_install(generation, confirmation_id, native, epoch, quit.epoch())?;
+    // Reserve the exact clean capture generation under the same lock as the install ticket.
+    let round = quit
+        .start(quit::labels(&app))
+        .ok_or(UpdateError::QuitRejected)?;
+    let work = match state.inner().0.begin_install(
+        generation,
+        confirmation_id,
+        native,
+        epoch,
+        quit.epoch(),
+    ) {
+        Ok(work) => work,
+        Err(error) => {
+            quit.finish(round, false);
+            return Err(error);
+        }
+    };
     let relaunch_visible =
         Some(window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false));
     let snapshot = state.inner().0.snapshot();
@@ -63,16 +74,32 @@ pub fn update_install_confirm(
     let service = state.inner().0.clone();
     tauri::async_runtime::spawn(async move {
         let generation = work.generation;
-        let round = match quit::begin(&app) {
-            Ok(round) => round,
-            Err(_) => {
-                service.install_aborted(generation, UpdateError::QuitRejected);
-                return;
-            }
-        };
-        let source = match work.proof.sealed_source() {
-            Ok(source) => source,
-            Err(error) => {
+        if quit::prepare_capture(&app, round, &work.token)
+            .await
+            .is_err()
+        {
+            quit::abort(&app, round);
+            service.install_aborted(
+                generation,
+                if work.token.is_cancelled() {
+                    UpdateError::Cancelled
+                } else {
+                    UpdateError::QuitRejected
+                },
+            );
+            return;
+        }
+        let io_limit = std::time::Duration::from_secs(30);
+        let resume = || hold_and_resume(&app, round);
+        let proof = work.proof.clone();
+        let read = tokio::task::spawn_blocking(move || proof.sealed_source());
+        let source = match service
+            .wait_install_io(generation, &work.token, io_limit, read, resume)
+            .await
+            .map(|result| result.unwrap_or(Err(UpdateError::Storage)))
+        {
+            Ok(Ok(source)) => source,
+            Ok(Err(error)) | Err((_, error)) => {
                 quit::abort(&app, round);
                 service.install_aborted(generation, error);
                 return;
@@ -102,19 +129,12 @@ pub fn update_install_confirm(
             source,
             work.token.clone(),
         );
-        tokio::pin!(preparation);
-        let mut timed_out = false;
-        let result = tokio::select! {
-            result = &mut preparation => result,
-            _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {
-                timed_out = true;
-                work.token.cancel();
-                service.install_quarantined(generation);
-                app.state::<QuitState>().state.lock().expect("quit state").hold();
-                // A blocked filesystem call cannot be killed safely. Retain this one worker,
-                // expose unknown cleanup, and admit no replacement until its result is known.
-                preparation.await
-            }
+        let (result, timed_out) = match service
+            .wait_install_io(generation, &work.token, io_limit, preparation, resume)
+            .await
+        {
+            Ok(result) => (result, false),
+            Err((result, error)) => (result, error == UpdateError::Timeout),
         };
         let prepared = match result {
             Ok(prepared) => prepared,
@@ -144,7 +164,8 @@ pub fn update_install_confirm(
         // The runner has its frozen copy. Keep only Service's retry proof until commit,
         // so successful commit can clean the download before Tauri's process::exit.
         drop(work.proof);
-        if quit::prepare_round(&app, round, &work.token).await.is_err() {
+        if work.token.is_cancelled() || quit::prepare_round(&app, round, &work.token).await.is_err()
+        {
             service.install_quarantined(generation);
             if !disarm(&app, round, prepared).await {
                 return;
@@ -167,27 +188,27 @@ pub fn update_install_confirm(
         let prepared = std::sync::Arc::new(std::sync::Mutex::new(Some(prepared)));
         let check_prepared = prepared.clone();
         let check_token = work.token.clone();
-        let revalidated = tokio::task::spawn_blocking(move || {
+        let check = tokio::task::spawn_blocking(move || {
             check_prepared
                 .lock()
                 .expect("install runner")
                 .as_ref()
                 .ok_or(crate::core::update::runner::RunnerError::InvalidBinding)?
                 .revalidate(&check_token)
-        })
-        .await;
-        if !matches!(revalidated, Ok(Ok(()))) {
-            let error = if timed_out {
-                UpdateError::Timeout
-            } else {
-                match revalidated {
-                    Ok(Err(crate::core::update::runner::RunnerError::Cancelled)) => {
-                        UpdateError::Cancelled
-                    }
-                    _ if work.token.is_cancelled() => UpdateError::Cancelled,
-                    _ => UpdateError::Runner,
-                }
-            };
+        });
+        let failure = match service
+            .wait_install_io(generation, &work.token, io_limit, check, resume)
+            .await
+        {
+            Err((_, error)) => Some(error),
+            Ok(_) if work.token.is_cancelled() => Some(UpdateError::Cancelled),
+            Ok(Ok(Ok(()))) => None,
+            Ok(Ok(Err(crate::core::update::runner::RunnerError::Cancelled))) => {
+                Some(UpdateError::Cancelled)
+            }
+            Ok(_) => Some(UpdateError::Runner),
+        };
+        if let Some(error) = failure {
             let runner = prepared.lock().expect("install runner").take();
             if let Some(runner) = runner {
                 service.install_quarantined(generation);
@@ -208,15 +229,19 @@ pub fn update_install_confirm(
             let lifecycle = ui.state::<QuitState>();
             let mut quit = lifecycle.state.lock().expect("quit state");
             let native = ui.state::<Activity>().refresh();
+            let labels = quit::labels(&ui);
+            let capture_draft = quit
+                .capture_draft(labels.iter().any(|label| label == super::capture::LABEL))
+                .is_none_or(|draft| draft.has_draft);
             let result = ui_service.commit_after_quit(
                 &mut quit,
                 crate::core::update::CommitFence {
                     generation,
                     round,
-                    labels: &quit::labels(&ui),
+                    labels: &labels,
                     native,
                     expected_native_epoch: epoch,
-                    capture_draft: ui.state::<Capture>().has_draft(),
+                    capture_draft,
                 },
                 || {
                     ui_prepared
@@ -257,18 +282,21 @@ pub fn update_install_confirm(
     });
     Ok(snapshot)
 }
-const DISARM_ATTEMPTS: usize = 5;
-/// Bounded runner disarm. Returns `true` only after runner termination is proven; otherwise
-/// retains the `Prepared` handle in session quarantine while `QuitState::hold()` stays active.
-async fn disarm(app: &AppHandle, round: u64, mut runner: Prepared) -> bool {
-    static QUARANTINE: std::sync::Mutex<Vec<Prepared>> = std::sync::Mutex::new(Vec::new());
+fn hold_and_resume(app: &AppHandle, round: u64) {
     app.state::<QuitState>()
         .state
         .lock()
         .expect("quit state")
         .hold();
-    // No commit was issued. Existing documents can resume while admission remains held.
+    // No commit was issued. Resume capture and documents while admission remains held.
     quit::resume_documents(app, round);
+}
+const DISARM_ATTEMPTS: usize = 5;
+/// Bounded runner disarm. Returns `true` only after runner termination is proven; otherwise
+/// retains the `Prepared` handle in session quarantine while `QuitState::hold()` stays active.
+async fn disarm(app: &AppHandle, round: u64, mut runner: Prepared) -> bool {
+    static QUARANTINE: std::sync::Mutex<Vec<Prepared>> = std::sync::Mutex::new(Vec::new());
+    hold_and_resume(app, round);
     for attempt in 0..DISARM_ATTEMPTS {
         if matches!(runner.abort().await, Ok(true)) {
             return true;

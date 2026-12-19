@@ -8,6 +8,8 @@ pub mod wsl;
 pub mod supervisor;
 
 pub mod deploy;
+#[cfg(devbox_update_fixture)]
+pub mod draft_input;
 pub mod external;
 pub mod external_editor;
 pub mod intents;

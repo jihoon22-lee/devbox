@@ -7,6 +7,8 @@ pub mod channel;
 pub mod connection;
 #[cfg(any(windows, test))]
 pub mod deploy;
+#[cfg(any(test, all(windows, devbox_update_fixture)))]
+pub mod draft_input;
 #[cfg(any(windows, test))]
 pub mod geometry;
 #[cfg(any(windows, test))]

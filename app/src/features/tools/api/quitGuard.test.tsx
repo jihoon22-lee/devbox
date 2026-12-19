@@ -128,3 +128,43 @@ test("quit_guard_cancel_resolves_false_and_discard_resolves_true", async () => {
   expect(useQuitGuard.getState().request).toBeUndefined();
   expect(useApiTabs.getState().tabs).toBe(tabs);
 });
+
+test.each(["body", "auth", "part"])(
+  "a saved request with a retained inactive %s draft still needs consent",
+  async (which) => {
+    const tabs = useApiTabs.getState();
+    const draft = emptyDraft();
+    if (which === "part") {
+      draft.bodyKind = "multipart";
+      draft.bodies.multipart = {
+        parts: [
+          {
+            id: "r1",
+            enabled: true,
+            kind: "file",
+            name: "a",
+            path: "fixture",
+            value: "",
+            fileName: "",
+            contentType: "",
+          },
+        ],
+      };
+    }
+    const key = tabs.openFile(personal, "saved.request.json", JSON.stringify(fileFromDraft(draft, "A")), "d1")!;
+    expect(ask()).toBeUndefined();
+    const original = useApiTabs.getState().tabs[0]!.draft;
+    if (which === "body") tabs.setDraft(key, { ...original, bodies: { json: { text: "fixture" } } });
+    if (which === "auth") tabs.setDraft(key, { ...original, auths: { bearer: { token: "fixture" } } });
+    if (which === "part")
+      tabs.setDraft(key, {
+        ...original,
+        bodies: { multipart: { parts: [{ ...original.bodies.multipart!.parts[0]!, value: "fixture" }] } },
+      });
+    const answer = ask();
+    expect(useQuitGuard.getState().request?.requests).toBe(1);
+    expect(JSON.stringify(useQuitGuard.getState())).not.toContain("fixture");
+    useQuitGuard.getState().request?.answer(false);
+    expect(await answer).toBe(false);
+  },
+);

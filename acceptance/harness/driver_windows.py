@@ -151,7 +151,8 @@ class WindowsFlows:
         if 'A2' not in self.cases:
             return
         launch_params = {}
-        if 'SC10' in self.cases:
+        draft = tuple(self.cases) == ev.DRAFT_CASES
+        if 'SC10' in self.cases or draft:
             from update_fixture import debug_port
             launch_params['CdpPort'] = debug_port(self.token)
         proof, sc2 = self.launch_and_prove('candidate', **launch_params)
@@ -161,9 +162,14 @@ class WindowsFlows:
         first = sc2['firstDataPainted']
         self.case_result('A2', 'PASS' if first else 'FAIL', ['native-launch-candidate.json', 'instance-proof-candidate.json', 'sc2-candidate.json'],
                          None if first else 'No first-data-painted line within 60 s of an owned launch', surface='installed-native',
-                         measurement={'firstDataPainted': first, 'startPhases': sc2['startPhases'], 'instrumented': 'SC10' in self.cases,
+                         measurement={'firstDataPainted': first, 'startPhases': sc2['startPhases'], 'instrumented': 'CdpPort' in launch_params,
                                       'condition': 'cold app process, WSL running, accept daemon first start after setup'})
         self.sc2 = (self.binding['candidate']['version'], first)
+        if draft:
+            import draft_probe
+            if first:
+                self.run_case('DRAFT', lambda: draft_probe.run(self))
+            return
         if 'SC10' in self.cases:
             import sc10
             if first:

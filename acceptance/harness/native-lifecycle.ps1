@@ -370,6 +370,41 @@ if ($Action -eq 'upgrade') {
   exit
 }
 if ($Action -eq 'launch') {
+  $launchArgs=''
+  if ($m.PSObject.Properties['draftProbe']) {
+    # The candidate phase is recorded only after this first launch. No other launch is instrumented.
+    $review=Get-Content -LiteralPath (Join-Path (Split-Path $Ownership) 'review-approval-used.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    # The run directory identifies the session. The separate m.token owns files and processes.
+    $runToken=Split-Path -Leaf (Split-Path -Parent $Ownership)
+    if ($m.draftProbe -isnot [bool] -or !$m.draftProbe -or $m.mode -cne 'windows' -or $m.flow -cne 'fresh' -or
+        $m.answers.Q0 -isnot [bool] -or !$m.answers.Q0 -or $m.upgrade -or $m.baselineSha -or $m.phase -or $m.phaseSha -or
+        $m.sourceSha -isnot [string] -or $m.sourceSha -cnotmatch '\A[0-9a-f]{40}\z' -or
+        $runToken -cnotmatch '\A[0-9a-f]{8}-[0-9a-f]{8}\z' -or $runToken.Substring(0,8) -cne $m.sourceSha.Substring(0,8) -or
+        (Split-Path -Leaf $Ownership) -cne ('ownership-'+$m.token+'.json') -or
+        $install -cne ($local+'\DevboxAccept-s7-'+$runToken) -or $root -cne ('C:\dev\devbox-s7-accept-'+$runToken) -or
+        $m.nativePreflight.windowsRoot -cne $root -or $native.windowsRoot -cne $root -or
+        $review.status -cne 'APPROVE' -or $review.binding.flow -cne 'fresh' -or $review.binding.baseline -or
+        $review.binding.candidate.sha -cne $m.sourceSha -or $review.binding.cases.Count -ne 6 -or
+        ($review.binding.cases -join ',') -cne 'A1,A2,DRAFT,A6,A7,M4' -or
+        $native.channel -cne 'accept' -or $native.token -cne $m.token -or $native.sourceSha -cne $m.sourceSha -or
+        $native.installedSelfCheck -cne 'PASS' -or $native.install -ine $install -or $native.state -cne 'installed' -or
+        $native.update -or $native.autoStarted.Count -or @($native.processes | Where-Object {$_.cdpPort -or $_.stdout}).Count -or
+        $CdpPort -lt 39000 -or $CdpPort -gt 39899 -or $UpdateFixture -or $env:DEVBOX_UPDATE_FIXTURE -or $env:WEBVIEW2_USER_DATA_FOLDER) {
+      throw 'Dedicated fresh draft launch required'
+    }
+    Check-Owner $data
+    Check-Owner $roaming
+    foreach ($helper in @('native-lifecycle.ps1','native-cdp.ps1','process-launch.ps1')) {
+      $digest=(Get-FileHash -LiteralPath (Join-Path $HelperRoot $helper) -Algorithm SHA256).Hash.ToLowerInvariant()
+      if ($digest -cne $review.helperSha256.$helper) { throw 'Draft helper approval mismatch' }
+    }
+    # update_fixture.debug_port(session.token), checked again before native-cdp receives the port.
+    $sha256=[Security.Cryptography.SHA256]::Create()
+    try { $digest=$sha256.ComputeHash([Text.Encoding]::ASCII.GetBytes($runToken)) } finally { $sha256.Dispose() }
+    $number=[Convert]::ToUInt32([BitConverter]::ToString($digest,0,4).Replace('-',''),16)
+    if ($CdpPort -ne (39000+($number % 900))) {throw 'Draft port mismatch'}
+    $launchArgs='--devbox-draft-probe='+$m.sourceSha+':'+$CdpPort
+  }
   $logToken=[Guid]::NewGuid().ToString('N')
   $stdout=Join-Path (Split-Path $Ownership) ('native-'+$logToken+'.stdout.log')
   $stderr=Join-Path (Split-Path $Ownership) ('native-'+$logToken+'.stderr.log')
@@ -398,7 +433,7 @@ if ($Action -eq 'launch') {
       $env:DEVBOX_UPDATE_FIXTURE=$UpdateFixture
     }
     . (Load-Launcher)
-    $p=Start-OwnedLoggedProcess -Executable $exe -StandardOutput $stdout -StandardError $stderr
+    $p=Start-OwnedLoggedProcess -Executable $exe -StandardOutput $stdout -StandardError $stderr -Arguments $launchArgs
     $null=$p.Handle
   } finally {$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=$old;$env:DEVBOX_UPDATE_FIXTURE=$oldFixture}
   $record=@{pid=$p.Id;executable=$exe;startedUtc=$p.StartTime.ToUniversalTime().ToString('o');stdout=$stdout;stderr=$stderr;cdpPort=$CdpPort;updateFixture=$UpdateFixture;launchedUtc=[DateTime]::UtcNow.ToString('o')}

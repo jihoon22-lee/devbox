@@ -71,10 +71,10 @@ export interface DocumentsStore {
   windowClosing: boolean;
   closingDocs: Record<string, boolean>;
   closeSafely(key: DocKey, choice?: CloseChoice, shown?: Doc): Promise<boolean>;
-  abortWindowClose(): void;
+  abortWindowClose(owner?: symbol): void;
   /** Freeze edits and await actual saves, including older in-flight writes. False keeps buffers visible. */
-  prepareWindowClose(choose?: ClosePrompt): Promise<boolean>;
-  cancelWindowClose(): void;
+  prepareWindowClose(choose?: ClosePrompt, owner?: symbol): Promise<boolean>;
+  cancelWindowClose(owner?: symbol): void;
   /** Binds the store to one daemon session. Returns the disconnect function, which forgets every document. */
   connect(client: DocumentsClient, deps?: DocumentsDeps): () => void;
   open(key: DocKey, policy: DocPolicy): string;
@@ -105,8 +105,10 @@ const findIn = (docs: Record<string, Doc>, key: DocKey) => {
 export const useDocuments = create<DocumentsStore>((set, get) => {
   let runner: EffectRunner | undefined;
   let nextId = 1;
-  let closeRequest: AbortController | undefined;
-  let closedForWindow: { key: DocKey; policy: DocPolicy }[] = [];
+  // An app exit and an individual window destroy can overlap in the same renderer.
+  let closeRequest:
+    | { owner?: symbol; controller: AbortController; reopen: { key: DocKey; policy: DocPolicy }[] }
+    | undefined;
   const savedListeners = new Set<(ack: SavedDocument) => void>();
   const editors = new Set<(id: string, text: string) => void>();
 
@@ -137,8 +139,8 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
     docs: {},
     windowClosing: false,
     closingDocs: {},
-    abortWindowClose() {
-      closeRequest?.abort();
+    abortWindowClose(owner) {
+      if (closeRequest && closeRequest.owner === owner) closeRequest.controller.abort();
     },
     async closeSafely(key, choice, shown) {
       const initial = get().find(key);
@@ -192,26 +194,28 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
         set({ closingDocs: rest });
       }
     },
-    cancelWindowClose() {
+    cancelWindowClose(owner) {
+      if (!closeRequest || closeRequest.owner !== owner) return;
+      const { reopen } = closeRequest;
+      closeRequest = undefined;
       set({ windowClosing: false });
-      const reopen = closedForWindow;
-      closedForWindow = [];
       for (const doc of reopen) get().open(doc.key, doc.policy);
     },
-    async prepareWindowClose(choose) {
+    async prepareWindowClose(choose, owner) {
       if (get().windowClosing) return false;
-      set({ windowClosing: true });
       const request = new AbortController();
-      closeRequest = request;
+      const closedForWindow: { key: DocKey; policy: DocPolicy }[] = [];
+      closeRequest = { owner, controller: request, reopen: closedForWindow };
       const own = runner;
+      set({ windowClosing: true });
       const fail = () => {
-        get().cancelWindowClose();
+        if (closeRequest?.controller === request) get().cancelWindowClose(owner);
         return false;
       };
       // settle does not flush debounce timers. Drain older writes first, then explicitly
       // save the latest buffer; never use journalSeq (scheduled, not durable) as an ACK.
       await own?.settled();
-      if (runner !== own) return fail();
+      if (runner !== own || request.signal.aborted) return fail();
       const opened = Object.values(get().docs);
       const code = opened.filter((doc) => doc.policy.kind === "code");
       const deleted = opened.filter(
@@ -240,7 +244,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
         if (doc.policy.kind === "note" && doc.state === "Dirty") dispatch(doc.id, { type: "save" });
       }
       await own?.settled();
-      if (runner !== own) return fail();
+      if (runner !== own || request.signal.aborted) return fail();
       const safe = Object.values(get().docs).every(
         (doc) =>
           (doc.state === "Clean" || doc.state === "ReadOnly" || doc.state === "Orphaned") &&
@@ -251,14 +255,12 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
       closedForWindow.push(...Object.values(get().docs).map(({ key, policy }) => ({ key, policy })));
       for (const doc of Object.values(get().docs)) dispatch(doc.id, { type: "close" });
       await own?.settled();
-      if (runner !== own || Object.keys(get().docs).length) return fail();
+      if (runner !== own || request.signal.aborted || Object.keys(get().docs).length) return fail();
       // Remain frozen until the native window is destroyed (or destroy explicitly fails).
       return true;
     },
     connect(client, deps = {}) {
-      closedForWindow = [];
-      closeRequest?.abort();
-      closeRequest = undefined;
+      closeRequest?.controller.abort();
       const journal = deps.journal ?? indexedDbJournal();
       const own = createEffectRunner({
         client,
@@ -364,7 +366,8 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
         own.cancelAll();
         if (runner === own) {
           runner = undefined;
-          closeRequest?.abort();
+          closeRequest?.controller.abort();
+          closeRequest = undefined;
           set({ docs: {}, windowClosing: false, closingDocs: {} });
         }
       };

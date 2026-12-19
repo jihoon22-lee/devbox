@@ -1,6 +1,22 @@
 import { createMemoryHistory, Outlet, RouterProvider } from "@tanstack/react-router";
-import { render, screen, waitFor } from "@testing-library/react";
-import { buildRouter, lastSection } from "./router";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { buildRouter, lastSection, protectPopoutHistory } from "./router";
+
+test("popout history blocks main sections and other kinds but retains note navigation and code renames", async () => {
+  for (const path of ["/popout/note/a.md", "/popout/code/a", "/popout/agent/a", "/popout/terminal/a"]) {
+    const history = createMemoryHistory({ initialEntries: [path] });
+    const release = protectPopoutHistory(history);
+    for (const next of ["/settings", "/tools", "/popout/agents-grid", "/popout/code/", "/popout/agent/new"]) {
+      history.push(next);
+      await Promise.resolve();
+      expect(history.location.pathname).toBe(path);
+    }
+    history.replace(`${path}2`);
+    await Promise.resolve();
+    expect(history.location.pathname).toBe(/\/(note|code)\//.test(path) ? `${path}2` : path);
+    release();
+  }
+});
 
 test("last section is allowlisted with storage failure fallback", () => {
   localStorage.setItem("devbox.lastSection", "/settings");
@@ -21,7 +37,7 @@ test("index restores settings and preserves gateway and DOM renderer across navi
   );
   render(<RouterProvider router={router} />);
   await screen.findByText("설정 페이지");
-  await router.navigate({ to: "/notes" });
+  await act(async () => router.navigate({ to: "/notes" }));
   await waitFor(() => expect(router.state.location.pathname).toBe("/notes"));
   expect(router.state.location.search).toEqual({ gateway: "ws://localhost:1451/?token=owned", renderer: "dom" });
   expect(localStorage.getItem("devbox.lastSection")).toBe("/notes");
@@ -37,7 +53,7 @@ test("unknown routes provide a usable recovery link despite unavailable storage"
   );
   render(<RouterProvider router={router} />);
   const link = await screen.findByRole("link", { name: "에이전트로 이동" });
-  link.click();
+  fireEvent.click(link);
   await screen.findByText("에이전트");
 });
 
@@ -67,7 +83,7 @@ test("injected section pages validate search and popouts bypass the frame withou
   await screen.findByText("분리 터미널");
   expect(screen.queryByTestId("shell-frame")).toBeNull();
   expect(localStorage.getItem("devbox.lastSection")).toBe("/notes");
-  await router.navigate({ to: "/terminal", search: { selected: "owned" } });
+  await act(async () => router.navigate({ to: "/terminal", search: { selected: "owned" } }));
   await screen.findByText("터미널 페이지");
   expect(screen.getByTestId("shell-frame")).toBeInTheDocument();
   expect(router.state.location.search).toEqual({ gateway: "ws://localhost:1451", selected: "owned" });

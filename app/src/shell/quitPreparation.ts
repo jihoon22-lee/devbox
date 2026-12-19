@@ -1,10 +1,15 @@
 import type { DocumentsStore } from "../features/documents/store";
 
-/**
- * One renderer participates in a native exit round; cancellation cannot race a durable save.
- * `ask` (main window only) first asks about unsaved changes that live only in this renderer. It returns
- * nothing when there is nothing to ask, so the documents check starts in the same turn as without it.
- */
+interface Preparation {
+  round: number;
+  owner: symbol;
+  prompt: AbortController;
+  declined: boolean;
+  preparing: boolean;
+  acquired: boolean;
+}
+
+/** Only the durable document work must finish before rollback. An IPC reply can be lost forever. */
 export function createQuitPreparation(
   documents: Pick<DocumentsStore, "prepareWindowClose" | "cancelWindowClose"> &
     Partial<Pick<DocumentsStore, "abortWindowClose">>,
@@ -12,53 +17,75 @@ export function createQuitPreparation(
   blocked: () => void,
   ask?: (signal: AbortSignal) => Promise<boolean> | undefined,
 ) {
-  let active:
-    | { round: number; cancelled: boolean; settled: boolean; declined: boolean; prompt: AbortController }
-    | undefined;
+  let active: Preparation | undefined;
+  let latest = 0;
+  function release(own: Preparation) {
+    if (active !== own) return;
+    active = undefined;
+    if (own.acquired) documents.cancelWindowClose(own.owner);
+  }
+  function cancel(round: number) {
+    if (!Number.isSafeInteger(round) || round <= 0) return;
+    latest = Math.max(latest, round);
+    const own = active;
+    if (own?.round !== round || own.prompt.signal.aborted) return;
+    own.prompt.abort();
+    if (own.preparing) documents.abortWindowClose?.(own.owner);
+    else release(own);
+    if (!own.declined) blocked();
+  }
   return {
     async prepare(round: number) {
+      // A delayed prepare cannot revive a cancelled or previously refused round.
+      if (!Number.isSafeInteger(round) || round <= latest) return;
+      latest = round;
       if (active) {
-        if (active.round !== round) await ack(round, false);
+        await ack(round, false).catch(() => {});
         return;
       }
-      const own = { round, cancelled: false, settled: false, declined: false, prompt: new AbortController() };
+      const own: Preparation = {
+        round,
+        owner: Symbol(),
+        prompt: new AbortController(),
+        declined: false,
+        preparing: false,
+        acquired: false,
+      };
       active = own;
+      const { signal } = own.prompt;
       try {
-        const asking = ask?.(own.prompt.signal);
+        const asking = ask?.(signal);
         if (asking && !(await asking)) {
-          if (own.cancelled) return;
-          // The user's [취소], not a failure. Mark it before the ACK: the native rollback can arrive first.
+          if (signal.aborted) return;
+          // Mark a refusal before the ACK: the native rollback can arrive first.
           own.declined = true;
           await ack(round, false);
           return;
         }
-        if (own.cancelled) return;
-        const safe = await documents.prepareWindowClose();
-        if (own.cancelled) return;
-        await ack(round, safe);
-        if (!safe) blocked();
+        if (signal.aborted) return;
+        own.preparing = true;
+        try {
+          own.acquired = await documents.prepareWindowClose(undefined, own.owner);
+        } catch (error) {
+          // An exception can leave a partially prepared window. Its owner alone can reopen it.
+          documents.cancelWindowClose(own.owner);
+          throw error;
+        } finally {
+          own.preparing = false;
+          if (signal.aborted) release(own);
+        }
+        if (signal.aborted) return;
+        await ack(round, own.acquired);
+        if (!signal.aborted && !own.acquired) blocked();
       } catch {
+        if (signal.aborted) return;
         blocked();
         await ack(round, false).catch(() => {});
-      } finally {
-        own.settled = true;
-        if (own.cancelled) documents.cancelWindowClose();
-        // Keep successful preparations frozen until native exit or rollback.
-        if (own.cancelled) active = undefined;
       }
     },
-    cancel(round: number) {
-      const own = active;
-      if (own?.round !== round) return;
-      own.cancelled = true;
-      own.prompt.abort();
-      documents.abortWindowClose?.();
-      // If prepare already settled, reopening is safe; otherwise finally does it.
-      if (own.settled) {
-        documents.cancelWindowClose();
-        active = undefined;
-      }
-      if (!own.declined) blocked();
+    cancel,
+    dispose() {
+      if (active) cancel(active.round);
     },
   };
 }

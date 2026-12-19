@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { prepareApiQuit } from "../api/quitGuard";
 import { useApiTabs } from "../api/store";
 
 const state = vi.hoisted(() => ({ calls: vi.fn(), selected: false }));
@@ -91,4 +92,26 @@ it("adopts the rule identity returned by the mutation for later saves", async ()
     }),
   );
   await waitFor(() => expect(screen.getByRole("button", { name: "규칙 저장" })).not.toBeDisabled());
+});
+
+it("a received webhook cannot become a new API draft or navigate during native exit", () => {
+  const open = vi.fn();
+  render(<WebhooksPanel openApi={open} />);
+  fireEvent.click(screen.getByText(/POST \/hook/));
+  const owner = new AbortController();
+  try {
+    act(() => {
+      prepareApiQuit(owner.signal);
+    });
+    const replay = screen.getByRole("button", { name: "API 요청으로 열기" });
+    fireEvent.click(replay);
+    expect(open).not.toHaveBeenCalled();
+    expect(useApiTabs.getState().tabs).toHaveLength(0);
+    act(() => owner.abort());
+    fireEvent.click(replay);
+    expect(open).toHaveBeenCalledOnce();
+    expect(useApiTabs.getState().tabs).toHaveLength(1);
+  } finally {
+    act(() => owner.abort());
+  }
 });

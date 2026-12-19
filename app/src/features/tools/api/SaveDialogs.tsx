@@ -1,29 +1,33 @@
 /** 저장 대화상자 두 개: 새 요청 이름, 직접 입력한 비밀 안내. */
-import { useEffect, useState } from "react";
 import { Button, Dialog } from "../../../ui";
 import s from "./Api.module.css";
+import { useApiClosing } from "./editLock";
 
 export function SaveAsNewDialog({
   open,
-  initial,
+  name,
+  onNameChange,
+  listing,
+  error,
   onCancel,
   onSave,
 }: {
   open: boolean;
-  initial: string;
+  name: string;
+  onNameChange: (name: string) => void;
+  listing: boolean;
+  error?: string;
   onCancel: () => void;
   onSave: (name: string) => void;
 }) {
-  const [name, setName] = useState(initial);
-  useEffect(() => {
-    if (open) setName(initial);
-  }, [open, initial]);
-  const valid = name.trim().length > 0;
+  const disabled = useApiClosing() || listing;
+  const valid = !disabled && name.trim().length > 0;
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => !next && onCancel()}
       title="새 요청으로 저장"
+      description={error}
       footer={
         <>
           <Button onClick={onCancel}>취소</Button>
@@ -37,8 +41,9 @@ export function SaveAsNewDialog({
         요청 이름
         <input
           className={s.input}
+          disabled={disabled}
           value={name}
-          onChange={(event) => setName(event.target.value)}
+          onChange={(event) => onNameChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && valid && !event.nativeEvent.isComposing) onSave(name.trim());
           }}

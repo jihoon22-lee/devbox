@@ -4,6 +4,7 @@ import { Button } from "../../ui";
 import s from "./api/Api.module.css";
 import { CollectionTree } from "./api/CollectionTree";
 import { EnvEditor } from "./api/EnvEditor";
+import { useApiClosing } from "./api/editLock";
 import { useApiTabs } from "./api/store";
 import type { ToolsSearch } from "./search";
 import { CATALOG } from "./transforms/catalog";
@@ -30,7 +31,7 @@ export function ToolsList({
   const envRoot = environmentRoot ?? activeRoot ?? project ?? personal;
   return (
     <div>
-      <section className={s.group} aria-labelledby="tools-api">
+      <section className={s.group} aria-labelledby="tools-api" inert={useApiClosing()}>
         <h2 id="tools-api">API 컬렉션</h2>
         <div className={s.bar}>
           <Button
