@@ -10,6 +10,9 @@ fn fold(c: char, case_sensitive: bool) -> char {
         c
     } else if c.is_ascii() {
         c.to_ascii_lowercase()
+    } else if matches!(c, '가'..='힣') {
+        // Precomposed Hangul syllables have no case.
+        c
     } else {
         c.to_lowercase().next().unwrap_or(c)
     }
@@ -230,4 +233,31 @@ impl FileScorer {
 /// The returned half-open ranges count UTF-16 code units.
 pub fn score(query: &str, path: &str, case_sensitive: bool) -> Option<(i64, Vec<(u32, u32)>)> {
     FileScorer::new(query, case_sensitive).score(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fold, score};
+
+    #[test]
+    fn folding_matches_unicode_for_every_scalar_including_hangul() {
+        for c in '\0'..=char::MAX {
+            assert_eq!(
+                fold(c, false),
+                c.to_lowercase().next().unwrap_or(c),
+                "{c:?}"
+            );
+            assert_eq!(fold(c, true), c, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn mixed_hangul_names_keep_case_accents_and_utf16_ranges() {
+        let path = "📦/가É Σ𐐀힣.ts";
+        let exact = score("가É Σ𐐀힣", path, true).expect("literal");
+        assert_eq!(exact.1, [(3, 10)]);
+        assert_eq!(score("가é σ𐐨힣", path, false), Some(exact));
+        assert_eq!(score("가é σ𐐨힣", path, true), None);
+        assert_eq!(score("가e σ𐐨힣", path, false), None);
+    }
 }
