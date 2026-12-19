@@ -86,7 +86,13 @@ fn parse_as(src: &LogSource, raw: &[u8], stream: LogStream, format: RecordFormat
                     "s" => LogStream::System,
                     _ => LogStream::Stdout,
                 };
-                result.text = text.into();
+                result.text = if result.stream == LogStream::System
+                    && devbox_core::run_log::Rotation::parse(text).is_some()
+                {
+                    devbox_core::run_log::ROTATION_NOTICE.into()
+                } else {
+                    text.into()
+                };
             }
         }
         RecordFormat::Docker => {

@@ -87,8 +87,9 @@ impl ObserveService {
         drop(readers);
         let old_identity = reader.file.file_identity().to_owned();
         let old_offset = reader.file.offset;
-        reader.file.refresh().await?;
+        reader.file.refresh_diagnostics().await?;
         if reader.file.file_identity() != old_identity || reader.file.offset < old_offset {
+            reader.active = false;
             reader.stdout = ProblemParser::default();
             reader.stderr = ProblemParser::default();
         }

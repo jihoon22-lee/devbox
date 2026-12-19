@@ -537,3 +537,6 @@ async fn problems_open_original_subdirectory_worktree_and_windows_locations() {
     }
     f.stop().await;
 }
+
+#[path = "problems_cases/rotation.rs"]
+mod rotation;
