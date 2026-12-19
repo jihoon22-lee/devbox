@@ -89,6 +89,28 @@ test("legacy hits restore as keys and blank input shows only this project's rece
   expect(JSON.parse(localStorage.getItem("devbox.source.recent")!)).toStrictEqual([b, other, a]);
 });
 
+test("Unicode whitespace including NEL keeps recent files available", async () => {
+  const { streams, change, press, claimed } = await show([a]);
+  change(" \u0085　");
+  expect(screen.getByRole("option", { selected: true })).toHaveTextContent(a.path);
+  press("Enter");
+  await claimed(a);
+  expect(streams).toHaveLength(0);
+});
+
+test("a BOM is literal search text and cannot silently select a recent file", async () => {
+  const { wire, open, streams, change, press, deliver, claimed } = await show([a]);
+  const file = { root: a.root, path: "src/\uFEFF.ts" };
+  wire.docs.write(file, "fixture");
+  change("\uFEFF");
+  expect(screen.queryByRole("option")).toBeNull();
+  await waitFor(() => expect(streams).toHaveLength(1));
+  expect(open.mock.calls[0]?.[1]).toMatchObject({ text: "\uFEFF" });
+  deliver(0, [file]);
+  press("Enter");
+  await claimed(file);
+});
+
 test("Enter confirming IME composition cannot open the previous selection", async () => {
   const { press, claimed } = await show([a]);
   const input = screen.getByRole("textbox", { name: "파일 이름" });

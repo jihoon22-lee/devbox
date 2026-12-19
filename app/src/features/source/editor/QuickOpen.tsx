@@ -6,7 +6,7 @@ import { keyId } from "../../documents/offlineJournal";
 import { useSearchStream } from "../../search/useSearchStream";
 import s from "../source.module.css";
 import { useSource } from "../store";
-import { rankFiles } from "./quickOpenRanking";
+import { rankFiles, trimFileQuery } from "./quickOpenRanking";
 
 // Keep arrow navigation inside the list without scrolling the dialog or moving input focus.
 function revealRow(list: HTMLUListElement | null, index: number) {
@@ -24,19 +24,20 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
   const [selection, setSelection] = useState<string>();
   const list = useRef<HTMLUListElement>(null);
   const recent = useSource((s) => s.recent);
+  const searching = useMemo(() => !!trimFileQuery(text), [text]);
   useEffect(() => {
-    if (!text.trim()) return;
+    if (!searching) return;
     const timer = setTimeout(
       () =>
         setQuery({ text, scopes: ["files"], projectIds: [projectId], regex: false, caseSensitive: false, limit: 300 }),
       120,
     );
     return () => clearTimeout(timer);
-  }, [text, projectId]);
+  }, [text, projectId, searching]);
   // Disconnect the old stream on input, before the next debounce fires.
   const current = query?.text === text && query.projectIds?.[0] === projectId;
   const result = useSearchStream(current ? query : undefined);
-  const pending = !!text.trim() && !current;
+  const pending = searching && !current;
   const refreshing = pending || (current && result.refreshing);
   const error = current && result.error;
   const files = useMemo(
@@ -104,7 +105,7 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
         ))}
       </ul>
       {!files.length && !refreshing && !error && (
-        <p>{text.trim() ? "일치하는 파일이 없습니다." : "최근에 연 파일이 없습니다. 파일 이름을 입력하세요."}</p>
+        <p>{searching ? "일치하는 파일이 없습니다." : "최근에 연 파일이 없습니다. 파일 이름을 입력하세요."}</p>
       )}
     </Dialog>
   );

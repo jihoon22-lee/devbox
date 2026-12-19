@@ -40,66 +40,36 @@ fn utf16(path: &str, spans: &mut [(u32, u32)]) {
     }
 }
 
-/// Query and scratch space are shared by all candidates in a single ranking.
-pub(crate) struct FileScorer {
-    query: Vec<char>,
+struct Pattern {
+    chars: Vec<char>,
     prefix: Vec<usize>,
-    latest: Vec<usize>,
-    sensitive: bool,
 }
 
-impl FileScorer {
-    pub(crate) fn new(text: &str, sensitive: bool) -> Self {
-        let query: Vec<_> = text
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .map(|c| fold(c, sensitive))
-            .collect();
+impl Pattern {
+    fn new(chars: Vec<char>) -> Self {
         // KMP failure links also cover overlapping substring matches.
-        let mut prefix = vec![0; query.len()];
-        for i in 1..query.len() {
+        let mut prefix = vec![0; chars.len()];
+        for i in 1..chars.len() {
             let mut j = prefix[i - 1];
-            while j > 0 && query[i] != query[j] {
+            while j > 0 && chars[i] != chars[j] {
                 j = prefix[j - 1];
             }
-            prefix[i] = j + usize::from(query[i] == query[j]);
+            prefix[i] = j + usize::from(chars[i] == chars[j]);
         }
-        Self {
-            query,
-            prefix,
-            latest: Vec::new(),
-            sensitive,
-        }
+        Self { chars, prefix }
     }
 
-    pub(crate) fn score(&mut self, path: &str) -> Option<(i64, Vec<(u32, u32)>)> {
-        if self.query.is_empty() || self.query.len() > path.len() {
-            return None;
-        }
-        if path.is_ascii() {
-            return self.match_path(path.as_bytes());
-        }
-        let chars: Vec<_> = path.chars().collect();
-        let (score, mut ranges) = self.match_path(&chars)?;
-        utf16(path, &mut ranges);
-        Some((score, ranges))
-    }
-
-    fn match_path<T: Copy + Into<char>>(&mut self, path: &[T]) -> Option<(i64, Vec<(u32, u32)>)> {
-        let q = &self.query;
-        if q.len() > path.len() {
-            return None;
-        }
-        let name = path
-            .iter()
-            .rposition(|&c| c.into() == '/')
-            .map_or(0, |i| i + 1);
-        let penalty = path.len() as i64;
-        let folded = |i: usize| fold(path[i].into(), self.sensitive);
+    fn best_substring<T: Copy + Into<char>>(
+        &self,
+        path: &[T],
+        name: usize,
+        sensitive: bool,
+    ) -> Option<(i64, usize)> {
+        let q = &self.chars;
         let mut matched = 0;
         let mut best = None;
-        for i in 0..path.len() {
-            let c = folded(i);
+        for (i, &c) in path.iter().enumerate() {
+            let c = fold(c.into(), sensitive);
             while matched > 0 && c != q[matched] {
                 matched = self.prefix[matched - 1];
             }
@@ -122,13 +92,84 @@ impl FileScorer {
                 matched = self.prefix[matched - 1];
             }
         }
-        if let Some((bonus, start)) = best {
-            return Some((
+        best
+    }
+}
+
+/// Query and scratch space are shared by all candidates in a single ranking.
+pub(crate) struct FileScorer {
+    compact: Pattern,
+    literal: Option<Pattern>,
+    latest: Vec<usize>,
+    sensitive: bool,
+}
+
+impl FileScorer {
+    pub(crate) fn new(text: &str, sensitive: bool) -> Self {
+        let chars: Vec<_> = text.trim().chars().map(|c| fold(c, sensitive)).collect();
+        let (compact, literal) = if chars.iter().any(|c| c.is_whitespace()) {
+            let compact = chars
+                .iter()
+                .copied()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            (compact, Some(Pattern::new(chars)))
+        } else {
+            (chars, None)
+        };
+        Self {
+            compact: Pattern::new(compact),
+            literal,
+            latest: Vec::new(),
+            sensitive,
+        }
+    }
+
+    pub(crate) fn score(&mut self, path: &str) -> Option<(i64, Vec<(u32, u32)>)> {
+        if self.compact.chars.is_empty() || self.compact.chars.len() > path.len() {
+            return None;
+        }
+        if path.is_ascii() {
+            return self.match_path(path.as_bytes());
+        }
+        let chars: Vec<_> = path.chars().collect();
+        let (score, mut ranges) = self.match_path(&chars)?;
+        utf16(path, &mut ranges);
+        Some((score, ranges))
+    }
+
+    fn match_path<T: Copy + Into<char>>(&mut self, path: &[T]) -> Option<(i64, Vec<(u32, u32)>)> {
+        let q = &self.compact.chars;
+        if q.len() > path.len() {
+            return None;
+        }
+        let name = path
+            .iter()
+            .rposition(|&c| c.into() == '/')
+            .map_or(0, |i| i + 1);
+        let penalty = path.len() as i64;
+        let hit = |start: usize, len: usize, bonus: i64| {
+            (
                 1000 + bonus - penalty,
-                vec![(start as u32, (start + q.len()) as u32)],
-            ));
+                vec![(start as u32, (start + len) as u32)],
+            )
+        };
+        if let Some(literal) = &self.literal
+            && let Some((bonus, start)) = literal.best_substring(path, name, self.sensitive)
+        {
+            // Exact path or basename, then literal substring, then compact matches.
+            // Each step exceeds any u32 path length plus the usual match bonuses.
+            const STEP: i64 = 1 << 33;
+            let len = literal.chars.len();
+            let exact = len == path.len() || (start == name && start + len == path.len());
+            let priority = if exact { 2 * STEP } else { STEP };
+            return Some(hit(start, len, priority + bonus));
+        }
+        if let Some((bonus, start)) = self.compact.best_substring(path, name, self.sensitive) {
+            return Some(hit(start, q.len(), bonus));
         }
 
+        let folded = |i: usize| fold(path[i].into(), self.sensitive);
         // A backwards pass bounds every choice by the last position that
         // still has a viable suffix. Prefer the basename if it fits there.
         self.latest.resize(q.len(), 0);

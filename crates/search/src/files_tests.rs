@@ -149,6 +149,60 @@ fn fuzzy_highlight_offsets_survive_non_bmp_letters_and_the_range_limit() {
 }
 
 #[test]
+fn spaced_queries_prefer_literal_paths_and_names_before_truncation() {
+    let candidates: Vec<_> = (0..350).map(|i| format!("p{i}/readme.ts")).collect();
+    let literal = "src/read me.ts";
+    for query in ["read me.ts", "src/read me.ts", "  READ ME  "] {
+        let paths = candidates.iter().map(String::as_str).chain([
+            "src/readme.ts",
+            "src/read me.tsx",
+            literal,
+        ]);
+        let (hits, cut) = files::rank(
+            query,
+            None,
+            paths.map(|path| ("root", path)),
+            false,
+            1,
+            &tokio_util::sync::CancellationToken::new(),
+        );
+        assert!(cut);
+        assert_eq!(hits[0].path, literal, "{query}");
+    }
+}
+
+#[test]
+fn spaced_queries_keep_exact_names_above_shorter_literals_and_compact_hits() {
+    let query = "work list";
+    let points = |path: &str| score(query, path, false).expect("match").0;
+    let deep = "src/".repeat(80);
+    assert!(points(&format!("{deep}work list")) > points("work list.md"));
+    assert!(points(&format!("{deep}my work list.md")) > points("worklist"));
+}
+
+#[test]
+fn spaced_queries_highlight_the_best_literal_span_in_utf16() {
+    let path = "📦/설정　파일/🚀설정　파일.md";
+    let (_, hit) = score("설정　파일", path, false).expect("basename substring");
+    assert_eq!(hit, [(11, 16)]);
+    let (_, hit) = score("A  A  B", "a  a  a  b", false).expect("overlapping prefix");
+    assert_eq!(hit, [(3, 10)]);
+    assert_eq!(score("A  A  B", "a  a  a  b", true), None);
+}
+
+#[test]
+fn spaced_queries_keep_the_compact_fallback_and_range_limit() {
+    for path in ["readme.ts", "src/ReadMe.ts", "Read_Me.ts", "read  me.ts"] {
+        assert_eq!(score("read me", path, false), score("readme", path, false));
+    }
+    let compact = score("readme", "readme.ts", false).expect("compact");
+    assert!(compact.0 > score("readme", "read me.ts", false).expect("fuzzy").0);
+    let (_, hit) = score(&"x ".repeat(50), &"x_".repeat(50), true).expect("long subsequence");
+    assert_eq!(hit.len(), crate::snippet::MAX_RANGES);
+    assert_eq!(hit.last(), Some(&(62, 63)));
+}
+
+#[test]
 fn rank_keeps_the_best_within_limit() {
     let candidates: Vec<_> = (0..10)
         .map(|i| ("vault".to_string(), format!("x{i}/note.md")))
