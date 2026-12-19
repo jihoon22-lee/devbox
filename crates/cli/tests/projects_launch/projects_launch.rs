@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 use devbox_cli::client::Client;
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};

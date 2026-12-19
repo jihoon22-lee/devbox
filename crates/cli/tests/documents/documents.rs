@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 use devbox_documents::*;
 use devbox_protocol::frame::FrameCodec;
 use devbox_protocol::message::{

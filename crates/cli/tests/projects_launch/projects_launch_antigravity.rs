@@ -1,6 +1,6 @@
 //! A project's start configuration with an Antigravity agent, or a tool that gets the prompt as an
 //! argument: what its tool needs is checked before the first terminal or agent is started.
-mod support;
+use crate::support;
 use devbox_cli::client::Client;
 use serde_json::{Value, json};
 use std::path::Path;

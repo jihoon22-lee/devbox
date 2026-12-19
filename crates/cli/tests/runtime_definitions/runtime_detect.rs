@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 use devbox_cli::client::ClientError;
 use devbox_runtime::*;
 use support::TestDaemon;

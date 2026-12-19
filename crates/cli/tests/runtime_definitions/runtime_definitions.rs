@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 use devbox_cli::client::{Client, ClientError};
 use devbox_runtime::*;
 use serde_json::json;

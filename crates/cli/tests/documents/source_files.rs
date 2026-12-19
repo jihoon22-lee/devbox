@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 use devbox_documents::{
     ClaimDocument, DocKey, DocKind, DocPolicy, DocumentsClaim, DocumentsRename, DocumentsSave,
     Expect, RenameDocument, SaveDocument,

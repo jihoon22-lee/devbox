@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
