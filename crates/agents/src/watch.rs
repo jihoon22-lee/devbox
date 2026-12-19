@@ -132,6 +132,13 @@ fn codex_input(capture: &str) -> Option<&str> {
     (!leading.starts_with(['!', '/', '@', '?'])).then_some(draft)
 }
 
+/// The draft is checked across redraws. A working turn can accept a follow-up through
+/// the same composer, so only positive ready evidence can put that turn before the send.
+pub(crate) struct CodexComposer {
+    pub draft: String,
+    pub ready: bool,
+}
+
 impl AgentsService {
     /// Read before reserving. A guarded Codex follow-up must see the same input
     /// row twice; other families still use one live wait check.
@@ -139,7 +146,7 @@ impl AgentsService {
         &self,
         task: &AgentTask,
         session: &str,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<CodexComposer>> {
         let codex = profile::resolve(&self.profiles, &task.profile)
             .is_some_and(|p| p.hooks == profile::Hooks::Codex);
         let Some(patterns) = self
@@ -167,7 +174,10 @@ impl AgentsService {
         }
         if codex {
             let input = codex_input(&tail).ok_or(crate::model::AgentsError::AwaitingInput)?;
-            return Ok(Some(input.to_owned()));
+            return Ok(Some(CodexComposer {
+                draft: input.to_owned(),
+                ready: shows_prompt(&tail),
+            }));
         }
         Ok(None)
     }

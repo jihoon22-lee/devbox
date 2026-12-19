@@ -245,6 +245,9 @@ impl AgentsService {
                     let queued = crate::first_instruction::cancel(&mut current, launch);
                     binding.turn_id = None;
                     binding.turn_started_ms = None;
+                    binding.turn_offset = None;
+                    binding.handled_turns = None;
+                    binding.codex_send = None;
                     if recovery.is_some() {
                         binding.claude_transcript = None;
                     }

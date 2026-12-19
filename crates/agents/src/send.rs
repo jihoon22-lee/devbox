@@ -10,6 +10,7 @@ use crate::{
 };
 use devbox_protocol::{Fail, Internal};
 use devbox_terminal::tmux::PasteDelivery;
+use std::sync::Arc;
 fn after_delivery_failure(id: &str, error: Fail<AgentsError>) -> Fail<AgentsError> {
     // Keep the original diagnostic without logging the instruction body.
     tracing::warn!(agent_id = id, error = ?error, "agent instruction delivery needs verification");
@@ -34,7 +35,7 @@ impl Reservation {
     }
 }
 impl AgentsService {
-    pub async fn send(&self, p: SendToAgent) -> Result<AgentTask> {
+    pub async fn send(self: &Arc<Self>, p: SendToAgent) -> Result<AgentTask> {
         crate::limits::input(&p.text)?;
         // Before the task, its pane or tmux is touched: the app and MCP alike.
         crate::limits::pasted(&p.text)?;
@@ -45,7 +46,7 @@ impl AgentsService {
     /// the text is the task's queued first instruction and `first` is the watcher's pass that
     /// saw the tool ready for it (`first_instruction`): the same checks, and stricter ones.
     pub(crate) async fn send_guarded<'a>(
-        &'a self,
+        self: &'a Arc<Self>,
         p: &SendToAgent,
         first: Option<&crate::watch::Snapshot>,
         guard: tokio::sync::MutexGuard<'a, ()>,
@@ -103,6 +104,7 @@ impl AgentsService {
         // still. Read the pane now, so Enter cannot answer a prompt that is up but not yet
         // reported (Codex's trust prompt rests on "Trust and continue"). Nothing is reserved yet.
         // A first instruction goes in only at the empty prompt box the watcher saw, read again.
+        let mut before_send = None;
         let _guard = if first.is_some() {
             if !self.shows_ready_prompt(&task, session).await? {
                 return Err(AgentsError::AwaitingInput.into());
@@ -136,19 +138,28 @@ impl AgentsService {
                 }
                 .into());
             }
-            if self
+            let observed = self.codex_before_send(&current, &latest).await;
+            let after = self
                 .checked_followup_pane(&current, session)
                 .await?
-                .as_ref()
-                != Some(&before)
-            {
+                .ok_or(AgentsError::AwaitingInput)?;
+            if after.draft != before.draft {
                 return Err(AgentsError::AwaitingInput.into());
             }
+            // Only an idle prompt separates the verified turn from this send. Codex can
+            // accept a follow-up into a working turn and report that very turn once.
+            before_send = Some(if after.ready {
+                observed
+            } else {
+                Default::default()
+            });
             guard
         } else {
             guard
         };
-        let reservation = self.reserve_instruction(p, &task, first.cloned()).await?;
+        let reservation = self
+            .reserve_instruction(p, &task, first.cloned(), before_send)
+            .await?;
         // A first instruction is pasted without Enter, which follows only once the pane shows
         // agy's box starting with it, or with agy's placeholder of it (`enter_first_instruction`).
         let enter = first.is_none();
@@ -204,10 +215,12 @@ impl AgentsService {
         p: &SendToAgent,
         checked: &AgentTask,
         first: Option<crate::watch::Snapshot>,
+        before_send: Option<crate::codex_send::BeforeSend>,
     ) -> Result<Reservation> {
         let id = p.id.clone();
         let text = p.text.clone();
         let terminal = checked.terminal_id.clone();
+        let codex_epoch = before_send.as_ref().map(|_| checked.activity_seq);
         let visible_only = first.is_none() && crate::watch::waiting_history_rows(checked) == 0;
         let instruction = uuid::Uuid::new_v4().simple().to_string();
         let hub = self.hub.clone();
@@ -234,7 +247,9 @@ impl AgentsService {
                     }
                     // A hook can begin a new turn while the idle screen is being read. Its pane
                     // needs the running checks; the narrower preflight cannot authorize a paste.
-                    if visible_only && crate::watch::waiting_history_rows(&task) != 0 {
+                    if codex_epoch.is_some_and(|epoch| epoch != task.activity_seq)
+                        || visible_only && crate::watch::waiting_history_rows(&task) != 0
+                    {
                         return Ok(Err(AgentsError::BadState {
                             state: "changed".into(),
                         }));
@@ -280,13 +295,20 @@ impl AgentsService {
                     }
                     // A resumed launch gets its first instruction: the tool's turn says when it
                     // waits again, not its prompt.
-                    let cleared_marker = match binding.filter(|binding| binding.resumed_session) {
-                        Some(mut binding) => {
-                            binding.resumed_session = false;
-                            store::put_binding(tx, &id, &binding)?;
-                            true
+                    let cleared_marker = if let Some(mut binding) = binding {
+                        let cleared = std::mem::take(&mut binding.resumed_session);
+                        let codex = before_send.is_some();
+                        if let Some(before_send) = before_send {
+                            binding.codex_send = Some(before_send.reserve(instruction.clone()));
                         }
-                        None => false,
+                        // On an old Codex row the idle notice is the only completion evidence.
+                        // Keep it across the send until the rollout identifies the next turn.
+                        if binding.remember_legacy_turn(&before) || cleared || codex {
+                            store::put_binding(tx, &id, &binding)?;
+                        }
+                        cleared
+                    } else {
+                        false
                     };
                     let reservation = Reservation {
                         instruction,
@@ -310,7 +332,7 @@ impl AgentsService {
     /// Records how the reserved instruction went: `delivery`, or none when nothing left devbox.
     /// `entry` is what came of a first instruction pasted without Enter.
     async fn finish_instruction(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         reservation: Reservation,
         delivery: Option<InstructionDelivery>,
@@ -325,38 +347,56 @@ impl AgentsService {
             true => "the task changed during the send",
             false => "an instruction was sent",
         };
-        let _ = self
+        let result = self
             .db
             .write_checked_with_commit(
                 move |tx| {
                     let Some(mut task) = store::get(tx, &id)? else {
                         return Ok(Err(()));
                     };
-                    let binding = store::binding(tx, &id)?;
+                    let mut binding = store::binding(tx, &id)?;
                     let launch = binding.as_ref().and_then(|b| b.launch_id.clone());
                     let previous = task.state;
                     // The tool still waits for its first instruction: nothing left devbox, or
                     // devbox pressed no Enter where the pane showed something else than agy at
                     // rest in its box. The watcher then ends the wait at an empty box, as for any
                     // launch that got none.
-                    let waits = reservation.untouched(&task)
-                        && (delivery.is_none() || entry == Some(Entry::Elsewhere));
+                    let untouched = reservation.untouched(&task);
+                    let waits =
+                        untouched && (delivery.is_none() || entry == Some(Entry::Elsewhere));
                     if !finish_row(&mut task, &reservation, &launch, delivery, entry) {
                         return Ok(Err(()));
+                    }
+                    let codex = binding.as_mut().and_then(|b| {
+                        b.settle_codex_send(
+                            &mut task,
+                            &reservation.instruction,
+                            delivery,
+                            untouched,
+                        )
+                    });
+                    if codex.is_some()
+                        && let Some(binding) = &binding
+                    {
+                        store::put_binding(tx, &id, binding)?;
                     }
                     if let Some(binding) = restore_marker(&reservation, waits, binding) {
                         store::put_binding(tx, &id, &binding)?;
                     }
                     store::put(tx, &task)?;
-                    Ok(Ok((task, previous)))
+                    let announce = codex.unwrap_or(task.state != previous);
+                    Ok(Ok((task, announce, codex == Some(true))))
                 },
-                move |(task, previous), rev| {
+                move |(task, announce, _), rev| {
                     first_instruction::log_cancelled(queued, task, why);
-                    changed(&hub, task, rev, task.state != *previous)
+                    changed(&hub, task, rev, *announce)
                 },
             )
             .await
             .internal("finish agent instruction")?;
+        if let Ok(((task, _, true), _)) = result {
+            self.refresh_tokens(&task.id);
+        }
         Ok(())
     }
 }

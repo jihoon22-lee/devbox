@@ -471,6 +471,10 @@ fn claude_session_start_while_waiting_keeps_waiting() {
 const FAKE_TMUX: &str = r#"#!/bin/sh
 live=$DEVBOX_RESUME_READY_LIVE
 printf '%s\n' "$5" >> "$live.calls"
+if [ -f "$live.pause-$5" ]; then
+  : > "$live.paused-$5"
+  while [ -f "$live.pause-$5" ]; do sleep 0.01; done
+fi
 if [ -f "$live.fail" ] && [ "$(cat "$live.fail")" = "$5" ]; then
   if [ "$5" = load-buffer ]; then cat > /dev/null; fi
   exit 1
@@ -568,3 +572,6 @@ mod conversation;
 
 #[path = "send_codex_redraw_tests.rs"]
 mod codex_redraw;
+
+#[path = "send_codex_order_tests.rs"]
+mod codex_order;

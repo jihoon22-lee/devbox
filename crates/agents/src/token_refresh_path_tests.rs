@@ -164,3 +164,25 @@ async fn a_panicking_refresh_does_not_block_later_refreshes() {
     let usage = f.svc.usage("a").await.expect("usage");
     assert_eq!(listed.tokens, usage.tokens);
 }
+
+#[tokio::test]
+async fn codex_no_poll_turn_refreshes_tokens_once_despite_replays() {
+    let f = Fixture::new("codex", None).await;
+    f.rollout();
+    f.codex_done("one", "done").await;
+    f.settled().await;
+    let mut total = Tokens {
+        input: 2000,
+        ..Default::default()
+    };
+    f.next_turn("two", "2026-10-13T00:00:04Z", &total);
+    f.codex_done("two", "done").await;
+    f.settled().await;
+    let stored = f.listed().await;
+    assert_eq!(stored.tokens.as_ref(), Some(&total));
+    total.input = 3000;
+    f.next_turn("two", "2026-10-13T00:00:05Z", &total);
+    f.codex_done("two", "replay").await;
+    f.settled().await;
+    assert_eq!(f.listed().await, stored);
+}
