@@ -352,11 +352,9 @@ async fn rebase_conflicts_are_owned_and_abort_restores_the_agent_branch() {
     );
 }
 
-/// The work folder was clean at the closed head before the teardown, so what the teardown left
-/// there is cleanup's own: it is undone and the folder and branch go (Ruling 61). The closed
-/// result stays.
+/// The merge is final, even if cleanup has to preserve a file written during teardown.
 #[tokio::test]
-async fn automatic_cleanup_undoes_what_the_teardown_left_and_keeps_closed_result() {
+async fn automatic_cleanup_keeps_teardown_changes_and_the_closed_result() {
     let mut d = fixture(true);
     let repo = d.git_repo("projects/retain");
     let ran = d.home.path().join("teardown-ran");
@@ -392,18 +390,25 @@ async fn automatic_cleanup_undoes_what_the_teardown_left_and_keeps_closed_result
     .await;
     assert_eq!(closed["closedHow"], "merged");
     assert_eq!(closed["closedCommits"], 1);
-    assert!(closed["cleanupError"].is_null(), "{closed}");
+    let error: Value = serde_json::from_str(closed["cleanupError"].as_str().expect("cleanup note"))
+        .expect("error JSON");
+    assert_eq!(error["code"], "agents.worktree_dirty");
+    assert_eq!(error["detail"]["files"], json!(["teardown.log"]));
     assert!(ran.exists(), "the teardown ran");
-    assert!(!std::path::Path::new(idle["worktreePath"].as_str().expect("owned fixture")).exists());
-    let branches = d
-        .environment("git")
-        .args(["-C", &repo, "branch", "--list", "agent/*"])
-        .stdout(std::process::Stdio::piped())
-        .output()
-        .expect("owned fixture");
+    let wt = std::path::Path::new(idle["worktreePath"].as_str().expect("owned fixture"));
     assert_eq!(
-        String::from_utf8(branches.stdout).expect("owned fixture"),
-        ""
+        std::fs::read(wt.join("teardown.log")).expect("kept file"),
+        b"x"
+    );
+    let branch = idle["branch"].as_str().expect("owned branch");
+    d.git(
+        wt,
+        &[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
     );
 }
 

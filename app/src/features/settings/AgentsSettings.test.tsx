@@ -170,6 +170,7 @@ test("branch-only cleanup skips command approval and confirms the refreshed sele
   expect(wire.requests("projects.trust_preview")).toHaveLength(0);
   await act(async () => wire.reply("agents.cleanup_candidates", { worktrees: [], branches: ["devbox/closed"] }));
   const dialog = await screen.findByRole("dialog", { name: "선택 항목 정리" });
+  expect(dialog).not.toHaveTextContent("Git이 무시하는 파일");
   await userEvent.click(within(dialog).getByRole("button", { name: "정리" }));
   await waitFor(() => expect(wire.requests("agents.cleanup")).toHaveLength(1));
   expect(wire.request("agents.cleanup").params).toEqual({

@@ -26,7 +26,7 @@ type Snapshot = { intent: Intent; changes?: Changes; check?: Check };
  * know that setting, so the sentence names the condition. Both confirmations end with it.
  */
 const closesTask = (body: string) =>
-  `${body}\n확인하면 먼저 이 에이전트 도구를 멈춥니다. 성공하면 작업을 닫고, 자동 정리가 켜져 있으면 작업 폴더와 로컬 브랜치도 지웁니다. 닫힌 작업에는 이어서 지시할 수 없습니다.`;
+  `${body}\n확인하면 먼저 에이전트 도구를 멈춥니다. 성공하면 작업을 닫고, 자동 정리가 켜져 있으면 로컬 브랜치와 작업 폴더(Git이 무시하는 파일 포함)를 지웁니다. 필요한 파일은 미리 폴더 밖에 보관하세요. 닫힌 작업에는 이어서 지시할 수 없습니다.`;
 const mergeMethod: Record<MergeKind, string> = {
   merge: "커밋 기록 유지",
   squash: "커밋 하나로 합치기",
@@ -64,7 +64,7 @@ export function useReviewAction(task: AgentTask, onConflict: (files: string[]) =
     // once the command is fixed, the discard is what to try again.
     const message =
       kind === "discard" && error.code === "agents.teardown_failed"
-        ? teardownFailed(error.detail, "다시 폐기하세요.")
+        ? teardownFailed(error.detail, "discard")
         : messageFor(error.code, error.detail);
     return `${message.title} ${message.action ?? ""}${error.diagnosticId ? ` · 진단 ${error.diagnosticId}` : ""}`;
   };

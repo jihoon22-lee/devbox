@@ -135,17 +135,8 @@ impl AgentsService {
             return Err(AgentsError::UnsafeWorktree.into());
         }
         // Do not stop a second time; only optional teardown and Git removal remain.
-        let undo = self.undoable(&task, &wt, snapshot).await;
-        if let Err(failure) = self.teardown_commands(&task, snapshot).await {
-            if undo {
-                self.undo_failed_teardown(&task, repo, &wt, &branch).await;
-            }
-            return Err(failure);
-        }
+        self.cleanup_teardown(&task, &wt, snapshot).await?;
         self.owned_worktree(&task).await?;
-        if undo {
-            self.pins_held(&task, repo, &wt, &branch).await?;
-        }
         if task.closed_head_oid.as_deref()
             != Some(
                 devbox_git::run::resolve(&wt, "HEAD")
@@ -164,12 +155,7 @@ impl AgentsService {
         {
             return Err(AgentsError::UnsafeWorktree.into());
         }
-        self.refuse_submodules(&wt, undo).await?;
-        // Automatic cleanup never removes changes it cannot account for, even after a successful
-        // merge/PR: only what changed during cleanup in a folder that was clean before is undone.
-        if undo {
-            self.undo_teardown(&task, &wt).await?;
-        }
+        self.verify_cleanup_folder(&wt).await?;
         devbox_git::mutate::worktree_remove(repo, &wt, false)
             .await
             .map_err(git_failure)?;

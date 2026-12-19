@@ -219,7 +219,42 @@ class FixR2ClRows(unittest.TestCase):
             self.assertTrue(result['beforeRetry']['retained'])
         self.assertEqual({t['state'] for t in daemon.tasks.values()}, {'closed'})
         self.assertNotIn('exit 3', (root / 'P-CL' / '.devbox' / 'devbox.toml').read_text())  # left passing for CL2 and the cleanup
-        self.assertEqual(daemon.registered, set())
+        self.assertEqual(daemon.registered, {tree(500)})
+        self.assertEqual((Path(tree(500)) / 's7-teardown.txt').read_bytes(), b's7\n')
+        self.assertIn(daemon.tasks['a1']['branch'], daemon.branches)
+        self.assertEqual(json.loads(row['a']['cleanupError'])['code'], 'agents.worktree_dirty')
+        self.assertNotIn(tree(500), row['c']['candidates']['worktrees'])
+        self.assertNotIn(daemon.tasks['a1']['branch'], row['c']['candidates']['branches'])
+
+    def test_cl1_detects_discarded_or_modified_automatic_cleanup_output(self):
+        original = FakeClose.agents_merge
+
+        def corrupt(daemon, params):
+            response = original(daemon, params)
+            if params['id'] == 'a1':
+                output = Path(response['worktreePath']) / 's7-teardown.txt'
+                if output.is_file():
+                    output.write_text('other data')
+            return response
+
+        with patch.object(FakeClose, 'agents_merge', corrupt):
+            _, row, _ = self.run_rows('cl1')
+        self.assertEqual(row['status'], 'FAIL')
+        self.assertFalse(row['parts']['a'])
+
+    def test_cl1_rejects_a_folder_without_its_worktree_registration(self):
+        merge = FakeClose.agents_merge
+
+        def unregister(daemon, params):
+            task = merge(daemon, params)
+            if params['id'] == 'a1':
+                daemon.registered.discard(task['worktreePath'])
+            return task
+
+        with patch.object(FakeClose, 'agents_merge', unregister):
+            _, row, _ = self.run_rows('cl1')
+        self.assertEqual(row['status'], 'FAIL')
+        self.assertFalse(row['parts']['a'])
 
     def test_cl1_does_not_confirm_unexpected_teardown_output(self):
         original = FakeClose.teardown
@@ -295,6 +330,8 @@ class FixR2ClRows(unittest.TestCase):
         self.assertEqual(row['candidates']['submodules'], [folder])
         self.assertEqual(row['cleanup']['code'], 'agents.worktree_has_submodules')
         self.assertIn("git worktree remove --force '%s'" % folder, row['cleanup']['appMessage'])
+        self.assertIn('Git이 무시하는 파일도 함께 삭제됩니다.', row['cleanup']['appMessage'])
+        self.assertIn('필요한 파일은 미리 작업 폴더 밖에 보관하세요.', row['cleanup']['appMessage'])
         self.assertEqual(row['shell'], {'before': {'folderExists': True, 'listed': True}, 'typed': True, 'echoed': True, 'listedAfter': False,
                                         'folderExists': False})
         self.assertEqual((row['status'], row['parts']), ('NOT_RUN', {'a': True, 'b': True, 'c': True}))

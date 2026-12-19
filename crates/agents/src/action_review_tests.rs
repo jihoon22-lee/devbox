@@ -22,6 +22,8 @@ mod manual_cleanup_tests;
 mod merge_retry_tests;
 #[path = "squash_cleanup_tests.rs"]
 mod squash_cleanup_tests;
+#[path = "teardown_edit_tests.rs"]
+mod teardown_edit_tests;
 #[path = "teardown_harness.rs"]
 mod teardown_harness;
 #[path = "teardown_submodule_tests.rs"]

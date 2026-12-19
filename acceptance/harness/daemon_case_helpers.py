@@ -66,10 +66,11 @@ def error_code_of(error):
     return (error or {}).get('code') if isinstance(error, dict) else None
 
 
-# The app's rendering of agents.worktree_has_submodules (app/src/rpc/agentMessages.ts:99-101, with shellQuote from
+# The app's rendering of agents.worktree_has_submodules (app/src/rpc/agentMessages.ts, with shellQuote from
 # app/src/rpc/messageDetail.ts:14), as Settings -> Agents shows it: the title, then the action naming the folder.
 SUBMODULE_TITLE = '하위 모듈이 있는 작업 폴더는 devbox가 지우지 않습니다.'
-SUBMODULE_ACTION = '하위 모듈의 변경은 커밋하고 커밋은 push한 뒤 프로젝트 폴더의 터미널에서 git worktree remove --force {path}로 직접 지우세요.'
+SUBMODULE_ACTION = ('작업 폴더를 지우면 Git이 무시하는 파일도 함께 삭제됩니다. 필요한 파일은 미리 작업 폴더 밖에 보관하세요. '
+                    '하위 모듈의 변경은 커밋하고 커밋은 push한 뒤 프로젝트 폴더의 터미널에서 git worktree remove --force {path}로 직접 지우세요.')
 
 
 def submodule_message(path):

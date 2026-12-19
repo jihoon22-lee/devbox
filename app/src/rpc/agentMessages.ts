@@ -23,6 +23,8 @@ export const submoduleUnknownDiscardMessage = {
   action: "작업 폴더와 Git 상태를 확인한 뒤 다시 시도하세요.",
 };
 type Domain = "agents" | "projects" | "terminal";
+export const WORKTREE_DELETE_WARNING =
+  "작업 폴더를 지우면 Git이 무시하는 파일도 함께 삭제됩니다. 필요한 파일은 미리 작업 폴더 밖에 보관하세요.";
 /**
  * What a closed task's cleanup notice says to do (see `cleanupMessages.ts`). The code's own action
  * was written for the merge or PR that failed, and the closed task has nothing to retry. What
@@ -31,6 +33,7 @@ type Domain = "agents" | "projects" | "terminal";
  * good.
  */
 export const CLEANUP_LIST = "설정 → 에이전트 → 정리 후보";
+export const SAVE_WORKTREE_CHANGES = "필요한 변경을 작업 폴더 밖에 보관하세요.";
 export const CLEANUP_ACTION = `${CLEANUP_LIST}에서 남은 항목을 확인하세요.`;
 /** For a closed task's cleanup error that carries no code this table knows. */
 export const CLEANUP_UNKNOWN: Message = { title: "원인을 확인하지 못했습니다.", action: CLEANUP_ACTION };
@@ -38,12 +41,14 @@ export const CLEANUP_UNKNOWN: Message = { title: "원인을 확인하지 못했�
  * `agents.teardown_failed`: the daemon names the command by its 1-based place in the list, never by
  * its text, and ran it in the work folder, so a command with relative paths acts the same there.
  * Without an exit code it was killed, or stopped at the daemon's limit (`COMMAND_TIMEOUT` in
- * crates/agents/src/action_cleanup.rs, pinned to this copy by a test there). `next` is what to do
- * once the command is fixed, which depends on what failed: a closed task's cleanup or a discard.
+ * crates/agents/src/action_cleanup.rs, pinned to this copy by a test there). Only closed tasks
+ * can reappear in the cleanup list, once the work folder is clean at the original head.
  */
-export function teardownFailed(detail: unknown, next: string): Message {
+export function teardownFailed(detail: unknown, where: "notice" | "list" | "discard"): Message {
   const index = field(detail, "index");
   const code = field(detail, "exit_code");
+  const command = `.devbox/devbox.toml의 [agent] teardown ${typeof index === "number" ? `${index}번째 ` : ""}명령`;
+  const list = where === "list" ? "정리 후보" : CLEANUP_LIST;
   return {
     title:
       typeof code === "number"
@@ -51,7 +56,10 @@ export function teardownFailed(detail: unknown, next: string): Message {
         : code === null
           ? "정리 명령이 60초 제한 시간을 넘겨 중단됐거나 강제로 종료됐습니다."
           : "정리 명령이 실패했습니다.",
-    action: `.devbox/devbox.toml의 [agent] teardown ${typeof index === "number" ? `${index}번째 ` : ""}명령을 작업 폴더에서 직접 실행해 원인을 고친 뒤 ${next}`,
+    action:
+      where === "discard"
+        ? `${command}을 작업 폴더에서 직접 실행해 원인을 고친 뒤 다시 폐기하세요.`
+        : `${SAVE_WORKTREE_CHANGES} 프로젝트 설정 파일 ${command}을 고치세요. 폴더를 작업 종료 시점의 상태로 맞춰야 ${list}에 다시 표시됩니다.`,
   };
 }
 /** Messages for agent tasks, projects and terminals. */
@@ -103,7 +111,7 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     action: "널 문자를 제거해 주세요.",
   },
   // A closed task's cleanup, by default; the cleanup list and a discard say their own next step.
-  "agents.teardown_failed": (d) => teardownFailed(d, `${CLEANUP_LIST}에서 다시 정리하세요.`),
+  "agents.teardown_failed": (d) => teardownFailed(d, "notice"),
   // Git removes such a folder only with force, which devbox never uses, and the force takes the
   // submodules' uncommitted changes and unpushed commits with it, so the copy says to commit and
   // push first. The command names the folder from the detail and runs in the project folder: run
@@ -111,7 +119,7 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   // leave it registered, and its branch would never be listed again.
   "agents.worktree_has_submodules": (d) => ({
     title: "하위 모듈이 있는 작업 폴더는 devbox가 지우지 않습니다.",
-    action: `하위 모듈의 변경은 커밋하고 커밋은 push한 뒤 프로젝트 폴더의 터미널에서 git worktree remove --force ${path(d) ? shellQuote(path(d)) : "<폴더>"}로 직접 지우세요.`,
+    action: `${WORKTREE_DELETE_WARNING} 하위 모듈의 변경은 커밋하고 커밋은 push한 뒤 프로젝트 폴더의 터미널에서 git worktree remove --force ${path(d) ? shellQuote(path(d)) : "<폴더>"}로 직접 지우세요.`,
   }),
   "agents.delivery_unknown": {
     title: "지시 전달 결과를 확인할 수 없습니다.",

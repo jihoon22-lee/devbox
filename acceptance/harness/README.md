@@ -163,8 +163,9 @@ only after an independent review of these files.
   CLI `--version`.
 - **CL1 and CL3 on the product's designed close paths (Ruling 84).**
   - CL1 (a): a task with one commit, `agents.review` and the squash merge; the automatic cleanup runs the passing
-    teardown. (c): the same with the failing teardown leaves `cleanupError` `agents.teardown_failed` and a cleanup
-    candidate. (b): with the passing teardown committed again, the cleanup preview and `agents.cleanup` of exactly
+    teardown. Its output, worktree and branch must survive with `agents.worktree_dirty` after the task closes.
+    (c): a failing teardown that writes nothing leaves `cleanupError` `agents.teardown_failed` and a cleanup
+    candidate. (b): with a passing teardown that writes nothing, the cleanup preview and `agents.cleanup` of exactly
     (c)'s candidates. (d): a passing teardown writes `s7-teardown.txt`. The first discard must return
     `agents.state_changed` and leave the task in review with its branch and worktree. Only after checking that
     output, a fresh preview and a new discard check may the harness confirm again and verify removal.

@@ -393,19 +393,8 @@ impl AgentsService {
             // Stop only the closed task's resources before removing its working directory.
             let (project, path, branch) = self.owned_worktree(&task).await?;
             self.quiesce(&task).await?;
-            let undo = self.undoable(&task, &path, &snapshot).await;
-            if let Err(failure) = self.teardown_commands(&task, &snapshot).await {
-                if undo {
-                    self.undo_failed_teardown(&task, Path::new(&project.path), &path, &branch)
-                        .await;
-                }
-                return Err(failure);
-            }
+            self.cleanup_teardown(&task, &path, &snapshot).await?;
             self.owned_worktree(&task).await?;
-            if undo {
-                self.pins_held(&task, Path::new(&project.path), &path, &branch)
-                    .await?;
-            }
             let current = self.get(&task.id).await?;
             if current.state != AgentState::Closed {
                 return Err(AgentsError::StateChanged {
@@ -449,7 +438,7 @@ impl AgentsService {
             {
                 return Err(AgentsError::UnsafeWorktree.into());
             }
-            if let Err(error) = self.refuse_submodules(&path, undo).await {
+            if let Err(error) = self.verify_cleanup_folder(&path).await {
                 // The folder stays until the user removes it: the task's notice says how.
                 if matches!(
                     error,
@@ -458,9 +447,6 @@ impl AgentsService {
                     self.record_cleanup_error(&task.id, &error).await;
                 }
                 return Err(error);
-            }
-            if undo {
-                self.undo_teardown(&task, &path).await?;
             }
             devbox_git::mutate::worktree_remove(Path::new(&project.path), &path, false)
                 .await

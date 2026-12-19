@@ -78,24 +78,24 @@ test("a leftover hooks folder beside the work folder is named, with what to do a
   });
 });
 
-test("a failed teardown names which command of [agent] teardown to run in the work folder, and how it ended", () => {
+test("a failed teardown identifies the command to fix and how to get the folder listed again", () => {
   // The index is 1-based, as the daemon sends it. The command's text is not in the error.
   expect(messageFor("agents.teardown_failed", { index: 2, exit_code: 3 })).toEqual({
     title: "정리 명령이 실패했습니다(종료 코드 3).",
     action:
-      ".devbox/devbox.toml의 [agent] teardown 2번째 명령을 작업 폴더에서 직접 실행해 원인을 고친 뒤 설정 → 에이전트 → 정리 후보에서 다시 정리하세요.",
+      "필요한 변경을 작업 폴더 밖에 보관하세요. 프로젝트 설정 파일 .devbox/devbox.toml의 [agent] teardown 2번째 명령을 고치세요. 폴더를 작업 종료 시점의 상태로 맞춰야 설정 → 에이전트 → 정리 후보에 다시 표시됩니다.",
   });
   // No exit code: devbox stopped it at its 60-second limit, or it was killed.
   expect(messageFor("agents.teardown_failed", { index: 1, exit_code: null })).toEqual({
     title: "정리 명령이 60초 제한 시간을 넘겨 중단됐거나 강제로 종료됐습니다.",
     action:
-      ".devbox/devbox.toml의 [agent] teardown 1번째 명령을 작업 폴더에서 직접 실행해 원인을 고친 뒤 설정 → 에이전트 → 정리 후보에서 다시 정리하세요.",
+      "필요한 변경을 작업 폴더 밖에 보관하세요. 프로젝트 설정 파일 .devbox/devbox.toml의 [agent] teardown 1번째 명령을 고치세요. 폴더를 작업 종료 시점의 상태로 맞춰야 설정 → 에이전트 → 정리 후보에 다시 표시됩니다.",
   });
   // Without a usable detail the sentences say neither the number nor how it ended.
   expect(messageFor("agents.teardown_failed")).toEqual({
     title: "정리 명령이 실패했습니다.",
     action:
-      ".devbox/devbox.toml의 [agent] teardown 명령을 작업 폴더에서 직접 실행해 원인을 고친 뒤 설정 → 에이전트 → 정리 후보에서 다시 정리하세요.",
+      "필요한 변경을 작업 폴더 밖에 보관하세요. 프로젝트 설정 파일 .devbox/devbox.toml의 [agent] teardown 명령을 고치세요. 폴더를 작업 종료 시점의 상태로 맞춰야 설정 → 에이전트 → 정리 후보에 다시 표시됩니다.",
   });
 });
 
@@ -103,7 +103,7 @@ test("a work folder with submodules says devbox keeps it and gives the command t
   expect(messageFor("agents.worktree_has_submodules", { path: "/home/me/app/.devbox/worktrees/fix" })).toEqual({
     title: "하위 모듈이 있는 작업 폴더는 devbox가 지우지 않습니다.",
     action:
-      "하위 모듈의 변경은 커밋하고 커밋은 push한 뒤 프로젝트 폴더의 터미널에서 git worktree remove --force '/home/me/app/.devbox/worktrees/fix'로 직접 지우세요.",
+      "작업 폴더를 지우면 Git이 무시하는 파일도 함께 삭제됩니다. 필요한 파일은 미리 작업 폴더 밖에 보관하세요. 하위 모듈의 변경은 커밋하고 커밋은 push한 뒤 프로젝트 폴더의 터미널에서 git worktree remove --force '/home/me/app/.devbox/worktrees/fix'로 직접 지우세요.",
   });
   // A space or a quote in the path stays inside the one word the shell reads.
   const quoted = messageFor("agents.worktree_has_submodules", { path: "/home/me/my app/it's" }).action;
