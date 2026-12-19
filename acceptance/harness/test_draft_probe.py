@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -101,6 +102,95 @@ class DraftProbe(unittest.TestCase):
             self.assertEqual(self.probe(), ('DRAFT', 'FAIL'))
             self.assertNotIn('private', self.saved.read_text() + str(self.session.case_result.call_args))
 
+    def test_only_fixed_failure_codes_at_the_first_incomplete_check_are_saved(self):
+        for count, step, reason in [(0, 'pages', 'noPages'), (0, 'pages', 'singlePage'), (0, 'pages', 'extraPages'),
+                                    (0, 'pages', 'mainSearch'), (0, 'pages', 'captureSearch'), (0, 'pages', 'origin'),
+                                    (0, 'start', 'activation'), (0, 'empty', 'field'),
+                                    (1, 'first', 'storage'), (2, 'reconfirmed', 'prompt'), (6, 'notePages', 'noteRoute'),
+                                    (6, 'noteReady', 'timeout'), (8, 'shortcut', 'editor'), (10, 'noteStayed', 'listener')]:
+            with self.subTest(step=step):
+                checks = {name: index < count for index, name in enumerate(CHECKS)}
+                row = dict(self.reply(), checks=checks, failure={'step': step, 'reason': reason})
+                self.session.native.return_value = row
+                self.assertEqual(self.probe(), ('DRAFT', 'FAIL'))
+                self.assertEqual(json.loads(self.saved.read_text()), row)
+
+    def test_rejects_forged_or_inconsistent_failure_details(self):
+        failure = {'step': 'start', 'reason': 'activation'}
+        stopped = dict(self.reply(), checks=dict.fromkeys(CHECKS, False), failure=failure)
+        for row in [dict(self.reply(), failure=failure), dict(stopped, failure=None),
+                    dict(stopped, checks=dict(stopped['checks'], prompt=True)),
+                    *[dict(stopped, failure=dict(failure, **change)) for change in (
+                        {'step': 'private'}, {'step': 'noteReady'}, {'reason': 'private'}, {'reason': 'activation\n'},
+                        {'reason': ['activation']}, {'step': {}}, {'reason': True}, {'details': 'private'})]]:
+            self.session.native.return_value = row
+            self.assertEqual(self.probe(), ('DRAFT', 'FAIL'))
+            self.assertEqual(json.loads(self.saved.read_text()), {'invalidEvidence': True})
+            self.assertNotIn('private', str(self.session.case_result.call_args))
+
+    def test_synthetic_webviews_classify_guards_without_forwarding_errors_or_input(self):
+        source = (evidence.BASE / 'native-cdp.ps1').read_text(encoding='ascii')
+        script = source.split("$draftScript=@'\n", 1)[1].split("\n'@", 1)[0]
+        # Feed the same expression to Node with fake storage, DOM and Tauri. No browser or debug connection.
+        program = 'const probe=' + script + ';\n' + r'''
+import assert from "node:assert/strict";
+const origin="https://tauri.localhost";
+const capture="popout-capture-main";
+const fixture=async(step,expected,setup=()=>{})=>{
+  const label=["empty","first"].includes(step)?capture:"main";
+  const draft={lease:5,revision:0,hasDraft:false};
+  const field={isConnected:true,value:""};
+  const responses={"plugin:app|identifier":"io.github.jihoon22lee.devbox.accept",
+    "plugin:window|is_visible":label==="main",capture_has_draft:draft};
+  const events={};
+  let elapsed=0;
+  const t={metadata:{currentWindow:{label},currentWebview:{label}},invoke:async name=>{
+    assert.ok(Object.hasOwn(responses,name));
+    return responses[name];
+  }};
+  const env={window:globalThis,top:globalThis,__TAURI_INTERNALS__:t,__s7Draft:undefined,
+    location:{origin,href:origin+(label==="main"?"/agents?view=list":"/popout/capture")},
+    navigator:{userActivation:{hasBeenActive:false}},performance:{now:()=>elapsed},
+    setTimeout:resolve=>{elapsed+=100;resolve()},addEventListener:(name,fn)=>{events[name]=fn},
+    localStorage:{getItem:()=>null,setItem:()=>{}},sessionStorage:{getItem:()=>null},
+    document:{querySelector:()=>field,querySelectorAll:q=>q.includes("textarea")?[field]:[]}};
+  for(const [key,value] of Object.entries(env))Object.defineProperty(globalThis,key,{value,configurable:true,writable:true});
+  setup({draft,field,responses,t});
+  assert.equal(await probe(step,origin),expected);
+  if(step==="empty"&&expected==="checked"){
+    events.keydown({isTrusted:true});
+    assert.equal(await probe("first",origin),"interrupted");
+    assert.equal(field.value,"");
+  }
+};
+await fixture("start","checked");
+await fixture("empty","checked");
+await fixture("start","activation",()=>{navigator.userActivation.hasBeenActive=true});
+await fixture("start","origin",()=>{location.origin="private"});
+await fixture("start","route",()=>{location.href+="&private"});
+await fixture("start","windowLabel",({t})=>{t.metadata.currentWindow.label="private"});
+await fixture("start","webviewLabel",({t})=>{t.metadata.currentWebview.label="private"});
+await fixture("start","identifier",({responses})=>{responses["plugin:app|identifier"]="private"});
+await fixture("empty","visibility",({responses})=>{responses["plugin:window|is_visible"]=true});
+await fixture("start","dialog",()=>{document.querySelectorAll=()=>[{}]});
+await fixture("start","lease",({draft})=>{draft.lease=0});
+await fixture("start","revision",({draft})=>{draft.revision=1});
+await fixture("start","draftFlag",({draft})=>{draft.hasDraft=true});
+await fixture("empty","timeout",()=>{document.querySelector=()=>null});
+await fixture("empty","field",({field})=>{field.disabled=true});
+await fixture("empty","field",({field})=>{field.value="private"});
+await fixture("empty","storage",()=>{sessionStorage.getItem=()=>"private"});
+await fixture("empty","storage",()=>{sessionStorage.getItem=()=>{throw Error("private")}});
+await fixture("start","interrupted",()=>{localStorage.getItem=()=>"private"});
+await fixture("start","identifier",({t})=>{t.invoke=async()=>{throw Error("private")}});
+await fixture("reconfirmed","prompt",({draft})=>{
+  Object.assign(draft,{revision:2,hasDraft:true});
+  window.__s7Draft={lease:5,revision:1,original:{discard:{}}};
+});
+'''
+        result = subprocess.run(['node', '--input-type=module'], input=program, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, 'Synthetic guard or failure classification mismatch')
+
     def test_update_launch_wrong_scope_never_reach_cdp(self):
         for change in ({'cdpPort': 0}, {'updateFixture': 'foreign'}):
             self.launch.write_text(json.dumps(dict(self.record, **change)))
@@ -172,6 +262,21 @@ class DraftProbe(unittest.TestCase):
             self.assertNotIn(forbidden, source)
         self.assertEqual(source.count('.click()'), 2)  # previous confirmation once, then cancel
         self.assertEqual(source.count('new KeyboardEvent('), 1)
+
+    def test_native_diagnostic_codes_are_closed_and_include_transport_and_targets(self):
+        import draft_probe
+        source = (evidence.BASE / 'native-cdp.ps1').read_text(encoding='ascii')
+        native = set(re.findall(r"\$failure\.reason='(\w+)'", source))
+        self.assertTrue({'listener', 'pages', 'noPages', 'singlePage', 'extraPages', 'mainRoute', 'captureRoute',
+                         'mainSearch', 'captureSearch', 'origin', 'targetIdentity', 'socketAddress',
+                         'socketConnect', 'socketSend', 'socketReply', 'protocol', 'evaluation', 'invalidReply'} <= native)
+        reasons = source.partition('$pageReasons=@(')[2].partition(')')[0]
+        page = set(re.findall(r"'(\w+)'", reasons))
+        self.assertEqual(native | page, draft_probe.REASONS)
+        self.assertIn('[string]::Equals($answer,$code,[StringComparison]::Ordinal)', source)
+        draft = source.partition('$draftScript=@')[2].partition('\n$pages=@(Read-Pages)')[0]
+        for unsafe in ('$_.Exception', '$reply.', '$failure.reason=$answer', 'Write-', 'Out-File'):
+            self.assertNotIn(unsafe, draft)
 
     def test_only_reviewed_pages_receive_each_step(self):
         source = (evidence.BASE / 'native-cdp.ps1').read_text(encoding='ascii')

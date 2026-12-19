@@ -5,7 +5,39 @@ from common import dump, require_lock
 from evidence import DRAFT_CASES
 from update_fixture import debug_port
 
-CHECKS = ('empty', 'prompt', 'reconfirmed', 'preserved', 'cancelled', 'cleared', 'noteOpened', 'mainAgents', 'shortcut', 'mainTools', 'noteStayed')
+# Each check becomes true only after all its fixed steps have finished.
+STEPS = {
+    'empty': ('pages', 'start', 'empty'), 'prompt': ('first', 'prompt'), 'reconfirmed': ('replace', 'reconfirmed'),
+    'preserved': ('preserved',), 'cancelled': ('cancelled',), 'cleared': ('clear', 'cleared'),
+    'noteOpened': ('noteOpened', 'notePages', 'noteReady'), 'mainAgents': ('mainAgents',),
+    'shortcut': ('shortcut',), 'mainTools': ('mainTools',), 'noteStayed': ('noteStayed',),
+}
+REASONS = {
+    'listener', 'pages', 'pageCount', 'noPages', 'singlePage', 'extraPages', 'mainRoute', 'captureRoute',
+    'mainSearch', 'captureSearch', 'noteRoute', 'targetIdentity', 'socketAddress',
+    'socketConnect', 'socketSend', 'socketReply', 'protocol', 'evaluation', 'invalidReply',
+    'window', 'origin', 'windowLabel', 'webviewLabel', 'activation', 'interrupted', 'route', 'identifier', 'visibility',
+    'state', 'dialog',
+    'field', 'storage', 'timeout', 'captureRead', 'lease', 'revision', 'draftFlag', 'prompt', 'editor', 'shortcut',
+    'note', 'script',
+}
+
+
+def valid_evidence(row, pid, port):
+    if (not isinstance(row, dict) or type(row.get('appPid')) is not int or row['appPid'] != pid
+            or type(row.get('port')) is not int or row['port'] != port):
+        return False
+    checks = row.get('checks')
+    if not isinstance(checks, dict) or checks.keys() != STEPS.keys() or not all(type(flag) is bool for flag in checks.values()):
+        return False
+    fields = {'appPid', 'port', 'checks'}
+    if all(checks.values()):
+        return set(row) == fields
+    failure = row.get('failure')
+    first = next(name for name in STEPS if not checks[name])
+    return (set(row) == fields | {'failure'} and isinstance(failure, dict) and set(failure) == {'step', 'reason'}
+            and failure['step'] in STEPS[first] and isinstance(failure['reason'], str) and failure['reason'] in REASONS
+            and sum(checks.values()) == list(STEPS).index(first))
 
 
 def run(session):
@@ -28,10 +60,7 @@ def run(session):
         # Never propagate arbitrary CDP or PowerShell error text to the evidence writer.
         raise RuntimeError('Draft probe transport failed') from None
     # Copy only the exact evidence schema. A missing field or an unexpected value cannot pass.
-    valid = (isinstance(row, dict) and set(row) == {'appPid', 'port', 'checks'}
-             and type(row['appPid']) is int and row['appPid'] == pid and type(row['port']) is int and row['port'] == port
-             and isinstance(row['checks'], dict) and set(row['checks']) == set(CHECKS)
-             and all(type(flag) is bool for flag in row['checks'].values()))
+    valid = valid_evidence(row, pid, port)
     result = row if valid else {'invalidEvidence': True}
     name = 'cases/DRAFT.json'
     dump(session.evidence / name, result)

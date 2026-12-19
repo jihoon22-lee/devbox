@@ -55,7 +55,10 @@ window. It focuses the note editor and dispatches a synthetic Ctrl+6 to that edi
 Main must move from `/agents` to `/tools` while the same note editor stays open. A failed guard stops further input.
 If a WebView detects trusted input, it sets a stop flag in the fresh accept profile shared by these windows.
 
-`cases/DRAFT.json` contains the owned PID, port and boolean checks. Invalid evidence fails. Ordinary teardown
+`cases/DRAFT.json` contains the owned PID, port and boolean checks. On a failed check, `failure.step` identifies
+the first unfinished step and `failure.reason` gives a fixed code. The driver rejects unknown codes, extra fields
+and checks that completed out of order. The probe never records page addresses, titles, contents or error text.
+The synthetic WebView tests run the embedded JavaScript in Node without connecting to a browser. Ordinary teardown
 closes the owned app, verifies port closure and removes the fixture. DRAFT does not submit a capture, approve
 the replacement draft, install an update or test physical keyboard handling.
 
@@ -311,7 +314,7 @@ only after an independent review of these files.
 | `native-window.ps1` | A8's window agent: `native-lifecycle.ps1`'s ownership checks (line for line), the window type (read-only user32 calls and the three fixed posts), and the commands. |
 | `process-launch.ps1` | Handle-list launcher (start, start-and-wait for the self-check, and A8's second start, which it never stops). |
 | `native-cdp.ps1` | The only client of the owned app's WebView2 debug port. It uses five update commands or a dedicated SC10 or DRAFT probe, with bounded waits. |
-| `draft_probe.py` | DRAFT launch checks and the fixed boolean evidence contract. |
+| `draft_probe.py` | DRAFT launch checks, ordered evidence and the allowed failure codes. |
 | `update_fixture.py` | The accept update fixture as the product reads it, and the update shape. Pure. |
 | `update_flow.py` | The `update` flow: the app's commands in the screen's order, the runner watch, the connection gap, UP1 and UP2. |
 | `foreign_files.py` | The owned marker files of UP2 and A7: plant, read back, compare, remove. Pure. |
