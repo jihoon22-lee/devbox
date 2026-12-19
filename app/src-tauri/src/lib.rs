@@ -152,10 +152,11 @@ pub fn run() {
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == platform::capture::LABEL
-                && window.hide().is_ok()
             {
                 api.prevent_close();
-                platform::presence::report(window.app_handle(), window.label(), Signal::Hidden);
+                if window.hide().is_ok() {
+                    platform::presence::report(window.app_handle(), window.label(), Signal::Hidden);
+                }
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
@@ -184,12 +185,6 @@ pub fn run() {
                 platform::quit::destroyed(window.app_handle(), window.label());
                 if window.label() == "main" {
                     platform::intents::disconnect(window.app_handle());
-                }
-                if window.label() == platform::capture::LABEL {
-                    window
-                        .app_handle()
-                        .state::<platform::capture::Capture>()
-                        .clear_draft();
                 }
                 window
                     .app_handle()

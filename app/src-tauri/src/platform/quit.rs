@@ -1,6 +1,6 @@
 use crate::core::{
     connection::IpcError,
-    quit::{Quit, Status, note_window},
+    quit::{CAPTURE, CaptureDraft, Quit, Status, note_window},
 };
 use std::{sync::Mutex, time::Duration};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -9,12 +9,12 @@ use tokio::sync::Notify;
 #[derive(Default)]
 pub struct QuitState {
     pub(crate) state: Mutex<Quit>,
-    changed: Notify,
+    pub(super) changed: Notify,
 }
 pub(crate) fn labels(app: &AppHandle) -> Vec<String> {
     app.webview_windows()
         .into_keys()
-        .filter(|label| note_window(label))
+        .filter(|label| note_window(label) || label == CAPTURE)
         .collect()
 }
 pub fn approved(app: &AppHandle) -> bool {
@@ -34,8 +34,8 @@ pub fn quit_window_ready(
     window: WebviewWindow,
     state: State<'_, QuitState>,
 ) -> Result<u64, IpcError> {
-    if !note_window(window.label()) {
-        return Err(IpcError::new("문서 창이 아닙니다"));
+    if !note_window(window.label()) && window.label() != CAPTURE {
+        return Err(IpcError::new("종료 준비에 참여하는 창이 아닙니다"));
     }
     let lease = state
         .state
@@ -64,19 +64,41 @@ pub fn quit_prepared(
     lease: u64,
     round: u64,
     safe: bool,
-) {
-    state
+    capture: Option<CaptureDraft>,
+) -> bool {
+    let mut quit = state.state.lock().expect("quit state");
+    let accepted = if window.label() == CAPTURE {
+        capture.is_some_and(|draft| draft.lease == lease && quit.ack_capture(round, draft, safe))
+    } else {
+        quit.ack(window.label(), lease, round, safe);
+        true
+    };
+    state.changed.notify_one();
+    accepted
+}
+#[tauri::command]
+pub async fn quit_app(
+    app: AppHandle,
+    window: WebviewWindow,
+    capture: CaptureDraft,
+) -> Result<(), IpcError> {
+    super::preferences::main_only(&window)?;
+    let state = app.state::<QuitState>();
+    let round = state
         .state
         .lock()
         .expect("quit state")
-        .ack(window.label(), lease, round, safe);
-    state.changed.notify_one();
-}
-#[tauri::command]
-pub async fn quit_app(app: AppHandle, window: WebviewWindow) -> Result<(), IpcError> {
-    super::preferences::main_only(&window)?;
-    let round = prepare(&app, &tokio_util::sync::CancellationToken::new()).await?;
-    let state = app.state::<QuitState>();
+        .start_confirmed(labels(&app), capture)
+        .ok_or_else(|| IpcError::new("빠른 캡처와 문서 창을 확인하고 다시 시도하세요"))?;
+    let cancel = tokio_util::sync::CancellationToken::new();
+    if let Err(error) = prepare_capture(&app, round, &cancel).await {
+        abort(&app, round);
+        return Err(error);
+    }
+    if let Err(error) = prepare_round(&app, round, &cancel).await {
+        abort(&app, round);
+        return Err(error);
+    }
     // Creation/destruction of native windows also runs on the UI thread. Recheck and
     // authorize exit in one UI turn, so a newly created WebView cannot slip past the ACK set.
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -113,45 +135,45 @@ pub async fn quit_app(app: AppHandle, window: WebviewWindow) -> Result<(), IpcEr
     }
 }
 
-/// Shared dirty-document barrier for normal quit and installation.
-pub(crate) async fn prepare(
+/// The real renderer must freeze the approved input before any prompts or runner preparation.
+pub(crate) async fn prepare_capture(
     app: &AppHandle,
+    round: u64,
     cancel: &tokio_util::sync::CancellationToken,
-) -> Result<u64, IpcError> {
-    let round = begin(app)?;
-    match prepare_round(app, round, cancel).await {
-        Ok(()) => Ok(round),
-        Err(error) => {
-            abort(app, round);
-            Err(error)
-        }
-    }
-}
-pub(crate) fn begin(app: &AppHandle) -> Result<u64, IpcError> {
-    app.state::<QuitState>()
-        .state
-        .lock()
-        .expect("quit state")
-        .start(labels(app))
-        .ok_or_else(|| IpcError::new("문서 창의 저장 준비를 기다린 뒤 다시 시도하세요"))
+) -> Result<(), IpcError> {
+    prepare_windows(app, round, cancel, true).await
 }
 pub(crate) async fn prepare_round(
     app: &AppHandle,
     round: u64,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<(), IpcError> {
+    prepare_windows(app, round, cancel, false).await
+}
+async fn prepare_windows(
+    app: &AppHandle,
+    round: u64,
+    cancel: &tokio_util::sync::CancellationToken,
+    capture_only: bool,
+) -> Result<(), IpcError> {
     let state = app.state::<QuitState>();
     let result = async {
-        for label in labels(app) {
+        for label in labels(app)
+            .into_iter()
+            .filter(|label| (label == CAPTURE) == capture_only)
+        {
             app.emit_to(&label, "devbox://prepare-quit", round)
                 .map_err(|_| IpcError::new("문서 창에 저장을 요청하지 못했습니다"))?;
         }
         loop {
-            let status = state
-                .state
-                .lock()
-                .expect("quit state")
-                .status(round, &labels(app));
+            let status = {
+                let quit = state.state.lock().expect("quit state");
+                let status = quit.status(round, &labels(app));
+                if capture_only && status == Status::Waiting && quit.capture_ready(round) {
+                    return Ok(());
+                }
+                status
+            };
             match status {
                 Status::Ready => return Ok(()),
                 Status::Failed => {
@@ -167,6 +189,10 @@ pub(crate) async fn prepare_round(
     };
     if safe {
         Ok(())
+    } else if capture_only {
+        Err(IpcError::new(
+            "빠른 캡처를 확인하지 못해 종료를 취소했습니다",
+        ))
     } else {
         Err(IpcError::new(
             "문서를 안전하게 저장하지 못해 종료를 취소했습니다",

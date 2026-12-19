@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn(), label: "main
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: mocks.label }) }));
+const emptyCapture = { lease: 42, revision: 0, hasDraft: false };
+const unsaved = { lease: 42, revision: 1, hasDraft: true };
 let listeners: Map<string, (event: { payload: unknown }) => void>;
 beforeEach(() => {
   Object.assign(window, { __TAURI_INTERNALS__: {} });
@@ -14,7 +16,11 @@ beforeEach(() => {
   mocks.invoke
     .mockReset()
     .mockImplementation(async (name) =>
-      name === "app_preferences" ? { autostartAsked: false, autostart: false, trayNoticeShown: false } : undefined,
+      name === "app_preferences"
+        ? { autostartAsked: false, autostart: false, trayNoticeShown: false }
+        : name === "capture_has_draft"
+          ? emptyCapture
+          : undefined,
     );
   listeners = new Map();
   mocks.listen.mockReset().mockImplementation(async (name, callback) => {
@@ -36,7 +42,7 @@ test("quit remains safe before the connection gate is ready and unknown tasks re
   expect(screen.getByRole("button", { name: "취소" })).toHaveFocus();
   expect(screen.queryByRole("button", { name: "캡처 열기" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "취소" }));
-  expect(mocks.invoke).not.toHaveBeenCalledWith("quit_app");
+  expect(called("quit_app")).toHaveLength(0);
 });
 test("first run appears only ready on main, records choice and does not reopen on reconnection", async () => {
   const view = render(<NativeMainController ready={false} />);
@@ -58,7 +64,7 @@ test("known open task count survives disconnection and full exit uses native exi
   expect(screen.getByRole("dialog")).toHaveTextContent("WSL과 함께 종료될 수 있습니다");
   expect(screen.queryByRole("button", { name: "캡처 열기" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "종료" }));
-  expect(mocks.invoke).toHaveBeenCalledWith("quit_app");
+  expect(mocks.invoke).toHaveBeenCalledWith("quit_app", { capture: emptyCapture });
 });
 test("popouts never register global intents or read first run settings", async () => {
   mocks.label = "popout-terminal-owned";
@@ -73,7 +79,7 @@ test("zero task count from a disconnected snapshot still requires a warning", as
   await waitFor(() => expect(listeners.has("devbox://quit")).toBe(true));
   act(() => listeners.get("devbox://quit")?.({ payload: null }));
   expect(await screen.findByRole("dialog")).toHaveTextContent("확인하지 못했습니다");
-  expect(mocks.invoke).not.toHaveBeenCalledWith("quit_app");
+  expect(called("quit_app")).toHaveLength(0);
 });
 test("a current confirmed empty snapshot still confirms, and pending quit requests do not duplicate exit", async () => {
   useNativeRuntime.setState({ openTasks: 0, snapshotCurrent: true });
@@ -83,7 +89,7 @@ test("a current confirmed empty snapshot still confirms, and pending quit reques
       ? new Promise<void>((resolve) => {
           finish = resolve;
         })
-      : Promise.resolve(undefined),
+      : Promise.resolve(name === "capture_has_draft" ? emptyCapture : undefined),
   );
   render(<NativeMainController ready={false} />);
   await waitFor(() => expect(listeners.has("devbox://quit")).toBe(true));
@@ -207,7 +213,7 @@ function captureDraft(present: boolean | Error) {
   mocks.invoke.mockImplementation(async (name) => {
     if (name !== "capture_has_draft") return undefined;
     if (present instanceof Error) throw present;
-    return present;
+    return present ? unsaved : emptyCapture;
   });
 }
 async function requestQuit() {
@@ -227,7 +233,7 @@ test("열린 작업이 0개여도 종료를 확인한다", async () => {
   expect(screen.getByRole("button", { name: "취소" })).toHaveFocus();
   expect(called("quit_app")).toEqual([]);
   await userEvent.click(screen.getByRole("button", { name: "종료" }));
-  expect(called("quit_app")).toEqual([["quit_app"]]);
+  expect(called("quit_app")).toEqual([["quit_app", { capture: emptyCapture }]]);
 });
 
 test("개수를 모르면 '확인하지 못했습니다' 창이 뜬다", async () => {
@@ -264,17 +270,37 @@ test("running tasks and a draft are both named, and 버리고 종료 quits", asy
     "에이전트 2개가 실행 중입니다. 앱을 끄면 에이전트 작업·서비스·터미널이 WSL과 함께 종료될 수 있습니다. 빠른 캡처에 저장하지 않은 초안이 있습니다. 종료하면 사라집니다.",
   );
   await userEvent.click(screen.getByRole("button", { name: "버리고 종료" }));
-  expect(called("quit_app")).toEqual([["quit_app"]]);
+  await waitFor(() => expect(called("quit_app")).toEqual([["quit_app", { capture: unsaved }]]));
   expect(called("capture_open")).toEqual([]);
 });
 
-test("a draft check that fails counts as no draft, and the quit is still confirmed", async () => {
+test("a failed draft check blocks exit and retry asks about the actual draft", async () => {
   useNativeRuntime.setState({ openTasks: 0, snapshotCurrent: true });
   captureDraft(new Error("owned fixture failure"));
   await requestQuit();
   const dialog = await screen.findByRole("dialog", { name: "devbox 종료" });
-  expect(dialog).not.toHaveTextContent("초안");
+  expect(dialog).toHaveTextContent("빠른 캡처 초안을 확인하지 못했습니다");
+  expect(screen.queryByRole("button", { name: "종료" })).toBeNull();
+  captureDraft(true);
+  await userEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+  expect(await screen.findByRole("button", { name: "버리고 종료" })).toBeEnabled();
   expect(called("quit_app")).toEqual([]);
+});
+
+test("a new edit to a non-empty draft requires a new discard decision", async () => {
+  let revision = 1;
+  mocks.invoke.mockImplementation(async (name) =>
+    name === "capture_has_draft" ? { lease: 42, revision, hasDraft: true } : undefined,
+  );
+  await requestQuit();
+  const confirm = await screen.findByRole("button", { name: "버리고 종료" });
+  revision++;
+  await userEvent.click(confirm);
+  expect(screen.getByRole("dialog")).toHaveTextContent("빠른 캡처 내용이 바뀌었습니다");
+  expect(screen.getByRole("button", { name: "취소" })).toHaveFocus();
+  expect(called("quit_app")).toEqual([]);
+  await userEvent.click(confirm);
+  expect(called("quit_app")).toEqual([["quit_app", { capture: { lease: 42, revision: 2, hasDraft: true } }]]);
 });
 
 test("a draft typed while the dialog is open turns 종료 into the draft question instead of quitting", async () => {
@@ -294,9 +320,9 @@ test("a draft typed while the dialog is open turns 종료 into the draft questio
   expect(screen.getByRole("button", { name: "취소" })).toHaveFocus();
   expect(called("quit_app")).toEqual([]);
   await userEvent.click(screen.getByRole("button", { name: "버리고 종료" }));
-  expect(called("quit_app")).toEqual([["quit_app"]]);
-  // [버리고 종료] answers the question; it does not ask again.
-  expect(called("capture_has_draft")).toHaveLength(2);
+  await waitFor(() => expect(called("quit_app")).toEqual([["quit_app", { capture: unsaved }]]));
+  // [버리고 종료] also verifies the exact draft shown in the dialog.
+  expect(called("capture_has_draft")).toHaveLength(3);
 });
 
 test("pressing 종료 twice while the draft is asked again starts one quit", async () => {
@@ -330,7 +356,7 @@ test("the second click of a double click on 종료 does not drop the draft the f
   expect(called("quit_app")).toEqual([]);
   expect(screen.getByRole("dialog", { name: "devbox 종료" })).toHaveTextContent("빠른 캡처에 저장하지 않은 초안이");
   fireEvent.click(discard, { detail: 1 });
-  expect(called("quit_app")).toEqual([["quit_app"]]);
+  await waitFor(() => expect(called("quit_app")).toEqual([["quit_app", { capture: unsaved }]]));
   await act(async () => {});
 });
 
@@ -343,5 +369,83 @@ test.each([
   await requestQuit();
   (await screen.findByRole("button", { name: "종료" })).focus();
   await userEvent.keyboard(key);
-  await waitFor(() => expect(called("quit_app")).toEqual([["quit_app"]]));
+  await waitFor(() => expect(called("quit_app")).toEqual([["quit_app", { capture: emptyCapture }]]));
+});
+
+test("cancelling a pending recheck prevents a late reply from quitting or changing the next dialog", async () => {
+  captureDraft(true);
+  await requestQuit();
+  const confirm = await screen.findByRole("button", { name: "버리고 종료" });
+  let resolve!: (value: typeof unsaved) => void;
+  mocks.invoke.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  fireEvent.click(confirm);
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  captureDraft(false);
+  act(() => listeners.get("devbox://quit")?.({ payload: null }));
+  expect(await screen.findByRole("button", { name: "종료" })).toBeEnabled();
+  await act(async () => resolve(unsaved));
+  expect(screen.getByRole("button", { name: "종료" })).toBeEnabled();
+  expect(called("quit_app")).toHaveLength(0);
+});
+
+test.each([undefined, false, { ...unsaved, lease: -1 }, { ...unsaved, revision: 1.5 }])(
+  "a malformed draft reply %j cannot authorize exit",
+  async (value) => {
+    mocks.invoke.mockImplementation(async (name) => (name === "capture_has_draft" ? value : undefined));
+    await requestQuit();
+    await userEvent.click(await screen.findByRole("button", { name: "다시 시도" }));
+    expect(called("quit_app")).toHaveLength(0);
+    expect(screen.getByRole("dialog")).toHaveTextContent("빠른 캡처 초안을 확인하지 못했습니다");
+  },
+);
+
+test("a failed native prepare requires a new check and explicit decision", async () => {
+  mocks.invoke.mockImplementation(async (name) => {
+    if (name === "capture_has_draft") return unsaved;
+    if (name === "quit_app") throw new Error("owned fixture");
+  });
+  await requestQuit();
+  await userEvent.click(await screen.findByRole("button", { name: "버리고 종료" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("종료를 취소했습니다");
+  await userEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+  expect(screen.getByRole("button", { name: "버리고 종료" })).toBeEnabled();
+  expect(called("quit_app")).toHaveLength(1);
+});
+
+test("an unanswered initial capture query exposes retry and a late reply cannot replace its result", async () => {
+  let complete!: (value: typeof emptyCapture) => void;
+  mocks.invoke.mockImplementation(async (name) =>
+    name === "capture_has_draft"
+      ? new Promise((resolve) => {
+          complete = resolve;
+        })
+      : undefined,
+  );
+  render(<NativeMainController ready={false} />);
+  await waitFor(() => expect(listeners.has("devbox://quit")).toBe(true));
+  vi.useFakeTimers();
+  try {
+    act(() => listeners.get("devbox://quit")?.({ payload: null }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(screen.getByRole("dialog")).toHaveTextContent("빠른 캡처 초안을 확인하지 못했습니다");
+    captureDraft(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    });
+    await act(async () => complete(emptyCapture));
+    expect(screen.getByRole("button", { name: "버리고 종료" })).toBeEnabled();
+    expect(called("quit_app")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });

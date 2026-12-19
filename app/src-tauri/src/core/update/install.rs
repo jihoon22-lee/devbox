@@ -142,6 +142,36 @@ impl Service {
         self.emit(self.snapshot());
         Ok(work)
     }
+    /// A blocking installer operation cannot be stopped safely. On cancellation or timeout,
+    /// keep admission closed and let the renderers resume before waiting out the worker.
+    /// Its owner must still disarm a late runner, so even the error path returns the result.
+    pub async fn wait_install_io<T>(
+        &self,
+        generation: u64,
+        token: &CancellationToken,
+        limit: Duration,
+        operation: impl Future<Output = T>,
+        hold_and_resume: impl FnOnce(),
+    ) -> Result<T, (T, UpdateError)> {
+        let deadline = tokio::time::sleep(limit);
+        tokio::pin!(operation, deadline);
+        let cancelled = tokio::select! {
+            biased;
+            _ = token.cancelled() => true,
+            result = &mut operation => return Ok(result),
+            _ = &mut deadline => false,
+        };
+        token.cancel();
+        hold_and_resume();
+        if cancelled {
+            tokio::select! {
+                result = &mut operation => return Err((result, UpdateError::Cancelled)),
+                _ = &mut deadline => {}
+            }
+        }
+        self.install_quarantined(generation);
+        Err((operation.await, UpdateError::Timeout))
+    }
     /// The platform holds its admission lock across native refresh and this fence.
     pub fn commit_after_quit(
         &self,

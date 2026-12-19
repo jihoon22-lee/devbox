@@ -39,16 +39,21 @@ export function NativeQuitPreparation() {
           [
             "devbox://prepare-quit",
             (round: number) => {
-              currentRound = round;
+              currentRound = Math.max(currentRound ?? 0, round);
               setError(false);
               void preparation.prepare(round);
             },
           ],
           ["devbox://cancel-quit", (round: number) => preparation.cancel(round)],
         ] as const) {
-          const off = await listen<number>(name, ({ payload }) => {
-            if (!disposed) receive(payload);
-          });
+          // The default Any target would also receive the earlier capture-only request.
+          const off = await listen<number>(
+            name,
+            ({ payload }) => {
+              if (!disposed) receive(payload);
+            },
+            { target: label },
+          );
           if (disposed) {
             off();
             return;

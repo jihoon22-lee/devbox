@@ -15,8 +15,11 @@ export function createQuitPreparation(
   let active:
     | { round: number; cancelled: boolean; settled: boolean; declined: boolean; prompt: AbortController }
     | undefined;
+  let cancelledThrough = 0;
   return {
     async prepare(round: number) {
+      // Events can arrive out of order. A delayed prepare must never revive a cancelled round.
+      if (round <= cancelledThrough) return;
       if (active) {
         if (active.round !== round) await ack(round, false);
         return;
@@ -48,6 +51,7 @@ export function createQuitPreparation(
       }
     },
     cancel(round: number) {
+      cancelledThrough = Math.max(cancelledThrough, round);
       const own = active;
       if (own?.round !== round) return;
       own.cancelled = true;

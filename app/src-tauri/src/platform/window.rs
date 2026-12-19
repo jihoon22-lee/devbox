@@ -47,6 +47,11 @@ pub(crate) fn disable_browser_accelerators_and_show(
     // with_webview dispatches onto the UI thread; waiting for it here can deadlock.
     // Only reveal the window after the actual COM operation succeeds.
     window.with_webview(move |webview| {
+        // A show requested just before a quit round can reach the UI thread after it starts.
+        let capture = ready_window.label() == super::capture::LABEL;
+        if capture && reveal && !super::capture::can_show(ready_window.app_handle()) {
+            return;
+        }
         // SAFETY: Tauri supplies this window's live controller on its UI thread.
         let result = unsafe {
             webview
@@ -64,7 +69,7 @@ pub(crate) fn disable_browser_accelerators_and_show(
             );
             if is_main {
                 ready_window.app_handle().exit(1);
-            } else {
+            } else if !capture {
                 let _ = ready_window.destroy();
             }
             return;
@@ -74,7 +79,7 @@ pub(crate) fn disable_browser_accelerators_and_show(
                 eprintln!("Cannot show window ({}): {error}", ready_window.label());
                 if is_main {
                     ready_window.app_handle().exit(1);
-                } else {
+                } else if !capture {
                     let _ = ready_window.destroy();
                 }
                 return;

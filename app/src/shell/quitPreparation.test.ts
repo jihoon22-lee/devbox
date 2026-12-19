@@ -341,3 +341,21 @@ test("native_cancel_closes_an_open_api_prompt_without_an_ack", async () => {
   await retry;
   expect(ack.mock.calls).toEqual([[2, true]]);
 });
+
+test("a rollback delivered before prepare leaves the next document and API round available", async () => {
+  const documents = documentsCheck(true);
+  const ask = vi.fn(() => undefined);
+  const ack = vi.fn(async () => {});
+  const handler = createQuitPreparation(documents, ack, vi.fn(), ask);
+  handler.cancel(7);
+  await handler.prepare(7);
+  expect(documents.prepareWindowClose).not.toHaveBeenCalled();
+  expect(ask).not.toHaveBeenCalled();
+  expect(ack).not.toHaveBeenCalled();
+  await handler.prepare(8);
+  expect(ack.mock.calls).toEqual([[8, true]]);
+  handler.cancel(7);
+  expect(documents.cancelWindowClose).not.toHaveBeenCalled();
+  handler.cancel(8);
+  expect(documents.cancelWindowClose).toHaveBeenCalledTimes(1);
+});

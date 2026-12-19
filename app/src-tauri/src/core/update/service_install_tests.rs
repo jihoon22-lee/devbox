@@ -111,7 +111,7 @@ fn unknown_recovery_blocks_checks_and_known_failure_exposes_recovery() {
 
 #[tokio::test]
 async fn actual_commit_fence_requires_every_dirty_window_and_same_native_epoch() {
-    use crate::core::quit::Quit;
+    use crate::core::quit::{CAPTURE, CaptureDraft, Quit};
     let (temp, service) = setup(Duration::ZERO);
     let worker = tokio::spawn(service.clone().run());
     service.check(false).unwrap();
@@ -192,7 +192,43 @@ async fn actual_commit_fence_requires_every_dirty_window_and_same_native_epoch()
         assert!(quit.start(labels.clone()).is_none());
         quit.unseal(round);
     }
+    let mut labels = labels;
+    labels.push(CAPTURE.into());
+    let initial = CaptureDraft {
+        lease: quit.register(CAPTURE),
+        revision: 0,
+        has_draft: false,
+    };
+    assert!(quit.report_capture(initial));
+    let stale = quit.start(labels.clone()).unwrap();
+    assert!(quit.ack_capture(stale, initial, true));
+    quit.ack("main", main, stale, true);
+    quit.ack("popout-note-dirty", note, stale, true);
+    // Even if the user cleared the new text, the installation belongs to an older generation.
+    let cleared = CaptureDraft {
+        revision: 2,
+        ..initial
+    };
+    assert!(quit.report_capture(cleared));
+    assert_eq!(
+        service.commit_after_quit(
+            &mut quit,
+            install::CommitFence {
+                generation: work.generation,
+                round: stale,
+                labels: &labels,
+                native: (Some(0), 10),
+                expected_native_epoch: 10,
+                capture_draft: false,
+            },
+            || panic!("the revised capture must prevent runner commit")
+        ),
+        Err(UpdateError::QuitRejected)
+    );
+    assert!(!quit.approved);
+    quit.unseal(stale);
     let round = quit.start(labels.clone()).unwrap();
+    assert!(quit.ack_capture(round, cleared, true));
     quit.ack("main", main, round, true);
     quit.ack("popout-note-dirty", note, round, true);
     drop(work.proof); // Production coordinator releases this clone after the runner ACK.
@@ -308,4 +344,106 @@ fn startup_sweep_runs_only_on_the_configured_owned_root() {
         Service::new(AppChannel::Prod, "1.0.0", None, |_| {}).sweep_stale_downloads(),
         Ok(0)
     );
+}
+
+#[tokio::test]
+async fn blocked_install_io_releases_capture_before_returning_the_owned_late_result() {
+    use crate::core::quit::{CAPTURE, CaptureDraft, Quit};
+    use tokio::sync::oneshot;
+    for reason in [UpdateError::Cancelled, UpdateError::Timeout] {
+        let (_temp, service) = setup(Duration::ZERO);
+        let worker = tokio::spawn(service.clone().run());
+        service.check(false).unwrap();
+        let available = wait(&service, |s| s.phase == Phase::Available).await;
+        service.download(available.generation).unwrap();
+        let ready = wait(&service, |s| s.phase == Phase::Ready).await;
+        let mut quit = Quit::default();
+        let main = quit.register("main");
+        let draft = CaptureDraft {
+            lease: quit.register(CAPTURE),
+            ..Default::default()
+        };
+        assert!(quit.report_capture(draft));
+        let ticket = service
+            .install_summary(ready.generation, Some(0), 1, quit.epoch())
+            .confirmation_id
+            .unwrap();
+        let labels = vec!["main".into(), CAPTURE.into()];
+        let round = quit.start(labels.clone()).unwrap();
+        let work = service
+            .begin_install(ready.generation, ticket, Some(0), 1, quit.epoch())
+            .unwrap();
+        assert!(quit.ack_capture(round, draft, true));
+        quit.ack("main", main, round, true);
+        let quit = Mutex::new(quit);
+        let (finish, permission) = oneshot::channel();
+        let (started, running) = oneshot::channel();
+        let proof = work.proof.clone();
+        let task = tokio::task::spawn_blocking(move || {
+            started.send(()).unwrap();
+            permission.blocking_recv().unwrap();
+            proof.sealed_source().unwrap()
+        });
+        running.await.unwrap();
+        let (hold, resumed) = oneshot::channel();
+        let limit = if reason == UpdateError::Timeout {
+            Duration::ZERO
+        } else {
+            Duration::from_secs(30)
+        };
+        let mut waiting =
+            Box::pin(
+                service.wait_install_io(work.generation, &work.token, limit, task, || {
+                    quit.lock().unwrap().hold();
+                    hold.send(()).unwrap();
+                }),
+            );
+        if reason == UpdateError::Cancelled {
+            service.cancel(work.generation).unwrap();
+        }
+        tokio::select! {
+            _ = &mut waiting => panic!("the blocking worker must remain owned until it returns"),
+            result = tokio::time::timeout(Duration::from_secs(1), resumed) => result.unwrap().unwrap(),
+        }
+        {
+            let mut quit = quit.lock().unwrap();
+            assert!(!quit.ack_capture(round, draft, true));
+            assert!(!quit.seal(round, &labels));
+            assert!(!quit.reserve_window());
+        }
+        assert_eq!(service.snapshot().phase, Phase::Installing);
+        assert!(work.token.is_cancelled());
+        finish.send(()).unwrap();
+        let (result, error) = waiting.await.unwrap_err();
+        assert_eq!(error, reason);
+        assert_eq!(
+            result.unwrap().size,
+            100000,
+            "the interrupted owner receives its late handle for cleanup"
+        );
+        assert_eq!(
+            service.commit_install(work.generation, || panic!(
+                "a late result cannot authorize installation"
+            )),
+            Err(UpdateError::Cancelled)
+        );
+        assert!(!service.installation_committed(work.generation));
+        quit.lock().unwrap().unseal(round);
+        assert!(quit.lock().unwrap().can_show_capture());
+        worker.abort();
+        let _ = worker.await;
+    }
+}
+
+#[tokio::test]
+async fn successful_install_io_preserves_results_and_never_releases_an_active_round() {
+    let (_temp, service) = setup(Duration::ZERO);
+    let token = CancellationToken::new();
+    let result = service
+        .wait_install_io(1, &token, Duration::from_secs(30), async { 42 }, || {
+            panic!("unexpected hold")
+        })
+        .await;
+    assert_eq!(result, Ok(42));
+    assert!(!token.is_cancelled());
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { NativeCaptureSession } from "./features/capture/CaptureSession";
 import { DocumentCloseDialog } from "./features/documents/DocumentCloseDialog";
 import { ApiQuitDialog } from "./features/tools/api/quitGuard";
 import { RpcClient, type Transport } from "./rpc/client";
@@ -33,9 +34,11 @@ export function App({ loadTransport = pickTransport }: { loadTransport?: () => P
         <DocumentCloseDialog />
         <ApiQuitDialog />
         <NativeMainController ready={ready} />
-        <ConnectionGate onReady={() => setReady(true)}>
-          {(instance) => <ConnectedApp loadTransport={loadTransport} instance={instance} native />}
-        </ConnectionGate>
+        <NativeCaptureSession>
+          <ConnectionGate onReady={() => setReady(true)}>
+            {(instance) => <ConnectedApp loadTransport={loadTransport} instance={instance} native />}
+          </ConnectionGate>
+        </NativeCaptureSession>
       </>
     );
   return (
