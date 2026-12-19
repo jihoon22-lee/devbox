@@ -230,3 +230,38 @@ test("identical idle turns in one millisecond are distinct by sequence and never
   expect(useNotifications.getState().unread).toBe(0);
   expect(nativeAttention).toHaveBeenCalledTimes(2);
 });
+
+test.each([true, false])("a popout retry respects a newer evicted receipt with sequence %s", async (ordered) => {
+  const stamp = (n: number) => (ordered ? { seq: n, atMs: 7000 } : { atMs: 7000 + n });
+  const key = "agent:a";
+  const store = useNotifications.getState();
+  store.push({ key, kind: "agent", title: "완료", body: message, attention: stamp(1) });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("quota");
+  });
+  store.markAllRead();
+  const items = Array.from({ length: 100 }, (_, i) => ({
+    key: `error:${i}`,
+    kind: "error",
+    title: "오류",
+    body: "",
+    atMs: 1000,
+    read: true,
+  }));
+  const state = { items, receipts: [{ key, attention: stamp(2) }] };
+  localStorage.setItem("devbox.notifications", JSON.stringify({ state, version: 0 }));
+  window.dispatchEvent(new StorageEvent("storage", { key: "devbox.notifications", storageArea: localStorage }));
+  store.markAllRead();
+  await useNotifications.persist.rehydrate();
+  expect(useNotifications.getState().items.map((item) => item.key)).toEqual(items.map((item) => item.key));
+  expect(useNotifications.getState().receipts).toEqual(state.receipts);
+
+  const { event, snapshot } = await mount();
+  await snapshot(stamp(2).atMs, "작업 a", stamp(2).seq);
+  await event(stamp(2).atMs, stamp(2).seq);
+  expect(nativeAttention).not.toHaveBeenCalled();
+  expect(useNotifications.getState().unread).toBe(0);
+  await event(stamp(3).atMs, stamp(3).seq);
+  expect(nativeAttention).toHaveBeenCalledTimes(1);
+  expect(useNotifications.getState().unread).toBe(1);
+});

@@ -370,3 +370,129 @@ test("merging a failed write never applies a read mark to a newer occurrence in 
   store.push({ key: "error", kind: "error", title: "오류", body: "" });
   expect(useNotifications.getState().items[1]).toMatchObject({ attention: { seq: 2 }, read: false });
 });
+
+const agent = { key: "agent:a", kind: "agent" as const, title: "완료", body: "" };
+test.each([
+  { local: { seq: 1, atMs: 900 }, remote: { seq: 2, atMs: 800 } },
+  { local: { atMs: 800 }, remote: { atMs: 900 } },
+  { local: { seq: 2, atMs: 800 }, remote: { seq: 2, atMs: 800 } },
+])("a failed write preserves the read occurrence despite a reversed delivery clock %j", ({ local, remote }) => {
+  vi.spyOn(Date, "now").mockReturnValue(1000);
+  const store = useNotifications.getState();
+  store.push({ ...agent, attention: local });
+  failNextWrite();
+  store.push({ key: "local", kind: "error", title: "오류", body: "" });
+  const newer = { ...agent, attention: remote, read: true, atMs: 950 };
+  setRemoteHistory({ items: [newer] });
+  store.markRead("local");
+  const saved = useNotifications.getState();
+  expect(saved.items.find((item) => item.key === agent.key)).toMatchObject({ attention: remote, read: true });
+  expect(saved.receipts).toEqual([{ key: agent.key, attention: remote }]);
+  expect(saved.unread).toBe(0);
+});
+
+test("a newer unsaved occurrence survives a remote read and a full receipt list", async () => {
+  const store = useNotifications.getState();
+  const newer = { seq: 2, atMs: 800 };
+  const older = { seq: 1, atMs: 900 };
+  const items = Array.from({ length: 100 }, (_, i) => ({ ...agent, key: `agent:${i}`, attention: older }));
+  store.pushBatch(items);
+  failNextWrite();
+  store.push({ ...agent, attention: newer });
+  setRemoteHistory({ items: [{ ...agent, attention: older, read: true, atMs: Date.now() + 1000 }] });
+  store.clearIdleSnooze();
+  await useNotifications.persist.rehydrate();
+  const saved = useNotifications.getState();
+  expect(saved.items.find((item) => item.key === agent.key)).toMatchObject({ attention: newer, read: false });
+  expect(saved.receipts).toHaveLength(100);
+  expect(saved.receipts.find((item) => item.key === agent.key)?.attention).toEqual(newer);
+});
+
+test("a full receipt list still compares evicted occurrences from both windows", async () => {
+  const older = { seq: 1, atMs: 900 };
+  const newer = { seq: 2, atMs: 800 };
+  const receipts = Array.from({ length: 100 }, (_, i) => ({
+    key: `agent:${i}`,
+    attention: i === 0 ? newer : older,
+  }));
+  setRemoteHistory({ items: [], receipts });
+  const store = useNotifications.getState();
+  failNextWrite();
+  store.push({ key: "local", kind: "error", title: "오류", body: "" });
+  setRemoteHistory({
+    items: [],
+    receipts: [
+      { key: "agent:0", attention: older },
+      { key: "agent:99", attention: newer },
+    ],
+  });
+  store.markAllRead();
+  await useNotifications.persist.rehydrate();
+  const saved = useNotifications.getState().receipts;
+  expect(saved).toHaveLength(100);
+  for (const key of ["agent:0", "agent:99"])
+    expect(saved.find((receipt) => receipt.key === key)?.attention).toEqual(newer);
+});
+
+test.each(["new", "renewed"])("a retry keeps a %s receipt at the front of a full history", async (change) => {
+  const old = Array.from({ length: 100 }, (_, i) => ({
+    key: i === 99 && change === "renewed" ? agent.key : `agent:${i}`,
+    attention: { seq: 1, atMs: 900 },
+  }));
+  setRemoteHistory({ items: [], receipts: old });
+  const store = useNotifications.getState();
+  failNextWrite();
+  store.push({ key: "local", kind: "error", title: "오류", body: "" });
+  const updated = { key: agent.key, attention: { seq: 2, atMs: 800 } };
+  const remote = [updated, ...old.slice(0, 99)];
+  setRemoteHistory({ items: [], receipts: remote });
+  store.markRead("local");
+  expect(useNotifications.getState().receipts).toEqual(remote);
+  store.push({ ...agent, key: "agent:b", attention: { seq: 1, atMs: 700 } });
+  await useNotifications.persist.rehydrate();
+  expect(useNotifications.getState().receipts[1]).toEqual(updated);
+});
+
+test("a retry keeps unsaved work without reviving items evicted after a clock reversal", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(1000);
+  const store = useNotifications.getState();
+  const approval = scheduleApproval("already");
+  const att = { seq: 1, atMs: 800 };
+  store.pushOnce(approval);
+  store.push({ ...agent, attention: att });
+  failNextWrite();
+  store.push({ key: "local", kind: "error", title: "오류", body: "" });
+  const items = Array.from({ length: 100 }, (_, i) => ({
+    key: `error:${i}`,
+    kind: "error",
+    title: "오류",
+    body: "",
+    atMs: 900,
+    read: true,
+  }));
+  setRemoteHistory({ items, receipts: [{ key: agent.key, attention: att }], pendingScheduleIds: [approval.id] });
+  store.markRead("local");
+  await useNotifications.persist.rehydrate();
+  const saved = useNotifications.getState();
+  expect(saved.items.map((item) => item.key)).toEqual(["local", ...items.slice(0, 99).map((item) => item.key)]);
+  expect(saved.unread).toBe(0);
+  expect(saved.pendingScheduleIds).toEqual([approval.id]);
+  expect(saved.receipts).toEqual([{ key: agent.key, attention: att }]);
+});
+
+test("a burst of unsaved errors cannot hide a later delivery from another window", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(1000);
+  const store = useNotifications.getState();
+  failNextWrite();
+  store.pushBatch(
+    Array.from({ length: 100 }, (_, i) => ({ key: `local:${i}`, kind: "error", title: "오류", body: "" })),
+  );
+  const remote = { ...agent, attention: { seq: 1, atMs: 900 }, atMs: 1100, read: false };
+  setRemoteHistory({ items: [remote] });
+  store.clearIdleSnooze();
+  await useNotifications.persist.rehydrate();
+  const saved = useNotifications.getState();
+  expect(saved.items).toHaveLength(100);
+  expect(saved.items[0]).toMatchObject(remote);
+  expect(saved.items.at(-1)?.key).toBe("local:98");
+});
