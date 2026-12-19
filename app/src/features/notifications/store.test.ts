@@ -142,3 +142,75 @@ test("run event identity survives hydration and replay preserves read time and t
   expect(useNotifications.getState().pushOnce({ ...notice, key: "run:event-2" })).toBe(true);
   expect(useNotifications.getState().items).toHaveLength(2);
 });
+
+test("legacy approval history migrates without retaining failures, titles, tasks or targets in receipts", async () => {
+  const id = "schedule-p-daily-1000";
+  const item = {
+    key: `run:${id}`,
+    id,
+    kind: "run",
+    title: "예약 실행 승인 필요",
+    body: "task-sensitive",
+    target: { to: "/runs", search: { projectId: "p", task: "task-sensitive" } },
+    atMs: 1,
+    read: true,
+  };
+  const failure = { ...item, key: "run:schedule-p-daily-2000", id: "schedule-p-daily-2000", title: "예약 실행 실패" };
+  const raw = () => JSON.parse(localStorage.getItem("devbox.notifications")!).state;
+  localStorage.setItem(
+    "devbox.notifications",
+    JSON.stringify({ state: { items: [item, failure], receipts: [] }, version: 0 }),
+  );
+  await useNotifications.persist.rehydrate();
+  useNotifications.getState().pushBatch(
+    Array.from({ length: 100 }, (_, i) => ({
+      key: `error:${i}`,
+      kind: "error",
+      title: "오류",
+      body: "",
+    })),
+  );
+  expect(raw().scheduleReceipts).toEqual([id]);
+  expect(JSON.stringify(raw())).not.toContain("task-sensitive");
+  useNotifications.getState().clear();
+  expect(raw().scheduleReceipts).toEqual([]);
+});
+
+test("schedule receipt hydration limits distinct IDs independently of agent receipts", async () => {
+  const ids = Array.from({ length: 105 }, (_, i) => `schedule-p-daily-${i + 1}`);
+  const scheduleReceipts = [null, {}, "", "   ", "x".repeat(300), "\0", ids[0], ...ids];
+  const receipts = [{ key: "agent:one", attention: { atMs: 100, seq: 1 } }];
+  localStorage.setItem(
+    "devbox.notifications",
+    JSON.stringify({ state: { items: [], scheduleReceipts, receipts }, version: 0 }),
+  );
+  await useNotifications.persist.rehydrate();
+  useNotifications.getState().markAllRead();
+  const saved = JSON.parse(localStorage.getItem("devbox.notifications")!).state;
+  expect(saved.scheduleReceipts).toEqual(ids.slice(0, 100));
+  expect(saved.receipts).toEqual(receipts);
+  const id = "schedule-p-later-1";
+  const approval = { key: `run:${id}`, id, kind: "run" as const, title: "승인 필요", body: "", scheduleApproval: true };
+  useNotifications.getState().pushOnce(approval);
+  useNotifications.getState().markRead(approval.key);
+  await useNotifications.persist.rehydrate();
+  expect(useNotifications.getState().scheduleReceipts).toEqual([id, ...ids.slice(0, 99)]);
+  expect(useNotifications.getState().items[0]).not.toHaveProperty("scheduleApproval");
+  expect(useNotifications.getState().receipts).toEqual(receipts);
+});
+
+test("a second window sees schedule receipts when only the receipts changed", () => {
+  const id = "schedule-p-daily-1000";
+  localStorage.setItem(
+    "devbox.notifications",
+    JSON.stringify({ state: { items: [], receipts: [], scheduleReceipts: [id] }, version: 0 }),
+  );
+  window.dispatchEvent(new StorageEvent("storage", { key: "devbox.notifications", storageArea: localStorage }));
+  expect(useNotifications.getState().scheduleReceipts).toEqual([id]);
+  expect(
+    useNotifications
+      .getState()
+      .pushOnce({ key: `run:${id}`, id, kind: "run", title: "", body: "", scheduleApproval: true }),
+  ).toBe(false);
+  expect(useNotifications.getState().items).toHaveLength(0);
+});

@@ -1,5 +1,7 @@
 import { useEffect } from "react";
-import type { Methods, NotificationReason, ToolProfile } from "../../rpc/gen/rpc";
+import type { RpcClient } from "../../rpc/client";
+import type { Methods, Notification, NotificationReason, ToolProfile } from "../../rpc/gen/rpc";
+import { useRpcQuery } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { useNativeRuntime } from "../../shell/nativeRuntime";
 import { pageVisible } from "../../shell/visibility";
@@ -15,7 +17,77 @@ const runReason: Record<NotificationReason, string> = {
   schedule_trust_required: "예약 실행 승인 필요",
 };
 // Keep replay identity for the RPC session even after the user clears visible history.
-const seenRunEvents = new WeakMap<object, Set<string>>();
+const seenRunEvents = new WeakMap<RpcClient, Set<string>>();
+function deliverRunEvents(seen: Set<string>, events: Notification[]) {
+  const batch = [];
+  for (const event of events) {
+    // A manual restart or a later approval episode can reuse the run or task ID.
+    const key = `run:${event.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const target: RunNavigation = {
+      to: "/runs",
+      search: {
+        projectId: event.projectId,
+        ...(event.runId ? { runId: event.runId } : {}),
+        ...(event.task ? { task: event.task } : {}),
+      },
+    };
+    const title = runReason[event.reason];
+    const body = event.task ?? event.runId ?? "실행 설정을 확인하세요.";
+    const scheduleApproval = event.reason === "schedule_trust_required";
+    batch.push({ key, id: event.id, kind: "run" as const, title, body, target, scheduleApproval });
+  }
+  for (const { id, title, body, target } of useNotifications.getState().pushOnceBatch(batch)) {
+    void nativeAttention({ id, title, body, visible: false, target });
+  }
+}
+
+function useRunNotifications(client: RpcClient) {
+  // Fetch only after subscription ACK or resync. Never replay cached results on mount.
+  const { refetch } = useRpcQuery("runtime.pending_schedule_notices", {}, { enabled: false });
+  useEffect(() => {
+    // Hydrated notices can be cleared or evicted before the first response arrives.
+    const seen = seenRunEvents.get(client) ?? new Set<string>();
+    seenRunEvents.set(client, seen);
+    const { items, scheduleReceipts } = useNotifications.getState();
+    for (const item of items) if (item.kind === "run") seen.add(item.key);
+    for (const id of scheduleReceipts) seen.add(`run:${id}`);
+    let disposed = false;
+    let fetching = false;
+    let queuedFor: number | undefined;
+    async function refresh() {
+      if (disposed || client.state !== "ready") return;
+      if (fetching) {
+        // A gap while reading invalidates the response. Coalesce gaps into one fresh read.
+        queuedFor = client.welcomeCount;
+        return;
+      }
+      fetching = true;
+      do {
+        queuedFor = undefined;
+        const connection = client.welcomeCount;
+        const result = await refetch();
+        if (disposed || client.state !== "ready") break;
+        if (queuedFor === undefined && connection === client.welcomeCount && result.isSuccess) {
+          deliverRunEvents(
+            seen,
+            result.data.items.filter((item) => item.reason === "schedule_trust_required"),
+          );
+        }
+      } while (queuedFor === client.welcomeCount);
+      fetching = false;
+    }
+    const off = client.subscribe("notify.raised", (_revision, event) => deliverRunEvents(seen, [event]), refresh, {
+      resyncOnSubscribe: true,
+    });
+    return () => {
+      disposed = true;
+      off();
+    };
+  }, [client, refetch]);
+}
+
 type Occurrence = NonNullable<Notice["attention"]>;
 type SeenAttention = { stamp: Occurrence; awaitingLive: boolean } | { received: number; message: string };
 const seenAttentionEvents = new WeakMap<object, Map<string, SeenAttention>>();
@@ -118,6 +190,7 @@ export function AttentionBridge({
 }) {
   const { client, qc, state } = useRpcSession();
   const data = useAgentData();
+  useRunNotifications(client);
   useActivityHealth();
   useEffect(
     () =>
@@ -198,41 +271,6 @@ export function AttentionBridge({
     }
     useNotifications.getState().pushBatch(batch);
   }, [client, qc, state, data.list.data, data.tasks, data.profiles.data]);
-  useEffect(
-    () =>
-      client.subscribe(
-        "notify.raised",
-        (_revision, event) => {
-          let seen = seenRunEvents.get(client);
-          if (!seen) {
-            seen = new Set();
-            seenRunEvents.set(client, seen);
-          }
-          if (seen.has(event.id)) return;
-          seen.add(event.id);
-          const target: RunNavigation = {
-            to: "/runs",
-            search: {
-              projectId: event.projectId,
-              ...(event.runId ? { runId: event.runId } : {}),
-              ...(event.task ? { task: event.task } : {}),
-            },
-          };
-          const title = runReason[event.reason];
-          const body = event.task ?? event.runId ?? "실행 설정을 확인하세요.";
-          // Event identity differs after a manual restart, even when the run ID is reused.
-          if (
-            !useNotifications
-              .getState()
-              .pushOnce({ key: `run:${event.id}`, id: event.id, kind: "run", title, body, target })
-          )
-            return;
-          void nativeAttention({ id: event.id, title, body, visible: false, target });
-        },
-        () => {},
-      ),
-    [client],
-  );
   useEffect(() => {
     nativeBadge(data.attention, data.tasks.filter((item) => item.state !== "closed").length);
     useNativeRuntime.setState({

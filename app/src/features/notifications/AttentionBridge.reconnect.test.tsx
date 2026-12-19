@@ -215,3 +215,18 @@ test("a legacy live event uses receipt time only until the first matching snapsh
   await reconnect(time + 1);
   expect(useNotifications.getState().unread).toBe(1);
 });
+
+test("identical idle turns in one millisecond are distinct by sequence and never replay", async () => {
+  const { snapshot, event } = await mount();
+  await snapshot();
+  await event(7000, 1, "idle");
+  useNotifications.getState().markAllRead();
+  await event(7000, 2, "idle");
+  expect(useNotifications.getState().unread).toBe(1);
+  expect(useNotifications.getState().items[0]?.attention).toEqual({ atMs: 7000, seq: 2 });
+  useNotifications.getState().markAllRead();
+  await event(7000, 2, "idle");
+  await event(7000, 1, "idle");
+  expect(useNotifications.getState().unread).toBe(0);
+  expect(nativeAttention).toHaveBeenCalledTimes(2);
+});
