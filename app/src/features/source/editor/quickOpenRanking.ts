@@ -14,7 +14,8 @@ export function trimFileQuery(text: string): string {
 }
 
 // Rust folds one code point at a time and keeps the first lowercase code point.
-function foldPhrase(value: string): string {
+function foldForFileSearch(value: string): string {
+  if (!/\P{ASCII}/u.test(value)) return value.toLowerCase();
   let folded = "";
   for (const char of value) {
     const [first] = char.toLowerCase();
@@ -36,13 +37,12 @@ export function rankFiles(text: string, files: DocKey[], recent: DocKey[], root:
   if (!searching || !recent.length) return ranked;
   const known = new Set(recent.filter((file) => file.root === root).map((file) => file.path));
   const spaced = WHITE_SPACE.test(trimmed);
-  const fold = spaced ? foldPhrase : (value: string) => value.toLowerCase();
-  const query = fold(trimmed);
+  const query = foldForFileSearch(trimmed);
   const keepOrder = (before: string, current: string) => {
-    const folded = fold(before);
+    const folded = foldForFileSearch(before);
     if (folded === query || folded.slice(folded.lastIndexOf("/") + 1) === query) return true;
     // Keep literal phrases ahead of compact matches, allowing ties within either group.
-    return spaced && folded.includes(query) && !fold(current).includes(query);
+    return spaced && folded.includes(query) && !foldForFileSearch(current).includes(query);
   };
   // Swap disjoint neighbors so even a run of recent hits can move a file by at most one place.
   for (let i = 1; i < ranked.length; i++) {

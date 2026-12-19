@@ -64,10 +64,14 @@ test.each(["src/case-10.ts", "case-10.ts", "  SRC/Case-10.ts  ", "  Case-10.TS  
 test.each([
   ["i data", "İ data.ts", "idata.ts"],
   ["ΟΣ test", "οσ test.ts", "οσtest.ts"],
-])("the literal %s keeps the daemon's per-character case folding", (query, name, compact) => {
+  ["i.ts", "src/İ.ts", "src/i.tsx"],
+  ["src/İ.ts", "src/i.ts", "src/İ.tsx"],
+  ["ΟΣ", "doc/οσ", "doc/οσx"],
+  ["𐐀.ts", "src/𐐨.ts", "src/𐐨.tsx"],
+])("the literal %s keeps the daemon's per-character case folding", (query, name, other) => {
   const root = "project:a";
   const literal = key(root, name);
-  const recent = key(root, compact);
+  const recent = key(root, other);
   expect(rankFiles(query, [literal, recent], [recent], root)).toEqual([literal, recent]);
 });
 
