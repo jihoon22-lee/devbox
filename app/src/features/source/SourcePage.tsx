@@ -57,20 +57,39 @@ export function SourcePage() {
     <NoProjectState body="프로젝트의 파일을 열어 편집할 수 있습니다." />
   );
 }
+type Panel = "editor" | "diff" | "log" | "blame" | "cleanup" | "deps";
 function ProjectSource({ project }: { project: Project }) {
   const root = `project:${project.id}`;
   useEffect(() => useSource.getState().resume(root), [root]);
   const target = { projectId: project.id };
   const [selected, setSelected] = useState<SourceSelection>();
-  const [panel, setPanel] = useState<"editor" | "diff" | "log" | "blame" | "cleanup" | "deps">("editor");
+  const [panel, selectPanel] = useState<Panel>("editor");
   const active = useSource((state) => {
     const layout = projectTabs(state, root);
     return layout.tabs.find((tab) => tab.id === layout.active[layout.group]);
   });
   const locationRequest = useSource((state) => (active ? state.locations[keyId(active.key)]?.request : undefined));
   useEffect(() => {
-    if (locationRequest !== undefined) setPanel("editor");
+    if (locationRequest !== undefined) selectPanel("editor");
   }, [locationRequest]);
+  // Quick open can select the active tab again. Wait for its document without requesting a cursor move.
+  const request = useSource((s) => (s.reveal?.root === root ? s.reveal : undefined));
+  const reveal = useDocuments((s) => {
+    if (!request?.path) return;
+    if (panel === "editor" || s.windowClosing || active?.key.path !== request.path) return false;
+    const doc = s.find(active.key);
+    if (!doc || (doc.state === "Loading" && !doc.error)) return;
+    return doc.state !== "Loading";
+  });
+  useEffect(() => {
+    if (reveal === undefined || useSource.getState().reveal !== request) return;
+    useSource.setState({ reveal: undefined });
+    if (reveal) selectPanel("editor");
+  }, [request, reveal]);
+  const setPanel = (next: Panel) => {
+    if (useSource.getState().reveal?.root === root) useSource.setState({ reveal: undefined });
+    selectPanel(next);
+  };
   const [section, setSection] = useState<SourceSection>("files");
   const [mergeOpen, setMergeOpen] = useState(false);
   const [hidden, setHidden] = useState(false);

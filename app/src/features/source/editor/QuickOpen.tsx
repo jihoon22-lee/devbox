@@ -52,7 +52,7 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
   const choose = (index: number) => {
     const file = files[index];
     if (!file || refreshing || error) return;
-    void useSource.getState().open(file);
+    void useSource.getState().open(file, { reveal: true });
     onClose();
   };
   return (

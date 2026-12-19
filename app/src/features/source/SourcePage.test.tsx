@@ -16,6 +16,7 @@ import { ProjectDataProvider } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
 import { sourceSearch } from "./editor/location";
 import { useSourceGit } from "./gitState";
+import { SourceCommands } from "./SourceCommands";
 import { SourceRoute } from "./SourcePage";
 import { SourceSession } from "./session";
 import { useSource } from "./store";
@@ -36,6 +37,8 @@ const a = { root: "project:p", path: "a.ts" },
   b = { root: "project:p", path: "b.ts" };
 function show(restore = false, initial = "/source", textA = "alpha") {
   const wire = new NotesWire();
+  wire.handlers["git.log"] = () => [];
+  wire.handlers["git.blame"] = () => [];
   wire.docs.write(a, textA);
   wire.docs.write(b, "beta");
   wire.handlers["files.stat"] = ({ key }) => {
@@ -60,7 +63,7 @@ function show(restore = false, initial = "/source", textA = "alpha") {
     nextCursor: null,
   });
   useCurrentProject.setState({ id: "p" });
-  useSource.setState({ layouts: new Map(), recent: [], locations: {}, quickOpen: false });
+  useSource.setState({ layouts: new Map(), recent: [], locations: {}, quickOpen: false, reveal: undefined });
   const router = buildRouter(
     {
       frame: () => <Outlet />,
@@ -76,6 +79,7 @@ function show(restore = false, initial = "/source", textA = "alpha") {
       <ProjectDataProvider>
         <NotesSession journal={journal} />
         <SourceSession restore={restore} />
+        <SourceCommands navigate={() => void router.navigate({ to: "/source" })} />
         <DocumentCloseDialog />
         <RouterProvider router={router} />
       </ProjectDataProvider>
@@ -428,24 +432,112 @@ test("opening a location while viewing a diff reveals the editor even for the al
   expect(screen.getByRole("button", { name: "편집기" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("button", { name: "선택한 변경 · a.ts" })).toHaveAttribute("aria-pressed", "false");
 });
-test("[커밋 기록]을 누르면 그 단추만 눌림이다", async () => {
-  const { wire } = show();
-  wire.handlers["git.log"] = () => [];
-  await screen.findByRole("button", { name: "a.ts" });
-  fireEvent.click(screen.getByRole("button", { name: "커밋 기록" }));
+test("quick open reveals a new search hit and the same dirty recent tab without moving its selection or scroll", async () => {
+  const { wire } = show(true);
+  const stream = vi.spyOn(wire.client, "openStream");
+  stream.mockResolvedValueOnce({ streamId: 1, result: { streamId: 1 }, write() {}, end() {} });
+  fireEvent.click(await screen.findByRole("button", { name: "커밋 기록" }));
+  const trigger = screen.getByRole("button", { name: "빠른 열기 · Ctrl+P" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const input = await screen.findByRole("textbox", { name: "파일 이름" });
+  fireEvent.change(input, { target: { value: "a.ts" } });
+  await waitFor(() => expect(stream).toHaveBeenCalledWith("search.query", expect.anything(), expect.anything()));
+  const items = [{ ...a, title: null, line: null, snippet: a.path, rangesUtf16: [] }];
+  const chunk = { scope: "files", rev: "1", done: true, truncated: false, items };
+  act(() => stream.mock.calls[0]![2].onData(new TextEncoder().encode(`${JSON.stringify(chunk)}\n`), () => {}));
+  fireEvent.keyDown(input, { key: "Enter" });
+  const editor = await screen.findByRole("textbox", { name: "코드 편집기" });
+  await waitFor(() => expect(editor).toHaveTextContent("alpha"));
+  expect(trigger).toHaveFocus();
+  type(editor, " unsaved");
+  const view = EditorView.findFromDOM(editor)!;
+  act(() => view.dispatch({ selection: { anchor: 1, head: 4 } }));
+  view.scrollDOM.scrollTop = 107;
+  view.scrollDOM.scrollLeft = 13;
+  fireEvent.scroll(view.scrollDOM);
+  fireEvent.click(screen.getByRole("button", { name: "줄별 변경 기록" }));
+  expect(editor).not.toBeVisible();
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole("option", { name: a.path }));
+  await waitFor(() => expect(editor).toBeVisible());
+  expect(trigger).toHaveFocus();
+  expect(view.state.selection.main).toMatchObject({ anchor: 1, head: 4 });
+  expect([view.scrollDOM.scrollTop, view.scrollDOM.scrollLeft]).toEqual([107, 13]);
+  expect(useDocuments.getState().find(a)).toMatchObject({ text: "alpha unsaved", state: "Dirty" });
+  expect(wire.requests("documents.claim")).toHaveLength(1);
+  expect(wire.requests("documents.save")).toHaveLength(0);
+});
+test("quick open cancellation, a failed claim and background updates leave the current panel alone", async () => {
+  const { wire } = show(true);
+  wire.docs.failing.set("documents.claim", "files.not_found");
+  const log = await screen.findByRole("button", { name: "커밋 기록" });
+  fireEvent.click(log);
+  const trigger = screen.getByRole("button", { name: "빠른 열기 · Ctrl+P" });
+  act(() => useSource.setState({ recent: [a] }));
+  fireEvent.click(trigger);
+  fireEvent.keyDown(await screen.findByRole("textbox", { name: "파일 이름" }), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(log).toHaveAttribute("aria-pressed", "true");
+  expect(wire.requests("documents.claim")).toHaveLength(0);
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole("option", { name: a.path }));
+  await waitFor(() => expect(useDocuments.getState().find(a)?.error).toBe("files.not_found"));
+  expect(log).toHaveAttribute("aria-pressed", "true");
+  wire.docs.failing.clear();
+  await act(() => useSource.getState().open(b));
+  await act(() => useDocuments.getState().settled());
+  expect(useDocuments.getState().find(b)?.text).toBe("beta");
+  expect(log).toHaveAttribute("aria-pressed", "true");
+  const other = { root: "project:q", path: b.path };
+  wire.docs.write(other, "other project");
+  await act(() => useSource.getState().open(other, { reveal: true }));
+  await act(() => useDocuments.getState().settled());
+  expect(useDocuments.getState().find(other)?.text).toBe("other project");
+  expect(log).toHaveAttribute("aria-pressed", "true");
+});
+test.each(["gone.ts", "link.ts"])("reconnect ignores a rejected quick open of %s", async (path) => {
+  const key = { root: a.root, path };
+  const tabs = [a, key].map((file) => ({ path: file.path, group: 0, pinned: true, active: file === a }));
+  localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs, group: 0 } }));
+  const { wire } = show(true);
+  await waitFor(() => expect(useDocuments.getState().find(a)?.text).toBe("alpha"));
+  const log = screen.getByRole("button", { name: "커밋 기록" });
+  fireEvent.click(log);
+  await act(() => useSource.getState().open(key, { reveal: true }));
+  await screen.findByText("저장된 파일을 다시 열 수 없습니다");
+  wire.docs.write(key, "recreated");
+  wire.handlers["files.stat"] = () => ({ key, kind: "file" });
+  await act(async () => wire.close());
+  await act(async () => wire.connect());
+  await waitFor(() => expect(useDocuments.getState().find(key)?.text).toBe("recreated"));
+  expect(log).toHaveAttribute("aria-pressed", "true");
+});
+test.each([false, true])("커밋 기록 단추만 눌림 상태를 유지한다 (빠른 열기 대기 %s)", async (queued) => {
+  show(queued);
+  const log = await screen.findByRole("button", { name: "커밋 기록" });
+  if (queued) {
+    fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
+    await waitFor(() => expect(useDocuments.getState().find(a)?.text).toBe("alpha"));
+    await act(async () => {
+      const pending = useSource.getState().open(b, { reveal: true });
+      fireEvent.click(log);
+      await pending;
+      await useDocuments.getState().settled();
+    });
+    expect(useDocuments.getState().find(b)?.text).toBe("beta");
+  } else fireEvent.click(log);
   await screen.findByRole("region", { name: "커밋 기록" });
-  expect(screen.getByRole("button", { name: "커밋 기록" })).toHaveAttribute("aria-pressed", "true");
+  expect(log).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("button", { name: "편집기" })).toHaveAttribute("aria-pressed", "false");
   for (const name of ["줄별 변경 기록", "작업 폴더 정리", "의존성 점검"])
     expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "false");
   fireEvent.click(screen.getByRole("button", { name: "편집기" }));
   expect(screen.getByRole("button", { name: "편집기" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByRole("button", { name: "커밋 기록" })).toHaveAttribute("aria-pressed", "false");
+  expect(log).toHaveAttribute("aria-pressed", "false");
 });
 test("history blame cleanup dependencies and conflict tools are reachable for the selected project", async () => {
   const { wire } = show();
-  wire.handlers["git.log"] = () => [];
-  wire.handlers["git.blame"] = () => [];
   wire.handlers["git.cleanup_candidates"] = () => [];
   wire.handlers["git.worktrees"] = () => [];
   wire.handlers["git.conflicts"] = () => [];

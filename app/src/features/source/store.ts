@@ -16,10 +16,11 @@ interface SourceState {
   layouts: ReadonlyMap<string, Tabs>;
   recent: DocKey[];
   locations: Record<string, CodeLocation & { request: number }>;
+  reveal?: { root: string; path?: string };
   quickOpen: boolean;
   resume(root: string): void;
   send(event: SourceEvent): void;
-  open(key: DocKey, options?: { pinned?: boolean; location?: CodeLocation }): Promise<void>;
+  open(key: DocKey, options?: { pinned?: boolean; location?: CodeLocation; reveal?: boolean }): Promise<void>;
   close(key: DocKey, choice?: CloseChoice, shown?: Doc): Promise<boolean>;
 }
 export function projectTabs(state: SourceState, root: string): Tabs {
@@ -162,6 +163,9 @@ export const useSource = create<SourceState>((set, get) => ({
     }
   },
   open(file, options = {}) {
+    // A panel choice can supersede this request while the previous preview is closing.
+    const request = options.reveal ? { root: file.root } : undefined;
+    if (request) set({ reveal: request });
     const run = async () => {
       if (!validCodeKey(file)) throw new Error("파일 경로가 올바르지 않습니다.");
       const key = toDocKey(file);
@@ -188,6 +192,7 @@ export const useSource = create<SourceState>((set, get) => ({
       const location = options.location;
       set({
         recent,
+        ...(request && get().reveal === request ? { reveal: key } : {}),
         ...(location ? { locations: { ...get().locations, [keyId(key)]: { ...location, request: ++sequence } } } : {}),
       });
       try {
@@ -198,7 +203,10 @@ export const useSource = create<SourceState>((set, get) => ({
     };
     const next = opening.then(run, run);
     opening = next.catch(() => {});
-    return next;
+    if (!request) return next;
+    return next.finally(() => {
+      if (get().reveal === request) set({ reveal: undefined });
+    });
   },
   async close(key, choice, shown) {
     if (!(await useDocuments.getState().closeSafely(key, choice, shown))) return false;
