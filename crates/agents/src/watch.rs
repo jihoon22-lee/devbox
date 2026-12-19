@@ -92,16 +92,31 @@ pub fn matches_waiting(patterns: &WaitingPatterns, capture: &str) -> bool {
 /// crates/agents/tests/fixtures/codex-0.167.0/resume-ready.txt (real capture).
 pub(crate) fn shows_prompt(capture: &str) -> bool {
     let rows = last_rows(capture);
-    rows.iter().any(|row| row.starts_with("› "))
-        && rows.iter().any(|row| row.contains("? for shortcuts"))
+    let Some(input) = rows.iter().rposition(|row| row.starts_with("› ")) else {
+        return false;
+    };
+    let footer = &rows[input + 1..];
+    footer.iter().any(|row| row.contains("? for shortcuts"))
+        && !footer.iter().any(|row| codex_busy_footer(row))
         && !rows
             .iter()
             .any(|row| row.contains("Working (") || row.contains("esc to interrupt"))
 }
+/// These are footer fields. The same words in a reply or draft carry no status.
+fn codex_busy_footer(row: &str) -> bool {
+    row.contains("Working (")
+        || row.contains("esc to interrupt")
+        || row.split(" · ").any(|field| {
+            matches!(
+                field.trim(),
+                "Working" | "• Working" | "tab to queue message"
+            ) || field.trim_start().starts_with("tab to queue message  ")
+        })
+}
 /// Only a visible, ordinary Codex composer is safe to recheck. The current UI
 /// draws rules around it. Earlier versions instead show a shortcut footer.
 /// Do not mistake a transcript row above a clipped shell, overlay or editor for input.
-fn codex_input(capture: &str) -> Option<&str> {
+fn codex_composer(capture: &str) -> Option<CodexComposer> {
     let rows: Vec<_> = capture
         .lines()
         .rev()
@@ -110,26 +125,50 @@ fn codex_input(capture: &str) -> Option<&str> {
         .take(10)
         .collect();
     let rule = |row: &str| row.starts_with("────────") && row.chars().all(|c| c == '─');
-    let input = if let Some(bottom) = rows.iter().position(|row| rule(row)) {
+    let (draft, ready) = if let Some(bottom) = rows.iter().position(|row| rule(row)) {
         let upper = rows.get(bottom + 2)?;
         if !rule(upper) || upper.len() != rows[bottom].len() {
             return None;
         }
-        if rows[bottom + 1] == "›" {
-            return Some("");
-        }
-        rows[bottom + 1]
+        let draft = match rows[bottom + 1] {
+            "›" => "",
+            input => input.strip_prefix("› ")?,
+        };
+        // The ruled composer can omit shortcuts and trim an empty draft to just ›.
+        // Require a status footer below the box. Activity above or below it still
+        // owns this send, and the draft itself cannot supply either signal.
+        let footer = &rows[..bottom];
+        let status = footer.iter().any(|row| {
+            row.contains("? for shortcuts")
+                || row.contains(" · /")
+                || row.contains(" · ~/")
+                || row.trim().split(" · ").any(|item| item == "Ready")
+        });
+        // Only the row immediately above the upper rule can be the progress line.
+        // A completed turn's "Worked for …" can separate it from quoted chat text.
+        let working = footer.iter().any(|row| codex_busy_footer(row))
+            || rows.get(bottom + 3).is_some_and(|row| {
+                let line = row.trim_start();
+                line.starts_with("• Working (")
+                    || line.starts_with("Working (")
+                    || line.contains(" • esc to interrupt)")
+                    || line == "esc to interrupt"
+            });
+        (draft, status && !working)
     } else {
         let footer = rows
             .iter()
             .position(|row| row.contains("? for shortcuts"))?;
-        rows[footer + 1..]
+        let input = rows[footer + 1..]
             .iter()
-            .find(|row| row.starts_with("› "))?
+            .find(|row| row.starts_with("› "))?;
+        (input.strip_prefix("› ")?, shows_prompt(capture))
     };
-    let draft = input.strip_prefix("› ")?;
     let leading = draft.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
-    (!leading.starts_with(['!', '/', '@', '?'])).then_some(draft)
+    (!leading.starts_with(['!', '/', '@', '?'])).then(|| CodexComposer {
+        draft: draft.to_owned(),
+        ready,
+    })
 }
 
 /// The draft is checked across redraws. A working turn can accept a follow-up through
@@ -173,11 +212,8 @@ impl AgentsService {
             return Err(crate::model::AgentsError::AwaitingInput.into());
         }
         if codex {
-            let input = codex_input(&tail).ok_or(crate::model::AgentsError::AwaitingInput)?;
-            return Ok(Some(CodexComposer {
-                draft: input.to_owned(),
-                ready: shows_prompt(&tail),
-            }));
+            let composer = codex_composer(&tail).ok_or(crate::model::AgentsError::AwaitingInput)?;
+            return Ok(Some(composer));
         }
         Ok(None)
     }

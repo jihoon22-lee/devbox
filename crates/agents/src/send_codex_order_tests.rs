@@ -336,26 +336,16 @@ fn restart_never_replays_a_pending_paste_and_a_new_turn_releases_held_metadata()
 }
 
 // Codex 0.164's working screen is a string-derived fixture, not a live capture.
-const WORKING: &str = include_str!("../tests/fixtures/codex-0.164.0/working.txt");
+fn working() -> &'static str {
+    include_str!("../tests/fixtures/codex-0.164.0/working.txt")
+        .split_once("\n---\n")
+        .expect("fixture")
+        .1
+}
 
-async fn steer_current_turn(poll: bool, synchronous: bool) {
-    let pane = Pane::new().await;
+async fn send_and_report(pane: &Pane, synchronous: bool) -> (AgentTask, AgentTask) {
     let f = &pane.f;
-    if poll {
-        f.svc
-            .refresh_binding(&pane.idle, false)
-            .await
-            .expect("turn start");
-        assert_eq!(f.task().await.state, AgentState::Running);
-        assert!(f.binding().await.matches("primary", "pane-two"));
-    }
-    fs::write(
-        idle_pane::fake("screen"),
-        WORKING.split_once("\n---\n").expect("fixture").1,
-    )
-    .expect("working Codex pane");
-    let mut attention = f.svc.hub.subscribe(crate::AgentsAttentionTopic::NAME);
-    if synchronous {
+    let sent = if synchronous {
         let pause = idle_pane::fake("pause-send-keys");
         fs::write(&pause, "").expect("hold Enter");
         let hook = async {
@@ -366,6 +356,7 @@ async fn steer_current_turn(poll: bool, synchronous: bool) {
             })
             .await
             .expect("Enter started");
+            fs::remove_file(idle_pane::fake("paused-send-keys")).expect("clear Enter marker");
             let result =
                 tokio::time::timeout(Duration::from_secs(2), f.svc.event(pane.notice("pane-two")))
                     .await;
@@ -373,7 +364,7 @@ async fn steer_current_turn(poll: bool, synchronous: bool) {
             result.expect("no deadlock").expect("current turn");
         };
         let (sent, ()) = tokio::join!(f.try_send(), hook);
-        sent.expect("steer");
+        sent.expect("send")
     } else {
         let sent = f.send().await;
         assert_eq!(sent.state, AgentState::Running);
@@ -381,13 +372,32 @@ async fn steer_current_turn(poll: bool, synchronous: bool) {
             .event(pane.notice("pane-two"))
             .await
             .expect("current turn");
-    }
+        sent
+    };
     settle(f).await;
     let after = f.task().await;
     assert_eq!(
         after.follow_ups[0].delivery,
         Some(InstructionDelivery::Delivered)
     );
+    assert!(f.binding().await.codex_send.is_none());
+    (sent, after)
+}
+
+async fn steer_current_turn(screen: &str, poll: bool, synchronous: bool) {
+    let pane = Pane::new().await;
+    let f = &pane.f;
+    if poll {
+        f.svc
+            .refresh_binding(&pane.idle, false)
+            .await
+            .expect("turn start");
+        assert_eq!(f.task().await.state, AgentState::Running);
+        assert!(f.binding().await.matches("primary", "pane-two"));
+    }
+    fs::write(idle_pane::fake("screen"), screen).expect("working Codex pane");
+    let mut attention = f.svc.hub.subscribe(crate::AgentsAttentionTopic::NAME);
+    let (_, after) = send_and_report(&pane, synchronous).await;
     assert_eq!(
         (after.state, notices(&mut attention)),
         (AgentState::Idle, 1)
@@ -407,7 +417,7 @@ async fn steer_current_turn(poll: bool, synchronous: bool) {
 fn a_steered_working_turn_can_finish_after_the_send() {
     with_fake_tmux(
         "codex_order::a_steered_working_turn_can_finish_after_the_send",
-        || steer_current_turn(true, false),
+        || steer_current_turn(working(), true, false),
     );
 }
 
@@ -415,7 +425,7 @@ fn a_steered_working_turn_can_finish_after_the_send() {
 fn a_steered_working_turn_can_finish_while_enter_is_pending() {
     with_fake_tmux(
         "codex_order::a_steered_working_turn_can_finish_while_enter_is_pending",
-        || steer_current_turn(true, true),
+        || steer_current_turn(working(), true, true),
     );
 }
 
@@ -423,8 +433,46 @@ fn a_steered_working_turn_can_finish_while_enter_is_pending() {
 fn live_working_pane_before_the_start_poll_keeps_the_turn() {
     with_fake_tmux(
         "codex_order::live_working_pane_before_the_start_poll_keeps_the_turn",
-        || steer_current_turn(false, false),
+        || steer_current_turn(working(), false, false),
     );
+}
+
+async fn ready_turn(screen: &str) {
+    ready_report(screen, true).await;
+    ready_report(screen, false).await;
+}
+
+async fn ready_report(screen: &str, synchronous: bool) {
+    let pane = Pane::new().await;
+    let f = &pane.f;
+    f.svc
+        .refresh_binding(&pane.idle, false)
+        .await
+        .expect("turn start");
+    assert_eq!(f.task().await.state, AgentState::Running);
+    fs::write(idle_pane::fake("screen"), screen).expect("ready Codex pane");
+    let mut attention = f.svc.hub.subscribe(crate::AgentsAttentionTopic::NAME);
+    let (sent, after) = send_and_report(&pane, synchronous).await;
+    assert_eq!(
+        (after.state, notices(&mut attention)),
+        (AgentState::Running, 0),
+        "during Enter: {synchronous}, pane: {screen}"
+    );
+    assert_eq!(after, sent);
+    assert!(after.attention.is_none());
+    f.svc.event(pane.notice("pane-two")).await.expect("retry");
+    assert_eq!(f.task().await, sent);
+    assert_eq!(notices(&mut attention), 0);
+    pane.append("new-instruction");
+    f.svc
+        .event(pane.notice("new-instruction"))
+        .await
+        .expect("new turn");
+    assert_eq!(
+        (f.task().await.state, notices(&mut attention)),
+        (AgentState::Idle, 1)
+    );
+    f.close().await;
 }
 
 #[test]
@@ -432,31 +480,87 @@ fn a_ready_pane_ends_the_previous_turn_even_before_its_notify_arrives() {
     with_fake_tmux(
         "codex_order::a_ready_pane_ends_the_previous_turn_even_before_its_notify_arrives",
         || async {
-            let pane = Pane::new().await;
-            let f = &pane.f;
-            f.svc
-                .refresh_binding(&pane.idle, false)
-                .await
-                .expect("turn start");
-            assert_eq!(f.task().await.state, AgentState::Running);
-            let sent = f.send().await;
-            let mut attention = f.svc.hub.subscribe(crate::AgentsAttentionTopic::NAME);
-            f.svc
-                .event(pane.notice("pane-two"))
-                .await
-                .expect("old notify");
-            assert_eq!(f.task().await, sent);
-            assert_eq!(notices(&mut attention), 0);
-            pane.append("new-instruction");
-            f.svc
-                .event(pane.notice("new-instruction"))
-                .await
-                .expect("new turn");
-            assert_eq!(
-                (f.task().await.state, notices(&mut attention)),
-                (AgentState::Idle, 1)
-            );
-            f.close().await;
+            let ready = READY.split_once("\n---\n").expect("fixture").1;
+            ready_turn(ready).await;
+        },
+    );
+}
+
+// Synthetic variants of the ordinary and empty composers in send_codex_redraw_tests.
+const BOX: &str = "──────────────────\n› existing draft\n──────────────────";
+const STATUS: &str = "  fixture · /owned";
+
+#[test]
+fn legacy_composer_ignores_quoted_status_in_chat_and_draft() {
+    with_fake_tmux(
+        "codex_order::legacy_composer_ignores_quoted_status_in_chat_and_draft",
+        || async {
+            let ready = READY.split_once("\n---\n").expect("fixture").1;
+            for screen in [
+                ready.replace(
+                    "• OK",
+                    "• To queue another prompt, use tab to queue message.",
+                ),
+                ready.replace("• OK", "• Working"),
+                ready.replace("Reply with OK and stop.", "Explain tab to queue message."),
+                ready.replace("Ask Codex to do anything", "Explain tab to queue message."),
+            ] {
+                ready_turn(&screen).await;
+                assert!(crate::watch::shows_prompt(&screen));
+            }
+        },
+    );
+}
+
+#[test]
+fn ruled_composer_ignores_quoted_status_in_chat_and_draft() {
+    with_fake_tmux(
+        "codex_order::ruled_composer_ignores_quoted_status_in_chat_and_draft",
+        || async {
+            for screen in [
+                format!("• Working\n  Worked for 4s • 19:21\n{BOX}\n{STATUS}"),
+                format!("• To queue another prompt, use tab to queue message.\n{BOX}\n{STATUS}"),
+                format!("{BOX}\n{STATUS}").replace("existing draft", "tab to queue message"),
+            ] {
+                ready_turn(&screen).await;
+            }
+        },
+    );
+}
+
+#[test]
+fn ruled_composers_ignore_late_reports_during_and_after_delivery() {
+    with_fake_tmux(
+        "codex_order::ruled_composers_ignore_late_reports_during_and_after_delivery",
+        || async {
+            let wide = "───────────────────────────────────────";
+            for screen in [
+                format!("{BOX}\n{STATUS}"),
+                format!("{}\n{STATUS}", BOX.replace("existing draft", "  ")),
+                format!("{wide}\n› Ask Codex to do anything\n{wide}\n{STATUS} · Ready"),
+            ] {
+                ready_turn(&screen).await;
+            }
+        },
+    );
+}
+
+#[test]
+fn ruled_composers_keep_a_steered_turn_during_and_after_delivery() {
+    with_fake_tmux(
+        "codex_order::ruled_composers_keep_a_steered_turn_during_and_after_delivery",
+        || async {
+            for screen in [
+                format!("• Working (12s)\n{BOX}\n{STATUS}"),
+                format!("• Thinking (12s • esc to interrupt)\n{BOX}\n{STATUS}"),
+                format!("{BOX}\n{STATUS} · Working"),
+                format!("{BOX}\n{STATUS}\n  tab to queue message"),
+                BOX.to_owned(),
+            ] {
+                for synchronous in [true, false] {
+                    steer_current_turn(&screen, true, synchronous).await;
+                }
+            }
         },
     );
 }
@@ -472,11 +576,7 @@ fn a_status_redraw_with_the_same_draft_uses_the_final_pane_for_turn_ownership() 
                 .refresh_binding(&pane.idle, false)
                 .await
                 .expect("turn start");
-            fs::write(
-                idle_pane::fake("redraw"),
-                WORKING.split_once("\n---\n").expect("fixture").1,
-            )
-            .expect("show working during recheck");
+            fs::write(idle_pane::fake("redraw"), working()).expect("show working during recheck");
             let sent = f.send().await;
             assert_eq!(
                 sent.follow_ups[0].delivery,
