@@ -267,9 +267,17 @@ mod tests {
 
     #[test]
     fn allocate_port_skips_blocks_with_a_listening_port() {
-        let base = allocate_port(&[]).expect("available owned block");
-        let listener =
-            std::net::TcpListener::bind(("127.0.0.1", base + 3)).expect("owned test port");
+        // Keep the fourth listener from the probe so another test cannot claim it in between.
+        let (base, listener) = (20000..65520)
+            .step_by(10)
+            .find_map(|base| {
+                let mut block = (base..=base + 9)
+                    .map(|port| std::net::TcpListener::bind(("127.0.0.1", port)))
+                    .collect::<std::io::Result<Vec<_>>>()
+                    .ok()?;
+                Some((base, block.swap_remove(3)))
+            })
+            .expect("available owned block");
         assert!(allocate_port_from(&[], base).expect("owned fixture") >= base + 10);
         drop(listener);
     }
