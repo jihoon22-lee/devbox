@@ -216,6 +216,10 @@ test("late clipboard paste never reaches an unmounted view and rejected clipboar
   const view = render(<TerminalView id="t1" />);
   await flush();
   const term = mock.terms[0];
+  term.textarea = document.createElement("textarea");
+  term.open.mock.calls[0][0].append(term.textarea);
+  term.textarea.focus();
+  mock.links[0].inputTarget = {};
   act(() => term.events.key(new KeyboardEvent("keydown", { code: "KeyC", ctrlKey: true, shiftKey: true })));
   await flush();
   expect(useToasts.getState().items.some((item) => item.title === "클립보드에 복사하지 못했습니다")).toBe(true);
@@ -310,7 +314,7 @@ test("renderer initialization failure shows lost state and tears down owned reso
   mock.openError = true;
   const view = render(<TerminalView id="t1" />);
   await flush();
-  expect(screen.getByRole("status")).toHaveTextContent("다시 연결 중 · 입력 전송 안 됨");
+  expect(screen.getByRole("status")).toHaveTextContent("연결 끊김 · 입력 전송 안 됨");
   expect(mock.links[0].dispose).toHaveBeenCalledOnce();
   expect(mock.links[0].open).not.toHaveBeenCalled();
   expect(mock.terms[0].dispose).toHaveBeenCalledOnce();

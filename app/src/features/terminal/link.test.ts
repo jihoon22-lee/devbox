@@ -124,6 +124,9 @@ test("attaches, credits only after rendering, writes text/raw bytes and coalesce
   link.resize(120, 40);
   await vi.advanceTimersByTimeAsync(100);
   expect(f.client.call).toHaveBeenCalledExactlyOnceWith("terminal.resize", { streamId: 1, cols: 120, rows: 40 });
+  link.input("after");
+  expect(f.opened[0]!.stream.write).toHaveBeenCalledTimes(3);
+  expect(f.states.at(-1)).toBe("live");
   link.dispose();
 });
 test("the extended-keys flag is the live attachment's own result", async () => {
@@ -333,18 +336,119 @@ test("sink reset disposal prevents reattach and state callbacks can dispose befo
   await disposed.open(80, 24);
   expect(other.opened).toHaveLength(0);
 });
-test("resize rejection is handled and a late write callback cannot credit after disposal", async () => {
+test("resize rejection leaves sibling streams live and disposal suppresses late credit and retries", async () => {
   const f = fixture();
   const link = f.make();
   await link.open(80, 24);
   const ack = vi.fn();
   f.opened[0]!.handlers.onData(new Uint8Array([65]), ack);
+  const sibling = f.make();
+  await sibling.open(80, 24);
   f.client.call.mockRejectedValueOnce(new RpcError("connection_lost"));
   link.resize(100, 30);
   await vi.advanceTimersByTimeAsync(100);
   link.dispose();
+  await vi.advanceTimersByTimeAsync(1000);
   f.done[0]!();
   expect(ack).not.toHaveBeenCalled();
+  expect(f.opened).toHaveLength(2);
+  sibling.input("peer");
+  expect(f.opened[1]!.stream.write).toHaveBeenCalledOnce();
+  sibling.dispose();
+});
+
+test.each([
+  new RpcError("internal"),
+  new RpcError("cancelled"),
+  new RpcError("terminal.not_found", { id: "1" }),
+  new DOMException("resize", "TimeoutError"),
+])("resize rejection without FIN blocks input and probes once with the latest grid (%s)", async (error) => {
+  const f = fixture();
+  const link = f.make();
+  await link.open(80, 24);
+  const old = f.opened[0]!;
+  const ack = vi.fn();
+  old.handlers.onData(new Uint8Array([65]), ack);
+  f.client.call.mockRejectedValueOnce(error);
+  link.resize(100, 30);
+  await vi.advanceTimersByTimeAsync(100);
+  link.input("lost");
+  link.input(new Uint8Array([255]));
+  expect(old.stream.write).not.toHaveBeenCalled();
+  expect(old.stream.end).toHaveBeenCalledOnce();
+  expect(f.states.at(-1)).toBe("lost");
+  expect(link.extendedKeys).toBe(false);
+  expect(f.dropped).toHaveBeenCalledOnce();
+  f.done[0]!();
+  expect(ack).not.toHaveBeenCalled();
+  link.resize(120, 40);
+  old.handlers.onEnd();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(f.client.openStream).toHaveBeenCalledTimes(2);
+  expect(f.client.openStream.mock.calls[1]?.[1]).toEqual({ id: "t1", cols: 120, rows: 40, readOnly: false });
+  expect(f.states.at(-1)).toBe("live");
+  const next = f.opened[1]!.stream;
+  link.input("new");
+  expect(next.write).toHaveBeenCalledExactlyOnceWith(new TextEncoder().encode("new"));
+  f.client.call.mockRejectedValueOnce(error);
+  link.resize(121, 41);
+  await vi.advanceTimersByTimeAsync(1000);
+  link.input("blocked");
+  expect(next.write).toHaveBeenCalledOnce();
+  expect(next.end).toHaveBeenCalledOnce();
+  expect(f.states.at(-1)).toBe("lost");
+  expect(f.dropped).toHaveBeenCalledTimes(2);
+  expect(f.client.openStream).toHaveBeenCalledTimes(2);
+  link.dispose();
+});
+test.each(["fin", "reconnect", "open", "dispose"])("late resize rejection after %s is ignored", async (boundary) => {
+  const f = fixture();
+  const link = f.make();
+  await link.open(80, 24);
+  const resize = deferred<unknown>();
+  f.client.call.mockReturnValueOnce(resize.promise);
+  link.resize(100, 30);
+  await vi.advanceTimersByTimeAsync(100);
+  if (boundary === "fin") f.opened[0]!.handlers.onEnd();
+  if (boundary === "reconnect") {
+    f.state("reconnecting");
+    f.state("ready");
+  }
+  if (boundary === "open") await link.open(100, 30);
+  if (boundary === "dispose") link.dispose();
+  await vi.advanceTimersByTimeAsync(100);
+  const states = [...f.states];
+  resize.reject(new RpcError("terminal.not_found"));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(f.states).toEqual(states);
+  expect(f.opened).toHaveLength(boundary === "dispose" ? 1 : 2);
+  link.input("new");
+  if (boundary !== "dispose") expect(f.opened[1]!.stream.write).toHaveBeenCalledOnce();
+  expect(f.dropped).not.toHaveBeenCalled();
+  link.dispose();
+});
+test("an earlier resize rejection on the same stream still invalidates it after a later success", async () => {
+  const f = fixture();
+  const link = f.make();
+  await link.open(80, 24);
+  const first = deferred<unknown>();
+  f.client.call.mockReturnValueOnce(first.promise);
+  link.resize(100, 30);
+  await vi.advanceTimersByTimeAsync(100);
+  link.resize(120, 40);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(f.client.call).toHaveBeenCalledTimes(2);
+  link.resize(140, 50);
+  first.reject(new RpcError("internal"));
+  await flush();
+  link.input("lost");
+  expect(f.opened[0]!.stream.write).not.toHaveBeenCalled();
+  f.client.openStream.mockRejectedValueOnce(new RpcError("terminal.not_found", { id: "t1" }));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(f.client.call).toHaveBeenCalledTimes(2);
+  expect(f.client.openStream.mock.calls[1]?.[1]).toMatchObject({ cols: 140, rows: 50 });
+  expect(f.states.at(-1)).toBe("ended");
+  link.dispose();
 });
 
 function realClientFixture(earlyFin = false, readOnly = false) {

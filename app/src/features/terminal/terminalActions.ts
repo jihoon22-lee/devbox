@@ -7,6 +7,7 @@ const DEFAULT_SIZE = 13;
 interface TerminalActions {
   isDisposed: () => boolean;
   preview: boolean;
+  pasteTarget: () => object | undefined;
   /** The attached daemon's tmux is 3.5+; read on each key because the link reattaches. */
   extendedKeys: () => boolean;
   warn: (title: string) => void;
@@ -17,8 +18,25 @@ interface TerminalActions {
 /** Install the view's key actions while reading its current renderer lifetime for async clipboard work. */
 export function attachTerminalActions(
   term: Terminal,
-  { isDisposed, preview, extendedKeys, warn, fitView, search }: TerminalActions,
-): void {
+  { isDisposed, preview, pasteTarget, extendedKeys, warn, fitView, search }: TerminalActions,
+): () => void {
+  let pendingPastes = 0;
+  const paste = async () => {
+    // Capture the live attachment on keydown, before yielding to the clipboard.
+    const target = pasteTarget();
+    if (!target) return warn("터미널에 붙여넣을 수 없습니다");
+    pendingPastes++;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (isDisposed()) return;
+      if (pasteTarget() !== target) return warn("연결이나 입력 위치가 바뀌어 붙여넣지 않았습니다");
+      term.paste(text);
+    } catch {
+      if (!isDisposed()) warn("클립보드에서 붙여넣지 못했습니다");
+    } finally {
+      pendingPastes--;
+    }
+  };
   term.attachCustomKeyEventHandler((event) => {
     if (isDisposed()) return false;
     if (event.type !== "keydown" || event.defaultPrevented) return true;
@@ -42,16 +60,7 @@ export function attachTerminalActions(
         })
         .catch(() => warn("클립보드에 복사하지 못했습니다"));
     }
-    if (action === "paste" && !preview) {
-      void Promise.resolve()
-        .then(() => {
-          if (!isDisposed()) return navigator.clipboard.readText();
-        })
-        .then((text) => {
-          if (!isDisposed() && text !== undefined) term.paste(text);
-        })
-        .catch(() => warn("클립보드에서 붙여넣지 못했습니다"));
-    }
+    if (action === "paste" && !preview) void paste();
     if (action === "zoomIn" || action === "zoomOut" || action === "zoomReset") {
       const size =
         action === "zoomReset"
@@ -65,4 +74,7 @@ export function attachTerminalActions(
     if (action === "bottom") useLayout.getState().toggleBottom();
     return false;
   });
+  return () => {
+    if (pendingPastes) warn("터미널 화면이 닫혀 붙여넣지 않았습니다");
+  };
 }

@@ -11,7 +11,7 @@ interface Options {
   id: string;
   readOnly: boolean;
   sink: TerminalSink;
-  onState(state: LinkState): void;
+  onState(state: LinkState, recovering: boolean): void;
   onInputDropped(): void;
 }
 interface Attachment {
@@ -26,6 +26,7 @@ interface Attachment {
 /** Owns one terminal attachment; rendering completion returns that attachment's credit. */
 export class TerminalLink {
   private state?: LinkState;
+  private recovering = false;
   private attachment?: Attachment;
   private cols = 80;
   private rows = 24;
@@ -45,7 +46,7 @@ export class TerminalLink {
       if (!this.started || this.disposed || this.state === "ended") return;
       if (state !== "ready") {
         this.invalidate();
-        this.setState("lost");
+        this.setState("lost", state === "reconnecting" || state === "connecting");
         return;
       }
       this.recoveries = 1;
@@ -60,7 +61,10 @@ export class TerminalLink {
     this.recoveries = 1;
     if (this.client.state !== "ready") {
       this.invalidate();
-      this.setState("connecting");
+      this.setState(
+        this.client.state === "versionMismatch" ? "lost" : "connecting",
+        this.client.state === "reconnecting",
+      );
       return;
     }
     await this.attach(this.attached);
@@ -69,11 +73,16 @@ export class TerminalLink {
   get extendedKeys(): boolean {
     return this.state === "live" && this.attachment?.extendedKeys === true;
   }
+  /** An opaque identity for deferred input. Stream IDs can repeat across connections. */
+  get inputTarget(): object | undefined {
+    const a = this.attachment;
+    return !this.options.readOnly && this.state === "live" && a?.stream && this.current(a) ? a : undefined;
+  }
   /** Uint8Array preserves xterm onBinary input; strings use UTF-8. */
   input(text: string | Uint8Array): void {
     if (this.disposed || this.options.readOnly) return;
     const a = this.attachment;
-    if (this.state !== "live" || !a?.stream || a.closed) {
+    if (!a?.stream || !this.inputTarget) {
       this.inputDropped();
       return;
     }
@@ -101,10 +110,12 @@ export class TerminalLink {
   private current(a: Attachment): boolean {
     return !this.disposed && this.attachment === a && !a.closed;
   }
-  private setState(state: LinkState): void {
-    if (this.disposed || this.state === state) return;
+  private setState(state: LinkState, recovering = false): void {
+    // A rejected attach can cancel a probe scheduled by its own early onEnd.
+    if (this.disposed || (this.state === state && this.recovering === recovering)) return;
     this.state = state;
-    this.options.onState(state);
+    this.recovering = recovering;
+    this.options.onState(state, recovering);
   }
   private inputDropped(): void {
     if (this.warned || this.disposed) return;
@@ -132,11 +143,17 @@ export class TerminalLink {
     old.closed = true;
     this.close(old.stream);
   }
-  private ended(a: Attachment): void {
+  private attachmentLost(a: Attachment): void {
     if (!this.current(a)) return;
     a.closed = true;
     this.clearTimers();
-    this.setState("lost");
+    // A failed resize may never receive FIN. Retire the stream before probing,
+    // even when the retry is spent. end() can synchronously reset the connection.
+    const stream = a.stream;
+    a.stream = undefined;
+    this.close(stream);
+    if (this.attachment !== a) return;
+    this.setState("lost", this.recoveries > 0);
     // RpcClient resets streams before publishing reconnecting. Defer the decision.
     // One probe per connection/open detects not_found without looping on repeated EOF.
     if (this.disposed || this.attachment !== a || !this.recoveries) return;
@@ -161,7 +178,7 @@ export class TerminalLink {
       }
     }
     if (!this.current(a)) return;
-    this.setState("connecting");
+    this.setState("connecting", reset);
     if (!this.current(a)) return;
     this.attached = true;
     try {
@@ -206,7 +223,7 @@ export class TerminalLink {
               this.setState("lost");
             }
           },
-          onEnd: () => this.ended(a),
+          onEnd: () => this.attachmentLost(a),
         },
       );
       if (!this.current(a)) {
@@ -230,12 +247,15 @@ export class TerminalLink {
     this.resizeTimer = undefined;
     const a = this.attachment;
     if (this.options.readOnly || !a?.stream || !this.current(a) || this.state !== "live") return;
-    this.resizeTimer = setTimeout(() => {
+    this.resizeTimer = setTimeout(async () => {
       this.resizeTimer = undefined;
       if (!this.current(a) || !a.stream || this.state !== "live") return;
-      void this.client
-        .call("terminal.resize", { streamId: a.stream.streamId, cols: this.cols, rows: this.rows })
-        .catch(() => {});
+      try {
+        await this.client.call("terminal.resize", { streamId: a.stream.streamId, cols: this.cols, rows: this.rows });
+      } catch {
+        // Here terminal.not_found refers to a stream. Only attach can confirm session loss.
+        this.attachmentLost(a);
+      }
     }, 100);
   }
 }
