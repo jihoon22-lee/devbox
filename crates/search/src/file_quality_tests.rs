@@ -39,6 +39,7 @@ fn file_top_five_on_200_fixed_queries() {
     let names = paths();
     assert_eq!(names.len(), 2247);
     let mut total = 0;
+    let mut top_one = 0;
     let mut hits = 0;
     for row in include_str!("../tests/fixtures/file-queries.tsv").lines() {
         let mut fields = row.split('\t');
@@ -46,16 +47,28 @@ fn file_top_five_on_200_fixed_queries() {
         let text = fields.next().expect("query");
         let expected = fields.next().expect("expected path");
         assert!(names.iter().any(|p| p == expected));
-        let (first, _) = ranked(&names, text, 5);
+        let (top, _) = ranked(&names, text, 5);
         total += 1;
-        hits += usize::from(first.iter().any(|p| p == expected));
+        top_one += usize::from(top.first().is_some_and(|p| p == expected));
+        hits += usize::from(top.iter().any(|p| p == expected));
     }
     assert_eq!(total, 200);
     eprintln!("devbox-metric {}", serde_json::json!({"fileTop5": hits}));
     assert!(
-        hits >= 190,
+        top_one >= 140,
+        "only {top_one} of {total} labels ranked first"
+    );
+    assert!(
+        hits >= 191,
         "only {hits} of {total} labels in the first five"
     );
+}
+
+#[test]
+fn file_initials_beat_a_shorter_name_with_a_long_interior_gap() {
+    let names = ["session.rs", "src/features/editor/search_notes.rs"].map(String::from);
+    let (hits, _) = ranked(&names, "sn", 2);
+    assert_eq!(hits, ["src/features/editor/search_notes.rs", "session.rs"]);
 }
 
 #[test]

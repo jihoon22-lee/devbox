@@ -1,4 +1,4 @@
-import { type DragEvent, useState } from "react";
+import { type DragEvent, useEffect, useState } from "react";
 import type { DocKey } from "../../../rpc/gen/rpc";
 import { useRpcQuery } from "../../../rpc/query";
 import { Button, EmptyState, useToasts } from "../../../ui";
@@ -168,17 +168,26 @@ function RestoredEditor({ docKey, location }: { docKey: DocKey; location?: CodeL
   const open = useDocuments((s) => !!s.find(docKey));
   const closing = useDocuments((s) => s.windowClosing);
   const file = useRpcQuery("files.stat", { key: docKey }, { enabled: !open && !closing, staleTime: 0 });
-  if (!open) {
-    if (closing || file.isFetching || !file.isFetchedAfterMount)
-      return <EmptyState title="저장된 파일을 확인하는 중…" />;
-    if (file.isError || !file.data || file.data.kind !== "file" || keyId(file.data.key) !== keyId(docKey))
-      return (
-        <EmptyState
-          title="저장된 파일을 다시 열 수 없습니다"
-          body="파일이 이동되거나 삭제되었는지 확인하세요."
-          action={<Button onClick={() => void file.refetch()}>다시 확인</Button>}
-        />
-      );
-  }
+  const checking = closing || file.isFetching || !file.isFetchedAfterMount;
+  const failed =
+    !open &&
+    !checking &&
+    (file.isError || !file.data || file.data.kind !== "file" || keyId(file.data.key) !== keyId(docKey));
+  // A rejected stat creates no document. Don't let a later reconnect replay that quick open.
+  const request = useSource((s) =>
+    s.reveal?.root === docKey.root && s.reveal.path === docKey.path ? s.reveal : undefined,
+  );
+  useEffect(() => {
+    if (failed && request && useSource.getState().reveal === request) useSource.setState({ reveal: undefined });
+  }, [failed, request]);
+  if (!open && checking) return <EmptyState title="저장된 파일을 확인하는 중…" />;
+  if (failed)
+    return (
+      <EmptyState
+        title="저장된 파일을 다시 열 수 없습니다"
+        body="파일이 이동되거나 삭제되었는지 확인하세요."
+        action={<Button onClick={() => void file.refetch()}>다시 확인</Button>}
+      />
+    );
   return <CodeEditor docKey={docKey} location={location} restored />;
 }

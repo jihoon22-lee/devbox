@@ -5,6 +5,10 @@ export interface CodeLocation {
   column: number;
 }
 export type SourceSearch = { root?: string; path?: string; line: number; column: number };
+// Search hits and older recent entries can have extra fields that the wire DocKey rejects.
+export function toDocKey({ root, path }: DocKey): DocKey {
+  return { root, path };
+}
 export function validCodeKey(value: unknown): value is DocKey {
   if (!value || typeof value !== "object") return false;
   const key = value as Partial<DocKey>;

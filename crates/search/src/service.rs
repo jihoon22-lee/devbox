@@ -115,6 +115,7 @@ struct Prepared {
     limit: usize,
     matcher: RegexMatcher,
     roots: Vec<ProjectRoot>,
+    include_vault_paths: bool,
 }
 
 /// Sends chunks as soon as they exist (a held-back chunk would reach the screen,
@@ -326,6 +327,8 @@ impl SearchService {
             limit: p.limit as usize,
             matcher,
             roots,
+            // Only global file searches rank vault paths. The notes scope stays global.
+            include_vault_paths: p.project_ids.is_none() && self.s.notes_enabled,
         })
     }
 
@@ -445,7 +448,7 @@ impl SearchService {
         last: bool,
     ) -> bool {
         let mut listings = Vec::new();
-        if self.s.notes_enabled
+        if p.include_vault_paths
             && let Ok(paths) = self.s.notes.paths().await
         {
             listings.push((String::from("vault"), Arc::new(paths)));

@@ -104,6 +104,19 @@ fn fuzzy_score_favors_a_filename_prefix_and_a_compact_basename_match() {
 }
 
 #[test]
+fn fuzzy_score_caps_long_interior_gaps_across_the_whole_basename() {
+    let value = |q: &str, p: &str| score(q, p, false).expect("valid match").0;
+    // Same gaps and path lengths, only the word boundaries differ.
+    assert_eq!(value("abc", "axBxC") - value("abc", "axbxc"), 40);
+    assert_eq!(value("abc", "axxBxxC") - value("abc", "axxbxxc"), 80);
+    assert_eq!(
+        value("abc", "axxxxBxxxxC") - value("abc", "axxxxbxxxxc"),
+        120
+    );
+    assert_eq!(value("ab", "a/xxB") - value("ab", "a/xxb"), 20);
+}
+
+#[test]
 fn fuzzy_overlapping_matches_keep_the_best_basename_and_prefer_a_literal_path() {
     let (_, ranges) = score("aba", "ababa/ABaba.ts", false).expect("overlapping matches");
     assert_eq!(ranges, [(6, 9)]);
@@ -120,11 +133,71 @@ fn fuzzy_overlapping_matches_keep_the_best_basename_and_prefer_a_literal_path() 
 
 #[test]
 fn fuzzy_highlight_offsets_survive_non_bmp_letters_and_the_range_limit() {
+    let (points, hit) = score("문제", "문서📁과제", false).expect("interior gap");
+    assert_eq!(hit, [(0, 1), (5, 6)]);
+    assert_eq!(
+        points,
+        score("문제", "문서함과제", false).expect("same gap").0
+    );
     let (_, hit) = score("📁노트", "경로/📁노트.md", false).expect("unicode substring");
     assert_eq!(hit, [(3, 7)]);
     let (_, hit) = score("β다", "경로/😀Β_🚀다.txt", false).expect("unicode subsequence");
     assert_eq!(hit, [(5, 6), (9, 10)]);
     let (_, hit) = score(&"x".repeat(50), &"x_".repeat(50), true).expect("long subsequence");
+    assert_eq!(hit.len(), crate::snippet::MAX_RANGES);
+    assert_eq!(hit.last(), Some(&(62, 63)));
+}
+
+#[test]
+fn spaced_queries_prefer_literal_paths_and_names_before_truncation() {
+    let candidates: Vec<_> = (0..350).map(|i| format!("p{i}/readme.ts")).collect();
+    let literal = "src/read me.ts";
+    for query in ["read me.ts", "src/read me.ts", "  READ ME  "] {
+        let paths = candidates.iter().map(String::as_str).chain([
+            "src/readme.ts",
+            "src/read me.tsx",
+            literal,
+        ]);
+        let (hits, cut) = files::rank(
+            query,
+            None,
+            paths.map(|path| ("root", path)),
+            false,
+            1,
+            &tokio_util::sync::CancellationToken::new(),
+        );
+        assert!(cut);
+        assert_eq!(hits[0].path, literal, "{query}");
+    }
+}
+
+#[test]
+fn spaced_queries_keep_exact_names_above_shorter_literals_and_compact_hits() {
+    let query = "work list";
+    let points = |path: &str| score(query, path, false).expect("match").0;
+    let deep = "src/".repeat(80);
+    assert!(points(&format!("{deep}work list")) > points("work list.md"));
+    assert!(points(&format!("{deep}my work list.md")) > points("worklist"));
+}
+
+#[test]
+fn spaced_queries_highlight_the_best_literal_span_in_utf16() {
+    let path = "📦/설정　파일/🚀설정　파일.md";
+    let (_, hit) = score("설정　파일", path, false).expect("basename substring");
+    assert_eq!(hit, [(11, 16)]);
+    let (_, hit) = score("A  A  B", "a  a  a  b", false).expect("overlapping prefix");
+    assert_eq!(hit, [(3, 10)]);
+    assert_eq!(score("A  A  B", "a  a  a  b", true), None);
+}
+
+#[test]
+fn spaced_queries_keep_the_compact_fallback_and_range_limit() {
+    for path in ["readme.ts", "src/ReadMe.ts", "Read_Me.ts", "read  me.ts"] {
+        assert_eq!(score("read me", path, false), score("readme", path, false));
+    }
+    let compact = score("readme", "readme.ts", false).expect("compact");
+    assert!(compact.0 > score("readme", "read me.ts", false).expect("fuzzy").0);
+    let (_, hit) = score(&"x ".repeat(50), &"x_".repeat(50), true).expect("long subsequence");
     assert_eq!(hit.len(), crate::snippet::MAX_RANGES);
     assert_eq!(hit.last(), Some(&(62, 63)));
 }

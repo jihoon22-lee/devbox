@@ -5,7 +5,7 @@ import type { CloseChoice, Doc } from "../documents/machine";
 import { keyId } from "../documents/offlineJournal";
 import { needsCloseChoice, useDocuments } from "../documents/store";
 import { useWorkspace } from "../projects/workspace";
-import { type CodeLocation, validCodeKey } from "./editor/location";
+import { type CodeLocation, toDocKey, validCodeKey } from "./editor/location";
 import type { FilePosition } from "./editor/position";
 import { emptyTabs, reduceTabs, type TabEvent, type Tabs } from "./editor/tabs";
 import { readFileTabs, saveFileTabs } from "./editor/workspace";
@@ -16,10 +16,11 @@ interface SourceState {
   layouts: ReadonlyMap<string, Tabs>;
   recent: DocKey[];
   locations: Record<string, CodeLocation & { request: number }>;
+  reveal?: { root: string; path?: string };
   quickOpen: boolean;
   resume(root: string): void;
   send(event: SourceEvent): void;
-  open(key: DocKey, options?: { pinned?: boolean; location?: CodeLocation }): Promise<void>;
+  open(key: DocKey, options?: { pinned?: boolean; location?: CodeLocation; reveal?: boolean }): Promise<void>;
   close(key: DocKey, choice?: CloseChoice, shown?: Doc): Promise<boolean>;
 }
 export function projectTabs(state: SourceState, root: string): Tabs {
@@ -28,7 +29,7 @@ export function projectTabs(state: SourceState, root: string): Tabs {
 function recentFiles(): DocKey[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem("devbox.source.recent") ?? "[]");
-    return Array.isArray(value) ? value.filter(validCodeKey).slice(0, 100) : [];
+    return Array.isArray(value) ? value.filter(validCodeKey).slice(0, 100).map(toDocKey) : [];
   } catch {
     return [];
   }
@@ -161,9 +162,13 @@ export const useSource = create<SourceState>((set, get) => ({
       /* Memory state remains current. */
     }
   },
-  open(key, options = {}) {
+  open(file, options = {}) {
+    // A panel choice can supersede this request while the previous preview is closing.
+    const request = options.reveal ? { root: file.root } : undefined;
+    if (request) set({ reveal: request });
     const run = async () => {
-      if (!validCodeKey(key)) throw new Error("파일 경로가 올바르지 않습니다.");
+      if (!validCodeKey(file)) throw new Error("파일 경로가 올바르지 않습니다.");
+      const key = toDocKey(file);
       if (useDocuments.getState().windowClosing) return;
       get().resume(key.root);
       const current = projectTabs(get(), key.root);
@@ -187,6 +192,7 @@ export const useSource = create<SourceState>((set, get) => ({
       const location = options.location;
       set({
         recent,
+        ...(request && get().reveal === request ? { reveal: key } : {}),
         ...(location ? { locations: { ...get().locations, [keyId(key)]: { ...location, request: ++sequence } } } : {}),
       });
       try {
@@ -197,7 +203,10 @@ export const useSource = create<SourceState>((set, get) => ({
     };
     const next = opening.then(run, run);
     opening = next.catch(() => {});
-    return next;
+    if (!request) return next;
+    return next.finally(() => {
+      if (get().reveal === request) set({ reveal: undefined });
+    });
   },
   async close(key, choice, shown) {
     if (!(await useDocuments.getState().closeSafely(key, choice, shown))) return false;
