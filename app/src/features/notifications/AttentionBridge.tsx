@@ -1,5 +1,7 @@
 import { useEffect } from "react";
-import type { Methods, NotificationReason, ToolProfile } from "../../rpc/gen/rpc";
+import type { RpcClient } from "../../rpc/client";
+import type { Methods, Notification, NotificationReason, ToolProfile } from "../../rpc/gen/rpc";
+import { useRpcQuery } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { useNativeRuntime } from "../../shell/nativeRuntime";
 import { pageVisible } from "../../shell/visibility";
@@ -7,17 +9,99 @@ import { useActivityHealth } from "../activity/useActivityStatus";
 import { useAgentData } from "../agents/AgentData";
 import { STATE_LABEL, toolLabel } from "../agents/model";
 import { nativeAttention, nativeBadge, type RunNavigation } from "./native";
-import { NOTICE_LIMIT, type Notice, type NoticeInput, useNotifications } from "./store";
+import { NOTICE_LIMIT, type Notice, type NoticeInput, PENDING_SCHEDULE_LIMIT, useNotifications } from "./store";
 
 const runReason: Record<NotificationReason, string> = {
   startLimit: "서비스 재시작 한도 초과",
   schedule_failed: "예약 실행 실패",
   schedule_trust_required: "예약 실행 승인 필요",
 };
-// Keep replay identity for the RPC session even after the user clears visible history.
-const seenRunEvents = new WeakMap<object, Set<string>>();
+// Keep replay identity after clear for up to two full rounds in this RPC session.
+const seenRunEvents = new WeakMap<RpcClient, Map<string, number>>();
+function rememberRun(seen: Map<string, number>, key: string, generation: number) {
+  if (seen.has(key)) return false;
+  seen.set(key, generation);
+  if (seen.size > PENDING_SCHEDULE_LIMIT * 2) seen.delete(seen.keys().next().value!);
+  return true;
+}
+function deliverRunEvents(seen: Map<string, number>, events: Notification[], atStart?: ReadonlySet<string>) {
+  const store = useNotifications.getState();
+  const batch = [];
+  for (const event of events) {
+    // A manual restart or a later approval episode can reuse the run or task ID.
+    const key = `run:${event.id}`;
+    if (!rememberRun(seen, key, store.clearGeneration)) continue;
+    const target: RunNavigation = {
+      to: "/runs",
+      search: {
+        projectId: event.projectId,
+        ...(event.runId ? { runId: event.runId } : {}),
+        ...(event.task ? { task: event.task } : {}),
+      },
+    };
+    const title = runReason[event.reason];
+    const body = event.task ?? event.runId ?? "실행 설정을 확인하세요.";
+    const scheduleApproval = event.reason === "schedule_trust_required";
+    batch.push({ key, id: event.id, kind: "run" as const, title, body, target, scheduleApproval });
+  }
+  const snapshot = atStart && { ids: events.map(({ id }) => id), atStart, seen };
+  for (const { id, title, body, target } of store.pushOnceBatch(batch, snapshot)) {
+    void nativeAttention({ id, title, body, visible: false, target });
+  }
+}
+
+function useRunNotifications(client: RpcClient) {
+  // Fetch only after subscription ACK or resync. Never replay cached results on mount.
+  const { refetch } = useRpcQuery("runtime.pending_schedule_notices", {}, { enabled: false });
+  useEffect(() => {
+    // Hydrated notices can be cleared or evicted before the first response arrives.
+    const seen = seenRunEvents.get(client) ?? new Map<string, number>();
+    seenRunEvents.set(client, seen);
+    const { items, scheduleReceipts, pendingScheduleIds, clearGeneration } = useNotifications.getState();
+    for (const item of items) if (item.kind === "run") rememberRun(seen, item.key, clearGeneration);
+    for (const id of scheduleReceipts) rememberRun(seen, `run:${id}`, clearGeneration);
+    for (const id of pendingScheduleIds) rememberRun(seen, `run:${id}`, clearGeneration);
+    let disposed = false;
+    let fetching = false;
+    let queuedFor: number | undefined;
+    async function refresh() {
+      if (disposed || client.state !== "ready") return;
+      if (fetching) {
+        // A gap while reading invalidates the response. Coalesce gaps into one fresh read.
+        queuedFor = client.welcomeCount;
+        return;
+      }
+      fetching = true;
+      do {
+        queuedFor = undefined;
+        const connection = client.welcomeCount;
+        const atStart = new Set(useNotifications.getState().pendingScheduleIds);
+        const result = await refetch();
+        if (disposed || client.state !== "ready") break;
+        if (queuedFor === undefined && connection === client.welcomeCount && result.isSuccess) {
+          deliverRunEvents(
+            seen,
+            result.data.items.filter((item) => item.reason === "schedule_trust_required"),
+            atStart,
+          );
+        }
+      } while (queuedFor === client.welcomeCount);
+      fetching = false;
+    }
+    const off = client.subscribe("notify.raised", (_revision, event) => deliverRunEvents(seen, [event]), refresh, {
+      resyncOnSubscribe: true,
+    });
+    return () => {
+      disposed = true;
+      off();
+    };
+  }, [client, refetch]);
+}
+
 type Occurrence = NonNullable<Notice["attention"]>;
-type SeenAttention = { stamp: Occurrence; awaitingLive: boolean } | { received: number; message: string };
+type SeenAttention =
+  | { stamp: Occurrence; awaitingLive?: Occurrence; otherFormat?: Occurrence }
+  | { received: number; message: string };
 const seenAttentionEvents = new WeakMap<object, Map<string, SeenAttention>>();
 function attentionMap(client: object) {
   let map = seenAttentionEvents.get(client);
@@ -42,7 +126,8 @@ function recordAttention(
   const key = `agent:${id}`;
   const seen = attentionMap(client);
   const store = useNotifications.getState();
-  const stamp = atMs === undefined ? undefined : { atMs, seq };
+  const safeSeq = seq !== undefined && Number.isSafeInteger(seq) && seq >= 0 ? seq : undefined;
+  const stamp = atMs === undefined ? undefined : { atMs, seq: safeSeq };
   if (!stamp) {
     // Older daemons do not carry occurrence time on live events.
     seen.set(id, { received: Date.now(), message });
@@ -54,13 +139,24 @@ function recordAttention(
       known?.stamp ??
       saved?.attention ??
       (previous === undefined ? store.receipts.find((item) => item.key === key)?.attention : undefined);
+    const switching = latest && (stamp.seq === undefined) !== (latest.seq === undefined);
     if (latest) {
       const order = compareOccurrence(stamp, latest);
+      // Keep one stamp per format across clock changes. The original snapshot can still await its live prompt.
+      const prior = switching ? known?.otherFormat : undefined;
+      if (prior && prior !== known?.awaitingLive && compareOccurrence(stamp, prior) <= 0) return false;
       if (order <= 0) {
-        if (!known) seen.set(id, { stamp: latest, awaitingLive: false });
-        if (order < 0 || source !== "live" || !known?.awaitingLive) return false;
+        const current = known ?? { stamp: latest };
+        // A time-only match is ambiguous. Keep both stamps on this client without rewriting the receipt.
+        if (order === 0 && switching) {
+          current.stamp = stamp.seq !== undefined ? stamp : latest;
+          current.otherFormat = stamp.seq === undefined ? stamp : latest;
+          if (current.awaitingLive) current.awaitingLive = current.otherFormat;
+        }
+        if (!known) seen.set(id, current);
+        if (order < 0 || source !== "live" || !current.awaitingLive) return false;
         // pi trust prompts are announced after a delay. The list may already show the notice.
-        known.awaitingLive = false;
+        current.awaitingLive = undefined;
         return store.items.some(
           (item) => item.key === key && !item.read && item.attention && compareOccurrence(stamp, item.attention) === 0,
         );
@@ -71,7 +167,11 @@ function recordAttention(
       previous && "received" in previous
         ? previous.message === message && stamp.atMs <= previous.received
         : saved && !latest && saved.title === title && saved.body === body && stamp.atMs <= saved.atMs;
-    seen.set(id, { stamp, awaitingLive: !legacy && source !== "live" });
+    seen.set(id, {
+      stamp,
+      awaitingLive: !legacy && source !== "live" ? stamp : undefined,
+      otherFormat: switching ? latest : known?.otherFormat,
+    });
     if (legacy) return false;
   }
   const notice: NoticeInput = {
@@ -118,6 +218,7 @@ export function AttentionBridge({
 }) {
   const { client, qc, state } = useRpcSession();
   const data = useAgentData();
+  useRunNotifications(client);
   useActivityHealth();
   useEffect(
     () =>
@@ -198,41 +299,6 @@ export function AttentionBridge({
     }
     useNotifications.getState().pushBatch(batch);
   }, [client, qc, state, data.list.data, data.tasks, data.profiles.data]);
-  useEffect(
-    () =>
-      client.subscribe(
-        "notify.raised",
-        (_revision, event) => {
-          let seen = seenRunEvents.get(client);
-          if (!seen) {
-            seen = new Set();
-            seenRunEvents.set(client, seen);
-          }
-          if (seen.has(event.id)) return;
-          seen.add(event.id);
-          const target: RunNavigation = {
-            to: "/runs",
-            search: {
-              projectId: event.projectId,
-              ...(event.runId ? { runId: event.runId } : {}),
-              ...(event.task ? { task: event.task } : {}),
-            },
-          };
-          const title = runReason[event.reason];
-          const body = event.task ?? event.runId ?? "실행 설정을 확인하세요.";
-          // Event identity differs after a manual restart, even when the run ID is reused.
-          if (
-            !useNotifications
-              .getState()
-              .pushOnce({ key: `run:${event.id}`, id: event.id, kind: "run", title, body, target })
-          )
-            return;
-          void nativeAttention({ id: event.id, title, body, visible: false, target });
-        },
-        () => {},
-      ),
-    [client],
-  );
   useEffect(() => {
     nativeBadge(data.attention, data.tasks.filter((item) => item.state !== "closed").length);
     useNativeRuntime.setState({

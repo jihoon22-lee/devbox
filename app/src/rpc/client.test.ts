@@ -587,3 +587,14 @@ test("permanent subscribe error does not retry and unsubscribe cancels pending t
     vi.useRealTimers();
   }
 });
+test("opted-in initial resync waits for the entire registration barrier", () => {
+  const { t, c } = setup(false);
+  const sync = vi.fn(() => c.state);
+  c.subscribe("notify.raised", vi.fn(), sync, { resyncOnSubscribe: true });
+  c.subscribe("projects.changed", vi.fn(), vi.fn());
+  t.welcome();
+  t.deliver({ type: "subscribed", id: t.sent.at(-2)!.id, subId: 1, rev: "1" });
+  expect(sync).not.toHaveBeenCalled();
+  t.deliver({ type: "subscribed", id: t.last().id, subId: 2, rev: "1" });
+  expect(sync.mock.results.map((r) => r.value)).toEqual(["ready"]);
+});

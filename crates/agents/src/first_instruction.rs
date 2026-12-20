@@ -233,7 +233,10 @@ impl AgentsService {
     /// Sends the queued first instruction of the task the output watcher saw at its empty prompt
     /// box in `seen`. The send reads the pane again and checks the task again in its writer, so
     /// anything that changed since that pass ends it with nothing pasted.
-    pub(crate) async fn send_first_instruction(&self, seen: Snapshot) -> Result<()> {
+    pub(crate) async fn send_first_instruction(
+        self: &std::sync::Arc<Self>,
+        seen: Snapshot,
+    ) -> Result<()> {
         let send = SendToAgent {
             id: seen.task.id.clone(),
             text: to_paste(&seen.task.prompt),

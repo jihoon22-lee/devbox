@@ -44,7 +44,15 @@ pub(super) async fn idle_showing(shown: &str) -> Ended {
         message: Some("Paused.".into()),
     };
     f.svc
-        .complete_codex("a", CodexTurnEnd::Reported(reported))
+        .complete_codex(
+            "a",
+            CodexTurnEnd::Reported {
+                candidate: reported,
+                verified: Box::new(f.binding().await),
+                from_launch: true,
+                instruction: f.task().await.codex_instruction(),
+            },
+        )
         .await
         .expect("reported turn end");
     let idle = f.task().await;
@@ -448,6 +456,47 @@ fn regular_idle_capture_budget_is_bounded_without_writes() {
             }
             assert_eq!(calls(), ["capture-pane"; 15]);
             assert_eq!(f.svc.db.rev(), before);
+            f.close().await;
+        },
+    );
+}
+
+#[test]
+fn legacy_codex_notice_survives_a_send_until_the_new_turn_begins() {
+    with_fake_tmux(
+        "idle_pane::legacy_codex_notice_survives_a_send_until_the_new_turn_begins",
+        || async {
+            let f = idle_showing(READY).await;
+            let mut old = f.binding().await;
+            old.handled_turns = None;
+            old.turn_offset = None;
+            let verified = Box::new(old.clone());
+            f.svc
+                .db
+                .write(move |tx| crate::store::put_binding(tx, "a", &old))
+                .await
+                .expect("pre-upgrade binding");
+            let sent = f.send().await;
+            assert_eq!(sent.state, AgentState::Running);
+            let candidate = CodexCompletionCandidate {
+                thread_id: "primary".into(),
+                turn_id: "owned-turn".into(),
+                cwd: sent.workdir.clone(),
+                message: Some("late".into()),
+            };
+            f.svc
+                .complete_codex(
+                    "a",
+                    CodexTurnEnd::Reported {
+                        candidate,
+                        verified,
+                        from_launch: true,
+                        instruction: sent.codex_instruction(),
+                    },
+                )
+                .await
+                .expect("ignore late completion");
+            assert_eq!(f.task().await, sent);
             f.close().await;
         },
     );

@@ -1,7 +1,7 @@
 //! Resolve source, consent and every input before creating the first execution resource.
 use crate::{service::project_error, *};
 use devbox_projects::trust::LaunchSnapshot;
-use devbox_protocol::Internal;
+use devbox_protocol::{Fail, Internal};
 use std::path::{Path, PathBuf};
 
 pub struct PreparedGraph {
@@ -18,16 +18,42 @@ impl PreparedGraph {
         self.nodes.iter().map(RunDef::id).collect()
     }
 }
+#[derive(Debug)]
+pub(crate) enum GraphFailure {
+    ApprovalRequired(String),
+    Other(Fail<RuntimeError>),
+}
+
+impl From<Fail<RuntimeError>> for GraphFailure {
+    fn from(error: Fail<RuntimeError>) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<RuntimeError> for GraphFailure {
+    fn from(error: RuntimeError) -> Self {
+        Self::Other(error.into())
+    }
+}
+
 impl RuntimeService {
     pub async fn authorize_run_graph(&self, p: &StartRun) -> R<PreparedGraph> {
-        self.authorize_graph(p, None).await
+        self.authorize_graph(p, None)
+            .await
+            .map_err(|error| match error {
+                GraphFailure::ApprovalRequired(_) => RuntimeError::ProjectTrustRequired {
+                    id: p.project_id.clone(),
+                }
+                .into(),
+                GraphFailure::Other(error) => error,
+            })
     }
 
     pub(crate) async fn authorize_schedule(
         &self,
         project: &str,
         expected: &Definition,
-    ) -> R<PreparedGraph> {
+    ) -> Result<PreparedGraph, GraphFailure> {
         let RunDef::Schedule(schedule) = &expected.def else {
             unreachable!()
         };
@@ -46,7 +72,7 @@ impl RuntimeService {
         &self,
         p: &StartRun,
         schedule: Option<&Definition>,
-    ) -> R<PreparedGraph> {
+    ) -> Result<PreparedGraph, GraphFailure> {
         let _guard = self.project_lock(&p.project_id).await;
         let project = self
             .projects
@@ -67,21 +93,23 @@ impl RuntimeService {
         if let Some(expected) = schedule
             && !merged.defs.contains(expected)
         {
-            return Err(RuntimeError::ProjectConfigChanged {
-                id: p.project_id.clone(),
-            }
-            .into());
+            return Err(GraphFailure::ApprovalRequired(
+                state.approval_stamp.unwrap_or_default(),
+            ));
         }
         if schedule.is_some_and(|s| s.source == DefinitionSource::ProjectFile)
-            || merged.defs.iter().any(|d| {
-                order.contains(&d.def.id().to_owned()) && d.source == DefinitionSource::ProjectFile
-            })
+            || merged.uses_project_file(&order)
         {
-            let snapshot = self
+            let check = self
                 .projects
-                .run_snapshot(&p.project_id)
+                .check_run_snapshot(&p.project_id)
                 .await
                 .map_err(project_error)?;
+            let Some(snapshot) = check.authorized else {
+                return Err(GraphFailure::ApprovalRequired(
+                    check.approval_stamp.unwrap_or_default(),
+                ));
+            };
             if snapshot.canonical_path() != project.path {
                 return Err(invalid(&p.id, "project path changed").into());
             }
@@ -89,13 +117,14 @@ impl RuntimeService {
             if let Some(expected) = schedule
                 && !merged.defs.contains(expected)
             {
-                return Err(RuntimeError::ProjectConfigChanged {
-                    id: p.project_id.clone(),
-                }
-                .into());
+                return Err(GraphFailure::ApprovalRequired(
+                    check.approval_stamp.unwrap_or_default(),
+                ));
             }
         }
-        prepare(self, p, &project.path, merged, std::slice::from_ref(&p.id)).await
+        prepare(self, p, &project.path, merged, std::slice::from_ref(&p.id))
+            .await
+            .map_err(GraphFailure::Other)
     }
 
     /// The launch capability owns the exact approved bytes for all launch resources.

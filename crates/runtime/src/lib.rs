@@ -74,6 +74,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 4,
         sql: windows_copy_store::MIGRATION_4,
     },
+    Migration {
+        domain: "runtime",
+        version: 5,
+        sql: schedule_store::MIGRATION_5,
+    },
 ];
 
 method!(pub RuntimeContainers = "runtime.containers", query, ContainersQuery => ContainersResult, ContainerError);
@@ -90,6 +95,7 @@ method!(pub RuntimeGet = "runtime.get", query, RunId => RunDetail, RuntimeError)
 method!(pub RuntimeSummary = "runtime.summary", query, RunSummaryQuery => RunSummary, RuntimeError);
 method!(pub RuntimeRuns = "runtime.runs", query, RunsQuery => RunsResult, RuntimeError);
 method!(pub RuntimeSchedules = "runtime.schedules", query, SchedulesQuery => SchedulesResult, RuntimeError);
+method!(pub RuntimePendingScheduleNotices = "runtime.pending_schedule_notices", query, PendingScheduleNoticesQuery => PendingScheduleNotices, RuntimeError);
 topic!(pub RuntimeChanged = "runtime.changed", RuntimeChange);
 
 pub fn export<X: Exporter>(x: &mut X) {
@@ -97,6 +103,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<RuntimeContainerAction>();
     x.method::<RuntimeDetect>();
     x.method::<RuntimeSchedules>();
+    x.method::<RuntimePendingScheduleNotices>();
     x.method::<RuntimeStart>();
     x.method::<RuntimeStop>();
     x.method::<RuntimeRestart>();

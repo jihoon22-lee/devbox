@@ -37,6 +37,7 @@ type Sub = {
   topic: string;
   onEvent: (rev: string, payload: unknown) => void;
   onResync: () => void;
+  resyncOnSubscribe?: boolean;
   subId?: number;
   retryTimer?: ReturnType<typeof setTimeout>;
   retryAttempt?: number;
@@ -244,9 +245,11 @@ export class RpcClient {
     topic: T,
     onEvent: (rev: string, payload: Topics[T]) => void,
     onResync: () => void,
+    // Also refresh on the initial ACK. If registration fails, wait for a successful retry.
+    { resyncOnSubscribe }: { resyncOnSubscribe?: boolean } = {},
   ): () => void {
     const key = this.nextSubKey++;
-    this.subs.set(key, { topic, onEvent: onEvent as Sub["onEvent"], onResync });
+    this.subs.set(key, { topic, onEvent: onEvent as Sub["onEvent"], onResync, resyncOnSubscribe });
     if (this.welcomed) this.sendSubscribe(key);
     return () => {
       const sub = this.subs.get(key);
@@ -376,14 +379,19 @@ export class RpcClient {
     );
   }
   private finishRegistration(): void {
-    if (!this.welcomed || this.registering) return;
+    if (!this.welcomed || this.registering || this.state === "ready") return;
     for (const p of this.pending.values()) if (p.subKey !== undefined && this.subs.has(p.subKey)) return;
-    const resync = this.restoring;
+    // Snapshot the barrier participants before ready listeners can add new subscriptions.
+    const refresh = [...this.subs].filter(([, sub]) =>
+      sub.resyncOnSubscribe ? sub.subId !== undefined : this.restoring,
+    );
     this.restoring = false;
     this.everReady = true;
     this.retryAttempt = 0;
     this.setState("ready");
-    if (resync && this.welcomed) for (const sub of this.subs.values()) notify(sub.onResync);
+    for (const [key, sub] of refresh) {
+      if (this.welcomed && this.subs.has(key)) notify(sub.onResync);
+    }
   }
   private onFrame(raw: Uint8Array): void {
     if (!this.running || !this.live) return;
@@ -465,7 +473,8 @@ export class RpcClient {
           sub.failed = false;
           sub.subId = msg.subId;
           this.bySubId.set(msg.subId, p.subKey);
-          if (recovered && !this.restoring && this.welcomed) notify(sub.onResync);
+          if (!this.restoring && this.welcomed && (sub.resyncOnSubscribe ? this.state === "ready" : recovered))
+            notify(sub.onResync);
         } else this.send({ type: "unsubscribe", subId: msg.subId });
         this.finishRegistration();
         return;

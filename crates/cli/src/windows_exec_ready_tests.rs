@@ -1,4 +1,4 @@
-//! Direct/native readiness parity against a fake daemon gate; no Windows host resources.
+//! Direct/native readiness and output relay with owned fixtures and no Windows host resources.
 use super::*;
 use devbox_protocol::{
     frame::FrameCodec,
@@ -10,6 +10,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 use tokio::{
+    io::{AsyncReadExt, BufWriter, duplex},
     net::UnixListener,
     sync::{Mutex, Notify, mpsc},
 };
@@ -93,6 +94,8 @@ async fn native_ready_hint_with_not_ready_gate_keeps_the_stream_and_later_succee
         &[3000],
         gate(&calls, 2),
         Cadence::fixed(Duration::from_secs(60)),
+        tokio::io::sink(),
+        tokio::io::sink(),
     );
     let native = async {
         until(&calls, 1).await;
@@ -269,4 +272,169 @@ async fn reconnects_back_off_from_250_ms_to_5_s_until_the_run_ends() {
     // The run ended: its poll was dropped, and nothing reconnects after that.
     tokio::time::sleep(Duration::from_secs(60)).await;
     assert_eq!(*attempts.lock().expect("attempts"), schedule);
+}
+
+fn stdout(data: &[u8]) -> Vec<u8> {
+    frame(WindowsOutput::Stdout {
+        data: data.to_vec(),
+    })
+}
+
+fn stderr(data: &[u8]) -> Vec<u8> {
+    frame(WindowsOutput::Stderr {
+        data: data.to_vec(),
+    })
+}
+
+#[tokio::test]
+async fn native_finish_waits_for_pending_writes() {
+    let id = identity();
+    // Split both the wire prefix and a UTF-8 character. The rest arrives in one chunk.
+    let bytes = [
+        stdout(b"OUT \xe2"),
+        stderr(b"ER"),
+        frame(WindowsOutput::Heartbeat),
+        stdout(b"\x98\x83\n"),
+        stderr(b"R\x00"),
+        frame(WindowsOutput::Finished { code: 78 }),
+    ]
+    .concat();
+    let mut chunks = [&bytes[..2], &bytes[2..27], &bytes[27..]].into_iter();
+    let read = || std::future::ready(Ok(chunks.next()));
+    // Buffered writes succeed immediately. Neither flush can finish until its peer reads.
+    let (out, mut out_peer) = duplex(1);
+    let (err, mut err_peer) = duplex(1);
+    let output = relay(
+        read,
+        &id,
+        &[],
+        || std::future::ready(false),
+        Cadence::windows(1),
+        BufWriter::new(out),
+        BufWriter::new(err),
+    );
+    tokio::pin!(output);
+    assert!(
+        futures::poll!(&mut output).is_pending(),
+        "relay finished before its output"
+    );
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let (code, out, err) = tokio::join!(
+        output,
+        out_peer.read_to_end(&mut stdout),
+        err_peer.read_to_end(&mut stderr)
+    );
+    out.expect("stdout");
+    err.expect("stderr");
+    assert_eq!(code.expect("relay completion"), 78);
+    assert_eq!(stdout, "OUT ☃\n".as_bytes());
+    assert_eq!(stderr, b"ERR\x00");
+}
+
+#[tokio::test(start_paused = true)]
+async fn blocked_output_holds_back_stream_reads_but_keeps_polling_the_ready_gate() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (tx, rx) = mpsc::channel::<Vec<u8>>(2);
+    let rx = Mutex::new(rx);
+    let reads = std::cell::Cell::new(0);
+    let read = || async {
+        reads.set(reads.get() + 1);
+        Ok(rx.lock().await.recv().await)
+    };
+    let id = identity();
+    let (out, mut peer) = duplex(1);
+    let output = relay(
+        read,
+        &id,
+        &[3000],
+        gate(&calls, 2),
+        Cadence::fixed(Duration::from_secs(60)),
+        out,
+        tokio::io::sink(),
+    );
+    tokio::pin!(output);
+    assert!(futures::poll!(&mut output).is_pending());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    tx.try_send([frame(WindowsOutput::Ready), stdout(b"xy")].concat())
+        .expect("hint and output");
+    tx.try_send(frame(WindowsOutput::Finished { code: 0 }))
+        .expect("finish");
+    // The hint wakes the gate even if select polled it before processing this chunk.
+    assert!(futures::poll!(&mut output).is_pending());
+    assert!(futures::poll!(&mut output).is_pending());
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(reads.get(), 1, "no credit for the next chunk while writing");
+    let mut bytes = Vec::new();
+    let (code, read) = tokio::join!(output, peer.read_to_end(&mut bytes));
+    read.expect("partial writes");
+    assert_eq!(bytes, b"xy");
+    assert_eq!(reads.get(), 2);
+    assert_eq!(code.expect("completion"), 0);
+}
+
+#[tokio::test]
+async fn failed_write_or_flush_prevents_known_exit_and_still_drains_the_other_channel() {
+    let id = identity();
+    // Capacity 1 sends the write straight through, 64 defers its failure until flush.
+    for (capacity, break_stdout) in [(1, true), (1, false), (64, true), (64, false)] {
+        let (out, out_peer) = duplex(64);
+        let (err, err_peer) = duplex(64);
+        let (mut peer, first, last) = if break_stdout {
+            drop(out_peer);
+            (err_peer, stderr(b"kept"), stdout(b"broken"))
+        } else {
+            drop(err_peer);
+            (out_peer, stdout(b"kept"), stderr(b"broken"))
+        };
+        let mut bytes = Some([first, last, frame(WindowsOutput::Finished { code: 0 })].concat());
+        let read = || std::future::ready(Ok(bytes.take()));
+        let result = relay(
+            read,
+            &id,
+            &[],
+            || std::future::ready(false),
+            Cadence::windows(1),
+            BufWriter::with_capacity(if break_stdout { capacity } else { 64 }, out),
+            BufWriter::with_capacity(if break_stdout { 64 } else { capacity }, err),
+        )
+        .await;
+        let error = result.expect_err("broken output");
+        assert_eq!(
+            error
+                .downcast_ref::<std::io::Error>()
+                .expect("write failure")
+                .kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+        let mut received = Vec::new();
+        peer.read_to_end(&mut received).await.expect("other output");
+        assert_eq!(received, b"kept");
+    }
+}
+
+#[tokio::test]
+async fn disconnect_failure_and_invalid_frame_still_flush_pending_output() {
+    let id = identity();
+    for tail in [
+        vec![],
+        frame(WindowsOutput::Failed),
+        u32::MAX.to_le_bytes().to_vec(),
+    ] {
+        let mut bytes = Some([stdout(b"out"), stderr(b"err"), tail].concat());
+        let read = || std::future::ready(Ok(bytes.take()));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = relay(
+            read,
+            &id,
+            &[],
+            || std::future::ready(false),
+            Cadence::windows(1),
+            BufWriter::new(&mut out),
+            BufWriter::new(&mut err),
+        )
+        .await;
+        assert!(code.is_err());
+        assert_eq!(out, b"out");
+        assert_eq!(err, b"err");
+    }
 }

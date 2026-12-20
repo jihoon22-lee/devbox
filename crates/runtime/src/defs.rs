@@ -1,4 +1,4 @@
-use crate::{Definition, DefinitionSource, RunDef, RuntimeError};
+use crate::{Definition, DefinitionSource, RunDef, RuntimeError, ScheduleDef};
 use devbox_core::input::validate_command_text;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,6 +9,33 @@ pub struct MergedDefinitions {
 }
 
 impl MergedDefinitions {
+    pub(crate) fn uses_project_file(&self, order: &[String]) -> bool {
+        self.defs.iter().any(|d| {
+            d.source == DefinitionSource::ProjectFile && order.iter().any(|id| id == d.def.id())
+        })
+    }
+
+    /// A timing edit changes the cursor but keeps the same approval notice.
+    /// Use the same identity before and after the scheduler sees an edit.
+    pub(crate) fn matches_schedule_notice(
+        &self,
+        stored: &str,
+        source: DefinitionSource,
+        schedule: &ScheduleDef,
+    ) -> bool {
+        let Ok(Definition {
+            source: prior_source,
+            def: RunDef::Schedule(prior),
+        }) = serde_json::from_str(stored)
+        else {
+            return false;
+        };
+        prior_source == source
+            && prior.id == schedule.id
+            && prior.task == schedule.task
+            && self.uses_project_file(&self.order_for(&schedule.id))
+    }
+
     /// Validated effective graph in dependency order, preserving configured sibling order.
     pub fn order_for(&self, id: &str) -> Vec<String> {
         let map: BTreeMap<_, _> = self.defs.iter().map(|d| (d.def.id(), &d.def)).collect();

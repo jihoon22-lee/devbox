@@ -84,24 +84,14 @@ pub fn match_waiting_reason(
 pub fn matches_waiting(patterns: &WaitingPatterns, capture: &str) -> bool {
     match_waiting_reason(patterns, capture).is_some()
 }
-/// Whether `capture` shows Codex at its prompt with nothing running: the rows the tail patterns
-/// read hold the prompt box (a row that starts with `› `) and its `? for shortcuts` footer, and
-/// no working turn's status (`Working (`, `esc to interrupt`). Codex draws the prompt box and the
-/// footer while it works too (codex-0.164.0/working.txt), and a dialog in the middle of the screen
-/// leaves them in place, so this counts only where no waiting pattern matches. Evidence:
-/// crates/agents/tests/fixtures/codex-0.167.0/resume-ready.txt (real capture).
-pub(crate) fn shows_prompt(capture: &str) -> bool {
-    let rows = last_rows(capture);
-    rows.iter().any(|row| row.starts_with("› "))
-        && rows.iter().any(|row| row.contains("? for shortcuts"))
-        && !rows
-            .iter()
-            .any(|row| row.contains("Working (") || row.contains("esc to interrupt"))
-}
+#[path = "watch_codex.rs"]
+mod codex;
+pub(crate) use codex::shows_prompt;
+
 /// Only a visible, ordinary Codex composer is safe to recheck. The current UI
 /// draws rules around it. Earlier versions instead show a shortcut footer.
 /// Do not mistake a transcript row above a clipped shell, overlay or editor for input.
-fn codex_input(capture: &str) -> Option<&str> {
+fn codex_composer(capture: &str) -> Option<CodexComposer> {
     let rows: Vec<_> = capture
         .lines()
         .rev()
@@ -110,26 +100,48 @@ fn codex_input(capture: &str) -> Option<&str> {
         .take(10)
         .collect();
     let rule = |row: &str| row.starts_with("────────") && row.chars().all(|c| c == '─');
-    let input = if let Some(bottom) = rows.iter().position(|row| rule(row)) {
+    let (draft, ready) = if let Some(bottom) = rows.iter().position(|row| rule(row)) {
         let upper = rows.get(bottom + 2)?;
         if !rule(upper) || upper.len() != rows[bottom].len() {
             return None;
         }
-        if rows[bottom + 1] == "›" {
-            return Some("");
-        }
-        rows[bottom + 1]
+        let draft = match rows[bottom + 1] {
+            "›" => "",
+            input => input.strip_prefix("› ")?,
+        };
+        // The ruled composer can omit shortcuts and trim an empty draft to just ›.
+        // Require a status footer below the box. Activity above or below it still
+        // owns this send, and the draft itself cannot supply either signal.
+        let footer = &rows[..bottom];
+        let status = footer.iter().any(|row| {
+            row.contains("? for shortcuts")
+                || row.contains(" · /")
+                || row.contains(" · ~/")
+                || row.trim().split(" · ").any(|item| item == "Ready")
+        });
+        let working = codex::ruled_busy(&rows[bottom + 3..], footer);
+        (draft, status && !working)
     } else {
         let footer = rows
             .iter()
             .position(|row| row.contains("? for shortcuts"))?;
-        rows[footer + 1..]
+        let input = rows[footer + 1..]
             .iter()
-            .find(|row| row.starts_with("› "))?
+            .find(|row| row.starts_with("› "))?;
+        (input.strip_prefix("› ")?, shows_prompt(capture))
     };
-    let draft = input.strip_prefix("› ")?;
     let leading = draft.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
-    (!leading.starts_with(['!', '/', '@', '?'])).then_some(draft)
+    (!leading.starts_with(['!', '/', '@', '?'])).then(|| CodexComposer {
+        draft: draft.to_owned(),
+        ready,
+    })
+}
+
+/// The draft is checked across redraws. A working turn can accept a follow-up through
+/// the same composer, so only positive ready evidence can put that turn before the send.
+pub(crate) struct CodexComposer {
+    pub draft: String,
+    pub ready: bool,
 }
 
 impl AgentsService {
@@ -139,7 +151,7 @@ impl AgentsService {
         &self,
         task: &AgentTask,
         session: &str,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<CodexComposer>> {
         let codex = profile::resolve(&self.profiles, &task.profile)
             .is_some_and(|p| p.hooks == profile::Hooks::Codex);
         let Some(patterns) = self
@@ -166,8 +178,8 @@ impl AgentsService {
             return Err(crate::model::AgentsError::AwaitingInput.into());
         }
         if codex {
-            let input = codex_input(&tail).ok_or(crate::model::AgentsError::AwaitingInput)?;
-            return Ok(Some(input.to_owned()));
+            let composer = codex_composer(&tail).ok_or(crate::model::AgentsError::AwaitingInput)?;
+            return Ok(Some(composer));
         }
         Ok(None)
     }

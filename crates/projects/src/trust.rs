@@ -21,7 +21,22 @@ pub struct AuthorizedConfig {
     canonical_path: String,
     config: ProjectConfig,
 }
+/// The consent record observed while checking these exact bytes. A denied
+/// check carries a change marker but no execution capability.
+pub struct RunSnapshotCheck {
+    pub authorized: Option<AuthorizedConfig>,
+    pub approval_stamp: Option<String>,
+}
+
 impl AuthorizedConfig {
+    fn from_approved(s: Snapshot) -> Self {
+        Self {
+            digest: s.digest,
+            project_id: s.project.id,
+            canonical_path: s.project.path,
+            config: s.config,
+        }
+    }
     pub fn project_id(&self) -> &str {
         &self.project_id
     }
@@ -164,12 +179,7 @@ impl ProjectsService {
         if required_scope_version(&s.config).is_some() && !self.snapshot_approved(&s).await? {
             return Err(ProjectsError::TrustRequired { id: s.project.id }.into());
         }
-        Ok(AuthorizedConfig {
-            digest: s.digest,
-            project_id: s.project.id,
-            canonical_path: s.project.path,
-            config: s.config,
-        })
+        Ok(AuthorizedConfig::from_approved(s))
     }
 
     pub async fn authorized_config(&self, id: &str) -> R<AuthorizedConfig> {
@@ -181,24 +191,48 @@ impl ProjectsService {
         self.authorized_config(id).await
     }
 
+    async fn run_approval(
+        &self,
+        s: &Snapshot,
+    ) -> R<(TrustPreviewStatus, Option<store::ApprovalIdentity>)> {
+        let scope = required_scope_version(&s.config);
+        let id = s.project.id.clone();
+        let path = s.project.path.clone();
+        let digest = s.digest.clone();
+        self.db
+            .read(move |tx| {
+                let trust = match scope {
+                    None => TrustPreviewStatus::NotRequired,
+                    Some(scope) if store::approved(tx, &id, &path, &digest, scope)? => {
+                        TrustPreviewStatus::Approved
+                    }
+                    Some(_) => TrustPreviewStatus::ApprovalRequired,
+                };
+                Ok((trust, store::approval_identity(tx, &id)?))
+            })
+            .await
+            .internal("read execution approval and change marker")
+    }
+
+    pub async fn check_run_snapshot(&self, id: &str) -> R<RunSnapshotCheck> {
+        let s = self.trust_snapshot(id).await?;
+        let (trust, approval) = self.run_approval(&s).await?;
+        Ok(RunSnapshotCheck {
+            authorized: matches!(
+                trust,
+                TrustPreviewStatus::Approved | TrustPreviewStatus::NotRequired
+            )
+            .then(|| AuthorizedConfig::from_approved(s)),
+            approval_stamp: approval.map(|record| record.stamp()),
+        })
+    }
+
     pub async fn run_config_status(&self, id: &str) -> R<crate::run_config::RunConfigState> {
         let s = self.trust_snapshot(id).await?;
-        let trust = if required_scope_version(&s.config).is_none() {
-            TrustPreviewStatus::NotRequired
-        } else if self.snapshot_approved(&s).await? {
-            TrustPreviewStatus::Approved
-        } else {
-            TrustPreviewStatus::ApprovalRequired
-        };
-        let project = id.to_owned();
-        let approval = self
-            .db
-            .read(move |tx| store::approval_identity(tx, &project))
-            .await
-            .internal("read approval change marker")?;
-        let approval_stamp = approval.map(|record| record.stamp());
+        let (trust, approval) = self.run_approval(&s).await?;
         Ok(crate::run_config::RunConfigState {
-            approval_stamp,
+            approved_ms: approval.as_ref().map(|record| record.at),
+            approval_stamp: approval.map(|record| record.stamp()),
             config: s.config.run_config(),
             trust,
             digest: s.digest,

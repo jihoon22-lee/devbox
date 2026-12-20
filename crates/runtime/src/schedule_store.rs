@@ -1,5 +1,6 @@
 use crate::{ScheduleOutcome, schedule_model::ScheduleClaim};
 use rusqlite::{OptionalExtension, Transaction, params};
+use std::collections::BTreeMap;
 
 pub const MIGRATION_3: &str = "
 CREATE TABLE runtime_schedule_state (
@@ -13,10 +14,79 @@ CREATE TABLE runtime_schedule_claims (
  result TEXT NOT NULL, run_id TEXT, notified INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(project_id,schedule_id,at_ms)
 );";
+// Older rows recorded only a flag. Keep the range of possible first skips
+// after the last different target or execution. An interrupted claim without
+// a run and a missed-only skip both leave the notice open.
+pub const MIGRATION_5: &str = r#"
+ALTER TABLE runtime_schedule_state ADD COLUMN trust_notice_at_ms INTEGER;
+ALTER TABLE runtime_schedule_state ADD COLUMN legacy_notice_until_ms INTEGER;
+UPDATE runtime_schedule_state AS s SET (trust_notice_at_ms,legacy_notice_until_ms) = (
+    SELECT min(c.at_ms),max(c.at_ms) FROM runtime_schedule_claims c
+    WHERE c.project_id=s.project_id AND c.schedule_id=s.id
+      AND c.result='"skippedTrust"' AND c.task=json_extract(s.definition,'$.def.task')
+      AND c.at_ms > coalesce((
+          SELECT max(p.at_ms) FROM runtime_schedule_claims p
+          WHERE p.project_id=s.project_id AND p.schedule_id=s.id
+            AND (p.task<>json_extract(s.definition,'$.def.task')
+                 OR (p.result NOT IN ('"skippedTrust"','"skippedMissed"')
+                     AND NOT (p.result='"claimed"' AND p.run_id IS NULL)))
+      ), -9223372036854775808)
+) WHERE s.trust_notified=1 AND json_valid(s.definition);
+ALTER TABLE runtime_schedule_state DROP COLUMN trust_notified;
+CREATE INDEX runtime_schedule_pending ON runtime_schedule_state(project_id,id)
+ WHERE trust_notice_at_ms IS NOT NULL;
+"#;
+
+pub(crate) fn pending_projects(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
+    tx.prepare(
+        "SELECT DISTINCT project_id FROM runtime_schedule_state
+         WHERE trust_notice_at_ms IS NOT NULL ORDER BY project_id",
+    )?
+    .query_map([], |r| r.get(0))?
+    .collect()
+}
+
+pub(crate) struct Pending {
+    pub definition: String,
+    pub at: i64,
+}
+
+pub(crate) fn pending(
+    tx: &Transaction<'_>,
+    project: &str,
+    stamp: &str,
+    approved_ms: Option<i64>,
+) -> rusqlite::Result<BTreeMap<String, Pending>> {
+    // Only ambiguous pre-upgrade rows need an indexed seek. A RunOnce skip
+    // can have an occurrence before approval, so keep the fallback if the
+    // entire range predates it. Later skips must never change the recovered ID.
+    tx.prepare(
+        r#"SELECT s.id,s.definition,coalesce(
+             CASE WHEN s.trust_notice_at_ms < ?3 AND ?3 <= s.legacy_notice_until_ms THEN (
+                SELECT c.at_ms FROM runtime_schedule_claims c
+                WHERE c.project_id=s.project_id AND c.schedule_id=s.id
+                  AND c.at_ms BETWEEN ?3 AND s.legacy_notice_until_ms AND c.result='"skippedTrust"'
+                ORDER BY c.at_ms LIMIT 1
+             ) END, s.trust_notice_at_ms)
+           FROM runtime_schedule_state s
+           WHERE s.project_id=?1 AND s.approval_stamp=?2 AND s.trust_notice_at_ms IS NOT NULL"#,
+    )?
+    .query_map(params![project, stamp, approved_ms], |r| {
+        Ok((
+            r.get(0)?,
+            Pending {
+                definition: r.get(1)?,
+                at: r.get(2)?,
+            },
+        ))
+    })?
+    .collect()
+}
+
 pub(crate) struct State {
     pub definition: String,
     pub cursor: i64,
-    pub trust_notified: bool,
+    pub has_notice: bool,
     pub approval_stamp: String,
 }
 pub(crate) fn state(
@@ -24,7 +94,20 @@ pub(crate) fn state(
     project: &str,
     id: &str,
 ) -> rusqlite::Result<Option<State>> {
-    tx.query_row("SELECT definition,cursor_ms,trust_notified,approval_stamp FROM runtime_schedule_state WHERE project_id=?1 AND id=?2", params![project,id], |r| Ok(State { definition:r.get(0)?, cursor:r.get(1)?, trust_notified:r.get(2)?, approval_stamp:r.get(3)? })).optional()
+    tx.query_row(
+        "SELECT definition,cursor_ms,trust_notice_at_ms IS NOT NULL,approval_stamp
+         FROM runtime_schedule_state WHERE project_id=?1 AND id=?2",
+        params![project, id],
+        |r| {
+            Ok(State {
+                definition: r.get(0)?,
+                cursor: r.get(1)?,
+                has_notice: r.get(2)?,
+                approval_stamp: r.get(3)?,
+            })
+        },
+    )
+    .optional()
 }
 pub(crate) fn establish(
     tx: &Transaction<'_>,
@@ -33,8 +116,17 @@ pub(crate) fn establish(
     definition: &str,
     now: i64,
     approval_stamp: &str,
+    keep_notice: bool,
 ) -> rusqlite::Result<()> {
-    tx.execute("INSERT INTO runtime_schedule_state(project_id,id,definition,cursor_ms,approval_stamp) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(project_id,id) DO UPDATE SET definition=excluded.definition,cursor_ms=excluded.cursor_ms,trust_notified=CASE WHEN runtime_schedule_state.approval_stamp=excluded.approval_stamp THEN runtime_schedule_state.trust_notified ELSE 0 END,approval_stamp=excluded.approval_stamp", params![project,id,definition,now,approval_stamp])?;
+    tx.execute(
+        "INSERT INTO runtime_schedule_state(project_id,id,definition,cursor_ms,approval_stamp)
+         VALUES(?1,?2,?3,?4,?5) ON CONFLICT(project_id,id) DO UPDATE SET
+           definition=excluded.definition,cursor_ms=excluded.cursor_ms,
+           trust_notice_at_ms=CASE WHEN ?6 THEN runtime_schedule_state.trust_notice_at_ms END,
+           legacy_notice_until_ms=CASE WHEN ?6 THEN runtime_schedule_state.legacy_notice_until_ms END,
+           approval_stamp=excluded.approval_stamp",
+        params![project, id, definition, now, approval_stamp, keep_notice],
+    )?;
     Ok(())
 }
 pub(crate) fn claim(
@@ -80,19 +172,34 @@ pub(crate) fn finish(
     if outcome == ScheduleOutcome::Failed {
         return tx.execute("UPDATE runtime_schedule_claims SET notified=1 WHERE project_id=?1 AND schedule_id=?2 AND at_ms=?3 AND notified=0",params![claim.project_id,claim.schedule_id,claim.at]).map(|n|(true,n!=0));
     }
-    if outcome == ScheduleOutcome::SkippedTrust {
-        return tx.execute("UPDATE runtime_schedule_state SET trust_notified=1 WHERE project_id=?1 AND id=?2 AND trust_notified=0",params![claim.project_id,claim.schedule_id]).map(|n|(true,n!=0));
-    }
     Ok((true, false))
 }
-pub(crate) fn approved(
+
+/// The scan might predate a reapproval and subsequent edit. Publish once
+/// for the consent record observed by the actual rejection, in the same
+/// transaction that moved this occurrence to its terminal state.
+pub(crate) fn mark_trust_notice(
+    tx: &Transaction<'_>,
+    claim: &ScheduleClaim,
+    stamp: &str,
+) -> rusqlite::Result<bool> {
+    tx.execute(
+        "UPDATE runtime_schedule_state SET trust_notice_at_ms=?3,approval_stamp=?4,
+            legacy_notice_until_ms=NULL
+         WHERE project_id=?1 AND id=?2 AND (trust_notice_at_ms IS NULL OR approval_stamp<>?4)",
+        params![claim.project_id, claim.schedule_id, claim.at, stamp],
+    )
+    .map(|n| n != 0)
+}
+
+pub(crate) fn clear_notice(
     tx: &Transaction<'_>,
     project: &str,
     id: &str,
     approval_stamp: &str,
 ) -> rusqlite::Result<()> {
     tx.execute(
-        "UPDATE runtime_schedule_state SET trust_notified=0,approval_stamp=?3 WHERE project_id=?1 AND id=?2",
+        "UPDATE runtime_schedule_state SET trust_notice_at_ms=NULL,legacy_notice_until_ms=NULL,approval_stamp=?3 WHERE project_id=?1 AND id=?2",
         params![project, id, approval_stamp],
     )?;
     Ok(())

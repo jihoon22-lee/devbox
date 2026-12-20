@@ -541,5 +541,7 @@ mod plugin_service_tests;
 #[path = "resume_rollback_tests.rs"]
 mod resume_rollback_tests;
 
+#[path = "codex_attention_tests.rs"]
+mod codex_attention_tests;
 #[path = "codex_correlation_tests.rs"]
 mod codex_correlation_tests;

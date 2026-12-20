@@ -78,8 +78,13 @@ pub(crate) fn now_ms() -> i64 {
 }
 /// What shows that a Codex turn ended (see `AgentsService::complete_codex`).
 pub(crate) enum CodexTurnEnd {
-    /// Codex's `notify` named this thread and turn.
-    Reported(crate::hooks::CodexCompletionCandidate),
+    /// Codex's `notify` and the launch's verified current rollout.
+    Reported {
+        candidate: crate::hooks::CodexCompletionCandidate,
+        verified: Box<Binding>,
+        from_launch: bool,
+        instruction: (usize, Option<String>),
+    },
     /// A launch that resumed Codex's session, before any turn, sat at Codex's prompt (see
     /// `watch::shows_prompt`) while the task and binding were as the output watcher saw them.
     /// Codex waits for the next instruction and has no message of its own.
@@ -322,17 +327,25 @@ impl AgentsService {
                     rev: self.db.rev().to_string(),
                 });
             }
-            let report = p.launch_id.as_deref().map(|launch| (launch, &candidate));
-            let binding = self
+            let report = Some((p.launch_id.as_deref(), &candidate));
+            let Some(verified) = self
                 .refresh_binding_inner(&task, true, None, report)
-                .await?;
-            if !binding.is_some_and(|b| b.matches(&candidate.thread_id, &candidate.turn_id)) {
+                .await?
+            else {
                 return Ok(Done {
                     rev: self.db.rev().to_string(),
                 });
-            }
+            };
             return self
-                .complete_codex(&task.id, CodexTurnEnd::Reported(candidate))
+                .complete_codex(
+                    &task.id,
+                    CodexTurnEnd::Reported {
+                        candidate,
+                        verified: Box::new(verified),
+                        from_launch: p.launch_id.is_some(),
+                        instruction: task.codex_instruction(),
+                    },
+                )
                 .await;
         } else {
             crate::hooks::parse(p.source, &p.payload, p.code)
@@ -452,18 +465,31 @@ impl AgentsService {
                         return Ok(Err(Some(AgentsError::NotFound { id })));
                     };
                     let binding = store::binding(tx, &id)?;
-                    if task.state == AgentState::Closed {
+                    if task.state == AgentState::Closed || task.tool_exited {
                         return Ok(Err(None));
                     }
-                    let message = match end {
-                        CodexTurnEnd::Reported(candidate) => {
-                            if !binding.as_ref().is_some_and(|b| {
-                                b.matches(&candidate.thread_id, &candidate.turn_id)
-                            }) || candidate.cwd != task.workdir
-                            {
+                    match end {
+                        CodexTurnEnd::Reported {
+                            candidate,
+                            verified,
+                            from_launch,
+                            instruction,
+                        } => {
+                            let mut stored =
+                                binding.unwrap_or_else(|| Binding::new(task.created_ms));
+                            let Some(announce) = stored.codex_report(
+                                &mut task,
+                                *verified,
+                                candidate,
+                                from_launch,
+                                instruction,
+                            ) else {
                                 return Ok(Err(None));
+                            };
+                            store::put_binding(tx, &id, &stored)?;
+                            if !announce {
+                                return Ok(Ok(None));
                             }
-                            candidate.message
                         }
                         // Judged once: the launch no longer waits for its first instruction.
                         CodexTurnEnd::Ready(seen) => {
@@ -477,26 +503,32 @@ impl AgentsService {
                             };
                             binding.resumed_session = false;
                             store::put_binding(tx, &id, &binding)?;
-                            None
+                            if !apply_event(
+                                &mut task,
+                                &AgentEvent::TurnComplete { message: None },
+                                now_ms(),
+                            ) {
+                                return Ok(Err(None));
+                            }
                         }
-                    };
-                    let previous_state = task.state;
-                    if !apply_event(&mut task, &AgentEvent::TurnComplete { message }, now_ms()) {
-                        return Ok(Err(None));
                     }
                     store::put(tx, &task)?;
-                    Ok(Ok((task, previous_state)))
+                    Ok(Ok(Some(task)))
                 },
-                move |(task, previous), rev| changed(&hub, task, rev, task.state != *previous),
+                move |task, rev| {
+                    if let Some(task) = task {
+                        changed(&hub, task, rev, true);
+                    }
+                },
             )
             .await
             .internal("complete Codex turn")?;
         match result {
-            Ok(((task, _), rev)) => {
-                // Every write here ends a turn: the reported one, also on a task still idle from
-                // the turn before (a turn typed in the pane can end before a poll sees it start),
-                // or the resumed session's ready judgement. A repeated report writes nothing.
-                self.refresh_tokens(&task.id);
+            Ok((task, rev)) => {
+                // A superseded report records its identity only.
+                if let Some(task) = task {
+                    self.refresh_tokens(&task.id);
+                }
                 Ok(Done {
                     rev: rev.to_string(),
                 })

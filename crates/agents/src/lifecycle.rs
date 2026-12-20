@@ -16,6 +16,108 @@ use std::{
 #[derive(Debug, Clone, Default)]
 pub struct KnownTasks(HashMap<String, AgentTask>);
 
+impl AgentTask {
+    /// A reservation keeps its ID through delivery. A failed send can roll back the list
+    /// length and the next send can occupy the same slot, even in the same millisecond.
+    pub(crate) fn codex_instruction(&self) -> (usize, Option<String>) {
+        (
+            self.follow_ups.len(),
+            self.follow_ups
+                .last()
+                .and_then(|entry| entry.instruction_id.clone()),
+        )
+    }
+}
+
+impl Binding {
+    /// Bound the persisted history just as the rollout read is bounded. Repeated lifecycle
+    /// records for the last 64 handled turns cannot reopen them or replace newer input.
+    pub(crate) fn remember_turn(&mut self, thread: &str, turn: &str) {
+        let handled = self.handled_turns.get_or_insert_default();
+        if handled.iter().any(|(t, u)| t == thread && u == turn) {
+            return;
+        }
+        if handled.len() >= 64 {
+            handled.pop_front();
+        }
+        handled.push_back((thread.to_owned(), turn.to_owned()));
+    }
+
+    /// Old bindings did not store a receipt. An idle notice (also behind a pane dialog)
+    /// on that exact session and turn is evidence for those rows only.
+    pub(crate) fn remember_legacy_turn(&mut self, task: &AgentTask) -> bool {
+        if self.handled_turns.is_none()
+            && self.thread_id == task.session_id
+            && (task.state == AgentState::Idle || task.waiting_from_idle_output())
+            && let (Some(thread), Some(turn)) = (&self.thread_id, &self.turn_id)
+        {
+            self.handled_turns = Some([(thread.clone(), turn.clone())].into());
+            return true;
+        }
+        false
+    }
+
+    /// Merge only fields the rollout owns into the binding read by the writer. The launch,
+    /// resources and readiness may have changed since the metadata read. A second read of
+    /// the same turn cannot erase its completion, even when its timestamp differs.
+    pub(crate) fn observe_turn(&self, seen: Binding, allow_switch: bool) -> Option<Self> {
+        if self.launch_ms != seen.launch_ms || self.launch_id != seen.launch_id {
+            return None;
+        }
+        if self.handled_turns.as_ref().is_some_and(|handled| {
+            handled
+                .iter()
+                .any(|(thread, turn)| seen.matches(thread, turn))
+        }) {
+            return None;
+        }
+        let switched = self.thread_id.is_some() && self.thread_id != seen.thread_id;
+        if switched && (!allow_switch || self.turn_started_ms >= seen.turn_started_ms) {
+            return None;
+        }
+        if self.thread_id == seen.thread_id
+            && self.turn_id.is_some()
+            && self.turn_id == seen.turn_id
+        {
+            return Some(self.clone());
+        }
+        // Append order outranks the CLI clock only within one verified rollout.
+        // Legacy rows without a file identity retain their timestamp and tie checks.
+        let same_file = !switched
+            && self.rollout == seen.rollout
+            && self
+                .rollout_stamp
+                .as_ref()
+                .zip(seen.rollout_stamp.as_ref())
+                .is_some_and(|(old, new)| old.file.matches(&new.file));
+        let advances =
+            if same_file && let (Some(old), Some(new)) = (self.turn_offset, seen.turn_offset) {
+                new > old
+            } else {
+                self.turn_started_ms.is_none()
+                    || seen.turn_started_ms > self.turn_started_ms
+                    || (seen.turn_started_ms == self.turn_started_ms
+                        && seen.turn_offset > self.turn_offset
+                        && self.rollout_stamp.is_none())
+            };
+        if !advances {
+            return None;
+        }
+        let mut next = self.clone();
+        next.thread_id = seen.thread_id;
+        next.rollout = seen.rollout;
+        next.rollout_stamp = seen.rollout_stamp;
+        next.turn_id = seen.turn_id;
+        next.turn_started_ms = seen.turn_started_ms;
+        next.turn_offset = seen.turn_offset;
+        if next.turn_id.is_some() {
+            next.handled_turns.get_or_insert_default();
+        }
+        next.resumed_session &= next.turn_id.is_none();
+        Some(next)
+    }
+}
+
 impl AgentsService {
     pub(crate) async fn refresh_binding(&self, task: &AgentTask, retry: bool) -> Result<Binding> {
         // Completion candidates, and a resume with no stored thread (see
@@ -65,7 +167,7 @@ impl AgentsService {
         task: &AgentTask,
         retry: bool,
         mut poll: Option<&mut tracker::Poll>,
-        report: Option<(&str, &crate::hooks::CodexCompletionCandidate)>,
+        report: Option<(Option<&str>, &crate::hooks::CodexCompletionCandidate)>,
     ) -> Result<Option<Binding>> {
         let id = task.id.clone();
         let mut old = self
@@ -74,7 +176,7 @@ impl AgentsService {
             .await
             .internal("read agent binding")?
             .unwrap_or_else(|| Binding::new(task.created_ms));
-        if let Some((launch, candidate)) = report {
+        if let Some((Some(launch), candidate)) = report {
             if launch.is_empty() || old.launch_id.as_deref() != Some(launch) || task.tool_exited {
                 return Ok(None);
             }
@@ -113,10 +215,19 @@ impl AgentsService {
             match result {
                 Ok(None) => return Ok(None),
                 Ok(Some(binding)) => {
-                    if report.is_some_and(|(_, c)| !binding.matches(&c.thread_id, &c.turn_id)) {
-                        return Ok(None);
+                    if let Some((launch, c)) = report {
+                        if !binding.matches(&c.thread_id, &c.turn_id) {
+                            // An unscoped notify may have prompted independent discovery of
+                            // the unique primary in a dedicated checkout. It ends no turn.
+                            if launch.is_none() && old.thread_id.is_none() {
+                                self.save_binding(&task.id, binding, true).await?;
+                            }
+                            return Ok(None);
+                        }
+                        // A matching report saves the binding together with its attention.
+                    } else {
+                        self.save_binding(&task.id, binding.clone(), retry).await?;
                     }
-                    self.save_binding(&task.id, binding.clone(), retry).await?;
                     return Ok(Some(binding));
                 }
                 Err(d) => last = d,
@@ -130,8 +241,8 @@ impl AgentsService {
     /// Saves `saved`, the binding a read of Codex's metadata built from the one stored before it.
     /// A resume or a newer turn stored meanwhile wins. What the metadata does not hold stays as
     /// stored: the task's resources and owned rebase, and whether its resumed launch still waits
-    /// for a first instruction, which a send or a newly observed turn may have given. Unless `retry` (a
-    /// completion report's read), a turn found since the stored one counts as a prompt.
+    /// for a first instruction, which a send or a newly observed turn may have given. Unless
+    /// `retry` (resume discovery), a turn found since the stored one counts as a prompt.
     pub(crate) async fn save_binding(&self, id: &str, saved: Binding, retry: bool) -> Result<()> {
         let id = id.to_owned();
         let hub = self.hub.clone();
@@ -146,37 +257,21 @@ impl AgentsService {
                         return Ok(Err(()));
                     }
                     let previous_state = current.state;
-                    let current_binding = store::binding(tx, &id)?;
-                    // A poll started before resume must not replace the new launch or ownership.
-                    if current_binding.as_ref().is_some_and(|b| {
-                        b.launch_ms != saved.launch_ms || b.launch_id != saved.launch_id
-                    }) {
-                        return Ok(Err(()));
-                    }
-                    let mut saved = saved;
-                    if let Some(binding) = &current_binding {
-                        saved.resources = binding.resources.clone();
-                        saved.owned_rebase = binding.owned_rebase;
-                        // A poll of the previous thread that finished after a switch must
-                        // not switch back. Nor can a delayed report for an earlier turn.
-                        if binding.thread_id.is_some() && binding.thread_id != saved.thread_id {
-                            if !retry || binding.turn_started_ms >= saved.turn_started_ms {
-                                return Ok(Err(()));
-                            }
-                            current.tokens = None;
-                            current.tokens_truncated = false;
-                        }
-                        saved.resumed_session = binding.resumed_session && saved.turn_id.is_none();
-                    }
-                    if current_binding.as_ref().and_then(|b| b.turn_started_ms)
-                        > saved.turn_started_ms
+                    let mut stored = store::binding(tx, &id)?
+                        .unwrap_or_else(|| Binding::new(current.created_ms));
+                    stored.remember_legacy_turn(&current);
+                    if stored.precedes_delivery(&saved)
+                        || stored
+                            .codex_send
+                            .as_ref()
+                            .is_some_and(|pending| pending.precedes_send(&saved))
                     {
                         return Ok(Err(()));
                     }
-                    let previous = current_binding.as_ref().and_then(|b| b.turn_id.clone());
-                    if current_binding.as_ref() == Some(&saved)
-                        && current.session_id == saved.thread_id
-                    {
+                    let Some(saved) = stored.observe_turn(saved, false) else {
+                        return Ok(Err(()));
+                    };
+                    if stored == saved && current.session_id == saved.thread_id {
                         return Ok(Err(()));
                     }
                     store::put_binding(tx, &id, &saved)?;
@@ -190,7 +285,7 @@ impl AgentsService {
                             now_ms(),
                         );
                     }
-                    if !retry && previous != saved.turn_id {
+                    if !retry && stored.turn_id != saved.turn_id {
                         changed |=
                             apply_event(&mut current, &AgentEvent::PromptSubmitted, now_ms());
                     }
