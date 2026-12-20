@@ -2,6 +2,7 @@ import json
 import math
 from pathlib import Path
 import runpy
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -11,6 +12,11 @@ class Performance(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.perf = runpy.run_path(str(ROOT / "scripts/performance.py"))
+
+    def test_daemon_allocator_does_not_request_transparent_huge_pages(self):
+        # Check the build policy independently of the host kernel's THP mode.
+        cli = tomllib.loads((ROOT / "crates/cli/Cargo.toml").read_text())
+        self.assertIn("no_thp", cli["dependencies"]["mimalloc"].get("features", []))
 
     def test_nearest_rank_p95_and_conservative_hosted_policy(self):
         evaluate = self.perf["evaluate"]

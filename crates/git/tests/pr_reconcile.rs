@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use devbox_git::{GitError, mutate, run};
-use std::{path::Path, process::Command};
+use std::{path::Path, process::Command, time::Duration};
 
 const CHILD: &str = "DEVBOX_PR_RECONCILE_CASE";
 const URL: &str = "https://example.invalid/owned/pull/1";
@@ -17,6 +17,8 @@ if args[:2] == ['pr', 'list']:
         print('owned lookup unavailable', file=sys.stderr)
         sys.exit(19)
     if state.exists():
+        if mode == 'lost-timeout':
+            (root / 'reconciled').touch()
         sys.stdout.write(state.read_text())
     sys.exit(0)
 if args[:2] != ['pr', 'create']:
@@ -35,6 +37,7 @@ if mode in ['lost-error', 'retry']:
 if mode == 'lost-empty':
     sys.exit(0)
 if mode in ['lost-timeout', 'cancelled']:
+    (root / 'created').touch()
     time.sleep(60)
 print('https://example.invalid/owned/pull/1')
 "#;
@@ -192,21 +195,36 @@ async fn reconcile_child() {
     let body = "owned line one\n\n$(literal) `literal`";
     let call =
         || mutate::push_and_pr_at(&repo, "agent/reconcile", &oid, "main", "Owned title", body);
-    let first = if case == "cancelled" {
+    let first = if matches!(case.as_str(), "cancelled" | "lost-timeout") {
         let mut request = Box::pin(call());
         let created = async {
-            while !root.join("remote-pr").exists() {
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            while !root.join("created").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
         };
         tokio::select! {
             result = &mut request => panic!("create must remain in flight: {result:?}"),
-            result = tokio::time::timeout(std::time::Duration::from_secs(5), created) => {
+            result = tokio::time::timeout(Duration::from_secs(5), created) => {
                 result.expect("owned create became visible");
             }
         }
-        drop(request);
-        call().await
+        if case == "cancelled" {
+            drop(request);
+            call().await
+        } else {
+            // Only skip the missing create response. Git startup and the next lookup use real time.
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(31)).await;
+            tokio::time::resume();
+            let result = tokio::time::timeout(Duration::from_secs(5), request)
+                .await
+                .expect("create must time out and reconcile");
+            assert!(
+                root.join("reconciled").exists(),
+                "missing PR lookup after timeout"
+            );
+            result
+        }
     } else {
         call().await
     };

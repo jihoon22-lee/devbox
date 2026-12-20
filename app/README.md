@@ -17,13 +17,17 @@ pnpm dev
 
 `pnpm --filter app e2e`는 같은 supervisor 아래 Chromium 시나리오를 실행한다.
 먼저 `pnpm --filter app exec playwright install chromium`으로 브라우저를 준비한다.
-1460·1461 포트를 사용하며 테스트마다 임시 HOME/XDG와 고유 인스턴스를 만들고 정리한다.
+최대 두 워커가 파일별로 병렬 실행한다. 워커마다 `127.0.0.1`의 화면·gateway 포트(1460·1461 또는 1462·1463)와 Vite 의존성 캐시를 따로 쓴다.
+`--workers=1` 또는 `DEVBOX_VERIFY_WORKERS=1`이면 1460·1461만 쓴다. 테스트마다 임시 HOME/XDG, 고유 인스턴스, 데몬, gateway와 Vite 서버를 새로 만들고 정리한다.
 점유 포트의 프로세스를 종료하거나 재사용하지 않는다. 실패 로그·trace와 성공한 프로젝트 여정의 MainFrame·전환기·제거 확인 화면은 `test-results/`에 남는다.
 CI의 `e2e-diagnostics` 산출물에서도 확인한다.
 
 전체 검사는 PR의 모든 과제를 마친 뒤 `pnpm check`로 한 번 실행한다.
-독립 검사의 실패를 모으며 내부 E2E는 잠금을 다시 획득하지 않는다.
-다른 worktree의 검증이 진행 중이면 exit 75로 종료한다.
+Python·화면 용어·Biome 검사를 마치면 같은 자원 제한과 잠금 안에서 Rust 검사와 화면 검사(타입 → 테스트 → 빌드)를 병행한다.
+메모리 cgroup을 쓸 수 없거나 `UPDATE_REVIEW_CONTRACT=1`로 Rust와 공유하는 시험 파일을 갱신할 때는 순차로 실행한다.
+내부 E2E는 양쪽이 끝난 뒤 잠금을 다시 얻지 않고 한 번 실행한다.
+명령마다 시작·종료 시각을 검사 시작 후 경과 초로 표시하고, 실패한 명령을 마지막에 모아 출력한다.
+다른 worktree의 검증이 진행 중이면 최대 60분 기다리고, 대기 시간이 초과되면 exit 75로 종료한다.
 자원 사용 근거는 Git common-dir의 `devbox-verification/latest.json`에 남는다.
 
 저장소 루트에서 `pnpm perf`로 합성 입력의 성능과 검색 정답률을 재측정한다.

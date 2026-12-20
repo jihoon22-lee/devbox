@@ -20,33 +20,65 @@ export function percentile(samples: number[], fraction: number): number {
   return sorted[Math.ceil(sorted.length * fraction) - 1]!;
 }
 
+type WaitFailure = "timer" | "ended" | "writeRejected";
+
+export class EchoStopped extends Error {
+  constructor(
+    readonly reason: WaitFailure | "endedBeforeWrite",
+    readonly elapsedMs: number | null,
+    readonly otherData: boolean,
+  ) {
+    super(reason === "timer" ? "Echo timed out" : "Echo stopped");
+  }
+}
+
 /** One outstanding byte; timestamp reception before ACK or screen drawing. */
 export class ByteEcho {
-  private pending?: { byte: number; started: number; resolve: (ms: number) => void; reject: (e: Error) => void };
+  private ended = false;
+  private pending?: {
+    byte: number;
+    started: number;
+    otherData?: boolean;
+    resolve: (ms: number) => void;
+    reject: (e: Error) => void;
+  };
   constructor(private now = () => performance.now()) {}
   receive(bytes: Uint8Array): void {
     const p = this.pending;
-    if (!p || !bytes.includes(p.byte)) return;
+    if (!p) return;
+    if (!bytes.includes(p.byte)) {
+      if (bytes.length) p.otherData = true;
+      return;
+    }
     this.pending = undefined;
     p.resolve(this.now() - p.started);
   }
   fail(): void {
+    this.ended = true;
+    this.stop("ended");
+  }
+  private stop(reason: WaitFailure): void {
     const p = this.pending;
+    if (!p) return;
     this.pending = undefined;
-    p?.reject(new Error("Echo stream ended or timed out"));
+    p.reject(new EchoStopped(reason, Math.round(this.now() - p.started), !!p.otherData));
   }
   async send(stream: Pick<ClientStream, "write">, byte: number, timeout = 1000): Promise<number> {
     if (this.pending) throw new Error("Overlapping echo samples");
+    if (this.ended) throw new EchoStopped("endedBeforeWrite", null, false);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await new Promise<number>((resolve, reject) => {
-        this.pending = { byte, started: this.now(), resolve, reject };
-        timer = setTimeout(() => this.fail(), timeout);
+        const pending = { byte, started: this.now(), resolve, reject };
+        this.pending = pending;
+        timer = setTimeout(() => {
+          if (this.pending === pending) this.stop("timer");
+        }, timeout);
         try {
-          stream.write(Uint8Array.of(byte));
-        } catch (error) {
-          this.pending = undefined;
-          reject(error);
+          stream.write(Uint8Array.of(byte), { throwOnFailure: true });
+        } catch {
+          // A synchronous onEnd may have already settled this wait.
+          this.stop("writeRejected");
         }
       });
     } finally {

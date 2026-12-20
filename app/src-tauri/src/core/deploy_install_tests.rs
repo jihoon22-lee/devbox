@@ -75,6 +75,80 @@ fn identity(path: &Path) -> (u64, i64, i64, u32) {
     )
 }
 
+async fn checked_bin(
+    home: &Path,
+    data: &Path,
+    search: impl AsRef<std::ffi::OsStr>,
+) -> Result<std::process::Output, ShellError> {
+    let paths = PATHS_SCRIPT.replace("@STORAGE@", "fixture");
+    let mut cmd = Command::new("/bin/sh");
+    cmd.env_clear()
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", data)
+        .env("PATH", search)
+        .args(["-c", &format!("{paths}\nprintf '%s' \"$d\"")]);
+    process::run(
+        cmd,
+        vec![],
+        Duration::from_secs(3),
+        CancellationToken::new(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn ordinary_path_checks_need_no_external_program() {
+    let fixture = tempfile::tempdir().unwrap();
+    let empty = fixture.path();
+    let home = empty.join("home *[x]");
+    let data = empty.join("한글 $data");
+    for (xdg, root) in [
+        (data.as_path(), data.clone()),
+        (Path::new("relative"), home.join(".local/share")),
+    ] {
+        let output = checked_bin(&home, xdg, empty).await.unwrap();
+        assert_eq!(
+            output.stdout,
+            root.join("fixture/bin").as_os_str().as_encoded_bytes()
+        );
+        assert!(output.stderr.is_empty());
+    }
+    let link = empty.join("alias");
+    std::os::unix::fs::symlink(&home, &link).unwrap();
+    let nested = link.join("nested");
+    for (h, x) in [(&nested, &data), (&home, &nested)] {
+        assert!(matches!(
+            checked_bin(h, x, empty).await,
+            Err(ShellError::Exit { code: Some(62), .. })
+        ));
+    }
+}
+
+#[tokio::test]
+async fn unusual_path_separators_preserve_spelling_and_ancestor_checks() {
+    let fixture = tempfile::tempdir().unwrap();
+    let home = fixture.path();
+    let alias = home.join("alias");
+    std::os::unix::fs::symlink(home, &alias).unwrap();
+    for tail in ["a//b", "a/", "a\nb"] {
+        let data = home.join(tail);
+        let output = checked_bin(home, &data, "/usr/bin:/bin").await.unwrap();
+        let mut expected = data.into_os_string();
+        expected.push("/fixture/bin");
+        assert_eq!(output.stdout, expected.as_encoded_bytes());
+        assert!(matches!(
+            checked_bin(home, &alias.join(tail), "/usr/bin:/bin").await,
+            Err(ShellError::Exit { code: Some(62), .. })
+        ));
+    }
+    // Command substitution trims a trailing newline from dirname's output.
+    // The resulting ancestor still names the link and must be rejected.
+    assert!(matches!(
+        checked_bin(home, &home.join("alias\n/child"), "/usr/bin:/bin").await,
+        Err(ShellError::Exit { code: Some(62), .. })
+    ));
+}
+
 #[tokio::test]
 async fn the_binary_is_sent_once_and_then_kept_without_reading_or_rewriting() {
     // Spaces and pattern characters in the path: every expansion in the script is quoted.

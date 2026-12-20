@@ -1,4 +1,5 @@
 import { ByteEcho, floodVerdict, MarkerScanner, percentile } from "../acceptance/measurement";
+import { ClientStreams, type StreamHandlers } from "./rpc/client-streams";
 
 test("producer marker is found before trimming a large callback and across chunk boundaries", () => {
   const scanner = new MarkerScanner("DONE-owned");
@@ -45,6 +46,129 @@ test("missing echo fails and synchronous reception does not lose the sample", as
     ),
   ).toBe(0);
   vi.useRealTimers();
+});
+
+test("echo reports timer delay and only the current wait's nonmatching data before late input and end", async () => {
+  vi.useFakeTimers();
+  try {
+    let clock = 35;
+    const echo = new ByteEcho(() => clock);
+    echo.receive(Uint8Array.of(120));
+    const timed = echo.send({ write() {} }, 113);
+    echo.receive(Uint8Array.of(120));
+    clock += 1410;
+    vi.advanceTimersByTime(1000);
+    echo.receive(Uint8Array.of(113));
+    echo.fail();
+    await expect(timed).rejects.toMatchObject({ reason: "timer", elapsedMs: 1410, otherData: true });
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("echo preserves the first stream end or synchronous rejection and refuses input after end", async () => {
+  for (const endFirst of [true, false]) {
+    let clock = 500;
+    const echo = new ByteEcho(() => clock);
+    let writes = 0;
+    const streams = new ClientStreams(() => {
+      writes++;
+      clock += 4;
+      if (endFirst) streams.reset();
+      return false;
+    });
+    const entry = streams.begin({ onData: (bytes) => echo.receive(bytes), onEnd: () => echo.fail() });
+    const stream = streams.attach(entry, { streamId: 1 });
+    const failed = echo.send(stream, 113);
+    streams.reset();
+    await expect(failed).rejects.toMatchObject({
+      reason: endFirst ? "ended" : "writeRejected",
+      elapsedMs: 4,
+      otherData: false,
+    });
+    await expect(echo.send(stream, 122)).rejects.toMatchObject({
+      reason: "endedBeforeWrite",
+      elapsedMs: null,
+      otherData: false,
+    });
+    expect(writes).toBe(1);
+  }
+});
+
+test.each([
+  { stop: "timer", writes: 1, tag: "sc10-v1/warmup/1/timer/1000/0/0" },
+  { stop: "ended", writes: 10, tag: "sc10-v1/warmup/10/ended/0/1/0" },
+  { stop: "between", writes: 10, tag: "sc10-v1/sample/1/endedBeforeWrite/-/0/0" },
+  { stop: "rejected", writes: 11, tag: "sc10-v1/sample/1/writeRejected/0/0/0" },
+  { stop: "late", writes: 210, tag: "sc10-v1/sample/200/timer/1000/1/1" },
+  { stop: "complete", writes: 210, tag: null },
+])("the installed echo loop reports only the failed input ($stop)", async ({ stop, writes, tag }) => {
+  const probe = await import("../acceptance/terminal-probe");
+  vi.useFakeTimers();
+  vi.stubGlobal("__TAURI_INTERNALS__", { metadata: { currentWindow: { label: "popout-owned" } } });
+  const root = document.createElement("div");
+  let marker = "";
+  const sent: number[] = [];
+  const closed: string[] = [];
+  const end = vi.fn();
+  const client = {
+    state: "ready",
+    async call(method: string, args: { command: string; id: string }) {
+      if (method === "terminal.create") {
+        marker = args.command.match(/READY[A-F0-9]{32}/)![0];
+        return { id: "fixture" };
+      }
+      closed.push(args.id);
+      if (stop === "late" && closed.length === 1) throw new Error("private close detail");
+    },
+    async openStream(_method: string, _args: unknown, handlers: StreamHandlers) {
+      const receive = (bytes: Uint8Array) => handlers.onData(bytes, () => {});
+      receive(new TextEncoder().encode(marker));
+      return {
+        end,
+        write(bytes: Uint8Array) {
+          sent.push(...bytes);
+          if (sent.length === writes) {
+            if (stop === "timer") return;
+            if (stop === "rejected") throw new Error("private write detail");
+            if (stop === "ended" || stop === "late") {
+              receive(Uint8Array.of(120));
+              if (stop === "ended") handlers.onEnd();
+              else setTimeout(() => receive(bytes), 1001);
+              return;
+            }
+          }
+          setTimeout(() => {
+            receive(bytes);
+            if (stop === "between" && sent.length === writes) handlers.onEnd();
+          }, 3);
+        },
+      };
+    },
+  };
+  Object.assign(root, { __reactFiber$owned: { memoizedProps: { client } } });
+  document.body.append(root);
+  try {
+    const result = probe.echo(200).catch(probe.echoFailure);
+    await vi.runAllTimersAsync();
+    if (tag) {
+      expect(await result).toBe(tag);
+      expect(() => probe.echoFailure(new Error(tag))).toThrow("No echo sample");
+    } else {
+      expect(await result).toMatchObject({ warmup: 10, samples: Array(200).fill(3), pass: true });
+    }
+    expect(sent).toEqual(Array.from({ length: writes }, (_, i) => [113, 122, 119, 98][i % 4]));
+    expect(closed).toEqual(["fixture"]);
+    await probe.cleanup();
+    expect(closed).toEqual(stop === "late" ? ["fixture", "fixture"] : ["fixture"]);
+    expect(end).toHaveBeenCalledTimes(closed.length);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    root.remove();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });
 
 test("percentiles use measured samples and flood verdict excludes pings outside output", () => {

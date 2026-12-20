@@ -41,6 +41,14 @@ and visible first agent-list paint to the same process's A2 trace. Check both re
 The ordinary owned-process teardown closes both windows with the test app and verifies that the port is gone.
 See the [measurement description](../../app/acceptance/README.md). No prod WebView is inspected.
 
+If an echo input fails, `failureAt` stays `echo` even if cleanup also fails. A verified `echoFailure` records the
+one-based `ordinal` in `warmup` (1–10) or `sample` (1–200), `reason` (`timer`, `ended`, `endedBeforeWrite`, or
+`writeRejected`), rounded `elapsedMs` (0–60000, null before a write), and the booleans `otherData` and `closeFailed`.
+The last flag concerns the immediate close. `cleaned` records whether window A's final cleanup succeeded.
+`cleanupIds` lists owned terminals reported by cleanup errors. Window B's final ping stop has its own boolean
+`stopPingsFailed`, even after an earlier failure. Only a confirmed stop yields false. The helper and driver
+validate the record before saving. Missing confirmation, invalid types or incomplete echo evidence always fail.
+
 ### Installed draft protection
 
 Use the reviewed fresh procedure with exactly `--cases A1,A2,DRAFT,A6,A7,M4`. This separate run requires Q0 and

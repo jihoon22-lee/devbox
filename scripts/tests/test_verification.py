@@ -1,13 +1,18 @@
 import fcntl
 import json
 import os
-from pathlib import Path
+import runpy
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
-from concurrent.futures import ThreadPoolExecutor
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / 'scripts/verify-resources.py'
@@ -26,7 +31,7 @@ class VerificationLocks(unittest.TestCase):
     def run_child(self, *options, cwd=None):
         return subprocess.run([sys.executable, str(RUNNER), *options, '--', sys.executable, '-c',
                                'from pathlib import Path; Path("child").touch()'], cwd=cwd or self.root,
-                              env=self.env, capture_output=True, text=True, timeout=5)
+                              env=self.env, capture_output=True, check=False, text=True, timeout=5)
 
     def hold(self, name='lock'):
         lock = (self.state / name).open('w')
@@ -97,23 +102,33 @@ class VerificationLocks(unittest.TestCase):
             ('dogfood', ['fixture'], ['scripts/dogfood.py', 'fixture']),
             ('dogfood', ['--wait', '--lock', 'windows-acceptance', '--', 'fixture'], ['scripts/verify-resources.py', '--wait', '--lock', 'windows-acceptance', '--', 'python3', 'scripts/dogfood.py', 'fixture']),
         ]:
-            result = subprocess.run(['bash', str(scripts / f'{entry}.sh'), *options], env=env, capture_output=True)
+            result = subprocess.run(['bash', str(scripts / f'{entry}.sh'), *options], env=env, capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((self.root / 'args').read_text().splitlines(), expected)
         for entry in ['check', 'e2e']:
             for options in [('--no-lock',), ('--lock', 'windows-acceptance')]:
                 (self.root / 'args').unlink(missing_ok=True)
-                result = subprocess.run(['bash', str(scripts / f'{entry}.sh'), *options], env=env, capture_output=True)
+                result = subprocess.run(['bash', str(scripts / f'{entry}.sh'), *options], env=env, capture_output=True, check=False)
                 self.assertEqual(result.returncode, 2)
                 self.assertFalse((self.root / 'args').exists())
 
     def test_limits_exit_and_metrics(self):
-        probe = 'import os; assert len(os.sched_getaffinity(0)) <= 4; assert os.getpriority(os.PRIO_PROCESS, 0) >= 10; assert os.environ["CARGO_BUILD_JOBS"] == "2"; assert os.environ["RUST_TEST_THREADS"] == "2"; assert os.environ["VITEST_MAX_WORKERS"] == "2"; raise SystemExit(7)'
+        probe = '''
+import os
+assert len(os.sched_getaffinity(0)) <= 4
+assert os.getpriority(os.PRIO_PROCESS, 0) >= 10
+assert os.environ['CARGO_BUILD_JOBS'] == '2'
+assert os.environ['RUST_TEST_THREADS'] == '2'
+assert os.environ['VITEST_MAX_WORKERS'] == '2'
+print('enforced=' + os.environ['DEVBOX_VERIFY_MEMORY_ENFORCED'])
+raise SystemExit(7)
+'''
         result = subprocess.run([sys.executable, str(RUNNER), '--', sys.executable, '-c', probe], cwd=self.root,
-                                env={k: v for k, v in self.env.items() if not k.startswith('DEVBOX_VERIFY_')}, capture_output=True)
+                                env={k: v for k, v in self.env.items() if not k.startswith('DEVBOX_VERIFY_')}, capture_output=True, check=False)
         self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
         report = json.loads((self.state / 'latest.json').read_text())
         self.assertEqual(report['exit_code'], 7)
+        self.assertIn(f'enforced={int(report["budget"]["memory_enforced"])}', result.stdout.decode().splitlines())
         self.assertIn('sampled_group_rss_peak_bytes', report)
 
     def test_common_dir_lock_is_nonblocking(self):
@@ -124,23 +139,6 @@ class VerificationLocks(unittest.TestCase):
         result = self.run_child(cwd=linked)
         self.assertEqual(result.returncode, 75, result.stderr)
         self.assertFalse((linked / 'child').exists())
-
-    def test_check_collects_failures_and_does_not_reenter_supervisor(self):
-        root = self.root
-        log = root / 'commands'
-        for command in ['cargo', 'pnpm', 'python3', 'bash']:
-            stub = root / command
-            stub.write_text('#!/bin/sh\nprintf "%s\\n" "$0 $*" >> "$COMMAND_LOG"\ncase "$*" in *clippy*) exit 17;; esac\n')
-            stub.chmod(0o700)
-        env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], COMMAND_LOG=str(log))
-        result = subprocess.run(['/bin/bash', str(ROOT / 'scripts/check-inner.sh')], env=env, capture_output=True)
-        self.assertEqual(result.returncode, 1)
-        commands = log.read_text()
-        self.assertIn('clippy', commands)
-        self.assertIn('playwright test', commands)
-        self.assertIn('--no-fail-fast', commands)
-        self.assertNotIn('verify-resources', commands)
-        self.assertIn(b'Failed:', result.stderr)
 
     def test_low_available_memory_fails_closed_when_cgroup_unavailable(self):
         meminfo = self.root / 'meminfo'
@@ -173,3 +171,209 @@ class VerificationLocks(unittest.TestCase):
             self.assertNotIn(f'run-{i:032x}.json', remaining)
         for i in range(6, 25):
             self.assertIn(f'run-{i:032x}.json', remaining)
+
+
+class CheckSequence(unittest.TestCase):
+    before = (
+        'python3 -B -m unittest discover -s scripts/tests',
+        'python3 -B -m unittest discover -s xtask/tests',
+        'python3 -B -m unittest discover -s acceptance/harness',
+        'bash scripts/banned-words.sh',
+        'pnpm exec biome ci .',
+    )
+    rust = (
+        'cargo fmt --all --check',
+        'cargo fmt --manifest-path app/src-tauri/Cargo.toml --check',
+        'cargo test --manifest-path app/src-tauri/Cargo.toml --locked --lib core:: -- --test-threads=2',
+        'cargo clippy --workspace --all-targets --locked -- -D warnings',
+        'cargo test --workspace --locked --no-fail-fast -- --test-threads=2',
+        'cargo run -q -p xtask -- gen-ts --check',
+    )
+    frontend = tuple('pnpm --filter app ' + stage for stage in ('typecheck', 'test', 'build'))
+    e2e = 'pnpm --filter app exec playwright test'
+    commands = before + rust + frontend + (e2e,)
+    check = ('/bin/bash', str(ROOT / 'scripts/check-inner.sh'))
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.env = dict(os.environ, PATH=str(self.root), TMPDIR=str(self.root),
+                        CHECK_PYTHON=sys.executable, DEVBOX_VERIFY_MEMORY_ENFORCED='1', RUST_TEST_THREADS='2')
+        self.env.pop('UPDATE_REVIEW_CONTRACT', None)
+        for tool in ('dirname', 'git', 'head', 'seq', 'sleep', 'tr'):
+            (self.root / tool).symlink_to(shutil.which(tool))
+        for command in ['cargo', 'pnpm', 'python3', 'bash']:
+            stub = self.root / command
+            stub.write_text(r'''#!/bin/sh
+# Exercise the real scheduler, stubbing only its child checks.
+if [ "${2##*/}" = check-inner.py ]; then exec "$CHECK_PYTHON" "$@"; fi
+command="${0##*/} $*"
+echo "start $command" >> events
+echo "stdout $command"
+echo "stderr $command" >&2
+case "$command" in
+    'cargo clippy '*) own=rust; peer=frontend ;;
+    'pnpm --filter app test') own=frontend; peer=rust ;;
+esac
+if [ -n "$own" ] && [ "$SCENARIO" != serial ]; then
+    if [ "$SCENARIO" = output ]; then
+        printf '%s ' "$own"
+        head -c 524288 /dev/zero | tr '\000' a
+        printf '%s ' "$own" >&2
+        head -c 524288 /dev/zero | tr '\000' b >&2
+    fi
+    if [ "$SCENARIO" = interrupt ]; then
+        exec "$CHECK_PYTHON" -c '
+import os, signal, sys, time
+from pathlib import Path
+def stop(*_):
+    time.sleep(0.15)
+    print("cleaned", sys.argv[1], file=sys.stderr)
+    sys.exit(0)
+signal.signal(signal.SIGINT, stop)
+signal.signal(signal.SIGTERM, stop)
+Path(sys.argv[1]).write_text(str(os.getpid()))
+time.sleep(15)
+' "$own"
+    fi
+    echo "$$" > "$own"
+    for i in $(seq 1 300); do
+        if [ -s "$peer" ]; then break; fi
+        sleep 0.01
+    done
+    if [ "$SCENARIO" = output ]; then
+        printf ' %s\n' "$own"
+        printf ' %s\n' "$own" >&2
+    fi
+    if [ ! -s "$peer" ]; then echo "no overlap with $peer" >&2; exit 23; fi
+fi
+echo "end $command" >> events
+case "$SCENARIO:$command" in
+    fail:*biome*|fail:*gen-ts*|fail:*clippy*|fail:*typecheck|fail:*playwright*) exit 17 ;;
+    killed:*'app test') kill -KILL "$$" ;;
+esac
+''')
+            stub.chmod(0o700)
+
+    def run_checks(self, scenario, expected, args=None):
+        result = subprocess.run(args or self.check, cwd=self.root, env=dict(self.env, SCENARIO=scenario),
+                                capture_output=True, check=False, text=True, timeout=12)
+        self.assertEqual(result.returncode, expected, result.stderr)
+        events = (self.root / 'events').read_text().splitlines()
+        self.assertCountEqual(events, self.sequence(self.commands))
+        for commands in (self.rust, self.frontend):
+            lane = self.sequence(self.before + commands + (self.e2e,))
+            self.assertEqual([event for event in events if event in lane], lane)
+        stdout, stderr = result.stdout.splitlines(), result.stderr.splitlines()
+        for command in self.commands:
+            self.assertIn('stdout ' + command, stdout)
+            self.assertIn('stderr ' + command, stderr)
+        return result, events
+
+    def sequence(self, commands):
+        return [f'{event} {command}' for command in commands for event in ('start', 'end')]
+
+    def test_check_overlaps_rust_and_frontend_then_joins_before_e2e(self):
+        _, events = self.run_checks('overlap', 0)
+        for first, other in [(self.rust[3], self.frontend[1]), (self.frontend[1], self.rust[3])]:
+            self.assertLess(events.index('start ' + first), events.index('end ' + other))
+
+    def test_check_collects_failures_and_does_not_reenter_supervisor(self):
+        result, _ = self.run_checks('fail', 1)
+        failures = [self.before[-1], self.rust[3], self.rust[-1], self.frontend[0], self.e2e]
+        self.assertEqual([line for line in result.stderr.splitlines() if line.startswith('Failed: ')],
+                         ['Failed: ' + command for command in failures])
+
+    def test_parallel_output_keeps_split_and_large_lines_whole(self):
+        keep = self.root / 'tmp-mine'
+        keep.write_text('preserve')
+        result, _ = self.run_checks('output', 0)
+        for name in ('rust', 'frontend'):
+            for text, unit in ((result.stdout, 'a'), (result.stderr, 'b')):
+                self.assertTrue(name + ' ' + unit * 524288 + ' ' + name in text.splitlines())
+        self.assertEqual(list(self.root.glob('tmp*')), [keep])
+        self.assertEqual(keep.read_text(), 'preserve')
+
+    def test_killed_frontend_command_cannot_pass(self):
+        result, _ = self.run_checks('killed', 1)
+        self.assertIn('Failed: ' + self.frontend[1], result.stderr.splitlines())
+
+    def test_missing_tool_cannot_pass_or_skip_other_checks(self):
+        (self.root / 'cargo').unlink()
+        result = subprocess.run(self.check, cwd=self.root, env=dict(self.env, SCENARIO='serial'),
+                                capture_output=True, check=False, text=True, timeout=5)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        failures = [line for line in result.stderr.splitlines() if line.startswith('Failed: ')]
+        self.assertEqual(failures, ['Failed: ' + command for command in self.rust])
+        self.assertEqual((self.root / 'events').read_text().splitlines(),
+                         self.sequence(self.before + self.frontend + (self.e2e,)))
+
+    def test_shared_review_fixture_update_must_wait_for_rust(self):
+        self.env.update(UPDATE_REVIEW_CONTRACT='1')
+        _, events = self.run_checks('serial', 0)
+        self.assertEqual(events, self.sequence(self.commands))
+
+    def test_supervisor_without_cgroup_forces_serial_even_with_inherited_marker(self):
+        subprocess.run(['git', 'init', '-q', self.root], check=True)
+        meminfo = self.root / 'meminfo'
+        meminfo.write_text('MemAvailable:    2097152 kB\n')
+        self.env.update(DEVBOX_VERIFY_CGROUP='off', DEVBOX_VERIFY_TEST_THREADS='2', DEVBOX_VERIFY_MEMINFO_PATH=str(meminfo))
+        _, events = self.run_checks('serial', 0, [sys.executable, str(RUNNER), '--', *self.check])
+        self.assertEqual(events, self.sequence(self.commands))
+
+    def test_interrupt_at_command_start_boundaries(self):
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            for during in ('log', 'spawn'):
+                with self.subTest(signum=signum, during=during):
+                    self.check_command_interrupt(signum, during)
+
+    def check_command_interrupt(self, signum, during):
+        main = runpy.run_path(str(ROOT / 'scripts/check-inner.py'))['main']
+        handlers, children = {}, []
+        popen = subprocess.Popen
+
+        def log(*_args, **_options):
+            if during == 'log':
+                handlers[signum](signum, None)
+
+        def spawn(_command, **options):
+            self.assertEqual(during, 'spawn', 'launched after interruption during the start log')
+            # The supervisor signalled the group before this child existed.
+            handlers[signum](signum, None)
+            child = popen([str(self.root / 'sleep'), '10'], **options)
+            children.append(child)
+            return child
+
+        with (patch.object(signal, 'signal', handlers.__setitem__), patch('builtins.print', log),
+              patch.object(subprocess, 'Popen', spawn)):
+            self.assertEqual(main(), 128 + signum)
+        self.assertEqual([child.returncode for child in children], [-signum] if during == 'spawn' else [])
+
+    def test_interrupt_cancels_both_lanes_without_starting_e2e(self):
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signum=signum):
+                for name in ('rust', 'frontend', 'events'):
+                    (self.root / name).unlink(missing_ok=True)
+                with subprocess.Popen(self.check, cwd=self.root, env=dict(self.env, SCENARIO='interrupt'),
+                                      start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                    try:
+                        deadline = time.monotonic() + 5
+                        markers = [self.root / name for name in ('rust', 'frontend')]
+                        while not all(path.exists() and path.stat().st_size for path in markers):
+                            if child.poll() is not None or time.monotonic() > deadline:
+                                self.fail('Both lanes must start')
+                            time.sleep(0.01)
+                        os.killpg(child.pid, signum)
+                        _, stderr = child.communicate(timeout=4)
+                        self.assertEqual(child.returncode, 128 + signum, stderr)
+                        self.assertNotIn(self.e2e, (self.root / 'events').read_text())
+                        for path in markers:
+                            self.assertIn(b'cleaned ' + path.name.encode(), stderr)
+                            with self.assertRaises(ProcessLookupError):
+                                os.kill(int(path.read_text()), 0)
+                    finally:
+                        try:
+                            os.killpg(child.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass

@@ -28,7 +28,9 @@ bytes.workspace = true
 clap.workspace = true
 futures.workspace = true
 libc.workspace = true
-mimalloc.workspace = true
+# Skip huge-page hints for the daemon's sparse arenas. MIMALLOC_ALLOW_THP=0
+# would also disable THP for child processes across exec.
+mimalloc = { workspace = true, features = ["no_thp"] }
 nix = { version = "0.30", features = ["signal", "process", "fs"] }
 serde.workspace = true
 serde_json.workspace = true

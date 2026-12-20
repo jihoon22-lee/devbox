@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import argparse
 import fcntl
-import re
-from contextlib import nullcontext, suppress
 import json
 import os
-from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
 import time
 import uuid
+from contextlib import nullcontext, suppress
+from pathlib import Path
+
 
 def number(name: str, default: int) -> int:
     raw = os.environ.get(name, str(default))
@@ -164,7 +165,7 @@ def supervise(command: list[str], wait=False, lock_name="lock", no_lock=False) -
         enforced = False
         if mode != 'off':
             try:
-                probe = subprocess.run(scope + ['--', '/usr/bin/true'], capture_output=True, timeout=5)
+                probe = subprocess.run(scope + ['--', '/usr/bin/true'], capture_output=True, check=False, timeout=5)
                 enforced = probe.returncode == 0
             except (OSError, subprocess.TimeoutExpired):
                 pass
@@ -179,6 +180,7 @@ def supervise(command: list[str], wait=False, lock_name="lock", no_lock=False) -
             print('Memory cgroup limit unavailable/disabled; worker, CPU affinity and priority limits remain active.', flush=True)
         environment = os.environ.copy()
         environment.update({
+            'DEVBOX_VERIFY_MEMORY_ENFORCED': '1' if enforced else '0',
             'DEVBOX_VERIFY_WORKSPACE_CONCURRENCY': str(budget['packages']),
             'VITEST_MAX_WORKERS': str(budget['workers']),
             'CARGO_BUILD_JOBS': str(budget['build_jobs']),
@@ -214,7 +216,7 @@ def supervise(command: list[str], wait=False, lock_name="lock", no_lock=False) -
             if enforced:
                 try:
                     subprocess.run(['systemctl', '--user', 'kill', '--signal=KILL', unit + '.scope'],
-                                   capture_output=True, timeout=5)
+                                   capture_output=True, check=False, timeout=5)
                 except (OSError, subprocess.TimeoutExpired) as error:
                     print(f'Could not confirm scope cleanup: {error}', file=sys.stderr)
         code = exit_code(code, interrupted)
