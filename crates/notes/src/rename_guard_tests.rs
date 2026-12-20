@@ -356,6 +356,11 @@ async fn denied_link_source(rescan: bool, refresh: bool) -> T {
     let result = n.svc.rename(rename("target.md", "new.md")).await;
     std::fs::set_permissions(&refs, metadata.permissions())?;
     assert!(result.is_err(), "cannot confirm links in a denied folder");
+    if rescan || refresh {
+        let error = devbox_protocol::to_wire(&domain(result));
+        assert_eq!(error.code, "notes.link_scan_incomplete");
+        assert!(error.detail.is_none());
+    }
     assert_eq!(n.read("refs/in.md"), "[[target]]");
     assert_eq!(n.read("target.md"), "original");
     assert!(!n.vault().join("new.md").exists());

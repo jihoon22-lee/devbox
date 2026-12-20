@@ -1,6 +1,6 @@
 //! Index updates and the committed-document ordering barrier.
 use crate::index::{SinkNote, analyze};
-use crate::model::NotesChanged;
+use crate::model::{NotesChanged, NotesError};
 use crate::service::{NotesService, VAULT};
 use crate::vault::{self, hidden, is_note};
 use crate::{NotesChangedTopic, R};
@@ -38,9 +38,7 @@ impl NotesService {
             self.rescan_locked(&mut partial).await?;
         }
         if require_links && partial.is_some() {
-            return Err(Fail::Internal(
-                "note index catchup requires a complete vault scan".into(),
-            ));
+            return Err(NotesError::LinkScanIncomplete.into());
         }
         Ok(())
     }

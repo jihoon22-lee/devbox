@@ -214,6 +214,7 @@ domain_error! {
         AppendOperationMismatch = "notes.append_operation_mismatch",
         Busy = "notes.busy",
         TargetUnsaved = "notes.target_unsaved",
+        LinkScanIncomplete = "notes.link_scan_incomplete",
         StaleCursor = "notes.stale_cursor",
         TooLarge { limit: u64 } = "notes.too_large",
         OpenUnsaved = "notes.open_unsaved",

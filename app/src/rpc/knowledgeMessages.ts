@@ -43,6 +43,10 @@ export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
     title: "새 이름의 노트에 저장하지 않은 편집이 있습니다.",
     action: "그 노트를 열어 저장하거나 버린 뒤 다시 시도해 주세요.",
   },
+  "notes.link_scan_incomplete": {
+    title: "링크를 모두 확인하지 못해 노트를 옮기거나 이름을 바꾸지 않았습니다.",
+    action: "파일과 폴더의 읽기 권한, 노트 수(최대 20,000개)를 확인한 뒤 다시 시도해 주세요.",
+  },
   "notes.stale_cursor": { title: "노트 목록이 바뀌었습니다.", action: "목록을 처음부터 다시 불러와 주세요." },
   "notes.too_large": { title: "노트가 허용 크기를 넘었습니다.", action: "내용을 줄인 뒤 다시 시도해 주세요." },
   "notes.open_unsaved": {
