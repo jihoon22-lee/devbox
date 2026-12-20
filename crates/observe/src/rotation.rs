@@ -86,7 +86,7 @@ fn matches_at(old: &File, start: u64, new: &File, dest: u64, len: u64) -> io::Re
     if start > 0 {
         let mut previous = [0];
         old.read_exact_at(&mut previous, start - 1)?;
-        if previous != [b'\n'] {
+        if previous != *b"\n" {
             return Ok(false);
         }
     }
