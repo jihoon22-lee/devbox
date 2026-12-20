@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { type PersistStorage, persist } from "zustand/middleware";
 
 export interface NoticeTarget {
   to: "/agents" | "/terminal" | "/runs" | "/source" | "/notes" | "/tools" | "/settings";
@@ -87,38 +87,6 @@ function notices(value: unknown): Notice[] {
   return items;
 }
 const storageKey = "devbox.notifications";
-// Keep only the shared identities, without message contents, while retrying.
-// This distinguishes new local deliveries from entries evicted in another window.
-function failureBase(history: NoticeHistory) {
-  return {
-    pending: new Set(history.pendingScheduleIds),
-    items: new Map(history.items.map(({ key, atMs, attention }) => [key, { atMs, attention }])),
-    receipts: new Map(history.receipts.map(({ key, attention }) => [key, attention])),
-  };
-}
-let beforeFailure: ReturnType<typeof failureBase> | undefined;
-const storage = createJSONStorage(() => ({
-  // Zustand treats a failed read as failed hydration. Returning null instead
-  // would make a temporary denial indistinguishable from an explicit clear.
-  getItem: (name: string) => localStorage.getItem(name),
-  setItem: (name: string, value: string) => {
-    try {
-      localStorage.setItem(name, value);
-      beforeFailure = undefined;
-    } catch {
-      const before = readStorage();
-      if (before) beforeFailure = failureBase(before);
-      else beforeFailure ??= failureBase(readHistory(null));
-    }
-  },
-  removeItem: (name: string) => {
-    try {
-      localStorage.removeItem(name);
-    } catch {
-      /* Optional persistence. */
-    }
-  },
-}));
 type Receipt = { key: string; attention: NonNullable<Notice["attention"]> };
 interface NoticeHistory {
   items: Notice[];
@@ -201,27 +169,34 @@ function readHistory(saved: unknown, legacyGeneration = 0) {
   );
 }
 
-function readStorage(legacyGeneration = 0) {
-  try {
-    const raw = localStorage.getItem(storageKey);
-    if (raw === null) return;
-    const saved: unknown = JSON.parse(raw);
-    return readHistory((saved as { state?: unknown } | null)?.state, legacyGeneration);
-  } catch {
-    return;
-  }
+// The baseline stays in this window. Never save a second copy of notice text.
+function identities(history: Omit<NoticeHistory, "unread">) {
+  return {
+    generation: history.clearGeneration,
+    pending: new Map(history.pendingScheduleIds.map((id) => [id, true])),
+    recent: new Map(history.scheduleReceipts.map((id) => [id, true])),
+    items: new Map(history.items.map(({ key, atMs, attention }) => [key, { atMs, attention }])),
+    receipts: new Map(history.receipts.map(({ key, attention }) => [key, attention])),
+  };
 }
+type Identities = ReturnType<typeof identities>;
 
 function compareOccurrence(a: Receipt["attention"], b: Receipt["attention"]) {
   return a.seq !== undefined && b.seq !== undefined ? a.seq - b.seq : a.atMs - b.atMs;
 }
 
-function reconcile(saved: NoticeHistory, local: NoticeHistory) {
-  const before = beforeFailure;
+type ItemIdentity = Pick<Notice, "attention" | "atMs">;
+function sameItem(a: ItemIdentity, b: ItemIdentity) {
+  return a.attention && b.attention
+    ? compareOccurrence(a.attention, b.attention) === 0
+    : !a.attention && !b.attention && a.atMs === b.atMs;
+}
+
+function reconcile(saved: NoticeHistory, local: NoticeHistory, before?: Identities) {
   if (!before || saved.clearGeneration > local.clearGeneration) return saved;
   if (saved.clearGeneration < local.clearGeneration) return local;
 
-  // An ID present before the failure can be retired by either window. For
+  // An ID present before the write can be retired by either window. For
   // additions keep both windows' deliveries without restoring resolved ones.
   const localPending = new Set(local.pendingScheduleIds);
   const pending = scheduleIds(
@@ -244,9 +219,7 @@ function reconcile(saved: NoticeHistory, local: NoticeHistory) {
 
   const shared = (item: Notice) => {
     const old = before.items.get(item.key);
-    if (!old) return false;
-    if (item.attention && old.attention) return compareOccurrence(item.attention, old.attention) === 0;
-    return !item.attention && !old.attention && item.atMs === old.atMs;
+    return !!old && sameItem(item, old);
   };
   const localItems = new Map(local.items.map((item) => [item.key, item]));
   const byKey = new Map<string, Notice>();
@@ -255,11 +228,14 @@ function reconcile(saved: NoticeHistory, local: NoticeHistory) {
     const current = localItems.get(item.key);
     if (!current && shared(item)) continue;
     if (current) {
-      // Delivery clocks can go backwards. Carry a read only across the same occurrence.
+      // Prefer daemon order when both occurrences carry it. A legacy item can
+      // still be identified as the shared predecessor after a clock reversal.
       const order =
         item.attention && current.attention
           ? compareOccurrence(item.attention, current.attention)
-          : item.atMs - current.atMs || (item.attention?.atMs ?? 0) - (current.attention?.atMs ?? 0);
+          : Number(shared(current)) - Number(shared(item)) ||
+            item.atMs - current.atMs ||
+            (item.attention?.atMs ?? 0) - (current.attention?.atMs ?? 0);
       if (order < 0 || (order === 0 && !item.read)) {
         byKey.set(item.key, current);
         continue;
@@ -267,29 +243,198 @@ function reconcile(saved: NoticeHistory, local: NoticeHistory) {
     }
     byKey.set(item.key, item);
   }
-  // An evicted occurrence can still supersede a visible item in the other window.
-  const items = notices(
-    [...byKey.values()]
-      .sort((a, b) => b.atMs - a.atMs)
-      .flatMap((item) => {
-        const latest = receipts.get(item.key)?.attention;
-        if (!item.attention || !latest) return [item];
-        return compareOccurrence(item.attention, latest) < 0 ? [] : [{ ...item, attention: latest }];
-      }),
-  );
+  // Both lists are newest first even when the local clock moved backwards.
+  // Compare clocks only between independent additions, never against a shared tail.
+  // A competing repair can drop an entry that used to precede another
+  // delivery. Discard obsolete entries before comparing the heads.
+  const visible = (item: Notice) => {
+    const chosen = byKey.get(item.key);
+    return !!chosen && sameItem(item, chosen);
+  };
+  const left = local.items.filter(visible);
+  const right = saved.items.filter(visible);
+  const merged: Notice[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < left.length || j < right.length) {
+    const a = left[i];
+    const b = right[j];
+    const takeLocal = !b || (a && !shared(a) && (shared(b) || a.atMs >= b.atMs));
+    const key = (takeLocal ? a : b)!.key;
+    // Advance both cursors on a shared entry even if only one window read it.
+    if (a?.key === key) i++;
+    if (b?.key === key) j++;
+    const next = byKey.get(key);
+    if (!next || (next !== a && next !== b)) continue;
+    // An evicted occurrence can still supersede a visible item in the other window.
+    const latest = receipts.get(next.key)?.attention;
+    if (!next.attention || !latest) merged.push(next);
+    else if (compareOccurrence(next.attention, latest) >= 0) merged.push({ ...next, attention: latest });
+  }
   return history(
-    items,
+    notices(merged),
     [...unsaved, ...receipts.values()],
-    scheduleIds(NOTICE_LIMIT, local.scheduleReceipts, saved.scheduleReceipts),
+    scheduleIds(
+      NOTICE_LIMIT,
+      local.scheduleReceipts.filter((id) => !before.recent.has(id)),
+      saved.scheduleReceipts,
+    ),
     pending,
     local.clearGeneration,
   );
 }
 
-function latest(fallback: NoticeHistory) {
-  const saved = readStorage(fallback.clearGeneration);
-  return saved ? reconcile(saved, fallback) : fallback;
+// A getItem + setItem pair is not atomic across windows. Carry a bounded
+// acknowledgement per writer in the same v0 record. An ordinary later write
+// inherits our number. A racing write based on an older read does not.
+const writer = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
+const WRITER_LIMIT = 16;
+
+// Storage events can coalesce. Track the last change per identity to
+// recover additions and retirements since an earlier write. One full list
+// can replace another in a single mutation. No bodies or targets are retained.
+function edits<T>(limit: number, same: (a: T, b: T) => boolean = Object.is) {
+  const changes = new Map<string, { revision: number; old: T | undefined }>();
+  return {
+    record(before: Map<string, T>, after: Map<string, T>, revision: number) {
+      for (const key of new Set([...before.keys(), ...after.keys()])) {
+        const old = before.get(key);
+        const next = after.get(key);
+        if (old !== undefined && next !== undefined && same(old, next)) continue;
+        changes.delete(key);
+        changes.set(key, { revision, old });
+        if (changes.size > 2 * limit) changes.delete(changes.keys().next().value!);
+      }
+    },
+    undo(view: Map<string, T>, known: number) {
+      for (const [key, { revision, old }] of changes) {
+        if (revision <= known) continue;
+        if (old === undefined) view.delete(key);
+        else view.set(key, old);
+      }
+    },
+  };
 }
+
+function changesSinceClear() {
+  const items = edits<ItemIdentity>(NOTICE_LIMIT, sameItem);
+  const receipts = edits<Receipt["attention"]>(NOTICE_LIMIT, (a, b) => compareOccurrence(a, b) === 0);
+  const pending = edits<boolean>(PENDING_SCHEDULE_LIMIT);
+  const recent = edits<boolean>(NOTICE_LIMIT);
+  return {
+    record(before: Identities, after: Identities, revision: number) {
+      items.record(before.items, after.items, revision);
+      receipts.record(before.receipts, after.receipts, revision);
+      pending.record(before.pending, after.pending, revision);
+      recent.record(before.recent, after.recent, revision);
+    },
+    baseline(view: Identities, known: number) {
+      items.undo(view.items, known);
+      receipts.undo(view.receipts, known);
+      pending.undo(view.pending, known);
+      recent.undo(view.recent, known);
+      return view;
+    },
+  };
+}
+
+let changes = changesSinceClear();
+let lastWrite = 0;
+let beforeFailure: Identities | undefined;
+let observed: Identities | undefined;
+let writers = new Map<number, number>();
+let repair = false;
+let repairing = false;
+let readable = true;
+
+function readWriters(saved: unknown) {
+  const values = (saved as { writers?: unknown } | null)?.writers;
+  const out = new Map<number, number>();
+  if (Array.isArray(values)) {
+    for (const entry of values.slice(0, WRITER_LIMIT)) {
+      if (!Array.isArray(entry)) continue;
+      const [id, n] = entry;
+      if (Number.isSafeInteger(id) && id >= 0 && Number.isSafeInteger(n) && n > 0 && n < Number.MAX_SAFE_INTEGER)
+        out.set(id, n);
+    }
+  }
+  return out;
+}
+
+function synchronize(raw: unknown, local: NoticeHistory) {
+  const saved = readHistory(raw, local.clearGeneration);
+  writers = readWriters(raw);
+  readable = true;
+  const known = writers.get(writer) ?? 0;
+  // Don't resurrect data after clear, a legacy replacement or displacement
+  // by a full set of other, more recent writers.
+  const displaced = !known && writers.size === WRITER_LIMIT && lastWrite <= Math.min(...writers.values());
+  if (lastWrite && (!writers.size || saved.clearGeneration > local.clearGeneration || displaced)) {
+    lastWrite = 0;
+    changes = changesSinceClear();
+  }
+  repair = known < lastWrite;
+  const before = repair ? changes.baseline(beforeFailure ?? identities(local), known) : beforeFailure;
+  const result = reconcile(saved, local, before);
+  observed = identities(saved);
+  if (beforeFailure) beforeFailure = observed;
+  return result;
+}
+
+function latest(fallback: NoticeHistory) {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    return synchronize(raw === null ? null : JSON.parse(raw)?.state, fallback);
+  } catch {
+    // Never replace an unreadable record with the last state of this window.
+    observed = beforeFailure ?? identities(fallback);
+    readable = false;
+    return fallback;
+  }
+}
+
+const storage: PersistStorage<Omit<NoticeHistory, "unread">> = {
+  getItem(name) {
+    // A denied read must fail hydration, not look like an explicit clear.
+    const raw = localStorage.getItem(name);
+    return raw === null ? null : JSON.parse(raw);
+  },
+  setItem(name, { state, version }) {
+    const before = observed ?? identities(readHistory(null, state.clearGeneration));
+    const highest = Math.max(lastWrite, ...writers.values());
+    // Repairs acknowledge the missing mutation without creating a new one.
+    const number = repairing ? lastWrite : highest + 1;
+    const next = new Map(state.clearGeneration > before.generation ? [] : writers);
+    next.set(writer, number);
+    const stamps = [...next].sort((a, b) => b[1] - a[1]).slice(0, WRITER_LIMIT);
+    if (readable) {
+      try {
+        localStorage.setItem(name, JSON.stringify({ state: { ...state, writers: stamps }, version }));
+        if (!repairing) {
+          if (state.clearGeneration > before.generation) changes = changesSinceClear();
+          else if (observed) changes.record(before, identities(state), number);
+          lastWrite = number;
+        }
+        observed = undefined;
+        writers = new Map(stamps);
+        beforeFailure = undefined;
+        repair = false;
+        return;
+      } catch {
+        // Retry from memory on the next mutation.
+      }
+    }
+    beforeFailure = before;
+  },
+  removeItem(name) {
+    try {
+      localStorage.removeItem(name);
+    } catch {
+      /* Optional persistence. */
+    }
+  },
+};
+
 const unread = (items: Notice[]) => items.filter((item) => !item.read).length;
 function prepend(previous: NoticeHistory, newestFirst: NoticeInput[], pending?: string[]) {
   const atMs = Date.now();
@@ -370,6 +515,7 @@ export const useNotifications = create<Store>()(
         if (
           fresh.length ||
           beforeFailure ||
+          repair ||
           !sameIds(next.pendingScheduleIds, previous.pendingScheduleIds) ||
           !sameIds(next.scheduleReceipts, previous.scheduleReceipts)
         )
@@ -403,12 +549,7 @@ export const useNotifications = create<Store>()(
         pendingScheduleIds,
         clearGeneration,
       }),
-      merge: (saved, current) => {
-        const stored = readHistory(saved, current.clearGeneration);
-        const history = reconcile(stored, current);
-        if (beforeFailure) beforeFailure = failureBase(stored);
-        return { ...current, ...history };
-      },
+      merge: (saved, current) => ({ ...current, ...synchronize(saved, current) }),
     },
   ),
 );
@@ -417,7 +558,21 @@ export const useNotifications = create<Store>()(
 // then refresh other windows on storage events so they do not overwrite stale history.
 window.addEventListener("storage", (event) => {
   if (event.key !== storageKey && event.key !== null) return;
-  if (event.storageArea && event.storageArea !== localStorage) return;
-  // Rehydrate without writing the value back over newer work in another window.
+  try {
+    if (event.storageArea && event.storageArea !== localStorage) return;
+  } catch {
+    return;
+  }
+  repair = false;
   void useNotifications.persist.rehydrate();
+  if (!repair || beforeFailure) return;
+  // Recheck the live value, never write the payload of a delayed storage event.
+  const next = latest(useNotifications.getState());
+  if (!repair || !readable) return;
+  repairing = true;
+  try {
+    useNotifications.setState(next);
+  } finally {
+    repairing = false;
+  }
 });
