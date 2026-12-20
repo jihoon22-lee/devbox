@@ -84,35 +84,10 @@ pub fn match_waiting_reason(
 pub fn matches_waiting(patterns: &WaitingPatterns, capture: &str) -> bool {
     match_waiting_reason(patterns, capture).is_some()
 }
-/// Whether `capture` shows Codex at its prompt with nothing running: the rows the tail patterns
-/// read hold the prompt box (a row that starts with `› `) and its `? for shortcuts` footer, and
-/// no working turn's status (`Working (`, `esc to interrupt`). Codex draws the prompt box and the
-/// footer while it works too (codex-0.164.0/working.txt), and a dialog in the middle of the screen
-/// leaves them in place, so this counts only where no waiting pattern matches. Evidence:
-/// crates/agents/tests/fixtures/codex-0.167.0/resume-ready.txt (real capture).
-pub(crate) fn shows_prompt(capture: &str) -> bool {
-    let rows = last_rows(capture);
-    let Some(input) = rows.iter().rposition(|row| row.starts_with("› ")) else {
-        return false;
-    };
-    let footer = &rows[input + 1..];
-    footer.iter().any(|row| row.contains("? for shortcuts"))
-        && !footer.iter().any(|row| codex_busy_footer(row))
-        && !rows
-            .iter()
-            .any(|row| row.contains("Working (") || row.contains("esc to interrupt"))
-}
-/// These are footer fields. The same words in a reply or draft carry no status.
-fn codex_busy_footer(row: &str) -> bool {
-    row.contains("Working (")
-        || row.contains("esc to interrupt")
-        || row.split(" · ").any(|field| {
-            matches!(
-                field.trim(),
-                "Working" | "• Working" | "tab to queue message"
-            ) || field.trim_start().starts_with("tab to queue message  ")
-        })
-}
+#[path = "watch_codex.rs"]
+mod codex;
+pub(crate) use codex::shows_prompt;
+
 /// Only a visible, ordinary Codex composer is safe to recheck. The current UI
 /// draws rules around it. Earlier versions instead show a shortcut footer.
 /// Do not mistake a transcript row above a clipped shell, overlay or editor for input.
@@ -144,16 +119,7 @@ fn codex_composer(capture: &str) -> Option<CodexComposer> {
                 || row.contains(" · ~/")
                 || row.trim().split(" · ").any(|item| item == "Ready")
         });
-        // Only the row immediately above the upper rule can be the progress line.
-        // A completed turn's "Worked for …" can separate it from quoted chat text.
-        let working = footer.iter().any(|row| codex_busy_footer(row))
-            || rows.get(bottom + 3).is_some_and(|row| {
-                let line = row.trim_start();
-                line.starts_with("• Working (")
-                    || line.starts_with("Working (")
-                    || line.contains(" • esc to interrupt)")
-                    || line == "esc to interrupt"
-            });
+        let working = codex::ruled_busy(&rows[bottom + 3..], footer);
         (draft, status && !working)
     } else {
         let footer = rows

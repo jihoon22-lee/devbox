@@ -279,7 +279,7 @@ fn restart_never_replays_a_pending_paste_and_a_new_turn_releases_held_metadata()
             let before = pane
                 .f
                 .svc
-                .codex_before_send(&pane.idle, &pane.binding)
+                .codex_before_send(&pane.idle, &pane.binding, Default::default())
                 .await;
             let mut binding = pane.binding.clone();
             binding.codex_send = Some(before.reserve("pending".into()));
@@ -595,3 +595,6 @@ fn a_status_redraw_with_the_same_draft_uses_the_final_pane_for_turn_ownership() 
         },
     );
 }
+
+#[path = "send_codex_boundary_tests.rs"]
+mod boundary;

@@ -248,6 +248,8 @@ impl AgentsService {
                     binding.turn_offset = None;
                     binding.handled_turns = None;
                     binding.codex_send = None;
+                    binding.codex_ready = None;
+                    binding.rollout_stamp = None;
                     if recovery.is_some() {
                         binding.claude_transcript = None;
                     }

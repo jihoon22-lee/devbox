@@ -81,18 +81,32 @@ impl Binding {
         {
             return Some(self.clone());
         }
-        // Within one rollout the order of task_started lines breaks a millisecond tie.
-        // Offsets are never compared across conversations.
-        if self.turn_started_ms > seen.turn_started_ms
-            || (self.turn_started_ms.is_some()
-                && self.turn_started_ms == seen.turn_started_ms
-                && self.turn_offset >= seen.turn_offset)
-        {
+        // Append order outranks the CLI clock only within one verified rollout.
+        // Legacy rows without a file identity retain their timestamp and tie checks.
+        let same_file = !switched
+            && self.rollout == seen.rollout
+            && self
+                .rollout_stamp
+                .as_ref()
+                .zip(seen.rollout_stamp.as_ref())
+                .is_some_and(|(old, new)| old.file.matches(&new.file));
+        let advances =
+            if same_file && let (Some(old), Some(new)) = (self.turn_offset, seen.turn_offset) {
+                new > old
+            } else {
+                self.turn_started_ms.is_none()
+                    || seen.turn_started_ms > self.turn_started_ms
+                    || (seen.turn_started_ms == self.turn_started_ms
+                        && seen.turn_offset > self.turn_offset
+                        && self.rollout_stamp.is_none())
+            };
+        if !advances {
             return None;
         }
         let mut next = self.clone();
         next.thread_id = seen.thread_id;
         next.rollout = seen.rollout;
+        next.rollout_stamp = seen.rollout_stamp;
         next.turn_id = seen.turn_id;
         next.turn_started_ms = seen.turn_started_ms;
         next.turn_offset = seen.turn_offset;
@@ -246,10 +260,11 @@ impl AgentsService {
                     let mut stored = store::binding(tx, &id)?
                         .unwrap_or_else(|| Binding::new(current.created_ms));
                     stored.remember_legacy_turn(&current);
-                    if stored
-                        .codex_send
-                        .as_ref()
-                        .is_some_and(|pending| pending.precedes_send(&saved))
+                    if stored.precedes_delivery(&saved)
+                        || stored
+                            .codex_send
+                            .as_ref()
+                            .is_some_and(|pending| pending.precedes_send(&saved))
                     {
                         return Ok(Err(()));
                     }

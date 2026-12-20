@@ -5,34 +5,128 @@ use crate::{
     model::{AgentTask, InstructionDelivery},
     service::{AgentsService, apply_event, now_ms},
     state::{AgentEvent, AgentState},
-    tracker::{self, Binding},
+    tracker::{self, Binding, FileId, Samples, Stamp},
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 type Turn = (String, String);
 
-/// A send only samples the exact bound rollout. Never search the session tree on a send.
+/// The bound rollout is the only file whose contents a send may inspect.
 #[derive(Default)]
-pub(crate) struct BeforeSend(Option<Turn>);
+pub(crate) struct BeforeSend {
+    before: Option<Turn>,
+    ready: Option<Box<Ready>>,
+}
+
+/// Only the final, checked Ready pane supplies this boundary. Keep it through delivery
+/// until a new turn completes, even if this launch has yet to identify its conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Ready {
+    checked_ms: i64,
+    file: Option<BoundFile>,
+    #[serde(default, skip_serializing_if = "Samples::is_empty")]
+    samples: Samples,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct BoundFile {
+    thread: String,
+    file: FileId,
+    /// Unavailable if only the previously verified file identity survived.
+    end: Option<u64>,
+}
+
+impl Ready {
+    fn precedes_send(&self, seen: &Binding) -> bool {
+        let Some(stamp) = seen.rollout_stamp.as_deref() else {
+            return false;
+        };
+        let bound = self
+            .file
+            .as_ref()
+            .filter(|b| seen.thread_id.as_ref() == Some(&b.thread) && stamp.file.matches(&b.file));
+        let Some(offset) = seen.turn_offset else {
+            return false;
+        };
+        if let Some(end) = bound.and_then(|b| b.end) {
+            return stamp.len >= end && offset < end;
+        }
+        // Later usage records change both clocks. A verified start at or beyond
+        // the saved end still belongs to the new turn even on a clock reversal.
+        if let Some(prior) = self.samples.includes_start(stamp, offset) {
+            return prior;
+        }
+        let now = now_ms();
+        let Some(modified) = stamp.modified_ms else {
+            return false;
+        };
+        if now < self.checked_ms || modified > now {
+            return false;
+        }
+        if modified < self.checked_ms {
+            // Restoring an mtime on an unfamiliar file still changes ctime.
+            // Renaming a previously known file back also changes ctime.
+            #[cfg(unix)]
+            if bound.is_none() && stamp.changed_ms >= self.checked_ms {
+                return false;
+            }
+            return true;
+        }
+        // Outside the sample, the CLI time alone cannot retire a turn. Require
+        // an older file, its verified earlier start and a later usage record
+        // that can account for the new write. Ties stay eligible.
+        stamp.usage_after_start
+            && stamp.file.existed_before(self.checked_ms)
+            && seen.turn_started_ms.is_some_and(|at| at < self.checked_ms)
+    }
+}
 
 impl AgentsService {
     pub(crate) async fn codex_before_send(
         &self,
         task: &AgentTask,
         binding: &Binding,
+        samples: Samples,
     ) -> BeforeSend {
         let mut before = binding.thread_id.clone().zip(binding.turn_id.clone());
-        if binding.rollout.is_some() && binding.thread_id.is_some() {
+        let mut file = None;
+        if let (Some(path), Some(thread)) = (binding.rollout.clone(), binding.thread_id.clone()) {
             let root = self.paths.home.join(".codex/sessions");
             let cwd = task.workdir.clone();
             let bound = binding.clone();
-            let read = tokio::task::spawn_blocking(move || tracker::refresh(&root, &cwd, &bound));
-            if let Ok(Ok(verified)) = read.await {
-                before = verified.thread_id.zip(verified.turn_id);
+            let read = tokio::task::spawn_blocking(move || {
+                let stamp = Stamp::bound(&root, &path)?;
+                let verified = tracker::refresh(&root, &cwd, &bound).ok();
+                Some((stamp, verified))
+            });
+            if let Ok(Some((stamp, verified))) = read.await {
+                file = Some(BoundFile {
+                    thread,
+                    file: stamp.file,
+                    end: Some(stamp.len),
+                });
+                if let Some(verified) = verified {
+                    before = verified.thread_id.zip(verified.turn_id);
+                }
+            } else if let Some(stamp) = &binding.rollout_stamp {
+                file = Some(BoundFile {
+                    thread,
+                    file: stamp.file.clone(),
+                    end: None,
+                });
             }
         }
-        BeforeSend(before)
+        // Sample immediately before the final pane check. The previous turn can
+        // still be writing its rollout during the first capture's redraw delay.
+        BeforeSend {
+            before,
+            ready: Some(Box::new(Ready {
+                checked_ms: now_ms(),
+                file,
+                samples,
+            })),
+        }
     }
 }
 
@@ -41,6 +135,8 @@ impl AgentsService {
 pub(crate) struct PendingSend {
     instruction: String,
     before: Option<Turn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ready: Option<Box<Ready>>,
     held: Option<Held>,
 }
 
@@ -51,6 +147,8 @@ struct Held {
     started_ms: Option<i64>,
     offset: Option<u64>,
     rollout: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stamp: Option<Box<Stamp>>,
     from_launch: bool,
     message: Option<String>,
 }
@@ -59,7 +157,8 @@ impl BeforeSend {
     pub(crate) fn reserve(self, instruction: String) -> Box<PendingSend> {
         Box::new(PendingSend {
             instruction,
-            before: self.0,
+            before: self.before,
+            ready: self.ready,
             held: None,
         })
     }
@@ -74,6 +173,10 @@ impl PendingSend {
                 .held
                 .as_ref()
                 .is_some_and(|held| seen.matches(&held.thread, &held.turn))
+            || self
+                .ready
+                .as_ref()
+                .is_some_and(|ready| ready.precedes_send(seen))
     }
 
     fn retire(self, binding: &mut Binding) {
@@ -87,6 +190,12 @@ impl PendingSend {
 }
 
 impl Binding {
+    pub(crate) fn precedes_delivery(&self, seen: &Binding) -> bool {
+        self.codex_ready
+            .as_ref()
+            .is_some_and(|ready| ready.precedes_send(seen))
+    }
+
     /// None rejects the report without a write. Some(false) stores only correlation state.
     pub(crate) fn codex_report(
         &mut self,
@@ -102,14 +211,23 @@ impl Binding {
             return None;
         }
         self.remember_legacy_turn(task);
+        let previous = self.precedes_delivery(&verified);
+        let before_send = self
+            .codex_send
+            .as_ref()
+            .is_some_and(|p| p.precedes_send(&verified));
         let next = self.observe_turn(verified, from_launch)?;
+        if previous {
+            self.remember_turn(&candidate.thread_id, &candidate.turn_id);
+            return Some(false);
+        }
         let current = task.codex_instruction();
         // A shorter list is a rolled-back reservation. A replacement in the same slot
         // is a different instruction even when both reservations have the same timestamp.
         let newer = current.0 >= instruction.0 && current != instruction;
         if let Some(pending) = &mut self.codex_send
             && current.1.as_ref() == Some(&pending.instruction)
-            && (newer || pending.precedes_send(&next))
+            && (newer || before_send)
         {
             if pending.held.is_some() {
                 return None;
@@ -122,6 +240,7 @@ impl Binding {
                 started_ms: next.turn_started_ms,
                 offset: next.turn_offset,
                 rollout: next.rollout,
+                stamp: next.rollout_stamp,
                 from_launch,
                 message: candidate
                     .message
@@ -153,8 +272,11 @@ impl Binding {
         delivery: Option<InstructionDelivery>,
         unchanged: bool,
     ) -> Option<bool> {
-        let pending = self.codex_send.take_if(|p| p.instruction == instruction)?;
+        let mut pending = self.codex_send.take_if(|p| p.instruction == instruction)?;
         if delivery.is_some() {
+            if let Some(ready) = pending.ready.take() {
+                self.codex_ready = Some(ready);
+            }
             pending.retire(self);
             return Some(false);
         }
@@ -167,6 +289,7 @@ impl Binding {
         seen.turn_started_ms = held.started_ms;
         seen.turn_offset = held.offset;
         seen.rollout = held.rollout;
+        seen.rollout_stamp = held.stamp;
         let Some(next) = self.observe_turn(seen, held.from_launch) else {
             return Some(false);
         };
@@ -201,6 +324,7 @@ impl Binding {
         if let Some(pending) = next.codex_send.take() {
             pending.retire(&mut next);
         }
+        next.codex_ready = None;
         next.remember_turn(&thread, &turn);
         *self = next;
         let now = now_ms();
@@ -215,5 +339,36 @@ impl Binding {
             task.attention = None;
         }
         apply_event(task, &AgentEvent::TurnComplete { message }, now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsampled_clock_ties_and_reversal_do_not_exclude_a_turn() {
+        let root = tempfile::tempdir().expect("owned");
+        let path = root.path().join("rollout-owned.jsonl");
+        std::fs::write(&path, "owned metadata").expect("fixture");
+        let mut stamp = Stamp::bound(root.path(), &path).expect("stamp");
+        let checked_ms = now_ms();
+        stamp.modified_ms = Some(checked_ms);
+        stamp.usage_after_start = true;
+        let mut seen = Binding::new(1);
+        seen.rollout_stamp = Some(Box::new(stamp));
+        seen.turn_offset = Some(0);
+        seen.turn_started_ms = Some(checked_ms);
+        let mut ready = Ready {
+            checked_ms,
+            file: None,
+            samples: Samples::default(),
+        };
+        assert!(!ready.precedes_send(&seen), "same millisecond");
+        ready.checked_ms += 60_000;
+        assert!(
+            !ready.precedes_send(&seen),
+            "wall clock moved behind the send"
+        );
     }
 }

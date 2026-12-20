@@ -13,6 +13,12 @@ const MAX_LINE_BYTES: usize = 128 * 1024;
 #[path = "tracker_poll.rs"]
 mod poll;
 pub(crate) use poll::Poll;
+#[path = "tracker_stamp.rs"]
+mod stamp;
+pub(crate) use stamp::{FileId, Stamp};
+#[path = "tracker_samples.rs"]
+mod samples;
+pub(crate) use samples::Samples;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub(crate) enum Resources {
     #[default]
@@ -48,12 +54,16 @@ pub(crate) struct Binding {
     /// Byte position of task_started in this rollout. Two turns can start in the same ms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_offset: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollout_stamp: Option<Box<Stamp>>,
     /// Recent (thread, turn) pairs handled on this launch. Absent on old rows and before
     /// the first turn. An empty list means discovery has seen a turn but no notify yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handled_turns: Option<std::collections::VecDeque<(String, String)>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_send: Option<Box<crate::codex_send::PendingSend>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_ready: Option<Box<crate::codex_send::Ready>>,
     /// The transcript file agy's hooks named for the task's conversation (see `usage_antigravity`).
     #[serde(default)]
     pub transcript: Option<PathBuf>,
@@ -78,8 +88,10 @@ impl Binding {
             rollout: None,
             turn_started_ms: None,
             turn_offset: None,
+            rollout_stamp: None,
             handled_turns: None,
             codex_send: None,
+            codex_ready: None,
             transcript: None,
             claude_transcript: None,
             unconfirmed_session: false,
@@ -280,7 +292,8 @@ fn read(
 ) -> Result<Option<Binding>, Diagnostic> {
     safe_path(path)?;
     let mut file = std::fs::File::open(path).map_err(|_| Diagnostic::Unavailable)?;
-    let size = file.metadata().map_err(|_| Diagnostic::Unavailable)?.len();
+    let metadata = file.metadata().map_err(|_| Diagnostic::Unavailable)?;
+    let size = metadata.len();
     let mut line = Vec::new();
     let first = BufReader::new((&mut file).take(MAX_FIRST_LINE_BYTES.min(*budget) + 1))
         .read_until(b'\n', &mut line)
@@ -328,6 +341,8 @@ fn read(
     current.turn_offset = None;
     current.handled_turns = None;
     current.codex_send = None;
+    current.codex_ready = None;
+    current.rollout_stamp = None;
     if need == Need::Session {
         return Ok(Some(current));
     }
@@ -347,6 +362,7 @@ fn read(
             .skip_until(b'\n')
             .map_err(|_| Diagnostic::Unavailable)? as u64;
     let mut context = None;
+    let mut stamp = Stamp::new(&metadata);
     loop {
         line.clear();
         let bytes = tail
@@ -393,7 +409,11 @@ fn read(
                     current.turn_id = Some(turn);
                     current.turn_started_ms = Some(at);
                     current.turn_offset = Some(line_start);
+                    stamp.usage_after_start = false;
                 }
+            } else if event.kind == "token_count" && current.turn_id.is_some() {
+                // A late usage record changes the file clocks without starting a turn.
+                stamp.usage_after_start = true;
             }
         } else if record.kind == "turn_context" {
             let parsed: Context =
@@ -407,6 +427,7 @@ fn read(
     {
         return Err(Diagnostic::Invalid);
     }
+    current.rollout_stamp = Some(Box::new(stamp));
     Ok(current.turn_id.is_some().then_some(current))
 }
 pub(crate) fn refresh(

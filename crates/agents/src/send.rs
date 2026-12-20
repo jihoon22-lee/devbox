@@ -116,6 +116,9 @@ impl AgentsService {
             // and composer under the lock before reserving or loading a single byte.
             drop(guard);
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let samples =
+                crate::tracker::Samples::capture(self.paths.home.join(".codex/sessions"), now_ms())
+                    .await;
             let guard = self.actions.lock().await;
             let current = self.get(&task.id).await?;
             if current.state == AgentState::Waiting {
@@ -138,7 +141,7 @@ impl AgentsService {
                 }
                 .into());
             }
-            let observed = self.codex_before_send(&current, &latest).await;
+            let observed = self.codex_before_send(&current, &latest, samples).await;
             let after = self
                 .checked_followup_pane(&current, session)
                 .await?
