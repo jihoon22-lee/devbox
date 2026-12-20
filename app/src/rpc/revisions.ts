@@ -46,6 +46,15 @@ export function shareTerminalLive(old: unknown, incoming: unknown): unknown {
 export function setIfNewer(qc: QueryClient, key: QueryKey, data: unknown): void {
   qc.setQueryData(key, (old: unknown) => shareByRevision(old, data));
 }
+
+// A settling response can clear isInvalidated during cancellation. Keep synchronous
+// confirmation checks fenced until invalidateQueries takes over, even across overlapping events.
+const pendingInvalidations = new WeakMap<Query, symbol>();
+export function isInvalidationPending(qc: QueryClient, key: QueryKey) {
+  const query = qc.getQueryCache().find({ queryKey: key });
+  return !!query && pendingInvalidations.has(query);
+}
+
 export async function invalidateIfNewer(
   qc: QueryClient,
   keys: readonly QueryKey[],
@@ -73,7 +82,15 @@ export async function invalidateIfNewer(
   // Fence even pending first reads. Keep the same query identities across cancellation
   // so an old subscription cannot restart a replacement cache after a daemon reset.
   const predicate = (query: Query) => matches.has(query);
-  await qc.cancelQueries({ predicate });
+  const token = Symbol();
+  for (const query of matches) pendingInvalidations.set(query, token);
+  try {
+    await qc.cancelQueries({ predicate });
+  } finally {
+    for (const query of matches) {
+      if (pendingInvalidations.get(query) === token) pendingInvalidations.delete(query);
+    }
+  }
   // A read started after cancellation (e.g. by a queued event after the ACK) already covers this gap.
   await qc.invalidateQueries({ predicate }, { cancelRefetch: false });
 }

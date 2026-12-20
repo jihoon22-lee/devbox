@@ -167,16 +167,58 @@ test.each(["event", "resync"] as const)(
   },
 );
 
-test("cleanup checks the live query on clicks before the pending refresh reaches the dialog", async () => {
-  const { wire, dialog } = await confirmCleanup();
-  const confirm = within(dialog).getByRole("button", { name: "정리" });
+test.each(["event", "resync"] as const)(
+  "cleanup rejects a click immediately after %s, before refetch",
+  async (type) => {
+    const { wire, dialog } = await confirmCleanup();
+    const confirm = within(dialog).getByRole("button", { name: "정리" });
+    await act(async () => {
+      refresh(wire, type);
+      expect(wire.requests(CANDIDATES)).toHaveLength(2);
+      expect(confirm).toBeEnabled();
+      fireEvent.click(confirm);
+    });
+    expect(wire.requests("agents.cleanup")).toHaveLength(0);
+    expect(wire.requests(CANDIDATES)).toHaveLength(3);
+    await act(async () => wire.reply(CANDIDATES, BRANCH_ONLY));
+    expect(await within(dialog).findByRole("button", { name: "다시 확인" })).toBeEnabled();
+    expect(confirm).toBeDisabled();
+  },
+);
+
+function nextSend(wire: ProjectWire) {
   const send = wire.send.bind(wire);
-  const sent = new Promise<void>((resolve) => {
+  return new Promise<void>((resolve) => {
     vi.spyOn(wire, "send").mockImplementationOnce((frame) => {
       send(frame);
       resolve();
     });
   });
+}
+
+test("a settling cleanup response cannot clear a newer invalidation before the next refresh", async () => {
+  const { wire, dialog } = await confirmCleanup();
+  const confirm = within(dialog).getByRole("button", { name: "정리" });
+  const sent = nextSend(wire);
+  await act(async () => {
+    refresh(wire);
+    await sent;
+    wire.reply(CANDIDATES, { worktrees: [WORKTREE], branches: [BRANCH] });
+    // Deliver resync after the response settles but before Query commits the same list.
+    await Promise.resolve();
+    refresh(wire, "resync");
+    await Promise.resolve();
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+  });
+  expect(wire.requests("agents.cleanup")).toHaveLength(0);
+  expect(wire.requests(CANDIDATES)).toHaveLength(4);
+});
+
+test("cleanup checks the live query on clicks before the pending refresh reaches the dialog", async () => {
+  const { wire, dialog } = await confirmCleanup();
+  const confirm = within(dialog).getByRole("button", { name: "정리" });
+  const sent = nextSend(wire);
   await act(async () => {
     refresh(wire);
     await sent;

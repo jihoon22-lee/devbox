@@ -7,6 +7,7 @@ import type { CleanupOptions, Methods } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
 import { confirmPolicy, useRpcMutation, useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { isInvalidationPending } from "../../rpc/revisions";
 import { Button, ConfirmDialog } from "../../ui";
 import { useCurrentProject } from "../projects/store";
 import { isProjectTrustError, useProjectTrust } from "../projects/useProjectTrust";
@@ -57,9 +58,9 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
   }, []);
   const current = () => mounted.current && useCurrentProject.getState().id === projectId;
   const readyList = () => {
+    if (client.state !== "ready" || isInvalidationPending(qc, key)) return;
     const state = qc.getQueryState<CleanupOptions>(key);
-    if (client.state === "ready" && state?.status === "success" && state.fetchStatus === "idle" && !state.isInvalidated)
-      return state;
+    if (state?.status === "success" && state.fetchStatus === "idle" && !state.isInvalidated) return state;
   };
   // Check synchronously on click because React may not have rendered a pending refresh yet.
   const stillChecked = () => {
