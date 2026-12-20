@@ -12,7 +12,7 @@ interface Options {
   readOnly: boolean;
   sink: TerminalSink;
   onState(state: LinkState, recovering: boolean): void;
-  onInputDropped(): void;
+  onInputDropped(reason: "connection" | "composition"): void;
 }
 interface Attachment {
   closed: boolean;
@@ -89,11 +89,18 @@ export class TerminalLink {
     try {
       a.stream.write(typeof text === "string" ? new TextEncoder().encode(text) : text);
       if (!this.current(a)) this.inputDropped();
+      else if (text === "\r" || text === "\n") this.warned = false;
     } catch {
       this.invalidate();
       this.setState("lost");
       this.inputDropped();
     }
+  }
+  /** Delayed IME input can report a drop even after the attachment recovers. */
+  inputDropped(reason: "connection" | "composition" = "connection"): void {
+    if (this.warned || this.disposed) return;
+    this.warned = true;
+    this.options.onInputDropped(this.inputTarget ? reason : "connection");
   }
   resize(cols: number, rows: number): void {
     if (this.disposed) return;
@@ -113,14 +120,11 @@ export class TerminalLink {
   private setState(state: LinkState, recovering = false): void {
     // A rejected attach can cancel a probe scheduled by its own early onEnd.
     if (this.disposed || (this.state === state && this.recovering === recovering)) return;
+    // A late IME callback and earlier dropped input share one warning per outage.
+    if (this.state === "live") this.warned = false;
     this.state = state;
     this.recovering = recovering;
     this.options.onState(state, recovering);
-  }
-  private inputDropped(): void {
-    if (this.warned || this.disposed) return;
-    this.warned = true;
-    this.options.onInputDropped();
   }
   private clearTimers(): void {
     if (this.resizeTimer !== undefined) clearTimeout(this.resizeTimer);
@@ -231,7 +235,6 @@ export class TerminalLink {
         return;
       }
       a.stream = stream;
-      this.warned = false;
       this.setState("live");
       if (this.current(a) && (a.cols !== this.cols || a.rows !== this.rows)) this.scheduleResize();
     } catch (error) {

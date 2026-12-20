@@ -12,6 +12,7 @@ import { Button, useToasts } from "../../ui";
 import { storedFontSize, usePreferences } from "../settings/preferences";
 import { sendToTransforms } from "../tools/transforms/handoff";
 import { SelectionMenu } from "../tools/transforms/SelectionMenu";
+import { guardIme } from "./ime";
 import { preserveInitialHistory } from "./initial-history";
 import { type LinkState, TerminalLink } from "./link";
 import { TerminalSearch } from "./TerminalSearch";
@@ -93,6 +94,7 @@ export function TerminalView({
     const fitView = () => {
       if (!disposed && opened && !preview) fit.fit();
     };
+    let ime: ReturnType<typeof guardIme>;
     const link = new TerminalLink(client, {
       id,
       readOnly: preview,
@@ -109,14 +111,22 @@ export function TerminalView({
         resize: (cols, rows) => term.resize(cols, rows),
       },
       onState: (next, recovering) => {
+        ime?.attached(next === "live");
         if (!disposed) setState(recovering ? "recovering" : next);
       },
-      onInputDropped: () => warn("연결이 끊겨 입력을 보내지 못했습니다"),
+      onInputDropped: (reason) =>
+        warn(
+          reason === "composition"
+            ? "조합 중인 글자를 보내지 못했습니다. 입력 내용을 다시 확인해 주세요"
+            : "연결이 끊겨 입력을 보내지 못했습니다",
+        ),
     });
     const subscriptions = [
       initialHistory,
       term.onData((data) => {
-        if (!disposed && !preview) link.input(data);
+        if (disposed || preview) return;
+        if (ime) ime.input(data);
+        else link.input(data);
       }),
       term.onBinary((data) => {
         if (!disposed && !preview) link.input(Uint8Array.from(data, (char) => char.charCodeAt(0)));
@@ -182,6 +192,7 @@ export function TerminalView({
       el.removeEventListener("paste", guardPaste, true);
       resize.disconnect();
       theme.disconnect();
+      ime?.dispose();
       link.dispose();
       for (const subscription of subscriptions) subscription.dispose();
       termRef.current = undefined;
@@ -203,6 +214,7 @@ export function TerminalView({
         if (disposed) return;
         if (fontTimer !== undefined) clearTimeout(fontTimer);
         term.open(el);
+        if (!preview) ime = guardIme(term, el, link);
         opened = true;
         openedRef.current = true;
         if (new URLSearchParams(location.search).get("renderer") !== "dom") {
