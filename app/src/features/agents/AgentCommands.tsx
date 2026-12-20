@@ -1,10 +1,20 @@
-import { useEffect, useMemo, useRef } from "react";
-import { useCommands } from "../../shell/commands";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type Command, createCommandGroup } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
 import { useAgentData } from "./AgentData";
-import { nextWaiting, stateLabel, toolLabel } from "./model";
+import { nextWaiting, stateLabel, type ToolProfile, toolLabel } from "./model";
 import { NewTaskDialog } from "./NewTaskDialog";
 import { useAgentsUi } from "./ui";
+
+interface TaskCommand {
+  taskId: string;
+  title: string;
+  profile: string;
+  profiles: ToolProfile[] | undefined;
+  state: string;
+  command: Command;
+}
+
 export function AgentCommands({
   navigate,
   currentId,
@@ -17,7 +27,9 @@ export function AgentCommands({
   const data = useAgentData();
   const { creating, setCreating } = useAgentsUi();
   const actions = useRef({ navigate, currentId, data });
-  actions.current = { navigate, currentId, data };
+  useLayoutEffect(() => {
+    actions.current = { navigate, currentId, data };
+  }, [navigate, currentId, data]);
   const bindings = useMemo<Binding[]>(
     () => [
       {
@@ -50,31 +62,46 @@ export function AgentCommands({
     [setCreating, forward],
   );
   useKeymap(bindings);
-  const register = useCommands((state) => state.register);
-  useEffect(() => {
-    const cleanups = bindings.map((binding) =>
-      register({
-        id: binding.id,
-        label: binding.label,
-        keys: ["Ctrl", "Shift", binding.code.slice(3)],
-        run: binding.run,
-      }),
-    );
-    return () => cleanups.forEach((cleanup) => cleanup());
-  }, [bindings, register]);
+  const [group] = useState(createCommandGroup);
+  const cache = useRef<TaskCommand[]>([]);
   const profiles = data.profiles.data?.items;
+  useEffect(() => group.clear, [group]);
   useEffect(() => {
-    if (forward) return;
-    const cleanups = data.tasks
-      .filter((task) => task.state !== "closed")
-      .map((task) =>
-        register({
-          id: `agents.open.${task.id}`,
-          label: `작업으로 이동: ${task.title} · ${toolLabel(profiles, task.profile)} · ${stateLabel(task.state, task.firstInstruction)}`,
-          run: () => actions.current.navigate(task.id),
-        }),
-      );
-    return () => cleanups.forEach((cleanup) => cleanup());
-  }, [data.tasks, profiles, register, forward]);
+    const commands: Command[] = bindings.map((binding) => ({
+      id: binding.id,
+      label: binding.label,
+      keys: ["Ctrl", "Shift", binding.code.slice(3)],
+      run: binding.run,
+    }));
+    let index = 0;
+    for (const task of forward ? [] : data.tasks) {
+      if (task.state === "closed") continue;
+      const { id: taskId, title, profile } = task;
+      const state = stateLabel(task.state, task.firstInstruction);
+      const cached = cache.current[index];
+      if (
+        cached?.taskId === taskId &&
+        cached.title === title &&
+        cached.profile === profile &&
+        cached.profiles === profiles &&
+        cached.state === state
+      ) {
+        commands.push(cached.command);
+      } else {
+        const id = `agents.open.${taskId}`;
+        const label = `작업으로 이동: ${title} · ${toolLabel(profiles, profile)} · ${state}`;
+        const existing = group.get(id);
+        const command =
+          existing?.label === label
+            ? existing
+            : { id, label, fallbackGroup: "agents.open", run: () => actions.current.navigate(taskId) };
+        cache.current[index] = { taskId, title, profile, profiles, state, command };
+        commands.push(command);
+      }
+      index++;
+    }
+    cache.current.length = index;
+    group.replace(commands);
+  }, [bindings, data.tasks, profiles, group, forward]);
   return <NewTaskDialog open={creating} onOpenChange={setCreating} onCreated={(id) => actions.current.navigate(id)} />;
 }

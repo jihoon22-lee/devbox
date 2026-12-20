@@ -107,15 +107,17 @@ export function SettingsCommands({
   const hasLaunch =
     Boolean(project && config.data && !config.data.error && cfg) &&
     ((cfg?.services.length ?? 0) > 0 || (cfg?.terminals.length ?? 0) > 0 || (cfg?.agents.length ?? 0) > 0);
+  const targetId = project?.id;
+  const targetName = project?.name;
   useEffect(() => {
-    if (!hasLaunch || !project) return;
-    const targetId = project.id;
+    if (!hasLaunch || !targetId) return;
     return register({
       id: "projects.launch",
-      label: `시작 구성 실행 · ${project.name}`,
+      targetId,
+      label: `시작 구성 실행 · ${targetName}`,
       run: () => void runRef.current(targetId),
     });
-  }, [hasLaunch, project, register]);
+  }, [hasLaunch, targetId, targetName, register]);
 
   return trust.dialog;
 }

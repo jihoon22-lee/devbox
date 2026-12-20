@@ -42,6 +42,7 @@ S8-2가 [PROGRESS](superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md)를 200줄
 - 1.0.4 정식 공개, 운영 업데이트와 수용·성능 측정값을 담은 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/6973664a0eb6d7ea2d60a205fa1226c7e7085aa6/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (`6973664a`, [#739](https://github.com/jihoon22-lee/devbox/pull/739), 2026-12-16).
 - 1.0.5 안정화 01~03 PR 결과와 04 설치본 시험까지의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/951d75e0f34c4b941c8cd2b61b394361b626c1db/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (`951d75e0`).
 - 1.0.5 안정화 04~05 PR 결과와 06 설치본 시험까지의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/bee42a9cef0e362d5615c52485dfb54bd8074712/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (`bee42a9c`).
+- 1.0.5 안정화 06~07 PR 결과와 08 설치본 시험까지의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/5372474369c19010ab246b619561145f6d3c3c29/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (`53724743`).
 
 ## v0.9 기록
 

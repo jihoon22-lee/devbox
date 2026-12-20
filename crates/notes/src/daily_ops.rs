@@ -31,6 +31,19 @@ fn read_only(r: Option<ReadOnly>) -> Fail<NotesError> {
     }
 }
 
+/// An encoding or wire limit is definitive only before sending the edit.
+async fn preflight_failed(
+    guard: Option<&crate::response_append::ResponseGuard>,
+    error: Fail<NotesError>,
+) -> R<DiskRev> {
+    if matches!(error, Fail::Domain(NotesError::TooLarge { .. }))
+        && let Some(guard) = guard
+    {
+        guard.failed_write(None).await?;
+    }
+    Err(error)
+}
+
 /// The note an append or summary edits.
 struct Edit<'a> {
     path: &'a str,
@@ -210,7 +223,7 @@ impl NotesService {
             let text = match (&disk.rev, disk.text) {
                 (None, _) => None,
                 (Some(_), Some(text)) => Some(text),
-                (Some(_), None) => return Err(read_only(disk.read_only)),
+                (Some(_), None) => return preflight_failed(guard, read_only(disk.read_only)).await,
             };
             #[cfg(test)]
             if let Some(hook) = self.s.after_read.lock().expect("read hook").clone() {
@@ -225,12 +238,11 @@ impl NotesService {
                 }
                 return Ok(rev.clone());
             }
+            let mut previous_retry = None;
             let write = if let Some(guard) = guard {
                 let base = disk.rev.ok_or(NotesError::ResponseTargetChanged)?;
                 guard.validate(Some(&base)).await?;
-                guard
-                    .phase(crate::response_journal::Phase::Attempted)
-                    .await?;
+                previous_retry = guard.start_write().await?;
                 #[cfg(test)]
                 if let Some(hook) = &self.s.responses.before_write {
                     hook().await;
@@ -249,7 +261,7 @@ impl NotesService {
             match write {
                 Ok(rev) => {
                     if let Some(guard) = guard {
-                        guard.advance_daily_selections(&rev);
+                        guard.retire_selections(Some(&rev));
                         guard.committed(rev.clone()).await?;
                     }
                     self.refresh(vec![path.into()]).await?;
@@ -260,7 +272,7 @@ impl NotesService {
                     error @ (DocumentsError::Conflict { .. } | DocumentsError::Exists),
                 )) => {
                     if let Some(guard) = guard {
-                        guard.phase(crate::response_journal::Phase::Pending).await?;
+                        guard.failed_write(previous_retry).await?;
                         if let DocumentsError::Conflict { rev } = error {
                             guard.validate(rev.as_ref()).await?;
                         }
@@ -270,7 +282,7 @@ impl NotesService {
                     if matches!(&e, Fail::Domain(_))
                         && let Some(guard) = guard
                     {
-                        guard.phase(crate::response_journal::Phase::Pending).await?;
+                        guard.failed_write(previous_retry).await?;
                     }
                     return Err(docs_fail(e));
                 }
@@ -292,12 +304,14 @@ impl NotesService {
         if next == draft {
             return Err(NotesError::OpenUnsaved.into());
         }
-        if guard.is_some() {
-            self.s
+        if guard.is_some()
+            && let Err(error) = self
+                .s
                 .docs
                 .validate_note_rewrite(&at.key, &lease_id, next)
                 .await
-                .map_err(docs_fail)?;
+        {
+            return preflight_failed(guard, docs_fail(error)).await;
         }
         let request = RewriteRequest {
             op_id: uuid::Uuid::new_v4().simple().to_string(),
@@ -306,27 +320,38 @@ impl NotesService {
             journal_seq: seq,
             edits: vec![daily::single_edit(draft, next)],
         };
-        if let Some(guard) = guard {
-            if serde_json::to_vec(&request).map_or(true, |bytes| bytes.len() > 8 * 1024 * 1024) {
-                return Err(NotesError::TooLarge {
-                    limit: 8 * 1024 * 1024,
-                }
-                .into());
+        let previous_retry = if let Some(guard) = guard {
+            let limit = 8 * 1024 * 1024;
+            #[cfg(test)]
+            let limit = self.s.responses.rewrite_limit.unwrap_or(limit);
+            if serde_json::to_vec(&request).map_or(true, |bytes| bytes.len() > limit) {
+                return preflight_failed(
+                    Some(guard),
+                    NotesError::TooLarge {
+                        limit: limit as u64,
+                    }
+                    .into(),
+                )
+                .await;
             }
             guard.validate(before.as_ref()).await?;
-            guard
-                .phase(crate::response_journal::Phase::Attempted)
-                .await?;
-        }
+            guard.start_write().await?
+        } else {
+            None
+        };
         let reply = self.ask_window(&request).await;
-        if !reply.as_ref().is_some_and(|r| r.applied) {
-            // An unacknowledged edit may still be saved later. Only an explicit
-            // pre-edit refusal from this holder makes another append safe.
-            if let Some(guard) = guard
-                && reply.and_then(|r| r.declined_lease_id).as_ref() == Some(&request.lease_id)
-            {
-                guard.phase(crate::response_journal::Phase::Pending).await?;
+        if let Some(guard) = guard {
+            // Only the expected holder's pre-edit refusal proves no save can follow.
+            // A timeout or incomplete ACK can still be followed by a late save.
+            if reply.as_ref().is_some_and(|r| {
+                !r.applied && r.declined_lease_id.as_ref() == Some(&request.lease_id)
+            }) {
+                guard.failed_write(previous_retry).await?;
+            } else {
+                guard.retire_selections(None);
             }
+        }
+        if !reply.as_ref().is_some_and(|r| r.applied) {
             return Err(NotesError::OpenUnsaved.into());
         }
         let disk = self.s.docs.read_disk(&at.key, DocKind::Note).await;

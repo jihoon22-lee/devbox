@@ -270,17 +270,11 @@ async fn redirected_path_after_validation_stops_both_daily_responses() {
     moved_daily_responses(true).await;
 }
 
-async fn moved_daily_responses(link_to_moved: bool) {
-    use crate::response_journal::{self, Phase};
-    use devbox_protocol::Fail;
+fn pause_first_write(n: &mut Nx) -> std::sync::Arc<tokio::sync::Barrier> {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::sync::Barrier;
 
-    let mut n = fixture(&[(DAILY, "same\n")]).await;
-    let original = n.identity(DAILY);
-    let first = daily_request(&n).await;
-    let second = daily_request(&n).await;
     let gate = Arc::new(Barrier::new(2));
     let pause = gate.clone();
     let once = AtomicBool::new(true);
@@ -295,6 +289,17 @@ async fn moved_daily_responses(link_to_moved: bool) {
             }
         })
     }));
+    gate
+}
+
+async fn moved_daily_responses(link_to_moved: bool) {
+    use crate::response_journal::{self, Phase};
+    use devbox_protocol::Fail;
+    let mut n = fixture(&[(DAILY, "same\n")]).await;
+    let original = n.identity(DAILY);
+    let first = daily_request(&n).await;
+    let second = daily_request(&n).await;
+    let gate = pause_first_write(&mut n);
     let start = |request, text: &'static str| {
         let svc = n.svc.clone();
         tokio::spawn(async move { svc.append_response(request, text.into()).await })
@@ -355,4 +360,163 @@ async fn moved_daily_responses(link_to_moved: bool) {
     assert_eq!(n.identity(DAILY), replacement);
     assert_eq!(n.read("moved.md"), "same\n");
     assert_eq!(n.read(DAILY), "same\n");
+}
+
+async fn daily_retry_pair(n: &Nx) -> (AppendResponseNote, AppendResponseNote) {
+    let pending = daily_request(n).await;
+    let sibling = daily_request(n).await;
+    retry::fail_pending(n, DAILY, &pending).await;
+    (pending, sibling)
+}
+
+mod retry;
+
+enum SelectionLoss {
+    Live,
+    Restart,
+    Expiry,
+    RestartAfterPrune,
+}
+
+async fn returned_daily_inode(loss: SelectionLoss, explicit: bool) {
+    let mut n = fixture(&[]).await;
+    let (pending, sibling) = daily_retry_pair(&n).await;
+    let sibling = if explicit {
+        intent(&n, DAILY).await
+    } else {
+        sibling
+    };
+    retry::returned_inode(&mut n, DAILY, pending, sibling, loss).await;
+}
+
+#[tokio::test]
+async fn daily_retry_rejects_retired_inode_after_restart() {
+    returned_daily_inode(SelectionLoss::Restart, false).await;
+}
+
+#[tokio::test]
+async fn daily_retry_rejects_retired_inode_after_selection_expiry() {
+    returned_daily_inode(SelectionLoss::Expiry, false).await;
+}
+
+#[tokio::test]
+async fn daily_retry_rejects_retired_inode_after_committed_receipt_pruning() {
+    returned_daily_inode(SelectionLoss::RestartAfterPrune, false).await;
+}
+
+#[tokio::test]
+async fn daily_retry_keeps_external_edits_and_deduplicates_concurrent_retries() {
+    let mut n = fixture(&[]).await;
+    let (pending, sibling) = daily_retry_pair(&n).await;
+    n.svc
+        .append_response(sibling, "sibling-response".into())
+        .await
+        .expect("sibling commit");
+    let current = n.identity(DAILY).0;
+    let edited = format!("{}external edit\n", n.read(DAILY));
+    n.write(DAILY, &edited);
+    assert_eq!(n.identity(DAILY).0, current);
+    let retry = || {
+        n.svc
+            .append_response(pending.clone(), "pending-response".into())
+    };
+    let (one, two) = tokio::join!(retry(), retry());
+    let done = one.expect("first retry");
+    assert_eq!(two.expect("duplicate retry"), done);
+    let saved = n.read(DAILY);
+    assert!(saved.starts_with(&edited));
+    assert_eq!(saved.matches("pending-response").count(), 1);
+    assert_eq!(saved.matches("sibling-response").count(), 1);
+    n.restart();
+    assert_eq!(
+        n.svc
+            .response_append_result(&pending)
+            .await
+            .expect("committed after restart"),
+        Some(done)
+    );
+    assert_eq!(n.read(DAILY), saved);
+}
+
+#[tokio::test]
+async fn daily_retry_survives_another_failed_write_and_an_in_place_edit() {
+    let mut n = fixture(&[]).await;
+    let (pending, sibling) = daily_retry_pair(&n).await;
+    let current = n.identity(DAILY).0;
+    n.write(DAILY, "y".repeat(devbox_documents::NOTE_LIMIT as usize - 1));
+    assert!(matches!(
+        domain(
+            n.svc
+                .append_response(sibling, "sibling-response".into())
+                .await
+        ),
+        NotesError::TooLarge { .. }
+    ));
+    n.write(DAILY, "edited in place\n");
+    assert_eq!(n.identity(DAILY).0, current);
+    n.restart();
+    n.svc
+        .append_response(pending, "pending-response".into())
+        .await
+        .expect("same file after restart");
+    let saved = n.read(DAILY);
+    assert!(saved.starts_with("edited in place\n"));
+    assert_eq!(saved.matches("pending-response").count(), 1);
+    assert!(!saved.contains("sibling-response"));
+}
+
+#[tokio::test]
+async fn daily_retry_survives_pruning_and_an_unrelated_days_commit() {
+    let mut n = fixture(&[]).await;
+    let (pending, _) = daily_retry_pair(&n).await;
+    let dir = n.svc.response_dir();
+    let receipt = crate::response_journal::read(&dir, &pending.operation_id)
+        .expect("read")
+        .expect("pending");
+    let proof = dir.join(receipt.target.retry_key());
+    crate::response_journal::prune(&dir, 0, Duration::ZERO);
+    assert!(proof.exists());
+    n.today.lock().expect("test date").0 = "2026-10-23".into();
+    let other = daily_request(&n).await;
+    let saved = n
+        .svc
+        .append_response(other, "other day".into())
+        .await
+        .expect("other day");
+    let body = n.read(&saved.path);
+    assert!(proof.exists());
+    n.restart();
+    n.svc
+        .append_response(pending, "pending-response".into())
+        .await
+        .expect("original day");
+    assert_eq!(n.read(DAILY).matches("pending-response").count(), 1);
+    assert_eq!(n.read(&saved.path), body);
+    assert!(!proof.exists());
+}
+
+#[tokio::test]
+async fn daily_retry_cannot_reopen_an_unproven_legacy_pending_after_restart() {
+    let mut n = fixture(&[]).await;
+    let (pending, _) = daily_retry_pair(&n).await;
+    reject_unproven_pending(&mut n, pending).await;
+}
+
+async fn reject_unproven_pending(n: &mut Nx, pending: AppendResponseNote) {
+    let dir = n.svc.response_dir();
+    let mut receipt = crate::response_journal::read(&dir, &pending.operation_id)
+        .expect("read")
+        .expect("pending");
+    receipt.retry_token = None;
+    crate::response_journal::write(&dir, &receipt).expect("legacy receipt");
+    n.restart();
+    assert_eq!(
+        domain(
+            n.svc
+                .append_response(pending, "pending-response".into())
+                .await
+        ),
+        NotesError::ResponseTargetChanged
+    );
+    assert_eq!(n.read(DAILY), "keep\n");
 }

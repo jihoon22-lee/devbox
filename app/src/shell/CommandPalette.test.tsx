@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { CommandPalette } from "./CommandPalette";
-import { useCommands } from "./commands";
+import { createCommandGroup, useCommands } from "./commands";
 
 beforeEach(() => useCommands.setState({ items: new Map() }));
 test("old registration cleanup cannot delete a replacement", () => {
@@ -56,6 +56,75 @@ test("selection clamps on registry removal and arrows prevent default", () => {
   expect(first).toHaveBeenCalledOnce();
   expect(second).not.toHaveBeenCalled();
 });
+
+test.each(["refresh", "switch", "remove"])(
+  "a launch target stays selected across task insertion only while it is still present (%s)",
+  (update) => {
+    const tasks = createCommandGroup();
+    const anchor = { id: "agents.new", label: "새 작업", run: vi.fn() };
+    const task = { id: "agents.open.1", label: "작업 1 · 실행 중", fallbackGroup: "agents.open", run: vi.fn() };
+    tasks.replace([anchor]);
+    const launch = { id: "projects.launch", targetId: "a", label: "시작 구성 실행 · devbox", run: vi.fn() };
+    const api = { id: "tools.api.run", label: "API 컬렉션 실행", run: vi.fn() };
+    const remove = useCommands.getState().register(launch);
+    useCommands.getState().register(api);
+    const close = vi.fn();
+    render(<CommandPalette open onOpenChange={close} />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "실행" } });
+    const selected = () => screen.queryByRole("option", { selected: true });
+    expect(selected()).toHaveTextContent(launch.label);
+    act(() => tasks.replace([anchor, task]));
+    expect(selected()).toBe(screen.getAllByRole("option")[1]);
+    const run = vi.fn();
+    act(() => {
+      if (update === "remove") remove();
+      else useCommands.getState().register({ ...launch, targetId: update === "switch" ? "b" : "a", run });
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(api.run).not.toHaveBeenCalled();
+    expect(task.run).not.toHaveBeenCalled();
+    expect(launch.run).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledTimes(update === "refresh" ? 1 : 0);
+    expect(close).toHaveBeenCalledTimes(update === "refresh" ? 1 : 0);
+    if (update !== "refresh") {
+      expect(selected()).toBeNull();
+      expect(input).not.toHaveAttribute("aria-activedescendant");
+    }
+  },
+);
+
+test("a removed command cannot transfer its selection to a launch at the same position", () => {
+  const remove = useCommands.getState().register({ id: "one", label: "하나", run: vi.fn() });
+  const run = vi.fn();
+  useCommands.getState().register({ id: "projects.launch", targetId: "a", label: "시작 구성 실행", run });
+  render(<CommandPalette open onOpenChange={() => {}} />);
+  act(remove);
+  const input = screen.getByRole("combobox");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(run).not.toHaveBeenCalled();
+  expect(input).not.toHaveAttribute("aria-activedescendant");
+});
+
+test("a changed target invalidates a press even when label and callback are shared", async () => {
+  const user = userEvent.setup();
+  const launch = { id: "projects.launch", targetId: "a", label: "시작 구성 실행 · devbox", run: vi.fn() };
+  useCommands.getState().register(launch);
+  render(<CommandPalette open onOpenChange={() => {}} />);
+  const option = screen.getByRole("option");
+  await user.pointer({ target: option, keys: "[MouseLeft>]" });
+  act(() => {
+    useCommands.getState().register({ ...launch, targetId: "b" });
+  });
+  fireEvent.mouseMove(option, { buttons: 1 });
+  await user.pointer({ target: option, keys: "[/MouseLeft]" });
+  expect(launch.run).not.toHaveBeenCalled();
+  fireEvent.keyDown(option, { key: "Enter" });
+  expect(launch.run).not.toHaveBeenCalled();
+  await user.click(option);
+  expect(launch.run).toHaveBeenCalledOnce();
+});
+
 test("running a command that moves focus keeps focus on the command target instead of restoring trigger", async () => {
   const user = userEvent.setup();
   function Example() {
@@ -100,4 +169,162 @@ test("returns keyboard focus to main if the command removes its trigger", async 
   await user.click(screen.getByRole("button", { name: "열기" }));
   await user.keyboard("{Enter}");
   await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
+});
+
+test.each(["api", "empty", "switch", "arrows"])(
+  "releasing over a different row after a task arrives keeps keyboard input on the combobox (%s)",
+  async (variant) => {
+    const user = userEvent.setup();
+    const api = vi.fn(),
+      first = vi.fn(),
+      second = vi.fn(),
+      task = vi.fn(),
+      close = vi.fn();
+    const tasks = createCommandGroup();
+    const anchor = { id: "agents.new", label: "새 작업", run: vi.fn() };
+    tasks.replace([anchor]);
+    useCommands.getState().register({ id: "tools.api.run", label: "API 컬렉션 실행", run: api });
+    useCommands
+      .getState()
+      .register({ id: "projects.launch", targetId: "a", label: "시작 구성 실행 · 첫 프로젝트", run: first });
+    render(
+      <StrictMode>
+        <CommandPalette open onOpenChange={close} />
+      </StrictMode>,
+    );
+    const input = screen.getByRole("combobox");
+    await user.type(input, "실행");
+    const options = () => screen.getAllByRole("option");
+    const active = () => document.getElementById(input.getAttribute("aria-activedescendant") ?? "");
+    const pressed = options()[1]!;
+    await user.pointer([{ target: pressed }, { keys: "[MouseLeft>]", target: pressed }]);
+    expect(active()).toBe(pressed);
+    const focusedOnPress = document.activeElement;
+    act(() =>
+      tasks.replace([
+        anchor,
+        { id: "agents.open.1", label: "작업 1 · 실행 중", fallbackGroup: "agents.open", run: task },
+      ]),
+    );
+    const released = options()[1]!;
+    await user.pointer([{ target: released }, { keys: "[/MouseLeft]", target: released }]);
+    expect(released).toHaveTextContent("API 컬렉션 실행");
+    expect(active()).toBe(released);
+    expect(close).not.toHaveBeenCalled();
+    if (variant === "empty") {
+      await user.hover(options()[0]!);
+      act(() => tasks.replace([anchor]));
+      expect(active()).toBeNull();
+    } else if (variant === "switch") {
+      act(() => {
+        useCommands
+          .getState()
+          .register({ id: "projects.launch", targetId: "b", label: "시작 구성 실행 · 둘째 프로젝트", run: second });
+      });
+    } else if (variant === "arrows") {
+      await user.keyboard("{ArrowUp}");
+      expect(active()).toHaveTextContent("작업 1");
+    }
+    expect(active()).toBe(screen.queryByRole("option", { selected: true }));
+    await user.keyboard("{Enter}");
+    expect(first).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+    expect(api).toHaveBeenCalledTimes(variant === "api" || variant === "switch" ? 1 : 0);
+    expect(task).toHaveBeenCalledTimes(variant === "arrows" ? 1 : 0);
+    expect(close).toHaveBeenCalledTimes(variant === "empty" ? 0 : 1);
+    expect(focusedOnPress).toBe(input);
+    expect(input).toHaveFocus();
+  },
+);
+
+test("an option can only accept Enter for the active selection outside IME composition", () => {
+  const first = vi.fn(),
+    second = vi.fn(),
+    close = vi.fn();
+  useCommands.getState().register({ id: "one", label: "하나", run: first });
+  useCommands.getState().register({ id: "two", label: "둘", run: second });
+  render(<CommandPalette open onOpenChange={close} />);
+  const active = screen.getByRole("option", { selected: true });
+  fireEvent.keyDown(screen.getByRole("option", { selected: false }), { key: "Enter" });
+  fireEvent.keyDown(active, { key: "Enter", isComposing: true });
+  fireEvent.keyDown(active, { key: "Enter", keyCode: 229 });
+  expect(second).not.toHaveBeenCalled();
+  expect(first).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.keyDown(active, { key: "Enter" });
+  expect(first).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledExactlyOnceWith(false);
+});
+
+test.each(["첫 프로젝트", "둘째 프로젝트"])(
+  "a command replaced during a pointer press needs a fresh click (%s)",
+  async (label) => {
+    const user = userEvent.setup();
+    const first = vi.fn(),
+      second = vi.fn(),
+      close = vi.fn();
+    useCommands.getState().register({ id: "projects.launch", label: "시작 구성 실행 · 첫 프로젝트", run: first });
+    render(<CommandPalette open onOpenChange={close} />);
+    const option = screen.getByRole("option");
+    await user.pointer({ keys: "[MouseLeft>]", target: option });
+    act(() => {
+      useCommands.getState().register({ id: "projects.launch", label: `시작 구성 실행 · ${label}`, run: second });
+    });
+    expect(option).toHaveTextContent(label);
+    await user.pointer({ keys: "[/MouseLeft]", target: option });
+    expect(first).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    await user.click(option);
+    expect(second).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledExactlyOnceWith(false);
+  },
+);
+
+test("a matching registration refreshed during a press can still be clicked", async () => {
+  const user = userEvent.setup();
+  const command = { id: "one", label: "하나", run: vi.fn() };
+  useCommands.getState().register(command);
+  const close = vi.fn();
+  render(<CommandPalette open onOpenChange={close} />);
+  const option = screen.getByRole("option");
+  await user.pointer({ keys: "[MouseLeft>]", target: option });
+  act(() => {
+    useCommands.getState().register(command);
+  });
+  await user.pointer({ keys: "[/MouseLeft]", target: option });
+  expect(command.run).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledExactlyOnceWith(false);
+});
+
+test("cancelling a press leaves the input ready, and a new click restores dialog focus", async () => {
+  const user = userEvent.setup();
+  const run = vi.fn();
+  useCommands.getState().register({ id: "one", label: "하나", run });
+  function Example() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          열기
+        </button>
+        <CommandPalette open={open} onOpenChange={setOpen} />
+      </>
+    );
+  }
+  render(<Example />);
+  const trigger = screen.getByRole("button", { name: "열기" });
+  await user.click(trigger);
+  const input = screen.getByRole("combobox");
+  const option = screen.getByRole("option");
+  await user.pointer({ keys: "[MouseRight]", target: option });
+  expect(input).toHaveFocus();
+  fireEvent.pointerDown(option, { pointerId: 2, button: 0 });
+  fireEvent.pointerCancel(option, { pointerId: 2 });
+  fireEvent.click(option, { detail: 1 });
+  expect(run).not.toHaveBeenCalled();
+  expect(input).toHaveFocus();
+  await user.click(option);
+  expect(run).toHaveBeenCalledOnce();
+  await waitFor(() => expect(trigger).toHaveFocus());
 });
