@@ -109,10 +109,39 @@ impl DocumentsService {
         text: &str,
         limit: u64,
     ) -> R<DiskRev> {
+        self.write_disk_checked(key, base.map(sys::WriteBase::Content), expect, text, limit)
+            .await
+    }
+
+    /// Replace only the selected note, even if a different file has equal bytes.
+    pub async fn write_selected_note(&self, key: &DocKey, base: DiskRev, text: &str) -> R<DiskRev> {
+        self.write_disk_checked(
+            key,
+            Some(sys::WriteBase::Selected(base)),
+            Expect::Present,
+            text,
+            crate::NOTE_LIMIT,
+        )
+        .await
+    }
+
+    async fn write_disk_checked(
+        &self,
+        key: &DocKey,
+        base: Option<sys::WriteBase>,
+        expect: Expect,
+        text: &str,
+        limit: u64,
+    ) -> R<DiskRev> {
         let _namespace = self.s.namespace.read().await;
         self.check_text(text, DocKind::Code)?;
-        let Located::At(r) = self.locate(key.clone(), true, false).await? else {
-            return Err(DocumentsError::NotFound.into());
+        // A selected note must still exist at the selected path. Following a
+        // move to the same inode or recreating its old folder is not a save.
+        let selected = matches!(base, Some(sys::WriteBase::Selected(_)));
+        let r = match self.locate(key.clone(), !selected, false).await? {
+            Located::At(r) if !selected || r.key == *key => r,
+            Located::Missing(_) if !selected => return Err(DocumentsError::NotFound.into()),
+            _ => return Err(DocumentsError::Conflict { rev: None }.into()),
         };
         let _guard = self.s.leases.lock(&r.key).await;
         let (s, text) = (self.s.clone(), text.to_owned());

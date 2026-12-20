@@ -13,16 +13,33 @@ const MAX_SAVED: usize = 24;
 const BUDGET: Duration = Duration::from_millis(25);
 const DAY_MS: i64 = 86_400_000;
 
+#[cfg(test)]
+tokio::task_local! {
+    static TEST_BUDGET: Duration;
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Samples(Vec<(FileId, u64)>);
 
 impl Samples {
+    /// Exercise either outcome of collection without substituting the samples.
+    #[cfg(test)]
+    pub(crate) async fn with_test_budget<F: std::future::Future>(
+        budget: Duration,
+        f: F,
+    ) -> F::Output {
+        TEST_BUDGET.scope(budget, f).await
+    }
+
     /// Called outside the action lock. A slow mount cannot delay the final pane
     /// check indefinitely. The worker checks the same deadline between entries.
     pub(crate) async fn capture(root: PathBuf, at_ms: i64) -> Self {
-        let deadline = Instant::now() + BUDGET;
+        let budget = BUDGET;
+        #[cfg(test)]
+        let budget = TEST_BUDGET.try_with(|value| *value).unwrap_or(budget);
+        let deadline = Instant::now() + budget;
         let mut job = tokio::task::spawn_blocking(move || Self::read(&root, at_ms, deadline));
-        match tokio::time::timeout(BUDGET, &mut job).await {
+        match tokio::time::timeout(budget, &mut job).await {
             Ok(Ok(samples)) => samples,
             _ => {
                 job.abort();
@@ -123,6 +140,39 @@ mod tests {
 
     fn stamp(path: &Path) -> Stamp {
         Stamp::new(&fs::metadata(path).expect("owned metadata"))
+    }
+
+    #[test]
+    fn the_default_capture_expires_if_no_worker_can_read_the_file() {
+        let root = tempfile::tempdir().expect("owned");
+        let path = root.path().join("rollout-owned.jsonl");
+        fs::write(&path, "owned metadata").expect("fixture");
+        tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .expect("fixture runtime")
+            .block_on(async {
+                let capture = || Samples::capture(root.path().to_owned(), crate::service::now_ms());
+                let observed = Samples::with_test_budget(Duration::from_secs(2), capture()).await;
+                assert_eq!(observed.includes_start(&stamp(&path), 0), Some(true));
+
+                // The task-local override ended. Keep the only worker busy until
+                // the normal deadline expires, then release it even on a failure.
+                assert!(TEST_BUDGET.try_with(|_| ()).is_err());
+                assert_eq!(BUDGET, Duration::from_millis(25));
+                let (started, ready) = tokio::sync::oneshot::channel();
+                let (release, block) = std::sync::mpsc::channel();
+                let busy = tokio::task::spawn_blocking(move || {
+                    started.send(()).expect("started");
+                    block.recv_timeout(Duration::from_secs(5)).expect("unblock");
+                });
+                ready.await.expect("queue occupied");
+                let sample = capture().await;
+                release.send(()).expect("release worker");
+                busy.await.expect("worker done");
+                assert!(sample.is_empty(), "no worker reached the file");
+            });
     }
 
     #[test]

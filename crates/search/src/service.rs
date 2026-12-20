@@ -164,7 +164,7 @@ impl SearchService {
     /// Synchronous: prepares the `search` index domain once.
     pub fn new(c: SearchConfig) -> Result<Self, CoreError> {
         let (notes, rebuilt) = NoteIndex::open(c.index, crate::fts::SCHEMA_VERSION)?;
-        // A write failed before the last exit: feed every note again.
+        // A previous write may also have failed outside a schema rebuild.
         let rebuilt = rebuilt || c.replay_marker.as_ref().is_some_and(|m| m.exists());
         Ok(Self {
             s: Arc::new(Inner {
@@ -186,8 +186,7 @@ impl SearchService {
             }),
         })
     }
-    /// The domain was (re)created at start, or a write failed before the last
-    /// exit: every note must be fed again.
+    /// A new, interrupted or failed index needs every note again.
     pub fn rebuilt(&self) -> bool {
         self.s.rebuilt
     }
@@ -221,13 +220,18 @@ impl SearchService {
         }
     }
 
-    /// End of a full feed: `paths` are every note; others leave the index. With
-    /// no write failure since this start, the replay marker is cleared.
-    pub async fn retain(&self, paths: Vec<String>) {
-        if self.write_ok(self.s.notes.retain(paths)).await == Some(true) {
+    /// Drop paths missing from the feed, even when it was partial. Only a
+    /// complete feed without failed writes may clear the replay markers.
+    pub async fn retain(&self, paths: Vec<String>, complete: bool) {
+        let complete = complete && self.s.failures.load(Ordering::SeqCst) == 0;
+        let Some(changed) = self.write_ok(self.s.notes.retain(paths, complete)).await else {
+            return;
+        };
+        if changed {
             self.changed();
         }
-        if self.s.failures.load(Ordering::SeqCst) == 0
+        if complete
+            && self.s.failures.load(Ordering::SeqCst) == 0
             && let Some(marker) = &self.s.replay_marker
             && std::fs::remove_file(marker).is_err()
             && marker.exists()

@@ -86,8 +86,10 @@ pub(crate) struct Inner {
     pub replay_sink: bool,
     pub rev: AtomicU64,
     pub tree: Mutex<crate::tree::Snapshots>,
-    /// Serializes index updates (scan, watch events, own writes).
-    pub update: tokio::sync::Mutex<()>,
+    /// Serializes updates. While a complete scan is outstanding, the guarded
+    /// revision tracks saves already processed for the readable paths only.
+    pub update: tokio::sync::Mutex<Option<u64>>,
+    /// Last fully indexed commit snapshot, including link sources.
     pub committed: AtomicU64,
     pub rename_dir: PathBuf,
     pub stop: Option<crate::StopAt>,
@@ -137,7 +139,7 @@ impl NotesService {
                 replay_sink: c.replay_sink,
                 rev: AtomicU64::new(0),
                 tree: Mutex::default(),
-                update: tokio::sync::Mutex::new(()),
+                update: tokio::sync::Mutex::new(Some(0)),
                 committed: AtomicU64::new(0),
                 rename_dir: c.rename_dir,
                 stop: c.stop,
@@ -259,7 +261,7 @@ impl NotesService {
                     let Some(s) = weak.upgrade() else { break };
                     let svc = NotesService { s };
                     let result = match message {
-                        None => svc.sync_committed().await,
+                        None => svc.sync_committed(false).await,
                         Some(HubMessage::Resync) => svc.rescan().await,
                         Some(HubMessage::Event { payload, .. }) => {
                             match serde_json::from_str::<DocumentChanged>(&payload) {

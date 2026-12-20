@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type PopoutKind = "terminal" | "agent" | "agents-grid" | "note" | "code" | "capture";
-const pending = new Map<string, Promise<void>>();
+/** Browser creation already starts a fresh document. Native creation returns only the verified label. */
+export type NoteDestination = { label: string; browser?: Window };
+const pending = new Map<string, Promise<void | NoteDestination>>();
 const browserWindows = new Map<string, Window>();
 function toHex(bytes: Uint8Array) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -20,7 +22,7 @@ export async function nativePopoutLabel(kind: PopoutKind, id?: string): Promise<
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return `popout-${kind}-h-${toHex(new Uint8Array(digest))}`;
 }
-export function openPopout(kind: PopoutKind, id?: string): Promise<void> {
+export function openPopout(kind: PopoutKind, id?: string): Promise<void | NoteDestination> {
   const label = popoutLabel(kind, id);
   const existing = pending.get(label);
   if (existing) return existing;
@@ -37,12 +39,14 @@ export function openPopout(kind: PopoutKind, id?: string): Promise<void> {
       if (!popup) throw new Error("Popout blocked");
       browserWindows.set(label, popup);
       popup.focus();
+      if (kind === "note" && popup === previous) return { label, browser: popup };
       return;
     }
     try {
       const expected = await nativePopoutLabel(kind, id);
       const created = await invoke<unknown>("popout_create", { kind, id: id ?? null });
       if (created !== expected) throw new Error("Unexpected popout identity");
+      if (kind === "note") return { label: expected };
     } catch {
       throw new Error("새 창을 열지 못했습니다. 앱 상태를 확인하고 다시 시도하세요.");
     }

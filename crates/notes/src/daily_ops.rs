@@ -66,8 +66,17 @@ impl NotesService {
                 created: false,
             });
         }
+        let created = self.create_daily_template(date, &path).await?.is_some();
+        if created {
+            self.refresh(vec![path.clone()]).await?;
+        }
+        Ok(DailyNote { path, created })
+    }
+    /// Return only the revision published by our exclusive create. A racing
+    /// creator leaves the path occupied but supplies no identity we can trust.
+    pub(crate) async fn create_daily_template(&self, date: &str, path: &str) -> R<Option<DiskRev>> {
         let input = TemplateInput {
-            target: path.clone(),
+            target: path.into(),
             title: date.into(),
             date: date.into(),
             time: (self.s.today)().1,
@@ -78,20 +87,11 @@ impl NotesService {
         match self
             .s
             .docs
-            .write_disk(&key, None, Expect::Absent, &text)
+            .write_disk(&self.key(path), None, Expect::Absent, &text)
             .await
         {
-            Ok(_) => {
-                self.refresh(vec![path.clone()]).await?;
-                Ok(DailyNote {
-                    path,
-                    created: true,
-                })
-            }
-            Err(Fail::Domain(DocumentsError::Exists)) => Ok(DailyNote {
-                path,
-                created: false,
-            }),
+            Ok(rev) => Ok(Some(rev)),
+            Err(Fail::Domain(DocumentsError::Exists)) => Ok(None),
             Err(e) => Err(docs_fail(e)),
         }
     }
@@ -225,33 +225,45 @@ impl NotesService {
                 }
                 return Ok(rev.clone());
             }
-            if let Some(guard) = guard {
-                guard.validate(disk.rev.as_ref()).await?;
+            let write = if let Some(guard) = guard {
+                let base = disk.rev.ok_or(NotesError::ResponseTargetChanged)?;
+                guard.validate(Some(&base)).await?;
                 guard
                     .phase(crate::response_journal::Phase::Attempted)
                     .await?;
-            }
-            let expect = match disk.rev {
-                Some(_) => Expect::Present,
-                None => Expect::Absent,
+                #[cfg(test)]
+                if let Some(hook) = &self.s.responses.before_write {
+                    hook().await;
+                }
+                self.s.docs.write_selected_note(&at.key, base, &next).await
+            } else {
+                let expect = match disk.rev {
+                    Some(_) => Expect::Present,
+                    None => Expect::Absent,
+                };
+                self.s
+                    .docs
+                    .write_disk_within(&at.key, disk.rev, expect, &next, NOTE_LIMIT)
+                    .await
             };
-            // The limit applies to the bytes on disk (CRLF and BOM included).
-            let write = self
-                .s
-                .docs
-                .write_disk_within(&at.key, disk.rev, expect, &next, NOTE_LIMIT);
-            match write.await {
+            match write {
                 Ok(rev) => {
                     if let Some(guard) = guard {
+                        guard.advance_daily_selections(&rev);
                         guard.committed(rev.clone()).await?;
                     }
                     self.refresh(vec![path.into()]).await?;
                     return Ok(rev);
                 }
                 // Changed since the read: read again, never overwrite.
-                Err(Fail::Domain(DocumentsError::Conflict { .. } | DocumentsError::Exists)) => {
+                Err(Fail::Domain(
+                    error @ (DocumentsError::Conflict { .. } | DocumentsError::Exists),
+                )) => {
                     if let Some(guard) = guard {
                         guard.phase(crate::response_journal::Phase::Pending).await?;
+                        if let DocumentsError::Conflict { rev } = error {
+                            guard.validate(rev.as_ref()).await?;
+                        }
                     }
                 }
                 Err(e) => {

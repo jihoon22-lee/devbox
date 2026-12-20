@@ -174,7 +174,8 @@ impl NotesService {
         if state.lease_id.is_some() || state.journal.is_some() {
             return Err(NotesError::TargetUnsaved.into());
         }
-        self.sync_committed().await?;
+        // Both moves see prior saves. Only link planning needs the whole vault.
+        self.sync_committed(p.rewrite_links).await?;
         let mv = Move::new(&p.path, &p.new_path, source.text.as_deref().unwrap_or(""));
         let files = if p.rewrite_links {
             self.plan_files(&mv).await?
@@ -254,9 +255,18 @@ impl NotesService {
         let mut cands = Candidates::new();
         let mut files = Vec::new();
         for src in sources.into_iter().filter(|s| is_note(s) && !hidden(s)) {
-            let Ok(doc) = self.s.docs.read_disk(&self.key(&src), DocKind::Note).await else {
-                continue;
-            };
+            // A known source can become inaccessible after a clean scan.
+            // Never silently omit it or follow a replacement to another note.
+            let key = self.key(&src);
+            let doc = self
+                .s
+                .docs
+                .read_disk(&key, DocKind::Note)
+                .await
+                .map_err(docs_fail)?;
+            if doc.key != key {
+                return invalid();
+            }
             let (Some(rev), Some(text)) = (doc.rev, doc.text) else {
                 continue;
             };

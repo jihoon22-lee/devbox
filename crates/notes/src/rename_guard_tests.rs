@@ -333,3 +333,57 @@ async fn resume_abandons_when_source_was_modified_before_move() -> T {
     assert_eq!(n.read("b.md"), "[[a]]\n");
     Ok(())
 }
+
+async fn denied_link_source(rescan: bool, refresh: bool) -> T {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let n = fixture(&[("target.md", "original"), ("refs/in.md", "[[target]]")]).await;
+    let refs = n.vault().join("refs");
+    let metadata = std::fs::metadata(&refs)?;
+    if metadata.uid() == 0 {
+        return Ok(());
+    }
+    std::fs::set_permissions(&refs, std::fs::Permissions::from_mode(0o000))?;
+    assert!(std::fs::read_dir(&refs).is_err());
+    if rescan {
+        n.svc.rescan().await.map_err(|e| format!("{e:?}"))?;
+    }
+    if refresh {
+        n.svc
+            .refresh(vec!["refs/in.md".into()])
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    let result = n.svc.rename(rename("target.md", "new.md")).await;
+    std::fs::set_permissions(&refs, metadata.permissions())?;
+    assert!(result.is_err(), "cannot confirm links in a denied folder");
+    if rescan || refresh {
+        let error = devbox_protocol::to_wire(&domain(result));
+        assert_eq!(error.code, "notes.link_scan_incomplete");
+        assert!(error.detail.is_none());
+    }
+    assert_eq!(n.read("refs/in.md"), "[[target]]");
+    assert_eq!(n.read("target.md"), "original");
+    assert!(!n.vault().join("new.md").exists());
+    assert!(n.rename_journals().is_empty());
+    assert_eq!(
+        n.renamed("target.md", "new.md").await?.state,
+        RenameState::Done
+    );
+    assert_eq!(n.read("refs/in.md"), "[[new]]");
+    Ok(())
+}
+
+#[tokio::test]
+async fn denied_reference_during_rescan_blocks_link_rewrite_even_without_new_saves() -> T {
+    denied_link_source(true, false).await
+}
+
+#[tokio::test]
+async fn denied_reference_after_a_clean_scan_blocks_link_rewrite() -> T {
+    denied_link_source(false, false).await
+}
+
+#[tokio::test]
+async fn denied_reference_during_a_targeted_refresh_blocks_link_rewrite() -> T {
+    denied_link_source(false, true).await
+}

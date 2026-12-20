@@ -43,7 +43,7 @@ fn private_modes_exchange_and_no_clobber_preserve_both_writers() -> T {
             &notes,
             "Case.md",
             b"ours",
-            Some(&before.rev),
+            Some(WriteBase::Content(before.rev)),
             &ledger,
             &Probe::default(),
         )?;
@@ -74,7 +74,7 @@ fn exchange_restores_an_external_write_that_raced_the_check() -> T {
         root.path(),
         "a.md",
         b"ours",
-        Some(&base),
+        Some(WriteBase::Content(base)),
         &ledger,
         &Probe::default(),
     ) {
@@ -135,7 +135,7 @@ fn conflict_undo_keeps_a_newer_external_save_under_a_recovery_name() -> T {
         root.path(),
         "a.md",
         b"ours",
-        Some(&base),
+        Some(WriteBase::Content(base)),
         &ledger,
         &probe,
     );
@@ -167,7 +167,7 @@ fn failed_undo_moves_the_displaced_bytes_to_a_recovery_name() -> T {
         root.path(),
         "a.md",
         b"ours",
-        Some(&base),
+        Some(WriteBase::Content(base)),
         &ledger,
         &probe,
     );
@@ -199,7 +199,7 @@ fn unverifiable_displaced_bytes_are_restored_not_deleted() -> T {
         root.path(),
         "a.md",
         b"ours",
-        Some(&base),
+        Some(WriteBase::Content(base)),
         &ledger,
         &probe,
     );
@@ -278,7 +278,7 @@ fn exchange_crash_sweeps_preserve_the_external_edit() -> T {
                 root.path(),
                 "a.md",
                 b"ours",
-                Some(&base),
+                Some(WriteBase::Content(base)),
                 &ledger,
                 &probe,
             )
@@ -350,7 +350,7 @@ fn exchange_intent_is_durable_before_publication_and_legacy_temps_are_ambiguous(
             root.path(),
             "a.md",
             b"ours",
-            Some(&base),
+            Some(WriteBase::Content(base)),
             &ledger,
             &probe
         ),
@@ -392,7 +392,7 @@ fn crash_after_undo_preserves_a_second_external_edit_through_both_sweeps() -> T 
             root.path(),
             "a.md",
             b"ours",
-            Some(&base),
+            Some(WriteBase::Content(base)),
             &ledger,
             &probe,
         )
@@ -430,7 +430,7 @@ fn failed_recovery_rename_retains_displaced_bytes_and_ledger() -> T {
         root.path(),
         "a.md",
         b"ours",
-        Some(&base),
+        Some(WriteBase::Content(base)),
         &ledger,
         &probe,
     );
@@ -443,5 +443,107 @@ fn failed_recovery_rename_retains_displaced_bytes_and_ledger() -> T {
     assert_eq!(temp.len(), 1);
     assert_eq!(fs::read_to_string(root.path().join(&temp[0]))?, "ext2");
     assert_eq!(files(&root.path().join("ledger")).len(), 1);
+    Ok(())
+}
+
+#[test]
+fn selected_exchange_restores_a_same_content_replacement() -> T {
+    let root = tempfile::tempdir()?;
+    let ledger = TmpLedger::new(root.path().join("ledger"));
+    let target = root.path().join("daily.md");
+    fs::write(&target, "keep\n")?;
+    let dir = open_dir(root.path())?;
+    let base = read_at(&dir, "daily.md", 0)?.expect("base").rev;
+    let moved = root.path().join("moved.md");
+    let replacement = root.path().join("replacement.md");
+    fs::write(&replacement, "keep\n")?;
+    let expected = fs::metadata(&replacement)?.ino();
+    // The exchanged-out file is the copy that won the race after the pre-check.
+    let switch = |folder: &Path, tmp: &str| {
+        fs::rename(folder.join(tmp), &moved).expect("move original");
+        fs::rename(&replacement, folder.join(tmp)).expect("displaced copy");
+    };
+    let probe = Probe {
+        after_exchange: Some(&switch),
+        ..Probe::default()
+    };
+    let result = atomic_replace(
+        &dir,
+        root.path(),
+        "daily.md",
+        b"keep\nresponse\n",
+        Some(WriteBase::Selected(base.clone())),
+        &ledger,
+        &probe,
+    );
+    assert!(
+        matches!(result, Err(SysError::Conflict(Some(ref now))) if now.ino == expected.to_string()),
+        "{result:?}"
+    );
+    assert_eq!(fs::metadata(&target)?.ino(), expected);
+    assert_eq!(fs::metadata(&moved)?.ino().to_string(), base.ino);
+    assert_eq!(fs::read(&target)?, b"keep\n");
+    assert_eq!(fs::read(&moved)?, b"keep\n");
+    assert!(names(root.path(), ".devbox-conflict-").is_empty());
+    assert_clean(root.path());
+
+    // If the copy is already in place at publication, skip the exchange entirely.
+    let unexpected = |_: &Path, _: &str| panic!("published a replacement");
+    let probe = Probe {
+        after_exchange: Some(&unexpected),
+        ..Probe::default()
+    };
+    let result = atomic_replace(
+        &dir,
+        root.path(),
+        "daily.md",
+        b"keep\nresponse\n",
+        Some(WriteBase::Selected(base)),
+        &ledger,
+        &probe,
+    );
+    assert!(matches!(result, Err(SysError::Conflict(Some(_)))));
+    assert_eq!(fs::metadata(&target)?.ino(), expected);
+    assert_eq!(fs::read(&target)?, b"keep\n");
+    assert_clean(root.path());
+    Ok(())
+}
+
+#[test]
+fn selected_exchange_undo_keeps_a_second_writers_identical_file() -> T {
+    for content in ["base", "ours"] {
+        let (root, ledger, dir, base) = raced()?;
+        let second = root.path().join("second.md");
+        fs::write(&second, content)?;
+        let inode = fs::metadata(&second)?.ino();
+        let publish = |folder: &Path, _: &str| {
+            fs::rename(&second, folder.join("a.md")).expect("second fixture save");
+        };
+        let probe = Probe {
+            after_exchange: Some(&publish),
+            ..Probe::default()
+        };
+        let result = atomic_replace(
+            &dir,
+            root.path(),
+            "a.md",
+            b"ours",
+            Some(WriteBase::Selected(base)),
+            &ledger,
+            &probe,
+        );
+        assert!(matches!(result, Err(SysError::Conflict(Some(_)))));
+        assert_eq!(fs::read_to_string(root.path().join("a.md"))?, "ext1");
+        let kept = names(root.path(), ".devbox-conflict-");
+        assert_eq!(
+            kept.len(),
+            1,
+            "preserve a separate file even when its text matches"
+        );
+        let saved = root.path().join(&kept[0]);
+        assert_eq!(fs::metadata(&saved)?.ino(), inode);
+        assert_eq!(fs::read_to_string(saved)?, content);
+        assert_clean(root.path());
+    }
     Ok(())
 }

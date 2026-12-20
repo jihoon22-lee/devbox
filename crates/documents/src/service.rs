@@ -456,7 +456,8 @@ impl DocumentsService {
                 limit: lease.kind.limit(),
                 lease_format: Some((lease.eol, lease.bom)),
             };
-            let rev = write_checked(&s, &r, contents, p.expect, p.base_rev, stop)?;
+            let base = p.base_rev.map(sys::WriteBase::Content);
+            let rev = write_checked(&s, &r, contents, p.expect, base, stop)?;
             if s.journals.drop_upto(&r.key, seq, |_| true).is_err() {
                 tracing::warn!("saved document journal was not removed");
             }

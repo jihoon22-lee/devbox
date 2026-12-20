@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 enum Seen {
     Indexed(String, String, String),
     Removed(Vec<String>),
-    Retain(Vec<String>),
+    Retain(Vec<String>, bool),
 }
 #[derive(Default)]
 struct Recorder(Mutex<Vec<Seen>>);
@@ -25,8 +25,11 @@ impl NoteSink for Recorder {
         self.0.lock().expect("recorder").push(Seen::Removed(paths));
         Box::pin(async {})
     }
-    fn retain(&self, paths: Vec<String>) -> BoxFuture<()> {
-        self.0.lock().expect("recorder").push(Seen::Retain(paths));
+    fn retain(&self, paths: Vec<String>, complete: bool) -> BoxFuture<()> {
+        self.0
+            .lock()
+            .expect("recorder")
+            .push(Seen::Retain(paths, complete));
         Box::pin(async {})
     }
 }
@@ -88,7 +91,7 @@ async fn replay_feeds_every_note_after_the_first_scan() -> T {
     );
     assert_eq!(
         last,
-        Some(Seen::Retain(vec!["a.md".into(), "f/b.md".into()])),
+        Some(Seen::Retain(vec!["a.md".into(), "f/b.md".into()], true)),
         "the feed ends with the full list"
     );
     Ok(())
@@ -284,6 +287,9 @@ impl NoteSink for PausedSink {
     fn removed(&self, paths: Vec<String>) -> BoxFuture<()> {
         self.seen.removed(paths)
     }
+    fn retain(&self, paths: Vec<String>, complete: bool) -> BoxFuture<()> {
+        self.seen.retain(paths, complete)
+    }
 }
 
 #[tokio::test]
@@ -371,5 +377,171 @@ async fn bounded_commit_history_lag_rescans_and_keeps_saves_during_that_scan_pen
         "AfterLagSnapshot",
         "---\ntitle: AfterLagSnapshot\n---\nlatest"
     )));
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_prunes_a_note_that_cannot_be_read_and_defers_completion() -> T {
+    use std::time::Duration;
+    let mut n = Nx::empty();
+    for i in 0..crate::updates::BATCH {
+        n.write(&format!("{i}.md"), "ok");
+    }
+    n.write("z.md", "unchanged");
+    n.svc.rescan().await.map_err(|e| format!("{e:?}"))?;
+    let sink = PausedSink::new();
+    n.restart_with(sink.clone(), true);
+    // After enumeration, make the second batch unreadable even for root.
+    let svc = n.svc.clone();
+    let run = tokio::spawn(async move { svc.replay().await });
+    tokio::time::timeout(Duration::from_secs(4), sink.reached.notified()).await?;
+    let last = n.vault().join("z.md");
+    let original = n.vault().join("z.tmp");
+    std::fs::rename(&last, &original)?;
+    std::os::unix::fs::symlink(&original, &last)?;
+    sink.release.notify_one();
+    let result = tokio::time::timeout(Duration::from_secs(4), run).await??;
+    std::fs::remove_file(&last)?;
+    std::fs::rename(&original, &last)?;
+    let seen = sink.seen.take();
+    assert!(seen.contains(&Seen::Removed(vec!["z.md".into()])));
+    assert!(matches!(seen.last(), Some(Seen::Retain(paths, false))
+        if paths.len() == crate::updates::BATCH && !paths.iter().any(|p| p == "z.md")));
+    assert!(result.is_err());
+    n.svc.replay().await.map_err(|e| format!("{e:?}"))?;
+    let seen = sink.seen.take();
+    assert!(seen.contains(&indexed("z.md", "z", "unchanged")));
+    assert!(
+        matches!(seen.last(), Some(Seen::Retain(paths, true)) if paths.len() == crate::updates::BATCH + 1)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_finishes_after_deletion_and_for_title_only_notes() -> T {
+    let mut n = fixture(&[("gone.md", "gone")]).await;
+    std::fs::remove_file(n.vault().join("gone.md"))?;
+    n.write("binary.md", [0xff]);
+    std::fs::File::create(n.vault().join("large.md"))?.set_len(devbox_documents::NOTE_LIMIT + 1)?;
+    n.svc.rescan().await.map_err(|e| format!("{e:?}"))?;
+    let sink = Arc::new(Recorder::default());
+    n.restart_with(sink.clone(), true);
+    n.svc.replay().await.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        sink.take(),
+        [
+            indexed("binary.md", "binary", ""),
+            indexed("large.md", "large", ""),
+            Seen::Retain(vec!["binary.md".into(), "large.md".into()], true)
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_defers_completion_if_the_note_index_cannot_be_read() -> T {
+    let mut n = fixture(&[("a.md", "ok")]).await;
+    let sink = Arc::new(Recorder::default());
+    n.restart_with(sink.clone(), true);
+    let db = devbox_core::IndexDb::open(&n.data.join("index.db"))?;
+    db.write(|tx| tx.execute_batch("ALTER TABLE notes_files RENAME TO notes_paused"))
+        .await?;
+    let result = n.svc.replay().await;
+    db.write(|tx| tx.execute_batch("ALTER TABLE notes_paused RENAME TO notes_files"))
+        .await?;
+    assert!(result.is_err());
+    assert_eq!(
+        sink.take(),
+        [
+            indexed("a.md", "a", "ok"),
+            Seen::Retain(vec!["a.md".into()], false)
+        ]
+    );
+    n.svc.replay().await.map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_defers_completion_when_directory_enumeration_fails() -> T {
+    let mut n = Nx::empty();
+    let sink = Arc::new(Recorder::default());
+    n.restart_with(sink.clone(), true);
+    assert!(n.svc.replay().await.is_err(), "the vault is inaccessible");
+    assert_eq!(sink.take(), [Seen::Retain(vec![], false)]);
+    std::fs::create_dir(n.vault())?;
+    n.svc.replay().await.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(sink.take(), [Seen::Retain(vec![], true)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_defers_completion_if_bytes_change_after_rescan() -> T {
+    let mut n = fixture(&[("a.md", "original")]).await;
+    let sink = Arc::new(Recorder::default());
+    n.restart_with(sink.clone(), true);
+    n.write("a.md", "temporary");
+    let partial = n.svc.replay().await;
+    n.write("a.md", "original");
+    assert!(partial.is_err());
+    assert!(sink.take().contains(&indexed("a.md", "a", "temporary")));
+    n.svc.replay().await.map_err(|e| format!("{e:?}"))?;
+    assert!(sink.take().contains(&indexed("a.md", "a", "original")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn lag_updates_readable_notes_then_consumes_new_saves_without_repeated_scans() -> T {
+    use devbox_core::HubMessage;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::time::Duration;
+    let mut n = fixture(&[("first.md", "old"), ("churn.md", "start")]).await;
+    let blocked = n.vault().join("unrelated");
+    std::fs::create_dir(&blocked)?;
+    if std::fs::metadata(&blocked)?.uid() == 0 {
+        return Ok(());
+    }
+    let sink = Arc::new(Recorder::default());
+    n.restart_with(sink.clone(), false);
+    n.svc.start().await?;
+    let held = n.svc.s.update.lock().await;
+    let mode = std::fs::metadata(&blocked)?.permissions();
+    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000))?;
+    assert!(std::fs::read_dir(&blocked).is_err());
+    let mut events = n.hub.subscribe("notes.changed");
+    let text = "---\ntitle: Current\n---\n시작API";
+    editor_save(&n, "first.md", 1, text).await?;
+    for seq in 1..=devbox_documents::COMMIT_HISTORY as u64 + 1 {
+        editor_save(&n, "churn.md", seq, &format!("change{seq}")).await?;
+    }
+    assert!(n.docs.committed_since(0).paths.is_none());
+    drop(held);
+    let event = async |rx: &mut devbox_core::HubReceiver| -> Result<NotesChanged, Box<dyn std::error::Error>> {
+        let Some(HubMessage::Event { payload, .. }) =
+            tokio::time::timeout(Duration::from_secs(4), rx.recv()).await? else {
+            return Err("missing notes.changed".into());
+        };
+        Ok(serde_json::from_str(&payload)?)
+    };
+    let changed = event(&mut events).await?;
+    assert!(changed.paths.iter().any(|p| p == "first.md"));
+    assert_eq!(n.index_title("first.md").await?, "Current");
+    assert!(sink.take().contains(&indexed("first.md", "Current", text)));
+    // The external watcher isn't running. A full rescan would also find this file.
+    n.write("sentinel.md", "not a save");
+    editor_save(&n, "first.md", 2, "---\ntitle: Next\n---\n수정API").await?;
+    assert_eq!(event(&mut events).await?.paths, ["first.md"]);
+    assert_eq!(n.index_title("first.md").await?, "Next");
+    assert!(n.index_title("sentinel.md").await.is_err());
+    assert_eq!(
+        n.svc.s.committed.load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+    std::fs::set_permissions(&blocked, mode)?;
+    n.svc.rescan().await.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(n.index_title("sentinel.md").await?, "sentinel");
+    assert_eq!(
+        n.svc.s.committed.load(std::sync::atomic::Ordering::SeqCst),
+        n.docs.commit_revision()
+    );
     Ok(())
 }

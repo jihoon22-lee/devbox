@@ -6,6 +6,7 @@ import { useDocuments } from "../documents/store";
 import { usePopoutTitle } from "../terminal/usePopoutTitle";
 import { noteCloseHandler } from "./closeNoteWindow";
 import { NoteView } from "./NoteView";
+import { listenNoteHandoff } from "./noteHandoff";
 import { noteKey, VAULT } from "./notePaths";
 import s from "./notes.module.css";
 
@@ -18,6 +19,7 @@ export function PopoutNote() {
   const noteName = path?.split("/").pop()?.replace(/\.md$/i, "");
   usePopoutTitle(noteName || "노트");
   const closing = useDocuments((state) => state.windowClosing);
+  useEffect(() => (path ? listenNoteHandoff(path) : undefined), [path]);
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
     let disposed = false;

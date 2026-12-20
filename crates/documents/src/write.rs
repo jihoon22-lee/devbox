@@ -50,7 +50,7 @@ pub(crate) fn write_checked(
     r: &Resolved,
     contents: Contents<'_>,
     expect: Expect,
-    base: Option<DiskRev>,
+    base: Option<sys::WriteBase>,
     stop: bool,
 ) -> R<DiskRev> {
     let read_limit = match contents {
@@ -69,7 +69,7 @@ pub(crate) fn write_checked(
         (Expect::Absent, None) => None,
         (Expect::Present, None) => return Err(DocumentsError::Conflict { rev: None }.into()),
         (Expect::Present, Some(cur)) => match base {
-            Some(base) if base.same_content(&cur.rev) => Some(&cur.rev),
+            Some(base) if base.matches(&cur.rev) => Some(base),
             _ => {
                 return Err(DocumentsError::Conflict {
                     rev: Some(cur.rev.clone()),

@@ -30,7 +30,7 @@ export interface EditorHostProps {
 }
 
 const extraSlot = new Compartment();
-const EDITABLE: ReadonlySet<DocState> = new Set<DocState>(["Clean", "Dirty", "Saving", "Conflict", "Orphaned"]);
+export const EDITABLE: ReadonlySet<DocState> = new Set<DocState>(["Clean", "Dirty", "Saving", "Conflict", "Orphaned"]);
 
 /**
  * One CodeMirror view for every open document. Each document keeps its own `EditorState`

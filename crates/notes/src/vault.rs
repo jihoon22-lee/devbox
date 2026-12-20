@@ -82,17 +82,30 @@ pub fn ensure(vault: &Path) -> std::io::Result<bool> {
     }
 }
 
+pub struct Scan {
+    pub files: Vec<String>,
+    pub truncated: bool,
+    /// A directory or entry could not be examined. The intentional note cap
+    /// and excluded names are not enumeration failures.
+    pub failed: bool,
+}
+
 /// Visible `.md` files below the vault, sorted, without following symlinks.
-/// Returns relative paths and whether the cap was hit.
-pub fn scan(vault: &Path) -> (Vec<String>, bool) {
+pub fn scan(vault: &Path) -> Scan {
     let mut out = Vec::new();
     let mut stack = vec![(String::new(), vault.to_path_buf())];
     let mut truncated = false;
+    let mut failed = false;
     while let Some((rel, dir)) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
+            failed = true;
             continue;
         };
-        for entry in entries.flatten() {
+        for entry in entries {
+            let Ok(entry) = entry else {
+                failed = true;
+                continue;
+            };
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
@@ -101,6 +114,7 @@ pub fn scan(vault: &Path) -> (Vec<String>, bool) {
             }
             let child = join(&rel, &name);
             let Ok(kind) = entry.file_type() else {
+                failed = true;
                 continue;
             };
             if kind.is_dir() {
@@ -115,7 +129,11 @@ pub fn scan(vault: &Path) -> (Vec<String>, bool) {
         }
     }
     out.sort();
-    (out, truncated)
+    Scan {
+        files: out,
+        truncated,
+        failed,
+    }
 }
 
 /// Reads `vault/rel` for indexing (read only). Every folder on the way must be a
@@ -124,20 +142,24 @@ pub fn scan(vault: &Path) -> (Vec<String>, bool) {
 /// The hash covers the bytes; the text has no leading BOM, like the editor's
 /// (`documents::decode_text`), so titles and UTF-16 link offsets match it.
 pub fn read_note(vault: &Path, rel: &str) -> Option<(String, Option<String>)> {
+    read_checked(vault, rel).ok()
+}
+
+/// A targeted refresh distinguishes a missing entry from a failed read.
+pub fn read_checked(vault: &Path, rel: &str) -> std::io::Result<(String, Option<String>)> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
     let file = open_note(vault, rel)?;
-    let meta = file.metadata().ok()?;
+    let meta = file.metadata()?;
     if meta.len() > devbox_documents::NOTE_LIMIT {
         let hash = format!("large:{}", meta.len());
-        return Some((hash, None));
+        return Ok((hash, None));
     }
     let mut bytes = Vec::new();
     file.take(devbox_documents::NOTE_LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > devbox_documents::NOTE_LIMIT {
-        return Some((format!("large:{}", bytes.len()), None));
+        return Ok((format!("large:{}", bytes.len()), None));
     }
     let hash = Sha256::digest(&bytes)
         .iter()
@@ -146,41 +168,36 @@ pub fn read_note(vault: &Path, rel: &str) -> Option<(String, Option<String>)> {
     let text = String::from_utf8(bytes)
         .ok()
         .map(|t| t.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(t));
-    Some((hash, text))
+    Ok((hash, text))
 }
 
 /// Pin the file before reading any metadata/content; a parent replacement cannot
 /// redirect the subsequent read. Indexing never follows even an in-vault link.
-fn open_note(vault: &Path, rel: &str) -> Option<std::fs::File> {
+fn open_note(vault: &Path, rel: &str) -> std::io::Result<std::fs::File> {
     use rustix::fs::{CWD, Mode, OFlags, openat};
     let parts: Vec<_> = rel.split('/').collect();
     if parts
         .iter()
         .any(|part| part.is_empty() || *part == "." || *part == "..")
     {
-        return None;
+        return Err(std::io::ErrorKind::InvalidInput.into());
     }
     let dir_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let mut dir = openat(
-        CWD,
-        std::fs::canonicalize(vault).ok()?,
-        dir_flags,
-        Mode::empty(),
-    )
-    .ok()?;
-    for part in &parts[..parts.len() - 1] {
-        dir = openat(&dir, *part, dir_flags, Mode::empty()).ok()?;
+    let mut dir = openat(CWD, std::fs::canonicalize(vault)?, dir_flags, Mode::empty())?;
+    let (name, parents) = parts.split_last().ok_or(std::io::ErrorKind::InvalidInput)?;
+    for part in parents {
+        dir = openat(&dir, *part, dir_flags, Mode::empty())?;
     }
-    let file = std::fs::File::from(
-        openat(
-            &dir,
-            *parts.last()?,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY,
-            Mode::empty(),
-        )
-        .ok()?,
-    );
-    file.metadata().ok()?.is_file().then_some(file)
+    let file = std::fs::File::from(openat(
+        &dir,
+        *name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY,
+        Mode::empty(),
+    )?);
+    if !file.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
 }
 
 #[cfg(test)]

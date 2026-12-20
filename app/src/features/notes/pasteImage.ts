@@ -11,8 +11,8 @@ export interface PasteDeps {
   notePath: string;
   attach(params: AttachImage): Promise<Attached>;
   onError(message: string): void;
-  /** False once the editor shows another note (the paste finished after a switch). */
-  stillCurrent?(): boolean;
+  /** Whether this view still owns the original editable note. */
+  stillCurrent?(view: EditorView): boolean;
 }
 
 function base64(bytes: Uint8Array): string {
@@ -41,10 +41,16 @@ export async function pasteImage(view: EditorView, file: Blob & { name?: string 
   }
   const subtype = file.type.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "png";
   const name = file.name?.trim() || `image.${subtype}`;
+  const editable = () =>
+    !view.state.readOnly && view.state.facet(EditorView.editable) && (deps.stillCurrent?.(view) ?? true);
   let attached: Attached;
   try {
-    const data = base64(await bytesOf(file));
-    attached = await deps.attach({ notePath: deps.notePath, name, data });
+    const bytes = await bytesOf(file);
+    if (!editable()) {
+      deps.onError("원래 노트를 편집할 수 없어 이미지를 첨부하지 않았습니다.");
+      return;
+    }
+    attached = await deps.attach({ notePath: deps.notePath, name, data: base64(bytes) });
   } catch (error) {
     deps.onError(
       error instanceof RpcError
@@ -53,8 +59,8 @@ export async function pasteImage(view: EditorView, file: Blob & { name?: string 
     );
     return;
   }
-  if (deps.stillCurrent && !deps.stillCurrent()) {
-    deps.onError(`이미지는 ${attached.path}에 저장했지만 다른 노트로 바뀌어 링크를 넣지 않았습니다.`);
+  if (!editable()) {
+    deps.onError(`이미지는 ${attached.path}에 저장했지만 원래 노트에 링크를 넣지 않았습니다.`);
     return;
   }
   const { from, to } = view.state.selection.main;
