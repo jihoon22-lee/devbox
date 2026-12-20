@@ -230,7 +230,9 @@ function nativeOpen(create: () => Promise<string>) {
     if (name !== "popout_create") throw new Error("unexpected command");
     return create();
   });
-  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  vi.stubGlobal("__TAURI_INTERNALS__", {
+    invoke: (name: string) => (name === "plugin:window|get_all_windows" ? Promise.resolve(["main"]) : invoke(name)),
+  });
   return invoke;
 }
 

@@ -66,6 +66,20 @@ const settledTarget = (before: Doc, after: Doc) =>
     (after.state === "Dirty" || after.state === "Clean") &&
     sameEdit(before, after));
 
+const canAcceptNote = (doc: Doc) =>
+  doc.policy.kind === "note" &&
+  doc.state === "ReadOnly" &&
+  doc.readOnly?.reason === "leased_elsewhere" &&
+  !doc.leaseId &&
+  !doc.diskReadOnly &&
+  !doc.deletedRev &&
+  doc.editSeq <= doc.savedSeq &&
+  !doc.recovery &&
+  !doc.mergeDraft &&
+  doc.conflictRev === undefined &&
+  !doc.closing &&
+  !doc.closeRequested;
+
 // A failed transfer keeps the same editor locked until a new claim settles its ownership.
 type CloseLock = true | "reclaiming" | "claimFailed";
 
@@ -74,7 +88,14 @@ export interface DocumentsStore {
   windowClosing: boolean;
   closingDocs: Record<string, CloseLock>;
   /** During handoff, keep the editor locked and recoverable until the destination accepts it. */
-  closeSafely(key: DocKey, choice?: CloseChoice, shown?: Doc, handoff?: () => Promise<boolean>): Promise<boolean>;
+  closeSafely(
+    key: DocKey,
+    choice?: CloseChoice,
+    shown?: Doc,
+    handoff?: (active: () => boolean, returned: (expires: number) => Promise<void>) => Promise<boolean>,
+  ): Promise<boolean>;
+  /** Only the visible note in a reused window can accept a transfer, without taking a lease. */
+  acceptNoteHandoff(key: DocKey, visible: () => boolean, expires?: number): Promise<boolean>;
   abortWindowClose(owner?: symbol): void;
   /** Freeze edits and await actual saves, including older in-flight writes. False keeps buffers visible. */
   prepareWindowClose(choose?: ClosePrompt, owner?: symbol): Promise<boolean>;
@@ -134,7 +155,10 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
     if (input.type === "save" && (lock === "reclaiming" || (lock === "claimFailed" && get().windowClosing))) return;
     // Ctrl+S can retry a failed claim, but it cannot write without a confirmed lease.
     const event: DocEvent = lock === "claimFailed" && input.type === "save" ? { type: "reconnected" } : input;
-    const step = reduce(doc, event);
+    // The displayed read-only base can match the notification while differing
+    // from the incoming claim. Compare this refresh with the offered bytes.
+    const receiving = event.type === "external" && doc.state === "ReadOnly" && runner?.receivingHandoff(id);
+    const step = reduce(doc, receiving ? { type: "resync" } : event);
     let closingDocs = get().closingDocs;
     if (lock === "reclaiming" || lock === "claimFailed") {
       // The runner already filters stale claims, including replies after moves and disconnects.
@@ -163,6 +187,41 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
     closingDocs: {},
     abortWindowClose(owner) {
       if (closeRequest && closeRequest.owner === owner) closeRequest.controller.abort();
+    },
+    async acceptNoteHandoff(key, visible, expires = Infinity) {
+      const first = get().find(key);
+      const own = runner;
+      const connection = own?.connectionId;
+      if (!own || !connection || !first || get().windowClosing || get().closingDocs[first.id]) return false;
+      const { id } = first;
+      const round = closeRound;
+      const connected = () => runner === own && own.connectionId === connection;
+      const current = () =>
+        connected() && round === closeRound && !get().windowClosing && visible() && get().find(key)?.id === id;
+      // A preceding lease loss or external read can still be in flight.
+      await own.settled(id);
+      const doc = get().docs[id];
+      // Expiry bars a new claim. An already granted lease can still arrive after
+      // the sender timed out and found this window holding it.
+      if (Date.now() >= expires || !current() || !doc || get().closingDocs[id] || !canAcceptNote(doc)) return false;
+      set({ closingDocs: { ...get().closingDocs, [id]: true } });
+      try {
+        await own.claimForHandoff(doc, {
+          expires,
+          current: () => {
+            const latest = get().docs[id];
+            return current() && latest?.key === doc.key && canAcceptNote(latest);
+          },
+          // On a close/reopen the replacement can own the same daemon lease.
+          canRelease: (at) =>
+            connected() &&
+            !Object.values(get().docs).some((other) => other.id !== id && keyId(other.key) === keyId(at)),
+        });
+        const accepted = get().docs[id];
+        return current() && accepted?.state === "Clean" && !!accepted.leaseId;
+      } finally {
+        if (runner === own && get().closingDocs[id] === true) set({ closingDocs: unlocked(id) });
+      }
     },
     async closeSafely(key, choice, shown, handoff) {
       const initial = get().find(key);
@@ -248,7 +307,22 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
           await settle();
           if (!unchanged()) return false;
           try {
-            if (!(await handoff())) return false;
+            // After a timeout, the first ordinary reclaim can still be waiting
+            // for (or have seen) the receiver's provisional lease.
+            const returned = async (expires: number) => {
+              await settle();
+              const sameSource = () => {
+                const latest = get().docs[id];
+                return (
+                  active() &&
+                  latest?.key === current.key &&
+                  latest.editSeq === current.editSeq &&
+                  latest.journalOrigin === current.journalOrigin
+                );
+              };
+              if (sameSource()) await get().acceptNoteHandoff(key, sameSource, expires);
+            };
+            if (!(await handoff(unchanged, returned))) return false;
           } finally {
             // A readable-again file or reconnect can start another claim during native creation.
             if (runner === own) await settle();

@@ -1,6 +1,8 @@
+import { getAllWindows } from "@tauri-apps/api/window";
 import { useToasts } from "../../ui";
 import { useDocuments } from "../documents/store";
 import { openPopout } from "../terminal/popout";
+import { requestNoteHandoff } from "./noteHandoff";
 import { noteKey } from "./notePaths";
 import { runNoteTransition } from "./noteTransition";
 import { useNoteSelection } from "./selection";
@@ -28,10 +30,24 @@ export async function openNotePopout(path: string): Promise<void> {
 
     const selection = useNoteSelection.getState();
     const reselected = () => useNoteSelection.getState() !== selection && useNoteSelection.getState().path === path;
-    const open = async () => {
-      if (reselected()) return false;
-      await openPopout("note", path);
-      return !reselected();
+    const transferring = !!doc?.leaseId && doc.state !== "ReadOnly";
+    // Native creation reports the same label for a new window and a reused one.
+    // Snapshot existing windows in parallel with save/release. A new window claims on mount.
+    const previous =
+      transferring && "__TAURI_INTERNALS__" in window
+        ? getAllWindows()
+            .then((windows) => new Set(windows.map((w) => w.label)))
+            .catch(() => null)
+        : undefined;
+    const open = async (active: () => boolean = () => true, returned?: (expires: number) => Promise<void>) => {
+      const current = () => active() && !reselected();
+      const labels = previous && (await previous);
+      if (labels === null || !current()) return false;
+      const destination = await openPopout("note", path);
+      if (!current()) return false;
+      if (transferring && destination && (destination.browser || labels?.has(destination.label)))
+        return requestNoteHandoff(destination, current, returned);
+      return true;
     };
     try {
       const opened = doc ? await docs.closeSafely(key, "save", doc, open) : await open();

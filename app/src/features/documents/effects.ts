@@ -2,9 +2,12 @@ import { type ErrorCode, RpcError } from "../../rpc/client";
 import type { DiskRev, DocKey, LeaseLoss } from "../../rpc/gen/rpc";
 import { durableClose } from "./durableClose";
 import { journalWriter } from "./journalWriter";
-import type { Doc, DocEvent, Effect } from "./machine";
+import { type Doc, type DocEvent, type Effect, sameRev } from "./machine";
 import { entrySeq, keyId, type OfflineEntry, type OfflineJournal, pendingDrop, type Tombstone } from "./offlineJournal";
 import type { DocumentsClient } from "./store";
+
+/** A late handoff can overlap the sender's own recovery claim. */
+export const noteHandoffTimeout = 3000;
 
 export interface Timers {
   set(run: () => void, ms: number): unknown;
@@ -74,36 +77,99 @@ export function createEffectRunner(deps: EffectDeps) {
   const pending = new Map<Promise<unknown>, Owners>();
   let connectionId = Symbol();
   // A lease can be revoked before its claim reply or the device read reaches the store.
-  const claims = new Map<string, Set<string>>();
+  type Refresh = { ready: Promise<void>; finish(): void; rev?: DiskRev | null };
+  type Handoff = {
+    expires: number;
+    current(): boolean;
+    canRelease(key: DocKey): boolean;
+    movedTo?: DocKey;
+    refresh?: Refresh;
+  };
+  const claims = new Map<string, { lost: Set<string>; handoff?: Handoff }>();
   let replaying: Promise<Map<string, Promise<void>>> | undefined;
   const track = (work: Promise<unknown>, owners?: Owners) => {
     pending.set(work, owners);
     void work.finally(() => pending.delete(work));
   };
 
-  async function claim(id: string, e: Effect & { type: "claim" }, moved?: Promise<void>): Promise<void> {
+  async function stillLeased(leaseId: string) {
+    try {
+      const { lost } = await client.call("documents.renew", { leaseIds: [leaseId] });
+      return !lost.includes(leaseId);
+    } catch {
+      return false;
+    }
+  }
+
+  async function claim(
+    id: string,
+    e: Effect & { type: "claim" },
+    moved?: Promise<void>,
+    handoff?: Handoff,
+  ): Promise<void> {
     const lost = new Set<string>();
-    claims.set(id, lost);
-    const current = () => claims.get(id) === lost;
+    claims.set(id, { lost, handoff });
+    const current = () => claims.get(id)?.lost === lost;
     try {
       if (moved) await moved;
       if (replaying) await (await replaying).get(keyId(e.key));
-      if (!current()) return;
+      if (!current() || (handoff && !handoff.current())) return;
+      let verifyBy = handoff ? Math.min(handoff.expires, Date.now() + noteHandoffTimeout) : Infinity;
       const params = { key: e.key, policy: e.policy, windowId: deps.windowId };
       const claimed = await client.call(e.take ? "documents.take" : "documents.claim", params);
       const revoked = () => !!claimed.leaseId && lost.has(claimed.leaseId);
       const active = () => current() && !revoked();
-      // Read after the handoff. A failed read cannot prove that a peer removed the old recovery.
-      const offline =
-        claimed.leaseId && active()
-          ? await writer.readClaim(e.key, () => (active() ? deps.acceptsOffline(id) : undefined))
-          : undefined;
+      // Wait only for this claim's latest refresh. A newer disk read can also
+      // start during the journal lookup, so validate both observations together.
+      let offline: OfflineEntry | null | undefined;
+      let refresh: Refresh | undefined;
+      let renewed = false;
+      while (claimed.leaseId && active()) {
+        refresh = handoff?.refresh;
+        if (refresh) await refresh.ready;
+        if (!active() || (handoff && !handoff.current())) break;
+        if (refresh !== handoff?.refresh) continue;
+        offline = await writer.readClaim(e.key, () => (active() ? !handoff && deps.acceptsOffline(id) : undefined));
+        if (!handoff || !active() || !handoff.current() || offline !== null) break;
+        if (refresh !== handoff.refresh) continue;
+        // A provisional lease isn't in the periodic renewal set yet. Check it
+        // once, then recheck the latest disk and journal before enabling edits.
+        const now = Date.now();
+        if (now < verifyBy || renewed) break;
+        renewed = await stillLeased(claimed.leaseId);
+        if (!renewed) {
+          verifyBy = 0;
+          break;
+        }
+        verifyBy = now + noteHandoffTimeout;
+      }
       if (!current()) return;
+      // A handoff is not permission to resolve a draft or follow a move. Return a
+      // provisional lease if the target changed while the claim or device read ran.
+      if (handoff) {
+        if (!claimed.leaseId || revoked()) return;
+        if (
+          handoff.movedTo ||
+          Date.now() >= verifyBy ||
+          !handoff.current() ||
+          (refresh && !sameRev(refresh.rev, claimed.rev)) ||
+          keyId(claimed.key) !== keyId(e.key) ||
+          claimed.readOnly ||
+          !claimed.rev ||
+          claimed.text === null ||
+          claimed.journal ||
+          offline !== null
+        ) {
+          if (handoff.canRelease(handoff.movedTo ?? e.key))
+            await client.call("documents.release", { leaseId: claimed.leaseId });
+          return;
+        }
+      }
       // Observe the successor without taking its lease back.
       if (revoked()) return claim(id, { ...e, take: false });
       dispatch(id, { type: "claimed", claimed, offline });
     } catch (error) {
-      if (current()) dispatch(id, { type: "claimFailed", code: codeOf(error) });
+      if (current() && !handoff) dispatch(id, { type: "claimFailed", code: codeOf(error) });
     } finally {
       if (current()) claims.delete(id);
     }
@@ -208,14 +274,31 @@ export function createEffectRunner(deps: EffectDeps) {
         return daemonDrop(e.key, e.marker, e.entry, e.leaseId);
       case "offlineJournal":
         return keepOffline(e);
-      case "readDisk":
+      case "readDisk": {
+        const handoff = claims.get(id)?.handoff;
+        let read: Refresh | undefined;
+        if (handoff) {
+          // Superseding a read wakes the waiter without waiting for a stale RPC.
+          handoff.refresh?.finish();
+          let finish!: () => void;
+          const ready = new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          read = { ready, finish };
+          handoff.refresh = read;
+        }
         try {
           const disk = await client.call("documents.read", { key: e.key, policy: e.policy });
+          if (handoff && (claims.get(id)?.handoff !== handoff || handoff.refresh !== read || handoff.movedTo)) return;
+          if (read) read.rev = disk.text === null || disk.readOnly ? null : disk.rev;
           dispatch(id, { type: "diskLoaded", rev: disk.rev, text: disk.text, readOnly: disk.readOnly });
         } catch {
-          // The next change event or reconnect reads again.
+          // A failed refresh leaves its revision unknown and cannot confirm a handoff.
+        } finally {
+          read?.finish();
         }
         return;
+      }
       case "applyText":
         deps.applyText(id, e.text);
         return;
@@ -249,18 +332,15 @@ export function createEffectRunner(deps: EffectDeps) {
     },
     cancelClaims() {
       connectionId = Symbol();
+      for (const pending of claims.values()) pending.handoff?.refresh?.finish();
       claims.clear();
     },
     leaseLost(id: string, leaseId: string) {
-      claims.get(id)?.add(leaseId);
+      claims.get(id)?.lost.add(leaseId);
     },
-    async stillLeased(leaseId: string) {
-      try {
-        const { lost } = await client.call("documents.renew", { leaseIds: [leaseId] });
-        return !lost.includes(leaseId);
-      } catch {
-        return false;
-      }
+    stillLeased,
+    receivingHandoff(id: string) {
+      return !!claims.get(id)?.handoff;
     },
     renew(leased: { id: string; leaseId: string }[]) {
       if (!leased.length || client.state !== "ready") return;
@@ -280,8 +360,16 @@ export function createEffectRunner(deps: EffectDeps) {
     moveClaim(doc: Doc, key: DocKey, moved: Promise<void>) {
       // Invalidate old-path lookups immediately. A rename preserves the daemon lease,
       // so recheck the new path after the device move without taking a successor's lease.
-      if (claims.has(doc.id))
-        track(claim(doc.id, { type: "claim", key, policy: doc.policy, take: false }, moved), doc.id);
+      const pending = claims.get(doc.id);
+      if (pending?.handoff) {
+        pending.handoff.movedTo = key;
+        pending.handoff.refresh?.finish();
+      } else if (pending) track(claim(doc.id, { type: "claim", key, policy: doc.policy, take: false }, moved), doc.id);
+    },
+    claimForHandoff(doc: Doc, handoff: Handoff) {
+      const work = claim(doc.id, { type: "claim", key: doc.key, policy: doc.policy, take: false }, undefined, handoff);
+      track(work, doc.id);
+      return work;
     },
     run(id: string, effects: Effect[]) {
       for (const effect of effects) track(perform(id, effect), id);
