@@ -31,16 +31,15 @@ pub struct SinkNote {
 /// Receives indexed notes so search can index note bodies. Calls are awaited
 /// under the index update lock, so they arrive in index order. `indexed` runs
 /// before the note index write and `removed` before the removal, so a daemon
-/// exit in between is repaired by the next scan. A sink that fails on its own
-/// (search logs a warning) is not retried: that note stays out of search until it changes.
+/// exit in between is repaired by the next scan. Search requests a replay on
+/// the next start if it missed a write.
 pub trait NoteSink: Send + Sync {
     fn indexed(&self, notes: Vec<SinkNote>) -> BoxFuture<()>;
     /// Paths of notes or folders (everything below them is gone too).
     fn removed(&self, paths: Vec<String>) -> BoxFuture<()>;
-    /// Ends a full feed (`NotesConfig::replay_sink`): `paths` are every note, so
-    /// anything else the sink holds is gone.
-    fn retain(&self, paths: Vec<String>) -> BoxFuture<()> {
-        let _ = paths;
+    /// Keep only paths actually sent during replay. An incomplete feed must
+    /// still prune stale results, but cannot clear the request to replay.
+    fn retain(&self, _paths: Vec<String>, _complete: bool) -> BoxFuture<()> {
         Box::pin(async {})
     }
 }

@@ -308,8 +308,8 @@ impl NoteIndex {
             })
             .await
     }
-    /// Prune and finish a successful feed in one transaction. Only changes to
-    /// notes count towards the search revision.
+    /// Prune and persist the feed status in one transaction. Only changes
+    /// to notes count towards the search revision.
     pub async fn retain(&self, paths: Vec<String>, complete: bool) -> Result<bool, CoreError> {
         self.db
             .write(move |tx| {
@@ -335,6 +335,9 @@ impl NoteIndex {
                 }
                 if complete {
                     tx.execute("DELETE FROM search_replay", [])?;
+                } else {
+                    // A failed incremental write may have left only a file marker.
+                    tx.execute("INSERT OR IGNORE INTO search_replay VALUES (1)", [])?;
                 }
                 Ok(changed)
             })

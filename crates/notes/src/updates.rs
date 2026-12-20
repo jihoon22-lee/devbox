@@ -10,53 +10,61 @@ const CHANGED_PATHS: usize = 256;
 pub(crate) const BATCH: usize = 500;
 
 impl NotesService {
-    /// Catch up to a snapshot taken before any IO. No Documents namespace or
-    /// per-document lock is acquired here, and saves never wait for this consumer.
-    /// Rename calls this before planning, independently of background scheduling.
-    pub(crate) async fn sync_committed(&self) -> R<()> {
-        let _guard = self.s.update.lock().await;
-        let cursor = self.s.committed.load(Ordering::SeqCst);
+    /// Catch up to a snapshot taken before IO. An incomplete scan still
+    /// consumes saves for readable files. Only rewrites need to retry the
+    /// whole scan before planning links.
+    pub(crate) async fn sync_committed(&self, require_links: bool) -> R<()> {
+        let mut partial = self.s.update.lock().await;
+        let cursor = partial.unwrap_or_else(|| self.s.committed.load(Ordering::SeqCst));
         let changes = self.s.docs.committed_since(cursor);
-        if changes.revision == cursor {
-            return Ok(());
-        }
-        match changes.paths {
-            Some(paths) => {
-                self.refresh_locked(
-                    paths
-                        .into_iter()
-                        .filter(|key| key.root == VAULT)
-                        .map(|key| key.path)
-                        .collect(),
-                )
-                .await?
+        if let Some(paths) = changes.paths
+            && (!require_links || partial.is_none())
+        {
+            if changes.revision == cursor {
+                return Ok(());
             }
-            None => {
-                self.rescan_locked(true).await?;
+            let paths = paths
+                .into_iter()
+                .filter(|key| key.root == VAULT)
+                .map(|key| key.path)
+                .collect();
+            self.refresh_locked(paths, &mut partial).await?;
+            if let Some(revision) = partial.as_mut() {
+                *revision = changes.revision;
+            } else {
+                self.s.committed.store(changes.revision, Ordering::SeqCst);
             }
+        } else {
+            self.rescan_locked(&mut partial).await?;
         }
-        self.s.committed.store(changes.revision, Ordering::SeqCst);
+        if require_links && partial.is_some() {
+            return Err(Fail::Internal(
+                "note index catchup requires a complete vault scan".into(),
+            ));
+        }
         Ok(())
     }
+
     /// Full scan: unchanged hashes are skipped, missing notes removed.
     pub async fn rescan(&self) -> R<()> {
-        let _guard = self.s.update.lock().await;
-        let revision = self.s.docs.commit_revision();
-        if self.rescan_locked(false).await? {
-            self.s.committed.store(revision, Ordering::SeqCst);
-        }
-        Ok(())
+        let mut partial = self.s.update.lock().await;
+        self.rescan_locked(&mut partial).await
     }
-    async fn rescan_locked(&self, require_complete: bool) -> R<bool> {
+    async fn rescan_locked(&self, partial: &mut Option<u64>) -> R<()> {
+        // A failed scan must not make later link planning trust an old index.
+        partial.get_or_insert_with(|| self.s.committed.load(Ordering::SeqCst));
+        let revision = self.s.docs.commit_revision();
         let vault = self.vault().to_path_buf();
         let known = self.s.index.hashes().await.internal("read note index")?;
-        let (fresh, removed, bodies, truncated) = tokio::task::spawn_blocking(move || {
-            let (files, truncated) = vault::scan(&vault);
+        let (fresh, removed, bodies, incomplete) = tokio::task::spawn_blocking(move || {
+            let scan = vault::scan(&vault);
+            let mut incomplete = scan.truncated || scan.failed;
             let mut seen = std::collections::HashSet::new();
             let (mut fresh, mut bodies) = (Vec::new(), Vec::new());
-            for rel in files {
+            for rel in scan.files {
                 seen.insert(rel.clone());
                 let Some((hash, text)) = vault::read_note(&vault, &rel) else {
+                    incomplete = true;
                     continue;
                 };
                 if known.get(&rel) == Some(&hash) {
@@ -67,15 +75,10 @@ impl NotesService {
                 fresh.push(note);
             }
             let removed: Vec<String> = known.into_keys().filter(|p| !seen.contains(p)).collect();
-            (fresh, removed, bodies, truncated)
+            (fresh, removed, bodies, incomplete)
         })
         .await
         .internal("scan note vault")?;
-        if require_complete && truncated {
-            return Err(Fail::Internal(
-                "note index catchup requires a complete vault scan".into(),
-            ));
-        }
         let mut changed: Vec<String> = fresh.iter().map(|n| n.path.clone()).collect();
         let mut fresh = fresh;
         let mut bodies = bodies;
@@ -107,30 +110,44 @@ impl NotesService {
             .internal("write note index")?;
         changed.extend(gone);
         self.changed(changed);
-        Ok(!truncated)
+        if incomplete {
+            *partial = Some(revision);
+        } else {
+            *partial = None;
+            self.s.committed.store(revision, Ordering::SeqCst);
+        }
+        Ok(())
     }
 
-    /// Sends every note to the sink, unchanged ones too (its index was rebuilt or
-    /// missed writes), then the full list so it drops the rest.
+    /// Replay every readable note, then prune all other search results.
     /// Holds the update lock, so no newer refresh is overtaken.
     pub(crate) async fn replay(&self) -> R<()> {
-        let _guard = self.s.update.lock().await;
-        let vault = self.vault().to_path_buf();
-        let root = vault.clone();
-        let (files, _) = tokio::task::spawn_blocking(move || vault::scan(&root))
+        let mut partial = self.s.update.lock().await;
+        // A path can disappear or change between rescan and replay, then
+        // return with its old hash. That hash would skip the next rescan.
+        let known = self.s.index.hashes().await;
+        let root = self.vault().to_path_buf();
+        let scan = tokio::task::spawn_blocking(move || vault::scan(&root))
             .await
             .internal("scan note vault")?;
-        let mut incomplete = false;
-        for batch in files.chunks(BATCH) {
-            let (root, batch) = (vault.clone(), batch.to_vec());
-            let (notes, unreadable) = tokio::task::spawn_blocking(move || {
+        // The same capped set as rescan is complete. A failed lookup or
+        // enumeration still allows pruning, but requires another replay.
+        let mut complete = known.is_ok() && !scan.failed;
+        let mut known = known.unwrap_or_default();
+        let mut sent = Vec::with_capacity(scan.files.len());
+        for batch in scan.files.chunks(BATCH) {
+            let root = self.vault().to_path_buf();
+            let batch: Vec<_> = batch.iter().map(|p| (p.clone(), known.remove(p))).collect();
+            let (notes, unreadable, unchanged) = tokio::task::spawn_blocking(move || {
                 let mut notes = Vec::with_capacity(batch.len());
                 let mut unreadable = Vec::new();
-                for rel in batch {
+                let mut unchanged = true;
+                for (rel, expected) in batch {
                     let Some((hash, text)) = vault::read_note(&root, &rel) else {
                         unreadable.push(rel);
                         continue;
                     };
+                    unchanged &= expected.as_ref() == Some(&hash);
                     let title = analyze(&rel, hash, text.as_deref()).title;
                     notes.push(SinkNote {
                         path: rel,
@@ -138,47 +155,45 @@ impl NotesService {
                         body: text.unwrap_or_default(),
                     });
                 }
-                (notes, unreadable)
+                (notes, unreadable, unchanged)
             })
             .await
             .internal("read note vault")?;
+            complete &= unchanged && unreadable.is_empty();
             if !unreadable.is_empty() {
-                // Hide stale text now. A listed file may be readable again
-                // next start even though its content hash has not changed.
-                incomplete = true;
                 self.s.sink.removed(unreadable).await;
             }
             if !notes.is_empty() {
+                sent.extend(notes.iter().map(|n| n.path.clone()));
                 self.s.sink.indexed(notes).await;
             }
         }
-        if incomplete {
-            // Only a complete feed may clear the sink's replay request.
-            return Err(Fail::Internal(
-                "note replay could not read all listed files".into(),
-            ));
+        complete &= known.is_empty();
+        self.s.sink.retain(sent, complete).await;
+        if !complete {
+            partial.get_or_insert_with(|| self.s.committed.load(Ordering::SeqCst));
+            return Err(Fail::Internal("note replay was incomplete".into()));
         }
-        self.s.sink.retain(files).await;
         Ok(())
     }
 
     /// Re-reads the given vault paths (notes, or removed folders).
     pub(crate) async fn refresh(&self, paths: Vec<String>) -> R<()> {
-        let _guard = self.s.update.lock().await;
-        self.refresh_locked(paths).await
+        let mut partial = self.s.update.lock().await;
+        self.refresh_locked(paths, &mut partial).await
     }
-    async fn refresh_locked(&self, paths: Vec<String>) -> R<()> {
+    async fn refresh_locked(&self, paths: Vec<String>, partial: &mut Option<u64>) -> R<()> {
         let mut changed = Vec::new();
         for path in paths {
             if hidden(&path) {
                 continue;
             }
             let (root, rel) = (self.vault().to_path_buf(), path.clone());
-            let read = tokio::task::spawn_blocking(move || vault::read_note(&root, &rel))
+            let read = tokio::task::spawn_blocking(move || vault::read_checked(&root, &rel))
                 .await
                 .internal("read note")?;
             match read {
-                Some((hash, text)) if is_note(&path) => {
+                Ok((hash, text)) if is_note(&path) => {
                     let known = self.s.index.hash_of(path.clone()).await;
                     if known.internal("read note index")?.as_deref() == Some(hash.as_str()) {
                         continue;
@@ -197,8 +212,13 @@ impl NotesService {
                         .internal("write note index")?;
                     changed.push(path);
                 }
-                Some(_) => {}
-                None => {
+                Ok(_) => {}
+                Err(error) => {
+                    // Hide inaccessible cached content, but do not conclude
+                    // that its references disappeared with the index entry.
+                    if error.kind() != std::io::ErrorKind::NotFound {
+                        partial.get_or_insert_with(|| self.s.committed.load(Ordering::SeqCst));
+                    }
                     self.s.sink.removed(vec![path.clone()]).await;
                     let gone = self.s.index.remove(vec![path]).await;
                     changed.extend(gone.internal("write note index")?);

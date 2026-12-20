@@ -381,7 +381,7 @@ async fn note_results_are_bounded_and_inputs_checked() -> T {
 async fn failed_index_writes_are_replayed_on_the_next_start() -> T {
     let mut s = fixture();
     s.index_note("gone.md", "g", "ghost words").await?;
-    s.svc.retain(vec!["gone.md".into()]).await;
+    s.svc.retain(vec!["gone.md".into()], true).await;
     assert!(!s.base.join("search-reindex").exists());
     s.svc
         .s
@@ -405,7 +405,7 @@ async fn failed_index_writes_are_replayed_on_the_next_start() -> T {
     assert!(s.svc.rebuilt(), "the next start feeds every note again");
     // The notes replay: every note, then the full list.
     s.index_note("new.md", "n", "fresh words").await?;
-    s.svc.retain(vec!["new.md".into()]).await;
+    s.svc.retain(vec!["new.md".into()], true).await;
     assert_eq!(s.notes("fresh", 10).await?.items.len(), 1);
     assert!(
         s.notes("ghost", 10).await?.items.is_empty(),
@@ -529,7 +529,7 @@ async fn mixed_boundaries_preserve_raw_offsets_and_scan_text() -> T {
 #[tokio::test]
 async fn mixed_boundaries_replay_v1_notes_and_keep_subsequent_changes() -> T {
     let mut s = fixture();
-    s.svc.retain(Vec::new()).await;
+    s.svc.retain(Vec::new(), true).await;
     let query = q("서버API", &[Scope::Notes]);
     s.svc
         .save(SaveSearch {
@@ -557,7 +557,7 @@ async fn mixed_boundaries_replay_v1_notes_and_keep_subsequent_changes() -> T {
     assert!(s.svc.rebuilt(), "version 1 needs a full feed");
     assert!(s.notes("서버", 10).await?.items.is_empty());
     s.index_note("old.md", "서버API", "장애500").await?;
-    s.svc.retain(vec!["old.md".into()]).await;
+    s.svc.retain(vec!["old.md".into()], true).await;
     s.reopen();
     assert!(!s.svc.rebuilt());
     let saved = s.svc.saved(NoParams {}).await.map_err(fail)?;
@@ -584,7 +584,7 @@ async fn mixed_boundaries_resume_an_interrupted_index_rebuild() -> T {
     s.index_note("a.md", "t", "서버API").await?;
     assert_eq!(s.svc.rev(), 0, "unchanged rows retained across restart");
     s.index_note("b.md", "t", "장애500").await?;
-    s.svc.retain(vec!["a.md".into(), "b.md".into()]).await;
+    s.svc.retain(vec!["a.md".into(), "b.md".into()], true).await;
     s.reopen();
     assert!(!s.svc.rebuilt());
     assert_eq!(s.notes("서버API", 10).await?.items.len(), 1);

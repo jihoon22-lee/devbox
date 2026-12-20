@@ -1,0 +1,317 @@
+//! Real note and search services on an owned vault and two temporary databases.
+use super::*;
+use devbox_search::{Scope, SearchQuery};
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+struct Fixture {
+    home: tempfile::TempDir,
+    index: IndexDb,
+    db: Db,
+}
+
+impl Fixture {
+    fn new() -> anyhow::Result<Self> {
+        let home = tempfile::tempdir()?;
+        let base = home.path();
+        fs::create_dir_all(base.join("notes/sub"))?;
+        fs::write(base.join("notes/sub/ghost.md"), "삭제API")?;
+        fs::write(base.join("notes/other.md"), "복원API")?;
+        fs::write(base.join("notes/kept.md"), "유지API")?;
+        let index = IndexDb::open(&base.join("index.db"))?;
+        let db = Db::open(
+            &base.join("devbox.db"),
+            &base.join("backups"),
+            "1.0.0",
+            devbox_search::MIGRATIONS,
+        )?;
+        Ok(Self { home, index, db })
+    }
+
+    fn marker(&self) -> PathBuf {
+        self.home.path().join("search-reindex")
+    }
+
+    async fn pending(&self) -> anyhow::Result<bool> {
+        Ok(self
+            .index
+            .read(|tx| {
+                tx.query_row("SELECT EXISTS(SELECT 1 FROM search_replay)", [], |row| {
+                    row.get(0)
+                })
+            })
+            .await?)
+    }
+
+    async fn start(&self, hide: Option<&str>) -> anyhow::Result<Knowledge> {
+        let services = self.services(hide, Arc::new(Hub::new()))?;
+        tokio::time::timeout(Duration::from_secs(5), services.notes.start()).await??;
+        Ok(services)
+    }
+
+    fn services(&self, hide: Option<&str>, hub: Arc<Hub>) -> anyhow::Result<Knowledge> {
+        let base = self.home.path();
+        let mut config = SearchConfig::new(
+            SearchSettings::default(),
+            self.index.clone(),
+            self.db.clone(),
+            hub.clone(),
+            Arc::new(|| Box::pin(async { Vec::new() })),
+        );
+        config.replay_marker = Some(self.marker());
+        let search = Arc::new(SearchService::new(config)?);
+        let settings = NotesSettings::from_table(&Default::default(), base)?;
+        let vault = settings.vault.clone();
+        let roots: Roots = Arc::new(move || {
+            let path = vault.clone();
+            Box::pin(async move {
+                vec![Root {
+                    id: "vault".into(),
+                    path,
+                }]
+            })
+        });
+        let documents = Arc::new(DocumentsService::new(DocumentsConfig::new(
+            base.join("data"),
+            roots,
+            hub.clone(),
+        )));
+        let mut config = NotesConfig::new(
+            settings,
+            documents.clone(),
+            self.index.clone(),
+            hub,
+            pc_name(Some("test".into())),
+            base.join("rename"),
+        );
+        let sink = SearchSink(search.clone());
+        config.sink = match hide {
+            Some(rel) => Arc::new(HideAfterScan(sink, base.join("notes").join(rel))),
+            None => Arc::new(sink),
+        };
+        config.replay_sink = search.rebuilt();
+        let notes = Arc::new(NotesService::new(config)?);
+        Ok(Knowledge {
+            documents,
+            notes,
+            search,
+        })
+    }
+}
+
+// Hide a file or directory after rescan has read the vault and before replay lists it.
+struct HideAfterScan(SearchSink, PathBuf);
+impl NoteSink for HideAfterScan {
+    fn indexed(&self, notes: Vec<SinkNote>) -> BoxFuture<()> {
+        if self.1.exists() {
+            fs::rename(&self.1, self.1.with_file_name(".hidden")).expect("hide fixture path");
+        }
+        self.0.indexed(notes)
+    }
+    fn removed(&self, paths: Vec<String>) -> BoxFuture<()> {
+        self.0.removed(paths)
+    }
+    fn retain(&self, paths: Vec<String>, complete: bool) -> BoxFuture<()> {
+        self.0.retain(paths, complete)
+    }
+}
+
+async fn hits(s: &SearchService, scope: Scope, text: &str) -> usize {
+    let query = SearchQuery {
+        text: text.into(),
+        scopes: vec![scope],
+        regex: false,
+        case_sensitive: false,
+        project_ids: None,
+        limit: 10,
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+    s.run(query, tokio_util::sync::CancellationToken::new(), tx)
+        .await
+        .expect("fixture query");
+    let chunk = rx.recv().await.expect("search response");
+    assert!(chunk.done && !chunk.truncated);
+    chunk.items.len()
+}
+
+async fn visibility(s: &SearchService) -> (usize, usize, usize, usize) {
+    (
+        hits(s, Scope::Notes, "삭제API").await,
+        hits(s, Scope::Files, "ghost").await,
+        hits(s, Scope::Notes, "복원API").await,
+        hits(s, Scope::Notes, "유지API").await,
+    )
+}
+
+#[tokio::test]
+async fn replay_prunes_failed_removal_while_another_note_is_unreadable() -> anyhow::Result<()> {
+    let f = Fixture::new()?;
+    if fs::metadata(f.home.path())?.uid() == 0 {
+        return Ok(()); // Root can still read mode-000 files.
+    }
+    let first = f.start(None).await?;
+    assert_eq!(visibility(&first.search).await, (1, 1, 1, 1));
+    assert!(!f.pending().await?);
+    f.index
+        .write(|tx| {
+            tx.execute_batch(
+                "CREATE TRIGGER reject_removal BEFORE DELETE ON search_docs
+         BEGIN SELECT RAISE(ABORT, 'test'); END;",
+            )
+        })
+        .await?;
+    fs::remove_file(first.notes.vault().join("sub/ghost.md"))?;
+    first.notes.rescan().await.expect("note removal succeeds");
+    f.index
+        .write(|tx| tx.execute_batch("DROP TRIGGER reject_removal"))
+        .await?;
+    let known: bool = f
+        .index
+        .read(|tx| {
+            tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM notes_files WHERE path='sub/ghost.md')",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .await?;
+    assert!(!known && f.marker().is_file());
+    assert_eq!(visibility(&first.search).await, (1, 1, 1, 1));
+    let other = first.notes.vault().join("other.md");
+    drop(first);
+    let original = fs::metadata(&other)?.permissions();
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o000))?;
+    assert!(fs::read(&other).is_err());
+    let mut partial = Vec::new();
+    for _ in 0..3 {
+        let next = f.start(None).await?;
+        assert!(next.search.rebuilt());
+        partial.push((
+            visibility(&next.search).await,
+            f.pending().await?,
+            f.marker().is_file(),
+        ));
+    }
+    fs::set_permissions(&other, original)?;
+    assert_eq!(partial, [((0, 0, 0, 1), true, true); 3]);
+    fs::remove_file(f.marker())?; // The database alone must now suffice.
+    let restored = f.start(None).await?;
+    assert!(restored.search.rebuilt());
+    assert_eq!(visibility(&restored.search).await, (0, 0, 1, 1));
+    assert_eq!(fs::read_to_string(other)?, "복원API");
+    assert!(!f.pending().await? && !f.marker().exists());
+    assert!(!f.start(None).await?.search.rebuilt());
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_recovers_the_same_bytes_after_a_temporary_omission() -> anyhow::Result<()> {
+    for rel in ["sub", "sub/ghost.md"] {
+        let f = Fixture::new()?;
+        let partial = f.start(Some(rel)).await?;
+        assert_eq!(visibility(&partial.search).await, (0, 0, 1, 1));
+        let missing = partial.notes.vault().join(rel);
+        fs::rename(missing.with_file_name(".hidden"), &missing)?;
+        drop(partial);
+        let restored = f.start(None).await?;
+        assert_eq!(visibility(&restored.search).await, (1, 1, 1, 1));
+        assert!(restored.search.rebuilt());
+        assert_eq!(
+            fs::read_to_string(restored.notes.vault().join("sub/ghost.md"))?,
+            "삭제API"
+        );
+        assert!(!f.pending().await? && !f.marker().exists());
+        assert!(!f.start(None).await?.search.rebuilt());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn lag_and_an_unreadable_folder_do_not_block_search_or_simple_moves() -> anyhow::Result<()> {
+    use devbox_documents::{ClaimDocument, DocKey, DocKind, DocPolicy, Expect, SaveDocument};
+    use devbox_notes::{RenameNote, RenameState};
+    let f = Fixture::new()?;
+    if fs::metadata(f.home.path())?.uid() == 0 {
+        return Ok(());
+    }
+    drop(f.start(None).await?);
+    let hub = Arc::new(Hub::new());
+    // No background consumer. Rename synchronously catches up the snapshot.
+    let k = f.services(None, hub.clone())?;
+    let blocked = k.notes.vault().join("unrelated");
+    fs::create_dir(&blocked)?;
+    let mode = fs::metadata(&blocked)?.permissions();
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000))?;
+    assert!(fs::read_dir(&blocked).is_err());
+    k.notes.rescan().await.expect("partial scan");
+    let claim = k
+        .documents
+        .claim(
+            Default::default(),
+            ClaimDocument {
+                key: DocKey {
+                    root: "vault".into(),
+                    path: "other.md".into(),
+                },
+                policy: DocPolicy {
+                    kind: DocKind::Note,
+                },
+                window_id: "owned".into(),
+            },
+        )
+        .await
+        .expect("claim")
+        .expect("active lease");
+    let lease_id = claim.lease_id.expect("editor");
+    let mut rev = claim.rev;
+    let limit = devbox_documents::COMMIT_HISTORY as u64 + 1;
+    let mut events = hub.subscribe("search.changed");
+    for seq in 1..=limit {
+        let saved = k
+            .documents
+            .save(SaveDocument {
+                lease_id: lease_id.clone(),
+                seq,
+                base_rev: rev,
+                expect: Expect::Present,
+                text: format!("---\ntitle: Latest{seq}\n---\n저장API{seq}"),
+            })
+            .await
+            .expect("durable save");
+        rev = Some(saved.rev);
+    }
+    assert!(k.documents.committed_since(0).paths.is_none());
+    let simple = k
+        .notes
+        .rename(RenameNote {
+            path: "kept.md".into(),
+            new_path: "moved.md".into(),
+            rewrite_links: false,
+        })
+        .await;
+    fs::set_permissions(&blocked, mode)?;
+    assert_eq!(hits(&k.search, Scope::Notes, "복원API").await, 0);
+    assert_eq!(
+        hits(&k.search, Scope::Notes, &format!("저장API{limit}")).await,
+        1
+    );
+    assert_eq!(
+        k.notes.title("other.md").await.expect("visible"),
+        Some(format!("Latest{limit}"))
+    );
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(2), events.recv()).await?,
+        Some(devbox_core::HubMessage::Event { rev: 1, .. })
+    ));
+    let op = simple.expect("simple move");
+    assert_eq!(
+        k.notes.wait_rename(&op.op_id).await.expect("status").state,
+        RenameState::Done
+    );
+    assert_eq!(
+        fs::read_to_string(k.notes.vault().join("moved.md"))?,
+        "유지API"
+    );
+    assert_eq!(hits(&k.search, Scope::Files, "moved").await, 1);
+    Ok(())
+}

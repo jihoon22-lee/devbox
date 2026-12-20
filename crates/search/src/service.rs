@@ -220,17 +220,18 @@ impl SearchService {
         }
     }
 
-    /// End of a full feed: `paths` are every note; others leave the index. With
-    /// no write failure since this start, the replay marker is cleared.
-    pub async fn retain(&self, paths: Vec<String>) {
-        let complete = self.s.failures.load(Ordering::SeqCst) == 0;
+    /// Drop paths missing from the feed, even when it was partial. Only a
+    /// complete feed without failed writes may clear the replay markers.
+    pub async fn retain(&self, paths: Vec<String>, complete: bool) {
+        let complete = complete && self.s.failures.load(Ordering::SeqCst) == 0;
         let Some(changed) = self.write_ok(self.s.notes.retain(paths, complete)).await else {
             return;
         };
         if changed {
             self.changed();
         }
-        if self.s.failures.load(Ordering::SeqCst) == 0
+        if complete
+            && self.s.failures.load(Ordering::SeqCst) == 0
             && let Some(marker) = &self.s.replay_marker
             && std::fs::remove_file(marker).is_err()
             && marker.exists()

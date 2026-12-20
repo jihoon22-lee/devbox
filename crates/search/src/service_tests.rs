@@ -485,7 +485,7 @@ async fn notes_disabled_blocks_search_notes_and_omits_stale_vault_hits_from_quer
 #[tokio::test]
 async fn replay_survives_exit_between_schema_commit_and_service_start() -> T {
     let mut s = fixture();
-    s.svc.retain(Vec::new()).await;
+    s.svc.retain(Vec::new(), true).await;
     s.index
         .ensure_domain("search", 1, "CREATE TABLE search_old(id INTEGER);")?;
     // Simulate process exit as soon as the new schema transaction commits.
@@ -496,7 +496,7 @@ async fn replay_survives_exit_between_schema_commit_and_service_start() -> T {
     assert!(!s.base.join("search-reindex").exists());
     s.reopen();
     assert!(s.svc.rebuilt(), "no file marker exists after this crash");
-    s.svc.retain(Vec::new()).await;
+    s.svc.retain(Vec::new(), true).await;
     s.reopen();
     assert!(!s.svc.rebuilt(), "a clean empty feed must also finish");
     Ok(())
@@ -507,14 +507,14 @@ async fn replay_requires_every_indexable_path_in_the_final_list() -> T {
     let mut s = fixture();
     let paths = vec!["a.md".into(), "b.md".into(), ".trash/skip.md".into()];
     s.index_note("a.md", "memo", "서버API").await?;
-    s.svc.retain(paths.clone()).await;
+    s.svc.retain(paths.clone(), true).await;
     std::fs::remove_file(s.base.join("search-reindex"))?;
     s.reopen();
     assert!(s.svc.rebuilt(), "the second note has not arrived yet");
     s.index_note("a.md", "memo", "서버API").await?;
     assert_eq!(s.svc.rev(), 0, "keep rows from the interrupted feed");
     s.index_note("b.md", "memo", "서버API").await?;
-    s.svc.retain(paths).await;
+    s.svc.retain(paths, true).await;
     s.reopen();
     assert!(!s.svc.rebuilt());
     assert_eq!(s.notes("서버API", 10).await?.items.len(), 2);
@@ -532,13 +532,13 @@ async fn replay_keeps_database_state_after_failed_batches_or_retain() -> T {
         s.svc.s.fail_writes.store(!fail_retain, SeqCst);
         s.index_note("b.md", "memo", "서버API").await?;
         s.svc.s.fail_writes.store(fail_retain, SeqCst);
-        s.svc.retain(vec!["a.md".into(), "b.md".into()]).await;
+        s.svc.retain(vec!["a.md".into(), "b.md".into()], true).await;
         // Failures keep the file marker, but the database alone must also suffice.
         std::fs::remove_file(s.base.join("search-reindex"))?;
         s.reopen();
         assert!(s.svc.rebuilt(), "failed retain: {fail_retain}");
         s.index_note("b.md", "memo", "서버API").await?;
-        s.svc.retain(vec!["a.md".into(), "b.md".into()]).await;
+        s.svc.retain(vec!["a.md".into(), "b.md".into()], true).await;
         s.reopen();
         assert!(!s.svc.rebuilt());
         assert_eq!(s.notes("서버API", 10).await?.items.len(), 2);
@@ -558,7 +558,7 @@ async fn replay_completion_and_pruning_roll_back_together() -> T {
             )
         })
         .await?;
-    s.svc.retain(Vec::new()).await;
+    s.svc.retain(Vec::new(), true).await;
     assert_eq!(s.notes("서버API", 10).await?.items.len(), 1);
     std::fs::remove_file(s.base.join("search-reindex"))?;
     s.index
@@ -566,9 +566,32 @@ async fn replay_completion_and_pruning_roll_back_together() -> T {
         .await?;
     s.reopen();
     assert!(s.svc.rebuilt());
-    s.svc.retain(Vec::new()).await;
+    s.svc.retain(Vec::new(), true).await;
     s.reopen();
     assert!(!s.svc.rebuilt());
     assert!(s.notes("서버API", 10).await?.items.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn partial_replay_prunes_once_and_only_completion_clears_the_file_marker() -> T {
+    let mut s = fixture();
+    s.index_note("gone.md", "old", "서버API").await?;
+    s.svc.retain(vec!["gone.md".into()], true).await;
+    let marker = s.base.join("search-reindex");
+    std::fs::write(&marker, b"")?;
+    s.reopen();
+    assert!(s.svc.rebuilt());
+    s.svc.retain(Vec::new(), false).await;
+    assert!(s.notes("서버API", 10).await?.items.is_empty());
+    assert_eq!(s.svc.rev(), 1);
+    s.svc.retain(Vec::new(), false).await;
+    assert!(marker.is_file());
+    assert_eq!(s.svc.rev(), 1);
+    s.svc.retain(Vec::new(), true).await;
+    assert!(!marker.exists());
+    assert_eq!(s.svc.rev(), 1);
+    s.reopen();
+    assert!(!s.svc.rebuilt());
     Ok(())
 }

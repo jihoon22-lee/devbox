@@ -37,9 +37,9 @@ impl NoteSink for SearchSink {
         let search = self.0.clone();
         Box::pin(async move { search.remove_notes(paths).await })
     }
-    fn retain(&self, paths: Vec<String>) -> BoxFuture<()> {
+    fn retain(&self, paths: Vec<String>, complete: bool) -> BoxFuture<()> {
         let search = self.0.clone();
-        Box::pin(async move { search.retain(paths).await })
+        Box::pin(async move { search.retain(paths, complete).await })
     }
 }
 
@@ -299,3 +299,6 @@ pub(super) fn build(
         search,
     })
 }
+
+#[cfg(test)]
+mod replay_tests;
