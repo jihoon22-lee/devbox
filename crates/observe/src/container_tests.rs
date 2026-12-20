@@ -311,9 +311,10 @@ async fn container_reaps_closed_pipes_before_an_uncredited_batch_can_finish() {
             .expect("open stream");
         // Let the child close both pipes while its first row still lacks credit.
         until(|| temp.path().join("closed").exists()).await;
+        let pid = running_child(temp.path()).await;
         open.credit.add(first.len() as u32 + 1);
         until(|| open.data().len() > first.len()).await;
-        until(|| !alive(temp.path())).await;
+        until(|| !alive(pid)).await;
         assert!(!open.finished());
         assert_eq!(open.data(), [first, vec![b'{']].concat());
         if cancel {
@@ -352,7 +353,13 @@ async fn container_reaps_natural_exit_while_first_row_waits_for_credit() {
         )
         .await
         .expect("open stream");
-    until(|| temp.path().join("toggle").exists() && !alive(temp.path())).await;
+    // Natural exit can precede the first poll. Keep the first published PID.
+    let mut pid = None;
+    until(|| {
+        pid = pid.or_else(|| child_pid(temp.path()));
+        temp.path().join("toggle").exists() && pid.is_some_and(|pid| !alive(pid))
+    })
+    .await;
     assert!(open.data().is_empty());
     assert!(!open.finished());
     open.credit.add(4096);
