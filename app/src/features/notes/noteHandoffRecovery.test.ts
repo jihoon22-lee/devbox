@@ -78,18 +78,72 @@ test("a failed display check preserves the last readable copy and its existing l
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function existingWindow() {
+async function windowSetup(reuse = true) {
   vi.spyOn(window, "open").mockReturnValue(window);
   vi.spyOn(window, "focus").mockImplementation(() => {});
-  await (await import("../terminal/popout")).openPopout("note", key.path);
+  if (reuse) await (await import("../terminal/popout")).openPopout("note", key.path);
   const { openNotePopout } = await import("./openNoteWindow");
   const selection = (await import("./selection")).useNoteSelection;
   selection.getState().select(key.path);
   return { open: () => openNotePopout(key.path), selection };
 }
 
+for (const destination of ["new", "existing"]) {
+  test.each(["again", "back", "other", "unchanged"])(
+    destination + " window respects the selection after the final read (%s)",
+    async (action) => {
+      const reuse = destination === "existing";
+      const { open, selection } = await windowSetup(reuse);
+      const source = (await import("../documents/store")).useDocuments;
+      const { id, text } = main.find(key)!;
+      if (action === "again" || action === "unchanged") {
+        main.save(key);
+        await main.settled();
+      }
+      let finish!: () => void;
+      const read = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const call = wire.docs.call.bind(wire.docs);
+      vi.spyOn(wire.docs, "call").mockImplementation(async (method, params) => {
+        const result = await call(method, params);
+        if (method === "documents.read") await read;
+        return result;
+      });
+      vi.mocked(window.focus).mockImplementationOnce(() => wire.docs.resync());
+      const sending = open();
+      // Let creation or the peer's acceptance finish. Only the unchanged read is pending.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(wire.docs.count("documents.read")).toBe(1);
+      expect(wire.docs.count("documents.release")).toBe(1);
+      expect(peer().find(key)?.state).toBe(reuse ? "Clean" : "ReadOnly");
+      expect(source.getState().closingDocs[id]).toBe(true);
+      const keep = action === "again" || action === "back";
+      if (action === "back" || action === "other") selection.getState().select("b.md");
+      if (keep) selection.getState().select(key.path);
+      finish();
+      await sending;
+      await main.settled();
+      expect(source.getState().closingDocs).toEqual({});
+      expect(wire.docs.count("documents.take")).toBe(0);
+      expect(wire.docs.count("documents.save")).toBe(1);
+      expect(wire.docs.files.get(keyId(key))?.text).toBe(text);
+      if (keep) {
+        expect(selection.getState().path).toBe(key.path);
+        expect(main.find(key)).toMatchObject({ id, text, state: reuse ? "ReadOnly" : "Clean" });
+      } else {
+        expect(selection.getState().path).toBe(action === "other" ? "b.md" : undefined);
+        expect(main.find(key)).toBeUndefined();
+      }
+      expect(wire.docs.count("documents.claim")).toBe(Number(reuse) + Number(keep));
+      const owners = reuse ? [label] : keep ? ["main"] : [];
+      expect([...wire.docs.leases.values()].map((lease) => lease.window)).toEqual(owners);
+    },
+  );
+}
+
 test("a display retry with both editors read-only preserves the tab and the third owner's lease", async () => {
-  const { open, selection } = await existingWindow();
+  const { open, selection } = await windowSetup();
   main.save(key);
   await main.settled();
   const leaseId = main.find(key)!.leaseId!;
@@ -109,7 +163,7 @@ test("a display retry with both editors read-only preserves the tab and the thir
 test.each(["repeat", "timeout", "early return", "read", "move", "manual", "replace", "peer"])(
   "a display retry cannot consume an earlier recovery (%s)",
   async (stage) => {
-    const { open, selection } = await existingWindow();
+    const { open, selection } = await windowSetup();
     const original = main.find(key)!;
     const early = stage === "early return";
     const missing = early || stage === "timeout";

@@ -98,6 +98,7 @@ export interface DocumentsStore {
       returned: (expires: number) => Promise<void>,
       first: Promise<boolean>,
     ) => Promise<boolean>,
+    canCloseAfterHandoff?: () => boolean,
   ): Promise<boolean>;
   /** Only the visible note in a reused window can accept a transfer, without taking a lease. */
   acceptNoteHandoff(
@@ -234,7 +235,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
         if (runner === own && get().closingDocs[id] === true) set({ closingDocs: unlocked(id) });
       }
     },
-    async closeSafely(key, choice, shown, handoff) {
+    async closeSafely(key, choice, shown, handoff, canCloseAfterHandoff) {
       const initial = get().find(key);
       if (shown && !sameTarget(shown, initial)) return false;
       if (!initial) return true;
@@ -337,6 +338,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
             // A readable-again file or reconnect can start another claim during native creation.
             if (runner === own) await settle();
           }
+          if (canCloseAfterHandoff && !canCloseAfterHandoff()) return false;
         }
         if (!unchanged()) return false;
         const { [id]: _closed, ...rest } = get().docs;

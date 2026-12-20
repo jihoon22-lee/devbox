@@ -43,7 +43,10 @@ export async function openNotePopout(path: string): Promise<void> {
       return warn("편집권을 가져와 변경 내용을 저장한 뒤 새 창으로 여세요");
 
     const selection = useNoteSelection.getState();
-    const reselected = () => useNoteSelection.getState() !== selection && useNoteSelection.getState().path === path;
+    const canClose = () => {
+      const latest = useNoteSelection.getState();
+      return latest === selection || latest.path !== path;
+    };
     const transferring = !!doc?.leaseId && doc.state !== "ReadOnly";
     const needsEditor = doc?.state === "ReadOnly" && doc.readOnly?.reason === "leased_elsewhere";
     if (needsEditor && checking.has(doc.id)) return warn("편집권을 다시 확인하고 있습니다");
@@ -60,7 +63,7 @@ export async function openNotePopout(path: string): Promise<void> {
       returned?: (expires: number) => Promise<void>,
       first?: Promise<boolean>,
     ) => {
-      const current = () => active() && !reselected();
+      const current = () => active() && canClose();
       const labels = previous && (await previous);
       if (labels === null || !current()) return false;
       const destination = await openPopout("note", path);
@@ -85,7 +88,7 @@ export async function openNotePopout(path: string): Promise<void> {
       // read-only but still leased. A display check must not release that lease.
       const operation =
         doc && (transferring || !doc.leaseId)
-          ? docs.closeSafely(key, "save", doc, open)
+          ? docs.closeSafely(key, "save", doc, open, canClose)
           : open(() => !useDocuments.getState().windowClosing && docs.find(key) === doc);
       const opened = await (needsEditor ? trackCheck(doc.id, operation) : operation);
       if (!opened && needsEditor) return warn("분리 창의 편집권을 확인하지 못해 원래 탭을 유지했습니다");
