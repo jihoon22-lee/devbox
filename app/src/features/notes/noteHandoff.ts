@@ -7,9 +7,15 @@ import { noteKey } from "./notePaths";
 
 const requestEvent = "devbox://note-handoff";
 const replyEvent = (id: string) => `${requestEvent}/${id}`;
-const leaseLifetime = 60_000;
-type Request = { id: string; label: string; expires: number };
-type Reply = { id: string; label: string; status: "checking" | "accepted" | "declined" };
+// Leases::dead expires strictly after 60 seconds, including after a late renew.
+const lifetime = 60_000;
+const afterLease = lifetime + 1_000;
+type Request = { id: string; label: string; expires: number; displayOnly?: true };
+type Reply = {
+  id: string;
+  label: string;
+  status: "shown" | "checking" | "renewing" | "renewed" | "accepted" | "declined" | "unconfirmed";
+};
 
 function isRequest(value: unknown): value is Request {
   const input = value as Partial<Request> | null;
@@ -17,6 +23,7 @@ function isRequest(value: unknown): value is Request {
     typeof input?.id === "string" &&
     /^[0-9a-f-]{36}$/.test(input.id) &&
     typeof input.label === "string" &&
+    (input.displayOnly === undefined || input.displayOnly === true) &&
     typeof input.expires === "number" &&
     input.expires > Date.now() &&
     input.expires <= Date.now() + timeout
@@ -27,12 +34,19 @@ function isRequest(value: unknown): value is Request {
 export function requestNoteHandoff(
   { label, browser }: NoteDestination,
   current: () => boolean,
-  returned?: (expires: number) => Promise<void>,
+  recovery?: "display" | ((expires: number) => Promise<void>),
+  first?: Promise<boolean>,
 ) {
   const message: Request = { id: crypto.randomUUID(), label, expires: Date.now() + timeout };
+  if (recovery === "display") message.displayOnly = true;
+  const returned = typeof recovery === "function" ? recovery : undefined;
   return new Promise<boolean>((resolve) => {
     let off: (() => void) | undefined;
     let checking = false;
+    let firstRefusal: number | undefined;
+    let renewing = false;
+    let renewed: number | undefined;
+    let uncertain = false;
     let expired = false;
     let done = false;
     const stop = () => {
@@ -45,31 +59,69 @@ export function requestNoteHandoff(
       stop();
       resolve(false);
     };
+    const recheck = () => void returned?.(Date.now() + timeout).catch(() => {});
+    const awaitFinal = () => {
+      if (firstRefusal === undefined) return;
+      // The lease existed by the first refused reclaim, even when neither RPC
+      // had replied at timeout. Its sole verification can add at most one TTL.
+      const latest = firstRefusal + lifetime + afterLease;
+      let deadline = firstRefusal + afterLease;
+      if (renewed !== undefined) deadline = Math.min(latest, renewed + afterLease);
+      else if (renewing) deadline = latest;
+      clearTimeout(timer);
+      timer = setTimeout(
+        () => {
+          stop();
+          recheck();
+        },
+        Math.max(0, deadline - Date.now()),
+      );
+    };
+    const reclaim = async () => {
+      expired = true;
+      resolve(false);
+      const blocked = checking && returned && (await first);
+      if (done) return;
+      if (!blocked) return stop();
+      firstRefusal = Date.now();
+      awaitFinal();
+    };
     const answer = (value: unknown) => {
       const reply = value as Partial<Reply> | null;
-      if (done || reply?.id !== message.id || reply.label !== label) return;
+      if (done || uncertain || reply?.id !== message.id || reply.label !== label) return;
+      if (message.displayOnly) {
+        if (reply.status !== "shown" && reply.status !== "declined") return;
+        stop();
+        return resolve(reply.status === "shown" && Date.now() < message.expires && current());
+      }
       if (reply.status === "checking") {
         checking = true;
+        return;
+      }
+      if (checking && reply.status === "renewing" && !renewing && renewed === undefined) {
+        renewing = true;
+        return awaitFinal();
+      }
+      if (checking && reply.status === "renewed" && renewed === undefined) {
+        renewed = Date.now();
+        return awaitFinal();
+      }
+      if (checking && reply.status === "unconfirmed") {
+        uncertain = true;
+        off?.();
+        off = undefined;
+        if (!expired) {
+          clearTimeout(timer);
+          void reclaim();
+        }
         return;
       }
       if (reply.status !== "declined" && !(checking && reply.status === "accepted")) return;
       stop();
       if (!expired) resolve(reply.status === "accepted" && current());
-      else if (reply.status === "declined") void returned?.(message.expires + leaseLifetime).catch(() => {});
+      else if (reply.status === "declined") void first?.then((blocked) => blocked && recheck());
     };
-    let timer = setTimeout(() => {
-      // Release the sender immediately. A receiver already checking the lease
-      // may later return it. Keep only that request's single reply for one TTL.
-      expired = true;
-      resolve(false);
-      if (checking && returned) {
-        timer = setTimeout(() => {
-          // The receiver can disappear after releasing, before sending its final reply.
-          stop();
-          void returned(Date.now() + timeout).catch(() => {});
-        }, leaseLifetime);
-      } else stop();
-    }, timeout);
+    let timer = setTimeout(reclaim, timeout);
     if (browser) {
       try {
         const gateway = (where: Location) => new URLSearchParams(where.search).get("gateway");
@@ -106,15 +158,28 @@ export function listenNoteHandoff(path: string) {
   let disposed = false;
   let stop: (() => void) | undefined;
   async function respond(message: Request, send: (reply: Reply) => void | Promise<void>) {
-    const reply = (status: Reply["status"]) => send({ id: message.id, label, status });
+    const reply = async (status: Reply["status"]) => send({ id: message.id, label, status });
     const expected = native ? await nativePopoutLabel("note", path) : popoutLabel("note", path);
     const route = location.pathname;
     const current = () =>
       !disposed && message.label === label && expected === label && location.pathname === route && windowId() === label;
     if (!current() || decodeURIComponent(route) !== `/popout/note/${path}`) return reply("declined");
+    const key = noteKey(path);
+    if (message.displayOnly) {
+      const docs = useDocuments.getState();
+      const doc = docs.find(key);
+      const shown =
+        doc?.policy.kind === "note" && doc.state !== "Loading" && !docs.windowClosing && !docs.closingDocs[doc.id];
+      return reply(shown ? "shown" : "declined");
+    }
     await reply("checking");
-    const accepted = await useDocuments.getState().acceptNoteHandoff(noteKey(path), current, message.expires);
-    return reply(accepted ? "accepted" : "declined");
+    let uncertain = false;
+    const accepted = await useDocuments.getState().acceptNoteHandoff(key, current, message.expires, (status) => {
+      if (status === "renewing") return reply(status);
+      if (status === "unconfirmed") uncertain = true;
+      else void reply(status).catch(() => {});
+    });
+    return reply(accepted ? "accepted" : uncertain ? "unconfirmed" : "declined");
   }
   if (native) {
     void listen<unknown>(

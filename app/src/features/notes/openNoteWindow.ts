@@ -34,24 +34,38 @@ export async function openNotePopout(path: string): Promise<void> {
     // Native creation reports the same label for a new window and a reused one.
     // Snapshot existing windows in parallel with save/release. A new window claims on mount.
     const previous =
-      transferring && "__TAURI_INTERNALS__" in window
+      "__TAURI_INTERNALS__" in window
         ? getAllWindows()
             .then((windows) => new Set(windows.map((w) => w.label)))
             .catch(() => null)
         : undefined;
-    const open = async (active: () => boolean = () => true, returned?: (expires: number) => Promise<void>) => {
+    const open = async (
+      active: () => boolean,
+      returned?: (expires: number) => Promise<void>,
+      first?: Promise<boolean>,
+    ) => {
       const current = () => active() && !reselected();
       const labels = previous && (await previous);
       if (labels === null || !current()) return false;
       const destination = await openPopout("note", path);
       if (!current()) return false;
-      if (transferring && destination && (destination.browser || labels?.has(destination.label)))
-        return requestNoteHandoff(destination, current, returned);
+      if (destination && (destination.browser || labels?.has(destination.label)))
+        return requestNoteHandoff(destination, current, transferring ? returned : "display", first);
       return true;
     };
     try {
-      const opened = doc ? await docs.closeSafely(key, "save", doc, open) : await open();
-      if (!opened) return warn("저장 상태와 편집권을 확인한 뒤 다시 시도해 주세요");
+      // An unreadable external replacement can leave the last readable copy
+      // read-only but still leased. A display check must not release that lease.
+      const opened =
+        doc && (transferring || !doc.leaseId)
+          ? await docs.closeSafely(key, "save", doc, open)
+          : await open(() => !useDocuments.getState().windowClosing && docs.find(key) === doc);
+      if (!opened)
+        return warn(
+          transferring
+            ? "저장 상태와 편집권을 확인한 뒤 다시 시도해 주세요"
+            : "분리 창에서 이 노트가 열려 있는지 확인해 주세요",
+        );
       if (selection.path === path && useNoteSelection.getState() === selection && !docs.find(key))
         selection.select(undefined);
       return true;

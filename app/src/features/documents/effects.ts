@@ -8,6 +8,7 @@ import type { DocumentsClient } from "./store";
 
 /** A late handoff can overlap the sender's own recovery claim. */
 export const noteHandoffTimeout = 3000;
+export type NoteHandoffProgress = (status: "renewing" | "renewed" | "unconfirmed") => void | Promise<void>;
 
 export interface Timers {
   set(run: () => void, ms: number): unknown;
@@ -80,6 +81,7 @@ export function createEffectRunner(deps: EffectDeps) {
   type Refresh = { ready: Promise<void>; finish(): void; rev?: DiskRev | null };
   type Handoff = {
     expires: number;
+    progress?: NoteHandoffProgress;
     current(): boolean;
     canRelease(key: DocKey): boolean;
     movedTo?: DocKey;
@@ -136,14 +138,27 @@ export function createEffectRunner(deps: EffectDeps) {
         // once, then recheck the latest disk and journal before enabling edits.
         const now = Date.now();
         if (now < verifyBy || renewed) break;
+        // A renewal can take effect on the daemon well before its reply arrives.
+        try {
+          await handoff.progress?.("renewing");
+        } catch {
+          // Do not extend a lease beyond the sender's last known deadline.
+          break;
+        }
+        if (!active() || !handoff.current()) break;
         renewed = await stillLeased(claimed.leaseId);
         if (!renewed) {
           verifyBy = 0;
           break;
         }
+        handoff.progress?.("renewed");
         verifyBy = now + noteHandoffTimeout;
       }
-      if (!current()) return;
+      if (!current()) {
+        // The transport can disconnect before the daemon cancels its owner token.
+        if (claimed.leaseId && !revoked()) handoff?.progress?.("unconfirmed");
+        return;
+      }
       // A handoff is not permission to resolve a draft or follow a move. Return a
       // provisional lease if the target changed while the claim or device read ran.
       if (handoff) {
@@ -160,8 +175,13 @@ export function createEffectRunner(deps: EffectDeps) {
           claimed.journal ||
           offline !== null
         ) {
-          if (handoff.canRelease(handoff.movedTo ?? e.key))
-            await client.call("documents.release", { leaseId: claimed.leaseId });
+          if (handoff.canRelease(handoff.movedTo ?? e.key)) {
+            try {
+              await client.call("documents.release", { leaseId: claimed.leaseId });
+            } catch {
+              handoff.progress?.("unconfirmed");
+            }
+          }
           return;
         }
       }
@@ -169,6 +189,7 @@ export function createEffectRunner(deps: EffectDeps) {
       if (revoked()) return claim(id, { ...e, take: false });
       dispatch(id, { type: "claimed", claimed, offline });
     } catch (error) {
+      if (handoff && !current()) handoff.progress?.("unconfirmed");
       if (current() && !handoff) dispatch(id, { type: "claimFailed", code: codeOf(error) });
     } finally {
       if (current()) claims.delete(id);

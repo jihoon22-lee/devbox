@@ -7,6 +7,7 @@ import {
   createEffectRunner,
   type EffectRunner,
   movedKey,
+  type NoteHandoffProgress,
   type SavedDocument,
   type Timers,
 } from "./effects";
@@ -92,10 +93,19 @@ export interface DocumentsStore {
     key: DocKey,
     choice?: CloseChoice,
     shown?: Doc,
-    handoff?: (active: () => boolean, returned: (expires: number) => Promise<void>) => Promise<boolean>,
+    handoff?: (
+      active: () => boolean,
+      returned: (expires: number) => Promise<void>,
+      first: Promise<boolean>,
+    ) => Promise<boolean>,
   ): Promise<boolean>;
   /** Only the visible note in a reused window can accept a transfer, without taking a lease. */
-  acceptNoteHandoff(key: DocKey, visible: () => boolean, expires?: number): Promise<boolean>;
+  acceptNoteHandoff(
+    key: DocKey,
+    visible: () => boolean,
+    expires?: number,
+    progress?: NoteHandoffProgress,
+  ): Promise<boolean>;
   abortWindowClose(owner?: symbol): void;
   /** Freeze edits and await actual saves, including older in-flight writes. False keeps buffers visible. */
   prepareWindowClose(choose?: ClosePrompt, owner?: symbol): Promise<boolean>;
@@ -188,7 +198,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
     abortWindowClose(owner) {
       if (closeRequest && closeRequest.owner === owner) closeRequest.controller.abort();
     },
-    async acceptNoteHandoff(key, visible, expires = Infinity) {
+    async acceptNoteHandoff(key, visible, expires = Infinity, progress) {
       const first = get().find(key);
       const own = runner;
       const connection = own?.connectionId;
@@ -208,6 +218,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
       try {
         await own.claimForHandoff(doc, {
           expires,
+          progress,
           current: () => {
             const latest = get().docs[id];
             return current() && latest?.key === doc.key && canAcceptNote(latest);
@@ -254,6 +265,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
           : undefined;
       let releaseRequest: { leaseId: string } | undefined;
       let released: string | undefined;
+      let firstClaim: ((blocked: boolean) => void) | undefined;
       set({ closingDocs: { ...get().closingDocs, [id]: true } });
       // Handoff always saves. The save consumes its debounce, but a move before
       // that point must leave the original autosave and journal timers intact.
@@ -307,22 +319,20 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
           await settle();
           if (!unchanged()) return false;
           try {
-            // After a timeout, the first ordinary reclaim can still be waiting
-            // for (or have seen) the receiver's provisional lease.
+            // The receiver can return its lease while our first claim is still in flight.
             const returned = async (expires: number) => {
               await settle();
               const sameSource = () => {
                 const latest = get().docs[id];
-                return (
-                  active() &&
-                  latest?.key === current.key &&
-                  latest.editSeq === current.editSeq &&
-                  latest.journalOrigin === current.journalOrigin
-                );
+                if (!active() || latest?.key !== current.key) return false;
+                return latest.editSeq === current.editSeq && latest.journalOrigin === current.journalOrigin;
               };
               if (sameSource()) await get().acceptNoteHandoff(key, sameSource, expires);
             };
-            if (!(await handoff(unchanged, returned))) return false;
+            const first = new Promise<boolean>((resolve) => {
+              firstClaim = resolve;
+            });
+            if (!(await handoff(unchanged, returned, first))) return false;
           } finally {
             // A readable-again file or reconnect can start another claim during native creation.
             if (runner === own) await settle();
@@ -351,6 +361,8 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
             set({ closingDocs: unlocked(id) });
           }
         }
+        // Start the fallback clock only after this document's ordinary claim returned.
+        if (firstClaim) void settle().then(() => firstClaim?.(active() && get().docs[id]?.state === "ReadOnly"));
       }
     },
     cancelWindowClose(owner) {

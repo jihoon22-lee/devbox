@@ -181,9 +181,17 @@ for (const platform of ["browser", "native"] as const) {
     if (platform === "browser") expect(window.open).toHaveBeenCalledOnce();
   });
 
-  test(platform + " leaves the visible backlink and the hidden note alone", async () => {
+  test.each(["transfer", "view", "dirty", "tree"])(platform + " keeps a visible backlink (%s)", async (stage) => {
     await firstWindow(platform);
-    await bringBack();
+    const selection = (await import("./selection")).useNoteSelection;
+    const toasts = (await import("../../ui")).useToasts;
+    selection.getState().select(key.path);
+    if (stage === "transfer") await bringBack();
+    else if (stage !== "tree") {
+      main.open(key, { kind: "note" });
+      await main.settled();
+      expect(main.find(key)?.state).toBe("ReadOnly");
+    }
     wire.handlers["notes.backlinks"] = () => ({
       rev: "1",
       items: [{ title: "다음 노트", src: other.path, line: 1, fromUtf16: 0 }],
@@ -191,13 +199,25 @@ for (const platform of ["browser", "native"] as const) {
     fireEvent.click(screen.getByRole("button", { name: "백링크" }));
     fireEvent.click(await screen.findByRole("button", { name: /다음 노트/ }));
     await waitFor(() => expect(editor()).toHaveTextContent("next"));
+    if (stage === "dirty")
+      act(() => EditorView.findFromDOM(editor())!.dispatch({ changes: { from: 0, insert: "unsaved " } }));
     const prev = peer().find(other);
+    const original = main.find(key);
+    const calls = wire.docs.calls.length;
     await send();
-    expect(main.find(key)?.state).toBe("Clean");
-    expect(peer().find(key)?.state).toBe("ReadOnly");
+    if (stage === "transfer") {
+      expect(main.find(key)?.state).toBe("Clean");
+      expect(peer().find(key)?.state).toBe("ReadOnly");
+    } else {
+      expect(main.find(key)).toBe(original);
+      expect(peer().find(key)?.state).toBe("Clean");
+      expect(wire.docs.calls.slice(calls)).toEqual([]);
+      expect(toasts.getState().items.at(-1)?.tone).toBe("warn");
+    }
+    expect(selection.getState().path).toBe(key.path);
     expect(peer().find(other)).toBe(prev);
-    expect(editor()).toHaveTextContent("next");
-    expect(wire.docs.count("documents.take")).toBe(1);
+    expect(editor()).toHaveTextContent(stage === "dirty" ? "unsaved next" : "next");
+    expect(wire.docs.count("documents.take")).toBe(stage === "transfer" ? 1 : 0);
   });
 
   test(platform + " does not replace an unsaved buffer after the main editor takes the lease", async () => {
@@ -213,17 +233,25 @@ for (const platform of ["browser", "native"] as const) {
 }
 
 test.each(["browser", "native"] as const)("normal %s refocus never asks for another claim", async (platform) => {
-  await firstWindow(platform);
+  const label = await firstWindow(platform);
   main.open(key, { kind: "note" });
   await main.settled();
   expect(main.find(key)?.state).toBe("ReadOnly");
-  const before = wire.docs.count("documents.claim");
+  const before = wire.docs.calls.length;
   const original = peer().find(key);
   await send();
   expect(main.find(key)).toBeUndefined();
   expect(peer().find(key)).toBe(original);
-  expect(native.emitTo).not.toHaveBeenCalled();
-  expect(wire.docs.count("documents.claim")).toBe(before);
+  if (platform === "native") {
+    expect(native.emitTo).toHaveBeenCalledTimes(2);
+    expect(native.emitTo.mock.calls[0]?.[2]).toEqual({
+      id: expect.any(String),
+      label,
+      expires: expect.any(Number),
+      displayOnly: true,
+    });
+  } else expect(native.emitTo).not.toHaveBeenCalled();
+  expect(wire.docs.calls.slice(before)).toEqual([]);
   expect(wire.docs.count("documents.take")).toBe(0);
 });
 
@@ -527,9 +555,21 @@ test.each(["released", "retained"])("a missing final native reply checks a %s le
     await sending;
     await main.settled();
     expect(main.find(key)?.state).toBe("ReadOnly");
-    native.emitTo.mockImplementationOnce(async () => {});
-    gate.resume();
-    await peer().settled();
+    const deliver = native.emitTo.getMockImplementation()!;
+    const dropped: string[] = [];
+    await native.emitTo.withImplementation(
+      async (target, event, payload) => {
+        const { status } = payload as { status: string };
+        if (status === "accepted" || status === "declined") dropped.push(status);
+        else await deliver(target, event, payload);
+      },
+      async () => {
+        gate.resume();
+        await peer().settled();
+        await vi.advanceTimersByTimeAsync(0);
+      },
+    );
+    expect(dropped).toEqual([state === "released" ? "declined" : "accepted"]);
     await vi.advanceTimersByTimeAsync(180_000);
     await main.settled();
   });
