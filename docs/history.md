@@ -45,6 +45,7 @@ S8-2가 [PROGRESS](superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md)를 200줄
 - 1.0.5 안정화 06~07 PR 결과와 08 설치본 시험까지의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/5372474369c19010ab246b619561145f6d3c3c29/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (`53724743`).
 - 1.0.5 안정화 08 PR 결과와 09 설치본 시험까지의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/a7b224eddcacc4d400fecb704fa6a6de4d93804e/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (`a7b224ed`).
 - 1.0.5 안정화 09 PR 결과와 최종 코드 후보 검증까지의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/8012969522e712793b0de0ce5ba837d1b5c341b9/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (`80129695`).
+- 1.0.5 안정화 10 PR 결과와 버전·고지 변경, 로컬 전체 검사까지의 [진행 원장 전문](https://github.com/jihoon22-lee/devbox/blob/34ec44e9ce140a83f637061a2f0ede4a5745ee25/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) (`34ec44e9`, [#750](https://github.com/jihoon22-lee/devbox/pull/750), 2026-12-21).
 
 ## v0.9 기록
 
