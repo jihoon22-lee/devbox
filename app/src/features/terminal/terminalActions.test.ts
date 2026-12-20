@@ -17,6 +17,7 @@ function install(extendedKeys: () => boolean, preview = false) {
   attachTerminalActions(term as unknown as Terminal, {
     isDisposed: () => false,
     preview,
+    pasteTarget: () => undefined,
     extendedKeys,
     warn: vi.fn(),
     fitView: vi.fn(),

@@ -7,10 +7,12 @@ import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
 import { useRpc } from "../../rpc/RpcProvider";
 import { openExternal } from "../../shell/external";
+import { pageVisible } from "../../shell/visibility";
 import { Button, useToasts } from "../../ui";
 import { storedFontSize, usePreferences } from "../settings/preferences";
 import { sendToTransforms } from "../tools/transforms/handoff";
 import { SelectionMenu } from "../tools/transforms/SelectionMenu";
+import { guardIme } from "./ime";
 import { preserveInitialHistory } from "./initial-history";
 import { type LinkState, TerminalLink } from "./link";
 import { TerminalSearch } from "./TerminalSearch";
@@ -45,7 +47,7 @@ export function TerminalView({
   const client = useRpc();
   const registerOsc7 = useOsc7(client, id, onCwd);
   const host = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<LinkState>("connecting");
+  const [state, setState] = useState<LinkState | "recovering">("connecting");
   const [searching, setSearching] = useState(false);
   const searchRef = useRef<SearchAddon | undefined>(undefined);
   const termRef = useRef<Terminal | undefined>(undefined);
@@ -92,6 +94,7 @@ export function TerminalView({
     const fitView = () => {
       if (!disposed && opened && !preview) fit.fit();
     };
+    let ime: ReturnType<typeof guardIme>;
     const link = new TerminalLink(client, {
       id,
       readOnly: preview,
@@ -107,15 +110,23 @@ export function TerminalView({
         },
         resize: (cols, rows) => term.resize(cols, rows),
       },
-      onState: (next) => {
-        if (!disposed) setState(next);
+      onState: (next, recovering) => {
+        ime?.attached(next === "live");
+        if (!disposed) setState(recovering ? "recovering" : next);
       },
-      onInputDropped: () => warn("연결이 끊겨 입력을 보내지 못했습니다"),
+      onInputDropped: (reason) =>
+        warn(
+          reason === "composition"
+            ? "조합 중인 글자를 보내지 못했습니다. 입력 내용을 다시 확인해 주세요"
+            : "연결이 끊겨 입력을 보내지 못했습니다",
+        ),
     });
     const subscriptions = [
       initialHistory,
       term.onData((data) => {
-        if (!disposed && !preview) link.input(data);
+        if (disposed || preview) return;
+        if (ime) ime.input(data);
+        else link.input(data);
       }),
       term.onBinary((data) => {
         if (!disposed && !preview) link.input(Uint8Array.from(data, (char) => char.charCodeAt(0)));
@@ -131,9 +142,27 @@ export function TerminalView({
       }),
       registerOsc7(term.parser),
     ];
-    attachTerminalActions(term, {
+    const pasteTarget = () =>
+      !disposed &&
+      !preview &&
+      opened &&
+      pageVisible() &&
+      document.hasFocus() &&
+      term.textarea === document.activeElement
+        ? link.inputTarget
+        : undefined;
+    // xterm consumes native paste synchronously. Block it before it reads clipboardData.
+    const guardPaste = (event: ClipboardEvent) => {
+      if (pasteTarget()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!preview) warn("터미널에 붙여넣을 수 없습니다");
+    };
+    el.addEventListener("paste", guardPaste, true);
+    const warnPendingPaste = attachTerminalActions(term, {
       isDisposed: () => disposed,
       preview,
+      pasteTarget,
       extendedKeys: () => link.extendedKeys,
       warn,
       fitView,
@@ -156,11 +185,14 @@ export function TerminalView({
     let fontTimer: ReturnType<typeof setTimeout> | undefined;
     const cleanup = () => {
       if (disposed) return;
+      warnPendingPaste();
       disposed = true;
       if (fontTimer !== undefined) clearTimeout(fontTimer);
       window.removeEventListener("devbox-terminal-font", updateFont);
+      el.removeEventListener("paste", guardPaste, true);
       resize.disconnect();
       theme.disconnect();
+      ime?.dispose();
       link.dispose();
       for (const subscription of subscriptions) subscription.dispose();
       termRef.current = undefined;
@@ -182,6 +214,7 @@ export function TerminalView({
         if (disposed) return;
         if (fontTimer !== undefined) clearTimeout(fontTimer);
         term.open(el);
+        if (!preview) ime = guardIme(term, el, link);
         opened = true;
         openedRef.current = true;
         if (new URLSearchParams(location.search).get("renderer") !== "dom") {
@@ -261,7 +294,8 @@ export function TerminalView({
       {state !== "live" && (
         <div className={s.overlay} role="status">
           {state === "connecting" && "연결 중"}
-          {state === "lost" && "다시 연결 중 · 입력 전송 안 됨"}
+          {state === "recovering" && "다시 연결 중 · 입력 전송 안 됨"}
+          {state === "lost" && "연결 끊김 · 입력 전송 안 됨"}
           {state === "ended" && (
             <>
               세션이 끝났습니다
