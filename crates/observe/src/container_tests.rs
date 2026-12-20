@@ -288,14 +288,20 @@ async fn container_reaps_closed_pipes_before_an_uncredited_batch_can_finish() {
         let service = ObserveService::new(docker(temp.path()));
         let open = Open::new(0);
         let target = source("closed");
-        let mut first = serde_json::to_vec(&LogLine {
-            src: target.source.clone(),
-            ts: "2026-01-01T00:00:01Z".into(),
-            stream: LogStream::Stdout,
-            text: "a".into(),
-        })
-        .expect("encode");
-        first.push(b'\n');
+        let row = |second: u8, text: &str| {
+            let mut bytes = serde_json::to_vec(&LogLine {
+                src: target.source.clone(),
+                ts: format!("2026-01-01T00:00:0{second}Z"),
+                stream: LogStream::Stdout,
+                text: text.into(),
+            })
+            .expect("encode");
+            bytes.push(b'\n');
+            bytes
+        };
+        let first_two = [row(1, "a"), row(2, "b")].concat();
+        let partial_len = first_two.len() + 1;
+        let expected = [first_two, row(3, "c")].concat();
         service
             .open(
                 open.ctx(),
@@ -312,16 +318,19 @@ async fn container_reaps_closed_pipes_before_an_uncredited_batch_can_finish() {
         // Let the child close both pipes while its first row still lacks credit.
         until(|| temp.path().join("closed").exists()).await;
         let pid = running_child(temp.path()).await;
-        open.credit.add(first.len() as u32 + 1);
-        until(|| open.data().len() > first.len()).await;
+        // Row two may flush on its own at the batch deadline. Let it finish
+        // so the reader can observe EOF, then stall one byte into row three.
+        open.credit.add(partial_len as u32);
+        until(|| open.data().len() >= partial_len).await;
         until(|| !alive(pid)).await;
         assert!(!open.finished());
-        assert_eq!(open.data(), [first, vec![b'{']].concat());
+        assert_eq!(open.data(), expected[..partial_len]);
         if cancel {
             open.closed.cancel();
         } else {
             open.credit.add(4096);
             until(|| open.finished()).await;
+            assert_eq!(open.data(), expected);
             let rows: Vec<_> = open
                 .data()
                 .split(|&b| b == b'\n')
