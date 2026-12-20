@@ -30,34 +30,34 @@ async function mount() {
   );
   await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
   let revision = 1;
-  async function snapshot(atMs?: number, title = "작업 a", seq?: number) {
+  async function snapshot(atMs?: number, title = "작업 a", seq?: number, state: "waiting" | "idle" = "waiting") {
     const rev = String(++revision);
     const item =
       atMs === undefined
         ? task("a")
         : {
-            ...task("a", "waiting"),
+            ...task("a", state),
             title,
-            attention: { kind: "input", atMs, message, seq },
+            attention: { kind: state === "waiting" ? "input" : "idle", atMs, message, seq },
           };
     await act(async () => wire.reply("agents.list", { rev, items: [item] }));
     await screen.findByText(rev);
   }
-  async function reconnect(atMs: number) {
+  async function reconnect(atMs: number, seq?: number, state?: "waiting" | "idle") {
     const requests = wire.requests("agents.list").length;
     await act(async () => wire.close());
     await act(async () => wire.connect());
     await waitFor(() => expect(wire.requests("agents.list").length).toBeGreaterThan(requests));
-    await snapshot(atMs);
+    await snapshot(atMs, "작업 a", seq, state);
   }
-  async function event(atMs?: number, seq?: number, state = "waiting") {
+  async function event(atMs?: number, seq?: number, state = "waiting", id = "a") {
     const sub = wire.sent.filter((m) => m.topic === "agents.attention").at(-1)!;
     await act(async () =>
       wire.deliver({
         type: "event",
         subId: sub.id,
         rev: String(++revision),
-        payload: { id: "a", state, message, atMs, seq },
+        payload: { id, state, message, atMs, seq },
       }),
     );
   }
@@ -214,6 +214,165 @@ test("a legacy live event uses receipt time only until the first matching snapsh
   expect(useNotifications.getState().unread).toBe(0);
   await reconnect(time + 1);
   expect(useNotifications.getState().unread).toBe(1);
+});
+
+test.each([
+  { prior: "stored", match: "live", next: "live", atMs: 7000 },
+  { prior: "evicted", match: "snapshot", next: "live", atMs: 6500 },
+  { prior: "live", match: "snapshot", next: "snapshot", atMs: 7000 },
+  { prior: "snapshot", match: "live", next: "snapshot", atMs: 6500 },
+])("legacy order follows the first timestamp match in memory only %j", async ({ prior, match, next, atMs }) => {
+  const get = useNotifications.getState;
+  if (prior === "stored" || prior === "evicted") {
+    get().push({ key: "agent:a", kind: "agent", title: "작업 a", body: message, attention: { atMs: 7000 } });
+    if (prior === "evicted") {
+      get().pushBatch(
+        Array.from({ length: 100 }, (_, i) => ({ key: `e${i}`, kind: "error", title: "오류", body: "" })),
+      );
+    }
+    get().markAllRead();
+    await useNotifications.persist.rehydrate();
+  }
+  const { snapshot, event, reconnect } = await mount();
+  if (prior === "live") await event(7000);
+  if (prior === "snapshot") await snapshot(7000);
+  get().markAllRead();
+  vi.mocked(nativeAttention).mockClear();
+  const saved = localStorage.getItem("devbox.notifications");
+  if (match === "live") await event(7000, 7);
+  else await snapshot(7000, "작업 a", 7);
+  expect(localStorage.getItem("devbox.notifications")).toBe(saved);
+  expect(get().unread).toBe(0);
+  expect(nativeAttention).not.toHaveBeenCalled();
+
+  if (next === "live") await event(atMs, 8, "idle");
+  else await reconnect(atMs, 8, "idle");
+  expect(get().unread).toBe(1);
+  expect(get().items[0]).toMatchObject({ key: "agent:a", attention: { atMs, seq: 8 } });
+  expect(get().items[0]?.title).toContain("다음 지시 대기");
+  await event(atMs, 8, "idle");
+  expect(nativeAttention).toHaveBeenCalledTimes(1);
+  get().markAllRead();
+  await event(7000, 7);
+  await event(6900);
+  await event(7000);
+  await reconnect(7000);
+  await event(atMs, 8, "idle");
+  expect(get().unread).toBe(0);
+  expect(nativeAttention).toHaveBeenCalledTimes(1);
+});
+
+test.each(["unread", "read", "cleared"])("legacy order preserves the delayed live prompt when %s", async (state) => {
+  const { snapshot, event, reconnect } = await mount();
+  await snapshot(7000);
+  if (state === "read") useNotifications.getState().markAllRead();
+  if (state === "cleared") useNotifications.getState().clear();
+  const before = useNotifications.getState().items;
+  await reconnect(7000, 7);
+  await reconnect(8000, 6);
+  await event(8000, 6);
+  expect(nativeAttention).not.toHaveBeenCalled();
+  await event(7000, 7);
+  await event(7000, 7);
+  expect(useNotifications.getState().items).toBe(before);
+  expect(nativeAttention).toHaveBeenCalledTimes(state === "unread" ? 1 : 0);
+  await event(6500, 8, "idle");
+  expect(useNotifications.getState().items[0]?.attention).toEqual({ atMs: 6500, seq: 8 });
+  expect(nativeAttention).toHaveBeenCalledTimes(state === "unread" ? 2 : 1);
+});
+
+test("legacy order ignores older and invalid sequence hints and stays local to the task and client", async () => {
+  const { event, view } = await mount();
+  await event(7000);
+  useNotifications.getState().markAllRead();
+  await event(6500, 100);
+  await event(7000, -1);
+  await event(7000, Number.MAX_SAFE_INTEGER + 1);
+  await event(7000, 7);
+  await event(7000, 6);
+  await event(7000, 7);
+  expect(useNotifications.getState().unread).toBe(0);
+  await event(6500, 1, "idle", "b");
+  expect(useNotifications.getState().items[0]?.key).toBe("agent:b");
+  await event(6500, 8, "idle");
+  expect(useNotifications.getState().unread).toBe(2);
+  useNotifications.getState().clear();
+  await event(7000, 7);
+  expect(useNotifications.getState().items).toHaveLength(0);
+  await event(7100);
+  expect(useNotifications.getState().items[0]?.attention).toEqual({ atMs: 7100 });
+  useNotifications.getState().clear();
+  view.unmount();
+  const fresh = await mount();
+  await fresh.event(7000, 7);
+  expect(useNotifications.getState().unread).toBe(1);
+});
+
+test("legacy order rejects an old live wait before the same-time completion is announced", async () => {
+  const { snapshot, event, reconnect } = await mount();
+  await snapshot(7000);
+  await reconnect(7000, 7);
+  await event(7000);
+  expect(nativeAttention).toHaveBeenCalledTimes(1);
+  await reconnect(7000, 8, "idle");
+  await event(7000);
+  expect(nativeAttention).toHaveBeenCalledTimes(1);
+  await event(7000, 8, "idle");
+  expect(nativeAttention).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(nativeAttention).mock.lastCall?.[0].title).toContain("다음 지시 대기");
+});
+
+test.each([
+  { repeated: false, liveSeq: undefined, replay: "live", state: "read" },
+  { repeated: false, liveSeq: undefined, replay: "snapshot", state: "cleared" },
+  { repeated: true, liveSeq: undefined, replay: "live", state: "unread" },
+  { repeated: true, liveSeq: 7, replay: "snapshot", state: "unread" },
+])(
+  "legacy order remembers a time-only match after a numbered snapshot %j",
+  async ({ repeated, liveSeq, replay, state }) => {
+    const { snapshot, event, reconnect } = await mount();
+    const get = useNotifications.getState;
+    await snapshot(7000, "작업 a", 7);
+    const first = get().items;
+    if (repeated) {
+      await reconnect(7000);
+      await reconnect(7000);
+    }
+    await event(7000, liveSeq);
+    await event(7000, liveSeq);
+    expect(nativeAttention).toHaveBeenCalledTimes(1);
+    expect(get().items).toBe(first);
+
+    await reconnect(6500, 8, "idle");
+    expect(get().items[0]?.attention).toEqual({ atMs: 6500, seq: 8 });
+    if (state === "read") get().markAllRead();
+    if (state === "cleared") get().clear();
+    const beforeReplay = get().items;
+    if (replay === "live") await event(7000);
+    else await reconnect(7000);
+    expect(get().items).toBe(beforeReplay);
+    expect(nativeAttention).toHaveBeenCalledTimes(1);
+    await event(6500, 8, "idle");
+    expect(nativeAttention).toHaveBeenCalledTimes(state === "unread" ? 2 : 1);
+    expect(get().unread).toBe(state === "unread" ? 1 : 0);
+  },
+);
+
+test.each(["live", "snapshot"])("legacy order cannot move behind a known sequence on %s", async (source) => {
+  const { snapshot, event } = await mount();
+  await event(7000, 7);
+  await event(7100);
+  expect(useNotifications.getState().items[0]?.attention).toEqual({ atMs: 7100 });
+  useNotifications.getState().markAllRead();
+  if (source === "live") await event(7100, 6);
+  else await snapshot(7100, "작업 a", 6);
+  await event(7000, 7);
+  await event(7100, 8);
+  expect(useNotifications.getState().unread).toBe(0);
+  expect(nativeAttention).toHaveBeenCalledTimes(2);
+  await event(6900, 9, "idle");
+  expect(useNotifications.getState().items[0]?.attention).toEqual({ atMs: 6900, seq: 9 });
+  expect(nativeAttention).toHaveBeenCalledTimes(3);
 });
 
 test("identical idle turns in one millisecond are distinct by sequence and never replay", async () => {

@@ -99,7 +99,9 @@ function useRunNotifications(client: RpcClient) {
 }
 
 type Occurrence = NonNullable<Notice["attention"]>;
-type SeenAttention = { stamp: Occurrence; awaitingLive: boolean } | { received: number; message: string };
+type SeenAttention =
+  | { stamp: Occurrence; awaitingLive?: Occurrence; otherFormat?: Occurrence }
+  | { received: number; message: string };
 const seenAttentionEvents = new WeakMap<object, Map<string, SeenAttention>>();
 function attentionMap(client: object) {
   let map = seenAttentionEvents.get(client);
@@ -124,7 +126,8 @@ function recordAttention(
   const key = `agent:${id}`;
   const seen = attentionMap(client);
   const store = useNotifications.getState();
-  const stamp = atMs === undefined ? undefined : { atMs, seq };
+  const safeSeq = seq !== undefined && Number.isSafeInteger(seq) && seq >= 0 ? seq : undefined;
+  const stamp = atMs === undefined ? undefined : { atMs, seq: safeSeq };
   if (!stamp) {
     // Older daemons do not carry occurrence time on live events.
     seen.set(id, { received: Date.now(), message });
@@ -136,13 +139,24 @@ function recordAttention(
       known?.stamp ??
       saved?.attention ??
       (previous === undefined ? store.receipts.find((item) => item.key === key)?.attention : undefined);
+    const switching = latest && (stamp.seq === undefined) !== (latest.seq === undefined);
     if (latest) {
       const order = compareOccurrence(stamp, latest);
+      // Keep one stamp per format across clock changes. The original snapshot can still await its live prompt.
+      const prior = switching ? known?.otherFormat : undefined;
+      if (prior && prior !== known?.awaitingLive && compareOccurrence(stamp, prior) <= 0) return false;
       if (order <= 0) {
-        if (!known) seen.set(id, { stamp: latest, awaitingLive: false });
-        if (order < 0 || source !== "live" || !known?.awaitingLive) return false;
+        const current = known ?? { stamp: latest };
+        // A time-only match is ambiguous. Keep both stamps on this client without rewriting the receipt.
+        if (order === 0 && switching) {
+          current.stamp = stamp.seq !== undefined ? stamp : latest;
+          current.otherFormat = stamp.seq === undefined ? stamp : latest;
+          if (current.awaitingLive) current.awaitingLive = current.otherFormat;
+        }
+        if (!known) seen.set(id, current);
+        if (order < 0 || source !== "live" || !current.awaitingLive) return false;
         // pi trust prompts are announced after a delay. The list may already show the notice.
-        known.awaitingLive = false;
+        current.awaitingLive = undefined;
         return store.items.some(
           (item) => item.key === key && !item.read && item.attention && compareOccurrence(stamp, item.attention) === 0,
         );
@@ -153,7 +167,11 @@ function recordAttention(
       previous && "received" in previous
         ? previous.message === message && stamp.atMs <= previous.received
         : saved && !latest && saved.title === title && saved.body === body && stamp.atMs <= saved.atMs;
-    seen.set(id, { stamp, awaitingLive: !legacy && source !== "live" });
+    seen.set(id, {
+      stamp,
+      awaitingLive: !legacy && source !== "live" ? stamp : undefined,
+      otherFormat: switching ? latest : known?.otherFormat,
+    });
     if (legacy) return false;
   }
   const notice: NoticeInput = {
