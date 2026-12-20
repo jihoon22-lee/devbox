@@ -72,22 +72,12 @@ export class Stack {
       this.workerCache = options.viteCache;
       this.gatewayUrl = `ws://${this.web.host}:${this.web.gatewayPort}/ws?token=${this.token}`;
       this.env.DEVBOX_NO_SCOPE = "1";
+      // An inherited absolute index or object directory would be shared across worker homes.
+      for (const key of Object.keys(this.env)) {
+        if (key.startsWith("GIT_")) delete this.env[key];
+      }
       this.env.GIT_CONFIG_NOSYSTEM = "1";
       this.env.GIT_CONFIG_GLOBAL = join(this.home, ".gitconfig");
-      for (const key of Object.keys(this.env)) {
-        if (
-          [
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_CONFIG",
-            "GIT_CONFIG_PARAMETERS",
-            "GIT_CONFIG_COUNT",
-            "GIT_CONFIG_SYSTEM",
-          ].includes(key) ||
-          /^GIT_CONFIG_(KEY|VALUE)_/.test(key)
-        )
-          delete this.env[key];
-      }
       delete this.env.TMUX;
       delete this.env.TMUX_TMPDIR;
       for (const [key, directory] of Object.entries({

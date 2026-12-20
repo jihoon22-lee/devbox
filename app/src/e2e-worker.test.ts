@@ -1,17 +1,19 @@
 // @vitest-environment node
-import type { ChildProcess } from "node:child_process";
+import * as childProcess from "node:child_process";
 import {
   closeSync,
   constants,
   existsSync,
   fstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   renameSync,
   rmdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import type { FullConfig } from "@playwright/test";
 import globalSetup from "../e2e/global-setup";
@@ -89,6 +91,47 @@ test.each(["DEVBOX_VERIFY_WORKERS", "VITEST_MAX_WORKERS"])("%s bounds the number
   expect(cargo).not.toHaveBeenCalled();
 });
 
+test("both worker slots ignore parent Git overrides when staging their own fixture", async () => {
+  const parent = mkdtempSync(resolve(tmpdir(), "devbox-e2e-parent-"));
+  const inherited = {
+    GIT_INDEX_FILE: resolve(parent, "index"),
+    GIT_CONFIG_GLOBAL: resolve(parent, ".gitconfig"),
+    GIT_CONFIG_NOSYSTEM: "0",
+    GIT_DIR: resolve(parent, "repo.git"),
+    GIT_OBJECT_DIRECTORY: resolve(parent, "objects"),
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "user.name",
+    GIT_CONFIG_VALUE_0: "parent",
+    DEVBOX_E2E_SENTINEL: "keep",
+  };
+  const stacks: Stack[] = [];
+  const staged: [string | undefined, NodeJS.ProcessEnv][] = [];
+  const gitEnv = (env: NodeJS.ProcessEnv) =>
+    Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith("GIT_")));
+  const owned = (home: string) => ({ GIT_CONFIG_GLOBAL: resolve(home, ".gitconfig"), GIT_CONFIG_NOSYSTEM: "1" });
+  try {
+    for (const key of Object.keys(process.env)) if (key.startsWith("GIT_")) vi.stubEnv(key, undefined);
+    for (const [key, value] of Object.entries(inherited)) vi.stubEnv(key, value);
+    const run = childProcess.execFileSync;
+    vi.spyOn(childProcess, "execFileSync").mockImplementation((program, args, options) => {
+      if (program !== "git") return run(program, args, options);
+      if (args?.[2] === "add") staged.push([args[1], gitEnv(options?.env ?? process.env)]);
+      return Buffer.alloc(0);
+    });
+    for (const parallelIndex of [0, 1]) stacks.push(new Stack({ parallelIndex }));
+    expect(stacks[0]!.home).not.toBe(stacks[1]!.home);
+    expect(staged).toStrictEqual(stacks.map(({ home }) => [resolve(home, "projects/gamma"), owned(home)]));
+    for (const { env, home } of stacks) {
+      expect(gitEnv(env)).toStrictEqual(owned(home));
+      expect(env.DEVBOX_E2E_SENTINEL).toBe("keep");
+    }
+    for (const [key, value] of Object.entries(inherited)) expect(process.env[key]).toBe(value);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+    await Promise.all(stacks.map((stack) => stack.close()));
+  }
+});
+
 function simulateLaunch(stack: Stack, gateway: string, port: number) {
   vi.spyOn(stack, "startDaemon").mockResolvedValue();
   vi.spyOn(stack, "ready").mockImplementation(async (probe) => {
@@ -96,7 +139,7 @@ function simulateLaunch(stack: Stack, gateway: string, port: number) {
   });
   return vi.spyOn(stack, "start").mockImplementation((name) => {
     stack.logs.set(name, name === "gateway" ? `dev-gateway ${gateway}\n` : `Local: http://127.0.0.1:${port}/\n`);
-    return {} as ChildProcess;
+    return {} as childProcess.ChildProcess;
   });
 }
 
@@ -327,7 +370,7 @@ test("occupied ports fail startup and close the fixture before exposing it to a 
   vi.spyOn(Stack.prototype, "startDaemon").mockResolvedValue();
   vi.spyOn(Stack.prototype, "start").mockImplementation(function (this: Stack) {
     home = this.home;
-    const child = { exitCode: 1, signalCode: null } as ChildProcess;
+    const child = { exitCode: 1, signalCode: null } as childProcess.ChildProcess;
     this.children.push(child);
     return child;
   });
