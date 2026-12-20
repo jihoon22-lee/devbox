@@ -1,5 +1,9 @@
 //! Follow-ups across a wrapped status or a delayed non-turn append.
 use super::*;
+use crate::tracker::Samples;
+
+// These fixed, deliberately skewed CLI timestamps require an actual file observation.
+const OBSERVE: Duration = Duration::from_secs(2);
 
 fn ruled(width: usize) -> String {
     let rule = "─".repeat(width);
@@ -98,7 +102,7 @@ fn token_count_during_paste_cannot_move_an_earlier_turn_past_the_send() {
                     let (f, path) = before_followup(gap).await;
                     let bound = f.binding().await;
                     let mut rx = f.svc.hub.subscribe(crate::AgentsAttentionTopic::NAME);
-                    while_pending(&f, "paste-buffer", async {
+                    let send = while_pending(&f, "paste-buffer", async {
                         append(
                             &path,
                             "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\"}}\n",
@@ -109,9 +113,10 @@ fn token_count_during_paste_cannot_move_an_earlier_turn_past_the_send() {
                                 .await
                                 .expect("old report");
                         }
-                    })
-                    .await
-                    .expect("delivered");
+                    });
+                    Samples::with_test_budget(OBSERVE, send)
+                        .await
+                        .expect("delivered");
                     f.svc
                         .event(report(&f, "primary", "previous"))
                         .await
@@ -151,9 +156,11 @@ fn a_sample_cannot_authorize_a_different_session_or_unlock_an_unscoped_notify() 
         "codex_order::boundary::reflow::a_sample_cannot_authorize_a_different_session_or_unlock_an_unscoped_notify",
         || async {
             let (mut f, path) = before_followup(Gap::Unbound).await;
-            let sent = f.send().await;
+            let sent = Samples::with_test_budget(OBSERVE, f.send()).await;
             let b = f.binding().await;
-            let stored = serde_json::to_string(&b.codex_ready).expect("metadata");
+            let metadata = serde_json::to_value(&b.codex_ready).expect("metadata");
+            assert_eq!(metadata["samples"].as_array().map(Vec::len), Some(2));
+            let stored = metadata.to_string();
             assert!(!stored.contains("foreign") && !stored.contains("primary"));
             assert!(!stored.contains("rollout-") && !stored.contains("owned next instruction"));
             append(
@@ -321,7 +328,7 @@ fn an_older_cli_clock_alone_never_discards_a_fast_new_turn() {
                 let (f, path) = old_start(case != "sampled append").await;
                 let saved_time = path.metadata().expect("file").modified().expect("time");
                 let mut rx = f.svc.hub.subscribe(crate::AgentsAttentionTopic::NAME);
-                let sent = while_pending(&f, "send-keys", async {
+                let send = while_pending(&f, "send-keys", async {
                     if case == "new file" {
                         fs::rename(&path, path.with_extension("old")).expect("replace");
                         rollout(&f, "primary");
@@ -342,8 +349,12 @@ fn an_older_cli_clock_alone_never_discards_a_fast_new_turn() {
                         .event(report(&f, "primary", "new"))
                         .await
                         .expect("fast completion");
-                })
-                .await
+                });
+                let sent = if case == "sampled append" {
+                    Samples::with_test_budget(OBSERVE, send).await
+                } else {
+                    send.await
+                }
                 .expect("delivered");
                 assert_eq!(
                     (sent.state, notices(&mut rx)),
@@ -352,6 +363,42 @@ fn an_older_cli_clock_alone_never_discards_a_fast_new_turn() {
                 );
                 f.close().await;
             }
+        },
+    );
+}
+
+#[test]
+fn an_expired_sample_keeps_an_older_start_and_new_report_separate() {
+    with_fake_tmux(
+        "codex_order::boundary::reflow::an_expired_sample_keeps_an_older_start_and_new_report_separate",
+        || async {
+            let (mut f, path) = old_start(false).await;
+            let sent = Samples::with_test_budget(Duration::ZERO, f.send()).await;
+            let metadata = serde_json::to_value(&f.binding().await.codex_ready).expect("metadata");
+            assert!(metadata.is_object() && metadata.get("samples").is_none());
+            append(&path, TOKEN);
+            f.restart().await;
+            let mut rx = f.svc.hub.subscribe(crate::AgentsAttentionTopic::NAME);
+            f.svc
+                .event(report(&f, "primary", "previous"))
+                .await
+                .expect("late report");
+            assert_eq!(f.task().await, sent);
+            assert!(f.binding().await.thread_id.is_none());
+            assert_eq!(notices(&mut rx), 0);
+            start(&path, "fresh", SAME);
+            for _ in 0..2 {
+                f.svc
+                    .event(report(&f, "primary", "fresh"))
+                    .await
+                    .expect("first report and retry");
+            }
+            assert!(f.binding().await.matches("primary", "fresh"));
+            assert_eq!(
+                (f.task().await.state, notices(&mut rx)),
+                (AgentState::Idle, 1)
+            );
+            f.close().await;
         },
     );
 }
