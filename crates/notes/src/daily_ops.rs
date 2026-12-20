@@ -66,8 +66,17 @@ impl NotesService {
                 created: false,
             });
         }
+        let created = self.create_daily_template(date, &path).await?.is_some();
+        if created {
+            self.refresh(vec![path.clone()]).await?;
+        }
+        Ok(DailyNote { path, created })
+    }
+    /// Return only the revision published by our exclusive create. A racing
+    /// creator leaves the path occupied but supplies no identity we can trust.
+    pub(crate) async fn create_daily_template(&self, date: &str, path: &str) -> R<Option<DiskRev>> {
         let input = TemplateInput {
-            target: path.clone(),
+            target: path.into(),
             title: date.into(),
             date: date.into(),
             time: (self.s.today)().1,
@@ -78,20 +87,11 @@ impl NotesService {
         match self
             .s
             .docs
-            .write_disk(&key, None, Expect::Absent, &text)
+            .write_disk(&self.key(path), None, Expect::Absent, &text)
             .await
         {
-            Ok(_) => {
-                self.refresh(vec![path.clone()]).await?;
-                Ok(DailyNote {
-                    path,
-                    created: true,
-                })
-            }
-            Err(Fail::Domain(DocumentsError::Exists)) => Ok(DailyNote {
-                path,
-                created: false,
-            }),
+            Ok(rev) => Ok(Some(rev)),
+            Err(Fail::Domain(DocumentsError::Exists)) => Ok(None),
             Err(e) => Err(docs_fail(e)),
         }
     }
@@ -243,6 +243,7 @@ impl NotesService {
             match write.await {
                 Ok(rev) => {
                     if let Some(guard) = guard {
+                        guard.advance_daily_selections(&rev);
                         guard.committed(rev.clone()).await?;
                     }
                     self.refresh(vec![path.into()]).await?;

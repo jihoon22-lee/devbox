@@ -155,3 +155,107 @@ async fn concurrent_appends_to_the_same_daily_note_serialize_without_conflict() 
         assert!(body.contains(&format!("daily-resp-{i}")), "{body}");
     }
 }
+
+const DAILY: &str = "daily/2026-10-22.md";
+
+async fn daily_request(n: &Nx) -> AppendResponseNote {
+    let selected = n
+        .svc
+        .select_response_target(SelectResponseNote {
+            target: ResponseNoteTarget::Daily,
+        })
+        .await
+        .expect("daily selection");
+    AppendResponseNote {
+        history_id: "c".repeat(32),
+        selection: selected.selection,
+        operation_id: uuid::Uuid::new_v4().simple().to_string(),
+    }
+}
+
+async fn lose_daily_create(n: &mut Nx) -> (AppendResponseNote, AppendResponseNote) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let first = daily_request(n).await;
+    let waiting = daily_request(n).await;
+    // Template rendering asks for the PC name between the read and exclusive create.
+    let path = n.vault().join(DAILY);
+    std::fs::create_dir_all(n.vault().join("daily")).expect("daily folder");
+    let fired = AtomicBool::new(false);
+    Arc::get_mut(&mut n.svc.s).expect("owned service").pc = Arc::new(move || {
+        if !fired.swap(true, Ordering::SeqCst) {
+            std::fs::write(&path, "other writer\n").expect("racing fixture create");
+        }
+        Box::pin(async { "desk".into() })
+    });
+    assert_eq!(
+        domain(
+            n.svc
+                .append_response(first.clone(), "response".into())
+                .await
+        ),
+        NotesError::ResponseTargetChanged
+    );
+    assert_eq!(n.read(DAILY), "other writer\n");
+    (first, waiting)
+}
+
+#[tokio::test]
+async fn daily_create_race_retry_requires_a_new_selection() {
+    let mut n = fixture(&[]).await;
+    let (first, _) = lose_daily_create(&mut n).await;
+    std::fs::rename(n.vault().join(DAILY), n.vault().join("moved.md")).expect("move");
+    n.write(DAILY, "later note\n");
+    assert_eq!(
+        domain(
+            n.svc
+                .append_response(first.clone(), "response".into())
+                .await
+        ),
+        NotesError::ResponseTargetChanged
+    );
+    let fresh = daily_request(&n).await;
+    assert_eq!(
+        domain(n.svc.append_response(first, "response".into()).await),
+        NotesError::ResponseTargetChanged
+    );
+    assert_eq!(n.read("moved.md"), "other writer\n");
+    assert_eq!(n.read(DAILY), "later note\n");
+    n.svc
+        .append_response(fresh, "fresh".into())
+        .await
+        .expect("new selection");
+    assert!(n.read(DAILY).starts_with("later note\n"));
+    assert_eq!(n.read(DAILY).matches("fresh").count(), 1);
+}
+
+#[tokio::test]
+async fn daily_create_race_does_not_attach_a_waiting_selection_to_the_winner() {
+    let mut n = fixture(&[]).await;
+    let (_, waiting) = lose_daily_create(&mut n).await;
+    assert_eq!(
+        domain(n.svc.append_response(waiting, "waiting".into()).await),
+        NotesError::ResponseTargetChanged
+    );
+    assert_eq!(n.read(DAILY), "other writer\n");
+}
+
+#[tokio::test]
+async fn daily_create_race_keeps_a_previously_identified_daily_selection() {
+    let mut n = fixture(&[(DAILY, "original\n")]).await;
+    let pinned = daily_request(&n).await;
+    let daily = n.vault().join(DAILY);
+    let original = n.vault().join("original.md");
+    std::fs::rename(&daily, &original).expect("move original");
+    let _ = lose_daily_create(&mut n).await;
+    std::fs::rename(&daily, n.vault().join("other.md")).expect("move other");
+    std::fs::rename(original, &daily).expect("restore original");
+    n.svc
+        .append_response(pinned, "kept".into())
+        .await
+        .expect("same file");
+    assert!(n.read(DAILY).starts_with("original\n"));
+    assert_eq!(n.read(DAILY).matches("kept").count(), 1);
+    assert_eq!(n.read("other.md"), "other writer\n");
+}

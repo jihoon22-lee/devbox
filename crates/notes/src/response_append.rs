@@ -52,6 +52,52 @@ impl Responses {
     fn path_lock(&self, path: &str) -> Arc<tokio::sync::Mutex<()>> {
         keyed_lock(&self.path_locks, path)
     }
+    /// A preceding CAS may have advanced this exact reservation while the
+    /// operation waited, or after an earlier retryable failure.
+    fn refresh_daily(&self, receipt: &mut Receipt, now: u64) -> R<bool> {
+        if receipt.target.target != ResponseNoteTarget::Daily {
+            return Ok(false);
+        }
+        let selections = self.selections.lock().expect("selections");
+        let selected = selections.get(&receipt.request.selection).filter(|s| {
+            s.same_daily(&receipt.target) && s.expires == receipt.target.expires && s.expires > now
+        });
+        // A legacy or interrupted Pending with no pin cannot identify a file
+        // after its reservation is lost. Require a new selection.
+        if selected.is_none() && receipt.target.file_ino.is_none() {
+            return changed();
+        }
+        if let Some(selected) = selected
+            && selected.file_ino.is_some()
+            && selected.file_ino != receipt.target.file_ino
+        {
+            receipt.target.file_ino.clone_from(&selected.file_ino);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    /// After losing the exclusive create, none of the unbound reservations
+    /// for this daily note can identify the winner. Their Pending receipts
+    /// remain replay-protected and refresh_daily will require re-selection.
+    fn invalidate_unbound_daily(&self, target: &Selection) {
+        self.selections
+            .lock()
+            .expect("selections")
+            .retain(|_, s| s.file_ino.is_some() || !s.same_daily(target));
+    }
+    /// Pin reservations made before the file appeared. Already pinned
+    /// reservations can only advance from the exact inode our CAS replaced.
+    fn advance_daily(&self, target: &Selection, after: &str) {
+        if target.target != ResponseNoteTarget::Daily {
+            return;
+        }
+        let mut selections = self.selections.lock().expect("selections");
+        for s in selections.values_mut() {
+            if s.same_daily(target) && (s.file_ino.is_none() || s.file_ino == target.file_ino) {
+                s.file_ino = Some(after.to_owned());
+            }
+        }
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Selection {
@@ -86,6 +132,15 @@ fn valid_request(p: &AppendResponseNote) -> bool {
         && crate::rename_journal::valid_op_id(&p.selection)
 }
 impl Selection {
+    fn same_daily(&self, other: &Self) -> bool {
+        self.target == ResponseNoteTarget::Daily
+            && other.target == ResponseNoteTarget::Daily
+            && self.date == other.date
+            && self.path == other.path
+            && self.root == other.root
+            && self.dev == other.dev
+            && self.ino == other.ino
+    }
     #[cfg(test)]
     pub(crate) fn test_dummy(path: &str) -> Self {
         Self {
@@ -156,6 +211,15 @@ impl ResponseGuard {
         };
         self.svc.store_response_receipt(next).await
     }
+    /// Only a successful daemon CAS proves the inode transition. A marker found
+    /// on disk or an editor ACK does not authorize following a replacement.
+    pub(crate) fn advance_daily_selections(&self, after: &DiskRev) {
+        let receipt = self.receipt.lock().expect("receipt");
+        self.svc
+            .s
+            .responses
+            .advance_daily(&receipt.target, &after.ino);
+    }
     pub(crate) async fn committed(&self, rev: DiskRev) -> R<()> {
         let r = self.receipt.lock().expect("receipt").clone();
         self.phase(Phase::Committed {
@@ -212,6 +276,13 @@ impl NotesService {
                 (path.clone(), None)
             }
         };
+        // Keep the daily snapshot and its registration on the same side of
+        // response writes, including the first template creation.
+        let _path_lock = if date.is_some() {
+            Some(self.s.responses.path_lock(&path).lock_owned().await)
+        } else {
+            None
+        };
         let vault = self.vault().to_path_buf();
         let (root, dev, ino) = tokio::task::spawn_blocking(move || -> R<(PathBuf, u64, u64)> {
             let root = std::fs::canonicalize(&vault)
@@ -239,6 +310,9 @@ impl NotesService {
             expires: (self.s.clock)().saturating_add(SELECTION_TTL),
         };
         selected.validate(self, disk.rev, true).await?;
+        if let Some(ino) = &selected.file_ino {
+            self.s.responses.advance_daily(&selected, ino);
+        }
         let id = uuid::Uuid::new_v4().simple().to_string();
         let mut selections = self
             .s
@@ -338,7 +412,7 @@ impl NotesService {
         }
         let _lock = self.s.responses.op_lock(&p.operation_id).lock_owned().await;
         // Recheck after taking the mutation lock: another identical caller may have completed.
-        let receipt = match self.response_receipt(&p).await? {
+        let mut receipt = match self.response_receipt(&p).await? {
             Some(receipt) => {
                 if let Phase::Committed { result } = &receipt.phase {
                     return Ok(result.clone());
@@ -381,15 +455,45 @@ impl NotesService {
             .path_lock(&receipt.target.path)
             .lock_owned()
             .await;
+        if self
+            .s
+            .responses
+            .refresh_daily(&mut receipt, (self.s.clock)())?
+        {
+            self.store_response_receipt(receipt.clone()).await?;
+        }
         let disk = self
             .s
             .docs
             .read_disk(&self.key(&receipt.target.path), DocKind::Note)
             .await
             .map_err(docs_fail)?;
-        receipt.target.validate(self, disk.rev, true).await?;
-        if let Some(date) = &receipt.target.date {
-            self.ensure_daily(date).await?;
+        receipt
+            .target
+            .validate(self, disk.rev.clone(), true)
+            .await?;
+        if receipt.target.file_ino.is_none()
+            && let Some(date) = &receipt.target.date
+        {
+            // Bind before editing or refreshing. Neither a failed first attempt
+            // nor a later retry may switch to a new file at this path.
+            let created = disk.rev.is_none();
+            let rev = match disk.rev {
+                Some(rev) => rev,
+                None => self
+                    .create_daily_template(date, &receipt.target.path)
+                    .await?
+                    .ok_or_else(|| {
+                        self.s.responses.invalidate_unbound_daily(&receipt.target);
+                        NotesError::ResponseTargetChanged
+                    })?,
+            };
+            self.s.responses.advance_daily(&receipt.target, &rev.ino);
+            receipt.target.file_ino = Some(rev.ino);
+            self.store_response_receipt(receipt.clone()).await?;
+            if created {
+                self.refresh(vec![receipt.target.path.clone()]).await?;
+            }
         }
         let mark = marker(&receipt);
         let entry = crate::daily::plain_entry(&format!("{mark}\n{markdown}"));

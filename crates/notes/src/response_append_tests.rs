@@ -287,3 +287,303 @@ async fn a_replaced_receipt_fifo_is_refused_without_waiting_or_reappending() {
         1
     );
 }
+
+const DAILY: &str = "daily/2026-10-22.md";
+
+#[tokio::test]
+async fn daily_selection_during_creation_follows_the_first_response_write() {
+    let n = fixture(&[]).await;
+    let first = intent(&n, ResponseNoteTarget::Daily).await;
+    // Fix the interleaving where ensure_daily has published the template, but
+    // the first response has not replaced it yet.
+    let daily = n.svc.ensure_daily("2026-10-22").await.expect("template");
+    assert!(daily.created);
+    let second = intent(&n, ResponseNoteTarget::Daily).await;
+    let template = n.identity(DAILY).0;
+    n.svc
+        .append_response(first, "first-response".into())
+        .await
+        .expect("first response");
+    assert_ne!(n.identity(DAILY).0, template);
+    n.svc
+        .append_response(second, "second-response".into())
+        .await
+        .expect("selection made on the template");
+    let body = n.read(DAILY);
+    assert_eq!(body.matches("first-response").count(), 1);
+    assert_eq!(body.matches("second-response").count(), 1);
+}
+
+#[tokio::test]
+async fn daily_selections_on_an_existing_note_survive_concurrent_response_writes() {
+    let n = fixture(&[(DAILY, "keep\n")]).await;
+    let mut requests = Vec::new();
+    for _ in 0..4 {
+        requests.push(intent(&n, ResponseNoteTarget::Daily).await);
+    }
+    let mut tasks = Vec::new();
+    for (i, request) in requests.into_iter().enumerate() {
+        let svc = n.svc.clone();
+        tasks.push(tokio::spawn(async move {
+            svc.append_response(request, format!("daily-response-{i}"))
+                .await
+        }));
+    }
+    for task in tasks {
+        assert_eq!(task.await.expect("join").expect("serialized").path, DAILY);
+    }
+    let body = n.read(DAILY);
+    assert!(body.starts_with("keep\n"));
+    for i in 0..4 {
+        assert_eq!(body.matches(&format!("daily-response-{i}")).count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn daily_selections_reject_a_move_or_replacement_after_the_first_response() {
+    for replace in [false, true] {
+        let n = fixture(&[]).await;
+        let first = intent(&n, ResponseNoteTarget::Daily).await;
+        let second = intent(&n, ResponseNoteTarget::Daily).await;
+        n.svc
+            .append_response(first, "first-response".into())
+            .await
+            .expect("create daily");
+        let saved = n.read(DAILY);
+        std::fs::rename(n.vault().join(DAILY), n.vault().join("moved.md")).expect("move");
+        if replace {
+            n.write(DAILY, &saved);
+        }
+        assert_eq!(
+            domain(
+                n.svc
+                    .append_response(second, "second-response".into())
+                    .await
+            ),
+            NotesError::ResponseTargetChanged
+        );
+        assert_eq!(n.read("moved.md"), saved);
+        assert_eq!(n.vault().join(DAILY).exists(), replace);
+        if replace {
+            assert_eq!(n.read(DAILY), saved);
+        }
+    }
+}
+
+#[tokio::test]
+async fn daily_response_write_does_not_retarget_other_selections() {
+    let n = fixture(&[(DAILY, "original\n")]).await;
+    let stale = intent(&n, ResponseNoteTarget::Daily).await;
+    std::fs::rename(n.vault().join(DAILY), n.vault().join("moved.md")).expect("move");
+    assert_eq!(
+        domain(
+            n.svc
+                .append_response(stale.clone(), "unexpected".into())
+                .await
+        ),
+        NotesError::ResponseTargetChanged
+    );
+    n.write(DAILY, "replacement\n");
+    let explicit = intent(&n, existing(DAILY)).await;
+    let fresh = intent(&n, ResponseNoteTarget::Daily).await;
+    n.svc
+        .append_response(fresh, "first-response".into())
+        .await
+        .expect("fresh daily response");
+    let saved = n.read(DAILY);
+    for request in [stale, explicit] {
+        assert_eq!(
+            domain(n.svc.append_response(request, "unexpected".into()).await),
+            NotesError::ResponseTargetChanged
+        );
+    }
+    assert_eq!(n.read(DAILY), saved);
+    assert_eq!(n.read("moved.md"), "original\n");
+}
+
+#[tokio::test]
+async fn daily_pending_retry_follows_only_the_committed_internal_write() {
+    let mut n = fixture(&[(DAILY, "keep\n")]).await;
+    let pending = intent(&n, ResponseNoteTarget::Daily).await;
+    let first = intent(&n, ResponseNoteTarget::Daily).await;
+    n.write(DAILY, "x".repeat(devbox_documents::NOTE_LIMIT as usize - 1));
+    assert!(matches!(
+        domain(
+            n.svc
+                .append_response(pending.clone(), "pending".into())
+                .await
+        ),
+        NotesError::TooLarge { .. }
+    ));
+    n.write(DAILY, "keep\n");
+    n.svc
+        .append_response(first, "other-response".into())
+        .await
+        .expect("internal write");
+    let saved = n
+        .svc
+        .append_response(pending.clone(), "pending".into())
+        .await
+        .expect("retry pending");
+    n.restart();
+    assert_eq!(
+        n.svc
+            .response_append_result(&pending)
+            .await
+            .expect("receipt"),
+        Some(saved)
+    );
+    assert_eq!(n.read(DAILY).matches("pending").count(), 1);
+}
+
+async fn daily_pending_after_selection_loss(restart: bool, replace: bool) {
+    let mut n = fixture(&[]).await;
+    let pending = intent(&n, ResponseNoteTarget::Daily).await;
+    let first = intent(&n, ResponseNoteTarget::Daily).await;
+    n.write(DAILY, "x".repeat(devbox_documents::NOTE_LIMIT as usize - 1));
+    assert!(matches!(
+        domain(
+            n.svc
+                .append_response(pending.clone(), "pending".into())
+                .await
+        ),
+        NotesError::TooLarge { .. }
+    ));
+    n.write(DAILY, "keep\n");
+    n.svc
+        .append_response(first, "other-response".into())
+        .await
+        .expect("other write");
+    let saved = n.read(DAILY);
+    std::fs::rename(n.vault().join(DAILY), n.vault().join("moved.md")).expect("move");
+    if replace {
+        n.write(DAILY, "unrelated\n");
+    }
+    if restart {
+        n.restart();
+    } else {
+        n.advance(600_001);
+        let _fresh = intent(&n, ResponseNoteTarget::Daily).await;
+    }
+    assert_eq!(
+        domain(n.svc.append_response(pending, "pending".into()).await),
+        NotesError::ResponseTargetChanged
+    );
+    assert_eq!(n.read("moved.md"), saved);
+    assert_eq!(n.vault().join(DAILY).exists(), replace);
+    if replace {
+        assert_eq!(n.read(DAILY), "unrelated\n");
+    }
+}
+
+#[tokio::test]
+async fn daily_unbound_pending_rejects_a_replacement_after_restart() {
+    daily_pending_after_selection_loss(true, true).await;
+}
+
+#[tokio::test]
+async fn daily_unbound_pending_rejects_a_deleted_path_after_expiry() {
+    daily_pending_after_selection_loss(false, false).await;
+}
+
+async fn daily_template_moved_before_write(replace: bool) {
+    let n = fixture(&[]).await;
+    let first = intent(&n, ResponseNoteTarget::Daily).await;
+    let second = intent(&n, ResponseNoteTarget::Daily).await;
+    let daily = n.vault().join(DAILY);
+    let moved = n.vault().join("moved.md");
+    let fired = AtomicBool::new(false);
+    *n.svc.s.after_read.lock().expect("hook") = Some(Arc::new(move || {
+        if !fired.swap(true, Ordering::SeqCst) {
+            std::fs::rename(&daily, &moved).expect("move template");
+            if replace {
+                std::fs::write(&daily, "unrelated\n").expect("replace template");
+            }
+        }
+    }));
+    for p in [first, second] {
+        assert_eq!(
+            domain(n.svc.append_response(p, "unexpected".into()).await),
+            NotesError::ResponseTargetChanged
+        );
+    }
+    assert!(!n.read("moved.md").contains("unexpected"));
+    assert_eq!(n.vault().join(DAILY).exists(), replace);
+    if replace {
+        assert_eq!(n.read(DAILY), "unrelated\n");
+    }
+}
+
+#[tokio::test]
+async fn daily_unbound_selection_does_not_adopt_a_replaced_template() {
+    daily_template_moved_before_write(true).await;
+}
+
+#[tokio::test]
+async fn daily_unbound_selection_does_not_recreate_a_moved_template() {
+    daily_template_moved_before_write(false).await;
+}
+
+#[tokio::test]
+async fn daily_retry_without_a_recorded_file_or_live_selection_requires_reselection() {
+    let mut n = fixture(&[("templates/daily.md", "bad\0template")]).await;
+    let p = intent(&n, ResponseNoteTarget::Daily).await;
+    assert!(matches!(
+        domain(n.svc.append_response(p.clone(), "pending".into()).await),
+        NotesError::InvalidTemplate { .. }
+    ));
+    assert!(!n.vault().join(DAILY).exists());
+    n.restart();
+    n.write(DAILY, "unrelated\n");
+    assert_eq!(
+        domain(n.svc.append_response(p, "pending".into()).await),
+        NotesError::ResponseTargetChanged
+    );
+    assert_eq!(n.read(DAILY), "unrelated\n");
+}
+
+#[tokio::test]
+async fn daily_retry_after_restart_accepts_the_same_file_seen_on_the_first_attempt() {
+    let mut n = fixture(&[]).await;
+    let p = intent(&n, ResponseNoteTarget::Daily).await;
+    n.write(DAILY, "x".repeat(devbox_documents::NOTE_LIMIT as usize - 1));
+    assert!(matches!(
+        domain(n.svc.append_response(p.clone(), "pending".into()).await),
+        NotesError::TooLarge { .. }
+    ));
+    let retry = crate::response_journal::read(&n.svc.response_dir(), &p.operation_id)
+        .expect("read")
+        .expect("pending receipt");
+    assert!(matches!(
+        retry.phase,
+        crate::response_journal::Phase::Pending
+    ));
+    assert_eq!(
+        serde_json::to_value(retry).expect("receipt")["target"]["file_ino"],
+        n.identity(DAILY).0.to_string()
+    );
+    n.write(DAILY, "keep\n");
+    n.restart();
+    n.svc
+        .append_response(p, "pending".into())
+        .await
+        .expect("retry on unchanged identity");
+    assert!(n.read(DAILY).starts_with("keep\n"));
+    assert_eq!(n.read(DAILY).matches("pending").count(), 1);
+}
+
+#[tokio::test]
+async fn daily_unbound_selection_keeps_the_file_seen_by_a_sibling_selection() {
+    let n = fixture(&[]).await;
+    let p = intent(&n, ResponseNoteTarget::Daily).await;
+    n.write(DAILY, "original\n");
+    let _sibling = intent(&n, ResponseNoteTarget::Daily).await;
+    std::fs::rename(n.vault().join(DAILY), n.vault().join("moved.md")).expect("move");
+    n.write(DAILY, "unrelated\n");
+    assert_eq!(
+        domain(n.svc.append_response(p, "unexpected".into()).await),
+        NotesError::ResponseTargetChanged
+    );
+    assert_eq!(n.read("moved.md"), "original\n");
+    assert_eq!(n.read(DAILY), "unrelated\n");
+}
