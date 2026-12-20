@@ -78,6 +78,8 @@ main의 [Windows 검증 빌드 50658947575](https://github.com/jihoon22-lee/devb
 
 - 공개·수용·운영 근거는 이 PC의 `devbox-verification/v105/` 아래 `acceptance-audit-pretag.json`, `11/{sc10-preflight-failed,migration-verified,release-verification,ops-live}.json`과 `12/record-input.json`에 있다.
 - `docs/record-v1.0.5`에서 이번 공개와 운영 결과를 기록한다. Windows 수용: NOT_RUN(문서 전용). 이 문서 PR 병합 뒤 이번 작업이 만든 임시 자원만 최종 정리한다.
+  - PR 전 검토 지적 2건을 반영해 작업 폴더 보호 범위를 감지한 변경으로 한정하고 WSL 단독 시험과 Windows 수용 횟수를 구분했다. `34ec44e9..43dd5918` 브랜치 전체 독립 코드·보안 검토 승인. README·이력·원장 3개의 변경과 `code=false`를 확인했고 Biome PASS.
+  - [기록 PR #751](https://github.com/jihoon22-lee/devbox/pull/751)은 개설 후 10분간 자동 요약이 없어 자동 검토 NOT_RUN(꺼짐). 개설 후 독립 코드·보안 검토 1회 승인. 브랜치 검토 기록 누락 지적 1건을 이 원장에 반영했다. 추가 지적·차단·이월 0건. `43dd5918` 문서 범위 직접 검증과 CI 게이트 PASS. 최종 기록 커밋의 CI 결과는 같은 PR 본문에 남긴다. 두 커밋 모두 제품 빌드·Frontend·E2E와 Windows 수용은 NOT_RUN(문서 전용).
 
 ## 2. 열린 결정
 
