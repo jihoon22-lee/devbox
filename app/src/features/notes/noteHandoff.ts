@@ -1,4 +1,5 @@
 import { emitTo, listen } from "@tauri-apps/api/event";
+import { EDITABLE } from "../documents/EditorHost";
 import { noteHandoffTimeout as timeout } from "../documents/effects";
 import { useDocuments } from "../documents/store";
 import { windowId } from "../documents/windowId";
@@ -14,7 +15,7 @@ type Request = { id: string; label: string; expires: number; displayOnly?: true 
 type Reply = {
   id: string;
   label: string;
-  status: "shown" | "checking" | "renewing" | "renewed" | "accepted" | "declined" | "unconfirmed";
+  status: "shown" | "editable" | "checking" | "renewing" | "renewed" | "accepted" | "declined" | "unconfirmed";
 };
 
 function isRequest(value: unknown): value is Request {
@@ -34,11 +35,11 @@ function isRequest(value: unknown): value is Request {
 export function requestNoteHandoff(
   { label, browser }: NoteDestination,
   current: () => boolean,
-  recovery?: "display" | ((expires: number) => Promise<void>),
+  recovery?: "display" | "editor" | ((expires: number) => Promise<void>),
   first?: Promise<boolean>,
 ) {
   const message: Request = { id: crypto.randomUUID(), label, expires: Date.now() + timeout };
-  if (recovery === "display") message.displayOnly = true;
+  if (typeof recovery === "string") message.displayOnly = true;
   const returned = typeof recovery === "function" ? recovery : undefined;
   return new Promise<boolean>((resolve) => {
     let off: (() => void) | undefined;
@@ -90,9 +91,10 @@ export function requestNoteHandoff(
       const reply = value as Partial<Reply> | null;
       if (done || uncertain || reply?.id !== message.id || reply.label !== label) return;
       if (message.displayOnly) {
-        if (reply.status !== "shown" && reply.status !== "declined") return;
+        if (reply.status !== "shown" && reply.status !== "editable" && reply.status !== "declined") return;
         stop();
-        return resolve(reply.status === "shown" && Date.now() < message.expires && current());
+        const confirmed = reply.status === "editable" || (reply.status === "shown" && recovery === "display");
+        return resolve(confirmed && Date.now() < message.expires && current());
       }
       if (reply.status === "checking") {
         checking = true;
@@ -170,7 +172,10 @@ export function listenNoteHandoff(path: string) {
       const doc = docs.find(key);
       const shown =
         doc?.policy.kind === "note" && doc.state !== "Loading" && !docs.windowClosing && !docs.closingDocs[doc.id];
-      return reply(shown ? "shown" : "declined");
+      if (!shown) return reply("declined");
+      return reply(
+        doc.leaseId && EDITABLE.has(doc.state) && !doc.closing && !doc.closeRequested ? "editable" : "shown",
+      );
     }
     await reply("checking");
     let uncertain = false;

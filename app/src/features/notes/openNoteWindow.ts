@@ -1,11 +1,25 @@
 import { getAllWindows } from "@tauri-apps/api/window";
 import { useToasts } from "../../ui";
+import { noteHandoffTimeout } from "../documents/effects";
 import { useDocuments } from "../documents/store";
 import { openPopout } from "../terminal/popout";
 import { requestNoteHandoff } from "./noteHandoff";
 import { noteKey } from "./notePaths";
 import { runNoteTransition } from "./noteTransition";
 import { useNoteSelection } from "./selection";
+
+// A display check and the original handoff's recovery both need the same
+// editor's close lock. A recovery waits for a display, but takes priority
+// over new requests while settling its own reads.
+const checking = new Map<string, Promise<unknown>>();
+async function trackCheck<T>(id: string, operation: Promise<T>) {
+  checking.set(id, operation);
+  try {
+    return await operation;
+  } finally {
+    if (checking.get(id) === operation) checking.delete(id);
+  }
+}
 
 function warn(title: string) {
   useToasts.getState().push({ tone: "warn", title });
@@ -31,6 +45,8 @@ export async function openNotePopout(path: string): Promise<void> {
     const selection = useNoteSelection.getState();
     const reselected = () => useNoteSelection.getState() !== selection && useNoteSelection.getState().path === path;
     const transferring = !!doc?.leaseId && doc.state !== "ReadOnly";
+    const needsEditor = doc?.state === "ReadOnly" && doc.readOnly?.reason === "leased_elsewhere";
+    if (needsEditor && checking.has(doc.id)) return warn("편집권을 다시 확인하고 있습니다");
     // Native creation reports the same label for a new window and a reused one.
     // Snapshot existing windows in parallel with save/release. A new window claims on mount.
     const previous =
@@ -49,17 +65,30 @@ export async function openNotePopout(path: string): Promise<void> {
       if (labels === null || !current()) return false;
       const destination = await openPopout("note", path);
       if (!current()) return false;
-      if (destination && (destination.browser || labels?.has(destination.label)))
-        return requestNoteHandoff(destination, current, transferring ? returned : "display", first);
+      if (destination && (destination.browser || labels?.has(destination.label))) {
+        if (!transferring) return requestNoteHandoff(destination, current, needsEditor ? "editor" : "display");
+        if (!doc || !returned) return false;
+        const recover = async (expires: number) => {
+          const check = checking.get(doc.id);
+          if (check) {
+            await check.catch(() => false);
+            expires = Date.now() + noteHandoffTimeout;
+          }
+          await trackCheck(doc.id, returned(expires));
+        };
+        return requestNoteHandoff(destination, current, recover, first);
+      }
       return true;
     };
     try {
       // An unreadable external replacement can leave the last readable copy
       // read-only but still leased. A display check must not release that lease.
-      const opened =
+      const operation =
         doc && (transferring || !doc.leaseId)
-          ? await docs.closeSafely(key, "save", doc, open)
-          : await open(() => !useDocuments.getState().windowClosing && docs.find(key) === doc);
+          ? docs.closeSafely(key, "save", doc, open)
+          : open(() => !useDocuments.getState().windowClosing && docs.find(key) === doc);
+      const opened = await (needsEditor ? trackCheck(doc.id, operation) : operation);
+      if (!opened && needsEditor) return warn("분리 창의 편집권을 확인하지 못해 원래 탭을 유지했습니다");
       if (!opened)
         return warn(
           transferring

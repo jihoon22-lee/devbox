@@ -78,6 +78,142 @@ test("a failed display check preserves the last readable copy and its existing l
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+async function existingWindow() {
+  vi.spyOn(window, "open").mockReturnValue(window);
+  vi.spyOn(window, "focus").mockImplementation(() => {});
+  await (await import("../terminal/popout")).openPopout("note", key.path);
+  const { openNotePopout } = await import("./openNoteWindow");
+  const selection = (await import("./selection")).useNoteSelection;
+  selection.getState().select(key.path);
+  return { open: () => openNotePopout(key.path), selection };
+}
+
+test("a display retry with both editors read-only preserves the tab and the third owner's lease", async () => {
+  const { open, selection } = await existingWindow();
+  main.save(key);
+  await main.settled();
+  const leaseId = main.find(key)!.leaseId!;
+  const other = await wire.docs.call("documents.take", { key, policy, windowId: "other" });
+  wire.docs.emit("documents.lease_lost", { key, leaseId });
+  await main.settled();
+  const before = main.find(key);
+  expect(before?.state).toBe("ReadOnly");
+  const calls = wire.docs.calls.length;
+  await open();
+  expect(main.find(key)).toBe(before);
+  expect(selection.getState().path).toBe(key.path);
+  expect(wire.docs.calls.slice(calls)).toEqual([]);
+  expect([...wire.docs.leases.keys()]).toEqual([other.leaseId]);
+});
+
+test.each(["repeat", "timeout", "early return", "read", "move", "manual", "replace", "peer"])(
+  "a display retry cannot consume an earlier recovery (%s)",
+  async (stage) => {
+    const { open, selection } = await existingWindow();
+    const original = main.find(key)!;
+    const early = stage === "early return";
+    const missing = early || stage === "timeout";
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const start = Date.now();
+    vi.spyOn(journal, "get").mockImplementationOnce(async () => {
+      if (early) await blocked;
+      else wire.close();
+      throw new Error("journal unavailable");
+    });
+    const sent = open();
+    await vi.advanceTimersByTimeAsync(early ? 3_000 : 0);
+    await sent;
+    await main.settled();
+    const before = main.find(key);
+    expect(before).toMatchObject({ state: "ReadOnly", id: original.id });
+    expect(wire.docs.count("documents.claim")).toBe(2);
+    if (!early) {
+      await vi.advanceTimersByTimeAsync(100);
+      wire.docs.leases.clear();
+      await vi.advanceTimersByTimeAsync(100);
+      wire.connect();
+    }
+    const retryAt = stage === "timeout" || stage === "read" ? 60_000 : 5_000;
+    await vi.advanceTimersByTimeAsync(retryAt - (Date.now() - start));
+    if (stage === "read") {
+      const reads = wire.docs.count("documents.read");
+      const call = wire.docs.call.bind(wire.docs);
+      vi.spyOn(wire.docs, "call").mockImplementationOnce(async (method, params) => {
+        const reply = await call(method, params);
+        await blocked;
+        return reply;
+      });
+      wire.docs.resync();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(wire.docs.count("documents.read")).toBe(reads + 1);
+    }
+    if (stage === "peer") {
+      peer().take(key);
+      await peer().settled();
+      peer().edit(key, "peer edit");
+    }
+    if (missing)
+      window.addEventListener(
+        "devbox://note-handoff",
+        (event) => {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        },
+        { capture: true, once: true },
+      );
+    const calls = wire.docs.calls.length;
+    const retry = open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(wire.docs.calls.slice(calls)).toEqual([]);
+    if (stage === "read") release();
+    if (missing) {
+      release();
+      await vi.advanceTimersByTimeAsync(3_000);
+    }
+    await retry;
+    if (stage === "peer") {
+      expect(main.find(key)).toBeUndefined();
+      expect(selection.getState().path).toBeUndefined();
+    } else {
+      expect(selection.getState().path).toBe(key.path);
+      if (!missing && stage !== "read") expect(main.find(key)).toBe(before);
+    }
+    if (stage === "repeat") {
+      await open();
+      expect(main.find(key)).toBe(before);
+    }
+    if (stage === "move") selection.getState().select("b.md");
+    if (stage === "manual") {
+      main.take(key);
+      await main.settled();
+      main.edit(key, "manual edit");
+    }
+    if (stage === "replace") {
+      main.close(key);
+      main.open(key, policy);
+      await main.settled();
+    }
+    await vi.advanceTimersByTimeAsync(189_000);
+    await main.settled();
+    await peer().settled();
+    expect(wire.docs.count("documents.take")).toBe(Number(stage === "manual" || stage === "peer"));
+    expect(wire.docs.count("documents.claim")).toBe(stage === "manual" || stage === "peer" ? 2 : 3);
+    expect(wire.docs.leases.size).toBe(1);
+    if (stage === "peer") expect(peer().find(key)?.text).toBe("peer edit");
+    else {
+      expect(main.find(key)).toMatchObject({
+        state: "Clean",
+        text: stage === "manual" ? "manual edit" : original.text,
+      });
+      expect(main.find(key)?.id === original.id).toBe(stage !== "replace");
+      expect(selection.getState().path).toBe(stage === "move" ? "b.md" : key.path);
+    }
+  },
+);
+
 test("an unavailable renewal notice returns the provisional lease without extending it", async () => {
   const intercept = (event: Event) => {
     const detail = (event as CustomEvent).detail;
