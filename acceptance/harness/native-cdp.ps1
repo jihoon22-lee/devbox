@@ -491,7 +491,7 @@ if ($Action -eq 'sc10') {
   $data=[IO.File]::ReadAllBytes($fixture)
   $hash=[Security.Cryptography.SHA256]::Create()
   try {$actual=([BitConverter]::ToString($hash.ComputeHash($data))).Replace('-','').ToLowerInvariant()} finally {$hash.Dispose()}
-  if ($actual -cne 'a96aa679817ba933e95335b9e1103e933c845babd099456d91c3067e7a2f3442') {throw 'Probe digest mismatch'}
+  if ($actual -cne '0db863fe839b52e2dbcc261f67cfb014555a152d305f29fedc9b35c07364cf5d') {throw 'Probe digest mismatch'}
   $probe=[Text.Encoding]::UTF8.GetString($data)
   $labelA='popout-agent-736331302d61'
   $labelB='popout-agent-736331302d62'
@@ -512,6 +512,7 @@ if ($Action -eq 'sc10') {
   $init=$probe+"`n"+'window.devboxSC10=devboxSC10;for(let i=0;i<100;i++){try{devboxSC10.findClient();return true}catch{await new Promise(r=>setTimeout(r,100))}}throw Error("not ready");'
   $null=Measure-Window $a[0] $labelA $init
   $null=Measure-Window $b[0] $labelB $init
+  $report=@{}
   $echo=$null
   $flood=$null
   $pings=@()
@@ -519,7 +520,23 @@ if ($Action -eq 'sc10') {
   $cleaned=$false
   try {
     $phase='echo'
-    $echo=Measure-Window $a[0] $labelA 'return await q.echo(200)'
+    $reply=Measure-Window $a[0] $labelA 'try{return await q.echo(200)}catch(e){return q.echoFailure(e)}'
+    if ($reply -is [string]) {
+      # Only the pinned probe's bounded failure record may leave the renderer.
+      if ($reply -cmatch '\Asc10-v1/(warmup|sample)/([1-9][0-9]{0,2})/(timer|ended|endedBeforeWrite|writeRejected)/(-|0|[1-9][0-9]{0,4})/([01])/([01])\z') {
+        $ordinal=[int]$Matches[2]
+        $before=$Matches[3] -ceq 'endedBeforeWrite'
+        $elapsed=if ($Matches[4] -ceq '-') {$null} else {[int]$Matches[4]}
+        $other=$Matches[5] -ceq '1'
+        if ($ordinal -le 200 -and ($Matches[1] -ceq 'sample' -or $ordinal -le 10) -and
+            (($before -and $null -eq $elapsed -and !$other) -or (!$before -and $null -ne $elapsed -and $elapsed -le 60000))) {
+          $report.echoFailure=@{phase=$Matches[1];ordinal=$ordinal;reason=$Matches[3];elapsedMs=$elapsed;
+            otherData=$other;closeFailed=($Matches[6] -ceq '1')}
+        }
+      }
+      throw 'Incomplete echo'
+    }
+    $echo=$reply
     $phase='arm'
     $null=Measure-Window $a[0] $labelA 'await q.beginFlood();return true'
     $phase='ping'
@@ -531,13 +548,16 @@ if ($Action -eq 'sc10') {
   } catch {
     $failureAt=$phase
   } finally {
+    $stopPingsFailed=$true
     try {
-      $null=Measure-Window $b[0] $labelB 'q.stopPings();return true'
-    } catch {$failureAt='stop-pings'}
+      $stopped=Measure-Window $b[0] $labelB 'q.stopPings();return true'
+      if ($stopped -isnot [bool] -or !$stopped) {throw 'Missing ping stop confirmation'}
+      $stopPingsFailed=$false
+    } catch {if (!$failureAt) {$failureAt='stop-pings'}}
     try {
       $null=Measure-Window $a[0] $labelA 'await q.cleanup();return true'
       $cleaned=$true
-    } catch {$failureAt='cleanup'}
+    } catch {if (!$failureAt) {$failureAt='cleanup'}}
   }
   # Separate UI evidence: no clicks while echo, flood or pings are being timed.
   $view=$null
@@ -546,8 +566,9 @@ if ($Action -eq 'sc10') {
       $view=Measure-Window $main[0] 'main' ($probe+"`n"+'return await devboxSC10.performanceView()')
     } catch {$view=@{failed=$true}}
   }
-  @{appPid=$owners[0];port=$Port;labels=$labels;echo=$echo;flood=$flood;pings=$pings;performanceView=$view;
-    cleaned=$cleaned;failureAt=$failureAt;cleanupIds=$cleanupIds.ToArray()} | ConvertTo-Json -Depth 8 -Compress
+  $report+=@{appPid=$owners[0];port=$Port;labels=$labels;echo=$echo;flood=$flood;pings=$pings;performanceView=$view;
+    stopPingsFailed=$stopPingsFailed;cleaned=$cleaned;failureAt=$failureAt;cleanupIds=$cleanupIds.ToArray()}
+  $report | ConvertTo-Json -Depth 8 -Compress
   exit
 }
 $arguments='{}'

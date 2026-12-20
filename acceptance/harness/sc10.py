@@ -9,7 +9,7 @@ from common import dump
 from update_fixture import debug_port
 
 # Reviewed IIFE from the locked Vite build. The approval covers both helpers pinning this digest.
-PROBE_SHA256 = "a96aa679817ba933e95335b9e1103e933c845babd099456d91c3067e7a2f3442"
+PROBE_SHA256 = "0db863fe839b52e2dbcc261f67cfb014555a152d305f29fedc9b35c07364cf5d"
 CASES = ("A1", "A2", "SC10", "A6", "A7", "M4")
 LABELS = ["popout-agent-736331302d61", "popout-agent-736331302d62"]
 
@@ -41,10 +41,30 @@ def duration(value):
     return value
 
 
+def same_windows(row, pid, port):
+    return (type(row.get("appPid")) is int and type(row.get("port")) is int
+            and row["appPid"] == pid and row["port"] == port and row.get("labels") == LABELS)
+
+
+def valid_echo_failure(sample):
+    if (type(sample) is not dict
+            or set(sample) != {"phase", "ordinal", "reason", "elapsedMs", "otherData", "closeFailed"}
+            or sample["phase"] not in ("warmup", "sample")
+            or type(sample["ordinal"]) is not int
+            or not 1 <= sample["ordinal"] <= (10 if sample["phase"] == "warmup" else 200)
+            or type(sample["otherData"]) is not bool or type(sample["closeFailed"]) is not bool):
+        return False
+    elapsed = sample["elapsedMs"]
+    if sample["reason"] == "endedBeforeWrite":
+        return elapsed is None and not sample["otherData"]
+    return (sample["reason"] in ("timer", "ended", "writeRejected")
+            and type(elapsed) is int and 0 <= elapsed <= 60000)
+
+
 def require_identity(row, pid, port):
-    if (type(row["appPid"]) is not int or type(row["port"]) is not int
-            or row["appPid"] != pid or row["port"] != port or row["labels"] != LABELS
-            or row["cleaned"] is not True or row.get("failureAt") or row.get("cleanupIds")):
+    if (not same_windows(row, pid, port) or row["cleaned"] is not True
+            or row.get("stopPingsFailed") is not False
+            or row.get("failureAt") or row.get("cleanupIds") or "echoFailure" in row):
         raise ValueError("Terminal measurement identity or cleanup mismatch")
 
 
@@ -118,6 +138,15 @@ def run(session):
             raise ValueError("Measurement staging changed; retained")
         path.unlink()
     row["probeSha256"] = digest
+    if type(row.get("stopPingsFailed")) is not bool:
+        row.pop("stopPingsFailed", None)  # Discard malformed input. Missing confirmation fails require_identity.
+    if "echoFailure" in row:
+        failure = row.pop("echoFailure")
+        if (same_windows(row, launch["pid"], port) and row.get("failureAt") == "echo"
+                and row.get("echo") is None and valid_echo_failure(failure)):
+            row["echoFailure"] = failure
+        else:
+            row["failureAt"] = "invalid-echo-evidence"
     view = row.pop("performanceView", None)
     row["performanceView"] = {"status": "NOT_RUN"}
     if view is not None:

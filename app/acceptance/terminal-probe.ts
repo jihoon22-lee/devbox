@@ -1,6 +1,6 @@
 import type { RpcClient } from "../src/rpc/client";
 import type { ClientStream } from "../src/rpc/client-streams";
-import { ByteEcho, floodVerdict, MarkerScanner, type PingSample, percentile } from "./measurement";
+import { ByteEcho, EchoStopped, floodVerdict, MarkerScanner, type PingSample, percentile } from "./measurement";
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const encoder = new TextEncoder();
@@ -114,6 +114,14 @@ export async function cleanup(): Promise<void> {
   if (errors.length) throw new Error(`Could not clean ${errors.length} owned terminals; IDs: ${[...owned.keys()]}`);
 }
 
+// Only a rejection from this probe can supply the CDP failure record. Never inspect arbitrary error text.
+const echoFailures = new WeakMap<Error, string>();
+export function echoFailure(error: Error): string {
+  const tag = echoFailures.get(error);
+  if (!tag) throw new Error("No echo sample failure record");
+  return tag;
+}
+
 export async function echo(samples = 200) {
   if (!Number.isInteger(samples) || samples < 20 || samples > 1000) throw new Error("Use 20–1000 samples");
   const client = findClient();
@@ -122,11 +130,13 @@ export async function echo(samples = 200) {
   const program = `import os,tty\ntty.setraw(0)\nos.write(1,b"${marker}")\nwhile True:\n b=os.read(0,1)\n if not b: break\n os.write(1,b"\\r"+b)`;
   const id = await create(client, program);
   const receiver = new ByteEcho();
+  let failure: EchoStopped | undefined;
+  let i = 0;
   try {
     const stream = await attach(client, id, marker, receiver);
     await pause(100); // Drain the attach redraw before the first timed byte.
     const values: number[] = [];
-    for (let i = 0; i < samples + 10; i++) {
+    for (; i < samples + 10; i++) {
       const ms = await receiver.send(stream, [113, 122, 119, 98][i % 4]!);
       if (i >= 10) values.push(ms); // Ten disclosed warm-up samples.
       await pause(10);
@@ -143,11 +153,25 @@ export async function echo(samples = 200) {
       p95,
       pass: p50 <= 10 && p95 <= 25,
     };
+  } catch (error) {
+    if (error instanceof EchoStopped) failure = error;
+    throw error;
   } finally {
     receiver.fail();
-    owned.get(id)?.stream?.end();
-    await client.call("terminal.close", { id });
-    owned.delete(id);
+    let closeFailed = false;
+    try {
+      owned.get(id)?.stream?.end();
+      await client.call("terminal.close", { id });
+      owned.delete(id);
+    } catch (error) {
+      if (!failure) throw error;
+      closeFailed = true; // Keep the owned entry for cleanup(), and preserve the original rejection.
+    }
+    if (failure) {
+      const slot = i < 10 ? `warmup/${i + 1}` : `sample/${i - 9}`;
+      const wait = `${failure.reason}/${failure.elapsedMs ?? "-"}/${+failure.otherData}`;
+      echoFailures.set(failure, `sc10-v1/${slot}/${wait}/${+closeFailed}`);
+    }
   }
 }
 
