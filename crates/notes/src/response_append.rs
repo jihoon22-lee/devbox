@@ -1,5 +1,5 @@
 //! Selected vault authority and replay-safe response appends, using the normal CAS/rewrite path.
-use crate::response_journal::{self, Phase, Receipt};
+use crate::response_journal::{self, Phase, Receipt, RetryProof};
 use crate::service::docs_fail;
 use crate::*;
 use devbox_documents::{DiskRev, DocKind};
@@ -88,7 +88,7 @@ pub(crate) struct Selection {
     root: PathBuf,
     dev: u64,
     ino: u64,
-    file_ino: Option<String>,
+    pub(super) file_ino: Option<String>,
     date: Option<String>,
     expires: u64,
 }
@@ -203,19 +203,15 @@ impl ResponseGuard {
         receipt.phase = phase;
         receipt.clone()
     }
-    pub(crate) async fn phase(&self, phase: Phase) -> R<()> {
+    async fn phase(&self, phase: Phase) -> R<()> {
         self.svc.store_response_receipt(self.set_phase(phase)).await
     }
-    pub(crate) async fn start_write(&self) -> R<Option<String>> {
+    pub(crate) async fn start_write(&self) -> R<Option<RetryProof>> {
         self.phase(Phase::Attempted).await?;
         let key = self.receipt.lock().expect("receipt").target.retry_key();
-        let dir = self.svc.response_dir();
-        tokio::task::spawn_blocking(move || response_journal::suspend_retries(&dir, &key))
-            .await
-            .internal("suspend response retries")?
-            .internal("suspend response retries")
+        response_journal::suspend_retries(self.svc.response_dir(), key, None).await
     }
-    pub(crate) async fn failed_write(&self, previous: Option<String>) -> R<()> {
+    pub(crate) async fn failed_write(&self, previous: Option<RetryProof>) -> R<()> {
         let next = self.set_phase(Phase::Pending);
         let dir = self.svc.response_dir();
         tokio::task::spawn_blocking(move || response_journal::failed_write(&dir, next, previous))
@@ -225,7 +221,7 @@ impl ResponseGuard {
     }
     /// Only a successful daemon CAS proves the inode transition. A marker found
     /// on disk or an editor ACK does not authorize following a replacement.
-    pub(crate) fn after_direct_write(&self, after: &DiskRev) {
+    pub(crate) fn retire_selections(&self, direct: Option<&DiskRev>) {
         let now = (self.svc.s.clock)();
         let receipt = self.receipt.lock().expect("receipt");
         let target = &receipt.target;
@@ -234,7 +230,8 @@ impl ResponseGuard {
             if !s.same_path(target) {
                 return true;
             }
-            if target.is_daily()
+            if let Some(after) = direct
+                && target.is_daily()
                 && s.expires > now
                 && s.same_target(target)
                 && (s.file_ino.is_none() || s.file_ino == target.file_ino)
@@ -309,12 +306,14 @@ impl NotesService {
             }
             return Ok(());
         }
-        let (Some(_), Some(token)) = (&receipt.target.file_ino, receipt.retry_token.clone()) else {
+        let (Some(ino), Some(token)) =
+            (receipt.target.file_ino.clone(), receipt.retry_token.clone())
+        else {
             return changed();
         };
         let path = self.response_dir().join(receipt.target.retry_key());
         let allowed =
-            tokio::task::spawn_blocking(move || response_journal::can_retry(&path, &token))
+            tokio::task::spawn_blocking(move || response_journal::can_retry(&path, &token, &ino))
                 .await
                 .internal("check response retry")?
                 .internal("check response retry")?;
@@ -410,11 +409,14 @@ impl NotesService {
             Phase::Pending => return Ok(None),
             Phase::Attempted => {}
         }
-        receipt.target.validate(self, None, false).await?;
+        // Order is operation, then path, just as in append_response_inner.
+        let target = &receipt.target;
+        let _path_lock = self.s.responses.path_lock(&target.path).lock_owned().await;
+        target.validate(self, None, false).await?;
         let disk = self
             .s
             .docs
-            .read_disk(&self.key(&receipt.target.path), DocKind::Note)
+            .read_disk(&self.key(&target.path), DocKind::Note)
             .await
             .map_err(docs_fail)?;
         if disk
@@ -423,8 +425,26 @@ impl NotesService {
             .is_some_and(|text| text.contains(&marker(&receipt)))
             && let Some(rev) = disk.rev
         {
+            if let Some(old) = &target.file_ino
+                && old != &rev.ino
+            {
+                // Only requests bound to the old file predate this confirmed
+                // replacement. Never advance them from a marker alone.
+                response_journal::suspend_retries(
+                    self.response_dir(),
+                    target.retry_key(),
+                    Some(old.clone()),
+                )
+                .await?;
+                self.s
+                    .responses
+                    .selections
+                    .lock()
+                    .expect("selections")
+                    .retain(|_, s| !s.same_path(target) || s.file_ino != target.file_ino);
+            }
             let result = ResponseNoteAppended {
-                path: receipt.target.path.clone(),
+                path: target.path.clone(),
                 rev,
                 operation_id: p.operation_id.clone(),
             };
@@ -510,14 +530,9 @@ impl NotesService {
                 receipt
             }
         };
-        // Lock order is strictly `op_lock -> path_lock`, keeping unrelated notes and
-        // `response_append_result` unblocked while serializing writes to the same note.
-        let _path_lock = self
-            .s
-            .responses
-            .path_lock(&receipt.target.path)
-            .lock_owned()
-            .await;
+        // Lock order is strictly `op_lock -> path_lock` for edits and recovery.
+        let path_lock = self.s.responses.path_lock(&receipt.target.path);
+        let _path_lock = path_lock.lock_owned().await;
         self.refresh_selection(&mut receipt).await?;
         let disk = self
             .s

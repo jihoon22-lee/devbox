@@ -7,17 +7,20 @@ use devbox_protocol::Fail;
 use std::time::Duration;
 
 const NOTE: &str = "response.md";
+const DAILY: &str = "daily/2026-10-22.md";
 const ORIGINAL: &str = "existing note\n";
 const DRAFT: &str = "existing note\nunsaved user text\n";
 const MARKDOWN: &str = "### Owned response\n\n```text\nfixture-response-payload\n```\n";
 const WAIT: Duration = Duration::from_secs(5);
 
 async fn selected(n: &Nx) -> AppendResponseNote {
+    selected_target(n, ResponseNoteTarget::Existing { path: NOTE.into() }).await
+}
+
+async fn selected_target(n: &Nx, target: ResponseNoteTarget) -> AppendResponseNote {
     let target = n
         .svc
-        .select_response_target(SelectResponseNote {
-            target: ResponseNoteTarget::Existing { path: NOTE.into() },
-        })
+        .select_response_target(SelectResponseNote { target })
         .await
         .expect("select owned existing note");
     AppendResponseNote {
@@ -276,7 +279,6 @@ async fn only_a_definitive_refusal_from_the_expected_lease_reopens_an_append_for
 
 #[tokio::test]
 async fn daily_retry_after_the_initial_read_limit_keeps_the_same_file() {
-    const DAILY: &str = "daily/2026-10-22.md";
     let mut n = fixture(&[]).await;
     let selection = n
         .svc
@@ -311,3 +313,258 @@ async fn daily_retry_after_the_initial_read_limit_keeps_the_same_file() {
     assert!(body.starts_with("edited in place\n"));
     assert_eq!(body.matches(MARKDOWN).count(), 1);
 }
+
+async fn pending_sibling(n: &Nx, explicit: bool) -> AppendResponseNote {
+    let target = if explicit {
+        ResponseNoteTarget::Existing { path: DAILY.into() }
+    } else {
+        ResponseNoteTarget::Daily
+    };
+    let pending = selected_target(n, target).await;
+    let original = n.identity(DAILY).0;
+    n.write(DAILY, "x".repeat(devbox_documents::NOTE_LIMIT as usize - 1));
+    assert!(matches!(
+        domain(
+            n.svc
+                .append_response(pending.clone(), "pending".into())
+                .await
+        ),
+        NotesError::TooLarge { .. }
+    ));
+    n.write(DAILY, ORIGINAL);
+    assert_eq!(n.identity(DAILY).0, original);
+    pending
+}
+
+enum Holder {
+    Saved,
+    LateSave,
+    Declined,
+    WrongLease,
+    AckWithoutSave,
+}
+
+async fn edit_via_holder(n: &Nx, kind: Holder) -> AppendResponseNote {
+    let open = n.open_note(DAILY, "owned-window", Some((7, DRAFT))).await;
+    let target = if matches!(kind, Holder::LateSave) {
+        ResponseNoteTarget::Existing { path: DAILY.into() }
+    } else {
+        ResponseNoteTarget::Daily
+    };
+    let writer = selected_target(n, target).await;
+    let mut rx = n.hub.subscribe("notes.rewrite_request");
+    let svc = n.svc.clone();
+    let request = writer.clone();
+    let task = tokio::spawn(async move { svc.append_response(request, MARKDOWN.into()).await });
+    let rewrite = next_rewrite(&mut rx).await;
+    if matches!(kind, Holder::LateSave) {
+        n.advance(31_000);
+    } else {
+        if matches!(kind, Holder::Saved) {
+            late_save(n, &open, &rewrite).await;
+        }
+        n.svc
+            .rewrite_reply(RewriteReply {
+                op_id: rewrite.op_id.clone(),
+                key: rewrite.key.clone(),
+                applied: matches!(kind, Holder::Saved | Holder::AckWithoutSave),
+                declined_lease_id: match kind {
+                    Holder::Declined => Some(rewrite.lease_id.clone()),
+                    Holder::WrongLease => Some("other".into()),
+                    _ => None,
+                },
+            })
+            .await
+            .expect("holder reply");
+    }
+    let result = tokio::time::timeout(WAIT, task)
+        .await
+        .expect("holder wait")
+        .expect("worker");
+    if matches!(kind, Holder::Saved) {
+        result.expect("confirmed save");
+    } else {
+        assert_eq!(domain(result), NotesError::OpenUnsaved);
+        if !matches!(kind, Holder::Declined) {
+            assert_eq!(
+                domain(n.svc.response_append_result(&writer).await),
+                NotesError::AppendUncertain
+            );
+        }
+        if matches!(kind, Holder::LateSave) {
+            late_save(n, &open, &rewrite).await;
+        } else {
+            n.docs
+                .journal_drop(devbox_documents::DropJournal {
+                    key: open.key,
+                    upto_seq: 7,
+                    lease_id: open.lease_id,
+                    origin: open.journal_origin,
+                    pending_origin: None,
+                })
+                .await
+                .expect("discard owned fixture draft");
+        }
+    }
+    no_rewrite(&mut rx).await;
+    writer
+}
+
+async fn reject_sibling(n: &Nx, pending: &AppendResponseNote) {
+    let result = tokio::time::timeout(
+        WAIT,
+        n.svc.append_response(pending.clone(), "pending".into()),
+    )
+    .await
+    .expect("sibling retry");
+    assert_eq!(domain(result), NotesError::ResponseTargetChanged);
+}
+
+async fn retry_after_holder_save(explicit: bool, restart: bool, kind: Holder) {
+    let mut n = fixture(&[(DAILY, ORIGINAL), (NOTE, ORIGINAL)]).await;
+    let pending = pending_sibling(&n, explicit).await;
+    let live = selected_target(&n, ResponseNoteTarget::Daily).await;
+    let unrelated = selected(&n).await;
+    let path = n.vault().join(DAILY);
+    let retained = n.vault().join("prior.md");
+    let original = n.identity(DAILY).0;
+    std::fs::hard_link(&path, &retained).expect("retain A");
+    let writer = edit_via_holder(&n, kind).await;
+    let committed = n
+        .svc
+        .response_append_result(&writer)
+        .await
+        .expect("status")
+        .expect("saved");
+    let saved = n.read(DAILY);
+    let published = n.identity(DAILY);
+    assert_ne!(published.0, original);
+    assert!(saved.starts_with(DRAFT));
+    assert_eq!(saved.matches(MARKDOWN).count(), 1);
+    // Check B with an independent live selection. The pending request must
+    // first retry only after A returns, without seeing B in between.
+    reject_sibling(&n, &live).await;
+    n.svc
+        .append_response(unrelated, "unrelated".into())
+        .await
+        .expect("other path");
+    assert_eq!(n.read(NOTE).matches("unrelated").count(), 1);
+
+    std::fs::rename(&path, n.vault().join("moved.md")).expect("move B");
+    std::fs::rename(retained, &path).expect("return A");
+    n.write(DAILY, "later note\n");
+    let returned = n.identity(DAILY);
+    assert_eq!(returned.0, original);
+    if restart {
+        n.restart();
+    }
+    reject_sibling(&n, &pending).await;
+    assert_eq!(
+        n.svc
+            .append_response(writer, MARKDOWN.into())
+            .await
+            .expect("committed retry"),
+        committed
+    );
+    assert_eq!(n.identity(DAILY), returned);
+    assert_eq!(n.read(DAILY), "later note\n");
+    assert_eq!(n.identity("moved.md"), published);
+    assert_eq!(n.read("moved.md"), saved);
+}
+
+#[tokio::test]
+async fn holder_save_retires_live_daily_sibling() {
+    retry_after_holder_save(false, false, Holder::Saved).await;
+}
+
+#[tokio::test]
+async fn holder_save_retires_daily_sibling_after_restart() {
+    retry_after_holder_save(false, true, Holder::Saved).await;
+}
+
+#[tokio::test]
+async fn holder_save_retires_live_existing_sibling() {
+    retry_after_holder_save(true, false, Holder::Saved).await;
+}
+
+#[tokio::test]
+async fn holder_save_retires_existing_sibling_after_restart() {
+    retry_after_holder_save(true, true, Holder::Saved).await;
+}
+
+#[tokio::test]
+async fn holder_timeout_and_late_save_retire_prior_siblings() {
+    retry_after_holder_save(false, false, Holder::LateSave).await;
+    retry_after_holder_save(true, true, Holder::LateSave).await;
+}
+
+#[tokio::test]
+async fn holder_uncertain_outcome_retires_siblings_even_without_a_visible_save() {
+    for kind in [Holder::WrongLease, Holder::AckWithoutSave] {
+        let mut n = fixture(&[(DAILY, ORIGINAL)]).await;
+        let pending = pending_sibling(&n, false).await;
+        let writer = edit_via_holder(&n, kind).await;
+        reject_sibling(&n, &pending).await;
+        n.restart();
+        reject_sibling(&n, &pending).await;
+        assert_eq!(
+            domain(n.svc.append_response(writer, MARKDOWN.into()).await),
+            NotesError::AppendUncertain
+        );
+        assert_eq!(n.read(DAILY), ORIGINAL);
+    }
+}
+
+#[tokio::test]
+async fn holder_definitive_decline_restores_the_siblings_original_retry() {
+    let mut n = fixture(&[(DAILY, ORIGINAL)]).await;
+    let pending = pending_sibling(&n, true).await;
+    let writer = edit_via_holder(&n, Holder::Declined).await;
+    n.restart();
+    assert_eq!(
+        n.svc
+            .response_append_result(&writer)
+            .await
+            .expect("declined"),
+        None
+    );
+    n.svc
+        .append_response(pending, "pending".into())
+        .await
+        .expect("same original");
+    let body = n.read(DAILY);
+    assert!(body.starts_with(ORIGINAL));
+    assert_eq!(body.matches("pending").count(), 1);
+    assert!(!body.contains(MARKDOWN));
+}
+
+#[tokio::test]
+async fn holder_dispatch_already_suspends_siblings_if_restarted_before_reply() {
+    let mut n = fixture(&[(DAILY, ORIGINAL)]).await;
+    let pending = pending_sibling(&n, false).await;
+    let _open = n.open_note(DAILY, "owned-window", Some((7, DRAFT))).await;
+    let writer = selected_target(&n, ResponseNoteTarget::Daily).await;
+    let mut rx = n.hub.subscribe("notes.rewrite_request");
+    let svc = n.svc.clone();
+    let task = tokio::spawn(async move { svc.append_response(writer, MARKDOWN.into()).await });
+    next_rewrite(&mut rx).await;
+    // Inspect the state visible on restart while the original worker is still
+    // parked. No ACK, timeout or subsequent save could have cleaned it up.
+    n.restart();
+    let recovered =
+        tokio::time::timeout(WAIT, n.svc.append_response(pending, "pending".into())).await;
+    n.advance(31_000);
+    let result = tokio::time::timeout(WAIT, task)
+        .await
+        .expect("bounded")
+        .expect("worker");
+    assert_eq!(domain(result), NotesError::OpenUnsaved);
+    assert_eq!(
+        domain(recovered.expect("recovered sibling")),
+        NotesError::ResponseTargetChanged
+    );
+    assert_eq!(n.read(DAILY), ORIGINAL);
+    no_rewrite(&mut rx).await;
+}
+
+mod late;

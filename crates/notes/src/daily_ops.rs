@@ -261,7 +261,7 @@ impl NotesService {
             match write {
                 Ok(rev) => {
                     if let Some(guard) = guard {
-                        guard.after_direct_write(&rev);
+                        guard.retire_selections(Some(&rev));
                         guard.committed(rev.clone()).await?;
                     }
                     self.refresh(vec![path.into()]).await?;
@@ -320,7 +320,7 @@ impl NotesService {
             journal_seq: seq,
             edits: vec![daily::single_edit(draft, next)],
         };
-        if let Some(guard) = guard {
+        let previous_retry = if let Some(guard) = guard {
             let limit = 8 * 1024 * 1024;
             #[cfg(test)]
             let limit = self.s.responses.rewrite_limit.unwrap_or(limit);
@@ -335,19 +335,23 @@ impl NotesService {
                 .await;
             }
             guard.validate(before.as_ref()).await?;
-            guard
-                .phase(crate::response_journal::Phase::Attempted)
-                .await?;
-        }
+            guard.start_write().await?
+        } else {
+            None
+        };
         let reply = self.ask_window(&request).await;
-        if !reply.as_ref().is_some_and(|r| r.applied) {
-            // An unacknowledged edit may still be saved later. Only an explicit
-            // pre-edit refusal from this holder makes another append safe.
-            if let Some(guard) = guard
-                && reply.and_then(|r| r.declined_lease_id).as_ref() == Some(&request.lease_id)
-            {
-                guard.failed_write(None).await?;
+        if let Some(guard) = guard {
+            // Only the expected holder's pre-edit refusal proves no save can follow.
+            // A timeout or incomplete ACK can still be followed by a late save.
+            if reply.as_ref().is_some_and(|r| {
+                !r.applied && r.declined_lease_id.as_ref() == Some(&request.lease_id)
+            }) {
+                guard.failed_write(previous_retry).await?;
+            } else {
+                guard.retire_selections(None);
             }
+        }
+        if !reply.as_ref().is_some_and(|r| r.applied) {
             return Err(NotesError::OpenUnsaved.into());
         }
         let disk = self.s.docs.read_disk(&at.key, DocKind::Note).await;

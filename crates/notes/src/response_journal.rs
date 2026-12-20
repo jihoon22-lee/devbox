@@ -1,6 +1,7 @@
 //! Small durable intent/attempt/commit receipts; no response body is stored here.
 use crate::response_append::Selection;
-use crate::{AppendResponseNote, ResponseNoteAppended};
+use crate::{AppendResponseNote, R, ResponseNoteAppended};
+use devbox_protocol::Internal;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
@@ -115,53 +116,89 @@ pub(crate) fn write(dir: &Path, receipt: &Receipt) -> io::Result<()> {
     Ok(())
 }
 
-fn retry_token(path: &Path) -> io::Result<Option<String>> {
+/// A late editor save can make two selections at this path refer to
+/// different files. Only failures on the same file share a token.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct RetryProof {
+    file_ino: Option<String>,
+    token: String,
+}
+
+fn read_proof(path: &Path) -> io::Result<Option<RetryProof>> {
     let Some(bytes) = read_bytes(path)? else {
         return Ok(None);
     };
-    String::from_utf8(bytes)
-        .ok()
-        .filter(|token| crate::rename_journal::valid_op_id(token))
-        .map(Some)
-        .ok_or_else(|| io::Error::other("invalid response retry record"))
+    // An older bare token remains readable, but cannot identify a replacement.
+    let proof = match std::str::from_utf8(&bytes) {
+        Ok(token) if crate::rename_journal::valid_op_id(token) => RetryProof {
+            file_ino: None,
+            token: token.to_owned(),
+        },
+        _ => serde_json::from_slice(&bytes)?,
+    };
+    if !crate::rename_journal::valid_op_id(&proof.token) {
+        return Err(io::Error::other("invalid response retry record"));
+    }
+    Ok(Some(proof))
 }
 
-pub(crate) fn can_retry(path: &Path, expected: &str) -> io::Result<bool> {
-    Ok(retry_token(path)?.as_deref() == Some(expected))
+pub(crate) fn can_retry(path: &Path, expected: &str, ino: &str) -> io::Result<bool> {
+    Ok(read_proof(path)?.is_some_and(|proof| {
+        proof.token == expected && proof.file_ino.as_deref().is_none_or(|bound| bound == ino)
+    }))
 }
 
-/// Called under the response path lock, before direct publication. Do not
-/// allow an old Pending to authorize a reused inode even across a crash.
-pub(crate) fn suspend_retries(dir: &Path, key: &str) -> io::Result<Option<String>> {
-    let path = dir.join(key);
-    let previous = retry_token(&path)?;
-    if previous.is_some() {
+/// Suspend all retries before a write. During late confirmation, withdraw
+/// only the replaced file's proof, retaining any proof issued for the new file.
+pub(crate) async fn suspend_retries(
+    dir: PathBuf,
+    key: String,
+    replaced: Option<String>,
+) -> R<Option<RetryProof>> {
+    tokio::task::spawn_blocking(move || -> io::Result<_> {
+        let path = dir.join(key);
+        let Some(proof) = read_proof(&path)? else {
+            return Ok(None);
+        };
+        if let (Some(old), Some(current)) = (replaced, &proof.file_ino)
+            && &old != current
+        {
+            return Ok(None);
+        }
         match std::fs::remove_file(path) {
             Ok(()) => std::fs::File::open(dir)?.sync_all()?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         }
-    }
-    Ok(previous)
+        Ok(Some(proof))
+    })
+    .await
+    .internal("suspend response retries")?
+    .internal("suspend response retries")
 }
 
-/// Only a definite failure can restore the previous proof. All retryable
-/// operations on this path share one record until the next direct save.
+/// Only a definite failure can restore the previous proof.
 pub(crate) fn failed_write(
     dir: &Path,
     mut receipt: Receipt,
-    previous: Option<String>,
+    previous: Option<RetryProof>,
 ) -> io::Result<()> {
     let path = dir.join(receipt.target.retry_key());
-    let token = match previous {
-        Some(token) => token,
-        None => retry_token(&path)?.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string()),
+    let previous = match previous {
+        Some(proof) => Some(proof),
+        None => read_proof(&path)?,
     };
-    receipt.retry_token = Some(token.clone());
+    let proof = previous
+        .filter(|proof| proof.file_ino == receipt.target.file_ino)
+        .unwrap_or_else(|| RetryProof {
+            file_ino: receipt.target.file_ino.clone(),
+            token: uuid::Uuid::new_v4().simple().to_string(),
+        });
+    receipt.retry_token = Some(proof.token.clone());
     write(dir, &receipt)?;
     // Republish even an adopted token: a preceding orphan scan must not
     // be able to delete the record just referenced by this Pending.
-    write_bytes(dir, &path, token.as_bytes())
+    write_bytes(dir, &path, &serde_json::to_vec(&proof)?)
 }
 
 /// Removes stale orphan temp files and old/excess `Committed` receipts while
@@ -221,9 +258,9 @@ fn prune_after_scan(
             .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         {
             if age >= max_age
-                && let Ok(Some(token)) = retry_token(&path)
+                && let Ok(Some(proof)) = read_proof(&path)
             {
-                stale_retries.push((path, meta.ino(), modified, token));
+                stale_retries.push((path, meta.ino(), modified, proof.token));
             }
             continue;
         }
@@ -353,7 +390,7 @@ mod tests {
             item.phase = phase;
             write(dir.path(), &item).expect("receipt");
             prune(dir.path(), 0, Duration::ZERO);
-            assert!(can_retry(&proof, token).expect("proof"));
+            assert!(can_retry(&proof, token, "1").expect("proof"));
         }
         item.phase = committed_phase(op);
         write(dir.path(), &item).expect("holder committed");
@@ -370,7 +407,7 @@ mod tests {
         write_bytes(dir.path(), &proof, token.as_bytes()).expect("write retry proof");
         std::fs::write(file(dir.path(), op), b"{").expect("incomplete fixture receipt");
         prune(dir.path(), 0, Duration::ZERO);
-        assert!(can_retry(&proof, token).expect("unknown references preserved"));
+        assert!(can_retry(&proof, token, "1").expect("unknown references preserved"));
     }
 
     #[tokio::test]
@@ -411,6 +448,8 @@ mod tests {
             .expect("read")
             .expect("pending");
         assert_eq!(saved.retry_token.as_ref(), Some(&token));
-        assert!(can_retry(&proof, &token).expect("re-adopted proof remains usable"));
+        let ino = saved.target.file_ino.as_deref().expect("bound file");
+        assert!(can_retry(&proof, &token, ino).expect("re-adopted proof remains usable"));
+        assert!(!can_retry(&proof, &token, &format!("{ino}0")).expect("different file"));
     }
 }
