@@ -58,7 +58,11 @@ check_path() {
  p="$1"
  while [ "$p" != / ] && [ "$p" != . ]; do
   [ ! -L "$p" ] || exit 62
-  p=$(dirname "$p")
+  case "$p" in
+   *//*|*/|*'
+'*) p=$(dirname "$p");;
+   *) p=${p%/*}; [ -n "$p" ] || p=/;;
+  esac
  done
 }
 check_path "$HOME"
