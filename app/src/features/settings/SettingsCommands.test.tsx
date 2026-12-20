@@ -1,10 +1,10 @@
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { useCommands } from "../../shell/commands";
 import { AgentCommands } from "../agents/AgentCommands";
 import { AgentDataProvider } from "../agents/AgentData";
 import { profiles, task } from "../agents/test-fixtures";
-import { ProjectDataProvider } from "../projects/ProjectData";
+import { ProjectDataProvider, useProjectData } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire, projects } from "../projects/test-wire";
 import { registerSettingsNavigation, useSettingsUi } from "./open";
@@ -83,4 +83,45 @@ test("registers open agent tasks, direct settings tabs, and current-project laun
   } finally {
     unreg();
   }
+});
+
+test("refreshing unrelated project metadata keeps the launch action stable during a press", async () => {
+  useCurrentProject.setState({ id: "a" });
+  const wire = new ProjectWire();
+  function Favorite() {
+    const project = useProjectData().data?.items.find((item) => item.id === "a");
+    return project?.favorite ? "즐겨찾기" : null;
+  }
+  render(
+    <RpcProvider client={wire.client}>
+      <ProjectDataProvider>
+        <Favorite />
+        <SettingsCommands paletteOpen onLaunched={vi.fn()} />
+      </ProjectDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("projects.config")).toHaveLength(1));
+  await act(async () => {
+    wire.reply("projects.list", { rev: "1", items: projects });
+    wire.reply("projects.config", {
+      config: { agent: {}, launch: { services: ["web"], terminals: [], agents: [] } },
+      error: null,
+    });
+  });
+  const action = () => useCommands.getState().items.get("projects.launch");
+  await waitFor(() => expect(action()?.label).toBe("시작 구성 실행 · devbox"));
+  const before = action();
+  const subId = wire.sent.find((message) => message.topic === "projects.changed")!.id;
+  await act(async () => wire.deliver({ type: "event", subId, rev: "2", payload: { rev: "2" } }));
+  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(2));
+  await act(async () =>
+    wire.reply("projects.list", {
+      rev: "2",
+      items: projects.map((project) => ({ ...project, favorite: true })),
+    }),
+  );
+  expect(await screen.findByText("즐겨찾기")).toBeInTheDocument();
+  expect(action()).toBe(before);
+  expect(wire.requests("projects.launch")).toHaveLength(0);
 });

@@ -76,6 +76,8 @@ function PaletteContents({
   onClose: () => void;
 }) {
   const items = useCommands((state) => state.items);
+  const input = useRef<HTMLInputElement>(null);
+  const pressed = useRef<Command | null>(null);
   const [query, setQuery] = useState("");
   const id = useId();
   const needle = query.trim().toLocaleLowerCase();
@@ -122,6 +124,7 @@ function PaletteContents({
   return (
     <>
       <input
+        ref={input}
         role="combobox"
         aria-expanded="true"
         aria-controls={id}
@@ -149,7 +152,20 @@ function PaletteContents({
           }
         }}
       />
-      <div id={id} role="listbox" aria-label="명령" className={s.list}>
+      <div
+        id={id}
+        role="listbox"
+        aria-label="명령"
+        className={s.list}
+        onMouseDown={(event) => {
+          // Keep keyboard focus on the combobox even if a different row moves under the pointer.
+          event.preventDefault();
+          input.current?.focus({ preventScroll: true });
+        }}
+        onPointerCancel={() => {
+          pressed.current = null;
+        }}
+      >
         {list.map((command, index) => (
           <div
             id={`${id}-${index}`}
@@ -161,12 +177,25 @@ function PaletteContents({
             onMouseMove={() => {
               if (index !== selected) setActive(selectionAt(list, index));
             }}
-            onClick={() => run(index)}
+            onPointerDown={(event) => {
+              pressed.current = event.button === 0 ? command : null;
+            }}
+            onClick={(event) => {
+              const start = pressed.current;
+              pressed.current = null;
+              // A project switch can reuse the same DOM node and label. Non-pointer activation has no press.
+              if (
+                event.detail > 0 &&
+                (start?.id !== command.id || start.label !== command.label || start.run !== command.run)
+              )
+                return;
+              run(index);
+            }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (event.key === "Enter") {
                 event.preventDefault();
-                run(index);
+                if (index === selected) run(selected);
               }
             }}
           >
