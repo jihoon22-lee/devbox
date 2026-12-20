@@ -225,22 +225,28 @@ impl NotesService {
                 }
                 return Ok(rev.clone());
             }
-            if let Some(guard) = guard {
-                guard.validate(disk.rev.as_ref()).await?;
+            let write = if let Some(guard) = guard {
+                let base = disk.rev.ok_or(NotesError::ResponseTargetChanged)?;
+                guard.validate(Some(&base)).await?;
                 guard
                     .phase(crate::response_journal::Phase::Attempted)
                     .await?;
-            }
-            let expect = match disk.rev {
-                Some(_) => Expect::Present,
-                None => Expect::Absent,
+                #[cfg(test)]
+                if let Some(hook) = &self.s.responses.before_write {
+                    hook().await;
+                }
+                self.s.docs.write_selected_note(&at.key, base, &next).await
+            } else {
+                let expect = match disk.rev {
+                    Some(_) => Expect::Present,
+                    None => Expect::Absent,
+                };
+                self.s
+                    .docs
+                    .write_disk_within(&at.key, disk.rev, expect, &next, NOTE_LIMIT)
+                    .await
             };
-            // The limit applies to the bytes on disk (CRLF and BOM included).
-            let write = self
-                .s
-                .docs
-                .write_disk_within(&at.key, disk.rev, expect, &next, NOTE_LIMIT);
-            match write.await {
+            match write {
                 Ok(rev) => {
                     if let Some(guard) = guard {
                         guard.advance_daily_selections(&rev);
@@ -250,9 +256,14 @@ impl NotesService {
                     return Ok(rev);
                 }
                 // Changed since the read: read again, never overwrite.
-                Err(Fail::Domain(DocumentsError::Conflict { .. } | DocumentsError::Exists)) => {
+                Err(Fail::Domain(
+                    error @ (DocumentsError::Conflict { .. } | DocumentsError::Exists),
+                )) => {
                     if let Some(guard) = guard {
                         guard.phase(crate::response_journal::Phase::Pending).await?;
+                        if let DocumentsError::Conflict { rev } = error {
+                            guard.validate(rev.as_ref()).await?;
+                        }
                     }
                 }
                 Err(e) => {

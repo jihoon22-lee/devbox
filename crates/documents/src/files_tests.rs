@@ -342,3 +342,97 @@ async fn move_file_and_trash_file_refuse_a_folder_named_like_a_note() -> T {
     assert_eq!(fx.read(".trash/d/b.md"), "a\n");
     Ok(())
 }
+
+#[tokio::test]
+async fn selected_note_rejects_same_content_replacement_before_staging() -> T {
+    use crate::service::Located;
+    use crate::write::{Contents, write_checked};
+    let (fx, root) = fixture_with_note("daily.md", "keep\n");
+    let key = key("daily.md");
+    let disk = fx.svc.read_disk(&key, DocKind::Note).await.expect("read");
+    let Located::At(r) = fx.svc.locate(key, false, false).await.expect("locate") else {
+        panic!("fixture note");
+    };
+    fs::rename(root.join("daily.md"), root.join("moved.md"))?;
+    fx.write("daily.md", "keep\n");
+    let write = Contents::Text {
+        text: "keep\nresponse\n",
+        limit: NOTE_LIMIT,
+        lease_format: None,
+    };
+    // Stop after staging: a rejected selection must not reach even this point.
+    let base = disk.rev.map(crate::sys::WriteBase::Selected);
+    let result = write_checked(&fx.svc.s, &r, write, Expect::Present, base, true);
+    assert!(
+        matches!(
+            result,
+            Err(devbox_protocol::Fail::Domain(DocumentsError::Conflict {
+                rev: Some(_)
+            }))
+        ),
+        "{result:?}"
+    );
+    assert!(fx.ledger().is_empty());
+    assert_eq!(fx.read("daily.md"), "keep\n");
+    assert_eq!(fx.read("moved.md"), "keep\n");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ordinary_save_rebases_on_a_same_content_replacement() -> T {
+    let (fx, root) = fixture_with_note("daily.md", "keep\n");
+    let doc = claimed(&fx.svc, "daily.md", "writer").await;
+    fs::rename(root.join("daily.md"), root.join("moved.md"))?;
+    fx.write("daily.md", "keep\n");
+    fx.svc
+        .save(save(&doc, doc.rev.clone(), "edited\n"))
+        .await
+        .expect("content CAS");
+    assert_eq!(fx.read("daily.md"), "edited\n");
+    assert_eq!(fx.read("moved.md"), "keep\n");
+    Ok(())
+}
+
+#[tokio::test]
+async fn selected_note_does_not_recreate_a_moved_folder() -> T {
+    let (fx, root) = fixture_with_note("daily/a.md", "keep\n");
+    let key = key("daily/a.md");
+    let disk = fx.svc.read_disk(&key, DocKind::Note).await.expect("read");
+    fs::rename(root.join("daily"), root.join("archive"))?;
+    let write = fx
+        .svc
+        .write_selected_note(&key, disk.rev.expect("base"), "response\n")
+        .await;
+    assert_eq!(domain(write), DocumentsError::Conflict { rev: None });
+    assert!(!root.join("daily").exists());
+    assert_eq!(fx.read("archive/a.md"), "keep\n");
+    Ok(())
+}
+
+#[tokio::test]
+async fn selected_note_keeps_the_requested_vault_with_an_overlapping_project_root() {
+    let fx = Fx::with(|config| {
+        let old = config.roots.clone();
+        config.roots = std::sync::Arc::new(move || {
+            let old = old.clone();
+            Box::pin(async move {
+                let mut roots = old().await;
+                let vault = roots.iter().find(|r| r.id == "vault").expect("vault");
+                roots.push(Root {
+                    id: "project:nested".into(),
+                    path: vault.path.join("daily"),
+                });
+                roots
+            })
+        });
+    });
+    fx.write("daily/a.md", "keep\n");
+    let key = key("daily/a.md");
+    let disk = fx.svc.read_disk(&key, DocKind::Note).await.expect("read");
+    assert_eq!(disk.key, key);
+    fx.svc
+        .write_selected_note(&key, disk.rev.expect("base"), "keep\nresponse\n")
+        .await
+        .expect("same selected path");
+    assert_eq!(fx.read("daily/a.md"), "keep\nresponse\n");
+}

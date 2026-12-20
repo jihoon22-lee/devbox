@@ -157,6 +157,27 @@ pub struct Probe<'a> {
     pub after_undo: Option<AfterExchange<'a>>,
 }
 
+/// Ordinary saves compare bytes. A caller with a selected file also requires
+/// its original inode, both before publication and on the displaced file.
+pub(crate) enum WriteBase {
+    Content(DiskRev),
+    Selected(DiskRev),
+}
+impl WriteBase {
+    pub(crate) fn matches(&self, observed: &DiskRev) -> bool {
+        match self {
+            Self::Content(base) => base.same_content(observed),
+            Self::Selected(base) => base.ino == observed.ino && base.same_content(observed),
+        }
+    }
+    fn removable_after_undo(&self, staged: &DiskRev, returned: &DiskRev) -> bool {
+        match self {
+            Self::Content(base) => returned.hash == staged.hash || returned.same_content(base),
+            Self::Selected(_) => returned.ino == staged.ino && returned.same_content(staged),
+        }
+    }
+}
+
 /// Publishes `bytes` at `name`. Without `base` the name must be absent
 /// (`RENAME_NOREPLACE`). With `base` the current file is exchanged atomically
 /// (`RENAME_EXCHANGE`, mode preserved); if the displaced bytes are not verified
@@ -168,11 +189,11 @@ pub fn atomic_replace(
     dir_path: &Path,
     name: &str,
     bytes: &[u8],
-    base: Option<&DiskRev>,
+    base: Option<WriteBase>,
     ledger: &TmpLedger,
     probe: &Probe,
 ) -> Result<DiskRev, SysError> {
-    let mode = match base {
+    let mode = match &base {
         None => None,
         Some(_) => match statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(st) if FileType::from_raw_mode(st.st_mode) == FileType::RegularFile => {
@@ -209,10 +230,23 @@ pub fn atomic_replace(
     } else {
         RenameFlags::NOREPLACE
     };
-    if let Err(e) = renameat_with(dir, tmp.as_str(), dir, name, flags) {
+    // Staging and fsync can take time. Avoid publishing even transiently if
+    // the selected file has already moved. The exchange check covers the gap.
+    let publish = if let Some(WriteBase::Selected(expected)) = &base
+        && !matches!(statat(dir, name, AtFlags::SYMLINK_NOFOLLOW), Ok(st)
+            if FileType::from_raw_mode(st.st_mode) == FileType::RegularFile
+                && st.st_ino.to_string() == expected.ino)
+    {
+        Err(SysError::Conflict(
+            read_at(dir, name, 0).ok().flatten().map(|f| f.rev),
+        ))
+    } else {
+        renameat_with(dir, tmp.as_str(), dir, name, flags).map_err(rename_error)
+    };
+    if let Err(e) = publish {
         let _ = unlinkat(dir, tmp.as_str(), AtFlags::empty());
         let _ = ledger.remove(entry);
-        return Err(match rename_error(e) {
+        return Err(match e {
             SysError::NotFound => SysError::Conflict(None),
             e => e,
         });
@@ -224,8 +258,7 @@ pub fn atomic_replace(
         if let Some(hook) = probe.after_exchange {
             hook(dir_path, &tmp);
         }
-        let verified = |hash: &str| matches!(read_at(dir, &tmp, 0), Ok(Some(f)) if f.rev.hash == hash || f.rev.same_content(base));
-        if matches!(read_at(dir, &tmp, 0), Ok(Some(f)) if f.rev.same_content(base)) {
+        if matches!(read_at(dir, &tmp, 0), Ok(Some(f)) if base.matches(&f.rev)) {
             unlinkat(dir, tmp.as_str(), AtFlags::empty())?;
         } else {
             // An external write raced the check (or could not be verified): undo.
@@ -233,7 +266,9 @@ pub fn atomic_replace(
             if let Some(hook) = probe.after_undo {
                 hook(dir_path, &tmp);
             }
-            let kept = if undone && verified(&rev.hash) {
+            let kept = if undone
+                && matches!(read_at(dir, &tmp, 0), Ok(Some(f)) if base.removable_after_undo(&rev, &f.rev))
+            {
                 unlinkat(dir, tmp.as_str(), AtFlags::empty()).map_err(SysError::from)
             } else {
                 keep_for_recovery(dir, name, &tmp)

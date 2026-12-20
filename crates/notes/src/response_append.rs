@@ -19,6 +19,8 @@ pub(crate) struct Responses {
     op_locks: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     path_locks: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     slots: Arc<tokio::sync::Semaphore>,
+    #[cfg(test)]
+    pub(crate) before_write: Option<devbox_documents::Hook>,
 }
 impl Default for Responses {
     fn default() -> Self {
@@ -27,6 +29,8 @@ impl Default for Responses {
             op_locks: Mutex::default(),
             path_locks: Mutex::default(),
             slots: Arc::new(tokio::sync::Semaphore::new(4)),
+            #[cfg(test)]
+            before_write: None,
         }
     }
 }

@@ -259,3 +259,100 @@ async fn daily_create_race_keeps_a_previously_identified_daily_selection() {
     assert_eq!(n.read(DAILY).matches("kept").count(), 1);
     assert_eq!(n.read("other.md"), "other writer\n");
 }
+
+#[tokio::test]
+async fn same_content_replacement_after_validation_stops_both_daily_responses() {
+    moved_daily_responses(false).await;
+}
+
+#[tokio::test]
+async fn redirected_path_after_validation_stops_both_daily_responses() {
+    moved_daily_responses(true).await;
+}
+
+async fn moved_daily_responses(link_to_moved: bool) {
+    use crate::response_journal::{self, Phase};
+    use devbox_protocol::Fail;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::sync::Barrier;
+
+    let mut n = fixture(&[(DAILY, "same\n")]).await;
+    let original = n.identity(DAILY);
+    let first = daily_request(&n).await;
+    let second = daily_request(&n).await;
+    let gate = Arc::new(Barrier::new(2));
+    let pause = gate.clone();
+    let once = AtomicBool::new(true);
+    let service = Arc::get_mut(&mut n.svc.s).expect("owned service");
+    service.responses.before_write = Some(Arc::new(move || {
+        let pause = pause.clone();
+        let wait = once.swap(false, Ordering::SeqCst);
+        Box::pin(async move {
+            if wait {
+                pause.wait().await;
+                pause.wait().await;
+            }
+        })
+    }));
+    let start = |request, text: &'static str| {
+        let svc = n.svc.clone();
+        tokio::spawn(async move { svc.append_response(request, text.into()).await })
+    };
+    let a = start(first.clone(), "first");
+    let limit = Duration::from_secs(5);
+    tokio::time::timeout(limit, gate.wait())
+        .await
+        .expect("first validated");
+    let b = start(second.clone(), "second");
+    let dir = n.svc.response_dir();
+    tokio::time::timeout(limit, async {
+        while response_journal::read(&dir, &second.operation_id)
+            .expect("receipt")
+            .is_none()
+        {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("second queued");
+    std::fs::rename(n.vault().join(DAILY), n.vault().join("moved.md")).expect("move original");
+    if link_to_moved {
+        std::os::unix::fs::symlink(n.vault().join("moved.md"), n.vault().join(DAILY))
+            .expect("link to the moved fixture note");
+    } else {
+        n.write(DAILY, "same\n");
+    }
+    let replacement = n.identity(DAILY);
+    assert_eq!(original.0 == replacement.0, link_to_moved);
+    let (a, b) = tokio::time::timeout(limit, async {
+        gate.wait().await;
+        tokio::join!(a, b)
+    })
+    .await
+    .expect("both response workers finished");
+    let (a, b) = (a.expect("first joined"), b.expect("second joined"));
+    assert!(
+        matches!(a, Err(Fail::Domain(NotesError::ResponseTargetChanged)))
+            && matches!(b, Err(Fail::Domain(NotesError::ResponseTargetChanged))),
+        "unexpected success for first={}, second={}",
+        a.is_ok(),
+        b.is_ok()
+    );
+    n.restart();
+    for (request, text) in [(first, "first"), (second, "second")] {
+        let receipt = response_journal::read(&dir, &request.operation_id)
+            .expect("read")
+            .expect("pending");
+        assert!(matches!(receipt.phase, Phase::Pending));
+        assert_eq!(
+            domain(n.svc.append_response(request, text.into()).await),
+            NotesError::ResponseTargetChanged
+        );
+    }
+    assert_eq!(n.vault().join(DAILY).is_symlink(), link_to_moved);
+    assert_eq!(n.identity("moved.md"), original);
+    assert_eq!(n.identity(DAILY), replacement);
+    assert_eq!(n.read("moved.md"), "same\n");
+    assert_eq!(n.read(DAILY), "same\n");
+}
