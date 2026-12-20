@@ -56,6 +56,75 @@ test("selection clamps on registry removal and arrows prevent default", () => {
   expect(first).toHaveBeenCalledOnce();
   expect(second).not.toHaveBeenCalled();
 });
+
+test.each(["refresh", "switch", "remove"])(
+  "a launch target stays selected across task insertion only while it is still present (%s)",
+  (update) => {
+    const tasks = createCommandGroup();
+    const anchor = { id: "agents.new", label: "새 작업", run: vi.fn() };
+    const task = { id: "agents.open.1", label: "작업 1 · 실행 중", fallbackGroup: "agents.open", run: vi.fn() };
+    tasks.replace([anchor]);
+    const launch = { id: "projects.launch", targetId: "a", label: "시작 구성 실행 · devbox", run: vi.fn() };
+    const api = { id: "tools.api.run", label: "API 컬렉션 실행", run: vi.fn() };
+    const remove = useCommands.getState().register(launch);
+    useCommands.getState().register(api);
+    const close = vi.fn();
+    render(<CommandPalette open onOpenChange={close} />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "실행" } });
+    const selected = () => screen.queryByRole("option", { selected: true });
+    expect(selected()).toHaveTextContent(launch.label);
+    act(() => tasks.replace([anchor, task]));
+    expect(selected()).toBe(screen.getAllByRole("option")[1]);
+    const run = vi.fn();
+    act(() => {
+      if (update === "remove") remove();
+      else useCommands.getState().register({ ...launch, targetId: update === "switch" ? "b" : "a", run });
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(api.run).not.toHaveBeenCalled();
+    expect(task.run).not.toHaveBeenCalled();
+    expect(launch.run).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledTimes(update === "refresh" ? 1 : 0);
+    expect(close).toHaveBeenCalledTimes(update === "refresh" ? 1 : 0);
+    if (update !== "refresh") {
+      expect(selected()).toBeNull();
+      expect(input).not.toHaveAttribute("aria-activedescendant");
+    }
+  },
+);
+
+test("a removed command cannot transfer its selection to a launch at the same position", () => {
+  const remove = useCommands.getState().register({ id: "one", label: "하나", run: vi.fn() });
+  const run = vi.fn();
+  useCommands.getState().register({ id: "projects.launch", targetId: "a", label: "시작 구성 실행", run });
+  render(<CommandPalette open onOpenChange={() => {}} />);
+  act(remove);
+  const input = screen.getByRole("combobox");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(run).not.toHaveBeenCalled();
+  expect(input).not.toHaveAttribute("aria-activedescendant");
+});
+
+test("a changed target invalidates a press even when label and callback are shared", async () => {
+  const user = userEvent.setup();
+  const launch = { id: "projects.launch", targetId: "a", label: "시작 구성 실행 · devbox", run: vi.fn() };
+  useCommands.getState().register(launch);
+  render(<CommandPalette open onOpenChange={() => {}} />);
+  const option = screen.getByRole("option");
+  await user.pointer({ target: option, keys: "[MouseLeft>]" });
+  act(() => {
+    useCommands.getState().register({ ...launch, targetId: "b" });
+  });
+  fireEvent.mouseMove(option, { buttons: 1 });
+  await user.pointer({ target: option, keys: "[/MouseLeft]" });
+  expect(launch.run).not.toHaveBeenCalled();
+  fireEvent.keyDown(option, { key: "Enter" });
+  expect(launch.run).not.toHaveBeenCalled();
+  await user.click(option);
+  expect(launch.run).toHaveBeenCalledOnce();
+});
+
 test("running a command that moves focus keeps focus on the command target instead of restoring trigger", async () => {
   const user = userEvent.setup();
   function Example() {
@@ -115,7 +184,9 @@ test.each(["api", "empty", "switch", "arrows"])(
     const anchor = { id: "agents.new", label: "새 작업", run: vi.fn() };
     tasks.replace([anchor]);
     useCommands.getState().register({ id: "tools.api.run", label: "API 컬렉션 실행", run: api });
-    useCommands.getState().register({ id: "projects.launch", label: "시작 구성 실행 · 첫 프로젝트", run: first });
+    useCommands
+      .getState()
+      .register({ id: "projects.launch", targetId: "a", label: "시작 구성 실행 · 첫 프로젝트", run: first });
     render(
       <StrictMode>
         <CommandPalette open onOpenChange={close} />
@@ -148,7 +219,7 @@ test.each(["api", "empty", "switch", "arrows"])(
       act(() => {
         useCommands
           .getState()
-          .register({ id: "projects.launch", label: "시작 구성 실행 · 둘째 프로젝트", run: second });
+          .register({ id: "projects.launch", targetId: "b", label: "시작 구성 실행 · 둘째 프로젝트", run: second });
       });
     } else if (variant === "arrows") {
       await user.keyboard("{ArrowUp}");

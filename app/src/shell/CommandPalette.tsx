@@ -49,12 +49,13 @@ export function CommandPalette({
 interface Selection {
   id: string;
   index: number;
+  targetId?: string;
   fallbackGroup?: string;
 }
 
 function selectionAt(list: Command[], index: number): Selection | undefined {
   const command = list[index];
-  if (command) return { id: command.id, index, fallbackGroup: command.fallbackGroup };
+  if (command) return { id: command.id, index, targetId: command.targetId, fallbackGroup: command.fallbackGroup };
 }
 
 // undefined starts a fresh search. null requires the user to choose again.
@@ -62,10 +63,11 @@ function selectedIndex(list: Command[], active: Selection | null | undefined) {
   if (!list.length || active === null) return -1;
   if (!active) return 0;
   const match = list.findIndex((command) => command.id === active.id);
-  if (match !== -1) return match;
-  const fallback = Math.min(active.index, list.length - 1);
-  if (active.fallbackGroup && list[fallback]?.fallbackGroup !== active.fallbackGroup) return -1;
-  return fallback;
+  if (match === -1 && active.targetId !== undefined) return -1;
+  const index = match === -1 ? Math.min(active.index, list.length - 1) : match;
+  const candidate = list[index]!;
+  if (candidate.targetId !== active.targetId || candidate.fallbackGroup !== active.fallbackGroup) return -1;
+  return index;
 }
 
 function PaletteContents({
@@ -92,12 +94,8 @@ function PaletteContents({
   useLayoutEffect(() => {
     const command = list[selected];
     if (!command) {
-      if (active?.fallbackGroup) setActive(null);
-    } else if (
-      active?.id !== command.id ||
-      active.index !== selected ||
-      active.fallbackGroup !== command.fallbackGroup
-    ) {
+      if (active) setActive(null);
+    } else if (active?.id !== command.id || active.index !== selected) {
       setActive(selectionAt(list, selected));
     }
   }, [active, list, selected]);
@@ -174,7 +172,9 @@ function PaletteContents({
             aria-selected={index === selected}
             tabIndex={-1}
             className={s.option}
-            onMouseMove={() => {
+            onMouseMove={(event) => {
+              if (event.buttons && command.targetId !== undefined && pressed.current?.targetId !== command.targetId)
+                return;
               if (index !== selected) setActive(selectionAt(list, index));
             }}
             onPointerDown={(event) => {
@@ -186,7 +186,10 @@ function PaletteContents({
               // A project switch can reuse the same DOM node and label. Non-pointer activation has no press.
               if (
                 event.detail > 0 &&
-                (start?.id !== command.id || start.label !== command.label || start.run !== command.run)
+                (start?.id !== command.id ||
+                  start.targetId !== command.targetId ||
+                  start.label !== command.label ||
+                  start.run !== command.run)
               )
                 return;
               run(index);

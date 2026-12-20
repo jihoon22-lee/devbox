@@ -24,6 +24,14 @@ test("equal registrations are silent, but a new action or shortcut replaces the 
   expect(items()).toBe(empty);
 });
 
+test("a target change alone replaces a grouped command", () => {
+  const group = createCommandGroup();
+  const command = { id: "projects.launch", targetId: "a", label: "시작 구성 실행 · devbox", run: vi.fn() };
+  group.replace([command]);
+  group.replace([{ ...command, targetId: "b" }]);
+  expect(items().get(command.id)?.targetId).toBe("b");
+});
+
 test("same-object handoffs have separate owners, including duplicate ids and interleaved replacements", () => {
   const one = { id: "one", label: "하나", run: vi.fn() };
   const two = { id: "two", label: "둘", run: vi.fn() };

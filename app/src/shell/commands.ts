@@ -3,6 +3,8 @@ export interface Command {
   id: string;
   label: string;
   keys?: string[];
+  /** A command with a bound target must be reselected if the target changes or disappears. */
+  targetId?: string;
   /** If the selected command disappears, only allow a fallback from this group. */
   fallbackGroup?: string;
   run: () => void;
@@ -29,7 +31,8 @@ export const useCommands = create<Commands>((set, get) => ({
 
 function sameCommand(a: Command, b: Command) {
   if (a === b) return true;
-  if (a.label !== b.label || a.run !== b.run || a.fallbackGroup !== b.fallbackGroup) return false;
+  if (a.label !== b.label || a.run !== b.run || a.targetId !== b.targetId || a.fallbackGroup !== b.fallbackGroup)
+    return false;
   const keys = b.keys;
   if (!a.keys || !keys) return a.keys === keys;
   return a.keys.length === keys.length && a.keys.every((key, i) => key === keys[i]);

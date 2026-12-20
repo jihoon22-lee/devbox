@@ -113,6 +113,7 @@ export function SettingsCommands({
     if (!hasLaunch || !targetId) return;
     return register({
       id: "projects.launch",
+      targetId,
       label: `시작 구성 실행 · ${targetName}`,
       run: () => void runRef.current(targetId),
     });
