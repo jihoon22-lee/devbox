@@ -7,7 +7,10 @@ use std::{
     process::{ExitStatus, Stdio},
     time::Duration,
 };
-use tokio::{io::AsyncWriteExt, process::Command};
+use tokio::{
+    io::{AsyncWrite, AsyncWriteExt},
+    process::Command,
+};
 use zeroize::Zeroizing;
 
 #[cfg(test)]
@@ -238,16 +241,28 @@ async fn delegated(
     let read = || async { stream.read_chunk().await.map_err(anyhow::Error::from) };
     // The stream dies with this connection, so a lost one only ends the run as unknown.
     let accept = || async { accepted(client, id).await.unwrap_or(false) };
-    relay(read, id, &request.ports, accept, cadence).await
+    // Each Tokio stdio handle owns its pending write. Reuse it for the whole run.
+    relay(
+        read,
+        id,
+        &request.ports,
+        accept,
+        cadence,
+        tokio::io::stdout(),
+        tokio::io::stderr(),
+    )
+    .await
 }
 /// Reads native events while polling the daemon gate concurrently. A not-ready reply never
 /// aborts the stream, so an unrelated listener seen first cannot strand the run.
 async fn relay<R, RF, C, A, AF>(
-    mut read: R,
+    read: R,
     id: &RunIdentity,
     ports: &[u16],
     accept: A,
     cadence: Cadence,
+    mut stdout: impl AsyncWrite + Unpin,
+    mut stderr: impl AsyncWrite + Unpin,
 ) -> anyhow::Result<i32>
 where
     R: FnMut() -> RF,
@@ -257,12 +272,33 @@ where
     AF: std::future::Future<Output = bool>,
 {
     let hint = tokio::sync::Notify::new();
-    let ready = readiness(ports, accept, &hint, cadence);
-    tokio::pin!(ready);
+    let result = tokio::select! {
+        result = relay_events(read, id, &hint, &mut stdout, &mut stderr) => result,
+        _ = readiness(ports, accept, &hint, cadence) => unreachable!(),
+    };
+    // write_all may only have submitted the last write. Drain both channels even on
+    // disconnect or failure, and never report a known exit when either flush fails.
+    let (out, err) = tokio::join!(stdout.flush(), stderr.flush());
+    let code = result?;
+    out?;
+    err?;
+    Ok(code)
+}
+
+async fn relay_events<R, RF, C>(
+    mut read: R,
+    id: &RunIdentity,
+    hint: &tokio::sync::Notify,
+    stdout: &mut (impl AsyncWrite + Unpin),
+    stderr: &mut (impl AsyncWrite + Unpin),
+) -> anyhow::Result<i32>
+where
+    R: FnMut() -> RF,
+    RF: std::future::Future<Output = anyhow::Result<Option<C>>>,
+    C: AsRef<[u8]>,
+{
     let mut bytes = Zeroizing::new(Vec::new());
-    loop {
-        let chunk = tokio::select! {chunk=read()=>chunk?,_=&mut ready=>unreachable!()};
-        let Some(chunk) = chunk else { break };
+    while let Some(chunk) = read().await? {
         bytes.extend_from_slice(chunk.as_ref());
         loop {
             if bytes.len() < 4 {
@@ -281,8 +317,8 @@ where
                 anyhow::bail!("Windows attempt changed");
             }
             match event.event {
-                WindowsOutput::Stdout { data } => tokio::io::stdout().write_all(&data).await?,
-                WindowsOutput::Stderr { data } => tokio::io::stderr().write_all(&data).await?,
+                WindowsOutput::Stdout { data } => stdout.write_all(&data).await?,
+                WindowsOutput::Stderr { data } => stderr.write_all(&data).await?,
                 WindowsOutput::Heartbeat => {}
                 // A connect-level hint only; the gate decides ownership.
                 WindowsOutput::Ready => hint.notify_one(),
