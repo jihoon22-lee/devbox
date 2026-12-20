@@ -273,3 +273,41 @@ async fn only_a_definitive_refusal_from_the_expected_lease_reopens_an_append_for
         no_rewrite(&mut rewrites).await;
     }
 }
+
+#[tokio::test]
+async fn daily_retry_after_the_initial_read_limit_keeps_the_same_file() {
+    const DAILY: &str = "daily/2026-10-22.md";
+    let mut n = fixture(&[]).await;
+    let selection = n
+        .svc
+        .select_response_target(SelectResponseNote {
+            target: ResponseNoteTarget::Daily,
+        })
+        .await
+        .expect("daily selection");
+    let pending = AppendResponseNote {
+        history_id: "a".repeat(32),
+        selection: selection.selection,
+        operation_id: uuid::Uuid::new_v4().simple().to_string(),
+    };
+    n.write(DAILY, "x".repeat(devbox_documents::NOTE_LIMIT as usize + 1));
+    let inode = n.identity(DAILY).0;
+    assert!(matches!(
+        domain(
+            n.svc
+                .append_response(pending.clone(), MARKDOWN.into())
+                .await
+        ),
+        NotesError::TooLarge { .. }
+    ));
+    n.write(DAILY, "edited in place\n");
+    assert_eq!(n.identity(DAILY).0, inode);
+    n.restart();
+    n.svc
+        .append_response(pending, MARKDOWN.into())
+        .await
+        .expect("retry after shortening");
+    let body = n.read(DAILY);
+    assert!(body.starts_with("edited in place\n"));
+    assert_eq!(body.matches(MARKDOWN).count(), 1);
+}

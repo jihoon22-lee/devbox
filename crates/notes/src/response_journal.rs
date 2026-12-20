@@ -2,8 +2,9 @@
 use crate::response_append::Selection;
 use crate::{AppendResponseNote, ResponseNoteAppended};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -11,6 +12,9 @@ const MAX_RECEIPT: u64 = 16 * 1024;
 pub(crate) const MAX_COMMITTED_RECEIPTS: usize = 256;
 pub(crate) const RECEIPT_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 const ORPHAN_TMP_TTL: Duration = Duration::from_secs(3600);
+// Pruning must not unlink a new proof published at the same path during the
+// receipt scan. Only the final rename and orphan removal take this lock.
+static RETRY_PUBLISH: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub(crate) enum Phase {
@@ -25,15 +29,23 @@ pub(crate) struct Receipt {
     pub target: Selection,
     pub digest: String,
     pub phase: Phase,
+    /// Proof that a definitively failed response edit can be retried after
+    /// its live selection expires. Older receipts have no such proof.
+    #[serde(
+        default,
+        rename = "daily_retry",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub retry_token: Option<String>,
 }
 fn file(dir: &Path, op: &str) -> PathBuf {
     dir.join(format!("{op}.json"))
 }
-pub(crate) fn read(dir: &Path, op: &str) -> io::Result<Option<Receipt>> {
+fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let f = match std::fs::OpenOptions::new()
         .read(true)
         .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(file(dir, op))
+        .open(path)
     {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -47,13 +59,19 @@ pub(crate) fn read(dir: &Path, op: &str) -> io::Result<Option<Receipt>> {
     if bytes.len() as u64 > MAX_RECEIPT {
         return Err(io::Error::other("append receipt too large"));
     }
+    Ok(Some(bytes))
+}
+pub(crate) fn read(dir: &Path, op: &str) -> io::Result<Option<Receipt>> {
+    let Some(bytes) = read_bytes(&file(dir, op))? else {
+        return Ok(None);
+    };
     let record: Receipt = serde_json::from_slice(&bytes)?;
     if record.version != 1 || record.request.operation_id != op {
         return Err(io::Error::other("append receipt invalid"));
     }
     Ok(Some(record))
 }
-pub(crate) fn write(dir: &Path, receipt: &Receipt) -> io::Result<()> {
+fn write_bytes(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -61,7 +79,6 @@ pub(crate) fn write(dir: &Path, receipt: &Receipt) -> io::Result<()> {
     if std::fs::symlink_metadata(dir)?.file_type().is_symlink() {
         return Err(io::Error::other("append receipt directory invalid"));
     }
-    let bytes = serde_json::to_vec(receipt)?;
     if bytes.len() as u64 > MAX_RECEIPT {
         return Err(io::Error::other("append receipt too large"));
     }
@@ -72,23 +89,92 @@ pub(crate) fn write(dir: &Path, receipt: &Receipt) -> io::Result<()> {
             .create_new(true)
             .mode(0o600)
             .open(&tmp)?;
-        f.write_all(&bytes)?;
+        f.write_all(bytes)?;
         f.sync_all()?;
-        std::fs::rename(&tmp, file(dir, &receipt.request.operation_id))?;
+        {
+            let _publish = (path.extension().is_some_and(|ext| ext == "retry"))
+                .then(|| RETRY_PUBLISH.lock().expect("response retry publication"));
+            std::fs::rename(&tmp, path)?;
+        }
         std::fs::File::open(dir)?.sync_all()
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(tmp);
     }
-    if result.is_ok() && matches!(receipt.phase, Phase::Committed { .. }) {
+    result
+}
+pub(crate) fn write(dir: &Path, receipt: &Receipt) -> io::Result<()> {
+    write_bytes(
+        dir,
+        &file(dir, &receipt.request.operation_id),
+        &serde_json::to_vec(receipt)?,
+    )?;
+    if matches!(receipt.phase, Phase::Committed { .. }) {
         let _ = prune(dir, MAX_COMMITTED_RECEIPTS, RECEIPT_TTL);
     }
-    result
+    Ok(())
+}
+
+fn retry_token(path: &Path) -> io::Result<Option<String>> {
+    let Some(bytes) = read_bytes(path)? else {
+        return Ok(None);
+    };
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|token| crate::rename_journal::valid_op_id(token))
+        .map(Some)
+        .ok_or_else(|| io::Error::other("invalid response retry record"))
+}
+
+pub(crate) fn can_retry(path: &Path, expected: &str) -> io::Result<bool> {
+    Ok(retry_token(path)?.as_deref() == Some(expected))
+}
+
+/// Called under the response path lock, before direct publication. Do not
+/// allow an old Pending to authorize a reused inode even across a crash.
+pub(crate) fn suspend_retries(dir: &Path, key: &str) -> io::Result<Option<String>> {
+    let path = dir.join(key);
+    let previous = retry_token(&path)?;
+    if previous.is_some() {
+        match std::fs::remove_file(path) {
+            Ok(()) => std::fs::File::open(dir)?.sync_all()?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(previous)
+}
+
+/// Only a definite failure can restore the previous proof. All retryable
+/// operations on this path share one record until the next direct save.
+pub(crate) fn failed_write(
+    dir: &Path,
+    mut receipt: Receipt,
+    previous: Option<String>,
+) -> io::Result<()> {
+    let path = dir.join(receipt.target.retry_key());
+    let token = match previous {
+        Some(token) => token,
+        None => retry_token(&path)?.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string()),
+    };
+    receipt.retry_token = Some(token.clone());
+    write(dir, &receipt)?;
+    // Republish even an adopted token: a preceding orphan scan must not
+    // be able to delete the record just referenced by this Pending.
+    write_bytes(dir, &path, token.as_bytes())
 }
 
 /// Removes stale orphan temp files and old/excess `Committed` receipts while
 /// preserving `Pending`/`Attempted` receipts needed for replay safety.
 pub(crate) fn prune(dir: &Path, max_keep: usize, max_age: Duration) -> usize {
+    prune_after_scan(dir, max_keep, max_age, || {})
+}
+fn prune_after_scan(
+    dir: &Path,
+    max_keep: usize,
+    max_age: Duration,
+    after_scan: impl FnOnce(),
+) -> usize {
     let Ok(dir_meta) = std::fs::symlink_metadata(dir) else {
         return 0;
     };
@@ -101,13 +187,21 @@ pub(crate) fn prune(dir: &Path, max_keep: usize, max_age: Duration) -> usize {
     let now = SystemTime::now();
     let mut removed = 0;
     let mut committed: Vec<(SystemTime, PathBuf)> = Vec::new();
-    for entry in entries.flatten() {
+    let mut referenced = HashSet::new();
+    let mut stale_retries = Vec::new();
+    let mut complete = true;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            complete = false;
+            continue;
+        };
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else {
             continue;
         };
         let path = entry.path();
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            complete = false;
             continue;
         };
         if !meta.file_type().is_file() {
@@ -121,6 +215,18 @@ pub(crate) fn prune(dir: &Path, max_keep: usize, max_age: Duration) -> usize {
             }
             continue;
         }
+        if name_str
+            .strip_prefix("daily-")
+            .and_then(|s| s.strip_suffix(".retry"))
+            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            if age >= max_age
+                && let Ok(Some(token)) = retry_token(&path)
+            {
+                stale_retries.push((path, meta.ino(), modified, token));
+            }
+            continue;
+        }
         let Some(op) = name_str
             .strip_suffix(".json")
             .filter(|op| crate::rename_journal::valid_op_id(op))
@@ -128,9 +234,13 @@ pub(crate) fn prune(dir: &Path, max_keep: usize, max_age: Duration) -> usize {
             continue;
         };
         let Ok(Some(receipt)) = read(dir, op) else {
+            complete = false;
             continue;
         };
         if !matches!(receipt.phase, Phase::Committed { .. }) {
+            if let Some(token) = receipt.retry_token {
+                referenced.insert(token);
+            }
             continue;
         }
         if age >= max_age {
@@ -139,6 +249,21 @@ pub(crate) fn prune(dir: &Path, max_keep: usize, max_age: Duration) -> usize {
             }
         } else {
             committed.push((modified, path));
+        }
+    }
+    after_scan();
+    for (path, ino, modified, token) in stale_retries {
+        if !complete || referenced.contains(&token) {
+            continue;
+        }
+        let _publish = RETRY_PUBLISH.lock().expect("response retry publication");
+        if let Ok(meta) = std::fs::symlink_metadata(&path)
+            && meta.is_file()
+            && meta.ino() == ino
+            && meta.modified().ok() == Some(modified)
+            && std::fs::remove_file(path).is_ok()
+        {
+            removed += 1;
         }
     }
     if committed.len() > max_keep {
@@ -170,6 +295,7 @@ mod tests {
             target: Selection::test_dummy("a.md"),
             digest: "deadbeef".into(),
             phase,
+            retry_token: None,
         }
     }
 
@@ -212,5 +338,79 @@ mod tests {
             .filter(|op| read(dir.path(), op).expect("read").is_some())
             .count();
         assert_eq!(kept, 1);
+    }
+
+    #[test]
+    fn pruning_keeps_referenced_daily_retry_records_and_drops_orphans() {
+        let dir = tempfile::tempdir().expect("owned journal");
+        let op = "10000000000000000000000000000001";
+        let token = "20000000000000000000000000000001";
+        let proof = dir.path().join(format!("daily-{}.retry", "a".repeat(64)));
+        write_bytes(dir.path(), &proof, token.as_bytes()).expect("write retry proof");
+        let mut item = sample(op, Phase::Pending);
+        item.retry_token = Some(token.into());
+        for phase in [Phase::Pending, Phase::Attempted] {
+            item.phase = phase;
+            write(dir.path(), &item).expect("receipt");
+            prune(dir.path(), 0, Duration::ZERO);
+            assert!(can_retry(&proof, token).expect("proof"));
+        }
+        item.phase = committed_phase(op);
+        write(dir.path(), &item).expect("holder committed");
+        prune(dir.path(), 0, Duration::ZERO);
+        assert!(!proof.exists());
+    }
+
+    #[test]
+    fn incomplete_receipt_scan_does_not_remove_daily_retry_proofs() {
+        let dir = tempfile::tempdir().expect("owned journal");
+        let op = "10000000000000000000000000000001";
+        let token = "20000000000000000000000000000001";
+        let proof = dir.path().join(format!("daily-{}.retry", "a".repeat(64)));
+        write_bytes(dir.path(), &proof, token.as_bytes()).expect("write retry proof");
+        std::fs::write(file(dir.path(), op), b"{").expect("incomplete fixture receipt");
+        prune(dir.path(), 0, Duration::ZERO);
+        assert!(can_retry(&proof, token).expect("unknown references preserved"));
+    }
+
+    #[tokio::test]
+    async fn pruning_cannot_remove_a_retry_proof_adopted_after_the_scan() {
+        let n = crate::fixture::fixture(&[("daily/2026-10-22.md", "keep\n")]).await;
+        let daily = n
+            .svc
+            .select_response_target(crate::SelectResponseNote {
+                target: crate::ResponseNoteTarget::Daily,
+            })
+            .await
+            .expect("daily selection");
+        let mut request = sample("10000000000000000000000000000001", Phase::Pending).request;
+        request.selection = daily.selection;
+        n.write(
+            &daily.path,
+            "x".repeat(devbox_documents::NOTE_LIMIT as usize + 1),
+        );
+        assert!(matches!(
+            crate::fixture::domain(
+                n.svc
+                    .append_response(request.clone(), "response".into())
+                    .await
+            ),
+            crate::NotesError::TooLarge { .. }
+        ));
+        let dir = n.svc.response_dir();
+        let mut item = read(&dir, &request.operation_id)
+            .expect("read")
+            .expect("receipt");
+        std::fs::remove_file(file(&dir, &request.operation_id)).expect("controlled orphan");
+        let proof = dir.join(item.target.retry_key());
+        let token = item.retry_token.take().expect("prior proof");
+        prune_after_scan(&dir, 0, Duration::ZERO, || {
+            failed_write(&dir, item, None).expect("re-adopt the proof");
+        });
+        let saved = read(&dir, &request.operation_id)
+            .expect("read")
+            .expect("pending");
+        assert_eq!(saved.retry_token.as_ref(), Some(&token));
+        assert!(can_retry(&proof, &token).expect("re-adopted proof remains usable"));
     }
 }
