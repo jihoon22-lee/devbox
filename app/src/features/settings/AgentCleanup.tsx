@@ -7,7 +7,7 @@ import type { CleanupOptions, Methods } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
 import { confirmPolicy, useRpcMutation, useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
-import { isInvalidationPending } from "../../rpc/revisions";
+import { exactQuery, isInvalidationPending } from "../../rpc/revisions";
 import { Button, ConfirmDialog } from "../../ui";
 import { useCurrentProject } from "../projects/store";
 import { isProjectTrustError, useProjectTrust } from "../projects/useProjectTrust";
@@ -59,7 +59,7 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
   const current = () => mounted.current && useCurrentProject.getState().id === projectId;
   const readyList = () => {
     if (client.state !== "ready" || isInvalidationPending(qc, key)) return;
-    const state = qc.getQueryState<CleanupOptions>(key);
+    const state = exactQuery<CleanupOptions>(qc, key)?.state;
     if (state?.status === "success" && state.fetchStatus === "idle" && !state.isInvalidated) return state;
   };
   // Check synchronously on click because React may not have rendered a pending refresh yet.
@@ -103,7 +103,7 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
       // instead. Also require exactly one cache update so a competing write cannot stand in.
       const before = qc.getQueryState(key)?.dataUpdateCount ?? 0;
       const refresh = candidates.refetch({ throwOnError: true });
-      const request = qc.getQueryCache().find({ queryKey: key })?.promise;
+      const request = exactQuery(qc, key)?.promise;
       const [result] = await Promise.all([refresh, request]);
       if (!current() || stamp !== version.current) return;
       const fresh = readyList();

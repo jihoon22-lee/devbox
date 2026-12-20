@@ -1,4 +1,11 @@
-import { partialMatchKey, type Query, type QueryClient, type QueryKey, replaceEqualDeep } from "@tanstack/react-query";
+import {
+  hashKey,
+  partialMatchKey,
+  type Query,
+  type QueryClient,
+  type QueryKey,
+  replaceEqualDeep,
+} from "@tanstack/react-query";
 import type { Methods } from "./gen/rpc";
 
 export function compareRev(a: string, b: string): number {
@@ -47,11 +54,18 @@ export function setIfNewer(qc: QueryClient, key: QueryKey, data: unknown): void 
   qc.setQueryData(key, (old: unknown) => shareByRevision(old, data));
 }
 
+/** Use the same index as getQueryState, and reject a custom hash that aliases another RPC key. */
+export function exactQuery<T = unknown>(qc: QueryClient, key: QueryKey) {
+  const { queryHash } = qc.defaultQueryOptions({ queryKey: key });
+  const query = qc.getQueryCache().get<T>(queryHash);
+  return query && hashKey(query.queryKey) === hashKey(key) ? query : undefined;
+}
+
 // A settling response can clear isInvalidated during cancellation. Keep synchronous
 // confirmation checks fenced until invalidateQueries takes over, even across overlapping events.
 const pendingInvalidations = new WeakMap<Query, symbol>();
 export function isInvalidationPending(qc: QueryClient, key: QueryKey) {
-  const query = qc.getQueryCache().find({ queryKey: key });
+  const query = exactQuery(qc, key);
   return !!query && pendingInvalidations.has(query);
 }
 

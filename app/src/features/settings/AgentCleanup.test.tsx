@@ -1,3 +1,4 @@
+import { hashKey } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RpcProvider, useRpcSession } from "../../rpc/RpcProvider";
@@ -134,6 +135,42 @@ test("the confirmation repeats that note for each such item it is about to delet
 
 const CANDIDATES = "agents.cleanup_candidates";
 const BRANCH_ONLY = { worktrees: [], branches: [BRANCH] };
+
+test.each(["custom", "collision"])(
+  "cleanup checks the exact candidate key without scanning the cache (%s)",
+  async (mode) => {
+    const wire = new ProjectWire();
+    useCurrentProject.getState().set("owned");
+    let show = false;
+    const { result, rerender } = renderHook(useRpcSession, {
+      wrapper: ({ children }) => (
+        <RpcProvider client={wire.client}>
+          {children}
+          {show && <AgentCleanup projectId="owned" />}
+        </RpcProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.state).toBe("ready"));
+    const { qc } = result.current;
+    qc.setQueryDefaults([CANDIDATES], {
+      queryKeyHashFn: (key) => (mode === "collision" ? "same" : `custom-${hashKey(key)}`),
+    });
+    qc.setQueryData([CANDIDATES, { projectId: "other" }], BRANCH_ONLY);
+    if (mode === "custom") qc.setQueryData([CANDIDATES, { projectId: "owned" }], BRANCH_ONLY);
+    show = true;
+    rerender();
+    await userEvent.click(await screen.findByRole("checkbox", { name: BRANCH }));
+    const scan = vi.spyOn(qc.getQueryCache(), "getAll");
+    await userEvent.click(screen.getByRole("button", { name: "선택 항목 정리" }));
+    expect(wire.requests(CANDIDATES)).toHaveLength(mode === "custom" ? 1 : 0);
+    if (mode === "custom") {
+      await act(async () => wire.reply(CANDIDATES, BRANCH_ONLY));
+      expect(await screen.findByRole("dialog")).toHaveTextContent(BRANCH);
+    } else expect(screen.queryByRole("dialog")).toBeNull();
+    expect(scan).not.toHaveBeenCalled();
+    expect(wire.requests("agents.cleanup")).toHaveLength(0);
+  },
+);
 
 function refresh(wire: ProjectWire, type: "event" | "resync" = "event") {
   const subId = wire.sent.find((message) => message.topic === "agents.changed")?.id;
