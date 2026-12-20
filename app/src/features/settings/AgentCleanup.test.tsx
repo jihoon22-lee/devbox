@@ -1,6 +1,7 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { hashKey } from "@tanstack/react-query";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { RpcProvider } from "../../rpc/RpcProvider";
+import { RpcProvider, useRpcSession } from "../../rpc/RpcProvider";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire } from "../projects/test-wire";
 import { AgentCleanup } from "./AgentCleanup";
@@ -130,4 +131,268 @@ test("the folder and branch of a task closed by squash or PR say the branch's ow
 test("the confirmation repeats that note for each such item it is about to delete", async () => {
   const { dialog } = await confirmCleanup(MIXED);
   expect(within(dialog).getAllByText(OFF_BASE)).toHaveLength(2);
+});
+
+const CANDIDATES = "agents.cleanup_candidates";
+const BRANCH_ONLY = { worktrees: [], branches: [BRANCH] };
+
+test.each(["custom", "collision"])(
+  "cleanup checks the exact candidate key without scanning the cache (%s)",
+  async (mode) => {
+    const wire = new ProjectWire();
+    useCurrentProject.getState().set("owned");
+    let show = false;
+    const { result, rerender } = renderHook(useRpcSession, {
+      wrapper: ({ children }) => (
+        <RpcProvider client={wire.client}>
+          {children}
+          {show && <AgentCleanup projectId="owned" />}
+        </RpcProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.state).toBe("ready"));
+    const { qc } = result.current;
+    qc.setQueryDefaults([CANDIDATES], {
+      queryKeyHashFn: (key) => (mode === "collision" ? "same" : `custom-${hashKey(key)}`),
+    });
+    qc.setQueryData([CANDIDATES, { projectId: "other" }], BRANCH_ONLY);
+    if (mode === "custom") qc.setQueryData([CANDIDATES, { projectId: "owned" }], BRANCH_ONLY);
+    show = true;
+    rerender();
+    await userEvent.click(await screen.findByRole("checkbox", { name: BRANCH }));
+    const scan = vi.spyOn(qc.getQueryCache(), "getAll");
+    await userEvent.click(screen.getByRole("button", { name: "선택 항목 정리" }));
+    expect(wire.requests(CANDIDATES)).toHaveLength(mode === "custom" ? 1 : 0);
+    if (mode === "custom") {
+      await act(async () => wire.reply(CANDIDATES, BRANCH_ONLY));
+      expect(await screen.findByRole("dialog")).toHaveTextContent(BRANCH);
+    } else expect(screen.queryByRole("dialog")).toBeNull();
+    expect(scan).not.toHaveBeenCalled();
+    expect(wire.requests("agents.cleanup")).toHaveLength(0);
+  },
+);
+
+function refresh(wire: ProjectWire, type: "event" | "resync" = "event") {
+  const subId = wire.sent.find((message) => message.topic === "agents.changed")?.id;
+  wire.deliver(type === "event" ? { type, subId, rev: "2", payload: { rev: "2", id: "closed" } } : { type, subId });
+}
+
+async function startBranchRecheck() {
+  const wire = await showList(BRANCH_ONLY);
+  await userEvent.click(await screen.findByRole("checkbox", { name: BRANCH }));
+  await userEvent.click(screen.getByRole("button", { name: "선택 항목 정리" }));
+  expect(wire.requests(CANDIDATES)).toHaveLength(2);
+  return wire;
+}
+
+test.each(["event", "resync"] as const)(
+  "a cancelled cleanup recheck cannot use cached candidates after %s",
+  async (type) => {
+    const wire = await startBranchRecheck();
+    const id = wire.request(CANDIDATES, -1).id;
+    await act(async () => refresh(wire, type));
+    expect(wire.sent).toContainEqual({ type: "cancel", id });
+    expect(wire.requests(CANDIDATES)).toHaveLength(3);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => {
+      wire.deliver({ type: "response", id, result: BRANCH_ONLY });
+      wire.reply(CANDIDATES, { worktrees: [], branches: [] });
+    });
+    await screen.findByText("정리할 항목이 없습니다");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(wire.requests("agents.cleanup")).toHaveLength(0);
+  },
+);
+
+test.each(["event", "resync"] as const)(
+  "cleanup rejects a click immediately after %s, before refetch",
+  async (type) => {
+    const { wire, dialog } = await confirmCleanup();
+    const confirm = within(dialog).getByRole("button", { name: "정리" });
+    await act(async () => {
+      refresh(wire, type);
+      expect(wire.requests(CANDIDATES)).toHaveLength(2);
+      expect(confirm).toBeEnabled();
+      fireEvent.click(confirm);
+    });
+    expect(wire.requests("agents.cleanup")).toHaveLength(0);
+    expect(wire.requests(CANDIDATES)).toHaveLength(3);
+    await act(async () => wire.reply(CANDIDATES, BRANCH_ONLY));
+    expect(await within(dialog).findByRole("button", { name: "다시 확인" })).toBeEnabled();
+    expect(confirm).toBeDisabled();
+  },
+);
+
+function nextSend(wire: ProjectWire) {
+  const send = wire.send.bind(wire);
+  return new Promise<void>((resolve) => {
+    vi.spyOn(wire, "send").mockImplementationOnce((frame) => {
+      send(frame);
+      resolve();
+    });
+  });
+}
+
+test("a settling cleanup response cannot clear a newer invalidation before the next refresh", async () => {
+  const { wire, dialog } = await confirmCleanup();
+  const confirm = within(dialog).getByRole("button", { name: "정리" });
+  const sent = nextSend(wire);
+  await act(async () => {
+    refresh(wire);
+    await sent;
+    wire.reply(CANDIDATES, { worktrees: [WORKTREE], branches: [BRANCH] });
+    // Deliver resync after the response settles but before Query commits the same list.
+    await Promise.resolve();
+    refresh(wire, "resync");
+    await Promise.resolve();
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+  });
+  expect(wire.requests("agents.cleanup")).toHaveLength(0);
+  expect(wire.requests(CANDIDATES)).toHaveLength(4);
+});
+
+test("cleanup checks the live query on clicks before the pending refresh reaches the dialog", async () => {
+  const { wire, dialog } = await confirmCleanup();
+  const confirm = within(dialog).getByRole("button", { name: "정리" });
+  const sent = nextSend(wire);
+  await act(async () => {
+    refresh(wire);
+    await sent;
+    expect(wire.requests(CANDIDATES)).toHaveLength(3);
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+  });
+  expect(wire.requests("agents.cleanup")).toHaveLength(0);
+  await waitFor(() => expect(confirm).toBeDisabled());
+  await act(async () => wire.reply(CANDIDATES, { worktrees: [WORKTREE], branches: [BRANCH] }));
+  await waitFor(() => expect(confirm).toBeEnabled());
+  expect(wire.requests("agents.cleanup")).toHaveLength(0);
+});
+
+test.each(["worktree", "branch", "warning", "error"] as const)(
+  "cleanup requires another check after the displayed candidates change (%s)",
+  async (cause) => {
+    const { wire, dialog } = await confirmCleanup();
+    const confirm = within(dialog).getByRole("button", { name: "정리" });
+    await act(async () => refresh(wire, "resync"));
+    expect(wire.requests(CANDIDATES)).toHaveLength(3);
+    await act(async () => {
+      if (cause === "error") wire.fail(CANDIDATES);
+      else if (cause === "warning")
+        wire.reply(CANDIDATES, { worktrees: [WORKTREE], branches: [BRANCH], offBase: [BRANCH] });
+      else wire.reply(CANDIDATES, cause === "worktree" ? BRANCH_ONLY : { worktrees: [WORKTREE], branches: [] });
+    });
+    await waitFor(() => expect(confirm).toBeDisabled());
+    fireEvent.click(confirm);
+    expect(wire.requests("agents.cleanup")).toHaveLength(0);
+    await userEvent.click(await within(dialog).findByRole("button", { name: "다시 확인" }));
+    await waitFor(() => expect(wire.requests(CANDIDATES)).toHaveLength(4));
+    expect(wire.requests("projects.trust_preview")).toHaveLength(2);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => wire.reply(CANDIDATES, { worktrees: [WORKTREE], branches: [BRANCH] }));
+    const fresh = await screen.findByRole("dialog");
+    expect(within(fresh).getByRole("button", { name: "정리" })).toBeEnabled();
+    expect(within(fresh).getByRole("button", { name: "취소" })).toHaveFocus();
+    await userEvent.click(within(fresh).getByRole("button", { name: "취소" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(wire.requests("agents.cleanup")).toHaveLength(0);
+  },
+);
+
+test("cleanup can retry a cancelled recheck after reconnect without accepting the late response", async () => {
+  const wire = await startBranchRecheck();
+  const id = wire.request(CANDIDATES, -1).id;
+  await act(async () => wire.close());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.requests(CANDIDATES)).toHaveLength(3));
+  await act(async () => {
+    wire.deliver({ type: "response", id, result: BRANCH_ONLY });
+    wire.reply(CANDIDATES, BRANCH_ONLY);
+  });
+  const open = screen.getByRole("button", { name: "선택 항목 정리" });
+  await waitFor(() => expect(open).toBeEnabled());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await userEvent.click(open);
+  await waitFor(() => expect(wire.requests(CANDIDATES)).toHaveLength(4));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await act(async () => wire.reply(CANDIDATES, BRANCH_ONLY));
+  expect(await screen.findByRole("dialog")).toHaveTextContent(BRANCH);
+  expect(wire.requests("projects.trust_preview")).toHaveLength(0);
+  expect(wire.requests("agents.cleanup")).toHaveLength(0);
+});
+
+test("cleanup cannot turn a cancelled recheck into a confirmation after the project changes", async () => {
+  const wire = new ProjectWire({ trustNotRequired: true });
+  const page = (projectId: string) => (
+    <RpcProvider client={wire.client}>
+      <AgentCleanup key={projectId} projectId={projectId} />
+    </RpcProvider>
+  );
+  useCurrentProject.getState().set("owned");
+  const view = render(page("owned"));
+  await waitFor(() => expect(wire.requests(CANDIDATES)).toHaveLength(1));
+  await act(async () => wire.reply(CANDIDATES, BRANCH_ONLY));
+  await userEvent.click(await screen.findByRole("checkbox", { name: BRANCH }));
+  await userEvent.click(screen.getByRole("button", { name: "선택 항목 정리" }));
+  const id = wire.request(CANDIDATES, 1).id;
+  useCurrentProject.getState().set("second");
+  view.rerender(page("second"));
+  await waitFor(() => expect(wire.requests(CANDIDATES)).toHaveLength(3));
+  expect(wire.request(CANDIDATES, -1).params).toEqual({ projectId: "second" });
+  await act(async () => {
+    wire.deliver({ type: "response", id, result: BRANCH_ONLY });
+    wire.reply(CANDIDATES, BRANCH_ONLY);
+  });
+  expect(await screen.findByRole("checkbox", { name: BRANCH })).not.toBeChecked();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(wire.requests("agents.cleanup")).toHaveLength(0);
+});
+
+test("a cache write cannot pass for a cancelled cleanup read", async () => {
+  const wire = new ProjectWire();
+  useCurrentProject.getState().set("owned");
+  const { result } = renderHook(useRpcSession, {
+    wrapper: ({ children }) => (
+      <RpcProvider client={wire.client}>
+        {children}
+        <AgentCleanup projectId="owned" />
+      </RpcProvider>
+    ),
+  });
+  await waitFor(() => expect(wire.requests(CANDIDATES)).toHaveLength(1));
+  await act(async () => wire.reply(CANDIDATES, BRANCH_ONLY));
+  await userEvent.click(await screen.findByRole("checkbox", { name: BRANCH }));
+  await userEvent.click(screen.getByRole("button", { name: "선택 항목 정리" }));
+  const id = wire.request(CANDIDATES, 1).id;
+  const queryKey = [CANDIDATES, { projectId: "owned" }];
+  await act(async () => {
+    result.current.qc.setQueryData(queryKey, BRANCH_ONLY);
+    await result.current.qc.cancelQueries({ queryKey });
+    wire.deliver({ type: "response", id, error: { code: "internal" } });
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("button", { name: "선택 항목 정리" })).toBeEnabled();
+  expect(wire.requests("agents.cleanup")).toHaveLength(0);
+});
+
+test("cleanup rechecks after a lost reply and retries the same intent against the same daemon", async () => {
+  const { wire, dialog } = await confirmCleanup();
+  await userEvent.click(within(dialog).getByRole("button", { name: "정리" }));
+  await waitFor(() => expect(wire.requests("agents.cleanup")).toHaveLength(1));
+  const first = wire.request("agents.cleanup");
+  await act(async () => wire.close());
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.requests(CANDIDATES)).toHaveLength(3));
+  const list = { worktrees: [WORKTREE], branches: [BRANCH] };
+  await act(async () => wire.reply(CANDIDATES, list));
+  await userEvent.click(await within(dialog).findByRole("button", { name: "다시 확인" }));
+  await waitFor(() => expect(wire.requests(CANDIDATES)).toHaveLength(4));
+  await act(async () => wire.reply(CANDIDATES, list));
+  const fresh = await screen.findByRole("dialog");
+  expect(wire.requests("agents.cleanup")).toHaveLength(1);
+  await userEvent.click(within(fresh).getByRole("button", { name: "정리" }));
+  await waitFor(() => expect(wire.requests("agents.cleanup")).toHaveLength(2));
+  expect(wire.request("agents.cleanup", 1).clientRequestId).toBe(first.clientRequestId);
 });

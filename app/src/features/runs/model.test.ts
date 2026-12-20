@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LogLine } from "../../rpc/gen/rpc";
-import { ansiToSpans, ansiToText, followState, LogDecoder, retainLogLines } from "./model";
+import { ansiToSpans, ansiToText, followState, LiveLogBuffer, LogDecoder, retainLogLines } from "./model";
 
 // Read from disk: Vitest turns every CSS import, `?raw` included, into an empty string.
 const tokensCss = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../ui/tokens.css"), "utf8");
@@ -173,6 +173,48 @@ test("bounds retained rows and total text while keeping the newest records", () 
       rows.slice(0, 100).map((row) => ({ ...row, text: "x".repeat(100_000) })),
     ).length,
   ).toBeLessThan(100);
+});
+
+const liveRow = (text: string): LogLine => ({
+  src: { kind: "run", runId: "r" },
+  ts: "t",
+  stream: "stdout",
+  text,
+});
+const encode = (line: LogLine) => new TextEncoder().encode(`${JSON.stringify(line)}\n`);
+
+test("live snapshots keep chronological order over multiple wraps without changing earlier views", () => {
+  const live = new LiveLogBuffer();
+  const rows = Array.from({ length: 21_000 }, (_, i) => liveRow(String(i)));
+  for (const line of rows.slice(0, 10_001)) live.push(encode(line));
+  const first = live.snapshot();
+  for (const line of rows.slice(10_001)) live.push(encode(line));
+  live.finish();
+  expect(first.map((line) => line.text)).toEqual(rows.slice(1, 10_001).map((line) => line.text));
+  expect(live.snapshot().map((line) => line.text)).toEqual(rows.slice(-10_000).map((line) => line.text));
+  expect(live.snapshot()).toBe(live.snapshot());
+});
+
+test("live eviction counts UTF-16 text, timestamp and source key, including an over-limit record", () => {
+  const live = new LiveLogBuffer();
+  const limit = 4 * 1024 * 1024;
+  const rows = [
+    liveRow("x".repeat(limit - 6 - 9)),
+    { ...liveRow("🐈"), src: { kind: "file" as const, path: "f" } },
+    liveRow(""),
+    liveRow("y".repeat(limit - 5)),
+    liveRow("after"),
+  ];
+  let previous: LogLine[] = [];
+  const counts = [];
+  for (const row of rows) {
+    live.push(encode(row));
+    const current = live.snapshot();
+    previous = retainLogLines(previous, [row]);
+    expect(current).toEqual(previous);
+    counts.push(current.length);
+  }
+  expect(counts).toEqual([1, 2, 2, 0, 1]);
 });
 
 test.each([

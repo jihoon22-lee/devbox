@@ -493,3 +493,33 @@ async fn problems_complete_reader_preserves_raw_log_eof_fragment_display() {
         .expect("fixture value");
     assert_eq!(fragment.text, "x.ts(3,1): error fragment");
 }
+
+#[tokio::test]
+async fn problems_replacement_must_reestablish_the_current_attempt() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let service = ObserveService::default();
+    let hub = Hub::new();
+    let r = run(temp.path(), "replacement", "current");
+    std::fs::write(&r.path, record("s", &attempt_marker("current"))).expect("seed");
+    let first = service.read_problem_batch(&r).await.expect("first batch");
+    service
+        .commit_problem_batch(r.clone(), first, true, &hub)
+        .await
+        .expect("commit");
+    let replacement = r.path.with_extension("tmp");
+    std::fs::write(
+        &replacement,
+        record("o", "x.ts(1,1): error unowned")
+            + &record("s", &attempt_marker("current"))
+            + &record("e", "x.ts(2,1): error current"),
+    )
+    .expect("replacement");
+    std::fs::rename(replacement, &r.path).expect("rename");
+    let next = service
+        .read_problem_batch(&r)
+        .await
+        .expect("replacement batch");
+    assert_eq!(next.problems.len(), 1);
+    assert_eq!(next.problems[0].line, 2);
+    service.shutdown().await;
+}

@@ -1,7 +1,11 @@
 use crate::*;
+use devbox_core::run_log::Rotation;
 use devbox_protocol::Internal;
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+#[path = "rotation.rs"]
+mod rotation;
 
 #[derive(Debug, Clone)]
 pub struct ResolvedSource {
@@ -143,6 +147,12 @@ impl LineBuffer {
         self.bytes.is_empty() && !self.overflow
     }
 }
+struct Continuation {
+    file: tokio::fs::File,
+    id: String,
+    resume: rotation::Resume,
+    refresh_again: bool,
+}
 pub(crate) struct FileSource {
     pub source: LogSource,
     path: PathBuf,
@@ -151,10 +161,12 @@ pub(crate) struct FileSource {
     file: tokio::fs::File,
     id: String,
     pub offset: u64,
+    check_notice: bool,
     line: LineBuffer,
     chunk: Vec<u8>,
     used: usize,
     pub bytes_read: u64,
+    continuation: Option<Continuation>,
 }
 pub(crate) fn open_regular_file(
     path: &Path,
@@ -196,9 +208,16 @@ impl FileSource {
             LogFrom::Tail(_) => meta.len(),
             LogFrom::Offset { offset } => (*offset).min(meta.len()),
         };
-        file.seek(std::io::SeekFrom::Start(offset))
-            .await
-            .internal("seek log source")?;
+        let check_notice = matches!(resolved.source, LogSource::Run { .. })
+            && offset < meta.len()
+            && (1..Rotation::NOTICE_LIMIT).contains(&offset);
+        file.seek(std::io::SeekFrom::Start(if check_notice {
+            0
+        } else {
+            offset
+        }))
+        .await
+        .internal("seek log source")?;
         Ok(Self {
             source: resolved.source.clone(),
             path,
@@ -207,10 +226,12 @@ impl FileSource {
             file,
             id: identity(&meta),
             offset,
+            check_notice,
             line: LineBuffer::default(),
             chunk: vec![],
             used: 0,
             bytes_read: 0,
+            continuation: None,
         })
     }
     pub(crate) fn file_identity(&self) -> &str {
@@ -223,6 +244,19 @@ impl FileSource {
         ]
     }
     pub(crate) async fn refresh(&mut self) -> R<()> {
+        if let Some(next) = &mut self.continuation {
+            next.refresh_again = true;
+            return Ok(());
+        }
+        self.refresh_path(matches!(self.source, LogSource::Run { .. }))
+            .await
+    }
+    /// Diagnostics rebuild their parser and attempt state from the complete
+    /// retained snapshot, including the attempt restored at the cut.
+    pub(crate) async fn refresh_diagnostics(&mut self) -> R<()> {
+        self.refresh_path(false).await
+    }
+    async fn refresh_path(&mut self, follow_run: bool) -> R<()> {
         let real = match canonical(&self.path, self.roots.as_deref()).await {
             Err(devbox_protocol::Fail::Domain(ObserveError::SourceUnavailable)) => return Ok(()),
             result => result?,
@@ -230,19 +264,54 @@ impl FileSource {
         let meta = tokio::fs::metadata(&real)
             .await
             .internal("stat followed log")?;
-        if identity(&meta) != self.id || meta.len() < self.offset {
+        let replaced = identity(&meta) != self.id;
+        if replaced || meta.len() < self.offset {
             let open_path = real.clone();
-            let (std_file, reopened_meta) =
-                tokio::task::spawn_blocking(move || open_regular_file(&open_path))
+            let prev = if follow_run && replaced {
+                Some(
+                    self.file
+                        .try_clone()
+                        .await
+                        .internal("clone previous log")?
+                        .into_std()
+                        .await,
+                )
+            } else {
+                None
+            };
+            let offset = self.offset;
+            let (std_file, id, resume) = tokio::task::spawn_blocking(move || {
+                let (file, meta) = open_regular_file(&open_path)?;
+                let resume = if let Some(prev) = prev {
+                    rotation::resume(&prev, offset, &file, &meta)?
+                } else {
+                    None
+                };
+                Ok::<_, std::io::Error>((file, identity(&meta), resume))
+            })
+            .await
+            .internal("reopen rotated log")?
+            .map_err(|_| ObserveError::SourceUnavailable)?;
+            let mut file = tokio::fs::File::from_std(std_file);
+            if let Some(resume) = resume {
+                file.seek(std::io::SeekFrom::Start(resume.offset))
                     .await
-                    .internal("reopen rotated log")?
-                    .map_err(|_| ObserveError::SourceUnavailable)?;
-            self.file = tokio::fs::File::from_std(std_file);
-            self.id = identity(&reopened_meta);
-            self.offset = 0;
-            self.line = LineBuffer::default();
-            self.chunk.clear();
-            self.used = 0;
+                    .internal("seek rotated log")?;
+                self.continuation = Some(Continuation {
+                    file,
+                    id,
+                    resume,
+                    refresh_again: false,
+                });
+            } else {
+                self.file = file;
+                self.id = id;
+                self.offset = 0;
+                self.check_notice = false;
+                self.line = LineBuffer::default();
+                self.chunk.clear();
+                self.used = 0;
+            }
         }
         self.real = real;
         Ok(())
@@ -259,6 +328,21 @@ impl FileSource {
         !self.line.is_empty()
     }
     async fn next_line(&mut self, show_eof_fragment: bool) -> R<Option<LogLine>> {
+        // Keep open() free of reads. Reuse the bounded prefix as the first
+        // chunk and consume the requested offset unless it splits a notice.
+        if self.check_notice {
+            let n = (&mut self.file)
+                .take(Rotation::NOTICE_LIMIT)
+                .read_to_end(&mut self.chunk)
+                .await
+                .internal("read run log prefix")?;
+            self.used = Rotation::display_offset(&self.chunk, self.offset, |ts| {
+                chrono::DateTime::parse_from_rfc3339(ts).is_ok()
+            }) as usize;
+            self.offset = n as u64;
+            self.bytes_read += n as u64;
+            self.check_notice = false;
+        }
         loop {
             if self.used < self.chunk.len() {
                 let rest = &self.chunk[self.used..];
@@ -291,13 +375,30 @@ impl FileSource {
             self.chunk.extend_from_slice(&bytes[..n]);
             self.used = 0;
             if n == 0 {
-                return Ok(if show_eof_fragment {
-                    self.line
-                        .take_eof_utf8_safe()
-                        .map(|bytes| crate::logs::parse(&self.source, &bytes, LogStream::Stdout))
-                } else {
-                    None
-                });
+                if show_eof_fragment && let Some(bytes) = self.line.take_eof_utf8_safe() {
+                    return Ok(Some(crate::logs::parse(
+                        &self.source,
+                        &bytes,
+                        LogStream::Stdout,
+                    )));
+                }
+                let Some(next) = self.continuation.take() else {
+                    return Ok(None);
+                };
+                self.file = next.file;
+                self.id = next.id;
+                self.offset = next.resume.offset;
+                if !next.resume.keep_fragment {
+                    self.line = LineBuffer::default();
+                }
+                if next.refresh_again {
+                    self.refresh().await?;
+                }
+                return Ok(Some(crate::logs::parse(
+                    &self.source,
+                    &next.resume.notice,
+                    LogStream::System,
+                )));
             }
         }
     }
@@ -382,3 +483,7 @@ mod tests {
         assert!(open_regular_file(&link).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "rotation_tests.rs"]
+mod rotation_tests;

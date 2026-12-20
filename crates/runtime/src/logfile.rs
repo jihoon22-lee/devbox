@@ -2,11 +2,13 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
 use chrono::{SecondsFormat, Utc};
+use devbox_core::run_log::{LogLayout, ROTATION_NOTICE, Rotation};
 
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
 const DEFAULT_LIMIT: u64 = 64 * 1024 * 1024;
@@ -101,38 +103,47 @@ impl Writer {
     }
 
     fn rotate(&mut self, length: u64, incoming: u64) -> io::Result<()> {
-        let marker = record(Stream::System, "로그 크기 제한으로 회전했습니다");
-        let budget =
-            (self.limit / 2).min(self.limit.saturating_sub(incoming + marker.len() as u64));
+        let meta = self.file.metadata()?;
+        let layout = LogLayout::read(&self.file, &meta, |ts| {
+            chrono::DateTime::parse_from_rfc3339(ts).is_ok()
+        })?;
+        let temporary = RotationFile::create(&self.path)?;
+        temporary.file.set_permissions(meta.permissions())?;
+        let inode = temporary.file.metadata()?.ino();
         let mut source = BufReader::new(self.file.try_clone()?);
-        let start = length.saturating_sub(budget);
+        let start = layout
+            .data_offset
+            .max(length.saturating_sub(self.limit / 2));
         let mut start = next_line_boundary(&mut source, start, length)?;
-        // Preserve the invocation which was effective at the cut, not the
-        // newest invocation (the retained tail can still contain older output).
-        let attempt = loop {
+        // The cut can move when the notice and the restored invocation need
+        // more space. Recompute both their coordinates and the active attempt.
+        let (marker, attempt) = loop {
             let attempt = attempt_before(&mut source, start)?;
-            let overhead = attempt.as_ref().map_or(0, |s| s.len() as u64);
-            let budget = (self.limit / 2).min(
-                self.limit
-                    .saturating_sub(incoming + marker.len() as u64 + overhead),
-            );
+            let rotation = Rotation {
+                origin: layout.rotation.origin,
+                inode,
+                start: layout.position(start),
+                end: layout.position(length),
+                attempt: attempt.as_ref().map(|(offset, _)| layout.position(*offset)),
+            };
+            let marker = record(Stream::System, &rotation.text());
+            let overhead = attempt.as_ref().map_or(0, |(_, s)| s.len() as u64);
+            let budget = self
+                .limit
+                .saturating_sub(incoming + marker.len() as u64 + overhead);
             let next = next_line_boundary(
                 &mut source,
                 start.max(length.saturating_sub(budget)),
                 length,
             )?;
             if next == start {
-                break attempt;
+                break (marker, attempt);
             }
             start = next;
         };
-        let temporary = RotationFile::create(&self.path)?;
-        temporary
-            .file
-            .set_permissions(self.file.metadata()?.permissions())?;
         let mut replacement = temporary.file.try_clone()?;
         replacement.write_all(marker.as_bytes())?;
-        if let Some(attempt) = attempt {
+        if let Some((_, attempt)) = attempt {
             replacement.write_all(attempt.as_bytes())?;
         }
         source.seek(SeekFrom::Start(start))?;
@@ -144,7 +155,7 @@ impl Writer {
     }
 }
 
-fn attempt_before(reader: &mut BufReader<File>, end: u64) -> io::Result<Option<String>> {
+fn attempt_before(reader: &mut BufReader<File>, end: u64) -> io::Result<Option<(u64, String)>> {
     reader.seek(SeekFrom::Start(0))?;
     let mut position = 0;
     let mut last = None;
@@ -165,7 +176,7 @@ fn attempt_before(reader: &mut BufReader<File>, end: u64) -> io::Result<Option<S
                 .is_some()
         {
             // Copy the original timestamp as well as the invocation identity.
-            last = Some(text.into_owned());
+            last = Some((position - line.len() as u64, text.into_owned()));
         }
     }
     Ok(last)
@@ -244,8 +255,9 @@ impl Drop for RotationFile {
 }
 
 /// Returns complete physical lines (including timestamp and stream marker,
-/// excluding LF) and the next byte offset. An incomplete final line is retried
-/// from its original offset on the next call. An offset past EOF resets to zero
+/// excluding LF and private rotation coordinates) and the next byte offset.
+/// An incomplete final line is retried from its original offset on the next
+/// call. An offset past EOF resets to zero
 /// so a reader can recover after rotation. At most 256 lines are returned;
 /// malformed records exceeding the writer's maximum size are rejected.
 pub fn read_range(
@@ -260,6 +272,11 @@ pub fn read_range(
         from_offset
     };
     let mut reader = BufReader::new(file);
+    if max_lines > 0 && (1..Rotation::NOTICE_LIMIT).contains(&offset) {
+        offset = Rotation::display_offset(reader.fill_buf()?, offset, |ts| {
+            chrono::DateTime::parse_from_rfc3339(ts).is_ok()
+        });
+    }
     reader.seek(SeekFrom::Start(offset))?;
     let mut lines = Vec::new();
     for _ in 0..max_lines.min(MAX_READ_LINES) {
@@ -267,7 +284,14 @@ pub fn read_range(
             break;
         };
         offset += bytes.len() as u64;
-        lines.push(String::from_utf8_lossy(&bytes[..bytes.len() - 1]).into_owned());
+        let mut line = String::from_utf8_lossy(&bytes[..bytes.len() - 1]).into_owned();
+        if let Some((ts, text)) = line.split_once("\ts\t")
+            && chrono::DateTime::parse_from_rfc3339(ts).is_ok()
+            && Rotation::parse(text).is_some()
+        {
+            line.truncate(ts.len() + 3 + ROTATION_NOTICE.len());
+        }
+        lines.push(line);
     }
     Ok((lines, offset))
 }

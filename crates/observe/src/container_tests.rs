@@ -280,3 +280,99 @@ async fn docker_tabs_survive_live_stream_and_snapshot_search() {
     );
     service.shutdown().await;
 }
+
+#[tokio::test]
+async fn container_reaps_closed_pipes_before_an_uncredited_batch_can_finish() {
+    for cancel in [false, true] {
+        let temp = tempfile::tempdir().expect("fixture");
+        let service = ObserveService::new(docker(temp.path()));
+        let open = Open::new(0);
+        let target = source("closed");
+        let row = |second: u8, text: &str| {
+            let mut bytes = serde_json::to_vec(&LogLine {
+                src: target.source.clone(),
+                ts: format!("2026-01-01T00:00:0{second}Z"),
+                stream: LogStream::Stdout,
+                text: text.into(),
+            })
+            .expect("encode");
+            bytes.push(b'\n');
+            bytes
+        };
+        let first_two = [row(1, "a"), row(2, "b")].concat();
+        let partial_len = first_two.len() + 1;
+        let expected = [first_two, row(3, "c")].concat();
+        service
+            .open(
+                open.ctx(),
+                OpenLogs {
+                    sources: vec![target.source.clone()],
+                    from: LogFrom::Offset { offset: 0 },
+                    filter: None,
+                },
+                vec![target],
+                vec![],
+            )
+            .await
+            .expect("open stream");
+        // Let the child close both pipes while its first row still lacks credit.
+        until(|| temp.path().join("closed").exists()).await;
+        let pid = running_child(temp.path()).await;
+        // Row two may flush on its own at the batch deadline. Let it finish
+        // so the reader can observe EOF, then stall one byte into row three.
+        open.credit.add(partial_len as u32);
+        until(|| open.data().len() >= partial_len).await;
+        until(|| !alive(pid)).await;
+        assert!(!open.finished());
+        assert_eq!(open.data(), expected[..partial_len]);
+        if cancel {
+            open.closed.cancel();
+        } else {
+            open.credit.add(4096);
+            until(|| open.finished()).await;
+            assert_eq!(open.data(), expected);
+            let rows: Vec<_> = open
+                .data()
+                .split(|&b| b == b'\n')
+                .filter(|row| !row.is_empty())
+                .map(|row| serde_json::from_slice::<LogLine>(row).expect("row").text)
+                .collect();
+            assert_eq!(rows, ["a", "b", "c"]);
+        }
+        service.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn container_reaps_natural_exit_while_first_row_waits_for_credit() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let service = ObserveService::new(docker(temp.path()));
+    let open = Open::new(0);
+    let target = source("eof");
+    service
+        .open(
+            open.ctx(),
+            OpenLogs {
+                sources: vec![target.source.clone()],
+                from: LogFrom::Offset { offset: 0 },
+                filter: None,
+            },
+            vec![target],
+            vec![],
+        )
+        .await
+        .expect("open stream");
+    // Natural exit can precede the first poll. Keep the first published PID.
+    let mut pid = None;
+    until(|| {
+        pid = pid.or_else(|| child_pid(temp.path()));
+        temp.path().join("toggle").exists() && pid.is_some_and(|pid| !alive(pid))
+    })
+    .await;
+    assert!(open.data().is_empty());
+    assert!(!open.finished());
+    open.credit.add(4096);
+    until(|| open.finished()).await;
+    assert_eq!(open.data().iter().filter(|&&b| b == b'\n').count(), 6);
+    service.shutdown().await;
+}

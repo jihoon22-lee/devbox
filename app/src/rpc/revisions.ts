@@ -1,4 +1,11 @@
-import { type QueryClient, type QueryKey, replaceEqualDeep } from "@tanstack/react-query";
+import {
+  hashKey,
+  partialMatchKey,
+  type Query,
+  type QueryClient,
+  type QueryKey,
+  replaceEqualDeep,
+} from "@tanstack/react-query";
 import type { Methods } from "./gen/rpc";
 
 export function compareRev(a: string, b: string): number {
@@ -46,21 +53,58 @@ export function shareTerminalLive(old: unknown, incoming: unknown): unknown {
 export function setIfNewer(qc: QueryClient, key: QueryKey, data: unknown): void {
   qc.setQueryData(key, (old: unknown) => shareByRevision(old, data));
 }
+
+/** Use the same index as getQueryState, and reject a custom hash that aliases another RPC key. */
+export function exactQuery<T = unknown>(qc: QueryClient, key: QueryKey) {
+  const { queryHash } = qc.defaultQueryOptions({ queryKey: key });
+  const query = qc.getQueryCache().get<T>(queryHash);
+  return query && hashKey(query.queryKey) === hashKey(key) ? query : undefined;
+}
+
+// A settling response can clear isInvalidated during cancellation. Keep synchronous
+// confirmation checks fenced until invalidateQueries takes over, even across overlapping events.
+const pendingInvalidations = new WeakMap<Query, symbol>();
+export function isInvalidationPending(qc: QueryClient, key: QueryKey) {
+  const query = exactQuery(qc, key);
+  return !!query && pendingInvalidations.has(query);
+}
+
 export async function invalidateIfNewer(
   qc: QueryClient,
   keys: readonly QueryKey[],
   eventRev: string | null,
+  covered: readonly QueryKey[] = [],
 ): Promise<void> {
-  // Enumerate matches: keys may be prefixes for several parameterized queries.
-  const matches = new Set(keys.flatMap((key) => qc.getQueryCache().findAll({ queryKey: key })));
-  await Promise.all(
-    [...matches].map(async (query) => {
-      const cached = revOf(query.state.data);
-      if (eventRev !== null && cached !== undefined && compareRev(cached, eventRev) >= 0) return;
-      // invalidateQueries alone deduplicates initial pending requests, letting an older
-      // response consume the invalidation. Explicit cancellation also fences late replies.
-      await qc.cancelQueries({ queryKey: query.queryKey, exact: true });
-      await qc.invalidateQueries({ queryKey: query.queryKey, exact: true });
-    }),
+  // Match each concrete query once: a project-specific key may overlap a
+  // partial filter (e.g. all latest-run queries) from another subscription.
+  const matches = new Set(
+    qc
+      .getQueryCache()
+      .getAll()
+      .filter((query) => {
+        const matchesKey = (key: QueryKey) => partialMatchKey(query.queryKey, key);
+        if (!keys.some(matchesKey)) return false;
+        // A duplicate event or a new observer can recover a failed or cancelled refresh.
+        const interrupted =
+          query.state.fetchStatus === "idle" && (query.state.status === "error" || query.state.isInvalidated);
+        if (!interrupted && covered.some(matchesKey)) return false;
+        const cached = revOf(query.state.data);
+        return eventRev === null || cached === undefined || compareRev(cached, eventRev) < 0;
+      }),
   );
+  if (!matches.size) return;
+  // Fence even pending first reads. Keep the same query identities across cancellation
+  // so an old subscription cannot restart a replacement cache after a daemon reset.
+  const predicate = (query: Query) => matches.has(query);
+  const token = Symbol();
+  for (const query of matches) pendingInvalidations.set(query, token);
+  try {
+    await qc.cancelQueries({ predicate });
+  } finally {
+    for (const query of matches) {
+      if (pendingInvalidations.get(query) === token) pendingInvalidations.delete(query);
+    }
+  }
+  // A read started after cancellation (e.g. by a queued event after the ACK) already covers this gap.
+  await qc.invalidateQueries({ predicate }, { cancelRefetch: false });
 }

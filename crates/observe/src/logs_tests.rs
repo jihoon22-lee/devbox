@@ -367,3 +367,28 @@ fn docker_tabs_are_text_while_run_tabs_are_record_delimiters() {
     assert_eq!(row.text, "hello\tworld");
     assert_eq!(row.stream, LogStream::Stderr);
 }
+
+#[test]
+fn run_times_keep_wire_text_order_and_require_a_valid_calendar_date() {
+    let source = LogSource::Run { run_id: "a".into() };
+    let ts = "2024-02-29T09:00:01.500000+09:00";
+    let row = crate::logs::parse(
+        &source,
+        format!("{ts}\te\t한\t글\r\n").as_bytes(),
+        LogStream::Stdout,
+    );
+    assert_eq!(row.ts, ts);
+    assert_eq!(row.stream, LogStream::Stderr);
+    assert_eq!(row.text, "한\t글");
+    assert_eq!(oldest_head(&[None]), None);
+    assert_eq!(oldest_head(&[Some(row.clone())]), Some(0));
+    let equivalent = at("2024-02-29T00:00:01.500Z", "same instant");
+    assert_eq!(oldest_head(&[Some(row), Some(equivalent)]), Some(0));
+
+    let invalid = "2025-02-29T09:00:01+09:00\te\traw";
+    let raw = crate::logs::parse(&source, invalid.as_bytes(), LogStream::Stdout);
+    let fallback = chrono::DateTime::parse_from_rfc3339(&raw.ts).expect("UTC fallback");
+    assert_eq!(fallback.offset().local_minus_utc(), 0);
+    assert_eq!(raw.stream, LogStream::Stdout);
+    assert_eq!(raw.text, invalid);
+}

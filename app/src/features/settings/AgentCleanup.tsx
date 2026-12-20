@@ -1,10 +1,13 @@
+import { CancelledError } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { WORKTREE_DELETE_WARNING } from "../../rpc/agentMessages";
 import { cleanupMessage } from "../../rpc/cleanupMessages";
 import { RpcError } from "../../rpc/client";
-import type { Methods } from "../../rpc/gen/rpc";
+import type { CleanupOptions, Methods } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
 import { confirmPolicy, useRpcMutation, useRpcQuery, useTopicInvalidation } from "../../rpc/query";
+import { useRpcSession } from "../../rpc/RpcProvider";
+import { exactQuery, isInvalidationPending } from "../../rpc/revisions";
 import { Button, ConfirmDialog } from "../../ui";
 import { useCurrentProject } from "../projects/store";
 import { isProjectTrustError, useProjectTrust } from "../projects/useProjectTrust";
@@ -22,15 +25,24 @@ const OFF_BASE = "스쿼시·PR로 닫힘 — 브랜치의 개별 커밋은 기�
  * shown with how to remove it, outside the selectable items.
  */
 const KEPT = "직접 지울 작업 폴더";
+const RECHECK = "정리 후보를 다시 확인해 주세요.";
 export function AgentCleanup({ projectId }: { projectId: string }) {
-  const candidates = useRpcQuery("agents.cleanup_candidates", { projectId });
+  const { client, qc } = useRpcSession();
+  const key = ["agents.cleanup_candidates", { projectId }] as const;
+  const candidates = useRpcQuery(...key);
   const offBase = new Set(candidates.data?.offBase);
   const noteId = useId();
-  useTopicInvalidation("agents.changed", [["agents.cleanup_candidates", { projectId }]]);
+  useTopicInvalidation("agents.changed", [key]);
   const cleanup = useRpcMutation("agents.cleanup");
   const trust = useProjectTrust(projectId);
   const [selected, setSelected] = useState<Params>({ projectId, worktrees: [], branches: [] });
-  const [snapshot, setSnapshot] = useState<Params>();
+  const [checked, setChecked] = useState<{
+    targets: Params;
+    data: CleanupOptions;
+    welcomeCount: number;
+    errorUpdateCount: number;
+  }>();
+  const snapshot = checked?.targets;
   const [notice, setNotice] = useState("");
   const [preparing, setPreparing] = useState(false);
   const [needsRecheck, setNeedsRecheck] = useState(false);
@@ -45,17 +57,35 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
     };
   }, []);
   const current = () => mounted.current && useCurrentProject.getState().id === projectId;
+  const readyList = () => {
+    if (client.state !== "ready" || isInvalidationPending(qc, key)) return;
+    const state = exactQuery<CleanupOptions>(qc, key)?.state;
+    if (state?.status === "success" && state.fetchStatus === "idle" && !state.isInvalidated) return state;
+  };
+  // Check synchronously on click because React may not have rendered a pending refresh yet.
+  const stillChecked = () => {
+    const latest = readyList();
+    return (
+      checked &&
+      checked.targets.projectId === projectId &&
+      checked.welcomeCount === client.welcomeCount &&
+      // Query structural sharing preserves this reference when the list and warnings are unchanged.
+      latest?.data === checked.data &&
+      latest.errorUpdateCount === checked.errorUpdateCount
+    );
+  };
   const selection = () => ({
     projectId,
     worktrees: selected.worktrees.filter((path) => candidates.data?.worktrees.includes(path)),
     branches: selected.branches.filter((branch) => candidates.data?.branches.includes(branch)),
   });
   const prepare = async (targets: Params) => {
-    if (busy.current || !current()) return;
+    if (busy.current || !current() || targets.projectId !== projectId || client.state !== "ready") return;
     busy.current = true;
     setPreparing(true);
-    setSnapshot(undefined);
+    setChecked(undefined);
     const stamp = ++version.current;
+    const welcomeCount = client.welcomeCount;
     try {
       if (
         targets.worktrees.length &&
@@ -68,25 +98,49 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
         }))
       )
         return;
+      if (!current() || stamp !== version.current || welcomeCount !== client.welcomeCount) return;
+      // refetch can resolve with reverted data on cancellation. Its query promise rejects
+      // instead. Also require exactly one cache update so a competing write cannot stand in.
+      const before = qc.getQueryState(key)?.dataUpdateCount ?? 0;
+      const refresh = candidates.refetch({ throwOnError: true });
+      const request = exactQuery(qc, key)?.promise;
+      const [result] = await Promise.all([refresh, request]);
       if (!current() || stamp !== version.current) return;
-      const fresh = await candidates.refetch();
-      if (!current() || stamp !== version.current) return;
-      if (fresh.error) throw fresh.error;
+      const fresh = readyList();
       if (
-        !fresh.data ||
-        targets.worktrees.some((path) => !fresh.data.worktrees.includes(path)) ||
-        targets.branches.some((branch) => !fresh.data.branches.includes(branch))
+        !request ||
+        !fresh?.data ||
+        fresh.dataUpdateCount !== before + 1 ||
+        fresh.data !== result.data ||
+        welcomeCount !== client.welcomeCount
+      ) {
+        setNotice(RECHECK);
+        return;
+      }
+      const data = fresh.data;
+      if (
+        targets.worktrees.some((path) => !data.worktrees.includes(path)) ||
+        targets.branches.some((branch) => !data.branches.includes(branch))
       ) {
         setNeedsRecheck(false);
         setNotice("정리 후보가 바뀌었습니다. 현재 목록에서 삭제할 항목을 다시 선택하세요.");
         return;
       }
-      cleanup.reset();
+      // Rechecking the same selection after a lost reply must keep its retry ID until cancel.
       setNeedsRecheck(false);
       setNotice("");
-      setSnapshot({ ...targets, worktrees: [...targets.worktrees], branches: [...targets.branches] });
+      setChecked({
+        targets: { ...targets, worktrees: [...targets.worktrees], branches: [...targets.branches] },
+        data,
+        welcomeCount,
+        errorUpdateCount: fresh.errorUpdateCount,
+      });
     } catch (error) {
       if (!current() || stamp !== version.current) return;
+      if (error instanceof CancelledError) {
+        setNotice(RECHECK);
+        return;
+      }
       const failure = error instanceof RpcError ? error : new RpcError("internal");
       const message = messageFor(failure.code, failure.detail);
       setNotice(`${message.title} ${message.action ?? ""}`);
@@ -96,19 +150,19 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
     }
   };
   const open = () => {
-    if (busy.current || !current() || candidates.isPending || candidates.error) return;
+    if (busy.current || !current() || snapshot || !readyList()) return;
     if (confirmPolicy("agents.cleanup") !== "always") throw new Error("Cleanup requires confirmation");
     const targets = selection();
     if (!targets.worktrees.length && !targets.branches.length) return;
     void prepare(targets);
   };
   const confirm = async () => {
-    if (busy.current || !current() || !snapshot || needsRecheck) return;
+    if (busy.current || !current() || !snapshot || needsRecheck || !stillChecked()) return;
     busy.current = true;
     try {
       await cleanup.mutateAsync(snapshot);
       if (!current()) return;
-      setSnapshot(undefined);
+      setChecked(undefined);
       setSelected({ projectId, worktrees: [], branches: [] });
       setNotice("선택 항목을 정리했습니다");
       void candidates.refetch();
@@ -129,7 +183,7 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
     version.current++;
     trust.cancel();
     cleanup.reset();
-    setSnapshot(undefined);
+    setChecked(undefined);
     setNeedsRecheck(false);
     setNotice("");
   };
@@ -140,6 +194,8 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
       [kind]: checked ? [...new Set([...previous[kind], value])] : previous[kind].filter((item) => item !== value),
     }));
   };
+  const refreshing = candidates.isFetching || client.state !== "ready";
+  const stale = !!snapshot && !refreshing && !stillChecked();
   const available = selection();
   const warningId = candidates.data?.worktrees.length ? `${noteId}-ignored` : undefined;
   const summary = `현재 프로젝트의 작업 폴더 ${snapshot?.worktrees.length ?? 0}개와 브랜치 ${snapshot?.branches.length ?? 0}개를 삭제합니다.`;
@@ -201,6 +257,7 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
         disabled={
           cleanup.isPending ||
           preparing ||
+          refreshing ||
           candidates.isPending ||
           !!candidates.error ||
           (!available.worktrees.length && !available.branches.length)
@@ -217,7 +274,7 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
         title="선택 항목 정리"
         body={snapshot?.worktrees.length ? `${summary} ${WORKTREE_DELETE_WARNING}` : summary}
         confirmLabel="정리"
-        disabled={cleanup.isPending || needsRecheck}
+        disabled={cleanup.isPending || refreshing || stale || needsRecheck}
         onConfirm={() => void confirm()}
         onCancel={cancel}
       >
@@ -225,12 +282,17 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
           {[...(snapshot?.worktrees ?? []), ...(snapshot?.branches ?? [])].map((value) => (
             <li key={value}>
               {value}
-              {offBase.has(value) && <small> {OFF_BASE}</small>}
+              {checked?.data.offBase?.includes(value) && <small> {OFF_BASE}</small>}
             </li>
           ))}
         </ul>
         {notice && <p role="alert">{notice}</p>}
-        {needsRecheck && <Button onClick={() => snapshot && void prepare(snapshot)}>다시 확인</Button>}
+        {stale && !cleanup.isPending && <p role="alert">{RECHECK}</p>}
+        {(needsRecheck || stale) && !cleanup.isPending && (
+          <Button disabled={refreshing} onClick={() => snapshot && void prepare(snapshot)}>
+            다시 확인
+          </Button>
+        )}
       </ConfirmDialog>
       {trust.dialog}
     </section>

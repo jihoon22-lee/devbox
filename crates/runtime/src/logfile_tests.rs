@@ -225,3 +225,81 @@ fn logfile_rotation_restores_the_attempt_at_cut_not_the_latest_attempt() {
         );
     }
 }
+
+#[test]
+fn logfile_rotation_keeps_the_byte_budget_and_hides_coordinates_in_range_reads() {
+    use std::os::unix::fs::MetadataExt;
+    for attempts in [false, true] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("run.log");
+        let mut writer = Writer::with_limit(&path, 512).expect("writer");
+        let mut inode = fs::metadata(&path).expect("metadata").ino();
+        let mut rotations = 0;
+        for i in 0..24 {
+            if attempts && i % 8 == 0 {
+                writer
+                    .begin_attempt(&format!("fixture-{i}"))
+                    .expect("attempt");
+            }
+            writer
+                .write_line(Stream::Out, format!("record-{i:02}-한글").as_bytes())
+                .expect("record");
+            let meta = fs::metadata(&path).expect("metadata");
+            assert!(meta.len() <= 512);
+            if inode != meta.ino() {
+                rotations += 1;
+                inode = meta.ino();
+                let (lines, next) = read_range(&path, 0, 1).expect("notice");
+                assert!(lines[0].ends_with("\ts\t로그 크기 제한으로 회전했습니다"));
+                let bytes = fs::read(&path).expect("raw records");
+                let lf = bytes.iter().position(|b| *b == b'\n').expect("notice LF");
+                assert_eq!(next, lf as u64 + 1);
+                assert!(lf - lines[0].len() <= 72);
+            }
+        }
+        // Even with an intentionally tiny cap the notice leaves room for
+        // multiple records between rotations.
+        assert!((1..=12).contains(&rotations), "rotations = {rotations}");
+    }
+}
+
+#[test]
+fn logfile_offsets_inside_rotation_notices_show_the_complete_public_record() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("run.log");
+    let mut writer = Writer::with_limit(&path, 512).expect("writer");
+    writer.write_line(Stream::Out, b"record").expect("seed");
+    let (_, saved) = read_range(&path, 0, 1).expect("save offset");
+    for _ in 0..23 {
+        writer.write_line(Stream::Out, b"record").expect("record");
+    }
+    let raw = fs::read_to_string(&path).expect("raw");
+    let physical = raw.lines().next().expect("rotation");
+    let start = physical.find("r1:").expect("coordinates") as u64;
+    let end = physical.len() as u64 + 1;
+    let (notice, next) = read_range(&path, 0, 1).expect("complete notice");
+    assert_eq!(next, end);
+    assert!(notice[0].ends_with("\ts\t로그 크기 제한으로 회전했습니다"));
+    for offset in [saved, 1, 28, 36, 56, start, start + 3, end - 1] {
+        let (rows, next) = read_range(&path, offset, 1).expect("resume");
+        assert_eq!(rows, notice, "offset {offset}");
+        assert_eq!(next, end);
+    }
+    let (rows, next) = read_range(&path, end, 1).expect("next record");
+    assert!(rows[0].ends_with("\to\trecord"));
+    assert_eq!(next, end + saved);
+    assert_eq!(
+        read_range(&path, next - 4, 1).expect("middle"),
+        (vec!["ord".into()], next)
+    );
+    assert_eq!(
+        read_range(&path, saved, 0).expect("empty request"),
+        (vec![], saved)
+    );
+    let legacy = "2026-12-19T12:34:56.789Z\ts\t로그 크기 제한으로 회전했습니다\n";
+    fs::write(&path, legacy).expect("legacy");
+    assert_eq!(
+        read_range(&path, 1, 1).expect("partial legacy"),
+        (vec![legacy[1..].trim_end().into()], legacy.len() as u64)
+    );
+}

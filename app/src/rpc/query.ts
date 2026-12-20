@@ -1,4 +1,4 @@
-import { hashKey, type QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient, type QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { usePageVisible } from "../shell/visibility";
 import { readAgentList } from "./agentPages";
@@ -170,22 +170,72 @@ export function useRpcMutation<M extends MutationMethod>(method: M) {
 export function confirmPolicy(method: keyof Methods) {
   return METHOD_INFO[method].confirm;
 }
+
+type SharedTopic = {
+  client: RpcClient;
+  topic: keyof Topics;
+  members: Set<{ keys: readonly QueryKey[] }>;
+  acknowledged?: number;
+  unsubscribe?: () => void;
+};
+const subscriptions = new WeakMap<QueryClient, Set<SharedTopic>>();
+
 export function useTopicInvalidation<T extends keyof Topics>(topic: T, keys: readonly QueryKey[]) {
   const session = useRpcSession();
   const qc = useQueryClient();
-  const keyText = JSON.stringify(keys);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: JSON query keys represent subscription identity; session snapshot is intentionally captured only for its live restoring getter.
-  useEffect(
-    () =>
-      session.client.subscribe(
+  const keyHash = hashKey(keys);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Match React Query key identity, including reordered fields. The session has a live restoring getter.
+  useEffect(() => {
+    const { client } = session;
+    if (topic !== "runtime.changed" && topic !== "observe.problems.changed" && topic !== "notes.changed") {
+      return client.subscribe(
         topic,
-        (rev) => {
-          void invalidateIfNewer(qc, keys, rev);
-        },
+        (rev) => void invalidateIfNewer(qc, keys, rev),
         () => {
           if (!session.restoring) void invalidateIfNewer(qc, keys, null);
         },
-      ),
-    [session.client, qc, topic, keyText],
-  );
+      );
+    }
+
+    // Keep the server queue alive until the last observer leaves. A second
+    // subscription's ACK could overtake a change queued only on the first.
+    const topics = subscriptions.get(qc) ?? new Set<SharedTopic>();
+    const current = [...topics].find((entry) => entry.client === client && entry.topic === topic);
+    const shared: SharedTopic = current ?? { client, topic, members: new Set() };
+    const allKeys = () => [...shared.members].flatMap((member) => member.keys);
+    const member = { keys };
+    const covered =
+      current && current.acknowledged === client.welcomeCount && client.state === "ready" ? allKeys() : undefined;
+    shared.members.add(member);
+    if (!current) {
+      topics.add(shared);
+      subscriptions.set(qc, topics);
+      // An in-process transport can ACK synchronously, so membership must already be visible.
+      let lastRev: string | undefined;
+      shared.unsubscribe = client.subscribe(
+        topic,
+        (rev) => {
+          const live = allKeys();
+          const repeated = shared.acknowledged === client.welcomeCount && rev === lastRev;
+          lastRev = rev;
+          void invalidateIfNewer(qc, live, rev, repeated ? live : []);
+        },
+        () => {
+          shared.acknowledged = client.welcomeCount;
+          lastRev = undefined;
+          if (!session.restoring) void invalidateIfNewer(qc, allKeys(), null);
+        },
+        { resyncOnSubscribe: true },
+      );
+    } else if (covered && !session.restoring) {
+      void invalidateIfNewer(qc, keys, null, covered);
+    }
+    return () => {
+      shared.members.delete(member);
+      if (!shared.members.size) {
+        topics.delete(shared);
+        shared.unsubscribe?.();
+      }
+    };
+  }, [session.client, qc, topic, keyHash]);
 }

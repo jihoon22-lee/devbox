@@ -40,7 +40,8 @@ export function RunTab({ task }: { task: AgentTask }) {
   const detail = useRpcQuery("runtime.get", { runId: id ?? "" }, { enabled: !!id });
   useTopicInvalidation("runtime.changed", [
     ["runtime.runs", { projectId: task.projectId, agentId: task.id, limit: 20 }],
-    ["runtime.get", { runId: id ?? "" }],
+    // Switching the selection keeps the subscription and its history query live.
+    ["runtime.get"],
   ]);
   const lifetime = `${task.id}:${task.state === "closed"}:${id ?? ""}`;
   useEffect(() => {

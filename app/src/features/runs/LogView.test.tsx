@@ -40,6 +40,37 @@ test("opening a finished run includes output written before the log view mounted
   expect(wire.request("logs.open").params).toMatchObject({ from: { offset: 0 } });
 });
 
+test.each(["batched", "separate"])("reopens once on same-daemon reconnect with %s React updates", async (timing) => {
+  const { wire } = await setup();
+  act(() => {
+    deliver(wire, "old");
+    deliver(wire, "pending");
+  });
+  expect(screen.getByText("old")).toBeVisible();
+  if (timing === "batched") {
+    await act(async () => {
+      wire.close();
+      wire.connect();
+    });
+  } else {
+    await act(async () => wire.close());
+    expect(wire.requests("logs.open")).toHaveLength(1);
+    await act(async () => wire.connect());
+  }
+  expect(wire.client.state).toBe("ready");
+  expect(wire.client.welcomeCount).toBe(2);
+  expect(wire.requests("logs.open")).toHaveLength(2);
+  await act(async () => wire.reply("logs.open", { streamId: 8 }));
+  act(() => {
+    deliver(wire, "new", "stdout", 8);
+    deliver(wire, "late");
+  });
+  expect(screen.getByText("new")).toBeVisible();
+  expect(screen.queryByText(/^(old|pending|late)$/)).toBeNull();
+  expect(screen.queryByText(/스트림 종료/)).toBeNull();
+  expect(wire.requests("logs.open")).toHaveLength(2);
+});
+
 test("file-only log views retain live-tail behavior", async () => {
   const wire = new ProjectWire();
   render(
@@ -141,14 +172,21 @@ test("disposes streams whose open response arrives after unmount", async () => {
 
 test("closes malformed streams and offers a retry without rendering unvalidated data", async () => {
   const { wire } = await setup();
+  const line = { src: source, ts: "2026-10-20T00:00:00Z", stream: "stdout", text: "last valid line" };
+  const bytes = new TextEncoder().encode(`${JSON.stringify(line)}\n{"text":"not a log"}\n`);
   act(() => {
-    for (const cb of wire.frames) cb(streamFrame(7, 0, new TextEncoder().encode('{"text":"not a log"}\n')));
+    for (const cb of wire.frames) cb(streamFrame(7, 0, bytes));
   });
   expect(await screen.findByRole("alert")).toHaveTextContent("로그를 읽지 못했습니다");
-  expect(wire.sent.some((m) => m.type === "streamClose" && m.stream === 7)).toBe(true);
+  expect(wire.sent.filter((m) => m.stream === 7)).toEqual([
+    { type: "streamCredit", stream: 7, bytes: bytes.length },
+    { type: "streamClose", stream: 7 },
+  ]);
+  expect(screen.getByText("last valid line")).toBeVisible();
   expect(screen.queryByText("not a log")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "다시 연결" }));
   await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(2));
+  expect(screen.queryByText("last valid line")).not.toBeInTheDocument();
 });
 
 test("the previous page stays visible after the text cap, and live output still follows the tail", async () => {
