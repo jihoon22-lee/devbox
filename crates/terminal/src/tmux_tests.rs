@@ -336,3 +336,17 @@ async fn a_creation_never_starts_the_server() {
     assert!(result.is_err(), "{result:?}");
     assert!(!owned.tmux.session_present("first").await.expect("query"));
 }
+
+/// tmux 3.2 knows neither option, and CI has no 3.2 to notice an error from them.
+#[test]
+fn options_newer_than_the_oldest_tmux_are_set_quietly() {
+    for option in ["allow-passthrough", "extended-keys-format"] {
+        let lines: Vec<_> = crate::TMUX_CONF
+            .lines()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>())
+            .filter(|words| words.first() == Some(&"set") && words.get(2) == Some(&option))
+            .collect();
+        assert_eq!(lines.len(), 1, "{option}");
+        assert!(lines[0][1].contains('q'), "{option}: {lines:?}");
+    }
+}

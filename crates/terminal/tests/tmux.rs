@@ -322,6 +322,38 @@ async fn shift_enter_reaches_a_program_that_did_not_ask_for_extended_keys_as_ent
     );
     assert_eq!(bytes, ["0d", "78"], "{version} {sent:?}");
 }
+/// tmux shows the errors of its configuration in the first pane of a new server, and that view
+/// takes what is typed: on 3.2 an option it does not know must not be an error.
+#[tokio::test]
+async fn a_new_shell_is_not_covered_by_an_error_view() {
+    let fixture = Fixture::new();
+    let t = &fixture.tmux;
+    t.start_direct().await.expect("start fixture tmux");
+    let shell = "env HISTFILE=/dev/null bash --norc --noprofile";
+    t.new_session("first", fixture.home.path(), Some(shell), &[])
+        .await
+        .expect("first session");
+    let mode = t
+        .run(&["display-message", "-p", "-t", "=first:", "#{pane_in_mode}"])
+        .await
+        .expect("pane mode");
+    assert_eq!(mode.trim(), "0");
+    t.paste("first", "echo typed-$((40 + 2))", true)
+        .await
+        .expect("type into the first shell");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !t
+            .capture_tail("first", 10)
+            .await
+            .expect("capture output")
+            .contains("typed-42")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("shell output deadline");
+}
 /// tmux prints a program's name as the program chose it, so a name can carry the two
 /// characters that separate the fields and rows of the list.
 #[tokio::test]
