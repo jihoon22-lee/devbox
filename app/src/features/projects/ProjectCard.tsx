@@ -9,6 +9,7 @@ import s from "./Projects.module.css";
 export function ProjectCard({
   project,
   summary,
+  current,
   rowId,
   selected,
   column,
@@ -22,6 +23,7 @@ export function ProjectCard({
 }: {
   project: Project;
   summary?: ProjectSummary;
+  current: boolean;
   rowId: string;
   selected: boolean;
   column: number;
@@ -64,6 +66,7 @@ export function ProjectCard({
       >
         <button type="button" tabIndex={-1} className={s.pick} disabled={pending} onClick={pick}>
           <span>{project.name}</span>
+          {current && <span className={s.current}>현재</span>}
           <span className={s.path}>{project.path}</span>
           {summary && (
             <span className={s.summary}>

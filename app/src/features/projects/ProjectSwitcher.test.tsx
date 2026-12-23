@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ProjectDataProvider } from "./ProjectData";
-import { ProjectSwitcher, ProjectTitle } from "./ProjectSwitcher";
+import { ProjectSwitcher } from "./ProjectSwitcher";
+import { ProjectTitle } from "./ProjectTitle";
 import { useCurrentProject } from "./store";
 import { ProjectWire, projects } from "./test-wire";
 
@@ -26,6 +27,7 @@ async function setup(standalone = false) {
   await waitFor(() => expect(wire.requests()).toHaveLength(1));
   return wire;
 }
+const selectedRow = () => screen.getAllByRole("row").find((row) => row.getAttribute("aria-selected") === "true");
 async function list(wire: ProjectWire) {
   await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
 }
@@ -39,7 +41,7 @@ test("shared title/switcher have one subscription; keyboard selection, IME, rese
   await userEvent.click(trigger);
   const input = screen.getByRole("combobox");
   await userEvent.type(input, "family");
-  expect(screen.getAllByRole("row")).toHaveLength(1);
+  expect(screen.getAllByRole("row")).toHaveLength(3);
   expect(document.getElementById(input.getAttribute("aria-activedescendant")!)).toHaveTextContent("family");
   fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
   expect(useCurrentProject.getState().id).toBeUndefined();
@@ -50,7 +52,7 @@ test("shared title/switcher have one subscription; keyboard selection, IME, rese
   expect(trigger).toHaveTextContent("family");
   await userEvent.click(trigger);
   expect(screen.getByRole("combobox")).toHaveValue("");
-  expect(screen.getAllByRole("row")).toHaveLength(2);
+  expect(screen.getAllByRole("row")).toHaveLength(4);
   expect(wire.sent.filter((m) => m.type === "subscribe")).toHaveLength(1);
   const sub = wire.sent.find((m) => m.type === "subscribe")!;
   await act(async () => wire.deliver({ type: "event", subId: sub.id, rev: "2", payload: { rev: "2" } }));
@@ -94,8 +96,11 @@ test("list loading/error/retry does not erase persisted selection; empty filteri
   await list(wire);
   const input = screen.getByRole("combobox");
   await userEvent.type(input, "absent");
-  fireEvent.keyDown(input, { key: "ArrowDown" });
   expect(input).not.toHaveAttribute("aria-activedescendant");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(useCurrentProject.getState().id).toBe("b");
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  expect(selectedRow()).toHaveTextContent("전체");
   await userEvent.clear(input);
   expect(within(screen.getByRole("grid")).getAllByRole("row")[0]).toHaveAttribute("aria-selected", "true");
 });
@@ -225,4 +230,96 @@ test("left and right edit the search text while Alt plus arrow selects a result 
   expect(input).toHaveAttribute("aria-activedescendant", cell);
   expect(fireEvent.keyDown(input, { key: "ArrowRight", altKey: true })).toBe(false);
   await waitFor(() => expect(input).not.toHaveAttribute("aria-activedescendant", cell));
+});
+
+test.each(["loading", "failed", "empty"])(
+  "everything and unlinked stay selectable while the list is %s",
+  async (state) => {
+    const wire = await setup();
+    if (state === "failed") await act(async () => wire.fail("projects.list"));
+    if (state === "empty") await act(async () => wire.reply("projects.list", { rev: "1", items: [] }));
+    const trigger = screen.getByRole("button", { name: "프로젝트 전환" });
+    expect(trigger).toHaveTextContent("전체");
+    await userEvent.click(trigger);
+    expect(screen.getAllByRole("row")).toHaveLength(2);
+    expect(selectedRow()).toHaveTextContent("전체현재");
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(useCurrentProject.getState().unlinked).toBe(true);
+    expect(trigger).toHaveTextContent("미연결");
+    await userEvent.click(trigger);
+    expect(selectedRow()).toHaveTextContent("전체");
+    expect(screen.getAllByRole("row")[1]).toHaveTextContent("미연결현재");
+    await userEvent.keyboard("{ArrowDown}{ArrowUp}{Enter}");
+    expect(useCurrentProject.getState().unlinked).toBe(false);
+    await userEvent.click(trigger);
+    await userEvent.click(screen.getByRole("button", { name: /^미연결/ }));
+    expect(useCurrentProject.getState().unlinked).toBe(true);
+    await userEvent.click(trigger);
+    await userEvent.click(screen.getByRole("button", { name: /^전체/ }));
+    expect(useCurrentProject.getState().unlinked).toBe(false);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  },
+);
+
+test("a late list re-chooses the first row until the user moves", async () => {
+  const wire = await setup(true);
+  expect(selectedRow()).toHaveTextContent("전체");
+  await list(wire);
+  await screen.findByText("/fixture/family");
+  expect(selectedRow()).toHaveTextContent("devbox");
+});
+
+test("a late list leaves the row the user moved to", async () => {
+  const wire = await setup(true);
+  await userEvent.keyboard("{ArrowDown}");
+  await list(wire);
+  await screen.findByText("/fixture/family");
+  expect(selectedRow()).toHaveTextContent("미연결");
+});
+
+test("a narrow scope starts on everything and marks its own row as current", async () => {
+  useCurrentProject.getState().set("b");
+  const wire = await setup(true);
+  await list(wire);
+  await screen.findByText("/fixture/family");
+  expect(selectedRow()).toHaveTextContent("전체");
+  expect(selectedRow()).not.toHaveTextContent("현재");
+  expect(screen.getAllByRole("row")[3]).toHaveTextContent("family현재");
+  expect(screen.getAllByText("현재")).toHaveLength(1);
+});
+
+test.each([
+  ["fixture/family", "b"],
+  ["전체", undefined],
+])("Enter takes the first row that matches %s", async (query, id) => {
+  useCurrentProject.getState().set("a");
+  const wire = await setup(true);
+  await list(wire);
+  await screen.findByText("/fixture/family");
+  await userEvent.type(screen.getByRole("combobox"), query);
+  await userEvent.keyboard("{Enter}");
+  expect(useCurrentProject.getState()).toMatchObject({ id, unlinked: false });
+});
+
+test("the title names a chosen project only when the list says so", async () => {
+  useCurrentProject.getState().set("a");
+  const wire = await setup();
+  const trigger = screen.getByRole("button", { name: "프로젝트 전환" });
+  expect(trigger).toHaveTextContent("프로젝트 확인 중…");
+  await act(async () => wire.fail("projects.list"));
+  await waitFor(() => expect(trigger).toHaveTextContent(/^프로젝트$/));
+  act(() => useCurrentProject.getState().showUnlinked());
+  expect(trigger).toHaveTextContent("미연결");
+  act(() => useCurrentProject.getState().set(undefined));
+  expect(trigger).toHaveTextContent("전체");
+});
+
+test("a name still on its way during a refetch is not shown as a failure", async () => {
+  const wire = await setup();
+  await list(wire);
+  const sub = wire.sent.find((message) => message.type === "subscribe")!;
+  await act(async () => wire.deliver({ type: "event", subId: sub.id, rev: "2", payload: { rev: "2" } }));
+  await waitFor(() => expect(wire.requests()).toHaveLength(2));
+  act(() => useCurrentProject.getState().set("new"));
+  expect(screen.getByRole("button", { name: "프로젝트 전환" })).toHaveTextContent("프로젝트 확인 중…");
 });

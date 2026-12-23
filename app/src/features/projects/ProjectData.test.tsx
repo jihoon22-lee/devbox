@@ -6,13 +6,13 @@ import { useDocuments } from "../documents/store";
 import { NotesWire } from "../notes/test-wire";
 import { bindSourceWorkspace, recordPosition, useSource } from "../source/store";
 import { ProjectDataProvider, useProjectData } from "./ProjectData";
-import { useCurrentProject } from "./store";
+import { scopeOf, useCurrentProject } from "./store";
 import { ProjectWire, projects } from "./test-wire";
 import { readWorkspace, writeWorkspace } from "./workspace";
 
 afterEach(() => {
   cleanup();
-  useCurrentProject.setState({ id: undefined });
+  useCurrentProject.getState().set(undefined);
   localStorage.clear();
 });
 
@@ -80,4 +80,41 @@ test("ProjectDataProvider clears a stale persisted project ID absent from projec
   await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
   await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
   await waitFor(() => expect(useCurrentProject.getState().id).toBeUndefined());
+});
+
+test("a chosen project stays through loading, failure and reconnect until a successful list lacks it", async () => {
+  useCurrentProject.getState().set("a");
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <ProjectDataProvider>{null}</ProjectDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests()).toHaveLength(1));
+  expect(useCurrentProject.getState().id).toBe("a");
+  await act(async () => wire.fail("projects.list"));
+  expect(useCurrentProject.getState().id).toBe("a");
+  await act(async () => wire.close());
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  expect(useCurrentProject.getState().id).toBe("a");
+  const sub = wire.sent.findLast((message) => message.type === "subscribe")!;
+  const before = wire.requests().length;
+  await act(async () => wire.deliver({ type: "event", subId: sub.id, rev: "2", payload: { rev: "2" } }));
+  await waitFor(() => expect(wire.requests().length).toBeGreaterThan(before));
+  await act(async () => wire.reply("projects.list", { rev: "2", items: [projects[1]] }));
+  await waitFor(() => expect(scopeOf(useCurrentProject.getState())).toEqual({ kind: "all" }));
+});
+
+test("a successful list leaves unlinked alone", async () => {
+  useCurrentProject.getState().showUnlinked();
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <ProjectDataProvider>{null}</ProjectDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests()).toHaveLength(1));
+  await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
+  expect(scopeOf(useCurrentProject.getState())).toEqual({ kind: "unlinked" });
 });

@@ -194,7 +194,7 @@ test("favorite waits for authoritative revision, sorts first and preserves curre
   await act(async () =>
     wire.reply("projects.list", { rev: "2", items: [projects[0], { ...projects[1], favorite: true }] }),
   );
-  await waitFor(() => expect(screen.getAllByRole("row")[0]).toHaveTextContent("family"));
+  await waitFor(() => expect(screen.getAllByRole("row")[2]).toHaveTextContent("family"));
   expect(useCurrentProject.getState().id).toBe("a");
   expect(screen.getByRole("button", { name: "family 즐겨찾기" })).toHaveAttribute("aria-pressed", "true");
 });

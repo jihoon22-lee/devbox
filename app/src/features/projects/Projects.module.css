@@ -53,6 +53,11 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+.current {
+  margin-left: var(--space-2);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
 .path {
   display: block;
   color: var(--fg-muted);

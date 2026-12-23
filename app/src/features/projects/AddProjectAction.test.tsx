@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { useCommands } from "../../shell/commands";
 import { AddProjectAction, NoProjectState } from "./AddProjectAction";
 import { ProjectWire, projects } from "./test-wire";
 
@@ -43,4 +44,21 @@ test("add_project_is_hidden_when_the_project_list_fails_to_load", async () => {
   await act(async () => wire.fail("projects.list"));
   expect(screen.getByText("프로젝트를 선택하세요")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "프로젝트 추가" })).not.toBeInTheDocument();
+});
+
+test("an unselected screen opens the project switcher when projects are registered", async () => {
+  const run = vi.fn();
+  const unregister = useCommands.getState().register({ id: "projects.open", label: "프로젝트 전환", run });
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <NoProjectState body="본문" />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
+  await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
+  await userEvent.click(screen.getByRole("button", { name: "프로젝트 선택" }));
+  expect(run).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: "프로젝트 추가" })).not.toBeInTheDocument();
+  unregister();
 });
