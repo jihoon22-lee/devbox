@@ -92,6 +92,7 @@ vi.mock("@xterm/xterm", () => ({
       mock.terms.push(this);
     }
     onData = (cb: Function) => this.listen("data", cb);
+    onKey = (cb: Function) => this.listen("key-data", cb);
     onBinary = (cb: Function) => this.listen("binary", cb);
     onResize = (cb: Function) => this.listen("resize", cb);
     onBell = (cb: Function) => this.listen("bell", cb);

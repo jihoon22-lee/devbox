@@ -237,10 +237,13 @@ test("late clipboard paste never reaches an unmounted view and rejected clipboar
   const writeText = vi.fn().mockRejectedValue(new Error("denied"));
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText, writeText } });
   const view = render(<TerminalView id="t1" />);
-  await flush();
+  // As in xterm, the textarea exists once open() returns.
   const term = mock.terms[0];
-  term.textarea = document.createElement("textarea");
-  term.open.mock.calls[0][0].append(term.textarea);
+  term.open.mockImplementation((host: HTMLElement) => {
+    term.textarea = document.createElement("textarea");
+    host.append(term.textarea);
+  });
+  await flush();
   term.textarea.focus();
   mock.links[0].inputTarget = {};
   act(() => term.events.key(new KeyboardEvent("keydown", { code: "KeyC", ctrlKey: true, shiftKey: true })));

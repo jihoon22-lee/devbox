@@ -14,6 +14,7 @@ import { sendToTransforms } from "../tools/transforms/handoff";
 import { SelectionMenu } from "../tools/transforms/SelectionMenu";
 import { guardIme } from "./ime";
 import { preserveInitialHistory } from "./initial-history";
+import { type InputToken, trackInputToken } from "./inputToken";
 import { type LinkState, TerminalLink } from "./link";
 import { TerminalSearch } from "./TerminalSearch";
 import s from "./TerminalView.module.css";
@@ -21,6 +22,7 @@ import { attachTerminalActions } from "./terminalActions";
 import { terminalTheme } from "./theme";
 
 const FONT = '"Cascadia Mono", "D2Coding", monospace';
+const UNSENT = "조합 중인 글자를 보내지 못했습니다. 입력 내용을 다시 확인해 주세요";
 export interface TerminalViewProps {
   id: string;
   readOnly?: boolean;
@@ -91,6 +93,7 @@ export function TerminalView({
       if (!disposed && opened && !preview) fit.fit();
     };
     let ime: ReturnType<typeof guardIme>;
+    let token: InputToken | undefined;
     const link = new TerminalLink(client, {
       id,
       readOnly: preview,
@@ -110,12 +113,7 @@ export function TerminalView({
         ime?.attached(next === "live");
         if (!disposed) setState(recovering ? "recovering" : next);
       },
-      onInputDropped: (reason) =>
-        warn(
-          reason === "composition"
-            ? "조합 중인 글자를 보내지 못했습니다. 입력 내용을 다시 확인해 주세요"
-            : "연결이 끊겨 입력을 보내지 못했습니다",
-        ),
+      onInputDropped: (reason) => warn(reason === "composition" ? UNSENT : "연결이 끊겨 입력을 보내지 못했습니다"),
     });
     const subscriptions = [
       initialHistory,
@@ -144,7 +142,7 @@ export function TerminalView({
       pageVisible() &&
       document.hasFocus() &&
       term.textarea === document.activeElement
-        ? link.inputTarget
+        ? token?.current()
         : undefined;
     // xterm consumes native paste synchronously. Block it before it reads clipboardData.
     const guardPaste = (event: ClipboardEvent) => {
@@ -181,13 +179,14 @@ export function TerminalView({
     const cleanup = () => {
       if (disposed) return;
       warnPendingPaste();
+      if (ime?.dispose()) warn(UNSENT);
       disposed = true;
       if (fontTimer !== undefined) clearTimeout(fontTimer);
       window.removeEventListener("devbox-terminal-font", updateFont);
       el.removeEventListener("paste", guardPaste, true);
       resize.disconnect();
       theme.disconnect();
-      ime?.dispose();
+      token?.dispose();
       link.dispose();
       for (const subscription of subscriptions) subscription.dispose();
       termRef.current = undefined;
@@ -209,6 +208,7 @@ export function TerminalView({
         if (disposed) return;
         if (fontTimer !== undefined) clearTimeout(fontTimer);
         term.open(el);
+        if (term.textarea) token = trackInputToken(term.textarea, () => link.inputTarget);
         if (!preview) ime = guardIme(term, el, link);
         opened = true;
         openedRef.current = true;

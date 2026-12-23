@@ -289,6 +289,7 @@ test("a fresh key that flushes stale text is sent, and a subsequent failure warn
   expect(f.writes).toEqual([[], ["a"]]);
   expect(warnings()).toHaveLength(2);
 });
+const UNSENT = "조합 중인 글자를 보내지 못했습니다. 입력 내용을 다시 확인해 주세요";
 test("unmount removes the old listeners even if a commit is queued", async () => {
   const f = await fixture();
   f.start();
@@ -298,6 +299,32 @@ test("unmount removes the old listeners even if a commit is queued", async () =>
   await advance();
   expect(f.writes).toEqual([[]]);
   expect(document.body.contains(f.area)).toBe(false);
+  expect(warnings()).toEqual([UNSENT]);
+});
+test.each(["composing", "queued"])(
+  "unmount reports %s text that xterm's blur already cleared from the textarea",
+  async (mode) => {
+    const f = await fixture();
+    f.start();
+    await advance();
+    if (mode === "queued") f.end();
+    // Chromium blurs a focused element that is removed, before the view's cleanup runs.
+    f.area.blur();
+    expect(f.area.value).toBe("");
+    f.view.unmount();
+    await advance();
+    expect(f.writes).toEqual([[]]);
+    expect(warnings()).toEqual([UNSENT]);
+  },
+);
+test("unmount stays quiet after a composition that ended empty", async () => {
+  const f = await fixture();
+  f.start("");
+  f.end("");
+  f.view.unmount();
+  await advance();
+  expect(f.writes).toEqual([[]]);
+  expect(warnings()).toEqual([]);
 });
 test("an immediate Enter after empty cancellation still belongs to the live connection", async () => {
   const f = await fixture();

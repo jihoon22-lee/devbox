@@ -6,6 +6,8 @@ interface Origin {
   target: object | undefined;
   offset: number;
   process: boolean;
+  /** Composed text so far: blurring or removing the textarea clears its value. */
+  text?: string;
   next?: Origin;
   handled?: boolean;
   cleared?: boolean;
@@ -75,9 +77,14 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
     started = begin();
     composing = started;
   };
+  const update = (event: CompositionEvent) => {
+    resetConfirmation();
+    if (composing) composing.text = event.data;
+  };
   const end = (event: CompositionEvent) => {
     if (event.target !== area) return;
     ending = started ?? begin();
+    ending.text = event.data;
     if (confirmation?.origin !== ending || confirmation.text !== event.data) confirmation = undefined;
     started = undefined;
     composing = undefined;
@@ -135,7 +142,7 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
   host.addEventListener("compositionstart", start, true);
   host.addEventListener("compositionend", end, true);
   host.addEventListener("keydown", key, true);
-  area.addEventListener("compositionupdate", resetConfirmation);
+  area.addEventListener("compositionupdate", update);
   area.addEventListener("input", confirm);
   area.addEventListener("compositionend", after);
   area.addEventListener("keydown", after, true);
@@ -214,17 +221,22 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
       }
       link.inputDropped();
     },
+    /** True when composed text was still waiting to be sent. */
     dispose() {
+      const unsent = [composing, ...pending].some(
+        (origin) => origin && !origin.handled && !origin.cleared && (origin.text ?? area.value.slice(origin.offset)),
+      );
       resetConfirmation();
       typed.dispose();
       host.removeEventListener("compositionstart", start, true);
       host.removeEventListener("compositionend", end, true);
       host.removeEventListener("keydown", key, true);
-      area.removeEventListener("compositionupdate", resetConfirmation);
+      area.removeEventListener("compositionupdate", update);
       area.removeEventListener("input", confirm);
       area.removeEventListener("compositionend", after);
       area.removeEventListener("keydown", after, true);
       for (const timer of timers) clearTimeout(timer);
+      return unsent;
     },
   };
 }

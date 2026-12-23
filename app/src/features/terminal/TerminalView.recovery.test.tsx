@@ -12,7 +12,7 @@ const advance = (ms: number) =>
     await vi.advanceTimersByTimeAsync(ms);
   });
 
-async function fixture(readOnly = false) {
+async function fixture(readOnly = false, ids = ["t1"]) {
   const streams: ClientStream[] = [];
   let connection!: (state: ClientState) => void;
   const client = {
@@ -38,16 +38,30 @@ async function fixture(readOnly = false) {
       }),
   );
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
-  const view = render(<TerminalView id="t1" readOnly={readOnly} />);
+  const view = render(
+    <>
+      {ids.map((id) => (
+        <TerminalView key={id} id={id} readOnly={readOnly} />
+      ))}
+    </>,
+  );
+  // xterm creates its textarea inside open(), and the view tracks that element from then on.
+  const terms = mock.terms.slice(-ids.length);
+  const areas = terms.map((term) => {
+    const area = document.createElement("textarea");
+    term.open.mockImplementation((host: HTMLElement) => {
+      term.textarea = area;
+      host.append(area);
+    });
+    term.paste.mockImplementation((text: string) => term.events.data(text));
+    // xterm's native paste handler synchronously reads the event's clipboardData.
+    area.addEventListener("paste", (event) => term.paste(event.clipboardData?.getData("text/plain")));
+    return area;
+  });
   await advance(0);
-  const term = mock.terms.at(-1);
-  const textarea = document.createElement("textarea");
-  term.textarea = textarea;
-  term.open.mock.calls[0][0].append(textarea);
+  const term = terms[0];
+  const textarea = areas[0]!;
   textarea.focus();
-  term.paste.mockImplementation((text: string) => term.events.data(text));
-  // xterm's native paste handler synchronously reads the event's clipboardData.
-  textarea.addEventListener("paste", (event) => term.paste(event.clipboardData?.getData("text/plain")));
   const native = () => {
     const getData = vi.fn(() => "sample");
     fireEvent.paste(textarea, { clipboardData: { getData } });
@@ -70,6 +84,8 @@ async function fixture(readOnly = false) {
     view,
     term,
     textarea,
+    terms,
+    areas,
     native,
     paste,
     resize,
@@ -148,6 +164,36 @@ test("changing the focused input during a clipboard read cancels the paste", asy
   f.deliver();
   await advance(0);
   expect(f.term.paste).not.toHaveBeenCalled();
+  expect(useToasts.getState().items).toHaveLength(1);
+});
+test("a paste is dropped when the focus left the input and came back before the clipboard answered", async () => {
+  const f = await fixture();
+  // jsdom reports no focus while it fires blur; a browser moving focus within the page does not.
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  await f.paste();
+  const other = document.body.appendChild(document.createElement("input"));
+  other.focus();
+  f.textarea.focus();
+  f.deliver();
+  await advance(0);
+  other.remove();
+  vi.mocked(document.hasFocus).mockRestore();
+  expect(f.term.paste).not.toHaveBeenCalled();
+  expect(useToasts.getState().items.map((item) => item.title)).toEqual([
+    "연결이나 입력 위치가 바뀌어 붙여넣지 않았습니다",
+  ]);
+});
+test("a paste started in one of two shells reaches neither after the focus moved and it reattached", async () => {
+  const f = await fixture(false, ["t1", "t2"]);
+  await f.paste();
+  f.areas[1]!.focus();
+  await f.resize();
+  await advance(100);
+  expect(f.streams).toHaveLength(3);
+  f.deliver();
+  await advance(0);
+  for (const term of f.terms) expect(term.paste).not.toHaveBeenCalled();
+  for (const stream of f.streams) expect(stream.write).not.toHaveBeenCalled();
   expect(useToasts.getState().items).toHaveLength(1);
 });
 test("replacing the view announces a pending paste once and never sends it to the replacement", async () => {
