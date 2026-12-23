@@ -107,3 +107,12 @@ test("without a tab only the list and the bottom panel are left", () => {
   f6();
   expect(button("첫 항목")).toHaveFocus();
 });
+
+test("an element that can no longer take the focus gives way to the first usable one of its area", () => {
+  frame();
+  act(() => button("둘째 항목").focus());
+  f6();
+  (button("둘째 항목") as HTMLButtonElement).disabled = true;
+  f6({ shiftKey: true });
+  expect(button("첫 항목")).toHaveFocus();
+});

@@ -4,6 +4,7 @@ import { BottomPanel, registerBottomTab } from "../shell/BottomPanel";
 import { CommandPalette } from "../shell/CommandPalette";
 import { useCommands } from "../shell/commands";
 import { useLayout } from "../shell/layout";
+import { SectionLayout } from "../shell/SectionLayout";
 import { TooltipProvider, useToasts } from "../ui";
 import { Area } from "./Area";
 import type { PaneKinds } from "./kinds";
@@ -154,8 +155,8 @@ test("every key of the table is a command with keys, and the menu commands are t
     ["아래 칸으로", "Ctrl+Alt+↓", true],
     ["다음 영역으로", "F6", true],
     ["이전 영역으로", "Shift+F6", true],
-    ["셸에서 다음 영역으로", "Ctrl+F6", true],
-    ["셸에서 이전 영역으로", "Ctrl+Shift+F6", true],
+    ["터미널에서 다음 영역으로", "Ctrl+F6", true],
+    ["터미널에서 이전 영역으로", "Ctrl+Shift+F6", true],
     ["칸 메뉴 열기", undefined, true],
     ["탭 메뉴 열기", undefined, true],
   ]);
@@ -224,4 +225,52 @@ test("the palette closes no pane when the active one changed after it opened", a
   await act(() => new Promise<void>((resolve) => setTimeout(resolve, 30)));
   expect(document.querySelectorAll("[data-pane-target]")).toHaveLength(2);
   expect(useToasts.getState().items.map((item) => item.title)).toEqual(["현재 칸이 바뀌어 실행하지 않았습니다"]);
+});
+
+/** The palette with a list beside the body: the focus is where the user left it when it opens. */
+function WithList() {
+  const [shown, setShown] = useState(false);
+  return (
+    <TooltipProvider>
+      <button type="button" onClick={() => setShown(true)}>
+        명령
+      </button>
+      <SectionLayout list={<button type="button">목록 항목</button>}>
+        <Area kinds={fakeKinds} />
+      </SectionLayout>
+      <CommandPalette open={shown} onOpenChange={setShown} />
+    </TooltipProvider>
+  );
+}
+function split() {
+  render(<WithList />);
+  open(run("A"));
+  open(run("B"), { place: "right" });
+}
+
+test("a pane closed from the palette hands the focus it held to the pane that stays", async () => {
+  split();
+  act(() => field("B").focus());
+  await choose("칸 닫기");
+  expect(section("run:A")).toHaveFocus();
+});
+
+test("a pane closed from the palette that was opened from the list leaves the focus there", async () => {
+  split();
+  const item = screen.getByRole("button", { name: "목록 항목" });
+  act(() => item.focus());
+  await choose("칸 닫기");
+  expect(section("run:A")).not.toBeNull();
+  expect(section("run:B")).toBeNull();
+  expect(item).toHaveFocus();
+});
+
+test("a side or area command from the palette leaves the focus where it went", async () => {
+  split();
+  act(() => field("A").focus());
+  await choose("오른쪽 칸으로");
+  expect(section("run:B")).toHaveFocus();
+  // Past the pane, with no bottom panel, the next area is the list.
+  await choose("다음 영역으로");
+  expect(screen.getByRole("button", { name: "목록 항목" })).toHaveFocus();
 });

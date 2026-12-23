@@ -7,7 +7,7 @@ import { KINDS, type PaneKinds } from "./kinds";
 import { activateTab, type Edge, focusPane } from "./layout";
 import { splitPane } from "./menus";
 import { closeTargets, newTab, requestFocus } from "./open";
-import { focusRegion, inRegion, watchRegions } from "./regions";
+import { focusRegion, inRegion, regionInUse, watchRegions } from "./regions";
 import { changeLayout, useWorkbench } from "./store";
 
 const activeTab = () => {
@@ -49,6 +49,15 @@ function toward(edge: Edge): void {
   if (!key) return;
   changeLayout((layout) => focusPane(layout, key));
   requestFocus(key);
+}
+
+/** Closes the pane the palette was asked to close, and passes on the focus the user had there. */
+function closeFromPalette(key: string): void {
+  // The palette has the focus now, so closing sees none in the pane.
+  const inPane = regionInUse() === "pane";
+  void closeTargets([key]);
+  const next = activeTab();
+  if (inPane && next) requestFocus(next.focused);
 }
 
 /** A palette closes after its command ran and then gives the focus back: a menu opens after that. */
@@ -149,12 +158,15 @@ function actions(kinds: PaneKinds): Action[] {
       "Ctrl+Shift+KeyD",
       onPane((key) => splitPane(key, "down", kinds)),
     ),
-    guarded(
-      "pane.close",
-      "칸 닫기",
-      "Ctrl+Shift+KeyW",
-      onPane((key) => void closeTargets([key])),
-    ),
+    {
+      ...guarded(
+        "pane.close",
+        "칸 닫기",
+        "Ctrl+Shift+KeyW",
+        onPane((key) => void closeTargets([key])),
+      ),
+      command: onPane(closeFromPalette),
+    },
     recent("tab.recent", "최근 탭", "Ctrl+Tab", 1),
     recent("tab.recentBack", "이전 최근 탭", "Ctrl+Shift+Tab", -1),
     { id: "tab.left", label: "왼쪽 탭", key: "Ctrl+PageUp", everywhere: true, run: () => neighbour(-1) },
@@ -173,14 +185,14 @@ function actions(kinds: PaneKinds): Action[] {
     },
     {
       id: "region.nextAnywhere",
-      label: "셸에서 다음 영역으로",
+      label: "터미널에서 다음 영역으로",
       key: "Ctrl+F6",
       everywhere: true,
       run: () => focusRegion(1),
     },
     {
       id: "region.previousAnywhere",
-      label: "셸에서 이전 영역으로",
+      label: "터미널에서 이전 영역으로",
       key: "Ctrl+Shift+F6",
       everywhere: true,
       run: () => focusRegion(-1),
