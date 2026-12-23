@@ -62,3 +62,19 @@ test("an unselected screen opens the project switcher when projects are register
   expect(screen.queryByRole("button", { name: "프로젝트 추가" })).not.toBeInTheDocument();
   unregister();
 });
+
+test("a failed project list still offers the switcher", async () => {
+  const run = vi.fn();
+  const unregister = useCommands.getState().register({ id: "projects.open", label: "프로젝트 전환", run });
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <NoProjectState />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
+  await act(async () => wire.fail("projects.list"));
+  await userEvent.click(screen.getByRole("button", { name: "프로젝트 선택" }));
+  expect(run).toHaveBeenCalledOnce();
+  unregister();
+});

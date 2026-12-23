@@ -95,6 +95,8 @@ test("a chosen project stays through loading, failure and reconnect until a succ
   await act(async () => wire.fail("projects.list"));
   expect(useCurrentProject.getState().id).toBe("a");
   await act(async () => wire.close());
+  expect(wire.client.state).not.toBe("ready");
+  expect(useCurrentProject.getState().id).toBe("a");
   await act(async () => wire.connect());
   await waitFor(() => expect(wire.client.state).toBe("ready"));
   expect(useCurrentProject.getState().id).toBe("a");

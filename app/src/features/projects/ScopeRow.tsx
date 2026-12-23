@@ -38,7 +38,14 @@ export function ScopeRow({
   activate: () => void;
 }) {
   return (
-    <div id={rowId} className={s.row} role="row" aria-selected={selected} onMouseEnter={activate}>
+    <div
+      id={rowId}
+      className={s.row}
+      role="row"
+      aria-selected={selected}
+      // Movement only: a dialog opening under a resting pointer must not take over what Enter does.
+      onMouseMove={selected ? undefined : activate}
+    >
       <div role="gridcell" id={`${rowId}-0`} data-active={selected} className={s.nameCell}>
         <button type="button" tabIndex={-1} className={s.pick} disabled={pending} onClick={pick}>
           <span>{name}</span>

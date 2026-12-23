@@ -289,16 +289,17 @@ test("a narrow scope starts on everything and marks its own row as current", asy
 });
 
 test.each([
-  ["fixture/family", "b"],
-  ["전체", undefined],
-])("Enter takes the first row that matches %s", async (query, id) => {
+  ["fixture/family", "b", false],
+  ["전체", undefined, false],
+  ["미연결", undefined, true],
+])("Enter takes the first row that matches %s", async (query, id, unlinked) => {
   useCurrentProject.getState().set("a");
   const wire = await setup(true);
   await list(wire);
   await screen.findByText("/fixture/family");
   await userEvent.type(screen.getByRole("combobox"), query);
   await userEvent.keyboard("{Enter}");
-  expect(useCurrentProject.getState()).toMatchObject({ id, unlinked: false });
+  expect(useCurrentProject.getState()).toMatchObject({ id, unlinked });
 });
 
 test("the title names a chosen project only when the list says so", async () => {
@@ -322,4 +323,45 @@ test("a name still on its way during a refetch is not shown as a failure", async
   await waitFor(() => expect(wire.requests()).toHaveLength(2));
   act(() => useCurrentProject.getState().set("new"));
   expect(screen.getByRole("button", { name: "프로젝트 전환" })).toHaveTextContent("프로젝트 확인 중…");
+});
+
+test("a resting pointer leaves the initial row, a moving one takes the row", async () => {
+  useCurrentProject.getState().set("a");
+  const wire = await setup(true);
+  await list(wire);
+  await screen.findByText("/fixture/family");
+  const [, unlinked, , family] = screen.getAllByRole("row");
+  // A dialog opening under the pointer sends mouseenter without any movement.
+  fireEvent.mouseEnter(unlinked!);
+  fireEvent.mouseEnter(family!);
+  expect(selectedRow()).toHaveTextContent("전체");
+  fireEvent.mouseMove(family!);
+  expect(selectedRow()).toBe(family);
+  fireEvent.mouseMove(unlinked!);
+  expect(selectedRow()).toBe(unlinked);
+});
+
+test("Enter right after opening under a resting pointer still takes everything", async () => {
+  useCurrentProject.getState().set("a");
+  const wire = await setup(true);
+  await list(wire);
+  await screen.findByText("/fixture/family");
+  fireEvent.mouseEnter(screen.getAllByRole("row")[3]!);
+  await userEvent.keyboard("{Enter}");
+  expect(useCurrentProject.getState()).toMatchObject({ id: undefined, unlinked: false });
+});
+
+test("a known project name stays in the title after a failed refetch", async () => {
+  useCurrentProject.getState().set("a");
+  const wire = await setup();
+  await list(wire);
+  const trigger = screen.getByRole("button", { name: "프로젝트 전환" });
+  await waitFor(() => expect(trigger).toHaveTextContent("devbox"));
+  const sub = wire.sent.find((message) => message.type === "subscribe")!;
+  await act(async () => wire.deliver({ type: "event", subId: sub.id, rev: "2", payload: { rev: "2" } }));
+  await waitFor(() => expect(wire.requests()).toHaveLength(2));
+  await act(async () => wire.fail("projects.list"));
+  await userEvent.click(trigger);
+  await screen.findByRole("button", { name: "다시 시도" });
+  expect(trigger).toHaveTextContent("devbox");
 });

@@ -58,7 +58,14 @@ export function ProjectCard({
     "data-active": selected && column === index,
   });
   return (
-    <div id={rowId} className={s.row} role="row" aria-selected={selected} onMouseEnter={activate}>
+    <div
+      id={rowId}
+      className={s.row}
+      role="row"
+      aria-selected={selected}
+      // Movement only: a dialog opening under a resting pointer must not take over what Enter does.
+      onMouseMove={selected ? undefined : activate}
+    >
       <div
         {...cell(0)}
         className={s.nameCell}

@@ -97,9 +97,10 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
   const pick = (index: number) => {
     const row = scopes[index];
     const project = items[index - scopes.length];
-    if ((!row && !project) || locked.current) return;
+    if (locked.current) return;
     if (row) row.choose();
-    else useCurrentProject.getState().set(project?.id);
+    else if (project) useCurrentProject.getState().set(project.id);
+    else return;
     onOpenChange(false);
   };
   const runLaunch = async (project: Project) => {
