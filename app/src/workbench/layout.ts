@@ -26,7 +26,7 @@ export const emptyLayout = (): Layout => ({ tabs: [], recent: [] });
 type Leaf = Extract<Pane, { kind: "leaf" }>;
 // The screen tells panes apart by this number. It is never used twice and never saved.
 let lastPane = 0;
-const newLeaf = (target: Target): Leaf => ({ kind: "leaf", id: ++lastPane, target });
+export const newLeaf = (target: Target): Leaf => ({ kind: "leaf", id: ++lastPane, target });
 const newTab = (leaf: Leaf): Tab => ({ id: crypto.randomUUID(), root: leaf, focused: targetKey(leaf.target) });
 
 function leaves(pane: Pane): Leaf[] {
@@ -287,10 +287,14 @@ export function closePane(layout: Layout, key: string): Layout {
 export function retarget(layout: Layout, key: string, target: Target): Layout {
   const next = targetKey(target);
   if (next === key || !tabWith(layout, key)) return layout;
+  // The user was looking at the pane that closes here, so the focus follows the target to its new pane.
+  const shown = activePane(layout);
+  const wasShown = !!shown && targetKey(shown) === next;
   const cleared = closePane(layout, next);
   const tab = tabWith(cleared, key)!;
   const root = replaceLeaf(tab.root, key, (leaf) => ({ ...leaf, target }));
-  return replaceTab(cleared, tab, { ...tab, root, focused: tab.focused === key ? next : tab.focused });
+  const changed = replaceTab(cleared, tab, { ...tab, root, focused: tab.focused === key ? next : tab.focused });
+  return wasShown ? focusPane(changed, next) : changed;
 }
 
 export function prune(layout: Layout, keep: (target: Target) => boolean): Layout {

@@ -13,6 +13,7 @@ import {
   mergeTab,
   movePane,
   moveTab,
+  newLeaf,
   type OpenOptions,
   openPane,
   pinTab,
@@ -320,6 +321,32 @@ describe("other changes", () => {
     expect(retarget(layout, k("gone"), t("F"))).toBe(layout);
   });
 
+  test("retarget gives the focus to the survivor when the focused pane of the active tab closes", () => {
+    // [X | (Y / Z)] with Y focused.
+    let layout = open(emptyLayout(), "X");
+    layout = open(layout, "Y", { place: "right", beside: k("X") });
+    layout = open(layout, "Z", { place: "down", beside: k("Y") });
+    layout = focusPane(focusPane(layout, k("X")), k("Y"));
+    const pane = paneId(layout, "X");
+    layout = done(retarget(layout, k("X"), t("Y")));
+    expect(tabs(layout)).toEqual([["Y", "Z"]]);
+    expect(focused(layout)).toBe(k("Y"));
+    expect(paneId(layout, "Y")).toBe(pane);
+  });
+
+  test("retarget activates the survivor's tab when the active tab closes with the shown pane", () => {
+    const layout = open(open(open(emptyLayout(), "X"), "other"), "Y");
+    const out = done(retarget(layout, k("X"), t("Y")));
+    expect(tabs(out)).toEqual([["Y"], ["other"]]);
+    expect(out.active).toBe(out.tabs[0]!.id);
+    expect(out.recent[0]).toBe(out.tabs[0]!.id);
+    expect(focused(out)).toBe(k("Y"));
+  });
+
+  test("a new pane never gets the id of another", () => {
+    expect(newLeaf(t("A")).id).not.toBe(newLeaf(t("A")).id);
+  });
+
   test("recent follows use unless asked to keep it", () => {
     const layout = open(open(open(emptyLayout(), "A"), "B"), "C");
     const [a, b, c] = layout.tabs.map((tab) => tab.id) as [string, string, string];
@@ -420,6 +447,7 @@ test("2,000 random steps keep every rule", () => {
   const retired = new Set<number>();
   let layout = emptyLayout();
   let live = new Set<number>();
+  const refused: Record<Refusal, number> = { tabs: 0, panes: 0 };
   for (let step = 0; step < 2000; step++) {
     try {
       const keys = layout.tabs.flatMap((tab) => targetsIn(tab.root).map(targetKey));
@@ -456,7 +484,10 @@ test("2,000 random steps keep every rule", () => {
         },
       ];
       const result = pick(actions)();
-      if (typeof result === "string") continue;
+      if (typeof result === "string") {
+        refused[result]++;
+        continue;
+      }
       layout = freeze(result);
       checkLayout(layout);
       const now = ids(layout);
@@ -469,6 +500,9 @@ test("2,000 random steps keep every rule", () => {
       });
     }
   }
+  // A walk that never meets a limit would not test the refusals.
+  expect(refused.tabs).toBeGreaterThan(0);
+  expect(refused.panes).toBeGreaterThan(0);
 });
 
 test("the rule check names a broken rule", () => {
