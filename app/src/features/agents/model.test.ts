@@ -10,6 +10,7 @@ import {
   isAgentFilterActive,
   nextWaiting,
   previewBranch,
+  repeatKind,
   titleSlug,
 } from "./model";
 import { profiles, task } from "./test-fixtures";
@@ -200,4 +201,21 @@ test("failure reasons display session loss, external kill, exit and setup", () =
   expect(failureLabel("copy_failed:unsafe_path")).toContain("심볼릭 링크");
   expect(failureLabel("resume_failed")).toBe("에이전트 작업이 실패했습니다");
   expect(failureLabel(null)).toBe("에이전트 작업이 실패했습니다");
+});
+
+test.each([
+  ["branch_exists", "worktree"],
+  ["worktree_add_partial", "worktree"],
+  ["preparation_failed", "worktree"],
+  ["copy_failed:exists:.env", "worktree"],
+  ["setup:1", "project"],
+  [null, "project"],
+])("a project task with a base branch and the reason %s is repeated as %s", (reason, kind) => {
+  expect(repeatKind({ location: "project", baseBranch: "main", reason })).toBe(kind);
+});
+
+test("any other task is repeated where it was", () => {
+  expect(repeatKind({ location: "project", baseBranch: null, reason: "preparation_failed" })).toBe("project");
+  for (const location of ["worktree", "directory", "managed"] as const)
+    expect(repeatKind({ location, baseBranch: "main", reason: "branch_exists" })).toBe(location);
 });

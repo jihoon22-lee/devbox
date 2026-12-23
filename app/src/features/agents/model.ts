@@ -172,6 +172,15 @@ export function attentionNote(task: AgentTask) {
 export function toolLabel(profiles: ToolProfile[] | undefined, profile: string) {
   return profiles?.find((p) => p.id === profile)?.label ?? profile;
 }
+/** The place [같은 지시로 새 작업] proposes: the task's own, except after a work folder that could not be made. */
+export function repeatKind(task: Pick<AgentTask, "location" | "baseBranch" | "reason">): AgentTask["location"] {
+  // Such a task says `project`, and so does a real project start with its base branch: only the reason differs.
+  const reason = task.reason ?? "";
+  const unprepared =
+    ["branch_exists", "worktree_add_partial", "preparation_failed"].includes(reason) ||
+    reason.startsWith("copy_failed:");
+  return task.location === "project" && task.baseBranch && unprepared ? "worktree" : task.location;
+}
 export function failureLabel(reason: string | null) {
   if (reason === "claude_conversation_missing") return "이 작업에서 재개할 Claude Code 대화 기록을 찾지 못했습니다.";
   if (reason === "session_lost") return "WSL이 멈춰 세션이 끊겼습니다";

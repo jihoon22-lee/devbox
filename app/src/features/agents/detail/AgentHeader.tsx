@@ -3,7 +3,7 @@ import { useRpcQuery } from "../../../rpc/query";
 import { Button } from "../../../ui";
 import { AgentStateMark } from "../AgentStateMark";
 import type { AgentTask } from "../model";
-import { attentionNote, failureLabel, ownerProject } from "../model";
+import { attentionNote, failureLabel, ownerProject, repeatKind } from "../model";
 import { TokenMetrics } from "../TokenMetrics";
 import { useAgentsUi } from "../ui";
 import { CleanupNotice } from "./CleanupNotice";
@@ -54,8 +54,7 @@ export function AgentHeader({
             onClick={() =>
               useAgentsUi.getState().setCreating(true, {
                 prompt: task.prompt,
-                // A work folder that could not be made leaves `project` with a base branch; a project start has none.
-                kind: task.location === "project" && task.baseBranch ? "worktree" : task.location,
+                kind: repeatKind(task),
                 projectId: task.projectId,
                 // A folder of its own is made anew; a chosen folder is the same one.
                 ...(task.location === "directory" ? { path: task.workdir } : {}),

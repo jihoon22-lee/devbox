@@ -50,18 +50,19 @@ test.each(["running", "idle", "closed"] as const)(
   },
 );
 
-// A failed work folder is rewritten to `project` but keeps its base branch; a project start has none.
+// A real project start stores its base branch too: only the reason tells a failed preparation apart.
 test.each([
-  ["work folder that could not be made", "project", "main", { kind: "worktree" }],
-  ["project start", "project", null, { kind: "project" }],
-  ["chosen folder", "directory", null, { kind: "directory", path: "/srv/app" }],
-  ["new folder", "managed", null, { kind: "managed" }],
-] as const)("[같은 지시로 새 작업] after a %s proposes that place", async (_, location, baseBranch, place) => {
+  ["project start", "project", "main", null, { kind: "project" }],
+  ["project task whose tool failed", "project", "main", "exit:1", { kind: "project" }],
+  ["work folder that could not be made", "project", "main", "branch_exists", { kind: "worktree" }],
+  ["chosen folder", "directory", null, null, { kind: "directory", path: "/srv/app" }],
+  ["new folder", "managed", null, null, { kind: "managed" }],
+] as const)("[같은 지시로 새 작업] after a %s proposes that place", async (_, location, baseBranch, reason, place) => {
   useAgentsUi.getState().setCreating(false);
   render(
     <RpcProvider client={new ProjectWire().client}>
       <AgentHeader
-        task={{ ...task("a"), location, baseBranch, projectId: null, workdir: "/srv/app", prompt: "p" }}
+        task={{ ...task("a"), location, baseBranch, reason, projectId: null, workdir: "/srv/app", prompt: "p" }}
         place="~"
         toolName="Codex"
         now={1}
