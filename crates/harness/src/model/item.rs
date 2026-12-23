@@ -1,7 +1,7 @@
 //! The items a conversation is made of, and how large each may be.
 
 use super::request::{ChatField, ChatRequest, bound_fields};
-use super::text::{cut_end, middle, middle_counted};
+use super::text::{MARK, cut_end, middle, middle_counted};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -209,7 +209,10 @@ impl ChatItemBody {
             }
             Self::Answer { text, questions } => {
                 bound_middle(text, MAX_TEXT);
-                bound_fields(questions);
+                // A shortened value would be sent back as the next instruction.
+                if bound_fields(questions) {
+                    questions.clear();
+                }
             }
             Self::Command {
                 command,
@@ -310,7 +313,9 @@ pub(super) fn bound_files(files: &mut Vec<ChatFile>) -> BoundFiles {
         // Once one does not fit, the later ones are emptied too.
         total += file.diff.len();
         if total > MAX_DIFFS {
-            file.left_out += file.diff.len() as u64;
+            // The mark of an earlier cut was not part of the tool's text.
+            let mark = if file.left_out > 0 { MARK.len() } else { 0 };
+            file.left_out += file.diff.len().saturating_sub(mark) as u64;
             file.diff = String::new();
         }
         cut |= file.left_out > 0;

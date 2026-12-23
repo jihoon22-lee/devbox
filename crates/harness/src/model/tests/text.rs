@@ -1,4 +1,4 @@
-use crate::model::text::{clean, short_id, visible};
+use crate::model::text::{Cleaner, clean, short_id, visible};
 
 #[test]
 fn terminal_sequences_are_cleaned_away() {
@@ -14,6 +14,12 @@ fn terminal_sequences_are_cleaned_away() {
         ("cut\u{1b}]0;never ends\nmore", "cut"),
         ("cut\u{1b}", "cut"),
         ("\u{1b}[1\nkept", "\nkept"),
+        // A CR removes only what is then written over.
+        ("done\r", "done"),
+        ("text\r\u{1b}[0m\n", "text\n"),
+        ("text\r\u{7}\r\nnext", "text\nnext"),
+        ("old\r\u{1b}[2Knew", "new"),
+        ("old\r\tx", "\tx"),
     ];
     for (input, expected) in table {
         assert_eq!(clean(input), expected, "{input:?}");
@@ -33,7 +39,28 @@ fn what_a_request_shows_hides_nothing() {
             format!("\\u{{{:x}}}", hidden as u32)
         );
     }
+    let blank = [
+        0x115f, 0x1160, 0x17b4, 0x17b5, 0x180b, 0x180f, 0x206a, 0x206f, 0x2800, 0x3164, 0xfe00,
+        0xfe0f, 0xffa0, 0xfff0, 0xfffb, 0x1bca0, 0x1bca3, 0x1d173, 0x1d17a, 0xe0000, 0xe0100,
+        0xe0fff,
+    ];
+    for hidden in blank.map(|code| char::from_u32(code).expect("a character")) {
+        let shown = format!("a\\u{{{:x}}}b", hidden as u32);
+        assert_eq!(visible(&format!("a{hidden}b")), shown);
+    }
     assert_eq!(visible("한 é 😀"), "한 é 😀");
+    // The selector stays where it only picks how an emoji is drawn.
+    for emoji in [
+        "⚠\u{fe0f}",
+        "❤\u{fe0f}",
+        "©\u{fe0f}",
+        "🖥\u{fe0f}",
+        "⬆\u{fe0f}",
+    ] {
+        assert_eq!(visible(emoji), emoji);
+    }
+    assert_eq!(visible("⚠\u{fe0f}\u{fe0f}"), "⚠\u{fe0f}\\u{fe0f}");
+    assert_eq!(visible("\u{fe0f}"), "\\u{fe0f}");
 }
 
 #[test]
@@ -47,4 +74,44 @@ fn long_ids_become_their_digest() {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
     );
     assert_ne!(short, short_id(&"b".repeat(257)));
+}
+
+fn pieces(texts: &[&str]) -> Vec<String> {
+    let mut cleaner = Cleaner::default();
+    texts.iter().map(|text| cleaner.push(text)).collect()
+}
+
+#[test]
+fn a_text_split_anywhere_cleans_the_same() {
+    let texts = [
+        "\u{1b}[31mred\u{1b}[0m plain",
+        "a\u{1b}]0;title\u{7}b",
+        "a\u{1b}]8;;u\u{1b}\\b\u{1b}Pq\u{1b}\\c",
+        "one\r\ntwo\r\n",
+        "\r10%\r\n",
+        "done\r",
+        "text\r\u{1b}[0m\nmore",
+        "한글 😀 \u{1b}(B끝",
+        "a\u{9b}1mb\u{9d}x\u{9c}c",
+        "cut\u{1b}]0;never ends",
+    ];
+    for text in texts {
+        for (at, _) in text.char_indices() {
+            let (first, second) = text.split_at(at);
+            let joined = pieces(&[first, second]).concat();
+            assert_eq!(joined, clean(text), "{first:?} {second:?}");
+        }
+    }
+}
+
+#[test]
+fn a_piece_cannot_take_back_what_was_given_out() {
+    assert_eq!(pieces(&["10%", "\r20%"]), ["10%", "\n20%"]);
+    assert_eq!(pieces(&["10%\r", "20%"]), ["10%", "\n20%"]);
+    assert_eq!(pieces(&["a\r", "\nb"]), ["a", "\nb"]);
+    assert_eq!(pieces(&["a\n", "b\rc"]), ["a\n", "c"]);
+    assert_eq!(pieces(&["a", "b\rc", "\rd"]), ["a", "\nc", "\nd"]);
+    // An unfinished sequence is not text, however long it gets.
+    let long = "x".repeat(10_000);
+    assert_eq!(pieces(&["a\u{1b}]", &long, "\u{7}b"]), ["a", "", "b"]);
 }

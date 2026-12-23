@@ -243,3 +243,130 @@ fn a_reduced_request_can_only_be_refused() {
     }
     assert!(bounded(subject(64 * KIB)).complete);
 }
+
+#[test]
+fn a_cut_diff_that_is_then_emptied_counts_only_the_tools_bytes() {
+    let mut files: Vec<ChatFile> = (0..4).map(|_| file("a", "d".repeat(256 * KIB))).collect();
+    files.push(file("e", "d".repeat(256 * KIB + 1)));
+    let mut body = ChatItemBody::Files {
+        files,
+        more: 0,
+        status: ItemStatus::Done,
+    };
+    body.bound();
+    let ChatItemBody::Files { files, .. } = &body else {
+        panic!("not files")
+    };
+    assert_eq!(files[4].diff, "");
+    assert_eq!(files[4].left_out as usize, 256 * KIB + 1);
+}
+
+#[test]
+fn an_answer_with_questions_over_a_limit_keeps_its_text_only() {
+    let too_long = ChatField {
+        options: vec![option(&"v".repeat(4 * KIB + 1))],
+        ..field("a", FieldKind::One)
+    };
+    let too_many = ChatField {
+        options: (0..201).map(|n| option(&n.to_string())).collect(),
+        ..field("b", FieldKind::One)
+    };
+    for bad in [too_long, too_many] {
+        let mut body = ChatItemBody::Answer {
+            text: "kept".into(),
+            questions: vec![field("fine", FieldKind::Text), bad],
+        };
+        body.bound();
+        let expected = ChatItemBody::Answer {
+            text: "kept".into(),
+            questions: Vec::new(),
+        };
+        assert_eq!(body, expected);
+    }
+}
+
+/// Every text with a limit of its own, one byte over it.
+#[test]
+fn one_byte_over_is_cut_everywhere() {
+    let name = "n".repeat(4 * KIB + 1);
+    let long = "x".repeat(64 * KIB + 1);
+    let size = |mut body: ChatItemBody| {
+        body.bound();
+        serde_json::to_value(&body).expect("write")
+    };
+    let len = |value: &serde_json::Value, at: &str| {
+        let text = value.pointer(at).and_then(|v| v.as_str());
+        text.expect(at).len()
+    };
+
+    let thinking = size(ChatItemBody::Thinking {
+        text: "t".repeat(1024 * KIB + 1),
+    });
+    assert_eq!(len(&thinking, "/text"), 1024 * KIB);
+
+    let command = size(ChatItemBody::Command {
+        command: long.clone(),
+        folder: Some(name.clone()),
+        output: output(&long),
+        exit_code: None,
+        status: ItemStatus::Done,
+    });
+    assert_eq!(len(&command, "/command"), 64 * KIB);
+    assert_eq!(len(&command, "/folder"), 4 * KIB);
+    assert_eq!(len(&command, "/output/text"), 64 * KIB);
+    assert_eq!(command["output"]["leftOut"], 6);
+
+    let preparation = size(ChatItemBody::Preparation {
+        output: output(&long),
+        exit_code: None,
+        status: ItemStatus::Done,
+    });
+    assert_eq!(len(&preparation, "/output/text"), 64 * KIB);
+
+    let tool = size(ChatItemBody::Tool {
+        name: "n".into(),
+        server: Some(name.clone()),
+        input: String::new(),
+        output: output(""),
+        status: ItemStatus::Done,
+    });
+    assert_eq!(len(&tool, "/server"), 4 * KIB);
+
+    let moved = ChatFile {
+        change: ChatFileChange::Move { to: name.clone() },
+        ..file(&name, String::new())
+    };
+    let files = size(ChatItemBody::Files {
+        files: vec![moved],
+        more: 0,
+        status: ItemStatus::Done,
+    });
+    assert_eq!(len(&files, "/files/0/path"), 4 * KIB);
+    assert_eq!(len(&files, "/files/0/change/to"), 4 * KIB);
+
+    let mut asked = permission(Vec::new());
+    let ChatAsk::Permission { reason, folder, .. } = &mut asked.ask else {
+        panic!("not a permission")
+    };
+    *reason = Some(long.clone());
+    *folder = Some(name.clone());
+    let asked = size(ChatItemBody::Request(asked));
+    assert_eq!(len(&asked, "/ask/reason"), 64 * KIB);
+    assert_eq!(len(&asked, "/ask/folder"), 4 * KIB);
+    assert_eq!(asked["complete"], false);
+
+    let described = FieldOption {
+        description: Some(name.clone()),
+        ..option("v")
+    };
+    let asked = size(ChatItemBody::Request(question(vec![ChatField {
+        label: name.clone(),
+        options: vec![described],
+        preset: vec![long],
+        ..field("f", FieldKind::One)
+    }])));
+    assert_eq!(len(&asked, "/ask/fields/0/label"), 4 * KIB);
+    assert_eq!(len(&asked, "/ask/fields/0/options/0/description"), 4 * KIB);
+    assert_eq!(len(&asked, "/ask/fields/0/preset/0"), 64 * KIB);
+    assert_eq!(asked["complete"], false);
+}

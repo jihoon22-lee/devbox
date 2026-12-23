@@ -253,6 +253,7 @@ fn every_item_body_has_its_kind_and_comes_back() {
         assert_eq!(expected["kind"], body.kind());
         wire(body, expected);
     }
+    wire(ChatFileChange::Edit, json!({"type": "edit"}));
     for change in [
         (ChatFileChange::Add, "add"),
         (ChatFileChange::Delete, "delete"),
