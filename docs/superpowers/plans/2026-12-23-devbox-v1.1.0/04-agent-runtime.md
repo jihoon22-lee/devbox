@@ -34,18 +34,19 @@
    - `crates/agents/src/lib.rs`에서 `method!`·`topic!`으로 선언하고 데몬 라우트·오류 문구를 등록해 `pnpm gen`으로 화면 타입을 만든다. 초기에는 도구별 최소 대화 화면과 승인·중단 경로까지 연결한다.
 5. **Codex.** [App Server](https://developers.openai.com/codex/app-server/)를 표준 입출력으로 초기화한다. 모델 조회, 스레드 시작·재개, 턴 시작·개입·중단, 승인 요청, 항목별 출력과 턴 완료를 연결한다.
    - `turn/completed`의 종료 상태를 확인한다. 이전 턴 종료·취소가 새 지시를 완료하지 않아야 한다. CLI의 `notify`와 기록 파일 감시는 기존 CLI 작업에만 사용한다.
-   - 통신 형식은 설치 버전마다 다를 수 있다. `codex app-server generate-json-schema`로 뽑은 형식을 확인한 버전과 함께 시험 자료에 둔다. 확인하지 않은 새 버전에서는 초기화와 기능 조회에 성공한 항목만 연다. `turn/start`의 `clientUserMessageId`에 전송 요청 ID를 넣고, 응답이 끊기면 이력의 사용자 메시지와 대조해 수락 여부를 정한다.
-   - Codex CLI 0.179.0의 도움말은 `-c`를 폐기 예정으로 표시한다. 통합 대화의 실행별 설정은 `thread/start`·`thread/resume`의 `config`로 보낸다. 기존 CLI 작업은 `crates/agents/src/start.rs`에서 `-c`로 `notify`를 넣는다. 전용 작업 폴더가 없는 CLI 작업은 이 알림을 받아야 대화를 연결한다(`lifecycle.rs`). 옵션이 없어진 버전에서는 완료를 추정하지 않고 확인 불가로 표시하며, 대신할 연결 방법을 구현 때 다시 확인한다.
+   - 통신 형식은 설치 버전마다 다를 수 있다. `codex app-server generate-json-schema`로 뽑은 형식을 확인한 버전과 함께 시험 자료에 둔다. 확인하지 않은 새 버전에서는 초기화와 기능 조회에 성공한 항목만 연다. `turn/start`의 `clientUserMessageId`에 전송 요청 ID를 넣고, 이력의 사용자 메시지에 `clientId`로 되돌아오는지 먼저 확인한다. 응답이 끊겼을 때 같은 ID가 이력에 있으면 수락된 것으로 본다. 없다고 해서 거절로 보지 않고 [전달 확인 안 됨]으로 둔다.
+   - Codex CLI 0.179.0의 도움말은 `-c`를 폐기 예정으로 표시한다. 통합 대화의 실행별 설정은 `thread/start`·`thread/resume`의 `config`로 먼저 보내고, 확인되지 않은 항목만 `-c`로 넣는다. 기존 CLI 작업은 `crates/agents/src/start.rs`에서 `-c`로 `notify`를 넣는다. Codex CLI 작업의 턴 완료는 모두 이 알림으로 판정하고(`service.rs`), 전용 작업 폴더가 없는 작업은 대화 연결도 이 알림을 기다린다(`lifecycle.rs`). 옵션이 없어진 버전에서는 완료를 추정하지 않고 확인 불가로 표시하며, 대신할 연결 방법을 구현 때 다시 확인한다.
    - 과거 완료만 있는 폴더, 같은 폴더의 동시 작업, 시작 시각 왜곡, 지시 직후 종료, 출력 순서 역전과 재연결을 시험한다. 같은 시각이나 제목만으로 다른 대화에 연결하지 않는다.
 
 ## AG-02 · PR06 · Claude Code
 
 **처음 실패시킬 시험**  도구 사용 승인을 기다릴 때 창을 닫고 다른 창에서 복구한다. 이미 취소한 요청에 도착한 늦은 허용 응답은 실행되지 않아야 한다.
 
-1. [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)의 `-p`, `--input-format stream-json`, `--output-format stream-json`, `--verbose`로 시작한다. 지원하면 부분 출력을 켜고 최종 응답과 중복 표시되지 않게 합친다. 지시의 수락은 `--replay-user-messages`로 되돌아온 메시지로 확인한다.
+1. [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)의 `-p`, `--input-format stream-json`, `--output-format stream-json`, `--verbose`로 시작한다. 지원하면 부분 출력을 켜고 최종 응답과 중복 표시되지 않게 합친다. 지시의 수락은 `--replay-user-messages`로 되돌아온 메시지로 확인한다. 되돌아오지 않는 종류도 있으므로 없으면 이력과 대조한다.
 2. [권한 요청 처리](https://code.claude.com/docs/en/hooks)를 위해 실행별 `--mcp-config`와 `--permission-prompt-tool`을 연결한다. 질문과 명령 승인을 구별하고, 승인 응답 경로가 없거나 만료되면 실행을 허용하지 않는다. [위임 권한](06-agent-orchestration.md)과 분리한다.
    - 질문(`AskUserQuestion`)의 답은 승인 응답의 `updatedInput`에 넣어 돌려준다. [공식 형식](https://code.claude.com/docs/en/agent-sdk/user-input)은 Agent SDK 기준이므로 `--permission-prompt-tool`에서도 같은지 첫 시험에서 확인한다.
    - [중단]은 [공식 안내](https://code.claude.com/docs/en/headless)에 따라 SIGINT로 현재 턴을 끝낸다. SIGTERM은 턴의 결과를 남기지 않으므로 작업 종료에만 쓴다. 중단과 함께 프로세스가 끝나면 `--resume`으로 이어 간다.
+   - 설치된 Paseo 0.22.1은 Claude Code를 Agent SDK로 연결해 질문 응답·중단·모델과 권한 모드 변경을 처리한다. 이 계획은 CLI를 직접 실행한다. 구현에 앞서 질문 응답과 중단이 CLI에서도 되는지 모델을 부르지 않는 합성 응답으로 확인하고, 그렇게 볼 수 없는 항목은 구현 뒤 최소 실사용에서 확인한다. 되지 않으면 [원장 §2](../../../PROGRESS.md#2-열린-결정)에 적어 연결 방식을 묻고, 그 답에 기대지 않는 과제는 계속한다.
 3. 종료 결과·오류·사용량과 대화 ID를 보관하고 `--resume`으로 같은 대화를 연다. [공식 인증 방식](https://code.claude.com/docs/en/legal-and-compliance)을 따르며 사용자가 설치한 CLI가 인증을 처리한다. 앱에서 구독 자격을 복사하거나 대리 로그인하지 않는다.
 4. 이미 끝난 대화, 계정 불일치, 권한 응답 도구 연결 실패, 여러 질문, 부분 출력 뒤 취소를 시험한다. 기존 `--settings` hook·CLI 재개·대화 누락 복구도 확인한다.
 
@@ -53,7 +54,7 @@
 
 **처음 실패시킬 시험**  같은 폴더에서 두 대화를 열고 한쪽에만 승인 요청과 도구를 등록한다. 다른 대화에서 그 요청이나 도구를 사용할 수 없어야 한다.
 
-1. 공용 ACP 처리기로 초기화, 대화 생성·불러오기, 지시, 진행·변경 표시, 권한 응답, 취소를 연결한다. [OpenCode ACP](https://opencode.ai/docs/cli/acp)의 동일 폴더 내 MCP 공유를 고려해 대화별로 프로세스를 분리한다. 초기화 때 `elicitation.form` 지원을 알린다. 알리지 않으면 OpenCode는 질문을 양식으로 묻지 않고 Antigravity는 대화 글로 묻는다.
+1. 공용 ACP 처리기로 초기화, 대화 생성·불러오기, 지시, 진행·변경 표시, 권한 응답, 취소를 연결한다. [OpenCode ACP](https://opencode.ai/docs/cli/acp)의 동일 폴더 내 MCP 공유를 고려해 대화별로 프로세스를 분리한다. 초기화 때 `elicitation.form` 지원을 알린다. 알리지 않으면 OpenCode는 질문을 취소하고 모델에 답 없이 계속하라고 하며, Antigravity는 대화 글로 묻는다.
 2. [Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/)를 `agy acp`로 실행한다. 프로젝트 없이도 선택한 폴더에서 대화를 시작한다. 폴더별 hook이 실행될 수 있으므로 자동 신뢰를 주지 않는다.
    - 통합 대화에는 인접한 `.agy-hooks` 폴더를 만들지 않는다. 기존 `antigravity_service.rs`의 작업 폴더 필수 검사·첫 지시 확인은 기존 hook 방식에 유지한다. 독립 폴더에서 일반 CLI만 열 때는 hook·자동 붙여넣기를 생략하고 직접 입력을 안내한다.
 3. `opencode acp`가 진행 중 두 번째 지시를 거절하면 전송 예약으로 안내한다. 이미 수락한 지시를 다시 넣지 않는다. Antigravity는 진행 중에 받은 지시로 현재 턴의 방향을 바꾸므로 [지금 개입]으로 표시한다. 같은 ACP라도 이 지원 여부는 도구별로 판정한다. 취소 시 미결 승인도 해제한다. 이력 재생과 새 실시간 출력을 분리한다.
@@ -65,7 +66,7 @@
 
 1. [Pi RPC](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)의 `pi --mode rpc`를 연결한다. 명령 ID로 응답을 대조한다. 로컬에서 처리돼 모델 실행이 없는 `handled` 응답을 구분하고, 실행이 시작됐다면 `agent_settled`로 자동 후속 실행까지 끝났는지 확인한다. [Pi의 신뢰 동작](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md)에 따라 RPC에서 대화형 신뢰 질문을 기대하지 않는다.
 2. [Oh My Pi RPC](https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md)의 `omp --mode rpc-ui`는 별도 처리한다. `rpc`에는 사용자에게 묻는 `ask` 도구가 없다(19.8.0에서 두 방식의 도구 목록을 비교했다). `ready`, 버전별 전송 한도, 지시별 `prompt_result`와 `sessionSettled`, 확장 질문과 취소를 확인한다. 모델 복원 실패 시 다른 모델로 이력을 넘기지 않는다.
-   - `ask`의 질문은 HTML 양식 하나로 온다. 앱은 이 HTML을 그대로 그리지 않고 허용한 입력 요소만 읽어 질문 카드로 바꾼다. 해석하지 못하면 취소로 답하고 이유를 보인다. 도구 승인은 `approval: true`가 붙은 선택 요청으로 구분한다.
+   - `ask`의 질문은 HTML 양식 하나로 온다. 앱은 이 HTML을 그대로 그리지 않고 허용한 입력 요소만 읽어 질문 카드로 바꾼다. 해석하지 못하면 취소로 답하고 이유를 보인다. `approval: true`인 선택 요청은 `toolCallId`가 있으면 도구 승인, `planFilePath`가 있으면 계획 승인이다. 둘 다 없으면 확장의 요청으로 표시한다.
 3. 프로필과 환경 점검의 `AgentTool`에 OMP를 추가한다. 기존 사용자 명령은 `cli`로 유지한다. 사용자가 명시적으로 등록한 ACP 명령은 실행 파일과 인자를 분리하고 테스트 연결에서 확인한 기능만 표시한다. 임의 명령을 자동 탐색·실행하지 않는다.
 4. 잘린 JSON, 여러 줄 한글, 응답 순서 뒤바뀜, 크기 제한, 모르는 버전, 확장 질문 취소, 같은 ID의 사용자 프로필을 시험한다. CLI와 통합 대화 각각에서 표시한 지원 범위를 대조한다.
 

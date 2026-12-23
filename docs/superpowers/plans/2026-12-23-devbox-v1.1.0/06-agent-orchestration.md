@@ -39,7 +39,7 @@
 
 | 부모 도구 | 세션에 제공할 방식 | 검증할 제약 |
 |---|---|---|
-| Codex | `thread/start`·`thread/resume`의 `config`로 [표준 입출력 MCP](https://developers.openai.com/codex/mcp)를 해당 대화에만 연결한다. 0.179.0 도움말이 폐기 예정으로 표시한 `-c`는 쓰지 않는다. | `config`에 넣은 서버가 그 대화에서만 시작되는지 첫 시험에서 확인한다. [App Server](https://developers.openai.com/codex/app-server/)의 실험적 `dynamicTools`는 재개 때 복원될 수 있어 권한 판정에 사용하지 않는다. |
+| Codex | `thread/start`·`thread/resume`의 `config`에 `mcp_servers.<이름>`으로 [표준 입출력 MCP](https://developers.openai.com/codex/mcp)를 넣는다. 설치된 Paseo 0.22.1도 이 방식을 쓴다. | App Server 문서에는 이 키의 설명이 없으므로 첫 시험에서 확인한다. 되지 않으면 대화별 프로세스에 [일회성 설정](https://developers.openai.com/codex/config-advanced) `-c`로 넣는다. [App Server](https://developers.openai.com/codex/app-server/)의 실험적 `dynamicTools`는 재개 때 복원될 수 있어 권한 판정에 사용하지 않는다. |
 | Claude Code | [CLI](https://code.claude.com/docs/en/cli-reference)의 실행별 `--mcp-config`로 위임 전용 도구를 더한다. | [내장 하위 작업](https://code.claude.com/docs/en/sub-agents)의 도구 상속을 고려해 [PreToolUse](https://code.claude.com/docs/en/hooks)의 호출 주체와 현재 부모를 대조한다. 기존 MCP 구성을 일괄 대체하지 않는다. |
 | Antigravity | [ACP](https://antigravity.google/docs/ide/extensions/acp/)의 대화별 MCP 설정으로 제공한다. | 대화 재개·분기 때 이전 허용이 새 대화로 옮겨 가지 않는지 확인한다. |
 | OpenCode | [ACP](https://opencode.ai/docs/cli/acp) 대화 생성·재개 시 주입한다. | 같은 프로세스와 경로에서 다른 대화가 서버를 공유할 수 있으므로 대화마다 프로세스를 분리한다. |
