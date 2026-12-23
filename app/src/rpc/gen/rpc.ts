@@ -178,7 +178,7 @@ export type CurrentDirectory = {
  * Absolute, with symbolic links resolved.
  */
 path: string, };
-export type DaemonInfo = { version: string, instance: string, pid: number, startedMs: number, dataDir: string, configPath: string, hostname?: string, 
+export type DaemonInfo = { version: string, instance: string, pid: number, startedMs: number, dataDir: string, configPath: string, 
 /**
  * What runs on defaults or is off since this daemon started; absent when nothing is.
  */

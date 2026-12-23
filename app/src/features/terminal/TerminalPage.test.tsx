@@ -22,21 +22,17 @@ import type { Session } from "./useSessions";
 vi.mock("./TerminalView", () => ({
   TerminalView: ({
     id,
-    onCwd,
     onBell,
     onClose,
     focusRequest,
   }: {
     id: string;
-    onCwd?: (cwd: string) => void;
     onBell?: () => void;
     onClose?: () => void;
     focusRequest?: number;
   }) => (
     <div data-keyscope="terminal" data-testid={`view-${id}`} data-focus-request={focusRequest}>
-      <button type="button" onClick={() => onCwd?.(`/cwd/${id}`)}>
-        focus {id}
-      </button>
+      <button type="button">focus {id}</button>
       <button type="button" onClick={onBell}>
         bell {id}
       </button>
@@ -59,7 +55,7 @@ export const session = (id: string, projectId: string | null = null): Session =>
 beforeEach(() => {
   useCurrentProject.getState().set(undefined);
   useTerminalLayout.setState({ byProject: {} });
-  useTerminalFocus.setState({ byProject: {}, cwd: {}, bells: {} });
+  useTerminalFocus.setState({ byProject: {}, bells: {} });
   useToasts.setState({ items: [] });
 });
 function mount() {

@@ -178,7 +178,6 @@ export function TerminalPage() {
                     focusState.focus(project, id);
                     setFocusRequest((current) => (current && current.session !== id ? undefined : current));
                   }}
-                  onCwd={focusState.setCwd}
                   onRatio={(path, ratio) => update(project, (current) => setRatio(current, active.id, path, ratio))}
                   onEnded={(id) => update(project, (current) => closePane(current, id))}
                 />

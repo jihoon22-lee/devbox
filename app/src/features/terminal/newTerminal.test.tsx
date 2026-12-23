@@ -43,7 +43,7 @@ const navigate = vi.fn();
 beforeEach(() => {
   useCurrentProject.getState().set(undefined);
   useTerminalLayout.setState({ byProject: {}, pendingLaunches: {} });
-  useTerminalFocus.setState({ byProject: {}, cwd: {}, bells: {} });
+  useTerminalFocus.setState({ byProject: {}, bells: {} });
   useToasts.setState({ items: [] });
   navigate.mockClear();
 });

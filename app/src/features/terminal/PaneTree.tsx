@@ -10,7 +10,6 @@ export function PaneTree({
   focused,
   focusRequest,
   onFocus,
-  onCwd,
   onRatio,
   onEnded,
 }: {
@@ -19,7 +18,6 @@ export function PaneTree({
   focused?: string;
   focusRequest?: { session: string; version: number };
   onFocus: (session: string) => void;
-  onCwd: (session: string, cwd: string) => void;
   onRatio: (path: ("a" | "b")[], ratio: number) => void;
   onEnded: (session: string) => void;
 }) {
@@ -38,12 +36,11 @@ export function PaneTree({
             focused === pane.session && focusRequest?.session === pane.session ? focusRequest.version : undefined
           }
           onBell={() => useTerminalFocus.getState().ring(pane.session)}
-          onCwd={(cwd) => onCwd(pane.session, cwd)}
           onClose={() => onEnded(pane.session)}
         />
       </div>
     );
-  const props = { focused, focusRequest, onFocus, onCwd, onRatio, onEnded };
+  const props = { focused, focusRequest, onFocus, onRatio, onEnded };
   return (
     <SplitPane dir={pane.dir} ratio={pane.ratio} onRatio={(ratio) => onRatio(path, ratio)}>
       <PaneTree pane={pane.a} path={[...path, "a"]} {...props} />

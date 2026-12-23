@@ -8,7 +8,6 @@ export const mock = {
   webgl: [] as any[],
   callbacks: [] as (() => void)[],
   client: { call: vi.fn(async () => ({ path: "/daemon/says" })) },
-  metadata: { data: undefined as { hostname?: string } | undefined, isSuccess: false, isError: false },
   create: vi.fn(async () => ({ id: "s2" })),
   openError: false,
   webglError: false,
@@ -16,7 +15,7 @@ export const mock = {
 vi.mock("../../rpc/RpcProvider", () => ({ useRpc: () => mock.client }));
 vi.mock("../../rpc/query", () => ({
   useRpcMutation: () => ({ isPending: false }),
-  useRpcQuery: (method: string) => (method === "system.info" ? mock.metadata : { data: { items: [] } }),
+  useRpcQuery: () => ({ data: { items: [] } }),
   confirmPolicy: () => "always",
 }));
 vi.mock("./useSessions", async (importOriginal) => {

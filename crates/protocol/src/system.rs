@@ -23,9 +23,6 @@ pub struct DaemonInfo {
     pub started_ms: i64,
     pub data_dir: String,
     pub config_path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub hostname: Option<String>,
     /// What runs on defaults or is off since this daemon started; absent when nothing is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub startup_problems: Vec<StartupProblem>,
@@ -195,26 +192,6 @@ mod tests {
             "{}",
             DaemonInfo::decl(&config)
         );
-    }
-    #[test]
-    fn daemon_hostname_metadata_roundtrips_and_remains_optional() {
-        let legacy = serde_json::json!({"version":"test", "instance":"test", "pid":1,
-            "startedMs":1, "dataDir":"/fixture", "configPath":"/fixture/config"});
-        let old: DaemonInfo = serde_json::from_value(legacy.clone()).expect("old daemon metadata");
-        assert_eq!(
-            serde_json::to_value(old).expect("old metadata serialize"),
-            legacy
-        );
-        let mut with_host = legacy;
-        with_host["hostname"] = "local-wsl".into();
-        let info: DaemonInfo =
-            serde_json::from_value(with_host.clone()).expect("hostname metadata");
-        assert_eq!(
-            serde_json::to_value(info).expect("hostname roundtrip"),
-            with_host
-        );
-        let config = ts_rs::Config::new().with_large_int("number");
-        assert!(DaemonInfo::decl(&config).contains("hostname?: string"));
     }
     #[test]
     fn daemon_folders_are_optional_for_old_responses() {

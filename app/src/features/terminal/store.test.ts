@@ -143,7 +143,7 @@ describe("saved layouts and the focused shell", () => {
   beforeEach(() => {
     localStorage.clear();
     useTerminalLayout.setState({ byProject: {} });
-    useTerminalFocus.setState({ byProject: {}, cwd: {}, bells: {} });
+    useTerminalFocus.setState({ byProject: {}, bells: {} });
   });
   const save = (byProject: unknown) =>
     localStorage.setItem("devbox.terminalLayout", JSON.stringify({ version: 0, state: { byProject } }));
