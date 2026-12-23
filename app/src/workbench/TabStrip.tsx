@@ -1,9 +1,12 @@
-import { Plus, SquareDashed, X } from "lucide-react";
+import { Columns2, Plus, Rows2, SquareDashed, X } from "lucide-react";
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { IconButton, Tooltip } from "../ui";
+import { useContextMenu } from "./ContextMenu";
+import { beginDrag } from "./drag";
 import type { PaneKinds } from "./kinds";
-import { type Label, tabNames } from "./labels";
+import { type Label, tabTitles } from "./labels";
 import { activateTab, keepTab, type Tab, targetsIn } from "./layout";
+import { splitPane, tabMenu } from "./menus";
 import { closeTargets, newTab, requestFocus } from "./open";
 import { changeLayout, useWorkbench } from "./store";
 import { targetKey } from "./target";
@@ -31,16 +34,19 @@ export function TabStrip({
   const reached = tabs.some((tab) => tab.id === cursor) ? cursor : active;
 
   const targets = tabs.map((tab) => targetsIn(tab.root));
-  const of = (index: number) => labels.get(targetKey(targets[index]![0]!))!;
-  const names = tabNames(tabs.map((_, index) => of(index)));
+  const names = tabTitles(tabs, labels);
+  const menu = useContextMenu(
+    (id) => tabMenu(id, kinds),
+    (id) => buttons.current.get(id),
+  );
+  const current = tabs.find((tab) => tab.id === active)?.focused;
 
   // Also when the name of the active tab grows, which can push its end out of the row.
-  const index = tabs.findIndex((tab) => tab.id === active);
-  const shown = index < 0 ? "" : `${active} ${names[index]} ${targets[index]!.length}`;
+  const name = names[tabs.findIndex((tab) => tab.id === active)];
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a longer name is a trigger too.
   useEffect(() => {
-    const id = shown.split(" ")[0]!;
-    buttons.current.get(id)?.parentElement?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [shown]);
+    buttons.current.get(active ?? "")?.parentElement?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [active, name]);
   const close = (index: number, byKey = false) => {
     void closeTargets(targets[index]!.map(targetKey)).then((closed) => {
       // The tab that is active now is in the row already, so its button can take the focus.
@@ -54,7 +60,7 @@ export function TabStrip({
   };
 
   return (
-    <div className={s.bar}>
+    <div className={s.bar} data-drop-tabs="">
       <div
         role="tablist"
         aria-label="열린 탭"
@@ -68,8 +74,7 @@ export function TabStrip({
         }}
       >
         {tabs.map((tab, index) => {
-          const more = targets[index]!.length - 1;
-          const name = more ? `${names[index]} +${more}` : names[index]!;
+          const name = names[index]!;
           const mark = targets[index]!.map((target) => labels.get(targetKey(target))?.mark).find(Boolean);
           const button = (
             <button
@@ -91,7 +96,9 @@ export function TabStrip({
                 if (now) requestFocus(now.focused);
               }}
               onDoubleClick={() => changeLayout((layout) => keepTab(layout, tab.id))}
+              onPointerDown={(event) => beginDrag(event, { tab: tab.id })}
               onKeyDown={(event) => {
+                if (menu.onKeyDown(tab.id, event)) return;
                 const count = tabs.length;
                 const next =
                   event.key === "Home"
@@ -126,13 +133,15 @@ export function TabStrip({
                 // Also keeps the middle button from starting to scroll.
                 if (event.button === 1) stay(event);
               }}
+              onContextMenu={(event) => menu.onContextMenu(tab.id, event)}
               onAuxClick={(event) => {
                 if (event.button !== 1 || tab.pinned) return;
                 event.preventDefault();
                 close(index);
               }}
             >
-              {tab.pinned ? <Tooltip content={name}>{button}</Tooltip> : button}
+              {/* One element either way, so pinning keeps the button and its focus. */}
+              <Tooltip content={tab.pinned ? name : undefined}>{button}</Tooltip>
               {!tab.pinned && (
                 <button
                   type="button"
@@ -153,7 +162,22 @@ export function TabStrip({
       </div>
       <div className={s.actions}>
         <IconButton label="새 탭" icon={<Plus size={14} />} onClick={newTab} />
+        <IconButton
+          label="오른쪽 분할"
+          icon={<Columns2 size={14} />}
+          disabled={!current}
+          onMouseDown={stay}
+          onClick={() => current && splitPane(current, "right", kinds)}
+        />
+        <IconButton
+          label="아래 분할"
+          icon={<Rows2 size={14} />}
+          disabled={!current}
+          onMouseDown={stay}
+          onClick={() => current && splitPane(current, "down", kinds)}
+        />
       </div>
+      {menu.element}
     </div>
   );
 }

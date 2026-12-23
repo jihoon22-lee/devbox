@@ -20,6 +20,13 @@ const REFUSALS: Record<Refusal, { title: string; body: string }> = {
   panes: { title: "칸을 더 열 수 없습니다", body: "쓰지 않는 칸을 닫으세요." },
 };
 
+/** A change of the layout that says why it was refused. */
+export function changeOrWarn(next: Parameters<typeof changeLayout>[0]): boolean {
+  const refusal = changeLayout(next);
+  if (refusal) useToasts.getState().push({ tone: "warn", ...REFUSALS[refusal] });
+  return !refusal;
+}
+
 /** Opens a target at once. `false` outside the main window and over a limit. */
 export function openTarget(
   target: Target,
@@ -31,11 +38,7 @@ export function openTarget(
   // A shell or a page is not something the next click should replace.
   if (place === "preview" && (target.kind === "terminal" || target.kind === "page")) place = "tab";
   const seen = show !== "behind";
-  const refusal = changeLayout((layout) => openPane(layout, target, { place, beside, show: seen, fill: seen }));
-  if (refusal) {
-    useToasts.getState().push({ tone: "warn", ...REFUSALS[refusal] });
-    return false;
-  }
+  if (!changeOrWarn((layout) => openPane(layout, target, { place, beside, show: seen, fill: seen }))) return false;
   if (show === "focus") requestFocus(targetKey(target));
   return true;
 }

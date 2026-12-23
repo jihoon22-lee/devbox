@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { StrictMode, useState } from "react";
+import { StrictMode, useRef, useState } from "react";
 import { restoreUiScale, setUiScale } from "../features/settings/preferences";
 import dialogStyles from "./Dialog.module.css";
 import {
@@ -15,6 +15,7 @@ import {
   ErrorState,
   IconButton,
   Kbd,
+  Menu,
   StatusDot,
   TooltipProvider,
 } from "./index";
@@ -451,5 +452,43 @@ test("design tokens meet WCAG AA contrast and define the z-index scale without u
     "features/terminal/SessionFolderDialog.tsx",
   ]) {
     expect(readFileSync(join(srcDir, rel), "utf8"), rel).toContain("var(--ui-zoom, 1)");
+  }
+});
+
+test("a menu opened at a point stands there, divided by the UI scale, and gives the focus back", async () => {
+  const user = userEvent.setup();
+  const select = vi.fn();
+  function Host() {
+    const [open, setOpen] = useState(false);
+    const host = useRef<HTMLButtonElement>(null);
+    return (
+      <>
+        <button ref={host} type="button" onClick={() => setOpen(true)}>
+          연 곳
+        </button>
+        <Menu
+          open={open}
+          onOpenChange={setOpen}
+          at={{ x: 300, y: 150 }}
+          onCloseFocus={() => host.current?.focus()}
+          items={[{ label: "고르기", onSelect: select }]}
+        />
+      </>
+    );
+  }
+  const root = document.documentElement;
+  try {
+    setUiScale(1.5);
+    render(<Host />);
+    await user.click(screen.getByRole("button", { name: "연 곳" }));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    expect(document.querySelector("[data-menu-point]")).toHaveStyle({ left: "200px", top: "100px" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "연 곳" })).toHaveFocus());
+    expect(select).not.toHaveBeenCalled();
+  } finally {
+    root.style.zoom = "";
+    root.style.removeProperty("--ui-zoom");
+    localStorage.removeItem("devbox.uiScale");
   }
 });

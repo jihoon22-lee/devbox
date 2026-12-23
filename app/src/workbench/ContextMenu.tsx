@@ -1,0 +1,46 @@
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef, useState } from "react";
+import { Menu, type MenuItem } from "../ui";
+import { useWorkbench } from "./store";
+
+/**
+ * One menu for many places, opened by the right button, Shift+F10 or the menu key. `back` is where
+ * the focus goes when it closes; without it, where it was when the menu opened.
+ */
+export function useContextMenu(items: (id: string) => MenuItem[], back?: (id: string) => HTMLElement | undefined) {
+  const [menu, setMenu] = useState({ id: "", at: { x: 0, y: 0 }, open: false });
+  const opener = useRef<Element | null>(null);
+  // The items follow the layout while the menu is open.
+  useWorkbench((state) => (menu.open ? state.layout : undefined));
+  const show = (id: string, x: number, y: number) => {
+    opener.current = document.activeElement;
+    setMenu({ id, at: { x, y }, open: true });
+  };
+  const handlers = {
+    onContextMenu(id: string, event: MouseEvent) {
+      event.preventDefault();
+      show(id, event.clientX, event.clientY);
+    },
+    /** Returns whether the key was one that opens the menu. It opens under `anchor`. */
+    onKeyDown(id: string, event: KeyboardEvent, anchor?: Element | null) {
+      if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return false;
+      event.preventDefault();
+      const rect = (anchor ?? (event.target as Element)).getBoundingClientRect();
+      show(id, rect.left, rect.bottom);
+      return true;
+    },
+  };
+  // Always mounted: the menu must see the key that opens it to start on its first item.
+  const element: ReactNode = (
+    <Menu
+      open={menu.open}
+      at={menu.at}
+      onOpenChange={(open) => setMenu((now) => ({ ...now, open }))}
+      items={menu.open ? items(menu.id) : []}
+      onCloseFocus={() => {
+        const node = back?.(menu.id) ?? opener.current;
+        if (node instanceof HTMLElement && node.isConnected) node.focus({ preventScroll: true });
+      }}
+    />
+  );
+  return { ...handlers, element };
+}

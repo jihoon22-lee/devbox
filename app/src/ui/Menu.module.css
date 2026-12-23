@@ -62,3 +62,13 @@
     color: GrayText;
   }
 }
+/* Where a menu opened by a press stands. */
+.point {
+  position: fixed;
+  width: 0;
+  height: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}

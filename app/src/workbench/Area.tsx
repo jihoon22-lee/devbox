@@ -1,10 +1,13 @@
 import { useEffect, useId, useRef } from "react";
 import { popupOpen } from "../shell/keymap";
 import { usePageVisible } from "../shell/visibility";
+import { DropOverlay } from "./DropOverlay";
+import { cancelDrag } from "./drag";
 import { composing } from "./input";
 import { FirstScreen, KINDS, type PaneKinds } from "./kinds";
 import { useLabels } from "./labels";
 import { activePane, targetsIn } from "./layout";
+import { MovePaneDialog } from "./MovePaneDialog";
 import { bodyDrawn, requestFocus } from "./open";
 import { departed } from "./PaneFrame";
 import { PaneTree } from "./PaneTree";
@@ -31,6 +34,7 @@ export function Area({ kinds = KINDS }: { kinds?: PaneKinds }) {
   const panel = useRef<HTMLDivElement>(null);
 
   useEffect(bodyDrawn, []);
+  useEffect(() => cancelDrag, []);
   // At the start nothing has the focus yet: the active pane takes it.
   useEffect(() => {
     const active = activePane(useWorkbench.getState().layout);
@@ -59,6 +63,8 @@ export function Area({ kinds = KINDS }: { kinds?: PaneKinds }) {
       >
         {tab ? <PaneTree tab={tab} kinds={kinds} labels={labels} /> : <FirstScreen />}
       </div>
+      <DropOverlay />
+      <MovePaneDialog tabs={layout.tabs} labels={labels} />
     </div>
   );
 }

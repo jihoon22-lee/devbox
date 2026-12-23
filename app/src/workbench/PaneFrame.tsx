@@ -1,4 +1,4 @@
-import { SquareDashed, X } from "lucide-react";
+import { Ellipsis, SquareDashed, X } from "lucide-react";
 import {
   type CSSProperties,
   type RefObject,
@@ -11,10 +11,14 @@ import {
 } from "react";
 import { popupOpen } from "../shell/keymap";
 import { SectionBoundary } from "../shell/SectionBoundary";
+import { Menu } from "../ui";
+import { useContextMenu } from "./ContextMenu";
+import { beginDrag } from "./drag";
 import { composing } from "./input";
 import { CannotOpen, type PaneKind, type PaneKinds } from "./kinds";
 import type { Label } from "./labels";
 import { focusPane } from "./layout";
+import { paneMenu } from "./menus";
 import { closeTargets, requestFocus } from "./open";
 import { PaneContext } from "./pane";
 import { changeLayout, useWorkbench } from "./store";
@@ -39,6 +43,24 @@ function FocusTaker({ version, frame }: { version?: number; frame: RefObject<HTM
     else frame.current?.focus({ preventScroll: true });
   }, [version, frame]);
   return null;
+}
+
+/** The head's own menu button. Its items follow the layout while it is open. */
+function MenuButton({ paneKey, title, kinds }: { paneKey: string; title: string; kinds: PaneKinds }) {
+  const [open, setOpen] = useState(false);
+  useWorkbench((state) => (open ? state.layout : undefined));
+  return (
+    <Menu
+      open={open}
+      onOpenChange={setOpen}
+      items={open ? paneMenu(paneKey, kinds) : []}
+      trigger={
+        <button type="button" className={s.menu} aria-label={`${title} 칸 메뉴`}>
+          <Ellipsis size={12} aria-hidden="true" />
+        </button>
+      }
+    />
+  );
 }
 
 /** Calls `render` inside the boundary, which then catches what it throws. */
@@ -92,6 +114,7 @@ export function PaneFrame({
     () => (kind ? <Content kind={kind} target={target} /> : <CannotOpen onClose={close} />),
     [kind, target, close],
   );
+  const menu = useContextMenu((key) => paneMenu(key, kinds));
   useLayoutEffect(() => {
     const node = frame.current;
     return () => {
@@ -117,6 +140,8 @@ export function PaneFrame({
         changeLayout((layout) => focusPane(layout, paneKey));
       }}
       onKeyDown={(event) => {
+        const head = event.currentTarget.querySelector(":scope > header");
+        if (event.target === event.currentTarget && head && menu.onKeyDown(paneKey, event, head)) return;
         if (event.key !== "Enter" || event.target !== event.currentTarget) return;
         event.preventDefault();
         if (kind?.ownsFocus) requestFocus(paneKey);
@@ -125,12 +150,27 @@ export function PaneFrame({
     >
       <FocusTaker version={focusRequest} frame={frame} />
       {header && (
-        <header className={s.header}>
+        <header
+          className={s.header}
+          // The events of an open menu come here too, though it is not inside the head on screen.
+          onContextMenu={(event) => {
+            if (event.currentTarget.contains(event.target as Node)) menu.onContextMenu(paneKey, event);
+          }}
+          onKeyDown={(event) => {
+            if (event.currentTarget.contains(event.target as Node)) menu.onKeyDown(paneKey, event);
+          }}
+          onPointerDown={(event) => {
+            const pressed = event.target as Element;
+            if (event.currentTarget.contains(pressed) && !pressed.closest("button"))
+              beginDrag(event, { pane: paneKey });
+          }}
+        >
           <span className={s.icon} aria-hidden="true">
             {kind?.icon ?? <SquareDashed size={14} />}
           </span>
           <span className={s.title}>{label.title}</span>
           {label.project && <span className={s.project}>{label.project}</span>}
+          <MenuButton paneKey={paneKey} title={label.title} kinds={kinds} />
           <button
             type="button"
             className={s.close}
@@ -143,6 +183,7 @@ export function PaneFrame({
           </button>
         </header>
       )}
+      {menu.element}
       <div key={target.kind} className={s.content}>
         <SectionBoundary resetKey={paneKey} onClose={close}>
           <PaneContext.Provider value={info}>{content}</PaneContext.Provider>

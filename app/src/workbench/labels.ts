@@ -1,3 +1,4 @@
+import { type Tab, targetsIn } from "./layout";
 import { type Target, targetKey } from "./target";
 
 /** `mark` is the accessible name of a dot, such as "터미널 벨". */
@@ -55,4 +56,11 @@ export function tabNames(labels: Label[]): string[] {
     });
   }
   return names;
+}
+
+/** What the row of tabs calls each tab: its first pane, and how many more it has. */
+export function tabTitles(tabs: Tab[], labels: Map<string, Label>): string[] {
+  const targets = tabs.map((tab) => targetsIn(tab.root));
+  const names = tabNames(targets.map((panes) => labels.get(targetKey(panes[0]!))!));
+  return names.map((name, index) => (targets[index]!.length > 1 ? `${name} +${targets[index]!.length - 1}` : name));
 }
