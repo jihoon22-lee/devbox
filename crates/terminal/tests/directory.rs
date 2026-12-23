@@ -232,6 +232,7 @@ async fn a_folder_with_a_line_break_is_never_listed_cut_short() {
     let start = folder(&h, "start");
     let broken = folder(&h, "start/two\nlines");
     let session = shell(&h, &start).await;
+    started(&h, &session.id).await;
     run(&h, &session.id, "cd -- \"$(printf 'two\\nlines')\"").await;
     let row = bounded(async {
         loop {
