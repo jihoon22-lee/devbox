@@ -170,6 +170,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_terminal::TerminalClose, _, _>(|s, _, p| async move {
             s.terminal.close(p).await
         })
+        .register::<devbox_terminal::TerminalSetProject, _, _>(|s, _, p| async move {
+            s.terminal.set_project(p).await
+        })
         .register::<devbox_terminal::TerminalZellijList, _, _>(|s, _, _| async move {
             Ok(s.terminal.zellij_list().await)
         })

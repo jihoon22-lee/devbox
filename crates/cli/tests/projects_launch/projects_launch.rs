@@ -386,8 +386,10 @@ async fn summary_counts_live_terminals_beyond_the_first_rpc_page() {
     let p = d.add_project(&c, &repo).await;
     d.approve_project(&c, &p).await;
     call(&c, "projects.launch", json!({"id":p})).await;
+    let launched = call(&c, "terminal.list", json!({"projectId":p})).await;
+    assert_eq!(launched["items"][0]["origin"], "launch");
     // Older ended metadata pushes the live terminal beyond the first bounded page.
-    let status = std::process::Command::new("python3").args(["-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executemany(\"INSERT INTO terminal_sessions VALUES(?,?,'ended','/tmp','shell','true',0)\", [(f'ended{i:04}', sys.argv[2]) for i in range(260)]); c.commit(); c.close()"])
+    let status = std::process::Command::new("python3").args(["-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executemany(\"INSERT INTO terminal_sessions(id,project_id,title,cwd,kind,command,created_ms) VALUES(?,?,'ended','/tmp','shell','true',0)\", [(f'ended{i:04}', sys.argv[2]) for i in range(260)]); c.commit(); c.close()"])
         .arg(&d.paths.db_path).arg(&p).status().expect("owned fixture seed");
     assert!(status.success());
     let page = call(&c, "terminal.list", json!({"projectId":p})).await;

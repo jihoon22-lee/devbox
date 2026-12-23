@@ -260,7 +260,7 @@ async fn cursor_validation_project_filter_and_unicode_preview_are_bounded() {
             ("c", "p", "short".into()),
         ] {
             tx.execute(
-                "INSERT INTO terminal_sessions VALUES(?1,?2,'owned','/tmp','shell',?3,1)",
+                "INSERT INTO terminal_sessions(id,project_id,title,cwd,kind,command,created_ms) VALUES(?1,?2,'owned','/tmp','shell',?3,1)",
                 rusqlite::params![id, project, command],
             )?;
         }

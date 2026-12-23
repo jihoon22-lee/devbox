@@ -10,6 +10,8 @@ use devbox_protocol::{Done, Fail, Internal};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::Mutex;
+#[path = "link.rs"]
+mod link;
 #[path = "listing.rs"]
 mod listing;
 type Result<T> = std::result::Result<T, Fail<TerminalError>>;
@@ -171,6 +173,17 @@ impl TerminalService {
         TerminalProfiles { items }
     }
     pub async fn create(&self, params: CreateSession) -> Result<TerminalSession> {
+        self.create_shell(params, SessionOrigin::Direct).await
+    }
+    /// A shell opened by a project's launch configuration.
+    pub async fn create_launched(&self, params: CreateSession) -> Result<TerminalSession> {
+        self.create_shell(params, SessionOrigin::Launch).await
+    }
+    async fn create_shell(
+        &self,
+        params: CreateSession,
+        origin: SessionOrigin,
+    ) -> Result<TerminalSession> {
         let project = match &params.project_id {
             Some(id) => Some(
                 self.projects
@@ -209,8 +222,8 @@ impl TerminalService {
             .attach_zellij
             .map(|name| format!("zellij attach -- {}", sh_quote(&name)))
             .unwrap_or_else(|| params.command.unwrap_or_else(|| "bash -l".into()));
-        self.create_internal(
-            SessionKind::Shell,
+        self.create_session(
+            (SessionKind::Shell, uuid::Uuid::new_v4(), Some(origin)),
             params.project_id,
             PathBuf::from(cwd),
             title,
@@ -249,6 +262,19 @@ impl TerminalService {
         env: &[(String, String)],
     ) -> Result<TerminalSession> {
         let (kind, id) = identity;
+        self.create_session((kind, id, None), project_id, cwd, title, command, env)
+            .await
+    }
+    async fn create_session(
+        &self,
+        identity: (SessionKind, uuid::Uuid, Option<SessionOrigin>),
+        project_id: Option<String>,
+        cwd: PathBuf,
+        title: String,
+        command: String,
+        env: &[(String, String)],
+    ) -> Result<TerminalSession> {
+        let (kind, id, origin) = identity;
         validate_title(&title)?;
         crate::validate_command(&command)?;
         let _guard = self.mutations.lock().await;
@@ -276,6 +302,7 @@ impl TerminalService {
             kind,
             command,
             alive: true,
+            origin,
             created_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
@@ -335,15 +362,10 @@ impl TerminalService {
             .db
             .write_checked_with_commit(
                 move |tx| {
-                    if let Some(id) = &row.project_id {
-                        let exists: bool = tx.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM projects_projects WHERE id=?1)",
-                            [id],
-                            |row| row.get(0),
-                        )?;
-                        if !exists {
-                            return Ok(Err(TerminalError::ProjectNotFound { id: id.clone() }));
-                        }
+                    if let Some(id) = &row.project_id
+                        && !store::project_exists(tx, id)?
+                    {
+                        return Ok(Err(TerminalError::ProjectNotFound { id: id.clone() }));
                     }
                     store::insert(tx, &row)?;
                     Ok(Ok(()))

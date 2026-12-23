@@ -134,7 +134,7 @@ pub async fn launch(s: Arc<Services>, params: LaunchProject) -> Result<LaunchRes
     for (index, terminal) in config.terminals.into_iter().enumerate() {
         let created = s
             .terminal
-            .create(CreateSession {
+            .create_launched(CreateSession {
                 project_id: Some(project.id.clone()),
                 cwd: None,
                 title: Some(terminal.name),
