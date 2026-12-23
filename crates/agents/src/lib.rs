@@ -131,3 +131,6 @@ mod send;
 mod watch;
 
 mod run_worktree;
+
+#[cfg(test)]
+mod schema_tests;

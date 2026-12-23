@@ -1,0 +1,69 @@
+{
+  "agents_tasks": [
+    {
+      "rowid": 1,
+      "id": "a-worktree",
+      "project_id": "p-sample",
+      "state": "waiting",
+      "updated_ms": 2000,
+      "closed_ms": null,
+      "body": "{\"id\":\"a-worktree\",\"projectId\":\"p-sample\",\"title\":\"로그인 오류 고치기\",\"profile\":\"claude\",\"baseBranch\":\"main\",\"branch\":\"agent/fix-login\",\"worktreePath\":\"/home/tester/projects/sample.worktrees/fix-login\",\"workdir\":\"/home/tester/projects/sample.worktrees/fix-login\",\"sessionId\":\"session-worktree\",\"terminalId\":\"t-worktree\",\"toolExited\":false,\"state\":\"waiting\",\"reason\":null,\"attention\":{\"kind\":\"input\",\"message\":\"확인이 필요합니다\",\"atMs\":1900,\"seq\":3},\"port\":20000,\"prompt\":\"시험용 지시\",\"followUps\":[{\"atMs\":1500,\"text\":\"시험도 더해 주세요\",\"instructionId\":\"instruction-1\",\"delivery\":\"delivered\"}],\"tokens\":{\"input\":1,\"output\":2,\"cacheRead\":3,\"cacheWrite\":4},\"tokensTruncated\":false,\"activitySeq\":3,\"prUrl\":null,\"closedHow\":null,\"createdMs\":1000,\"updatedMs\":2000,\"closedMs\":null,\"closedCommits\":null,\"closedHeadOid\":null,\"closedMergeOid\":null,\"cleanupError\":null,\"startingSinceMs\":null}"
+    },
+    {
+      "rowid": 2,
+      "id": "a-project",
+      "project_id": "p-sample",
+      "state": "running",
+      "updated_ms": 2000,
+      "closed_ms": null,
+      "body": "{\"id\":\"a-project\",\"projectId\":\"p-sample\",\"title\":\"설정 살펴보기\",\"profile\":\"codex\",\"baseBranch\":\"main\",\"branch\":null,\"worktreePath\":null,\"workdir\":\"/home/tester/projects/sample\",\"sessionId\":\"thread-project\",\"terminalId\":\"t-project\",\"toolExited\":false,\"state\":\"running\",\"reason\":null,\"attention\":null,\"port\":20010,\"prompt\":\"시험용 지시\",\"followUps\":[],\"tokens\":null,\"tokensTruncated\":false,\"activitySeq\":0,\"prUrl\":null,\"closedHow\":null,\"createdMs\":1000,\"updatedMs\":2000,\"closedMs\":null,\"closedCommits\":null,\"closedHeadOid\":null,\"closedMergeOid\":null,\"cleanupError\":null,\"startingSinceMs\":null}"
+    },
+    {
+      "rowid": 3,
+      "id": "a-merged",
+      "project_id": "p-sample",
+      "state": "closed",
+      "updated_ms": 3000,
+      "closed_ms": 3000,
+      "body": "{\"id\":\"a-merged\",\"projectId\":\"p-sample\",\"title\":\"검색 정렬 바꾸기\",\"profile\":\"claude\",\"baseBranch\":\"main\",\"branch\":\"agent/sort-search\",\"worktreePath\":\"/home/tester/projects/sample.worktrees/sort-search\",\"workdir\":\"/home/tester/projects/sample.worktrees/sort-search\",\"sessionId\":\"session-merged\",\"terminalId\":null,\"toolExited\":true,\"state\":\"closed\",\"reason\":null,\"attention\":null,\"port\":20020,\"prompt\":\"시험용 지시\",\"followUps\":[],\"tokens\":null,\"tokensTruncated\":false,\"activitySeq\":0,\"prUrl\":null,\"closedHow\":\"merged\",\"createdMs\":1000,\"updatedMs\":3000,\"closedMs\":3000,\"closedCommits\":1,\"closedHeadOid\":\"1111111111111111111111111111111111111111\",\"closedMergeOid\":\"3333333333333333333333333333333333333333\",\"cleanupError\":null,\"startingSinceMs\":null}"
+    },
+    {
+      "rowid": 4,
+      "id": "a-archived",
+      "project_id": "p-sample",
+      "state": "closed",
+      "updated_ms": 4000,
+      "closed_ms": 4000,
+      "body": "{\"id\":\"a-archived\",\"projectId\":\"p-sample\",\"title\":\"옛 대화\",\"profile\":\"claude\",\"baseBranch\":\"main\",\"branch\":null,\"worktreePath\":null,\"workdir\":\"/home/tester/projects/sample\",\"sessionId\":\"session-archived\",\"terminalId\":null,\"toolExited\":true,\"state\":\"closed\",\"reason\":null,\"attention\":null,\"port\":20030,\"prompt\":\"시험용 지시\",\"followUps\":[],\"tokens\":null,\"tokensTruncated\":false,\"activitySeq\":0,\"prUrl\":null,\"closedHow\":\"archived\",\"createdMs\":1000,\"updatedMs\":4000,\"closedMs\":4000,\"closedCommits\":null,\"closedHeadOid\":null,\"closedMergeOid\":null,\"cleanupError\":null,\"startingSinceMs\":null}"
+    }
+  ],
+  "agents_runtime": [
+    {
+      "rowid": 1,
+      "id": "a-worktree",
+      "body": "{\"launch_ms\":1000,\"launch_id\":\"launch-a-worktree\",\"owned_rebase\":false,\"resources\":\"Owned\",\"resumed_session\":false,\"thread_id\":null,\"turn_id\":null,\"rollout\":null,\"turn_started_ms\":null,\"transcript\":null,\"claude_transcript\":null,\"unconfirmed_session\":false}"
+    },
+    {
+      "rowid": 2,
+      "id": "a-project",
+      "body": "{\"launch_ms\":1000,\"launch_id\":\"launch-a-project\",\"owned_rebase\":false,\"resources\":\"Planned\",\"resumed_session\":false,\"thread_id\":\"thread-project\",\"turn_id\":null,\"rollout\":null,\"turn_started_ms\":null,\"transcript\":null,\"claude_transcript\":null,\"unconfirmed_session\":false}"
+    },
+    {
+      "rowid": 3,
+      "id": "a-merged",
+      "body": "{\"launch_ms\":1000,\"launch_id\":\"launch-a-merged\",\"owned_rebase\":false,\"resources\":\"Owned\",\"resumed_session\":false,\"thread_id\":null,\"turn_id\":null,\"rollout\":null,\"turn_started_ms\":null,\"transcript\":null,\"claude_transcript\":null,\"unconfirmed_session\":false}"
+    },
+    {
+      "rowid": 4,
+      "id": "a-archived",
+      "body": "{\"launch_ms\":1000,\"launch_id\":\"launch-a-archived\",\"owned_rebase\":false,\"resources\":\"Planned\",\"resumed_session\":false,\"thread_id\":null,\"turn_id\":null,\"rollout\":null,\"turn_started_ms\":null,\"transcript\":null,\"claude_transcript\":null,\"unconfirmed_session\":false}"
+    }
+  ],
+  "agents_closed_reviews": [
+    {
+      "rowid": 1,
+      "id": "a-merged",
+      "body": "{\"changes\":{\"base\":\"main\",\"ahead\":1,\"behind\":0,\"headOid\":\"1111111111111111111111111111111111111111\",\"baseOid\":\"2222222222222222222222222222222222222222\",\"files\":[{\"path\":\"src/search.ts\",\"oldPath\":null,\"status\":\"modified\",\"added\":5,\"removed\":2}]},\"commits\":[{\"sha\":\"1111111111111111111111111111111111111111\",\"subject\":\"fix: sort search results\",\"author\":\"Tester\",\"timeMs\":2500}]}"
+    }
+  ]
+}
