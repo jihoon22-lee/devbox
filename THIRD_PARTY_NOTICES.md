@@ -1,4 +1,4 @@
-<!-- inputs: Cargo.lock=8064d240a11f4bb36f74ac23b8c4359129435a84d7353ef7bc9fd41d6cac8b99 app/src-tauri/Cargo.lock=67995c0ca5e347abe6d0532b0d7ce7a6501b1ea6c8c15bd2d40879c4b8f89b77 pnpm-lock.yaml=c02c4c3c0aeaf38e05c3143ece86a47b117ce13d0db62a437960ff4c84c97015 manifests=412726484ac4cc33181493f38797e80e0d4b4df72708db180831f2d5cde9197a bundled=63eedfa91bc0aea3ab739a6d5343934b4caa73a5dab90425f0e7732512da8fb5 linked=35c8ec8affee5d2a5f7ca903497cea14970e5d3f6894f9af53ea5c46840acb8f generator=ae49f70f5bf8d4968f513d0243cf9ae0f5e2699d769fd05dbe9338d4dd9829f2 -->
+<!-- inputs: Cargo.lock=8064d240a11f4bb36f74ac23b8c4359129435a84d7353ef7bc9fd41d6cac8b99 app/src-tauri/Cargo.lock=67995c0ca5e347abe6d0532b0d7ce7a6501b1ea6c8c15bd2d40879c4b8f89b77 pnpm-lock.yaml=e913a8436ca37034add26460adaea6f372071311567e1c3515d4c49ec90db609 manifests=412726484ac4cc33181493f38797e80e0d4b4df72708db180831f2d5cde9197a bundled=63eedfa91bc0aea3ab739a6d5343934b4caa73a5dab90425f0e7732512da8fb5 linked=35c8ec8affee5d2a5f7ca903497cea14970e5d3f6894f9af53ea5c46840acb8f generator=ae49f70f5bf8d4968f513d0243cf9ae0f5e2699d769fd05dbe9338d4dd9829f2 -->
 # Third-party notices
 
 Devbox is licensed under the MIT License (see `LICENSE`). This file lists the third-party software that ships with it, with the license text each package provides. The first line fingerprints the generator source, lock files, manifests, Rust toolchain, Tauri configurations, bundled font files and their license texts, and license records for linked code and the installer. To update this file, run `cargo run -p xtask -- notices`.
@@ -61,7 +61,7 @@ DEALINGS IN THE SOFTWARE.
 
 Packages (1):
 
-- `es-toolkit@1.52.0` (npm, MIT)
+- `es-toolkit@1.53.2` (npm, MIT)
 
 ```text
 MIT License
@@ -22719,7 +22719,7 @@ THE SOFTWARE.
 
 Packages (1):
 
-- `es-toolkit@1.52.0` (npm, MIT)
+- `es-toolkit@1.53.2` (npm, MIT)
 
 ```text
 es-toolkit
