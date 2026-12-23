@@ -13,7 +13,7 @@ const shell = (id: string, title: string, alive = true) => ({
   cwd: "/home/u/start",
   currentPath: "/home/u/notes",
   command: "bash",
-  kind: "shell" as const,
+  kind: "shell" as "shell" | "agent",
   createdMs: 1,
 });
 function list(wire: FolderWire, sessions: ReturnType<typeof shell>[]) {
@@ -56,4 +56,15 @@ test("an ended shell has no folder to look into", async () => {
   await userEvent.click(screen.getByRole("button", { name: "bash 메뉴" }));
   expect(await screen.findByRole("menuitem", { name: "이름 바꾸기" })).toBeInTheDocument();
   expect(screen.queryByRole("menuitem", { name: "이 폴더 보기" })).not.toBeInTheDocument();
+});
+
+test("an agent terminal's folder is not offered for registration", async () => {
+  const wire = new FolderWire();
+  render(list(wire, [{ ...shell("s1", "bash"), kind: "agent" }]));
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  await userEvent.click(screen.getByRole("button", { name: "bash 메뉴" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "이 폴더 보기" }));
+  await wire.answer("folders.open", view("v1", "/home/u/app-agents/fix"));
+  await wire.answer("projects.list", { items: [], rev: "1" });
+  expect(screen.queryByRole("button", { name: "프로젝트로 등록" })).not.toBeInTheDocument();
 });

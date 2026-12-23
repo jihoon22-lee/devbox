@@ -47,7 +47,7 @@ export function SessionList({
   // Held here: the row goes away when its shell leaves the list, and the dialog must not.
   const [linking, setLinking] = useState<Session>();
   // The ID alone: the folder view follows where the shell is now.
-  const [viewing, setViewing] = useState<{ id: string; title: string }>();
+  const [viewing, setViewing] = useState<{ id: string; title: string; kind: Session["kind"] }>();
   const [error, setError] = useState<string>();
   const [query, setQuery] = useState("");
   const home = useRpcQuery("system.info", {}).data?.homeDir;
@@ -144,7 +144,7 @@ export function SessionList({
             void openPopout("terminal", session.id).catch(() => setError("새 창을 열지 못했습니다. 다시 시도하세요"));
           }}
           onChangeProject={() => setLinking(session)}
-          onViewFolder={() => setViewing({ id: session.id, title: session.title })}
+          onViewFolder={() => setViewing({ id: session.id, title: session.title, kind: session.kind })}
           onMoveToSplit={onMoveToSplit && ((dir) => onMoveToSplit(session.id, dir))}
           onEnd={() => {
             if (confirmPolicy("terminal.close") === "always") setEnding(session);

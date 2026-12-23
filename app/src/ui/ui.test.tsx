@@ -448,6 +448,7 @@ test("design tokens meet WCAG AA contrast and define the z-index scale without u
     "shell/GateDetails.tsx",
     "shell/StartupProblems.tsx",
     "features/tools/transforms/Transforms.module.css",
+    "features/terminal/SessionFolderDialog.tsx",
   ]) {
     expect(readFileSync(join(srcDir, rel), "utf8"), rel).toContain("var(--ui-zoom, 1)");
   }

@@ -25,7 +25,7 @@ interface Props {
 }
 
 export function FolderChanges({ view, selected, onSelect, lost }: Props) {
-  const changes = useRpcQuery("folders.changes", { view });
+  const changes = useRpcQuery("folders.changes", { view }, { staleTime: 0 });
   const items = changes.data?.items ?? [];
   const current = items.find((item) => item.path === selected);
   return (
@@ -72,7 +72,7 @@ function Changed({ view, change, lost }: { view: string; change: FolderChange; l
 }
 
 function Patch({ view, path, lost }: { view: string; path: string; lost: (cause: RpcError) => void }) {
-  const patch = useRpcQuery("folders.patch", { view, path });
+  const patch = useRpcQuery("folders.patch", { view, path }, { staleTime: 0 });
   return (
     <>
       {patch.isPending && (

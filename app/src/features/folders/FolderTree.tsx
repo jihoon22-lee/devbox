@@ -1,6 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { useState } from "react";
 import type { RpcError } from "../../rpc/client";
 import type { FolderCursor, FolderEntry } from "../../rpc/gen/rpc";
 import { useRpcSession } from "../../rpc/RpcProvider";
@@ -11,6 +10,9 @@ import s from "./Folders.module.css";
 interface Props {
   view: string;
   selected?: string;
+  /** Held outside: a reopened view starts its rows again. */
+  expanded: ReadonlySet<string>;
+  onToggle: (dir: string) => void;
   onSelect: (path: string) => void;
   lost: (cause: RpcError) => void;
 }
@@ -31,6 +33,8 @@ function Folder({ dir, ...props }: Props & { dir: string }) {
     enabled: state === "ready",
     networkMode: "always",
     retry: false,
+    // A reopened dialog gets the same view ID, and the folder may have changed since.
+    staleTime: 0,
     meta: { generation },
   });
   const rows = query.data?.pages.flatMap((page) => page.entries) ?? [];
@@ -41,7 +45,9 @@ function Folder({ dir, ...props }: Props & { dir: string }) {
           파일 불러오는 중…
         </p>
       )}
-      {query.error && <FolderProblem error={query.error as RpcError} lost={props.lost} />}
+      {query.error && !query.isFetchNextPageError && (
+        <FolderProblem error={query.error as RpcError} lost={props.lost} />
+      )}
       <ul className={s.tree} aria-label={dir || "폴더의 파일"}>
         {rows.map((entry) => (
           <Row key={entry.name} entry={entry} path={dir ? `${dir}/${entry.name}` : entry.name} {...props} />
@@ -52,13 +58,13 @@ function Folder({ dir, ...props }: Props & { dir: string }) {
           파일 더 보기
         </Button>
       )}
+      {query.isFetchNextPageError && <FolderProblem error={query.error as RpcError} lost={props.lost} />}
       {query.data && !rows.length && <p className={s.note}>빈 폴더입니다.</p>}
     </>
   );
 }
 
 function Row({ entry, path, ...props }: Props & { entry: FolderEntry; path: string }) {
-  const [expanded, setExpanded] = useState(false);
   // A link may lead out of the folder, so it is only named.
   if (entry.kind === "symlink")
     return (
@@ -68,6 +74,7 @@ function Row({ entry, path, ...props }: Props & { entry: FolderEntry; path: stri
       </li>
     );
   const directory = entry.kind === "directory";
+  const expanded = props.expanded.has(path);
   const Chevron = expanded ? ChevronDown : ChevronRight;
   return (
     <li>
@@ -76,7 +83,7 @@ function Row({ entry, path, ...props }: Props & { entry: FolderEntry; path: stri
         className={directory ? s.entry : `${s.entry} ${s.leaf}`}
         aria-expanded={directory ? expanded : undefined}
         aria-current={props.selected === path || undefined}
-        onClick={() => (directory ? setExpanded(!expanded) : props.onSelect(path))}
+        onClick={() => (directory ? props.onToggle(path) : props.onSelect(path))}
       >
         {directory && <Chevron size={14} aria-hidden="true" />}
         <span>{entry.name}</span>

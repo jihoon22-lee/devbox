@@ -32,7 +32,12 @@ function Opened({ target, currentPath, only, canRegister = true }: Props) {
   const home = useRpcQuery("system.info", {}).data?.homeDir;
   const registration = useRegisterFolder();
   const [tab, setTab] = useState("files");
-  const message = error && messageFor(error.code, error.detail);
+  // The general text for a lost connection is about changes; opening a folder only reads.
+  const message =
+    error &&
+    (error.code === "connection_lost"
+      ? { title: "연결이 끊겨 폴더를 열지 못했습니다.", action: "연결되면 다시 여세요." }
+      : messageFor(error.code, error.detail));
   const shownTab = only ?? (view?.git ? tab : "files");
   return (
     <div className={s.view}>
@@ -53,7 +58,7 @@ function Opened({ target, currentPath, only, canRegister = true }: Props) {
           diagnosticId={error.diagnosticId}
           action={
             <>
-              <span>{message.action}</span>
+              {message.action && <span>{message.action}</span>}
               <Button onClick={reopen}>다시 열기</Button>
             </>
           }
@@ -113,6 +118,13 @@ function Body({
 }) {
   const [file, setFile] = useState<string>();
   const [change, setChange] = useState<string>();
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set<string>());
+  const toggle = (dir: string) =>
+    setExpanded((open) => {
+      const next = new Set(open);
+      if (!next.delete(dir)) next.add(dir);
+      return next;
+    });
   if (tab === "changes")
     return view.git ? (
       <FolderChanges view={view.id} selected={change} onSelect={setChange} lost={lost} />
@@ -122,7 +134,14 @@ function Body({
   return (
     <div className={s.split}>
       <div className={s.side}>
-        <FolderTree view={view.id} selected={file} onSelect={setFile} lost={lost} />
+        <FolderTree
+          view={view.id}
+          selected={file}
+          onSelect={setFile}
+          expanded={expanded}
+          onToggle={toggle}
+          lost={lost}
+        />
       </div>
       <div className={s.content}>{file && <FolderFile key={file} view={view.id} path={file} lost={lost} />}</div>
     </div>

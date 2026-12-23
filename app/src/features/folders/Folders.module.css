@@ -19,7 +19,8 @@
 }
 .split {
   flex: 1;
-  min-height: 0;
+  /* Banners and a large UI scale must not squeeze the panes away; the dialog scrolls then. */
+  min-height: 200px;
   display: grid;
   grid-template-columns: minmax(180px, 1fr) 3fr;
   grid-template-rows: minmax(0, 1fr);
@@ -32,8 +33,28 @@
   border-right: 1px solid var(--border);
 }
 .content {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
   overflow: auto;
+}
+/* Code and patches are as high as the pane, so their scrollbars stay in sight. */
+.code {
+  flex: 1;
+  min-height: 0;
+}
+.code > div {
+  height: 100%;
+}
+.content > section {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+/* The section scrolls both ways; the diff inside it must not scroll on its own. */
+.content > section > div {
+  overflow: visible;
 }
 .tree {
   list-style: none;
@@ -57,7 +78,12 @@
   cursor: pointer;
 }
 .entry[aria-current] {
-  background: var(--bg-2);
+  background: var(--selection);
+}
+/* A long path wraps; the label beside it does not. */
+.entry small,
+.link small {
+  flex: none;
 }
 /* Lines up a file with the name of a folder, past its chevron. */
 .leaf {
@@ -77,4 +103,10 @@
   margin: 0;
   padding: var(--space-2);
   color: var(--fg-muted);
+}
+@media (forced-colors: active) {
+  .entry[aria-current] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }

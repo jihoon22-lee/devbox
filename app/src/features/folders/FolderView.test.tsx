@@ -7,21 +7,31 @@ import { useCurrentProject } from "../projects/store";
 import { FolderView } from "./FolderView";
 import { FolderWire, file, page, toastTitles, view } from "./test-wire";
 
+// CodeMirror measures text, which jsdom cannot.
+beforeAll(() => {
+  Object.defineProperties(Range.prototype, {
+    getClientRects: { configurable: true, value: () => [] },
+    getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
+  });
+});
 beforeEach(() => useToasts.setState({ items: [] }));
 
 const textbox = () => screen.getByRole("textbox").textContent;
 
-function show(props: Partial<ComponentProps<typeof FolderView>> = {}) {
+type More = Partial<ComponentProps<typeof FolderView>> & { closed?: boolean };
+
+function show(props: More = {}) {
   const wire = new FolderWire();
-  const element = (more: Partial<ComponentProps<typeof FolderView>>) => (
+  // `closed` takes the view away and leaves the cache, as closing its dialog does.
+  const element = ({ closed, ...more }: More) => (
     <TooltipProvider>
       <RpcProvider client={wire.client}>
-        <FolderView target={{ session: "s1" }} {...props} {...more} />
+        {!closed && <FolderView target={{ session: "s1" }} {...props} {...more} />}
       </RpcProvider>
     </TooltipProvider>
   );
   const rendered = render(element({}));
-  return { wire, rerender: (more: Partial<ComponentProps<typeof FolderView>>) => rendered.rerender(element(more)) };
+  return { wire, rerender: (more: More) => rendered.rerender(element(more)) };
 }
 async function opened(wire: FolderWire, path?: string, git?: boolean) {
   await wire.answer("folders.open", view("v1", path, git));
@@ -231,6 +241,127 @@ test("only changes of a folder without Git asks for nothing", async () => {
   const { wire } = show({ only: "changes" });
   await opened(wire, "/home/u/notes", false);
   expect(await screen.findByText("Git 저장소가 아니라 변경을 볼 수 없습니다.")).toBeVisible();
+  expect(wire.requests("folders.changes")).toHaveLength(0);
+});
+
+const patchOf = (line: string) => ({
+  patch: `diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-before\n+${line}\n`,
+  truncated: false,
+  missing: false,
+});
+
+test("a second opening reads the folder again instead of showing what it held before", async () => {
+  const { wire, rerender } = show();
+  await opened(wire);
+  await wire.answer("folders.tree", page(["a.txt", "file"]));
+  await userEvent.click(screen.getByRole("button", { name: "a.txt" }));
+  await wire.answer("folders.read", file("old text"));
+  await userEvent.click(screen.getByRole("tab", { name: "변경" }));
+  await wire.answer("folders.changes", { items: [change("a.txt", "modified")], truncated: false });
+  await userEvent.click(screen.getByRole("button", { name: /a\.txt/ }));
+  await wire.answer("folders.patch", patchOf("first"));
+
+  rerender({ closed: true });
+  rerender({});
+  // The daemon answers the same ID for a live view of the same folder.
+  await wire.answer("folders.open", view("v1"), 2);
+  await wire.answer("folders.tree", page(["a.txt", "file"], ["b.txt", "file"]), 2);
+  expect(screen.getByRole("button", { name: "b.txt" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "a.txt" }));
+  await wire.answer("folders.read", file("new text"), 2);
+  expect(textbox()).toContain("new text");
+  await userEvent.click(screen.getByRole("tab", { name: "변경" }));
+  const later = [change("a.txt", "modified"), change("c.txt", "untracked")];
+  await wire.answer("folders.changes", { items: later, truncated: false }, 2);
+  expect(screen.getByRole("button", { name: /c\.txt/ })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: /a\.txt/ }));
+  await wire.answer("folders.patch", patchOf("second"), 2);
+  expect(screen.getByText("second")).toBeVisible();
+});
+
+test("following the shell away and back reads the first folder again", async () => {
+  const { wire, rerender } = show({ currentPath: "/home/u/notes" });
+  await opened(wire);
+  await wire.answer("folders.tree", page(["a.txt", "file"]));
+  rerender({ currentPath: "/home/u/other" });
+  await userEvent.click(screen.getByRole("button", { name: "현재 폴더로 바꾸기" }));
+  await wire.answer("folders.open", view("v2", "/home/u/other"), 2);
+  await wire.answer("folders.tree", page(["x.txt", "file"]), 2);
+  rerender({ currentPath: "/home/u/notes" });
+  await userEvent.click(screen.getByRole("button", { name: "현재 폴더로 바꾸기" }));
+  await wire.answer("folders.open", view("v1"), 3);
+  expect((await wire.sends("folders.tree", 3)).params).toMatchObject({ view: "v1" });
+});
+
+test("a refused [현재 폴더로 바꾸기] keeps the folder that was open", async () => {
+  const { wire } = show({ currentPath: "/home/u/secret" });
+  await opened(wire);
+  await wire.answer("folders.tree", page(["a.txt", "file"]));
+  await userEvent.click(screen.getByRole("button", { name: "현재 폴더로 바꾸기" }));
+  await wire.sends("folders.open", 2);
+  await wire.refuse("folders.open", "folders.private", -1, { path: "/home/u/secret" });
+  expect(screen.getByText("Devbox가 쓰는 폴더는 열 수 없습니다.")).toBeVisible();
+  // Nothing to add, so nothing stands before the button.
+  expect(screen.getByRole("button", { name: "다시 열기" }).previousElementSibling).toBeNull();
+  expect(screen.getByRole("button", { name: "a.txt" })).toBeVisible();
+});
+
+test("a lost view that could not be replaced is not left as if it were still reopening", async () => {
+  const { wire } = show({ currentPath: "/home/u/secret" });
+  await opened(wire);
+  await wire.sends("folders.tree");
+  await wire.refuse("folders.tree", "folders.not_found");
+  await wire.sends("folders.open", 2);
+  await userEvent.click(screen.getByRole("button", { name: "현재 폴더로 바꾸기" }));
+  await wire.sends("folders.open", 3);
+  await wire.refuse("folders.open", "folders.private", -1, { path: "/home/u/secret" });
+  expect(screen.getByRole("button", { name: "다시 열기" })).toBeVisible();
+  expect(screen.queryByText("폴더 보기를 다시 여는 중…")).not.toBeInTheDocument();
+});
+
+test("while a lost view reopens it is a status, and open folders stay open", async () => {
+  const { wire } = show();
+  await opened(wire);
+  await wire.answer("folders.tree", page(["sub", "directory"]));
+  await userEvent.click(screen.getByRole("button", { name: "sub" }));
+  await wire.answer("folders.tree", page(["in.txt", "file"]), 2);
+  await userEvent.click(screen.getByRole("button", { name: "새로고침" }));
+  await wire.sends("folders.tree", 4);
+  await wire.refuse("folders.tree", "folders.not_found", 2);
+  expect(screen.getByRole("status")).toHaveTextContent("폴더 보기를 다시 여는 중…");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await wire.answer("folders.open", view("v2"), 2);
+  await wire.answer("folders.tree", page(["sub", "directory"]), 5);
+  expect(screen.getByRole("button", { name: "sub" })).toHaveAttribute("aria-expanded", "true");
+  expect((await wire.sends("folders.tree", 6)).params).toMatchObject({ view: "v2", dir: "sub" });
+});
+
+test("a refused next page says so beside its button", async () => {
+  const { wire } = show();
+  await opened(wire);
+  await wire.answer("folders.tree", { ...page(["a.txt", "file"]), nextCursor: { after: "a.txt", rev: "r" } });
+  const more = screen.getByRole("button", { name: "파일 더 보기" });
+  await userEvent.click(more);
+  await wire.sends("folders.tree", 2);
+  await wire.refuse("folders.tree", "folders.state_changed");
+  const alert = screen.getByRole("alert");
+  expect(screen.getByRole("list").compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+test("a connection lost while opening is worded for reading", async () => {
+  const { wire } = show();
+  await wire.sends("folders.open");
+  await act(async () => wire.close());
+  expect(await screen.findByText("연결이 끊겨 폴더를 열지 못했습니다.")).toBeVisible();
+  expect(screen.getByText("연결되면 다시 여세요.")).toBeVisible();
+});
+
+test("only files shows no tabs and asks for no changes", async () => {
+  const { wire } = show({ only: "files" });
+  await opened(wire);
+  await wire.answer("folders.tree", page(["a.txt", "file"]));
+  expect(screen.getByRole("button", { name: "a.txt" })).toBeVisible();
+  expect(screen.queryByRole("tab")).not.toBeInTheDocument();
   expect(wire.requests("folders.changes")).toHaveLength(0);
 });
 

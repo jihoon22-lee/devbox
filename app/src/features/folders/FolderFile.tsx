@@ -12,7 +12,7 @@ const UNREADABLE: Partial<Record<ReadOnlyReason, string>> = {
 };
 
 export function FolderFile({ view, path, lost }: { view: string; path: string; lost: (cause: RpcError) => void }) {
-  const file = useRpcQuery("folders.read", { view, path });
+  const file = useRpcQuery("folders.read", { view, path }, { staleTime: 0 });
   const reason = file.data?.unreadable;
   return (
     <>
@@ -24,12 +24,14 @@ export function FolderFile({ view, path, lost }: { view: string; path: string; l
       {file.error && <FolderProblem error={file.error} lost={lost} />}
       {reason && <p className={s.note}>{UNREADABLE[reason] ?? "볼 수 없는 파일입니다."}</p>}
       {file.data && !reason && (
-        <CodeView
-          value={file.data.text ?? ""}
-          language={path.slice(path.lastIndexOf("/") + 1)}
-          ariaLabel={path}
-          readOnly
-        />
+        <div className={s.code}>
+          <CodeView
+            value={file.data.text ?? ""}
+            language={path.slice(path.lastIndexOf("/") + 1)}
+            ariaLabel={path}
+            readOnly
+          />
+        </div>
       )}
     </>
   );

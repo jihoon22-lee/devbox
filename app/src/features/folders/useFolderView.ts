@@ -53,7 +53,7 @@ export function useFolderView(target: FolderTarget): {
       (failure: RpcError) => {
         if (sent.current !== request.n) return;
         // A lost view is dead; one the user wanted to replace still works.
-        if (request.from) {
+        if (request.from || (shown.current && shown.current.id === lostView.current)) {
           shown.current = undefined;
           setView(undefined);
         }

@@ -7,7 +7,7 @@ export function SessionFolderDialog({
   currentPath,
   onClose,
 }: {
-  session: { id: string; title: string };
+  session: { id: string; title: string; kind: string };
   currentPath?: string;
   onClose: () => void;
 }) {
@@ -21,8 +21,10 @@ export function SessionFolderDialog({
       width={1100}
       footer={<Button onClick={onClose}>닫기</Button>}
     >
-      <div style={{ height: "65vh" }}>
-        <FolderView target={{ session: session.id }} currentPath={currentPath} />
+      {/* The root zoom also scales viewport units, as in Dialog.module.css. */}
+      <div style={{ height: "calc(65dvh / var(--ui-zoom, 1))" }}>
+        {/* An agent's shell stands in its work folder, which Devbox removes later: no registering. */}
+        <FolderView target={{ session: session.id }} currentPath={currentPath} canRegister={session.kind !== "agent"} />
       </div>
     </Dialog>
   );
