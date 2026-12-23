@@ -1,10 +1,13 @@
 //! What is done to a tool's text before it is kept or shown.
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Stands for what [`middle`] took out.
 pub(super) const MARK: &str = "\n…\n";
 const MAX_ID: usize = 256;
+/// A string sequence still open after this many characters is taken to have no end.
+const MAX_SEQUENCE: u32 = 4096;
 
 /// Removes control characters and terminal escape sequences, and what was written over after a
 /// lone CR.
@@ -16,16 +19,31 @@ pub fn clean(text: &str) -> String {
 /// an earlier piece gave out is not taken back: writing over it starts a new line instead.
 ///
 /// It keeps where it is in a sequence and no bytes of it. Nothing is owed at the end.
-#[derive(Default)]
+///
+/// CAN and SUB end any sequence. An OSC, DCS or similar string is also over after
+/// [`MAX_SEQUENCE`] characters, so that a stray start cannot hide the rest of a stream.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Cleaner {
+    #[serde(skip_serializing_if = "is_default")]
     state: State,
     /// A CR was seen and nothing has been written after it.
+    #[serde(skip_serializing_if = "is_default")]
     returned: bool,
     /// An earlier piece gave out text of the current line.
+    #[serde(skip_serializing_if = "is_default")]
     given: bool,
+    /// Characters taken by the open string sequence.
+    #[serde(skip_serializing_if = "is_default")]
+    taken: u32,
 }
 
-#[derive(Default, Clone, Copy)]
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 enum State {
     #[default]
     Text,
@@ -53,7 +71,9 @@ impl Cleaner {
 
     fn take(&mut self, c: char, out: &mut String) {
         use State::{Csi, Escape, Intermediate, Str, StrEscape, Text};
-        self.state = match (self.state, c) {
+        let in_string = matches!(self.state, Str | StrEscape);
+        let next = match (self.state, c) {
+            (Escape | Intermediate | Csi | Str | StrEscape, '\u{18}' | '\u{1a}') => Text,
             (Escape, '[') => Csi,
             (Escape, ']' | 'P' | 'X' | '^' | '_') => Str,
             (Escape | Intermediate, ' '..='/') => Intermediate,
@@ -66,6 +86,21 @@ impl Cleaner {
             (Str | StrEscape, _) => Str,
             // Anything else is not part of a sequence.
             (Text | Escape | Intermediate | Csi, c) => self.text(c, out),
+        };
+        self.taken = match next {
+            Str | StrEscape if in_string => self.taken + 1,
+            _ => 0,
+        };
+        self.state = if self.taken < MAX_SEQUENCE {
+            next
+        } else {
+            self.taken = 0;
+            // An ESC at the very limit still starts a sequence of its own.
+            if matches!(next, StrEscape) {
+                Escape
+            } else {
+                Text
+            }
         };
     }
 

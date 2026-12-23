@@ -98,7 +98,13 @@ fn a_text_split_anywhere_cleans_the_same() {
     for text in texts {
         for (at, _) in text.char_indices() {
             let (first, second) = text.split_at(at);
-            let joined = pieces(&[first, second]).concat();
+            // The daemon may restart between any two pieces.
+            let mut cleaner = Cleaner::default();
+            let mut joined = cleaner.push(first);
+            let saved = serde_json::to_string(&cleaner).expect("save");
+            let mut loaded: Cleaner = serde_json::from_str(&saved).expect("load");
+            assert_eq!(loaded, cleaner);
+            joined.push_str(&loaded.push(second));
             assert_eq!(joined, clean(text), "{first:?} {second:?}");
         }
     }
@@ -111,7 +117,56 @@ fn a_piece_cannot_take_back_what_was_given_out() {
     assert_eq!(pieces(&["a\r", "\nb"]), ["a", "\nb"]);
     assert_eq!(pieces(&["a\n", "b\rc"]), ["a\n", "c"]);
     assert_eq!(pieces(&["a", "b\rc", "\rd"]), ["a", "\nc", "\nd"]);
-    // An unfinished sequence is not text, however long it gets.
-    let long = "x".repeat(10_000);
+    // An unfinished sequence is not text while it is within its limit.
+    let long = "x".repeat(4_000);
     assert_eq!(pieces(&["a\u{1b}]", &long, "\u{7}b"]), ["a", "", "b"]);
+}
+
+#[test]
+fn a_string_sequence_without_an_end_is_over_after_its_limit() {
+    let starts = [
+        "\u{1b}]", "\u{1b}P", "\u{1b}X", "\u{1b}^", "\u{1b}_", "\u{90}", "\u{98}", "\u{9d}",
+        "\u{9e}", "\u{9f}",
+    ];
+    for start in starts {
+        let text = format!("a{start}{}b", "x".repeat(4096));
+        assert_eq!(clean(&text), "ab", "{start:?}");
+        let around = (1..6).chain(text.len() - 6..text.len());
+        for at in around.filter(|at| text.is_char_boundary(*at)) {
+            let (first, second) = text.split_at(at);
+            assert_eq!(pieces(&[first, second]).concat(), "ab", "{start:?} {at}");
+        }
+    }
+    let one_more = format!("a\u{1b}]{}b", "x".repeat(4097));
+    assert_eq!(clean(&one_more), "axb");
+    for (length, end) in [(4095, "\u{7}"), (4000, "\u{1b}\\"), (4095, "\u{1b}\\")] {
+        let text = format!("a\u{1b}]{}{end}b", "x".repeat(length));
+        assert_eq!(clean(&text), "ab", "{length} {end:?}");
+    }
+}
+
+#[test]
+fn can_and_sub_end_any_sequence() {
+    for stop in ['\u{18}', '\u{1a}'] {
+        for start in [
+            "\u{1b}",
+            "\u{1b}(",
+            "\u{1b}[1;",
+            "\u{1b}]xx",
+            "\u{1b}Pxx\u{1b}",
+        ] {
+            let text = format!("a{start}{stop}b");
+            assert_eq!(clean(&text), "ab", "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn a_saved_cleaner_leaves_out_what_is_default() {
+    let mut cleaner = Cleaner::default();
+    let saved = |cleaner: &Cleaner| serde_json::to_value(cleaner).expect("save");
+    assert_eq!(saved(&cleaner), serde_json::json!({}));
+    cleaner.push("a\r\u{1b}]xy");
+    let all = serde_json::json!({"state": "str", "returned": true, "given": true, "taken": 2});
+    assert_eq!(saved(&cleaner), all);
 }
