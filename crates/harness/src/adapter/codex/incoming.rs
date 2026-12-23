@@ -39,6 +39,16 @@ impl Session {
                                     | Pending::Compact
                             ) =>
                         {
+                            // What it was to change may or may not hold.
+                            if matches!(
+                                pending,
+                                Pending::Turn {
+                                    rights: Some(_),
+                                    ..
+                                }
+                            ) {
+                                self.0.rights = None;
+                            }
                             return;
                         }
                         (None, None) => Err(open::UNREADABLE.to_owned()),
@@ -62,14 +72,21 @@ impl Session {
                 model,
                 effort,
                 rights,
-            } => match reply {
-                Ok(_) => {
-                    self.0.rights = rights.or(self.0.rights.take());
-                    self.0.model = model.or(self.0.model.take());
-                    self.0.effort = effort.or(self.0.effort.take());
+            } => {
+                let taken = reply
+                    .as_ref()
+                    .is_ok_and(|result| wire::read::<wire::TurnNotice>(result).is_some());
+                if rights.is_some() {
+                    self.0.rights = rights.filter(|_| taken);
                 }
-                Err(error) => self.refused(step, instruction, &error),
-            },
+                match reply {
+                    Ok(_) => {
+                        self.0.model = model.or(self.0.model.take());
+                        self.0.effort = effort.or(self.0.effort.take());
+                    }
+                    Err(error) => self.refused(step, instruction, &error),
+                }
+            }
             Pending::Steer { instruction } => {
                 if let Err(error) = reply {
                     self.refused(step, instruction, &error);

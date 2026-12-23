@@ -97,6 +97,11 @@ impl Session {
         let Some(thread) = thread.filter(|_| self.0.phase == Phase::Opened) else {
             return;
         };
+        // They may have said that something else holds now.
+        self.disown_turns();
+        self.0.rights = None;
+        self.0.model = None;
+        self.0.effort = None;
         let params = json!({"threadId": thread, "includeTurns": false});
         self.request(step, Pending::Read, "thread/read", params);
         let params = json!({"threadId": thread, "limit": 1, "sortDirection": "desc",

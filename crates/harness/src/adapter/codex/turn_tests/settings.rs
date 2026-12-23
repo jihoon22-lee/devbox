@@ -174,3 +174,54 @@ fn the_tools_own_value_comes_back() {
     assert_eq!(turn_params(&drive)["model"], "gpt-d");
     assert_eq!(turn_params(&drive)["effort"], "medium");
 }
+
+/// `read-only` as an instruction has to say it in full.
+fn says_read_only(drive: &Drive) {
+    let params = turn_params(drive);
+    assert_eq!(rights_sent(drive).len(), 3, "{params}");
+    assert_eq!(params["approvalPolicy"], "on-request");
+    assert_eq!(params["sandboxPolicy"]["type"], "readOnly");
+}
+
+#[test]
+fn rights_that_codex_may_not_hold_are_sent_again() {
+    let narrow = chosen(None, None, Some("read-only"));
+    let full = chosen(None, None, Some("full"));
+
+    // Wider rights are still on their way.
+    let mut drive = opened_with("read-only", json!([]));
+    instruct(&mut drive, "i-1", full.clone());
+    instruct(&mut drive, "i-2", narrow.clone());
+    says_read_only(&drive);
+
+    // Their reply said nothing that can be read.
+    for result in [Value::Null, json!({"other": 1})] {
+        let mut drive = opened_with("read-only", json!([]));
+        instruct(&mut drive, "i-1", full.clone());
+        let id = drive.asked("turn/start")["id"].clone();
+        drive.line(&json!({"id": id, "result": result}));
+        instruct(&mut drive, "i-2", narrow.clone());
+        says_read_only(&drive);
+    }
+
+    // Lines are missing.
+    let mut drive = opened_with("read-only", json!([]));
+    drive.input(Input::Lost);
+    instruct(&mut drive, "i-1", narrow.clone());
+    says_read_only(&drive);
+
+    // The turn that carried other rights was still unanswered when they went missing.
+    let mut drive = opened_with("read-only", json!([]));
+    instruct(&mut drive, "i-1", full);
+    drive.input(Input::Lost);
+    drive.reply("turn/start", json!({"turn": {"id": "u-1"}}));
+    instruct(&mut drive, "i-2", narrow.clone());
+    says_read_only(&drive);
+
+    // What Codex says holds cannot be read.
+    let mut drive = opened_with("read-only", json!([]));
+    drive.line(&json!({"method": "thread/settings/updated",
+        "params": {"threadId": "t-1", "threadSettings": {"approvalPolicy": 1}}}));
+    instruct(&mut drive, "i-1", narrow);
+    says_read_only(&drive);
+}

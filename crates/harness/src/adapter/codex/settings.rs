@@ -48,7 +48,27 @@ impl Session {
             .or_else(|| model.and_then(|model| default_effort(models, model)))
     }
 
-    /// Puts into `params` the rights this instruction needs and Codex does not have now, and
+    /// Takes what pending turns were to change, so that their replies change nothing, and
+    /// returns their rights.
+    pub(super) fn disown_turns(&mut self) -> Vec<Rights> {
+        let mut asked = Vec::new();
+        for pending in self.0.pending.values_mut() {
+            if let Pending::Turn {
+                model,
+                effort,
+                rights,
+                ..
+            } = pending
+            {
+                *model = None;
+                *effort = None;
+                asked.extend(rights.take());
+            }
+        }
+        asked
+    }
+
+    /// Puts into `params` the rights this instruction needs and Codex may not have now, and
     /// returns them. `Err` when they cannot be asked for.
     pub(super) fn turn_rights(
         &self,
@@ -63,12 +83,18 @@ impl Session {
         };
         let chosen = settings.permission.as_deref();
         let wanted = rights(self.0.open.trust, chosen, user).ok_or(UNKNOWN)?;
-        if self
-            .0
-            .rights
-            .as_ref()
-            .is_some_and(|held| held.same(&wanted))
-        {
+        // A turn that is still on its way with rights may change what is held.
+        let changing = self.0.pending.values().any(|pending| {
+            matches!(
+                pending,
+                Pending::Turn {
+                    rights: Some(_),
+                    ..
+                }
+            )
+        });
+        let held = self.0.rights.as_ref().filter(|_| !changing);
+        if held.is_some_and(|held| held.same(&wanted)) {
             return Ok(None);
         }
         match &wanted.access {
@@ -121,23 +147,13 @@ impl Session {
             return;
         }
         let Some(notice) = wire::read::<wire::SettingsNotice>(params) else {
+            // Something holds that was not understood.
+            self.disown_turns();
+            self.0.rights = None;
             return;
         };
         let said = notice.thread_settings;
-        let mut asked = Vec::new();
-        for pending in self.0.pending.values_mut() {
-            if let Pending::Turn {
-                model,
-                effort,
-                rights,
-                ..
-            } = pending
-            {
-                *model = None;
-                *effort = None;
-                asked.extend(rights.take());
-            }
-        }
+        let mut asked = self.disown_turns();
         asked.extend(self.0.rights.take());
         self.0.rights = asked.into_iter().find(|rights| self.holds(rights, &said));
         self.0.effort = said

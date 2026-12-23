@@ -15,7 +15,6 @@ import subprocess
 import sys
 import threading
 import time
-import uuid
 
 VERSION = "0.180.0"
 MODELS = [{
@@ -77,6 +76,18 @@ class Server:
         for command in list(self.commands.values()):
             command.kill()
         os._exit(0)
+
+    def number(self):
+        """Counted in the home folder, so ids repeat from run to run and two servers never
+        give the same one."""
+        with open(os.path.join(self.home, "fake-counter"), "a+") as file:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            file.seek(0)
+            number = int(file.read() or 0) + 1
+            file.seek(0)
+            file.truncate()
+            file.write(str(number))
+        return number
 
     # Threads.
     def path(self, thread, suffix=".json"):
@@ -164,7 +175,7 @@ class Server:
             folders = [{"cwd": cwd, "skills": [], "errors": []} for cwd in params["cwds"]]
             return {"data": folders}, None
         if method == "thread/start":
-            thread = {"id": str(uuid.uuid4()), "turns": []}
+            thread = {"id": f"thread-{self.number()}", "turns": []}
             reply = self.open_thread(params, thread)
             started = {"method": "thread/started", "params": {"thread": self.described()}}
             return reply, lambda: self.send(started)
@@ -234,7 +245,7 @@ class Server:
     # Turns.
     def new_turn(self):
         self.hold(self.thread["id"])
-        turn = {"id": str(uuid.uuid4()), "status": "inProgress", "error": None, "items": []}
+        turn = {"id": f"turn-{self.number()}", "status": "inProgress", "error": None, "items": []}
         self.thread["turns"].append(turn)
         self.turn = dict(turn, stop=threading.Event(), record=turn)
         self.save()
@@ -292,7 +303,7 @@ class Server:
 
     def item(self, turn, item, done, keep=True):
         method = "item/completed" if done else "item/started"
-        now = int(time.time() * 1000)
+        now = self.number()
         self.note(method, item=item, turnId=turn["id"],
                   **{"completedAtMs" if done else "startedAtMs": now})
         if done and keep:
@@ -304,7 +315,7 @@ class Server:
 
     def said(self, turn, params):
         text = " ".join(part.get("text", "") for part in params["input"])
-        item = {"type": "userMessage", "id": str(uuid.uuid4()),
+        item = {"type": "userMessage", "id": f"item-{self.number()}",
                 "clientId": params.get("clientUserMessageId"),
                 "content": [{"type": "text", "text": text, "text_elements": []}]}
         self.item(turn, item, False)
@@ -312,13 +323,13 @@ class Server:
         return text
 
     def answer(self, turn, text):
-        item = {"type": "agentMessage", "id": str(uuid.uuid4()), "text": ""}
+        item = {"type": "agentMessage", "id": f"item-{self.number()}", "text": ""}
         self.item(turn, item, False)
         self.note("item/agentMessage/delta", turnId=turn["id"], itemId=item["id"], delta=text)
         self.item(turn, dict(item, text=text), True)
 
     def compaction(self, turn):
-        item = {"type": "contextCompaction", "id": str(uuid.uuid4())}
+        item = {"type": "contextCompaction", "id": f"item-{self.number()}"}
         self.item(turn, item, False)
         if turn["stop"].wait(0.05):
             return "interrupted"
@@ -353,7 +364,7 @@ class Server:
                         "options": [{"label": "Red", "description": "r"},
                                     {"label": "Blue", "description": "b"}]}
             result = self.ask(turn, "item/tool/requestUserInput",
-                              {"itemId": str(uuid.uuid4()), "questions": [question]})
+                              {"itemId": f"item-{self.number()}", "questions": [question]})
             if result is None:
                 return "interrupted"
             self.answer(turn, "answered: " + json.dumps(result["answers"]))
@@ -389,8 +400,8 @@ class Server:
         return "interrupted"
 
     def command(self, turn, command):
-        item = {"type": "commandExecution", "id": str(uuid.uuid4()), "command": command,
-                "cwd": os.getcwd(), "processId": str(len(turn["record"]["items"]) + 1000),
+        item = {"type": "commandExecution", "id": f"item-{self.number()}", "command": command,
+                "cwd": os.getcwd(), "processId": str(self.number()),
                 "status": "inProgress", "aggregatedOutput": None, "exitCode": None}
         self.item(turn, item, False)
         ended = self.approval(turn, "item/commandExecution/requestApproval", {
@@ -411,7 +422,7 @@ class Server:
 
     def patch(self, turn, name):
         path = os.path.join(os.getcwd(), os.path.basename(name))
-        item = {"type": "fileChange", "id": str(uuid.uuid4()), "status": "inProgress",
+        item = {"type": "fileChange", "id": f"item-{self.number()}", "status": "inProgress",
                 "changes": [{"path": path, "kind": {"type": "add"}, "diff": "fake\n"}]}
         self.item(turn, item, False)
         ended = self.approval(turn, "item/fileChange/requestApproval",

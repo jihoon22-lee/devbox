@@ -180,15 +180,26 @@ impl Session {
             return;
         }
         let mut ending = Vec::new();
-        for (key, item) in self.ended_commands() {
+        let open = self.ended_commands();
+        for (key, item) in &open {
+            // Item ids start over in every turn, so only the process id names one for sure.
+            let claimed = |process: &String| {
+                let mut others = open.iter().filter_map(|(_, item)| item.process.as_ref());
+                others.any(|other| other == process)
+            };
             let found = listing.seen.iter().find(|terminal| match &item.process {
                 Some(process) => *process == terminal.background.process,
-                None => key.ends_with(&format!("/{}", terminal.item)),
+                None => {
+                    key.ends_with(&format!("/{}", terminal.item))
+                        && !claimed(&terminal.background.process)
+                }
             });
+            let key = key.clone();
             match found {
                 Some(terminal) => {
                     let work = terminal.background.clone();
-                    if listing.interrupted.as_ref() == Some(&item.turn) {
+                    let stopped = listing.interrupted.as_ref() == Some(&item.turn);
+                    if stopped && item.process.is_some() {
                         ending.push((key, work));
                     } else if let Some(item) = self.0.items.get_mut(&key) {
                         item.background = Some(work);

@@ -377,6 +377,32 @@ fn what_an_interrupted_turn_started_is_ended_and_the_rest_is_work() {
 }
 
 #[test]
+fn a_command_without_a_process_is_never_ended_by_its_item_id() {
+    let mut drive = running();
+    drive.line(&command_item("u-1", "c1", "p1"));
+    drive.line(&completed("u-1", "completed"));
+    drive.reply(
+        "thread/backgroundTerminals/list",
+        listed(&[("c1", "p1", "one")]),
+    );
+    instruct(&mut drive, "i-2");
+    drive.line(&started("u-2"));
+    drive.line(&item(
+        "item/started",
+        "u-2",
+        json!({"type": "commandExecution", "id": "c1", "command": "two", "status": "inProgress"}),
+    ));
+    drive.line(&completed("u-2", "interrupted"));
+    drive.reply(
+        "thread/backgroundTerminals/list",
+        listed(&[("c1", "p1", "one")]),
+    );
+    let ended = drive.sent.iter();
+    let mut ended = ended.filter(|line| line["method"] == "thread/backgroundTerminals/terminate");
+    assert!(ended.next().is_none(), "{:?}", drive.sent);
+}
+
+#[test]
 fn without_the_list_of_work_every_command_is_closed() {
     let mut drive = running();
     drive.line(&command_item("u-1", "c", "p1"));

@@ -69,6 +69,19 @@ fn the_recorded_refusals_to_resume() {
         };
         replay(name, &play)
     };
+    // Never used, it is made anew; the trace ends before a reply, so it is driven by hand.
+    let fixture = crate::adapter::codex::replay::fixture("06-first-rollout-kill-00-resume.jsonl");
+    let line = fixture.lines().nth(5).expect("line 6");
+    let line: Value = serde_json::from_str(line).expect("JSON");
+    let message = line["msg"]["error"]["message"].as_str().expect("an error");
+    let drive = refused(false, message);
+    assert_eq!(drive.failure(), None);
+    assert!(
+        drive.asked("thread/start")["params"]
+            .get("threadId")
+            .is_none()
+    );
+
     let gone = with("06-first-rollout-kill-00-resume", true);
     assert_eq!(gone.at(6), [Event::OpenFailed(OpenFailure::Gone)]);
     let held = with("06-two-servers-B", true);
