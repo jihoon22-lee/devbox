@@ -967,6 +967,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "devbox-harness"
+version = "1.0.5"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "ts-rs",
+]
+
+[[package]]
 name = "devbox-lsp"
 version = "1.0.5"
 dependencies = [
