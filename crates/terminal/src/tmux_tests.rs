@@ -222,8 +222,14 @@ async fn a_program_called_tmux_does_not_fail_a_creation() {
     .await
     .expect("bounded wait")
     .expect("a creation running tmux");
-    let listed = owned.tmux.list().await.expect("list");
-    assert_eq!(listed[0].command, "tmux", "{listed:?}");
+    // Until the shell that tmux starts has run `exec`, the row names that shell.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while owned.tmux.list().await.expect("list")[0].command != "tmux" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the program's own name");
 }
 
 #[tokio::test]

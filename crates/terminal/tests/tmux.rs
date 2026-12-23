@@ -115,7 +115,13 @@ async fn creates_lists_captures_pastes_and_kills_only_owned_sessions() {
     assert_eq!(s.path, fixture.home.path().canonicalize().expect("cwd"));
     let history = String::from_utf8(t.capture_history("s1", 2000).await.expect("history"))
         .expect("UTF8 history");
-    assert!(history.contains("line-1\r\n"), "{history}");
+    // tmux 3.2 pads the rows it joins with blanks.
+    assert!(
+        history
+            .split("\r\n")
+            .any(|line| line.trim_end() == "line-1"),
+        "{history}"
+    );
     t.new_session("s10", fixture.home.path(), Some("bash --norc"), &[])
         .await
         .expect("sibling session");
