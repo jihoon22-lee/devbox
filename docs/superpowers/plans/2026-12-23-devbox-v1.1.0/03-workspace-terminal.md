@@ -61,7 +61,7 @@
 
 - 에이전트 작업의 [파일]·[변경]과 터미널의 [이 폴더 보기]에서 연다. `folders.open`은 작업 ID나 터미널 세션 ID를 받는다. 데몬이 그때의 실제 폴더를 찾아 그 폴더에 묶인 보기 ID를 돌려준다. 화면이 보낸 임의 경로는 받지 않는다. 셸이 다른 폴더로 옮겨도 열어 둔 보기는 그대로이고 [현재 폴더로 바꾸기]를 보인다. 데몬이 다시 시작되면 다시 연다.
 - `folders.tree`·`folders.find`·`folders.read`·`folders.changes`는 보기 ID만 받는 조회 메서드이고 앱 채널에서만 받는다. 쓰기 메서드도 쓰는 `SourceTarget`과 `FileTreeQuery`는 넓히지 않는다.
-- 파일은 `crates/documents/src/scope.rs`처럼 연 폴더에서부터 링크를 따라가지 않고 연다. 크기와 이진 파일 제한은 기존 미리보기를 따른다.
+- 파일은 `crates/documents/src/scope.rs`처럼 연 폴더에서부터 링크를 따라가지 않고 연다. 크기와 이진 파일 제한은 기존 미리보기를 따른다. Devbox의 데이터·상태·실행 파일과 unit(`knowledge.rs`의 `private`)은 홈에서 연 보기에서도 목록·내용·변경에 넣지 않는다.
 - **Git 조회.** `crates/git/src/run.rs`의 실행을 재사용하고 연 폴더 아래의 변경만 보인다. 지금의 변경 목록(`git diff --name-status`)은 쓰지 않는다. Git 2.53의 시험 저장소에서 이 명령은 `GIT_OPTIONAL_LOCKS=0`에서도 색인을 고쳐 쓰고 `post-index-change` hook과 하위 모듈의 필터를 실행했다.
   - 목록은 `git status --porcelain=v2 --ignore-submodules=dirty`로, 내용은 `PATCH_DIFF`에 같은 하위 모듈 옵션을 더해 읽는다. 둘 다 `core.hooksPath=/dev/null`과 `GIT_NO_LAZY_FETCH=1`로 실행한다. 받아 오지 않은 객체가 있으면 그 파일의 내용만 볼 수 없다고 알린다. `GIT_NO_LAZY_FETCH`를 모르는 옛 Git에서는 부분 복제 저장소의 변경을 열지 않는다.
   - clean 필터는 저장소 설정과 전역 설정(Git LFS 등) 어디에 있든 실행하지 않는다. 설정된 필터 이름을 모두 읽어 `clean`과 `process`는 비우고 `required`는 끈 값을 환경 변수 `GIT_CONFIG_KEY_n`·`GIT_CONFIG_VALUE_n`으로 덮는다. `-c`로는 이름에 `=`가 든 필터를 덮지 못했다. 필터를 쓰는 파일은 바뀌지 않았어도 바뀐 것으로 보일 수 있다고 알린다.
