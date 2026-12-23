@@ -137,41 +137,6 @@ fn test_stop(paths: &Paths) -> Option<devbox_notes::StopAt> {
     devbox_notes::StopAt::parse(&std::env::var("DEVBOX_TEST_NOTES_STOP").ok()?)
 }
 
-/// Daemon-owned files stay out of reach even when a project contains them: data,
-/// state, the installed binary and this instance's systemd user units (the names
-/// `setup::instance_units` and `render_units` publish). `config_dir` is not listed:
-/// it holds user-edited `config.toml`, and S3 Task 4 settings editing goes there.
-fn private(paths: &Paths) -> Vec<PathBuf> {
-    let channel = paths.instance.channel().config();
-    let (daemon, tmux, instance) = (
-        channel.daemon_unit,
-        channel.tmux_unit,
-        paths.instance.as_str(),
-    );
-    let units = paths.xdg_config_home.join("systemd/user");
-    let mut private = vec![
-        paths.data_dir.clone(),
-        paths.state_dir.clone(),
-        paths.bin_dir.clone(),
-    ];
-    private.extend(
-        [
-            format!("{daemon}@.socket"),
-            format!("{daemon}@.service"),
-            format!("{tmux}@.service"),
-            format!("{daemon}@{instance}.service.d"),
-            format!("{daemon}@{instance}.socket.d"),
-            format!("{tmux}@{instance}.service.d"),
-            format!("sockets.target.wants/{daemon}@{instance}.socket"),
-            format!("default.target.wants/{daemon}@{instance}.service"),
-            format!("default.target.wants/{tmux}@{instance}.service"),
-        ]
-        .into_iter()
-        .map(|name| units.join(name)),
-    );
-    private
-}
-
 /// `[pc] name`, else the host name, for `{{pc}}`.
 fn pc_name(configured: Option<String>) -> PcName {
     Arc::new(move || {
@@ -267,7 +232,7 @@ pub(super) fn build(
         hub.clone(),
     );
     documents_config.hooks.before_lease_insert = test_gate(paths);
-    documents_config.private = private(paths);
+    documents_config.private = paths.private_dirs();
     let documents = Arc::new(DocumentsService::new(documents_config));
     let mut search_config = SearchConfig::new(
         search,
@@ -276,7 +241,7 @@ pub(super) fn build(
         hub.clone(),
         project_roots(projects.clone()),
     );
-    search_config.private = private(paths);
+    search_config.private = paths.private_dirs();
     search_config.replay_marker = Some(paths.data_dir.join("search-reindex"));
     search_config.notes_enabled = notes_enabled;
     let search = Arc::new(SearchService::new(search_config)?);

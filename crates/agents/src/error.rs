@@ -9,6 +9,10 @@ domain_error! {
         // The request ID already made a task from other content. `title` is that task's now.
         RequestReused { title: String } = "agents.request_reused",
         SlugExhausted = "agents.slug_exhausted",
+        // The folder cannot be opened and entered. `path` is as it was given.
+        FolderInvalid { path: String } = "agents.folder_invalid",
+        // The folder is one Devbox keeps for itself.
+        FolderPrivate { path: String } = "agents.folder_private",
         NotFound { id: String } = "agents.not_found",
         ProjectNotFound { id: String } = "agents.project_not_found",
         ProfileNotFound { id: String } = "agents.profile_not_found",

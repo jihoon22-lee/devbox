@@ -65,6 +65,7 @@ impl AgentsService {
             },
             link: Some(p.project_id),
             project: Some((project, snapshot)),
+            folder: None,
             base: Some(base),
             branch: p.worktree.then_some(NewBranch { given, taken }),
             title,
@@ -96,6 +97,22 @@ impl AgentsService {
             .ok_or_else(|| AgentsError::ProjectNotFound {
                 id: project_id.into(),
             })?;
+        let (profile, tool) = self.admit_tool(profile_id, profile, tool, worktree, prompt)?;
+        if snapshot.project_id() != project_id || snapshot.canonical_path() != project.path {
+            return Err(AgentsError::UnsafeWorktree.into());
+        }
+        Ok((project, profile, tool))
+    }
+
+    /// The checks of `admit` that need no project, which every start makes.
+    pub(crate) fn admit_tool(
+        &self,
+        profile_id: &str,
+        profile: Option<ToolProfile>,
+        tool: Result<Option<ResolvedCommand>>,
+        worktree: bool,
+        prompt: &str,
+    ) -> Result<(ToolProfile, Option<ResolvedCommand>)> {
         let profile = profile.ok_or_else(|| AgentsError::ProfileNotFound {
             id: profile_id.into(),
         })?;
@@ -104,10 +121,17 @@ impl AgentsService {
         crate::antigravity_service::work_folder_check(&profile, worktree)?;
         crate::first_instruction::admit(&profile, prompt)?;
         crate::prompt_arg::admit(&profile, prompt)?;
-        if snapshot.project_id() != project_id || snapshot.canonical_path() != project.path {
-            return Err(AgentsError::UnsafeWorktree.into());
-        }
-        Ok((project, profile, tool))
+        Ok((profile, tool))
+    }
+
+    /// A link gives no rights (see `owner`), so it only has to name a project.
+    pub(crate) async fn linked_project(&self, id: &str) -> Result<()> {
+        self.projects
+            .get(id)
+            .await
+            .map_err(|e| Fail::Internal(format!("agent project: {e:?}")))?
+            .ok_or_else(|| AgentsError::ProjectNotFound { id: id.into() })?;
+        Ok(())
     }
 }
 

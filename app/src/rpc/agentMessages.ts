@@ -236,6 +236,14 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: `이 요청으로 이미 시작한 작업이 있습니다: ${field(d, "title")}`,
     action: "지금 내용으로 따로 시작하려면 [시작]을 다시 누르세요.",
   }),
+  "agents.folder_invalid": (d) => ({
+    title: `폴더를 열 수 없습니다: ${field(d, "path")}`,
+    action: "WSL 안에 있고 열 권한이 있는 폴더인지 확인해 주세요.",
+  }),
+  "agents.folder_private": (d) => ({
+    title: `Devbox가 쓰는 폴더에서는 시작할 수 없습니다: ${field(d, "path")}`,
+    action: "다른 폴더를 선택하세요.",
+  }),
   "agents.slug_exhausted": {
     title: "같은 이름의 에이전트 작업이 너무 많습니다.",
     action: "다른 제목을 입력하거나 브랜치 이름을 직접 입력해 주세요.",

@@ -114,7 +114,18 @@ async fn the_same_request_returns_the_same_task_after_a_restart_and_after_it_end
 async fn the_same_request_with_other_content_is_refused_with_the_first_title() {
     let f = Fixture::new().await;
     let request = start("req-1", worktree(&f.project));
-    f.svc.start(request.clone()).await.expect("start");
+    let first = f.svc.start(request.clone()).await.expect("start");
+    // The answer names the task as it is called now.
+    f.svc
+        .set_title(crate::SetAgentTitle {
+            id: first.id,
+            title: "renamed".into(),
+            expect: crate::TitleExpect {
+                title: "owned".into(),
+            },
+        })
+        .await
+        .expect("rename");
     let changed = [
         StartAgentTask {
             target: in_project(&f.project),
@@ -136,7 +147,7 @@ async fn the_same_request_with_other_content_is_refused_with_the_first_title() {
     for other in changed {
         let refused = f.svc.start(other).await;
         assert!(
-            matches!(&refused, Err(Fail::Domain(AgentsError::RequestReused { title })) if title == "owned"),
+            matches!(&refused, Err(Fail::Domain(AgentsError::RequestReused { title })) if title == "renamed"),
             "{refused:?}"
         );
     }
@@ -345,4 +356,45 @@ async fn titles_come_from_the_instruction() {
     assert_eq!(task.title, "use [REDACTED] to deploy");
     assert_eq!(task.branch.as_deref(), Some("agent/use-redacted-to-deploy"));
     f.drain().await;
+}
+
+/// Two services have a lock each, so both pass the look-up before their checks and only the one
+/// inside the write transaction can keep the request to one task.
+#[tokio::test]
+async fn one_request_to_two_services_leaves_one_task_and_one_folder() {
+    let f = Fixture::new().await;
+    let other = restarted(&f, vec![]);
+    let request = start("req-1", StartTarget::Managed { project_id: None });
+    let (a, b) = tokio::join!(f.svc.start(request.clone()), other.start(request));
+    assert_eq!(a.expect("first").id, b.expect("second").id);
+    f.drain().await;
+    other.shutdown().await;
+    assert_eq!(counts(&f).await.0, 1);
+    let folders = fs::read_dir(&f.svc.paths.work_dir).expect("task folders");
+    assert_eq!(folders.count(), 1);
+}
+
+/// No request can ask for this much: `start` refuses the instruction first. This calls past that
+/// limit to reach the refusal that comes after the folder was made.
+#[tokio::test]
+async fn a_task_too_large_to_store_takes_its_folder_away() {
+    let f = Fixture::new().await;
+    let large = crate::start_task::Start {
+        title: Some("large".into()),
+        prompt: "x".repeat(crate::limits::TASK_BYTES),
+        profile_id: "claude".into(),
+        request: ("req-1".into(), "hash".into()),
+    };
+    let refused = f.svc.start_in_folder(large, None, None).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(Fail::Domain(AgentsError::InputTooLarge { limit_bytes }))
+                if *limit_bytes as usize == crate::limits::TASK_BYTES
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(counts(&f).await.0, 0);
+    let folders = fs::read_dir(&f.svc.paths.work_dir).expect("the root stays");
+    assert_eq!(folders.count(), 0);
 }

@@ -63,6 +63,21 @@ pub(crate) fn requested(
     .optional()
 }
 
+/// Whether another task, closed ones too, was started in `folder` as a `directory` task. The
+/// `CASE` keeps one broken body from failing the question.
+pub(crate) fn directory_task_in(
+    tx: &Transaction<'_>,
+    id: &str,
+    folder: &str,
+) -> rusqlite::Result<bool> {
+    tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agents_tasks WHERE id!=?1 AND CASE WHEN json_valid(body)
+  THEN json_extract(body,'$.location')='directory' AND json_extract(body,'$.workdir')=?2 ELSE 0 END)",
+        [id, folder],
+        |row| row.get(0),
+    )
+}
+
 /// Kept in columns of their own, which `put` leaves alone.
 pub(crate) fn set_request(
     tx: &Transaction<'_>,

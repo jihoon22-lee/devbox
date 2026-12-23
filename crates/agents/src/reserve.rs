@@ -11,7 +11,11 @@ use crate::{
 };
 use devbox_projects::{Project, trust::SetupSnapshot};
 use devbox_protocol::{Fail, Internal};
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// A task that passed its start's checks.
 pub(crate) struct NewTask {
@@ -20,6 +24,9 @@ pub(crate) struct NewTask {
     pub location: TaskLocation,
     /// The project whose rules apply, only for a task in a project or a work folder of one.
     pub project: Option<(Project, SetupSnapshot)>,
+    /// The folder of a `managed` or `directory` task, its links resolved. `project` is `None`
+    /// exactly then.
+    pub folder: Option<PathBuf>,
     /// The `projectId` to store.
     pub link: Option<String>,
     pub base: Option<String>,
@@ -74,6 +81,7 @@ impl AgentsService {
             id,
             location,
             project,
+            folder,
             link,
             base,
             mut branch,
@@ -83,19 +91,22 @@ impl AgentsService {
             prompt,
             request,
         } = new;
-        let (project, snapshot) =
-            project.ok_or_else(|| Fail::Internal("a new task has no project folder".into()))?;
+        // Where the task works, unless it gets a work folder.
+        let directory = match (&folder, &project) {
+            (Some(folder), _) => folder.to_str().map(str::to_owned),
+            (None, project) => project.as_ref().map(|(project, _)| project.path.clone()),
+        }
+        .ok_or_else(|| Fail::Internal("a new task has no folder".into()))?;
         let now = now_ms();
         // Before the task is written: a start of the watcher tried again meanwhile must know it.
         self.note_created(&id);
         // pi starts the session devbox names, so the task has it before anything is launched.
         let session_id = (profile.hooks == crate::profile::Hooks::Pi)
             .then(|| uuid::Uuid::new_v4().hyphenated().to_string());
-        let repo = std::path::PathBuf::from(&project.path);
         let svc = self.clone();
         let hub = self.hub.clone();
         let handle = tokio::runtime::Handle::current();
-        let prep_project = project.clone();
+        let branched = project.as_ref().map(|(project, _)| project.clone());
         let committed_reservation = self.background.token();
         let committed = self
             .db
@@ -119,8 +130,8 @@ impl AgentsService {
                         }
                     }
                     let existing = store::list(tx, i64::MIN)?;
-                    let (branch, worktree) = match &mut branch {
-                        Some(NewBranch { given, taken }) => {
+                    let (branch, worktree) = match branch.as_mut().zip(branched.as_ref()) {
+                        Some((NewBranch { given, taken }, project)) => {
                             for task in &existing {
                                 if task.owner_project().ok() == Some(project.id.as_str())
                                     && let Some(branch) = &task.branch
@@ -130,7 +141,7 @@ impl AgentsService {
                                 }
                             }
                             let (slug, path) = match crate::plan::choose(
-                                &repo,
+                                Path::new(&project.path),
                                 &title,
                                 now as u64,
                                 given.as_deref(),
@@ -168,7 +179,7 @@ impl AgentsService {
                         base_branch: base,
                         branch,
                         worktree_path: worktree.clone(),
-                        workdir: worktree.unwrap_or(project.path),
+                        workdir: worktree.unwrap_or(directory),
                         session_id,
                         terminal_id: None,
                         tool_exited: false,
@@ -231,9 +242,9 @@ impl AgentsService {
                     let svc = svc.clone();
                     let _entered = handle.enter();
                     background.spawn(async move {
-                        if let Err(error) = svc
-                            .prepare(&task, &profile, tool.as_ref(), &prep_project, &snapshot)
-                            .await
+                        let project = project.as_ref().map(|(project, config)| (project, config));
+                        if let Err(error) =
+                            svc.prepare(&task, &profile, tool.as_ref(), project).await
                         {
                             tracing::error!(?error,agent=%task.id,"agent preparation failed");
                             let _ = svc.preparation_failed(&task.id, &error).await;

@@ -114,6 +114,7 @@ mod copy_error;
 mod create;
 mod events;
 mod first_instruction;
+mod folder;
 mod prepare;
 mod prompt_arg;
 mod ready;

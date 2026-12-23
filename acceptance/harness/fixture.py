@@ -146,6 +146,7 @@ def accept_paths():
     uid = os.getuid()
     return [HOME / '.config/devbox-accept', HOME / '.local/share/devbox-accept',
             HOME / '.local/share/devbox/accept', HOME / '.local/state/devbox/accept',
+            HOME / 'devbox-accept-work',
             Path(f'/run/user/{uid}/devbox-accept.sock'),
             *[UNIT / x for x in ['devbox-accept@.service', 'devbox-accept@.socket', 'devbox-accept-tmux@.service',
                                  'devbox-accept@accept.service.d', 'devbox-accept@accept.socket.d', 'devbox-accept-tmux@accept.service.d',

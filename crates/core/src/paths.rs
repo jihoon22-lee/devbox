@@ -1,6 +1,6 @@
 use crate::CoreError;
 use devbox_protocol::channel::AppChannel;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instance(String);
@@ -66,6 +66,8 @@ pub struct Paths {
     pub db_path: PathBuf,
     pub index_db_path: PathBuf,
     pub backups_dir: PathBuf,
+    /// Where the folders of `managed` tasks go. Made with the first one, not by `ensure_dirs`.
+    pub work_dir: PathBuf,
 }
 
 impl Paths {
@@ -84,7 +86,13 @@ impl Paths {
         let config_dir = xdg_config_home.join(channel.storage_name);
         let runtime = absolute_env_path(env, "XDG_RUNTIME_DIR")
             .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", env.uid())));
+        // By instance name: `AppChannel` takes a test instance for prod.
+        let work_dir = home.join(match instance.as_str() {
+            "prod" => "devbox-work".to_owned(),
+            name => format!("devbox-{name}-work"),
+        });
         Ok(Self {
+            work_dir,
             socket: runtime.join(format!("devbox-{}.sock", instance.as_str())),
             instance_config_dir: config_dir.join(instance.as_str()),
             bin_dir: data_home.join(channel.storage_name).join("bin"),
@@ -112,6 +120,50 @@ impl Paths {
             std::fs::create_dir_all(d).map_err(crate::io_err(format!("create {}", d.display())))?;
         }
         Ok(())
+    }
+
+    /// What Devbox keeps for itself and no user folder or document may be in: the data and state
+    /// folders, the installed binary and this instance's systemd user units (the names
+    /// `setup::instance_units` and `render_units` publish). `config_dir` is not listed: it holds
+    /// the user-edited `config.toml`.
+    pub fn private_dirs(&self) -> Vec<PathBuf> {
+        let channel = self.instance.channel().config();
+        let (daemon, tmux, instance) = (
+            channel.daemon_unit,
+            channel.tmux_unit,
+            self.instance.as_str(),
+        );
+        let units = self.xdg_config_home.join("systemd/user");
+        let mut private = vec![
+            self.data_dir.clone(),
+            self.state_dir.clone(),
+            self.bin_dir.clone(),
+        ];
+        private.extend(
+            [
+                format!("{daemon}@.socket"),
+                format!("{daemon}@.service"),
+                format!("{tmux}@.service"),
+                format!("{daemon}@{instance}.service.d"),
+                format!("{daemon}@{instance}.socket.d"),
+                format!("{tmux}@{instance}.service.d"),
+                format!("sockets.target.wants/{daemon}@{instance}.socket"),
+                format!("default.target.wants/{daemon}@{instance}.service"),
+                format!("default.target.wants/{tmux}@{instance}.service"),
+            ]
+            .into_iter()
+            .map(|name| units.join(name)),
+        );
+        private
+    }
+
+    /// Whether `resolved`, a path without symbolic links, is in a private folder, whether that one
+    /// is taken as written or with its own links resolved.
+    pub fn is_private(&self, resolved: &Path) -> bool {
+        self.private_dirs().iter().any(|dir| {
+            resolved.starts_with(dir)
+                || std::fs::canonicalize(dir).is_ok_and(|dir| resolved.starts_with(dir))
+        })
     }
 }
 fn absolute_env_path(env: &dyn Env, key: &str) -> Option<PathBuf> {
@@ -339,6 +391,48 @@ mod tests {
             assert!(!path.exists(), "{}", path.display());
         }
         assert!(!p.config_dir.join("prod").exists());
+    }
+
+    #[test]
+    fn the_work_folder_root_follows_the_instance() {
+        let temp = tempfile::tempdir().expect("create fixture directory");
+        let home = temp.path().to_str().expect("fixture path is UTF-8");
+        for (instance, name) in [
+            ("prod", "devbox-work"),
+            ("accept", "devbox-accept-work"),
+            ("dev", "devbox-dev-work"),
+            ("test-abc", "devbox-test-abc-work"),
+        ] {
+            let p = Paths::resolve(
+                Instance::parse(instance).expect("parse fixture instance"),
+                &env(&[("HOME", home), ("XDG_RUNTIME_DIR", home)]),
+            )
+            .expect("resolve fixture paths");
+            assert_eq!(p.work_dir, temp.path().join(name));
+            p.ensure_dirs().expect("create fixture directories");
+            assert!(!p.work_dir.exists(), "{instance}");
+        }
+    }
+
+    #[test]
+    fn a_folder_in_a_private_one_is_private_by_name_or_through_a_link() {
+        let temp = tempfile::tempdir().expect("create fixture directory");
+        let home = temp.path().canonicalize().expect("fixture path");
+        let elsewhere = home.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).expect("fixture directory");
+        std::fs::create_dir_all(home.join(".local/share")).expect("fixture directory");
+        std::os::unix::fs::symlink(&elsewhere, home.join(".local/share/devbox"))
+            .expect("fixture link");
+        let p = Paths::resolve(
+            Instance::parse("test-private").expect("parse fixture instance"),
+            &env(&[("HOME", home.to_str().expect("fixture path is UTF-8"))]),
+        )
+        .expect("resolve fixture paths");
+        std::fs::create_dir_all(&p.data_dir).expect("fixture directory");
+        assert!(p.is_private(&elsewhere.join("test-private/agents")));
+        assert!(p.is_private(&p.state_dir.join("logs")));
+        assert!(!p.is_private(&home));
+        assert!(!p.is_private(&elsewhere.join("test-private-other")));
     }
 
     #[test]

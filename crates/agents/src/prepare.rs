@@ -6,6 +6,7 @@ use crate::{
     service::{AgentsService, Result, apply_event, changed, now_ms},
     state::AgentEvent,
 };
+use devbox_projects::{Project, trust::SetupSnapshot};
 use devbox_protocol::Fail;
 use std::{fs::OpenOptions, io::Write, path::Path};
 pub(crate) fn private_dir(path: &Path) -> std::io::Result<()> {
@@ -153,8 +154,8 @@ impl AgentsService {
         task: &AgentTask,
         profile: &ToolProfile,
         tool: Option<&ResolvedCommand>,
-        project: &devbox_projects::Project,
-        config: &devbox_projects::trust::SetupSnapshot,
+        // `None` for a task outside a project: nothing is copied and no setup command runs.
+        project: Option<(&Project, &SetupSnapshot)>,
     ) -> PreparationResult {
         // Capture correlation before asynchronous preparation or terminal creation.
         let launch_id = self
@@ -162,7 +163,7 @@ impl AgentsService {
             .await?
             .launch_id
             .ok_or_else(|| internal("agent launch", "missing launch identity"))?;
-        self.prepare_owned(task, profile, tool, project, config, &launch_id)
+        self.prepare_owned(task, profile, tool, project, &launch_id)
             .await
             .map_err(|failure| match failure {
                 PreparationFailure::Failed { error, .. } => PreparationFailure::Failed {
@@ -177,12 +178,13 @@ impl AgentsService {
         task: &AgentTask,
         profile: &ToolProfile,
         tool: Option<&ResolvedCommand>,
-        project: &devbox_projects::Project,
-        config: &devbox_projects::trust::SetupSnapshot,
+        project: Option<(&Project, &SetupSnapshot)>,
         launch_id: &str,
     ) -> PreparationResult {
-        let repo = Path::new(&project.path);
-        if let (Some(path), Some(branch)) = (&task.worktree_path, &task.branch) {
+        if let (Some((project, config)), Some(path), Some(branch)) =
+            (project, &task.worktree_path, &task.branch)
+        {
+            let repo = Path::new(&project.path);
             let base_branch = task.base().map_err(Fail::Domain)?;
             if let Err(error) =
                 devbox_git::mutate::worktree_add(repo, Path::new(path), branch, base_branch).await
@@ -236,7 +238,7 @@ impl AgentsService {
             phase_file: phase.to_string_lossy().into_owned(),
             port: task.port,
             workdir: task.workdir.clone(),
-            setup: config.setup().to_vec(),
+            setup: project.map_or_else(Vec::new, |(_, config)| config.setup().to_vec()),
             tool_command: profile.command.clone(),
             tool_dir: tool.and_then(ResolvedCommand::dir).map(Into::into),
             hooks: profile.hooks,

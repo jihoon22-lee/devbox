@@ -48,7 +48,8 @@ pub fn validate_title(title: &str) -> Result<()> {
     }
     Ok(())
 }
-async fn canonical_cwd(path: PathBuf) -> Result<String> {
+/// The check `terminal.create` makes of a folder, answering it with its links resolved.
+pub async fn canonical_cwd(path: PathBuf) -> Result<String> {
     let original = path.to_string_lossy().into_owned();
     directory::answered_in_time(original.clone(), checked_cwd(path, original)).await
 }
