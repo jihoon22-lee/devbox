@@ -33,7 +33,7 @@ export function MethodPicker({
         value={filter}
         onChange={(event) => onFilter(event.target.value)}
       />
-      <div role="listbox" aria-label="메서드" className={s.tree}>
+      <div role="listbox" aria-label="메서드" className={s.tree} data-inline>
         {visible.map((m) => (
           <div
             key={m.fullName}

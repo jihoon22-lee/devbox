@@ -74,6 +74,27 @@ test("a nested popup does not send a selection to a different origin or a differ
   expect(JSON.stringify(useToasts.getState().items)).not.toContain(input.text);
 });
 
+test("a popout request passes a permanent list but not a completion list", () => {
+  const run = vi.fn();
+  const remove = useCommands.getState().register({ id: "go./tools", label: "도구 열기", run });
+  const stop = receiveMainNavigation(vi.fn(), vi.fn());
+  const list = document.body.appendChild(document.createElement("div"));
+  list.setAttribute("role", "listbox");
+  const request = () =>
+    window.dispatchEvent(new CustomEvent("devbox://open-main", { detail: "go./tools", cancelable: true }));
+  try {
+    request();
+    expect(run).not.toHaveBeenCalled();
+    list.setAttribute("data-inline", "true");
+    request();
+    expect(run).toHaveBeenCalledOnce();
+  } finally {
+    stop();
+    remove();
+    list.remove();
+  }
+});
+
 test("an edited inline form is protected and stale, closing or disposed confirmations cannot run", () => {
   const main = document.body.appendChild(document.createElement("main"));
   const input = main.appendChild(document.createElement("textarea"));

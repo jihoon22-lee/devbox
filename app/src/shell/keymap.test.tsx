@@ -1,4 +1,6 @@
 import { fireEvent, render } from "@testing-library/react";
+import { McpCatalog } from "../features/tools/api/mcp/McpCatalog";
+import type { McpState } from "../features/tools/api/mcp/session";
 import { allowedWhileFocused, type Binding, matches, useKeymap } from "./keymap";
 
 const binding: Binding = {
@@ -73,4 +75,37 @@ test("capture owns allowed terminal chords even if the terminal stops propagatio
   fireEvent.keyDown(input, { code: "KeyP", ctrlKey: true });
   expect(run).toHaveBeenCalledOnce();
   expect(terminal).toHaveBeenCalledOnce();
+});
+const section: Binding = {
+  id: "go./agents",
+  code: "Digit1",
+  ctrl: true,
+  scope: "global",
+  label: "에이전트",
+  run: vi.fn(),
+};
+function pressSection(children: React.ReactNode) {
+  const run = vi.fn();
+  function Test() {
+    useKeymap([{ ...section, run }]);
+    return children;
+  }
+  const view = render(<Test />);
+  fireEvent.keyDown(window, { code: "Digit1", ctrlKey: true });
+  view.unmount();
+  return run;
+}
+test("the permanent MCP item list does not stop app shortcuts", () => {
+  const state = { tools: [], resources: [], prompts: [], next: {}, results: [] } as unknown as McpState;
+  expect(pressSection(<McpCatalog state={state} send={vi.fn()} />)).toHaveBeenCalledOnce();
+});
+test.each([
+  ["open select", <div key="select" role="listbox" data-state="open" />],
+  // CodeMirror's completion list carries no data-state.
+  ["editor completion", <ul key="completion" role="listbox" />],
+  ["menu", <div key="menu" role="menu" />],
+  ["dialog", <div key="dialog" role="dialog" />],
+  ["alert dialog", <div key="alert" role="alertdialog" />],
+])("app shortcuts stay with an open %s", (_, popup) => {
+  expect(pressSection(popup)).not.toHaveBeenCalled();
 });

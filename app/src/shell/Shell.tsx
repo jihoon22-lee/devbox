@@ -47,7 +47,7 @@ import { registerBottomTab } from "./BottomPanel";
 import { CommandPalette, type PaletteTrace } from "./CommandPalette";
 import { useCommands } from "./commands";
 import { Frame } from "./Frame";
-import { type Binding, useKeymap } from "./keymap";
+import { type Binding, OPEN_POPUP, useKeymap } from "./keymap";
 import { bindProjectPanels, useLayout } from "./layout";
 import { consumeNativeIntents, useNativeRuntime } from "./nativeRuntime";
 import { forwardSelections, type MainNavigationPrompt, openMain, receiveMainNavigation } from "./openMain";
@@ -224,11 +224,7 @@ export function Shell() {
   useEffect(() => {
     const cleanupPreferences = restorePreferences();
     const onMouse = (event: MouseEvent) => {
-      if (
-        event.defaultPrevented ||
-        document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')
-      )
-        return;
+      if (event.defaultPrevented || document.querySelector(OPEN_POPUP)) return;
       if (event.button !== 3 && event.button !== 4) return;
       event.preventDefault();
       if (event.button === 3) router.history.back();

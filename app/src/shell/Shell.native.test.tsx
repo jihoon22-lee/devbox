@@ -238,6 +238,18 @@ test("a persistent gRPC method list permits the popout palette without changing 
   expect(location.pathname).toBe("/tools");
 });
 
+test("section shortcuts and mouse back work beside the permanent gRPC method list", async () => {
+  window.history.replaceState({}, "", "/tools?view=api&tool=grpc");
+  await setup();
+  await screen.findByRole("listbox", { name: "메서드" });
+  const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+  fireEvent.mouseUp(window, { button: 3 });
+  expect(back).toHaveBeenCalledOnce();
+  back.mockRestore();
+  fireEvent.keyDown(window, { code: "Digit1", ctrlKey: true });
+  await waitFor(() => expect(location.pathname).toBe("/agents"));
+});
+
 test("a settings draft stays in place on cancelling a popout request and no shortcut is applied", async () => {
   window.history.replaceState({}, "", "/settings?tab=shortcuts");
   const listeners = trackListeners();

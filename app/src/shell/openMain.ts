@@ -10,6 +10,7 @@ import {
 } from "../features/tools/transforms/handoff";
 import { useToasts } from "../ui/Toast";
 import { useCommands } from "./commands";
+import { OPEN_POPUP } from "./keymap";
 import { SECTIONS } from "./sections";
 
 const eventName = "devbox://open-main";
@@ -120,13 +121,7 @@ export function receiveMainNavigation(
     Array.from(document.querySelectorAll("main input, main textarea, main select")).some((field) => edited.has(field));
   const receive = (value: unknown) => {
     if (disposed || pending || useDocuments.getState().windowClosing) return;
-    // gRPC and MCP also have permanent listboxes. Only popup lists block another dialog.
-    if (
-      document.querySelector(
-        '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"][data-state="open"]',
-      )
-    )
-      return;
+    if (document.querySelector(OPEN_POPUP)) return;
     const action = navigation(value, showAgent);
     if (!action) return;
     if (action.kind === "overlay" || !mayReplaceInput()) {
