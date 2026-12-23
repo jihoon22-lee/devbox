@@ -61,7 +61,7 @@ fn host(args: &HostArgs) -> Result<(), String> {
     if start.protocol != PROTOCOL {
         return Err("the start file is for another protocol".into());
     }
-    let listener = doing("cannot listen", listen_at(&start.socket))?;
+    let listener = doing("cannot listen", listen_at(&start.socket, own_uid()))?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build();
@@ -71,15 +71,15 @@ fn host(args: &HostArgs) -> Result<(), String> {
     result
 }
 
-/// The socket in a folder only this user can enter.
-fn listen_at(socket: &Path) -> io::Result<UnixListener> {
+/// The socket in a folder only the user `uid` can enter.
+fn listen_at(socket: &Path, uid: u32) -> io::Result<UnixListener> {
     let folder = socket.parent().ok_or(ErrorKind::InvalidInput)?;
     match DirBuilder::new().mode(0o700).create(folder) {
         Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error),
         _ => {}
     }
     let found = fs::symlink_metadata(folder)?;
-    if !found.is_dir() || found.uid() != own_uid() {
+    if !found.is_dir() || found.uid() != uid {
         return Err(ErrorKind::PermissionDenied.into());
     }
     fs::set_permissions(folder, Permissions::from_mode(0o700))?;
@@ -166,5 +166,33 @@ impl Owner {
         while started_at(self.pid).is_some_and(|started| started == self.started) {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_real_folder_of_this_user_takes_the_socket() {
+        let root = tempfile::tempdir().expect("folder");
+        let real = root.path().join("real");
+        fs::create_dir(&real).expect("folder");
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).expect("link");
+        let refused = |socket: PathBuf, uid| {
+            let result = listen_at(&socket, uid);
+            assert_eq!(
+                result.map(|_| ()).map_err(|error| error.kind()),
+                Err(ErrorKind::PermissionDenied),
+                "{}",
+                socket.display()
+            );
+            assert!(!socket.exists());
+        };
+        refused(link.join("a.sock"), own_uid());
+        // The folder is this user's: to another one it is foreign.
+        refused(real.join("a.sock"), own_uid() + 1);
+        listen_at(&real.join("a.sock"), own_uid()).expect("own folder");
     }
 }

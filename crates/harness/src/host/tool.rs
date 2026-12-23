@@ -4,6 +4,7 @@ use crate::host::start::StartFile;
 use crate::wire::{MAX_BODY, Stream};
 use rustix::process::{Pid, Signal, kill_process_group};
 use std::io;
+use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -93,7 +94,8 @@ pub struct Proc {
     /// Ends when both pipes are closed, or after [`Proc::cut`].
     pub output: Output,
     pub output_closed: bool,
-    pub status: Option<ExitStatus>,
+    /// Set once the process has ended; `None` inside when the system could not say how.
+    pub exit: Option<Option<ExitStatus>>,
     /// When to stop waiting for pipes that something else still holds.
     pub cut_at: Option<Instant>,
     cut: watch::Sender<bool>,
@@ -118,7 +120,7 @@ impl Proc {
             group,
             output,
             output_closed: false,
-            status: None,
+            exit: None,
             cut_at: None,
             cut,
         })
@@ -142,7 +144,7 @@ impl Proc {
 }
 
 async fn read_lines(
-    mut source: impl AsyncRead + Unpin,
+    mut source: impl AsyncRead + AsFd + Unpin,
     stream: Stream,
     pieces: mpsc::Sender<(Stream, Vec<Piece>)>,
     mut is_cut: watch::Receiver<bool>,
@@ -151,8 +153,10 @@ async fn read_lines(
     let mut chunk = vec![0; CHUNK];
     loop {
         let read = tokio::select! {
-            read = source.read(&mut chunk) => read,
+            // The cut first: a pipe that always has more must not put it off.
+            biased;
             _ = is_cut.wait_for(|cut| *cut) => break,
+            read = source.read(&mut chunk) => read,
         };
         let Ok(read @ 1..) = read else {
             break;
@@ -163,6 +167,22 @@ async fn read_lines(
             if pieces.send((stream, cut)).await.is_err() {
                 break;
             }
+        }
+    }
+    // What the pipe holds at the cut can be the last words of the process that ended.
+    let mut left = match *is_cut.borrow() {
+        true => rustix::io::ioctl_fionread(&source).map_or(0, |bytes| bytes as usize),
+        false => 0,
+    };
+    while left > 0 {
+        let part = left.min(CHUNK);
+        let Ok(read @ 1..) = source.read(&mut chunk[..part]).await else {
+            break;
+        };
+        left -= read;
+        let cut = lines.feed(&chunk[..read]);
+        if !cut.is_empty() && pieces.send((stream, cut)).await.is_err() {
+            break;
         }
     }
     if let Some(last) = lines.finish() {
@@ -203,6 +223,16 @@ pub async fn write_jobs(
             break;
         }
     }
+}
+
+/// What to say when a process cannot be started. Never the command line.
+pub fn start_failure(start: &StartFile, error: &io::Error) -> Vec<u8> {
+    // Looking up `.` in it asks what starting a process there asks.
+    let said = match std::fs::metadata(start.folder.join(".")) {
+        Err(_) => format!("작업 폴더를 열 수 없습니다: {}", start.folder.display()),
+        Ok(_) => format!("프로그램을 시작하지 못했습니다: {}", error.kind()),
+    };
+    said.into_bytes()
 }
 
 /// Found on the inherited `PATH`: the tool's own `PATH` must not decide which shell runs it.

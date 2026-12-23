@@ -141,6 +141,11 @@ enum Event {
     Cut,
 }
 
+fn now_ms() -> i64 {
+    let at = SystemTime::now().duration_since(UNIX_EPOCH);
+    at.map_or(0, |since| since.as_millis() as i64)
+}
+
 /// Runs until the daemon has confirmed the end, or until told to stop.
 pub async fn serve(
     start: &StartFile,
@@ -170,8 +175,11 @@ pub async fn serve(
             }
             return;
         }
-        if host.conn.is_none() {
-            host.buffer.evict();
+        match &host.conn {
+            None => host.buffer.evict(u64::MAX),
+            // Its confirmations wait behind the writes: what it was given holds nothing up.
+            Some(conn) if host.writes.full() => host.buffer.evict(conn.sent),
+            Some(_) => {}
         }
         host.writes.pump();
         match host.next_event(&mut greetings, &mut stop).await {
@@ -196,9 +204,9 @@ impl Host<'_> {
         // While somebody is there to confirm, a full buffer leaves the output in the pipes.
         let paused = self.conn.is_some() && self.buffer.full();
         if let Some(proc) = &mut self.proc {
-            if paused || proc.status.is_none() {
-                proc.cut_at = None;
-            } else if !proc.is_cut() {
+            // Counted from the end of the process, whether or not the daemon keeps up: a leftover
+            // that floods would otherwise start the time again with every confirmation.
+            if proc.exit.is_some() && !proc.is_cut() {
                 proc.cut_at.get_or_insert_with(|| Instant::now() + DRAIN);
             }
         }
@@ -212,7 +220,7 @@ impl Host<'_> {
         let done = self.writes.writer.as_mut().map(|writer| &mut writer.done);
         let (child, output, cut_at) = match &mut self.proc {
             Some(proc) => (
-                proc.status.is_none().then_some(&mut proc.child),
+                proc.exit.is_none().then_some(&mut proc.child),
                 (!paused && !proc.output_closed).then_some(&mut proc.output),
                 proc.cut_at,
             ),
@@ -223,14 +231,13 @@ impl Host<'_> {
             Some(stop) = stop.recv() => Event::Stop(stop),
             Some(greeting) = greetings.recv() => Event::Greeting(greeting),
             result = async {
-                match done {
-                    Some(done) => done.recv().await,
-                    None => pending().await,
+                if let Some(done) = done
+                    && let Some(result) = done.recv().await
+                {
+                    return result;
                 }
-            } => match result {
-                Some(result) => Event::Written(result),
-                None => pending().await,
-            },
+                pending().await
+            } => Event::Written(result),
             message = async {
                 match incoming {
                     Some(incoming) if taking => incoming.recv().await,
@@ -291,7 +298,7 @@ impl Host<'_> {
             }
             Event::Exited(status) => {
                 if let Some(proc) = &mut self.proc {
-                    proc.status = Some(status.unwrap_or_default());
+                    proc.exit = Some(status);
                 }
                 self.finish_process();
             }
@@ -311,9 +318,7 @@ impl Host<'_> {
     }
 
     fn push(&mut self, entry: Entry, body: Vec<u8>) -> u64 {
-        let at = SystemTime::now().duration_since(UNIX_EPOCH);
-        let at_ms = at.map_or(0, |since| since.as_millis() as i64);
-        self.buffer.push(at_ms, entry, body)
+        self.buffer.push(now_ms(), entry, body)
     }
 
     fn say(&mut self, stream: Stream, pieces: Vec<Piece>) {
@@ -340,7 +345,8 @@ impl Host<'_> {
         }
         match tool::prepare(self.start) {
             Ok(proc) => self.proc = Some(proc),
-            Err(_) => {
+            Err(error) => {
+                self.push(Entry::Prep, tool::start_failure(self.start, &error));
                 let failed = Entry::PrepEnd {
                     code: None,
                     signal: None,
@@ -352,8 +358,12 @@ impl Host<'_> {
     }
 
     fn begin_tool(&mut self) {
-        let Ok((proc, stdin)) = tool::tool(self.start) else {
-            return self.finish(None, None);
+        let (proc, stdin) = match tool::tool(self.start) {
+            Ok(started) => started,
+            Err(error) => {
+                self.push(Entry::Err, tool::start_failure(self.start, &error));
+                return self.finish(None, None);
+            }
         };
         self.phase = Phase::Running;
         self.push(
@@ -376,12 +386,14 @@ impl Host<'_> {
 
     /// Moves on once a process has ended and its pipes are read.
     fn finish_process(&mut self) {
-        let over = |proc: &mut Proc| proc.status.is_some() && proc.output_closed;
+        let over = |proc: &mut Proc| proc.exit.is_some() && proc.output_closed;
         let Some(proc) = self.proc.take_if(|proc| over(proc)) else {
             return;
         };
-        let status = proc.status.unwrap_or_default();
-        let (code, signal) = (status.code(), status.signal());
+        // Neither when the system could not say: that is no success.
+        let status = proc.exit.flatten();
+        let code = status.and_then(|status| status.code());
+        let signal = status.and_then(|status| status.signal());
         if self.phase == Phase::Running {
             return self.finish(code, signal);
         }
@@ -435,7 +447,7 @@ impl Host<'_> {
         if greeting.after + 1 < first_seq {
             let lost = FromHost::Entry {
                 seq: first_seq - 1,
-                at_ms: 0,
+                at_ms: now_ms(),
                 entry: Entry::Lost {
                     from: greeting.after + 1,
                     to: first_seq - 1,

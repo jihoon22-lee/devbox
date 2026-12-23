@@ -81,7 +81,8 @@ pub enum Entry {
         code: Option<i32>,
         signal: Option<i32>,
     },
-    /// The tool is running. `Out` and `Err` only come after this.
+    /// The tool is running. Its output only comes after this; an `Err` without it says why the tool
+    /// could not be started.
     Started {
         pid: u32,
     },

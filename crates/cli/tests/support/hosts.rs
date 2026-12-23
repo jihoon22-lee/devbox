@@ -1,15 +1,18 @@
 //! Tool hosts in tests: how one is started, and how nothing of a test instance stays behind.
 
 use super::TestDaemon;
-use devbox_harness::client::{Hello, HostClient, HostTarget};
+use devbox_harness::client::{Hello, HostClient, HostTarget, Received};
 use devbox_harness::host::start::{self, StartFile};
-use devbox_harness::wire::PROTOCOL;
+use devbox_harness::wire::{Entry, FromHost, PROTOCOL, ToHost, read_frame, write_frame};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
+use tokio::io::AsyncWriteExt;
+use tokio::net::UnixStream;
+use tokio::time::{sleep, timeout};
 
 /// Far above what anything here takes, so that a loaded machine does not fail a test.
 pub const PATIENCE: Duration = Duration::from_secs(60);
@@ -184,4 +187,96 @@ impl Host {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
+}
+
+pub async fn next(client: &mut HostClient) -> Received {
+    let got = timeout(PATIENCE, client.next()).await;
+    got.expect("no entry in time")
+        .expect("the connection ended")
+}
+
+pub async fn until(client: &mut HostClient, last: impl Fn(&Received) -> bool) -> Vec<Received> {
+    let mut seen = Vec::new();
+    loop {
+        let entry = next(client).await;
+        let done = last(&entry);
+        seen.push(entry);
+        if done {
+            return seen;
+        }
+    }
+}
+
+pub async fn until_end(client: &mut HostClient) -> Vec<Received> {
+    until(client, |got| matches!(got.entry, Entry::End { .. })).await
+}
+
+pub async fn closes(client: &mut HostClient) {
+    timeout(PATIENCE, async { while client.next().await.is_some() {} })
+        .await
+        .expect("the connection stays open");
+}
+
+pub fn text(got: &Received) -> String {
+    String::from_utf8_lossy(&got.body).into_owned()
+}
+
+pub fn lines(seen: &[Received], entry: Entry) -> Vec<String> {
+    seen.iter()
+        .filter(|got| got.entry == entry)
+        .map(text)
+        .collect()
+}
+
+pub fn send(client: &HostClient, message: ToHost, body: Vec<u8>) {
+    client.send(message, body).expect("send");
+}
+
+pub fn write(client: &HostClient, id: u64, body: &[u8]) {
+    send(client, ToHost::Write { id }, body.to_vec());
+}
+
+pub fn touch(path: std::path::PathBuf) {
+    std::fs::write(path, "").expect("marker");
+}
+
+pub async fn appears(path: std::path::PathBuf) {
+    timeout(PATIENCE, async {
+        while !path.exists() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("marker in time");
+}
+
+/// A connection by hand, after the host's `Hello`.
+pub async fn raw(host: &Host) -> (UnixStream, u64) {
+    let mut stream = UnixStream::connect(host.socket()).await.expect("connect");
+    let hello = ToHost::Hello {
+        protocol: PROTOCOL,
+        task: host.target.task.clone(),
+        generation: 1,
+        after: 0,
+    };
+    write_frame(&mut stream, &hello, &[]).await.expect("hello");
+    let reply = timeout(PATIENCE, read_frame::<FromHost>(&mut stream)).await;
+    let reply = reply
+        .expect("reply in time")
+        .expect("reply")
+        .expect("reply");
+    let FromHost::Hello { last_write, .. } = reply.0 else {
+        panic!("{:?}", reply.0);
+    };
+    (stream, last_write)
+}
+
+/// Stops sending and waits until the host has read everything and closed.
+pub async fn finish(mut stream: UnixStream) {
+    stream.shutdown().await.expect("shutdown");
+    timeout(PATIENCE, async {
+        while matches!(read_frame::<FromHost>(&mut stream).await, Ok(Some(_))) {}
+    })
+    .await
+    .expect("the host closes");
 }

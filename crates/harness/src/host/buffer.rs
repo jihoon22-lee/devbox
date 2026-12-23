@@ -71,9 +71,10 @@ impl Buffer {
         self.used >= MAX_BODIES
     }
 
-    /// Drops the oldest lines until the rest fits. Each entry is gone over once.
-    pub fn evict(&mut self) {
-        while self.used > MAX_BODIES {
+    /// Drops the oldest lines numbered up to `up_to` until the buffer has room again. Each entry is
+    /// gone over once.
+    pub fn evict(&mut self, up_to: u64) {
+        while self.full() && self.rest.front().is_some_and(|item| item.seq <= up_to) {
             let Some(mut item) = self.rest.pop_front() else {
                 break;
             };

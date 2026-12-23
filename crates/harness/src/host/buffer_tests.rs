@@ -18,7 +18,7 @@ fn a_flood_of_empty_lines_is_bounded() {
     let mut buffer = Buffer::default();
     for _ in 0..1_000_000 {
         buffer.push(0, Entry::Out, Vec::new());
-        buffer.evict();
+        buffer.evict(u64::MAX);
     }
     assert!(buffer.len() <= 262_144, "{} entries", buffer.len());
     assert_eq!(buffer.first_seq(), 1);
@@ -32,7 +32,7 @@ fn the_oldest_lines_become_one_lost() {
         buffer.push(0, Entry::Out, vec![0; MB]);
     }
     assert!(buffer.full());
-    buffer.evict();
+    buffer.evict(u64::MAX);
     let seen = all(&buffer);
     let (seq, ref entry, _) = seen[0];
     assert_eq!(*entry, Entry::Lost { from: 1, to: seq });
@@ -52,7 +52,7 @@ fn a_result_of_a_write_stays_between_two_losts() {
         } else {
             buffer.push(0, Entry::Err, vec![0; MB]);
         }
-        buffer.evict();
+        buffer.evict(u64::MAX);
     }
     let seen = all(&buffer);
     assert_eq!(seen[0].1, Entry::Lost { from: 1, to: 20 });
@@ -61,12 +61,24 @@ fn a_result_of_a_write_stays_between_two_losts() {
 }
 
 #[test]
+fn nothing_above_the_given_number_is_dropped() {
+    let mut buffer = Buffer::default();
+    for _ in 0..40 {
+        buffer.push(0, Entry::Out, vec![0; MB]);
+    }
+    buffer.evict(3);
+    assert_eq!(all(&buffer)[0].1, Entry::Lost { from: 1, to: 3 });
+    assert_eq!(all(&buffer)[1].0, 4);
+    assert!(buffer.full());
+}
+
+#[test]
 fn an_ack_moves_the_first_number() {
     let mut buffer = Buffer::default();
     for _ in 0..40 {
         buffer.push(0, Entry::Prep, vec![0; MB]);
     }
-    buffer.evict();
+    buffer.evict(u64::MAX);
     // Inside the lost range, on a kept entry and at the very end.
     for seq in [3, 30, 40] {
         buffer.ack(seq);

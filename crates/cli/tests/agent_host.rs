@@ -3,111 +3,19 @@
 mod support;
 
 use devbox_harness::client::{ConnectError, HostClient, Received};
-use devbox_harness::wire::{
-    Entry, FromHost, PROTOCOL, RefuseReason, Stream, ToHost, read_frame, write_frame,
-};
+use devbox_harness::wire::{Entry, RefuseReason, Stream, ToHost, write_frame};
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
-use support::hosts::{Host, Hosted, PATIENCE, alive, gone};
+use support::hosts::{
+    Host, Hosted, PATIENCE, alive, appears, closes, finish, gone, lines, next, raw, send, text,
+    touch, until, until_end, write,
+};
 use tokio::io::AsyncWriteExt;
-use tokio::net::UnixStream;
 use tokio::time::{sleep, timeout};
 
 const MB: usize = 1024 * 1024;
 /// Forty lines of just under 1 MiB.
 const FLOOD: &str = "for i in $(seq 40); do head -c 1048575 /dev/zero | tr '\\0' x; echo; done";
-
-async fn next(client: &mut HostClient) -> Received {
-    let got = timeout(PATIENCE, client.next()).await;
-    got.expect("no entry in time")
-        .expect("the connection ended")
-}
-
-async fn until(client: &mut HostClient, last: impl Fn(&Received) -> bool) -> Vec<Received> {
-    let mut seen = Vec::new();
-    loop {
-        let entry = next(client).await;
-        let done = last(&entry);
-        seen.push(entry);
-        if done {
-            return seen;
-        }
-    }
-}
-
-async fn until_end(client: &mut HostClient) -> Vec<Received> {
-    until(client, |got| matches!(got.entry, Entry::End { .. })).await
-}
-
-async fn closes(client: &mut HostClient) {
-    timeout(PATIENCE, async { while client.next().await.is_some() {} })
-        .await
-        .expect("the connection stays open");
-}
-
-fn text(got: &Received) -> String {
-    String::from_utf8_lossy(&got.body).into_owned()
-}
-
-fn lines(seen: &[Received], entry: Entry) -> Vec<String> {
-    seen.iter()
-        .filter(|got| got.entry == entry)
-        .map(text)
-        .collect()
-}
-
-fn send(client: &HostClient, message: ToHost, body: Vec<u8>) {
-    client.send(message, body).expect("send");
-}
-
-fn write(client: &HostClient, id: u64, body: &[u8]) {
-    send(client, ToHost::Write { id }, body.to_vec());
-}
-
-fn touch(path: std::path::PathBuf) {
-    std::fs::write(path, "").expect("marker");
-}
-
-async fn appears(path: std::path::PathBuf) {
-    timeout(PATIENCE, async {
-        while !path.exists() {
-            sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("marker in time");
-}
-
-/// A connection by hand, after the host's `Hello`.
-async fn raw(host: &Host) -> (UnixStream, u64) {
-    let mut stream = UnixStream::connect(host.socket()).await.expect("connect");
-    let hello = ToHost::Hello {
-        protocol: PROTOCOL,
-        task: host.target.task.clone(),
-        generation: 1,
-        after: 0,
-    };
-    write_frame(&mut stream, &hello, &[]).await.expect("hello");
-    let reply = timeout(PATIENCE, read_frame::<FromHost>(&mut stream)).await;
-    let reply = reply
-        .expect("reply in time")
-        .expect("reply")
-        .expect("reply");
-    let FromHost::Hello { last_write, .. } = reply.0 else {
-        panic!("{:?}", reply.0);
-    };
-    (stream, last_write)
-}
-
-/// Stops sending and waits until the host has read everything and closed.
-async fn finish(mut stream: UnixStream) {
-    stream.shutdown().await.expect("shutdown");
-    timeout(PATIENCE, async {
-        while matches!(read_frame::<FromHost>(&mut stream).await, Ok(Some(_))) {}
-    })
-    .await
-    .expect("the host closes");
-}
 
 #[tokio::test]
 async fn the_daemon_can_go_and_come_back() {
@@ -322,6 +230,7 @@ async fn numbers_that_do_not_fit_are_named() {
     let first = next(&mut client).await;
     assert_eq!(first.entry, Entry::Lost { from: 11, to: 40 });
     assert_eq!(first.seq, 40);
+    assert!(first.at_ms > 0, "made by the host's clock");
     assert_eq!(next(&mut client).await.seq, 41);
 
     let refused = timeout(PATIENCE, HostClient::connect(&host.target, hello.next_seq)).await;
