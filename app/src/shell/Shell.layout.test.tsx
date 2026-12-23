@@ -6,9 +6,10 @@ import { readWorkspace, writeWorkspace } from "../features/projects/workspace";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
 import { useToasts } from "../ui/Toast";
+import { openPane } from "../workbench/layout";
 import { rowOpener } from "../workbench/menus";
 import { openTarget } from "../workbench/open";
-import { resetWorkbench, useWorkbench } from "../workbench/store";
+import { changeLayout, resetWorkbench, useWorkbench } from "../workbench/store";
 import { mounts } from "../workbench/test-kinds";
 import { moveSections } from "../workbench/test-moved";
 import { useCommands } from "./commands";
@@ -31,10 +32,10 @@ function resize(width: number) {
     window.dispatchEvent(new Event("resize"));
   });
 }
-async function agents(width: number) {
+async function agents(width: number, address = "/agents") {
   viewport(width);
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
-  window.history.replaceState({}, "", "/agents");
+  window.history.replaceState({}, "", address);
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
@@ -285,4 +286,22 @@ describe("with the runs and agents sections moved", () => {
       expect(readWorkspace("p", "panels")).toMatchObject({ listCollapsed: folded });
     },
   );
+
+  // With the route table of the app: `/agents` and `/source` write their search defaults into the address.
+  test.each([
+    ["에이전트", "/agents"],
+    ["에이전트", "/agents?gateway=ws%3A%2F%2Ffixture"],
+    // The address a link was taken out of.
+    ["에이전트", "/agents?id=a1"],
+    ["소스", "/source"],
+    ["소스", "/source?gateway=ws%3A%2F%2Ffixture"],
+  ])("the button of the section the window started on (%s, %s) adds no entry", async (name, address) => {
+    changeLayout((now) => openPane(now, { kind: "run", id: "r1" }, { place: "tab", show: true }) as typeof now);
+    await agents(1000, address);
+    const entry = () => window.history.state.__TSR_key;
+    const before = entry();
+    await userEvent.click(screen.getByRole("button", { name }));
+    if (name === "에이전트") expect(list()).toBeInTheDocument();
+    expect(entry()).toBe(before);
+  });
 });

@@ -1,10 +1,13 @@
 import { createBrowserHistory, RouterProvider } from "@tanstack/react-router";
 import { act, render, screen, waitFor } from "@testing-library/react";
+import { useCurrentProject } from "../features/projects/store";
+import { useLayout } from "../shell/layout";
 import { buildRouter } from "../shell/router";
 import { TooltipProvider } from "../ui";
 import { Area } from "./Area";
 import { goSection } from "./history";
 import { activateTab, activePane, focusPane, openPane, targetsIn } from "./layout";
+import { applyLink } from "./links";
 import { moveTo, splitPane } from "./menus";
 import { MOVED } from "./moved";
 import { closeTargets, openTarget } from "./open";
@@ -181,4 +184,17 @@ test("the section and pane that are shown add no entry: the one the window start
   await user(() => goSection("/agents"));
   expect(entry()).toBe(before);
   await go(-1, () => expect(path()).toBe("/runs"));
+});
+
+test("a link with only a scope to the section already shown adds no entry and shows the list", async () => {
+  view.unmount();
+  const router = await start();
+  // As while an address that names a project is being opened: it still holds its search.
+  await user(() => router.history.replace("/runs?projectId=p"));
+  useLayout.setState({ listCollapsed: true });
+  const before = window.history.state.__TSR_key;
+  await user(() => applyLink({ section: "/runs", scope: { kind: "unlinked" } }));
+  expect(window.history.state.__TSR_key).toBe(before);
+  expect(useLayout.getState().listCollapsed).toBe(false);
+  useCurrentProject.setState({ id: undefined, unlinked: false });
 });

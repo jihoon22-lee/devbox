@@ -1,4 +1,5 @@
 import { type Scope, useCurrentProject } from "../features/projects/store";
+import { useLayout } from "../shell/layout";
 import { currentSection, goSection, showSection } from "./history";
 import { MOVED } from "./moved";
 import { interrupted, openFromOutside, openTarget } from "./open";
@@ -49,8 +50,9 @@ export function applyLink(link: Link, { outside = false }: { outside?: boolean }
     // Before the list: a project's saved panels come in with it and may fold the list.
     if (link.scope) showScope(link.scope);
     // With a target the list is not asked for, so a folded one stays folded.
-    if (link.section && !link.target) goSection(link.section);
-    else if (link.section && link.section !== currentSection()) showSection(link.section);
+    // A section that is shown already is not gone to again: its address may still hold what is being opened.
+    if (link.section && link.section !== currentSection()) (link.target ? showSection : goSection)(link.section);
+    else if (link.section && !link.target) useLayout.getState().showList();
   }
   if (!link.target) return !behind;
   return outside ? openFromOutside(link.target) : openTarget(link.target);

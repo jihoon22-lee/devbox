@@ -1,4 +1,4 @@
-import type { AnyRouter, RouterHistory } from "@tanstack/react-router";
+import { type AnyRouter, deepEqual, type RouterHistory } from "@tanstack/react-router";
 import { useLayout } from "../shell/layout";
 import { activePane, findPane, focusPane, type Layout } from "./layout";
 import { applyLink, readLink } from "./links";
@@ -50,14 +50,23 @@ export function recordPane(): void {
   if (pane && pane !== entryPane(bound)) bound.history.push(bound.history.location.href, { pane });
 }
 
+/**
+ * Whether the plain address of the section would show what is shown now. The addresses as text do not tell:
+ * a route's search defaults and the order of the parameters differ, so what the route reads from them counts.
+ */
+function alreadyShown(router: AnyRouter, path: string): boolean {
+  const read = (location: AnyRouter["latestLocation"]) => router.matchRoutes(location).at(-1)?.search;
+  const plain = router.buildLocation({ to: path });
+  return router.latestLocation.pathname === plain.pathname && deepEqual(read(router.latestLocation), read(plain));
+}
+
 /** Goes to a section and leaves a folded list folded: for a caller that opens a target there. */
 export function showSection(path: string, own?: AnyRouter): void {
   const router = own ?? bound;
   if (!router) return;
   const pane = activeKey();
-  // The same address with the same pane would be an entry Back seems to ignore.
-  const { href } = router.history.location;
-  if (pane === entryPane(router) && router.buildLocation({ to: path }).href === href) return;
+  // The same page with the same pane would be an entry Back seems to ignore.
+  if (pane === entryPane(router) && alreadyShown(router, path)) return;
   void router.navigate({ to: path, ...(pane && { state: { pane } }) });
 }
 
