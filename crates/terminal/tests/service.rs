@@ -1,12 +1,7 @@
 mod support;
 use devbox_protocol::Fail;
 use devbox_terminal::*;
-use support::Harness;
-async fn bounded<T>(future: impl std::future::Future<Output = T>) -> T {
-    tokio::time::timeout(std::time::Duration::from_secs(5), future)
-        .await
-        .expect("test deadline")
-}
+use support::{Harness, bounded};
 fn create(h: &Harness) -> CreateSession {
     CreateSession {
         project_id: None,

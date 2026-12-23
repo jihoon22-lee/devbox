@@ -80,7 +80,7 @@ pub struct SessionLink {
 #[serde(rename_all = "camelCase")]
 pub struct SetSessionProject {
     pub id: String,
-    /// No project removes the link.
+    /// `null` removes the link.
     pub project_id: Option<String>,
     /// The link the caller was looking at.
     pub expect: SessionLink,

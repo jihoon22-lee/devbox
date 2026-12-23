@@ -3,14 +3,9 @@ use devbox_core::{Db, HubMessage};
 use devbox_projects::{AddProject, ProjectsError, RemoveProject};
 use devbox_protocol::Fail;
 use devbox_terminal::*;
-use support::Harness;
+use support::{Harness, bounded};
 use ts_rs::TS;
 
-async fn bounded<T>(future: impl std::future::Future<Output = T>) -> T {
-    tokio::time::timeout(std::time::Duration::from_secs(5), future)
-        .await
-        .expect("test deadline")
-}
 async fn project(h: &Harness, name: &str) -> String {
     let path = h.home.path().join(name);
     std::fs::create_dir_all(&path).expect("project directory");
@@ -139,7 +134,13 @@ async fn link_change_keeps_the_process_command_and_folder() {
         }
     })
     .await;
-    let row = listed(&h, &session.id).await;
+    // Everything a listed session says except the link itself.
+    let unlinked = |session: TerminalSession| {
+        let mut row = serde_json::to_value(session).expect("row");
+        row.as_object_mut().expect("row").remove("projectId");
+        row
+    };
+    let row = unlinked(listed(&h, &session.id).await);
     let mut events = h.hub.subscribe("terminal.changed");
     let mut current = a.clone();
     let mut rev = h.db.rev();
@@ -159,10 +160,7 @@ async fn link_change_keeps_the_process_command_and_folder() {
         ));
         let after = listed(&h, &session.id).await;
         assert_eq!(after.project_id.as_deref(), next);
-        assert!(after.alive);
-        assert_eq!(after.command, row.command);
-        assert_eq!(after.cwd, row.cwd);
-        assert_eq!(after.origin, Some(SessionOrigin::Direct));
+        assert_eq!(unlinked(after), row);
         assert_eq!(pane(&h, &session.id).await, before);
         current = next.unwrap_or_default().to_owned();
     }

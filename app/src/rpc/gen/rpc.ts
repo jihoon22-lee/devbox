@@ -730,7 +730,7 @@ idleThresholdMs: number, };
 export type SetSecret = { name: string, value: string, };
 export type SetSessionProject = { id: string, 
 /**
- * No project removes the link.
+ * `null` removes the link.
  */
 projectId: string | null, 
 /**

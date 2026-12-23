@@ -4,6 +4,11 @@ use devbox_projects::ProjectsService;
 use devbox_terminal::TerminalService;
 use std::path::PathBuf;
 use std::sync::Arc;
+pub async fn bounded<T>(future: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(5), future)
+        .await
+        .expect("test deadline")
+}
 pub struct Harness {
     pub home: tempfile::TempDir,
     pub paths: Paths,
