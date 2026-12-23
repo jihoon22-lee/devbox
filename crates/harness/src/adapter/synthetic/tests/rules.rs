@@ -1,5 +1,5 @@
 use super::{adapter, content, err, instruct, open, out, written};
-use crate::adapter::tests::check_contract;
+use crate::adapter::tests::{Contract, check_contract};
 use crate::adapter::*;
 use crate::model::*;
 use serde_json::json;
@@ -36,10 +36,24 @@ fn a_tool_that_ends_before_opening_says_why() {
     assert_eq!(check_contract(&trace), Ok(()));
 }
 
+/// Steps the adapter and keeps what it did for the contract.
+fn give(adapter: &mut Box<dyn Adapter>, contract: &mut Contract, input: Input<'_>) -> Step {
+    let step = adapter.step(input.clone());
+    contract.see(&input, &step).expect("contract");
+    step
+}
+
+const OPENED: &[u8] =
+    br#"{"event":{"type":"opened","value":{"conversation":"f-1","replaced":false}}}"#;
+
 #[test]
 fn after_close_no_instruction_is_written() {
     let mut adapter = adapter();
-    let close = adapter.step(Input::Close);
+    let mut contract = Contract::default();
+    let c = &mut contract;
+    give(&mut adapter, c, Input::Started);
+    give(&mut adapter, c, out(OPENED));
+    let close = give(&mut adapter, c, Input::Close);
     assert_eq!(written(&close), vec![json!({"close": true})]);
     let steer = Command::Steer {
         id: "s".into(),
@@ -47,7 +61,7 @@ fn after_close_no_instruction_is_written() {
         content: content(),
     };
     for (command, id) in [(instruct("i"), "i"), (steer, "s")] {
-        let step = adapter.step(Input::Do(command));
+        let step = give(&mut adapter, c, Input::Do(command));
         assert_eq!(step.writes, vec![]);
         assert_eq!(
             step.events,
@@ -56,26 +70,34 @@ fn after_close_no_instruction_is_written() {
             }]
         );
     }
+    assert_eq!(contract.finish(), Ok(()));
 }
 
 #[test]
 fn a_loaded_adapter_answers_the_same_and_keeps_no_text() {
     let mut adapter = adapter();
-    adapter.step(Input::Started);
-    adapter.step(out(br#"{"wakeMs":700}"#));
-    adapter.step(Input::Do(instruct("i1")));
+    let mut contract = Contract::default();
+    let c = &mut contract;
+    give(&mut adapter, c, Input::Started);
+    give(&mut adapter, c, out(br#"{"wakeMs":700}"#));
+    give(&mut adapter, c, out(OPENED));
+    give(&mut adapter, c, Input::Do(instruct("i1")));
     let fields = vec![FieldAnswer {
         name: "n".into(),
         values: vec!["secret value".into()],
     }];
     let answer = ChatAnswer::Fields { fields };
-    adapter.step(Input::Do(Command::Answer {
+    let answer = Command::Answer {
         request: "r1".into(),
         answer,
-    }));
-    adapter.step(out(
+    };
+    give(&mut adapter, c, Input::Do(answer));
+    for line in [
+        br#"{"event":{"type":"item","value":{"key":"k","open":true,"body":{"kind":"answer","text":""}}}}"#.as_slice(),
         br#"{"event":{"type":"append","value":{"key":"k","text":"secret stream"}}}"#,
-    ));
+    ] {
+        give(&mut adapter, c, out(line));
+    }
     let saved = adapter.save();
     assert!(!saved.state.contains("secret"), "{}", saved.state);
     let mut loaded = tool(Family::Synthetic).load(&saved).expect("load");
@@ -85,9 +107,12 @@ fn a_loaded_adapter_answers_the_same_and_keeps_no_text() {
         Input::NotWritten(2),
         Input::NotWritten(3),
         Input::Do(Command::Compact),
+        Input::NotWritten(4),
     ] {
-        assert_eq!(loaded.step(input.clone()), adapter.step(input));
+        let step = give(&mut adapter, c, input.clone());
+        assert_eq!(loaded.step(input), step);
     }
+    assert_eq!(contract.finish(), Ok(()));
     let other = Saved {
         version: saved.version + 1,
         ..saved.clone()

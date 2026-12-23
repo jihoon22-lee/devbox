@@ -34,6 +34,9 @@ struct Instruction {
     /// Accepted and still without its `TurnStarted` or `Finished`.
     owes_turn: bool,
     has_turn: bool,
+    finished: bool,
+    /// Refused or returned.
+    dropped: bool,
     /// An item of an answer came while it was neither accepted nor waiting.
     answered: bool,
 }
@@ -57,11 +60,12 @@ pub(crate) struct Contract {
     tool_turn: bool,
     ended_turns: Vec<String>,
     instructions: Vec<Instruction>,
-    /// Given while a turn was open: what follows from them is not checked.
-    uncounted: Vec<String>,
+    /// Given while a turn was open: what follows from them is not checked, and each explains
+    /// at most one user turn.
+    uncounted: Vec<(String, bool)>,
     items: HashMap<String, Seen>,
     answers: Vec<String>,
-    sets: u32,
+    sets: Vec<SettingKey>,
     compacts: u32,
     last_write: u64,
 }
@@ -100,11 +104,11 @@ impl Contract {
                         ..Default::default()
                     });
                 } else {
-                    self.uncounted.push(id.clone());
+                    self.uncounted.push((id.clone(), false));
                 }
             }
             Input::Do(Command::Answer { request, .. }) => self.answers.push(request.clone()),
-            Input::Do(Command::Set { .. }) => self.sets += 1,
+            Input::Do(Command::Set { key, .. }) => self.sets.push(*key),
             Input::Do(Command::Compact) => self.compacts += 1,
             Input::Close => self.closed = true,
             Input::Ended { .. } => {
@@ -185,8 +189,9 @@ impl Contract {
         | Event::Refused { instruction, .. }
         | Event::Returned { instruction }
         | Event::Finished { instruction } = event
-            && self.uncounted.contains(instruction)
+            && let Some((_, used)) = self.uncounted.iter_mut().find(|(id, _)| id == instruction)
         {
+            *used |= !matches!(event, Event::Waiting { .. } | Event::Accepted { .. });
             return Ok(());
         }
         match event {
@@ -216,10 +221,8 @@ impl Contract {
                         self.instructions[at].has_turn = true;
                         self.instructions[at].owes_turn = false;
                     } else {
-                        hold(
-                            !self.uncounted.is_empty(),
-                            "a user turn answers an instruction",
-                        )?;
+                        let unused = self.uncounted.iter_mut().find(|(_, used)| !used);
+                        unused.ok_or("a user turn answers an instruction")?.1 = true;
                     }
                 }
             }
@@ -251,15 +254,22 @@ impl Contract {
                 instruction.owes_turn = (!instruction.steer || between) && !instruction.has_turn;
             }
             Event::Refused { instruction, .. } | Event::Returned { instruction } => {
-                self.end(instruction)?;
+                let instruction = self.end(instruction)?;
+                hold(!instruction.finished, "an instruction ends only once")?;
+                instruction.dropped = true;
             }
             Event::Finished { instruction } => {
                 let instruction = self.instruction(instruction);
+                hold(
+                    !instruction.dropped,
+                    "no Finished for an instruction that was refused or returned",
+                )?;
                 hold(
                     !instruction.has_turn,
                     "one turn or Finished for an instruction",
                 )?;
                 instruction.has_turn = true;
+                instruction.finished = true;
                 instruction.owes_turn = false;
             }
             Event::Item(update) => self.item(update)?,
@@ -285,8 +295,18 @@ impl Contract {
                 self.answers
                     .remove(at.ok_or("AnswerFailed only for an Answer")?);
             }
-            Event::Reported(_) => self.sets = self.sets.saturating_sub(1),
-            Event::SettingRefused { .. } => self.sets = self.sets.saturating_sub(1),
+            Event::Reported(said) => {
+                for (key, carried) in [
+                    (SettingKey::Model, said.model.is_some()),
+                    (SettingKey::Effort, said.effort.is_some()),
+                    (SettingKey::Permission, said.permission.is_some()),
+                ] {
+                    if carried {
+                        self.settle(key);
+                    }
+                }
+            }
+            Event::SettingRefused { key, .. } => self.settle(*key),
             Event::CompactFailed { .. } => {
                 self.compacts = self
                     .compacts
@@ -296,6 +316,12 @@ impl Contract {
             _ => {}
         }
         Ok(())
+    }
+
+    fn settle(&mut self, key: SettingKey) {
+        if let Some(at) = self.sets.iter().position(|set| *set == key) {
+            self.sets.remove(at);
+        }
     }
 
     fn item(&mut self, update: &ItemUpdate) -> Rule {
@@ -314,6 +340,8 @@ impl Contract {
             ChatItemBody::Preparation { .. } => return Err("Preparation is the actor's to write"),
             ChatItemBody::Request(request) => {
                 hold(request.id == update.key, "a request's key is its id")?;
+                let waiting = update.open && request.state == RequestState::Open;
+                hold(waiting, "a request is an open Request item")?;
             }
             _ => {}
         }
@@ -355,7 +383,7 @@ impl Contract {
             let owes = self.instructions.iter().any(|i| i.owes_turn);
             hold(!owes, "an accepted instruction has a turn or Finished")?;
             hold(self.answers.is_empty(), "every Answer finishes")?;
-            hold(self.sets == 0, "every Set finishes")?;
+            hold(self.sets.is_empty(), "every Set finishes")?;
             hold(self.compacts == 0, "every Compact finishes")
         };
         owed().map_err(|rule| Broken {

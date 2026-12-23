@@ -239,3 +239,184 @@ fn each_broken_promise_is_caught_at_its_step() {
         assert_eq!(check_contract(&trace), Err(Broken { step, rule }));
     }
 }
+
+fn turn(turn: &str) -> Event {
+    Event::TurnStarted {
+        turn: turn.into(),
+        by: TurnBy::User,
+        quiet: false,
+    }
+}
+
+fn turn_done(turn: &str) -> Event {
+    Event::TurnEnded {
+        turn: turn.into(),
+        end: TurnEnd::Completed,
+    }
+}
+
+fn refused() -> Event {
+    Event::Refused {
+        instruction: "i".into(),
+        message: String::new(),
+    }
+}
+
+fn returned() -> Event {
+    Event::Returned {
+        instruction: "i".into(),
+    }
+}
+
+fn finished() -> Event {
+    Event::Finished {
+        instruction: "i".into(),
+    }
+}
+
+fn request_item(open: bool, state: RequestState) -> Event {
+    let request = ChatRequest {
+        id: "r".into(),
+        state,
+        ..ChatRequest::default()
+    };
+    item("r", open, ChatItemBody::Request(request))
+}
+
+fn set_effort() -> Input<'static> {
+    Input::Do(Command::Set {
+        key: SettingKey::Effort,
+        value: None,
+    })
+}
+
+#[test]
+fn a_set_is_settled_by_its_own_key() {
+    let effort = ReportedSettings {
+        effort: Some("high".into()),
+        ..ReportedSettings::default()
+    };
+    let refused = Event::SettingRefused {
+        key: SettingKey::Effort,
+        message: String::new(),
+    };
+    for event in [Event::Reported(effort), refused] {
+        let trace = after_open(vec![(set_effort(), Step::default()), line(vec![event])]);
+        assert_eq!(check_contract(&trace), Ok(()));
+    }
+}
+
+#[test]
+fn every_rule_has_a_trace_that_breaks_it() {
+    let asked = |events| after_open(vec![(instruct("i"), Step::default()), line(events)]);
+    let said = |events| after_open(vec![line(events)]);
+    let over = "no Finished for an instruction that was refused or returned";
+    let request = "a request is an open Request item";
+    let open_item = || {
+        let body = ChatItemBody::Answer {
+            text: String::new(),
+            questions: Vec::new(),
+        };
+        item("a", true, body)
+    };
+    let append = |key: &str| Event::Append {
+        key: key.into(),
+        text: "x".into(),
+    };
+    let model = ReportedSettings {
+        model: Some("m".into()),
+        ..ReportedSettings::default()
+    };
+    let again = Event::Opened {
+        conversation: "c".into(),
+        version: None,
+        replaced: false,
+    };
+    let cases = [
+        (
+            "a closed request item",
+            said(vec![request_item(false, RequestState::Open)]),
+            request,
+        ),
+        (
+            "a request that is not waiting",
+            said(vec![request_item(true, RequestState::Gone)]),
+            request,
+        ),
+        (
+            "Finished after Refused",
+            asked(vec![refused(), finished()]),
+            over,
+        ),
+        (
+            "Finished after Returned",
+            asked(vec![returned(), finished()]),
+            over,
+        ),
+        (
+            "Refused after Finished",
+            asked(vec![finished(), refused()]),
+            "an instruction ends only once",
+        ),
+        (
+            "two turns for one instruction given mid-turn",
+            after_open(vec![
+                line(vec![started(TurnBy::Tool)]),
+                (instruct("i"), Step::default()),
+                line(vec![
+                    ended(TurnEnd::Completed),
+                    turn("u"),
+                    turn_done("u"),
+                    turn("v"),
+                    turn_done("v"),
+                ]),
+            ]),
+            "a user turn answers an instruction",
+        ),
+        (
+            "another setting reported",
+            after_open(vec![
+                (set_effort(), Step::default()),
+                line(vec![Event::Reported(model)]),
+            ]),
+            "every Set finishes",
+        ),
+        (
+            "two turns open",
+            said(vec![started(TurnBy::Tool), turn("u")]),
+            "one turn is open at a time",
+        ),
+        (
+            "Opened twice",
+            said(vec![again]),
+            "Opened or OpenFailed comes exactly once",
+        ),
+        (
+            "Append to a closed item",
+            said(vec![answer(), append("a")]),
+            "Append only to an open item",
+        ),
+        (
+            "Append to an unknown item",
+            said(vec![append("z")]),
+            "Append only to an open item",
+        ),
+        (
+            "an item left open",
+            said(vec![
+                started(TurnBy::Tool),
+                open_item(),
+                ended(TurnEnd::Completed),
+            ]),
+            "a turn's items are closed when it ends",
+        ),
+    ];
+    let missed: Vec<_> = cases
+        .into_iter()
+        .filter_map(|(name, trace, rule)| {
+            let broken = check_contract(&trace).map_err(|broken| broken.rule);
+            (broken != Err(rule)).then_some((name, broken))
+        })
+        .collect();
+    assert_eq!(missed, []);
+}

@@ -17,6 +17,8 @@ import sys
 import time
 
 FLOOD_CHUNK = 16 * 1024
+# The items an `append` can add to.
+TEXT_KINDS = ("answer", "thinking", "plan", "command", "tool")
 
 
 class Tool:
@@ -29,7 +31,7 @@ class Tool:
         self.generation = 1
         self.turns = 0
         self.turn = None  # the open one
-        self.item = None  # the last open item, where a flood goes
+        self.items = {}  # open ones, oldest first: key -> (turn, kind)
         self.values = {}
         self.hanging = False
         try:
@@ -54,20 +56,37 @@ class Tool:
     def emit(self, kind, value):
         """Writes one event and follows what it says about this conversation."""
         if isinstance(value, dict):
-            if kind == "opened":
-                self.state["conversation"] = value["conversation"]
-            elif kind == "accepted":
-                self.state["accepted"].append(value["instruction"])
-            elif kind == "reported" and value.get("model"):
-                self.state["model"] = value["model"]
-            elif kind == "turnStarted":
-                self.turn = value["turn"]
-            elif kind == "turnEnded":
-                self.turn = None
-            elif kind == "item":
-                self.item = value["key"] if value["open"] else None
-            self.keep()
+            self.follow(kind, value)
         self.write(json.dumps({"event": {"type": kind, "value": value}}, ensure_ascii=False))
+
+    def follow(self, kind, value):
+        if kind == "opened":
+            self.state["conversation"] = value["conversation"]
+            self.keep()
+        elif kind == "accepted":
+            self.state["accepted"].append(value["instruction"])
+            self.keep()
+        elif kind == "reported" and value.get("model"):
+            self.state["model"] = value["model"]
+            self.keep()
+        elif kind == "turnStarted":
+            self.turn = value["turn"]
+        elif kind == "turnEnded":
+            self.turn = None
+            # A command may go on after its turn; everything else of it is over.
+            self.items = {
+                key: (turn, what)
+                for key, (turn, what) in self.items.items()
+                if turn != value["turn"] or what == "command"
+            }
+        elif kind == "item" and value["open"]:
+            self.items[value["key"]] = (value.get("turn"), value["body"]["kind"])
+        elif kind == "item":
+            self.items.pop(value["key"], None)
+        elif kind == "closed":
+            self.items.pop(value["key"], None)
+        elif kind == "requestClosed":
+            self.items.pop(value["request"], None)
 
     def next_turn(self):
         self.turns += 1
@@ -85,12 +104,18 @@ class Tool:
         return value
 
     def flood(self, size):
-        if self.item is None:
+        """Appends to the newest open item that takes text, or opens one."""
+        key = next((k for k, (_, kind) in reversed(self.items.items()) if kind in TEXT_KINDS), None)
+        if key is None:
             body = {"kind": "answer", "text": "", "questions": []}
-            self.emit("item", {"key": f"{self.turn}-flood", "turn": self.turn, "open": True, "body": body})
+            key = f"{self.turn or f'g{self.generation}'}-flood"
+            item = {"key": key, "open": True, "body": body}
+            if self.turn:
+                item["turn"] = self.turn
+            self.emit("item", item)
         while size > 0:
             chunk = min(size, FLOOD_CHUNK)
-            self.emit("append", {"key": self.item, "text": "x" * chunk})
+            self.emit("append", {"key": key, "text": "x" * chunk})
             size -= chunk
 
     def perform(self, action):
@@ -214,7 +239,18 @@ class Tool:
         self.emit("requestClosed", {"request": command["request"]})
 
     def on_interrupt(self, command):
-        self.emit("turnEnded", {"turn": command["turn"], "end": {"type": "interrupted"}})
+        turn = command["turn"]
+        # One that crosses the end of its turn does nothing.
+        if turn != self.turn:
+            return
+        for key, (of, kind) in list(self.items.items()):
+            if of != turn:
+                continue
+            if kind == "request":
+                self.emit("requestClosed", {"request": key})
+            else:
+                self.emit("closed", {"key": key, "status": "stopped"})
+        self.emit("turnEnded", {"turn": turn, "end": {"type": "interrupted"}})
 
     def on_set(self, command):
         key = command["key"]

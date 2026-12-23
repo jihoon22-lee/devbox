@@ -18,12 +18,18 @@ struct Run {
     stdin: ChildStdin,
     lines: Receiver<(Stream, Vec<u8>)>,
     script: PathBuf,
+    /// The last process step the adapter asked for.
+    process: Option<ProcessStep>,
 }
 
 impl Drop for Run {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        // Every run is held to the contract, however far it got.
+        if !std::thread::panicking() {
+            self.contract.finish().expect("contract");
+        }
     }
 }
 
@@ -70,6 +76,7 @@ impl Run {
             stdin,
             lines,
             script,
+            process: None,
         };
         run.give(Input::Started);
         run
@@ -79,6 +86,7 @@ impl Run {
     fn give(&mut self, input: Input<'_>) -> Vec<Event> {
         let step = self.adapter.step(input.clone());
         self.contract.see(&input, &step).expect("contract");
+        self.process = step.process.or(self.process);
         let mut events = step.events;
         for write in step.writes {
             self.stdin.write_all(&write.bytes).expect("write");
@@ -424,21 +432,23 @@ fn a_script_can_flood_complain_spawn_hang_and_exit() {
     assert_eq!(flooded, 100_000);
     assert!(run.received().iter().any(|r| r["spawned"].is_u64()));
     run.give(Input::Do(Command::Compact));
-    assert_eq!(run.child.wait().expect("wait").code(), Some(3));
+    assert_eq!(run.end(), Some(3));
     drop(run);
 
     let mut run = Run::start(script, open(dir.path()));
     run.until(is_opened);
     run.give(Input::Do(Command::Interrupt { turn: "t".into() }));
-    let (stream, bytes) = run
-        .lines
-        .recv_timeout(Duration::from_secs(10))
-        .expect("a line");
-    let step = run.adapter.step(Input::Line {
-        stream,
-        bytes: &bytes,
-    });
-    assert_eq!(step.process, Some(ProcessStep::Terminate));
+    while run.process.is_none() {
+        let (stream, bytes) = run
+            .lines
+            .recv_timeout(Duration::from_secs(10))
+            .expect("a line");
+        run.give(Input::Line {
+            stream,
+            bytes: &bytes,
+        });
+    }
+    assert_eq!(run.process, Some(ProcessStep::Terminate));
     let pid = rustix::process::Pid::from_child(&run.child);
     rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("signal");
     run.give(Input::Close);
@@ -446,4 +456,122 @@ fn a_script_can_flood_complain_spawn_hang_and_exit() {
     drop(std::mem::replace(&mut run.stdin, closed_pipe()));
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(run.child.try_wait().expect("state"), None);
+    run.child.kill().expect("kill");
+    assert_eq!(run.end(), None);
+}
+
+/// An accepted instruction and its turn, then what the case adds.
+fn turn_with(rest: Value) -> Value {
+    let mut actions = vec![
+        json!({"event": {"type": "accepted", "value": {"instruction": "$id"}}}),
+        json!({"event": {"type": "turnStarted", "value": {"turn": "$turn", "by": "user", "quiet": false}}}),
+    ];
+    actions.extend(rest.as_array().expect("actions").iter().cloned());
+    json!({"on": "instruct", "do": actions})
+}
+
+fn answer_item(key: &str, open: bool) -> Value {
+    json!({"event": {"type": "item", "value": {"key": key, "turn": "$turn", "open": open,
+        "body": {"kind": "answer", "text": ""}}}})
+}
+
+fn closed_item(key: &str) -> Value {
+    json!({"event": {"type": "closed", "value": {"key": key, "status": "done"}}})
+}
+
+fn completed() -> Value {
+    json!({"event": {"type": "turnEnded", "value": {"turn": "$turn", "end": {"type": "completed"}}}})
+}
+
+#[test]
+fn an_interrupt_closes_what_is_open_and_ends_only_the_open_turn() {
+    let dir = TempDir::new().expect("folder");
+    let request = json!({"event": {"type": "item", "value": {"key": "r", "turn": "$turn", "open": true,
+        "body": {"kind": "request", "id": "r", "complete": true, "state": {"type": "open"},
+            "ask": {"type": "question", "text": "q"}, "answers": ["refuse"]}}}});
+    let script = Run::script(
+        dir.path(),
+        &json!([turn_with(json!([
+            answer_item("a", true),
+            answer_item("b", false),
+            {"flood": 3},
+            answer_item("c", true),
+            request
+        ]))]),
+    );
+    let mut run = Run::start(script, open(dir.path()));
+    run.until(is_opened);
+    run.give(Input::Do(instruct("i1")));
+    run.until(|e| matches!(e, Event::Item(item) if item.key == "r"));
+    let interrupt = || {
+        Input::Do(Command::Interrupt {
+            turn: "g1-t1".into(),
+        })
+    };
+    run.give(interrupt());
+    let stopped = |key: &str| Event::Closed {
+        key: key.into(),
+        status: ItemStatus::Stopped,
+    };
+    let interrupted = Event::TurnEnded {
+        turn: "g1-t1".into(),
+        end: TurnEnd::Interrupted,
+    };
+    let request = Event::RequestClosed {
+        request: "r".into(),
+    };
+    assert_eq!(
+        run.until(turn_ended),
+        vec![stopped("a"), stopped("c"), request, interrupted]
+    );
+    // One that crosses the end of its turn does nothing.
+    run.give(interrupt());
+    run.give(Input::Do(Command::Compact));
+    let next = run.until(turn_ended);
+    assert!(matches!(next[0], Event::TurnStarted { .. }), "{next:?}");
+}
+
+#[test]
+fn a_flood_only_goes_to_an_open_item() {
+    let dir = TempDir::new().expect("folder");
+    let script = Run::script(
+        dir.path(),
+        &json!([
+            turn_with(json!([answer_item("a", true), closed_item("a"), completed()])),
+            turn_with(json!([{"flood": 10}, closed_item("$turn-flood"), completed()])),
+            turn_with(json!([
+                answer_item("k", true),
+                answer_item("n", false),
+                {"flood": 7},
+                closed_item("k"),
+                completed()
+            ])),
+            {"on": "endWork", "do": [{"flood": 5}]}
+        ]),
+    );
+    let mut run = Run::start(script, open(dir.path()));
+    run.until(is_opened);
+    let appended = |events: &[Event]| -> Vec<(String, usize)> {
+        let appends = events.iter().filter_map(|event| match event {
+            Event::Append { key, text } => Some((key.clone(), text.len())),
+            _ => None,
+        });
+        appends.collect()
+    };
+    for (id, expected) in [
+        ("i1", vec![]),
+        ("i2", vec![("g1-t2-flood".to_owned(), 10)]),
+        ("i3", vec![("k".to_owned(), 7)]),
+    ] {
+        run.give(Input::Do(instruct(id)));
+        assert_eq!(appended(&run.until(turn_ended)), expected, "{id}");
+    }
+    run.give(Input::Do(Command::EndWork { work: "w".into() }));
+    let events = run.until(|e| matches!(e, Event::Append { .. }));
+    let [Event::Item(item), Event::Append { key, .. }] = &events[..] else {
+        panic!("{events:?}");
+    };
+    assert_eq!((item.turn.as_deref(), item.open), (None, true));
+    assert_eq!(&item.key, key);
+    assert!(!key.contains("None"), "{key}");
 }
