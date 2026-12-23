@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RpcProvider } from "../../../rpc/RpcProvider";
+import { activeSource } from "../../../shell/startSource";
 import { TooltipProvider } from "../../../ui";
 import buttonStyles from "../../../ui/Button.module.css";
 import { ProjectDataProvider } from "../../projects/ProjectData";
@@ -145,4 +146,11 @@ test("last active detail tab persists per task across remounts", async () => {
   cleanup();
   await show("running");
   expect(screen.getByRole("tab", { name: "지시" })).toHaveAttribute("aria-selected", "true");
+});
+
+test("the task's work folder is where a new shell starts, whichever tab is open", async () => {
+  await show("idle");
+  expect(activeSource()).toEqual({ kind: "folder", path: "/fixture/worktree" });
+  await userEvent.click(screen.getByRole("tab", { name: "지시" }));
+  expect(activeSource()).toEqual({ kind: "folder", path: "/fixture/worktree" });
 });

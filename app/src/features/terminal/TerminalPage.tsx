@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useCommands } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
 import { SectionLayout } from "../../shell/SectionLayout";
+import { useStartSource } from "../../shell/startSource";
 import { Button, EmptyState, IconButton, Tabs } from "../../ui";
 import { scopeOf, useCurrentProject } from "../projects/store";
 import { pushCreateFailure } from "./createFailure";
@@ -42,6 +43,7 @@ export function TerminalPage() {
   const attachable = visible.every((id) => sessions.items.some((item) => item.id === id && item.alive));
   const lastFocused = focusState.byProject[project];
   const focused = lastFocused && visible.includes(lastFocused) ? lastFocused : visible[0];
+  useStartSource("page", focused ? { kind: "terminal", id: focused } : undefined);
   const create = useCreateSession();
   const pending = useRef(new Set<string>());
   const [, setCreationVersion] = useState(0);

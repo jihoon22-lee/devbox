@@ -1,14 +1,18 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { buildRouter } from "../../shell/router";
+import { activeSource } from "../../shell/startSource";
 import { TooltipProvider, useToasts } from "../../ui";
 import { ProjectDataProvider } from "../projects/ProjectData";
 import { ProjectSwitcher } from "../projects/ProjectSwitcher";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire, projects } from "../projects/test-wire";
 import { useTerminalFocus } from "./focus";
+import { PopoutTerminal } from "./PopoutTerminal";
 import { showEverything } from "./scope";
 import { openTab, projectKey, sessionsIn, setRatio, splitActive, useTerminalLayout } from "./store";
 import { TerminalPage } from "./TerminalPage";
@@ -19,11 +23,13 @@ vi.mock("./TerminalView", () => ({
     id,
     onCwd,
     onBell,
+    onClose,
     focusRequest,
   }: {
     id: string;
     onCwd?: (cwd: string) => void;
     onBell?: () => void;
+    onClose?: () => void;
     focusRequest?: number;
   }) => (
     <div data-keyscope="terminal" data-testid={`view-${id}`} data-focus-request={focusRequest}>
@@ -32,6 +38,9 @@ vi.mock("./TerminalView", () => ({
       </button>
       <button type="button" onClick={onBell}>
         bell {id}
+      </button>
+      <button type="button" onClick={onClose}>
+        end {id}
       </button>
     </div>
   ),
@@ -462,4 +471,32 @@ test("a scope change during a pending or failed refetch removes no pane", async 
   await act(async () => wire.fail("terminal.list"));
   await waitFor(() => expect(cache.getQueryState(["terminal.list", { projectId: null }])?.status).toBe("error"));
   expect(shells(projectKey("a"))).toEqual([["new"]]);
+});
+test("the focused pane, else the first one, is where a new shell starts from", async () => {
+  useTerminalLayout.getState().update("all", (layout) => splitActive(openTab(layout, "left"), "left", "right", "row"));
+  const wire = mount();
+  await replyList(wire, [session("left"), session("right")]);
+  expect(activeSource()).toEqual({ kind: "terminal", id: "left" });
+  act(() => useTerminalFocus.getState().focus("all", "right"));
+  expect(activeSource()).toEqual({ kind: "terminal", id: "right" });
+});
+test("a terminal popout offers its shell until that shell ends", async () => {
+  const router = buildRouter(
+    {
+      frame: () => null,
+      pages: {},
+      settings: () => null,
+      popouts: [{ path: "/popout/terminal/$id", component: PopoutTerminal }],
+    },
+    createMemoryHistory({ initialEntries: ["/popout/terminal/s1"] }),
+  );
+  render(
+    <RpcProvider client={new ProjectWire().client}>
+      <RouterProvider router={router} />
+    </RpcProvider>,
+  );
+  await screen.findByText("focus s1");
+  expect(activeSource()).toEqual({ kind: "terminal", id: "s1" });
+  await userEvent.click(screen.getByRole("button", { name: "end s1" }));
+  expect(activeSource()).toBeUndefined();
 });

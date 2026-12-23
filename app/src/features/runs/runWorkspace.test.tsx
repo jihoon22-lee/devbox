@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { decodeFrame } from "../../rpc/frame";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { activeSource } from "../../shell/startSource";
 import { readWorkspace, setWorkspaceEnabled, writeWorkspace } from "../projects/workspace";
 import { ProjectRuns } from "./RunsPage";
 import type { RunsSearch } from "./search";
@@ -148,4 +149,17 @@ test("malformed ids cause no request, and disabling restoration removes both fil
   act(() => setWorkspaceEnabled(true));
   expect(stored()).toBeUndefined();
   expect(readWorkspace("p", "files")).toBeUndefined();
+});
+
+test("the selected run's folder is where a new shell starts; a container offers none", async () => {
+  remember();
+  const wire = new HeldRun();
+  wire.history = [runFixture];
+  show(wire);
+  await wire.pending();
+  expect(activeSource()).toBeUndefined();
+  act(() => wire.reply("runtime.get", { rev: "2", run: previous, cwd: "/owned/run folder" }));
+  await waitFor(() => expect(activeSource()).toEqual({ kind: "folder", path: "/owned/run folder" }));
+  await userEvent.click(screen.getByRole("button", { name: "owned-container 로그" }));
+  expect(activeSource()).toBeUndefined();
 });

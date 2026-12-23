@@ -1,5 +1,7 @@
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
+import { useRpcQuery } from "../../rpc/query";
+import { folderSource, useStartSource } from "../../shell/startSource";
 import { EmptyState, useToasts } from "../../ui";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
@@ -18,6 +20,8 @@ export function PopoutNote() {
   const path = key && /\.md$/i.test(key) ? key : undefined;
   const noteName = path?.split("/").pop()?.replace(/\.md$/i, "");
   usePopoutTitle(noteName || "노트");
+  const vault = useRpcQuery("system.info", {}, { enabled: !!path, staleTime: Number.POSITIVE_INFINITY });
+  useStartSource("page", folderSource(vault.data?.notesVault, path));
   const closing = useDocuments((state) => state.windowClosing);
   useEffect(() => (path ? listenNoteHandoff(path) : undefined), [path]);
   useEffect(() => {

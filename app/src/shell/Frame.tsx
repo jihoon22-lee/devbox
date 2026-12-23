@@ -7,6 +7,7 @@ import s from "./Frame.module.css";
 import { SectionBoundary } from "./SectionBoundary";
 import { StartupProblems } from "./StartupProblems";
 import { StatusBar } from "./StatusBar";
+import { useStartArea } from "./startSource";
 import { TitleBar } from "./TitleBar";
 import { useAutoCollapse } from "./useAutoCollapse";
 export function Frame({ project, onOpenPalette }: { project: ReactNode; onOpenPalette: () => void }) {
@@ -14,6 +15,7 @@ export function Frame({ project, onOpenPalette }: { project: ReactNode; onOpenPa
   const navigate = useNavigate();
   const frame = useRef<HTMLDivElement>(null);
   useAutoCollapse(frame);
+  useStartArea(path.split("/")[1] ?? "");
   return (
     <div ref={frame} className={s.frame}>
       <div className={s.title}>
@@ -25,7 +27,7 @@ export function Frame({ project, onOpenPalette }: { project: ReactNode; onOpenPa
       <main className={s.main} tabIndex={-1}>
         <ConnectionBanner />
         <StartupProblems />
-        <div className={s.content}>
+        <div className={s.content} data-start-area="page">
           <SectionBoundary
             resetKey={path}
             onNavigate={() => void navigate({ to: path === "/agents" ? "/settings" : "/agents" })}

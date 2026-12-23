@@ -1,6 +1,7 @@
 import { useParams } from "@tanstack/react-router";
 import { useState } from "react";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
+import { useStartSource } from "../../shell/startSource";
 import { EmptyState } from "../../ui";
 import s from "./TerminalPage.module.css";
 import { TerminalView } from "./TerminalView";
@@ -12,6 +13,7 @@ export function PopoutTerminal() {
   useTopicInvalidation("terminal.changed", [["terminal.list", { projectId: null }]]);
   const title = sessions.data?.items.find((session) => session.id === id)?.title ?? "터미널";
   usePopoutTitle(title);
+  useStartSource("page", id && !ended ? { kind: "terminal", id } : undefined);
   return (
     <div className={s.popout}>
       {id && !ended ? (

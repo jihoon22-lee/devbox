@@ -1,6 +1,8 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { useRpcQuery } from "../../rpc/query";
 import { SectionLayout } from "../../shell/SectionLayout";
+import { folderSource, useStartSource } from "../../shell/startSource";
 import { EmptyState } from "../../ui";
 import { NotesList } from "./NotesList";
 import { NoteView } from "./NoteView";
@@ -20,6 +22,8 @@ export const notesSearch = (search: Record<string, unknown>): NotesSearch => ({
 export function NotesPage({ rename, onDismissRename }: { rename?: string; onDismissRename?: () => void }) {
   const path = useNoteSelection((st) => st.path);
   const select = useNoteSelection((st) => st.select);
+  const vault = useRpcQuery("system.info", {}, { enabled: !!path, staleTime: Number.POSITIVE_INFINITY });
+  useStartSource("page", folderSource(vault.data?.notesVault, path));
   return (
     <SectionLayout list={<NotesList />}>
       {rename && <RenameReport opId={rename} onOpen={select} onDismiss={() => onDismissRename?.()} />}

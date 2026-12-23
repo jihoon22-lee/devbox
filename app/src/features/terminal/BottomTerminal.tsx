@@ -3,6 +3,7 @@ import { compareRev } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { useLayout } from "../../shell/layout";
 import { useNativeRuntime } from "../../shell/nativeRuntime";
+import { useStartSource } from "../../shell/startSource";
 import { Button, EmptyState, ErrorState } from "../../ui";
 import { useCurrentProject } from "../projects/store";
 import { ensureBottomSession, readBottomSession, rememberBottomSession } from "./bottomSession";
@@ -15,7 +16,11 @@ const bottomKey = (projectId: string | null) => (projectId ? projectKey(projectI
 
 export function BottomTerminal() {
   const projectId = useCurrentProject((state) => state.id) ?? null;
-  return <ProjectBottomTerminal key={bottomKey(projectId)} projectId={projectId} />;
+  return (
+    <div data-start-area="bottom" style={{ display: "contents" }}>
+      <ProjectBottomTerminal key={bottomKey(projectId)} projectId={projectId} />
+    </div>
+  );
 }
 function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
   const focusRequest = useNativeRuntime((state) => state.bottomFocus);
@@ -97,6 +102,8 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
     setPrepared(false);
     setId(undefined);
   };
+  const shown = prepared && !ended && !error && !list.isError ? id : undefined;
+  useStartSource("bottom", shown ? { kind: "terminal", id: shown } : undefined);
   if (list.isError)
     return (
       <ErrorState

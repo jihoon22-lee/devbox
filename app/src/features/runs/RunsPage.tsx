@@ -4,6 +4,7 @@ import type { Definition, LogSource, Suggestion } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { SectionLayout } from "../../shell/SectionLayout";
+import { useStartSource } from "../../shell/startSource";
 import { Banner, Button, EmptyState, Menu } from "../../ui";
 import { NoProjectState } from "../projects/AddProjectAction";
 import { ProjectError } from "../projects/ProjectError";
@@ -85,6 +86,8 @@ export function ProjectRuns({
     target,
     list.data,
   );
+  const cwd = run && detail.data?.cwd;
+  useStartSource("page", cwd ? { kind: "folder", path: cwd } : undefined);
   const [editor, setEditor] = useState<{ definition?: Definition; suggestion?: Suggestion }>();
   const [detect, setDetect] = useState(false);
   const [externalEditor, setExternalEditor] = useState<LogEditorTarget>(onOpenCode ? "devbox" : "vscode");
