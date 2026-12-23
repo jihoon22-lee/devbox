@@ -144,3 +144,71 @@ test("a scroll of the user's before the content arrived is left as it is", async
   expect(list().scrollTop).toBe(40);
   expect(useWorkbench.getState().layout.tabs).toHaveLength(2);
 });
+
+test("a position at the very bottom comes back although the browser rounds the heights", () => {
+  renderArea(scrolling);
+  open(run("A"));
+  act(() => rows.get("A")!(5));
+  // 500 high, 100 shown: a zoomed browser can report a little more than the 400 that is left.
+  list().scrollTop = 400.5;
+  fireEvent.scroll(list());
+  away();
+  open(run("A"));
+  expect(list().scrollTop).toBe(400.5);
+});
+
+test("an element that takes another name goes to that name's position", async () => {
+  let pick = (_name: string) => {};
+  let resize = (_count: number) => {};
+  function Detail() {
+    const [name, setName] = useState("one");
+    const [count, setCount] = useState(5);
+    pick = setName;
+    resize = setCount;
+    const kept = useKeptScroll(name);
+    return (
+      <div
+        data-testid="detail"
+        ref={useCallback(
+          (node: HTMLDivElement | null) => {
+            if (node && !("measured" in node.dataset)) {
+              node.dataset.measured = "";
+              measure(node);
+            }
+            return kept(node);
+          },
+          [kept],
+        )}
+      >
+        {Array.from({ length: count }, (_, i) => (
+          <span key={i}>{i}</span>
+        ))}
+      </div>
+    );
+  }
+  renderArea({ run: { icon: <i />, render: () => <Detail /> } });
+  open(run("A"));
+  const node = () => screen.getByTestId("detail");
+  const scroll = (top: number) => {
+    node().scrollTop = top;
+    fireEvent.scroll(node());
+  };
+  scroll(250);
+  act(() => pick("two"));
+  expect(node().scrollTop).toBe(0);
+  scroll(100);
+  act(() => pick("one"));
+  expect(node().scrollTop).toBe(250);
+  act(() => pick("two"));
+  expect(node().scrollTop).toBe(100);
+
+  // Still too short for the position of "one": it starts at the top and waits.
+  act(() => resize(3));
+  act(() => pick("one"));
+  expect(node().scrollTop).toBe(0);
+  // The scroll event a browser sends for that move is not the user's.
+  fireEvent.scroll(node());
+  act(() => resize(5));
+  await settle();
+  expect(node().scrollTop).toBe(250);
+});

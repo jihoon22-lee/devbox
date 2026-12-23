@@ -2,6 +2,7 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useToasts } from "../ui";
 import { watchInput } from "./input";
+import { KINDS } from "./kinds";
 import { closePane, detachPane, findPane, mergeTab, movePane, retarget } from "./layout";
 import { closeTargets, newTab, openTarget } from "./open";
 import { resetWorkbench, useWorkbench } from "./store";
@@ -221,12 +222,13 @@ test("with no tab the first screen is shown and none is made", () => {
 });
 
 test("the new tab button opens an empty pane, and only focuses the one that is already alone", () => {
-  renderArea();
+  renderArea(KINDS);
   act(() => screen.getByRole("button", { name: "새 탭" }).click());
   expect(tabs()).toHaveLength(1);
   expect(tabs()[0]).toHaveTextContent("첫 화면");
   const only = document.querySelector<HTMLElement>('[data-pane-target^="empty:"]')!;
   expect(only).toHaveFocus();
+  expect(within(only).getByText("왼쪽 목록에서 항목을 선택하세요")).toBeVisible();
   act(() => screen.getByRole("button", { name: "새 탭" }).focus());
   act(() => newTab());
   expect(tabs()).toHaveLength(1);
@@ -305,6 +307,14 @@ test("the body counts a pane as visible only while it is drawn in the active tab
   expect(isPaneVisible("run:B")).toBe(false);
 });
 
+test("with no tab open nothing is visible", async () => {
+  const { isPaneVisible } = await import("./open");
+  renderArea();
+  expect(isPaneVisible("agent:gone")).toBe(false);
+  open(run("A"));
+  expect(isPaneVisible("agent:gone")).toBe(false);
+});
+
 test("the dividers are named and move by keys", async () => {
   const user = userEvent.setup();
   renderArea();
@@ -322,4 +332,21 @@ test("the dividers are named and move by keys", async () => {
   expect(width).toHaveAttribute("aria-valuenow", "85");
   await user.keyboard("{ArrowLeft}");
   expect(width).toHaveAttribute("aria-valuenow", "80");
+});
+
+test("moving a divider does not draw the content of a pane again", async () => {
+  const user = userEvent.setup();
+  const drawn = vi.fn();
+  function Counted({ id }: { id: string }) {
+    drawn(id);
+    return <p>{id}</p>;
+  }
+  renderArea({ run: { icon: <i />, render: (target) => <Counted id={target.id} /> } });
+  open(run("A"));
+  open(run("B"), { place: "right" });
+  drawn.mockClear();
+  act(() => screen.getByRole("separator").focus());
+  await user.keyboard("{ArrowRight}{ArrowRight}");
+  expect(screen.getByRole("separator")).toHaveAttribute("aria-valuenow", "60");
+  expect(drawn).not.toHaveBeenCalled();
 });

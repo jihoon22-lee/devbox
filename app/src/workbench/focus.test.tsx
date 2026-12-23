@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { CommandPalette } from "../shell/CommandPalette";
 import { useCommands } from "../shell/commands";
 import { Dialog } from "../ui";
@@ -54,6 +55,23 @@ test("a screen that owns the focus takes it when ready, unless the user went els
   expect(section("run:B")).toHaveFocus();
 });
 
+test("a screen that is ready late does not pull the focus from another field of its pane", () => {
+  function Both() {
+    return (
+      <>
+        <input aria-label="지시" />
+        <Late id="a" />
+      </>
+    );
+  }
+  renderArea({ container: { icon: <i />, ownsFocus: true, render: () => <Both /> } });
+  open({ kind: "container", id: "a" });
+  const field = screen.getByRole("textbox", { name: "지시" });
+  act(() => field.focus());
+  act(() => ready.get("a")!());
+  expect(field).toHaveFocus();
+});
+
 test("Enter on a pane goes inside", async () => {
   const user = userEvent.setup();
   renderArea(kinds);
@@ -104,6 +122,8 @@ test("with a dialog left open only the tab shows and the dialog keeps the focus"
   await tick();
   expect(section("run:A")).not.toBeNull();
   expect(field).toHaveFocus();
+  // The request is dropped, not kept for when the dialog is gone.
+  expect(useWorkbench.getState().focus).toBeUndefined();
 });
 
 test("nothing takes the focus while Korean is being composed", async () => {
@@ -187,4 +207,29 @@ test("showing without focusing leaves the focus where it was", () => {
   open(run("C"), { show: "behind" });
   expect(section("run:C")).toBeNull();
   expect(useWorkbench.getState().layout.tabs).toHaveLength(2);
+});
+
+test("closing another pane with the mouse leaves the current pane and the focus", async () => {
+  const user = userEvent.setup();
+  renderArea();
+  open(run("A"));
+  open(run("B"), { place: "right" });
+  open(run("C"), { place: "down" });
+  const field = screen.getByRole("textbox", { name: "A 입력" });
+  await user.click(field);
+  const closes = screen.getAllByRole("button", { name: "실행 칸 닫기" });
+  await user.click(closes.find((button) => section("run:B")!.contains(button))!);
+  expect(section("run:B")).toBeNull();
+  expect(field).toHaveFocus();
+  expect(section("run:A")).toHaveAttribute("aria-current", "true");
+});
+
+test("a dialog of a pane's screen does not make that pane current", () => {
+  const outside = () => createPortal(<input aria-label="창 입력" />, document.body);
+  renderArea({ ...fakeKinds, container: { icon: <i />, render: outside } });
+  open({ kind: "container", id: "c" });
+  open(run("A"), { place: "right" });
+  act(() => screen.getByRole("textbox", { name: "창 입력" }).focus());
+  expect(section("run:A")).toHaveAttribute("aria-current", "true");
+  expect(useWorkbench.getState().focus?.key).toBe("run:A");
 });

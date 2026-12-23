@@ -68,5 +68,6 @@ export function bodyDrawn(): () => void {
 
 export function isPaneVisible(key: string): boolean {
   const { layout } = useWorkbench.getState();
-  return bodies > 0 && findPane(layout, key)?.tab.id === layout.active && pageVisible();
+  const pane = findPane(layout, key);
+  return bodies > 0 && !!pane && pane.tab.id === layout.active && pageVisible();
 }

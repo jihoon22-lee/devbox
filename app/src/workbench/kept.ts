@@ -37,6 +37,9 @@ function makeCell<T>(initial: T): Cell<T> {
   return cell;
 }
 
+/** Which kept position an element shows now. */
+const positions = new WeakMap<Element, object>();
+
 /** The cell `name` of this pane. Outside a pane it lives and dies with the component. */
 function useCell<T>(name: string, initial: () => T): Cell<T> {
   const { id } = usePane();
@@ -69,6 +72,11 @@ export function useKeptScroll(name: string): RefCallback<HTMLElement> {
   return useCallback(
     (node: HTMLElement | null) => {
       if (!node) return;
+      // Under a new name the offset of the old one must not stay.
+      const renamed = positions.has(node) && positions.get(node) !== saved;
+      positions.set(node, saved);
+      if (renamed) node.scrollTop = 0;
+      const start = node.scrollTop;
       let waiting = saved.current > 0;
       let mutations: MutationObserver | undefined;
       let sizes: ResizeObserver | undefined;
@@ -78,13 +86,16 @@ export function useKeptScroll(name: string): RefCallback<HTMLElement> {
         sizes?.disconnect();
       };
       const restore = () => {
-        if (!waiting || node.scrollHeight - node.clientHeight < saved.current) return;
+        // `scrollTop` can have a fraction while the two heights are whole numbers.
+        if (!waiting || node.scrollHeight - node.clientHeight < saved.current - 1) return;
         done();
         node.scrollTop = saved.current;
       };
       const scrolled = () => {
         // With nothing to scroll it is the browser that moved, not the user.
         if (node.scrollHeight <= node.clientHeight) return;
+        // Nor is the event of the move above, which arrives later.
+        if (waiting && node.scrollTop === start) return;
         done();
         saved.current = node.scrollTop;
       };

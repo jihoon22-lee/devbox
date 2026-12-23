@@ -1,10 +1,11 @@
 import { SquareDashed, X } from "lucide-react";
 import {
   type CSSProperties,
-  type ReactNode,
   type RefObject,
+  useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -40,8 +41,9 @@ function FocusTaker({ version, frame }: { version?: number; frame: RefObject<HTM
   return null;
 }
 
-function Content({ render }: { render: () => ReactNode }) {
-  return render();
+/** Calls `render` inside the boundary, which then catches what it throws. */
+function Content({ kind, target }: { kind: PaneKind<Target["kind"]>; target: Target }) {
+  return kind.render(target);
 }
 
 export function PaneFrame({
@@ -68,17 +70,28 @@ export function PaneFrame({
   const version = useWorkbench((state) => (state.focus?.key === paneKey ? state.focus.version : undefined));
   const focusRequest = version !== undefined && version > old ? version : undefined;
   const kind = kinds[target.kind] as PaneKind<Target["kind"]> | undefined;
-  const close = () => void closeTargets([paneKey]);
-  const holdsFocus = () => {
+  // What the screen gets stays the same while the pane's own values do: a divider that moves
+  // must not draw a shell, an editor or a long log again.
+  const close = useCallback(() => void closeTargets([paneKey]), [paneKey]);
+  const holdsFocus = useCallback(() => {
     const { focus } = useWorkbench.getState();
+    // On the frame itself: a user who went on to a field inside the pane stays there.
     return (
       focus?.key === paneKey &&
       focus.version > old &&
-      !!frame.current?.contains(document.activeElement) &&
+      document.activeElement === frame.current &&
       !popupOpen() &&
       !composing()
     );
-  };
+  }, [paneKey, old]);
+  const info = useMemo(
+    () => ({ id, key: paneKey, active, focusRequest, holdsFocus }),
+    [id, paneKey, active, focusRequest, holdsFocus],
+  );
+  const content = useMemo(
+    () => (kind ? <Content kind={kind} target={target} /> : <CannotOpen onClose={close} />),
+    [kind, target, close],
+  );
   useLayoutEffect(() => {
     const node = frame.current;
     return () => {
@@ -96,7 +109,9 @@ export function PaneFrame({
       tabIndex={-1}
       data-pane-target={paneKey}
       data-active={active || undefined}
-      onFocus={() => {
+      onFocus={(event) => {
+        // React also brings here the focus of a dialog or menu that the screen put elsewhere.
+        if (!event.currentTarget.contains(event.target)) return;
         const { focus } = useWorkbench.getState();
         if (focus && focus.key !== paneKey) useWorkbench.setState({ focus: undefined });
         changeLayout((layout) => focusPane(layout, paneKey));
@@ -116,16 +131,21 @@ export function PaneFrame({
           </span>
           <span className={s.title}>{label.title}</span>
           {label.project && <span className={s.project}>{label.project}</span>}
-          <button type="button" className={s.close} aria-label={`${label.title} 칸 닫기`} onClick={close}>
+          <button
+            type="button"
+            className={s.close}
+            aria-label={`${label.title} 칸 닫기`}
+            // The press must not take the focus from the pane the user is in.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={close}
+          >
             <X size={12} aria-hidden="true" />
           </button>
         </header>
       )}
       <div key={target.kind} className={s.content}>
         <SectionBoundary resetKey={paneKey} onClose={close}>
-          <PaneContext.Provider value={{ id, key: paneKey, active, focusRequest, holdsFocus }}>
-            {kind ? <Content render={() => kind.render(target)} /> : <CannotOpen onClose={close} />}
-          </PaneContext.Provider>
+          <PaneContext.Provider value={info}>{content}</PaneContext.Provider>
         </SectionBoundary>
       </div>
     </section>
