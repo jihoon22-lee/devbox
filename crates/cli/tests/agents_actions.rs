@@ -428,7 +428,9 @@ async fn inline_discard_closes_only_its_session_and_preserves_the_project() {
     let c = d.client().await;
     let p = d.add_project(&c, &repo).await;
     let id = d.create_agent(&c, &p, "commit", false).await;
-    let idle = d.wait_for(&c, &id, "idle", Duration::from_secs(10)).await;
+    let idle = d
+        .wait_for_terminal(&c, &id, "idle", Duration::from_secs(10))
+        .await;
     std::fs::write(
         std::path::Path::new(&repo).join("initial.txt"),
         "dirty tracked data",

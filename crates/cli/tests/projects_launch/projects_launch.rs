@@ -48,7 +48,8 @@ async fn launch_creates_configured_terminals_and_inline_agent_and_summary_counts
     assert!(task["worktreePath"].is_null());
     assert_eq!(task["prompt"], "initial instruction");
     let id = task["id"].as_str().expect("owned fixture");
-    d.wait_for(&c, id, "running", Duration::from_secs(10)).await;
+    d.wait_for_terminal(&c, id, "running", Duration::from_secs(10))
+        .await;
     let terms = call(&c, "terminal.list", json!({"projectId":p})).await;
     assert!(
         terms["rev"]
