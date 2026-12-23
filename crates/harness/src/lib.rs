@@ -9,3 +9,5 @@ mod wire_tests;
 pub mod client;
 #[cfg(test)]
 mod client_tests;
+
+pub mod model;
