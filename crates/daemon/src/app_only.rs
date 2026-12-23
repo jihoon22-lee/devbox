@@ -2,7 +2,14 @@
 use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
-pub(crate) const APP_ONLY: &[&str] = &["agents.close", "agents.set_title", "agents.start"];
+pub(crate) const APP_ONLY: &[&str] = &[
+    "agents.close",
+    "agents.set_title",
+    "agents.start",
+    "folders.open",
+    "folders.read",
+    "folders.tree",
+];
 
 /// Every method outside `APP_ONLY` is true. A listed one needs the app: its renderer (channel 0 is
 /// the native side), the browser development screen, or a test client.

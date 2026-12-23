@@ -860,6 +860,7 @@ dependencies = [
  "devbox-core",
  "devbox-deps",
  "devbox-documents",
+ "devbox-folders",
  "devbox-git",
  "devbox-lsp",
  "devbox-notes",
@@ -924,6 +925,22 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "devbox-folders"
+version = "1.0.5"
+dependencies = [
+ "devbox-documents",
+ "devbox-protocol",
+ "rustix",
+ "serde",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
  "ts-rs",
  "uuid",
 ]
@@ -4601,6 +4618,7 @@ dependencies = [
  "devbox-core",
  "devbox-deps",
  "devbox-documents",
+ "devbox-folders",
  "devbox-git",
  "devbox-lsp",
  "devbox-notes",

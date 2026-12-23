@@ -184,6 +184,16 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
             |s, _, _| async move { Ok(s.terminal.profiles()) },
         );
     let router = router
+        .register::<devbox_folders::FoldersOpen, _, _>(|s, _, p| async move {
+            super::folders::open(s, p).await
+        })
+        .register::<devbox_folders::FoldersTree, _, _>(
+            |s, _, p| async move { s.folders.tree(p).await },
+        )
+        .register::<devbox_folders::FoldersRead, _, _>(
+            |s, _, p| async move { s.folders.read(p).await },
+        );
+    let router = router
         .register::<devbox_agents::AgentsCreate, _, _>(
             |s, _, p| async move { s.agents.create(p).await },
         )
@@ -295,6 +305,7 @@ pub fn declared() -> NameCollector {
     devbox_webhooks::export(&mut n);
     devbox_tools::export(&mut n);
     devbox_documents::export(&mut n);
+    devbox_folders::export(&mut n);
     devbox_notes::export(&mut n);
     devbox_search::export(&mut n);
     devbox_activity::export(&mut n);

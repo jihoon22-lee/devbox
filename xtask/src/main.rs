@@ -43,6 +43,7 @@ fn gen_ts(check: bool) -> Result<()> {
     ts_rs::TypeVisitor::visit::<devbox_api::McpEvent>(&mut exporter);
     ts_rs::TypeVisitor::visit::<devbox_api::McpInput>(&mut exporter);
     devbox_documents::export(&mut exporter);
+    devbox_folders::export(&mut exporter);
     devbox_notes::export(&mut exporter);
     devbox_search::export(&mut exporter);
     devbox_activity::export(&mut exporter);

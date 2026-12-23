@@ -1,6 +1,7 @@
 import { AGENT_MESSAGES } from "./agentMessages";
 import { API_MESSAGES } from "./apiMessages";
 import type { ErrorCode } from "./client";
+import { FOLDER_MESSAGES } from "./folderMessages";
 import type { RpcErrorCode } from "./gen/rpc";
 import { KNOWLEDGE_MESSAGES } from "./knowledgeMessages";
 import type { Entry, Message } from "./messageDetail";
@@ -24,6 +25,7 @@ const TABLE: Record<RpcErrorCode, Entry> = {
   ...GENERAL,
   ...AGENT_MESSAGES,
   ...API_MESSAGES,
+  ...FOLDER_MESSAGES,
   ...KNOWLEDGE_MESSAGES,
   ...SOURCE_MESSAGES,
   ...SYSTEM_MESSAGES,

@@ -5,6 +5,7 @@ mod dedupe;
 pub mod doctor;
 pub mod env_file;
 mod exe;
+mod folders;
 mod hostname;
 mod knowledge;
 mod knowledge_routes;
@@ -213,6 +214,7 @@ fn build_services_with_runtime(
         &projects,
     )?;
     let activity = knowledge::activity(&paths, activity, &db, &hub, &projects);
+    let folders = devbox_folders::FoldersService::new(paths.private_dirs());
     let git = source_git::service(&hub);
     let deps = source_deps::service(&hub);
     Ok(Arc::new(Services {
@@ -237,6 +239,7 @@ fn build_services_with_runtime(
         api_collections,
         webhooks,
         containers: devbox_runtime::DockerContainers::default(),
+        folders,
         observe: Arc::new(devbox_observe::ObserveService::default()),
         lsp: Arc::new(devbox_lsp::LspService::default()),
         git,
