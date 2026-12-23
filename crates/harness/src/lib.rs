@@ -11,3 +11,5 @@ pub mod client;
 mod client_tests;
 
 pub mod model;
+
+pub mod adapter;
