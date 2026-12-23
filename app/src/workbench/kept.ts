@@ -86,8 +86,9 @@ export function useKeptScroll(name: string): RefCallback<HTMLElement> {
         sizes?.disconnect();
       };
       const restore = () => {
-        // `scrollTop` can have a fraction while the two heights are whole numbers.
-        if (!waiting || node.scrollHeight - node.clientHeight < saved.current - 1) return;
+        // Under a scaled display the offset kept at a list's end is up to some px more than the range
+        // of the rounded heights. A range that little short will do: the browser stops at the end.
+        if (!waiting || node.scrollHeight - node.clientHeight < saved.current - 4) return;
         done();
         node.scrollTop = saved.current;
       };

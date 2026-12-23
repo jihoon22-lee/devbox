@@ -145,16 +145,31 @@ test("a scroll of the user's before the content arrived is left as it is", async
   expect(useWorkbench.getState().layout.tabs).toHaveLength(2);
 });
 
-test("a position at the very bottom comes back although the browser rounds the heights", () => {
+// 500 high and 100 shown leaves 400. A browser under a scaled display can keep a little more.
+test.each([400.5, 401.9])("a position at the very bottom, kept as %s of 400, comes back", (kept) => {
   renderArea(scrolling);
   open(run("A"));
   act(() => rows.get("A")!(5));
-  // 500 high, 100 shown: a zoomed browser can report a little more than the 400 that is left.
-  list().scrollTop = 400.5;
+  list().scrollTop = kept;
   fireEvent.scroll(list());
   away();
   open(run("A"));
-  expect(list().scrollTop).toBe(400.5);
+  expect(list().scrollTop).toBe(kept);
+});
+
+test("a position well past the end of the content waits until the content has grown", async () => {
+  renderArea(scrolling);
+  open(run("A"));
+  act(() => rows.get("A")!(6));
+  list().scrollTop = 405;
+  fireEvent.scroll(list());
+  act(() => rows.get("A")!(5));
+  away();
+  open(run("A"));
+  expect(list().scrollTop).toBe(0);
+  act(() => rows.get("A")!(6));
+  await settle();
+  expect(list().scrollTop).toBe(405);
 });
 
 test("an element that takes another name goes to that name's position", async () => {
