@@ -125,6 +125,27 @@ impl TestDaemon {
         state: &str,
         timeout: Duration,
     ) -> Value {
+        self.wait_until(client, id, state, false, timeout).await
+    }
+    /// As [`Self::wait_for`], and until the task names its terminal: the daemon stores that once
+    /// the creation has answered, while the program it started may already have reported.
+    pub async fn wait_for_terminal(
+        &self,
+        client: &Client,
+        id: &str,
+        state: &str,
+        timeout: Duration,
+    ) -> Value {
+        self.wait_until(client, id, state, true, timeout).await
+    }
+    async fn wait_until(
+        &self,
+        client: &Client,
+        id: &str,
+        state: &str,
+        with_terminal: bool,
+        timeout: Duration,
+    ) -> Value {
         let deadline = Instant::now() + timeout;
         loop {
             let body = client
@@ -132,7 +153,7 @@ impl TestDaemon {
                 .await
                 .expect("get fixture agent");
             let task: Value = serde_json::from_str(&body).expect("task");
-            if task["state"] == state {
+            if task["state"] == state && (!with_terminal || task["terminalId"].is_string()) {
                 return task;
             }
             assert!(

@@ -78,7 +78,9 @@ async fn instructions_review_resume_and_test_use_owned_sessions() {
     let c = d.client().await;
     let p = d.add_project(&c, &repo).await;
     let id = d.create_agent(&c, &p, "commit", true).await;
-    let idle = d.wait_for(&c, &id, "idle", Duration::from_secs(10)).await;
+    let idle = d
+        .wait_for_terminal(&c, &id, "idle", Duration::from_secs(10))
+        .await;
     call(&c, "agents.send", json!({"id":id,"text":"one\ntwo"})).await;
     let task = d.wait_for(&c, &id, "idle", Duration::from_secs(10)).await;
     assert_eq!(task["followUps"][0]["text"], "one\ntwo");

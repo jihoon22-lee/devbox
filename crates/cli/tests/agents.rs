@@ -51,7 +51,7 @@ async fn hooks_update_task_metadata_and_survive_restart_until_session_is_lost() 
     let client = d.client().await;
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "fake", true).await;
-    d.wait_for(&client, &id, "running", Duration::from_secs(10))
+    d.wait_for_terminal(&client, &id, "running", Duration::from_secs(10))
         .await;
     support::bounded(async {
         while !d.home.path().join("tool-ready").exists() {
@@ -191,7 +191,7 @@ async fn send_is_refused_while_waiting_and_the_pane_receives_nothing() {
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "fake", false).await;
     let running = d
-        .wait_for(&client, &id, "running", Duration::from_secs(10))
+        .wait_for_terminal(&client, &id, "running", Duration::from_secs(10))
         .await;
     let pane = format!("={}:", running["terminalId"].as_str().expect("terminal"));
     let screen = |d: &TestDaemon| d.tmux(&["capture-pane", "-p", "-J", "-S", "-", "-t", &pane]);
@@ -267,7 +267,7 @@ async fn a_request_that_cannot_be_paired_keeps_sends_refused_until_the_turn_ends
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "fake", false).await;
     let running = d
-        .wait_for(&client, &id, "running", Duration::from_secs(10))
+        .wait_for_terminal(&client, &id, "running", Duration::from_secs(10))
         .await;
     let pane = format!("={}:", running["terminalId"].as_str().expect("terminal"));
     let screen = |d: &TestDaemon| d.tmux(&["capture-pane", "-p", "-J", "-S", "-", "-t", &pane]);
@@ -343,7 +343,7 @@ async fn failed_setup_is_visible_and_keeps_owned_shell() {
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "fake", false).await;
     let task = d
-        .wait_for(&client, &id, "failed", Duration::from_secs(10))
+        .wait_for_terminal(&client, &id, "failed", Duration::from_secs(10))
         .await;
     assert_eq!(task["reason"], "setup:3");
     let terminals: Value = serde_json::from_str(

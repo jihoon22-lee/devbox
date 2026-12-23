@@ -127,7 +127,7 @@ async fn pi_session_id_is_assigned_before_the_first_launch() {
     assert_eq!(uuid.hyphenated().to_string(), session);
     let id = created["id"].as_str().expect("id");
     let running = d
-        .wait_for(&client, id, "running", Duration::from_secs(10))
+        .wait_for_terminal(&client, id, "running", Duration::from_secs(10))
         .await;
     assert_eq!(running["sessionId"], session);
     // pi loads devbox's extension from the private hooks folder and starts that session.
@@ -236,7 +236,7 @@ async fn a_pi_trust_question_refuses_sends_until_the_user_decides() {
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "pi-fixture", false).await;
     let running = d
-        .wait_for(&client, &id, "running", Duration::from_secs(10))
+        .wait_for_terminal(&client, &id, "running", Duration::from_secs(10))
         .await;
     let home = d.home.path().to_owned();
     assert_eq!(
@@ -319,7 +319,7 @@ async fn a_pi_send_waits_until_pi_says_it_is_ready() {
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "pi-fixture", false).await;
     let running = d
-        .wait_for(&client, &id, "running", Duration::from_secs(10))
+        .wait_for_terminal(&client, &id, "running", Duration::from_secs(10))
         .await;
     let home = d.home.path().to_owned();
     pi_args(&home).await;
@@ -426,7 +426,7 @@ async fn a_pi_resume_without_a_known_session_never_sends_the_prompt_again() {
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "pi", false).await;
     let running = d
-        .wait_for(&client, &id, "running", Duration::from_secs(10))
+        .wait_for_terminal(&client, &id, "running", Duration::from_secs(10))
         .await;
     assert!(running["sessionId"].is_null(), "{running}");
     let home = d.home.path().to_owned();

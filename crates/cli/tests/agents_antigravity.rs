@@ -325,7 +325,7 @@ while IFS= read -r line; do printf '%s\n' "$line" >> "$HOME/tool-input"; done
     let project = d.add_project(&c, &repo).await;
     let id = d.create_agent(&c, &project, "agy-fixture", true).await;
     let running = d
-        .wait_for(&c, &id, "running", Duration::from_secs(10))
+        .wait_for_terminal(&c, &id, "running", Duration::from_secs(10))
         .await;
     assert_eq!(running["firstInstruction"]["delivery"], "queued");
     let home = d.home.path().to_owned();

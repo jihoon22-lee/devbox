@@ -110,7 +110,7 @@ async fn showing_as(
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, profile, false).await;
     let running = d
-        .wait_for(&client, &id, "running", Duration::from_secs(10))
+        .wait_for_terminal(&client, &id, "running", Duration::from_secs(10))
         .await;
     let pane = format!("={}:", running["terminalId"].as_str().expect("terminal"));
     support::bounded(async {

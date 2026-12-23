@@ -291,3 +291,74 @@ async fn dropped_rename_waiter_still_publishes_the_committed_revision() {
         "committed"
     );
 }
+
+/// Only a shell a user opens has its folder and program read right after the answer; an agent's
+/// task stores its terminal after the answer, while the program it started already reports.
+#[cfg(unix)]
+#[tokio::test]
+async fn only_a_shell_waits_for_its_program_to_start() {
+    const LOG: &str = "DEVBOX_TEST_WAIT_QUERIES";
+    let Some(log) = std::env::var_os(LOG) else {
+        // PATH is process-wide, so the test runs itself again behind a tmux that notes the query.
+        let real = std::process::Command::new("sh")
+            .args(["-c", "command -v tmux"])
+            .output()
+            .expect("locate installed tmux");
+        let real = String::from_utf8(real.stdout).expect("tmux executable path");
+        let fixture = tempfile::tempdir().expect("owned wrapper directory");
+        let log = fixture.path().join("queries");
+        std::fs::write(&log, "").expect("query log");
+        devbox_test_support::write_executable(
+            &fixture.path().join("tmux"),
+            &format!(
+                r#"#!/bin/sh
+for arg in "$@"; do
+    case "$arg" in *'#{{pane_current_command}}'*) echo wait >>"${LOG}" ;; esac
+done
+exec {real} "$@"
+"#,
+                real = devbox_core::sh_quote(real.trim())
+            ),
+        );
+        let path = std::env::join_paths(std::iter::once(fixture.path().to_path_buf()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").expect("runner PATH")),
+        ))
+        .expect("child-only PATH");
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", "only_a_shell_waits_for_its_program_to_start"])
+            .env("PATH", path)
+            .env(LOG, &log)
+            .output()
+            .expect("rerun behind the wrapper");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    };
+    let h = Harness::new();
+    let waited = || !std::fs::read_to_string(&log).expect("query log").is_empty();
+    bounded(h.terminal.create_internal(
+        SessionKind::Agent,
+        None,
+        h.home.path().into(),
+        "agent".into(),
+        "exec sleep 30".into(),
+        &[],
+    ))
+    .await
+    .expect("agent terminal");
+    assert!(!waited(), "an agent's creation waited for its program");
+    bounded(h.terminal.create(CreateSession {
+        project_id: None,
+        cwd: None,
+        title: None,
+        command: Some("exec sleep 30".into()),
+        attach_zellij: None,
+    }))
+    .await
+    .expect("shell");
+    assert!(waited(), "a shell's creation did not wait for its program");
+}

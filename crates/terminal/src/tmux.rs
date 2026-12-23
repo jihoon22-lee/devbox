@@ -255,7 +255,20 @@ impl Tmux {
             .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
             && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
     }
+    /// Creates session `name` and waits until its program has started.
     pub async fn new_session(
+        &self,
+        name: &str,
+        cwd: &Path,
+        command: Option<&str>,
+        env: &[(String, String)],
+    ) -> Result<(), TmuxError> {
+        self.start_session(name, cwd, command, env).await?;
+        self.wait_started(name).await;
+        Ok(())
+    }
+    /// As [`Self::new_session`], answering as soon as tmux has the session.
+    pub(crate) async fn start_session(
         &self,
         name: &str,
         cwd: &Path,
@@ -287,15 +300,13 @@ impl Tmux {
             args.push(Self::escape_arg(command));
         }
         self.create_command(cwd, &args.iter().map(String::as_str).collect::<Vec<_>>())
-            .await?;
-        self.wait_started(name).await;
-        Ok(())
+            .await
     }
     /// Under a systemd user bus a new pane stays tmux's own fork until it has moved into a scope,
     /// and reports the server's folder meanwhile. Waits that out but never fails a creation: an
     /// ended program or a failed query ends the wait, and a program really called `tmux` only
     /// uses up the limit.
-    async fn wait_started(&self, name: &str) {
+    pub(crate) async fn wait_started(&self, name: &str) {
         let Ok(target) = Self::target(name) else {
             return;
         };

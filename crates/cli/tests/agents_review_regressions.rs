@@ -54,7 +54,7 @@ async fn start(d: &mut TestDaemon) -> (String, Client, String, String, Value) {
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "fixture", true).await;
     let idle = d
-        .wait_for(&client, &id, "idle", Duration::from_secs(10))
+        .wait_for_terminal(&client, &id, "idle", Duration::from_secs(10))
         .await;
     (repo, client, project, id, idle)
 }
@@ -205,7 +205,7 @@ async fn discard_preserves_teardown_edits_until_the_user_confirms_again() {
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "fixture", true).await;
     let idle = d
-        .wait_for(&client, &id, "idle", Duration::from_secs(10))
+        .wait_for_terminal(&client, &id, "idle", Duration::from_secs(10))
         .await;
     let check = call(&client, "agents.discard_check", json!({"id":id})).await;
     // A concurrent edit cannot be distinguished from this command's output.
@@ -257,7 +257,7 @@ async fn missing_worktree_does_not_hide_healthy_agent_git_stats() {
     let (repo, client, project, id, _) = start(&mut d).await;
     let broken = d.create_agent(&client, &project, "fixture", true).await;
     let idle = d
-        .wait_for(&client, &broken, "idle", Duration::from_secs(10))
+        .wait_for_terminal(&client, &broken, "idle", Duration::from_secs(10))
         .await;
     d.git(
         Path::new(&repo),

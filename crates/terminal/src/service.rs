@@ -330,7 +330,7 @@ impl TerminalService {
         }
         if let Err(error) = self
             .tmux
-            .new_session(
+            .start_session(
                 &session.id,
                 Path::new(&session.cwd),
                 Some(&session.command),
@@ -362,6 +362,11 @@ impl TerminalService {
                     session.id
                 )),
             });
+        }
+        // A shell's folder and program are read right after the answer. An agent's task stores
+        // its terminal only then, while the program already reports.
+        if session.kind == SessionKind::Shell {
+            self.tmux.wait_started(&session.id).await;
         }
         let row = session.clone();
         let hub = self.hub.clone();
