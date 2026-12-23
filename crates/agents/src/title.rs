@@ -1,6 +1,8 @@
-//! Renaming a task. Only the title changes: the branch, folder and terminal keep their names.
+//! A task's title: made from the instruction when a start gives none, and renamed later. A rename
+//! changes only the title: the branch, folder and terminal keep their names.
 use crate::{AgentTask, AgentsError, AgentsService, service::changed, store};
 use devbox_protocol::{Fail, Internal};
+use devbox_secrets::{patterns::mask_known_tokens, redact::MASK};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -17,6 +19,32 @@ pub struct SetAgentTitle {
     pub id: String,
     pub title: String,
     pub expect: TitleExpect,
+}
+
+/// The longest title made from an instruction.
+const AUTO_TITLE_CHARS: usize = 60;
+
+/// The first line of `prompt` that says something once its known tokens are masked, or else the
+/// tool's name and the local time.
+pub(crate) fn auto_title(prompt: &str, tool_label: &str, now: chrono::NaiveDateTime) -> String {
+    let masked = mask_known_tokens(prompt);
+    let line = masked
+        .lines()
+        .find(|line| line.replace(MASK, "").chars().any(char::is_alphanumeric));
+    let Some(line) = line else {
+        return format!("{tool_label} {}", now.format("%Y-%m-%d %H:%M"));
+    };
+    let title = line
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if title.chars().count() <= AUTO_TITLE_CHARS {
+        return title;
+    }
+    let mut cut: String = title.chars().take(AUTO_TITLE_CHARS - 1).collect();
+    cut.push('…');
+    cut
 }
 
 impl AgentsService {

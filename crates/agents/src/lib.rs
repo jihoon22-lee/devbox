@@ -7,6 +7,7 @@ pub mod plugin_event;
 pub mod profile;
 pub mod service;
 pub mod start;
+mod start_task;
 pub mod state;
 pub mod store;
 mod title;
@@ -18,6 +19,7 @@ pub use lifecycle::KnownTasks;
 pub use limits::{contains_command_line, input as validate_input};
 pub use model::*;
 pub use service::{AgentRuntime, AgentsService};
+pub use start_task::{StartAgentTask, StartTarget};
 pub use title::{SetAgentTitle, TitleExpect};
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -42,6 +44,7 @@ pub const MIGRATIONS: &[Migration] = &[
     },
 ];
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);
+method!(pub AgentsStart = "agents.start", mutation, StartAgentTask => AgentTask, AgentsError);
 method!(pub AgentsListMethod = "agents.list", query, ListAgents => AgentsList, AgentsError);
 method!(pub AgentsGet = "agents.get", query, GetAgent => AgentTask, AgentsError);
 method!(pub AgentsProfiles = "agents.profiles", query, devbox_protocol::system::PingParams => AgentProfiles, AgentsError);
@@ -71,6 +74,7 @@ topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsCreate>();
+    e.method::<AgentsStart>();
     e.method::<AgentsListMethod>();
     e.method::<AgentsGet>();
     e.method::<AgentsProfiles>();
@@ -113,6 +117,7 @@ mod first_instruction;
 mod prepare;
 mod prompt_arg;
 mod ready;
+mod reserve;
 mod tool_lifecycle;
 
 mod lifecycle;

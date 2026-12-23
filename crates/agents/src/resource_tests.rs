@@ -23,6 +23,9 @@ mod lookup_lock_tests;
 #[path = "title_tests.rs"]
 mod title_tests;
 
+#[path = "start_task_tests.rs"]
+mod start_task_tests;
+
 #[tokio::test]
 async fn list_pages_count_escaped_json_bytes_and_return_every_task() {
     let fixture = Fixture::new().await;

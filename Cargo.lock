@@ -712,10 +712,12 @@ dependencies = [
 name = "devbox-agents"
 version = "1.0.5"
 dependencies = [
+ "chrono",
  "devbox-core",
  "devbox-git",
  "devbox-projects",
  "devbox-protocol",
+ "devbox-secrets",
  "devbox-terminal",
  "devbox-test-support",
  "futures",
@@ -756,7 +758,6 @@ dependencies = [
  "prost-reflect",
  "protox",
  "rcgen",
- "regex",
  "reqwest",
  "rusqlite",
  "rustix",
@@ -1131,6 +1132,7 @@ dependencies = [
  "devbox-protocol",
  "devbox-test-support",
  "libc",
+ "regex",
  "rusqlite",
  "rustix",
  "serde",

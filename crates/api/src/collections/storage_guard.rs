@@ -1,6 +1,7 @@
 //! A narrow fail-closed guard for raw request bodies, including decoded base64.
 //! Never rewrite collection bytes: callers retain their original digest and unknown fields.
 use crate::{ApiError, REDACTED, template::is_reference};
+use devbox_secrets::patterns::contains_known_token;
 use serde::{
     Deserialize,
     de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor},
@@ -48,23 +49,7 @@ fn sensitive(name: &str) -> bool {
     .any(|s| name.contains(s))
 }
 fn safe(value: &str) -> bool {
-    value.is_empty() || value == REDACTED || (is_reference(value) && !known_token(value))
-}
-fn known_token(text: &str) -> bool {
-    // Match prefixed tokens anywhere, but keep JWTs to a maximal token-alphabet run.
-    // The frontend uses the same grammar without an unanchored backtracking JWT regex.
-    static PREFIX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    static JWT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let prefixed = PREFIX.get_or_init(|| regex::Regex::new(
-        r"(?P<reference>\{\{secret:[A-Za-z_][A-Za-z0-9_]{0,127}\}\})|(?P<secret>(?:(?-u:\b)sk[_-]|ghp_|github_pat_|glpat-|xox[baprs]-)[A-Za-z0-9_.-]{12,}|AKIA[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
-    ).expect("constant stored-token pattern"));
-    let jwt = JWT.get_or_init(|| regex::Regex::new(
-        r"(?:^|[^A-Za-z0-9_.-])[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:$|[^A-Za-z0-9_.-])"
-    ).expect("constant JWT pattern"));
-    prefixed
-        .captures_iter(text)
-        .any(|matched| matched.name("secret").is_some())
-        || jwt.is_match(text)
+    value.is_empty() || value == REDACTED || (is_reference(value) && !contains_known_token(value))
 }
 /// Inspect every occurrence, including duplicate JSON keys, before serde could discard any value.
 struct JsonSecrets(bool);
@@ -80,7 +65,7 @@ impl<'de> Visitor<'de> for JsonSecrets {
         f.write_str("JSON data")
     }
     fn visit_str<E: de::Error>(self, s: &str) -> Result<bool, E> {
-        Ok((self.0 && !safe(s)) || known_token(s))
+        Ok((self.0 && !safe(s)) || contains_known_token(s))
     }
     fn visit_bool<E: de::Error>(self, _: bool) -> Result<bool, E> {
         Ok(self.0)
@@ -107,7 +92,7 @@ impl<'de> Visitor<'de> for JsonSecrets {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
         let mut unsafe_value = false;
         while let Some(key) = map.next_key::<String>()? {
-            unsafe_value |= known_token(&key);
+            unsafe_value |= contains_known_token(&key);
             unsafe_value |= map.next_value_seed(JsonSecrets(self.0 || sensitive(&key)))?;
         }
         Ok(unsafe_value)
@@ -133,11 +118,11 @@ fn inspect(text: &str, mime: &str) -> Result<(), ApiError> {
         }
         Err(_) => {}
     }
-    if known_token(text) {
+    if contains_known_token(text) {
         return Err(reject());
     }
     for (name, value) in url::form_urlencoded::parse(text.as_bytes()) {
-        if (sensitive(&name) && !safe(&value)) || known_token(&value) {
+        if (sensitive(&name) && !safe(&value)) || contains_known_token(&value) {
             return Err(reject());
         }
     }

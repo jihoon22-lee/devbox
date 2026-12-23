@@ -6,6 +6,8 @@ domain_error! {
         TitleInvalid = "agents.title_invalid",
         // A rename started from another title. `title` is the current one.
         TitleChanged { title: String } = "agents.title_changed",
+        // The request ID already made a task from other content. `title` is that task's now.
+        RequestReused { title: String } = "agents.request_reused",
         SlugExhausted = "agents.slug_exhausted",
         NotFound { id: String } = "agents.not_found",
         ProjectNotFound { id: String } = "agents.project_not_found",

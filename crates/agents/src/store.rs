@@ -50,6 +50,33 @@ pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// The task an `agents.start` request made, with the hash of what it asked for.
+pub(crate) fn requested(
+    tx: &Transaction<'_>,
+    request_id: &str,
+) -> rusqlite::Result<Option<(AgentTask, String)>> {
+    tx.query_row(
+        "SELECT body,request_hash FROM agents_tasks WHERE request_id=?1",
+        [request_id],
+        |row| Ok((decode(row)?, row.get(1)?)),
+    )
+    .optional()
+}
+
+/// Kept in columns of their own, which `put` leaves alone.
+pub(crate) fn set_request(
+    tx: &Transaction<'_>,
+    id: &str,
+    request_id: &str,
+    hash: &str,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE agents_tasks SET request_id=?2,request_hash=?3 WHERE id=?1",
+        params![id, request_id, hash],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn decode(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentTask> {
     let body: String = row.get(0)?;
     serde_json::from_str(&body)

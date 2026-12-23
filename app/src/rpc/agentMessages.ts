@@ -232,6 +232,10 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: `그사이 제목이 바뀌었습니다: ${field(d, "title")}`,
     action: "그래도 고치려면 다시 저장하세요.",
   }),
+  "agents.request_reused": (d) => ({
+    title: `이 요청으로 이미 시작한 작업이 있습니다: ${field(d, "title")}`,
+    action: "지금 내용으로 따로 시작하려면 [시작]을 다시 누르세요.",
+  }),
   "agents.slug_exhausted": {
     title: "같은 이름의 에이전트 작업이 너무 많습니다.",
     action: "다른 제목을 입력하거나 브랜치 이름을 직접 입력해 주세요.",
