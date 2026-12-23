@@ -171,8 +171,23 @@ test("a new shell follows cd and refuses a removed folder", async ({ page, stack
   const removed = realpathSync(folder);
   rmSync(folder, { recursive: true });
   const before = await ids(stack);
-  await page.keyboard.press("Control+Shift+T");
   const dialog = page.getByRole("dialog", { name: "폴더 다시 선택" });
+  // Refused from the title bar button first: only a browser shows that the button keeps the focus.
+  // The test's own tmux server is paused so that the screen is drawn while the creation is busy;
+  // a quick refusal would arrive before the browser takes the focus from a disabled button.
+  const server = Number(tmux(stack, "display-message", "-p", "#{pid}"));
+  process.kill(server, "SIGSTOP");
+  try {
+    await newTerminal(page);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  } finally {
+    process.kill(server, "SIGCONT");
+  }
+  await expect(dialog).toContainText(removed);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "새 터미널", exact: true })).toBeFocused();
+  await page.keyboard.press("Control+Shift+T");
   await expect(dialog).toContainText(removed);
   expect(await ids(stack)).toEqual(before);
   await dialog.getByRole("button", { name: stack.home, exact: true }).click();
