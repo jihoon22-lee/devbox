@@ -92,8 +92,6 @@
 }
 .panel {
   position: relative;
-  /* What a screen raises stays under the drop mark. */
-  isolation: isolate;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -191,6 +189,11 @@
 .handle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
+}
+/* What a screen raises stays under the drop mark. Only during a drag: at other times an editor's
+   popups must reach over the bottom panel. */
+.area:has(> .overlay) > .panel {
+  isolation: isolate;
 }
 .overlay {
   position: absolute;

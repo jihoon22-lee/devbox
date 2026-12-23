@@ -461,3 +461,25 @@ test("a pane that closes under its open menu takes the menu with it, and the act
   await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   await waitFor(() => expect(tab(0)).toHaveFocus());
 });
+
+test("a pane that closes under its head's own menu button leaves the focus on the active tab", async () => {
+  const user = userEvent.setup();
+  renderArea();
+  open(run("A"));
+  open(run("B"), { place: "right" });
+  await user.click(within(header("run:B")).getByRole("button", { name: /칸 메뉴$/ }));
+  act(() => void closeTargets(["run:B"]));
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  await waitFor(() => expect(tab(0)).toHaveFocus());
+});
+
+test("[칸 닫기] from the head's own menu button gives the focus to the pane that stays", async () => {
+  const user = userEvent.setup();
+  renderArea();
+  open(run("A"));
+  open(run("B"), { place: "right" });
+  await user.click(within(header("run:B")).getByRole("button", { name: /칸 메뉴$/ }));
+  await user.click(screen.getByRole("menuitem", { name: "칸 닫기" }));
+  await waitFor(() => expect(section("run:B")).toBeNull());
+  await waitFor(() => expect(section("run:A")).toHaveFocus());
+});

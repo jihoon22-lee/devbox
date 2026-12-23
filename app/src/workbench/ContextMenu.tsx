@@ -2,6 +2,12 @@ import { type KeyboardEvent, type MouseEvent, type ReactNode, useEffect, useRef,
 import { Menu, type MenuItem } from "../ui";
 import { useWorkbench } from "./store";
 
+/** For a menu whose opener is gone: the tab that is active now takes the focus. */
+export function focusActiveTab(): void {
+  const { active } = useWorkbench.getState().layout;
+  document.querySelector<HTMLElement>(`[data-tab-id="${active}"]`)?.focus({ preventScroll: true });
+}
+
 /**
  * One menu for many places, opened by the right button, Shift+F10 or the menu key. `back` is where
  * the focus goes when it closes; without it, where it was when the menu opened.
@@ -45,9 +51,7 @@ export function useContextMenu(items: (id: string) => MenuItem[], back?: (id: st
       onCloseFocus={() => {
         const node = back?.(menu.id) ?? opener.current;
         if (node instanceof HTMLElement && node.isConnected) return node.focus({ preventScroll: true });
-        // The opener went with its tab: the active tab takes the focus.
-        const { active } = useWorkbench.getState().layout;
-        document.querySelector<HTMLElement>(`[data-tab-id="${active}"]`)?.focus({ preventScroll: true });
+        focusActiveTab();
       }}
     />
   );

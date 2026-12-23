@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { beginDrag, useDrag } from "./drag";
 import { type Pane, pinTab } from "./layout";
@@ -5,6 +8,7 @@ import { closeTargets, openTarget } from "./open";
 import { resetWorkbench, useWorkbench } from "./store";
 import { targetKey } from "./target";
 import { change, mounts, renderArea, run, section } from "./test-kinds";
+import s from "./workbench.module.css";
 
 const box = (x: number, y: number, width: number, height: number) =>
   ({ x, y, width, height, left: x, top: y, right: x + width, bottom: y + height, toJSON() {} }) as DOMRect;
@@ -229,4 +233,53 @@ test("tabs hidden past the end of the row do not count: right of the row is the 
   expect((Number.parseFloat(mark.style.left) / 100) * 800).toBeLessThanOrEqual(150);
   release(tab(0), 200, 10);
   expect(shapes()).toEqual(["run:B", "run:C", "run:D", "run:E", "run:A"]);
+});
+
+test.each([
+  ["the menu key", { key: "ContextMenu" }],
+  ["Shift+F10", { key: "F10", shiftKey: true }],
+])("%s during a drag ends it without a menu", (_name, key) => {
+  two();
+  const before = layout();
+  press(tab(1), 150, 10);
+  move(20, 300);
+  fireEvent.keyDown(tab(1), key);
+  expect(useDrag.getState()).toEqual({});
+  expect(screen.queryByRole("menu")).toBeNull();
+  release(tab(1), 20, 300);
+  expect(layout()).toBe(before);
+});
+
+test("a right press before the drag has begun opens the menu, and no drag starts under it", () => {
+  two();
+  press(tab(1), 150, 10);
+  fireEvent.contextMenu(tab(1), at(150, 10));
+  expect(screen.getByRole("menu")).toBeInTheDocument();
+  move(20, 300);
+  expect(useDrag.getState()).toEqual({});
+});
+
+/** An isolated panel also holds an editor's popups under the bottom shell. */
+test("the panel is isolated only while something is dragged", () => {
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "workbench.module.css"), "utf8");
+  const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{[^{}]*isolation:\s*isolate/g)];
+  expect(rules).toHaveLength(1);
+  const selector = rules[0]![1]!.trim().replace(/\.([a-z][\w-]*)/g, (_, name: string) => `.${s[name]}`);
+  two();
+  const panel = screen.getByRole("tabpanel");
+  expect(panel.matches(selector)).toBe(false);
+  press(tab(1), 150, 10);
+  move(20, 300);
+  expect(panel.matches(selector)).toBe(true);
+  release(tab(1), 20, 300);
+  expect(screen.getByRole("tabpanel").matches(selector)).toBe(false);
+});
+
+test("the menu key before the drag has begun opens the menu, and no drag starts under it", () => {
+  two();
+  press(tab(1), 150, 10);
+  fireEvent.keyDown(tab(1), { key: "ContextMenu" });
+  expect(screen.getByRole("menu")).toBeInTheDocument();
+  move(20, 300);
+  expect(useDrag.getState()).toEqual({});
 });

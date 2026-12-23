@@ -6,6 +6,8 @@ import s from "./Tooltip.module.css";
 export function Tooltip({ content, children }: { content?: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const empty = content === undefined;
+  // Content can also go while the tooltip is open: it must not come back open with the content.
+  if (empty && open) setOpen(false);
   // Radix skips its own handling of a prevented event: an empty tooltip does not count as one that opened,
   // which would take the delay from the next. The child's handlers run first.
   const skip = empty ? (event: SyntheticEvent) => event.preventDefault() : undefined;

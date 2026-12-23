@@ -119,19 +119,20 @@ export function beginDrag(event: ReactPointerEvent<HTMLElement>, dragged: Dragge
   const lost = (next: Event) => {
     if ((next as PointerEvent).pointerId === pointerId) stop();
   };
-  const escape = (next: KeyboardEvent) => {
-    if (next.key !== "Escape" || !dragging) return;
+  const end = (next: Event) => {
     next.preventDefault();
     next.stopPropagation();
     stop();
   };
-  // A right press or the menu key would open a menu over the running drag.
-  const other = (next: Event) => {
-    if (!dragging) return;
-    next.preventDefault();
-    next.stopPropagation();
-    stop();
+  // Escape ends a drag. So do the keys that open a menu, which would open over it.
+  const key = (next: KeyboardEvent) => {
+    const menu = next.key === "ContextMenu" || (next.shiftKey && next.key === "F10");
+    if (dragging && (menu || next.key === "Escape")) end(next);
+    // A menu opened before the drag has begun: no drag starts under it.
+    else if (menu) stop();
   };
+  // The same for a right press. Before the drag has begun its menu opens.
+  const other = (next: Event) => (dragging ? end(next) : stop());
   const unwatch = useWorkbench.subscribe(({ layout }) => {
     if (!there(layout, dragged)) stop();
   });
@@ -142,7 +143,7 @@ export function beginDrag(event: ReactPointerEvent<HTMLElement>, dragged: Dragge
     window.removeEventListener("pointerup", up);
     window.removeEventListener("pointercancel", lost);
     window.removeEventListener("blur", stop);
-    window.removeEventListener("keydown", escape, true);
+    window.removeEventListener("keydown", key, true);
     window.removeEventListener("contextmenu", other, true);
     source.removeEventListener("lostpointercapture", lost);
     if (source.hasPointerCapture?.(pointerId)) source.releasePointerCapture?.(pointerId);
@@ -153,7 +154,7 @@ export function beginDrag(event: ReactPointerEvent<HTMLElement>, dragged: Dragge
   window.addEventListener("pointerup", up);
   window.addEventListener("pointercancel", lost);
   window.addEventListener("blur", stop);
-  window.addEventListener("keydown", escape, true);
+  window.addEventListener("keydown", key, true);
   window.addEventListener("contextmenu", other, true);
   source.addEventListener("lostpointercapture", lost);
 }

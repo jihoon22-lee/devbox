@@ -12,7 +12,7 @@ import {
 import { popupOpen } from "../shell/keymap";
 import { SectionBoundary } from "../shell/SectionBoundary";
 import { Menu } from "../ui";
-import { useContextMenu } from "./ContextMenu";
+import { focusActiveTab, useContextMenu } from "./ContextMenu";
 import { beginDrag } from "./drag";
 import { composing } from "./input";
 import { CannotOpen, type PaneKind, type PaneKinds } from "./kinds";
@@ -48,14 +48,17 @@ function FocusTaker({ version, frame }: { version?: number; frame: RefObject<HTM
 /** The head's own menu button. Its items follow the layout while it is open. */
 function MenuButton({ paneKey, title, kinds }: { paneKey: string; title: string; kinds: PaneKinds }) {
   const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
   useWorkbench((state) => (open ? state.layout : undefined));
   return (
     <Menu
       open={open}
       onOpenChange={setOpen}
       items={open ? paneMenu(paneKey, kinds) : []}
+      // Back to the button. It goes with its pane, and then the active tab takes the focus.
+      onCloseFocus={() => (button.current ? button.current.focus({ preventScroll: true }) : focusActiveTab())}
       trigger={
-        <button type="button" className={s.menu} aria-label={`${title} 칸 메뉴`}>
+        <button ref={button} type="button" className={s.menu} aria-label={`${title} 칸 메뉴`}>
           <Ellipsis size={12} aria-hidden="true" />
         </button>
       }

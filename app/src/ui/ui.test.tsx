@@ -529,3 +529,21 @@ test("a tooltip without content opens nothing later, and leaves the delay of the
     vi.useRealTimers();
   }
 });
+
+test("a tooltip whose content goes while it is open does not come back with the content", async () => {
+  const view = (content?: string) => (
+    <TooltipProvider>
+      <Tooltip content={content}>
+        <button type="button">탭</button>
+      </Tooltip>
+    </TooltipProvider>
+  );
+  const { rerender } = render(view("고정한 탭"));
+  const tab = screen.getByRole("button", { name: "탭" });
+  act(() => tab.focus());
+  expect(screen.getByRole("tooltip")).toBeInTheDocument();
+  rerender(view());
+  act(() => tab.blur());
+  rerender(view("고정한 탭"));
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
