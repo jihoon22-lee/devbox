@@ -37,7 +37,7 @@ function Harness() {
   );
 }
 
-async function openMenu(session: Session) {
+async function openMenu(session: Session, list: "answered" | "waiting" = "answered") {
   const wire = new ProjectWire();
   render(
     <TooltipProvider>
@@ -49,7 +49,7 @@ async function openMenu(session: Session) {
   await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
   wire.reply("terminal.list", { rev: "1", items: [session] });
   await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
-  wire.reply("projects.list", { rev: "1", items: projects });
+  if (list === "answered") wire.reply("projects.list", { rev: "1", items: projects });
   await userEvent.click(await screen.findByRole("button", { name: `${session.title} 메뉴` }));
   await screen.findByRole("menu");
   return wire;
@@ -151,6 +151,47 @@ test("another refusal stays in the dialog", async () => {
   fail(wire, { code: "terminal.project_not_found", detail: { id: "b" } });
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("터미널의 프로젝트를 찾을 수 없습니다.");
   expect(dialog).toHaveTextContent("지금 연결devbox");
+});
+
+async function openWithoutProjects() {
+  const wire = await openMenu(shell, "waiting");
+  await userEvent.click(screen.getByRole("menuitem", { name: "프로젝트 연결 바꾸기…" }));
+  return { wire, dialog: await screen.findByRole("dialog", { name: "프로젝트 연결 바꾸기" }) };
+}
+
+test("says that the project list is still loading", async () => {
+  const { dialog } = await openWithoutProjects();
+  expect(within(dialog).getByRole("status")).toHaveTextContent("프로젝트 목록을 불러오고 있습니다");
+  expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+  expect(dialog).not.toHaveTextContent("프로젝트 확인 불가");
+});
+
+test("a failed project list can be loaded again", async () => {
+  const { wire, dialog } = await openWithoutProjects();
+  wire.fail("projects.list");
+  const alert = await within(dialog).findByRole("alert");
+  expect(alert).toHaveTextContent("프로젝트 목록을 불러오지 못했습니다.");
+  expect(dialog).toHaveTextContent("지금 연결프로젝트 확인 불가");
+  await userEvent.click(within(alert).getByRole("button", { name: "다시 시도" }));
+  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(2));
+  wire.reply("projects.list", { rev: "1", items: projects });
+  expect(await within(dialog).findByRole("radio", { name: "family" })).toBeInTheDocument();
+  expect(dialog).toHaveTextContent("지금 연결devbox");
+  expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("nothing closes the dialog while a change is pending", async () => {
+  const { wire, dialog } = await openDialog(shell);
+  await userEvent.click(within(dialog).getByRole("radio", { name: "family" }));
+  await userEvent.click(within(dialog).getByRole("button", { name: "프로젝트 연결 바꾸기" }));
+  await waitFor(() => expect(wire.requests("terminal.set_project")).toHaveLength(1));
+  const cancel = within(dialog).getByRole("button", { name: "취소" });
+  await waitFor(() => expect(cancel).toBeDisabled());
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(cancel);
+  expect(screen.getByRole("dialog", { name: "프로젝트 연결 바꾸기" })).toBeInTheDocument();
+  wire.reply("terminal.set_project", { rev: "2" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
 
 test("the dialog stays when its shell leaves the list", async () => {

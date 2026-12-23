@@ -247,9 +247,12 @@ test("section shortcuts and mouse back work beside the permanent gRPC method lis
   await setup();
   await screen.findByRole("listbox", { name: "메서드" });
   const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
-  fireEvent.mouseUp(window, { button: 3 });
-  expect(back).toHaveBeenCalledOnce();
-  back.mockRestore();
+  try {
+    fireEvent.mouseUp(window, { button: 3 });
+    expect(back).toHaveBeenCalledOnce();
+  } finally {
+    back.mockRestore();
+  }
   fireEvent.keyDown(window, { code: "Digit1", ctrlKey: true });
   await waitFor(() => expect(location.pathname).toBe("/agents"));
 });
@@ -379,6 +382,12 @@ test("leaving a project for everything with the bottom panel open creates no she
       });
     act(() => useCurrentProject.getState().set("a"));
     await answer(() => screen.getByTestId("view-mine"));
+    // Close it and open it again, so that what is left open is a panel the user opened.
+    fireEvent.keyDown(window, { code: "Backquote", ctrlKey: true });
+    expect(screen.queryByTestId("view-mine")).toBeNull();
+    fireEvent.keyDown(window, { code: "Backquote", ctrlKey: true });
+    await answer(() => screen.getByTestId("view-mine"));
+    expect(useLayout.getState()).toMatchObject({ bottomOpen: true, restoreBottom: false });
     const { showEverything } = await import("../features/terminal/scope");
     await act(async () => showEverything());
     await answer(() => screen.getByText("다시 연결할 하단 터미널이 없습니다"));

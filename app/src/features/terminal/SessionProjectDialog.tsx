@@ -3,8 +3,9 @@ import { useState } from "react";
 import { RpcError } from "../../rpc/client";
 import { messageText } from "../../rpc/messages";
 import { useRpcMutation } from "../../rpc/query";
-import { Button, Dialog } from "../../ui";
+import { Button, Dialog, ErrorState } from "../../ui";
 import { useOptionalProjectData, useProjectList } from "../projects/ProjectData";
+import { linkName } from "./linkName";
 import s from "./TerminalPage.module.css";
 import type { Session } from "./useSessions";
 
@@ -19,11 +20,6 @@ export function SessionProjectDialog({ session, onClose }: { session: Session; o
   const [next, setNext] = useState<string | null>();
   const [error, setError] = useState<string>();
   const unknownOrigin = !session.origin;
-  const listed = projects.data?.items.find((project) => project.id === current)?.name;
-  // Only a list that has answered can say a project is unknown.
-  const currentName = !current
-    ? "미연결"
-    : (listed ?? (projects.data || projects.isError ? "프로젝트 확인 불가" : undefined));
   const targets = [{ id: null, name: "미연결" }, ...(projects.data?.items ?? [])];
   const save = async () => {
     if (next === undefined) return;
@@ -76,7 +72,7 @@ export function SessionProjectDialog({ session, onClose }: { session: Session; o
         <dt>폴더</dt>
         <dd>{session.currentPath ?? session.cwd}</dd>
         <dt>지금 연결</dt>
-        <dd>{currentName}</dd>
+        <dd>{linkName(projects, current)}</dd>
       </dl>
       {unknownOrigin && <p>연 방법을 알 수 없는 터미널입니다. 이 터미널과 새 연결이 맞는지 확인해 주세요.</p>}
       <fieldset className={s.targets} disabled={change.isPending}>
@@ -94,7 +90,12 @@ export function SessionProjectDialog({ session, onClose }: { session: Session; o
           </label>
         ))}
       </fieldset>
-      {projects.isError && <p role="alert">프로젝트 목록을 불러오지 못했습니다.</p>}
+      {projects.isError && (
+        <ErrorState
+          title="프로젝트 목록을 불러오지 못했습니다."
+          action={<Button onClick={() => void projects.refetch()}>다시 시도</Button>}
+        />
+      )}
       {!projects.data && !projects.isError && <p role="status">프로젝트 목록을 불러오고 있습니다</p>}
       {error && <p role="alert">{error}</p>}
     </Dialog>

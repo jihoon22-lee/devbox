@@ -3,7 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { useCommands } from "../../shell/commands";
 import { AddProjectAction, NoProjectState } from "./AddProjectAction";
+import { useProjectList } from "./ProjectData";
 import { ProjectWire, projects } from "./test-wire";
+
+/** The empty state looks the same while loading and after a failure; this shows which it is. */
+function ListFailed() {
+  return useProjectList(false).isError ? <span data-testid="list-failed" /> : null;
+}
 
 function setup(onAdded?: (id: string) => void) {
   const wire = new ProjectWire();
@@ -38,10 +44,12 @@ test("add_project_is_hidden_when_the_project_list_fails_to_load", async () => {
   render(
     <RpcProvider client={wire.client}>
       <NoProjectState body="본문" />
+      <ListFailed />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
   await act(async () => wire.fail("projects.list"));
+  await screen.findByTestId("list-failed");
   expect(screen.getByText("프로젝트를 선택하세요")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "프로젝트 추가" })).not.toBeInTheDocument();
 });
@@ -70,10 +78,12 @@ test("a failed project list still offers the switcher", async () => {
   render(
     <RpcProvider client={wire.client}>
       <NoProjectState />
+      <ListFailed />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
   await act(async () => wire.fail("projects.list"));
+  await screen.findByTestId("list-failed");
   await userEvent.click(screen.getByRole("button", { name: "프로젝트 선택" }));
   expect(run).toHaveBeenCalledOnce();
   unregister();

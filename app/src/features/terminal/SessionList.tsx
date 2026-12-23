@@ -5,6 +5,7 @@ import { Button, ConfirmDialog, EmptyState, ErrorState } from "../../ui";
 import { useOptionalProjectData, useProjectList } from "../projects/ProjectData";
 import type { Scope } from "../projects/store";
 import { useTerminalFocus } from "./focus";
+import { linkName } from "./linkName";
 import { NewSessionMenu } from "./NewSessionMenu";
 import { openPopout } from "./popout";
 import { SessionProjectDialog } from "./SessionProjectDialog";
@@ -61,12 +62,7 @@ export function SessionList({
   const shared = useOptionalProjectData();
   const own = useProjectList(!shared && scope.kind === "all");
   const projects = shared ?? own;
-  const projectName = (id?: string | null) => {
-    if (scope.kind !== "all") return undefined;
-    if (!id) return "미연결";
-    const name = projects.data?.items.find((project) => project.id === id)?.name;
-    return name ?? (projects.data || projects.isError ? "프로젝트 확인 불가" : undefined);
-  };
+  const projectName = (id?: string | null) => (scope.kind === "all" ? linkName(projects, id) : undefined);
   const needle = query.trim().toLowerCase();
   const rows = sessions
     .map((session) => {
