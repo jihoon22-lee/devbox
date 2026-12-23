@@ -101,7 +101,6 @@ impl Tool for Codex {
         Applies::WithInstruction
     }
 
-    // Ending an idle tool waits for a later check that a resume loses nothing.
     fn resume_proven(&self) -> Option<&'static str> {
         None
     }

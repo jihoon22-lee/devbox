@@ -57,6 +57,9 @@ const SANDBOXES: [(&str, &str); 3] = [
 
 /// The largest conversation id an actor keeps.
 const MAX_CONVERSATION: usize = 1024;
+const MAX_MODELS: usize = 500;
+/// Of one model.
+const MAX_EFFORTS: usize = 32;
 
 /// The writable folders and network of the user's `sandbox_workspace_write`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -251,36 +254,37 @@ fn rights(open: &Open, user: &Settings) -> Option<Rights> {
     })
 }
 
-/// The models the app may offer, in Codex's words.
-fn offered(listed: &[ListedModel]) -> Vec<ChatModel> {
+/// Whether a value can be sent back to Codex as it was listed.
+fn choosable(value: &str) -> bool {
+    !value.is_empty() && message(value) == value
+}
+
+/// The models the app may offer, in Codex's words. What cannot be read or chosen is left out, as
+/// is what goes over the limits.
+fn offered(listed: &[Box<RawValue>]) -> Vec<ChatModel> {
     listed
         .iter()
-        .filter(|model| !model.hidden)
+        .filter_map(|entry| wire::read::<ListedModel>(entry))
+        .filter(|model| !model.hidden && choosable(&model.model))
+        .take(MAX_MODELS)
         .map(|model| {
-            let name = model.display_name.as_deref();
-            let name = name.filter(|name| !name.is_empty());
+            let name = model.display_name.filter(|name| !name.is_empty());
+            let efforts = model.supported_reasoning_efforts.into_iter();
             ChatModel {
-                value: message(&model.model),
-                label: message(name.unwrap_or(&model.model)),
-                efforts: model
-                    .supported_reasoning_efforts
-                    .iter()
-                    .map(|effort| message(&effort.reasoning_effort))
+                label: message(name.as_deref().unwrap_or(&model.model)),
+                value: model.model,
+                efforts: efforts
+                    .map(|effort| effort.reasoning_effort)
+                    .filter(|effort| choosable(effort))
+                    .take(MAX_EFFORTS)
                     .collect(),
-                default_effort: model.default_reasoning_effort.as_deref().map(message),
+                default_effort: model
+                    .default_reasoning_effort
+                    .filter(|effort| choosable(effort)),
                 is_default: model.is_default,
             }
         })
         .collect()
-}
-
-/// What the state keeps of one, hidden or not.
-fn kept(model: ListedModel) -> Model {
-    Model {
-        model: model.model,
-        is_default: model.is_default,
-        default_reasoning_effort: model.default_reasoning_effort,
-    }
 }
 
 fn default_effort(models: &[Model], model: &str) -> Option<String> {
@@ -313,10 +317,13 @@ impl Session {
                     self.start_thread(step);
                 }
             }),
-            Pending::Models => wire::read::<wire::Models>(result).map(|reply| {
+            Pending::Models => wire::read::<wire::Models>(result).and_then(|reply| {
+                let data = reply.data.iter();
+                let models = data.map(|entry| wire::read(entry)).collect::<Option<_>>()?;
                 step.events.push(Event::Models(offered(&reply.data)));
-                self.0.models = Some(reply.data.into_iter().map(kept).collect());
+                self.0.models = Some(models);
                 self.start_thread(step);
+                Some(())
             }),
             Pending::Config => wire::read::<wire::Config>(result).map(|reply| {
                 match settings(&reply.layers, &self.0.open) {

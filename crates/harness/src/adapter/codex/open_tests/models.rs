@@ -68,3 +68,74 @@ fn a_failed_list_tells_no_models() {
     drive.error("model/list", "no");
     assert!(listed(&drive.events).is_empty());
 }
+
+/// Up to the request for a thread, after `data` as the list of models.
+fn configured_with(data: Value) -> Drive {
+    let mut drive = asked_for_models();
+    drive.reply(
+        "account/read",
+        json!({"account": null, "requiresOpenaiAuth": false}),
+    );
+    drive.reply("model/list", json!({"data": data}));
+    drive.reply("config/read", json!({"layers": []}));
+    drive
+}
+
+#[test]
+fn an_entry_with_an_unknown_shape_is_left_out_and_the_conversation_opens() {
+    let good = json!({"model": "gpt-a", "isDefault": true});
+    for (field, value) in [
+        ("supportedReasoningEfforts", Value::Null),
+        ("supportedReasoningEfforts", json!(["low"])),
+        ("hidden", Value::Null),
+        ("displayName", json!(1)),
+    ] {
+        let mut bad = json!({"model": "gpt-b"});
+        bad[field] = value;
+        let drive = configured_with(json!([good, bad]));
+        let told: Vec<&str> = listed(&drive.events)
+            .into_iter()
+            .flatten()
+            .map(|model| model.value.as_str())
+            .collect();
+        assert_eq!(told, ["gpt-a"], "{field}");
+        assert_eq!(drive.failure(), None, "{field}");
+        drive.asked("thread/start");
+    }
+}
+
+#[test]
+fn only_what_can_be_chosen_is_told() {
+    let effort = |name: &str| json!({"reasoningEffort": name});
+    let long = "m".repeat(5000);
+    let drive = configured_with(json!([
+        {"displayName": "no id"},
+        {"model": "gpt\u{7}"},
+        {"model": long},
+        {"model": "gpt-a", "defaultReasoningEffort": "lo\u{7}",
+            "supportedReasoningEfforts": [effort("lo\u{7}"), {}, effort("high")]},
+    ]));
+    let only = ChatModel {
+        value: "gpt-a".into(),
+        label: "gpt-a".into(),
+        efforts: vec!["high".into()],
+        default_effort: None,
+        is_default: false,
+    };
+    assert_eq!(listed(&drive.events), [&vec![only]]);
+}
+
+#[test]
+fn the_choices_are_no_more_than_the_app_can_hold() {
+    let efforts: Vec<Value> = (0..33)
+        .map(|n| json!({"reasoningEffort": format!("e{n}")}))
+        .collect();
+    let data: Vec<Value> = (0..501)
+        .map(|n| json!({"model": format!("m{n}"), "supportedReasoningEfforts": efforts}))
+        .collect();
+    let drive = configured_with(json!(data));
+    let models = listed(&drive.events)[0];
+    assert_eq!((models.len(), models[499].value.as_str()), (500, "m499"));
+    assert_eq!(models[0].efforts.len(), 32);
+    assert_eq!(models[0].efforts[31], "e31");
+}

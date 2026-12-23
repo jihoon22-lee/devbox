@@ -61,10 +61,12 @@ pub(super) struct Account {
 
 #[derive(Deserialize)]
 pub(super) struct Models {
-    pub data: Vec<ListedModel>,
+    /// Read twice, entry by entry: as [`Model`], which the opening needs, and as
+    /// [`ListedModel`].
+    pub data: Vec<Box<RawValue>>,
 }
 
-/// An entry of `model/list`. Only [`Model`] of it is kept.
+/// What only the app's picker reads of an entry. One that cannot be read is left out there.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct ListedModel {

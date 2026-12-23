@@ -14,21 +14,31 @@ fn families() -> impl Iterator<Item = Family> {
     })
 }
 
-const ITEMS: [SupportItem; 11] = {
+/// Every item in order. Adding one makes this stop compiling.
+fn items() -> impl Iterator<Item = SupportItem> {
     use SupportItem::*;
-    [
-        Approval, Question, Interrupt, Steer, Resume, History, Commands, Context, Compact, Work,
-        Delegation,
-    ]
-};
+    std::iter::successors(Some(Approval), |item| match item {
+        Approval => Some(Question),
+        Question => Some(Interrupt),
+        Interrupt => Some(Steer),
+        Steer => Some(Resume),
+        Resume => Some(History),
+        History => Some(Commands),
+        Commands => Some(Context),
+        Context => Some(Compact),
+        Compact => Some(Work),
+        Work => Some(Delegation),
+        Delegation => None,
+    })
+}
 
 #[test]
 fn every_tool_tells_each_item_once() {
     for family in families() {
         let tool = tool(family);
         let support = tool.support();
-        let items: Vec<SupportItem> = support.iter().map(|(item, _)| *item).collect();
-        assert_eq!(items, ITEMS, "{family:?}");
+        let told = support.iter().map(|(item, _)| *item);
+        assert!(told.eq(items()), "{family:?} {support:?}");
         let features = tool.features();
         for (item, feature) in [
             (SupportItem::Steer, features.steer),

@@ -2,6 +2,10 @@
 //!
 //! An adapter is a pure state machine: an input goes in, events and writes come out. It does no
 //! input or output, has no clock and no log, so a recorded trace is a test of it.
+//!
+//! `Command::Set` is given one at a time. It ends only with a `Reported` that
+//! `ReportedSettings::settles` it or with a `SettingRefused` of its key, and an adapter says
+//! `SettingRefused` only while a `Set` waits.
 
 pub mod codex;
 pub mod synthetic;
@@ -57,7 +61,8 @@ pub trait Tool: Sync {
     /// Narrowest first. Choices the folder's own settings would override are left out of `Use`.
     fn permissions(&self, trust: FolderSettings) -> Vec<PermissionChoice>;
     fn applies(&self, key: SettingKey, value: Option<&str>) -> Applies;
-    /// The lowest version whose resume was seen to work.
+    /// The lowest version from which an idle tool may be ended and resumed later without loss.
+    /// `None` until that was checked, also when [`Tool::support`] says `Resume`.
     fn resume_proven(&self) -> Option<&'static str>;
     fn open(&self, open: Open) -> Box<dyn Adapter>;
     /// `None` when what was saved cannot be read.
@@ -258,7 +263,9 @@ pub enum Command {
     Interrupt {
         turn: String,
     },
-    /// Only for a value that applies `ByItself`.
+    /// Only for a value that applies `ByItself`. One at a time: the next is not given before a
+    /// `Reported` settles this one or it is refused. `None` asks for the tool's own setting, so
+    /// any told value settles it, for a permission also one without `value`.
     Set {
         key: SettingKey,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -298,6 +305,7 @@ pub enum Event {
     OpenFailed(OpenFailure),
     /// A `None` field was not said: the earlier value stays.
     Reported(ReportedSettings),
+    /// The waiting `Set` of `key` ends without the value. Only while one waits.
     SettingRefused {
         key: SettingKey,
         message: String,
