@@ -1,4 +1,5 @@
 """S7 acceptance shared helpers. Importing this module never touches Windows or WSL state."""
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -61,14 +62,18 @@ def evidence_root(arg=None, create=True, base=BASE):
     return path
 
 
-def interop_probe(timeout=20, ps=PS, run=subprocess.run):
+def interop_probe(timeout=20, ps=PS, run=subprocess.run, pause=None):
     """Changes §1.5: one trivial PowerShell start (ps_command's argv). Unavailable on any sign of broken interop.
+
+    A start that never happened is made again like any other (run_repeating): one of those must not end a whole run. A
+    broken bridge fails every attempt, and the last answer is judged as before. `ps` is the PowerShell being probed.
 
     `exit 0` prints no JSON, so the exit code and stderr are read directly instead of ps_command's JSON parse.
     """
     from evidence import Unavailable
     try:
-        result = run([ps, '-NoProfile', '-NonInteractive', '-Command', 'exit 0'], capture_output=True, timeout=timeout)
+        result = run_repeating([ps, '-NoProfile', '-NonInteractive', '-Command', 'exit 0'], run=run, pause=pause, program=ps,
+                               capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise Unavailable('Interop probe timed out after %d s' % timeout)
     except OSError as error:
@@ -175,11 +180,86 @@ class CommandFailed(RuntimeError):
         return cls(error.cmd if isinstance(error.cmd, (list, tuple)) else [error.cmd], None, error.stderr, timed_out=True)
 
 
-def run_checked(argv, timeout, run=None, **kwargs):
+# --- A Windows call that never started ----------------------------------------------------------------------
+# WSL may find no contiguous memory for one of a call's four interop connections (order:7 allocation failure). The Windows
+# half calls CreateProcess only after all four connected, and the Linux half gives up with exit 1 when one does not arrive
+# (WSL 2.7.12: interop.cpp CreateProcessVmMode, binfmt.cpp CreateNtProcessUtilityVm). So that result with nothing on
+# stdout proves that the program never ran, and only that result is safe to repeat.
+BRIDGE_PAUSES = (2, 4, 8, 8, 8)
+BRIDGE_FAILURE = re.compile(r'<3>WSL \(\d+ - [^)]*\) ERROR: UtilAcceptVsock:\d+: accept4 failed 110')
+# The driver's result file holds this very list, so a repeat during the clean-up is in whatever writes the result next.
+BRIDGE_REPEATS = []
+# validate.py, G1 and G2 are children of the driver; they append their rows to the file it names here.
+BRIDGE_LOG_ENV = 'S7_BRIDGE_LOG'
+
+
+def bridge_never_opened(result):
+    if result.returncode != 1 or result.stdout:
+        return False
+    stderr = result.stderr or ''
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode('utf-8', 'replace')
+    lines = [line for line in stderr.splitlines() if line.strip()]
+    return bool(lines) and all(BRIDGE_FAILURE.fullmatch(line) for line in lines)
+
+
+def record_bridge_repeat(argv, attempt):
+    """Only the time, the helper's file name, its action and the attempt: the rest of the command line holds user paths."""
+    script = re.search(r"(?:ReadAllText|ParseFile)\('(?:[^']|'')*?([A-Za-z0-9_.-]+\.ps1)'", argv[-1])
+    action = script and re.search(r" -Action '([A-Za-z0-9-]+)'", argv[-1])
+    row = {'utc': datetime.now(timezone.utc).isoformat(timespec='microseconds'), 'script': script[1] if script else None,
+           'action': action[1] if action else None, 'attempt': attempt}
+    BRIDGE_REPEATS.append(row)
+    log = os.environ.get(BRIDGE_LOG_ENV)
+    if log:
+        try:
+            with open(log, 'a') as stream:
+                stream.write(json.dumps(row) + '\n')
+        except OSError:
+            pass  # recording must not cost the repeat; this process still has the row
+
+
+def collect_bridge_repeats():
+    """Adds the children's rows to BRIDGE_REPEATS (this process's own rows are in the file too: each is kept once). Returns
+    what could not be read, or None. It never raises: the result file is saved through it, the clean-up's saves included."""
+    log = os.environ.get(BRIDGE_LOG_ENV)
+    if not log:
+        return None
+    try:
+        data = Path(log).read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        return type(error).__name__
+    unreadable = 0
+    for line in data.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            row = None
+        if not isinstance(row, dict):
+            unreadable += 1
+        elif row not in BRIDGE_REPEATS:
+            BRIDGE_REPEATS.append(row)
+    return '%d unreadable lines' % unreadable if unreadable else None
+
+
+def run_repeating(argv, run=None, pause=None, program=PS, **kwargs):
+    """subprocess.run; a Windows PowerShell call whose bridge never opened is made again after each of BRIDGE_PAUSES.
+    The last result is returned as it is, and a timeout passes through: the program may have run then."""
+    for attempt, seconds in enumerate((*BRIDGE_PAUSES, None), 1):
+        result = (run or subprocess.run)(argv, **kwargs)
+        if seconds is None or argv[0] != program or not bridge_never_opened(result):
+            return result
+        record_bridge_repeat(argv, attempt)
+        (pause or time.sleep)(seconds)
+
+
+def run_checked(argv, timeout, run=None, pause=None, **kwargs):
     """subprocess.run with captured output; a non-zero exit or a timeout raises CommandFailed with redacted stderr."""
     argv = [str(word) for word in argv]
     try:
-        result = (run or subprocess.run)(argv, capture_output=True, timeout=timeout, **kwargs)
+        result = run_repeating(argv, run=run, pause=pause, capture_output=True, timeout=timeout, **kwargs)
     except subprocess.TimeoutExpired as error:
         raise CommandFailed.from_timeout(error) from None
     if result.returncode:

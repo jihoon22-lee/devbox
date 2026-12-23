@@ -35,7 +35,8 @@ Each run writes to `$S7/runs/<sha8>-<hex8>/` (mode 0700):
 | File | Content |
 |---|---|
 | `acceptance.json` | The matrix. Every selected case has a status; unselected cases are NOT_RUN. |
-| `driver-result.json` | Phases, cleanup, `retainedResources`, `prodComparison`, `acceptAbsentAfter`. |
+| `driver-result.json` | Phases, cleanup, `retainedResources`, `prodComparison`, `acceptAbsentAfter`, `bridgeRepeats` (§5). |
+| `bridge-repeats.jsonl` | Only after a repeat: one row per repeated Windows call (§5). |
 | `review-approval-used.json` | The approval this run used. |
 | `cases/<ID>.json`, `cases/<ID>-mcp.json`, `cases/<ID>-step.json` | Per-case evidence, the MCP pairs (redacted), and a failing step. |
 | `cases/<ID>-error.json` | The error that ended a case as FAIL: type, bounded message, exit code and redacted stderr. |
@@ -80,6 +81,17 @@ The driver prints `{status, evidenceDirectory, cases}` at the end.
 
 ## 5. If a run is interrupted
 
+- **A Windows call that never started is repeated.** WSL sometimes finds no 512 KiB of contiguous memory for one of the
+  four WSL interop connections of a PowerShell call (`page allocation failure: order:7`). The call then ends after 10 s
+  with exit 1, nothing on stdout and only `UtilAcceptVsock:...: accept4 failed 110` lines on stderr. Windows PowerShell
+  was not started (WSL 2.7.12: `CreateProcess` follows all four connects), so the same call is safe to make again. The
+  harness does so at most 5 times, after 2, 4, 8, 8 and 8 s, then fails as for any other command. Any other result, a
+  timeout included, is never repeated. This covers the calls through `run_checked`, the interop probe and
+  `validate.py`'s parser check. Still not repeated are `run_probe` and the long-lived `LineProcess` helpers, so one such
+  failure can still end G1 or G2 (both use both), A4 (its unrelated listener), A8 (the window agent) or W1-F (the
+  console watcher). `bridgeRepeats` in `driver-result.json`
+  lists each repeat (UTC time, helper script and action where the call names them, attempt); the child helpers write
+  theirs to `bridge-repeats.jsonl`, which the driver merges in; `bridgeLogError` says when that file could not be read.
 - **Teardown runs in `finally`.** It handles every failure the driver can catch: the seal, the owned cleanup, the
   prod comparison and the accept-absent proof.
 - **If the driver process itself was killed**, the next run's preflight refuses while accept residue exists. That
