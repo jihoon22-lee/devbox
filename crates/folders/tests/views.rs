@@ -404,3 +404,112 @@ async fn git_is_only_looked_for_at_the_folder_and_above_it() {
     assert!(!view.git, "a fixture below a repository");
     assert_eq!(view.path, plain.display().to_string());
 }
+
+fn everything(view: &FolderView, dir: &str) -> FolderTreeQuery {
+    FolderTreeQuery {
+        show_hidden: true,
+        ..query(view, dir)
+    }
+}
+
+/// A hard link is a second path to a file that no comparison of paths can tell.
+#[tokio::test]
+async fn a_hard_link_to_a_private_file_is_absent() {
+    let at = fixture();
+    let home = folder(&at, "home");
+    write(&home.join("devbox"), b"private\n");
+    std::fs::hard_link(home.join("devbox"), home.join("other-name")).expect("link");
+    write(&home.join("mine"), b"mine\n");
+    let s = FoldersService::new(vec![home.join("devbox"), home.join("not-made-yet")]);
+    let view = open(&s, &home).await;
+
+    let listed = s.tree(everything(&view, "")).await.expect("tree");
+    assert_eq!(names(&listed), ["mine"]);
+    assert_eq!(
+        refusal(read(&s, &view, "other-name").await),
+        FoldersError::EntryNotFound
+    );
+
+    // One that is made after the view was opened is private from then on.
+    write(&home.join("not-made-yet"), b"private\n");
+    std::fs::hard_link(home.join("not-made-yet"), home.join("late")).expect("link");
+    let listed = s.tree(everything(&view, "")).await.expect("tree");
+    assert_eq!(names(&listed), ["mine"]);
+}
+
+#[tokio::test]
+async fn git_folders_are_absent_under_any_spelling() {
+    let at = fixture();
+    let work = folder(&at, "work");
+    // What a case-insensitive drive or its short names would answer to.
+    let spellings = [".GIT", ".Git", "git~1", "GIT~1"];
+    for name in spellings {
+        folder(&at, &format!("work/{name}"));
+        write(&work.join(name).join("config"), b"secret\n");
+        folder(&at, &format!("work/deeper/{name}"));
+    }
+    write(&work.join(".gitignore"), b"");
+    let s = service();
+    let view = open(&s, &work).await;
+
+    let listed = s.tree(everything(&view, "")).await.expect("tree");
+    assert_eq!(names(&listed), [".gitignore", "deeper"]);
+    let listed = s.tree(everything(&view, "deeper")).await.expect("tree");
+    assert_eq!(names(&listed), [""; 0]);
+    for name in spellings {
+        assert_eq!(
+            refusal(read(&s, &view, &format!("{name}/config")).await),
+            FoldersError::EntryNotFound,
+            "{name}"
+        );
+        assert_eq!(
+            refusal(s.tree(everything(&view, name)).await),
+            FoldersError::EntryNotFound,
+            "{name}"
+        );
+    }
+    // A shell that stands inside one may open it: the user went there.
+    open(&s, &work.join(".GIT")).await;
+}
+
+/// WSL mounts the root a second time, with the same files under it and no link on the way.
+#[tokio::test]
+async fn the_second_mount_of_the_root_hides_the_same_folders() {
+    use std::os::unix::fs::MetadataExt;
+    // Not under `/tmp`, which is a file system of its own that the second mount does not have.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("fixture");
+    let home = dir.path().canonicalize().expect("fixture");
+    let again = Path::new("/mnt/wslg/distro").join(home.strip_prefix("/").expect("absolute"));
+    let identity = |p: &Path| std::fs::metadata(p).map(|m| (m.dev(), m.ino())).ok();
+    if identity(&again) != identity(&home) {
+        eprintln!("skipped: no second mount of the root at /mnt/wslg/distro");
+        return;
+    }
+    let private = home.join("private");
+    std::fs::create_dir_all(private.join("below")).expect("fixture folder");
+    write(&private.join("secret.txt"), b"secret\n");
+    write(&home.join("mine"), b"mine\n");
+    let s = FoldersService::new(vec![private.clone()]);
+    let view = open(&s, &again).await;
+
+    let listed = s.tree(everything(&view, "")).await.expect("tree");
+    assert_eq!(names(&listed), ["mine"]);
+    assert_eq!(
+        refusal(read(&s, &view, "private/secret.txt").await),
+        FoldersError::EntryNotFound
+    );
+    for dir in ["private", "private/below"] {
+        assert_eq!(
+            refusal(s.tree(everything(&view, dir)).await),
+            FoldersError::EntryNotFound,
+            "{dir}"
+        );
+        let path = again.join(dir);
+        assert_eq!(
+            refusal(s.open(path.clone()).await),
+            FoldersError::Private {
+                path: path.display().to_string()
+            }
+        );
+    }
+}

@@ -97,19 +97,50 @@ fn gone(path: &Path) -> Fail<FoldersError> {
     .into()
 }
 
-/// The private folders, both as written and with their own links resolved.
-pub(crate) struct Private(Vec<PathBuf>);
+/// The private folders and files, recognised by path and by what they are: a second mount
+/// (WSL has the root at `/mnt/wslg/distro` too), another case on a Windows drive or a hard link
+/// is another path to the same device and inode. Looked up per call, as one may be made later.
+pub(crate) struct Private {
+    /// Both as written and with their own links resolved.
+    paths: Vec<PathBuf>,
+    /// Those that are there now.
+    identities: Vec<(u64, u64)>,
+}
 
 impl Private {
     pub fn resolve(written: &[PathBuf]) -> Self {
         let resolved = written.iter().filter_map(|p| std::fs::canonicalize(p).ok());
-        Self(written.iter().cloned().chain(resolved).collect())
+        Self {
+            paths: written.iter().cloned().chain(resolved).collect(),
+            identities: written.iter().filter_map(|p| identity(p)).collect(),
+        }
     }
 
-    /// `path` has no symbolic link in it.
-    pub fn contains(&self, path: &Path) -> bool {
-        self.0.iter().any(|dir| path.starts_with(dir))
+    /// Whether `path`, which has no symbolic link in it, is private or in a private folder.
+    pub fn holds(&self, path: &Path) -> bool {
+        self.named(path)
+            || path
+                .ancestors()
+                .any(|at| identity(at).is_some_and(|(dev, ino)| self.is(dev, ino)))
     }
+
+    /// By path text alone.
+    pub fn named(&self, path: &Path) -> bool {
+        self.paths.iter().any(|dir| path.starts_with(dir))
+    }
+
+    pub fn is(&self, dev: u64, ino: u64) -> bool {
+        self.identities.contains(&(dev, ino))
+    }
+}
+
+fn identity(path: &Path) -> Option<(u64, u64)> {
+    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// Git's folder, also as a case-insensitive drive or its short name would answer to it.
+pub(crate) fn is_git(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case("git~1")
 }
 
 /// Refuses a path that is not plain names below the folder, then one the view does not show.
@@ -121,9 +152,36 @@ pub(crate) fn check(root: &Root, private: &Private, relative: &str) -> Result<()
     if !relative.split('/').all(plain) {
         return Err(FoldersError::InvalidInput.into());
     }
-    if relative.split('/').any(|part| part == ".git") || private.contains(&root.path.join(relative))
-    {
+    if relative.split('/').any(is_git) || private.named(&root.path.join(relative)) {
         return Err(FoldersError::EntryNotFound.into());
     }
+    // Every step on the way down from the held folder.
+    let ends = relative.match_indices('/').map(|(at, _)| at);
+    for end in ends.chain([relative.len()]) {
+        let step = root.below(&relative[..end], OFlags::PATH)?;
+        let stat = fstat(&step).map_err(|e| Fail::Internal(format!("stat a viewed path: {e}")))?;
+        if private.is(stat.st_dev, stat.st_ino) {
+            return Err(FoldersError::EntryNotFound.into());
+        }
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without a mount no folder has a second path, so the written paths are left out here.
+    #[test]
+    fn a_folder_below_a_private_identity_is_private() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let root = dir.path().canonicalize().expect("fixture");
+        let below = root.join("private/below");
+        std::fs::create_dir_all(&below).expect("fixture folder");
+        let mut private = Private::resolve(&[root.join("private")]);
+        private.paths.clear();
+        assert!(private.holds(&root.join("private")));
+        assert!(private.holds(&below));
+        assert!(!private.holds(&root));
+    }
 }

@@ -33,7 +33,7 @@ impl FoldersService {
         let private = self.private.clone();
         let (root, git) = blocking(move || {
             let root = Root::open(folder)?;
-            if Private::resolve(&private).contains(&root.path) {
+            if Private::resolve(&private).holds(&root.path) {
                 let path = root.path.to_string_lossy().into_owned();
                 return Err(FoldersError::Private { path }.into());
             }

@@ -314,6 +314,27 @@ async fn a_view_id_opens_nothing_for_writers() {
 }
 
 #[tokio::test]
+async fn the_daemon_keeps_its_own_folders_out_of_a_view() {
+    let d = fixture();
+    let c = d.client().await;
+    let data = d.paths.data_dir.canonicalize().expect("data folder");
+    let session = shell_in(&c, &data).await;
+    assert_eq!(
+        refused(&c, "folders.open", json!({"session":session})).await,
+        "folders.private"
+    );
+    let above = data.parent().expect("parent");
+    let session = shell_in(&c, above).await;
+    let view = open(&c, json!({"session":session})).await;
+    let own = data
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("name")
+        .to_owned();
+    assert!(!names(&c, &view).await.contains(&own));
+}
+
+#[tokio::test]
 async fn only_the_app_may_open_a_folder() {
     let d = fixture();
     let c = d.client().await;

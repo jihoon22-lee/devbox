@@ -1,5 +1,5 @@
 //! One page of a folder's names, as `files.tree` pages a project's.
-use crate::root::{Private, Root, check};
+use crate::root::{Private, Root, check, is_git};
 use crate::{FolderCursor, FolderEntry, FolderTree, FolderTreeQuery, FoldersError, Result};
 use devbox_documents::EntryKind;
 use devbox_protocol::Internal;
@@ -27,15 +27,18 @@ pub(crate) fn list(root: &Root, private: &Private, query: FolderTreeQuery) -> Re
         let Ok(name) = name.to_str() else {
             continue;
         };
-        if name == ".git"
+        if is_git(name)
             || (!query.show_hidden && name.starts_with('.'))
-            || private.contains(&at.join(name))
+            || private.named(&at.join(name))
         {
             continue;
         }
         let Ok(stat) = statat(&folder, name, AtFlags::SYMLINK_NOFOLLOW) else {
             continue;
         };
+        if private.is(stat.st_dev, stat.st_ino) {
+            continue;
+        }
         let kind = match FileType::from_raw_mode(stat.st_mode) {
             FileType::RegularFile => EntryKind::File,
             FileType::Directory => EntryKind::Directory,
