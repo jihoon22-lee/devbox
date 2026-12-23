@@ -9,7 +9,7 @@ import type { Target, TargetOf } from "./target";
 export interface PaneKind<K extends Target["kind"]> {
   icon: ReactNode;
   render(target: TargetOf<K>): ReactNode;
-  /** The menu's [새 창으로]. */
+  /** The menu's [새 창으로]. Only returns the promise: the menu says when it fails. */
   popout?(target: TargetOf<K>): Promise<unknown>;
   /** A screen that takes the focus itself once it is ready: a shell, an editor. */
   ownsFocus?: boolean;

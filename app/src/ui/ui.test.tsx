@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode, useRef, useState } from "react";
 import { restoreUiScale, setUiScale } from "../features/settings/preferences";
@@ -17,6 +17,7 @@ import {
   Kbd,
   Menu,
   StatusDot,
+  Tooltip,
   TooltipProvider,
 } from "./index";
 
@@ -490,5 +491,41 @@ test("a menu opened at a point stands there, divided by the UI scale, and gives 
     root.style.zoom = "";
     root.style.removeProperty("--ui-zoom");
     localStorage.removeItem("devbox.uiScale");
+  }
+});
+
+test("a tooltip without content opens nothing later, and leaves the delay of the next one", () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+  const view = (content?: string) => (
+    <TooltipProvider>
+      <Tooltip content={content}>
+        <button type="button">탭</button>
+      </Tooltip>
+      <Tooltip content="새 탭 만들기">
+        <button type="button">더하기</button>
+      </Tooltip>
+    </TooltipProvider>
+  );
+  try {
+    const { rerender } = render(view());
+    const tab = screen.getByRole("button", { name: "탭" });
+    const hover = () => fireEvent.pointerMove(tab, { pointerType: "mouse" });
+    hover();
+    wait(1000);
+    fireEvent.pointerLeave(tab);
+    fireEvent.pointerMove(screen.getByRole("button", { name: "더하기" }), { pointerType: "mouse" });
+    wait(100);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.pointerLeave(screen.getByRole("button", { name: "더하기" }));
+    wait(1000);
+    hover();
+    wait(1000);
+    act(() => tab.focus());
+    rerender(view("고정한 탭"));
+    wait(1000);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  } finally {
+    vi.useRealTimers();
   }
 });

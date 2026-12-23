@@ -8,10 +8,13 @@ import { change, mounts, renderArea, run, section } from "./test-kinds";
 
 const box = (x: number, y: number, width: number, height: number) =>
   ({ x, y, width, height, left: x, top: y, right: x + width, bottom: y + height, toJSON() {} }) as DOMRect;
+/** How much of the row is in view; tabs past it have overflowed under the buttons. */
+let listed = 800;
 /** The row of tabs is 30 high with 100 per tab; the body below is 800 by 600, its panes side by side. */
 function layOut() {
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
     if (this.hasAttribute("data-drop-tabs")) return box(0, 0, 800, 30);
+    if (this.getAttribute("role") === "tablist") return box(0, 0, listed, 30);
     if (this.querySelector(":scope > [data-tab-id]")) {
       const all = [...document.querySelectorAll("[data-tab-id]")];
       return box(all.indexOf(this.firstElementChild!) * 100, 0, 100, 30);
@@ -32,6 +35,7 @@ beforeEach(() => {
   resetWorkbench();
   localStorage.clear();
   mounts.clear();
+  listed = 800;
   layOut();
 });
 
@@ -188,4 +192,41 @@ test("only the main button begins a drag", () => {
   beginDrag({ button: 2 } as never, { tab: layout().tabs[0]!.id });
   move(20, 300);
   expect(useDrag.getState()).toEqual({});
+});
+
+test("a right press during a drag ends it without a menu", () => {
+  two();
+  const before = layout();
+  press(tab(1), 150, 10);
+  move(20, 300);
+  fireEvent.contextMenu(tab(1), at(20, 300));
+  expect(useDrag.getState()).toEqual({});
+  expect(screen.queryByRole("menu")).toBeNull();
+  release(tab(1), 20, 300);
+  expect(layout()).toBe(before);
+});
+
+test("a drag leaves the text the user had selected", () => {
+  two();
+  const text = document.body.appendChild(document.createElement("p"));
+  text.textContent = "고른 글";
+  window.getSelection()!.selectAllChildren(text);
+  press(tab(1), 150, 10);
+  move(20, 300);
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(window.getSelection()!.toString()).toBe("고른 글");
+  text.remove();
+});
+
+test("tabs hidden past the end of the row do not count: right of the row is the end", () => {
+  renderArea();
+  for (const id of ["A", "B", "C", "D", "E"]) open(run(id));
+  listed = 150;
+  press(tab(0), 50, 10);
+  move(200, 10);
+  expect(useDrag.getState().drop).toEqual({ index: 4 });
+  const mark = document.querySelector<HTMLElement>("[data-drop-mark]")!;
+  expect((Number.parseFloat(mark.style.left) / 100) * 800).toBeLessThanOrEqual(150);
+  release(tab(0), 200, 10);
+  expect(shapes()).toEqual(["run:B", "run:C", "run:D", "run:E", "run:A"]);
 });

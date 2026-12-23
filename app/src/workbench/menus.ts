@@ -1,12 +1,15 @@
+import { flushSync } from "react-dom";
 import { create } from "zustand";
-import { activeSource, type StartSource } from "../shell/startSource";
-import type { MenuItem } from "../ui";
+import { pageSource, type StartSource } from "../shell/startSource";
+import { type MenuItem, useToasts } from "../ui";
+import { quietly } from "./history";
 import { KINDS, type PaneKind, type PaneKinds } from "./kinds";
 import {
   activePane,
   detachPane,
   type Edge,
   findPane,
+  focusPane,
   type Layout,
   mergeTab,
   movePane,
@@ -39,12 +42,16 @@ export function moved(layout: Layout, what: Moved, place: Place): ReturnType<typ
     : movePane(layout, what.pane, place.beside, place.edge);
 }
 
-/** Moves, and gives a pane that went elsewhere the focus. A tab that only changes its place in the row does not. */
-export function moveTo(what: Moved, place: Place): void {
+/**
+ * Moves, and gives a pane that went elsewhere the focus. A tab that only changes its place in the row does not.
+ * Returns whether the layout changed.
+ */
+export function moveTo(what: Moved, place: Place): boolean {
   const before = now();
   const key = "pane" in what ? what.pane : before.tabs.find((tab) => tab.id === what.tab)?.focused;
-  if (!key || !changeOrWarn((layout) => moved(layout, what, place)) || now() === before) return;
+  if (!key || !changeOrWarn((layout) => moved(layout, what, place)) || now() === before) return false;
   if ("pane" in what || "beside" in place) requestFocus(key);
+  return true;
 }
 
 const sources = new Map<string, StartSource>();
@@ -57,8 +64,11 @@ export function splitPane(key: string, place: "right" | "down", kinds: PaneKinds
   const kind = kinds[pane.target.kind] as PaneKind<Target["kind"]> | undefined;
   if (kind?.split) return kind.split(pane.target, place);
   const id = crypto.randomUUID();
-  // Read before the new pane takes over, and in place before it is drawn.
-  const source = activeSource();
+  // The pane that is split offers its folder once it is the active one: at once, before it is read.
+  // Quietly: Back after the split returns to where the user was, not to the pane that was split.
+  flushSync(() => void quietly(() => changeLayout((layout) => focusPane(layout, key))));
+  // In place before the new pane is drawn.
+  const source = pageSource();
   if (source) sources.set(id, source);
   if (!openTarget({ kind: "empty", id }, { place, beside: key })) sources.delete(id);
 }
@@ -83,7 +93,8 @@ const openMoveDialog = (what: Moved) => useMoveDialog.setState({ open: true, wha
 
 function popoutItems(target: Target, kinds: PaneKinds): MenuItem[] {
   const kind = kinds[target.kind] as PaneKind<Target["kind"]> | undefined;
-  return kind?.popout ? [item("새 창으로", () => void kind.popout!(target))] : [];
+  const failed = () => useToasts.getState().push({ tone: "warn", title: "새 창을 열지 못했습니다. 다시 시도하세요" });
+  return kind?.popout ? [item("새 창으로", () => void kind.popout!(target).catch(failed))] : [];
 }
 
 /** Closing a tab from its own button leaves the focus nowhere: the tab that is active now takes it. */
@@ -134,12 +145,24 @@ export function paneMenu(key: string, kinds: PaneKinds = KINDS): MenuItem[] {
   ];
 }
 
+/** After this the target stands in a tab of its own. */
+function openInTab(target: Target): void {
+  const layout = now();
+  const key = targetKey(target);
+  const active = layout.tabs.find((tab) => tab.id === layout.active);
+  // Only an empty pane that is a whole tab is filled; one beside another pane stays.
+  const hole = active?.root.kind === "leaf" && active.root.target.kind === "empty";
+  const shares = findPane(layout, key)?.tab.root.kind === "split";
+  if (shares && !hole && !changeOrWarn((next) => detachPane(next, key))) return;
+  openTarget(target, { fill: hole });
+}
+
 /** The three items a row of a list puts in its menu. */
 export function openItems(target: Target): MenuItem[] {
   const active = activePane(now());
   const here = !!active && targetKey(active) === targetKey(target);
   return [
-    item("새 탭에서 열기", () => openTarget(target)),
+    item("새 탭에서 열기", () => openInTab(target)),
     item("현재 칸 오른쪽으로", () => openTarget(target, { place: "right" }), here),
     item("현재 칸 아래로", () => openTarget(target, { place: "down" }), here),
   ];

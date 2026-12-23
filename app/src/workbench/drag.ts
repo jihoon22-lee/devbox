@@ -22,10 +22,16 @@ const there = (layout: Layout, what: Dragged) =>
 
 /** The place in the row that a tab dropped at `x` gets, counted as the row will be after the move. */
 function indexAt(area: Element, layout: Layout, what: Dragged, x: number): number {
-  const gap = [...area.querySelectorAll("[data-tab-id]")].filter((button) => {
-    const rect = button.parentElement!.getBoundingClientRect();
-    return rect.left + rect.width / 2 < x;
-  }).length;
+  const tabs = [...area.querySelectorAll("[data-tab-id]")];
+  // Tabs past the end of the list are hidden under the buttons: right of the list is the end of the row.
+  const seen = area.querySelector('[role="tablist"]')!.getBoundingClientRect();
+  const gap =
+    x >= seen.right
+      ? tabs.length
+      : tabs.filter((button) => {
+          const rect = button.parentElement!.getBoundingClientRect();
+          return rect.left + rect.width / 2 < x;
+        }).length;
   const from = "tab" in what ? layout.tabs.findIndex((tab) => tab.id === what.tab) : -1;
   const index = from >= 0 && gap > from ? gap - 1 : gap;
   // Pinned and other tabs keep to their own group.
@@ -101,7 +107,6 @@ export function beginDrag(event: ReactPointerEvent<HTMLElement>, dragged: Dragge
       if (Math.hypot(next.clientX - clientX, next.clientY - clientY) <= SLACK) return;
       dragging = true;
       swallowClick(pointerId);
-      window.getSelection()?.removeAllRanges();
     }
     useDrag.setState({ dragged, drop: dropAt(area, dragged, next.clientX, next.clientY) }, true);
   };
@@ -120,6 +125,13 @@ export function beginDrag(event: ReactPointerEvent<HTMLElement>, dragged: Dragge
     next.stopPropagation();
     stop();
   };
+  // A right press or the menu key would open a menu over the running drag.
+  const other = (next: Event) => {
+    if (!dragging) return;
+    next.preventDefault();
+    next.stopPropagation();
+    stop();
+  };
   const unwatch = useWorkbench.subscribe(({ layout }) => {
     if (!there(layout, dragged)) stop();
   });
@@ -131,6 +143,7 @@ export function beginDrag(event: ReactPointerEvent<HTMLElement>, dragged: Dragge
     window.removeEventListener("pointercancel", lost);
     window.removeEventListener("blur", stop);
     window.removeEventListener("keydown", escape, true);
+    window.removeEventListener("contextmenu", other, true);
     source.removeEventListener("lostpointercapture", lost);
     if (source.hasPointerCapture?.(pointerId)) source.releasePointerCapture?.(pointerId);
     useDrag.setState({}, true);
@@ -141,5 +154,6 @@ export function beginDrag(event: ReactPointerEvent<HTMLElement>, dragged: Dragge
   window.addEventListener("pointercancel", lost);
   window.addEventListener("blur", stop);
   window.addEventListener("keydown", escape, true);
+  window.addEventListener("contextmenu", other, true);
   source.addEventListener("lostpointercapture", lost);
 }

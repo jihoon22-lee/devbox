@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Menu, type MenuItem } from "../ui";
 import { useWorkbench } from "./store";
 
@@ -29,16 +29,25 @@ export function useContextMenu(items: (id: string) => MenuItem[], back?: (id: st
       return true;
     },
   };
+  const list = menu.open ? items(menu.id) : [];
+  // What the menu was for is gone: no empty box stays.
+  const emptied = menu.open && !list.length;
+  useEffect(() => {
+    if (emptied) setMenu((now) => ({ ...now, open: false }));
+  }, [emptied]);
   // Always mounted: the menu must see the key that opens it to start on its first item.
   const element: ReactNode = (
     <Menu
-      open={menu.open}
+      open={menu.open && !emptied}
       at={menu.at}
       onOpenChange={(open) => setMenu((now) => ({ ...now, open }))}
-      items={menu.open ? items(menu.id) : []}
+      items={list}
       onCloseFocus={() => {
         const node = back?.(menu.id) ?? opener.current;
-        if (node instanceof HTMLElement && node.isConnected) node.focus({ preventScroll: true });
+        if (node instanceof HTMLElement && node.isConnected) return node.focus({ preventScroll: true });
+        // The opener went with its tab: the active tab takes the focus.
+        const { active } = useWorkbench.getState().layout;
+        document.querySelector<HTMLElement>(`[data-tab-id="${active}"]`)?.focus({ preventScroll: true });
       }}
     />
   );

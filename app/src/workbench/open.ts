@@ -36,6 +36,8 @@ interface Options {
   place?: "tab" | "preview" | "right" | "down";
   beside?: string;
   show?: Show;
+  /** `false` leaves an active empty pane as it is. */
+  fill?: boolean;
 }
 
 function open(target: Target, options: Options): boolean {
@@ -48,7 +50,13 @@ function open(target: Target, options: Options): boolean {
   // A section without the body would hide what was opened.
   const section = currentSection();
   if (seen && section && !MOVED.has(section)) goSection(homeOf(target));
-  if (!quietly(() => changeOrWarn((layout) => openPane(layout, target, { place, beside, show: seen, fill: seen }))))
+  if (
+    !quietly(() =>
+      changeOrWarn((layout) =>
+        openPane(layout, target, { place, beside, show: seen, fill: seen && options.fill !== false }),
+      ),
+    )
+  )
     return false;
   if (seen) recordPane();
   if (show === "focus") requestFocus(targetKey(target));

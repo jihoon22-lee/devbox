@@ -92,6 +92,8 @@
 }
 .panel {
   position: relative;
+  /* What a screen raises stays under the drop mark. */
+  isolation: isolate;
   flex: 1;
   min-width: 0;
   min-height: 0;

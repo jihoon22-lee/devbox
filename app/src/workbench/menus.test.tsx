@@ -1,11 +1,12 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { activeSource, useStartSource } from "../shell/startSource";
+import { activeSource, useStartArea, useStartSource } from "../shell/startSource";
 import { useToasts } from "../ui";
 import { KINDS, type PaneKinds } from "./kinds";
 import { type Layout, type Pane } from "./layout";
-import { openItems, rowOpener, sourceOfEmpty, splitPane, tabMenu } from "./menus";
-import { openTarget } from "./open";
+import { openItems, rowOpener, sourceOfEmpty, splitPane, tabMenu, useMoveDialog } from "./menus";
+import { closeTargets, openTarget } from "./open";
+import { usePane } from "./pane";
 import { resetWorkbench, useWorkbench } from "./store";
 import { targetKey } from "./target";
 import { change, fakeKinds, mounts, renderArea, run, section } from "./test-kinds";
@@ -299,4 +300,164 @@ test("a focused tab that shows no tooltip points at none", () => {
   open(run("A"));
   act(() => screen.getByRole("tab").focus());
   expect(screen.getByRole("tab")).not.toHaveAttribute("aria-describedby");
+});
+
+/** A pane that offers its folder only while it is the active one, as the screens do. */
+function Offers({ path }: { path: string }) {
+  const { active } = usePane();
+  useStartSource("page", active ? { kind: "folder", path } : undefined);
+  return <input aria-label={`${path} 입력`} />;
+}
+const offering: PaneKinds = {
+  ...fakeKinds,
+  agent: { icon: <i />, render: (target) => <Offers path={`/work/${target.id}`} /> },
+  empty: KINDS.empty!,
+};
+const agent = (id: string) => ({ kind: "agent", id }) as const;
+const madeSource = () =>
+  sourceOfEmpty(
+    layout()
+      .tabs.find((tab) => tab.id === layout().active)!
+      .focused.slice(6),
+  );
+const folder = (path: string) => ({ kind: "folder", path });
+
+test("a split from the head button of another pane takes over that pane's folder", async () => {
+  const user = userEvent.setup();
+  renderArea(offering);
+  open(agent("right"));
+  open(agent("left"), { place: "right" });
+  expect(activeSource()).toEqual(folder("/work/left"));
+  await user.click(within(header("agent:right")).getByRole("button", { name: /칸 메뉴$/ }));
+  await user.click(screen.getByRole("menuitem", { name: "오른쪽 분할" }));
+  await waitFor(() => expect(layout().tabs[0]!.focused).toMatch(/^empty:/));
+  expect(madeSource()).toEqual(folder("/work/right"));
+});
+
+test("a split of a tab that is not shown takes over the folder of its pane", async () => {
+  const user = userEvent.setup();
+  renderArea(offering);
+  open(agent("behind"));
+  open(agent("shown"));
+  await user.pointer({ keys: "[MouseRight]", target: tab(0) });
+  await user.click(screen.getByRole("menuitem", { name: "아래 분할" }));
+  await waitFor(() => expect(layout().tabs[0]!.focused).toMatch(/^empty:/));
+  expect(madeSource()).toEqual(folder("/work/behind"));
+});
+
+test("a split never takes the bottom shell's folder, and none from a pane without one", async () => {
+  const user = userEvent.setup();
+  function Bottom() {
+    useStartArea("agents");
+    useStartSource("bottom", { kind: "terminal", id: "low" });
+    return (
+      <div data-start-area="bottom">
+        <input aria-label="하단 셸" />
+      </div>
+    );
+  }
+  render(<Bottom />);
+  renderArea(offering);
+  open(agent("task"));
+  act(() => screen.getByRole("textbox", { name: "하단 셸" }).focus());
+  expect(activeSource()).toEqual({ kind: "terminal", id: "low" });
+  await user.click(screen.getByRole("button", { name: "오른쪽 분할" }));
+  expect(madeSource()).toEqual(folder("/work/task"));
+  open(run("plain"));
+  act(() => screen.getByRole("textbox", { name: "하단 셸" }).focus());
+  await user.click(screen.getByRole("button", { name: "오른쪽 분할" }));
+  expect(madeSource()).toBeUndefined();
+});
+
+test("a dialog move that changes nothing gives the focus back where it was", async () => {
+  const user = userEvent.setup();
+  renderArea();
+  open(run("A"));
+  open(run("B"), { place: "right" });
+  const before = layout();
+  await pick(user, section("run:B")!, "칸 옮기기…");
+  await user.click(await screen.findByRole("button", { name: "옮기기" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(section("run:B")).toHaveFocus());
+  expect(layout()).toBe(before);
+});
+
+test("a dialog move over the limit says so and gives the focus back", async () => {
+  const user = userEvent.setup();
+  renderArea();
+  open(run("0"));
+  for (let index = 1; index <= 16; index += 1) open(run(`${index}`), { place: "right" });
+  open(run("other"));
+  await pick(user, tab(1), "다른 탭에 합치기…");
+  await screen.findByRole("dialog");
+  act(() => useMoveDialog.setState({ to: "run:16" }));
+  const before = layout();
+  await user.click(screen.getByRole("button", { name: "옮기기" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(tab(1)).toHaveFocus());
+  expect(layout()).toBe(before);
+  expect(useToasts.getState().items.map((item) => item.title)).toEqual(["칸을 더 열 수 없습니다"]);
+});
+
+test("the tab's [아래 분할], the pane's [오른쪽 분할] and [아래 분할] split in their direction", async () => {
+  const user = userEvent.setup();
+  renderArea();
+  open(run("A"));
+  await pick(user, tab(0), "아래 분할");
+  expect(layout().tabs[0]!.root).toMatchObject({ kind: "split", dir: "column", a: { target: run("A") } });
+  open(run("B"), { place: "right", beside: "run:A" });
+  await pick(user, section("run:B")!, "오른쪽 분할");
+  expect(shapes()[0]).toMatch(/^column\(row\(run:A row\(run:B empty:[^ )]+\)\) empty:[^ )]+\)$/);
+  await pick(user, section("run:B")!, "아래 분할");
+  expect(shapes()[0]).toMatch(/^column\(row\(run:A row\(column\(run:B empty:/);
+});
+
+test("[새 창으로] of a pane asks its kind, and a failure is said", async () => {
+  const user = userEvent.setup();
+  const popout = vi.fn(() => Promise.reject(new Error("no window")));
+  renderArea({ ...fakeKinds, run: { ...fakeKinds.run!, popout } });
+  open(run("A"));
+  open(run("B"), { place: "right" });
+  await pick(user, section("run:B")!, "새 창으로");
+  expect(popout).toHaveBeenCalledWith(run("B"));
+  await waitFor(() =>
+    expect(useToasts.getState().items.map((item) => item.title)).toEqual(["새 창을 열지 못했습니다. 다시 시도하세요"]),
+  );
+});
+
+test("[새 탭에서 열기] leaves the target in a tab of its own", () => {
+  renderArea();
+  const openInTab = (id: string) => act(() => openItems(run(id))[0]!.onSelect());
+  open({ kind: "empty", id: "whole" });
+  openInTab("A");
+  expect(shapes()).toEqual(["run:A"]);
+  open({ kind: "empty", id: "hole" }, { place: "right" });
+  openInTab("C");
+  expect(shapes()).toEqual(["row(run:A empty:hole)", "run:C"]);
+  open(run("D"), { place: "right" });
+  openInTab("D");
+  expect(shapes()).toEqual(["row(run:A empty:hole)", "run:C", "run:D"]);
+});
+
+test("a tab that closes under its open menu takes the menu with it, and the active tab gets the focus", async () => {
+  const user = userEvent.setup();
+  renderArea();
+  open(run("A"));
+  open(run("B"));
+  await user.pointer({ keys: "[MouseRight]", target: tab(0) });
+  expect(screen.getByRole("menu")).toBeInTheDocument();
+  change((now) => ({ ...now, tabs: [now.tabs[1]!], recent: [now.tabs[1]!.id] }));
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  await waitFor(() => expect(tab(0)).toHaveFocus());
+});
+
+test("a pane that closes under its open menu takes the menu with it, and the active tab gets the focus", async () => {
+  const user = userEvent.setup();
+  renderArea();
+  open(run("A"));
+  open(run("B"), { place: "right" });
+  await user.pointer({ keys: "[MouseRight]", target: header("run:B") });
+  act(() => void closeTargets(["run:B"]));
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  await waitFor(() => expect(tab(0)).toHaveFocus());
 });

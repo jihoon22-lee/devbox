@@ -29,7 +29,11 @@ export function DropOverlay() {
       // A tab that moves right lands after the tab now at that place.
       const after = drop.index >= tabs.length || (own >= 0 && drop.index > own);
       const tab = tabs[Math.min(drop.index, tabs.length - 1)]?.parentElement?.getBoundingClientRect();
-      return setMark(tab && place(base, (after ? tab.right : tab.left) - 1, tab.top, 2, tab.height));
+      const seen = area.querySelector('[role="tablist"]')?.getBoundingClientRect();
+      if (!tab || !seen) return setMark(undefined);
+      // The line stays on the visible part of the row.
+      const edge = Math.min(Math.max((after ? tab.right : tab.left) - 1, seen.left), seen.right - 2);
+      return setMark(place(base, edge, tab.top, 2, tab.height));
     }
     const pane = [...area.querySelectorAll("[data-pane-target]")].find(
       (node) => node.getAttribute("data-pane-target") === drop.beside,

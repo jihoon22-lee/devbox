@@ -16,7 +16,7 @@ const EDGES: { value: Edge; label: string }[] = [
 /** [칸 옮기기] and [다른 탭에 합치기]: what a drag does, by choosing. */
 export function MovePaneDialog({ tabs, labels }: { tabs: Tab[]; labels: Map<string, Label> }) {
   const { open, what, to, edge } = useMoveDialog();
-  const after = useRef<() => void>(undefined);
+  const after = useRef<() => boolean>(undefined);
   const titles = tabTitles(tabs, labels);
   const own = (tab: Tab, key: string) => !!what && ("tab" in what ? tab.id === what.tab : key === what.pane);
   const panes = tabs.flatMap((tab, index) =>
@@ -45,9 +45,8 @@ export function MovePaneDialog({ tabs, labels }: { tabs: Tab[]; labels: Map<stri
       onCloseAutoFocus={(event) => {
         const move = after.current;
         after.current = undefined;
-        if (!move) return;
-        event.preventDefault();
-        move();
+        // A move that changes nothing leaves the focus to the dialog, which gives it back.
+        if (move?.()) event.preventDefault();
       }}
       footer={
         <>

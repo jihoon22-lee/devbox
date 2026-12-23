@@ -5,7 +5,7 @@ import { TooltipProvider } from "../ui";
 import { Area } from "./Area";
 import { goSection } from "./history";
 import { activateTab, activePane, focusPane, targetsIn } from "./layout";
-import { moveTo } from "./menus";
+import { moveTo, splitPane } from "./menus";
 import { MOVED } from "./moved";
 import { closeTargets, openTarget } from "./open";
 import { changeLayout, resetWorkbench, useWorkbench } from "./store";
@@ -127,4 +127,22 @@ test("opening from a section without the body goes to the target's section; a ta
   expect(path()).toBe("/runs");
   expect(length()).toBe(before + 1);
   expect(shown()).toEqual(run("a"));
+});
+
+test("a split from a menu adds one entry, and back returns to where the user was", async () => {
+  await user(() => openTarget(run("a")));
+  await user(() => openTarget(run("b"), { place: "right" }));
+  await user(() => openTarget(run("c")));
+  act(() => (document.activeElement as HTMLElement).blur());
+  let before = length();
+  // A tab that is not shown.
+  await user(() => splitPane("run:a", "right", fakeKinds));
+  expect(length()).toBe(before + 1);
+  await go(-1, () => expect(shown()).toEqual(run("c")));
+  // Another pane of the shown tab.
+  await user(() => changeLayout((now) => focusPane(now, "run:b")));
+  before = length();
+  await user(() => splitPane("run:a", "down", fakeKinds));
+  expect(length()).toBe(before + 1);
+  await go(-1, () => expect(shown()).toEqual(run("b")));
 });
