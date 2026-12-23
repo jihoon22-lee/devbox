@@ -44,7 +44,7 @@ pub fn supports_extended_keys(version: &str) -> bool {
 }
 impl TmuxError {
     fn missing(&self) -> bool {
-        matches!(self, Self::Failed { stderr, .. } if stderr.contains("no server running") || stderr.contains("no sessions") || stderr.contains("can't find session") || (stderr.contains("error connecting to") && stderr.contains("No such file or directory")))
+        matches!(self, Self::Failed { stderr, .. } if stderr.contains("no server running") || stderr.contains("no sessions") || stderr.contains("can't find session") || stderr.contains("server exited unexpectedly") || (stderr.contains("error connecting to") && stderr.contains("No such file or directory")))
     }
 }
 #[derive(Debug, Clone, PartialEq)]

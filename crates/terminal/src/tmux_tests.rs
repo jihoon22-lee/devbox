@@ -345,3 +345,13 @@ fn options_newer_than_the_oldest_tmux_are_set_quietly() {
         assert!(lines[0][1].contains('q'), "{option}: {lines:?}");
     }
 }
+
+/// tmux 3.2 can answer this to a client that reaches a server on its way out.
+#[test]
+fn a_server_that_just_ended_counts_as_no_server() {
+    let error = TmuxError::Failed {
+        operation: "display-message".into(),
+        stderr: "server exited unexpectedly".into(),
+    };
+    assert!(error.missing());
+}
