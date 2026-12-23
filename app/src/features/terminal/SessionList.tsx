@@ -41,7 +41,7 @@ export function SessionList({
   focusedSession?: string;
   onRetry: () => void;
   onOpen: (id: string) => void;
-  onNew: (command?: string, attachZellij?: string) => Promise<boolean>;
+  onNew: (command?: string, attachZellij?: string, label?: string) => Promise<boolean>;
   onMoveToSplit?: (id: string, dir: "row" | "column") => void;
   onEnded: (id: string) => void;
 }) {

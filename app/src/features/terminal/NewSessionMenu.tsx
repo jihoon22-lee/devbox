@@ -7,7 +7,7 @@ export function NewSessionMenu({
   onNew,
 }: {
   disabled: boolean;
-  onNew: (command?: string, attachZellij?: string) => Promise<boolean>;
+  onNew: (command?: string, attachZellij?: string, label?: string) => Promise<boolean>;
 }) {
   const profiles = useRpcQuery("terminal.profiles", {});
   const [zellijOpen, setZellijOpen] = useState(false);
@@ -20,7 +20,7 @@ export function NewSessionMenu({
           ...(!profiles.data?.items.length ? [{ label: "기본 셸", onSelect: () => void onNew() }] : []),
           ...(profiles.data?.items.map((profile) => ({
             label: profile.name,
-            onSelect: () => void onNew(profile.command),
+            onSelect: () => void onNew(profile.command, undefined, profile.name),
           })) ?? []),
           ...(profiles.isError ? [{ label: "프로필 다시 불러오기", onSelect: () => void profiles.refetch() }] : []),
           { label: "기존 zellij 세션에 붙기", afterClose: true, onSelect: () => setZellijOpen(true) },

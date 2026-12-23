@@ -1,0 +1,25 @@
+.form label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.error {
+  margin: 0;
+  color: var(--danger);
+}
+.group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.group legend {
+  color: var(--fg-muted);
+}
+.group button {
+  height: auto;
+  text-align: left;
+}

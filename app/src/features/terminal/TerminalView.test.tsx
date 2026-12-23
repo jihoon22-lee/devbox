@@ -9,6 +9,7 @@ import { setTerminalFont } from "../settings/preferences";
 import { useTerminalFocus } from "./focus";
 import { showEverything } from "./scope";
 import { emptyLayout, openTab, splitActive, useTerminalLayout } from "./store";
+import { TerminalCommands } from "./TerminalCommands";
 import { TerminalPage } from "./TerminalPage";
 import { TerminalView } from "./TerminalView";
 import { mock } from "./terminal-view-fixture";
@@ -85,6 +86,7 @@ beforeEach(() => {
   for (const list of [mock.terms, mock.links, mock.fits, mock.searches, mock.webgl, mock.callbacks]) list.length = 0;
   mock.metadata = { data: { hostname: "local-wsl" }, isSuccess: true, isError: false };
   mock.create.mockClear();
+  mock.client.call.mockClear();
   mock.openError = false;
   mock.webglError = false;
   for (const item of useToasts.getState().items) useToasts.getState().dismiss(item.id);
@@ -392,32 +394,32 @@ test("readable old font storage cannot override the live or newly opened font af
   expect(localStorage.getItem("devbox.terminalFont")).toBe("13");
 });
 
-test.each(["KeyT", "KeyE"])("remote OSC cannot choose a local new tab/split cwd (%s)", async (code) => {
+test.each(["KeyT", "KeyE"])("a new tab/split uses the daemon's folder whatever the screen says (%s)", async (code) => {
   useCurrentProject.getState().set(undefined);
   useTerminalLayout.setState({ byProject: { all: openTab(emptyLayout(), "s1") } });
   useTerminalFocus.setState({ byProject: { all: "s1" }, cwd: {}, bells: {} });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <TooltipProvider>
+        <TerminalCommands navigate={() => {}} />
         <TerminalPage />
       </TooltipProvider>
     </QueryClientProvider>,
   );
   await flush();
-  act(() => {
-    mock.terms[0].events.osc("file://local-wsl/local/safe");
-    mock.terms[0].events.osc("file://remote-host/remote-but-existing-local");
-  });
+  act(() => mock.terms[0].events.osc("file://local-wsl/local/safe"));
   fireEvent.keyDown(window, { code, ctrlKey: true, shiftKey: true });
   await flush();
+  expect(mock.client.call).toHaveBeenCalledWith("terminal.current_directory", { id: "s1" });
   expect(mock.create).toHaveBeenCalledWith({
     projectId: null,
-    cwd: "/local/safe",
+    cwd: "/daemon/says",
     title: null,
     command: null,
     attachZellij: null,
   });
 });
+
 test("pending local OSC uses arriving hostname and the latest callback without remount", async () => {
   mock.metadata = { data: undefined, isSuccess: false, isError: false };
   const first = vi.fn(),

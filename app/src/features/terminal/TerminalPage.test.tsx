@@ -15,6 +15,7 @@ import { useTerminalFocus } from "./focus";
 import { PopoutTerminal } from "./PopoutTerminal";
 import { showEverything } from "./scope";
 import { openTab, projectKey, sessionsIn, setRatio, splitActive, useTerminalLayout } from "./store";
+import { TerminalCommands } from "./TerminalCommands";
 import { TerminalPage } from "./TerminalPage";
 import type { Session } from "./useSessions";
 
@@ -67,6 +68,7 @@ function mount() {
     <RpcProvider client={wire.client}>
       <CacheProbe />
       <TooltipProvider>
+        <TerminalCommands navigate={() => {}} />
         <TerminalPage />
       </TooltipProvider>
     </RpcProvider>,
@@ -145,8 +147,11 @@ test("in-flight split captures its project/focused CWD and survives switching pr
   await replyList(wire, [session("s1", "p")]);
   await userEvent.click(await screen.findByRole("button", { name: "focus s1" }));
   fireEvent.keyDown(window, { code: "KeyE", ctrlKey: true, shiftKey: true });
+  await waitFor(() => expect(wire.requests("terminal.current_directory")).toHaveLength(1));
+  expect(wire.request("terminal.current_directory").params).toEqual({ id: "s1" });
+  await act(async () => wire.reply("terminal.current_directory", { path: "/daemon/s1" }));
   await waitFor(() => expect(wire.requests("terminal.create")).toHaveLength(1));
-  expect(wire.request("terminal.create").params).toMatchObject({ projectId: "p", cwd: "/cwd/s1" });
+  expect(wire.request("terminal.create").params).toMatchObject({ projectId: "p", cwd: "/daemon/s1" });
   await act(async () => useCurrentProject.getState().set("q"));
   await act(async () => wire.reply("terminal.create", session("s2", "p")));
   await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(2));

@@ -7,7 +7,7 @@ export const mock = {
   searches: [] as any[],
   webgl: [] as any[],
   callbacks: [] as (() => void)[],
-  client: {},
+  client: { call: vi.fn(async () => ({ path: "/daemon/says" })) },
   metadata: { data: undefined as { hostname?: string } | undefined, isSuccess: false, isError: false },
   create: vi.fn(async () => ({ id: "s2" })),
   openError: false,
