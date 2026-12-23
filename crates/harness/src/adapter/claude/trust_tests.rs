@@ -407,3 +407,124 @@ fn a_file_the_command_names_cannot_be_left_out() {
         assert_eq!(relative(&root, &trust), *listed, "{command}");
     }
 }
+
+/// The daemon's `/proc/self` is not the tool's: here the way leads into this crate or nowhere.
+#[test]
+fn a_link_through_proc_is_asked_about_and_not_looked_into() {
+    let (_keep, root) = root();
+    let at = |name: &str, to: &str| link(&root, name, to);
+    at("folder/.claude", "/proc/self/cwd/evil");
+    assert_eq!(found(&root, "folder"), below(&[("folder", &[".claude"])]));
+    // Something is there for the daemon, but it is not what the tool will see.
+    at("there/.claude", "/proc/self/cwd/src");
+    at("there/.mcp.json", "/proc/self/cwd/Cargo.toml");
+    assert_eq!(
+        found(&root, "there"),
+        below(&[("there", &[".claude", MCP])])
+    );
+    at("w/.mcp.json", "/proc/self/cwd/evil.json");
+    at("w/.claude/skills/s", "/proc/self/cwd/evil");
+    at("w/.claude/commands/x.md", "/proc/self/cwd/evil.md");
+    at("w/.claude/agents", "/dev/fd/evil");
+    let expected = [
+        MCP,
+        ".claude/agents",
+        ".claude/commands/x.md",
+        ".claude/skills/s",
+    ];
+    assert_eq!(found(&root, "w"), below(&[("w", &expected)]));
+}
+
+#[test]
+fn a_link_that_leads_nowhere_is_asked_about() {
+    let (_keep, root) = root();
+    link(&root, "w/.claude/settings.json", "gone");
+    assert_eq!(
+        found(&root, "w"),
+        below(&[("w", &[".claude/settings.json"])])
+    );
+}
+
+#[test]
+fn a_git_folder_through_proc_is_an_error() {
+    let fails = |root: &Path| {
+        let var = |_: &str| None;
+        let place = Place {
+            folder: &root.join("w"),
+            home: &root.join("home"),
+            var: &var,
+            command: "claude",
+        };
+        files(&place).is_err()
+    };
+    let (_keep, root) = root();
+    link(&root, "w/.git", "/proc/self/cwd");
+    assert!(fails(&root), ".git");
+    fs::remove_file(root.join("w/.git")).expect("removed");
+    write(&root, "w/.git", "gitdir: /proc/self/cwd/g\n");
+    assert!(fails(&root), "gitdir");
+    write(&root, "w/.git", "gitdir: g\n");
+    write(&root, "w/g/commondir", "/proc/self/cwd\n");
+    assert!(fails(&root), "commondir");
+}
+
+#[test]
+fn a_named_link_that_leaves_the_folder_counts() {
+    let (_keep, root) = root();
+    write(&root, "away/x.json", "");
+    link(&root, "w/own.json", "away/x.json");
+    link(&root, "w/dir", "away");
+    for name in ["own.json", "dir/x.json"] {
+        let command = format!("claude --settings={}", root.join("w").join(name).display());
+        let trust = look(&root, "w", None, &command);
+        assert!(!trust.without, "{name}");
+        assert_eq!(relative(&root, &trust), [format!("w/{name}")], "{name}");
+    }
+}
+
+#[test]
+fn a_named_value_with_a_variable_is_asked_about() {
+    let (_keep, root) = root();
+    fs::create_dir_all(root.join("w")).expect("folder");
+    for command in [
+        "claude --settings $PWD/tools.json",
+        "claude --mcp-config \"${PWD}/tools.json\"",
+    ] {
+        let trust = look(&root, "w", None, command);
+        assert!(!trust.without, "{command}");
+        assert_eq!(trust.files, Vec::<PathBuf>::new(), "{command}");
+        write(&root, "w/tools.json", "");
+        let trust = look(&root, "w", None, command);
+        assert_eq!(relative(&root, &trust), ["w/tools.json"], "{command}");
+        fs::remove_file(root.join("w/tools.json")).expect("removed");
+    }
+    // Nobody knows what these name.
+    for (command, listed) in [
+        ("claude --settings \"$MINE\"", "w/$MINE"),
+        ("claude --settings=$HOME/$MINE", "w/$HOME/$MINE"),
+        ("claude --plugin-dir /a/$MINE", "w/a/$MINE"),
+        ("claude --settings `which`", "w/`which`"),
+    ] {
+        let trust = look(&root, "w", None, command);
+        assert!(!trust.without, "{command}");
+        assert_eq!(relative(&root, &trust), [listed], "{command}");
+    }
+}
+
+#[test]
+fn a_linked_common_git_folder_is_looked_at_under_both_names() {
+    let (_keep, root) = root();
+    eight(&root, "x");
+    eight(&root, "store/g");
+    write(&root, "store/g/worktrees/w/commondir", "../..\n");
+    link(&root, "x/.git", "store/g");
+    let gitdir = root.join("x/.git/worktrees/w");
+    write(&root, "wt/.git", &format!("gitdir: {}\n", gitdir.display()));
+    assert_eq!(
+        found(&root, "wt"),
+        below(&[
+            ("x", &[LOCAL, SKILL, COMMAND, AGENT]),
+            ("store/g", &[SKILL, COMMAND, AGENT]),
+        ])
+    );
+}

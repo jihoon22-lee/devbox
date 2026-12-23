@@ -3,13 +3,15 @@
 //! alone: git is not called.
 
 use super::config_folder;
-use crate::adapter::checkout::{is_file, main_checkout, pointed, present};
+use crate::adapter::checkout::{
+    Seen, is_file, main_checkout, pointed, present, seen, through_proc,
+};
 use crate::adapter::{Place, TrustFiles};
 use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Of folder entries, in one call.
 const MAX_ENTRIES: usize = 10_000;
@@ -26,17 +28,25 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
         .flatten()
         .filter_map(|folder| fs::canonicalize(folder).ok())
         .collect();
+    let home = fs::canonicalize(place.home).ok();
+    let own_names = [
+        config_folder(place),
+        Some(place.home.join(".claude")),
+        home.as_ref().map(|home| home.join(".claude")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let mut search = Search {
         own,
+        own_names,
         left: max_entries,
         found: BTreeSet::new(),
     };
 
-    let home = fs::canonicalize(place.home).ok();
     for folder in opened.ancestors() {
-        let mcp = folder.join(".mcp.json");
-        if is_file(&mcp)? && (home.is_none() || fs::canonicalize(folder).ok() != home) {
-            search.found.insert(mcp);
+        if home.is_none() || fs::canonicalize(folder).ok() != home {
+            search.file(folder.join(".mcp.json"))?;
         }
     }
 
@@ -50,17 +60,25 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
         search.dot_claude(folder, folder == opened, local(folder))?;
     }
     if let Some(root) = root {
-        let main = main_checkout(root)?;
-        let common = other_git_folder(root)?;
+        let (mut mains, mut others) = (BTreeSet::new(), BTreeSet::new());
+        for common in common_git_folders(root)? {
+            if common.file_name() == Some(OsStr::new(".git")) {
+                mains.extend(common.parent().map(Path::to_owned));
+            } else {
+                others.insert(common);
+            }
+        }
+        // Also the checkout that only points at its common folder, whatever that one is called.
+        mains.extend(main_checkout(root)?);
         for &folder in &folders {
             let Ok(below) = folder.strip_prefix(root) else {
                 continue;
             };
-            if let Some(main) = &main {
+            for main in &mains {
                 search.dot_claude(&main.join(below), false, local(folder))?;
             }
-            if let Some(common) = &common {
-                search.dot_claude(&common.join(below), false, false)?;
+            for other in &others {
+                search.dot_claude(&other.join(below), false, false)?;
             }
         }
     }
@@ -77,38 +95,103 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
 /// takes for the top of a repository.
 fn root_of(folder: &Path) -> io::Result<Option<&Path>> {
     for folder in folder.ancestors() {
-        if present(fs::metadata(folder.join(".git")))?.is_some() {
+        let git = folder.join(".git");
+        followable(&git)?;
+        if present(fs::metadata(git))?.is_some() {
             return Ok(Some(folder));
         }
     }
     Ok(None)
 }
 
-/// The common git folder of a linked worktree (its real path) when its name is not .git.
-fn other_git_folder(root: &Path) -> io::Result<Option<PathBuf>> {
+/// An error for a way that only the tool can follow: what it leads to cannot be looked at, and
+/// it is not "no repository" either.
+fn followable(path: &Path) -> io::Result<()> {
+    if through_proc(path)? {
+        return Err(io::Error::other("a git folder is reached through /proc"));
+    }
+    Ok(())
+}
+
+/// The common git folder of a linked worktree, its real path and the path as written: the tool
+/// may go by either.
+fn common_git_folders(root: &Path) -> io::Result<Vec<PathBuf>> {
     let Some(gitdir) = pointed(root)? else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    let Some(common) = present(fs::read_to_string(gitdir.join("commondir")))? else {
-        return Ok(None);
+    followable(&gitdir)?;
+    let file = gitdir.join("commondir");
+    followable(&file)?;
+    let Some(common) = present(fs::read_to_string(file))? else {
+        return Ok(Vec::new());
     };
-    let common = present(fs::canonicalize(gitdir.join(common.trim())))?;
-    Ok(common.filter(|common| common.file_name() != Some(OsStr::new(".git"))))
+    let common = gitdir.join(common.trim());
+    let written = plain(&common);
+    followable(&common)?;
+    followable(&written)?;
+    let mut folders = vec![written];
+    folders.extend(present(fs::canonicalize(common))?);
+    Ok(folders)
+}
+
+/// The path as written, without `.` and `..`.
+fn plain(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                plain.pop();
+            }
+            part => plain.push(part),
+        }
+    }
+    plain
 }
 
 struct Search {
     /// The real paths of the user's own `.claude` folders.
     own: Vec<PathBuf>,
+    /// Their names, for one that has no real path here.
+    own_names: Vec<PathBuf>,
     /// Entries that may still be looked at.
     left: usize,
     found: BTreeSet<PathBuf>,
 }
 
 impl Search {
+    /// Whether `path` can be looked into. A name the tool may take for something else is listed
+    /// as it is instead.
+    fn enter(&mut self, path: &Path) -> io::Result<bool> {
+        Ok(match seen(path)? {
+            Seen::Absent => false,
+            Seen::There => true,
+            Seen::Unsure => {
+                self.found.insert(path.to_owned());
+                false
+            }
+        })
+    }
+
+    /// Lists `path` if it is a file or may be one.
+    fn file(&mut self, path: PathBuf) -> io::Result<()> {
+        if self.enter(&path)? && is_file(&path)? {
+            self.found.insert(path);
+        }
+        Ok(())
+    }
+
     /// What `folder/.claude` gives. `opened`: it is the work folder itself. `local`: its local
     /// settings are read.
     fn dot_claude(&mut self, folder: &Path, opened: bool, local: bool) -> io::Result<()> {
         let claude = folder.join(".claude");
+        // The user's own stays left out, unless the tool reads it as the folder's settings.
+        if !(opened || local) && self.own_names.contains(&claude) {
+            return Ok(());
+        }
+        if !self.enter(&claude)? {
+            return Ok(());
+        }
         let Some(real) = present(fs::canonicalize(&claude))? else {
             return Ok(());
         };
@@ -118,22 +201,23 @@ impl Search {
             ("settings.local.json", local),
             ("scheduled_tasks.json", opened),
         ] {
-            let file = claude.join(name);
-            if read && is_file(&file)? {
-                self.found.insert(file);
+            if read {
+                self.file(claude.join(name))?;
             }
         }
         if self.own.contains(&real) {
             return Ok(());
         }
-        for skill in self.entries(&claude.join("skills"))? {
-            let text = skill.join("SKILL.md");
-            if is_file(&text)? {
-                self.found.insert(text);
-            }
-            let plugin = skill.join(".claude-plugin/plugin.json");
-            if opened && is_file(&plugin)? {
-                self.found.insert(plugin);
+        let skills = claude.join("skills");
+        if self.enter(&skills)? {
+            for skill in self.entries(&skills)? {
+                if !self.enter(&skill)? {
+                    continue;
+                }
+                self.file(skill.join("SKILL.md"))?;
+                if opened {
+                    self.file(skill.join(".claude-plugin/plugin.json"))?;
+                }
             }
         }
         self.markdown(&claude.join("commands"))?;
@@ -143,6 +227,9 @@ impl Search {
     /// Every `*.md` at any depth, following links. A real folder is entered once, so that a link
     /// that turns in a circle ends.
     fn markdown(&mut self, top: &Path) -> io::Result<()> {
+        if !self.enter(top)? {
+            return Ok(());
+        }
         let Some(real) = present(fs::canonicalize(top))? else {
             return Ok(());
         };
@@ -150,6 +237,9 @@ impl Search {
         let mut folders = VecDeque::from([top.to_owned()]);
         while let Some(folder) = folders.pop_front() {
             for path in self.entries(&folder)? {
+                if !self.enter(&path)? {
+                    continue;
+                }
                 let Some(meta) = present(fs::metadata(&path))? else {
                     continue;
                 };
@@ -211,24 +301,42 @@ fn named(place: &Place<'_>) -> io::Result<Named> {
             if value.is_empty() || value.starts_with('{') {
                 continue;
             }
-            let below_home = ["~/", "$HOME/", "${HOME}/"]
-                .into_iter()
-                .find_map(|start| value.strip_prefix(start));
-            let path = match below_home {
-                Some(below) => place.home.join(below.trim_start_matches('/')),
-                None => PathBuf::from(value),
+            let below = |starts: [&str; 2]| {
+                starts
+                    .into_iter()
+                    .find_map(|start| value.strip_prefix(start))
+                    .map(|below| below.trim_start_matches('/'))
             };
-            let path = if path.is_absolute() {
-                let real = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-                if !real.starts_with(&folder) {
-                    continue;
-                }
-                path
+            let (start, rest) = if let Some(rest) = below(["$PWD/", "${PWD}/"]) {
+                (place.folder, rest)
+            } else if let Some(rest) = below(["$HOME/", "${HOME}/"]) {
+                (place.home, rest)
+            } else if let Some(rest) = value.strip_prefix("~/") {
+                (place.home, rest.trim_start_matches('/'))
             } else {
-                place.folder.join(path)
+                (place.folder, value.as_str())
             };
+            // What a variable or a command stands for cannot be known, so the user is asked.
+            if rest.contains(['$', '`']) {
+                named.any = true;
+                let written = value.trim_start_matches('/');
+                named.there.push(place.folder.join(written));
+                continue;
+            }
+            // A value that is absolute by itself replaces `start`.
+            let path = start.join(rest);
+            // A way with any step inside the folder is one the folder can steer. A relative value
+            // always has one.
+            let inside = path.ancestors().any(|step| {
+                fs::canonicalize(step)
+                    .unwrap_or_else(|_| step.to_owned())
+                    .starts_with(&folder)
+            });
+            if !inside {
+                continue;
+            }
             named.any = true;
-            if present(fs::metadata(&path))?.is_some() {
+            if seen(&path)? != Seen::Absent {
                 named.there.push(path);
             }
         }
