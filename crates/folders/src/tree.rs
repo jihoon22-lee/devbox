@@ -39,7 +39,7 @@ pub(crate) fn list(root: &Root, private: &Private, query: FolderTreeQuery) -> Re
         {
             continue;
         }
-        // Some entries of a Windows drive refuse this; the others are still listed.
+        // On `C:\` some entries refuse even `stat`: they are passed over, the others listed.
         let Ok(stat) = statat(&folder, name, AtFlags::SYMLINK_NOFOLLOW) else {
             continue;
         };

@@ -12,8 +12,8 @@ const MAX_VIEWS: usize = 64;
 struct View {
     id: String,
     root: Root,
-    /// Held while the view's file list is made, so that one is made at a time.
-    listing: Arc<tokio::sync::Mutex<()>>,
+    /// The file list being made, so that one is made at a time.
+    making: find::Making,
 }
 
 pub struct FoldersService {
@@ -23,6 +23,11 @@ pub struct FoldersService {
     pub(crate) listed: find::Cache,
     #[cfg(test)]
     pub(crate) lists_made: std::sync::atomic::AtomicUsize,
+    /// Told when a walk begins, which then waits for `walk_hold`.
+    #[cfg(test)]
+    pub(crate) walk_entered: Arc<tokio::sync::Notify>,
+    #[cfg(test)]
+    pub(crate) walk_hold: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl FoldersService {
@@ -33,6 +38,10 @@ impl FoldersService {
             listed: find::Cache::default(),
             #[cfg(test)]
             lists_made: Default::default(),
+            #[cfg(test)]
+            walk_entered: Default::default(),
+            #[cfg(test)]
+            walk_hold: Default::default(),
         })
     }
 
@@ -60,7 +69,7 @@ impl FoldersService {
             Arc::new(View {
                 id: uuid::Uuid::new_v4().simple().to_string(),
                 root,
-                listing: Arc::default(),
+                making: Default::default(),
             })
         });
         let id = view.id.clone();
@@ -111,10 +120,10 @@ impl FoldersService {
         result
     }
 
-    pub(crate) fn listing_gate(&self, id: &str) -> Result<Arc<tokio::sync::Mutex<()>>> {
+    pub(crate) fn making(&self, id: &str) -> Result<find::Making> {
         let views = self.views();
         let view = views.iter().find(|v| v.id == id);
-        Ok(view.ok_or(FoldersError::NotFound)?.listing.clone())
+        Ok(view.ok_or(FoldersError::NotFound)?.making.clone())
     }
 
     fn views(&self) -> MutexGuard<'_, VecDeque<Arc<View>>> {
@@ -123,7 +132,7 @@ impl FoldersService {
     }
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
     tokio::task::spawn_blocking(work)

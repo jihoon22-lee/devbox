@@ -6,6 +6,7 @@ use devbox_folders::*;
 use devbox_protocol::Fail;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 /// An owned temporary folder, its links resolved.
 pub struct Fixture {
@@ -64,7 +65,7 @@ pub async fn open(s: &FoldersService, path: &Path) -> String {
     s.open(path.to_path_buf()).await.expect("open").id
 }
 
-pub async fn find(s: &FoldersService, view: &str, query: &str) -> FolderHits {
+pub async fn find(s: &Arc<FoldersService>, view: &str, query: &str) -> FolderHits {
     let query = FolderFind {
         view: view.into(),
         query: query.into(),

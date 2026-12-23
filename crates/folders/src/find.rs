@@ -2,15 +2,17 @@
 //! the entries that are answered are looked at on disk.
 use crate::changes::refusal;
 use crate::root::{Private, Root, check, is_git};
+use crate::service::blocking;
 use crate::*;
 use devbox_documents::EntryKind;
-use devbox_git::untrusted::{UntrustedError, UntrustedFolder};
-use devbox_protocol::Fail;
+use devbox_git::untrusted::{MAX_NAME_BYTES, MAX_NAMES_BYTES, UntrustedError, UntrustedFolder};
+use devbox_protocol::{Fail, Internal};
 use rustix::fs::{AtFlags, Dir, FileType, OFlags, fstat, statat};
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 const MAX_FILES: usize = 20_000;
 const MAX_FOLDERS: usize = 20_000;
@@ -20,39 +22,78 @@ const WALK_TIME: Duration = Duration::from_secs(2);
 const KEPT: Duration = Duration::from_secs(30);
 
 pub(crate) struct Listing {
+    /// Sorted by name.
     files: Vec<String>,
-    /// The folders above the files, those nearest to the top first.
-    folders: Vec<String>,
+    /// The folders above the files, those nearest to the top first: each is the beginning of a
+    /// file's name, as that file's index and the folder's length. A copy of each could add up to
+    /// gigabytes for the names an index can hold.
+    folders: Vec<(u32, u32)>,
     truncated: bool,
 }
 
 impl Listing {
-    /// Level by level, because an index can name millions of folders, one below the other.
-    fn new(files: Vec<String>, mut truncated: bool) -> Self {
-        let mut folders = Vec::new();
-        let mut deeper: Vec<_> = files.iter().map(|f| (f, f.match_indices('/'))).collect();
-        'levels: while !deeper.is_empty() {
-            let mut level = BTreeSet::new();
-            deeper.retain_mut(|(file, ends)| {
-                ends.next()
-                    .map(|(at, _)| level.insert(&file[..at]))
-                    .is_some()
-            });
-            for folder in level {
-                if folders.len() == MAX_FOLDERS {
-                    truncated = true;
-                    break 'levels;
-                }
-                folders.push(folder.to_owned());
+    fn new(mut files: Vec<String>, mut truncated: bool) -> Self {
+        files.sort_unstable();
+        // How many folders each level has, and then which of them are kept: those of the levels
+        // that fit, and the first ones of the level that does not.
+        let mut counts: Vec<usize> = Vec::new();
+        each_folder(&files, |_, level, _| {
+            if level == counts.len() {
+                counts.push(0);
             }
+            counts[level] += 1;
+        });
+        let mut room = MAX_FOLDERS;
+        for count in &mut counts {
+            truncated |= *count > room;
+            *count = (*count).min(room);
+            room -= *count;
         }
+        let mut kept = Vec::with_capacity(MAX_FOLDERS - room);
+        each_folder(&files, |file, level, end| {
+            if counts[level] > 0 {
+                counts[level] -= 1;
+                kept.push((level, file as u32, end as u32));
+            }
+        });
+        // Stable, so names keep their order within a level.
+        kept.sort_by_key(|&(level, ..)| level);
         Self {
+            folders: kept.into_iter().map(|(_, file, end)| (file, end)).collect(),
             files,
-            folders,
             truncated,
         }
     }
+
+    fn folders(&self) -> impl Iterator<Item = &str> {
+        let folders = self.folders.iter();
+        folders.map(|&(file, end)| &self.files[file as usize][..end as usize])
+    }
 }
+
+/// Calls `found` once for every folder above sorted names, with the index of the first name in
+/// it, its level (0 at the top) and its length. A folder is new where a name stops being like the
+/// one before it, so the work is that of reading the names once.
+fn each_folder(files: &[String], mut found: impl FnMut(usize, usize, usize)) {
+    let mut before: &[u8] = &[];
+    for (file, name) in files.iter().enumerate() {
+        let name = name.as_bytes();
+        let same = name.iter().zip(before).take_while(|(a, b)| a == b).count();
+        let ends = name.iter().enumerate().filter(|&(_, byte)| *byte == b'/');
+        for (level, (end, _)) in ends.enumerate() {
+            if end >= same {
+                found(file, level, end);
+            }
+        }
+        before = name;
+    }
+}
+
+/// What the calls waiting for one list are told: the list, or why there is none.
+type Made = std::result::Result<Arc<Listing>, Arc<Fail<FoldersError>>>;
+
+/// A view's list while it is being made.
+pub(crate) type Making = Arc<Mutex<Option<watch::Receiver<Option<Made>>>>>;
 
 /// The list of the view searched last, for typing on in the same view.
 pub(crate) type Cache = Arc<Mutex<Option<Cached>>>;
@@ -64,29 +105,60 @@ pub(crate) struct Cached {
 }
 
 impl FoldersService {
-    pub async fn find(&self, query: FolderFind) -> Result<FolderHits> {
+    pub async fn find(self: &Arc<Self>, query: FolderFind) -> Result<FolderHits> {
         if !(1..=MAX_HITS).contains(&query.limit) {
             return Err(FoldersError::InvalidInput.into());
         }
         // Also when the list is kept: the view must still be there and readable.
         let folder = self.within(&query.view, |root, _| root.readable()).await?;
-        let listing = {
-            // A call that arrives while the list is being made waits for it.
-            let gate = self.listing_gate(&query.view)?;
-            let _making = gate.lock().await;
-            match self.kept(&query.view) {
-                Some(listing) => listing,
-                None => {
-                    let listing = Arc::new(self.listing(&query.view, folder).await?);
-                    self.keep(query.view.clone(), listing.clone());
-                    listing
-                }
-            }
-        };
+        let listing = self.list(&query.view, folder).await?;
         self.within(&query.view, move |root, private| {
             hits(root, private, &listing, &query.query, query.limit as usize)
         })
         .await
+    }
+
+    /// The kept list, or the one being made. It is made in a task of its own, because a call
+    /// can be dropped while the walk goes on: the next one then waits for that walk.
+    async fn list(self: &Arc<Self>, view: &str, folder: std::fs::File) -> Result<Arc<Listing>> {
+        let mut made = {
+            let making = self.making(view)?;
+            let mut slot = making.lock().unwrap_or_else(PoisonError::into_inner);
+            // Looked at under the slot's lock, where a finished list moves to the kept one.
+            if let Some(listing) = self.kept(view) {
+                return Ok(listing);
+            }
+            match slot.as_ref() {
+                // A closed channel with nothing in it is a task that ended without an answer.
+                Some(made) if made.has_changed().is_ok() => made.clone(),
+                _ => {
+                    let (send, made) = watch::channel(None);
+                    *slot = Some(made.clone());
+                    let (service, view, making) = (self.clone(), view.to_owned(), making.clone());
+                    tokio::spawn(async move {
+                        let listing = service.listing(&view, folder).await;
+                        let result = listing.map(Arc::new).map_err(Arc::new);
+                        let mut slot = making.lock().unwrap_or_else(PoisonError::into_inner);
+                        if let Ok(listing) = &result {
+                            service.keep(view, listing.clone());
+                        }
+                        *slot = None;
+                        send.send_replace(Some(result));
+                    });
+                    made
+                }
+            }
+        };
+        let result = made.wait_for(Option::is_some).await;
+        let result = result.internal("wait for a file list")?.clone();
+        match result {
+            Some(Ok(listing)) => Ok(listing),
+            Some(Err(failure)) => Err(match &*failure {
+                Fail::Domain(error) => Fail::Domain(error.clone()),
+                Fail::Internal(message) => Fail::Internal(message.clone()),
+            }),
+            None => Err(Fail::Internal("a file list without an answer".into())),
+        }
     }
 
     async fn listing(&self, view: &str, folder: std::fs::File) -> Result<Listing> {
@@ -96,11 +168,20 @@ impl FoldersService {
         match UntrustedFolder::open(folder).await {
             Ok(Some(repository)) => {
                 let found = repository.files(MAX_FILES).await.map_err(refusal)?;
-                Ok(Listing::new(found.paths, found.truncated))
+                blocking(move || Ok(Listing::new(found.paths, found.truncated))).await
             }
             Ok(None) | Err(UntrustedError::OldGit) => {
-                self.within(view, |root, private| walk(root, private, WALK_TIME))
-                    .await
+                #[cfg(test)]
+                let (entered, hold) = (self.walk_entered.clone(), self.walk_hold.clone());
+                self.within(view, move |root, private| {
+                    #[cfg(test)]
+                    let _held = {
+                        entered.notify_one();
+                        hold.blocking_lock_owned()
+                    };
+                    walk(root, private, WALK_TIME, MAX_NAMES_BYTES)
+                })
+                .await
             }
             Err(error) => Err(refusal(error)),
         }
@@ -131,8 +212,8 @@ impl FoldersService {
 
 /// The files below a folder without Git, nearest first. No link, private folder or hidden name
 /// is entered or listed, and a folder that cannot be read is passed over. After `time` it ends
-/// with what it has.
-fn walk(root: &Root, private: &Private, time: Duration) -> Result<Listing> {
+/// with what it has. `bytes` is the total of the names it may keep.
+fn walk(root: &Root, private: &Private, time: Duration, mut bytes: usize) -> Result<Listing> {
     let started = Instant::now();
     let (mut files, mut truncated) = (Vec::new(), false);
     let mut queue = VecDeque::from([String::new()]);
@@ -176,7 +257,11 @@ fn walk(root: &Root, private: &Private, time: Duration) -> Result<Listing> {
                     queue.push_back(path);
                 }
                 FileType::Directory => truncated = true,
-                FileType::RegularFile if files.len() < MAX_FILES => files.push(path),
+                FileType::RegularFile if path.len() >= MAX_NAME_BYTES => truncated = true,
+                FileType::RegularFile if files.len() < MAX_FILES && path.len() <= bytes => {
+                    bytes -= path.len();
+                    files.push(path);
+                }
                 FileType::RegularFile => return Ok(Listing::new(files, true)),
                 _ => {}
             }
@@ -194,8 +279,7 @@ fn hits(
     limit: usize,
 ) -> Result<FolderHits> {
     let files = listing.files.iter().map(|f| (f.as_str(), EntryKind::File));
-    let folders = listing.folders.iter();
-    let folders = folders.map(|f| (f.as_str(), EntryKind::Directory));
+    let folders = listing.folders().map(|f| (f, EntryKind::Directory));
     let query = query.trim();
     let mut ranked: Vec<_> = files
         .chain(folders)
@@ -255,9 +339,9 @@ mod tests {
         std::fs::write(path.join("file"), "").expect("fixture file");
         let root = Root::open(path).expect("fixture");
         let private = Private::resolve(&[]);
-        let ended = walk(&root, &private, Duration::ZERO).expect("walk");
+        let ended = walk(&root, &private, Duration::ZERO, MAX_NAMES_BYTES).expect("walk");
         assert!(ended.files.is_empty() && ended.truncated);
-        let whole = walk(&root, &private, Duration::MAX).expect("walk");
+        let whole = walk(&root, &private, Duration::MAX, MAX_NAMES_BYTES).expect("walk");
         assert_eq!(whole.files, ["file"]);
         assert!(!whole.truncated);
     }
@@ -276,5 +360,112 @@ mod tests {
         let (first, second) = tokio::join!(service.find(query.clone()), service.find(query));
         assert!(first.is_ok() && second.is_ok());
         assert_eq!(service.lists_made.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_call_starts_no_second_walk() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let path = dir.path().canonicalize().expect("fixture");
+        std::fs::write(path.join("file"), "").expect("fixture file");
+        let service = FoldersService::new(Vec::new());
+        let view = service.open(path).await.expect("open").id;
+        let query = FolderFind {
+            view,
+            query: String::new(),
+            limit: 1,
+        };
+        let held = service.walk_hold.clone().lock_owned().await;
+        tokio::select! {
+            _ = service.find(query.clone()) => panic!("the walk is held"),
+            () = service.walk_entered.notified() => {}
+        }
+        let (second, ()) = tokio::join!(service.find(query), async { drop(held) });
+        assert_eq!(second.expect("find").items.len(), 1);
+        assert_eq!(service.lists_made.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn waiting_calls_share_a_failure() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let path = dir.path().canonicalize().expect("fixture");
+        let made = std::process::Command::new("git")
+            .arg("init")
+            .arg("-q")
+            .arg(&path)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .status()
+            .expect("fixture Git");
+        assert!(made.success());
+        std::fs::write(path.join(".git/index"), "broken").expect("fixture index");
+        let service = FoldersService::new(Vec::new());
+        let view = service.open(path).await.expect("open").id;
+        let query = FolderFind {
+            view,
+            query: String::new(),
+            limit: 1,
+        };
+        let (first, second) = tokio::join!(service.find(query.clone()), service.find(query));
+        for answer in [first, second] {
+            assert!(matches!(answer, Err(Fail::Domain(FoldersError::GitFailed))));
+        }
+        assert_eq!(service.lists_made.load(Ordering::Relaxed), 1);
+    }
+
+    /// Every folder is a part of a file's name, not a copy of it.
+    fn borrowed(listing: &Listing) -> bool {
+        listing.folders().all(|folder| {
+            listing
+                .files
+                .iter()
+                .any(|file| std::ptr::eq(file.as_ptr(), folder.as_ptr()))
+        })
+    }
+
+    #[test]
+    fn folders_are_parts_of_the_names_nearest_first() {
+        let files = ["a-b/x", "a/c/y", "a/c/z", "a/d/w", "e"].map(String::from);
+        let listing = Listing::new(files.into(), false);
+        let folders: Vec<_> = listing.folders().collect();
+        assert_eq!(folders, ["a-b", "a", "a/c", "a/d"]);
+        assert!(!listing.truncated);
+        assert!(borrowed(&listing));
+    }
+
+    #[test]
+    fn one_name_with_very_many_levels_keeps_no_more_folders_than_the_cap() {
+        let listing = Listing::new(vec![format!("{}f", "d/".repeat(MAX_FOLDERS + 1))], false);
+        let folders: Vec<_> = listing.folders().collect();
+        assert_eq!(folders.len(), MAX_FOLDERS);
+        assert_eq!((folders[0], folders[1]), ("d", "d/d"));
+        assert!(listing.truncated);
+        assert!(borrowed(&listing));
+    }
+
+    #[test]
+    fn a_long_chain_shared_by_many_names_is_one_folder_per_level() {
+        let chain = "d/".repeat(2_000);
+        let files = (0..2_000).map(|i| format!("{chain}f{i:04}")).collect();
+        let listing = Listing::new(files, false);
+        assert_eq!(listing.folders().count(), 2_000);
+        assert!(!listing.truncated);
+        assert!(borrowed(&listing));
+    }
+
+    #[test]
+    fn a_walk_keeps_the_total_of_names() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let path = dir.path().canonicalize().expect("fixture");
+        for name in ["aaaa", "bbbb", "cccc"] {
+            std::fs::write(path.join(name), "").expect("fixture file");
+        }
+        let root = Root::open(path).expect("fixture");
+        let private = Private::resolve(&[]);
+        let cut = walk(&root, &private, Duration::MAX, 8).expect("walk");
+        assert_eq!(cut.files.len(), 2);
+        assert!(cut.truncated);
+        let whole = walk(&root, &private, Duration::MAX, 12).expect("walk");
+        assert_eq!(whole.files.len(), 3);
+        assert!(!whole.truncated);
     }
 }

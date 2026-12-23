@@ -17,6 +17,10 @@ const CONFIG_KEYS: &str =
     r"^(filter\..*|extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$";
 const MAX_FILTERS: usize = 200;
 const PATCH_LIMIT: usize = 1024 * 1024;
+/// A name this long cannot be opened.
+pub const MAX_NAME_BYTES: usize = 4096;
+/// All names of one file list together: an index can name far more than it weighs.
+pub const MAX_NAMES_BYTES: usize = 8 << 20;
 
 /// An opened work tree. It keeps the folder's descriptor and what `open` read from it, so it is
 /// opened anew for each request rather than kept.
@@ -209,6 +213,15 @@ impl UntrustedFolder {
 
     /// Tracked files and new files that are not ignored.
     pub async fn files(&self, limit: usize) -> Result<UntrustedFiles, UntrustedError> {
+        self.files_within(limit, MAX_NAMES_BYTES).await
+    }
+
+    /// `files` with another total for the names.
+    pub async fn files_within(
+        &self,
+        limit: usize,
+        mut bytes: usize,
+    ) -> Result<UntrustedFiles, UntrustedError> {
         let args = [
             "ls-files",
             "-z",
@@ -229,11 +242,12 @@ impl UntrustedFolder {
                 match std::str::from_utf8(record) {
                     // A conflicted file is listed once per stage.
                     Ok(path) if paths.contains(path) => {}
-                    Ok(path) if relative(path) => {
-                        if paths.len() == limit {
+                    Ok(path) if relative(path) && path.len() < MAX_NAME_BYTES => {
+                        if paths.len() == limit || path.len() > bytes {
                             truncated = true;
                             return Ok(ControlFlow::Break(()));
                         }
+                        bytes -= path.len();
                         paths.insert(path.to_owned());
                     }
                     _ => truncated = true,

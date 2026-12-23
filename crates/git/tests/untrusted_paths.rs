@@ -6,7 +6,7 @@ mod untrusted_support;
 
 use devbox_git::{
     GitError,
-    untrusted::{UntrustedError, UntrustedPatch, UntrustedStatus},
+    untrusted::{MAX_NAME_BYTES, UntrustedError, UntrustedPatch, UntrustedStatus},
 };
 use std::{
     collections::BTreeSet,
@@ -312,4 +312,35 @@ async fn a_filtered_file_is_marked() {
         marks,
         [("big.up", true), ("other.x", false), ("plain.txt", false)]
     );
+}
+
+/// An index can name far more than it weighs, so the file list has limits in bytes too.
+#[tokio::test]
+async fn the_file_list_is_limited_in_bytes() {
+    let Some(lab) = isolated("the_file_list_is_limited_in_bytes", |_| Vec::new()) else {
+        return;
+    };
+    let repo = lab.repo(
+        "names",
+        &[("aaaa", "1\n"), ("bbbb", "2\n"), ("cccc", "3\n")],
+        "",
+    );
+    let folder = open(&repo).await.expect("work tree");
+    let cut = folder.files_within(20_000, 8).await.expect("files");
+    assert_eq!(cut.paths, ["aaaa", "bbbb"]);
+    assert!(cut.truncated);
+    let whole = folder.files_within(20_000, 12).await.expect("files");
+    assert_eq!(whole.paths.len(), 3);
+    assert!(!whole.truncated);
+
+    let blob = lab.git(&repo, &["hash-object", "-w", "aaaa"]);
+    for name in ["x".repeat(MAX_NAME_BYTES - 1), "y".repeat(MAX_NAME_BYTES)] {
+        let entry = format!("100644,{blob},{name}");
+        lab.git(&repo, &["update-index", "--add", "--cacheinfo", &entry]);
+    }
+    let folder = open(&repo).await.expect("work tree");
+    let files = folder.files(20_000).await.expect("files");
+    let lengths: Vec<_> = files.paths.iter().map(String::len).collect();
+    assert_eq!(lengths, [4, 4, 4, MAX_NAME_BYTES - 1]);
+    assert!(files.truncated);
 }

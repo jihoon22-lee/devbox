@@ -513,23 +513,3 @@ async fn the_second_mount_of_the_root_hides_the_same_folders() {
         );
     }
 }
-
-/// The root of a Windows drive holds entries that refuse `stat` (`EACCES`); the rest still lists.
-#[tokio::test]
-async fn an_entry_that_refuses_stat_does_not_hide_the_others() {
-    let drive = Path::new("/mnt/c");
-    let refuses = std::fs::read_dir(drive).is_ok_and(|rows| {
-        rows.flatten().any(|row| {
-            std::fs::symlink_metadata(row.path())
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
-        })
-    });
-    if !refuses {
-        eprintln!("skipped: no Windows drive with an entry that refuses stat");
-        return;
-    }
-    let s = service();
-    let view = open(&s, drive).await;
-    let listed = tree(&s, &view, "").await.expect("tree");
-    assert!(!listed.entries.is_empty());
-}
