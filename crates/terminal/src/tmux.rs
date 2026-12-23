@@ -379,7 +379,7 @@ impl Tmux {
         let line = output.strip_suffix('\n').unwrap_or(&output);
         Ok(line
             .split_once('\t')
-            .filter(|(session, path)| *session == name && !path.is_empty())
+            .filter(|(session, _)| *session == name)
             .map(|(_, path)| path.to_owned()))
     }
     pub async fn capture_history(&self, name: &str, lines: u32) -> Result<Vec<u8>, TmuxError> {

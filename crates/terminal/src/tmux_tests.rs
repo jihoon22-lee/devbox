@@ -146,3 +146,29 @@ async fn managed_server_readiness_timeout_does_not_start_an_unmanaged_server() {
     ));
     assert!(tmux.list().await.expect("no unmanaged server").is_empty());
 }
+
+#[tokio::test]
+async fn current_path_strips_only_the_newline_tmux_adds() {
+    let owned = Owned::new();
+    owned
+        .tmux
+        .start_direct()
+        .await
+        .expect("start owned fixture server");
+    let folder = owned
+        .home
+        .path()
+        .canonicalize()
+        .expect("canonical fixture directory")
+        .join("ends in a newline\n");
+    std::fs::create_dir(&folder).expect("fixture folder");
+    owned
+        .tmux
+        .new_session("newline", &folder, Some("sleep 30"), &[])
+        .await
+        .expect("owned fixture session");
+    let path = owned.tmux.current_path("newline").await.expect("query");
+    assert_eq!(path.as_deref(), folder.to_str());
+    let missing = owned.tmux.current_path("missing").await.expect("query");
+    assert_eq!(missing, None);
+}

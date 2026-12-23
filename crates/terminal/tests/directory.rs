@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use support::{Harness, bounded};
 
 const CHILD: &str = "DEVBOX_TEST_WITHOUT_LOCALE";
+/// Korean, a space, `$`, both quotes and the `;` tmux reads as a command separator.
+const SPECIAL: &str = "한 글 $HOME 'q' \"d\";";
 /// Hermetic: no user startup files, and no history written on exit.
 const SHELL: &str = "env HISTFILE=/dev/null bash --norc --noprofile";
 
@@ -76,7 +78,7 @@ fn assert_not_found(result: Result<String, Fail<TerminalError>>, id: &str) {
 #[tokio::test]
 async fn follows_cd_through_links_and_special_names() {
     let h = Harness::new();
-    let special = folder(&h, "한 글 $HOME 'q' \"d\";");
+    let special = folder(&h, SPECIAL);
     let session = shell(&h, &special).await;
     reaches(&h, &session.id, &special).await;
     let plain = folder(&h, "plain");
@@ -129,6 +131,7 @@ async fn a_deleted_folder_is_refused_with_its_last_path() {
     let h = Harness::new();
     let gone = folder(&h, "gone");
     let session = shell(&h, &gone).await;
+    reaches(&h, &session.id, &gone).await;
     std::fs::remove_dir(&gone).expect("remove fixture folder");
     let result = directory(&h, &session.id).await;
     assert!(
@@ -229,7 +232,7 @@ async fn sessions_and_paths_survive_a_daemon_without_a_locale() {
         return;
     }
     let h = Harness::new();
-    let cwd = folder(&h, "작업 폴더");
+    let cwd = folder(&h, SPECIAL);
     let session = shell(&h, &cwd).await;
     let row = listed(&h, &session.id).await;
     assert!(row.alive, "a session without a locale looks ended: {row:?}");
