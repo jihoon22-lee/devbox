@@ -57,6 +57,7 @@
   }
 }
 
-.list[aria-hidden="true"] {
+/* Not `aria-hidden`: an open menu or dialog sets that on everything outside itself. */
+.list[inert] {
   visibility: hidden;
 }

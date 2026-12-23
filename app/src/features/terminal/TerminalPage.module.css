@@ -42,6 +42,10 @@
 }
 .find input {
   width: 100%;
+  padding: var(--space-1) var(--space-2);
+  background: var(--bg-0);
+  color: var(--fg);
+  border: 1px solid var(--border);
 }
 .row {
   display: flex;

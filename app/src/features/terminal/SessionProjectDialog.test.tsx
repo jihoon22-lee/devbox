@@ -27,11 +27,9 @@ function Harness() {
       sessions={sessions.items}
       loading={sessions.isPending}
       failed={sessions.isError}
-      disabled={false}
       scope={{ kind: "all" }}
       onRetry={vi.fn()}
       onOpen={vi.fn()}
-      onNew={vi.fn()}
       onEnded={vi.fn()}
     />
   );
@@ -170,7 +168,7 @@ test("a failed project list can be loaded again", async () => {
   const { wire, dialog } = await openWithoutProjects();
   wire.fail("projects.list");
   const alert = await within(dialog).findByRole("alert");
-  expect(alert).toHaveTextContent("프로젝트 목록을 불러오지 못했습니다.");
+  expect(within(alert).getByText("프로젝트 목록을 불러오지 못했습니다")).toBeVisible();
   expect(dialog).toHaveTextContent("지금 연결프로젝트 확인 불가");
   await userEvent.click(within(alert).getByRole("button", { name: "다시 시도" }));
   await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(2));
@@ -203,11 +201,9 @@ test("the dialog stays when its shell leaves the list", async () => {
           sessions={sessions}
           loading={false}
           failed={false}
-          disabled={false}
           scope={{ kind: "project", id: "a" }}
           onRetry={vi.fn()}
           onOpen={vi.fn()}
-          onNew={vi.fn()}
           onEnded={vi.fn()}
         />
       </RpcProvider>

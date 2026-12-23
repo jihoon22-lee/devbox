@@ -1,4 +1,5 @@
 import { useDocuments } from "../features/documents/store";
+import { handleNewTerminals } from "../features/terminal/newTerminal";
 import { registerTransformsNavigation, useTransformHandoff } from "../features/tools/transforms/handoff";
 import { useToasts } from "../ui/Toast";
 import { useCommands } from "./commands";
@@ -160,3 +161,64 @@ test("main accepts only the selected text in memory, never a supplied tool or ex
     release();
   }
 });
+
+test("a popout's new terminal request opens with its source, and anything else does nothing", () => {
+  const open = vi.fn(async () => true);
+  const stopHandler = handleNewTerminals({ open, choose: vi.fn() });
+  const prompt = vi.fn();
+  const stop = receiveMainNavigation(vi.fn(), prompt);
+  const request = (newTerminal: unknown) =>
+    window.dispatchEvent(new CustomEvent("devbox://open-main", { detail: { newTerminal }, cancelable: true }));
+  try {
+    for (const bad of [
+      undefined,
+      "term.new",
+      1,
+      { kind: "terminal", id: "../x" },
+      { kind: "folder", path: "relative" },
+      { kind: "command", command: "rm" },
+    ])
+      request(bad);
+    expect(open).not.toHaveBeenCalled();
+    request({ kind: "folder", path: "/owned/folder", command: "rm" });
+    expect(open).toHaveBeenLastCalledWith({ source: { kind: "folder", path: "/owned/folder" } });
+    request(null);
+    expect(open).toHaveBeenLastCalledWith({ source: null });
+    expect(prompt).not.toHaveBeenCalled();
+  } finally {
+    stop();
+    stopHandler();
+  }
+});
+
+test("on the settings screen nothing is made before the confirmation", () => {
+  const open = vi.fn(async () => true);
+  const stopHandler = handleNewTerminals({ open, choose: vi.fn() });
+  let prompt: MainNavigationPrompt | undefined;
+  const stop = receiveMainNavigation(vi.fn(), (request) => {
+    prompt = request;
+  });
+  const before = location.pathname;
+  history.replaceState(history.state, "", "/settings");
+  try {
+    openMainEvent({ newTerminal: null });
+    expect(prompt).toMatchObject({
+      title: "분리 창에서 요청한 새 터미널을 열까요?",
+      confirmLabel: "새 터미널 열기",
+      label: "새 터미널",
+    });
+    expect(open).not.toHaveBeenCalled();
+    prompt!.answer(false);
+    expect(open).not.toHaveBeenCalled();
+    openMainEvent({ newTerminal: null });
+    prompt!.answer(true);
+    expect(open).toHaveBeenCalledExactlyOnceWith({ source: null });
+  } finally {
+    stop();
+    stopHandler();
+    history.replaceState(history.state, "", before);
+  }
+});
+function openMainEvent(detail: unknown) {
+  window.dispatchEvent(new CustomEvent("devbox://open-main", { detail, cancelable: true }));
+}

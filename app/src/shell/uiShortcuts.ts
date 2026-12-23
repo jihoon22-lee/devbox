@@ -5,6 +5,8 @@ export { restoreUiScale, setUiScale } from "../features/settings/preferences";
 import { useToasts } from "../ui/Toast";
 import type { Binding } from "./keymap";
 import { useLayout } from "./layout";
+import { openMain } from "./openMain";
+import { activeSource } from "./startSource";
 
 function textFocus() {
   return !!document.activeElement?.closest(
@@ -17,8 +19,24 @@ function zoomFocus() {
 function zoom(delta: number) {
   setUiScale((Number(document.documentElement.style.zoom) || 1) + delta);
 }
-export function uiBindings(): Binding[] {
+/** A popout cannot create a shell: it asks the main window, with the folder it shows. Not the capture window. */
+function popoutBindings(label: string): Binding[] {
+  if (label === "main" || label.startsWith("popout-capture-")) return [];
   return [
+    {
+      id: "term.new",
+      code: "KeyT",
+      ctrl: true,
+      shift: true,
+      scope: "app",
+      label: "새 터미널",
+      run: () => openMain({ newTerminal: activeSource() ?? null }),
+    },
+  ];
+}
+export function uiBindings(label = "main"): Binding[] {
+  return [
+    ...popoutBindings(label),
     {
       id: "layout.list",
       code: "KeyB",

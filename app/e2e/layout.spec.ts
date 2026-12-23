@@ -259,3 +259,57 @@ test("실행 화면을 바꿔도 첫 버튼의 위치와 콘텐츠 모서리 여
     }
   }
 });
+
+test("title bar keeps new terminal and its menu inside the window at each UI scale", async ({ page, stack }) => {
+  test.slow();
+  mkdirSync(join(stack.home, "projects", LONG), { recursive: true });
+  const { id } = await stack.rpc("projects.add", { path: join(stack.home, "projects", LONG) });
+  await page.addInitScript(
+    (id) => localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id }, version: 0 })),
+    id,
+  );
+  const bar = page.getByRole("banner");
+  for (const scale of [1, 1.25, 1.5]) {
+    await test.step(`UI scale ${scale * 100}%`, async () => {
+      await showScale(page, at("/agents", stack.gatewayUrl), scale);
+      await expect(bar.getByRole("button", { name: "프로젝트 전환" })).toHaveAttribute("title", LONG);
+      for (const name of ["프로젝트 전환", "새 터미널", "새 터미널 메뉴", "명령 팔레트 열기"]) {
+        const button = bar.getByRole("button", { name, exact: true });
+        await expect(button).toBeVisible();
+        expectInside(await box(button), name);
+      }
+      expect(await bar.evaluate((node) => node.scrollWidth <= node.clientWidth), "bar fits its width").toBe(true);
+      // Narrow title bars drop the shortcut; the button keeps its name.
+      const keys = bar.getByRole("button", { name: "새 터미널", exact: true }).locator("kbd");
+      await expect(keys).toBeVisible({ visible: scale === 1 });
+    });
+  }
+});
+
+test("목록은 메뉴와 대화상자가 열려도 보이고, 닫히면 초점이 행의 메뉴 단추로 돌아간다", async ({ page, stack }) => {
+  // Below 1100 px the list is collapsed.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(at("/terminal?renderer=dom", stack.gatewayUrl));
+  await expect(page.getByText("데몬 연결됨")).toBeVisible();
+  await page.getByRole("button", { name: "새 터미널", exact: true }).click();
+  await expect(page.locator("[data-terminal-page] .xterm-rows")).toBeVisible();
+  // An open popup hides the list from role queries.
+  const row = page.locator("[data-terminal-list-session]");
+  const more = row.getByRole("button", { name: / 메뉴$/ });
+  await more.click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(row).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toBeHidden();
+  await page.keyboard.press("Control+Shift+O");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(row).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await more.click();
+  await page.getByRole("menuitem", { name: "프로젝트 연결 바꾸기…" }).click();
+  await expect(page.getByRole("dialog", { name: "프로젝트 연결 바꾸기" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(more).toBeFocused();
+});

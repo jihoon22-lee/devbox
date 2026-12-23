@@ -252,3 +252,23 @@ test("an unavailable main window does not turn the browser popout into the main 
   expect(window.location.pathname).toBe("/popout/agent/a1");
   expect(useToasts.getState().items.at(-1)?.title).toContain("주 창");
 });
+
+test("a terminal popout asks the main window for a new terminal in its shell's folder", async () => {
+  mount("terminal", "/popout/terminal/term");
+  await waitFor(() => expect(useCommands.getState().items.has("go./tools")).toBe(true));
+  await act(async () => {
+    fireEvent.keyDown(window, { code: "KeyT", ctrlKey: true, shiftKey: true });
+  });
+  expect(native.emitTo).toHaveBeenCalledExactlyOnceWith("main", "devbox://open-main", {
+    newTerminal: { kind: "terminal", id: "term" },
+  });
+});
+
+test("the capture window has no new terminal shortcut", async () => {
+  mount("capture", "/popout/capture");
+  await waitFor(() => expect(useCommands.getState().items.has("go./tools")).toBe(true));
+  await act(async () => {
+    fireEvent.keyDown(window, { code: "KeyT", ctrlKey: true, shiftKey: true });
+  });
+  expect(native.emitTo).not.toHaveBeenCalled();
+});

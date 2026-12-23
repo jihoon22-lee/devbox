@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { useCommands } from "../../shell/commands";
+import { receiveMainNavigation } from "../../shell/openMain";
 import { useStartArea, useStartSource } from "../../shell/startSource";
 import { TooltipProvider, useToasts } from "../../ui";
 import { useCurrentProject } from "../projects/store";
@@ -488,4 +489,23 @@ test("a complete list prunes every saved layout, so leaving a project carries no
   act(() => useCurrentProject.getState().set("b"));
   act(() => showEverything());
   expect(shells("all")).toEqual([["s1", "s9"]]);
+});
+
+test("a popout's request opens in the main window, in that shell's folder", async () => {
+  const { wire } = await connected();
+  const stop = receiveMainNavigation(vi.fn(), vi.fn());
+  act(() => {
+    window.dispatchEvent(
+      new CustomEvent("devbox://open-main", {
+        detail: { newTerminal: { kind: "terminal", id: "popped" } },
+        cancelable: true,
+      }),
+    );
+  });
+  await sent(wire, "terminal.current_directory");
+  expect(wire.request("terminal.current_directory").params).toEqual({ id: "popped" });
+  await reply(wire, "terminal.current_directory", { path: "/popped/folder" });
+  await sent(wire, "terminal.create");
+  expect(wire.request("terminal.create").params).toMatchObject({ projectId: null, cwd: "/popped/folder" });
+  stop();
 });

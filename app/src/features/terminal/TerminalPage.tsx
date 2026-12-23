@@ -119,11 +119,9 @@ export function TerminalPage() {
           scope={scope}
           loading={!sessions.data && !sessions.isError}
           failed={sessions.isError}
-          disabled={creating}
           focusedSession={focused}
           onRetry={() => void sessions.refetch()}
           onOpen={onOpen}
-          onNew={(command, attachZellij, label) => openNewTerminal({ command, attachZellij, label })}
           onMoveToSplit={onMoveToSplit}
           onEnded={(id) => update(project, (current) => closePane(current, id))}
         />

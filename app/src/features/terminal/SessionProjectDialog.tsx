@@ -92,7 +92,7 @@ export function SessionProjectDialog({ session, onClose }: { session: Session; o
       </fieldset>
       {projects.isError && (
         <ErrorState
-          title="프로젝트 목록을 불러오지 못했습니다."
+          title="프로젝트 목록을 불러오지 못했습니다"
           action={<Button onClick={() => void projects.refetch()}>다시 시도</Button>}
         />
       )}

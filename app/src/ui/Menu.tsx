@@ -15,14 +15,16 @@ export function Menu({
   trigger,
   items,
   onCloseFocus,
+  onOpenChange,
 }: {
   trigger: ReactNode;
   items: MenuItem[];
   onCloseFocus?: () => void;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const afterClose = useRef<(() => void) | undefined>(undefined);
   return (
-    <M.Root>
+    <M.Root onOpenChange={onOpenChange}>
       <M.Trigger asChild>{trigger}</M.Trigger>
       <M.Portal>
         <M.Content

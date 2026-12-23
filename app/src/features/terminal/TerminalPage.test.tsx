@@ -12,6 +12,7 @@ import { ProjectSwitcher } from "../projects/ProjectSwitcher";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire, projects } from "../projects/test-wire";
 import { useTerminalFocus } from "./focus";
+import { NewTerminalControls } from "./NewTerminalControls";
 import { PopoutTerminal } from "./PopoutTerminal";
 import { showEverything } from "./scope";
 import { openTab, projectKey, sessionsIn, setRatio, splitActive, useTerminalLayout } from "./store";
@@ -65,6 +66,7 @@ function mount() {
       <CacheProbe />
       <TooltipProvider>
         <TerminalCommands navigate={() => {}} />
+        <NewTerminalControls />
         <TerminalPage />
       </TooltipProvider>
     </RpcProvider>,
@@ -158,19 +160,10 @@ test("in-flight split captures its project/focused CWD and survives switching pr
   expect(useTerminalLayout.getState().byProject[projectKey("q")]?.tabs ?? []).toHaveLength(0);
   expect(screen.queryByRole("button", { name: "focus s2" })).not.toBeInTheDocument();
 });
-test("rename preserves failure input; profiles and zellij choices use actual creation parameters", async () => {
+test("rename preserves failure input", async () => {
   const wire = mount();
   await replyList(wire, [session("s1")]);
-  await waitFor(() => expect(wire.requests("terminal.profiles")).toHaveLength(1));
-  await act(async () =>
-    wire.reply("terminal.profiles", {
-      items: [
-        { name: "기본 셸", command: "bash -l" },
-        { name: "Python", command: "python3" },
-      ],
-    }),
-  );
-  await userEvent.click(screen.getByRole("button", { name: "s1 메뉴" }));
+  await userEvent.click(await screen.findByRole("button", { name: "s1 메뉴" }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "이름 바꾸기" }));
   const input = screen.getByRole("textbox", { name: "s1 이름" });
   await userEvent.clear(input);
@@ -181,21 +174,6 @@ test("rename preserves failure input; profiles and zellij choices use actual cre
   await act(async () => wire.fail("terminal.rename"));
   expect(input).toHaveValue("renamed");
   await userEvent.click(screen.getByRole("button", { name: "취소" }));
-  await userEvent.click(screen.getByRole("button", { name: "새 세션 ▾" }));
-  expect(await screen.findAllByRole("menuitem", { name: "기본 셸" })).toHaveLength(1);
-  await userEvent.click(await screen.findByRole("menuitem", { name: "Python" }));
-  await waitFor(() => expect(wire.requests("terminal.create")).toHaveLength(1));
-  expect(wire.request("terminal.create").params).toMatchObject({ command: "python3", attachZellij: null });
-  await act(async () => wire.reply("terminal.create", session("python")));
-  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(2));
-  await act(async () => wire.reply("terminal.list", { rev: "2", items: [session("s1"), session("python")] }));
-  await userEvent.click(screen.getByRole("button", { name: "새 세션 ▾" }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: "기존 zellij 세션에 붙기" }));
-  await waitFor(() => expect(wire.requests("terminal.zellij_list")).toHaveLength(1));
-  await act(async () => wire.reply("terminal.zellij_list", { items: ["existing"] }));
-  await userEvent.click(await screen.findByRole("button", { name: "existing" }));
-  await waitFor(() => expect(wire.requests("terminal.create")).toHaveLength(2));
-  expect(wire.request("terminal.create", 1).params).toMatchObject({ command: null, attachZellij: "existing" });
 });
 
 test("a cancelled pre-create list reply cannot remove the newly opened pane", async () => {

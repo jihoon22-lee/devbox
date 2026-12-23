@@ -6,7 +6,6 @@ import { useOptionalProjectData, useProjectList } from "../projects/ProjectData"
 import type { Scope } from "../projects/store";
 import { useTerminalFocus } from "./focus";
 import { linkName } from "./linkName";
-import { NewSessionMenu } from "./NewSessionMenu";
 import { openPopout } from "./popout";
 import { SessionProjectDialog } from "./SessionProjectDialog";
 import { SessionRow } from "./SessionRow";
@@ -26,11 +25,9 @@ export function SessionList({
   loading,
   failed,
   scope,
-  disabled,
   focusedSession,
   onRetry,
   onOpen,
-  onNew,
   onMoveToSplit,
   onEnded,
 }: {
@@ -38,11 +35,9 @@ export function SessionList({
   loading: boolean;
   failed: boolean;
   scope: Scope;
-  disabled: boolean;
   focusedSession?: string;
   onRetry: () => void;
   onOpen: (id: string) => void;
-  onNew: (command?: string, attachZellij?: string, label?: string) => Promise<boolean>;
   onMoveToSplit?: (id: string, dir: "row" | "column") => void;
   onEnded: (id: string) => void;
 }) {
@@ -106,10 +101,6 @@ export function SessionList({
     <div className={s.list}>
       <header className={s.header}>
         <h2>{TITLES[scope.kind]}</h2>
-        <Button disabled={disabled} onClick={() => void onNew()}>
-          새 터미널
-        </Button>
-        <NewSessionMenu disabled={disabled} onNew={onNew} />
       </header>
       <div className={s.find}>
         <input
