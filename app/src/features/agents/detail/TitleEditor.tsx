@@ -1,5 +1,5 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { messageFor } from "../../../rpc/messages";
+import { messageText } from "../../../rpc/messages";
 import { useRpcMutation } from "../../../rpc/query";
 import { Button } from "../../../ui";
 import type { AgentTask } from "../model";
@@ -13,22 +13,32 @@ export function TitleEditor({ task }: { task: AgentTask }) {
   const save = useRpcMutation("agents.set_title");
   const apply = useAgentResult();
   const input = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
   const editing = draft !== undefined;
   useEffect(() => {
     if (editing) input.current?.focus();
+    else if (returnFocus.current) {
+      returnFocus.current = false;
+      opener.current?.focus();
+    }
   }, [editing]);
 
   if (!draft) {
     return (
       <>
         <h1>{task.title}</h1>
-        <Button size="sm" onClick={() => setDraft({ text: task.title, expect: task.title })}>
+        <Button ref={opener} size="sm" onClick={() => setDraft({ text: task.title, expect: task.title })}>
           제목 고치기
         </Button>
       </>
     );
   }
   const close = () => {
+    // A save that answers late does not take the focus from where the user has gone since.
+    const active = document.activeElement;
+    returnFocus.current = active === document.body || !!box.current?.contains(active);
     save.reset();
     setDraft(undefined);
   };
@@ -53,13 +63,14 @@ export function TitleEditor({ task }: { task: AgentTask }) {
     // Enter and Escape during a composition belong to the input method.
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key === "Enter") submit();
-    else if (event.key === "Escape") close();
-    else return;
+    // The request is already sent: closing now would hide it and drop the typed text.
+    else if (event.key === "Escape") {
+      if (!save.isPending) close();
+    } else return;
     event.preventDefault();
   };
-  const error = save.error && messageFor(save.error.code, save.error.detail);
   return (
-    <div className={s.titleEdit}>
+    <div ref={box} className={s.titleEdit}>
       <input
         ref={input}
         aria-label="작업 제목"
@@ -70,15 +81,10 @@ export function TitleEditor({ task }: { task: AgentTask }) {
       <Button size="sm" variant="primary" disabled={save.isPending} onClick={submit}>
         저장
       </Button>
-      <Button size="sm" onClick={close}>
+      <Button size="sm" disabled={save.isPending} onClick={close}>
         취소
       </Button>
-      {error && (
-        <p role="alert">
-          {error.title} {error.action}
-          {save.error?.diagnosticId && ` · 진단 ${save.error.diagnosticId}`}
-        </p>
-      )}
+      {save.error && <p role="alert">{messageText(save.error.code, save.error.detail, save.error.diagnosticId)}</p>}
     </div>
   );
 }

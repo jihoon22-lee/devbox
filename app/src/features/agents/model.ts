@@ -1,5 +1,6 @@
 import type { Methods } from "../../rpc/gen/rpc";
 import { shortFolder } from "../../shell/homePath";
+import type { Scope } from "../projects/store";
 export type AgentTask = Methods["agents.get"]["result"];
 export type ToolProfile = Methods["agents.profiles"]["result"]["items"][number];
 const inProject = (location: AgentTask["location"]) => location === "project" || location === "worktree";
@@ -46,21 +47,27 @@ export function groupByUrgency(tasks: AgentTask[], nowMs: number) {
 }
 export type AgentStateFilter = "all" | "attention" | "running" | "review" | "failed" | "closed";
 export interface AgentFilter {
-  currentProjectOnly: boolean;
+  currentScopeOnly: boolean;
   profile: string;
   state: AgentStateFilter;
 }
 export const DEFAULT_AGENT_FILTER: AgentFilter = {
-  currentProjectOnly: false,
+  currentScopeOnly: false,
   profile: "",
   state: "all",
 };
-export function isAgentFilterActive(filter: AgentFilter, currentProjectId: string | null | undefined) {
-  return (filter.currentProjectOnly && Boolean(currentProjectId)) || filter.profile !== "" || filter.state !== "all";
+/** The scope "all" holds every task, so a kept [현재 범위만] filters nothing there. */
+export function isAgentFilterActive(filter: AgentFilter, scope: Scope): boolean {
+  return (filter.currentScopeOnly && scope.kind !== "all") || filter.profile !== "" || filter.state !== "all";
 }
-export function filterTasks(tasks: AgentTask[], filter: AgentFilter, currentProjectId: string | null | undefined) {
+/** A link to a project is what places a task in its scope, also a folder task's. */
+function inScope(task: AgentTask, scope: Scope) {
+  if (scope.kind === "all") return true;
+  return scope.kind === "project" ? task.projectId === scope.id : !task.projectId;
+}
+export function filterTasks(tasks: AgentTask[], filter: AgentFilter, scope: Scope): AgentTask[] {
   return tasks.filter((task) => {
-    if (filter.currentProjectOnly && currentProjectId && task.projectId !== currentProjectId) return false;
+    if (filter.currentScopeOnly && !inScope(task, scope)) return false;
     if (filter.profile && task.profile !== filter.profile) return false;
     if (filter.state === "attention") return task.state === "waiting" || task.state === "idle";
     if (filter.state === "running") return task.state === "running" || task.state === "preparing";

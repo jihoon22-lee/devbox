@@ -3,7 +3,7 @@ import type { Methods } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { Button, EmptyState, useToasts } from "../../ui";
 import { useOptionalProjectData } from "../projects/ProjectData";
-import { useCurrentProject } from "../projects/store";
+import { scopeOf, useCurrentProject } from "../projects/store";
 import { openPopout } from "../terminal/popout";
 import { TerminalView } from "../terminal/TerminalView";
 import { usePopoutTitle } from "../terminal/usePopoutTitle";
@@ -102,12 +102,12 @@ export function AgentGrid({
   // The shell's shared project and profile lists, with the agent list's fallbacks when one is missing.
   const projects = useOptionalProjectData();
   const profiles = useAgentSummary()?.profiles.data?.items;
-  const currentProjectId = useCurrentProject((state) => state.id);
+  const scope = scopeOf(useCurrentProject());
   const filter = useAgentsUi((state) => state.filter);
   const resetFilter = useAgentsUi((state) => state.resetFilter);
   const openTasks = tasks.filter((task) => task.state !== "closed");
-  const filterActive = isAgentFilterActive(filter, currentProjectId);
-  const visibleTasks = filterActive ? filterTasks(openTasks, filter, currentProjectId) : openTasks;
+  const filterActive = isAgentFilterActive(filter, scope);
+  const visibleTasks = filterActive ? filterTasks(openTasks, filter, scope) : openTasks;
   const columns = visibleTasks.length < 5 ? 2 : visibleTasks.length < 10 ? 3 : 4;
   return (
     <div className={s.wrap}>

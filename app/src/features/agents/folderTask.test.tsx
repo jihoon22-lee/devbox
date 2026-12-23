@@ -108,19 +108,18 @@ test.each([
 
   await userEvent.click(within(detail).getByRole("button", { name: /^더 보기/ }));
   expect(screen.getByRole("menuitem", { name: "검토 시작" })).toBeInTheDocument();
-  for (const name of ["테스트 실행", "폐기", "세션 끝내기"])
-    expect(screen.queryByRole("menuitem", { name })).toBeNull();
+  for (const name of ["테스트 실행", "폐기"]) expect(screen.queryByRole("menuitem", { name })).toBeNull();
+  expect(screen.getByRole("menuitem", { name: "세션 끝내기" })).toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   expect(screen.queryByText("테스트 설정 필요")).toBeNull();
   expect(within(detail).queryByRole("button", { name: "기준 반영" })).toBeNull();
 
+  // Its changes come from the folder view, and it has no test runs.
+  expect(within(detail).queryByRole("tab", { name: "실행" })).toBeNull();
   await userEvent.click(within(detail).getByRole("tab", { name: "변경" }));
-  await waitFor(() => expect(wire.requests("agents.changes")).not.toHaveLength(0));
-  await act(async () => wire.reply("agents.changes", null));
-  expect(await within(detail).findByText("변경한 파일이 없습니다")).toBeInTheDocument();
-  await userEvent.click(within(detail).getByRole("tab", { name: "실행" }));
-  expect(within(detail).queryByRole("button", { name: "테스트 실행" })).toBeNull();
-  for (const method of ["runtime.runs", "projects.config", "git.overview"])
+  await waitFor(() => expect(wire.requests("folders.open")).toHaveLength(1));
+  expect(wire.request("folders.open").params).toEqual({ task: "w" });
+  for (const method of ["agents.changes", "runtime.runs", "projects.config", "git.overview"])
     expect(wire.requests(method)).toHaveLength(0);
 });
 

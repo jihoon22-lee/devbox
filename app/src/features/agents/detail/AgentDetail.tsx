@@ -3,13 +3,14 @@ import { useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { useStartSource } from "../../../shell/startSource";
 import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
+import { FolderView } from "../../folders/FolderView";
 import { useProjectData } from "../../projects/ProjectData";
 import { openPopout } from "../../terminal/popout";
 import { TerminalView } from "../../terminal/TerminalView";
 import { usePopoutTitle } from "../../terminal/usePopoutTitle";
 import { useSessions } from "../../terminal/useSessions";
 import { useAgentsData } from "../hooks";
-import { stateLabel, taskPlace, toolLabel } from "../model";
+import { type AgentTask, stateLabel, taskFolder, taskPlace, toolLabel } from "../model";
 import { useAgentsUi } from "../ui";
 import { AgentActions } from "./AgentActions";
 import { AgentHeader } from "./AgentHeader";
@@ -21,13 +22,21 @@ import { InstructionsTab } from "./InstructionsTab";
 import { QueryError } from "./QueryError";
 import { RunTab, useAgentRuns } from "./RunTab";
 
-const tabs = [
-  { id: "terminal", label: "터미널" },
-  { id: "changes", label: "변경" },
-  { id: "commits", label: "커밋" },
-  { id: "run", label: "실행" },
-  { id: "instructions", label: "지시" },
-];
+/** Commits and test runs compare with a base branch, so a task without one has neither. */
+function tabsOf(task: AgentTask) {
+  return [
+    { id: "terminal", label: "터미널" },
+    { id: "files", label: "파일" },
+    { id: "changes", label: "변경" },
+    ...(task.baseBranch !== null
+      ? [
+          { id: "commits", label: "커밋" },
+          { id: "run", label: "실행" },
+        ]
+      : []),
+    { id: "instructions", label: "지시" },
+  ];
+}
 export function AgentDetail({
   id,
   data,
@@ -45,6 +54,7 @@ export function AgentDetail({
   const home = useRpcQuery("system.info", {}).data?.homeDir;
   const sessions = useSessions({ enabled: !!task });
   const storedTab = useAgentsUi((state) => state.detailTabs[id]);
+  const tabs = task ? tabsOf(task) : [];
   const tab = storedTab && tabs.some((item) => item.id === storedTab) ? storedTab : "terminal";
   const setTab = (next: string) => useAgentsUi.getState().setDetailTab(id, next);
   const [focus, setFocus] = useState<number>();
@@ -69,11 +79,19 @@ export function AgentDetail({
     setTab(next);
     setTerminalFocus(undefined);
   };
+  // Only a folder outside any project's rules may become a project: Devbox never removes it.
+  const canRegister = task.location === "managed" || task.location === "directory";
+  const folderView = (only: "files" | "changes") => (
+    <div className={s.folder}>
+      <FolderView target={{ task: id }} only={only} canRegister={canRegister} />
+    </div>
+  );
   return (
     <article className={s.detail} aria-label="에이전트 작업 상세">
       <AgentHeader
         task={task}
         place={taskPlace(task, projects.data?.items, home)}
+        folder={taskFolder(task, home)}
         toolName={toolLabel(data.profiles.data?.items, task.profile)}
         now={data.now}
         resource={data.resources.get(id)}
@@ -129,14 +147,18 @@ export function AgentDetail({
               }
             />
           ))}
-        {tab === "changes" && (
-          <ChangesTab
-            agentId={id}
-            closed={task.state === "closed"}
-            worktreePath={task.worktreePath}
-            onQuote={instruct}
-          />
-        )}
+        {tab === "files" && folderView("files")}
+        {tab === "changes" &&
+          (task.baseBranch === null ? (
+            folderView("changes")
+          ) : (
+            <ChangesTab
+              agentId={id}
+              closed={task.state === "closed"}
+              worktreePath={task.worktreePath}
+              onQuote={instruct}
+            />
+          ))}
         {tab === "commits" && <CommitsTab agentId={id} />}
         {tab === "run" && <RunTab task={task} />}
         {tab === "instructions" && <InstructionsTab task={task} />}

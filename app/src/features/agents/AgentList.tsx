@@ -5,7 +5,7 @@ import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { useFirstDataPaint } from "../../shell/paintTrace";
 import { Button, EmptyState, ErrorState } from "../../ui";
 import { useProjectData } from "../projects/ProjectData";
-import { useCurrentProject } from "../projects/store";
+import { scopeOf, useCurrentProject } from "../projects/store";
 import { agentTaskKeys } from "./AgentData";
 import { AgentFilterBar } from "./AgentFilterBar";
 import { AgentRow } from "./AgentRow";
@@ -28,7 +28,7 @@ export function AgentList({
   banner?: ReactNode;
 }) {
   const projects = useProjectData();
-  const currentProjectId = useCurrentProject((state) => state.id);
+  const scope = scopeOf(useCurrentProject());
   const filter = useAgentsUi((state) => state.filter);
   const resetFilter = useAgentsUi((state) => state.resetFilter);
   const resume = useRpcMutation("agents.resume");
@@ -46,10 +46,8 @@ export function AgentList({
   const home = useRpcQuery("system.info", {}).data?.homeDir;
   const error = data.list.error && messageFor(data.list.error.code, data.list.error.detail);
   const metricsError = data.statsError ?? data.resourcesError;
-  const filterActive = isAgentFilterActive(filter, currentProjectId);
-  const groups = filterActive
-    ? groupByUrgency(filterTasks(data.tasks, filter, currentProjectId), data.now)
-    : data.groups;
+  const filterActive = isAgentFilterActive(filter, scope);
+  const groups = filterActive ? groupByUrgency(filterTasks(data.tasks, filter, scope), data.now) : data.groups;
   const showFilters = data.tasks.length > 0 || filterActive;
   // SC2 cold start ends when the default first screen shows its list or empty state, not at transport readiness.
   useFirstDataPaint(Boolean(data.list.data && !error));

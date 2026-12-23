@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ProjectDataProvider } from "../projects/ProjectData";
+import { useCurrentProject } from "../projects/store";
 import { ProjectWire, projects } from "../projects/test-wire";
 import { AgentDataProvider } from "./AgentData";
 import { AgentGrid } from "./AgentGrid";
@@ -21,6 +22,7 @@ vi.mock("../terminal/TerminalView", () => ({
 }));
 beforeEach(() => {
   useAgentsUi.getState().resetFilter();
+  useCurrentProject.setState({ id: undefined, unlinked: false });
   terminal.mockClear();
   vi.stubGlobal(
     "ResizeObserver",
@@ -175,8 +177,12 @@ function ListAndGrid() {
   const data = useAgentsData();
   return (
     <>
-      <AgentList data={data} onSelect={() => {}} header={null} />
-      <AgentGrid tasks={data.tasks} onOpen={() => {}} />
+      <div data-testid="list">
+        <AgentList data={data} onSelect={() => {}} header={null} />
+      </div>
+      <div data-testid="grid">
+        <AgentGrid tasks={data.tasks} onOpen={() => {}} />
+      </div>
     </>
   );
 }
@@ -231,4 +237,54 @@ test("grid displays compact git stats and filters open tasks", async () => {
   expect(screen.getByText("조건에 맞는 에이전트 작업이 없습니다")).toBeInTheDocument();
   await userEvent.click(screen.getAllByRole("button", { name: "필터 초기화" })[0]!);
   expect(screen.getByRole("button", { name: "작업 a 터미널 미리보기" })).toBeInTheDocument();
+});
+
+const scoped = [
+  { ...task("in-a"), projectId: "a" },
+  { ...task("linked"), projectId: "a", location: "managed" as const, baseBranch: null, worktreePath: null },
+  { ...task("in-b"), projectId: "b" },
+  { ...task("free"), projectId: null, location: "directory" as const, baseBranch: null, worktreePath: null },
+];
+async function showListAndGrid() {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <ProjectDataProvider>
+        <AgentDataProvider>
+          <ListAndGrid />
+        </AgentDataProvider>
+      </ProjectDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
+  await act(async () => {
+    wire.reply("projects.list", { rev: "1", items: projects });
+    wire.reply("agents.list", { rev: "1", items: scoped });
+    wire.reply("agents.profiles", { items: profiles });
+  });
+  await within(screen.getByTestId("list")).findByText("작업 in-a");
+}
+const shown = (view: "list" | "grid") =>
+  scoped.filter((item) => within(screen.getByTestId(view)).queryByText(item.title) !== null).map((item) => item.id);
+
+test.each([
+  ["project", { id: "a", unlinked: false }, ["in-a", "linked"]],
+  ["unlinked", { id: undefined, unlinked: true }, ["free"]],
+])("[현재 범위만] keeps the same tasks in the list and the grid: %s", async (_, scope, expected) => {
+  useCurrentProject.setState(scope);
+  await showListAndGrid();
+  const [button] = screen.getAllByRole("button", { name: "현재 범위만" });
+  fireEvent.click(button!);
+  expect(shown("list")).toEqual(expected);
+  expect(shown("grid")).toEqual(expected);
+});
+
+test("the scope of everything has no [현재 범위만], and a kept choice hides nothing", async () => {
+  useAgentsUi.getState().setFilter({ currentScopeOnly: true });
+  await showListAndGrid();
+  expect(screen.queryByRole("button", { name: "현재 범위만" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "필터 초기화" })).toBeNull();
+  const every = scoped.map((item) => item.id);
+  expect(shown("list")).toEqual(every);
+  expect(shown("grid")).toEqual(every);
 });

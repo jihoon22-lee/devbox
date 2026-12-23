@@ -304,3 +304,22 @@ test("a cleanup stopped because the users could not be read sends the user to th
     "작업 폴더를 쓰는 곳이 있는지 확인하지 못해 지우지 않았습니다. 잠시 뒤 설정 → 에이전트 → 정리 후보에서 다시 정리하세요.",
   );
 });
+
+test.each(["managed", "directory"] as const)(
+  "a %s task linked to a project has no [정리 후보 보기]: it has no work folder to clean up",
+  (location) => {
+    const wire = new ProjectWire();
+    render(
+      <RpcProvider client={wire.client}>
+        <AgentHeader
+          task={{ ...task("a", "closed", 1000), location, cleanupError: '{"code":"agents.folder_use_unknown"}' }}
+          place="devbox"
+          toolName="Codex"
+          now={999999}
+        />
+      </RpcProvider>,
+    );
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "정리 후보 보기" })).toBeNull();
+  },
+);

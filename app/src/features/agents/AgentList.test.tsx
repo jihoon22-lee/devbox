@@ -12,7 +12,7 @@ import { useAgentsUi } from "./ui";
 
 beforeEach(() => {
   useAgentsUi.getState().resetFilter();
-  useCurrentProject.setState({ id: undefined });
+  useCurrentProject.setState({ id: undefined, unlinked: false });
 });
 function List() {
   return <AgentList data={useAgentsData()} onSelect={() => {}} header={null} />;
@@ -55,7 +55,7 @@ test("filter bar narrows tasks and resets when no task matches", async () => {
   ]);
   expect(await screen.findByText("작업 t1")).toBeInTheDocument();
   expect(screen.getByText("작업 t2")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "현재 프로젝트만" }));
+  await userEvent.click(screen.getByRole("button", { name: "현재 범위만" }));
   expect(screen.getByText("작업 t1")).toBeInTheDocument();
   expect(screen.queryByText("작업 t2")).toBeNull();
   await userEvent.selectOptions(screen.getByLabelText("도구 필터"), "codex");

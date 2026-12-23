@@ -205,12 +205,15 @@ test("failed run appends masked log draft to an existing open agent task without
         { ...task("a-open", "running"), projectId: "p", title: "열린 작업" },
         { ...task("a-closed", "closed"), projectId: "p", title: "닫힌 작업" },
         { ...task("a-other", "running"), projectId: "other", title: "다른 프로젝트" },
+        // Only linked to the project: the run's log is not this task's to fix.
+        { ...task("a-linked", "running"), projectId: "p", location: "directory", title: "연결만 한 작업" },
       ],
     }),
   );
   await userEvent.click(await screen.findByRole("button", { name: "진행 중 작업에 초안 붙이기 ▾" }));
   expect(screen.queryByRole("menuitem", { name: "닫힌 작업" })).toBeNull();
   expect(screen.queryByRole("menuitem", { name: "다른 프로젝트" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "연결만 한 작업" })).toBeNull();
   await userEvent.click(await screen.findByRole("menuitem", { name: "열린 작업" }));
   await waitFor(() => expect(wire.requests("logs.search")).toHaveLength(1));
   await act(async () => wire.reply("logs.search", { items: [row("failure detail", "run-9")], nextCursor: null }));

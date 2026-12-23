@@ -1,0 +1,122 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { METHOD_INFO } from "../../../rpc/gen/rpc";
+import { RpcProvider } from "../../../rpc/RpcProvider";
+import { TooltipProvider, useToasts } from "../../../ui";
+import { FolderWire } from "../../folders/test-wire";
+import { projects } from "../../projects/test-wire";
+import type { AgentTask } from "../model";
+import { task } from "../test-fixtures";
+import { AgentActions } from "./AgentActions";
+
+const RUNNING = "실행 중인 도구를 끝냅니다. 폴더와 파일은 그대로 남습니다: /home/u/notes";
+const ENDED = "이 작업이 띄운 프로그램이 남아 있으면 함께 끝냅니다. 폴더와 파일은 그대로 남습니다: /home/u/notes";
+const folderTask: AgentTask = {
+  ...task("a1", "idle"),
+  title: "노트 정리",
+  location: "managed",
+  projectId: null,
+  baseBranch: null,
+  branch: null,
+  worktreePath: null,
+  workdir: "/home/u/notes",
+};
+beforeEach(() => useToasts.setState({ items: [] }));
+
+async function show(item: AgentTask, sessionAlive = true) {
+  const wire = new FolderWire();
+  render(
+    <TooltipProvider>
+      <RpcProvider client={wire.client}>
+        <AgentActions task={item} sessionAlive={sessionAlive} />
+      </RpcProvider>
+    </TooltipProvider>,
+  );
+  await wire.answer("projects.list", { rev: "1", items: projects });
+  return wire;
+}
+async function menu() {
+  await userEvent.click(screen.getByRole("button", { name: "더 보기" }));
+  return screen.findByRole("menu");
+}
+async function openEnd() {
+  await userEvent.click(within(await menu()).getByRole("menuitem", { name: "세션 끝내기" }));
+  return screen.findByRole("dialog", { name: "세션 끝내기 · 노트 정리" });
+}
+const confirm = (dialog: HTMLElement) => userEvent.click(within(dialog).getByRole("button", { name: "세션 끝내기" }));
+const sent = (wire: FolderWire) => wire.requests("agents.close").map((request) => request.params);
+const mutations = (wire: FolderWire) =>
+  wire.sent
+    .map((message) => message.method as keyof typeof METHOD_INFO | undefined)
+    .filter((method) => method && METHOD_INFO[method]?.kind === "mutation");
+
+test("ending a task whose tool runs names the folder, starts on [취소] and sends stopRunning", async () => {
+  const wire = await show(folderTask);
+  const dialog = await openEnd();
+  expect(within(dialog).getByText(RUNNING)).toBeInTheDocument();
+  expect(within(dialog).getByRole("button", { name: "취소" })).toHaveFocus();
+  expect(sent(wire)).toEqual([]);
+  await confirm(dialog);
+  await waitFor(() => expect(sent(wire)).toEqual([{ id: "a1", stopRunning: true }]));
+  await wire.answer("agents.close", { ...folderTask, state: "closed", closedHow: "ended" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(wire.requests("agents.discard_check")).toHaveLength(0);
+});
+
+test("an ended tool sends false, and tool_running asks again in the same dialog", async () => {
+  const wire = await show({ ...folderTask, toolExited: true });
+  const dialog = await openEnd();
+  expect(within(dialog).getByText(ENDED)).toBeInTheDocument();
+  await confirm(dialog);
+  await waitFor(() => expect(sent(wire)).toEqual([{ id: "a1", stopRunning: false }]));
+  await wire.refuse("agents.close", "agents.tool_running");
+  expect(await within(dialog).findByText(RUNNING)).toBeInTheDocument();
+  expect(sent(wire)).toHaveLength(1);
+  await confirm(dialog);
+  await waitFor(() => expect(sent(wire)[1]).toEqual({ id: "a1", stopRunning: true }));
+});
+
+test("another refusal is shown in the dialog, which stays", async () => {
+  const wire = await show(folderTask);
+  const dialog = await openEnd();
+  await confirm(dialog);
+  await waitFor(() => expect(sent(wire)).toHaveLength(1));
+  await wire.refuse("agents.close", "agents.operation_in_progress");
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Git 작업");
+});
+
+test("a task in its project's folder with nothing of Git ends the same way", async () => {
+  await show({ ...folderTask, location: "project", projectId: "a" });
+  expect(await openEnd()).toHaveTextContent(RUNNING);
+});
+
+test("a task without a base branch has no test, reflect, merge or PR", async () => {
+  await show({ ...folderTask, location: "project", projectId: "a", branch: "x", worktreePath: "/home/u/notes" });
+  expect(screen.queryByRole("button", { name: /기준 반영|병합|PR 만들기/ })).toBeNull();
+  expect(screen.queryByText("테스트 설정 필요")).toBeNull();
+  expect(within(await menu()).queryByRole("menuitem", { name: "테스트 실행" })).toBeNull();
+});
+
+test.each(["managed", "directory"] as const)(
+  "[프로젝트로 등록] registers a %s task's folder and changes nothing of the task",
+  async (location) => {
+    const wire = await show({ ...folderTask, location });
+    await userEvent.click(within(await menu()).getByRole("menuitem", { name: "프로젝트로 등록" }));
+    await waitFor(() => expect(wire.requests("projects.add")).toHaveLength(1));
+    expect(wire.request("projects.add").params).toEqual({ path: "/home/u/notes" });
+    await act(async () =>
+      wire.reply("projects.add", { id: "n", name: "notes", path: "/home/u/notes", favorite: false, addedMs: 3 }),
+    );
+    expect(mutations(wire)).toEqual(["projects.add"]);
+  },
+);
+
+test("a folder that is already a project's is not offered for registration", async () => {
+  await show({ ...folderTask, workdir: "/fixture/devbox/sub" });
+  expect(within(await menu()).queryByRole("menuitem", { name: "프로젝트로 등록" })).toBeNull();
+});
+
+test("a task with a work folder is not offered for registration", async () => {
+  await show({ ...task("a1", "idle"), workdir: "/home/u/notes" });
+  expect(within(await menu()).queryByRole("menuitem", { name: "프로젝트로 등록" })).toBeNull();
+});

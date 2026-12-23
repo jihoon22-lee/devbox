@@ -5,12 +5,14 @@ import { messageFor } from "../../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Banner, Button, ConfirmDialog, Dialog, Menu, Tooltip } from "../../../ui";
+import { useRegisterFolder } from "../../folders/useRegisterFolder";
 import { useProjectTrust } from "../../projects/useProjectTrust";
 import { MergePanel } from "../../source/merge/MergePanel";
 import { ConversationRecovery } from "../ConversationRecovery";
 import { type AgentTask, ownerProject } from "../model";
 import s from "./Detail.module.css";
 import { useAgentRefresh, useAgentResult } from "./data";
+import { EndSession, endsInPlace } from "./EndSession";
 import { ConflictBanner, GitButtons } from "./GitActions";
 import { QueryError } from "./QueryError";
 import { type EditIntent, ReviewDialogs } from "./ReviewDialogs";
@@ -43,8 +45,14 @@ export function AgentActions({
     test = useRpcMutation("agents.test");
   const trust = useProjectTrust(`${task.id}:${task.projectId}:${task.state}`);
   const owner = ownerProject(task);
-  // The daemon discards only what it can compare with a base branch.
-  const discardable = !!owner && task.baseBranch !== null;
+  // Git actions, discards and tests here all compare with a base branch.
+  const based = task.baseBranch !== null;
+  const discardable = !!owner && based;
+  const registration = useRegisterFolder();
+  const registrable =
+    (task.location === "managed" || task.location === "directory") && registration.offered(task.workdir);
+  // Kept by task ID, so the dialog never carries over to another task.
+  const [ending, setEnding] = useState<string>();
   const config = useRpcQuery("projects.config", { id: owner ?? "" }, { enabled: !!owner && task.state !== "closed" });
   const commits = useRpcQuery("agents.commits", { id: task.id }, { enabled: false });
   const rebaseStatus = useRpcQuery(
@@ -166,7 +174,7 @@ export function AgentActions({
             {sessionKnown ? "재개" : "세션 확인 중…"}
           </Button>
         )}
-        {task.worktreePath && (
+        {task.worktreePath && based && (
           <GitButtons
             blocked={blocked}
             askReflect={askReflect}
@@ -182,7 +190,7 @@ export function AgentActions({
             </Button>
           }
           items={[
-            ...(owner ? [{ label: "테스트 실행", disabled: !hasTest, onSelect: () => void runTest() }] : []),
+            ...(owner && based ? [{ label: "테스트 실행", disabled: !hasTest, onSelect: () => void runTest() }] : []),
             {
               label: "검토 시작",
               disabled: !["running", "waiting", "idle"].includes(task.state),
@@ -192,6 +200,18 @@ export function AgentActions({
                 }),
             },
             ...workspace,
+            ...(registrable
+              ? [
+                  {
+                    label: "프로젝트로 등록",
+                    disabled: registration.pending,
+                    onSelect: () => void registration.register(task.workdir),
+                  },
+                ]
+              : []),
+            ...(endsInPlace(task)
+              ? [{ label: "세션 끝내기", danger: true, afterClose: true, onSelect: () => setEnding(task.id) }]
+              : []),
             ...(discardable
               ? [
                   {
@@ -204,7 +224,7 @@ export function AgentActions({
               : []),
           ]}
         />
-        {owner && !hasTest && (
+        {owner && based && !hasTest && (
           <Tooltip content=".devbox/devbox.toml의 [agent] test를 설정하세요">
             <span>테스트 설정 필요</span>
           </Tooltip>
@@ -250,6 +270,7 @@ export function AgentActions({
           <MergePanel target={{ projectId: owner, worktreeId: task.id }} initialPath={rebaseStatus.data?.files[0]} />
         )}
       </Dialog>
+      {ending === task.id && <EndSession task={task} running={toolMayRun} onClose={() => setEnding(undefined)} />}
       <ReviewDialogs task={task} edit={edit} setEdit={setEdit} review={destructive} />
     </>
   );

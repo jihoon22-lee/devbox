@@ -21,6 +21,7 @@ function elapsed(seconds: number) {
 export function AgentHeader({
   task,
   place,
+  folder,
   toolName,
   now,
   resource,
@@ -30,6 +31,8 @@ export function AgentHeader({
   task: AgentTask;
   /** The project or folder the task is shown under (`taskPlace`). */
   place: string;
+  /** A folder task's folder (`taskFolder`), named beside a linked project. */
+  folder?: string;
   toolName: string;
   now: number;
   resource?: Methods["agents.resources"]["result"]["items"][number];
@@ -51,6 +54,7 @@ export function AgentHeader({
         {!popout && (
           <Button
             size="sm"
+            className={s.repeat}
             onClick={() =>
               useAgentsUi.getState().setCreating(true, {
                 prompt: task.prompt,
@@ -68,6 +72,7 @@ export function AgentHeader({
       <div className={s.identity}>
         <AgentStateMark state={task.state} firstInstruction={task.firstInstruction} />
         <span title={task.workdir}>{place}</span>
+        {folder && folder !== place && <span title={task.workdir}>{folder}</span>}
         {(task.branch ?? task.baseBranch) && <span>{task.branch ?? task.baseBranch}</span>}
         <span>{toolName}</span>
       </div>
