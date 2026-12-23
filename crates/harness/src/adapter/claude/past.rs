@@ -2,10 +2,11 @@
 //! daemon could not store.
 
 use super::config_folder;
+use crate::adapter::checkout::{is_file, present};
 use crate::adapter::{Open, Place};
 use serde::Deserialize;
 use std::collections::BTreeSet;
-use std::fs::{self, File, Metadata};
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -41,16 +42,14 @@ fn look(
     let Some(config) = config_folder(place) else {
         return Err(invalid("the config folder of Claude Code cannot be read"));
     };
-    let projects = match fs::read_dir(config.join("projects")) {
-        Ok(projects) => projects,
-        Err(error) if missing(&error) => return Ok(()),
-        Err(error) => return Err(error),
+    let Some(projects) = present(fs::read_dir(config.join("projects")))? else {
+        return Ok(());
     };
     let name = format!("{}.jsonl", conversation.id);
     let mut folders = 0;
     for project in projects {
         let project = project?.path();
-        if !metadata(&project)?.is_some_and(|meta| meta.is_dir()) {
+        if !present(fs::metadata(&project))?.is_some_and(|meta| meta.is_dir()) {
             continue;
         }
         folders += 1;
@@ -58,7 +57,7 @@ fn look(
             return Err(io::Error::other("too many history folders"));
         }
         let file = project.join(&name);
-        if metadata(&file)?.is_some_and(|meta| meta.is_file()) {
+        if is_file(&file)? {
             conversation.used = true;
             if !wanted.is_empty() {
                 read(&file, wanted, MAX_READ, MAX_LINE, found)?;
@@ -74,19 +73,6 @@ fn is_uuid(id: &str) -> bool {
             8 | 13 | 18 | 23 => byte == b'-',
             _ => byte.is_ascii_hexdigit(),
         })
-}
-
-fn missing(error: &io::Error) -> bool {
-    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
-}
-
-/// `None` for what is not there.
-fn metadata(path: &Path) -> io::Result<Option<Metadata>> {
-    match fs::metadata(path) {
-        Ok(meta) => Ok(Some(meta)),
-        Err(error) if missing(&error) => Ok(None),
-        Err(error) => Err(error),
-    }
 }
 
 /// Adds to `found` the `wanted` ids that the last `max_read` bytes of `file` show in the

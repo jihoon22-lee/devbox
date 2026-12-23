@@ -1,9 +1,12 @@
 //! Claude Code: JSON lines over pipes, one conversation per process.
 
 pub mod past;
+pub mod trust;
 
 #[cfg(test)]
 mod past_tests;
+#[cfg(test)]
+mod trust_tests;
 
 use super::Place;
 use std::path::{Path, PathBuf};
