@@ -225,3 +225,48 @@ fn rights_that_codex_may_not_hold_are_sent_again() {
     instruct(&mut drive, "i-1", narrow);
     says_read_only(&drive);
 }
+
+/// `read-only` and `full` are unanswered and Codex has said that the first holds.
+fn two_unanswered() -> (Drive, [Value; 2]) {
+    let mut drive = opened_with("full", json!([]));
+    let ids = ["read-only", "full"].map(|permission| {
+        instruct(&mut drive, permission, chosen(None, None, Some(permission)));
+        drive.asked("turn/start")["id"].clone()
+    });
+    let narrow = json!({"type": "readOnly", "networkAccess": false});
+    drive.line(&said(narrow, "on-request", "gpt-d", json!("medium")));
+    (drive, ids)
+}
+
+#[test]
+fn nothing_is_trusted_while_a_turn_is_unanswered() {
+    let narrow = chosen(None, None, Some("read-only"));
+    let (mut drive, _) = two_unanswered();
+    instruct(&mut drive, "i-3", narrow.clone());
+    says_read_only(&drive);
+    assert_eq!(turn_params(&drive)["model"], "gpt-d");
+    assert_eq!(turn_params(&drive)["effort"], "medium");
+
+    // Both are answered, and what the second changed was not said yet.
+    let (mut drive, ids) = two_unanswered();
+    for (at, id) in ids.iter().enumerate() {
+        let turn = json!({"turn": {"id": format!("u-{at}")}});
+        drive.line(&json!({"id": id, "result": turn}));
+    }
+    instruct(&mut drive, "i-3", narrow);
+    says_read_only(&drive);
+}
+
+#[test]
+fn a_reply_that_says_nothing_drops_the_model_and_reasoning_too() {
+    for result in [Value::Null, json!({"other": 1})] {
+        let mut drive = Drive::opened(open_of("/w"));
+        instruct(&mut drive, "i-1", chosen(Some("gpt-a"), None, None));
+        let id = drive.asked("turn/start")["id"].clone();
+        drive.line(&json!({"id": id, "result": result}));
+        instruct(&mut drive, "i-2", chosen(None, None, None));
+        assert_eq!(turn_params(&drive)["model"], "gpt-d", "{result}");
+        assert_eq!(turn_params(&drive)["effort"], "medium", "{result}");
+        assert_eq!(rights_sent(&drive).len(), 3, "{result}");
+    }
+}

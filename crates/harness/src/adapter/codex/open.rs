@@ -290,8 +290,12 @@ impl Session {
         if self.0.open.settings.permission.is_some() {
             self.notice_profile(step);
         }
-        if self.0.open.conversation.is_some() && !self.0.unechoed.is_empty() {
-            self.search_history(step, 1, None);
+        if self.0.open.conversation.is_some() {
+            let turns = reply.thread.and_then(|thread| thread.turns);
+            self.know_last_turn(step, turns.and_then(|turns| turns.into_iter().last()));
+            if !self.0.unechoed.is_empty() {
+                self.search_history(step, 1, false, None);
+            }
         }
     }
 

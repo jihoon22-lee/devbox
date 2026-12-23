@@ -129,7 +129,8 @@ pub(super) fn command(params: &Value, about: Option<String>) -> Card {
     if offered("accept") {
         answers.push(ChatChoice::AllowOnce);
     }
-    if offered("acceptForSession") {
+    // What it covers for a network request was never tried.
+    if offered("acceptForSession") && network.is_null() {
         answers.push(ChatChoice::AllowChat);
     }
     answers.extend([ChatChoice::Refuse, ChatChoice::RefuseAndStop]);
@@ -267,7 +268,8 @@ pub(super) fn elicitation(params: &Value) -> Card {
         },
         Some("url") => {
             let url = params["url"].as_str().filter(|url| !url.is_empty());
-            let text = text + "\n주소: " + &visible(url.unwrap_or_default());
+            // First, so that no line of the server's own text can pass for it.
+            let text = format!("주소: {}\n{text}", visible(url.unwrap_or_default()));
             confirm(asker, text, named && url.is_some(), Reply::Url)
         }
         _ => confirm(asker, text, false, Reply::Unknown),

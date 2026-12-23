@@ -363,9 +363,9 @@ fn what_is_kept_of_a_request_is_bounded() {
     let ChatAsk::Permission { reason, .. } = card(&step).ask else {
         panic!("{step:?}");
     };
-    // The line that says what "for this chat" covers outlives the cut.
+    // A card that was cut offers no "for this chat", so it says nothing of it.
     let reason = reason.unwrap_or_default();
-    assert!(reason.ends_with("\n계속 허용하면 같은 파일의 변경을 다시 묻지 않습니다."));
+    assert!(!reason.contains("계속 허용하면"));
     let state = drive.adapter.save().state;
     assert!(state.len() < 256 * 1024, "{}", state.len());
 
@@ -496,4 +496,26 @@ fn an_open_request_is_answered_after_a_load_and_an_earlier_state_loads() {
             assert!(load(&state).is_some(), "{pointer}/{key}");
         }
     }
+}
+
+#[test]
+fn a_network_request_is_not_allowed_for_the_chat() {
+    let mut drive = drive();
+    let network = json!({"protocol": "https", "host": "example.com"});
+    let params = json!({"command": "curl", "cwd": "/w", "networkApprovalContext": network});
+    let step = ask(&mut drive, 0, COMMAND, params);
+    let card = card(&step);
+    assert!(card.complete);
+    assert_eq!(
+        card.answers,
+        [
+            ChatChoice::AllowOnce,
+            ChatChoice::Refuse,
+            ChatChoice::RefuseAndStop
+        ]
+    );
+    let ChatAsk::Permission { reason, .. } = card.ask else {
+        panic!("{step:?}");
+    };
+    assert_eq!(reason, None);
 }

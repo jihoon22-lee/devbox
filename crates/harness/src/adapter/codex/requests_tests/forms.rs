@@ -66,7 +66,7 @@ fn a_form_without_fields_and_a_url_are_confirmed_or_refused() {
         "url": "https://x", "elicitationId": "e", "_meta": null});
     let empty = form(json!({}));
     for (params, text, content) in [
-        (url, "Sign in\n주소: https://x", Value::Null),
+        (url, "주소: https://x\nSign in", Value::Null),
         (empty, "Fill in", json!({})),
     ] {
         for (choice, result) in [

@@ -201,13 +201,14 @@ class Server:
                 return {"turnId": turn["id"]}, lambda: self.said(turn, params)
             if method == "turn/interrupt":
                 turn = self.running(params["turnId"], "no active turn to interrupt")
-                return None, turn["stop"].set
+                return {}, turn["stop"].set
             if method == "thread/compact/start":
                 if self.turn:
                     self.queued_compaction = True
-                    return None, None
+                    return {}, None
                 turn = self.new_turn()
-                return None, lambda: self.run(turn, self.compaction)
+                turn["compacting"] = True
+                return {}, lambda: self.run(turn, self.compaction)
             if method == "thread/read":
                 return {"thread": self.described()}, None
             if method == "thread/turns/list":
@@ -252,8 +253,10 @@ class Server:
         return self.turn
 
     def start_turn(self, params):
-        if self.turn:
-            raise Rpc("a turn is already running")
+        running = self.turn
+        if running and running.get("compacting"):
+            raise Rpc("failed to submit turn input: ActiveTurnNotSteerable "
+                      "{ turn_kind: Compact }", -32603)
         changed = {key: params[key] for key in
                    ("model", "effort", "approvalPolicy", "approvalsReviewer") if key in params}
         if "sandboxPolicy" in params:
@@ -262,11 +265,15 @@ class Server:
             changed["activePermissionProfile"] = {"id": params["permissions"]}
         if "effort" in changed:
             changed["reasoningEffort"] = changed.pop("effort")
+        # While a turn runs, the input joins it and the settings are for later turns.
         self.thread.update(changed)
-        turn = self.new_turn()
+        turn = running or self.new_turn()
 
         def begin():
-            self.run(turn, lambda turn: self.act(turn, params))
+            if running:
+                self.said(turn, params)
+            else:
+                self.run(turn, lambda turn: self.act(turn, params))
 
         def after():
             if changed:
@@ -294,9 +301,13 @@ class Server:
                 self.queued_compaction = False
             self.note("thread/status/changed", status={"type": "idle"})
             self.note("turn/completed", turn=self.turn_of(turn, status))
+            # As recorded: the requests of an interrupted turn are closed after its end.
+            for number in turn.pop("unresolved", []):
+                self.note("serverRequest/resolved", requestId=number)
             if compaction:
                 with self.lock:
                     following = self.new_turn()
+                    following["compacting"] = True
                 self.run(following, self.compaction)
 
         threading.Thread(target=body, daemon=True).start()
@@ -348,7 +359,10 @@ class Server:
             pass
         with self.lock:
             del self.waiting[number]
-        self.note("serverRequest/resolved", requestId=number)
+        if "result" in reply:
+            self.note("serverRequest/resolved", requestId=number)
+        else:
+            turn.setdefault("unresolved", []).append(number)
         return reply.get("result")
 
     def act(self, turn, params):

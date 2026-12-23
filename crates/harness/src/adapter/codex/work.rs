@@ -127,6 +127,23 @@ impl Session {
         }
     }
 
+    /// After a gap: a list that was out may be lost, and so may the end of a command.
+    pub(super) fn ask_work_again(&mut self, step: &mut Step) {
+        let mut asked = false;
+        let mut interrupted = None;
+        self.0.pending.retain(|_, pending| match pending {
+            Pending::Terminals(listing) => {
+                asked = true;
+                interrupted = interrupted.take().or(listing.interrupted.take());
+                false
+            }
+            _ => true,
+        });
+        if asked || !self.ended_commands().is_empty() {
+            self.ask_work(step, interrupted);
+        }
+    }
+
     pub(super) fn ask_work(&mut self, step: &mut Step, interrupted: Option<String>) {
         let listing = Listing {
             interrupted,

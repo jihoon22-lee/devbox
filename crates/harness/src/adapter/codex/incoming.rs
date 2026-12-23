@@ -1,6 +1,7 @@
 //! What comes back: the lines of Codex, the replies to our requests and the writes that did not
 //! arrive.
 
+use super::settings::Asked;
 use super::wire::{self, Envelope};
 use super::{Pending, Phase, Session, message, open};
 use crate::adapter::{Event, OpenFailure, Step};
@@ -29,7 +30,7 @@ impl Session {
                         (Some(error), _) => Err(error.message),
                         (None, Some(result)) => Ok(result),
                         // A turn or steer is settled by its `userMessage` instead, and an
-                        // interrupt or compaction answers `null`.
+                        // interrupt or compaction says nothing that is waited for.
                         (None, None)
                             if matches!(
                                 pending,
@@ -40,14 +41,8 @@ impl Session {
                             ) =>
                         {
                             // What it was to change may or may not hold.
-                            if matches!(
-                                pending,
-                                Pending::Turn {
-                                    rights: Some(_),
-                                    ..
-                                }
-                            ) {
-                                self.0.rights = None;
+                            if matches!(pending, Pending::Turn { .. }) {
+                                self.forget_settings();
                             }
                             return;
                         }
@@ -72,21 +67,24 @@ impl Session {
                 model,
                 effort,
                 rights,
-            } => {
-                let taken = reply
-                    .as_ref()
-                    .is_ok_and(|result| wire::read::<wire::TurnNotice>(result).is_some());
-                if rights.is_some() {
-                    self.0.rights = rights.filter(|_| taken);
+                disowned,
+            } => match reply {
+                Ok(result) if wire::read::<wire::TurnNotice>(&result).is_some() => {
+                    let asked = Asked {
+                        model,
+                        effort,
+                        rights,
+                    };
+                    self.taken(asked, disowned);
                 }
-                match reply {
-                    Ok(_) => {
-                        self.0.model = model.or(self.0.model.take());
-                        self.0.effort = effort.or(self.0.effort.take());
+                Ok(_) => self.forget_settings(),
+                Err(error) => {
+                    if rights.is_some() {
+                        self.0.rights = None;
                     }
-                    Err(error) => self.refused(step, instruction, &error),
+                    self.refused(step, instruction, &error);
                 }
-            }
+            },
             Pending::Steer { instruction } => {
                 if let Err(error) = reply {
                     self.refused(step, instruction, &error);
@@ -109,9 +107,9 @@ impl Session {
             }
             Pending::Terminals(listing) => self.work_listed(step, listing, reply),
             Pending::Terminate { item, work } => self.terminated(step, item, work, reply),
-            Pending::History { page } => {
+            Pending::History { page, small } => {
                 if let Ok(result) = reply {
-                    self.history(step, page, &result);
+                    self.history(step, page, small, &result);
                 }
             }
             Pending::Read => {
@@ -119,9 +117,14 @@ impl Session {
                     self.read_back(step, &result);
                 }
             }
-            Pending::LastTurn { open } => {
+            Pending::Newest => {
                 if let Ok(result) = reply {
-                    self.last_turn(step, open, &result);
+                    self.newest(&result);
+                }
+            }
+            Pending::LastTurn(gap) => {
+                if let Ok(result) = reply {
+                    self.last_turn(step, gap, &result);
                 }
             }
             Pending::Items(reading) => self.turn_read(step, reading, reply.ok().as_deref()),

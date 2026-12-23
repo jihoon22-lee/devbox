@@ -9,6 +9,13 @@ use crate::model::{ChosenSettings, ReportedSettings};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
+/// What one instruction asked Codex to change.
+pub(super) struct Asked {
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) rights: Option<Rights>,
+}
+
 /// The sandbox of a turn, which is an object where a thread takes a mode.
 fn policy(mode: &str, write: &Workspace) -> Option<Value> {
     Some(match mode {
@@ -48,24 +55,56 @@ impl Session {
             .or_else(|| model.and_then(|model| default_effort(models, model)))
     }
 
-    /// Takes what pending turns were to change, so that their replies change nothing, and
-    /// returns their rights.
+    /// Whether an instruction is on its way, so that what holds may be about to change.
+    pub(super) fn turn_unanswered(&self) -> bool {
+        let mut pending = self.0.pending.values();
+        pending.any(|pending| matches!(pending, Pending::Turn { .. }))
+    }
+
+    /// What holds is not known, so the next instruction says all of it.
+    pub(super) fn forget_settings(&mut self) {
+        self.0.rights = None;
+        self.0.model = None;
+        self.0.effort = None;
+    }
+
+    /// Codex may say otherwise than the pending turns asked, so their replies set nothing.
+    /// Returns the rights they asked for.
     pub(super) fn disown_turns(&mut self) -> Vec<Rights> {
-        let mut asked = Vec::new();
+        let mut rights_asked = Vec::new();
         for pending in self.0.pending.values_mut() {
             if let Pending::Turn {
-                model,
-                effort,
-                rights,
-                ..
+                rights, disowned, ..
             } = pending
             {
-                *model = None;
-                *effort = None;
-                asked.extend(rights.take());
+                *disowned = true;
+                rights_asked.extend(rights.clone());
             }
         }
-        asked
+        rights_asked
+    }
+
+    /// The turn was taken. After a disowned one only what already agrees is still trusted.
+    pub(super) fn taken(&mut self, asked: Asked, disowned: bool) {
+        if !disowned {
+            self.0.model = asked.model.or(self.0.model.take());
+            self.0.effort = asked.effort.or(self.0.effort.take());
+            self.0.rights = asked.rights.or(self.0.rights.take());
+            return;
+        }
+        if asked.model.is_some() && asked.model != self.0.model {
+            self.0.model = None;
+        }
+        if asked.effort.is_some() && asked.effort != self.0.effort {
+            self.0.effort = None;
+        }
+        let differs = |rights: &Rights| {
+            let held = self.0.rights.as_ref();
+            !held.is_some_and(|held| held.same(rights))
+        };
+        if asked.rights.as_ref().is_some_and(differs) {
+            self.0.rights = None;
+        }
     }
 
     /// Puts into `params` the rights this instruction needs and Codex may not have now, and
@@ -83,17 +122,7 @@ impl Session {
         };
         let chosen = settings.permission.as_deref();
         let wanted = rights(self.0.open.trust, chosen, user).ok_or(UNKNOWN)?;
-        // A turn that is still on its way with rights may change what is held.
-        let changing = self.0.pending.values().any(|pending| {
-            matches!(
-                pending,
-                Pending::Turn {
-                    rights: Some(_),
-                    ..
-                }
-            )
-        });
-        let held = self.0.rights.as_ref().filter(|_| !changing);
+        let held = self.0.rights.as_ref().filter(|_| !self.turn_unanswered());
         if held.is_some_and(|held| held.same(&wanted)) {
             return Ok(None);
         }
@@ -149,7 +178,7 @@ impl Session {
         let Some(notice) = wire::read::<wire::SettingsNotice>(params) else {
             // Something holds that was not understood.
             self.disown_turns();
-            self.0.rights = None;
+            self.forget_settings();
             return;
         };
         let said = notice.thread_settings;

@@ -10,6 +10,8 @@ use serde_json::json;
 use serde_json::value::RawValue;
 
 const PAGE: u32 = 100;
+/// For the second try of a page that did not fit in a line.
+const SMALL_PAGE: u32 = 10;
 /// Of one history.
 const MAX_PAGES: u8 = 10;
 
@@ -26,6 +28,25 @@ pub(super) struct Reading {
     /// The turn that came after it, read next.
     then: Option<Box<Reading>>,
     page: u8,
+    /// The second and last try of a page that did not fit.
+    small: bool,
+}
+
+/// What was known when lines went missing.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct Gap {
+    /// The turn that was running.
+    open: Option<String>,
+    ended: Option<String>,
+    /// Compactions asked for whose turn had not been seen.
+    compacts: u32,
+    /// The last turn of a reopened thread was not yet known, so what is over counts as old.
+    blind: bool,
+}
+
+fn page_of(small: bool) -> u32 {
+    if small { SMALL_PAGE } else { PAGE }
 }
 
 impl Session {
@@ -57,18 +78,26 @@ impl Session {
     }
 
     /// One page of the history, newest first, for the instructions that were not confirmed.
-    pub(super) fn search_history(&mut self, step: &mut Step, page: u8, cursor: Option<String>) {
+    pub(super) fn search_history(
+        &mut self,
+        step: &mut Step,
+        page: u8,
+        small: bool,
+        cursor: Option<String>,
+    ) {
         let Some(thread) = self.0.thread.clone() else {
             return;
         };
-        let mut params = json!({"threadId": thread, "limit": PAGE, "sortDirection": "desc"});
+        let mut params = json!({"threadId": thread, "limit": page_of(small),
+            "sortDirection": "desc", "deferImages": true});
         if let Some(cursor) = cursor {
             params["cursor"] = json!(cursor);
         }
-        self.request(step, Pending::History { page }, "thread/items/list", params);
+        let pending = Pending::History { page, small };
+        self.request(step, pending, "thread/items/list", params);
     }
 
-    pub(super) fn history(&mut self, step: &mut Step, page: u8, result: &RawValue) {
+    pub(super) fn history(&mut self, step: &mut Step, page: u8, small: bool, result: &RawValue) {
         let Some(history) = wire::read::<History>(result) else {
             return;
         };
@@ -87,29 +116,178 @@ impl Session {
         let unsettled = self.0.open.unsettled.iter();
         let left = { unsettled }.any(|id| self.0.unechoed.contains(id));
         if left && page < MAX_PAGES && history.next_cursor.is_some() {
-            self.search_history(step, page + 1, history.next_cursor);
+            self.search_history(step, page + 1, small, history.next_cursor);
         }
     }
 
-    /// Lines are missing: what they could have said is asked for.
+    /// Lines are missing. What they may have changed is not trusted any more, and what they
+    /// could have said is asked for.
     pub(super) fn lost(&mut self, step: &mut Step) {
         let thread = self.0.thread.clone().filter(|_| !self.0.closing);
         let Some(thread) = thread.filter(|_| self.0.phase == Phase::Opened) else {
             return;
         };
-        // They may have said that something else holds now.
         self.disown_turns();
-        self.0.rights = None;
-        self.0.model = None;
-        self.0.effort = None;
+        self.forget_settings();
+        self.doubt_changes(step);
+
+        // One recovery at a time: an unfinished one may have lost its own replies, so it is
+        // replaced, not waited for.
+        let mut blind = false;
+        let mut searching = false;
+        self.0.pending.retain(|_, pending| match pending {
+            Pending::Read | Pending::Items(_) => false,
+            Pending::LastTurn(gap) => {
+                blind |= gap.blind;
+                false
+            }
+            Pending::Newest => {
+                blind = true;
+                false
+            }
+            Pending::History { .. } => {
+                searching = true;
+                false
+            }
+            _ => true,
+        });
         let params = json!({"threadId": thread, "includeTurns": false});
         self.request(step, Pending::Read, "thread/read", params);
         let params = json!({"threadId": thread, "limit": 1, "sortDirection": "desc",
             "itemsView": "notLoaded"});
-        let pending = Pending::LastTurn {
+        let pending = Pending::LastTurn(Gap {
             open: self.0.turn.clone(),
-        };
+            ended: self.0.ended.clone(),
+            compacts: self.0.compacts,
+            blind,
+        });
         self.request(step, pending, "thread/turns/list", params);
+        if searching {
+            self.search_history(step, 1, false, None);
+        }
+        self.ask_work_again(step);
+    }
+
+    /// A line was too long to be read. A page that is out is taken to be that line: it is asked
+    /// for once more in small, then given up.
+    pub(super) fn too_long(&mut self, step: &mut Step) {
+        let mut pending = self.0.pending.iter();
+        let page = pending
+            .find(|(_, pending)| matches!(pending, Pending::Items(_) | Pending::History { .. }));
+        let page = page.map(|(id, _)| *id).filter(|_| !self.0.closing);
+        match page.and_then(|id| self.0.pending.remove(&id)) {
+            Some(Pending::Items(mut reading)) if !reading.small => {
+                reading.small = true;
+                reading.page = 0;
+                self.read_turn(step, reading, None);
+            }
+            // The turn still ends as the list of turns said.
+            Some(Pending::Items(reading)) => self.turn_read(step, reading, None),
+            Some(Pending::History { small: false, .. }) => {
+                self.search_history(step, 1, true, None);
+            }
+            Some(_) => {}
+            None => self.lost(step),
+        }
+    }
+
+    /// A change of a file may have been replaced by one that was not seen, so no card may
+    /// offer what is kept until Codex says it again.
+    fn doubt_changes(&mut self, step: &mut Step) {
+        let mut doubted = Vec::new();
+        for (key, item) in &mut self.0.items {
+            if let Some(changes) = item.changes.as_mut().filter(|changes| changes.whole) {
+                changes.whole = false;
+                doubted.push(key.clone());
+            }
+        }
+        for key in doubted {
+            self.ask_again(step, &key);
+        }
+    }
+
+    /// The last turn of a reopened thread is old: a gap must not tell it again as a new one.
+    pub(super) fn know_last_turn(&mut self, step: &mut Step, told: Option<wire::Turn>) {
+        if let Some(turn) = told {
+            self.0.ended = Some(short_id(&turn.id));
+            return;
+        }
+        let Some(thread) = self.0.thread.clone() else {
+            return;
+        };
+        let params = json!({"threadId": thread, "limit": 1, "sortDirection": "desc",
+            "itemsView": "notLoaded"});
+        self.request(step, Pending::Newest, "thread/turns/list", params);
+    }
+
+    pub(super) fn newest(&mut self, result: &RawValue) {
+        let last = wire::read::<LastTurn>(result).and_then(|reply| reply.data.into_iter().next());
+        if let Some(last) = last
+            && self.0.turn.is_none()
+            && self.0.ended.is_none()
+        {
+            self.0.ended = Some(short_id(&last.id));
+        }
+    }
+
+    /// A line that names a turn while the list of turns is out: that turn may have started in a
+    /// line that is missing. The end and the output of a command come at any time, so they say
+    /// nothing about it.
+    pub(super) fn live_line(&mut self, step: &mut Step, method: &str, params: &RawValue) {
+        let telling = match method {
+            "item/completed" => wire::read::<wire::ItemNotice>(params)
+                .and_then(|notice| wire::read::<wire::ItemHead>(&notice.item))
+                .is_some_and(|head| head.kind != "commandExecution"),
+            "item/started"
+            | "item/agentMessage/delta"
+            | "item/plan/delta"
+            | "item/reasoning/summaryTextDelta"
+            | "item/fileChange/patchUpdated"
+            | "turn/plan/updated"
+            | "turn/completed" => true,
+            _ => false,
+        };
+        if !telling {
+            return;
+        }
+        let named = wire::read::<wire::Named>(params)
+            .and_then(|line| line.turn_id.or_else(|| line.turn.map(|turn| turn.id)));
+        if let Some(turn) = named {
+            self.live_turn(step, &turn);
+        }
+    }
+
+    /// `id` as Codex wrote it.
+    pub(super) fn live_turn(&mut self, step: &mut Step, id: &str) {
+        let turn = Some(short_id(id));
+        let gap = self.0.pending.values().find_map(|pending| match pending {
+            Pending::LastTurn(gap) => Some(gap),
+            _ => None,
+        });
+        let Some(gap) = gap else {
+            return;
+        };
+        let known = gap.open == turn
+            || gap.ended == turn
+            || self
+                .0
+                .items
+                .values()
+                .any(|item| Some(&item.turn) == turn.as_ref());
+        if !known {
+            self.guess_turn(step, id);
+        }
+    }
+
+    /// A turn whose start was not seen may not be the answer that is waited for, so the first
+    /// such guess does not use up the wait: the answer's own turn is still the user's.
+    fn guess_turn(&mut self, step: &mut Step, id: &str) {
+        let awaiting = self.0.awaiting.clone();
+        self.start_turn(step, id);
+        if !self.0.guessed && self.0.awaiting.is_empty() && !awaiting.is_empty() {
+            self.0.awaiting = awaiting;
+            self.0.guessed = true;
+        }
     }
 
     /// Codex waits for the user, and the request that says for what is not here. It is not
@@ -134,26 +312,32 @@ impl Session {
         }));
     }
 
-    /// The newest turn of the thread, and `open`, the one that was running when lines went
-    /// missing.
-    pub(super) fn last_turn(&mut self, step: &mut Step, open: Option<String>, result: &RawValue) {
+    /// The newest turn of the thread, set against what was known when lines went missing.
+    pub(super) fn last_turn(&mut self, step: &mut Step, gap: Gap, result: &RawValue) {
         let last = wire::read::<LastTurn>(result).and_then(|reply| reply.data.into_iter().next());
         let Some(last) = last else {
             return;
         };
-        let short = short_id(&last.id);
-        let known = [&self.0.turn, &self.0.ended, &open];
-        let new = !known.into_iter().any(|turn| turn.as_ref() == Some(&short));
+        let short = Some(short_id(&last.id));
+        // Not what is held now: a turn that a later line started is still read back.
+        let new = gap.open != short && gap.ended != short;
         let interrupted = last.status == "interrupted";
         let end = last.end();
+        let over = end.is_some();
         let newest = Reading {
             id: last.id,
             end,
             interrupted,
             ..Reading::default()
         };
-        match open {
-            Some(open) if open == short => self.read_turn(step, newest, None),
+        let old = gap.blind && gap.open.is_none() && gap.ended.is_none() && over;
+        match gap.open {
+            _ if old && self.0.turn != short => {
+                if self.0.ended.is_none() {
+                    self.0.ended = short;
+                }
+            }
+            Some(open) if Some(&open) == short.as_ref() => self.read_turn(step, newest, None),
             Some(open) => {
                 let reading = Reading {
                     id: self.full_turn(&open),
@@ -165,10 +349,17 @@ impl Session {
                 self.read_turn(step, reading, None);
             }
             None if new => {
-                self.start_turn(step, &newest.id);
+                self.guess_turn(step, &newest.id);
                 self.read_turn(step, newest, None);
             }
             None => {}
+        }
+        // Nothing runs, so a compaction that was asked for before the gap is over or will not
+        // be told. The next turn is not taken for it.
+        if over {
+            for _ in 0..gap.compacts.min(self.0.compacts) {
+                self.compact_failed(step, "");
+            }
         }
     }
 
@@ -176,7 +367,8 @@ impl Session {
         let Some(thread) = self.0.thread.clone() else {
             return;
         };
-        let mut params = json!({"threadId": thread, "turnId": reading.id, "limit": PAGE});
+        let mut params = json!({"threadId": thread, "turnId": reading.id,
+            "limit": page_of(reading.small), "deferImages": true});
         if let Some(cursor) = cursor {
             params["cursor"] = json!(cursor);
         }
@@ -211,7 +403,7 @@ impl Session {
             self.end_turn(step, turn, end, reading.interrupted);
         }
         if let Some(next) = reading.then {
-            self.start_turn(step, &next.id);
+            self.guess_turn(step, &next.id);
             self.read_turn(step, *next, None);
         }
     }

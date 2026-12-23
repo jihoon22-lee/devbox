@@ -1,6 +1,7 @@
 //! Interrupt, compaction, what runs on after a turn, and writes that do not arrive. Reopening and
 //! lost lines are in `reopen.rs` and `lost.rs`.
 
+mod gap;
 mod lost;
 mod reopen;
 
@@ -258,8 +259,8 @@ fn an_interrupt_that_fails_is_said() {
 
     drive.command(interrupt.clone());
     let id = drive.asked("turn/interrupt")["id"].clone();
-    // It answers `null`.
-    let step = drive.line(&json!({"id": id, "result": null}));
+    // It answers `{}`.
+    let step = drive.line(&json!({"id": id, "result": {}}));
     assert!(step.events.is_empty() && step.writes.is_empty());
 
     let step = drive.unconfirmed(Input::Do(interrupt));

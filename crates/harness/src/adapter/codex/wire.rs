@@ -176,7 +176,7 @@ impl Approval {
 pub(super) struct ThreadReply {
     /// Not in `thread/settings/updated`, which otherwise says the same under two other names.
     #[serde(default)]
-    pub thread: Option<Id>,
+    pub thread: Option<Opened>,
     pub model: String,
     #[serde(default, alias = "effort")]
     pub reasoning_effort: Option<String>,
@@ -191,6 +191,14 @@ pub(super) struct ThreadReply {
 #[derive(Deserialize)]
 pub(super) struct Id {
     pub id: String,
+}
+
+/// The thread of a `thread/start` or `thread/resume` reply.
+#[derive(Deserialize)]
+pub(super) struct Opened {
+    pub id: String,
+    #[serde(default)]
+    pub turns: Option<Vec<Turn>>,
 }
 
 #[derive(Deserialize)]
@@ -228,6 +236,16 @@ impl Sandbox {
 pub(super) struct Scope {
     #[serde(default)]
     pub thread_id: Option<String>,
+}
+
+/// The turn a line is of, wherever it says it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Named {
+    #[serde(default)]
+    pub turn_id: Option<String>,
+    #[serde(default)]
+    pub turn: Option<Id>,
 }
 
 #[derive(Deserialize)]

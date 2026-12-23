@@ -109,8 +109,10 @@ impl Session {
         let model = self.model_for(settings.model.as_ref());
         let used = model.as_deref().or(self.0.model.as_deref());
         let effort = self.effort_for(settings.effort.as_ref(), used);
-        let model = model.filter(|model| self.0.model.as_ref() != Some(model));
-        let effort = effort.filter(|effort| self.0.effort.as_ref() != Some(effort));
+        // While another instruction is on its way, nothing that is held is trusted.
+        let unsure = self.turn_unanswered();
+        let model = model.filter(|model| unsure || self.0.model.as_ref() != Some(model));
+        let effort = effort.filter(|effort| unsure || self.0.effort.as_ref() != Some(effort));
         let mut params = json!({
             "threadId": thread,
             "clientUserMessageId": id,
@@ -133,12 +135,14 @@ impl Session {
             self.notice_profile(step);
         }
         self.0.awaiting.insert(id.clone());
+        self.0.guessed = false;
         self.0.unechoed.insert(id.clone());
         let pending = Pending::Turn {
             instruction: id,
             model,
             effort,
             rights,
+            disowned: false,
         };
         self.request(step, pending, "turn/start", params);
     }
@@ -173,6 +177,9 @@ impl Session {
         }
         if scope.is_some() && scope.as_ref() != ours {
             return;
+        }
+        if scope.is_some() {
+            self.live_line(step, method, params);
         }
         match method {
             _ if warning => self.warning(step, params),

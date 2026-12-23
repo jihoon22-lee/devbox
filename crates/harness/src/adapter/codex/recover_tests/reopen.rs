@@ -100,7 +100,7 @@ fn what_was_not_confirmed_is_searched_in_the_history() {
     let params = drive.asked("thread/items/list")["params"].clone();
     assert_eq!(
         params,
-        json!({"threadId": "t-old", "limit": 100, "sortDirection": "desc"})
+        json!({"threadId": "t-old", "limit": 100, "sortDirection": "desc", "deferImages": true})
     );
     let accepted = |id: &str| Event::Accepted {
         instruction: id.into(),

@@ -165,6 +165,25 @@ fn an_instruction_given_during_a_turn_is_not_counted() {
         ]);
         assert_eq!(check_contract(&trace), Ok(()));
     }
+    // After lines were lost, a turn taken for the answer may not have been it: the answer's
+    // own turn follows, and its `Accepted` may come after items.
+    let trace = after_lost(vec![
+        turn("u"),
+        answer(),
+        turn_done("u"),
+        turn("v"),
+        accepted(),
+        turn_done("v"),
+    ]);
+    assert_eq!(check_contract(&trace), Ok(()));
+}
+
+fn after_lost(events: Vec<Event>) -> Vec<(Input<'static>, Step)> {
+    after_open(vec![
+        (instruct("i"), Step::default()),
+        (Input::Lost, Step::default()),
+        line(events),
+    ])
 }
 
 #[test]
@@ -468,6 +487,23 @@ fn every_rule_has_a_trace_that_breaks_it() {
                 message: String::new(),
             }]),
             "SettingRefused only for a Set",
+        ),
+        (
+            "a third turn for one instruction open at Lost",
+            after_lost(vec![
+                turn("u"),
+                turn_done("u"),
+                turn("v"),
+                turn_done("v"),
+                turn("w"),
+                turn_done("w"),
+            ]),
+            "a user turn answers an instruction",
+        ),
+        (
+            "Refused after Accepted, after Lost",
+            after_lost(vec![accepted(), refused()]),
+            "an instruction ends only once",
         ),
         (
             "two turns open",

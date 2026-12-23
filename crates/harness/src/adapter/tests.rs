@@ -42,6 +42,11 @@ struct Instruction {
     dropped: bool,
     /// An item of an answer came while it was neither accepted nor waiting.
     answered: bool,
+    /// Not ended when lines went missing: the order of its `Accepted` is not promised, and a
+    /// turn taken for its answer may not have been it.
+    lost: bool,
+    /// The one extra turn that allows has been used.
+    turned_again: bool,
 }
 
 struct Seen {
@@ -203,6 +208,14 @@ impl Contract {
             }
             Input::Do(Command::Compact) => self.compacts += 1,
             Input::Close => self.closed = true,
+            Input::Lost
+            | Input::TooLong {
+                stream: Stream::Out,
+            } => {
+                for instruction in self.instructions.iter_mut().filter(|i| !i.ended) {
+                    instruction.lost = true;
+                }
+            }
             Input::Ended { .. } => {
                 self.ended = true;
                 if self.opened.is_none() {
@@ -319,6 +332,12 @@ impl Contract {
                     if let Some(at) = at {
                         self.instructions[at].has_turn = true;
                         self.instructions[at].owes_turn = false;
+                    } else if let Some(again) = self
+                        .instructions
+                        .iter_mut()
+                        .find(|i| i.lost && !i.ended && !i.turned_again)
+                    {
+                        again.turned_again = true;
                     } else {
                         let unused = self.uncounted.iter_mut().find(|(_, used)| !used);
                         unused.ok_or("a user turn answers an instruction")?.1 = true;
@@ -347,7 +366,10 @@ impl Contract {
                 let between = self.turn.is_none();
                 let instruction = self.end(instruction)?;
                 hold(
-                    instruction.steer || instruction.waiting || !instruction.answered,
+                    instruction.steer
+                        || instruction.waiting
+                        || instruction.lost
+                        || !instruction.answered,
                     "Accepted comes before the first item of the answer",
                 )?;
                 instruction.owes_turn = (!instruction.steer || between) && !instruction.has_turn;

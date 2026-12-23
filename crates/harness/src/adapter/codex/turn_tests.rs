@@ -435,6 +435,8 @@ fn a_turn_carries_only_the_settings_that_change() {
         json!([{"type": "text", "text": "hi", "text_elements": []}])
     );
 
+    drive.reply("turn/start", json!({"turn": {"id": "u-0"}}));
+
     drive.command(instruct("i-2", settings("gpt-a", "medium")));
     let params = &drive.asked("turn/start")["params"];
     assert_eq!(params["model"], "gpt-a");

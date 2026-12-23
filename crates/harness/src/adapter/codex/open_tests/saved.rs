@@ -27,7 +27,7 @@ fn a_saved_state_without_a_later_field_still_loads() {
         state["rights"]["access"],
         json!({"type": "mode", "value": "workspace-write"})
     );
-    assert_eq!(state["pending"]["7"]["type"], "turn");
+    assert_eq!(state["pending"]["8"]["type"], "turn");
 
     let load = |state: &Value| {
         Codex.load(&Saved {
@@ -51,7 +51,7 @@ fn a_saved_state_without_a_later_field_still_loads() {
         "/config",
         "/config/workspace",
         "/models/0",
-        "/pending/7",
+        "/pending/8",
     ];
     for pointer in at {
         let object = state.pointer(pointer).expect("there").as_object();

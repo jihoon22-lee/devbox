@@ -165,6 +165,9 @@ enum Pending {
         effort: Option<String>,
         #[serde(default)]
         rights: Option<config::Rights>,
+        /// Codex may hold otherwise, so the reply sets nothing.
+        #[serde(default)]
+        disowned: bool,
     },
     Steer {
         #[serde(default)]
@@ -185,12 +188,14 @@ enum Pending {
     History {
         #[serde(default)]
         page: u8,
-    },
-    Read,
-    LastTurn {
+        /// The second and last try of a page that did not fit.
         #[serde(default)]
-        open: Option<String>,
+        small: bool,
     },
+    /// The last turn of a reopened thread.
+    Newest,
+    Read,
+    LastTurn(recover::Gap),
     Items(recover::Reading),
 }
 
@@ -258,6 +263,9 @@ struct State {
     /// Instructions written as a turn whose turn has not started.
     #[serde(default)]
     awaiting: BTreeSet<String>,
+    /// A turn was already guessed to be the answer of what waits.
+    #[serde(default)]
+    guessed: bool,
     /// Instructions handed to Codex whose `userMessage` has not come. Only the open ones, since
     /// the state is saved again and again and a generation can last for days.
     #[serde(default)]
@@ -310,6 +318,7 @@ impl State {
             long_turn: None,
             ended: None,
             awaiting: BTreeSet::new(),
+            guessed: false,
             unechoed,
             items: BTreeMap::new(),
             requests: BTreeMap::new(),
@@ -444,10 +453,10 @@ impl Adapter for Session {
                 self.fail(&mut step, OpenFailure::Tool { message });
             }
             // A dropped line of its output may have been the end of a turn.
-            Input::Lost
-            | Input::TooLong {
+            Input::Lost => self.lost(&mut step),
+            Input::TooLong {
                 stream: Stream::Out,
-            } => self.lost(&mut step),
+            } => self.too_long(&mut step),
             Input::TooLong { .. } | Input::Wake => {}
         }
         step

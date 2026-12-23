@@ -179,6 +179,35 @@ impl Asked {
     }
 }
 
+fn offers_chat(body: &ChatItemBody) -> bool {
+    matches!(body, ChatItemBody::Request(request)
+        if request.answers.contains(&ChatChoice::AllowChat))
+}
+
+/// Says what "for this chat" covers. Where that no longer fits, the choice is not offered: it is
+/// never there without its line, nor the line without it.
+fn with_line(mut body: ChatItemBody, line: &str) -> ChatItemBody {
+    let mut said_so = body.clone();
+    if let ChatItemBody::Request(request) = &mut said_so
+        && let ChatAsk::Permission { reason, .. } = &mut request.ask
+    {
+        *reason = Some(match reason.take() {
+            Some(said) => format!("{said}\n{line}"),
+            None => line.to_owned(),
+        });
+    }
+    said_so.bound();
+    if offers_chat(&said_so) {
+        return said_so;
+    }
+    if let ChatItemBody::Request(request) = &mut body {
+        request
+            .answers
+            .retain(|choice| *choice != ChatChoice::AllowChat);
+    }
+    body
+}
+
 impl Session {
     /// A request of Codex. Its ids are its own and may equal ours.
     pub(super) fn server_request(
@@ -212,6 +241,9 @@ impl Session {
         let turn = params["turnId"].as_str().filter(|_| ours).map(short_id);
         let item = params["itemId"].as_str().zip(turn.as_ref());
         let item = item.map(|(item, turn)| format!("{turn}/{}", short_id(item)));
+        if let Some(named) = params["turnId"].as_str().filter(|_| ours) {
+            self.live_turn(step, named);
+        }
 
         let card = match method {
             _ if !usable => {
@@ -284,9 +316,8 @@ impl Session {
             complete: card.complete,
             state: RequestState::Open,
         });
-        let offers = matches!(&body, ChatItemBody::Request(request)
-            if request.complete && request.answers.contains(&ChatChoice::AllowChat));
         body.bound();
+        let offers = offers_chat(&body);
         let ChatItemBody::Request(request) = &body else {
             return;
         };
@@ -310,15 +341,9 @@ impl Session {
             Reply::Files { .. } => Some(SAME_FILE),
             _ => None,
         };
-        if let (true, Some(line), ChatItemBody::Request(request)) = (offers, covers, &mut body)
-            && let ChatAsk::Permission { reason, .. } = &mut request.ask
-        {
-            *reason = Some(match reason.take() {
-                Some(said) => format!("{said}\n{line}"),
-                None => line.to_owned(),
-            });
+        if let Some(line) = covers.filter(|_| offers) {
+            body = with_line(body, line);
         }
-        body.bound();
         let ChatItemBody::Request(request) = &body else {
             return;
         };
