@@ -50,6 +50,9 @@ pub fn validate_title(title: &str) -> Result<()> {
 }
 async fn canonical_cwd(path: PathBuf) -> Result<String> {
     let original = path.to_string_lossy().into_owned();
+    directory::answered_in_time(original.clone(), checked_cwd(path, original)).await
+}
+async fn checked_cwd(path: PathBuf, original: String) -> Result<String> {
     if !path.is_absolute() {
         return Err(TerminalError::CwdInvalid { path: original }.into());
     }

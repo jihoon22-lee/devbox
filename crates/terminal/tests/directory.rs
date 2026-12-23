@@ -143,6 +143,12 @@ async fn a_deleted_folder_is_refused_with_its_last_path() {
         listed(&h, &session.id).await.current_path.as_deref(),
         gone.to_str()
     );
+    // Linux keeps the mark on the shell's old folder after it is made again.
+    std::fs::create_dir(&gone).expect("make the folder again");
+    assert_eq!(
+        directory(&h, &session.id).await.ok().as_deref(),
+        gone.to_str()
+    );
     // A folder may really be named like the kernel's mark.
     let named = folder(&h, "kept (deleted)");
     let session = shell(&h, &named).await;
