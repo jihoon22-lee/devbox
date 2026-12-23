@@ -85,7 +85,7 @@ class FixR3Mask(unittest.TestCase):
         lines = ['commit ' + oid, '"headOid": "%s",' % oid, 'sha256 ' + digest, '"installerSha256": "%s"' % digest, 'agent a' + hexid,
                  'terminal t' + hexid, 'project ' + hexid, '/tmp/devbox-s7-fixture-0123abcd-89abcdef/P-SUB-agents/s7-0123456789ab-500',
                  'runs/0123abcd-89abcdef/cases/CL3.json', 'agent/s7-0123456789ab-501',
-                 'devbox-accept-agent-a' + hexid + '.scope', '"unit": "devbox-accept-run-%s.service"' % hexid]
+                 'devbox-accept-agent-a' + hexid + '.scope', 'devbox-accept-agent-a' + hexid + '-12.scope', '"unit": "devbox-accept-run-%s.service"' % hexid]
         self.assertEqual(common.redact(lines), lines)
         # The mask needs a token boundary before `sk-`; the unchanged whole-line rule (`sk-[a-z0-9]{8}`) still blanks it.
         self.assertEqual(common.mask_line('task-0123456789abcdef0123 is done'), 'task-0123456789abcdef0123 is done')

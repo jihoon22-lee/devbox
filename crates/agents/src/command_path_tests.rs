@@ -521,6 +521,7 @@ fn the_version_check_puts_the_cli_folder_where_the_start_script_does() {
             resume_session: None,
             session_id: None,
             use_scope: true,
+            generation: 1,
         });
         // The script's own PATH lines, run by a shell that starts with the service PATH.
         let lines: Vec<&str> = script

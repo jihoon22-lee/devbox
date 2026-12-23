@@ -4,6 +4,7 @@ use crate::{
     state::AgentState,
     store,
 };
+use devbox_core::agent_scope::AgentScope;
 use devbox_protocol::{Fail, Internal};
 use futures::{StreamExt, stream};
 use std::{
@@ -298,6 +299,16 @@ impl AgentsService {
             })
             .await
             .internal("read owned agent resource scopes")?;
+        let instance = self.paths.instance.as_str();
+        // One list for every task. Without it no task's usage is known.
+        let pattern = AgentScope::pattern(instance, "");
+        let listed = tokio::select! {
+            _ = self.stop.cancelled() => return Ok(AgentResources { items: vec![] }),
+            listed = sampler.list(&pattern) => listed.unwrap_or_else(|error| {
+                tracing::debug!(%error, "agent scopes not listed");
+                vec![]
+            }),
+        };
         let mut items = Vec::new();
         let mut scopes = Vec::new();
         for (task, binding) in tasks {
@@ -319,15 +330,28 @@ impl AgentsService {
             {
                 continue;
             }
-            let scope = format!(
-                "devbox-{}-agent-{}.scope",
-                self.paths.instance.as_str(),
-                task.id
-            );
-            let (cpu_percent, memory_bytes) = sampler
-                .sample(&task.id, &scope, binding.launch_ms, &self.stop)
-                .await;
-            scopes.push(scope);
+            let mut samples = Vec::new();
+            for live in listed.iter().filter(|listed| {
+                listed.scope.instance == instance && listed.scope.id == task.id && listed.alive()
+            }) {
+                samples.push(
+                    sampler
+                        .sample(&task.id, &live.unit, binding.launch_ms, &self.stop)
+                        .await,
+                );
+                scopes.push(live.unit.clone());
+            }
+            // A sum with an unread part is unknown, and so is the sum of no live scope.
+            let cpu_percent = samples
+                .iter()
+                .map(|sample| sample.0)
+                .collect::<Option<Vec<_>>>()
+                .and_then(|parts| parts.into_iter().reduce(std::ops::Add::add));
+            let memory_bytes = samples
+                .iter()
+                .map(|sample| sample.1)
+                .collect::<Option<Vec<_>>>()
+                .and_then(|parts| parts.into_iter().reduce(u64::saturating_add));
             items.push(AgentResource {
                 id: task.id,
                 cpu_percent,

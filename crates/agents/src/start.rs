@@ -2,6 +2,7 @@ use crate::command_path::shared_folder;
 use crate::hooks::codex_notify_arg;
 use crate::plan::sh_quote;
 use crate::profile::Hooks;
+use devbox_core::agent_scope::AgentScope;
 
 pub struct StartPlan {
     pub devbox: String,
@@ -25,6 +26,8 @@ pub struct StartPlan {
     /// The session a new launch starts in when devbox chose it: pi creates it with this id.
     pub session_id: Option<String>,
     pub use_scope: bool,
+    /// The number of this launch's scope (`devbox_core::agent_scope`).
+    pub generation: u32,
     pub port: u16,
 }
 
@@ -146,7 +149,7 @@ pub fn render_start_script(p: &StartPlan) -> String {
         (Some(_), Hooks::None) => {}
     }
     if p.use_scope {
-        let unit = format!("devbox-{}-agent-{}", p.instance, p.agent_id);
+        let unit = AgentScope::unit(&p.instance, &p.agent_id, p.generation);
         s.push_str(&format!(
             "systemd-run --user --scope --quiet --expand-environment=no --unit {} -- {tool}\n",
             sh_quote(&unit)
@@ -198,6 +201,7 @@ mod tests {
             setup: vec!["pnpm install".into()],
             tool_command: "claude".into(),
             tool_dir: None,
+            generation: 1,
             hooks: Hooks::Claude,
             hook_file: Some("/d/claude.json".into()),
             prompt_file: Some("/d/prompt.md".into()),

@@ -1,7 +1,7 @@
 //! The user's own systemd user units, read-only: list candidates once, then inspect their
 //! properties in batches. All property queries share one timeout and stdout budget.
 use crate::*;
-use devbox_core::{Instance, project_root::owning_root};
+use devbox_core::{Instance, agent_scope::AgentScope, project_root::owning_root};
 use devbox_protocol::channel::AppChannel;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -64,8 +64,8 @@ pub(crate) fn unit_kind(name: &str) -> Option<UserUnitKind> {
 /// `mydevbox-tool.service` or `devbox-notes.service` stays somebody's own unit:
 /// - an instance of a channel's daemon or tmux template, `<base>@<instance>.<type>` with
 ///   `<base>` from [`AppChannel::config`] (`devbox`, `devbox-tmux`, `devbox-accept`, …);
-/// - a run `devbox-<instance>-run-<id>.service` and an agent scope
-///   `devbox-<instance>-agent-a<id>.scope`, `<id>` being 32 lowercase hex digits;
+/// - a run `devbox-<instance>-run-<id>.service`, `<id>` being 32 lowercase hex digits, and an
+///   agent scope as [`AgentScope`] reads it;
 /// - a verification scope `devbox-verify-<id>` of `scripts/verify-resources.py`.
 pub(crate) fn devbox_unit(name: &str) -> bool {
     let Some((stem, _)) = name.rsplit_once('.') else {
@@ -82,13 +82,11 @@ pub(crate) fn devbox_unit(name: &str) -> bool {
     };
     let id =
         |id: &str| id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    let of_instance = |mark: &str, owned: &dyn Fn(&str) -> bool| {
-        rest.rsplit_once(mark)
-            .is_some_and(|(instance, tail)| Instance::parse(instance).is_ok() && owned(tail))
-    };
     rest.strip_prefix("verify-").is_some_and(id)
-        || of_instance("-run-", &id)
-        || of_instance("-agent-", &|tail| tail.strip_prefix('a').is_some_and(id))
+        || rest
+            .rsplit_once("-run-")
+            .is_some_and(|(instance, tail)| Instance::parse(instance).is_ok() && id(tail))
+        || AgentScope::parse(name).is_some()
 }
 /// All eligible names from the bounded list, in manager order. Ownership comes from `show`.
 pub(crate) fn parse_list(bytes: &[u8]) -> Option<Vec<String>> {

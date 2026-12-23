@@ -84,6 +84,13 @@ impl UnitController for FakeController {
             Ok(())
         }
     }
+    async fn stop_agents(&self, instance: &str) -> Result<(), UninstallError> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .push(vec!["agents".into(), instance.into()]);
+        Ok(())
+    }
     async fn reload(&self) -> Result<(), UninstallError> {
         self.calls
             .lock()
@@ -140,6 +147,7 @@ async fn uninstall_removes_only_this_channel_units_and_binary() {
                 "devbox-accept@accept.service".into(),
                 "devbox-accept-tmux@accept.service".into()
             ],
+            vec!["agents".into(), "accept".into()],
             vec!["reload".into()]
         ]
     );
@@ -228,6 +236,22 @@ async fn uninstall_preserves_an_active_installer_and_tampered_binary_before_stop
     );
 }
 
+#[tokio::test]
+async fn uninstall_stops_agent_scopes() {
+    let temp = tempfile::tempdir().expect("owned fixture");
+    let p = paths(temp.path(), "prod");
+    install_fixture(&p);
+    let controller = FakeController::default();
+    uninstall_with(&p, &controller)
+        .await
+        .expect("uninstall fixture");
+    let calls = controller.calls.lock().expect("calls");
+    // Right after the units are disabled, before anything is deleted.
+    assert_eq!(calls[0][0], "devbox@prod.socket");
+    assert_eq!(calls[1], ["agents", "prod"]);
+    assert_eq!(calls.iter().filter(|call| call[0] == "agents").count(), 1);
+}
+
 struct ReplacedParentController {
     bin: std::path::PathBuf,
     moved: std::path::PathBuf,
@@ -236,6 +260,9 @@ impl UnitController for ReplacedParentController {
     async fn disable(&self, _: &[String]) -> Result<(), UninstallError> {
         std::fs::rename(&self.bin, &self.moved)?;
         std::os::unix::fs::symlink(&self.moved, &self.bin)?;
+        Ok(())
+    }
+    async fn stop_agents(&self, _: &str) -> Result<(), UninstallError> {
         Ok(())
     }
     async fn reload(&self) -> Result<(), UninstallError> {
@@ -276,6 +303,9 @@ impl UnitController for SwapTree {
         } else {
             std::fs::create_dir(&self.source)?;
         }
+        Ok(())
+    }
+    async fn stop_agents(&self, _: &str) -> Result<(), UninstallError> {
         Ok(())
     }
     async fn reload(&self) -> Result<(), UninstallError> {

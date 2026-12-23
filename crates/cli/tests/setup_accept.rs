@@ -228,3 +228,53 @@ fn accept_doctor_requires_accept_hook_binary_even_when_prod_exists() {
         );
     }
 }
+
+#[test]
+fn accept_uninstall_judges_agent_scopes_by_the_list_not_by_stop() {
+    let fixture = tempfile::tempdir().expect("fixture result");
+    let home = fixture.path();
+    let output = command(home)
+        .args(["setup", "--json"])
+        .output()
+        .expect("fixture result");
+    assert!(output.status.success());
+    // `stop` fails, as it does for a scope that unloaded since the list. The list then shows
+    // nothing, except where `$HOME/stays` keeps the scope alive.
+    let uninstall = || {
+        let mut command = command(home);
+        executable(
+            &home.join("stubs/systemctl"),
+            r#"#!/bin/sh
+case "$2" in
+ list-units) if [ -e "$HOME/stopped" ] && [ ! -e "$HOME/stays" ]; then echo '[]'
+   else echo '[{"unit":"devbox-accept-agent-a0123456789abcdef0123456789abcdef-1.scope","active":"active"}]'; fi;;
+ stop) printf '%s\n' "$3" >> "$HOME/stopped"; exit 5;;
+esac
+"#,
+        );
+        command
+            .args(["uninstall", "--json"])
+            .output()
+            .expect("fixture result")
+    };
+    let unit = home.join(".config/systemd/user/devbox-accept@.service");
+    write(&home.join("stays"), b"");
+    assert!(
+        !uninstall().status.success(),
+        "a live scope keeps the files"
+    );
+    assert!(unit.exists());
+    std::fs::remove_file(home.join("stays")).expect("fixture result");
+    std::fs::remove_file(home.join("stopped")).expect("fixture result");
+    let output = uninstall();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!unit.exists());
+    assert_eq!(
+        std::fs::read_to_string(home.join("stopped")).expect("fixture result"),
+        "devbox-accept-agent-a0123456789abcdef0123456789abcdef-1.scope\n"
+    );
+}

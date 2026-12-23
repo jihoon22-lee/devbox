@@ -158,12 +158,11 @@ impl AgentsService {
         project: Option<(&Project, &SetupSnapshot)>,
     ) -> PreparationResult {
         // Capture correlation before asynchronous preparation or terminal creation.
-        let launch_id = self
-            .launch_binding(&task.id)
-            .await?
+        let binding = self.launch_binding(&task.id).await?;
+        let launch_id = binding
             .launch_id
             .ok_or_else(|| internal("agent launch", "missing launch identity"))?;
-        self.prepare_owned(task, profile, tool, project, &launch_id)
+        self.prepare_owned(task, profile, tool, project, &launch_id, binding.generation)
             .await
             .map_err(|failure| match failure {
                 PreparationFailure::Failed { error, .. } => PreparationFailure::Failed {
@@ -180,6 +179,7 @@ impl AgentsService {
         tool: Option<&ResolvedCommand>,
         project: Option<(&Project, &SetupSnapshot)>,
         launch_id: &str,
+        scope_generation: u32,
     ) -> PreparationResult {
         if let (Some((project, config)), Some(path), Some(branch)) =
             (project, &task.worktree_path, &task.branch)
@@ -237,6 +237,7 @@ impl AgentsService {
             launch_id: launch_id.to_owned(),
             phase_file: phase.to_string_lossy().into_owned(),
             port: task.port,
+            generation: scope_generation,
             workdir: task.workdir.clone(),
             setup: project.map_or_else(Vec::new, |(_, config)| config.setup().to_vec()),
             tool_command: profile.command.clone(),

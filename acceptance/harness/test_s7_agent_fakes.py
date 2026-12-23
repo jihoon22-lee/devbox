@@ -198,7 +198,7 @@ cd '/w/x y' || { printf 'setup:1\\n' > '/d/phase'; '/b/devbox' agent event --fro
 printf 'tool\\n' > '/d/phase'
 '/b/devbox' agent event --from setup --code 0
 export PATH='{front}':"$PATH"
-systemd-run --user --scope --quiet --expand-environment=no --unit 'devbox-accept-agent-a1' -- codex -c 'notify=["/b/devbox"]' -- "$(cat '/d/prompt.md')"
+systemd-run --user --scope --quiet --expand-environment=no --unit 'devbox-accept-agent-a1-1.scope' -- codex -c 'notify=["/b/devbox"]' -- "$(cat '/d/prompt.md')"
 code=$?
 printf 'exit:%s\\n' "$code" > '/d/phase'
 echo "[devbox] 에이전트가 끝났습니다(종료 코드 $code)."

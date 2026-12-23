@@ -1,7 +1,8 @@
 //! Read-only, bounded accounting for the exact scopes owned by live agent tasks.
+use devbox_core::agent_scope::AgentScope;
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant},
 };
@@ -12,9 +13,12 @@ use tokio::{
 
 const MAX_OUTPUT: usize = 16 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(2);
+/// A listed scope carries its command line as its description, so a list is far longer than the
+/// properties of one scope.
+const MAX_LIST_OUTPUT: usize = 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
-enum ResourceError {
+pub(crate) enum ResourceError {
     #[error("invalid scope name")]
     InvalidScope,
     #[error("resource provider failed")]
@@ -144,63 +148,132 @@ impl ResourceSampler {
         {
             return Err(ResourceError::InvalidScope);
         }
-        let mut command = Command::new(&self.program);
-        command
-            .args([
-                "--user",
-                "show",
-                "--no-pager",
-                "-p",
-                "CPUUsageNSec",
-                "-p",
-                "MemoryCurrent",
-                "-p",
-                "LoadState",
-                "-p",
-                "ActiveState",
-                "-p",
-                "InvocationID",
-                "--",
-                scope,
-            ])
-            .env("LC_ALL", "C")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        command.process_group(0);
-        let mut child = command.spawn()?;
-        #[cfg(unix)]
-        let _group = OwnedGroup(child.id().ok_or(ResourceError::Provider)?);
-        let stdout = child.stdout.take().ok_or(ResourceError::Provider)?;
-        let stderr = child.stderr.take().ok_or(ResourceError::Provider)?;
-        let run = async {
-            let (stdout, _) = tokio::try_join!(read_bounded(stdout), read_bounded(stderr))?;
-            if !child.wait().await?.success() {
-                return Err(ResourceError::Provider);
-            }
-            let output = std::str::from_utf8(&stdout).map_err(|_| ResourceError::InvalidOutput)?;
-            parse(output)
-        };
-        let result = tokio::time::timeout(self.timeout, run)
-            .await
-            .unwrap_or(Err(ResourceError::Timeout));
-        if result.is_err() {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-        }
-        result
+        let args = [
+            "--user",
+            "show",
+            "--no-pager",
+            "-p",
+            "CPUUsageNSec",
+            "-p",
+            "MemoryCurrent",
+            "-p",
+            "LoadState",
+            "-p",
+            "ActiveState",
+            "-p",
+            "InvocationID",
+            "--",
+            scope,
+        ];
+        let stdout = run_bounded(&self.program, &args, self.timeout, MAX_OUTPUT).await?;
+        parse(std::str::from_utf8(&stdout).map_err(|_| ResourceError::InvalidOutput)?)
+    }
+
+    pub(crate) async fn list(&self, pattern: &str) -> Result<Vec<ListedScope>, ResourceError> {
+        list_scopes(&self.program, pattern, self.timeout).await
     }
 }
 
-async fn read_bounded(reader: impl AsyncRead + Unpin) -> Result<Vec<u8>, ResourceError> {
+/// An agent scope the user manager has loaded.
+#[derive(Debug)]
+pub(crate) struct ListedScope {
+    pub unit: String,
+    pub scope: AgentScope,
+    active: String,
+}
+
+impl ListedScope {
+    pub(crate) fn alive(&self) -> bool {
+        devbox_core::agent_scope::alive(&self.active)
+    }
+}
+
+/// The agent scopes among the units `pattern` matches.
+pub(crate) async fn list_scopes(
+    program: &Path,
+    pattern: &str,
+    timeout: Duration,
+) -> Result<Vec<ListedScope>, ResourceError> {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        unit: String,
+        active: String,
+    }
+    let args = [
+        "--user",
+        "list-units",
+        "--all",
+        "--no-legend",
+        "--output=json",
+        pattern,
+    ];
+    let stdout = run_bounded(program, &args, timeout, MAX_LIST_OUTPUT).await?;
+    let rows: Vec<Row> =
+        serde_json::from_slice(&stdout).map_err(|_| ResourceError::InvalidOutput)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            Some(ListedScope {
+                scope: AgentScope::parse(&row.unit)?,
+                unit: row.unit,
+                active: row.active,
+            })
+        })
+        .collect())
+}
+
+/// The standard output of a successful run, within `timeout` and `limit`.
+async fn run_bounded(
+    program: &Path,
+    args: &[&str],
+    timeout: Duration,
+    limit: usize,
+) -> Result<Vec<u8>, ResourceError> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command.spawn()?;
+    #[cfg(unix)]
+    let _group = OwnedGroup(child.id().ok_or(ResourceError::Provider)?);
+    let stdout = child.stdout.take().ok_or(ResourceError::Provider)?;
+    let stderr = child.stderr.take().ok_or(ResourceError::Provider)?;
+    let run = async {
+        let (stdout, _) = tokio::try_join!(
+            read_bounded(stdout, limit),
+            read_bounded(stderr, MAX_OUTPUT)
+        )?;
+        if !child.wait().await?.success() {
+            return Err(ResourceError::Provider);
+        }
+        Ok(stdout)
+    };
+    let result = tokio::time::timeout(timeout, run)
+        .await
+        .unwrap_or(Err(ResourceError::Timeout));
+    if result.is_err() {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+    }
+    result
+}
+
+async fn read_bounded(
+    reader: impl AsyncRead + Unpin,
+    limit: usize,
+) -> Result<Vec<u8>, ResourceError> {
     let mut output = Vec::new();
     reader
-        .take((MAX_OUTPUT + 1) as u64)
+        .take((limit + 1) as u64)
         .read_to_end(&mut output)
         .await?;
-    if output.len() > MAX_OUTPUT {
+    if output.len() > limit {
         return Err(ResourceError::OutputLimit);
     }
     Ok(output)

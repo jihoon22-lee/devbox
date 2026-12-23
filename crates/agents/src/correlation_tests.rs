@@ -373,6 +373,7 @@ fn review_quiesce_accepts_an_already_unloaded_owned_scope() {
                     .expect("owned fixture")
                     .use_scope = true;
                 let mut task = fixture.svc.get("a").await.expect("owned fixture");
+                task.id = "a0123456789abcdef0123456789abcdef".into();
                 task.terminal_id = None;
                 let result = fixture.svc.quiesce(&task).await;
                 let expected = std::env::var("DEVBOX_REVIEW_SCOPE_MODE").expect("owned fixture");
@@ -389,14 +390,18 @@ fn review_quiesce_accepts_an_already_unloaded_owned_scope() {
     let systemctl = root.path().join("systemctl");
     devbox_test_support::write_executable(
         &systemctl,
+        // `absent0`: nothing is loaded. `absent1`: the scope unloads between the list and the stop,
+        // which then fails. `loaded`: it stays alive. `bus`: the manager cannot be asked.
         r#"#!/bin/sh
-case "$*" in
- *show*) case "$DEVBOX_REVIEW_SCOPE_MODE" in
-    absent0) printf 'not-found\n'; exit 0;;
-    absent1) printf 'not-found\n'; exit 1;;
-    loaded) printf 'loaded\n'; exit 0;;
+for last in "$@"; do :; done
+case "$2" in
+ list-units) case "$DEVBOX_REVIEW_SCOPE_MODE" in
     bus) exit 1;;
- esac;;
+    absent0) echo '[]'; exit 0;;
+    absent1) if [ -e "$0.stopped.$DEVBOX_REVIEW_SCOPE_MODE" ]; then echo '[]'; exit 0; fi;;
+ esac
+ printf '[{"unit":"%s","active":"active"}]\n' "${last%\*.scope}.scope"; exit 0;;
+ stop) : > "$0.stopped.$DEVBOX_REVIEW_SCOPE_MODE";;
 esac
 exit 5
 "#,

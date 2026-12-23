@@ -1,6 +1,9 @@
 //! Remove only an owned canonical app-channel installation, never its data/config.
 pub(super) mod owned;
-use devbox_core::Paths;
+use devbox_core::{
+    Paths,
+    agent_scope::{self, AgentScope},
+};
 use devbox_protocol::channel::AppChannel;
 use owned::{Directory, OwnedFile};
 use serde::Serialize;
@@ -32,6 +35,12 @@ pub struct UninstallReport {
 }
 pub trait UnitController: Sync {
     fn disable(&self, units: &[String]) -> impl Future<Output = Result<(), UninstallError>> + Send;
+    /// Stops every agent scope of `instance`. A conversation's tool runs without a shell, so
+    /// closing the shells does not end it.
+    fn stop_agents(
+        &self,
+        instance: &str,
+    ) -> impl Future<Output = Result<(), UninstallError>> + Send;
     fn reload(&self) -> impl Future<Output = Result<(), UninstallError>> + Send;
 }
 struct Systemd;
@@ -44,12 +53,59 @@ impl UnitController for Systemd {
             .map_err(|_| UninstallError::UnitControl)?;
         Ok(())
     }
+    async fn stop_agents(&self, instance: &str) -> Result<(), UninstallError> {
+        let scopes = live_scopes(instance).await?;
+        if scopes.is_empty() {
+            return Ok(());
+        }
+        let mut args = vec!["--user", "stop"];
+        args.extend(scopes.iter().map(String::as_str));
+        // The list decides, not the exit code: closing the shells unloads scopes meanwhile, and
+        // `stop` fails for a name that is gone.
+        let _ = super::command("systemctl", &args).await;
+        if live_scopes(instance).await?.is_empty() {
+            Ok(())
+        } else {
+            Err(UninstallError::UnitControl)
+        }
+    }
     async fn reload(&self) -> Result<(), UninstallError> {
         super::command("systemctl", &["--user", "daemon-reload"])
             .await
             .map_err(|_| UninstallError::UnitControl)?;
         Ok(())
     }
+}
+/// The agent scopes of `instance` that still run.
+async fn live_scopes(instance: &str) -> Result<Vec<String>, UninstallError> {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        unit: String,
+        active: String,
+    }
+    let pattern = AgentScope::pattern(instance, "");
+    let args = [
+        "--user",
+        "list-units",
+        "--all",
+        "--no-legend",
+        "--output=json",
+        &pattern,
+    ];
+    let listed = super::command("systemctl", &args)
+        .await
+        .map_err(|_| UninstallError::UnitControl)?;
+    let rows: Vec<Row> =
+        serde_json::from_slice(&listed.stdout).map_err(|_| UninstallError::UnitControl)?;
+    Ok(rows
+        .into_iter()
+        // The pattern also matches another instance whose name continues this one's.
+        .filter(|row| {
+            agent_scope::alive(&row.active)
+                && AgentScope::parse(&row.unit).is_some_and(|scope| scope.instance == instance)
+        })
+        .map(|row| row.unit)
+        .collect())
 }
 fn no_links(path: &Path) -> Result<(), UninstallError> {
     if !path.is_absolute() {
@@ -210,6 +266,7 @@ pub async fn uninstall_with(
         .map(|_| Directory::open(&paths.bin_dir))
         .transpose()?;
     controller.disable(&units).await?;
+    controller.stop_agents(paths.instance.as_str()).await?;
     // Validate the entire plan after the await, before deleting even the first file.
     for file in files.iter().chain(&binary_files) {
         file.validate()?;

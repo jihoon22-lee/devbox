@@ -30,6 +30,7 @@ fn plan(prompt_arg: Option<&str>) -> StartPlan {
         resume_session: None,
         session_id: None,
         use_scope: false,
+        generation: 1,
         port: 5200,
     }
 }

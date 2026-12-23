@@ -9,7 +9,7 @@ from agent_inputs import END_LINE, TIMEOUTS, text_for
 from agent_observations import (
     conclude, h_checks, idle_follow, live_reason, row_text, run_block, sn2_part, waiting_checks, went,
 )
-from common import redact_text, run_checked
+from common import agent_scope_of, redact_text, run_checked
 from pathlib import Path
 
 
@@ -141,20 +141,28 @@ def scope_env_names(agent_id):
     """Each process of the task's scope: whether the key DEVBOX_AGENT_ID is present (key names only).
 
     Returns (rows, None), or (None, the bounded, redacted reason) when the scope cannot be read."""
-    unit = 'devbox-accept-agent-' + agent_id + '.scope'
-    result = subprocess.run(['systemctl', '--user', 'show', '-p', 'ControlGroup', '--value', unit], capture_output=True, text=True, timeout=10,
-                            env={'XDG_RUNTIME_DIR': f'/run/user/{os.getuid()}', 'DBUS_SESSION_BUS_ADDRESS': f'unix:path=/run/user/{os.getuid()}/bus', 'PATH': '/usr/bin:/bin'})
-    group = result.stdout.strip()
-    if result.returncode or not group.startswith('/'):
-        return None, 'systemctl show exit %d: %s' % (result.returncode, redact_text(result.stderr, 400))
+    env = {'XDG_RUNTIME_DIR': f'/run/user/{os.getuid()}', 'DBUS_SESSION_BUS_ADDRESS': f'unix:path=/run/user/{os.getuid()}/bus', 'PATH': '/usr/bin:/bin'}
+    listed = subprocess.run(['systemctl', '--user', 'list-units', '--all', '--no-legend', '--output=json', 'devbox-accept-agent-' + agent_id + '*.scope'],
+                            capture_output=True, text=True, timeout=10, env=env)
+    if listed.returncode:
+        return None, 'systemctl list-units exit %d: %s' % (listed.returncode, redact_text(listed.stderr, 400))
+    units = [row['unit'] for row in json.loads(listed.stdout or '[]')
+             if agent_scope_of(agent_id, row['unit']) and row['active'] not in ('inactive', 'failed')]
+    if not units:
+        return None, 'no live scope of the task'
     rows = []
-    for pid in (Path('/sys/fs/cgroup' + group) / 'cgroup.procs').read_text().split():
-        try:
-            keys = {entry.split(b'=', 1)[0] for entry in (Path('/proc') / pid / 'environ').read_bytes().split(b'\0') if entry}
-            comm = (Path('/proc') / pid / 'comm').read_text().strip()
-        except OSError:
-            continue
-        rows.append({'pid': int(pid), 'comm': comm[:32], 'hasAgentId': b'DEVBOX_AGENT_ID' in keys})
+    for unit in units:
+        result = subprocess.run(['systemctl', '--user', 'show', '-p', 'ControlGroup', '--value', unit], capture_output=True, text=True, timeout=10, env=env)
+        group = result.stdout.strip()
+        if result.returncode or not group.startswith('/'):
+            return None, 'systemctl show exit %d: %s' % (result.returncode, redact_text(result.stderr, 400))
+        for pid in (Path('/sys/fs/cgroup' + group) / 'cgroup.procs').read_text().split():
+            try:
+                keys = {entry.split(b'=', 1)[0] for entry in (Path('/proc') / pid / 'environ').read_bytes().split(b'\0') if entry}
+                comm = (Path('/proc') / pid / 'comm').read_text().strip()
+            except OSError:
+                continue
+            rows.append({'pid': int(pid), 'comm': comm[:32], 'hasAgentId': b'DEVBOX_AGENT_ID' in keys})
     return rows, None
 
 

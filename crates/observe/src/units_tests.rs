@@ -127,6 +127,8 @@ fn devbox_units_of_every_channel_and_its_runs_are_recognized_by_their_naming_sch
         format!("devbox-prod-run-{HEX}.service"),
         format!("devbox-test-ab-run-{HEX}.service"),
         format!("devbox-prod-agent-a{HEX}.scope"),
+        format!("devbox-prod-agent-a{HEX}-1.scope"),
+        format!("devbox-test-ab-agent-a{HEX}-12.scope"),
         format!("devbox-verify-{HEX}.scope"),
     ] {
         assert!(devbox_unit(&own), "{own}");
@@ -145,6 +147,8 @@ fn devbox_units_of_every_channel_and_its_runs_are_recognized_by_their_naming_sch
         format!("devbox-Prod-run-{HEX}.service"),
         format!("devbox-prod-run-{}.service", HEX.to_uppercase()),
         format!("devbox-prod-agent-{HEX}.scope"),
+        format!("devbox-prod-agent-a{HEX}-0.scope"),
+        "devbox-prod-agent-run.scope".into(),
         format!("devbox-verify-{HEX}0.scope"),
     ] {
         assert!(!devbox_unit(&kept), "{kept}");

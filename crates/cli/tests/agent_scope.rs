@@ -38,7 +38,7 @@ async fn test_instance_uses_scope_unless_explicitly_disabled() {
     })
     .await;
     let args = std::fs::read_to_string(d.home.path().join("scope-args")).expect("owned fixture");
-    assert!(args.contains(&format!("devbox-{}-agent-{id}", d.instance)));
+    assert!(args.contains(&format!("devbox-{}-agent-{id}-1.scope\n", d.instance)));
     assert!(args.contains("--user\n--scope\n"));
     // This validates selection only: the owned shim is not real systemd acceptance.
 }

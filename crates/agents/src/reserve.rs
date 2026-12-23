@@ -220,6 +220,7 @@ impl AgentsService {
                     }
                     let mut binding = Binding::new(now);
                     binding.launch_id = Some(uuid::Uuid::new_v4().simple().to_string());
+                    binding.generation = 1;
                     // agy gets no prompt argument: its first launch waits at its prompt for an
                     // instruction, like a resumed session's (`Binding::resumed_session`).
                     binding.resumed_session = profile.hooks == crate::profile::Hooks::Antigravity;

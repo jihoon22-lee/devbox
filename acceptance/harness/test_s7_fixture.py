@@ -149,7 +149,22 @@ class CleanupOwnership(unittest.TestCase):
             self.assertEqual([c for c in calls if 'reset-failed' in c], [['systemctl', '--user', 'reset-failed', unit]])
             self.assertFalse(root.exists())
             build()
-            for foreign in ('devbox-accept-agent-zz.scope', 'devbox-accept-run-' + 'cd' * 16 + '.service'):
+            # A recorded task's scope is its own with the launch number and without one (a 1.0.x name).
+            scopes = ['devbox-accept-agent-a1.scope', 'devbox-accept-agent-a1-2.scope']
+            calls, patches = self.cleanup_env(scopes, m, tmp)
+            for item in patches:
+                item.start()
+            try:
+                self.assertEqual(wsl_owned.cleanup(path, m)['status'], 'PASS')
+            finally:
+                for item in patches:
+                    item.stop()
+            self.assertEqual(sorted(c[-1] for c in calls if 'stop' in c and c[-1] in scopes), sorted(scopes))
+            self.assertEqual(sorted(c[-1] for c in calls if 'reset-failed' in c), sorted(scopes))
+            build()
+            for foreign in ('devbox-accept-agent-zz.scope', 'devbox-accept-run-' + 'cd' * 16 + '.service',
+                            'devbox-accept-agent-b2-1.scope', 'devbox-accept-agent-a1-0.scope',
+                            'devbox-accept-agent-a1-2-3.scope', 'devbox-accept-agent-a11.scope'):
                 calls, patches = self.cleanup_env([foreign], m, tmp)
                 for item in patches:
                     item.start()

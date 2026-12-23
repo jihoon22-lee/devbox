@@ -272,7 +272,18 @@ fn cases(modes: &[&str]) {
     devbox_test_support::write_executable(
         &root.path().join("systemctl"),
         r#"#!/bin/sh
+for last in "$@"; do :; done
 case "$2" in
+ list-units) unit="${last%\*.scope}.scope"
+   # Stopped once, the scope is unloaded. It stays where the stop is to fail.
+   if grep -qxF "$unit" "$DEVBOX_CLOSE_SCOPE_MARKER" 2>/dev/null; then
+     case "$DEVBOX_CLOSE_CASE" in
+       squash-message-*|teardown-*) echo '[]'; exit 0;;
+       *fails) ;;
+       *) echo '[]'; exit 0;;
+     esac
+   fi
+   printf '[{"unit":"%s","active":"active"}]\n' "$unit";;
  stop) printf '%s\n' "$3" >> "$DEVBOX_CLOSE_SCOPE_MARKER"
    case "$DEVBOX_CLOSE_CASE" in squash-message-*|teardown-*) ;; *fails|*ended) exit 23;; esac
    kill -TERM "$DEVBOX_CLOSE_SCOPE_PID" || exit $?
@@ -289,7 +300,6 @@ case "$2" in
     *late-submodules) wt=$(cat "$DEVBOX_CLOSE_WORKTREE_RECEIPT")
       mkdir "$(git -C "$wt" rev-parse --path-format=absolute --git-path modules)";;
    esac;;
- show) case "$DEVBOX_CLOSE_CASE" in *ended) printf 'not-found\n';; *) printf 'loaded\n';; esac;;
  *) exit 24;;
 esac
 "#,

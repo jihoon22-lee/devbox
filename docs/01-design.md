@@ -314,7 +314,7 @@ set -sq extended-keys-format csi-u
 - 화면의 분할 칸 하나 = tmux 세션 하나이다. tmux 안의 분할은 쓰지 않는다.
 - 새 세션의 시작 폴더는 `new-session` 클라이언트의 작업 폴더로 넘긴다. `-c`는 쓰지 않는다. tmux가 그 값을 형식 문자열로 펼쳐 폴더 이름 속 명령이 실행될 수 있기 때문이다.
 - 살아 있는 셸의 지금 폴더는 데몬이 tmux에서 칸의 프로세스 ID를 받아 Linux(`/proc`)에서 읽는다. 앞에서 도는 프로그램의 폴더를 쓴다. tmux 3.4와 3.5는 일부 폴더 이름을 출력할 때 바꾸기 때문이다.
-- 에이전트 명령은 pane 안에서 `systemd-run --user --scope --unit devbox-<i>-agent-<id> -- <도구 명령>`으로 실행해 에이전트별 CPU·메모리를 잰다(cgroup v2, user manager가 cpu·memory·pids 위임, 실측). scope는 tmux unit과 별도 cgroup이지만 tmux 종료로 PTY가 닫히면 SIGHUP을 받아 끝날 수 있다(S0a 실측). SIGHUP을 무시하는 프로세스는 남을 수 있으므로, 에이전트 작업을 닫을 때 scope를 명시적으로 멈춘다. 세션 유지 보장은 데몬 재시작에 대한 것이며 tmux 서버 자체 종료는 포함하지 않는다.
+- 에이전트 명령은 pane 안에서 `systemd-run --user --scope --unit devbox-<i>-agent-<id>-<세대>.scope -- <도구 명령>`으로 실행해 에이전트별 CPU·메모리를 잰다(cgroup v2, user manager가 cpu·memory·pids 위임, 실측). 세대는 그 작업에서 도구를 띄운 횟수이고, 번호 없는 이름은 1.0.x가 띄운 것이다. scope는 tmux unit과 별도 cgroup이지만 tmux 종료로 PTY가 닫히면 SIGHUP을 받아 끝날 수 있다(S0a 실측). SIGHUP을 무시하는 프로세스는 남을 수 있으므로, 에이전트 작업을 닫을 때 scope를 명시적으로 멈춘다. 세션 유지 보장은 데몬 재시작에 대한 것이며 tmux 서버 자체 종료는 포함하지 않는다.
 - **화면 터미널:**
   - 데몬이 PTY(`portable-pty`)로 `tmux -L devbox-<i> attach -t <세션>` 클라이언트를 띄우고, 출력은 스트림(§5.1)으로 보낸다.
   - 입력도 스트림으로 받는다.

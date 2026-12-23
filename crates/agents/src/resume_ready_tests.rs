@@ -575,3 +575,6 @@ mod codex_redraw;
 
 #[path = "send_codex_order_tests.rs"]
 mod codex_order;
+
+#[path = "resume_scope_tests.rs"]
+mod scope_numbers;

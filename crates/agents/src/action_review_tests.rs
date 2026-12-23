@@ -33,6 +33,7 @@ mod teardown_submodule_tests;
 #[path = "teardown_undo_tests.rs"]
 mod teardown_undo_tests;
 
+const REVIEW_TASK: &str = "a000000000000000000000000000000ee";
 async fn action_fixture() -> (Fixture, AgentTask, PathBuf) {
     let mut fixture = Fixture::new().await;
     Arc::get_mut(&mut fixture.svc)
@@ -57,7 +58,7 @@ async fn action_fixture() -> (Fixture, AgentTask, PathBuf) {
     git(&wt, &["add", "tracked"]);
     git(&wt, &["commit", "-m", "agent"]);
     let task: AgentTask = serde_json::from_value(serde_json::json!({
-        "id":"review-task","projectId":fixture.project,"title":"Review","profile":"claude","baseBranch":"main",
+        "id":REVIEW_TASK,"projectId":fixture.project,"title":"Review","profile":"claude","baseBranch":"main",
         "branch":"agent/review","worktreePath":wt,"location":"worktree","workdir":wt,"sessionId":null,"terminalId":null,
         "state":"idle","reason":null,"attention":null,"port":20000,"prompt":"owned prompt","followUps":[],
         "tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null
