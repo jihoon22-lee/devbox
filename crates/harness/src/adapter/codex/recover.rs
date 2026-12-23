@@ -30,6 +30,8 @@ pub(super) struct Reading {
     page: u8,
     /// The second and last try of a page that did not fit.
     small: bool,
+    /// Where the page that is out begins.
+    cursor: Option<String>,
 }
 
 /// What was known when lines went missing.
@@ -90,10 +92,14 @@ impl Session {
         };
         let mut params = json!({"threadId": thread, "limit": page_of(small),
             "sortDirection": "desc", "deferImages": true});
-        if let Some(cursor) = cursor {
+        if let Some(cursor) = &cursor {
             params["cursor"] = json!(cursor);
         }
-        let pending = Pending::History { page, small };
+        let pending = Pending::History {
+            page,
+            small,
+            cursor,
+        };
         self.request(step, pending, "thread/items/list", params);
     }
 
@@ -188,14 +194,16 @@ impl Session {
         match page {
             Some(Pending::Items(mut reading)) if !reading.small => {
                 reading.small = true;
-                reading.page = 0;
-                self.read_turn(step, reading, None);
+                let cursor = reading.cursor.clone();
+                self.read_turn(step, reading, cursor);
             }
             // The turn still ends as the list of turns said.
             Some(Pending::Items(reading)) => self.turn_read(step, reading, None),
-            Some(Pending::History { small: false, .. }) => {
-                self.search_history(step, 1, true, None);
-            }
+            Some(Pending::History {
+                page,
+                small: false,
+                cursor,
+            }) => self.search_history(step, page, true, cursor),
             Some(_) => {}
             None => self.lost(step),
         }
@@ -379,9 +387,10 @@ impl Session {
         };
         let mut params = json!({"threadId": thread, "turnId": reading.id,
             "limit": page_of(reading.small), "deferImages": true});
-        if let Some(cursor) = cursor {
+        if let Some(cursor) = &cursor {
             params["cursor"] = json!(cursor);
         }
+        reading.cursor = cursor;
         reading.page += 1;
         self.request(step, Pending::Items(reading), "thread/items/list", params);
     }

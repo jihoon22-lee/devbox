@@ -359,3 +359,27 @@ fn a_dropped_line_is_a_gap_whatever_page_is_out() {
         }
     }
 }
+
+#[test]
+fn the_page_that_did_not_fit_is_the_one_tried_again() {
+    let mut first = page(&[("u-1", answer_item("first"))]);
+    first["nextCursor"] = json!("c-2");
+
+    let mut drive = running();
+    drive.input(Input::Lost);
+    drive.reply(READ, status(&[]));
+    drive.reply(TURNS, last("u-1", "completed"));
+    drive.reply(ITEMS, first.clone());
+    too_long(&mut drive);
+    assert_eq!(
+        drive.asked(ITEMS)["params"],
+        json!({"threadId": "t-1", "turnId": "u-1", "limit": 10, "deferImages": true,
+            "cursor": "c-2"})
+    );
+
+    let mut drive = reopened(&["i-9"]);
+    drive.reply(ITEMS, first);
+    too_long(&mut drive);
+    assert_eq!(drive.asked(ITEMS)["params"]["cursor"], "c-2");
+    assert_eq!(drive.asked(ITEMS)["params"]["limit"], 10);
+}

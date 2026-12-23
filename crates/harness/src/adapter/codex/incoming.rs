@@ -107,7 +107,7 @@ impl Session {
             }
             Pending::Terminals(listing) => self.work_listed(step, listing, reply),
             Pending::Terminate { item, work } => self.terminated(step, item, work, reply),
-            Pending::History { page, small } => {
+            Pending::History { page, small, .. } => {
                 if let Ok(result) = reply {
                     self.history(step, page, small, &result);
                 }

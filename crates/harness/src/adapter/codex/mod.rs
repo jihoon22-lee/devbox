@@ -191,6 +191,8 @@ enum Pending {
         /// The second and last try of a page that did not fit.
         #[serde(default)]
         small: bool,
+        #[serde(default)]
+        cursor: Option<String>,
     },
     /// The last turn of a reopened thread.
     Newest,
