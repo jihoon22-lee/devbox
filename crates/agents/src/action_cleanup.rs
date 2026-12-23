@@ -134,6 +134,7 @@ impl AgentsService {
         }) {
             return Err(AgentsError::UnsafeWorktree.into());
         }
+        self.require_unused_folder(&task, &wt).await?;
         // Do not stop a second time; only optional teardown and Git removal remain.
         self.cleanup_teardown(&task, &wt, snapshot).await?;
         self.owned_worktree(&task).await?;
@@ -156,6 +157,7 @@ impl AgentsService {
             return Err(AgentsError::UnsafeWorktree.into());
         }
         self.verify_cleanup_folder(&wt).await?;
+        self.require_unused_folder(&task, &wt).await?;
         devbox_git::mutate::worktree_remove(repo, &wt, false)
             .await
             .map_err(git_failure)?;

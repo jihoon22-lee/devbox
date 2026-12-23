@@ -547,3 +547,28 @@ test("a task without a worktree folder has neither folder item", async () => {
     delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   }
 });
+
+test("a discard refused for a used folder names who uses it and says to try again", async () => {
+  const wire = await setup();
+  await userEvent.click(screen.getByRole("button", { name: "더 보기" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "폐기" }));
+  await waitFor(() => expect(wire.requests("agents.discard_check")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("agents.discard_check", { headOid: "h1", unmergedCommits: 0, dirtyFiles: 0, fingerprint: "snapshot1" }),
+  );
+  await userEvent.click(await screen.findByRole("button", { name: "작업 폴더와 브랜치 삭제" }));
+  await waitFor(() => expect(wire.requests("agents.discard")).toHaveLength(1));
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("agents.discard").id,
+      error: {
+        code: "agents.folder_in_use",
+        detail: { users: [{ kind: "agent", id: "a2", name: "로그인 고치기" }], total: 1 },
+      },
+    }),
+  );
+  expect(
+    await screen.findByText(/작업 "로그인 고치기"을\(를\) 끝내거나 다른 폴더로 옮긴 뒤 다시 시도하세요\./),
+  ).toBeInTheDocument();
+});

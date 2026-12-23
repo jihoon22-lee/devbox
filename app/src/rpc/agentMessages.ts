@@ -3,6 +3,8 @@ import {
   field,
   files,
   firstInstructionCommand,
+  folderInUse,
+  folderUseUnknown,
   hooksFolderExists,
   launchWorkFolderRequired,
   type Message,
@@ -130,6 +132,9 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "하위 모듈이 있는 작업 폴더는 devbox가 지우지 않습니다.",
     action: `${WORKTREE_DELETE_WARNING} 하위 모듈의 변경은 커밋하고 커밋은 push한 뒤 프로젝트 폴더의 터미널에서 git worktree remove --force ${path(d) ? shellQuote(path(d)) : "<폴더>"}로 직접 지우세요.`,
   }),
+  // For a discard. A closed task's cleanup says its own next step (`cleanupMessages.ts`).
+  "agents.folder_in_use": (d) => folderInUse(d, "다시 시도하세요."),
+  "agents.folder_use_unknown": folderUseUnknown("다시 시도하세요."),
   "agents.delivery_unknown": {
     title: "지시 전달 결과를 확인할 수 없습니다.",
     action: "터미널을 확인한 뒤 새 지시를 보내세요. 자동으로 다시 보내지 않습니다.",

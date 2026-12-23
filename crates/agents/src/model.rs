@@ -368,6 +368,10 @@ pub struct CleanupOptions {
     /// branch is offered: the list names it with how to remove it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub submodules: Vec<String>,
+    /// Work folders that would be offered but something is inside; neither they nor their
+    /// branches are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub in_use: Vec<crate::in_use::UsedFolder>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

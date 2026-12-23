@@ -76,3 +76,25 @@ export const configFile = (d: unknown) => {
 };
 /** Settings are read when the daemon starts, so a fixed file applies after a restart. */
 export const restart = "설정 → 앱 진단 → [다시 설정]을 눌러 주세요.";
+/** A folder user's kind as the UI names it. */
+const USER_KINDS: Record<string, string> = { agent: "작업", terminal: "터미널", run: "실행" };
+/** The first three users of `folder_in_use`, then how many of `total` are left. */
+const folderUsers = (d: unknown) => {
+  const list = field(d, "users");
+  const shown = (Array.isArray(list) ? list : [])
+    .slice(0, 3)
+    .map((user) => `${USER_KINDS[String(field(user, "kind"))] ?? ""} "${String(field(user, "name"))}"`);
+  const total = field(d, "total");
+  const rest = typeof total === "number" ? total - shown.length : 0;
+  return `${shown.join(", ")}${rest > 0 ? ` 외 ${rest}개` : ""}`;
+};
+/** A work folder something else is inside. `next` is what to do once it has left. */
+export const folderInUse = (d: unknown, next: string): Message => ({
+  title: "다른 곳에서 쓰고 있어 작업 폴더를 지우지 않았습니다.",
+  action: `${folderUsers(d)}을(를) 끝내거나 다른 폴더로 옮긴 뒤 ${next}`,
+});
+/** Devbox could not ask who is inside, so it removed nothing. */
+export const folderUseUnknown = (next: string): Message => ({
+  title: "작업 폴더를 쓰는 곳이 있는지 확인하지 못해 지우지 않았습니다.",
+  action: `잠시 뒤 ${next}`,
+});

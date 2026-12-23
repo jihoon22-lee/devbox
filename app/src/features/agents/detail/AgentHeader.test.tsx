@@ -262,3 +262,18 @@ test("elapsed time uses days and hours for long-running tasks", () => {
   expect(screen.getByText("경과 1일 2시간")).toBeInTheDocument();
   expect(screen.queryByText("뒤처짐 0")).not.toBeInTheDocument();
 });
+
+test("a cleanup stopped by a used folder names the users and sends the user to the list", () => {
+  const detail = { users: [{ kind: "terminal", id: "t1", name: "zsh" }], total: 1 };
+  header(JSON.stringify({ code: "agents.folder_in_use", detail }));
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    '다른 곳에서 쓰고 있어 작업 폴더를 지우지 않았습니다. 터미널 "zsh"을(를) 끝내거나 다른 폴더로 옮긴 뒤 설정 → 에이전트 → 정리 후보에서 다시 정리하세요.',
+  );
+});
+
+test("a cleanup stopped because the users could not be read sends the user to the list", () => {
+  header(JSON.stringify({ code: "agents.folder_use_unknown" }));
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "작업 폴더를 쓰는 곳이 있는지 확인하지 못해 지우지 않았습니다. 잠시 뒤 설정 → 에이전트 → 정리 후보에서 다시 정리하세요.",
+  );
+});

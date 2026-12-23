@@ -1,5 +1,6 @@
 use crate::{
     cleanup_safety::Release,
+    in_use::UsedFolder,
     model::*,
     service::{AgentsService, Result},
     state::AgentState,
@@ -192,6 +193,8 @@ impl AgentsService {
 
     pub async fn cleanup_candidates(&self, p: CleanupCandidates) -> Result<CleanupOptions> {
         let tasks = self.cleanup_tasks(&p.project_id).await?;
+        let users = self.folder_users().await?;
+        let mut in_use = Vec::new();
         let mut worktrees = Vec::new();
         let mut branches = Vec::new();
         let mut off_base = Vec::new();
@@ -245,6 +248,12 @@ impl AgentsService {
                 }
                 continue;
             }
+            // A used folder is named apart, before the submodule split: its teardown must not run.
+            let used_by = users.of(task, &path);
+            if !used_by.is_empty() {
+                in_use.push(UsedFolder::new(&path, used_by));
+                continue;
+            }
             // Only now, with every other rule held: Git removes a folder with initialized
             // submodules only with force, so it is named apart and neither it nor its branch is
             // offered. Without an answer it is not offered either.
@@ -275,11 +284,14 @@ impl AgentsService {
             list.sort();
             list.dedup();
         }
+        in_use.sort_by(|a, b| a.path.cmp(&b.path));
+        in_use.dedup_by(|a, b| a.path == b.path);
         Ok(CleanupOptions {
             worktrees,
             branches,
             off_base,
             submodules,
+            in_use,
         })
     }
 
@@ -290,6 +302,14 @@ impl AgentsService {
                 project_id: p.project_id.clone(),
             })
             .await?;
+        // Before the membership check: a used folder is not among the offered ones.
+        if let Some(used) = candidates
+            .in_use
+            .iter()
+            .find(|used| p.worktrees.contains(&used.path))
+        {
+            return Err(used.refusal());
+        }
         let selected_paths: HashSet<_> = p.worktrees.iter().collect();
         let selected_branches: HashSet<_> = p.branches.iter().collect();
         let tasks = self.cleanup_tasks(&p.project_id).await?;
@@ -451,6 +471,7 @@ impl AgentsService {
                 }
                 return Err(error);
             }
+            self.require_unused_folder(&task, &path).await?;
             devbox_git::mutate::worktree_remove(Path::new(&project.path), &path, false)
                 .await
                 .map_err(git_failure)?;

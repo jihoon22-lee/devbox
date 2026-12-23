@@ -31,6 +31,11 @@ domain_error! {
         StateChanged { head: String, base: String, unmerged: u32 } = "agents.state_changed",
         OperationInProgress = "agents.operation_in_progress",
         UnsafeWorktree = "agents.unsafe_worktree",
+        // Another task, a shell or a run is inside a work folder that would be removed. `users`
+        // names the first of `total`.
+        FolderInUse { users: Vec<crate::in_use::FolderUser>, total: u32 } = "agents.folder_in_use",
+        // Who uses the folder could not be read, so it stays.
+        FolderUseUnknown = "agents.folder_use_unknown",
         BranchExists { branch: String } = "agents.branch_exists",
         WorktreeAddPartial { branch: String, path: String, path_exists: bool, branch_exists: Option<bool>, worktree_registered: Option<bool> } = "agents.worktree_add_partial",
         InvalidInput = "agents.invalid_input",

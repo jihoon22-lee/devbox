@@ -99,6 +99,8 @@ impl AgentsService {
             .confirm_discard_snapshot(hashed, &wt, &p.expect.head_oid, &base, &p.expect)
             .await?;
         let snapshot = self.authorize_teardown(&task, &project).await?;
+        // Asked before anything stops, so a refused discard leaves the task running.
+        self.require_unused_folder(&task, &wt).await?;
         self.quiesce(&task).await?;
         self.record_quiesced(&task.id).await?;
         // The agent and its processes are stopped: the head, branch and folder must still be what
@@ -140,6 +142,15 @@ impl AgentsService {
                 *self.discard_retry.lock().await = Some(hashed.receipt(&task, commands, &stamp));
             }
             return Err(crate::discard_snapshot::changed(&wt, &p.expect.head_oid, &base).await);
+        }
+        // Asked again before the task closes: a closed task cannot be discarded again, and its
+        // unmerged folder would then have no way out.
+        if let Err(error) = self.require_unused_folder(&task, &wt).await {
+            // The teardown ran; an unchanged confirmation does not run it again.
+            if !commands.is_empty() {
+                *self.discard_retry.lock().await = Some(hashed.receipt(&task, commands, &stamp));
+            }
+            return Err(error);
         }
         // Freeze the confirmed outcome before cleanup can remove its Git resources.
         self.close_record(

@@ -202,6 +202,16 @@ async fn a_linked_folder_task_has_no_project_rights() {
         assert!(!f.svc.rebase_status(&task.id).await.expect("status").owned);
         assert_eq!(f.svc.get(&task.id).await.expect("row"), task);
     }
+    // Even a closed one that names a work folder and branch is none of the project's to clean.
+    let folder = f.root.path().join("ended-with-worktree");
+    fs::create_dir(&folder).expect("task folder");
+    put(
+        &f,
+        json!({"id":"chosen","projectId":f.project,"location":"directory","baseBranch":"main",
+            "workdir":folder,"worktreePath":folder,"branch":"agent/chosen","state":"closed",
+            "closedHow":"ended","closedMs":1}),
+    )
+    .await;
     let candidates = f
         .svc
         .cleanup_candidates(CleanupCandidates {

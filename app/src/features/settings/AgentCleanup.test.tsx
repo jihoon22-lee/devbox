@@ -112,6 +112,32 @@ test("a cleanup refused for submodules gives the command that removes the folder
   expect(alert).toHaveTextContent(SUBMODULES);
 });
 
+const USED = {
+  path: "/fixture/used",
+  users: [
+    { kind: "agent", id: "a1", name: "로그인 고치기" },
+    { kind: "terminal", id: "t1", name: "zsh" },
+  ],
+  total: 2,
+};
+
+test("a used folder is listed apart with who uses it, and cannot be selected", async () => {
+  await showList({ worktrees: [], branches: [], inUse: [USED] });
+  const used = await screen.findByRole("region", { name: "사용 중인 폴더" });
+  expect(used).toHaveTextContent(
+    '/fixture/used 다른 곳에서 쓰고 있어 작업 폴더를 지우지 않았습니다. 작업 "로그인 고치기", 터미널 "zsh"을(를) 끝내거나 다른 폴더로 옮긴 뒤 다시 정리하세요.',
+  );
+  expect(used).not.toHaveTextContent("정리 후보에서");
+  expect(within(used).queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "선택 항목 정리" })).toBeDisabled();
+});
+
+test("a cleanup refused for a used folder names who uses it and says to clean up again", async () => {
+  const alert = await refuse({ code: "agents.folder_in_use", detail: { users: USED.users, total: 2 } });
+  expect(alert).toHaveTextContent('터미널 "zsh"을(를) 끝내거나 다른 폴더로 옮긴 뒤 다시 정리하세요.');
+  expect(alert).not.toHaveTextContent("다시 시도하세요");
+});
+
 const OFF_BASE = "스쿼시·PR로 닫힘 — 브랜치의 개별 커밋은 기준 브랜치에 없습니다";
 const MIXED = {
   worktrees: [WORKTREE, "/fixture/merged"],
