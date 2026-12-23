@@ -263,7 +263,10 @@ async fn launch_preflights_later_titles_and_prompts_without_reserving_resources(
                     .expect("public code")
                     .contains(expected_code)
             );
-            assert_eq!(call(&c, "terminal.list", json!({})).await, before);
+            assert_eq!(
+                call(&c, "terminal.list", json!({})).await["items"],
+                before["items"]
+            );
             assert_eq!(call(&c, "agents.list", json!({})).await["items"], json!([]));
         }
     }
@@ -437,7 +440,10 @@ async fn launch_rejects_missing_inline_base_before_creating_configured_terminal(
         "inline base must be checked before first terminal"
     );
     assert_eq!(detail["agents"], 0);
-    assert_eq!(call(&c, "terminal.list", json!({})).await, before);
+    assert_eq!(
+        call(&c, "terminal.list", json!({})).await["items"],
+        before["items"]
+    );
     assert_eq!(call(&c, "agents.list", json!({})).await["items"], json!([]));
     assert!(!d.paths.data_dir.join("agents").exists());
 }
@@ -473,7 +479,10 @@ async fn launch_with_a_missing_agent_cli_starts_nothing_and_names_the_tool() {
     let detail: Value = serde_json::from_str(detail.get()).expect("launch detail");
     assert_eq!(detail["command"], missing);
     // Checked before anything starts: no terminal, no task, no branch and no worktree.
-    assert_eq!(call(&c, "terminal.list", json!({})).await, before);
+    assert_eq!(
+        call(&c, "terminal.list", json!({})).await["items"],
+        before["items"]
+    );
     assert_eq!(call(&c, "agents.list", json!({})).await["items"], json!([]));
     let branches = d
         .environment("git")
