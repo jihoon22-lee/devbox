@@ -7,6 +7,8 @@ export interface Binding {
   shift?: boolean;
   alt?: boolean;
   scope: Scope;
+  /** Taken also while a shell or an editor has the focus. */
+  everywhere?: boolean;
   label: string;
   run: () => void;
   enabled?: () => boolean;
@@ -25,7 +27,7 @@ export function matches(e: KeyboardEvent, b: Binding): boolean {
   );
 }
 export function allowedWhileFocused(b: Binding, focus: "terminal" | "editor" | null): boolean {
-  if (!focus) return true;
+  if (!focus || b.everywhere) return true;
   if (/^F(?:[1-9]|1\d|2[0-4])$/.test(b.code)) return true;
   if (b.ctrl && /^Digit\d$/.test(b.code)) return true;
   return !!b.ctrl && (!!b.shift || !!b.alt) && /^Key[A-Z]$/.test(b.code);

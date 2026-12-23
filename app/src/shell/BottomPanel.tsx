@@ -38,7 +38,13 @@ export function BottomPanel() {
   const current = tabs.find((t) => t.id === bottomTab) ?? tabs[0];
   if (!bottomOpen || !current) return null;
   return (
-    <section ref={panel} className={s.panel} aria-label="하단 패널" style={{ height: bottomHeight }}>
+    <section
+      ref={panel}
+      className={s.panel}
+      aria-label="하단 패널"
+      data-region="bottom"
+      style={{ height: bottomHeight }}
+    >
       <div
         role="separator"
         aria-label="하단 패널 높이"

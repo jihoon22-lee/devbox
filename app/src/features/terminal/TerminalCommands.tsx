@@ -174,6 +174,7 @@ export function TerminalCommands({ navigate }: { navigate: () => void }) {
         id: "term.new",
         label: "새 터미널",
         keys: ["Ctrl", "Shift", "T"],
+        pane: true,
         run: () => void openNewTerminal(),
       }),
       register({ id: "term.newHome", label: "홈에서 새 터미널", run: () => void openNewTerminal({ at: "home" }) }),
@@ -181,6 +182,7 @@ export function TerminalCommands({ navigate }: { navigate: () => void }) {
       register({
         id: "term.popout",
         label: "터미널을 새 창으로",
+        pane: true,
         run: () => {
           const id = activeSession(scopeKey(scopeOf(useCurrentProject.getState())));
           if (!id) {

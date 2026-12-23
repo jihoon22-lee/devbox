@@ -1,6 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode, useState } from "react";
+import { useToasts } from "../ui";
+import { closePane } from "../workbench/layout";
+import { openTarget } from "../workbench/open";
+import { changeLayout, resetWorkbench, useWorkbench } from "../workbench/store";
 import { CommandPalette } from "./CommandPalette";
 import { createCommandGroup, useCommands } from "./commands";
 
@@ -327,4 +331,41 @@ test("cancelling a press leaves the input ready, and a new click restores dialog
   await user.click(option);
   expect(run).toHaveBeenCalledOnce();
   await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+test("a pane command does not run once the active pane changed; other commands do", () => {
+  resetWorkbench();
+  localStorage.clear();
+  for (const item of useToasts.getState().items) useToasts.getState().dismiss(item.id);
+  openTarget({ kind: "run", id: "A" });
+  openTarget({ kind: "run", id: "B" });
+  const close = vi.fn(),
+    settings = vi.fn(),
+    onOpenChange = vi.fn();
+  useCommands.getState().register({ id: "close", label: "칸 닫기", pane: true, run: close });
+  useCommands.getState().register({ id: "settings", label: "설정 열기", run: settings });
+  const view = render(<CommandPalette open onOpenChange={onOpenChange} />);
+  act(() => void changeLayout((layout) => closePane(layout, "run:B")));
+  const panes = useWorkbench.getState().layout.tabs.length;
+  fireEvent.click(screen.getByRole("option", { name: "칸 닫기" }));
+  expect(close).not.toHaveBeenCalled();
+  expect(useWorkbench.getState().layout.tabs).toHaveLength(panes);
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(useToasts.getState().items.map((item) => item.title)).toEqual(["현재 칸이 바뀌어 실행하지 않았습니다"]);
+  fireEvent.click(screen.getByRole("option", { name: "설정 열기" }));
+  expect(settings).toHaveBeenCalledOnce();
+  view.unmount();
+
+  // Reopened, the pane in front is the one the command is for.
+  render(<CommandPalette open onOpenChange={onOpenChange} />);
+  fireEvent.click(screen.getByRole("option", { name: "칸 닫기" }));
+  expect(close).toHaveBeenCalledOnce();
+});
+test("a command that becomes a pane command is registered again", () => {
+  const group = createCommandGroup();
+  const run = vi.fn();
+  group.replace([{ id: "one", label: "명령", run }]);
+  group.replace([{ id: "one", label: "명령", pane: true, run }]);
+  expect(useCommands.getState().items.get("one")?.pane).toBe(true);
+  group.clear();
 });

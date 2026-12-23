@@ -283,3 +283,16 @@ test("the menu key before the drag has begun opens the menu, and no drag starts 
   move(20, 300);
   expect(useDrag.getState()).toEqual({});
 });
+
+/** Windows sends the menu key's `contextmenu` at its release. */
+test.each([
+  ["the menu key", { key: "ContextMenu" }],
+  ["Shift+F10", { key: "F10", shiftKey: true }],
+])("the release of %s that ended a drag is cancelled too, once", (_name, key) => {
+  two();
+  press(tab(1), 150, 10);
+  move(20, 300);
+  fireEvent.keyDown(tab(1), key);
+  expect(fireEvent.keyUp(tab(1), { key: key.key })).toBe(false);
+  expect(fireEvent.keyUp(tab(1), { key: key.key })).toBe(true);
+});

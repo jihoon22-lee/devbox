@@ -138,9 +138,10 @@ export function PaneFrame({
       onFocus={(event) => {
         // React also brings here the focus of a dialog or menu that the screen put elsewhere.
         if (!event.currentTarget.contains(event.target)) return;
-        const { focus } = useWorkbench.getState();
+        const { focus, cycle } = useWorkbench.getState();
         if (focus && focus.key !== paneKey) useWorkbench.setState({ focus: undefined });
-        changeLayout((layout) => focusPane(layout, paneKey));
+        // The focus that follows a step through the recent tabs is part of it: their order stays.
+        changeLayout((layout) => focusPane(layout, paneKey, !!cycle));
       }}
       onKeyDown={(event) => {
         const head = event.currentTarget.querySelector(":scope > header");

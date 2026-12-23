@@ -9,6 +9,7 @@ import { useLabels } from "./labels";
 import { activePane, targetsIn } from "./layout";
 import { MovePaneDialog } from "./MovePaneDialog";
 import { bodyDrawn, requestFocus } from "./open";
+import { PaneCommands } from "./PaneCommands";
 import { departed } from "./PaneFrame";
 import { PaneTree } from "./PaneTree";
 import { useWorkbench } from "./store";
@@ -52,6 +53,7 @@ export function Area({ kinds = KINDS }: { kinds?: PaneKinds }) {
   return (
     <div className={s.area} data-workbench="">
       <WatchWindow />
+      <PaneCommands kinds={kinds} />
       <TabStrip tabs={layout.tabs} active={layout.active} kinds={kinds} labels={labels} ids={ids} />
       {/* One parent for every tab: a pane merged into the shown tab stays the same element. */}
       <div
@@ -59,6 +61,7 @@ export function Area({ kinds = KINDS }: { kinds?: PaneKinds }) {
         className={s.panel}
         role={tab ? "tabpanel" : undefined}
         id={ids.panel}
+        data-region="pane"
         aria-labelledby={tab && ids.tab(tab.id)}
       >
         {tab ? <PaneTree tab={tab} kinds={kinds} labels={labels} /> : <FirstScreen />}

@@ -90,6 +90,21 @@ function swallowClick(pointerId: number) {
   window.addEventListener("pointercancel", released, true);
 }
 
+/** Windows sends the menu key's `contextmenu` at its release: that would open the webview's own menu. */
+function swallowRelease(key: string) {
+  const off = () => {
+    window.removeEventListener("keyup", released, true);
+    window.removeEventListener("blur", off);
+  };
+  const released = (event: KeyboardEvent) => {
+    if (event.key !== key) return;
+    event.preventDefault();
+    off();
+  };
+  window.addEventListener("keyup", released, true);
+  window.addEventListener("blur", off);
+}
+
 /** Follows a press on a tab or a pane head. Pointer events: a shell or a frame would take an HTML drag first. */
 export function beginDrag(event: ReactPointerEvent<HTMLElement>, dragged: Dragged): void {
   if (event.button !== 0) return;
@@ -127,7 +142,10 @@ export function beginDrag(event: ReactPointerEvent<HTMLElement>, dragged: Dragge
   // Escape ends a drag. So do the keys that open a menu, which would open over it.
   const key = (next: KeyboardEvent) => {
     const menu = next.key === "ContextMenu" || (next.shiftKey && next.key === "F10");
-    if (dragging && (menu || next.key === "Escape")) end(next);
+    if (dragging && (menu || next.key === "Escape")) {
+      end(next);
+      if (menu) swallowRelease(next.key);
+    }
     // A menu opened before the drag has begun: no drag starts under it.
     else if (menu) stop();
   };

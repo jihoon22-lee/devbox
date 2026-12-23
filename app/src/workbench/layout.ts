@@ -111,10 +111,11 @@ export function activateTab(layout: Layout, id: string, keepRecent = false): Lay
   return { ...layout, active: id, recent };
 }
 
-export function focusPane(layout: Layout, key: string): Layout {
+export function focusPane(layout: Layout, key: string, keepRecent = false): Layout {
   const tab = tabWith(layout, key);
   if (!tab) return layout;
-  return activateTab(replaceTab(layout, tab, tab.focused === key ? tab : { ...tab, focused: key }), tab.id);
+  const next = replaceTab(layout, tab, tab.focused === key ? tab : { ...tab, focused: key });
+  return activateTab(next, tab.id, keepRecent);
 }
 
 const dirOf = (edge: Edge): Dir => (edge === "left" || edge === "right" ? "row" : "column");

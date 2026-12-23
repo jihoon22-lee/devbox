@@ -60,7 +60,7 @@ export function TabStrip({
   };
 
   return (
-    <div className={s.bar} data-drop-tabs="">
+    <div className={s.bar} data-drop-tabs="" data-region="tabs">
       <div
         role="tablist"
         aria-label="열린 탭"

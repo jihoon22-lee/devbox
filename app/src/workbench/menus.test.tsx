@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { activeSource, useStartArea, useStartSource } from "../shell/startSource";
 import { useToasts } from "../ui";
+import { focusActiveTab } from "./ContextMenu";
 import { KINDS, type PaneKinds } from "./kinds";
 import { type Layout, type Pane } from "./layout";
 import { openItems, rowOpener, sourceOfEmpty, splitPane, tabMenu, useMoveDialog } from "./menus";
@@ -482,4 +483,16 @@ test("[칸 닫기] from the head's own menu button gives the focus to the pane t
   await user.click(screen.getByRole("menuitem", { name: "칸 닫기" }));
   await waitFor(() => expect(section("run:B")).toBeNull());
   await waitFor(() => expect(section("run:A")).toHaveFocus());
+});
+
+test("a menu whose opener is gone leaves the focus to whatever took it while the menu was open", () => {
+  renderArea();
+  act(() => void openTarget(run("A")));
+  const field = screen.getByRole("textbox", { name: "A 입력" });
+  act(() => field.focus());
+  act(() => focusActiveTab());
+  expect(field).toHaveFocus();
+  act(() => field.blur());
+  act(() => focusActiveTab());
+  expect(screen.getByRole("tab")).toHaveFocus();
 });

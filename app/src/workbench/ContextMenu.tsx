@@ -4,6 +4,9 @@ import { useWorkbench } from "./store";
 
 /** For a menu whose opener is gone: the tab that is active now takes the focus. */
 export function focusActiveTab(): void {
+  // A pane or a shell that came to the front while the menu was open keeps the focus.
+  const held = document.activeElement;
+  if (held && held !== document.body) return;
   const { active } = useWorkbench.getState().layout;
   document.querySelector<HTMLElement>(`[data-tab-id="${active}"]`)?.focus({ preventScroll: true });
 }

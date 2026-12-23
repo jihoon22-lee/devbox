@@ -54,6 +54,7 @@ export function SectionLayout({ list, children }: { list: ReactNode; children: R
         tabIndex={-1}
         className={s.list}
         aria-label="목록"
+        data-region="list"
         aria-hidden={collapsed}
         inert={collapsed}
       >

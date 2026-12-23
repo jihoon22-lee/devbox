@@ -6,9 +6,13 @@ import { emptyLayout, type Layout, type Refusal } from "./layout";
 import { decode, encode, SAVED_KEY, UNREADABLE_KEY } from "./saved";
 import type { Target } from "./target";
 
-export const useWorkbench = create<{ layout: Layout; focus?: { key: string; version: number } }>(() => ({
-  layout: emptyLayout(),
-}));
+interface Workbench {
+  layout: Layout;
+  focus?: { key: string; version: number };
+  /** The recent tabs as they were when Ctrl+Tab began to go through them. Absent otherwise. */
+  cycle?: string[];
+}
+export const useWorkbench = create<Workbench>(() => ({ layout: emptyLayout() }));
 
 /** Applies a change to the layout and returns why it was refused. No change calls no subscriber. */
 export function changeLayout(next: (layout: Layout) => Layout | Refusal): Refusal | undefined {
@@ -95,5 +99,5 @@ export function startWorkbench(): () => void {
 /** For tests: nothing is saved any more and the layout is `layout`, or empty. */
 export function resetWorkbench(layout: Layout = emptyLayout()): void {
   stop?.();
-  useWorkbench.setState({ layout, focus: undefined }, true);
+  useWorkbench.setState({ layout }, true);
 }
