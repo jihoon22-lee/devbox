@@ -278,6 +278,7 @@ mod tests {
             state: AgentState::Waiting,
             reason: Some("reason".into()),
             attention: Some(Attention {
+                request: None,
                 previous_idle: None,
                 seq: None,
                 kind: "input".into(),

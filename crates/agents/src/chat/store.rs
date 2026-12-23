@@ -1,9 +1,14 @@
 //! The rows of conversations. Writing goes through `AgentsService::chat_write`.
 
 use super::model::*;
-use devbox_harness::{adapter::Saved, model::ChatItemBody};
+use crate::service::now_ms;
+use devbox_harness::{
+    adapter::{ChatContent, Saved},
+    model::ChatItemBody,
+};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, types::Type};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatRow {
@@ -117,6 +122,44 @@ pub fn read(c: &Connection, id: &str) -> rusqlite::Result<ReadChat> {
     .map(|found| found.unwrap_or(ReadChat::Absent))
 }
 
+/// The conversation row in generation 0 and its first instruction, `(request id, text)`, which an
+/// empty text leaves out. An id that another conversation holds is
+/// [`rusqlite::Error::StatementChangedRows`].
+pub fn new_chat(
+    tx: &Transaction<'_>,
+    id: &str,
+    record: &ChatRecord,
+    first: Option<(&str, &str)>,
+) -> rusqlite::Result<()> {
+    let mut chat = ChatRow {
+        id: id.to_owned(),
+        generation: 0,
+        applied_seq: 0,
+        change: 0,
+        record: record.clone(),
+        adapter: None,
+    };
+    insert(tx, &chat)?;
+    let Some((instruction, text)) = first.filter(|(_, text)| !text.is_empty()) else {
+        return Ok(());
+    };
+    let content = ChatContent::Text { text: text.into() };
+    let row = InstructionRow {
+        id: instruction.into(),
+        place: 1,
+        state: InstructionState::Queued,
+        version: 1,
+        hash: format!("{:x}", Sha256::digest(encode(&content)?)),
+        stored: Some(StoredInstruction {
+            content,
+            reason: None,
+            at_ms: now_ms(),
+        }),
+    };
+    put_instruction(tx, &mut chat, &row)?;
+    update(tx, &chat)
+}
+
 /// Replaces the item of `key`, or adds one at the end. Its position.
 pub fn put_item(
     tx: &Transaction<'_>,
@@ -183,6 +226,56 @@ pub fn open_items(c: &Connection, id: &str) -> rusqlite::Result<Vec<ItemRow>> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     items.sort_by_key(|item| item.position);
     Ok(items)
+}
+
+pub fn item(c: &Connection, chat: &str, key: &str) -> rusqlite::Result<Option<ItemRow>> {
+    c.prepare_cached(
+        "SELECT position,key,change,kind,open,body FROM agents_items WHERE chat=?1 AND key=?2",
+    )?
+    .query_row([chat, key], |row| Ok(item_row(row)?.0))
+    .optional()
+}
+
+/// The open requests, in the order on the screen.
+pub fn open_requests(c: &Connection, chat: &str) -> rusqlite::Result<Vec<ItemRow>> {
+    let mut statement = c.prepare_cached(&format!("{OPEN_ITEMS} AND kind='request'"))?;
+    let mut items = statement
+        .query_map([chat], |row| Ok(item_row(row)?.0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    items.sort_by_key(|item| item.position);
+    Ok(items)
+}
+
+/// The text of the last answer of `turn`. Items of no turn, as a subagent's, are passed over.
+pub fn last_answer(c: &Connection, chat: &str, turn: &str) -> rusqlite::Result<Option<String>> {
+    let mut statement = c.prepare_cached(
+        "SELECT position,key,change,kind,open,body FROM agents_items WHERE chat=?1 AND kind='answer' ORDER BY position DESC",
+    )?;
+    let mut rows = statement.query([chat])?;
+    while let Some(row) = rows.next()? {
+        let stored = item_row(row)?.0.stored;
+        if let Some(of) = stored.turn {
+            return Ok(match stored.item {
+                ChatItemBody::Answer { text, .. } if of == turn => Some(text),
+                _ => None,
+            });
+        }
+    }
+    Ok(None)
+}
+
+/// Remembers the version of a tool that finished an answer. Written only when it is another one.
+pub fn tool_worked(
+    tx: &Transaction<'_>,
+    tool: &str,
+    version: &str,
+    at_ms: i64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO agents_tool_worked(tool,version,at_ms) VALUES(?1,?2,?3) ON CONFLICT(tool) DO UPDATE SET version=excluded.version,at_ms=excluded.at_ms WHERE version<>excluded.version",
+        params![tool, version, at_ms],
+    )?;
+    Ok(())
 }
 
 /// Closes an open item and leaves the rest of it as stored. Whether there was one to close.

@@ -1,0 +1,157 @@
+//! The task's state and its notice, settled once at the end of an `apply`.
+
+use super::{Applying, chats, item};
+use crate::chat::{
+    model::*,
+    state::{ChatFacts, task_state},
+};
+use crate::{limits::attention_message, model::Attention, state::AgentState};
+use devbox_harness::{
+    adapter::{FailReason, TurnEnd},
+    model::{ChatAsk, ChatItemBody, ChatRequest, PermissionAction},
+};
+
+struct Note {
+    kind: &'static str,
+    message: String,
+    at_ms: i64,
+    request: Option<u64>,
+}
+
+impl Note {
+    fn new(kind: &'static str, message: impl Into<String>, at_ms: i64) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            at_ms,
+            request: None,
+        }
+    }
+}
+
+impl Applying<'_, '_> {
+    pub(super) fn settle(&mut self) -> rusqlite::Result<()> {
+        let requests = chats::open_requests(self.tx, &self.chat.id)?;
+        let asking: Vec<_> = requests
+            .iter()
+            .filter(|row| item::is_asking(&row.stored.item))
+            .collect();
+        let record = &self.chat.record;
+        let sending = record.awaiting_turn.is_some()
+            || chats::unfinished(self.tx, &self.chat.id)?
+                .iter()
+                .any(|row| row.state == InstructionState::Sending);
+        let (state, reason) = task_state(
+            (self.task.state, self.task.reason.as_deref()),
+            &ChatFacts {
+                process: record.process,
+                turn: record.turn.as_ref(),
+                open_requests: asking.len(),
+                sending,
+                failure: record.failure.as_ref(),
+            },
+        );
+        let asked = self.asked.iter().rev().find_map(|(key, at_ms)| {
+            let row = asking.iter().find(|row| row.key == *key)?;
+            let ChatItemBody::Request(request) = &row.stored.item else {
+                return None;
+            };
+            Some(Note {
+                request: Some(row.position),
+                ..Note::new("input", asks(request), *at_ms)
+            })
+        });
+        let failed = match &record.failure {
+            Some(failure) if !self.failed_before => {
+                let message = match failure {
+                    ChatFailure::Lost => "답변 중에 도구가 종료되었습니다",
+                    _ => "대화를 시작하지 못했습니다",
+                };
+                Some(Note::new("failed", message, self.failed_ms))
+            }
+            _ => None,
+        };
+        let note = match failed.or(asked) {
+            Some(note) => Some(note),
+            None => self.turn_note(state)?,
+        };
+        let changed = state != self.task.state;
+        self.task.state = state;
+        self.task.reason = reason;
+        if let Some(note) = note {
+            self.task.activity_seq = self.task.activity_seq.wrapping_add(1);
+            self.task.attention = Some(Attention {
+                kind: note.kind.into(),
+                message: attention_message(&note.message),
+                at_ms: note.at_ms,
+                seq: Some(self.task.activity_seq),
+                previous_idle: None,
+                request: note.request,
+            });
+        } else if changed {
+            // An old notice must not stay beside another state.
+            self.task.attention = None;
+        }
+        Ok(())
+    }
+
+    fn turn_note(&self, state: AgentState) -> rusqlite::Result<Option<Note>> {
+        let Some(over) = self.ended.as_ref().filter(|over| !over.quiet) else {
+            return Ok(None);
+        };
+        Ok(match &over.end {
+            TurnEnd::Completed | TurnEnd::Quiet if state == AgentState::Idle => {
+                let answer = chats::last_answer(self.tx, &self.chat.id, &over.turn)?;
+                let line = answer.as_deref().and_then(first_line);
+                let message = line.unwrap_or("다음 지시를 기다립니다");
+                Some(Note::new("idle", message, over.at_ms))
+            }
+            TurnEnd::Failed { reason, message } => {
+                let why = match reason {
+                    FailReason::ContextFull => "대화가 너무 길어졌습니다",
+                    FailReason::UsageLimit => "사용 한도에 도달했습니다",
+                    FailReason::SignIn => "로그인이 필요합니다",
+                    FailReason::Network => "네트워크에 연결하지 못했습니다",
+                    FailReason::Server => "서비스에 문제가 있습니다",
+                    FailReason::Other => message,
+                };
+                let message = format!("답변을 끝내지 못했습니다: {why}");
+                Some(Note::new("failed", message, over.at_ms))
+            }
+            TurnEnd::Completed | TurnEnd::Quiet | TurnEnd::Interrupted => None,
+        })
+    }
+}
+
+fn first_line(text: &str) -> Option<&str> {
+    text.lines().map(str::trim).find(|line| !line.is_empty())
+}
+
+/// What a request asks for, in one line.
+fn asks(request: &ChatRequest) -> String {
+    match &request.ask {
+        ChatAsk::Question { text, .. } => text.clone(),
+        ChatAsk::Permission {
+            action,
+            subject,
+            files,
+            ..
+        } => {
+            let subject = || first_line(subject).unwrap_or_default().to_owned();
+            let (what, target) = match action {
+                PermissionAction::Command => ("명령 실행을", subject()),
+                PermissionAction::Files => {
+                    let target = match files.as_slice() {
+                        [] => subject(),
+                        [file] => file.path.clone(),
+                        [first, rest @ ..] => format!("{} 외 {}개", first.path, rest.len()),
+                    };
+                    ("파일 변경을", target)
+                }
+                PermissionAction::Access => ("권한을", subject()),
+                PermissionAction::Tool => ("도구 사용을", subject()),
+            };
+            format!("{what} 승인해 주세요: {target}")
+        }
+    }
+}

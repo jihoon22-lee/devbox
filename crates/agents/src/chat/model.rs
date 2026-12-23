@@ -1,8 +1,8 @@
 //! The types of a conversation: what the app is sent and what is stored.
 
 use devbox_harness::{
-    adapter::{ChatContent, Conversation, TurnBy},
-    model::ChatItemBody,
+    adapter::{ChatContent, Conversation, OpenFailure, TokenCount, TurnBy},
+    model::{ChatItemBody, ChosenSettings, ReportedSettings},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -116,6 +116,44 @@ pub struct ChatRecord {
     /// The last write whose outcome, arrived or not, is applied too.
     pub written: u64,
     pub head: u64,
+    /// The chosen values, passed on at the next opening.
+    pub chosen: ChosenSettings,
+    /// The values this generation was opened with; they do not change during it.
+    pub opening: ChosenSettings,
+    pub reported: ReportedSettings,
+    pub tokens: Option<TokenCount>,
+    pub version: Option<String>,
+    pub failure: Option<ChatFailure>,
+    /// Preparation commands that have not finished successfully yet.
+    pub prepare: Vec<String>,
+    /// The real path this generation opened.
+    pub folder: String,
+    /// This generation's new UUID (`Open.fresh`).
+    pub fresh: String,
+    /// The tool's pid and the start time of `/proc/<pid>/stat`.
+    pub tool_process: Option<(i32, u64)>,
+    /// The host has said this generation's tool is running. Kept apart from `tool_process`,
+    /// which is `None` too when the start time could not be read.
+    pub started: bool,
+    /// An accepted instruction whose turn is not open yet. It counts as being sent.
+    pub awaiting_turn: Option<String>,
+}
+
+/// Why a conversation cannot go on as it is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ChatFailure {
+    Start {
+        text: String,
+    },
+    Prepare {
+        code: i32,
+    },
+    Open {
+        why: OpenFailure,
+    },
+    /// The tool ended while it was working.
+    Lost,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

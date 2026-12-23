@@ -20,6 +20,10 @@ pub struct Attention {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub previous_idle: Option<PreviousIdleAttention>,
+    /// The position of the conversation's request that this `input` notice asks for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub request: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -286,6 +290,9 @@ pub struct AgentsAttention {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub request: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

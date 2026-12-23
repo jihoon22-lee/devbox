@@ -1,0 +1,263 @@
+//! What an adapter's event does to the store.
+
+use super::{Applying, TurnOver, chats, item};
+use crate::chat::model::*;
+use crate::model::Tokens;
+use devbox_harness::{
+    adapter::{ChatContent, Conversation, Event, ItemUpdate, TurnBy, TurnEnd},
+    model::{ChatItemBody, ItemStatus, NoticeCode, NoticeLevel, ReportedSettings},
+};
+
+impl Applying<'_, '_> {
+    pub(super) fn event(&mut self, at_ms: i64, event: Event) -> rusqlite::Result<()> {
+        match event {
+            Event::Opened {
+                conversation,
+                version,
+                replaced,
+            } => self.opened(at_ms, conversation, version, replaced)?,
+            Event::OpenFailed(why) => {
+                if self.chat.record.failure.is_none() {
+                    self.fail(at_ms, ChatFailure::Open { why });
+                }
+            }
+            Event::Reported(said) => self.reported(said),
+            Event::Tokens(tokens) => {
+                self.chat.record.tokens = Some(tokens);
+                self.task.tokens = Some(Tokens {
+                    input: tokens.input,
+                    output: tokens.output,
+                    cache_read: tokens.cache_read,
+                    cache_write: tokens.cache_write,
+                });
+            }
+            Event::TurnStarted { turn, by, quiet } => self.turn_started(at_ms, turn, by, quiet)?,
+            Event::TurnEnded { turn, end } => self.turn_ended(at_ms, turn, end)?,
+            Event::Accepted { instruction } => self.accept(at_ms, &instruction, false)?,
+            Event::Finished { instruction } => self.accept(at_ms, &instruction, true)?,
+            Event::Refused {
+                instruction,
+                message,
+            } => {
+                let reason = Some(item::bounded(&message));
+                self.give_back(at_ms, &instruction, InstructionState::Refused, reason)?;
+            }
+            Event::Returned { instruction } => {
+                self.give_back(at_ms, &instruction, InstructionState::Queued, None)?;
+            }
+            Event::Item(update) => self.item(at_ms, update)?,
+            Event::Closed { key, status } => self.close(&key, status, false)?,
+            Event::RequestClosed { request } => {
+                self.close(&request, ItemStatus::Stopped, true)?;
+            }
+            // `Append` comes as `Change::Text`. The others are stored by later tasks.
+            Event::Append { .. }
+            | Event::Waiting { .. }
+            | Event::SettingRefused { .. }
+            | Event::AnswerFailed { .. }
+            | Event::InterruptFailed { .. }
+            | Event::CompactFailed { .. }
+            | Event::Chose { .. }
+            | Event::Context { .. }
+            | Event::Commands(_)
+            | Event::Work(_)
+            | Event::Features(_)
+            | Event::Models(_) => {}
+        }
+        Ok(())
+    }
+
+    fn opened(
+        &mut self,
+        at_ms: i64,
+        id: String,
+        version: Option<String>,
+        replaced: bool,
+    ) -> rusqlite::Result<()> {
+        let record = &mut self.chat.record;
+        if record.process != ChatProcess::Starting {
+            return Ok(());
+        }
+        let used = record
+            .conversation
+            .as_ref()
+            .is_some_and(|earlier| earlier.id == id && earlier.used);
+        record.conversation = Some(Conversation { id, used });
+        record.version = version.or(record.version.take());
+        record.process = ChatProcess::On;
+        if replaced {
+            let code = NoticeCode::NewConversation;
+            self.notice(at_ms, None, NoticeLevel::Info, code, "")?;
+        }
+        Ok(())
+    }
+
+    fn reported(&mut self, said: ReportedSettings) {
+        let reported = &mut self.chat.record.reported;
+        reported.model = said.model.or(reported.model.take());
+        reported.effort = said.effort.or(reported.effort.take());
+        reported.permission = said.permission.or(reported.permission.take());
+    }
+
+    fn turn_started(
+        &mut self,
+        at_ms: i64,
+        id: String,
+        by: TurnBy,
+        quiet: bool,
+    ) -> rusqlite::Result<()> {
+        if self.open_turn().as_ref() == Some(&id) {
+            return Ok(());
+        }
+        self.chat.record.turn = Some(OpenTurn {
+            id: id.clone(),
+            by,
+            quiet,
+            started_ms: at_ms,
+        });
+        self.task.attention = None;
+        self.ended = None;
+        match by {
+            TurnBy::User => {
+                if let Some(instruction) = self.chat.record.awaiting_turn.take() {
+                    item::set_turn(self.tx, self.chat, &item::user_key(&instruction), id)?;
+                }
+            }
+            TurnBy::Tool if !quiet => {
+                let code = NoticeCode::StartedByTool;
+                self.notice(at_ms, Some(id), NoticeLevel::Info, code, "")?;
+            }
+            TurnBy::Tool => {}
+        }
+        Ok(())
+    }
+
+    fn turn_ended(&mut self, at_ms: i64, id: String, end: TurnEnd) -> rusqlite::Result<()> {
+        let Some(open) = self.chat.record.turn.take_if(|open| open.id == id) else {
+            return Ok(());
+        };
+        for row in chats::open_requests(self.tx, &self.chat.id)? {
+            if row.stored.turn.as_ref() == Some(&id) {
+                item::close(self.tx, self.chat, row, ItemStatus::Stopped, false)?;
+            }
+        }
+        let turn = Some(id.clone());
+        match &end {
+            TurnEnd::Failed { message, .. } => {
+                let code = NoticeCode::TurnFailed;
+                self.notice(at_ms, turn, NoticeLevel::Error, code, message)?;
+            }
+            TurnEnd::Quiet => {
+                let code = NoticeCode::EndedQuietly;
+                self.notice(at_ms, turn, NoticeLevel::Info, code, "")?;
+            }
+            // A quiet turn is a compaction, whose own row already says so.
+            TurnEnd::Interrupted if !open.quiet => {
+                let code = NoticeCode::TurnStopped;
+                self.notice(at_ms, turn, NoticeLevel::Info, code, "")?;
+            }
+            TurnEnd::Interrupted => {}
+            TurnEnd::Completed => {
+                if let Some(version) = &self.chat.record.version {
+                    chats::tool_worked(self.tx, &self.chat.record.tool, version, at_ms)?;
+                }
+            }
+        }
+        item::unconfirm_sending(self.tx, self.chat, at_ms)?;
+        self.ended = Some(TurnOver {
+            turn: id,
+            end,
+            quiet: open.quiet,
+            at_ms,
+        });
+        Ok(())
+    }
+
+    /// The instruction is in the conversation. `finished`: it is done without a turn.
+    fn accept(&mut self, at_ms: i64, id: &str, finished: bool) -> rusqlite::Result<()> {
+        if finished {
+            self.chat
+                .record
+                .awaiting_turn
+                .take_if(|waiting| waiting == id);
+        }
+        let Some((before, stored)) = item::move_instruction(
+            self.tx,
+            self.chat,
+            id,
+            InstructionState::Accepted,
+            None,
+            at_ms,
+        )?
+        else {
+            return Ok(());
+        };
+        if let Some(conversation) = &mut self.chat.record.conversation {
+            conversation.used = true;
+        }
+        let turn = self.open_turn();
+        if !finished && before == InstructionState::Sending && turn.is_none() {
+            self.chat.record.awaiting_turn = Some(id.to_owned());
+        }
+        if let Some(stored) = stored {
+            let text = match stored.content {
+                ChatContent::Text { text } => text,
+                ChatContent::Command { name, args } => {
+                    format!("/{name} {args}").trim_end().to_owned()
+                }
+            };
+            let body = ChatItemBody::User {
+                text,
+                instruction: Some(id.to_owned()),
+            };
+            let key = item::user_key(id);
+            item::put(self.tx, self.chat, &key, false, at_ms, turn, body)?;
+        }
+        Ok(())
+    }
+
+    /// The instruction did not run.
+    fn give_back(
+        &mut self,
+        at_ms: i64,
+        id: &str,
+        state: InstructionState,
+        reason: Option<String>,
+    ) -> rusqlite::Result<()> {
+        self.chat
+            .record
+            .awaiting_turn
+            .take_if(|waiting| waiting == id);
+        item::move_instruction(self.tx, self.chat, id, state, reason, at_ms)?;
+        Ok(())
+    }
+
+    fn item(&mut self, at_ms: i64, update: ItemUpdate) -> rusqlite::Result<()> {
+        let earlier = chats::item(self.tx, &self.chat.id, &update.key)?;
+        let mut body = update.body;
+        body.bound();
+        let was_asking = earlier
+            .as_ref()
+            .is_some_and(|row| row.open && item::is_asking(&row.stored.item));
+        if update.open && item::is_asking(&body) && !was_asking {
+            self.asked.push((update.key.clone(), at_ms));
+        }
+        item::put(
+            self.tx,
+            self.chat,
+            &update.key,
+            update.open,
+            at_ms,
+            update.turn,
+            body,
+        )?;
+        Ok(())
+    }
+
+    fn close(&mut self, key: &str, status: ItemStatus, answered: bool) -> rusqlite::Result<()> {
+        if let Some(row) = chats::item(self.tx, &self.chat.id, key)?.filter(|row| row.open) {
+            item::close(self.tx, self.chat, row, status, answered)?;
+        }
+        Ok(())
+    }
+}

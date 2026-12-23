@@ -236,6 +236,7 @@ async fn a_new_attention_is_announced_after_the_commit() {
             at_ms: 1,
             seq: Some(1),
             previous_idle: None,
+            request: None,
         });
         Ok(())
     })

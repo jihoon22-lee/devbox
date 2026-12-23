@@ -184,6 +184,8 @@ pub enum NoticeCode {
     EndedQuietly,
     RequestLost,
     InterruptFailed,
+    /// The answer was stopped. The text is empty.
+    TurnStopped,
 }
 
 impl ChatItemBody {
