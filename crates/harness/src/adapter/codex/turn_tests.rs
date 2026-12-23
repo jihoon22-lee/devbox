@@ -2,6 +2,7 @@
 //! `items.rs`.
 
 mod items;
+mod steer;
 
 use super::open_tests::{Drive, open_of, user_layer};
 use super::replay::{Play, Replay, TRACES, replay};
@@ -266,11 +267,9 @@ fn a_question_of_the_default_model_is_part_of_its_answer() {
             }
         ]
     ));
-    assert!(
-        replay
-            .items()
-            .all(|body| !matches!(body, ChatItemBody::Request(_)))
-    );
+    // The command of this trace asks; the question of the answer is no request.
+    let asked = |body: &ChatItemBody| matches!(body, ChatItemBody::Request(r) if matches!(r.ask, ChatAsk::Question { .. }));
+    assert!(!replay.items().any(asked));
 }
 
 #[test]

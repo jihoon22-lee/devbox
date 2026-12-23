@@ -182,7 +182,11 @@ impl Contract {
                 }
             }
             Input::Do(Command::Answer { request, .. }) => {
-                self.answers.push(request.clone());
+                // Dropped: an answer to a closed request, and a second one while one waits.
+                let open = self.items.get(request).is_none_or(|item| item.open);
+                if open && !self.answers.contains(request) {
+                    self.answers.push(request.clone());
+                }
                 self.user_answered = true;
             }
             Input::Do(Command::Set { key, value }) => {

@@ -1,26 +1,23 @@
 //! Opening: the handshake, the rights the thread is asked for and whether it got them.
 
-use super::wire::{self, Approval, LayerConfig, ListedModel, Model};
+use super::config::{Access, projects, rights, settings};
+use super::wire::{self, ListedModel, Model};
 use super::{CODEX_MIN_VERSION, Pending, Phase, Session, codex_version, message};
 use crate::adapter::ItemUpdate;
-use crate::adapter::{Event, FolderSettings, Open, OpenFailure, Step, older};
-use crate::model::text::{clean, cut_end, short_id};
+use crate::adapter::{Event, OpenFailure, Step, older};
+use crate::model::text::{clean, cut_end};
 use crate::model::{
     ChatItemBody, ChatModel, NoticeCode, NoticeLevel, ReportedPermission, ReportedSettings,
 };
-use serde::de::IgnoredAny;
-use serde::{Deserialize, Serialize};
+use serde_json::json;
 use serde_json::value::RawValue;
-use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
 
 pub(super) struct Choice {
     pub value: &'static str,
     pub label: &'static str,
     pub note: &'static str,
-    approval: &'static str,
-    mode: &'static str,
+    pub approval: &'static str,
+    pub mode: &'static str,
 }
 
 /// Narrowest first.
@@ -55,204 +52,12 @@ const SANDBOXES: [(&str, &str); 3] = [
     ("danger-full-access", "dangerFullAccess"),
 ];
 
+pub(super) const UNREADABLE: &str = "Codex의 답을 읽지 못했습니다.";
 /// The largest conversation id an actor keeps.
 const MAX_CONVERSATION: usize = 1024;
 const MAX_MODELS: usize = 500;
 /// Of one model.
 const MAX_EFFORTS: usize = 32;
-
-/// The writable folders and network of the user's `sandbox_workspace_write`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub(super) struct Workspace {
-    writable_roots: Vec<String>,
-    network_access: bool,
-    exclude_tmpdir_env_var: bool,
-    exclude_slash_tmp: bool,
-}
-
-/// What `config/read` says that counts.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub(super) struct Settings {
-    // From the user's own layers: a folder never widens the rights.
-    approval: Option<Approval>,
-    reviewer: Option<String>,
-    sandbox: Option<String>,
-    profile: Option<String>,
-    workspace: Workspace,
-    // From the user's layers and those of trusted folders.
-    model: Option<String>,
-    effort: Option<String>,
-    /// A trusted folder defines permission profiles.
-    folder_profiles: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", content = "value", rename_all = "camelCase")]
-pub(super) enum Access {
-    Mode(String),
-    Profile(String),
-}
-
-/// Matches no reply.
-impl Default for Access {
-    fn default() -> Self {
-        Self::Mode(String::new())
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub(super) struct Rights {
-    approval: Approval,
-    reviewer: String,
-    access: Access,
-}
-
-/// The folders that are sent as trusted: those with a file the user was shown.
-fn trusted(open: &Open) -> BTreeSet<&Path> {
-    if open.trust != FolderSettings::Use {
-        return BTreeSet::new();
-    }
-    open.folder
-        .ancestors()
-        .filter(|folder| {
-            let codex = folder.join(".codex");
-            open.shown.iter().any(|file| file.starts_with(&codex))
-        })
-        .collect()
-}
-
-/// A level for every folder above, so that a trust the user gave earlier higher up never counts.
-/// `None` when the folder cannot be written down.
-fn projects(open: &Open) -> Option<Map<String, Value>> {
-    let trusted = trusted(open);
-    open.folder
-        .ancestors()
-        .map(|folder| {
-            let level = if trusted.contains(folder) {
-                "trusted"
-            } else {
-                "untrusted"
-            };
-            Some((folder.to_str()?.to_owned(), json!({"trust_level": level})))
-        })
-        .collect()
-}
-
-fn settings(layers: &[wire::Layer], open: &Open) -> Result<Settings, OpenFailure> {
-    let unreadable = || OpenFailure::Tool {
-        message: "Codex의 설정 답을 읽지 못했습니다.".into(),
-    };
-    let trusted = trusted(open);
-    let mut out = Settings::default();
-    let mut workspace: [Option<bool>; 3] = [None; 3];
-    let mut roots = None;
-    let mut unshown = Vec::new();
-    for layer in layers {
-        let project = layer.name.kind == "project";
-        let codex = layer.name.dot_codex_folder.as_deref().map(Path::new);
-        let folder = codex.and_then(Path::parent);
-        // What a folder that is not trusted says is not even read.
-        if project && !folder.is_some_and(|folder| trusted.contains(folder)) {
-            continue;
-        }
-        let config: LayerConfig = wire::read(&layer.config).ok_or_else(unreadable)?;
-        if let (true, Some(codex)) = (project, codex) {
-            // A layer exists, empty, for a folder that only has skills.
-            let keys: BTreeMap<String, IgnoredAny> =
-                wire::read(&layer.config).ok_or_else(unreadable)?;
-            let file: PathBuf = codex.join("config.toml");
-            let hooks_only = keys.len() == 1 && keys.contains_key("hooks");
-            if !keys.is_empty()
-                && !open.shown.contains(&file)
-                && !(hooks_only && hooks_shown(layers, open))
-            {
-                unshown.push(file);
-            }
-            out.folder_profiles |= config.permissions.is_some_and(|map| !map.is_empty());
-        } else {
-            out.approval = out.approval.or(config.approval_policy);
-            out.reviewer = out.reviewer.or(config.approvals_reviewer);
-            out.sandbox = out.sandbox.or(config.sandbox_mode);
-            out.profile = out.profile.or(config.default_permissions);
-            let write = config.sandbox_workspace_write.unwrap_or_default();
-            roots = roots.or(write.writable_roots);
-            workspace = [
-                workspace[0].or(write.network_access),
-                workspace[1].or(write.exclude_tmpdir_env_var),
-                workspace[2].or(write.exclude_slash_tmp),
-            ];
-        }
-        out.model = out.model.or(config.model);
-        out.effort = out.effort.or(config.model_reasoning_effort);
-    }
-    if !unshown.is_empty() {
-        return Err(OpenFailure::FolderFiles { files: unshown });
-    }
-    let [network_access, exclude_tmpdir_env_var, exclude_slash_tmp] =
-        workspace.map(|switch| switch.unwrap_or(false));
-    out.workspace = Workspace {
-        writable_roots: roots.unwrap_or_default(),
-        network_access,
-        exclude_tmpdir_env_var,
-        exclude_slash_tmp,
-    };
-    Ok(out)
-}
-
-/// Whether the user was shown a `config.toml` that is no layer of its own. A linked worktree's
-/// layer takes the hooks of the main checkout's file, and `Open` does not say where that
-/// checkout is, so any such file counts.
-fn hooks_shown(layers: &[wire::Layer], open: &Open) -> bool {
-    open.shown.iter().any(|file| {
-        let codex = file.parent();
-        file.ends_with(".codex/config.toml")
-            && !layers.iter().any(|layer| {
-                let folder = layer.name.dot_codex_folder.as_deref().map(Path::new);
-                folder == codex
-            })
-    })
-}
-
-/// The rights to ask for: the choice made here, else the user's own, else the narrow defaults.
-/// `None` for a choice this version does not know.
-fn rights(open: &Open, user: &Settings) -> Option<Rights> {
-    let reviewer = user.reviewer.clone().unwrap_or_else(|| "user".into());
-    let (approval, access) = match &open.settings.permission {
-        Some(value) => {
-            let choice = CHOICES.iter().find(|choice| choice.value == value)?;
-            (
-                Approval::Name(choice.approval.into()),
-                Access::Mode(choice.mode.into()),
-            )
-        }
-        None => {
-            // What Codex itself picks for a folder it does not trust.
-            let fallback = if open.trust == FolderSettings::Without {
-                "untrusted"
-            } else {
-                "on-request"
-            };
-            let approval = user.approval.clone();
-            let access = match (&user.profile, &user.sandbox) {
-                (Some(profile), _) => Access::Profile(profile.clone()),
-                (None, Some(mode)) => Access::Mode(mode.clone()),
-                (None, None) => Access::Mode("workspace-write".into()),
-            };
-            (
-                approval.unwrap_or_else(|| Approval::Name(fallback.into())),
-                access,
-            )
-        }
-    };
-    Some(Rights {
-        approval,
-        reviewer,
-        access,
-    })
-}
 
 /// Whether a value can be sent back to Codex as it was listed.
 fn choosable(value: &str) -> bool {
@@ -307,7 +112,7 @@ impl Session {
         if self.0.phase != Phase::Opening {
             return;
         }
-        let failed = match pending {
+        let read = match pending {
             Pending::Initialize => self.initialized(step, result),
             Pending::Account => wire::read::<wire::Account>(result).map(|reply| {
                 if reply.account.is_none() && reply.requires_openai_auth {
@@ -319,7 +124,11 @@ impl Session {
             }),
             Pending::Models => wire::read::<wire::Models>(result).and_then(|reply| {
                 let data = reply.data.iter();
-                let models = data.map(|entry| wire::read(entry)).collect::<Option<_>>()?;
+                let mut models = data
+                    .map(|entry| wire::read(entry))
+                    .collect::<Option<Vec<Model>>>()?;
+                // Read as "" it would be sent as a model of that name.
+                models.retain(|model| !model.model.is_empty());
                 step.events.push(Event::Models(offered(&reply.data)));
                 self.0.models = Some(models);
                 self.start_thread(step);
@@ -339,8 +148,8 @@ impl Session {
             }),
             Pending::Skills | Pending::Turn { .. } | Pending::Steer { .. } => Some(()),
         };
-        if failed.is_none() {
-            let message = "Codex의 답을 읽지 못했습니다.".into();
+        if read.is_none() {
+            let message = UNREADABLE.into();
             self.fail(step, OpenFailure::Tool { message });
         }
     }
@@ -351,7 +160,7 @@ impl Session {
         if let Some(version) = &self.0.version
             && older(version, CODEX_MIN_VERSION) == Some(true)
         {
-            let version = version.clone();
+            let version = message(version);
             self.fail(step, OpenFailure::TooOld { version });
             return Some(());
         }
@@ -500,7 +309,7 @@ impl Session {
             .or_else(|| default_effort(self.0.models.as_deref().unwrap_or_default(), &reply.model));
         step.events.push(Event::Opened {
             conversation: reply.thread.id.clone(),
-            version: self.0.version.as_deref().map(short_id),
+            version: self.0.version.as_deref().map(message),
             replaced: false,
         });
         step.events.push(Event::Reported(ReportedSettings {

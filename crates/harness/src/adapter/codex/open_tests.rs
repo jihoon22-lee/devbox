@@ -1,6 +1,7 @@
 //! Opening: the lines sent and what makes it fail. The rights are in `rights.rs`.
 
 mod models;
+mod replies;
 mod rights;
 mod saved;
 
@@ -423,7 +424,17 @@ fn a_request_of_the_server_is_answered_with_an_error() {
     let mut drive = Drive::opened(open_of("/w"));
     for id in [json!(0), json!("a")] {
         let step = drive.line(&json!({"id": id, "method": "item/tool/call", "params": {}}));
-        assert!(step.events.is_empty());
+        let [Event::Item(notice)] = &step.events[..] else {
+            panic!("{:?}", step.events);
+        };
+        assert_eq!(
+            notice.body,
+            ChatItemBody::Notice {
+                level: NoticeLevel::Warning,
+                code: NoticeCode::UnknownRequest,
+                text: "item/tool/call".into(),
+            }
+        );
         assert_eq!(step.writes.len(), 1);
         let sent = drive.sent.last().expect("a reply");
         assert_eq!(sent["id"], id);

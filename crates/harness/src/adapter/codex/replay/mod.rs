@@ -2,11 +2,16 @@
 //! the recorded schema. Line numbers are those of the file, from 1; line 0 stands for the replies
 //! made up for requests the trace does not have.
 
+mod answers;
+mod schema;
+
+pub(super) use schema::written;
+
 use super::Codex;
 use crate::adapter::tests::Contract;
 use crate::adapter::*;
-use crate::model::{ChatItemBody, ChosenSettings, ReportedSettings};
-use serde_json::{Map, Value, json};
+use crate::model::{ChatItemBody, ChatRequest, ChosenSettings, ReportedSettings};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -41,111 +46,11 @@ const CUT: [&str; 2] = [
     "06-danger-full-access-command-1-before-crash",
 ];
 
-fn fixture(name: &str) -> String {
+pub(super) fn fixture(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("fixtures/codex/0.180.0")
         .join(name);
     std::fs::read_to_string(path).expect("a fixture")
-}
-
-/// The lines the adapter wrote, each checked against the schema.
-pub(super) fn written(step: &Step) -> Vec<Value> {
-    step.writes
-        .iter()
-        .map(|write| {
-            let line = write.bytes.strip_suffix(b"\n").expect("a line feed");
-            assert!(!line.contains(&b'\n'), "one line");
-            let line: Value = serde_json::from_slice(line).expect("JSON");
-            assert!(line.get("jsonrpc").is_none());
-            check_schema(&line);
-            line
-        })
-        .collect()
-}
-
-fn check_schema(line: &Value) {
-    // A reply to a request of the server has no definition of its own.
-    let Some(method) = line["method"].as_str() else {
-        return;
-    };
-    let definition = match method {
-        "initialized" => {
-            assert!(line.get("params").is_none());
-            return;
-        }
-        "initialize" => "InitializeParams",
-        "account/read" => "GetAccountParams",
-        "model/list" => "ModelListParams",
-        "config/read" => "ConfigReadParams",
-        "skills/list" => "SkillsListParams",
-        "thread/start" => "ThreadStartParams",
-        "thread/resume" => "ThreadResumeParams",
-        "turn/start" => "TurnStartParams",
-        "turn/steer" => "TurnSteerParams",
-        _ => panic!("no definition named for {method}"),
-    };
-    let schema: Value = serde_json::from_str(&fixture("schema.json")).expect("the schema");
-    let definitions = &schema["definitions"];
-    let mut params = line["params"].as_object().expect("params").clone();
-    // What is inside `config` is Codex's own settings.
-    if params.contains_key("config") {
-        let known = &definitions[definition]["properties"]["config"];
-        assert!(!known.is_null(), "{method} has no config");
-        params.remove("config");
-    }
-    let params = Value::Object(params);
-    assert!(
-        fits(definitions, &definitions[definition], &params, &Map::new()),
-        "{method} writes a field the schema lacks: {params}"
-    );
-}
-
-/// Whether every field of `value` is one `node` defines.
-fn fits(all: &Value, node: &Value, value: &Value, inherited: &Map<String, Value>) -> bool {
-    if let Some(name) = node["$ref"].as_str() {
-        let name = name.rsplit('/').next().expect("a name");
-        return fits(all, &all[name], value, inherited);
-    }
-    let mut known = inherited.clone();
-    if let Some(properties) = node["properties"].as_object() {
-        known.extend(properties.clone());
-    }
-    for group in ["anyOf", "oneOf", "allOf"] {
-        if let Some(branches) = node[group].as_array() {
-            return branches
-                .iter()
-                .any(|branch| fits(all, branch, value, &known));
-        }
-    }
-    let typed = |name: &str| match &node["type"] {
-        Value::String(one) => one == name,
-        Value::Array(many) => many.iter().any(|one| one == name),
-        _ => true,
-    };
-    if let Some(options) = node["enum"].as_array() {
-        return options.contains(value);
-    }
-    match value {
-        Value::Object(fields) => {
-            typed("object")
-                && (known.is_empty()
-                    || fields.iter().all(|(name, value)| {
-                        known
-                            .get(name)
-                            .is_some_and(|node| fits(all, node, value, &Map::new()))
-                    }))
-        }
-        Value::Array(items) => {
-            typed("array")
-                && items
-                    .iter()
-                    .all(|item| fits(all, &node["items"], item, &Map::new()))
-        }
-        Value::String(_) => typed("string"),
-        Value::Bool(_) => typed("boolean"),
-        Value::Number(_) => typed("integer") || typed("number"),
-        Value::Null => typed("null"),
-    }
 }
 
 #[derive(Default)]
@@ -194,6 +99,8 @@ struct Run {
     opening: usize,
     opening_reply: Value,
     at: usize,
+    /// The cards of Codex's requests, by the id of the request.
+    cards: BTreeMap<String, ChatRequest>,
     /// Requests of the adapter the trace has yet to reply to.
     unmatched: BTreeMap<String, VecDeque<u64>>,
 }
@@ -391,6 +298,7 @@ pub(super) fn replay(name: &str, play: &Play<'_>) -> Replay {
         opening: opening.unwrap_or(usize::MAX),
         opening_reply,
         at: 0,
+        cards: BTreeMap::new(),
         unmatched: BTreeMap::new(),
     };
     run.step(Input::Started, 0);
@@ -409,6 +317,17 @@ pub(super) fn replay(name: &str, play: &Play<'_>) -> Replay {
         }
         let method = msg["method"].as_str().map(str::to_owned);
         if line["dir"] == "out" {
+            if method.is_none()
+                && let Some(card) = run.cards.get(&msg["id"].to_string())
+                && let Some(answer) = answers::of(card, &msg["result"])
+            {
+                let command = Command::Answer {
+                    request: card.id.clone(),
+                    answer,
+                };
+                run.step(Input::Do(command), at);
+                continue;
+            }
             let (Some(method), false) = (method, msg["id"].is_null()) else {
                 continue;
             };
@@ -489,6 +408,19 @@ pub(super) fn replay(name: &str, play: &Play<'_>) -> Replay {
             run.step(out(noise), at);
         }
         run.step(out(msg.to_string().as_bytes()), at);
+        if line["msg"]["method"].is_string() && !line["msg"]["id"].is_null() {
+            let id = line["msg"]["id"].to_string();
+            let asked = run.replay.at(at).iter().find_map(|event| match event {
+                Event::Item(update) => match &update.body {
+                    ChatItemBody::Request(card) => Some(card.clone()),
+                    _ => None,
+                },
+                _ => None,
+            });
+            if let Some(card) = asked {
+                run.cards.insert(id, card);
+            }
+        }
     }
     // These stop with a turn open: the tool was killed, or the recording ends there.
     if CUT.contains(&name) {

@@ -139,6 +139,23 @@ fn a_kept_contract_passes() {
 }
 
 #[test]
+fn an_answer_to_a_closed_request_or_a_second_one_owes_nothing() {
+    let closed = || {
+        line(vec![Event::RequestClosed {
+            request: "r".into(),
+        }])
+    };
+    let asked = || line(vec![request()]);
+    let answer = || (answer_request(), Step::default());
+    for steps in [
+        vec![asked(), closed(), answer()],
+        vec![asked(), answer(), answer(), closed()],
+    ] {
+        assert_eq!(check_contract(&after_open(steps)), Ok(()));
+    }
+}
+
+#[test]
 fn an_instruction_given_during_a_turn_is_not_counted() {
     let turn = |turn: &str| Event::TurnStarted {
         turn: turn.into(),

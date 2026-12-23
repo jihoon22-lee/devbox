@@ -116,9 +116,11 @@ impl Session {
         let Some(thread) = self.takes(step, &id) else {
             return;
         };
+        let long = self.0.long_turn.as_deref();
+        let long = long.filter(|long| short_id(long) == turn);
         let params = json!({
             "threadId": thread,
-            "expectedTurnId": turn,
+            "expectedTurnId": long.unwrap_or(turn),
             "clientUserMessageId": id,
             "input": self.input(content),
         });
@@ -135,6 +137,11 @@ impl Session {
             Some(asked) if warning && self.0.phase == Phase::Opening => Some(&asked.id),
             _ => self.0.thread.as_ref(),
         };
+        // Also for a request of a subagent's thread, which was shown like any other.
+        if method == "serverRequest/resolved" {
+            self.resolved(step, params);
+            return;
+        }
         if scope.is_some() && scope.as_ref() != ours {
             return;
         }
@@ -153,6 +160,7 @@ impl Session {
             | "item/plan/delta"
             | "item/commandExecution/outputDelta"
             | "item/reasoning/summaryTextDelta" => self.delta(step, params),
+            "item/fileChange/patchUpdated" => self.patch_updated(step, params),
             _ => {}
         }
     }
@@ -175,6 +183,8 @@ impl Session {
             TurnBy::User
         };
         self.0.awaiting.clear();
+        let long = turn != notice.turn.id && notice.turn.id.len() <= MAX_MESSAGE;
+        self.0.long_turn = long.then(|| notice.turn.id.clone());
         self.0.turn = Some(turn.clone());
         step.events.push(Event::TurnStarted {
             turn,

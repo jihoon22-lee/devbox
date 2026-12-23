@@ -383,3 +383,73 @@ fn a_worktree_with_the_main_checkouts_hooks_opens() {
     ]);
     asks(&Drive::configured(open, layers));
 }
+
+fn layer(kind: &str, config: Value) -> Value {
+    json!({"name": {"type": kind}, "config": config})
+}
+
+fn unreadable() -> OpenFailure {
+    OpenFailure::Tool {
+        message: "Codex의 답을 읽지 못했습니다.".into(),
+    }
+}
+
+#[test]
+fn a_project_layer_without_its_folder_fails_the_opening() {
+    let drive = Drive::configured(open_of("/w"), json!([layer("project", json!({}))]));
+    assert_eq!(drive.failure(), Some(&unreadable()));
+}
+
+#[test]
+fn an_unknown_layer_that_sets_rights_fails_the_opening() {
+    let keys = [
+        "approval_policy",
+        "approvals_reviewer",
+        "sandbox_mode",
+        "default_permissions",
+        "sandbox_workspace_write",
+    ];
+    for key in keys {
+        let value = if key == "sandbox_workspace_write" {
+            json!({"network_access": true})
+        } else {
+            json!("never")
+        };
+        let layers = json!([layer("later", json!({ key: value }))]);
+        let drive = Drive::configured(open_of("/w"), layers);
+        assert_eq!(drive.failure(), Some(&unreadable()), "{key}");
+    }
+    let known = [
+        "packagedDefaults",
+        "mdm",
+        "system",
+        "enterpriseManaged",
+        "user",
+        "sessionFlags",
+        "legacyManagedConfigTomlFromFile",
+        "legacyManagedConfigTomlFromMdm",
+    ];
+    for kind in known {
+        let layers = json!([layer(kind, json!({"sandbox_mode": "read-only"}))]);
+        let drive = Drive::configured(open_of("/w"), layers);
+        assert_eq!(
+            drive.thread_request()["params"]["sandbox"],
+            "read-only",
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_layer_with_only_a_model_opens_with_that_model() {
+    let mut open = open_of("/w");
+    open.conversation = Some(Conversation {
+        id: "t-9".into(),
+        used: true,
+    });
+    let layers = json!([layer("later", json!({"model": "gpt-a"}))]);
+    let mut drive = Drive::configured(open, layers);
+    assert_eq!(drive.thread_request()["params"]["model"], "gpt-a");
+    drive.answer(|_| {});
+    assert_eq!(drive.failure(), None);
+}

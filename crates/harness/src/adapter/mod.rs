@@ -239,9 +239,9 @@ pub trait Adapter: Send {
     /// load.
     fn wake(&self) -> Option<Duration>;
     /// Everything a later step needs: after `load(save())` the same input gives the same answer.
-    /// Never the user's text, the values of an answer or text that is still streaming. For a tool
-    /// that does not repeat them when it says a tool call ended, also the call's command, folder,
-    /// tool name and input until then, shortened to the limits of an item.
+    /// Never the user's text, the values of an answer or text that is still streaming. A tool may
+    /// not repeat a call's command, folder, tool name and input when it says the call ended: then
+    /// keep these four until then, shortened to the limits of an item.
     fn save(&self) -> Saved;
 }
 
@@ -285,11 +285,11 @@ pub struct Step {
     pub events: Vec<Event>,
     pub writes: Vec<Write>,
     /// May be asked for without `Close` too, when the process behind the tool died or only ending
-    /// it stops it. The same step then closes every open turn, request and item, and says
-    /// `Returned` for an instruction the tool only had in its queue: whatever is left open the
-    /// daemon takes for a sudden end, marks the task failed and alerts the user. Only `Close` is
-    /// followed by a stop of the scope after 10 seconds, so ask for `StopScope` on `Wake` if the
-    /// tool does not end.
+    /// it stops it. The same step then closes every open turn, request and item, and settles
+    /// every instruction it can (`Returned` for one the tool only had in its queue): a turn or an
+    /// instruction left open the daemon takes for a sudden end, marks the task failed and alerts
+    /// the user. Only `Close` is followed by a stop of the scope after 10 seconds, so ask for
+    /// `StopScope` on `Wake` if the tool does not end.
     pub process: Option<ProcessStep>,
 }
 

@@ -1,5 +1,6 @@
 //! Codex's items as the common items, and the text that arrives in pieces.
 
+use super::requests::shown_changes;
 use super::wire::{self, ToolCall};
 use super::{OpenItem, Session};
 use crate::adapter::{Event, ItemUpdate, Step};
@@ -8,6 +9,7 @@ use crate::model::{
     ChatField, ChatFile, ChatFileChange, ChatItemBody, ChatOutput, FieldKind, FieldOption,
     ItemStatus,
 };
+use serde_json::Value;
 use serde_json::value::RawValue;
 
 fn status(said: Option<&str>, completed: bool) -> ItemStatus {
@@ -61,7 +63,7 @@ fn fields(questions: Vec<wire::Question>) -> Vec<ChatField> {
 }
 
 /// The diff of an added or removed file, from its content.
-fn whole(content: &str, sign: char) -> String {
+pub(super) fn whole(content: &str, sign: char) -> String {
     let lines = content.lines().count();
     if lines == 0 {
         return String::new();
@@ -214,7 +216,12 @@ impl Session {
         if completed {
             self.0.items.remove(&key);
         } else {
+            let changes = (head.kind == "fileChange").then(|| {
+                let item = wire::read::<Value>(&notice.item).unwrap_or_default();
+                shown_changes(&item["changes"])
+            });
             let item = OpenItem {
+                changes,
                 turn: turn.clone(),
                 command: head.kind == "commandExecution",
                 cleaner,
@@ -223,11 +230,14 @@ impl Session {
             self.0.items.insert(key.clone(), item);
         }
         step.events.push(Event::Item(ItemUpdate {
-            key,
+            key: key.clone(),
             turn: Some(turn),
             open: !completed,
             body,
         }));
+        if !completed && head.kind == "fileChange" {
+            self.ask_again(step, &key);
+        }
     }
 
     /// One with a client id is ours: the first one says that it arrived, any other says nothing.
@@ -272,6 +282,42 @@ impl Session {
         if !text.is_empty() {
             step.events.push(Event::Append { key, text });
         }
+    }
+
+    /// The new changes of a file item that waits.
+    pub(super) fn patch_updated(&mut self, step: &mut Step, params: &RawValue) {
+        let Some(update) = wire::read::<Value>(params) else {
+            return;
+        };
+        let (Some(turn), Some(item)) = (update["turnId"].as_str(), update["itemId"].as_str())
+        else {
+            return;
+        };
+        let turn = short_id(turn);
+        let key = format!("{turn}/{}", short_id(item));
+        let Some(open) = self
+            .0
+            .items
+            .get_mut(&key)
+            .filter(|item| item.changes.is_some())
+        else {
+            return;
+        };
+        // What cannot be read makes the request incomplete, not absent.
+        open.changes = Some(shown_changes(&update["changes"]));
+        if let Some(change) = wire::read::<wire::FileChange>(params) {
+            step.events.push(Event::Item(ItemUpdate {
+                key: key.clone(),
+                turn: Some(turn),
+                open: true,
+                body: ChatItemBody::Files {
+                    files: change.changes.into_iter().map(file).collect(),
+                    more: 0,
+                    status: ItemStatus::Running,
+                },
+            }));
+        }
+        self.ask_again(step, &key);
     }
 
     /// The plan of a turn as one item, a line per step.

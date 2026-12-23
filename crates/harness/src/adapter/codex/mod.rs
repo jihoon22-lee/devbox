@@ -1,7 +1,9 @@
 //! `codex app-server`: JSON lines over pipes, one thread per conversation.
 
+mod config;
 mod items;
 mod open;
+mod requests;
 mod trust;
 mod turn;
 mod wire;
@@ -10,6 +12,8 @@ mod wire;
 mod open_tests;
 #[cfg(test)]
 mod replay;
+#[cfg(test)]
+mod requests_tests;
 #[cfg(test)]
 mod trust_tests;
 #[cfg(test)]
@@ -22,7 +26,7 @@ use super::{
 use crate::model::text::{Cleaner, clean, cut_end};
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
@@ -171,6 +175,8 @@ struct OpenItem {
     cleaner: Cleaner,
     /// The part of the reasoning summary that was last added to.
     summary: Option<u64>,
+    /// What a file item changes, as a request about it shows it.
+    changes: Option<requests::Changes>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,10 +204,10 @@ struct State {
     #[serde(default)]
     models: Option<Vec<wire::Model>>,
     #[serde(default)]
-    config: Option<open::Settings>,
+    config: Option<config::Settings>,
     /// The rights the thread was asked for.
     #[serde(default)]
-    rights: Option<open::Rights>,
+    rights: Option<config::Rights>,
     #[serde(default)]
     thread: Option<String>,
     /// What holds for the next turn.
@@ -211,6 +217,9 @@ struct State {
     effort: Option<String>,
     #[serde(default)]
     turn: Option<String>,
+    /// The turn id as Codex wrote it, when `turn` is a short form of it.
+    #[serde(default)]
+    long_turn: Option<String>,
     #[serde(default)]
     ended: Option<String>,
     /// Instructions written as a turn whose turn has not started.
@@ -222,6 +231,8 @@ struct State {
     unechoed: BTreeSet<String>,
     #[serde(default)]
     items: BTreeMap<String, OpenItem>,
+    #[serde(default)]
+    requests: BTreeMap<String, requests::Asked>,
     /// Hashes of the warnings already shown.
     #[serde(default)]
     warned: BTreeSet<String>,
@@ -249,10 +260,12 @@ impl State {
             model: None,
             effort: None,
             turn: None,
+            long_turn: None,
             ended: None,
             awaiting: BTreeSet::new(),
             unechoed: BTreeSet::new(),
             items: BTreeMap::new(),
+            requests: BTreeMap::new(),
             warned: BTreeSet::new(),
             skills: BTreeMap::new(),
         }
@@ -301,10 +314,8 @@ impl Session {
             return;
         };
         match (line.method, line.id) {
-            // No request of the server is answered yet. Its ids are its own and may equal ours.
-            (Some(_), Some(id)) => {
-                let error = json!({"code": -32601, "message": "Not supported"});
-                self.tell(step, json!({"id": id, "error": error}).to_string());
+            (Some(method), Some(id)) => {
+                self.server_request(step, &id, &method, line.params.as_deref());
             }
             (Some(method), None) => {
                 if let Some(params) = line.params {
@@ -317,7 +328,13 @@ impl Session {
                     let reply = match (line.error, line.result) {
                         (Some(error), _) => Err(error.message),
                         (None, Some(result)) => Ok(result),
-                        (None, None) => return,
+                        // A turn or steer is settled by its `userMessage` instead.
+                        (None, None)
+                            if matches!(pending, Pending::Turn { .. } | Pending::Steer { .. }) =>
+                        {
+                            return;
+                        }
+                        (None, None) => Err(open::UNREADABLE.to_owned()),
                     };
                     self.reply(step, pending, reply);
                 }
@@ -392,9 +409,9 @@ impl Session {
                 settings,
             } => self.instruct(step, id, &content, &settings),
             Command::Steer { id, turn, content } => self.steer(step, id, &turn, &content),
-            // Task 5.6.
-            Command::Answer { .. }
-            | Command::Interrupt { .. }
+            Command::Answer { request, answer } => self.answer(step, request, &answer),
+            // Task 5.6, second part.
+            Command::Interrupt { .. }
             | Command::Set { .. }
             | Command::Compact
             | Command::EndWork { .. } => {}
@@ -413,6 +430,11 @@ impl Session {
         let before = step.events.len();
         self.0.writes.not_written(id, step);
         for event in &step.events[before..] {
+            if let Event::AnswerFailed { request } = event
+                && let Some(asked) = self.0.requests.get_mut(request)
+            {
+                asked.answered = false;
+            }
             if let Event::Returned { instruction } = event {
                 self.0.awaiting.remove(instruction);
                 self.0.unechoed.remove(instruction);
@@ -429,7 +451,18 @@ impl Adapter for Session {
     fn step(&mut self, input: Input<'_>) -> Step {
         let mut step = Step::default();
         match input {
-            Input::Started => self.initialize(&mut step),
+            Input::Started => {
+                // Such a path does not serialize, and an empty state would be saved.
+                let paths = std::iter::once(&self.0.open.folder).chain(&self.0.open.shown);
+                if paths.into_iter().all(|path| path.to_str().is_some()) {
+                    self.initialize(&mut step);
+                } else {
+                    self.0.open.folder = PathBuf::new();
+                    self.0.open.shown = Vec::new();
+                    let message = "폴더 경로를 읽을 수 없습니다.".into();
+                    self.fail(&mut step, OpenFailure::Tool { message });
+                }
+            }
             Input::Line {
                 stream: Stream::Out,
                 bytes,
@@ -466,7 +499,8 @@ impl Adapter for Session {
     }
 
     fn save(&self) -> Saved {
-        // Strings, numbers and maps with string or number keys always serialize.
+        // Strings, numbers and maps with string or number keys always serialize, and a path that
+        // is not UTF-8 is refused at `Started`.
         let state = serde_json::to_string(&self.0).unwrap_or_default();
         Saved {
             version: VERSION,

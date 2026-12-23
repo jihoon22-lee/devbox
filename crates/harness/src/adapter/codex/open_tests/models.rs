@@ -139,3 +139,26 @@ fn the_choices_are_no_more_than_the_app_can_hold() {
     assert_eq!(models[0].efforts.len(), 32);
     assert_eq!(models[0].efforts[31], "e31");
 }
+
+#[test]
+fn a_model_without_a_name_is_never_sent() {
+    let mut open = open_of("/w");
+    open.conversation = Some(Conversation {
+        id: "t-9".into(),
+        used: true,
+    });
+    let mut drive = Drive::new(open);
+    drive.reply("initialize", json!({"userAgent": "devbox/0.180.0 (x)"}));
+    drive.reply("account/read", json!({"requiresOpenaiAuth": false}));
+    drive.reply(
+        "model/list",
+        json!({"data": [{"isDefault": true}, {"model": ""}, {"model": "gpt-a"}]}),
+    );
+    drive.reply("config/read", json!({"layers": []}));
+    let params = &drive.thread_request()["params"];
+    assert!(params.get("model").is_none(), "{params}");
+    let state: Value = serde_json::from_str(&drive.adapter.save().state).expect("JSON");
+    let kept = state["models"].as_array().expect("models");
+    let names: Vec<&Value> = kept.iter().map(|model| &model["model"]).collect();
+    assert_eq!(names, ["gpt-a"]);
+}

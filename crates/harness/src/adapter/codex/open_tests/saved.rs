@@ -84,3 +84,26 @@ fn a_protocol_write_without_its_line_still_loads() {
     });
     assert!(loaded.is_some());
 }
+
+/// A path that is not UTF-8 cannot be written down, so an empty state would be saved.
+#[cfg(unix)]
+#[test]
+fn a_path_that_cannot_be_saved_is_refused_when_opening() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let bad = std::path::PathBuf::from(OsStr::from_bytes(b"/w/\xff"));
+    let mut folder = open_of("/w");
+    folder.folder = bad.clone();
+    let mut shown = open_of("/w");
+    shown.shown = vec![bad];
+    for open in [folder, shown] {
+        let drive = Drive::new(open);
+        assert!(
+            matches!(drive.failure(), Some(OpenFailure::Tool { .. })),
+            "{:?}",
+            drive.events
+        );
+        assert!(drive.sent.is_empty());
+        assert!(Codex.load(&drive.adapter.save()).is_some());
+    }
+}
