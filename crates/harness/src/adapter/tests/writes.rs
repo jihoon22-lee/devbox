@@ -105,3 +105,19 @@ fn a_protocol_line_is_written_again_only_once() {
     writes.not_written(id + 1, &mut step);
     assert_eq!(step, Step::default());
 }
+
+#[test]
+fn an_answer_to_a_closed_request_is_no_longer_owed() {
+    let mut writes = Writes::default();
+    let (_, gone) = push(&mut writes, WriteKind::Answer("r".into()));
+    let (_, other) = push(&mut writes, WriteKind::Answer("s".into()));
+    writes.closed("r");
+    let mut step = Step::default();
+    writes.not_written(gone, &mut step);
+    assert_eq!(step, Step::default());
+    writes.not_written(other, &mut step);
+    let failed = Event::AnswerFailed {
+        request: "s".into(),
+    };
+    assert_eq!(step.events, [failed]);
+}

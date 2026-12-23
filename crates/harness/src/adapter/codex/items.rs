@@ -211,6 +211,16 @@ impl Session {
             return;
         }
         let Some((body, cleaner)) = body(&head.kind, &notice.item, completed) else {
+            // An open card must not go on offering the changes of before.
+            let held = self
+                .0
+                .items
+                .get_mut(&key)
+                .and_then(|item| item.changes.as_mut());
+            if let Some(changes) = held.filter(|_| !completed) {
+                changes.whole = false;
+                self.ask_again(step, &key);
+            }
             return;
         };
         if completed {

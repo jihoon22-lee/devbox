@@ -217,6 +217,7 @@ fn a_reduced_request_can_only_be_refused() {
     };
     let mut text = question(Vec::new());
     text.ask = ChatAsk::Question {
+        asker: None,
         text: "q".repeat(64 * KIB + 1),
         fields: Vec::new(),
     };
@@ -227,7 +228,14 @@ fn a_reduced_request_can_only_be_refused() {
         options: (0..201).map(|n| option(&n.to_string())).collect(),
         ..field("o", FieldKind::One)
     };
+    let mut asker = question(Vec::new());
+    asker.ask = ChatAsk::Question {
+        asker: Some("s".repeat(4 * KIB + 1)),
+        text: "q".into(),
+        fields: Vec::new(),
+    };
     let cases = [
+        asker,
         permission(vec![file("a", "d".repeat(256 * KIB + 1))]),
         permission(many_files),
         permission(cut_before),

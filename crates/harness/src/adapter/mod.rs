@@ -328,6 +328,8 @@ pub enum Command {
         turn: String,
         content: ChatContent,
     },
+    /// Ends with `RequestClosed` or `AnswerFailed`. One for a closed request, or a second one
+    /// while the first is on its way, is dropped: nothing is written or said.
     Answer {
         request: String,
         answer: ChatAnswer,

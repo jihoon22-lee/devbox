@@ -27,7 +27,7 @@ fn gives(events: Vec<Event>) -> Step {
     }
 }
 
-fn line(events: Vec<Event>) -> (Input<'static>, Step) {
+pub(super) fn line(events: Vec<Event>) -> (Input<'static>, Step) {
     (
         Input::Line {
             stream: Stream::Out,
@@ -87,7 +87,7 @@ fn answer() -> Event {
     )
 }
 
-fn request() -> Event {
+pub(super) fn request() -> Event {
     let request = ChatRequest {
         id: "r".into(),
         state: RequestState::Open,
@@ -96,7 +96,7 @@ fn request() -> Event {
     item("r", true, ChatItemBody::Request(request))
 }
 
-fn answer_request() -> Input<'static> {
+pub(super) fn answer_request() -> Input<'static> {
     let answer = ChatAnswer::Choice {
         choice: ChatChoice::Refuse,
     };
@@ -106,7 +106,7 @@ fn answer_request() -> Input<'static> {
     })
 }
 
-fn after_open(steps: Vec<(Input<'static>, Step)>) -> Vec<(Input<'static>, Step)> {
+pub(super) fn after_open(steps: Vec<(Input<'static>, Step)>) -> Vec<(Input<'static>, Step)> {
     let mut trace = opened();
     trace.extend(steps);
     trace
@@ -136,23 +136,6 @@ fn a_kept_contract_passes() {
         ),
     ]);
     assert_eq!(check_contract(&trace), Ok(()));
-}
-
-#[test]
-fn an_answer_to_a_closed_request_or_a_second_one_owes_nothing() {
-    let closed = || {
-        line(vec![Event::RequestClosed {
-            request: "r".into(),
-        }])
-    };
-    let asked = || line(vec![request()]);
-    let answer = || (answer_request(), Step::default());
-    for steps in [
-        vec![asked(), closed(), answer()],
-        vec![asked(), answer(), answer(), closed()],
-    ] {
-        assert_eq!(check_contract(&after_open(steps)), Ok(()));
-    }
 }
 
 #[test]

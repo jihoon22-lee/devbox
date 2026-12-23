@@ -429,12 +429,14 @@ impl Session {
     fn not_written(&mut self, step: &mut Step, id: u64) {
         let before = step.events.len();
         self.0.writes.not_written(id, step);
+        let failed: Vec<String> = step.events[before..]
+            .iter()
+            .filter_map(|event| match event {
+                Event::AnswerFailed { request } => Some(request.clone()),
+                _ => None,
+            })
+            .collect();
         for event in &step.events[before..] {
-            if let Event::AnswerFailed { request } = event
-                && let Some(asked) = self.0.requests.get_mut(request)
-            {
-                asked.answered = false;
-            }
             if let Event::Returned { instruction } = event {
                 self.0.awaiting.remove(instruction);
                 self.0.unechoed.remove(instruction);
@@ -443,6 +445,9 @@ impl Session {
                         | Pending::Steer { instruction: id } if id == instruction)
                 });
             }
+        }
+        for request in failed {
+            self.answer_failed(step, &request);
         }
     }
 }

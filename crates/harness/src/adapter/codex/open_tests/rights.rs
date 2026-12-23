@@ -453,3 +453,18 @@ fn an_unknown_layer_with_only_a_model_opens_with_that_model() {
     drive.answer(|_| {});
     assert_eq!(drive.failure(), None);
 }
+
+/// Its table could give the user's profile other rights under the same name.
+#[test]
+fn an_unknown_layer_with_permission_profiles_keeps_the_users_profile_from_being_named() {
+    let layers = json!([
+        layer("later", json!({"permissions": {"mine": {}}})),
+        user_layer(json!({"default_permissions": "mine"})),
+    ]);
+    let drive = Drive::configured(open_of("/w"), layers.clone());
+    assert_eq!(drive.failure(), Some(&OpenFailure::OtherSettings));
+    let mut open = open_of("/w");
+    open.settings.permission = Some("read-only".into());
+    let drive = Drive::configured(open, layers);
+    assert_eq!(drive.thread_request()["params"]["sandbox"], "read-only");
+}

@@ -16,9 +16,15 @@ fn a_form_has_a_field_per_property_and_its_values_go_back_typed() {
         "h": {"type": "string"},
     }));
     let request = card(&ask(&mut drive, 0, ELICITATION, params));
-    let ChatAsk::Question { text, fields } = &request.ask else {
+    let ChatAsk::Question {
+        asker,
+        text,
+        fields,
+    } = &request.ask
+    else {
         panic!("{request:?}");
     };
+    assert_eq!(asker.as_deref(), Some("s"));
     assert_eq!(text, "Fill in");
     let kinds: Vec<FieldKind> = fields.iter().map(|field| field.kind).collect();
     use FieldKind::{Date, Many, Number, One, Text};
@@ -60,7 +66,7 @@ fn a_form_without_fields_and_a_url_are_confirmed_or_refused() {
         "url": "https://x", "elicitationId": "e", "_meta": null});
     let empty = form(json!({}));
     for (params, text, content) in [
-        (url, "Sign in\nhttps://x", Value::Null),
+        (url, "Sign in\n주소: https://x", Value::Null),
         (empty, "Fill in", json!({})),
     ] {
         for (choice, result) in [
@@ -78,6 +84,7 @@ fn a_form_without_fields_and_a_url_are_confirmed_or_refused() {
             assert_eq!(
                 request.ask,
                 ChatAsk::Question {
+                    asker: Some("s".into()),
                     text: text.into(),
                     fields: Vec::new()
                 }
@@ -93,14 +100,15 @@ fn a_form_without_fields_and_a_url_are_confirmed_or_refused() {
 fn questions_are_fields_and_a_secret_is_not_saved() {
     let mut drive = drive();
     let request = card(&ask(&mut drive, 0, INPUT, input()));
-    let ChatAsk::Question { fields, .. } = &request.ask else {
+    let ChatAsk::Question { asker, fields, .. } = &request.ask else {
         panic!("{request:?}");
     };
+    assert_eq!(*asker, None, "the tool itself asks");
     assert_eq!(
         fields[0],
         ChatField {
             name: "q1".into(),
-            label: "Red or blue?".into(),
+            label: "Pick\nRed or blue?".into(),
             kind: FieldKind::One,
             options: vec![FieldOption {
                 value: "Red".into(),

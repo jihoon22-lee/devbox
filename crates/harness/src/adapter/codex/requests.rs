@@ -19,6 +19,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Number, Value, json};
 
+/// Says on the card that a subagent asks, before what it says itself.
+fn marked(said: Option<String>, subagent: bool) -> Option<String> {
+    const MARK: &str = "하위 에이전트의 요청입니다.";
+    match said.filter(|text| !text.is_empty()) {
+        Some(text) if subagent => Some(format!("{MARK}\n{text}")),
+        None if subagent => Some(MARK.into()),
+        said => said,
+    }
+}
+
 /// The longest string id of a request that gets a card.
 const MAX_ID: usize = 256;
 
@@ -193,7 +203,9 @@ impl Session {
             _ => false,
         };
         // A subagent asks from a thread of its own, whose items are not kept.
-        let ours = params["threadId"].as_str() == self.0.thread.as_deref();
+        let thread = params["threadId"].as_str();
+        let ours = thread == self.0.thread.as_deref();
+        let subagent = thread.is_some() && !ours;
         let turn = params["turnId"].as_str().filter(|_| ours).map(short_id);
         let item = params["itemId"].as_str().zip(turn.as_ref());
         let item = item.map(|(item, turn)| format!("{turn}/{}", short_id(item)));
@@ -212,7 +224,7 @@ impl Session {
                     // Writing below a whole folder for the rest of the conversation was not
                     // tried.
                     short: reason.is_err() || !params["grantRoot"].is_null(),
-                    reason: reason.unwrap_or_default(),
+                    reason: marked(reason.unwrap_or_default(), subagent),
                 };
                 self.files_card(step, key, id.to_string(), reply);
                 return;
@@ -225,6 +237,14 @@ impl Session {
                 return;
             }
         };
+        let mut card = card;
+        match &mut card.ask {
+            ChatAsk::Permission { reason, .. } => *reason = marked(reason.take(), subagent),
+            ChatAsk::Question { text, .. } if subagent => {
+                *text = marked(Some(std::mem::take(text)), true).unwrap_or_default();
+            }
+            ChatAsk::Question { .. } => {}
+        }
         self.card(step, key, id.to_string(), turn, card);
     }
 
@@ -349,6 +369,17 @@ impl Session {
         }
     }
 
+    /// The answer did not arrive, so the request is open again, with what holds now: the
+    /// changes of its item may have changed meanwhile.
+    pub(super) fn answer_failed(&mut self, step: &mut Step, request: &str) {
+        let Some(asked) = self.0.requests.get_mut(request) else {
+            return;
+        };
+        asked.answered = false;
+        let (id, reply) = (asked.id.clone(), asked.reply.clone());
+        self.files_card(step, request.to_owned(), id, reply);
+    }
+
     pub(super) fn answer(&mut self, step: &mut Step, request: String, answer: &ChatAnswer) {
         let closing = self.0.closing;
         // A closed or already answered request gets nothing more.
@@ -378,6 +409,7 @@ impl Session {
             return;
         };
         self.0.requests.remove(&request);
+        self.0.writes.closed(&request);
         step.events.push(Event::RequestClosed { request });
     }
 }

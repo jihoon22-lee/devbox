@@ -70,6 +70,12 @@ impl Writes {
         self.take(id).map(|sent| sent.kind)
     }
 
+    /// The request is over: an answer still on its way is no longer owed.
+    pub fn closed(&mut self, request: &str) {
+        let over = |kind: &WriteKind| matches!(kind, WriteKind::Answer(id) if id == request);
+        self.sent.retain(|sent| !over(&sent.kind));
+    }
+
     pub fn not_written(&mut self, id: u64, step: &mut Step) {
         let Some(sent) = self.take(id) else {
             return;

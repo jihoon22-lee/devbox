@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 pub(in crate::adapter::codex) struct Changes {
     pub(super) files: Vec<ChatFile>,
     /// Nothing of them was missing, cut or unknown.
-    pub(super) whole: bool,
+    pub(in crate::adapter::codex) whole: bool,
 }
 
 pub(super) struct Card {
@@ -94,6 +94,11 @@ fn indented(value: &Value) -> String {
     visible(&format!("{value:#}"))
 }
 
+/// Whether it runs on this machine: a card says nothing of another environment.
+fn here(environment: &Value) -> bool {
+    environment.is_null() || environment == "local"
+}
+
 pub(super) fn command(params: &Value, about: Option<String>) -> Card {
     let command = params["command"].as_str().filter(|text| !text.is_empty());
     let folder = optional(&params["cwd"]);
@@ -103,7 +108,8 @@ pub(super) fn command(params: &Value, about: Option<String>) -> Card {
     let kind = &params["kind"];
     let complete = command.is_some()
         && (kind.is_null() || kind == "command")
-        && folder.is_ok()
+        && here(&params["environmentId"])
+        && matches!(&folder, Ok(Some(folder)) if !folder.is_empty())
         && reason.is_ok()
         && (network.is_null() || host.is_some())
         // Experimental: what an approval would grant on top of the command.
@@ -151,7 +157,10 @@ pub(super) fn access(params: &Value) -> Card {
     let permissions = &params["permissions"];
     let folder = optional(&params["cwd"]);
     let reason = optional(&params["reason"]);
-    let complete = permissions.is_object() && matches!(folder, Ok(Some(_))) && reason.is_ok();
+    let complete = permissions.is_object()
+        && here(&params["environmentId"])
+        && matches!(&folder, Ok(Some(folder)) if !folder.is_empty())
+        && reason.is_ok();
     Card {
         about: None,
         ask: ChatAsk::Permission {
@@ -168,10 +177,11 @@ pub(super) fn access(params: &Value) -> Card {
 }
 
 /// A question without fields that can be confirmed or refused.
-fn confirm(text: String, complete: bool, reply: Reply) -> Card {
+fn confirm(asker: Option<String>, text: String, complete: bool, reply: Reply) -> Card {
     Card {
         about: None,
         ask: ChatAsk::Question {
+            asker,
             text,
             fields: Vec::new(),
         },
@@ -181,13 +191,23 @@ fn confirm(text: String, complete: bool, reply: Reply) -> Card {
     }
 }
 
-fn form_card(text: String, complete: bool, fields: Vec<ChatField>, slots: Vec<Slot>) -> Card {
+fn form_card(
+    asker: Option<String>,
+    text: String,
+    complete: bool,
+    fields: Vec<ChatField>,
+    slots: Vec<Slot>,
+) -> Card {
     if fields.is_empty() {
-        return confirm(text, complete, Reply::Form(slots));
+        return confirm(asker, text, complete, Reply::Form(slots));
     }
     Card {
         about: None,
-        ask: ChatAsk::Question { text, fields },
+        ask: ChatAsk::Question {
+            asker,
+            text,
+            fields,
+        },
         answers: vec![ChatChoice::Refuse],
         complete,
         reply: Reply::Form(slots),
@@ -195,7 +215,9 @@ fn form_card(text: String, complete: bool, fields: Vec<ChatField>, slots: Vec<Sl
 }
 
 pub(super) fn elicitation(params: &Value) -> Card {
-    let server = params["serverName"].as_str();
+    let server = params["serverName"]
+        .as_str()
+        .filter(|name| !name.is_empty());
     let said = params["message"].as_str();
     let mode = params["mode"].as_str();
     let meta = &params["_meta"];
@@ -235,17 +257,20 @@ pub(super) fn elicitation(params: &Value) -> Card {
         };
     }
     let text = visible(said.unwrap_or_default());
+    // Never `None`: that would say Codex itself asks.
+    let asker = Some(visible(server.unwrap_or_default()));
+    let named = server.is_some() && said.is_some();
     match mode {
         Some("form") => match form(&params["requestedSchema"]) {
-            Some((fields, slots)) => form_card(text, said.is_some(), fields, slots),
-            None => confirm(text, false, Reply::Form(Vec::new())),
+            Some((fields, slots)) => form_card(asker, text, named, fields, slots),
+            None => confirm(asker, text, false, Reply::Form(Vec::new())),
         },
         Some("url") => {
-            let url = params["url"].as_str();
-            let text = text + "\n" + &visible(url.unwrap_or_default());
-            confirm(text, said.is_some() && url.is_some(), Reply::Url)
+            let url = params["url"].as_str().filter(|url| !url.is_empty());
+            let text = text + "\n주소: " + &visible(url.unwrap_or_default());
+            confirm(asker, text, named && url.is_some(), Reply::Url)
         }
-        _ => confirm(text, false, Reply::Unknown),
+        _ => confirm(asker, text, false, Reply::Unknown),
     }
 }
 
@@ -381,9 +406,16 @@ fn question(asked: &Value) -> Option<ChatField> {
     } else {
         FieldKind::One
     };
+    let mut label = asked["question"].as_str()?.to_owned();
+    match &asked["header"] {
+        Value::Null => {}
+        Value::String(header) if header.is_empty() => {}
+        Value::String(header) => label = format!("{header}\n{label}"),
+        _ => return None,
+    }
     Some(ChatField {
         name: asked["id"].as_str()?.to_owned(),
-        label: visible(asked["question"].as_str()?),
+        label: visible(&label),
         kind,
         other: kind == FieldKind::One && asked["isOther"] == true,
         secret: asked["isSecret"] == true,
@@ -406,6 +438,7 @@ pub(super) fn questions(params: &Value) -> Card {
     Card {
         about: None,
         ask: ChatAsk::Question {
+            asker: None,
             text: String::new(),
             fields,
         },

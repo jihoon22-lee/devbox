@@ -3,6 +3,7 @@
 
 mod forms;
 mod refused;
+mod reopen;
 mod traces;
 
 use super::open_tests::{Drive, open_of};
@@ -119,7 +120,7 @@ fn a_command_is_asked_and_answered() {
 #[test]
 fn only_the_listed_answers_are_offered() {
     let mut drive = drive();
-    let params = json!({"command": "ls", "availableDecisions": ["accept", "cancel"]});
+    let params = json!({"command": "ls", "cwd": "/w", "availableDecisions": ["accept", "cancel"]});
     let step = ask(&mut drive, 0, COMMAND, params);
     use ChatChoice::{AllowOnce, Refuse, RefuseAndStop};
     assert_eq!(card(&step).answers, [AllowOnce, Refuse, RefuseAndStop]);
@@ -383,10 +384,15 @@ fn what_is_kept_of_a_request_is_bounded() {
 #[test]
 fn only_codex_closes_a_request_and_a_closed_one_gets_no_answer() {
     let mut drive = drive();
-    ask(&mut drive, 7, COMMAND, json!({"command": "ls"}));
+    ask(
+        &mut drive,
+        7,
+        COMMAND,
+        json!({"command": "ls", "cwd": "/w"}),
+    );
     // The id of a request is the server's own: a string goes back as a string.
     drive.line(&json!({"id": "a", "method": COMMAND,
-        "params": {"threadId": "other", "command": "ls"}}));
+        "params": {"threadId": "other", "command": "ls", "cwd": "/w"}}));
     choose(&mut drive, "g1-a", ChatChoice::Refuse);
     assert_eq!(sent(&drive)["id"], "a");
     let step = choose(&mut drive, "g1-7", ChatChoice::AllowOnce);
@@ -409,7 +415,12 @@ fn only_codex_closes_a_request_and_a_closed_one_gets_no_answer() {
 #[test]
 fn an_answer_that_was_not_written_can_be_given_again() {
     let mut drive = drive();
-    ask(&mut drive, 0, COMMAND, json!({"command": "ls"}));
+    ask(
+        &mut drive,
+        0,
+        COMMAND,
+        json!({"command": "ls", "cwd": "/w"}),
+    );
     let step = drive.unconfirmed(Input::Do(Command::Answer {
         request: "g1-0".into(),
         answer: ChatAnswer::Choice {
@@ -425,7 +436,12 @@ fn an_answer_that_was_not_written_can_be_given_again() {
     assert_eq!(step.writes.len(), 1);
 
     // Nothing is written once the input is closed.
-    ask(&mut drive, 1, COMMAND, json!({"command": "ls"}));
+    ask(
+        &mut drive,
+        1,
+        COMMAND,
+        json!({"command": "ls", "cwd": "/w"}),
+    );
     drive.input(Input::Close);
     let step = choose(&mut drive, "g1-1", ChatChoice::Refuse);
     assert!(step.writes.is_empty());

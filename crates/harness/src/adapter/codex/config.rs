@@ -33,8 +33,8 @@ pub(super) struct Settings {
     // From the user's layers and those of trusted folders.
     pub(super) model: Option<String>,
     pub(super) effort: Option<String>,
-    /// A trusted folder defines permission profiles.
-    pub(super) folder_profiles: bool,
+    /// A trusted folder or a layer of an unknown kind defines permission profiles.
+    pub(super) other_profiles: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +79,14 @@ const RIGHTS_KEYS: [&str; 5] = [
     "default_permissions",
     "sandbox_workspace_write",
 ];
+
+/// Such a profile can give the user's profile other rights under the same name.
+fn defines_profiles(config: &LayerConfig) -> bool {
+    config
+        .permissions
+        .as_ref()
+        .is_some_and(|map| !map.is_empty())
+}
 
 /// Like any reply that cannot be read.
 fn refused_reply() -> OpenFailure {
@@ -152,7 +160,7 @@ pub(super) fn settings(layers: &[wire::Layer], open: &Open) -> Result<Settings, 
             {
                 unshown.push(file);
             }
-            out.folder_profiles |= config.permissions.is_some_and(|map| !map.is_empty());
+            out.other_profiles |= defines_profiles(&config);
         } else if KNOWN_LAYERS.contains(&kind) {
             out.approval = out.approval.or(config.approval_policy);
             out.reviewer = out.reviewer.or(config.approvals_reviewer);
@@ -174,6 +182,7 @@ pub(super) fn settings(layers: &[wire::Layer], open: &Open) -> Result<Settings, 
             {
                 return Err(refused_reply());
             }
+            out.other_profiles |= defines_profiles(&config);
         }
         out.model = out.model.or(config.model);
         out.effort = out.effort.or(config.model_reasoning_effort);

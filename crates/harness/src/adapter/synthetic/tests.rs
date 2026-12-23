@@ -471,3 +471,19 @@ fn process_and_wake_lines_are_followed_and_others_ignored() {
     adapter.step(out(br#"{"wakeMs":0}"#));
     assert_eq!(adapter.wake(), None);
 }
+
+#[test]
+fn an_answer_to_a_request_the_tool_closed_is_not_reopened() {
+    let mut adapter = adapter();
+    let answer = Command::Answer {
+        request: "r".into(),
+        answer: ChatAnswer::Choice {
+            choice: ChatChoice::Refuse,
+        },
+    };
+    let id = adapter.step(Input::Do(answer)).writes[0].id;
+    adapter.step(out(
+        br#"{"event":{"type":"requestClosed","value":{"request":"r"}}}"#,
+    ));
+    assert_eq!(adapter.step(Input::NotWritten(id)), Step::default());
+}

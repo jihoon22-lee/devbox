@@ -207,6 +207,7 @@ fn every_text_of_a_card_is_written_out() {
         reason: Some(texts[5].into()),
     };
     let question = |texts: [&str; 4]| ChatAsk::Question {
+        asker: None,
         text: texts[0].into(),
         fields: vec![ChatField {
             label: texts[1].into(),
@@ -232,4 +233,10 @@ fn every_text_of_a_card_is_written_out() {
         texts[at] = "\u{7}";
         assert_eq!(asked(question(texts)), caught, "question {at}");
     }
+    let asker = ChatAsk::Question {
+        asker: Some("\u{7}".into()),
+        text: "a".into(),
+        fields: Vec::new(),
+    };
+    assert_eq!(asked(asker), caught);
 }

@@ -45,6 +45,10 @@ pub enum ChatAsk {
         reason: Option<String>,
     },
     Question {
+        /// Who asks: `None` is the tool itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        asker: Option<String>,
         #[serde(default)]
         text: String,
         #[serde(default)]
@@ -55,6 +59,7 @@ pub enum ChatAsk {
 impl Default for ChatAsk {
     fn default() -> Self {
         Self::Question {
+            asker: None,
             text: String::new(),
             fields: Vec::new(),
         }
@@ -180,8 +185,15 @@ impl ChatRequest {
                 let bound = bound_files(files);
                 cut | bound.cut | (bound.dropped > 0)
             }
-            ChatAsk::Question { text, fields } => {
-                let cut = bound_asked(text);
+            ChatAsk::Question {
+                asker,
+                text,
+                fields,
+            } => {
+                let mut cut = bound_asked(text);
+                if let Some(asker) = asker {
+                    cut |= cut_end(asker, MAX_NAME);
+                }
                 bound_fields(fields) | cut
             }
         };

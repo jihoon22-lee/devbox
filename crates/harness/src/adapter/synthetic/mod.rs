@@ -284,6 +284,9 @@ impl SyntheticAdapter {
                     self.0.answered = true;
                     self.0.stderr = String::new();
                 }
+                if let Event::RequestClosed { request } = &*event {
+                    self.0.writes.closed(request);
+                }
                 step.events.push(*event);
             }
             Ok(FromTool::Process(process)) => step.process = Some(process),

@@ -197,7 +197,7 @@ impl Session {
             self.fail(step, OpenFailure::OtherSettings);
             return;
         };
-        if matches!(rights.access, Access::Profile(_)) && user.folder_profiles {
+        if matches!(rights.access, Access::Profile(_)) && user.other_profiles {
             self.fail(step, OpenFailure::OtherSettings);
             return;
         }

@@ -84,6 +84,7 @@ pub(super) fn permission(files: Vec<ChatFile>) -> ChatRequest {
 pub(super) fn question(fields: Vec<ChatField>) -> ChatRequest {
     ChatRequest {
         ask: ChatAsk::Question {
+            asker: None,
             text: "which?".into(),
             fields,
         },
@@ -305,6 +306,7 @@ fn requests_and_answers_come_back() {
     };
     wire(
         ChatAsk::Question {
+            asker: None,
             text: "q".into(),
             fields: vec![asked],
         },

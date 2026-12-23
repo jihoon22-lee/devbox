@@ -1,6 +1,7 @@
 //! `check_contract`, which every adapter's tests run their traces through. Its own tests and
 //! those of `Writes` are beside it.
 
+mod answers;
 mod told;
 mod traces;
 mod writes;
@@ -90,7 +91,12 @@ fn written_out(body: &ChatItemBody) -> Vec<&str> {
                 paths(files, &mut texts);
                 texts.extend(files.iter().map(|file| file.diff.as_str()));
             }
-            ChatAsk::Question { text, fields } => {
+            ChatAsk::Question {
+                asker,
+                text,
+                fields,
+            } => {
+                texts.extend(asker.as_deref());
                 texts.push(text.as_str());
                 labels(fields, &mut texts);
                 let options = fields.iter().flat_map(|field| &field.options);
@@ -186,8 +192,10 @@ impl Contract {
                 let open = self.items.get(request).is_none_or(|item| item.open);
                 if open && !self.answers.contains(request) {
                     self.answers.push(request.clone());
+                    self.user_answered = true;
+                } else {
+                    hold(*step == Step::default(), "a late answer is dropped")?;
                 }
-                self.user_answered = true;
             }
             Input::Do(Command::Set { key, value }) => {
                 hold(self.set.is_none(), "one Set is given at a time")?;
