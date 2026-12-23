@@ -22,4 +22,5 @@
 .group button {
   height: auto;
   text-align: left;
+  white-space: normal;
 }

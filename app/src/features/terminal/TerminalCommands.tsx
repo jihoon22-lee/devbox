@@ -1,9 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RpcError } from "../../rpc/client";
 import type { Methods } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
-import { compareRev } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { useCommands } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
@@ -25,7 +24,7 @@ import {
 } from "./newTerminal";
 import { openPopout } from "./popout";
 import { activeSession, closePane, openTab, scopeKey, splitActive, useTerminalLayout } from "./store";
-import { useCreateSession, useSessions } from "./useSessions";
+import { type Session, useCreateSession, useSessions } from "./useSessions";
 
 type SessionList = Methods["terminal.list"]["result"];
 /** What was decided when the user asked; it survives a detour through the folder dialog. */
@@ -34,7 +33,7 @@ interface Pressed {
   projectId: string | null;
   key: string;
   source: StartSource | null;
-  /** The source shell's row, kept because an ended shell leaves the list. */
+  /** The source shell's row, kept for its last folder: an ended shell loses `currentPath`. */
   from?: SessionList["items"][number];
 }
 interface Asking {
@@ -49,8 +48,6 @@ interface Launch {
   id: string;
   key: string;
   name: string;
-  sentAt: number;
-  rev?: string;
 }
 
 const START_WATCH_MS = 5000;
@@ -87,8 +84,6 @@ export function TerminalCommands({ navigate }: { navigate: () => void }) {
           : source
             ? await absoluteFolder(client, source.path)
             : null;
-      const rev = list()?.rev,
-        sentAt = Date.now();
       const session = await create({
         projectId,
         cwd,
@@ -107,7 +102,7 @@ export function TerminalCommands({ navigate }: { navigate: () => void }) {
       useTerminalFocus.getState().focus(key, session.id);
       if (!split) navigate();
       const name = request.label ?? request.attachZellij ?? request.command;
-      if (name !== undefined) setLaunches((current) => [...current, { id: session.id, key, name, sentAt, rev }]);
+      if (name !== undefined) setLaunches((current) => [...current, { id: session.id, key, name }]);
     };
     const askAgain = (pressed: Pressed, error: unknown) => {
       if (!(error instanceof FolderProblem) && !isFolderError(error)) return false;
@@ -249,20 +244,31 @@ function isFolderError(error: unknown): error is RpcError {
 
 function LaunchWatch({ launch, onDone }: { launch: Launch; onDone: () => void }) {
   const list = useSessions();
-  const done = useRef(onDone);
-  done.current = onDone;
+  const latest = useRef({ refetch: list.refetch, onDone });
+  latest.current = { refetch: list.refetch, onDone };
+  const reported = useRef(false);
+  // Only a row that says so: a row that is gone was closed by the user or by the app.
+  const report = useCallback(
+    (items: Session[]) => {
+      if (reported.current || items.find((item) => item.id === launch.id)?.alive !== false) return false;
+      reported.current = true;
+      useToasts.getState().push({ tone: "danger", title: "시작하자마자 끝났습니다", body: launch.name });
+      useTerminalLayout.getState().update(launch.key, (layout) => closePane(layout, launch.id));
+      return true;
+    },
+    [launch],
+  );
   useEffect(() => {
-    const timer = setTimeout(() => done.current(), START_WATCH_MS);
+    if (report(list.items)) latest.current.onDone();
+  }, [report, list.items]);
+  useEffect(() => {
+    // A shell that exits by itself publishes nothing, so the last poll may be seconds old.
+    const timer = setTimeout(async () => {
+      const read = await latest.current.refetch();
+      if (!read.isError) report(read.data?.items ?? []);
+      latest.current.onDone();
+    }, START_WATCH_MS);
     return () => clearTimeout(timer);
-  }, []);
-  useEffect(() => {
-    // Only a complete list read after the request can say the shell is gone.
-    if (!list.data || list.isError || list.isFetching || list.dataUpdatedAt < launch.sentAt) return;
-    const row = list.items.find((item) => item.id === launch.id);
-    if (row ? row.alive : launch.rev !== undefined && compareRev(list.data.rev, launch.rev) <= 0) return;
-    useToasts.getState().push({ tone: "danger", title: "시작하자마자 끝났습니다", body: launch.name });
-    useTerminalLayout.getState().update(launch.key, (layout) => closePane(layout, launch.id));
-    done.current();
-  }, [launch, list.data, list.items, list.isError, list.isFetching, list.dataUpdatedAt]);
+  }, [report]);
   return null;
 }

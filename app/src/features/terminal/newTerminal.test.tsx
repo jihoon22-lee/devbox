@@ -9,7 +9,7 @@ import { TooltipProvider, useToasts } from "../../ui";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire, projects } from "../projects/test-wire";
 import { useTerminalFocus } from "./focus";
-import { chooseNewTerminalFolder, openNewTerminal } from "./newTerminal";
+import { chooseNewTerminalFolder, openNewTerminal, useNewTerminal } from "./newTerminal";
 import { openPopout } from "./popout";
 import { showEverything } from "./scope";
 import { openTab, projectKey, sessionsIn, splitActive, useTerminalLayout } from "./store";
@@ -40,12 +40,16 @@ const session = (id: string, over: Partial<Session> = {}): Session => ({
   ...over,
 });
 const navigate = vi.fn();
+// A toast leaves the store after five seconds, so tests that move the clock read this record.
+const said: { title: string; body?: string }[] = [];
+useToasts.subscribe((state, previous) => said.push(...state.items.filter((item) => !previous.items.includes(item))));
 beforeEach(() => {
   useCurrentProject.getState().set(undefined);
   useTerminalLayout.setState({ byProject: {}, pendingLaunches: {} });
   useTerminalFocus.setState({ byProject: {}, bells: {} });
   useToasts.setState({ items: [] });
   navigate.mockClear();
+  said.length = 0;
 });
 afterEach(() => vi.useRealTimers());
 
@@ -85,18 +89,13 @@ async function listed(wire: ProjectWire, items: Session[], rev = "1", count = 1)
   await sent(wire, "terminal.list", count);
   await reply(wire, "terminal.list", { rev, items });
 }
-function press() {
+function open(...args: Parameters<typeof openNewTerminal>) {
   let result!: Promise<boolean>;
-  return {
-    open(...args: Parameters<typeof openNewTerminal>) {
-      act(() => {
-        result = openNewTerminal(...args);
-      });
-      return result;
-    },
-  };
+  act(() => {
+    result = openNewTerminal(...args);
+  });
+  return result;
 }
-const open = (...args: Parameters<typeof openNewTerminal>) => press().open(...args);
 const layout = (key: string) => useTerminalLayout.getState().byProject[key];
 const shells = (key: string) => layout(key)?.tabs.map((tab) => sessionsIn(tab.root)) ?? [];
 const created = (wire: ProjectWire, index = 0) => wire.request("terminal.create", index).params;
@@ -174,19 +173,20 @@ test("attaching zellij asks for no folder", async () => {
   expect(created(wire)).toMatchObject({ cwd: null, attachZellij: "work" });
 });
 
-test("a source shell that ended creates nothing and asks for the folder again, then keeps the request", async () => {
+/** A split of s1 with a profile, refused by the folder lookup. */
+async function refusedSplit(code: string, detail: unknown) {
   useTerminalLayout.getState().update("all", (current) => openTab(current, "s1"));
   const { wire } = mount({ page: true });
   await listed(wire, [session("s1", { currentPath: "/last/here" })]);
   await screen.findByRole("textbox", { name: "view s1" });
   void open({ place: "row", beside: "s1", command: "python3", label: "Python" });
   await sent(wire, "terminal.current_directory");
-  await refuse(wire, "terminal.current_directory", "terminal.not_found", { id: "s1" });
+  await refuse(wire, "terminal.current_directory", code, detail);
   const dialog = await screen.findByRole("dialog", { name: "폴더 다시 선택" });
-  expect(dialog).toHaveTextContent("터미널을 찾을 수 없습니다.");
-  expect(dialog).toHaveTextContent("마지막 경로: /last/here");
-  expect(screen.getByRole("textbox", { name: "폴더" })).toHaveValue("/last/here");
   expect(wire.requests("terminal.create")).toHaveLength(0);
+  return { wire, dialog };
+}
+async function pickProjectFolder(wire: ProjectWire) {
   await sent(wire, "system.info");
   await reply(wire, "system.info", { homeDir: "/home/u" });
   await sent(wire, "projects.list");
@@ -198,12 +198,32 @@ test("a source shell that ended creates nothing and asks for the folder again, t
   await sent(wire, "terminal.create");
   expect(created(wire)).toMatchObject({ cwd: "/fixture/devbox", command: "python3" });
   await reply(wire, "terminal.create", session("s2"));
+}
+
+test("a folder that is gone asks again and then splits the pane it was pressed on", async () => {
+  const { wire, dialog } = await refusedSplit("terminal.cwd_invalid", { path: "/removed" });
+  expect(dialog).toHaveTextContent("마지막 경로: /removed");
   // The dialog read the list once more when it opened.
+  await listed(wire, [session("s1")], "1", 2);
+  await pickProjectFolder(wire);
   await listed(wire, [session("s1"), session("s2")], "2", 3);
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   await waitFor(() => expect(shells("all")).toEqual([["s1", "s2"]]));
   await waitFor(() => expect(screen.getByRole("textbox", { name: "view s2" })).toHaveFocus());
   expect(useTerminalFocus.getState().byProject.all).toBe("s2");
+});
+
+test("a source shell that ended asks for the folder and opens the request as a tab of its own", async () => {
+  const { wire, dialog } = await refusedSplit("terminal.not_found", { id: "s1" });
+  expect(dialog).toHaveTextContent("터미널을 찾을 수 없습니다.");
+  expect(dialog).toHaveTextContent("마지막 경로: /last/here");
+  expect(screen.getByRole("textbox", { name: "폴더" })).toHaveValue("/last/here");
+  await listed(wire, [session("s1", { alive: false })], "1", 2);
+  await waitFor(() => expect(shells("all")).toEqual([]));
+  await pickProjectFolder(wire);
+  await listed(wire, [session("s1", { alive: false }), session("s2")], "2", 3);
+  await waitFor(() => expect(shells("all")).toEqual([["s2"]]));
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "view s2" })).toHaveFocus());
 });
 
 test("a removed folder that tmux cannot name starts the dialog at the shell's folder and shows no empty path", async () => {
@@ -315,30 +335,100 @@ test("a scope change during creation leaves the shell only in the scope it was p
   expect(shells(projectKey("b"))).toEqual([]);
 });
 
+const advance = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+const ended = session("n", { alive: false });
+
+/** A profile shell, on the fake clock from before its watch starts. */
+async function launch(request: Parameters<typeof openNewTerminal>[0] = { command: "run", label: "프로필" }) {
+  const { wire } = await connected();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  void open(request);
+  await sent(wire, "terminal.create");
+  await reply(wire, "terminal.create", session("n"));
+  return wire;
+}
+/** The reads at about 0, 2 and 4 seconds find the shell running; then the deadline reads once more. */
+async function runToDeadline(wire: ProjectWire) {
+  await listed(wire, [session("n")], "2");
+  for (const count of [2, 3]) {
+    await advance(2000);
+    await listed(wire, [session("n")], "2", count);
+  }
+  await advance(1100);
+  await sent(wire, "terminal.list", 4);
+}
+
 test.each([
   [{ command: "false", label: "깨진 프로필" }, "깨진 프로필"],
   [{ attachZellij: "old" }, "old"],
 ])("a shell that ends at once is named and leaves no tab (%o)", async (request, name) => {
-  const { wire } = await connected();
-  void open(request);
-  await sent(wire, "terminal.create");
-  await reply(wire, "terminal.create", session("n"));
-  await listed(wire, [], "2");
-  await waitFor(() => expect(useToasts.getState().items).toHaveLength(1));
-  expect(useToasts.getState().items[0]).toMatchObject({ title: "시작하자마자 끝났습니다", body: name });
+  const wire = await launch(request);
+  await listed(wire, [ended], "2");
+  await waitFor(() => expect(said).toHaveLength(1));
+  expect(said[0]).toMatchObject({ title: "시작하자마자 끝났습니다", body: name });
   expect(shells("all")).toEqual([]);
 });
 
-test("a shell that ends later than five seconds is not reported as a failed start", async () => {
-  const { wire } = await connected();
+test("a shell that ends between the last poll and the deadline is named", async () => {
+  const wire = await launch();
+  await runToDeadline(wire);
+  await reply(wire, "terminal.list", { rev: "2", items: [ended] });
+  await waitFor(() => expect(said).toHaveLength(1));
+  expect(shells("all")).toEqual([]);
+});
+
+test("a shell that ends after the deadline is not reported as a failed start", async () => {
+  const wire = await launch();
+  await runToDeadline(wire);
+  await reply(wire, "terminal.list", { rev: "2", items: [session("n")] });
+  await advance(4000);
+  // The watch is over: nothing reads the list that would now say the shell ended.
+  expect(wire.requests("terminal.list")).toHaveLength(4);
+  expect(said).toEqual([]);
+  expect(shells("all")).toEqual([["n"]]);
+});
+
+test("a last read that fails says nothing", async () => {
+  const wire = await launch();
+  await runToDeadline(wire);
+  await act(async () => wire.fail("terminal.list"));
+  await advance(4000);
+  expect(said).toEqual([]);
+  expect(shells("all")).toEqual([["n"]]);
+});
+
+test("a lost connection at the deadline says nothing", async () => {
+  const wire = await launch();
+  await listed(wire, [session("n")], "2");
+  await act(async () => wire.close());
+  await advance(5100);
+  // The client stayed away: nothing was read after the close.
+  expect(wire.requests("terminal.list")).toHaveLength(1);
+  expect(said).toEqual([]);
+  expect(shells("all")).toEqual([["n"]]);
+});
+
+test("a shell the user closes within five seconds is not a failed start", async () => {
+  const { wire } = mount({ page: true });
+  await listed(wire, []);
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  void open({ command: "sleep 6", label: "잠깐" });
+  void open({ command: "run", label: "프로필" });
   await sent(wire, "terminal.create");
   await reply(wire, "terminal.create", session("n"));
-  await listed(wire, [session("n")], "2");
-  await act(async () => vi.advanceTimersByTimeAsync(5100));
-  expect(useToasts.getState().items).toEqual([]);
-  expect(shells("all")).toEqual([["n"]]);
+  await listed(wire, [session("n")], "2", 2);
+  await userEvent.click(await screen.findByRole("button", { name: "n 메뉴" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "터미널 끝내기" }));
+  await userEvent.click(await screen.findByRole("button", { name: "터미널 끝내기" }));
+  await sent(wire, "terminal.close");
+  const reads = wire.requests("terminal.list").length;
+  await reply(wire, "terminal.close", {});
+  await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(reads));
+  await reply(wire, "terminal.list", { rev: "3", items: [] });
+  await advance(5100);
+  await act(async () => wire.reply("terminal.list", { rev: "3", items: [] }));
+  await advance(100);
+  expect(said).toEqual([]);
+  expect(shells("all")).toEqual([]);
 });
 
 test("Ctrl+Shift+T and the palette open terminals from any screen", async () => {
@@ -350,7 +440,7 @@ test("Ctrl+Shift+T and the palette open terminals from any screen", async () => 
   fireEvent.keyDown(window, { code: "KeyT", ctrlKey: true, shiftKey: true });
   await sent(wire, "terminal.create");
   await reply(wire, "terminal.create", session("n"));
-  await listed(wire, [session("n")], "2").catch(() => {});
+  await waitFor(() => expect(useNewTerminal.getState().busy).toBe(false));
   useCurrentProject.getState().set("a");
   act(() =>
     commands()
