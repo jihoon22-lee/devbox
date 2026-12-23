@@ -1,4 +1,5 @@
 //! Commands only target the devbox instance's dedicated server and exact sessions.
+use crate::{foreground, program};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -13,6 +14,9 @@ pub enum TmuxError {
     Spawn(#[from] std::io::Error),
     #[error("tmux command timed out")]
     Timeout,
+    /// The folder of a new session could not be entered, so no client ran.
+    #[error("tmux new-session: cannot enter the folder: {0}")]
+    Folder(std::io::Error),
     #[error("invalid tmux session name")]
     InvalidSession,
 }
@@ -40,7 +44,7 @@ pub fn supports_extended_keys(version: &str) -> bool {
 }
 impl TmuxError {
     fn missing(&self) -> bool {
-        matches!(self, Self::Failed { stderr, .. } if stderr.contains("no server running") || stderr.contains("no sessions") || stderr.contains("can't find session") || (stderr.contains("error connecting to") && stderr.contains("No such file or directory")))
+        matches!(self, Self::Failed { stderr, .. } if stderr.contains("no server running") || stderr.contains("no sessions") || stderr.contains("can't find session") || stderr.contains("server exited unexpectedly") || (stderr.contains("error connecting to") && stderr.contains("No such file or directory")))
     }
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -48,7 +52,8 @@ pub struct TmuxSession {
     pub name: String,
     pub attached: bool,
     pub command: String,
-    pub path: String,
+    /// Empty when the session lives and its folder is not known.
+    pub path: PathBuf,
 }
 #[derive(Clone)]
 pub struct Tmux {
@@ -72,9 +77,15 @@ impl Tmux {
         &self.conf
     }
     fn cmd(&self) -> Command {
-        let mut command = Command::new("tmux");
+        self.cmd_with("-L")
+    }
+    fn cmd_with(&self, socket_flag: &str) -> Command {
+        self.cmd_from(Path::new("tmux"), socket_flag)
+    }
+    fn cmd_from(&self, program: &Path, socket_flag: &str) -> Command {
+        let mut command = Command::new(program);
         command
-            .args(["-L", &self.socket, "-f"])
+            .args([socket_flag, &self.socket, "-f"])
             .arg(&self.conf)
             .env_remove("TMUX")
             .env_remove("TMUX_TMPDIR")
@@ -82,7 +93,10 @@ impl Tmux {
         command
     }
     pub(crate) async fn output(&self, args: &[&str]) -> Result<Vec<u8>, TmuxError> {
-        let out = tokio::time::timeout(Duration::from_secs(10), self.cmd().args(args).output())
+        Self::finish(self.cmd(), args).await
+    }
+    async fn finish(mut command: Command, args: &[&str]) -> Result<Vec<u8>, TmuxError> {
+        let out = tokio::time::timeout(Duration::from_secs(10), command.args(args).output())
             .await
             .map_err(|_| TmuxError::Timeout)??;
         if !out.status.success() {
@@ -92,6 +106,14 @@ impl Tmux {
             });
         }
         Ok(out.stdout)
+    }
+    /// As [`Self::run`], for output that carries names and paths. Without a UTF-8 locale tmux
+    /// prints `_` for Korean text and for the tabs between fields unless told `-u`. The flag
+    /// shares an argument with `-L`, so the command keeps its place in the argument list.
+    async fn run_utf8(&self, args: &[&str]) -> Result<String, TmuxError> {
+        Self::finish(self.cmd_with("-uL"), args)
+            .await
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     }
     pub async fn run(&self, args: &[&str]) -> Result<String, TmuxError> {
         self.output(args)
@@ -233,7 +255,20 @@ impl Tmux {
             .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
             && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
     }
+    /// Creates session `name` and waits until its program has started.
     pub async fn new_session(
+        &self,
+        name: &str,
+        cwd: &Path,
+        command: Option<&str>,
+        env: &[(String, String)],
+    ) -> Result<(), TmuxError> {
+        self.start_session(name, cwd, command, env).await?;
+        self.wait_started(name).await;
+        Ok(())
+    }
+    /// As [`Self::new_session`], answering as soon as tmux has the session.
+    pub(crate) async fn start_session(
         &self,
         name: &str,
         cwd: &Path,
@@ -246,8 +281,6 @@ impl Tmux {
             "-d".into(),
             "-s".into(),
             name.into(),
-            "-c".into(),
-            Self::escape_arg(&cwd.to_string_lossy()),
             "-x".into(),
             "200".into(),
             "-y".into(),
@@ -266,16 +299,53 @@ impl Tmux {
             args.push("--".into());
             args.push(Self::escape_arg(command));
         }
-        self.create_command(&args.iter().map(String::as_str).collect::<Vec<_>>())
+        self.create_command(cwd, &args.iter().map(String::as_str).collect::<Vec<_>>())
             .await
     }
-    async fn create_command(&self, args: &[&str]) -> Result<(), TmuxError> {
-        let mut child = self
-            .cmd()
+    /// Under a systemd user bus a new pane stays tmux's own fork until it has moved into a scope,
+    /// and reports the server's folder meanwhile. Waits that out but never fails a creation: an
+    /// ended program or a failed query ends the wait, and a program really called `tmux` only
+    /// uses up the limit.
+    async fn wait_started(&self, name: &str) {
+        let Ok(target) = Self::target(name) else {
+            return;
+        };
+        let format = "#{session_name}\t#{pane_current_command}";
+        let query = ["display-message", "-p", "-t", &target, format];
+        let starting = format!("{name}\ttmux\n");
+        let _ = tokio::time::timeout(Duration::from_millis(500), async {
+            while self
+                .run_utf8(&query)
+                .await
+                .is_ok_and(|seen| seen == starting)
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+    }
+    async fn create_command(&self, cwd: &Path, args: &[&str]) -> Result<(), TmuxError> {
+        // `-N`: this client must never start the server, which would keep its folder.
+        let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+        let program = program::find("tmux", &path)
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no tmux on PATH"))?;
+        let mut command = self.cmd_from(&program, "-NL");
+        // The folder is not passed with `-c`: tmux expands that as a format, running any `#(..)`.
+        // A detached session takes its client's folder; tmux would prefer a `$PWD` naming it.
+        command
             .args(args)
+            .current_dir(cwd)
+            .env_remove("PWD")
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()?;
+            .stderr(Stdio::piped());
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            // `dir/.` resolves only in a folder that exists and may be entered.
+            Err(error) if tokio::fs::metadata(cwd.join(".")).await.is_err() => {
+                return Err(TmuxError::Folder(error));
+            }
+            Err(error) => return Err(error.into()),
+        };
         let mut pipe = child.stderr.take().expect("piped creation stderr");
         let mut stderr = Vec::new();
         let result = tokio::time::timeout(Duration::from_secs(10), async {
@@ -337,19 +407,62 @@ impl Tmux {
         let _ = self.run(&["kill-server"]).await;
     }
     pub async fn list(&self) -> Result<Vec<TmuxSession>, TmuxError> {
-        let output = match self.run(&["list-sessions", "-F", "#{session_name}\t#{session_attached}\t#{pane_current_command}\t#{pane_current_path}"]).await { Ok(out) => out, Err(error) if error.missing() => return Ok(vec![]), Err(error) => return Err(error) };
-        Ok(output
-            .lines()
-            .filter_map(|line| {
-                let mut fields = line.splitn(4, '\t');
-                Some(TmuxSession {
-                    name: fields.next()?.into(),
-                    attached: fields.next()? != "0",
-                    command: fields.next()?.into(),
-                    path: fields.next()?.into(),
+        // A program may name itself with tabs and line breaks. They become spaces, which every
+        // version prints as they are; the name comes last, after the numbers.
+        let format = "#{session_name}\t#{session_attached}\t#{pane_dead}\t#{pane_pid}\t#{s/[\t\n]/ /:pane_current_command}";
+        let output = match self.run_utf8(&["list-sessions", "-F", format]).await {
+            Ok(output) => output,
+            Err(error) if error.missing() => return Ok(vec![]),
+            Err(error) => return Err(error),
+        };
+        let sessions = tokio::task::spawn_blocking(move || {
+            output
+                .split_terminator('\n')
+                .filter_map(|line| {
+                    let mut fields = line.splitn(5, '\t');
+                    Some(TmuxSession {
+                        name: fields.next()?.into(),
+                        attached: fields.next()? != "0",
+                        path: pane_folder(fields.next()?, fields.next()?),
+                        command: fields.next()?.into(),
+                    })
                 })
-            })
-            .collect())
+                .collect()
+        })
+        .await
+        .map_err(std::io::Error::from)?;
+        Ok(sessions)
+    }
+    /// The working directory of the foreground program in session `name`, or `None` without
+    /// that session. `display-message` succeeds for a missing one and prints empty fields. The path
+    /// of a live session can be empty too, such as that of a pane kept after its program ended.
+    pub(crate) async fn current_path(&self, name: &str) -> Result<Option<PathBuf>, TmuxError> {
+        let target = Self::target(name)?;
+        let format = "#{session_name}\t#{pane_dead}\t#{pane_pid}";
+        let output = match self
+            .run_utf8(&["display-message", "-p", "-t", &target, format])
+            .await
+        {
+            Ok(output) => output,
+            Err(error) if error.missing() => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let mut fields = output.trim_end_matches('\n').split('\t');
+        if fields.next() != Some(name) {
+            return Ok(None);
+        }
+        let (Some(dead), Some(pid)) = (fields.next(), fields.next()) else {
+            return Ok(None);
+        };
+        let (live, dead, pid) = (dead == "0", dead.to_owned(), pid.to_owned());
+        let path = tokio::task::spawn_blocking(move || pane_folder(&dead, &pid))
+            .await
+            .map_err(std::io::Error::from)?;
+        // The shell can end between tmux's answer and the look into `/proc`.
+        if live && path.as_os_str().is_empty() && !self.session_present(name).await? {
+            return Ok(None);
+        }
+        Ok(Some(path))
     }
     pub async fn capture_history(&self, name: &str, lines: u32) -> Result<Vec<u8>, TmuxError> {
         let target = Self::target(name)?;
@@ -464,6 +577,13 @@ impl Tmux {
         }
         result.map_err(|error| PasteFailure { error, delivery })
     }
+}
+
+/// The folder of a pane from tmux's `pane_dead` and `pane_pid`, empty when not known. The process
+/// of a dead pane has ended, and its number may name another one by now.
+fn pane_folder(dead: &str, pid: &str) -> PathBuf {
+    let pid = (dead == "0").then(|| pid.parse().ok()).flatten();
+    pid.and_then(foreground::folder).unwrap_or_default()
 }
 
 #[cfg(test)]

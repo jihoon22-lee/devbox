@@ -2,6 +2,7 @@ import { type QueryClient, skipToken, useQuery } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useEffect, useRef } from "react";
 import type { Methods } from "../../rpc/gen/rpc";
 import { compareRev, useRpcQuery, useTopicInvalidation } from "../../rpc/query";
+import { showEverything } from "../terminal/scope";
 import { useCurrentProject } from "./store";
 import { forgetWorkspace } from "./workspace";
 export const PROJECT_KEYS = [["projects.list", {}], ["projects.summary", {}], ["projects.config"]] as const;
@@ -48,9 +49,7 @@ export function ProjectDataProvider({ children }: { children: ReactNode }) {
     for (const id of previous.current) if (!registered.has(id)) forgetWorkspace(id);
     previous.current = registered;
     const currentId = useCurrentProject.getState().id;
-    if (currentId && !registered.has(currentId)) {
-      useCurrentProject.getState().set(undefined);
-    }
+    if (currentId && !registered.has(currentId)) showEverything();
   }, [list.data, list.isFetching, list.isError]);
   return <Context.Provider value={list}>{children}</Context.Provider>;
 }

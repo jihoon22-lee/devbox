@@ -1,4 +1,5 @@
 import { useDocuments } from "../features/documents/store";
+import { handleNewTerminals } from "../features/terminal/newTerminal";
 import { registerTransformsNavigation, useTransformHandoff } from "../features/tools/transforms/handoff";
 import { useToasts } from "../ui/Toast";
 import { useCommands } from "./commands";
@@ -74,6 +75,27 @@ test("a nested popup does not send a selection to a different origin or a differ
   expect(JSON.stringify(useToasts.getState().items)).not.toContain(input.text);
 });
 
+test("a popout request passes a permanent list but not a completion list", () => {
+  const run = vi.fn();
+  const remove = useCommands.getState().register({ id: "go./tools", label: "도구 열기", run });
+  const stop = receiveMainNavigation(vi.fn(), vi.fn());
+  const list = document.body.appendChild(document.createElement("div"));
+  list.setAttribute("role", "listbox");
+  const request = () =>
+    window.dispatchEvent(new CustomEvent("devbox://open-main", { detail: "go./tools", cancelable: true }));
+  try {
+    request();
+    expect(run).not.toHaveBeenCalled();
+    list.setAttribute("data-inline", "true");
+    request();
+    expect(run).toHaveBeenCalledOnce();
+  } finally {
+    stop();
+    remove();
+    list.remove();
+  }
+});
+
 test("an edited inline form is protected and stale, closing or disposed confirmations cannot run", () => {
   const main = document.body.appendChild(document.createElement("main"));
   const input = main.appendChild(document.createElement("textarea"));
@@ -139,3 +161,96 @@ test("main accepts only the selected text in memory, never a supplied tool or ex
     release();
   }
 });
+
+test("a popout's new terminal request opens with its source, and anything else does nothing", () => {
+  const open = vi.fn(async () => true);
+  const stopHandler = handleNewTerminals({ open, choose: vi.fn() });
+  const prompt = vi.fn();
+  const stop = receiveMainNavigation(vi.fn(), prompt);
+  const request = (newTerminal: unknown) =>
+    window.dispatchEvent(new CustomEvent("devbox://open-main", { detail: { newTerminal }, cancelable: true }));
+  try {
+    for (const bad of [
+      undefined,
+      "term.new",
+      1,
+      { kind: "terminal", id: "../x" },
+      { kind: "folder", path: "relative" },
+      { kind: "command", command: "rm" },
+    ])
+      request(bad);
+    expect(open).not.toHaveBeenCalled();
+    request({ kind: "folder", path: "/owned/folder", command: "rm" });
+    expect(open).toHaveBeenLastCalledWith({ source: { kind: "folder", path: "/owned/folder" } });
+    request(null);
+    expect(open).toHaveBeenLastCalledWith({ source: null });
+    expect(prompt).not.toHaveBeenCalled();
+  } finally {
+    stop();
+    stopHandler();
+  }
+});
+
+test("on the settings screen nothing is made before the confirmation", () => {
+  const open = vi.fn(async () => true);
+  const stopHandler = handleNewTerminals({ open, choose: vi.fn() });
+  let prompt: MainNavigationPrompt | undefined;
+  const stop = receiveMainNavigation(vi.fn(), (request) => {
+    prompt = request;
+  });
+  const before = location.pathname;
+  history.replaceState(history.state, "", "/settings");
+  try {
+    openMainEvent({ newTerminal: null });
+    expect(prompt).toMatchObject({
+      title: "분리 창에서 요청한 새 터미널을 열까요?",
+      confirmLabel: "새 터미널 열기",
+      label: "새 터미널",
+    });
+    expect(open).not.toHaveBeenCalled();
+    prompt!.answer(false);
+    expect(open).not.toHaveBeenCalled();
+    openMainEvent({ newTerminal: null });
+    prompt!.answer(true);
+    expect(open).toHaveBeenCalledExactlyOnceWith({ source: null });
+  } finally {
+    stop();
+    stopHandler();
+    history.replaceState(history.state, "", before);
+  }
+});
+test("typing in a terminal is not unsaved input, typing in another field is", () => {
+  const open = vi.fn(async () => true);
+  const stopHandler = handleNewTerminals({ open, choose: vi.fn() });
+  const prompt = vi.fn();
+  const main = document.body.appendChild(document.createElement("main"));
+  const xterm = main.appendChild(document.createElement("textarea"));
+  xterm.className = "xterm-helper-textarea";
+  const field = main.appendChild(document.createElement("textarea"));
+  const search = main.appendChild(document.createElement("input"));
+  search.type = "search";
+  const stop = receiveMainNavigation(vi.fn(), prompt);
+  const type = (target: HTMLElement) => target.dispatchEvent(new Event("input", { bubbles: true }));
+  try {
+    type(xterm);
+    openMainEvent({ newTerminal: null });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledOnce();
+    // Searching a list leaves nothing to lose.
+    type(search);
+    openMainEvent({ newTerminal: null });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledTimes(2);
+    type(field);
+    openMainEvent({ newTerminal: null });
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    stopHandler();
+    main.remove();
+  }
+});
+function openMainEvent(detail: unknown) {
+  window.dispatchEvent(new CustomEvent("devbox://open-main", { detail, cancelable: true }));
+}

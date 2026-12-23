@@ -7,8 +7,7 @@ export const mock = {
   searches: [] as any[],
   webgl: [] as any[],
   callbacks: [] as (() => void)[],
-  client: {},
-  metadata: { data: undefined as { hostname?: string } | undefined, isSuccess: false, isError: false },
+  client: { call: vi.fn(async () => ({ path: "/daemon/says" })) },
   create: vi.fn(async () => ({ id: "s2" })),
   openError: false,
   webglError: false,
@@ -16,10 +15,10 @@ export const mock = {
 vi.mock("../../rpc/RpcProvider", () => ({ useRpc: () => mock.client }));
 vi.mock("../../rpc/query", () => ({
   useRpcMutation: () => ({ isPending: false }),
-  useRpcQuery: (method: string) => (method === "system.info" ? mock.metadata : { data: { items: [] } }),
+  useRpcQuery: () => ({ data: { items: [] } }),
   confirmPolicy: () => "always",
 }));
-vi.mock("./useSessions", () => {
+vi.mock("./useSessions", async (importOriginal) => {
   const items = ["s1", "s2", "s3"].map((id) => ({
     id,
     projectId: null,
@@ -31,6 +30,7 @@ vi.mock("./useSessions", () => {
     createdMs: 1,
   }));
   return {
+    ...(await importOriginal<typeof import("./useSessions")>()),
     useSessions: () => ({ data: { rev: "1", items }, items, isError: false, isFetching: false }),
     useCreateSession: () => mock.create,
   };
@@ -57,13 +57,14 @@ vi.mock("@xterm/xterm", () => ({
     unicode = { activeVersion: "" };
     options: any;
     events: Record<string, Function> = {};
+    oscCodes: number[] = [];
     parser = {
       registerCsiHandler: (_: unknown, cb: Function) => {
         this.events.csi = cb;
         return { dispose: vi.fn() };
       },
-      registerOscHandler: (_: number, cb: Function) => {
-        this.events.osc = cb;
+      registerOscHandler: (code: number) => {
+        this.oscCodes.push(code);
         return { dispose: vi.fn() };
       },
     };

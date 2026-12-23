@@ -1,6 +1,7 @@
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { useDocuments } from "../features/documents/store";
 import { SETTINGS_TABS, type SettingsTab } from "../features/settings/open";
+import { openNewTerminal } from "../features/terminal/newTerminal";
 import {
   type HandoffSource,
   MAX_HANDOFF_BYTES,
@@ -10,10 +11,14 @@ import {
 } from "../features/tools/transforms/handoff";
 import { useToasts } from "../ui/Toast";
 import { useCommands } from "./commands";
+import { OPEN_POPUP } from "./keymap";
 import { SECTIONS } from "./sections";
+import { parseStartSource, type StartSource } from "./startSource";
 
 const eventName = "devbox://open-main";
 // Only open a view or dialog. Creation, launch, clipboard and send commands stay with the user in main.
+// The one exception is a new terminal: its folder is the one shown in the popout, which only the popout
+// knows. It carries no command, main checks the source and creates in its own scope.
 const views = ["palette", "projects.open", "agents.new", "agents.nextWaiting", "source.quickOpen"] as const;
 const allowed = new Set<string>([
   ...views,
@@ -25,6 +30,7 @@ type Request =
   | `go.${string}`
   | `settings.tab.${SettingsTab}`
   | { agent: string }
+  | { newTerminal: StartSource | null }
   | { text: string; source: HandoffSource };
 
 function unavailable() {
@@ -71,7 +77,8 @@ export function forwardSelections() {
 }
 
 export interface MainNavigationPrompt {
-  selection: boolean;
+  title: string;
+  confirmLabel: string;
   label: string;
   answer(approved: boolean): void;
 }
@@ -91,6 +98,17 @@ function navigation(value: unknown, showAgent: (id: string) => void) {
     const id = value.agent;
     return { kind: "page", label: "에이전트 작업 열기", run: () => showAgent(id) };
   }
+  if ("newTerminal" in value) {
+    const source = parseStartSource(value.newTerminal);
+    if (source === undefined) return;
+    return {
+      kind: "page",
+      label: "새 터미널",
+      title: "분리 창에서 요청한 새 터미널을 열까요?",
+      confirmLabel: "새 터미널 열기",
+      run: () => void openNewTerminal({ source }),
+    };
+  }
   if ("text" in value && "source" in value) {
     const { text, source } = value;
     if (
@@ -99,7 +117,13 @@ function navigation(value: unknown, showAgent: (id: string) => void) {
       text.length <= MAX_HANDOFF_BYTES &&
       (source === "editor" || source === "terminal" || source === "log")
     )
-      return { kind: "selection", label: "선택을 변환 도구로 보내기", run: () => void sendToTransforms(text, source) };
+      return {
+        kind: "page",
+        label: "선택을 변환 도구로 보내기",
+        title: "분리 창에서 선택한 내용을 열까요?",
+        confirmLabel: "변환 도구에서 열기",
+        run: () => void sendToTransforms(text, source),
+      };
   }
 }
 
@@ -115,18 +139,15 @@ export function receiveMainNavigation(
   const mark = (event: Event) => {
     if (event.target) edited.add(event.target);
   };
+  // Not xterm's own text field: every typed character edits it, and what was typed is already in the shell.
+  // A search field is not input either: there is nothing in it to lose.
+  const fields = 'main input:not([type="search"]), main textarea:not(.xterm-helper-textarea), main select';
   const mayReplaceInput = () =>
     /^\/(tools|settings)\/?$/.test(location.pathname) ||
-    Array.from(document.querySelectorAll("main input, main textarea, main select")).some((field) => edited.has(field));
+    Array.from(document.querySelectorAll(fields)).some((field) => edited.has(field));
   const receive = (value: unknown) => {
     if (disposed || pending || useDocuments.getState().windowClosing) return;
-    // gRPC and MCP also have permanent listboxes. Only popup lists block another dialog.
-    if (
-      document.querySelector(
-        '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"][data-state="open"]',
-      )
-    )
-      return;
+    if (document.querySelector(OPEN_POPUP)) return;
     const action = navigation(value, showAgent);
     if (!action) return;
     if (action.kind === "overlay" || !mayReplaceInput()) {
@@ -135,7 +156,8 @@ export function receiveMainNavigation(
     }
     const entry = history.state?.__TSR_key;
     const request: MainNavigationPrompt = {
-      selection: action.kind === "selection",
+      title: action.title ?? "분리 창에서 요청한 화면을 열까요?",
+      confirmLabel: action.confirmLabel ?? "화면 열기",
       label: action.label,
       answer(approved) {
         if (disposed || pending !== request) return;

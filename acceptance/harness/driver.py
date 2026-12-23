@@ -43,7 +43,7 @@ import uuid
 import wsl_daemon
 from common import (
     BASE, cgroup_evidence, dump, error_evidence, evidence_root, redact_text, require_lock,
-    update_manifest,
+    update_manifest, BRIDGE_LOG_ENV, BRIDGE_REPEATS, collect_bridge_repeats,
 )
 from coordinator import Coordinator
 from driver_cleanup import SessionCleanup, a7_decision, quit_after_update
@@ -75,10 +75,11 @@ class Session(WindowsFlows, SessionCleanup):
         self.evidence = runs / self.token
         self.evidence.mkdir(mode=0o700)
         (self.evidence / 'cases').mkdir(mode=0o700)
+        os.environ[BRIDGE_LOG_ENV] = str(self.evidence / 'bridge-repeats.jsonl')  # inherited by the child helpers
         self.outcome = {'flow': args.flow, 'candidate': {k: v for k, v in self.sides['candidate'].items()}, 'baseline': self.sides.get('baseline'),
                         'selectedCases': self.cases, 'status': 'RUNNING', 'evidenceDirectory': str(self.evidence), 'started': time.time(),
                         'lockOwnerPid': owner, 'cgroup': cgroup_evidence(), 'answers': self.answers, 'windowsLocal': args.windows_local,
-                        'phases': [], 'cleanup': []}
+                        'phases': [], 'cleanup': [], 'bridgeRepeats': BRIDGE_REPEATS}
         self.matrix = initial(self.binding, args.flow, self.cases, self.answers)
         for case in FLOWS[args.flow]:
             if case not in self.cases:
@@ -98,6 +99,9 @@ class Session(WindowsFlows, SessionCleanup):
 
     # --- evidence ----------------------------------------------------------------------------------
     def save(self):
+        problem = collect_bridge_repeats()
+        if problem:
+            self.outcome['bridgeLogError'] = problem
         dump(self.evidence / 'driver-result.json', self.outcome)
         dump(self.evidence / 'acceptance.json', self.matrix)
 

@@ -11,7 +11,7 @@ const ACTIONS = {
   },
   cleanup_wsl: {
     title: "WSL 쪽 정리",
-    body: "이 채널의 터미널 세션을 종료하고 WSL 서비스와 실행 파일을 삭제합니다. 데이터·설정과 다른 채널은 보존합니다. 정리 후 WSL 연결은 멈춥니다.",
+    body: "이 채널의 터미널을 모두 끝내고 WSL 서비스와 실행 파일을 삭제합니다. 데이터·설정과 다른 채널은 보존합니다. 정리 후 WSL 연결은 멈춥니다.",
   },
 };
 /** What failed, carried by the native error: [다시 설정]'s failed setup step, say. */

@@ -48,7 +48,8 @@ async fn launch_creates_configured_terminals_and_inline_agent_and_summary_counts
     assert!(task["worktreePath"].is_null());
     assert_eq!(task["prompt"], "initial instruction");
     let id = task["id"].as_str().expect("owned fixture");
-    d.wait_for(&c, id, "running", Duration::from_secs(10)).await;
+    d.wait_for_terminal(&c, id, "running", Duration::from_secs(10))
+        .await;
     let terms = call(&c, "terminal.list", json!({"projectId":p})).await;
     assert!(
         terms["rev"]
@@ -263,7 +264,10 @@ async fn launch_preflights_later_titles_and_prompts_without_reserving_resources(
                     .expect("public code")
                     .contains(expected_code)
             );
-            assert_eq!(call(&c, "terminal.list", json!({})).await, before);
+            assert_eq!(
+                call(&c, "terminal.list", json!({})).await["items"],
+                before["items"]
+            );
             assert_eq!(call(&c, "agents.list", json!({})).await["items"], json!([]));
         }
     }
@@ -386,8 +390,10 @@ async fn summary_counts_live_terminals_beyond_the_first_rpc_page() {
     let p = d.add_project(&c, &repo).await;
     d.approve_project(&c, &p).await;
     call(&c, "projects.launch", json!({"id":p})).await;
+    let launched = call(&c, "terminal.list", json!({"projectId":p})).await;
+    assert_eq!(launched["items"][0]["origin"], "launch");
     // Older ended metadata pushes the live terminal beyond the first bounded page.
-    let status = std::process::Command::new("python3").args(["-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executemany(\"INSERT INTO terminal_sessions VALUES(?,?,'ended','/tmp','shell','true',0)\", [(f'ended{i:04}', sys.argv[2]) for i in range(260)]); c.commit(); c.close()"])
+    let status = std::process::Command::new("python3").args(["-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executemany(\"INSERT INTO terminal_sessions(id,project_id,title,cwd,kind,command,created_ms) VALUES(?,?,'ended','/tmp','shell','true',0)\", [(f'ended{i:04}', sys.argv[2]) for i in range(260)]); c.commit(); c.close()"])
         .arg(&d.paths.db_path).arg(&p).status().expect("owned fixture seed");
     assert!(status.success());
     let page = call(&c, "terminal.list", json!({"projectId":p})).await;
@@ -435,7 +441,10 @@ async fn launch_rejects_missing_inline_base_before_creating_configured_terminal(
         "inline base must be checked before first terminal"
     );
     assert_eq!(detail["agents"], 0);
-    assert_eq!(call(&c, "terminal.list", json!({})).await, before);
+    assert_eq!(
+        call(&c, "terminal.list", json!({})).await["items"],
+        before["items"]
+    );
     assert_eq!(call(&c, "agents.list", json!({})).await["items"], json!([]));
     assert!(!d.paths.data_dir.join("agents").exists());
 }
@@ -471,7 +480,10 @@ async fn launch_with_a_missing_agent_cli_starts_nothing_and_names_the_tool() {
     let detail: Value = serde_json::from_str(detail.get()).expect("launch detail");
     assert_eq!(detail["command"], missing);
     // Checked before anything starts: no terminal, no task, no branch and no worktree.
-    assert_eq!(call(&c, "terminal.list", json!({})).await, before);
+    assert_eq!(
+        call(&c, "terminal.list", json!({})).await["items"],
+        before["items"]
+    );
     assert_eq!(call(&c, "agents.list", json!({})).await["items"], json!([]));
     let branches = d
         .environment("git")

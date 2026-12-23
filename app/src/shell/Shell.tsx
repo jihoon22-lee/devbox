@@ -16,7 +16,8 @@ import { AttentionBridge } from "../features/notifications/AttentionBridge";
 import { subscribeNativeNavigation } from "../features/notifications/native";
 import { ProblemsPanel } from "../features/problems/ProblemsPanel";
 import { ProjectDataProvider } from "../features/projects/ProjectData";
-import { ProjectSwitcher, ProjectTitle } from "../features/projects/ProjectSwitcher";
+import { ProjectSwitcher } from "../features/projects/ProjectSwitcher";
+import { ProjectTitle } from "../features/projects/ProjectTitle";
 import { WorkspaceOwner } from "../features/projects/workspace";
 import { BottomLogs } from "../features/runs/BottomLogs";
 import { RunStopUndo } from "../features/runs/RunStopUndo";
@@ -46,7 +47,7 @@ import { registerBottomTab } from "./BottomPanel";
 import { CommandPalette, type PaletteTrace } from "./CommandPalette";
 import { useCommands } from "./commands";
 import { Frame } from "./Frame";
-import { type Binding, useKeymap } from "./keymap";
+import { type Binding, OPEN_POPUP, useKeymap } from "./keymap";
 import { bindProjectPanels, useLayout } from "./layout";
 import { consumeNativeIntents, useNativeRuntime } from "./nativeRuntime";
 import { forwardSelections, type MainNavigationPrompt, openMain, receiveMainNavigation } from "./openMain";
@@ -151,7 +152,7 @@ export function Shell() {
   const showPalette = useMemo(() => () => (forward ? forward("palette") : setPalette(true)), [forward]);
   const bindings = useMemo<Binding[]>(
     () => [
-      ...uiBindings(),
+      ...uiBindings(label),
       ...SECTIONS.map((section) => ({
         id: `go.${section.path}`,
         code: `Digit${section.digit}`,
@@ -190,7 +191,7 @@ export function Shell() {
         run: () => router.history.forward(),
       },
     ],
-    [router, forward, showPalette],
+    [router, forward, showPalette, label],
   );
   useKeymap(bindings);
   useEffect(() => registerBottomTab({ id: "terminal", label: "터미널", render: () => <BottomTerminal /> }), []);
@@ -223,11 +224,7 @@ export function Shell() {
   useEffect(() => {
     const cleanupPreferences = restorePreferences();
     const onMouse = (event: MouseEvent) => {
-      if (
-        event.defaultPrevented ||
-        document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')
-      )
-        return;
+      if (event.defaultPrevented || document.querySelector(OPEN_POPUP)) return;
       if (event.button !== 3 && event.button !== 4) return;
       event.preventDefault();
       if (event.button === 3) router.history.back();
@@ -288,9 +285,9 @@ export function Shell() {
             {request && (
               <ConfirmDialog
                 open
-                title={request.selection ? "분리 창에서 선택한 내용을 열까요?" : "분리 창에서 요청한 화면을 열까요?"}
+                title={request.title}
                 body={`[${request.label}] 요청을 수락하면 주 창에서 저장하지 않은 입력 내용이 사라질 수 있습니다.`}
-                confirmLabel={request.selection ? "변환 도구에서 열기" : "화면 열기"}
+                confirmLabel={request.confirmLabel}
                 onConfirm={() => request.answer(true)}
                 onCancel={() => request.answer(false)}
               />

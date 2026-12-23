@@ -150,8 +150,9 @@ pub(crate) fn shows_turn(capture: &str) -> bool {
 const HINT_END: &str = "(shift+tab to cycle)";
 
 /// A full row of the box-drawing rule agy draws above and below its prompt box, and, shorter,
-/// above a prompt it echoes.
+/// above a prompt it echoes. tmux 3.2 pads captured rows with blanks.
 fn rule(row: &str) -> bool {
+    let row = row.trim_end();
     row.chars().count() >= 20 && row.chars().all(|c| c == '─')
 }
 

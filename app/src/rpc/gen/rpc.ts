@@ -173,11 +173,24 @@ folder: string, title: string,
 template: string | null, };
 export type CreateSession = { projectId: string | null, cwd: string | null, title: string | null, command: string | null, attachZellij: string | null, };
 export type CreatedNote = { path: string, rev: DiskRev, };
-export type DaemonInfo = { version: string, instance: string, pid: number, startedMs: number, dataDir: string, configPath: string, hostname?: string, 
+export type CurrentDirectory = { 
+/**
+ * Absolute, with symbolic links resolved.
+ */
+path: string, };
+export type DaemonInfo = { version: string, instance: string, pid: number, startedMs: number, dataDir: string, configPath: string, 
 /**
  * What runs on defaults or is off since this daemon started; absent when nothing is.
  */
-startupProblems?: Array<StartupProblem>, };
+startupProblems?: Array<StartupProblem>, 
+/**
+ * Where a shell opens when nothing else chooses a folder.
+ */
+homeDir?: string, 
+/**
+ * Absent while notes are off.
+ */
+notesVault?: string, };
 export type DaemonPerformance = { cpuPercent: number, rssBytes: number, sampleMs: number, };
 export type DailyNote = { path: string, created: boolean, };
 export type DailyParams = { 
@@ -628,7 +641,11 @@ readable: boolean,
 localOverride: boolean, };
 export type Run = { id: string, projectId: string, defId: string, kind: RunKind, state: RunState, exit: ExitRecord | null, startedMs: number, endedMs: number | null, restarts: number, unit: string, ready: boolean, pid: number | null, port: number | null, attemptId: string | null, agentId?: string, windows?: WindowsRun, };
 export type RunDef = { "kind": "task" } & TaskDef | { "kind": "service" } & ServiceDef | { "kind": "schedule" } & ScheduleDef;
-export type RunDetail = { rev: string, run: Run, };
+export type RunDetail = { rev: string, run: Run, 
+/**
+ * The absolute folder a Linux run started in; absent for Windows runs and old records.
+ */
+cwd?: string, };
 export type RunId = { runId: string, };
 export type RunKind = "task" | "service" | "scheduled" | "agentTest";
 export type RunState = "starting" | "running" | "restarting" | "exited" | "failed" | "stopped";
@@ -716,8 +733,11 @@ export type ServerState = "missing" | "starting" | "ready" | "failed" | "idle_st
 export type ServersQuery = { projectId: string, };
 export type ServersResult = { items: Array<ServerInfo>, inotify: InotifyInfo, };
 export type ServiceDef = { id: string, command: string, cwd: string | null, env: { [key in string]: string }, target: RunTarget, dependsOn: Array<string>, worktree: string | null, secrets: Array<string>, restart: RestartPolicy, restartSec: number, startLimit: StartLimit, portsHint: Array<number>, readyTimeoutSec: number, };
+export type SessionDirectory = { id: string, };
 export type SessionKind = "shell" | "agent";
+export type SessionLink = { projectId: string | null, };
 export type SessionList = { rev: string, items: Array<TerminalSession>, nextAfterId?: string, };
+export type SessionOrigin = "direct" | "launch";
 export type SetActivityAliases = { id: string, expected: Array<string>, aliases: Array<string>, };
 export type SetFavorite = { id: string, favorite: boolean, };
 export type SetRules = { rules: PrivacyRules, 
@@ -726,6 +746,19 @@ export type SetRules = { rules: PrivacyRules,
  */
 idleThresholdMs: number, };
 export type SetSecret = { name: string, value: string, };
+export type SetSessionProject = { id: string, 
+/**
+ * `null` removes the link.
+ */
+projectId: string | null, 
+/**
+ * The link the caller was looking at.
+ */
+expect: SessionLink, 
+/**
+ * The user confirmed a shell whose origin is unknown.
+ */
+confirmed: boolean, };
 export type SourceBranch = { name: string, oid: string, current: boolean, remote: boolean, upstream: string | null, };
 export type SourceCursor = { source: LogSource, identity: string, stream: LogStream, offset: number, };
 export type SourceEditor = "code" | "cursor" | "zed";
@@ -784,10 +817,14 @@ export type TerminalAttached = { streamId: number, cols: number, rows: number,
  */
 extendedKeys: boolean, };
 export type TerminalChanged = { rev: string, };
-export type TerminalError = { "code": "terminal.command_too_long", "detail": { limit_bytes: number, } } | { "code": "terminal.command_invalid" } | { "code": "terminal.invalid_cursor" } | { "code": "terminal.list_changed" } | { "code": "terminal.title_too_long", "detail": { limit: number, } } | { "code": "terminal.invalid_size", "detail": { cols: number, rows: number, } } | { "code": "terminal.stream_unavailable", "detail": Record<symbol, never> } | { "code": "terminal.not_found", "detail": { id: string, } } | { "code": "terminal.project_not_found", "detail": { id: string, } } | { "code": "terminal.cwd_invalid", "detail": { path: string, } } | { "code": "terminal.agent_owned" };
+export type TerminalError = { "code": "terminal.command_too_long", "detail": { limit_bytes: number, } } | { "code": "terminal.command_invalid" } | { "code": "terminal.invalid_cursor" } | { "code": "terminal.list_changed" } | { "code": "terminal.title_too_long", "detail": { limit: number, } } | { "code": "terminal.invalid_size", "detail": { cols: number, rows: number, } } | { "code": "terminal.stream_unavailable", "detail": Record<symbol, never> } | { "code": "terminal.not_found", "detail": { id: string, } } | { "code": "terminal.project_not_found", "detail": { id: string, } } | { "code": "terminal.cwd_invalid", "detail": { path: string, } } | { "code": "terminal.agent_owned" } | { "code": "terminal.launch_owned" } | { "code": "terminal.origin_unconfirmed" } | { "code": "terminal.state_changed", "detail": { project_id: string | null, } };
 export type TerminalProfile = { name: string, command: string, };
 export type TerminalProfiles = { items: Array<TerminalProfile>, };
-export type TerminalSession = { id: string, projectId: string | null, title: string, cwd: string, kind: SessionKind, alive: boolean, command: string, createdMs: number, };
+export type TerminalSession = { id: string, projectId: string | null, title: string, cwd: string, kind: SessionKind, alive: boolean, command: string, createdMs: number, origin?: SessionOrigin, 
+/**
+ * Where a live shell is now, for display; `cwd` stays where it started.
+ */
+currentPath?: string, };
 export type TextEdit = { fromUtf16: number, toUtf16: number, text: string, };
 export type TitleMs = { app: string, title: string, ms: number, };
 export type TlsOptions = { verify: boolean, caPath: string | null, clientCertPath: string | null, clientKeyPath: string | null, };
@@ -1059,10 +1096,12 @@ export interface Methods {
   "terminal.attach": { kind: "stream"; confirm: "none"; params: AttachSession; result: TerminalAttached; error: TerminalError };
   "terminal.close": { kind: "mutation"; confirm: "always"; params: CloseSession; result: Done; error: TerminalError };
   "terminal.create": { kind: "mutation"; confirm: "none"; params: CreateSession; result: TerminalSession; error: TerminalError };
+  "terminal.current_directory": { kind: "query"; confirm: "none"; params: SessionDirectory; result: CurrentDirectory; error: TerminalError };
   "terminal.list": { kind: "query"; confirm: "none"; params: ListSessions; result: SessionList; error: TerminalError };
   "terminal.profiles": { kind: "query"; confirm: "none"; params: PingParams; result: TerminalProfiles; error: TerminalError };
   "terminal.rename": { kind: "mutation"; confirm: "none"; params: RenameSession; result: Done; error: TerminalError };
   "terminal.resize": { kind: "mutation"; confirm: "none"; params: ResizeStream; result: Done; error: TerminalError };
+  "terminal.set_project": { kind: "mutation"; confirm: "none"; params: SetSessionProject; result: Done; error: TerminalError };
   "terminal.zellij_list": { kind: "query"; confirm: "none"; params: PingParams; result: ZellijSessions; error: TerminalError };
   "tools.diagnostics": { kind: "query"; confirm: "none"; params: ToolsEmpty; result: ToolsDiagnosticsInfo; error: ToolsError };
   "tools.install_command": { kind: "query"; confirm: "none"; params: CheckRef; result: InstallPlan; error: ToolsError };
@@ -1278,10 +1317,12 @@ export const METHOD_INFO = {
   "terminal.attach": { kind: "stream", confirm: "none" },
   "terminal.close": { kind: "mutation", confirm: "always" },
   "terminal.create": { kind: "mutation", confirm: "none" },
+  "terminal.current_directory": { kind: "query", confirm: "none" },
   "terminal.list": { kind: "query", confirm: "none" },
   "terminal.profiles": { kind: "query", confirm: "none" },
   "terminal.rename": { kind: "mutation", confirm: "none" },
   "terminal.resize": { kind: "mutation", confirm: "none" },
+  "terminal.set_project": { kind: "mutation", confirm: "none" },
   "terminal.zellij_list": { kind: "query", confirm: "none" },
   "tools.diagnostics": { kind: "query", confirm: "none" },
   "tools.install_command": { kind: "query", confirm: "none" },
@@ -1528,9 +1569,12 @@ export const RPC_ERROR_CODES = [
   "terminal.cwd_invalid",
   "terminal.invalid_cursor",
   "terminal.invalid_size",
+  "terminal.launch_owned",
   "terminal.list_changed",
   "terminal.not_found",
+  "terminal.origin_unconfirmed",
   "terminal.project_not_found",
+  "terminal.state_changed",
   "terminal.stream_unavailable",
   "terminal.title_too_long",
   "tools.invalid_input",

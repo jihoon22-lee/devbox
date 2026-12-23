@@ -7,7 +7,9 @@ import { TooltipProvider, useToasts } from "../../ui";
 import { useCurrentProject } from "../projects/store";
 import { setTerminalFont } from "../settings/preferences";
 import { useTerminalFocus } from "./focus";
+import { showEverything } from "./scope";
 import { emptyLayout, openTab, splitActive, useTerminalLayout } from "./store";
+import { TerminalCommands } from "./TerminalCommands";
 import { TerminalPage } from "./TerminalPage";
 import { TerminalView } from "./TerminalView";
 import { mock } from "./terminal-view-fixture";
@@ -20,8 +22,8 @@ const flush = async () => {
 };
 test("selecting an existing split session focuses its real view, including selecting the same session again", async () => {
   useCurrentProject.getState().set(undefined);
-  useTerminalLayout.setState({ byProject: { none: splitActive(openTab(emptyLayout(), "s1"), "s1", "s2", "row") } });
-  useTerminalFocus.setState({ byProject: { none: "s1" }, cwd: {}, bells: {} });
+  useTerminalLayout.setState({ byProject: { all: splitActive(openTab(emptyLayout(), "s1"), "s1", "s2", "row") } });
+  useTerminalFocus.setState({ byProject: { all: "s1" }, bells: {} });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <TooltipProvider>
@@ -53,8 +55,8 @@ test("directly focusing another pane supersedes an old selection request when it
   useCurrentProject.getState().set(undefined);
   const split = splitActive(openTab(emptyLayout(), "s1"), "s1", "s2", "row");
   const layout = { ...openTab(split, "s3"), active: split.active };
-  useTerminalLayout.setState({ byProject: { none: layout } });
-  useTerminalFocus.setState({ byProject: { none: "s1" }, cwd: {}, bells: {} });
+  useTerminalLayout.setState({ byProject: { all: layout } });
+  useTerminalFocus.setState({ byProject: { all: "s1" }, bells: {} });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <TooltipProvider>
@@ -70,7 +72,7 @@ test("directly focusing another pane supersedes an old selection request when it
   const input = document.createElement("textarea");
   document.querySelector('[data-terminal-session="s1"]')!.append(input);
   act(() => input.focus());
-  expect(useTerminalFocus.getState().byProject.none).toBe("s1");
+  expect(useTerminalFocus.getState().byProject.all).toBe("s1");
   await userEvent.click(screen.getByRole("tab", { name: "s3" }));
   await flush();
   await userEvent.click(screen.getByRole("tab", { name: "s1 +1" }));
@@ -78,12 +80,12 @@ test("directly focusing another pane supersedes an old selection request when it
   expect(mock.terms).toHaveLength(5);
   expect(mock.terms[3].focus).toHaveBeenCalledTimes(1);
   expect(mock.terms[4].focus).not.toHaveBeenCalled();
-  expect(useTerminalFocus.getState().byProject.none).toBe("s1");
+  expect(useTerminalFocus.getState().byProject.all).toBe("s1");
 });
 beforeEach(() => {
   for (const list of [mock.terms, mock.links, mock.fits, mock.searches, mock.webgl, mock.callbacks]) list.length = 0;
-  mock.metadata = { data: { hostname: "local-wsl" }, isSuccess: true, isError: false };
   mock.create.mockClear();
+  mock.client.call.mockClear();
   mock.openError = false;
   mock.webglError = false;
   for (const item of useToasts.getState().items) useToasts.getState().dismiss(item.id);
@@ -99,6 +101,27 @@ beforeEach(() => {
   Object.defineProperty(document, "fonts", { configurable: true, value: { load: vi.fn().mockResolvedValue([]) } });
 });
 afterEach(() => vi.unstubAllGlobals());
+test("leaving a project for everything attaches no shell again", async () => {
+  useCurrentProject.getState().set("a");
+  const split = splitActive(openTab(emptyLayout(), "s1"), "s1", "s2", "row");
+  useTerminalLayout.setState({ byProject: { "project:a": split } });
+  useTerminalFocus.setState({ byProject: { "project:a": "s2" }, bells: {} });
+  const terms = mock.terms.length,
+    links = mock.links.length;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider>
+        <TerminalPage />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+  await flush();
+  await act(async () => showEverything());
+  await flush();
+  expect(mock.terms).toHaveLength(terms + 2);
+  expect(mock.links).toHaveLength(links + 2);
+  for (const term of mock.terms.slice(terms)) expect(term.dispose).not.toHaveBeenCalled();
+});
 test("callbacks update without remount, raw binary remains bytes and cleanup owns one link", async () => {
   const first = vi.fn(),
     next = vi.fn();
@@ -370,101 +393,33 @@ test("readable old font storage cannot override the live or newly opened font af
   expect(localStorage.getItem("devbox.terminalFont")).toBe("13");
 });
 
-test.each(["KeyT", "KeyE"])("remote OSC cannot choose a local new tab/split cwd (%s)", async (code) => {
+test.each(["KeyT", "KeyE"])("a new tab/split uses the daemon's folder (%s)", async (code) => {
   useCurrentProject.getState().set(undefined);
-  useTerminalLayout.setState({ byProject: { none: openTab(emptyLayout(), "s1") } });
-  useTerminalFocus.setState({ byProject: { none: "s1" }, cwd: {}, bells: {} });
+  useTerminalLayout.setState({ byProject: { all: openTab(emptyLayout(), "s1") } });
+  useTerminalFocus.setState({ byProject: { all: "s1" }, bells: {} });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <TooltipProvider>
+        <TerminalCommands navigate={() => {}} />
         <TerminalPage />
       </TooltipProvider>
     </QueryClientProvider>,
   );
   await flush();
-  act(() => {
-    mock.terms[0].events.osc("file://local-wsl/local/safe");
-    mock.terms[0].events.osc("file://remote-host/remote-but-existing-local");
-  });
   fireEvent.keyDown(window, { code, ctrlKey: true, shiftKey: true });
   await flush();
+  expect(mock.client.call).toHaveBeenCalledWith("terminal.current_directory", { id: "s1" });
   expect(mock.create).toHaveBeenCalledWith({
     projectId: null,
-    cwd: "/local/safe",
+    cwd: "/daemon/says",
     title: null,
     command: null,
     attachZellij: null,
   });
 });
-test("pending local OSC uses arriving hostname and the latest callback without remount", async () => {
-  mock.metadata = { data: undefined, isSuccess: false, isError: false };
-  const first = vi.fn(),
-    next = vi.fn();
-  const view = render(<TerminalView id="pending" onCwd={first} />);
+
+test("the view registers no handler for folders printed to the screen (OSC 7)", async () => {
+  render(<TerminalView id="t1" />);
   await flush();
-  act(() => mock.terms[0].events.osc("file://local-wsl/first%20prompt"));
-  expect(first).not.toHaveBeenCalled();
-  view.rerender(<TerminalView id="pending" onCwd={next} />);
-  mock.metadata = { data: { hostname: "LOCAL-WSL." }, isSuccess: true, isError: false };
-  view.rerender(<TerminalView id="pending" onCwd={next} />);
-  await flush();
-  expect(first).not.toHaveBeenCalled();
-  expect(next).toHaveBeenCalledExactlyOnceWith("/first prompt");
-  expect(mock.terms).toHaveLength(1);
-  expect(mock.links).toHaveLength(1);
-});
-test.each(["file://remote-host/new", "not a URL"])(
-  "latest invalid or remote candidate supersedes pending local OSC (%s)",
-  async (candidate) => {
-    mock.metadata = { data: undefined, isSuccess: false, isError: false };
-    const cwd = vi.fn();
-    const view = render(<TerminalView id="latest" onCwd={cwd} />);
-    await flush();
-    act(() => {
-      mock.terms[0].events.osc("file://local-wsl/old");
-      mock.terms[0].events.osc(candidate);
-    });
-    expect(cwd).not.toHaveBeenCalled();
-    mock.metadata = { data: { hostname: "local-wsl" }, isSuccess: true, isError: false };
-    view.rerender(<TerminalView id="latest" onCwd={cwd} />);
-    await flush();
-    expect(cwd).not.toHaveBeenCalled();
-    act(() => mock.terms[0].events.osc("file://local-wsl/current"));
-    expect(cwd).toHaveBeenCalledExactlyOnceWith("/current");
-  },
-);
-test("pending OSC cannot cross session replacement or disposed renderer lifetime", async () => {
-  mock.metadata = { data: undefined, isSuccess: false, isError: false };
-  const oldCwd = vi.fn(),
-    newCwd = vi.fn();
-  const view = render(<TerminalView id="old" onCwd={oldCwd} />);
-  await flush();
-  const old = mock.terms[0];
-  act(() => old.events.osc("file://local-wsl/old"));
-  mock.metadata = { data: { hostname: "local-wsl" }, isSuccess: true, isError: false };
-  view.rerender(<TerminalView id="new" onCwd={newCwd} />);
-  await flush();
-  expect(oldCwd).not.toHaveBeenCalled();
-  expect(newCwd).not.toHaveBeenCalled();
-  const current = mock.terms[1];
-  act(() => {
-    old.events.osc("file://local-wsl/stale");
-    current.events.osc("file://local-wsl/current");
-  });
-  expect(newCwd).toHaveBeenCalledExactlyOnceWith("/current");
-  view.unmount();
-  act(() => current.events.osc("file:///disposed"));
-  expect(newCwd).toHaveBeenCalledOnce();
-});
-test.each([false, true])("missing or failed hostname keeps named paths unknown (%s)", async (failed) => {
-  mock.metadata = { data: failed ? undefined : {}, isSuccess: !failed, isError: failed };
-  const cwd = vi.fn();
-  render(<TerminalView id="unknown" onCwd={cwd} />);
-  await flush();
-  act(() => {
-    mock.terms[0].events.osc("file://local-wsl/unknown");
-    mock.terms[0].events.osc("file:///hostless");
-    mock.terms[0].events.osc("file://localhost/localhost");
-  });
-  expect(cwd.mock.calls).toEqual([["/hostless"], ["/localhost"]]);
+  expect(mock.terms[0].oscCodes).not.toContain(7);
 });

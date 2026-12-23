@@ -1,60 +1,188 @@
-import { useEffect, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { RpcError } from "../../rpc/client";
+import type { Methods } from "../../rpc/gen/rpc";
+import { messageFor } from "../../rpc/messages";
+import { useRpc } from "../../rpc/RpcProvider";
 import { useCommands } from "../../shell/commands";
+import { type Binding, useKeymap } from "../../shell/keymap";
+import type { StartSource } from "../../shell/startSource";
 import { useToasts } from "../../ui";
-import { useCurrentProject } from "../projects/store";
+import { FolderDialog } from "../folders/FolderDialog";
+import { scopeOf, useCurrentProject } from "../projects/store";
 import { pushCreateFailure } from "./createFailure";
 import { useTerminalFocus } from "./focus";
+import {
+  absoluteFolder,
+  chooseNewTerminalFolder,
+  FolderProblem,
+  handleNewTerminals,
+  type NewTerminalRequest,
+  openNewTerminal,
+  sourceFor,
+  useNewTerminal,
+} from "./newTerminal";
 import { openPopout } from "./popout";
-import { openTab, projectKey, sessionsIn, useTerminalLayout } from "./store";
-import { useCreateSession } from "./useSessions";
+import { activeSession, closePane, openTab, scopeKey, splitActive, useTerminalLayout } from "./store";
+import { type Session, useCreateSession, useSessions } from "./useSessions";
+
+type SessionList = Methods["terminal.list"]["result"];
+/** What was decided when the user asked; it survives a detour through the folder dialog. */
+interface Pressed {
+  request: NewTerminalRequest;
+  projectId: string | null;
+  key: string;
+  source: StartSource | null;
+  /** The source shell's row, kept for its last folder: an ended shell loses `currentPath`. */
+  from?: SessionList["items"][number];
+}
+interface Asking {
+  version: number;
+  title: string;
+  initial: string;
+  problem?: string;
+  pressed: Pressed;
+}
+/** A profile or zellij shell that is watched for ending right after its start. */
+interface Launch {
+  id: string;
+  key: string;
+  name: string;
+}
+
+const START_WATCH_MS = 5000;
 
 export function TerminalCommands({ navigate }: { navigate: () => void }) {
+  const client = useRpc();
+  const cache = useQueryClient();
   const create = useCreateSession();
-  const actions = useRef({ create, navigate });
-  actions.current = { create, navigate };
-  const busy = useRef(false);
+  const [asking, setAsking] = useState<Asking>();
+  const [launches, setLaunches] = useState<Launch[]>([]);
+  const actions = useRef({ client, cache, create, navigate });
+  actions.current = { client, cache, create, navigate };
+  const submitRef = useRef<(pressed: Pressed, path: string) => Promise<string | undefined>>(async () => undefined);
   const register = useCommands((state) => state.register);
   useEffect(() => {
-    const newTerminal = async () => {
-      if (busy.current) return;
-      busy.current = true;
-      const projectId = useCurrentProject.getState().id ?? null,
-        project = projectKey(projectId);
-      const focus = useTerminalFocus.getState();
-      const layout = useTerminalLayout.getState().byProject[project];
-      const active = layout?.tabs.find((tab) => tab.id === layout.active);
-      const visible = active ? sessionsIn(active.root) : [];
-      const previous = focus.byProject[project];
-      const target = previous && visible.includes(previous) ? previous : visible[0];
+    let versions = 0;
+    const list = () => actions.current.cache.getQueryData<SessionList>(["terminal.list", { projectId: null }]);
+    const capture = (request: NewTerminalRequest): Pressed => {
+      const scope = scopeOf(useCurrentProject.getState()),
+        source = sourceFor(request);
+      return {
+        request,
+        source,
+        key: scopeKey(scope),
+        projectId: request.at !== "home" && scope.kind === "project" ? scope.id : null,
+        from: source?.kind === "terminal" ? list()?.items.find((item) => item.id === source.id) : undefined,
+      };
+    };
+    const attempt = async ({ request, projectId, key, source }: Pressed, beforePlacing?: () => void) => {
+      const { client, create, navigate } = actions.current;
+      const cwd =
+        source?.kind === "terminal"
+          ? (await client.call("terminal.current_directory", { id: source.id })).path
+          : source
+            ? await absoluteFolder(client, source.path)
+            : null;
+      const session = await create({
+        projectId,
+        cwd,
+        title: null,
+        command: request.command ?? null,
+        attachZellij: request.attachZellij ?? null,
+      });
+      beforePlacing?.();
+      const { place = "tab", beside } = request;
+      const split = place !== "tab" && beside ? { place, beside } : undefined;
+      useTerminalLayout
+        .getState()
+        .update(key, (layout) =>
+          split ? splitActive(layout, split.beside, session.id, split.place) : openTab(layout, session.id),
+        );
+      useTerminalFocus.getState().focus(key, session.id);
+      if (!split) navigate();
+      const name = request.label ?? request.attachZellij ?? request.command;
+      if (name !== undefined) setLaunches((current) => [...current, { id: session.id, key, name }]);
+    };
+    const askAgain = (pressed: Pressed, error: unknown) => {
+      if (!(error instanceof FolderProblem) && !isFolderError(error)) return false;
+      const detail = error instanceof RpcError ? (error.detail as { path?: string } | undefined) : undefined;
+      const from = pressed.from,
+        known = from && (from.currentPath ?? from.cwd);
+      // An ended shell names no path; a folder tmux could not tell is empty.
+      const path =
+        error instanceof FolderProblem
+          ? pressed.source?.kind === "folder"
+            ? pressed.source.path
+            : undefined
+          : error instanceof RpcError && error.code === "terminal.not_found"
+            ? known
+            : detail?.path;
+      const reason = error instanceof RpcError ? messageFor(error.code, error.detail).title : error.message;
+      setAsking({
+        version: ++versions,
+        title: "폴더 다시 선택",
+        initial: path || from?.cwd || "~",
+        problem: path ? `${reason} 마지막 경로: ${path}` : reason,
+        pressed,
+      });
+      return true;
+    };
+    const run = async (pressed: Pressed) => {
+      useNewTerminal.setState({ busy: true });
       try {
-        const session = await actions.current.create({
-          projectId,
-          cwd: target ? (focus.cwd[target] ?? null) : null,
-          title: null,
-          command: null,
-          attachZellij: null,
-        });
-        useTerminalLayout.getState().update(project, (layout) => openTab(layout, session.id));
-        useTerminalFocus.getState().focus(project, session.id);
-        actions.current.navigate();
+        await attempt(pressed);
+        return true;
       } catch (error) {
-        pushCreateFailure(error);
+        if (!askAgain(pressed, error)) pushCreateFailure(error);
+        return false;
       } finally {
-        busy.current = false;
+        useNewTerminal.setState({ busy: false });
       }
     };
+    submitRef.current = async (pressed, path) => {
+      if (useNewTerminal.getState().busy) return;
+      useNewTerminal.setState({ busy: true });
+      try {
+        // Close before the pane appears, or the dialog keeps the focus away from it.
+        await attempt({ ...pressed, source: { kind: "folder", path } }, () => setAsking(undefined));
+      } catch (error) {
+        if (error instanceof FolderProblem) return error.message;
+        if (isFolderError(error)) return messageFor(error.code, error.detail).title;
+        pushCreateFailure(error);
+      } finally {
+        useNewTerminal.setState({ busy: false });
+      }
+    };
+    const stop = handleNewTerminals({
+      open: (request) => (useNewTerminal.getState().busy ? Promise.resolve(false) : run(capture(request))),
+      choose: (request) => {
+        if (useNewTerminal.getState().busy) return;
+        const pressed = capture({ ...request, at: "auto" });
+        const { source, from } = pressed;
+        setAsking({
+          version: ++versions,
+          title: "폴더 선택",
+          initial: (source?.kind === "folder" ? source.path : from && (from.currentPath ?? from.cwd)) || "~",
+          pressed,
+        });
+      },
+    });
     const cleanups = [
-      register({ id: "term.new", label: "새 터미널", keys: ["Ctrl", "Shift", "T"], run: () => void newTerminal() }),
+      stop,
+      register({
+        id: "term.new",
+        label: "새 터미널",
+        keys: ["Ctrl", "Shift", "T"],
+        run: () => void openNewTerminal(),
+      }),
+      register({ id: "term.newHome", label: "홈에서 새 터미널", run: () => void openNewTerminal({ at: "home" }) }),
+      register({ id: "term.newFolder", label: "폴더를 골라 새 터미널", run: () => chooseNewTerminalFolder() }),
       register({
         id: "term.popout",
         label: "터미널을 새 창으로",
         run: () => {
-          const project = projectKey(useCurrentProject.getState().id);
-          const layout = useTerminalLayout.getState().byProject[project];
-          const active = layout?.tabs.find((tab) => tab.id === layout.active);
-          const visible = active ? sessionsIn(active.root) : [];
-          const focused = useTerminalFocus.getState().byProject[project];
-          const id = focused && visible.includes(focused) ? focused : visible[0];
+          const id = activeSession(scopeKey(scopeOf(useCurrentProject.getState())));
           if (!id) {
             useToasts.getState().push({ tone: "info", title: "먼저 터미널을 여세요" });
             return;
@@ -65,7 +193,82 @@ export function TerminalCommands({ navigate }: { navigate: () => void }) {
         },
       }),
     ];
-    return () => cleanups.forEach((cleanup) => cleanup());
+    return () => {
+      cleanups.forEach((cleanup) => cleanup());
+      useNewTerminal.setState({ busy: false });
+    };
   }, [register]);
+  const bindings = useMemo<Binding[]>(
+    () => [
+      {
+        id: "term.new",
+        code: "KeyT",
+        ctrl: true,
+        shift: true,
+        scope: "app",
+        label: "새 터미널",
+        run: () => void openNewTerminal(),
+      },
+    ],
+    [],
+  );
+  useKeymap(bindings);
+  return (
+    <>
+      {asking && (
+        <FolderDialog
+          key={asking.version}
+          title={asking.title}
+          confirmLabel="새 터미널 열기"
+          initial={asking.initial}
+          problem={asking.problem}
+          onSubmit={(path) => submitRef.current(asking.pressed, path)}
+          onClose={() => setAsking(undefined)}
+        />
+      )}
+      {launches.map((launch) => (
+        <LaunchWatch
+          key={launch.id}
+          launch={launch}
+          onDone={() => setLaunches((current) => current.filter((item) => item.id !== launch.id))}
+        />
+      ))}
+    </>
+  );
+}
+
+/** `not_found` is only answered by the folder lookup: the source shell ended. */
+function isFolderError(error: unknown): error is RpcError {
+  return error instanceof RpcError && (error.code === "terminal.cwd_invalid" || error.code === "terminal.not_found");
+}
+
+function LaunchWatch({ launch, onDone }: { launch: Launch; onDone: () => void }) {
+  const list = useSessions();
+  const latest = useRef({ refetch: list.refetch, onDone });
+  latest.current = { refetch: list.refetch, onDone };
+  const reported = useRef(false);
+  // Only a row that says so: a row that is gone was closed by the user or by the app.
+  const report = useCallback(
+    (items: Session[]) => {
+      if (reported.current || items.find((item) => item.id === launch.id)?.alive !== false) return false;
+      reported.current = true;
+      useToasts.getState().push({ tone: "danger", title: "시작하자마자 끝났습니다", body: launch.name });
+      useTerminalLayout.getState().update(launch.key, (layout) => closePane(layout, launch.id));
+      return true;
+    },
+    [launch],
+  );
+  useEffect(() => {
+    if (report(list.items)) latest.current.onDone();
+  }, [report, list.items]);
+  useEffect(() => {
+    // A shell that exits by itself publishes nothing, so the last poll may be seconds old.
+    const timer = setTimeout(async () => {
+      const read = await latest.current.refetch();
+      if (!read.isError) report(read.data?.items ?? []);
+      latest.current.onDone();
+    }, START_WATCH_MS);
+    return () => clearTimeout(timer);
+  }, [report]);
   return null;
 }

@@ -1,17 +1,24 @@
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
+import { folderSource, useStartSource } from "../../shell/startSource";
 import { EmptyState, useToasts } from "../../ui";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { noteCloseHandler } from "../notes/closeNoteWindow";
+import { useOptionalProjectData, useProjectList } from "../projects/ProjectData";
 import { usePopoutTitle } from "../terminal/usePopoutTitle";
 import { CodeEditor } from "./editor/CodeEditor";
 import { decodeCodeKey } from "./editor/location";
+import { projectIdFromRoot } from "./session";
 import s from "./source.module.css";
 export function PopoutCode() {
   const params = useParams({ strict: false }) as { key?: string };
   const key = decodeCodeKey(params.key);
   usePopoutTitle(key ? key.path.split("/").pop() || key.path : "코드");
+  const shared = useOptionalProjectData();
+  const own = useProjectList(!shared);
+  const project = (shared ?? own).data?.items.find((item) => item.id === projectIdFromRoot(key?.root ?? ""));
+  useStartSource("page", folderSource(project?.path, key?.path));
   const navigate = useNavigate();
   const host = useRef<HTMLDivElement>(null);
   const closing = useDocuments((s) => s.windowClosing);

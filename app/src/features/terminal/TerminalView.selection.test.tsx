@@ -5,8 +5,6 @@ import { TerminalView } from "./TerminalView";
 
 const mock = vi.hoisted(() => ({ selection: "", client: {}, focus: vi.fn(), dispose: vi.fn() }));
 vi.mock("../../rpc/RpcProvider", () => ({ useRpc: () => mock.client }));
-vi.mock("./useOsc7", () => ({ useOsc7: () => registerOsc }));
-const registerOsc = () => ({ dispose: vi.fn() });
 vi.mock("./initial-history", () => ({
   preserveInitialHistory: () => ({ dispose: vi.fn(), written: vi.fn(), reset: vi.fn() }),
 }));

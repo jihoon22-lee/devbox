@@ -132,6 +132,12 @@ async fn invalid_notes_and_search_settings_turn_those_features_off() {
             .expect("system.info"),
     )
     .expect("system.info JSON");
+    // With notes off no vault is named, not even the default one.
+    assert_eq!(info.get("notesVault"), None, "{info}");
+    assert_eq!(
+        info["homeDir"],
+        d.home.path().display().to_string().as_str()
+    );
     let file = d.paths.config_dir.join("config.toml").display().to_string();
     let sections: Vec<_> = info["startupProblems"]
         .as_array()

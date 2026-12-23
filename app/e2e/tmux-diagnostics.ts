@@ -24,11 +24,41 @@ export class TmuxDiagnostics {
   install(bin: string) {
     // Attach callers identify tmux by the spawned PID. Exec keeps that identity,
     // including compound capture/attach commands and control-mode grid clients.
-    writeFileSync(
-      join(bin, "tmux"),
-      `#!/bin/sh\ncd ${quote(this.directory)} || exit 1\nfor arg do\n  case "$arg" in\n    -C|-CC|attach|attach-session)\n      printf 'exec args=' >> commands.log\n      printf '%s ' "$@" >> commands.log\n      printf '\\n' >> commands.log\n      exec ${quote(this.binary)} -vv "$@"\n      ;;\n  esac\ndone\n${quote(this.binary)} -vv "$@"\nstatus=$?\nprintf 'exit=%s args=' "$status" >> commands.log\nprintf '%s ' "$@" >> commands.log\nprintf '\\n' >> commands.log\nexit "$status"\n`,
-      { mode: 0o700 },
-    );
+    // `-vv` writes its logs into the current folder, so tmux runs in ours. Creation is the
+    // exception: the session starts in the caller's folder, and the logs are moved afterwards.
+    // A server `new-session` started keeps writing its moved log: session folders and `home` share a filesystem here.
+    const script = `#!/bin/sh
+logs=${quote(this.directory)}
+caller=$PWD
+cd "$logs" || exit 1
+record() {
+  printf '%s args=' "$1" >> "$logs/commands.log"
+  shift
+  printf '%s ' "$@" >> "$logs/commands.log"
+  printf '\\n' >> "$logs/commands.log"
+}
+creates=
+for arg do
+  case "$arg" in
+    -C|-CC|attach|attach-session)
+      record exec "$@"
+      exec ${quote(this.binary)} -vv "$@"
+      ;;
+    new-session) creates=1 ;;
+  esac
+done
+[ -z "$creates" ] || cd "$caller" || exit 1
+${quote(this.binary)} -vv "$@"
+status=$?
+if [ -n "$creates" ]; then
+  for log in tmux-client-*.log tmux-server-*.log tmux-out-*.log; do
+    [ ! -e "$log" ] || mv "$log" "$logs/"
+  done
+fi
+record "exit=$status" "$@"
+exit "$status"
+`;
+    writeFileSync(join(bin, "tmux"), script, { mode: 0o700 });
   }
   capture(phase: string) {
     const env = { ...this.env };

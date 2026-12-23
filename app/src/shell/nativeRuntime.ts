@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { OPEN_POPUP } from "./keymap";
 import { reportPalettePaint } from "./paintTrace";
 /** `traceId` is set only by the native global shortcut; `deferred` marks a wait behind another dialog. */
 export type NativeIntent =
@@ -37,7 +38,7 @@ export function consumeNativeIntents(run: (intent: NativeIntent) => void) {
             reportPalettePaint(intent.traceId, "alreadyOpen", intent.deferred === true);
       }
     }
-    if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) {
+    if (document.querySelector(OPEN_POPUP)) {
       const intents = useNativeRuntime.getState().intents;
       if (intents.some((intent) => intent.kind === "palette" && intent.traceId !== undefined && !intent.deferred)) {
         processing = true;

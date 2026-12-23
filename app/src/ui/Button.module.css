@@ -9,10 +9,11 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.button:hover:not(:disabled) {
+.button:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--bg-3);
 }
-.button:disabled {
+.button:disabled,
+.button[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
 }

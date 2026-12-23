@@ -6,6 +6,7 @@ import type { FileEntry, Project } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpc } from "../../rpc/RpcProvider";
 import { SectionLayout } from "../../shell/SectionLayout";
+import { folderSource, useStartSource } from "../../shell/startSource";
 import { Button, Dialog, useToasts } from "../../ui";
 import { keyId } from "../documents/offlineJournal";
 import { needsCloseChoice, useDocuments } from "../documents/store";
@@ -68,6 +69,7 @@ function ProjectSource({ project }: { project: Project }) {
     const layout = projectTabs(state, root);
     return layout.tabs.find((tab) => tab.id === layout.active[layout.group]);
   });
+  useStartSource("page", folderSource(project.path, active?.key.path));
   const locationRequest = useSource((state) => (active ? state.locations[keyId(active.key)]?.request : undefined));
   useEffect(() => {
     if (locationRequest !== undefined) selectPanel("editor");

@@ -228,6 +228,43 @@ class V101UpdateCommands(unittest.TestCase):
         with self.assertRaisesRegex(update_flow.UpdateFailed, 'did not finish within 30 s'):
             update_flow.watch_update(never, lambda: None, clock, bound=30)
 
+    def jumping(self, clock, *polls):
+        """Rows that each take a while to arrive: a poll whose Windows call was repeated returns long after the one before."""
+        polls = list(polls)
+
+        def observe():
+            seconds, row = polls.pop(0) if len(polls) > 1 else polls[0]
+            clock.now += seconds
+            return row
+        return observe
+
+    def test_a_slow_poll_does_not_widen_the_watch_limits(self):
+        alive = {'oldAlive': [1], 'staged': [{'name': 'runner.exe'}], 'newApps': [], 'outcomes': []}
+        done = {'oldAlive': [], 'staged': [], 'newApps': [{'pid': 7}], 'outcomes': [{'outcome': 'installed', 'error': ''}]}
+        installing = lambda: {'phase': 'installing', 'error': None}
+        clock = FakeClock()
+        with self.assertRaisesRegex(update_flow.UpdateFailed, 'did not exit for the install within 120 s') as caught:
+            update_flow.watch_update(self.jumping(clock, (115, alive), (15, done)), installing, clock)
+        self.assertEqual(caught.exception.detail['oldExitedAfter'], 131.0)
+        clock = FakeClock()
+        gone = dict(alive, oldAlive=[])
+        with self.assertRaisesRegex(update_flow.UpdateFailed, 'did not finish within 600 s'):
+            update_flow.watch_update(self.jumping(clock, (10, gone), (600, done)), installing, clock)
+
+    def test_a_slow_answer_does_not_widen_the_check_and_download_limits(self):
+        for phase, seconds, message in (('checking', 61, 'The check ended in phase available .* after its 60 s limit'),
+                                        ('downloading', 301, 'The download ended in phase ready .* after its 300 s limit')):
+            app, clock = UpdateApp(), FakeClock()
+
+            def call(command, **integers):
+                if command == 'update_status' and app.snapshot['phase'] == phase:
+                    clock.now += seconds
+                return app(command, **integers)
+            app.download_polls = 1
+            with self.assertRaisesRegex(update_flow.UpdateFailed, message):
+                update_flow.drive_update(call, '1.0.1', clock)
+            self.assertNotIn('update_install_confirm', [command for command, _ in app.calls])
+
     def test_connection_gap(self):
         old, new = (10, '500'), (20, '900')
         gap = update_flow.connection_gap

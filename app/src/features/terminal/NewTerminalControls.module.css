@@ -1,0 +1,16 @@
+.controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+/* The title bar is the container. The buttons keep their names when the text goes. */
+@container title-bar (max-width: 760px) {
+  .controls kbd {
+    display: none;
+  }
+}
+@container title-bar (max-width: 560px) {
+  .text {
+    display: none;
+  }
+}

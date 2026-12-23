@@ -50,7 +50,10 @@ async fn refused(d: &mut TestDaemon, repo: &str) -> (String, Value) {
     else {
         panic!("expected a typed launch error")
     };
-    assert_eq!(call(&c, "terminal.list", json!({})).await, before);
+    assert_eq!(
+        call(&c, "terminal.list", json!({})).await["items"],
+        before["items"]
+    );
     assert_eq!(call(&c, "agents.list", json!({})).await["items"], json!([]));
     assert!(!Path::new(&format!("{repo}-agents")).exists());
     assert!(!Path::new(&format!("{repo}.agy-hooks")).exists());

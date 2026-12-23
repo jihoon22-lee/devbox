@@ -1,4 +1,4 @@
-use super::{Result, TerminalService, tmux_error};
+use super::{Result, TerminalService, directory::without_deleted_mark, tmux_error};
 use crate::{ListSessions, SessionList, TerminalError, TerminalSession, limits, store};
 use devbox_core::current_rev;
 use devbox_protocol::{Fail, Internal};
@@ -26,11 +26,17 @@ fn parse_cursor(value: Option<String>) -> Result<(i64, String)> {
     }
     Ok((created.parse().map_err(|_| invalid())?, id.to_owned()))
 }
-fn observe(items: &mut [TerminalSession], live: &HashMap<String, String>) {
+/// What tmux says about one live session.
+struct Live {
+    command: String,
+    path: Option<String>,
+}
+fn observe(items: &mut [TerminalSession], live: &HashMap<String, Live>) {
     for item in items {
-        if let Some(command) = live.get(&item.id) {
+        if let Some(session) = live.get(&item.id) {
             item.alive = true;
-            item.command = limits::command_preview(command);
+            item.command = limits::command_preview(&session.command);
+            item.current_path = session.path.clone();
         } else {
             item.command = limits::command_preview(&item.command);
         }
@@ -43,15 +49,24 @@ fn bytes<T: serde::Serialize>(value: &T) -> Result<usize> {
 }
 
 impl TerminalService {
-    async fn live_commands(&self) -> Result<HashMap<String, String>> {
-        Ok(self
-            .tmux
-            .list()
-            .await
-            .map_err(tmux_error)?
-            .into_iter()
-            .map(|session| (session.name, session.command))
-            .collect())
+    async fn live_sessions(&self) -> Result<HashMap<String, Live>> {
+        let mut live = HashMap::new();
+        for session in self.tmux.list().await.map_err(tmux_error)? {
+            let path = match without_deleted_mark(&session.path).await {
+                Some(removed) => removed.to_path_buf(),
+                None => session.path,
+            };
+            let observed = Live {
+                command: session.command,
+                // A folder `create` would refuse, such as one with a line break, is left out.
+                path: path
+                    .to_str()
+                    .filter(|path| !path.is_empty() && !path.contains(char::is_control))
+                    .map(str::to_owned),
+            };
+            live.insert(session.name, observed);
+        }
+        Ok(live)
     }
 
     /// Internal summaries inspect every session, independently of bounded RPC pages.
@@ -62,13 +77,13 @@ impl TerminalService {
             .read(move |tx| store::all(tx, project_id.as_deref()))
             .await
             .internal("all terminal metadata")?;
-        observe(&mut items, &self.live_commands().await?);
+        observe(&mut items, &self.live_sessions().await?);
         Ok(items)
     }
 
     pub async fn list(&self, params: ListSessions) -> Result<SessionList> {
         let after = parse_cursor(params.after_id)?;
-        let live = self.live_commands().await?;
+        let live = self.live_sessions().await?;
         let (mut items, rev) = self
             .db
             .read(move |tx| {
@@ -79,7 +94,7 @@ impl TerminalService {
             })
             .await
             .internal("list bounded terminal page")?;
-        // The revision describes DB metadata. tmux liveness/command is a separate observation.
+        // The revision describes DB metadata. tmux liveness, command and folder are a separate observation.
         observe(&mut items, &live);
         let mut page = SessionList {
             rev: rev.to_string(),

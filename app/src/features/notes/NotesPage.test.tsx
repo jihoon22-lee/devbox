@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
+import { activeSource } from "../../shell/startSource";
 import { TooltipProvider, useToasts } from "../../ui";
 import { useAgentsUi } from "../agents/ui";
 import { keyId, memoryJournal } from "../documents/offlineJournal";
@@ -88,6 +89,7 @@ test("a nested note path survives the popout URL and route param back to the sam
   const nested = { root: "vault", path: "work/2026 계획.md" };
   wire.docs.write(nested, "nested body");
   const open = vi.spyOn(window, "open").mockReturnValue({ closed: false, focus() {} } as unknown as Window);
+  wire.handlers["system.info"] = () => ({ notesVault: "/owned/vault" });
   await openPopout("note", nested.path);
   const [url, label] = open.mock.calls[0] as [string, string];
   expect(label).toMatch(/^popout-note-[0-9a-f]+$/);
@@ -108,6 +110,7 @@ test("a nested note path survives the popout URL and route param back to the sam
       </RpcProvider>
     </TooltipProvider>,
   );
+  await waitFor(() => expect(activeSource()).toEqual({ kind: "folder", path: "/owned/vault/work" }));
   await waitFor(() => expect(editor()).toHaveTextContent("nested body"));
   expect(wire.docs.of("documents.claim")).toEqual([expect.objectContaining({ key: nested, windowId: label })]);
   const to = { root: "vault", path: "renamed.md" };
@@ -431,3 +434,13 @@ test.each(["immediate", "delayed", "success"])(
     expect(editor()).toHaveAttribute("aria-readonly", "false");
   },
 );
+
+test("the folder of the selected note inside the vault is where a new shell starts", async () => {
+  wire.handlers["system.info"] = () => ({ notesVault: "/owned/vault" });
+  show();
+  expect(activeSource()).toBeUndefined();
+  act(() => useNoteSelection.getState().select("회의 기록/2026/a.md"));
+  await waitFor(() => expect(activeSource()).toEqual({ kind: "folder", path: "/owned/vault/회의 기록/2026" }));
+  act(() => useNoteSelection.getState().select("a.md"));
+  await waitFor(() => expect(activeSource()).toEqual({ kind: "folder", path: "/owned/vault" }));
+});

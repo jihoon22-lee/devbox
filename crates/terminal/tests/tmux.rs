@@ -112,19 +112,16 @@ async fn creates_lists_captures_pastes_and_kills_only_owned_sessions() {
         .iter()
         .find(|s| s.name == "s1")
         .expect("owned session");
-    assert_eq!(
-        s.path,
-        fixture
-            .home
-            .path()
-            .canonicalize()
-            .expect("cwd")
-            .display()
-            .to_string()
-    );
+    assert_eq!(s.path, fixture.home.path().canonicalize().expect("cwd"));
     let history = String::from_utf8(t.capture_history("s1", 2000).await.expect("history"))
         .expect("UTF8 history");
-    assert!(history.contains("line-1\r\n"), "{history}");
+    // tmux 3.2 pads the rows it joins with blanks.
+    assert!(
+        history
+            .split("\r\n")
+            .any(|line| line.trim_end() == "line-1"),
+        "{history}"
+    );
     t.new_session("s10", fixture.home.path(), Some("bash --norc"), &[])
         .await
         .expect("sibling session");
@@ -321,4 +318,92 @@ async fn shift_enter_reaches_a_program_that_did_not_ask_for_extended_keys_as_ent
         "extended_keys is false on tmux {version}: {bytes:?}"
     );
     assert_eq!(bytes, ["0d", "78"], "{version} {sent:?}");
+}
+/// tmux shows the errors of its configuration in the first pane of a new server, and that view
+/// takes what is typed: on 3.2 an option it does not know must not be an error.
+#[tokio::test]
+async fn a_new_shell_is_not_covered_by_an_error_view() {
+    let fixture = Fixture::new();
+    let t = &fixture.tmux;
+    t.start_direct().await.expect("start fixture tmux");
+    let shell = "env HISTFILE=/dev/null bash --norc --noprofile";
+    t.new_session("first", fixture.home.path(), Some(shell), &[])
+        .await
+        .expect("first session");
+    let mode = t
+        .run(&["display-message", "-p", "-t", "=first:", "#{pane_in_mode}"])
+        .await
+        .expect("pane mode");
+    assert_eq!(mode.trim(), "0");
+    t.paste("first", "echo typed-$((40 + 2))", true)
+        .await
+        .expect("type into the first shell");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !t
+            .capture_tail("first", 10)
+            .await
+            .expect("capture output")
+            .contains("typed-42")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("shell output deadline");
+}
+/// tmux prints a program's name as the program chose it, so a name can carry the two
+/// characters that separate the fields and rows of the list.
+#[tokio::test]
+async fn a_program_name_with_tabs_and_line_breaks_keeps_its_shell_listed() {
+    let fixture = Fixture::new();
+    let t = &fixture.tmux;
+    t.start_direct().await.expect("start fixture tmux");
+    let home = fixture.home.path().canonicalize().expect("cwd");
+    // Printed raw, this cuts the real row short of its folder and adds a complete row `forged`.
+    let renamed = r#"exec bash -c 'exec -a "$(printf "sh\t/wrong\nforged\t0\tbash")" sleep 30'"#;
+    t.new_session("renamed", &home, Some(renamed), &[])
+        .await
+        .expect("renamed program");
+    t.new_session("plain", &home, Some("sleep 30"), &[])
+        .await
+        .expect("plain session");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let query = [
+            "display-message",
+            "-p",
+            "-t",
+            "=renamed:",
+            "#{pane_current_command}",
+        ];
+        while !t.run(&query).await.expect("name").contains("forged") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("renamed program deadline");
+    let mut sessions = t.list().await.expect("list sessions");
+    sessions.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(
+        sessions
+            .iter()
+            .map(|s| (s.name.as_str(), s.path.as_path()))
+            .collect::<Vec<_>>(),
+        [("plain", home.as_path()), ("renamed", home.as_path())]
+    );
+    assert_eq!(sessions[1].command, "sh /wrong forged 0 bash");
+}
+#[tokio::test]
+async fn a_folder_name_that_ends_in_a_carriage_return_is_listed_complete() {
+    let fixture = Fixture::new();
+    let t = &fixture.tmux;
+    t.start_direct().await.expect("start fixture tmux");
+    let folder = fixture.home.path().join("ends\r");
+    std::fs::create_dir(&folder).expect("fixture folder");
+    let folder = folder.canonicalize().expect("cwd");
+    t.new_session("s1", &folder, Some("sleep 30"), &[])
+        .await
+        .expect("new session");
+    let sessions = t.list().await.expect("list sessions");
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].path, folder);
 }

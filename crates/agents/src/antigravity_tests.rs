@@ -229,6 +229,34 @@ fn screen(fixture: &str) -> &str {
         .1
 }
 
+/// `capture` as tmux 3.2 gives it: every row padded with blanks to the pane's width. NOT a real
+/// capture.
+fn padded(capture: &str) -> String {
+    capture.lines().map(|row| format!("{row:<210}\n")).collect()
+}
+
+/// CI has no tmux 3.2, which pads captured rows.
+#[test]
+fn a_padded_capture_reads_like_a_trimmed_one() {
+    let idle = padded(screen(include_str!(
+        "../tests/fixtures/antigravity-1.5.17/idle.txt"
+    )));
+    assert!(shows_prompt(&idle), "idle");
+    let answered = padded(screen(include_str!(
+        "../tests/fixtures/antigravity-1.5.17/idle-after-user-turn.txt"
+    )));
+    assert!(shows_prompt(&answered), "after a turn");
+    assert!(shows_earlier_prompt(&answered), "echoed prompt");
+    let trusted = padded(screen(include_str!(
+        "../tests/fixtures/antigravity-1.5.17/idle-after-trust.txt"
+    )));
+    assert!(!shows_earlier_prompt(&trusted), "no echo");
+    let working = padded(screen(include_str!(
+        "../tests/fixtures/antigravity-1.5.17/working.txt"
+    )));
+    assert!(shows_turn(&working) && !shows_prompt(&working), "working");
+}
+
 #[test]
 fn an_empty_prompt_with_nothing_running_shows_the_prompt() {
     for (name, idle) in [

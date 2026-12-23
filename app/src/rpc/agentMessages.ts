@@ -90,6 +90,15 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "에이전트가 소유한 터미널입니다.",
     action: "에이전트 화면에서 작업을 종료해 주세요.",
   },
+  "terminal.launch_owned": { title: "시작 구성이 연 터미널은 프로젝트 연결을 바꿀 수 없습니다." },
+  "terminal.origin_unconfirmed": {
+    title: "연 방법을 알 수 없는 터미널입니다.",
+    action: "터미널과 바꿀 프로젝트를 확인한 뒤 다시 시도해 주세요.",
+  },
+  "terminal.state_changed": {
+    title: "그사이 터미널의 프로젝트 연결이 바뀌었습니다.",
+    action: "지금 연결을 확인하고 다시 골라 주세요.",
+  },
   "agents.input_too_large": {
     title: "지시문이나 누적 이력이 너무 큽니다.",
     action: "지시를 줄이거나 새 작업에서 계속하세요.",
@@ -211,7 +220,7 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   "projects.in_use": {
     title: "프로젝트에 에이전트 작업, 터미널 또는 이 PC 실행 정의가 남아 있습니다.",
     action:
-      "열린 에이전트 작업과 터미널을 끝내고 남은 작업 폴더, 브랜치와 이 PC 실행 정의를 정리한 뒤 다시 시도하세요.",
+      "열린 에이전트 작업과 터미널을 끝내세요. 직접 연 터미널은 [프로젝트 연결 바꾸기…]로 연결만 풀어도 됩니다. 남은 작업 폴더, 브랜치와 이 PC 실행 정의도 정리한 뒤 다시 시도하세요.",
   },
   "agents.title_invalid": {
     title: "에이전트 작업 제목을 확인해 주세요.",

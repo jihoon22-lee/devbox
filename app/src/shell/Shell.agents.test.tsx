@@ -186,15 +186,11 @@ test("detail uses live terminal status despite missing CLI session metadata; exp
   await waitFor(() => expect(wire.requests("agents.get")).toHaveLength(1));
   // Idle, not waiting: a waiting task with a live session offers [터미널에서 응답] instead of [이어서 지시].
   await act(async () => wire.reply("agents.get", { ...task("w", "idle"), sessionId: null }));
-  await waitFor(() =>
-    expect(
-      wire.requests("terminal.list").some((request) => (request.params as { projectId: string }).projectId === "a"),
-    ).toBe(true),
-  );
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
   expect(screen.getByRole("button", { name: "세션 확인 중…" })).toBeDisabled();
-  const request = wire
-    .requests("terminal.list")
-    .find((request) => (request.params as { projectId: string }).projectId === "a")!;
+  const request = wire.request("terminal.list");
+  // Whatever project the task has, the one complete list answers for its terminal.
+  expect(request.params).toEqual({ projectId: null });
   await act(async () => wire.deliver({ type: "response", id: request.id, error: { code: "internal" } }));
   await screen.findByRole("alert");
   expect(screen.getByRole("button", { name: "세션 확인 중…" })).toBeDisabled();

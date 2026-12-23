@@ -47,7 +47,7 @@ test("launch opens its exact sessions through Shell navigation and fences a stal
     wire.reply("projects.list", { rev: "1", items: [projects[0]] });
     wire.reply("agents.list", { rev: "1", items: [] });
     wire.reply("agents.profiles", { items: [] });
-    cache.setQueryData(["terminal.list", { projectId: "a" }], { rev: "9", items: [] });
+    cache.setQueryData(["terminal.list", { projectId: null }], { rev: "9", items: [] });
   });
   await userEvent.click(await screen.findByRole("button", { name: "프로젝트 전환" }));
   await waitFor(() => expect(wire.requests("projects.config")).toHaveLength(1));
@@ -64,7 +64,7 @@ test("launch opens its exact sessions through Shell navigation and fences a stal
   await waitFor(() => expect(window.location.pathname).toBe("/terminal"));
   await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
   await act(async () => wire.reply("terminal.list", { rev: "9", items: [] }));
-  await waitFor(() => expect(cache.getQueryState(["terminal.list", { projectId: "a" }])?.fetchStatus).toBe("idle"));
+  await waitFor(() => expect(cache.getQueryState(["terminal.list", { projectId: null }])?.fetchStatus).toBe("idle"));
   const opened = () =>
     useTerminalLayout.getState().byProject[projectKey("a")]?.tabs.flatMap((tab) => sessionsIn(tab.root));
   expect(opened()).toEqual(["web-id", "logs-id"]);

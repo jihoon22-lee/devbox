@@ -1,0 +1,34 @@
+.form label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.form input {
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  background: var(--bg-0);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+}
+.error {
+  margin: 0;
+  color: var(--danger);
+}
+.group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.group legend {
+  color: var(--fg-muted);
+}
+.group button {
+  height: auto;
+  text-align: left;
+  white-space: normal;
+}

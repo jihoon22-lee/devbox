@@ -51,7 +51,7 @@ async fn hooks_update_task_metadata_and_survive_restart_until_session_is_lost() 
     let client = d.client().await;
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "fake", true).await;
-    d.wait_for(&client, &id, "running", Duration::from_secs(10))
+    d.wait_for_terminal(&client, &id, "running", Duration::from_secs(10))
         .await;
     support::bounded(async {
         while !d.home.path().join("tool-ready").exists() {
@@ -94,28 +94,17 @@ async fn hooks_update_task_metadata_and_survive_restart_until_session_is_lost() 
         .raw_call("agents.send", json!({"id":id,"text":"yes"}), None)
         .await
         .expect("instruction through agent action");
-    // Drain the submitted instruction's revision before measuring the next hook.
-    // Delivery metadata can commit independently of the running transition.
-    let list: Value = serde_json::from_str(
-        &client
-            .raw_call("agents.list", json!({}), None)
-            .await
-            .expect("send revision"),
-    )
-    .expect("list");
-    let submitted = list["rev"]
-        .as_str()
-        .expect("revision")
-        .parse::<u64>()
-        .expect("revision number");
-    loop {
-        let event = support::bounded(events.next_event())
-            .await
-            .expect("instruction event");
-        if event.rev.parse::<u64>().expect("event revision") >= submitted {
-            break;
-        }
-    }
+    // The send commits and announces the instruction before it answers, so a subscription taken
+    // once the task shows it delivered has none of the send's events left to read. Waiting for a
+    // revision number instead hangs when another domain made the latest change.
+    let task = d
+        .wait_for(&client, &id, "running", Duration::from_secs(2))
+        .await;
+    assert_eq!(task["followUps"][0]["delivery"], "delivered");
+    events = client
+        .subscribe("agents.changed")
+        .await
+        .expect("resubscribe");
     std::fs::write(d.home.path().join("send-idle"), "go").expect("owned fixture");
     measure_hook(&d, &mut events, &id, "idle").await;
     d.wait_for(&client, &id, "idle", Duration::from_secs(10))
@@ -191,7 +180,7 @@ async fn send_is_refused_while_waiting_and_the_pane_receives_nothing() {
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "fake", false).await;
     let running = d
-        .wait_for(&client, &id, "running", Duration::from_secs(10))
+        .wait_for_terminal(&client, &id, "running", Duration::from_secs(10))
         .await;
     let pane = format!("={}:", running["terminalId"].as_str().expect("terminal"));
     let screen = |d: &TestDaemon| d.tmux(&["capture-pane", "-p", "-J", "-S", "-", "-t", &pane]);
@@ -267,7 +256,7 @@ async fn a_request_that_cannot_be_paired_keeps_sends_refused_until_the_turn_ends
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "fake", false).await;
     let running = d
-        .wait_for(&client, &id, "running", Duration::from_secs(10))
+        .wait_for_terminal(&client, &id, "running", Duration::from_secs(10))
         .await;
     let pane = format!("={}:", running["terminalId"].as_str().expect("terminal"));
     let screen = |d: &TestDaemon| d.tmux(&["capture-pane", "-p", "-J", "-S", "-", "-t", &pane]);
@@ -343,7 +332,7 @@ async fn failed_setup_is_visible_and_keeps_owned_shell() {
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "fake", false).await;
     let task = d
-        .wait_for(&client, &id, "failed", Duration::from_secs(10))
+        .wait_for_terminal(&client, &id, "failed", Duration::from_secs(10))
         .await;
     assert_eq!(task["reason"], "setup:3");
     let terminals: Value = serde_json::from_str(

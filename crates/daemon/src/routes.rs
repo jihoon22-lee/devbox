@@ -16,7 +16,6 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         })
         .register::<Info, _, _>(|s, _, _| async move {
             Ok(DaemonInfo {
-                hostname: super::hostname::local_hostname().await,
                 version: s.version.into(),
                 instance: s.paths.instance.as_str().into(),
                 pid: std::process::id(),
@@ -24,6 +23,8 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
                 data_dir: s.paths.data_dir.display().to_string(),
                 config_path: s.paths.config_dir.join("config.toml").display().to_string(),
                 startup_problems: s.startup.problems(s.activity.records_nothing()),
+                home_dir: Some(s.paths.home.display().to_string()),
+                notes_vault: s.notes_vault().map(|vault| vault.display().to_string()),
             })
         })
         .register::<devbox_protocol::system::Performance, _, _>(|_, _, _| async move {
@@ -169,6 +170,12 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         })
         .register::<devbox_terminal::TerminalClose, _, _>(|s, _, p| async move {
             s.terminal.close(p).await
+        })
+        .register::<devbox_terminal::TerminalCurrentDirectory, _, _>(|s, _, p| async move {
+            s.terminal.current_directory(p).await
+        })
+        .register::<devbox_terminal::TerminalSetProject, _, _>(|s, _, p| async move {
+            s.terminal.set_project(p).await
         })
         .register::<devbox_terminal::TerminalZellijList, _, _>(|s, _, _| async move {
             Ok(s.terminal.zellij_list().await)

@@ -19,14 +19,12 @@ import { TerminalSearch } from "./TerminalSearch";
 import s from "./TerminalView.module.css";
 import { attachTerminalActions } from "./terminalActions";
 import { terminalTheme } from "./theme";
-import { useOsc7 } from "./useOsc7";
 
 const FONT = '"Cascadia Mono", "D2Coding", monospace';
 export interface TerminalViewProps {
   id: string;
   readOnly?: boolean;
   scale?: number;
-  onCwd?: (path: string) => void;
   onBell?: () => void;
   onTitle?: (title: string) => void;
   onClose?: () => void;
@@ -37,7 +35,6 @@ export function TerminalView({
   id,
   readOnly = false,
   scale,
-  onCwd,
   onBell,
   onTitle,
   onClose,
@@ -45,15 +42,14 @@ export function TerminalView({
   focusRequest,
 }: TerminalViewProps) {
   const client = useRpc();
-  const registerOsc7 = useOsc7(client, id, onCwd);
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<LinkState | "recovering">("connecting");
   const [searching, setSearching] = useState(false);
   const searchRef = useRef<SearchAddon | undefined>(undefined);
   const termRef = useRef<Terminal | undefined>(undefined);
   const openedRef = useRef(false);
-  const callbacks = useRef({ onCwd, onBell, onTitle, autoFocus, focusRequest });
-  callbacks.current = { onCwd, onBell, onTitle, autoFocus, focusRequest };
+  const callbacks = useRef({ onBell, onTitle, autoFocus, focusRequest });
+  callbacks.current = { onBell, onTitle, autoFocus, focusRequest };
   // Scaled previews always use the upstream grid, even if readOnly was omitted.
   const preview = readOnly || scale !== undefined;
   useEffect(() => {
@@ -140,7 +136,6 @@ export function TerminalView({
       term.onTitleChange((title) => {
         if (!disposed) callbacks.current.onTitle?.(title);
       }),
-      registerOsc7(term.parser),
     ];
     const pasteTarget = () =>
       !disposed &&
@@ -252,7 +247,7 @@ export function TerminalView({
       })
       .catch(() => warn("터미널 글꼴을 적용하지 못했습니다"));
     return cleanup;
-  }, [client, id, preview, registerOsc7]);
+  }, [client, id, preview]);
   useEffect(() => {
     // Selection is an explicit intent. Changing callbacks/autoFocus or opening
     // search must not pull focus away from its controls on an existing view.
@@ -298,7 +293,7 @@ export function TerminalView({
           {state === "lost" && "연결 끊김 · 입력 전송 안 됨"}
           {state === "ended" && (
             <>
-              세션이 끝났습니다
+              터미널이 끝났습니다
               {onClose && (
                 <Button size="sm" onClick={onClose}>
                   닫기

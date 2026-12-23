@@ -107,8 +107,10 @@ impl RuntimeService {
             .await
             .internal("read execution detail snapshot")?;
         let run = run.ok_or(RuntimeError::RunNotFound { id: p.run_id })?;
+        let windows = run.windows.is_some() || run.run.windows.is_some();
         Ok(RunDetail {
             rev: rev.to_string(),
+            cwd: run.source_cwd.filter(|_| !windows),
             run: run.run,
         })
     }

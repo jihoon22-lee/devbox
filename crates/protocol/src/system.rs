@@ -23,12 +23,17 @@ pub struct DaemonInfo {
     pub started_ms: i64,
     pub data_dir: String,
     pub config_path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub hostname: Option<String>,
     /// What runs on defaults or is off since this daemon started; absent when nothing is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub startup_problems: Vec<StartupProblem>,
+    /// Where a shell opens when nothing else chooses a folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub home_dir: Option<String>,
+    /// Absent while notes are off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub notes_vault: Option<String>,
 }
 
 /// A startup problem the daemon worked around instead of exiting. `file` is absolute.
@@ -189,23 +194,23 @@ mod tests {
         );
     }
     #[test]
-    fn daemon_hostname_metadata_roundtrips_and_remains_optional() {
+    fn daemon_folders_are_optional_for_old_responses() {
         let legacy = serde_json::json!({"version":"test", "instance":"test", "pid":1,
             "startedMs":1, "dataDir":"/fixture", "configPath":"/fixture/config"});
         let old: DaemonInfo = serde_json::from_value(legacy.clone()).expect("old daemon metadata");
-        assert_eq!(
-            serde_json::to_value(old).expect("old metadata serialize"),
-            legacy
-        );
-        let mut with_host = legacy;
-        with_host["hostname"] = "local-wsl".into();
+        assert_eq!((old.home_dir, old.notes_vault), (None, None));
+        let mut with_folders = legacy;
+        with_folders["homeDir"] = "/home/u".into();
+        with_folders["notesVault"] = "/home/u/notes".into();
         let info: DaemonInfo =
-            serde_json::from_value(with_host.clone()).expect("hostname metadata");
+            serde_json::from_value(with_folders.clone()).expect("daemon folders");
         assert_eq!(
-            serde_json::to_value(info).expect("hostname roundtrip"),
-            with_host
+            serde_json::to_value(info).expect("folders roundtrip"),
+            with_folders
         );
         let config = ts_rs::Config::new().with_large_int("number");
-        assert!(DaemonInfo::decl(&config).contains("hostname?: string"));
+        let decl = DaemonInfo::decl(&config);
+        assert!(decl.contains("homeDir?: string"), "{decl}");
+        assert!(decl.contains("notesVault?: string"), "{decl}");
     }
 }

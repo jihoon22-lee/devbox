@@ -31,6 +31,12 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
+/* It takes focus only to be noticed, never by the keyboard: no ring. */
+.content:focus {
+  outline: none;
+  box-shadow: none;
+  border-radius: 0;
+}
 .status {
   grid-area: status;
   display: grid;
@@ -44,6 +50,7 @@
 }
 
 .titleBar {
+  container: title-bar / inline-size;
   display: flex;
   min-width: 0;
   align-items: center;

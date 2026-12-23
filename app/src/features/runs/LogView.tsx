@@ -18,6 +18,8 @@ export interface LogViewProps {
   extraTools?: ReactNode;
   projectId?: string;
   onPinSources?: (sources: LogSource[]) => void;
+  /** The sources now shown; the reader can add to and remove from the ones given. */
+  onSourcesChange?: (sources: LogSource[]) => void;
   onOpenLocation?: (location: LogLocation) => void | Promise<void>;
 }
 interface SearchWindow {
@@ -37,11 +39,13 @@ function LogSession({
   projectId,
   onOpenLocation,
   onPinSources,
+  onSourcesChange,
 }: LogViewProps) {
   const { client, state, generation } = useRpcSession();
   const { enabled: colors, toggle } = useLogColors();
   const [toolsOpen, setToolsOpen] = useState(false);
   const [sources, setSources] = useState(initialSources);
+  useEffect(() => onSourcesChange?.(sources), [sources, onSourcesChange]);
   const [query, setQuery] = useState("");
   const [regex, setRegex] = useState(false);
   const [stream, setStream] = useState<LogStream | "">("");

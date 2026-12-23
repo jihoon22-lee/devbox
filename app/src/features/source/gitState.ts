@@ -10,6 +10,7 @@ import type {
 } from "../../rpc/gen/rpc";
 import { RPC_ERROR_CODES } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
+import { useCommitDrafts } from "./commitDrafts";
 export type GitMethod =
   | "git.stage"
   | "git.unstage"
@@ -169,6 +170,8 @@ export async function commitSource(
     needsPush: push,
     notice: "커밋을 완료했습니다.",
   });
+  // Here, so that a commit confirmed by sending it again empties its box too.
+  useCommitDrafts.getState().committed(sourceTargetKey(target), params.message);
   if (push) await prepareRemote(client, target, "git.push", false);
 }
 

@@ -147,8 +147,8 @@ elif 'has-session' in a:
     if not live.exists() or live.read_text()!=target:
         print("can't find session",file=sys.stderr);sys.exit(1)
 elif 'list-sessions' in a:
-    print('thost-owned\t0\tbash\t/owned')
-    if live.exists(): print(live.read_text()+'\t0\tbash\t/owned')
+    print('thost-owned\t0\t0\t1\tbash')
+    if live.exists(): print(live.read_text()+'\t0\t0\t1\tbash')
 elif 'kill-session' in a:
     target=a[a.index('-t')+1].lstrip('=').rstrip(':')
     if live.exists() and live.read_text()==target: live.unlink()

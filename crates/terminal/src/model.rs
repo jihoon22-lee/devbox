@@ -13,6 +13,14 @@ pub enum SessionKind {
     Agent,
 }
 devbox_core::sql_text_enum!(SessionKind { Shell = "shell", Agent = "agent" });
+/// How a shell was opened. Sessions from older versions and agent terminals have none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionOrigin {
+    Direct,
+    Launch,
+}
+devbox_core::sql_text_enum!(SessionOrigin { Direct = "direct", Launch = "launch" });
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalSession {
@@ -24,6 +32,13 @@ pub struct TerminalSession {
     pub alive: bool,
     pub command: String,
     pub created_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<SessionOrigin>,
+    /// Where a live shell is now, for display; `cwd` stays where it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub current_path: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -57,8 +72,34 @@ pub struct RenameSession {
     pub title: String,
 }
 #[derive(Debug, Deserialize, Serialize, TS)]
+pub struct SessionDirectory {
+    pub id: String,
+}
+#[derive(Debug, Deserialize, Serialize, TS)]
+pub struct CurrentDirectory {
+    /// Absolute, with symbolic links resolved.
+    pub path: String,
+}
+#[derive(Debug, Deserialize, Serialize, TS)]
 pub struct CloseSession {
     pub id: String,
+}
+#[derive(Debug, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionLink {
+    pub project_id: Option<String>,
+}
+#[derive(Debug, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SetSessionProject {
+    pub id: String,
+    /// `null` removes the link.
+    pub project_id: Option<String>,
+    /// The link the caller was looking at.
+    pub expect: SessionLink,
+    /// The user confirmed a shell whose origin is unknown.
+    #[serde(default)]
+    pub confirmed: bool,
 }
 #[derive(Debug, Serialize, Deserialize, TS)]
 pub struct ZellijSessions {
@@ -111,6 +152,9 @@ domain_error! {
         ProjectNotFound { id: String } = "terminal.project_not_found",
         CwdInvalid { path: String } = "terminal.cwd_invalid",
         AgentOwned = "terminal.agent_owned",
+        LaunchOwned = "terminal.launch_owned",
+        OriginUnconfirmed = "terminal.origin_unconfirmed",
+        StateChanged { project_id: Option<String> } = "terminal.state_changed",
     }
 }
 #[cfg(test)]

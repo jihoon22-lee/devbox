@@ -10,6 +10,10 @@ use devbox_protocol::{Done, Fail, Internal};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::Mutex;
+#[path = "directory.rs"]
+mod directory;
+#[path = "link.rs"]
+mod link;
 #[path = "listing.rs"]
 mod listing;
 type Result<T> = std::result::Result<T, Fail<TerminalError>>;
@@ -46,6 +50,9 @@ pub fn validate_title(title: &str) -> Result<()> {
 }
 async fn canonical_cwd(path: PathBuf) -> Result<String> {
     let original = path.to_string_lossy().into_owned();
+    directory::answered_in_time(original.clone(), checked_cwd(path, original)).await
+}
+async fn checked_cwd(path: PathBuf, original: String) -> Result<String> {
     if !path.is_absolute() {
         return Err(TerminalError::CwdInvalid { path: original }.into());
     }
@@ -171,6 +178,17 @@ impl TerminalService {
         TerminalProfiles { items }
     }
     pub async fn create(&self, params: CreateSession) -> Result<TerminalSession> {
+        self.create_shell(params, SessionOrigin::Direct).await
+    }
+    /// A shell opened by a project's launch configuration.
+    pub async fn create_launched(&self, params: CreateSession) -> Result<TerminalSession> {
+        self.create_shell(params, SessionOrigin::Launch).await
+    }
+    async fn create_shell(
+        &self,
+        params: CreateSession,
+        origin: SessionOrigin,
+    ) -> Result<TerminalSession> {
         let project = match &params.project_id {
             Some(id) => Some(
                 self.projects
@@ -209,8 +227,8 @@ impl TerminalService {
             .attach_zellij
             .map(|name| format!("zellij attach -- {}", sh_quote(&name)))
             .unwrap_or_else(|| params.command.unwrap_or_else(|| "bash -l".into()));
-        self.create_internal(
-            SessionKind::Shell,
+        self.create_session(
+            (SessionKind::Shell, uuid::Uuid::new_v4(), Some(origin)),
             params.project_id,
             PathBuf::from(cwd),
             title,
@@ -249,6 +267,19 @@ impl TerminalService {
         env: &[(String, String)],
     ) -> Result<TerminalSession> {
         let (kind, id) = identity;
+        self.create_session((kind, id, None), project_id, cwd, title, command, env)
+            .await
+    }
+    async fn create_session(
+        &self,
+        identity: (SessionKind, uuid::Uuid, Option<SessionOrigin>),
+        project_id: Option<String>,
+        cwd: PathBuf,
+        title: String,
+        command: String,
+        env: &[(String, String)],
+    ) -> Result<TerminalSession> {
+        let (kind, id, origin) = identity;
         validate_title(&title)?;
         crate::validate_command(&command)?;
         let _guard = self.mutations.lock().await;
@@ -276,6 +307,8 @@ impl TerminalService {
             kind,
             command,
             alive: true,
+            current_path: None,
+            origin,
             created_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
@@ -298,16 +331,16 @@ impl TerminalService {
                 session.id
             )));
         }
-        if let Err(error) = self
-            .tmux
-            .new_session(
-                &session.id,
-                Path::new(&session.cwd),
-                Some(&session.command),
-                env,
-            )
-            .await
-        {
+        // A shell's folder and program are read right after the answer, so its creation waits for
+        // them. An agent's task stores its terminal only then, while the program already reports.
+        let (name, cwd) = (session.id.as_str(), Path::new(&session.cwd));
+        let command = Some(session.command.as_str());
+        let created = if session.kind == SessionKind::Shell {
+            self.tmux.new_session(name, cwd, command, env).await
+        } else {
+            self.tmux.start_session(name, cwd, command, env).await
+        };
+        if let Err(error) = created {
             // A failed reply cannot establish that new-session had no effect.
             // The lock and absent fresh UUID give this operation its own target.
             let cleanup = async {
@@ -321,13 +354,17 @@ impl TerminalService {
                 Ok::<(), TmuxError>(())
             }
             .await;
-            return Err(Fail::Internal(match cleanup {
-                Ok(()) => format!("create terminal {}: {error}", session.id),
-                Err(cleanup) => format!(
+            return Err(match cleanup {
+                // A shell has an origin; agent terminals keep reporting an internal failure.
+                Ok(()) if matches!(error, TmuxError::Folder(_)) && origin.is_some() => {
+                    TerminalError::CwdInvalid { path: session.cwd }.into()
+                }
+                Ok(()) => Fail::Internal(format!("create terminal {}: {error}", session.id)),
+                Err(cleanup) => Fail::Internal(format!(
                     "create terminal {} failed: {error}; cleanup unresolved: {cleanup}",
                     session.id
-                ),
-            }));
+                )),
+            });
         }
         let row = session.clone();
         let hub = self.hub.clone();
@@ -335,15 +372,10 @@ impl TerminalService {
             .db
             .write_checked_with_commit(
                 move |tx| {
-                    if let Some(id) = &row.project_id {
-                        let exists: bool = tx.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM projects_projects WHERE id=?1)",
-                            [id],
-                            |row| row.get(0),
-                        )?;
-                        if !exists {
-                            return Ok(Err(TerminalError::ProjectNotFound { id: id.clone() }));
-                        }
+                    if let Some(id) = &row.project_id
+                        && !store::project_exists(tx, id)?
+                    {
+                        return Ok(Err(TerminalError::ProjectNotFound { id: id.clone() }));
                     }
                     store::insert(tx, &row)?;
                     Ok(Ok(()))

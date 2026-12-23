@@ -59,7 +59,11 @@ async fn attach_duplex_and_history() {
     .expect("reattach");
     let out = again.read_available(Duration::from_millis(500)).await;
     let text = String::from_utf8_lossy(&out);
-    assert!(text.contains("row-1\r\n"), "history: {text:?}");
+    // tmux 3.2 pads the rows it joins with blanks.
+    assert!(
+        text.split("\r\n").any(|line| line.trim_end() == "row-1"),
+        "history: {text:?}"
+    );
     let prefill = text
         .split('\u{1b}')
         .next()

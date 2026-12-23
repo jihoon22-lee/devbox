@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ProjectWire } from "../projects/test-wire";
-import { type Session, useSessions } from "./useSessions";
+import { inScope, type Session, useSessions } from "./useSessions";
 
 const session = (alive: boolean, command: string): Session => ({
   id: "owned",
@@ -19,7 +19,7 @@ const session = (alive: boolean, command: string): Session => ({
 async function setup() {
   const wire = new ProjectWire();
   const wrapper = ({ children }: { children: ReactNode }) => <RpcProvider client={wire.client}>{children}</RpcProvider>;
-  const hook = renderHook(({ enabled }) => useSessions("p", { enabled }), { wrapper, initialProps: { enabled: true } });
+  const hook = renderHook(({ enabled }) => useSessions({ enabled }), { wrapper, initialProps: { enabled: true } });
   await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
   await act(async () => wire.reply("terminal.list", { rev: "7", items: [session(true, "bash")] }));
   await waitFor(() => expect(hook.result.current.items[0]?.alive).toBe(true));
@@ -28,6 +28,30 @@ async function setup() {
 afterEach(() => {
   vi.useRealTimers();
   focusManager.setFocused(undefined);
+});
+test("asks for every terminal and keeps shells of any project and of none", async () => {
+  const { wire, result } = await setup();
+  expect(wire.request("terminal.list").params).toEqual({ projectId: null });
+  let pending!: ReturnType<typeof result.current.refetch>;
+  await act(async () => {
+    pending = result.current.refetch();
+  });
+  await act(async () => {
+    wire.reply("terminal.list", {
+      rev: "8",
+      items: [
+        { ...session(true, "bash"), id: "mine" },
+        { ...session(true, "bash"), id: "other", projectId: "q" },
+        { ...session(true, "bash"), id: "free", projectId: null },
+      ],
+    });
+    await pending;
+  });
+  await waitFor(() => expect(result.current.items.map((item) => item.id)).toEqual(["mine", "other", "free"]));
+  const ids = (items: Session[]) => items.map((item) => item.id);
+  expect(ids(inScope(result.current.items, { kind: "all" }))).toEqual(["mine", "other", "free"]);
+  expect(ids(inScope(result.current.items, { kind: "unlinked" }))).toEqual(["free"]);
+  expect(ids(inScope(result.current.items, { kind: "project", id: "q" }))).toEqual(["other"]);
 });
 test("refetch commits external exit and command observations at the same database revision", async () => {
   const { wire, result } = await setup();

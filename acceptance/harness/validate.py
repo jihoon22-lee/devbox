@@ -16,11 +16,10 @@ import importlib.util
 import json
 from pathlib import Path
 import re
-import subprocess
 import sys
 import tomllib
 
-from common import BASE, PS, dump, probe_script, redact_text, run_checked, verification_root
+from common import BASE, PS, dump, probe_script, redact_text, run_checked, run_repeating, verification_root
 from evidence import helper_hashes
 from fixture import BINDING_FILE, fixture_plan, fixture_root, source_config, validate_plan, verify_source
 
@@ -391,8 +390,8 @@ def powershell_parse(files):
         win = run_checked(['wslpath', '-w', str(file)], timeout=10, text=True).stdout.strip().replace("'", "''")
         command = ("$errors=$null;$tokens=$null;[System.Management.Automation.Language.Parser]::ParseFile('" + win +
                    "',[ref]$tokens,[ref]$errors)|Out-Null;if($errors.Count){$errors|Out-String|Write-Error;exit 1}")
-        result = subprocess.run([PS, '-NoProfile', '-NonInteractive', '-Command', command], capture_output=True, text=True, encoding='utf-8',
-                                errors='replace', timeout=60)
+        result = run_repeating([PS, '-NoProfile', '-NonInteractive', '-Command', command], capture_output=True, text=True, encoding='utf-8',
+                               errors='replace', timeout=60)
         if result.returncode:
             raise ValueError(file.name + ': ' + redact_text(result.stderr, 4000))
 

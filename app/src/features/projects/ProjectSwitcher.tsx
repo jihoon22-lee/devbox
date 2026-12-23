@@ -1,9 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { Project } from "../../rpc/gen/rpc";
 import { confirmPolicy, invalidateIfNewer, useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Button, ConfirmDialog, Dialog, useToasts } from "../../ui";
+import { showEverything } from "../terminal/scope";
 import { projectKey, useTerminalLayout } from "../terminal/store";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { ProjectCard } from "./ProjectCard";
@@ -16,33 +16,9 @@ import {
 } from "./ProjectData";
 import { ProjectError } from "./ProjectError";
 import s from "./Projects.module.css";
-import { useCurrentProject } from "./store";
+import { ScopeRow, scopeChoices } from "./ScopeRow";
+import { scopeOf, useCurrentProject } from "./store";
 import { useProjectTrust } from "./useProjectTrust";
-export function ProjectTitle({ onOpen }: { onOpen: () => void }) {
-  return (
-    <ProjectDataBoundary>
-      <Title onOpen={onOpen} />
-    </ProjectDataBoundary>
-  );
-}
-function Title({ onOpen }: { onOpen: () => void }) {
-  const id = useCurrentProject((state) => state.id);
-  const list = useProjectData();
-  const project = list.data?.items.find((item) => item.id === id);
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className={s.titleTrigger}
-      onClick={onOpen}
-      aria-label="프로젝트 전환"
-      title={project?.name}
-    >
-      <span className={s.titleName}>{project?.name ?? "프로젝트 선택"}</span>
-      <ChevronDown size={14} />
-    </Button>
-  );
-}
 export function ProjectSwitcher({
   open,
   onOpenChange,
@@ -76,19 +52,31 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
   }, []);
   const locked = useRef(false);
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
+  // Null until the user moves: the row then follows the scope, the query and a list that arrives late.
+  const [active, setActive] = useState<number | null>(null);
   const [column, setColumn] = useState(0);
   const [adding, setAdding] = useState(false);
   const [confirm, setConfirm] = useState<Project | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const listId = useId();
   const normalized = query.trim().toLocaleLowerCase();
+  const matches = (text: string) => text.toLocaleLowerCase().includes(normalized);
   const items = (list.data?.items ?? [])
-    .filter((project) => !normalized || `${project.name}\n${project.path}`.toLocaleLowerCase().includes(normalized))
+    .filter((project) => !normalized || matches(`${project.name}\n${project.path}`))
     .toSorted((a, b) => Number(b.favorite) - Number(a.favorite));
-  const selected = Math.max(0, Math.min(active, items.length - 1));
+  const scope = scopeOf(useCurrentProject());
+  // Row indexes count the two scope rows first, then the filtered projects.
+  const scopes = scopeChoices(scope);
+  const count = scopes.length + items.length;
+  const initial = () => {
+    if (!normalized) return scope.kind === "all" && items.length ? scopes.length : 0;
+    const named = scopes.findIndex((row) => matches(row.name));
+    if (named >= 0) return named;
+    return items.length ? scopes.length : -1;
+  };
+  const selected = active === null ? initial() : Math.min(active, count - 1);
   const [cellColumn, setCellColumn] = useState(0);
-  const activeId = items.length ? `${listId}-${selected}-${cellColumn}` : undefined;
+  const activeId = selected >= 0 ? `${listId}-${selected}-${cellColumn}` : undefined;
   useEffect(() => {
     const sync = () => {
       const count = document.getElementById(`${listId}-${selected}`)?.querySelectorAll('[role="gridcell"]').length ?? 1;
@@ -102,15 +90,18 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
     return () => observer.disconnect();
   }, [column, selected, listId]);
   useEffect(() => {
-    setActive(selected);
-  }, [selected]);
+    if (active !== null) setActive(selected);
+  }, [active, selected]);
   useEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: "nearest" });
   }, [activeId]);
   const pick = (index: number) => {
-    const project = items[index];
-    if (!project || locked.current) return;
-    useCurrentProject.getState().set(project.id);
+    const row = scopes[index];
+    const project = items[index - scopes.length];
+    if (locked.current) return;
+    if (row) row.choose();
+    else if (project) useCurrentProject.getState().set(project.id);
+    else return;
     onOpenChange(false);
   };
   const runLaunch = async (project: Project) => {
@@ -167,7 +158,7 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
       {
         onSuccess: ({ rev }) => {
           recordProjectRemoval(qc, id, rev);
-          if (useCurrentProject.getState().id === id) useCurrentProject.getState().set(undefined);
+          if (useCurrentProject.getState().id === id) showEverything();
           void invalidateIfNewer(qc, PROJECT_KEYS, rev);
         },
         onSettled: () => {
@@ -222,14 +213,14 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
           placeholder="이름이나 경로"
           onChange={(event) => {
             setQuery(event.target.value);
-            setActive(0);
+            setActive(null);
             setColumn(0);
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
-              setActive(Math.max(0, Math.min(selected + (event.key === "ArrowDown" ? 1 : -1), items.length - 1)));
+              setActive(Math.max(0, Math.min(selected + (event.key === "ArrowDown" ? 1 : -1), count - 1)));
             }
             if (
               event.altKey &&
@@ -239,9 +230,10 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
               (event.key === "ArrowLeft" || event.key === "ArrowRight")
             ) {
               event.preventDefault();
-              const count =
+              const cells =
                 document.getElementById(`${listId}-${selected}`)?.querySelectorAll('[role="gridcell"]').length ?? 1;
-              setColumn(Math.max(0, Math.min(cellColumn + (event.key === "ArrowRight" ? 1 : -1), count - 1)));
+              if (selected >= 0) setActive(selected);
+              setColumn(Math.max(0, Math.min(cellColumn + (event.key === "ArrowRight" ? 1 : -1), cells - 1)));
             }
             if (event.key === "Enter") {
               event.preventDefault();
@@ -270,17 +262,31 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
             input.current?.focus();
           }}
         >
+          {scopes.map((row, index) => (
+            <ScopeRow
+              key={row.name}
+              name={row.name}
+              description={row.description}
+              current={row.current}
+              rowId={`${listId}-${index}`}
+              selected={index === selected}
+              pending={pending}
+              pick={() => pick(index)}
+              activate={() => setActive(index)}
+            />
+          ))}
           {items.map((project, index) => (
             <ProjectCard
               key={project.id}
               project={project}
               summary={summary.data?.items.find((item) => item.id === project.id)}
-              rowId={`${listId}-${index}`}
-              selected={index === selected}
+              current={scope.kind === "project" && scope.id === project.id}
+              rowId={`${listId}-${scopes.length + index}`}
+              selected={scopes.length + index === selected}
               column={cellColumn}
               pending={pending}
-              pick={() => pick(index)}
-              activate={() => setActive(index)}
+              pick={() => pick(scopes.length + index)}
+              activate={() => setActive(scopes.length + index)}
               restoreFocus={() => {
                 if (input.current?.isConnected) input.current.focus();
               }}

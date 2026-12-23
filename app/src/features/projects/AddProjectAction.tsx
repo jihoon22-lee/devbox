@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useCommands } from "../../shell/commands";
 import { Button, EmptyState } from "../../ui";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { useOptionalProjectData, useProjectList } from "./ProjectData";
@@ -32,14 +33,22 @@ export function AddProjectAction({ onAdded }: { onAdded?: (projectId: string) =>
   );
 }
 
-/** The "no project selected" empty state, with the add action when nothing is registered. */
+/** The "no project selected" empty state: choose one, or add the first when nothing is registered. */
 export function NoProjectState({ body }: { body?: string }) {
   const none = useNoRegisteredProjects();
   return (
     <EmptyState
       title={none ? "등록된 프로젝트가 없습니다" : "프로젝트를 선택하세요"}
       body={body}
-      action={none ? <AddProjectAction /> : undefined}
+      action={
+        none ? (
+          <AddProjectAction />
+        ) : (
+          <Button variant="primary" onClick={() => useCommands.getState().items.get("projects.open")?.run()}>
+            프로젝트 선택
+          </Button>
+        )
+      }
     />
   );
 }

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useCurrentProject } from "../features/projects/store";
+import { createCurrentProjectStore, scopeOf, useCurrentProject } from "../features/projects/store";
 import { ProjectWire, projects } from "../features/projects/test-wire";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
@@ -35,6 +35,26 @@ test("title, Ctrl+Shift+O and registry open the project switcher", async () => {
   expect(command.keys).toEqual(["Ctrl", "Shift", "O"]);
   act(() => command.run());
   expect(screen.getByRole("combobox", { name: "프로젝트 검색" })).toBeInTheDocument();
+});
+
+test("Ctrl+Shift+O then Enter leaves a project for everything, also after a reload", async () => {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  useCurrentProject.getState().set("a");
+  const wire = new ProjectWire({ trustNotRequired: true });
+  render(
+    <RpcProvider client={wire.client}>
+      <TooltipProvider>
+        <Shell />
+      </TooltipProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests()).toHaveLength(1));
+  await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
+  fireEvent.keyDown(window, { code: "KeyO", key: "O", ctrlKey: true, shiftKey: true });
+  await userEvent.keyboard("{Enter}");
+  expect(screen.queryByRole("dialog", { name: "프로젝트" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "프로젝트 전환" })).toHaveTextContent("전체");
+  expect(scopeOf(createCurrentProjectStore().getState())).toEqual({ kind: "all" });
 });
 
 test("launch selects project, navigates to terminal preserving search and keeps success after refresh failure", async () => {

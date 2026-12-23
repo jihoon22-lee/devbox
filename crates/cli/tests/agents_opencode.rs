@@ -51,7 +51,7 @@ async fn an_opencode_permission_wait_refuses_sends_until_the_plugin_resolves_it(
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "oc", false).await;
     let running = d
-        .wait_for(&client, &id, "running", Duration::from_secs(10))
+        .wait_for_terminal(&client, &id, "running", Duration::from_secs(10))
         .await;
     let home = d.home.path().to_owned();
     support::bounded(async {

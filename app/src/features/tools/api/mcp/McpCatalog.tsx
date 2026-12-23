@@ -66,7 +66,7 @@ export function McpCatalog({ state, send }: { state: McpState; send: (input: Mcp
           새로고침
         </Button>
       </div>
-      <div role="listbox" aria-label="MCP 항목" className={s.tree}>
+      <div role="listbox" aria-label="MCP 항목" className={s.tree} data-inline>
         {items.map((i) => (
           <div
             key={i.name}

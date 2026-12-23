@@ -235,7 +235,7 @@ PYHOOK
    if [ -f "$DEVBOX_RESUME_FAIL" ]; then
      case "$DEVBOX_RESUME_CASE" in create|newer|resources|create-cleanup) exit 43;; esac
    fi;;
- list-sessions) if [ -f "$DEVBOX_RESUME_LIVE" ]; then printf '%s\t0\tbash\t/owned\n' "$(cat "$DEVBOX_RESUME_LIVE")"; fi;;
+ list-sessions) if [ -f "$DEVBOX_RESUME_LIVE" ]; then printf '%s\t0\t0\t1\tbash\n' "$(cat "$DEVBOX_RESUME_LIVE")"; fi;;
  kill-session) if [ -f "$DEVBOX_RESUME_FAIL" ]; then case "$DEVBOX_RESUME_CASE" in *cleanup) exit 44;; esac; fi
    rm -f "$DEVBOX_RESUME_LIVE";;
 esac
@@ -480,7 +480,7 @@ case "$5" in
      if [ "$previous" = -s ]; then printf '%s' "$argument" > "$live"; fi
      previous=$argument
    done;;
- list-sessions) if [ -f "$live" ]; then printf '%s\t0\tbash\t/owned\n' "$(cat "$live")"; fi;;
+ list-sessions) if [ -f "$live" ]; then printf '%s\t0\t0\t1\tbash\n' "$(cat "$live")"; fi;;
  kill-session) rm -f "$live";;
 esac
 exit 0

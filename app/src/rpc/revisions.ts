@@ -46,7 +46,10 @@ export function shareTerminalLive(old: unknown, incoming: unknown): unknown {
     ...cached,
     items: cached.items.map((session) => {
       const current = live.get(session.id);
-      return current ? { ...session, alive: current.alive, command: current.command } : session;
+      if (!current) return session;
+      // A key left behind, even as `undefined`, would keep the old folder or a new identity.
+      const { currentPath: _, ...row } = { ...session, alive: current.alive, command: current.command };
+      return current.currentPath === undefined ? row : { ...row, currentPath: current.currentPath };
     }),
   });
 }

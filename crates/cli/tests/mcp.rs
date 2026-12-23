@@ -205,7 +205,7 @@ async fn read_tools_return_projects_and_only_open_tasks_and_denied_send_has_no_e
     let project = d.add_project(&c, &repo).await;
     let id = d.create_agent(&c, &project, "owned-fake", false).await;
     let task = d
-        .wait_for(&c, &id, "waiting", Duration::from_secs(10))
+        .wait_for_terminal(&c, &id, "waiting", Duration::from_secs(10))
         .await;
     // Future closure guarantees agents.list(includeClosedHours=0) still returns
     // this owned row, so MCP must explicitly exclude Closed rather than rely on time.
@@ -277,7 +277,7 @@ async fn enabled_send_reaches_only_owned_fake_agent_once_and_maps_rpc_errors() {
     let c = d.client().await;
     let project = d.add_project(&c, &repo).await;
     let id = d.create_agent(&c, &project, "owned-fake", false).await;
-    d.wait_for(&c, &id, "waiting", Duration::from_secs(10))
+    d.wait_for_terminal(&c, &id, "waiting", Duration::from_secs(10))
         .await;
     // The fixture starts at a permission prompt; its PostToolUse lets sends through.
     let hook = r#"{"hook_event_name":"PostToolUse","tool_name":"Bash"}"#;
@@ -355,7 +355,7 @@ async fn agent_send_reports_awaiting_input() {
     let project = d.add_project(&c, &repo).await;
     let id = d.create_agent(&c, &project, "owned-fake", false).await;
     let waiting = d
-        .wait_for(&c, &id, "waiting", Duration::from_secs(10))
+        .wait_for_terminal(&c, &id, "waiting", Duration::from_secs(10))
         .await;
     let mut m = Mcp::start(&d);
     let text = "owned-mcp-instruction";
@@ -393,7 +393,7 @@ async fn agent_send_refuses_text_a_tool_would_run_as_a_command() {
     let c = d.client().await;
     let project = d.add_project(&c, &repo).await;
     let id = d.create_agent(&c, &project, "owned-fake", false).await;
-    d.wait_for(&c, &id, "waiting", Duration::from_secs(10))
+    d.wait_for_terminal(&c, &id, "waiting", Duration::from_secs(10))
         .await;
     // The fixture starts at a permission prompt; its PostToolUse lets sends through.
     let hook = r#"{"hook_event_name":"PostToolUse","tool_name":"Bash"}"#;

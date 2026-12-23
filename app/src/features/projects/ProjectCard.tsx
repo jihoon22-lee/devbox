@@ -9,6 +9,7 @@ import s from "./Projects.module.css";
 export function ProjectCard({
   project,
   summary,
+  current,
   rowId,
   selected,
   column,
@@ -22,6 +23,7 @@ export function ProjectCard({
 }: {
   project: Project;
   summary?: ProjectSummary;
+  current: boolean;
   rowId: string;
   selected: boolean;
   column: number;
@@ -56,7 +58,14 @@ export function ProjectCard({
     "data-active": selected && column === index,
   });
   return (
-    <div id={rowId} className={s.row} role="row" aria-selected={selected} onMouseEnter={activate}>
+    <div
+      id={rowId}
+      className={s.row}
+      role="row"
+      aria-selected={selected}
+      // Movement only: a dialog opening under a resting pointer must not take over what Enter does.
+      onMouseMove={selected ? undefined : activate}
+    >
       <div
         {...cell(0)}
         className={s.nameCell}
@@ -64,6 +73,7 @@ export function ProjectCard({
       >
         <button type="button" tabIndex={-1} className={s.pick} disabled={pending} onClick={pick}>
           <span>{project.name}</span>
+          {current && <span className={s.current}>현재</span>}
           <span className={s.path}>{project.path}</span>
           {summary && (
             <span className={s.summary}>

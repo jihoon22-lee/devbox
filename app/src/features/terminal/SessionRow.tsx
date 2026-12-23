@@ -1,0 +1,135 @@
+import { MoreHorizontal } from "lucide-react";
+import { Button, IconButton, Menu, type MenuItem, StatusDot } from "../../ui";
+import s from "./TerminalPage.module.css";
+import type { Session } from "./useSessions";
+
+export interface SessionRowProps {
+  session: Session;
+  /** Omitted when the list already says which project it shows. */
+  projectName?: string;
+  folder: { short: string; full: string };
+  bell: boolean;
+  /** The typed name while this row is being renamed. */
+  draft?: string;
+  renaming: boolean;
+  closing: boolean;
+  focusedSession?: string;
+  onOpen: () => void;
+  onDraft: (title: string | undefined) => void;
+  onSave: () => void;
+  onPopout: () => void;
+  onChangeProject: () => void;
+  onMoveToSplit?: (dir: "row" | "column") => void;
+  onEnd: () => void;
+}
+
+export function SessionRow({
+  session,
+  projectName,
+  folder,
+  bell,
+  draft,
+  renaming,
+  closing,
+  focusedSession,
+  onOpen,
+  onDraft,
+  onSave,
+  onPopout,
+  onChangeProject,
+  onMoveToSplit,
+  onEnd,
+}: SessionRowProps) {
+  const program = [projectName, session.command].filter(Boolean).join(" · ");
+  const cannotMove = !session.alive || !focusedSession || focusedSession === session.id;
+  // Agent terminals follow their task, and a start configuration's shells keep its project.
+  const linkItems: MenuItem[] =
+    session.kind === "agent"
+      ? []
+      : session.origin === "launch"
+        ? [{ label: "시작 구성이 연 터미널(연결 고정)", disabled: true, onSelect: () => {} }]
+        : [{ label: "프로젝트 연결 바꾸기…", afterClose: true, onSelect: onChangeProject }];
+  return (
+    <div className={s.row} data-terminal-list-session={session.id}>
+      {draft !== undefined ? (
+        <form
+          className={s.rename}
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSave();
+          }}
+        >
+          <input
+            aria-label={`${session.title} 이름`}
+            value={draft}
+            disabled={renaming}
+            autoFocus
+            onChange={(event) => onDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") onDraft(undefined);
+            }}
+          />
+          <Button size="sm" disabled={!draft.trim() || renaming} type="submit">
+            저장
+          </Button>
+          <Button size="sm" onClick={() => onDraft(undefined)}>
+            취소
+          </Button>
+        </form>
+      ) : (
+        <button type="button" className={s.session} disabled={!session.alive} onClick={onOpen}>
+          <StatusDot tone={session.alive ? "ok" : "idle"} label={session.alive ? "실행 중" : "종료됨"} />
+          {bell && <StatusDot tone="warn" label="터미널 벨" />}
+          <span className={s.text}>
+            <span>{session.title}</span>
+            <span className={s.command} title={folder.full}>
+              <span className={s.program}>{folder.short ? `${program} · ` : program}</span>
+              {folder.short && (
+                // Cut at its start, where paths are alike; `bdi` keeps `~/`, `/` and dots in place.
+                <span className={s.folder}>
+                  <bdi dir="ltr">{folder.short}</bdi>
+                </span>
+              )}
+            </span>
+          </span>
+        </button>
+      )}
+      <Menu
+        trigger={<IconButton label={`${session.title} 메뉴`} onClick={() => {}} icon={<MoreHorizontal size={16} />} />}
+        items={[
+          {
+            label: "이름 바꾸기",
+            afterClose: true,
+            disabled: renaming || closing,
+            onSelect: () => onDraft(session.title),
+          },
+          ...linkItems,
+          { label: "새 창으로", disabled: !session.alive, onSelect: onPopout },
+          ...(onMoveToSplit
+            ? [
+                {
+                  label: "현재 칸 오른쪽으로",
+                  afterClose: true,
+                  disabled: cannotMove,
+                  onSelect: () => onMoveToSplit("row"),
+                },
+                {
+                  label: "현재 칸 아래로",
+                  afterClose: true,
+                  disabled: cannotMove,
+                  onSelect: () => onMoveToSplit("column"),
+                },
+              ]
+            : []),
+          {
+            label: session.kind === "agent" ? "에이전트 화면에서 종료" : "터미널 끝내기",
+            afterClose: true,
+            danger: true,
+            disabled: closing || session.kind === "agent",
+            onSelect: onEnd,
+          },
+        ]}
+      />
+    </div>
+  );
+}

@@ -1,6 +1,7 @@
 import { useParams } from "@tanstack/react-router";
 import { useState } from "react";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
+import { useStartSource } from "../../shell/startSource";
 import { EmptyState } from "../../ui";
 import s from "./TerminalPage.module.css";
 import { TerminalView } from "./TerminalView";
@@ -12,12 +13,13 @@ export function PopoutTerminal() {
   useTopicInvalidation("terminal.changed", [["terminal.list", { projectId: null }]]);
   const title = sessions.data?.items.find((session) => session.id === id)?.title ?? "터미널";
   usePopoutTitle(title);
+  useStartSource("page", id && !ended ? { kind: "terminal", id } : undefined);
   return (
     <div className={s.popout}>
       {id && !ended ? (
         <TerminalView id={id} autoFocus onClose={() => setEnded(true)} />
       ) : (
-        <EmptyState title="터미널 세션이 끝났습니다" />
+        <EmptyState title="터미널이 끝났습니다" />
       )}
     </div>
   );

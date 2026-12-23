@@ -11,6 +11,8 @@ export interface Binding {
   run: () => void;
   enabled?: () => boolean;
 }
+/** What takes the keyboard over. Lists that are always on screen opt out with `data-inline`. */
+export const OPEN_POPUP = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]:not([data-inline])';
 export function matches(e: KeyboardEvent, b: Binding): boolean {
   return (
     !e.isComposing &&
@@ -31,11 +33,7 @@ export function allowedWhileFocused(b: Binding, focus: "terminal" | "editor" | n
 export function useKeymap(bindings: Binding[]): void {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')
-      )
-        return;
+      if (event.defaultPrevented || document.querySelector(OPEN_POPUP)) return;
       const focused = document.activeElement?.closest("[data-keyscope]")?.getAttribute("data-keyscope");
       const scope = focused === "terminal" || focused === "editor" ? focused : null;
       for (const binding of bindings)

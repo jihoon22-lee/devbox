@@ -5,6 +5,7 @@ import { messageFor } from "../../rpc/messages";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { useLayout } from "../../shell/layout";
 import { buildRouter } from "../../shell/router";
+import { activeSource } from "../../shell/startSource";
 import { TooltipProvider } from "../../ui";
 import { ProjectDataProvider } from "../projects/ProjectData";
 import { ProjectWire, projects } from "../projects/test-wire";
@@ -136,6 +137,8 @@ test("agent_empty_body_keeps_next_action_available_without_list: a waiting task 
   const { wire, router, body, actions } = await setup({ items: projects.slice(0, 1), tasks, collapsed: true });
   await waitFor(() => expect(actions()).toEqual(["첫 입력 대기 작업 열기"]));
   expect(body).toHaveTextContent("입력 대기 작업이 2개 있습니다.");
+  // A list alone is no folder to work in.
+  expect(activeSource()).toBeUndefined();
   await userEvent.click(within(body).getByRole("button", { name: "첫 입력 대기 작업 열기" }));
   await waitFor(() => expect(router.state.location.search).toMatchObject({ id: "w1", view: "list" }));
   expect(await screen.findByRole("article", { name: "에이전트 작업 상세" })).toHaveTextContent("작업 w1");

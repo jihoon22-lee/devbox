@@ -289,6 +289,21 @@ test("a transient Codex record read error asks to retry the resume", () => {
   }
 });
 
+test("terminal link refusals say what happened and how to unlink a project's shells", () => {
+  expect(messageFor("terminal.launch_owned").title).toBe("시작 구성이 연 터미널은 프로젝트 연결을 바꿀 수 없습니다.");
+  expect(messageFor("terminal.origin_unconfirmed")).toEqual({
+    title: "연 방법을 알 수 없는 터미널입니다.",
+    action: "터미널과 바꿀 프로젝트를 확인한 뒤 다시 시도해 주세요.",
+  });
+  expect(messageFor("terminal.state_changed")).toEqual({
+    title: "그사이 터미널의 프로젝트 연결이 바뀌었습니다.",
+    action: "지금 연결을 확인하고 다시 골라 주세요.",
+  });
+  expect(messageFor("projects.in_use").action).toBe(
+    "열린 에이전트 작업과 터미널을 끝내세요. 직접 연 터미널은 [프로젝트 연결 바꾸기…]로 연결만 풀어도 됩니다. 남은 작업 폴더, 브랜치와 이 PC 실행 정의도 정리한 뒤 다시 시도하세요.",
+  );
+});
+
 test("stream_rejected without status omits HTTP undefined, unknown codes fall back safely, and projects.in_use names agent tasks", () => {
   expect(messageFor("api.stream_rejected", { reason: "status" }).title).not.toContain("undefined");
   expect(messageFor("api.stream_rejected", { reason: "status", status: Number.NaN }).title).not.toContain("NaN");

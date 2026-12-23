@@ -96,6 +96,10 @@ pub struct RunsResult {
 pub struct RunDetail {
     pub rev: String,
     pub run: Run,
+    /// The absolute folder a Linux run started in; absent for Windows runs and old records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cwd: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]

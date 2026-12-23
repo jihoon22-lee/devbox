@@ -31,7 +31,7 @@ async fn dependent_project_removal_is_rejected_and_agent_cleanup_remains_possibl
     let client = d.client().await;
     let project = d.add_project(&client, &repo).await;
     let id = d.create_agent(&client, &project, "fake", true).await;
-    d.wait_for(&client, &id, "running", Duration::from_secs(10))
+    d.wait_for_terminal(&client, &id, "running", Duration::from_secs(10))
         .await;
     let error = client
         .raw_call("projects.remove", json!({"id":project}), None)

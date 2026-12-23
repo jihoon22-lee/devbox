@@ -316,6 +316,7 @@ async fn review_regression_live_review_agents_are_sampled_until_exit() {
         })
         .await
         .expect("owned fixture");
+    terminal.tmux().start_direct().await.expect("owned server");
     terminal
         .tmux()
         .new_session("owned-term", root.path(), Some("sleep 60"), &[])

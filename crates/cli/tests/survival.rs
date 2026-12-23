@@ -56,7 +56,7 @@ async fn terminal_and_agent_reconnect_with_history_and_live_input_after_restart(
     let project = d.add_project(&client, &repo).await;
     let agent_id = d.create_agent(&client, &project, "live", true).await;
     let before = d
-        .wait_for(&client, &agent_id, "running", Duration::from_secs(5))
+        .wait_for_terminal(&client, &agent_id, "running", Duration::from_secs(5))
         .await;
     let agent_terminal = before["terminalId"].as_str().expect("owned fixture");
     let terminal_stream = attach(&client, terminal_id).await;
