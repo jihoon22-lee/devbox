@@ -331,16 +331,16 @@ impl TerminalService {
                 session.id
             )));
         }
-        if let Err(error) = self
-            .tmux
-            .start_session(
-                &session.id,
-                Path::new(&session.cwd),
-                Some(&session.command),
-                env,
-            )
-            .await
-        {
+        // A shell's folder and program are read right after the answer, so its creation waits for
+        // them. An agent's task stores its terminal only then, while the program already reports.
+        let (name, cwd) = (session.id.as_str(), Path::new(&session.cwd));
+        let command = Some(session.command.as_str());
+        let created = if session.kind == SessionKind::Shell {
+            self.tmux.new_session(name, cwd, command, env).await
+        } else {
+            self.tmux.start_session(name, cwd, command, env).await
+        };
+        if let Err(error) = created {
             // A failed reply cannot establish that new-session had no effect.
             // The lock and absent fresh UUID give this operation its own target.
             let cleanup = async {
@@ -365,11 +365,6 @@ impl TerminalService {
                     session.id
                 )),
             });
-        }
-        // A shell's folder and program are read right after the answer. An agent's task stores
-        // its terminal only then, while the program already reports.
-        if session.kind == SessionKind::Shell {
-            self.tmux.wait_started(&session.id).await;
         }
         let row = session.clone();
         let hub = self.hub.clone();

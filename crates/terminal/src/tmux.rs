@@ -306,7 +306,7 @@ impl Tmux {
     /// and reports the server's folder meanwhile. Waits that out but never fails a creation: an
     /// ended program or a failed query ends the wait, and a program really called `tmux` only
     /// uses up the limit.
-    pub(crate) async fn wait_started(&self, name: &str) {
+    async fn wait_started(&self, name: &str) {
         let Ok(target) = Self::target(name) else {
             return;
         };
