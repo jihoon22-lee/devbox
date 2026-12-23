@@ -112,16 +112,7 @@ async fn creates_lists_captures_pastes_and_kills_only_owned_sessions() {
         .iter()
         .find(|s| s.name == "s1")
         .expect("owned session");
-    assert_eq!(
-        s.path,
-        fixture
-            .home
-            .path()
-            .canonicalize()
-            .expect("cwd")
-            .display()
-            .to_string()
-    );
+    assert_eq!(s.path, fixture.home.path().canonicalize().expect("cwd"));
     let history = String::from_utf8(t.capture_history("s1", 2000).await.expect("history"))
         .expect("UTF8 history");
     assert!(history.contains("line-1\r\n"), "{history}");
@@ -386,18 +377,14 @@ async fn a_program_name_with_tabs_and_line_breaks_keeps_its_shell_listed() {
     .expect("renamed program deadline");
     let mut sessions = t.list().await.expect("list sessions");
     sessions.sort_by(|a, b| a.name.cmp(&b.name));
-    let home = home.display().to_string();
     assert_eq!(
         sessions
             .iter()
-            .map(|s| (s.name.as_str(), s.path.as_str()))
+            .map(|s| (s.name.as_str(), s.path.as_path()))
             .collect::<Vec<_>>(),
-        [("plain", home.as_str()), ("renamed", home.as_str())]
+        [("plain", home.as_path()), ("renamed", home.as_path())]
     );
-    assert_eq!(
-        sessions[1].command,
-        "sh\u{1}/wrong\u{1}forged\u{1}0\u{1}bash"
-    );
+    assert_eq!(sessions[1].command, "sh /wrong forged 0 bash");
 }
 #[tokio::test]
 async fn a_folder_name_that_ends_in_a_carriage_return_is_listed_complete() {
@@ -412,5 +399,5 @@ async fn a_folder_name_that_ends_in_a_carriage_return_is_listed_complete() {
         .expect("new session");
     let sessions = t.list().await.expect("list sessions");
     assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].path, folder.display().to_string());
+    assert_eq!(sessions[0].path, folder);
 }

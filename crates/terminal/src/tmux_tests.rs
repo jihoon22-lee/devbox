@@ -168,7 +168,7 @@ async fn current_path_strips_only_the_newline_tmux_adds() {
         .await
         .expect("owned fixture session");
     let path = owned.tmux.current_path("newline").await.expect("query");
-    assert_eq!(path.as_deref(), folder.to_str());
+    assert_eq!(path.as_ref(), Some(&folder));
     let missing = owned.tmux.current_path("missing").await.expect("query");
     assert_eq!(missing, None);
 }
@@ -197,10 +197,10 @@ async fn a_new_session_reports_its_folder_as_soon_as_it_is_answered() {
             .expect("owned fixture session");
         let listed = owned.tmux.list().await.expect("list");
         let row = listed.iter().find(|row| row.name == name).expect("new row");
-        assert_eq!(Path::new(&row.path), folder, "{row:?}");
+        assert_eq!(row.path, folder, "{row:?}");
         assert_ne!(row.command, "tmux", "{row:?}");
         let path = owned.tmux.current_path(&name).await.expect("query");
-        assert_eq!(path.as_deref(), folder.to_str());
+        assert_eq!(path.as_ref(), Some(&folder));
     }
 }
 
@@ -249,21 +249,16 @@ async fn line_breaks_in_folder_names_change_no_row() {
             .await
             .expect("owned fixture session");
     }
-    let marked = folders[0]
-        .to_str()
-        .expect("fixture path")
-        .replace('\n', "\u{1}");
     let mut listed = owned.tmux.list().await.expect("list");
     listed.sort_by(|a, b| a.name.cmp(&b.name));
     let seen: Vec<_> = listed
         .iter()
-        .map(|row| (row.name.as_str(), Path::new(&row.path)))
+        .map(|row| (row.name.as_str(), row.path.as_path()))
         .collect();
     assert_eq!(
         seen,
         [
-            // Not a folder name anyone can use, and not a shorter one that somebody could.
-            ("broken", Path::new(&marked)),
+            ("broken", folders[0].as_path()),
             ("plain", folders[1].as_path())
         ]
     );
@@ -301,7 +296,7 @@ async fn a_folder_name_is_never_read_as_a_tmux_format() {
             .await
             .expect("owned fixture session");
         let path = owned.tmux.current_path(&session).await.expect("query");
-        if path.as_deref() != folder.to_str() {
+        if path.as_ref() != Some(&folder) {
             wrong.push((name, path));
         }
     }

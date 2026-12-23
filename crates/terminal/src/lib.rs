@@ -3,6 +3,7 @@ mod attach;
 mod attach_gate;
 #[cfg(unix)]
 mod attach_history;
+mod foreground;
 mod limits;
 pub mod model;
 mod program;

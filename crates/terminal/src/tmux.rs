@@ -1,5 +1,5 @@
 //! Commands only target the devbox instance's dedicated server and exact sessions.
-use crate::program;
+use crate::{foreground, program};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -52,7 +52,8 @@ pub struct TmuxSession {
     pub name: String,
     pub attached: bool,
     pub command: String,
-    pub path: String,
+    /// Empty when the session lives and its folder is not known.
+    pub path: PathBuf,
 }
 #[derive(Clone)]
 pub struct Tmux {
@@ -395,35 +396,38 @@ impl Tmux {
         let _ = self.run(&["kill-server"]).await;
     }
     pub async fn list(&self) -> Result<Vec<TmuxSession>, TmuxError> {
-        // A folder name may hold line breaks, even ones that look like a row of their own, and a
-        // program may name itself with tabs too. tmux swaps each for a control character, which
-        // keeps one row per line and which a listed folder may not contain.
-        let format = "#{session_name}\t#{session_attached}\t#{s/[\t\n]/\u{1}/:pane_current_command}\t#{s/\n/\u{1}/:pane_current_path}";
+        // A program may name itself with tabs and line breaks. They become spaces, which every
+        // version prints as they are; the name comes last, after the numbers.
+        let format = "#{session_name}\t#{session_attached}\t#{pane_dead}\t#{pane_pid}\t#{s/[\t\n]/ /:pane_current_command}";
         let output = match self.run_utf8(&["list-sessions", "-F", format]).await {
             Ok(output) => output,
             Err(error) if error.missing() => return Ok(vec![]),
             Err(error) => return Err(error),
         };
-        Ok(output
-            // Not `lines`, which would also drop a carriage return that ends a folder name.
-            .split_terminator('\n')
-            .filter_map(|line| {
-                let mut fields = line.splitn(4, '\t');
-                Some(TmuxSession {
-                    name: fields.next()?.into(),
-                    attached: fields.next()? != "0",
-                    command: fields.next()?.into(),
-                    path: fields.next()?.into(),
+        let sessions = tokio::task::spawn_blocking(move || {
+            output
+                .split_terminator('\n')
+                .filter_map(|line| {
+                    let mut fields = line.splitn(5, '\t');
+                    Some(TmuxSession {
+                        name: fields.next()?.into(),
+                        attached: fields.next()? != "0",
+                        path: pane_folder(fields.next()?, fields.next()?),
+                        command: fields.next()?.into(),
+                    })
                 })
-            })
-            .collect())
+                .collect()
+        })
+        .await
+        .map_err(std::io::Error::from)?;
+        Ok(sessions)
     }
     /// The working directory of the foreground program in session `name`, or `None` without
     /// that session. `display-message` succeeds for a missing one and prints empty fields. The path
     /// of a live session can be empty too, such as that of a pane kept after its program ended.
-    pub(crate) async fn current_path(&self, name: &str) -> Result<Option<String>, TmuxError> {
+    pub(crate) async fn current_path(&self, name: &str) -> Result<Option<PathBuf>, TmuxError> {
         let target = Self::target(name)?;
-        let format = "#{session_name}\t#{pane_current_path}";
+        let format = "#{session_name}\t#{pane_dead}\t#{pane_pid}";
         let output = match self
             .run_utf8(&["display-message", "-p", "-t", &target, format])
             .await
@@ -432,12 +436,18 @@ impl Tmux {
             Err(error) if error.missing() => return Ok(None),
             Err(error) => return Err(error),
         };
-        // Only the newline tmux adds: a directory name may end in one itself.
-        let line = output.strip_suffix('\n').unwrap_or(&output);
-        Ok(line
-            .split_once('\t')
-            .filter(|(session, _)| *session == name)
-            .map(|(_, path)| path.to_owned()))
+        let mut fields = output.trim_end_matches('\n').split('\t');
+        if fields.next() != Some(name) {
+            return Ok(None);
+        }
+        let (Some(dead), Some(pid)) = (fields.next(), fields.next()) else {
+            return Ok(None);
+        };
+        let (dead, pid) = (dead.to_owned(), pid.to_owned());
+        let path = tokio::task::spawn_blocking(move || pane_folder(&dead, &pid))
+            .await
+            .map_err(std::io::Error::from)?;
+        Ok(Some(path))
     }
     pub async fn capture_history(&self, name: &str, lines: u32) -> Result<Vec<u8>, TmuxError> {
         let target = Self::target(name)?;
@@ -552,6 +562,13 @@ impl Tmux {
         }
         result.map_err(|error| PasteFailure { error, delivery })
     }
+}
+
+/// The folder of a pane from tmux's `pane_dead` and `pane_pid`, empty when not known. The process
+/// of a dead pane has ended, and its number may name another one by now.
+fn pane_folder(dead: &str, pid: &str) -> PathBuf {
+    let pid = (dead == "0").then(|| pid.parse().ok()).flatten();
+    pid.and_then(foreground::folder).unwrap_or_default()
 }
 
 #[cfg(test)]

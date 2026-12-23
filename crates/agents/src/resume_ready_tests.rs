@@ -489,7 +489,7 @@ case "$5" in
      if [ "$previous" = -s ]; then printf '%s' "$argument" > "$live"; fi
      previous=$argument
    done;;
- list-sessions) if [ -f "$live" ]; then printf '%s\t0\tbash\t/owned\n' "$(cat "$live")"; fi;;
+ list-sessions) if [ -f "$live" ]; then printf '%s\t0\t0\t1\tbash\n' "$(cat "$live")"; fi;;
  kill-session) rm -f "$live";;
  load-buffer) cat > "$live.buffer";;
  paste-buffer)

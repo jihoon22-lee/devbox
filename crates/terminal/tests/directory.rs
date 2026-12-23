@@ -375,3 +375,52 @@ async fn sessions_and_paths_survive_a_daemon_without_a_locale() {
     assert_eq!(row.current_path.as_deref(), cwd.to_str());
     reaches(&h, &session.id, &cwd).await;
 }
+
+/// tmux 3.4 and 3.5 rewrite some of these when they print them.
+#[tokio::test]
+async fn folder_names_tmux_would_rewrite_are_read_as_they_are() {
+    let h = Harness::new();
+    let mut wrong = vec![];
+    for name in ["a$HOME", "b${x}", r"c\001d", r"e\$HOME", "한 글 $_x"] {
+        let cwd = folder(&h, name);
+        let session = shell(&h, &cwd).await;
+        let current = directory(&h, &session.id).await.ok();
+        let row = listed(&h, &session.id).await.current_path;
+        if current.as_deref() != cwd.to_str() || row.as_deref() != cwd.to_str() {
+            wrong.push((name, current, row));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[tokio::test]
+async fn a_folder_name_that_is_not_utf8_is_refused_and_hides_no_row() {
+    use std::os::unix::ffi::OsStrExt;
+    let h = Harness::new();
+    let start = folder(&h, "start");
+    let plain = folder(&h, "plain");
+    std::fs::create_dir(start.join(std::ffi::OsStr::from_bytes(b"bad\xff"))).expect("folder");
+    let broken = shell(&h, &start).await;
+    let other = shell(&h, &plain).await;
+    run(&h, &broken.id, "cd -- \"$(printf 'bad\\377')\"").await;
+    let row = bounded(async {
+        loop {
+            let row = listed(&h, &broken.id).await;
+            if row.current_path.as_deref() != start.to_str() {
+                return row;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(row.alive);
+    assert_eq!(row.current_path, None);
+    let row = listed(&h, &other.id).await;
+    assert!(row.alive);
+    assert_eq!(row.current_path.as_deref(), plain.to_str());
+    let result = directory(&h, &broken.id).await;
+    assert!(
+        matches!(result, Err(Fail::Domain(TerminalError::CwdInvalid { .. }))),
+        "{result:?}"
+    );
+}

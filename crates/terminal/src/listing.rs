@@ -53,13 +53,16 @@ impl TerminalService {
         let mut live = HashMap::new();
         for session in self.tmux.list().await.map_err(tmux_error)? {
             let path = match without_deleted_mark(&session.path).await {
-                Some(removed) => removed.to_owned(),
+                Some(removed) => removed.to_path_buf(),
                 None => session.path,
             };
             let observed = Live {
                 command: session.command,
                 // A folder `create` would refuse, such as one with a line break, is left out.
-                path: (!path.is_empty() && !path.contains(char::is_control)).then_some(path),
+                path: path
+                    .to_str()
+                    .filter(|path| !path.is_empty() && !path.contains(char::is_control))
+                    .map(str::to_owned),
             };
             live.insert(session.name, observed);
         }
