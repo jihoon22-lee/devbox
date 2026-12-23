@@ -22,4 +22,4 @@ exact-main 후보의 assembly·packaged runtime·installer를 확인하고 같�
 - [.github/workflows/release.yml](https://github.com/jihoon22-lee/devbox/blob/72ff50c7d992fccb54ca51d796cfa7f5b29c7caa/.github/workflows/release.yml)
 - [.github/workflows/windows-package-candidate.yml](https://github.com/jihoon22-lee/devbox/blob/72ff50c7d992fccb54ca51d796cfa7f5b29c7caa/.github/workflows/windows-package-candidate.yml)
 
-현재 결정: [ADR 0017](0017-rebuild-single-app-wsl-daemon.md) · [v1 설계](../superpowers/plans/2026-10-08-devbox-v1/01-design.md). 과거 결정: [닫힌 ledger #580](https://github.com/jihoon22-lee/devbox/issues/580).
+현재 결정: [ADR 0017](0017-rebuild-single-app-wsl-daemon.md) · [v1 설계](../01-design.md). 과거 결정: [닫힌 ledger #580](https://github.com/jihoon22-lee/devbox/issues/580).

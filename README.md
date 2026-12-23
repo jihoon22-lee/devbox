@@ -2,10 +2,11 @@
 
 Windows 11 + WSL에서 여러 프로젝트를 AI 에이전트와 함께 열고·돌리고·지켜보고·기록하는 개인 개발 허브.
 
-- 상태: 정식 버전 단계다(첫 정식 버전은 1.0.0). 공개된 버전과 설치 파일은 [GitHub Release](https://github.com/jihoon22-lee/devbox/releases)에서 확인한다. 릴리스 후보(`-rc.N`)는 prerelease로 올리고 앱 업데이트가 꺼져 있으므로, 후보에서 정식 버전으로 올릴 때는 설치 파일을 받아 직접 설치한다. 릴리스와 태그는 사용자의 별도 명시 승인 뒤에만 만든다. 실제 Windows 설치본 수용·성공 기준 측정을 포함한 검증 결과는 [진행 원장](docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md)을 따른다.
+- 상태: 정식 버전 단계다(첫 정식 버전은 1.0.0). 공개된 버전과 설치 파일은 [GitHub Release](https://github.com/jihoon22-lee/devbox/releases)에서 확인한다. 릴리스 후보(`-rc.N`)는 prerelease로 올리고 앱 업데이트가 꺼져 있으므로, 후보에서 정식 버전으로 올릴 때는 설치 파일을 받아 직접 설치한다. 릴리스와 태그는 사용자의 별도 명시 승인 뒤에만 만든다. 실제 Windows 설치본 수용·성공 기준 측정을 포함한 검증 결과는 [진행 원장](docs/PROGRESS.md)을 따른다.
 - 이전 소스: [v0.9.0 태그](https://github.com/jihoon22-lee/devbox/tree/v0.9.0). 공개 상태는 GitHub Release에서 확인한다.
-- 설계: [01-design](docs/superpowers/plans/2026-10-08-devbox-v1/01-design.md)
-- 진행 원장: [PROGRESS](docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md)
+- 설계: [01-design](docs/01-design.md)
+- 진행 원장: [PROGRESS](docs/PROGRESS.md)
+- 다음 버전은 [v1.1.0 설계와 작업 계획](docs/superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md)에 따라 개발한다. 아직 배포한 기능이 아니다. 현재 배포판의 기능은 아래 사용 안내에서 확인한다.
 - 사용 안내: [docs/guide.md](docs/guide.md). 문서 전체는 아래 [문서](#문서)에 있다.
 - 라이선스: MIT([LICENSE](LICENSE)). 함께 배포하는 서드파티 소프트웨어의 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있다. 두 파일은 설치 폴더에도 들어간다.
 
@@ -18,7 +19,7 @@ Windows 11 + WSL에서 여러 프로젝트를 AI 에이전트와 함께 열고·
 - Codex의 완료 문구가 같아도 서로 다른 턴을 구분한다. 앱이 다시 연결되면 놓친 예약 승인 안내를 보여 준다. 실행하려면 여전히 승인이 필요하다.
 - 터미널 크기 변경에 실패하면 연결을 한 번 다시 시도한다. 이전 입력이나 붙여넣기를 새 연결로 보내지 않는다. 실행 화면을 다시 열면 최신 상태를 불러온다. 긴 로그를 더 빠르게 표시하고, 크기 제한으로 새 파일에 옮긴 줄을 중복 표시하지 않도록 고쳤다.
 
-[1.0.5 설치 파일과 릴리스 노트](https://github.com/jihoon22-lee/devbox/releases/tag/v1.0.5) · [측정 결과와 검증 기록](docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md#1-현재-위치)
+[1.0.5 설치 파일과 릴리스 노트](https://github.com/jihoon22-lee/devbox/releases/tag/v1.0.5) · [측정 결과와 검증 기록](https://github.com/jihoon22-lee/devbox/blob/96ade0880b611f515b72c5291c966069a778ac53/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md#1-현재-위치)
 
 ## 1.0.4에서 달라진 점
 
@@ -49,7 +50,7 @@ Windows 11 + WSL에서 여러 프로젝트를 AI 에이전트와 함께 열고·
 - Windows 11과 systemd가 켜진 WSL2 배포판.
 - WSL의 tmux 3.2 이상. 더 낮으면 환경 점검이 실패로 표시한다. 프로그램이 Shift+Enter를 Enter와 다른 키로 받으려면(pi의 줄바꿈) tmux 3.5 이상이 필요하다. 3.2–3.4에서는 Shift+Enter도 Enter로 동작하므로 pi에서도 줄을 바꾸지 않고 보낸다(Ubuntu 24.04의 tmux는 3.4다). devbox는 자기 tmux 서버(`tmux -L devbox-prod`)에만 확장 키 옵션을 켜고, 사용자의 다른 tmux는 건드리지 않는다. 이 옵션은 WSL 쪽 devbox가 시작할 때 적용하므로, 그 전에 확장 키를 요청한 프로그램은 다시 시작할 때까지 Shift+Enter를 Enter로 받는다. devbox는 입력할 수 있는 터미널을 열 때마다 이미 떠 있는 devbox tmux 서버의 버전을 물어 Shift+Enter를 확장 키로 보낼지 정하므로, tmux를 3.4 이하에서 3.5 이상으로 올려도 이미 떠 있는 devbox tmux 서버가 다시 시작될 때까지는 Shift+Enter가 Enter로 동작한다. tmux 3.7 전 판에는 제어 모드 클라이언트가 연결되는 동안 tmux 서버가 비정상 종료(SIGSEGV)하는 버그가 있다([Ubuntu LP #2169164](https://bugs.launchpad.net/bugs/2169164), upstream `e5a2a25`). devbox는 터미널마다 제어 모드 클라이언트를 붙이므로, 이 버그가 나면 그 tmux 서버의 devbox 터미널·에이전트 작업 세션이 모두 끝난다. 고친 판을 쓴다: tmux 3.7 이상, 또는 Ubuntu 22.04 `3.2a-4ubuntu0.3`·24.04 `3.4-1ubuntu0.2`·26.04 `3.6a-2ubuntu0.2` 이상(2026-10-21 updates, `sudo apt install --only-upgrade tmux`). 이미 떠 있는 tmux 서버는 다시 시작될 때까지 옛 코드로 돈다.
 - WSL의 git. PR 만들기에는 WSL의 GitHub CLI(`gh`) 로그인이 필요하다.
-- 쓸 에이전트 CLI(`claude`·`codex`·`opencode`·`pi`·`agy`)를 WSL에 설치하고 각 CLI에서 로그인한다. 환경 점검은 devbox가 연결 형식(hook·플러그인·확장)을 맞춰 본 가장 낮은 버전보다 낮으면 경고한다: Claude Code 2.1.300, opencode 1.19.3, pi 1.3.0, Antigravity CLI(`agy`) 1.5.17. Codex는 기준 버전이 없다. 실제 도구로는 Claude Code 2.1.331과 Codex 0.172.0에서 작업 시작·턴 종료 반영·재개·토큰 합계를 WSL 데몬 기준으로 확인했고(앱 화면은 아니다, 2026-11-25), opencode·pi와 Windows 알림은 확인하지 못했다([진행 원장](docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) §3 2). Antigravity CLI는 1.5.17에서 확인한 범위가 아래 [에이전트 도구](#에이전트-도구)에 있다.
+- 쓸 에이전트 CLI(`claude`·`codex`·`opencode`·`pi`·`agy`)를 WSL에 설치하고 각 CLI에서 로그인한다. 환경 점검은 devbox가 연결 형식(hook·플러그인·확장)을 맞춰 본 가장 낮은 버전보다 낮으면 경고한다: Claude Code 2.1.300, opencode 1.19.3, pi 1.3.0, Antigravity CLI(`agy`) 1.5.17. Codex는 기준 버전이 없다. 실제 도구로는 Claude Code 2.1.331과 Codex 0.172.0에서 작업 시작·턴 종료 반영·재개·토큰 합계를 WSL 데몬 기준으로 확인했고(앱 화면은 아니다, 2026-11-25), opencode·pi와 Windows 알림은 확인하지 못했다([진행 원장](docs/PROGRESS.md) §3 2). Antigravity CLI는 1.5.17에서 확인한 범위가 아래 [에이전트 도구](#에이전트-도구)에 있다.
 
 ## 설치와 첫 실행
 
@@ -176,8 +177,8 @@ v0.9.0 데이터는 자동으로 옮기지 않는다. 순서는 **새 앱 수동
 - Codex에서 `/resume`·`/new`로 대화를 바꾸면 현재 실행의 완료 보고와 작업 경로·대화·턴 기록이 일치해야 새 대화를 따라간다. 확인되기 전에는 [재개]가 이전 대화를 열 수 있다.
 - 턴이 끝난 뒤에도 작업 화면을 차례로 확인한다. 도구의 입력 요청을 감지해도 화면이 2초 이상 그대로일 때 ‘입력 대기’로 바뀐다. 대기 중인 작업이 많으면 표시까지 더 걸릴 수 있다.
 - 1.0.1 앱에서 1.0.2를 받을 때는 전체 다운로드에 5분 제한이 있다. 1.0.2 앱으로 이후 업데이트를 받을 때는 데이터가 계속 도착하면 5분이 넘어도 내려받기를 계속한다. 서버에 10초 안에 연결하지 못하거나 15초 동안 다음 데이터를 받지 못하면 시간 초과로 끝난다. 업데이트에 실패하면 GitHub Release에서 설치 파일을 받아 직접 설치할 수 있다.
-- Windows 수용 시험은 전용 설치본과 고정된 업데이트 파일을 사용한다. 사용한 버전과 실제 설치·재실행 결과는 [진행 원장](docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) §1에 기록한다.
-- 설치본 검증에는 일반 설치·제거, 앱 업데이트와 Windows 실행, 창을 숨기거나 최소화했을 때의 화면 조회를 포함한다. 시험용 설치본의 결과는 실제 사용 중인 앱의 상태와 구별한다. 버전별 실측값과 확인하지 못한 조건은 [진행 원장](docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) §1과 [열린 이슈](https://github.com/jihoon22-lee/devbox/issues)에 기록한다.
+- Windows 수용 시험은 전용 설치본과 고정된 업데이트 파일을 사용한다. 사용한 버전과 실제 설치·재실행 결과는 [진행 원장](docs/PROGRESS.md) §1에 기록한다.
+- 설치본 검증에는 일반 설치·제거, 앱 업데이트와 Windows 실행, 창을 숨기거나 최소화했을 때의 화면 조회를 포함한다. 시험용 설치본의 결과는 실제 사용 중인 앱의 상태와 구별한다. 버전별 실측값과 확인하지 못한 조건은 [진행 원장](docs/PROGRESS.md) §1과 [열린 이슈](https://github.com/jihoon22-lee/devbox/issues)에 기록한다.
 
 ## 문제 해결
 

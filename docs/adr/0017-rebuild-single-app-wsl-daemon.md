@@ -11,4 +11,4 @@
 - 0005 v1 형태: 외부 입력은 프레임 크기(JSON 메시지는 평소 1 MiB 이하·하드 상한 16 MiB, 스트림 조각은 64 KiB)와 스트림 신용 창(256 KiB)으로 제한하고, 상한에 걸려 잘린 결과에는 `truncated` 표시를 붙인다(01-design §5.1·§5.3).
 - 0016 v1 형태: 데몬은 unix socket(0600)만 열고(TCP는 사용자가 켠 웹훅 리스너·OAuth 콜백·dev-gateway뿐), 비밀은 DPAPI로 봉인한 키로 암호화한다. 코드 서명·업데이트 서명·네이티브 확인 대화상자·소켓 외 접근 제어는 하지 않는다(01-design §5.1·§12).
 
-근거: [S0a 측정과 제한](https://github.com/jihoon22-lee/devbox/blob/842fa82e403231e67fc4dfb7e0d64b2ecc2af1d2/docs/superpowers/plans/2026-10-08-devbox-v1/09-s0a-results.md), [설계](../superpowers/plans/2026-10-08-devbox-v1/01-design.md).
+근거: [S0a 측정과 제한](https://github.com/jihoon22-lee/devbox/blob/842fa82e403231e67fc4dfb7e0d64b2ecc2af1d2/docs/superpowers/plans/2026-10-08-devbox-v1/09-s0a-results.md), [설계](../01-design.md).
