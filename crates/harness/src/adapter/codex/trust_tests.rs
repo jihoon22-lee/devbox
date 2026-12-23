@@ -27,6 +27,7 @@ fn found(root: &Path, folder: &str, codex_home: Option<&Path>) -> Vec<String> {
         folder: &folder,
         home: &root.join("home"),
         var: &var,
+        command: "codex",
     };
     let trust = Codex.trust_files(&place).expect("readable");
     assert!(trust.without);
@@ -156,6 +157,7 @@ fn a_folder_that_cannot_be_read_is_an_error() {
             folder: &root.join("w"),
             home: &root.join("home"),
             var: &var,
+            command: "codex",
         };
         assert!(Codex.trust_files(&place).is_err());
     }

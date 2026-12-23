@@ -136,6 +136,8 @@ pub(crate) struct Contract {
     uncounted: Vec<(String, bool)>,
     items: HashMap<String, Seen>,
     answers: Vec<String>,
+    /// The user has answered a request in this generation.
+    user_answered: bool,
     /// The `Set` that has not finished: its key and the value asked for.
     set: Option<(SettingKey, Option<String>)>,
     compacts: u32,
@@ -179,7 +181,10 @@ impl Contract {
                     self.uncounted.push((id.clone(), false));
                 }
             }
-            Input::Do(Command::Answer { request, .. }) => self.answers.push(request.clone()),
+            Input::Do(Command::Answer { request, .. }) => {
+                self.answers.push(request.clone());
+                self.user_answered = true;
+            }
             Input::Do(Command::Set { key, value }) => {
                 hold(self.set.is_none(), "one Set is given at a time")?;
                 self.set = Some((*key, value.clone()));
@@ -382,6 +387,9 @@ impl Contract {
                 let asked = self.set.take().is_some_and(|(set, _)| set == *key);
                 hold(asked, "SettingRefused only for a Set")?;
             }
+            Event::Chose { .. } => {
+                hold(self.user_answered, "a setting is chosen only by an answer")?;
+            }
             Event::Work(Some(work)) => {
                 all_written_out(work.iter().map(|work| work.command.as_str()))?;
             }
@@ -426,7 +434,9 @@ impl Contract {
                 | ChatItemBody::Files { .. }
                 | ChatItemBody::Tool { .. }
         );
-        if answers && !self.tool_turn && !self.items.contains_key(&update.key) {
+        // A subagent works on while an instruction waits, and its items have no turn.
+        let answers = answers && update.turn.is_some() && !self.tool_turn;
+        if answers && !self.items.contains_key(&update.key) {
             for instruction in &mut self.instructions {
                 instruction.answered |= !instruction.ended && !instruction.waiting;
             }

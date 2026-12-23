@@ -130,7 +130,7 @@ fn a_simple_turn_has_these_events_and_no_others() {
             23,
             vec![
                 Event::Context {
-                    used: 1020,
+                    used: Some(1020),
                     size: Some(258_400),
                 },
                 Event::Tokens(TokenCount {

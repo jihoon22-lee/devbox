@@ -91,8 +91,11 @@ fn what_is_sent_follows_the_trust_and_where_the_rights_come_from() {
 
 #[test]
 fn the_choices_go_from_narrow_to_wide() {
-    let choices = Codex.permissions(FolderSettings::Use);
-    assert_eq!(choices, Codex.permissions(FolderSettings::Without));
+    // Codex tells the rights it opened with, so neither the files nor the command are looked at.
+    let shown = [PathBuf::from("/w/.codex/config.toml")];
+    let choices = Codex.permissions(FolderSettings::Use, &shown, "codex --yolo");
+    let plain = Codex.permissions(FolderSettings::Without, &[], "codex");
+    assert_eq!(choices, plain);
     let values: Vec<&str> = choices.iter().map(|choice| choice.value.as_str()).collect();
     assert_eq!(values, ["read-only", "workspace", "full"]);
     for (choice, sent) in choices.iter().zip([

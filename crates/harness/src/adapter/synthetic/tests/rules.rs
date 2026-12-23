@@ -3,6 +3,8 @@ use crate::adapter::tests::{Contract, check_contract};
 use crate::adapter::*;
 use crate::model::*;
 use serde_json::json;
+use std::io;
+use std::path::PathBuf;
 use tempfile::TempDir;
 
 #[test]
@@ -147,7 +149,7 @@ fn the_tool_says_how_it_is_run_and_set() {
         tool.applies(SettingKey::Permission, Some("wide")),
         Applies::Reopen
     );
-    let choices = tool.permissions(FolderSettings::Use);
+    let choices = tool.permissions(FolderSettings::Use, &[], "tool");
     let named: Vec<_> = choices
         .iter()
         .map(|c| (c.value.as_str(), c.label.as_str()))
@@ -168,6 +170,7 @@ fn the_tool_says_how_it_is_run_and_set() {
         folder: dir.path(),
         home: dir.path(),
         var: &var,
+        command: "tool",
     };
     assert_eq!(
         tool.trust_files(&place).expect("look"),
@@ -184,4 +187,104 @@ fn the_tool_says_how_it_is_run_and_set() {
         without: true,
     };
     assert_eq!(tool.trust_files(&place).expect("look"), found);
+}
+
+#[test]
+fn the_tool_says_what_it_needs_to_be_opened() {
+    let tool = tool(Family::Synthetic);
+    let dir = TempDir::new().expect("folder");
+    let kept = dir.path().join(".synthetic");
+    let var = |_: &str| None;
+    let place = |command| Place {
+        folder: dir.path(),
+        home: dir.path(),
+        var: &var,
+        command,
+    };
+    let plain = place("tool");
+    let asked = || Open {
+        unsettled: vec!["i1".into()],
+        ..open(dir.path())
+    };
+
+    // Nothing is there.
+    let mut now = asked();
+    tool.recall(&mut now, &plain).expect("recall");
+    assert_eq!(now, asked());
+    assert_eq!(tool.environment(&plain, &now).expect("look"), []);
+
+    std::fs::create_dir(&kept).expect("folder");
+    let recall = |text: &str, mut open: Open| {
+        std::fs::write(kept.join("recall.json"), text).expect("write");
+        let done = tool.recall(&mut open, &plain).map_err(|error| error.kind());
+        (done, open)
+    };
+    let used = Conversation {
+        id: "c-9".into(),
+        used: true,
+    };
+    let text = r#"{"conversation":{"id":"c-9","used":true},"unsettled":["i2"]}"#;
+    let (done, now) = recall(text, asked());
+    let corrected = Open {
+        conversation: Some(used),
+        unsettled: vec!["i2".into()],
+        ..asked()
+    };
+    assert_eq!((done, &now), (Ok(()), &corrected));
+    assert_eq!(tool.arguments(&now), ["--resume", "c-9"]);
+    let (done, now) = recall(r#"{"unsettled":[]}"#, corrected.clone());
+    let emptied = Open {
+        unsettled: vec![],
+        ..corrected.clone()
+    };
+    assert_eq!((done, now), (Ok(()), emptied));
+    let chosen = |permission: &str| Open {
+        settings: ChosenSettings {
+            model: Some("m".into()),
+            permission: Some(permission.into()),
+            ..ChosenSettings::default()
+        },
+        ..asked()
+    };
+    let text = r#"{"settings":{"permission":"wide"}}"#;
+    let (done, now) = recall(text, chosen("narrow"));
+    assert_eq!((done, now), (Ok(()), chosen("wide")));
+    let (done, now) = recall("{", corrected.clone());
+    assert_eq!((done, now), (Err(io::ErrorKind::InvalidData), corrected));
+
+    let environment = kept.join("environment");
+    std::fs::write(&environment, "only for the tool").expect("write");
+    assert_eq!(
+        tool.environment(&plain, &asked()).expect("look"),
+        [("SYNTHETIC_SETTINGS", "only for the tool".to_owned())]
+    );
+    std::fs::remove_file(&environment).expect("remove");
+    std::fs::create_dir(&environment).expect("folder");
+    let failed = tool.environment(&plain, &asked()).expect_err("a folder");
+    assert_eq!(failed.kind(), io::ErrorKind::IsADirectory);
+
+    let files = [kept.join("config.json"), kept.join("rights.json")];
+    for file in &files {
+        std::fs::write(file, "{}").expect("write");
+    }
+    for (command, without) in [("tool", true), ("tool --fixed", false)] {
+        let found = tool.trust_files(&place(command)).expect("look");
+        assert_eq!((&found.files[..], found.without), (&files[..], without));
+    }
+    use FolderSettings::{NotAsked, Use, Without};
+    let named = |trust, shown: &[PathBuf], command| -> Vec<String> {
+        let choices = tool.permissions(trust, shown, command).into_iter();
+        choices.map(|choice| choice.value).collect()
+    };
+    assert_eq!(named(Use, &files, "tool"), ["wide"]);
+    for (trust, shown, command) in [
+        (Without, &files[..], "tool"),
+        (Use, &files[..1], "tool"),
+        (NotAsked, &[], "tool --fixed-x"),
+    ] {
+        assert_eq!(named(trust, shown, command), ["narrow", "wide"]);
+    }
+    assert_eq!(named(NotAsked, &[], "tool --fixed"), [""; 0]);
+    let apart = [Use, Without, NotAsked].map(|trust| tool.start_apart(trust));
+    assert_eq!(apart, [false, true, false]);
 }

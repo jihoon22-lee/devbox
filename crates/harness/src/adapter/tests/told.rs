@@ -62,6 +62,52 @@ fn every_tool_tells_each_item_once() {
 }
 
 #[test]
+fn helpers_are_named_as_the_kernel_names_them() {
+    for family in families() {
+        let helpers = tool(family).helpers();
+        let names: Vec<&str> = helpers.iter().map(|h| h.name).collect();
+        let comm = |name: &str| (1..=15).contains(&name.len()) && !name.contains('/');
+        for (at, helper) in helpers.iter().enumerate() {
+            let name = helper.name;
+            assert!(comm(name), "{family:?} {name}");
+            assert!(!names[..at].contains(&name), "{family:?} {name}");
+            if let Some(work) = helper.work {
+                assert!(comm(work), "{family:?} {work}");
+                assert!(helper.children, "{family:?} {name}");
+                assert!(!names.contains(&work), "{family:?} {work}");
+            }
+        }
+    }
+}
+
+#[test]
+fn codex_needs_nothing_more() {
+    let codex = tool(Family::Codex);
+    let dir = tempfile::TempDir::new().expect("folder");
+    let place = Place {
+        folder: dir.path(),
+        home: dir.path(),
+        var: &|_| None,
+        command: "codex",
+    };
+    let before = Open {
+        unsettled: vec!["i".into()],
+        ..Open::default()
+    };
+    let mut open = before.clone();
+    codex.recall(&mut open, &place).expect("recall");
+    assert_eq!(open, before);
+    assert_eq!(codex.environment(&place, &open).expect("look"), []);
+    assert_eq!(codex.helpers(), []);
+    use FolderSettings::{NotAsked, Use, Without};
+    assert!(
+        ![Use, Without, NotAsked]
+            .map(|trust| codex.start_apart(trust))
+            .contains(&true)
+    );
+}
+
+#[test]
 fn the_app_can_read_what_a_tool_tells() {
     let config = ts_rs::Config::new().with_large_int("number");
     let declared = [
@@ -84,6 +130,7 @@ fn the_app_can_read_what_a_tool_tells() {
         "\"type\": \"folderFiles\", files: Array<string>",
         "cacheRead: number",
         "turn?: string",
+        "process: boolean",
         "\"delegation\"",
         "\"unknown\"",
     ] {

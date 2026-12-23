@@ -257,6 +257,7 @@ fn every_item_body_has_its_kind_and_comes_back() {
     for change in [
         (ChatFileChange::Add, "add"),
         (ChatFileChange::Delete, "delete"),
+        (ChatFileChange::Write, "write"),
     ] {
         wire(change.0, json!({"type": change.1}));
     }

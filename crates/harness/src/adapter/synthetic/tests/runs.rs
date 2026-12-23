@@ -1,3 +1,5 @@
+mod needs;
+
 use super::{content, instruct, open};
 use crate::adapter::tests::Contract;
 use crate::adapter::*;
@@ -40,13 +42,25 @@ impl Run {
         path
     }
 
-    fn start(script: PathBuf, open: Open) -> Self {
+    /// Asks the tool what it needs in the order the daemon does.
+    fn start(script: PathBuf, mut open: Open) -> Self {
         let synthetic = tool(Family::Synthetic);
+        let folder = open.folder.clone();
+        let place = Place {
+            folder: &folder,
+            home: &folder,
+            var: &|_| None,
+            command: "tool",
+        };
+        synthetic.recall(&mut open, &place).expect("recall");
+        let arguments = synthetic.arguments(&open);
+        let environment = synthetic.environment(&place, &open).expect("environment");
         let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/synthetic/tool.py");
         let mut child = std::process::Command::new("python3")
             .arg(program)
             .arg(&script)
-            .args(synthetic.arguments(&open))
+            .args(arguments)
+            .envs(environment)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

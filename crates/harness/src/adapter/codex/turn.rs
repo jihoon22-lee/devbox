@@ -323,7 +323,7 @@ fn usage(step: &mut Step, params: &RawValue) {
         model_context_window,
     } = usage.token_usage;
     step.events.push(Event::Context {
-        used: last.total_tokens,
+        used: Some(last.total_tokens),
         size: model_context_window,
     });
     // As for the CLI tasks, `input` includes what was read from the cache.

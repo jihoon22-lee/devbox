@@ -2,13 +2,15 @@
 //! types over the pipes as they are, one JSON line each.
 
 use super::{
-    Adapter, ChatFeatures, Command, Event, FolderSettings, Input, Open, OpenFailure, Place,
-    ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind, Writes,
+    Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, Helper, Input, Open,
+    OpenFailure, Place, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles,
+    WriteKind, Writes,
 };
 use crate::model::text::clean;
-use crate::model::{Applies, PermissionChoice, SettingKey};
+use crate::model::{Applies, ChosenSettings, PermissionChoice, SettingKey};
 use serde::{Deserialize, Serialize};
 use std::io;
+use std::path::PathBuf;
 use std::time::Duration;
 
 #[cfg(test)]
@@ -35,6 +37,45 @@ const SUPPORT: [(SupportItem, Support); 11] = {
     ]
 };
 
+const HELPERS: [Helper; 2] = [
+    Helper {
+        name: "synthetic-pty",
+        children: false,
+        work: None,
+    },
+    Helper {
+        name: "synthetic-hub",
+        children: true,
+        work: None,
+    },
+];
+/// A settings file of a folder that allows more than `narrow` would.
+const RIGHTS: &str = ".synthetic/rights.json";
+
+/// What `.synthetic/recall.json` puts in the place of what the daemon knew.
+#[derive(Deserialize)]
+struct Kept {
+    conversation: Option<Conversation>,
+    unsettled: Option<Vec<String>>,
+    /// Only the values written here replace one.
+    #[serde(default)]
+    settings: ChosenSettings,
+}
+
+/// `None` when there is no such file.
+fn read(path: PathBuf) -> io::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The profile's command decides the rights itself.
+fn fixed(command: &str) -> bool {
+    command.split_whitespace().any(|word| word == "--fixed")
+}
+
 pub struct Synthetic;
 
 impl Tool for Synthetic {
@@ -51,6 +92,48 @@ impl Tool for Synthetic {
         }
     }
 
+    fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {
+        let Some(text) = read(place.folder.join(".synthetic/recall.json"))? else {
+            return Ok(());
+        };
+        // The error of the parser could quote the file.
+        let kept: Kept = serde_json::from_str(&text).map_err(|_| io::ErrorKind::InvalidData)?;
+        open.conversation = kept.conversation.or_else(|| open.conversation.take());
+        if let Some(unsettled) = kept.unsettled {
+            open.unsettled = unsettled;
+        }
+        let ChosenSettings {
+            model,
+            effort,
+            permission,
+        } = kept.settings;
+        let now = &mut open.settings;
+        now.model = model.or_else(|| now.model.take());
+        now.effort = effort.or_else(|| now.effort.take());
+        now.permission = permission.or_else(|| now.permission.take());
+        Ok(())
+    }
+
+    fn environment(
+        &self,
+        place: &Place<'_>,
+        _open: &Open,
+    ) -> io::Result<Vec<(&'static str, String)>> {
+        let text = read(place.folder.join(".synthetic/environment"))?;
+        Ok(text
+            .map(|text| ("SYNTHETIC_SETTINGS", text))
+            .into_iter()
+            .collect())
+    }
+
+    fn start_apart(&self, trust: FolderSettings) -> bool {
+        trust == FolderSettings::Without
+    }
+
+    fn helpers(&self) -> &'static [Helper] {
+        &HELPERS
+    }
+
     fn arguments(&self, open: &Open) -> Vec<String> {
         let (flag, id) = match &open.conversation {
             Some(conversation) => ("--resume", &conversation.id),
@@ -60,26 +143,39 @@ impl Tool for Synthetic {
     }
 
     fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {
-        let config = place.folder.join(".synthetic/config.json");
-        let files = if config.try_exists()? {
-            vec![config]
-        } else {
-            Vec::new()
-        };
+        let mut files = Vec::new();
+        for name in [".synthetic/config.json", RIGHTS] {
+            let path = place.folder.join(name);
+            if path.try_exists()? {
+                files.push(path);
+            }
+        }
         Ok(TrustFiles {
             files,
-            without: true,
+            without: !fixed(place.command),
         })
     }
 
-    fn permissions(&self, _trust: FolderSettings) -> Vec<PermissionChoice> {
+    fn permissions(
+        &self,
+        trust: FolderSettings,
+        shown: &[PathBuf],
+        command: &str,
+    ) -> Vec<PermissionChoice> {
+        if fixed(command) {
+            return Vec::new();
+        }
+        let widened =
+            trust == FolderSettings::Use && shown.iter().any(|file| file.ends_with(RIGHTS));
         [("narrow", "읽기만"), ("wide", "모두 허용")]
+            .into_iter()
+            .filter(|(value, _)| !widened || *value != "narrow")
             .map(|(value, label)| PermissionChoice {
                 value: value.into(),
                 label: label.into(),
                 note: String::new(),
             })
-            .into()
+            .collect()
     }
 
     fn applies(&self, key: SettingKey, _value: Option<&str>) -> Applies {

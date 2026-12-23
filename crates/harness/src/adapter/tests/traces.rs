@@ -1,5 +1,7 @@
 //! That the contract check catches a broken promise.
 
+mod settings;
+
 use super::{Broken, check_contract};
 use crate::adapter::*;
 use crate::model::text;
@@ -296,66 +298,6 @@ fn set_effort() -> Input<'static> {
 }
 
 #[test]
-fn a_set_ends_with_its_own_value_or_a_refusal() {
-    let effort = |value: &str| {
-        Event::Reported(ReportedSettings {
-            effort: Some(value.into()),
-            ..ReportedSettings::default()
-        })
-    };
-    let permission = |value: Option<&str>, detail: &str| {
-        Event::Reported(ReportedSettings {
-            permission: Some(ReportedPermission {
-                value: value.map(str::to_owned),
-                detail: detail.into(),
-            }),
-            ..ReportedSettings::default()
-        })
-    };
-    let refused = |key| Event::SettingRefused {
-        key,
-        message: String::new(),
-    };
-    let high = || set(SettingKey::Effort, Some("high"));
-    let wide = || set(SettingKey::Permission, Some("wide"));
-    let then = |given, events| after_open(vec![(given, Step::default()), line(events)]);
-    let kept = [
-        then(high(), vec![effort("high-2026"), effort("high")]),
-        then(high(), vec![refused(SettingKey::Effort)]),
-        then(set_effort(), vec![effort("medium")]),
-        then(wide(), vec![permission(Some("wide"), "d")]),
-    ];
-    for trace in kept {
-        assert_eq!(check_contract(&trace), Ok(()));
-    }
-    let broken = [
-        (
-            then(high(), vec![effort("high-2026")]),
-            "every Set finishes",
-        ),
-        (
-            then(wide(), vec![permission(None, "wide")]),
-            "every Set finishes",
-        ),
-        (
-            then(high(), vec![refused(SettingKey::Model)]),
-            "SettingRefused only for a Set",
-        ),
-        (
-            after_open(vec![
-                (set(SettingKey::Effort, Some("low")), Step::default()),
-                (high(), Step::default()),
-            ]),
-            "one Set is given at a time",
-        ),
-    ];
-    for (row, (trace, rule)) in broken.into_iter().enumerate() {
-        let found = check_contract(&trace).map_err(|broken| broken.rule);
-        assert_eq!(found, Err(rule), "broken row {row}");
-    }
-}
-
-#[test]
 fn what_a_tool_did_comes_written_out() {
     let command = |command: &str, folder: Option<&str>| ChatItemBody::Command {
         command: command.into(),
@@ -399,6 +341,7 @@ fn what_a_tool_did_comes_written_out() {
             id: "w".into(),
             command: command.into(),
             turn: None,
+            process: false,
         }]))
     };
     // Each text is told once as it is and once through `visible`.

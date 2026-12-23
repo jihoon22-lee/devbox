@@ -273,7 +273,12 @@ class Tool:
         self.emit("work", [])
 
     def run(self):
-        self.record(json.dumps({"argv": [sys.argv[1], *self.arguments]}))
+        started = {
+            "argv": [sys.argv[1], *self.arguments],
+            "folder": os.getcwd(),
+            "settings": os.environ.get("SYNTHETIC_SETTINGS"),
+        }
+        self.record(json.dumps(started))
         for line in sys.stdin:
             line = line.rstrip("\n")
             self.record(line)

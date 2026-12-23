@@ -154,6 +154,9 @@ pub enum ChatFileChange {
         #[serde(default)]
         to: String,
     },
+    /// This is the whole file now. Whether there was one before is not known. `diff` is the
+    /// content as added lines.
+    Write,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

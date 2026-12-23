@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::path::PathBuf;
 use std::time::Duration;
 use wire::Envelope;
 
@@ -86,7 +87,12 @@ impl Tool for Codex {
         trust::files(place)
     }
 
-    fn permissions(&self, _trust: FolderSettings) -> Vec<PermissionChoice> {
+    fn permissions(
+        &self,
+        _trust: FolderSettings,
+        _shown: &[PathBuf],
+        _command: &str,
+    ) -> Vec<PermissionChoice> {
         open::CHOICES
             .iter()
             .map(|choice| PermissionChoice {

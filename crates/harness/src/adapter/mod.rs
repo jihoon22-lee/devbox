@@ -54,12 +54,49 @@ pub trait Tool: Sync {
     /// What is known before the tool is asked. What only an open tool can tell is false here and
     /// `Unknown` in [`Tool::support`], and comes with `Event::Features`.
     fn features(&self) -> ChatFeatures;
+    /// Corrects `open` by what the tool itself has kept: whether the conversation was used, and
+    /// which of the unsettled instructions arrived. A setting the profile's command has already
+    /// decided may be written into `settings`, for a tool that does not say so itself. Changes
+    /// nothing else. Called right before `arguments`, for a new start and for every reopening.
+    /// `open` can be used even after an error, and the error never quotes the tool's record. An
+    /// instruction that is not in the record may be left out of `unsettled`: it stays unconfirmed.
+    fn recall(&self, _open: &mut Open, _place: &Place<'_>) -> io::Result<()> {
+        Ok(())
+    }
+    /// Variables for the tool alone. The values go into the start file, never into a command
+    /// line, a log or an error. After an error the tool is not started, so that it never opens
+    /// without a variable that narrows its rights.
+    fn environment(
+        &self,
+        _place: &Place<'_>,
+        _open: &Open,
+    ) -> io::Result<Vec<(&'static str, String)>> {
+        Ok(Vec::new())
+    }
+    /// The tool would read files of the folder it is started in although it should not. It is
+    /// started in an empty folder of Devbox instead, and `arguments` names the work folder.
+    fn start_apart(&self, _trust: FolderSettings) -> bool {
+        false
+    }
+    /// Processes the tool keeps for itself. They are not the user's work.
+    fn helpers(&self) -> &'static [Helper] {
+        &[]
+    }
     /// Appended to the profile's command; the caller quotes them for the shell. Gets the same
-    /// value as [`Tool::open`].
+    /// value as [`Tool::open`], already corrected by [`Tool::recall`].
     fn arguments(&self, open: &Open) -> Vec<String>;
+    /// `without` is false too when the profile's command keeps the files from being left out.
     fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles>;
-    /// Narrowest first. Choices the folder's own settings would override are left out of `Use`.
-    fn permissions(&self, trust: FolderSettings) -> Vec<PermissionChoice>;
+    /// Narrowest first. `shown` are the folder's settings files this conversation is opened
+    /// with, `command` is the profile's command as written. Choices either of them would override
+    /// are left out. An empty list leaves only the tool's own setting. Before the user has
+    /// answered about the folder's settings, it is asked with `NotAsked` and no files.
+    fn permissions(
+        &self,
+        trust: FolderSettings,
+        shown: &[PathBuf],
+        command: &str,
+    ) -> Vec<PermissionChoice>;
     fn applies(&self, key: SettingKey, value: Option<&str>) -> Applies;
     /// The lowest version from which an idle tool may be ended and resumed later without loss.
     /// `None` until that was checked, also when [`Tool::support`] says `Resume`.
@@ -115,11 +152,24 @@ pub struct TrustFiles {
     pub without: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Helper {
+    /// As the kernel names the process (`comm`), so 1 to 15 bytes.
+    pub name: &'static str,
+    /// Whatever it started is its own too.
+    pub children: bool,
+    /// Below such a helper, a process of this name carries a command of the user: it and all it
+    /// started are work.
+    pub work: Option<&'static str>,
+}
+
 pub struct Place<'a> {
     pub folder: &'a Path,
     pub home: &'a Path,
     /// The environment the tool will get.
     pub var: &'a dyn Fn(&str) -> Option<OsString>,
+    /// The profile's command as written.
+    pub command: &'a str,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -177,6 +227,8 @@ pub trait Adapter: Send {
     /// How long without any input before `Wake` is wanted. Asked after every step and after a
     /// load.
     fn wake(&self) -> Option<Duration>;
+    /// Until a tool call ends, the state also holds its command, folder, tool name and input,
+    /// shortened to the limits of an item: some tools do not repeat them when they say it ended.
     fn save(&self) -> Saved;
 }
 
@@ -219,6 +271,10 @@ pub enum Input<'a> {
 pub struct Step {
     pub events: Vec<Event>,
     pub writes: Vec<Write>,
+    /// May be asked for without `Close` too, when the process behind the tool died or only ending
+    /// it stops it; the same step then closes every open turn, request and item. Only `Close` is
+    /// followed by a stop of the scope after 10 seconds, so ask for `StopScope` on `Wake` if the
+    /// tool does not end.
     pub process: Option<ProcessStep>,
 }
 
@@ -244,7 +300,8 @@ pub enum ProcessStep {
     rename_all_fields = "camelCase"
 )]
 pub enum Command {
-    /// A new turn. `settings` is everything that has to hold for this instruction.
+    /// A new turn. `settings` is everything that has to hold for this instruction. A value that
+    /// applies `ByItself` has already been set and is not sent again.
     Instruct {
         id: String,
         content: ChatContent,
@@ -367,8 +424,19 @@ pub enum Event {
     CompactFailed {
         message: String,
     },
+    /// The user's answer to a request changed this setting. `None` is the tool's own value. The
+    /// value now in use is told with `Reported` as well; `Chose` ends no waiting `Set`. What the
+    /// tool changed by itself is only `Reported`.
+    Chose {
+        key: SettingKey,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
+    },
     Context {
-        used: u64,
+        /// `None`: not known until the next answer, as right after a compaction.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        used: Option<u64>,
+        /// `None`: not said, the earlier one stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         size: Option<u64>,
     },
@@ -442,6 +510,7 @@ pub enum OpenFailure {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TokenCount {
+    /// All input, including what was read from and written to a cache.
     pub input: u64,
     pub output: u64,
     pub cache_read: u64,
@@ -463,4 +532,8 @@ pub struct ChatWork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub turn: Option<String>,
+    /// It is a process as well and seen among them. False for work inside the tool: a subagent, a
+    /// timer, and when that is not known: shown twice is better than hidden.
+    #[serde(default)]
+    pub process: bool,
 }

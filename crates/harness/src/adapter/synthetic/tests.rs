@@ -279,10 +279,31 @@ fn every_event_comes_in_as_a_line() {
         ),
         (
             Event::Context {
-                used: 1,
+                used: Some(1),
                 size: Some(2),
             },
             event("context", json!({"used": 1, "size": 2})),
+        ),
+        (
+            Event::Context {
+                used: None,
+                size: Some(2),
+            },
+            event("context", json!({"size": 2})),
+        ),
+        (
+            Event::Chose {
+                key: SettingKey::Permission,
+                value: Some(s("wide")),
+            },
+            event("chose", json!({"key": "permission", "value": "wide"})),
+        ),
+        (
+            Event::Chose {
+                key: SettingKey::Model,
+                value: None,
+            },
+            event("chose", json!({"key": "model"})),
         ),
         (
             Event::Tokens(tokens),
@@ -303,8 +324,24 @@ fn every_event_comes_in_as_a_line() {
                 id: s("w"),
                 command: s("c"),
                 turn: None,
+                process: false,
             }])),
-            event("work", json!([{"id": "w", "command": "c"}])),
+            event(
+                "work",
+                json!([{"id": "w", "command": "c", "process": false}]),
+            ),
+        ),
+        (
+            Event::Work(Some(vec![ChatWork {
+                id: s("w"),
+                command: s("c"),
+                turn: None,
+                process: true,
+            }])),
+            event(
+                "work",
+                json!([{"id": "w", "command": "c", "process": true}]),
+            ),
         ),
         (Event::Work(None), event("work", Value::Null)),
         (
@@ -391,6 +428,16 @@ fn every_event_comes_in_as_a_line() {
         assert_eq!(step.events, vec![expected.clone()], "{line}");
         assert_eq!(serde_json::to_value(&expected).expect("write"), sent);
     }
+}
+
+#[test]
+fn work_without_the_later_field_is_inside_the_tool() {
+    let line = br#"{"event":{"type":"work","value":[{"id":"w","command":"c"}]}}"#;
+    let step = adapter().step(out(line));
+    let [Event::Work(Some(work))] = &step.events[..] else {
+        panic!("{step:?}");
+    };
+    assert!(!work[0].process);
 }
 
 #[test]
