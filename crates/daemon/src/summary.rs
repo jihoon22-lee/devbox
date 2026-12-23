@@ -3,6 +3,7 @@
 //! closed that day, failed runs/schedules and total recorded activity time.
 use super::state::Services;
 use chrono::{DateTime, NaiveDate, TimeZone};
+use devbox_agents::TaskLocation;
 use devbox_agents::state::{AgentState, CloseHow};
 use devbox_notes::{InsertSummary, NotesError, SummaryInserted};
 use devbox_protocol::Fail;
@@ -143,6 +144,13 @@ fn section(out: &mut String, title: &str, lines: Vec<String>) {
     }
     if more > 0 {
         out.push_str(&format!("  - 외 {more}개\n"));
+    }
+}
+/// Only a work folder's task loses a folder and a branch by a discard. Any other just ended.
+fn closed_as(how: Option<CloseHow>, location: TaskLocation) -> Option<CloseHow> {
+    match how {
+        Some(CloseHow::Discarded) if location != TaskLocation::Worktree => Some(CloseHow::Ended),
+        other => other,
     }
 }
 fn how(how: Option<CloseHow>) -> &'static str {
@@ -375,7 +383,7 @@ impl SummarySources for Live {
                 Some(ClosedTask {
                     closed_ms: t.closed_ms?,
                     title: t.title,
-                    how: t.closed_how,
+                    how: closed_as(t.closed_how, t.location),
                     pr_url: t.pr_url,
                 })
             })

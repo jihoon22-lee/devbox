@@ -21,6 +21,12 @@ fn invalid(path: &str) -> Fail<AgentsError> {
     AgentsError::FolderInvalid { path: path.into() }.into()
 }
 
+/// The kind says why, such as a full disk; the path stays out of the log.
+fn not_made(path: &str, error: &std::io::Error) -> Fail<AgentsError> {
+    tracing::warn!(kind = ?error.kind(), "[agent] task folder not made");
+    invalid(path)
+}
+
 impl AgentsService {
     /// The folder `path` names, its links resolved: one a terminal could open, that can be
     /// entered and that is not Devbox's own.
@@ -47,7 +53,7 @@ impl AgentsService {
         match create_private(root) {
             Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(_) => return Err(invalid(&shown)),
+            Err(error) => return Err(not_made(&shown, &error)),
         }
         let root = self.checked_folder(&shown).await?;
         let slug = crate::plan::ascii_slug(title);
@@ -56,7 +62,7 @@ impl AgentsService {
         let short: String = id.chars().skip(1).take(8).collect();
         let folder = root.join(format!("{slug}-{short}"));
         // Exclusive: a folder that is there is someone's, never taken over.
-        create_private(&folder).map_err(|_| invalid(&folder.to_string_lossy()))?;
+        create_private(&folder).map_err(|error| not_made(&folder.to_string_lossy(), &error))?;
         Ok(folder)
     }
 }

@@ -83,7 +83,13 @@ export function AgentDetail({
   const canRegister = task.location === "managed" || task.location === "directory";
   const folderView = (only: "files" | "changes") => (
     <div className={s.folder}>
-      <FolderView target={{ task: id }} only={only} canRegister={canRegister} />
+      <FolderView
+        target={{ task: id }}
+        only={only}
+        canRegister={canRegister}
+        // Closing may remove a work folder; one that was kept opens as usual.
+        goneText={folderGone ? "작업을 닫을 때 폴더를 지웠습니다." : undefined}
+      />
     </div>
   );
   return (

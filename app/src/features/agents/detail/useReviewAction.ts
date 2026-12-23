@@ -32,7 +32,12 @@ const mergeMethod: Record<MergeKind, string> = {
   squash: "커밋 하나로 합치기",
   rebase: "기준 위로 커밋 옮기기",
 };
-export function useReviewAction(task: AgentTask, onConflict: (files: string[]) => void) {
+export function useReviewAction(
+  task: AgentTask,
+  onConflict: (files: string[]) => void,
+  /** The base of a task without a work folder is gone: it is ended, not discarded. */
+  onBaseGone: () => void,
+) {
   const trust = useProjectTrust(`${task.id}:${task.projectId}:${task.state}`);
   const changes = useRpcQuery("agents.changes", { id: task.id }, { enabled: false });
   const check = useRpcQuery("agents.discard_check", { id: task.id }, { enabled: false });
@@ -125,6 +130,11 @@ export function useReviewAction(task: AgentTask, onConflict: (files: string[]) =
     }
     if (stamp !== version.current) return;
     setLoading(false);
+    if (intent.kind === "discard" && !task.worktreePath && response.error?.code === "agents.no_base_branch") {
+      setSnapshot(undefined);
+      onBaseGone();
+      return false;
+    }
     const failed = reviewed.find((result) => result.status === "rejected");
     if (response.error || !response.data || failed) {
       const error =

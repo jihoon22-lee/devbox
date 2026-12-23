@@ -1,5 +1,6 @@
 //! The plain end of a task that has no work folder of its own to remove: the tool stops, the task
-//! closes, and its files stay. The folder is never looked at, so one that vanished does not block it.
+//! closes, and its files stay. A folder task's folder is never looked at, so one that vanished does
+//! not block it.
 use crate::{
     actions::open,
     model::*,
@@ -9,6 +10,7 @@ use crate::{
 };
 use devbox_protocol::Internal;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 use ts_rs::TS;
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -19,16 +21,31 @@ pub struct CloseAgent {
     pub stop_running: bool,
 }
 
-/// A folder task, or a task in its project's folder that has nothing of Git. Any other is closed by
-/// a discard or a merge, which keep a review record.
-fn ends_here(task: &AgentTask) -> bool {
+/// A folder task, or a task in its project's folder that has nothing of Git to compare with. Any
+/// other is closed by a discard or a merge, which keep a review record.
+pub(crate) async fn ends_here(task: &AgentTask) -> bool {
     match task.location {
         TaskLocation::Managed | TaskLocation::Directory => true,
-        TaskLocation::Project => {
-            task.worktree_path.is_none() && task.branch.is_none() && task.base_branch.is_none()
+        TaskLocation::Project if task.worktree_path.is_none() && task.branch.is_none() => {
+            match &task.base_branch {
+                None => true,
+                Some(base) => base_gone(Path::new(&task.workdir), base).await,
+            }
         }
-        TaskLocation::Worktree => false,
+        TaskLocation::Project | TaskLocation::Worktree => false,
     }
+}
+
+/// Whether the repository can be read and `base` names no commit in it any more: a discard has
+/// nothing to compare with then. A repository that cannot be read proves nothing.
+async fn base_gone(repo: &Path, base: &str) -> bool {
+    devbox_git::branches(repo)
+        .await
+        .is_ok_and(|names| names.iter().all(|name| name != base))
+        && matches!(
+            devbox_git::run::resolve(repo, base).await,
+            Err(devbox_git::GitError::Failed { .. })
+        )
 }
 
 impl AgentsService {
@@ -36,7 +53,7 @@ impl AgentsService {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
         open(&task)?;
-        if !ends_here(&task) {
+        if !ends_here(&task).await {
             return Err(AgentsError::CloseUnavailable.into());
         }
         if !p.stop_running && self.tool_alive(&task).await? {

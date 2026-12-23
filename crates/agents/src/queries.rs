@@ -204,9 +204,14 @@ impl AgentsService {
         let head_oid = devbox_git::run::resolve(&dir, "HEAD")
             .await
             .map_err(git_failure)?;
-        let base = devbox_git::run::resolve(&dir, base_branch)
-            .await
-            .map_err(git_failure)?;
+        let base = match devbox_git::run::resolve(&dir, base_branch).await {
+            Ok(base) => base,
+            // Without a work folder of its own, the app then ends the task with `agents.close`.
+            Err(_) if crate::close::ends_here(&task).await => {
+                return Err(AgentsError::NoBaseBranch.into());
+            }
+            Err(error) => return Err(git_failure(error)),
+        };
         let unmerged_commits = devbox_git::mutate::unmerged_count(&dir, &head_oid, &base)
             .await
             .map_err(git_failure)?;

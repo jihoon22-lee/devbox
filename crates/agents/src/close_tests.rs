@@ -288,6 +288,55 @@ async fn git_tasks_are_not_closed_this_way() {
     }
 }
 
+#[tokio::test]
+async fn a_task_whose_terminal_is_gone_ends() {
+    let f = Fixture::new().await;
+    let folder = owned_folder(&f, "directory");
+    let task = seed(&f, "directory", &folder, "tool\n").await;
+    let terminal = task.terminal_id.clone().expect("terminal");
+    // Behind the service's back, so its record of the terminal stays.
+    f.svc
+        .terminal
+        .tmux()
+        .kill_session(&terminal)
+        .await
+        .expect("the tmux session goes away");
+    assert_ended(&end(&f, &task.id, false).await.expect("end"));
+}
+
+#[tokio::test]
+async fn a_project_task_whose_base_branch_was_deleted_ends() {
+    let f = Fixture::new().await;
+    let git = |args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        command.arg("-C").arg(&f.repo).args(args);
+        assert!(command.status().expect("fixture Git").success(), "{args:?}");
+    };
+    git(&["branch", "feat-x"]);
+    let mut task = seed(&f, "project", &f.repo.clone(), "exit:0\n").await;
+    task.base_branch = Some("feat-x".into());
+    let row = task.clone();
+    f.svc
+        .db
+        .write(move |tx| store::put(tx, &row))
+        .await
+        .expect("task on a branch");
+    let refused = end(&f, &task.id, false).await;
+    assert!(
+        matches!(&refused, Err(Fail::Domain(AgentsError::CloseUnavailable))),
+        "{refused:?}"
+    );
+    git(&["branch", "-q", "-D", "feat-x"]);
+    // The app asks what a discard would lose first, and is told to end the task instead.
+    let asked = f.svc.discard_check(&task.id).await;
+    assert!(
+        matches!(&asked, Err(Fail::Domain(AgentsError::NoBaseBranch))),
+        "{asked:?}"
+    );
+    assert_ended(&end(&f, &task.id, false).await.expect("end"));
+    assert!(f.repo.join(".git").is_dir());
+}
+
 /// An owned `claude` that writes down where and how it started, then fails.
 fn fake_claude(f: &Fixture) -> PathBuf {
     let bin = f.root.path().join("fixture-bin");

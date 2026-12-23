@@ -470,3 +470,13 @@ async fn an_open_task_without_a_project_names_only_its_state() {
         .expect("today");
     assert!(out.contains("  - 제목 · 실행 중\n"), "{out}");
 }
+
+#[test]
+fn only_a_task_with_a_work_folder_is_called_discarded() {
+    use devbox_agents::TaskLocation;
+    let shown = |location| how(closed_as(Some(CloseHow::Discarded), location));
+    assert_eq!(shown(TaskLocation::Worktree), "폐기");
+    assert_eq!(shown(TaskLocation::Project), "끝냄");
+    let merged = closed_as(Some(CloseHow::Merged), TaskLocation::Project);
+    assert_eq!(how(merged), "병합됨");
+}

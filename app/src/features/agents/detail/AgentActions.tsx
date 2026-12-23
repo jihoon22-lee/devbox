@@ -78,9 +78,7 @@ export function AgentActions({
   const [edit, setEdit] = useState<EditIntent>();
   const guard = useRef(false);
   const workspace = useWorkspaceItems(task);
-  const destructive = useReviewAction(task, (files) => {
-    setConflict(files);
-  });
+  const destructive = useReviewAction(task, setConflict, () => setEnding(task.id));
   const busy =
     resume.isPending ||
     review.isPending ||

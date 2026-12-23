@@ -96,7 +96,7 @@ export function AgentHeader({
               ? "PR 생성"
               : task.closedHow === "archived"
                 ? "목록에서 정리"
-                : task.closedHow === "ended"
+                : task.closedHow === "ended" || task.location !== "worktree"
                   ? "끝냄"
                   : "폐기"}{" "}
           · {new Date(task.closedMs ?? task.updatedMs).toLocaleString("ko")}

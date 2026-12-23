@@ -323,3 +323,21 @@ test.each(["managed", "directory"] as const)(
     expect(screen.queryByRole("button", { name: "정리 후보 보기" })).toBeNull();
   },
 );
+
+test.each([
+  ["worktree", "폐기"],
+  ["project", "끝냄"],
+] as const)("a discarded %s task reads %s", (location, word) => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentHeader
+        task={{ ...task("a", "closed", 1000), location, closedHow: "discarded" }}
+        place="fixture"
+        toolName="Codex"
+        now={999999}
+      />
+    </RpcProvider>,
+  );
+  expect(screen.getByText(new RegExp(`닫힘 · ${word} ·`))).toBeInTheDocument();
+});

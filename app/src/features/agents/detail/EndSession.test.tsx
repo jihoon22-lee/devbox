@@ -90,6 +90,19 @@ test("a task in its project's folder with nothing of Git ends the same way", asy
   expect(await openEnd()).toHaveTextContent(RUNNING);
 });
 
+test("a project task whose base branch is gone ends through the same dialog", async () => {
+  const wire = await show({ ...folderTask, location: "project", projectId: "a", baseBranch: "feat-x" });
+  await userEvent.click(within(await menu()).getByRole("menuitem", { name: "세션 끝내기" }));
+  // Discarding asks about the project's trust first.
+  await wire.answer("projects.trust_preview", { requiresApproval: false, approved: false });
+  await wire.sends("agents.discard_check");
+  await wire.refuse("agents.discard_check", "agents.no_base_branch");
+  const dialog = await screen.findByRole("dialog", { name: "세션 끝내기 · 노트 정리" });
+  await confirm(dialog);
+  await waitFor(() => expect(sent(wire)).toEqual([{ id: "a1", stopRunning: true }]));
+  expect(wire.requests("agents.discard")).toHaveLength(0);
+});
+
 test("a task without a base branch has no test, reflect, merge or PR", async () => {
   await show({ ...folderTask, location: "project", projectId: "a", branch: "x", worktreePath: "/home/u/notes" });
   expect(screen.queryByRole("button", { name: /기준 반영|병합|PR 만들기/ })).toBeNull();

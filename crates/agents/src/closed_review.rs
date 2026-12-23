@@ -92,7 +92,8 @@ impl AgentsService {
         .await
     }
 
-    /// The one write that closes a task, for every way of closing. `also` adds what only that way
+    /// The write that closes a task, for every way of closing but archiving a conversation
+    /// (`archive_conversation`), which stops no tool and records no usage. `also` adds what only that way
     /// records, in the same transaction.
     pub(crate) async fn close_task(
         &self,

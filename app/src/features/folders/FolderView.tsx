@@ -19,6 +19,8 @@ interface Props {
   /** Shows that part alone, without its own tabs. */
   only?: "files" | "changes";
   canRegister?: boolean;
+  /** What to say instead of the refusal when the folder is gone and cannot come back. */
+  goneText?: string;
 }
 
 /** A task's or a shell's folder, read-only. It knows nothing of the dialog or pane around it. */
@@ -26,7 +28,7 @@ export function FolderView(props: Props) {
   return <Opened key={JSON.stringify(props.target)} {...props} />;
 }
 
-function Opened({ target, currentPath, only, canRegister = true }: Props) {
+function Opened({ target, currentPath, only, canRegister = true, goneText }: Props) {
   const { view, notice, error, lost, reopen } = useFolderView(target);
   const qc = useQueryClient();
   const home = useRpcQuery("system.info", {}).data?.homeDir;
@@ -52,17 +54,21 @@ function Opened({ target, currentPath, only, canRegister = true }: Props) {
         </header>
       )}
       {notice && <Banner tone="info">{notice}</Banner>}
-      {message && (
-        <ErrorState
-          title={message.title}
-          diagnosticId={error.diagnosticId}
-          action={
-            <>
-              {message.action && <span>{message.action}</span>}
-              <Button onClick={reopen}>다시 열기</Button>
-            </>
-          }
-        />
+      {goneText && error?.code === "folders.gone" ? (
+        <p className={s.note}>{goneText}</p>
+      ) : (
+        message && (
+          <ErrorState
+            title={message.title}
+            diagnosticId={error.diagnosticId}
+            action={
+              <>
+                {message.action && <span>{message.action}</span>}
+                <Button onClick={reopen}>다시 열기</Button>
+              </>
+            }
+          />
+        )
       )}
       {!view && !error && <p role="status">폴더를 여는 중…</p>}
       {view && (
