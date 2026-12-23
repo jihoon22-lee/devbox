@@ -7,7 +7,7 @@
 ## 근거와 한계
 
 - Devbox는 v1.0.5의 코드, [사용 안내](../../../guide.md), [이전 측정 기록](https://github.com/jihoon22-lee/devbox/blob/96ade0880b611f515b72c5291c966069a778ac53/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md)을 대조했다. 사용자가 지적한 터미널 문제는 선택한 프로젝트를 벗어나 일반 셸을 열기 어렵다는 것이다.
-- WSL에서 여섯 실행 파일과 설치된 Paseo CLI 패키지 0.22.1의 연결 코드를 확인했다. 연결된 Paseo의 공급자 목록에서도 여섯 도구가 사용 가능으로 표시됐다. 이 목록만으로 로그인 성공·사용 한도·응답·세션 재개를 판정할 수 없다.
+- WSL에서 여섯 실행 파일과 설치된 Paseo CLI 패키지의 연결 코드를 확인했다. 이 패키지는 조사하는 동안 0.22.1에서 0.22.4로 업데이트됐다. 연결된 Paseo의 공급자 목록에서도 여섯 도구가 사용 가능으로 표시됐다. 이 목록만으로 로그인 성공·사용 한도·응답·세션 재개를 판정할 수 없다.
 - 다른 제품은 아래 공식 자료에서 동작을 확인했다. 같은 환경에서의 제품 간 속도·메모리·클릭 수 실측은 미실행이다. 제품 설치나 실제 대화 전송은 문서 단계에서 하지 않는다. 자료가 업데이트되면 검증에 사용한 버전과 차이를 따로 남긴다.
 
 ## 시작부터 복귀까지
@@ -21,13 +21,17 @@
 | 하네스 바꾸기 | [Paseo](https://paseo.sh/docs/providers.md)는 기본·ACP·사용자 도구를 구분한다. [프로필](https://paseo.sh/docs/agent-profiles.md)은 모델·모드·추론 수준을 묶는다. | CLI 5종과 사용자 명령, 주로 hook과 터미널 화면에 의존한다. | AG-01~04. OMP를 추가하고 설치본이 제공하는 설정을 조회한다. 저장한 프로필 값은 새 작업에 적용한다. |
 | CLI와 대화 선택 | [Orca](https://orca.dev/docs/agents/native-chat)는 도구마다 Chat 또는 CLI를 고르며 WSL·SSH에는 터미널 기반 동작도 있다. | 터미널과 보낸 지시 이력이 중심이다. | 여섯 하네스 모두 WSL에서 직접 구조화 대화를 검증한다. 원래 CLI도 열 수 있고 두 방식에서 같은 프로세스를 동시에 제어하지 않는다. |
 | 실행 중 방향 수정 | [Paseo](https://paseo.sh/docs/reference/mcp)는 개입·대기·중단을 구분한다. [T3 Code](https://t3.codes/docs/composer)는 예약된 지시를 수정·취소하고 재시작 후 일시정지한다. | 입력 대기 시 전송을 거절하고 사용자가 터미널로 간다. | UX-01. 지금 전달 가능한지 표시하고, 불확실한 전송과 다음 회차 예약을 분리한다. |
+| 명령·파일 가리키기 | [Orca](https://orca.dev/docs/agents/native-chat)는 `/`로 명령과 스킬을, `@`로 작업 폴더의 파일을 고른다. [T3 Code](https://t3.codes/docs/composer)의 명령은 진행 중인 턴에 끼어들지 않고 끝날 때까지 기다린다. | 지시란에 자동 완성이 없다. | UX-01. 도구가 알려 준 명령만 보이고, 명령으로 보낼 글과 그냥 글을 구분한다. |
+| 대화 중 설정과 문맥 | [Orca](https://orca.dev/docs/agents/native-chat)는 도구가 제공하는 모델·추론 수준을 대화에서 바꾸고 문맥 사용량을 고리로 보인다. [T3 Code](https://t3.codes/docs/composer)는 지원하는 도구에서 `/compact`로 문맥을 줄인다. | 모델 변경과 문맥 확인은 터미널에서 도구의 명령으로 한다. | UX-01. 도구가 보고한 현재 값을 보이고 다음 지시부터 바꾼다. 권한을 넓힐 때는 확인받는다. |
 | 응답이 필요한 곳으로 이동 | [cmux](https://cmux.com/docs/notifications)는 읽지 않은 알림으로 이동한다. [Orca](https://orca.dev/docs/notifications)는 알림에서 해당 칸을 연다. | 알림 센터와 다음 입력 대기 단축키가 있다. | UX-01. 질문·승인·실패를 구분하고 같은 제목이라도 요청 ID로 정확한 탭에 연결한다. |
-| 변경 검토 | [T3 Code](https://t3.codes/docs/diffs)는 회차별 변경과 브랜치 전체를 구분하고 여러 줄 의견을 한 번에 전달한다. [Orca](https://orca.dev/docs/review/diff-viewer)는 여러 파일을 이어 본다. | 변경·커밋·실행 탭과 줄 인용이 있다. | UX-01. 회차 근거가 없는 변경은 전체에서만 보여 준다. 선택한 여러 인용은 전송 전 편집한다. |
-| 대화 인계 | [T3 Code](https://t3.codes/docs/portable-handoffs)는 전달 맥락의 크기를 제한한다. [Paradev](https://paradev.com/blog/switching-between-ai-coding-agents)는 목표·결정·실패한 검사를 인계에 포함한다. | 같은 처음 지시로 새 작업을 생성할 수 있다. | UX-01. 다음 도구와 전달 본문을 확인하고 새 작업으로 보낸다. 이전 기록과 프로세스는 유지한다. |
+| 지난 대화 찾기 | [T3 Code](https://t3.codes/docs/thread-sidebar)는 정리한 대화도 검색에 남기고, 명령 창에서 제목·브랜치·메시지 내용으로 찾는다. | 끝난 작업이 24시간 뒤 목록에서 빠지고 다시 찾을 화면이 없다. | UX-02. 제목·지시·답변으로 찾고, 지우기와 보관 기간을 사용자가 정한다. |
+| 쉬는 에이전트 | 설치된 Paseo 0.22.4는 60분 쉰 실행 프로세스를 기본으로 끈다. 부모·자식 작업이 바쁘거나, 도구 안에 배경 작업이나 일정이 남아 있거나, 그 여부를 확인하지 못하면 남긴다. | tmux의 CLI는 사용자가 끝낼 때까지 남는다. | AG-01. 남은 일이 없다고 확인된 통합 대화의 프로세스만 끄고 다음 지시 때 같은 대화로 연다. |
+| 변경 검토 | [T3 Code](https://t3.codes/docs/diffs)는 회차별 변경과 브랜치 전체를 구분하고 여러 줄 의견을 한 번에 전달한다. [Orca](https://orca.dev/docs/review/diff-viewer)는 여러 파일을 이어 본다. | 변경·커밋·실행 탭과 줄 인용이 있다. | UX-02. 회차 근거가 없는 변경은 전체에서만 보여 준다. 선택한 여러 인용은 전송 전 편집한다. |
+| 대화 인계 | [T3 Code](https://t3.codes/docs/portable-handoffs)는 전달 맥락의 크기를 제한한다. [Paradev](https://paradev.com/blog/switching-between-ai-coding-agents)는 목표·결정·실패한 검사를 인계에 포함한다. | 같은 처음 지시로 새 작업을 생성할 수 있다. | UX-02. 다음 도구와 전달 본문을 확인하고 새 작업으로 보낸다. 이전 기록과 프로세스는 유지한다. |
 | 검토 위임 | [Paseo](https://paseo.sh/docs/orchestration.md)는 부모에게 결과를 돌려준다. [Orca](https://orca.dev/docs/cli/orchestration)는 작업과 실행 시도를 구분한다. [T3 Code](https://t3.codes/docs/subagents)는 자체 하위 작업과 앱 위임을 구별한다. | 기존 MCP 쓰기에는 자식 생성 권한이 없다. | DE-01. 대화별 허용과 실행별 식별을 적용하고 모델이 상위 권한을 얻지 못하게 한다. |
 | 운영 상황 파악 | [Docker Desktop](https://docs.docker.com/desktop/use-desktop/container/)은 Compose 묶음·상태·포트·로그를 연결한다. [Paseo](https://paseo.sh/docs/worktrees)는 작업 폴더별 서비스를 관리한다. | 실행 정의는 프로젝트에 속한다. 포트 등 일부는 전체 조회가 가능하다. | OP-01~02. 개인과 프로젝트 실행을 함께 검색하고 등록한 서비스와 관찰 중인 외부 서비스를 구분한다. |
 | 문서 편집 | [Notion](https://www.notion.com/help/writing-and-editing-basics)의 블록 변환·이동, [Obsidian](https://help.obsidian.md/edit-and-read)의 라이브 편집, [Orca](https://orca.dev/docs/editing/markdown)의 원문 전환을 비교했다. | Markdown 편집기와 미리보기, 링크·태그·자동 저장이 있다. | NT-01. 블록 조작을 Markdown 범위 편집으로 반영하며 기존 문법을 보존한다. |
-| 페이지를 업무 보드로 보기 | [Notion](https://www.notion.com/help/views-filters-and-sorts)은 속성별로 보기를 나눈다. [Obsidian Bases](https://help.obsidian.md/bases)는 파일과 속성에서 표를 구성한다. | 기존 색인은 제목·태그·링크와 본문을 다룬다. | DB-01. 페이지가 원본이고 표와 보드는 같은 속성을 편집한다. 앱 DB가 없는 PC에서도 재구축한다. |
+| 페이지를 업무 보드로 보기 | [Notion](https://www.notion.com/help/views-filters-and-sorts)은 속성별로 보기를 나눈다. [Obsidian Bases](https://help.obsidian.md/bases)는 파일과 속성에서 표를 구성한다. | 기존 색인은 제목·태그·링크와 본문을 다룬다. | DB-01. 페이지가 원본이고 표와 보드는 같은 속성을 편집한다. 속성은 다른 편집기도 읽는 `이름: 값`으로 적는다. 앱 DB가 없는 PC에서도 재구축한다. |
 
 ## 구현 전후에 반복할 비교 과제
 
