@@ -36,6 +36,7 @@ pub enum UntrustedStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UntrustedChange {
+    /// Relative to the opened folder, not the repository root; so are the file list's paths.
     pub path: String,
     pub status: UntrustedStatus,
     pub filtered: bool,
@@ -66,7 +67,7 @@ pub enum UntrustedPatch {
 
 #[derive(Debug, thiserror::Error)]
 pub enum UntrustedError {
-    #[error("Git is too old to read a partial clone without fetching")]
+    #[error("Git is too old to read this repository without running its commands")]
     OldGit,
     #[error(transparent)]
     Git(#[from] GitError),
@@ -87,7 +88,11 @@ impl UntrustedFolder {
         ];
         let (code, out, err) = view.run(&args, None).await?;
         if !matches!(code, 0 | 1) {
-            return Err(command::failed("config", &err).into());
+            // A `.git` file left behind by a removed worktree already fails here.
+            return match command::failed("config", &err) {
+                GitError::NotRepo => Ok(None),
+                error => Err(error.into()),
+            };
         }
         let mut names = BTreeSet::new();
         let mut partial = false;
@@ -107,6 +112,12 @@ impl UntrustedFolder {
             return Err(GitError::LimitExceeded.into());
         }
         view.filters = names.into_iter().map(OsString::from_vec).collect();
+        // Git before 2.31 ignores GIT_CONFIG_COUNT without a word, so the filters would run.
+        // `--config-env` came with it; LC_ALL is only a variable that is always set.
+        let probe = ["--config-env=devbox.probe=LC_ALL", "version"];
+        if !view.filters.is_empty() && view.run(&probe, None).await?.0 != 0 {
+            return Err(UntrustedError::OldGit);
+        }
         // An older Git ignores GIT_NO_LAZY_FETCH, and resolving HEAD alone would then run the
         // repository's `uploadpack`.
         if partial && view.run(&["--no-lazy-fetch", "version"], None).await?.0 != 0 {

@@ -1,6 +1,7 @@
 //! Git queries and mutations. Commands never invoke a shell.
 //! Read-only queries disable external diff drivers.
-//! File paths are repository-root-relative even when `dir` is a repository subdirectory.
+//! File paths are repository-root-relative even when `dir` is a repository subdirectory,
+//! except in `untrusted`, where they are relative to the opened folder.
 pub mod diff;
 pub mod hunks;
 pub mod mutate;

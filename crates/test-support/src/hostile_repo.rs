@@ -5,10 +5,13 @@ use crate::write_executable;
 use std::{
     fs,
     io::Write,
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+
+/// The text of the file that [`hostile_repo`] keeps outside the repository. No view may show it.
+pub const OUTSIDE_SECRET: &str = "TOP-SECRET-OUTSIDE";
 
 /// Scripts that leave a marker, under `<dir>/bin`, with the markers in `<dir>/markers`.
 pub struct Markers {
@@ -115,7 +118,7 @@ pub fn hostile_repo(root: &Path, home: &Path, markers: &Markers) -> PathBuf {
         fs::create_dir_all(dir).expect("owned fixture folder");
     }
     fs::create_dir_all(home).expect("owned home");
-    write(&outside.join("secret.txt"), "TOP-SECRET-OUTSIDE\n");
+    write(&outside.join("secret.txt"), &format!("{OUTSIDE_SECRET}\n"));
 
     let inner = root.join("all-inner");
     git(&inner, home, &["init", "-q", "-b", "main"]);
@@ -214,7 +217,6 @@ pub fn hostile_repo(root: &Path, home: &Path, markers: &Markers) -> PathBuf {
         &hook,
         &format!("#!/bin/sh\nexec '{}'\n", script("all-hook", "exit 0")),
     );
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("owned hook");
     // Last, so that no setup command above runs it.
     let fsmonitor = script("all-fsmonitor", "exit 1");
     git(&repo, home, &["config", "core.fsmonitor", &fsmonitor]);

@@ -122,6 +122,15 @@ async fn nothing_outside_the_folder_is_shown() {
     assert!(open(&bare).await.is_none(), "bare");
     assert!(open(&victim.join(".git")).await.is_none(), "inside .git");
     assert!(open(&outside).await.is_none(), "not a repository");
+    // What a removed or pruned worktree leaves, also one that was made on Windows.
+    for (name, gitdir) in [
+        ("leftover", "/nowhere/.git/worktrees/x"),
+        ("windows", "C:/repo/.git/worktrees/x"),
+    ] {
+        let dir = lab.root.join(name);
+        write(&dir.join(".git"), &format!("gitdir: {gitdir}\n"));
+        assert!(open(&dir).await.is_none(), "{name}");
+    }
 }
 
 #[tokio::test]

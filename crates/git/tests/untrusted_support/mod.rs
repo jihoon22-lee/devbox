@@ -17,7 +17,7 @@ use std::{
 };
 
 const ROOT: &str = "DEVBOX_UNTRUSTED_ROOT";
-pub const SECRET: &str = "TOP-SECRET-OUTSIDE";
+pub use devbox_test_support::OUTSIDE_SECRET as SECRET;
 
 pub struct Lab {
     pub root: PathBuf,

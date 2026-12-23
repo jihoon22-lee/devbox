@@ -422,6 +422,58 @@ async fn an_old_git_reads_only_the_settings_of_a_partial_clone() {
     assert_eq!(view.states(), [("s.txt", Modified)].into());
 }
 
+/// A `git` older than 2.31: it rejects `--config-env` and ignores `GIT_CONFIG_COUNT`. It reads no
+/// system settings, so that a filter installed on this machine does not count.
+fn git_before_config_env(dir: &Path) -> std::path::PathBuf {
+    let found = std::process::Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .expect("find Git");
+    let real = String::from_utf8(found.stdout).expect("Git path");
+    let bin = dir.join("pre-2.31");
+    std::fs::create_dir_all(&bin).expect("owned wrapper folder");
+    devbox_test_support::write_executable(
+        &bin.join("git"),
+        &format!(
+            "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --config-env*|--no-lazy-fetch) exit 129;; esac; done\n\
+             unset GIT_CONFIG_COUNT\nexport GIT_CONFIG_NOSYSTEM=1\nexec '{}' \"$@\"\n",
+            real.trim()
+        ),
+    );
+    bin
+}
+
+#[tokio::test]
+async fn a_git_that_cannot_empty_a_filter_reads_no_filtered_repository() {
+    let env = |root: &Path| {
+        let mut path = git_before_config_env(root).into_os_string();
+        path.push(":");
+        path.push(std::env::var_os("PATH").expect("PATH"));
+        vec![("PATH", path)]
+    };
+    let name = "a_git_that_cannot_empty_a_filter_reads_no_filtered_repository";
+    let Some(lab) = isolated(name, env) else {
+        return;
+    };
+    let repo = lab.repo("filtered", &[("a.f", "one\n")], "*.f filter=x\n");
+    let script = lab.script("unemptied-filter", "cat");
+    lab.git(&repo, &["config", "filter.x.clean", &script]);
+    touch(&repo.join("a.f"));
+    lab.assert_hostile(&repo, &[STATUS], &["unemptied-filter"]);
+    let opened = UntrustedFolder::open(std::fs::File::open(&repo).expect("folder")).await;
+    if let Ok(Some(folder)) = &opened {
+        folder.changes(5000).await.expect("changes");
+    }
+    assert_eq!(lab.markers.fired(), Vec::<String>::new());
+    assert!(matches!(opened, Err(UntrustedError::OldGit)));
+
+    // Without a filter and without a partial clone the same Git still reads.
+    let repo = lab.repo("plain", &[("a.txt", "one\n")], "");
+    append(&repo.join("a.txt"), b"changed\n");
+    let view = quiet_view(&lab, &repo).await;
+    assert_eq!(view.states(), [("a.txt", Modified)].into());
+}
+
 #[tokio::test]
 async fn everything_at_once_runs_nothing() {
     let env = |root: &Path| {
