@@ -61,7 +61,25 @@ pub(super) struct Account {
 
 #[derive(Deserialize)]
 pub(super) struct Models {
-    pub data: Vec<Model>,
+    pub data: Vec<ListedModel>,
+}
+
+/// An entry of `model/list`. Only [`Model`] of it is kept.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct ListedModel {
+    pub model: String,
+    pub display_name: Option<String>,
+    pub hidden: bool,
+    pub supported_reasoning_efforts: Vec<ListedEffort>,
+    pub default_reasoning_effort: Option<String>,
+    pub is_default: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct ListedEffort {
+    pub reasoning_effort: String,
 }
 
 /// Also kept in the adapter's state.

@@ -17,7 +17,7 @@ mod turn_tests;
 
 use super::{
     Adapter, ChatFeatures, Command, Event, FolderSettings, Input, Open, OpenFailure, Place,
-    ProcessStep, Saved, Step, Stream, Tool, TrustFiles, WriteKind, Writes,
+    ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind, Writes,
 };
 use crate::model::text::{Cleaner, clean, cut_end};
 use crate::model::{Applies, PermissionChoice, SettingKey};
@@ -34,6 +34,24 @@ pub const CODEX_MIN_VERSION: &str = "0.180.0";
 const MAX_STDERR: usize = 4 * 1024;
 /// For a message of the tool in an event.
 const MAX_MESSAGE: usize = 4 * 1024;
+/// Each `Yes` was seen in a recorded trace of `CODEX_MIN_VERSION`.
+const SUPPORT: [(SupportItem, Support); 11] = {
+    use Support::{Unknown, Yes};
+    use SupportItem::*;
+    [
+        (Approval, Yes),
+        (Question, Yes),
+        (Interrupt, Yes),
+        (Steer, Yes),
+        (Resume, Yes),
+        (History, Yes),
+        (Commands, Yes),
+        (Context, Yes),
+        (Compact, Yes),
+        (Work, Yes),
+        (Delegation, Unknown),
+    ]
+};
 
 /// The version inside `userAgent`, which reads `<client name>/<version> (…)`.
 pub fn codex_version(user_agent: &str) -> Option<String> {
@@ -47,6 +65,10 @@ pub fn codex_version(user_agent: &str) -> Option<String> {
 pub struct Codex;
 
 impl Tool for Codex {
+    fn support(&self) -> &'static [(SupportItem, Support)] {
+        &SUPPORT
+    }
+
     fn features(&self) -> ChatFeatures {
         ChatFeatures {
             steer: true,
@@ -79,8 +101,9 @@ impl Tool for Codex {
         Applies::WithInstruction
     }
 
+    // Ending an idle tool waits for a later check that a resume loses nothing.
     fn resume_proven(&self) -> Option<&'static str> {
-        Some(CODEX_MIN_VERSION)
+        None
     }
 
     fn open(&self, open: Open) -> Box<dyn Adapter> {

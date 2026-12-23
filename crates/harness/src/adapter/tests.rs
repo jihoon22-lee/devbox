@@ -1,10 +1,12 @@
 //! `check_contract`, which every adapter's tests run their traces through. Its own tests and
 //! those of `Writes` are beside it.
 
+mod told;
 mod traces;
 mod writes;
 
 use crate::adapter::*;
+use crate::model::text::visible;
 use crate::model::*;
 use std::collections::HashMap;
 
@@ -48,6 +50,75 @@ struct Seen {
     request: bool,
 }
 
+fn all_written_out<'a>(texts: impl IntoIterator<Item = &'a str>) -> Rule {
+    let kept = texts.into_iter().all(|text| visible(text) == text);
+    hold(kept, "what a tool did is written out")
+}
+
+/// The texts of an item that have to have been through [`visible`].
+fn written_out(body: &ChatItemBody) -> Vec<&str> {
+    let mut texts = Vec::new();
+    match body {
+        ChatItemBody::Command {
+            command, folder, ..
+        } => {
+            texts.push(command.as_str());
+            texts.extend(folder.as_deref());
+        }
+        ChatItemBody::Files { files, .. } => paths(files, &mut texts),
+        ChatItemBody::Tool {
+            name,
+            server,
+            input,
+            ..
+        } => {
+            texts.extend([name.as_str(), input.as_str()]);
+            texts.extend(server.as_deref());
+        }
+        ChatItemBody::Answer { questions, .. } => labels(questions, &mut texts),
+        ChatItemBody::Request(request) => match &request.ask {
+            ChatAsk::Permission {
+                subject,
+                folder,
+                files,
+                reason,
+                ..
+            } => {
+                texts.push(subject.as_str());
+                texts.extend(folder.as_deref());
+                texts.extend(reason.as_deref());
+                paths(files, &mut texts);
+                texts.extend(files.iter().map(|file| file.diff.as_str()));
+            }
+            ChatAsk::Question { text, fields } => {
+                texts.push(text.as_str());
+                labels(fields, &mut texts);
+                let options = fields.iter().flat_map(|field| &field.options);
+                texts.extend(options.filter_map(|option| option.description.as_deref()));
+            }
+        },
+        _ => {}
+    }
+    texts
+}
+
+fn paths<'a>(files: &'a [ChatFile], texts: &mut Vec<&'a str>) {
+    for file in files {
+        texts.push(&file.path);
+        if let ChatFileChange::Move { to } = &file.change {
+            texts.push(to);
+        }
+    }
+}
+
+/// The labels of fields and of what can be picked. An option's value goes back to the tool.
+fn labels<'a>(fields: &'a [ChatField], texts: &mut Vec<&'a str>) {
+    for field in fields {
+        texts.push(&field.label);
+        texts.extend(field.options.iter().map(|option| option.label.as_str()));
+    }
+}
+
 /// [`check_contract`] for a test that sees its steps one at a time.
 #[derive(Default)]
 pub(crate) struct Contract {
@@ -65,7 +136,8 @@ pub(crate) struct Contract {
     uncounted: Vec<(String, bool)>,
     items: HashMap<String, Seen>,
     answers: Vec<String>,
-    sets: Vec<SettingKey>,
+    /// The `Set` that has not finished: its key and the value asked for.
+    set: Option<(SettingKey, Option<String>)>,
     compacts: u32,
     last_write: u64,
 }
@@ -108,7 +180,10 @@ impl Contract {
                 }
             }
             Input::Do(Command::Answer { request, .. }) => self.answers.push(request.clone()),
-            Input::Do(Command::Set { key, .. }) => self.sets.push(*key),
+            Input::Do(Command::Set { key, value }) => {
+                hold(self.set.is_none(), "one Set is given at a time")?;
+                self.set = Some((*key, value.clone()));
+            }
             Input::Do(Command::Compact) => self.compacts += 1,
             Input::Close => self.closed = true,
             Input::Ended { .. } => {
@@ -296,17 +371,20 @@ impl Contract {
                     .remove(at.ok_or("AnswerFailed only for an Answer")?);
             }
             Event::Reported(said) => {
-                for (key, carried) in [
-                    (SettingKey::Model, said.model.is_some()),
-                    (SettingKey::Effort, said.effort.is_some()),
-                    (SettingKey::Permission, said.permission.is_some()),
-                ] {
-                    if carried {
-                        self.settle(key);
-                    }
+                let settled = |(key, asked): &(SettingKey, Option<String>)| {
+                    said.settles(*key, asked.as_deref())
+                };
+                if self.set.as_ref().is_some_and(settled) {
+                    self.set = None;
                 }
             }
-            Event::SettingRefused { key, .. } => self.settle(*key),
+            Event::SettingRefused { key, .. } => {
+                let asked = self.set.take().is_some_and(|(set, _)| set == *key);
+                hold(asked, "SettingRefused only for a Set")?;
+            }
+            Event::Work(Some(work)) => {
+                all_written_out(work.iter().map(|work| work.command.as_str()))?;
+            }
             Event::CompactFailed { .. } => {
                 self.compacts = self
                     .compacts
@@ -318,13 +396,8 @@ impl Contract {
         Ok(())
     }
 
-    fn settle(&mut self, key: SettingKey) {
-        if let Some(at) = self.sets.iter().position(|set| *set == key) {
-            self.sets.remove(at);
-        }
-    }
-
     fn item(&mut self, update: &ItemUpdate) -> Rule {
+        all_written_out(written_out(&update.body))?;
         match &update.body {
             ChatItemBody::Notice { code, .. } => {
                 use NoticeCode::{RequestLost, Retrying, Tool, UnknownRequest};
@@ -383,7 +456,7 @@ impl Contract {
             let owes = self.instructions.iter().any(|i| i.owes_turn);
             hold(!owes, "an accepted instruction has a turn or Finished")?;
             hold(self.answers.is_empty(), "every Answer finishes")?;
-            hold(self.sets.is_empty(), "every Set finishes")?;
+            hold(self.set.is_none(), "every Set finishes")?;
             hold(self.compacts == 0, "every Compact finishes")
         };
         owed().map_err(|rule| Broken {

@@ -149,7 +149,15 @@ fn a_simple_turn_has_these_events_and_no_others() {
             }],
         ),
     ];
-    assert_eq!(replay.events, expected.into_iter().collect());
+    let mut events = replay.events;
+    let listed = events.remove(&6).expect("line 6");
+    let [Event::Models(models)] = &listed[..] else {
+        panic!("{listed:?}");
+    };
+    assert_eq!(models.len(), 12);
+    assert_eq!(models[0].value, "gpt-6.3-astra");
+    assert!(models[0].is_default);
+    assert_eq!(events, expected.into_iter().collect());
 }
 
 #[test]

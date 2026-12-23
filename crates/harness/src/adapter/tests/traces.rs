@@ -2,6 +2,7 @@
 
 use super::{Broken, check_contract};
 use crate::adapter::*;
+use crate::model::text;
 use crate::model::*;
 
 fn content() -> ChatContent {
@@ -283,26 +284,162 @@ fn request_item(open: bool, state: RequestState) -> Event {
     item("r", open, ChatItemBody::Request(request))
 }
 
-fn set_effort() -> Input<'static> {
+fn set(key: SettingKey, value: Option<&str>) -> Input<'static> {
     Input::Do(Command::Set {
-        key: SettingKey::Effort,
-        value: None,
+        key,
+        value: value.map(str::to_owned),
     })
 }
 
+fn set_effort() -> Input<'static> {
+    set(SettingKey::Effort, None)
+}
+
 #[test]
-fn a_set_is_settled_by_its_own_key() {
-    let effort = ReportedSettings {
-        effort: Some("high".into()),
-        ..ReportedSettings::default()
+fn a_set_ends_with_its_own_value_or_a_refusal() {
+    let effort = |value: &str| {
+        Event::Reported(ReportedSettings {
+            effort: Some(value.into()),
+            ..ReportedSettings::default()
+        })
     };
-    let refused = Event::SettingRefused {
-        key: SettingKey::Effort,
+    let permission = |value: Option<&str>, detail: &str| {
+        Event::Reported(ReportedSettings {
+            permission: Some(ReportedPermission {
+                value: value.map(str::to_owned),
+                detail: detail.into(),
+            }),
+            ..ReportedSettings::default()
+        })
+    };
+    let refused = |key| Event::SettingRefused {
+        key,
         message: String::new(),
     };
-    for event in [Event::Reported(effort), refused] {
-        let trace = after_open(vec![(set_effort(), Step::default()), line(vec![event])]);
+    let high = || set(SettingKey::Effort, Some("high"));
+    let wide = || set(SettingKey::Permission, Some("wide"));
+    let then = |given, events| after_open(vec![(given, Step::default()), line(events)]);
+    let kept = [
+        then(high(), vec![effort("high-2026"), effort("high")]),
+        then(high(), vec![refused(SettingKey::Effort)]),
+        then(set_effort(), vec![effort("medium")]),
+        then(wide(), vec![permission(Some("wide"), "d")]),
+    ];
+    for trace in kept {
         assert_eq!(check_contract(&trace), Ok(()));
+    }
+    let broken = [
+        (
+            then(high(), vec![effort("high-2026")]),
+            "every Set finishes",
+        ),
+        (
+            then(wide(), vec![permission(None, "wide")]),
+            "every Set finishes",
+        ),
+        (
+            then(high(), vec![refused(SettingKey::Model)]),
+            "SettingRefused only for a Set",
+        ),
+        (
+            after_open(vec![
+                (set(SettingKey::Effort, Some("low")), Step::default()),
+                (high(), Step::default()),
+            ]),
+            "one Set is given at a time",
+        ),
+    ];
+    for (row, (trace, rule)) in broken.into_iter().enumerate() {
+        let found = check_contract(&trace).map_err(|broken| broken.rule);
+        assert_eq!(found, Err(rule), "broken row {row}");
+    }
+}
+
+#[test]
+fn what_a_tool_did_comes_written_out() {
+    let command = |command: &str, folder: Option<&str>| ChatItemBody::Command {
+        command: command.into(),
+        folder: folder.map(str::to_owned),
+        output: ChatOutput {
+            text: "\u{1b}".into(),
+            left_out: 0,
+        },
+        exit_code: None,
+        status: ItemStatus::Done,
+    };
+    let files = |path: &str, to: &str| ChatItemBody::Files {
+        files: vec![ChatFile {
+            path: path.into(),
+            change: ChatFileChange::Move { to: to.into() },
+            ..ChatFile::default()
+        }],
+        more: 0,
+        status: ItemStatus::Done,
+    };
+    let used = |name: &str, server: &str, input: &str| ChatItemBody::Tool {
+        name: name.into(),
+        server: Some(server.into()),
+        input: input.into(),
+        output: ChatOutput::default(),
+        status: ItemStatus::Done,
+    };
+    let asked = |subject: &str| {
+        request_of(ChatAsk::Permission {
+            action: PermissionAction::Command,
+            subject: subject.into(),
+            folder: None,
+            files: Vec::new(),
+            reason: None,
+        })
+    };
+    let done = |body| item("r", false, body);
+    let waiting = |body| item("r", true, body);
+    let work = |command: &str| {
+        Event::Work(Some(vec![ChatWork {
+            id: "w".into(),
+            command: command.into(),
+            turn: None,
+        }]))
+    };
+    // Each text is told once as it is and once through `visible`.
+    type Told<'a> = &'a dyn Fn(&str) -> Event;
+    let rows: [(&str, Told<'_>); 10] = [
+        ("echo a\rls", &|t| done(command(t, None))),
+        ("/w\u{202e}", &|t| done(command("ls", Some(t)))),
+        ("\u{1b}[8m", &|t| done(files(t, "/w/b"))),
+        ("\u{1b}[8m", &|t| done(files("/w/a", t))),
+        ("\u{1b}[8m", &|t| done(used("n", "s", t))),
+        ("\u{7}", &|t| done(used(t, "s", "{}"))),
+        ("\u{7}", &|t| done(used("n", t, "{}"))),
+        ("rm\u{202e}x", &|t| waiting(asked(t))),
+        ("rm\u{202e}x", &|t| done(answer_with(t))),
+        ("sleep 9\u{1b}", &|t| work(t)),
+    ];
+    for (row, (raw, event)) in rows.into_iter().enumerate() {
+        let found = check_contract(&after_open(vec![line(vec![event(raw)])]));
+        let found = found.map_err(|broken| broken.rule);
+        assert_eq!(found, Err("what a tool did is written out"), "row {row}");
+        let written = after_open(vec![line(vec![event(&text::visible(raw))])]);
+        assert_eq!(check_contract(&written), Ok(()), "row {row}");
+    }
+}
+
+fn request_of(ask: ChatAsk) -> ChatItemBody {
+    ChatItemBody::Request(ChatRequest {
+        id: "r".into(),
+        state: RequestState::Open,
+        ask,
+        ..ChatRequest::default()
+    })
+}
+
+fn answer_with(label: &str) -> ChatItemBody {
+    ChatItemBody::Answer {
+        text: String::new(),
+        questions: vec![ChatField {
+            label: label.into(),
+            ..ChatField::default()
+        }],
     }
 }
 
@@ -380,6 +517,14 @@ fn every_rule_has_a_trace_that_breaks_it() {
                 line(vec![Event::Reported(model)]),
             ]),
             "every Set finishes",
+        ),
+        (
+            "a refusal with no Set waiting",
+            said(vec![Event::SettingRefused {
+                key: SettingKey::Effort,
+                message: String::new(),
+            }]),
+            "SettingRefused only for a Set",
         ),
         (
             "two turns open",

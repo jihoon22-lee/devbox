@@ -307,6 +307,32 @@ fn every_event_comes_in_as_a_line() {
             event("work", json!([{"id": "w", "command": "c"}])),
         ),
         (Event::Work(None), event("work", Value::Null)),
+        (
+            Event::Features(ChatFeatures {
+                steer: true,
+                compact: false,
+                slash_text: true,
+                work: false,
+            }),
+            event(
+                "features",
+                json!({"steer": true, "compact": false, "slashText": true, "work": false}),
+            ),
+        ),
+        (
+            Event::Models(vec![ChatModel {
+                value: s("m"),
+                label: s("M"),
+                efforts: vec![s("low")],
+                default_effort: Some(s("low")),
+                is_default: true,
+            }]),
+            event(
+                "models",
+                json!([{"value": "m", "label": "M", "efforts": ["low"], "defaultEffort": "low",
+                    "isDefault": true}]),
+            ),
+        ),
     ];
     for (end, word) in [
         (TurnEnd::Completed, "completed"),

@@ -1,6 +1,8 @@
 //! Opening: the lines sent and what makes it fail. The rights are in `rights.rs`.
 
+mod models;
 mod rights;
+mod saved;
 
 use super::replay::written;
 use super::{Codex, codex_version};
@@ -514,53 +516,6 @@ fn a_resume_sends_these_lines_in_this_order() {
             (Some(6), "thread/resume"),
         ]
     );
-}
-
-#[test]
-fn a_saved_state_without_a_later_field_still_loads() {
-    let mut drive = Drive::opened(open_of("/w"));
-    drive.command(Command::Instruct {
-        id: "i-1".into(),
-        content: ChatContent::Text { text: "hi".into() },
-        settings: ChosenSettings::default(),
-    });
-    let saved = drive.adapter.save();
-    let state: Value = serde_json::from_str(&saved.state).expect("JSON");
-    // Enums with values are tagged, so that a later variant or field can be told apart.
-    assert_eq!(
-        state["rights"]["access"],
-        json!({"type": "mode", "value": "workspace-write"})
-    );
-    assert_eq!(state["pending"]["7"]["type"], "turn");
-
-    let loads = |state: &Value| {
-        Codex
-            .load(&Saved {
-                version: saved.version,
-                state: state.to_string(),
-            })
-            .is_some()
-    };
-    let at = [
-        "",
-        "/rights",
-        "/config",
-        "/config/workspace",
-        "/models/0",
-        "/pending/7",
-    ];
-    for pointer in at {
-        let object = state.pointer(pointer).expect("there").as_object();
-        for key in object.expect("an object").keys() {
-            if key == "open" || key == "type" {
-                continue;
-            }
-            let mut without = state.clone();
-            let object = without.pointer_mut(pointer).expect("there");
-            object.as_object_mut().expect("an object").remove(key);
-            assert!(loads(&without), "{pointer}/{key}");
-        }
-    }
 }
 
 #[test]

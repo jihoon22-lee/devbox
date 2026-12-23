@@ -377,3 +377,43 @@ fn stored_values_ignore_unknown_fields_and_default_missing_ones() {
     assert!(!request.complete);
     assert_eq!(request.state, RequestState::Gone);
 }
+
+#[test]
+fn a_report_settles_only_what_was_asked() {
+    use SettingKey::{Effort, Model, Permission};
+    let permission = |value: Option<&str>| {
+        Some(ReportedPermission {
+            value: value.map(str::to_owned),
+            // Only the value counts.
+            detail: "a".into(),
+        })
+    };
+    let said = |key, value: &str| {
+        let mut said = ReportedSettings::default();
+        match key {
+            Model => said.model = Some(value.into()),
+            Effort => said.effort = Some(value.into()),
+            Permission => said.permission = permission(Some(value)),
+        }
+        said
+    };
+    let silent = ReportedSettings::default();
+    for key in [Model, Effort, Permission] {
+        assert!(said(key, "a").settles(key, Some("a")), "{key:?}");
+        assert!(!said(key, "b").settles(key, Some("a")), "{key:?}");
+        assert!(!silent.settles(key, Some("a")), "{key:?}");
+        assert!(said(key, "b").settles(key, None), "{key:?}");
+        assert!(!silent.settles(key, None), "{key:?}");
+        for other in [Model, Effort, Permission] {
+            let told = said(other, "a").settles(key, None);
+            assert_eq!(told, other == key, "{key:?} {other:?}");
+        }
+    }
+    // The tool's own permission need not be one of our choices.
+    let own = ReportedSettings {
+        permission: permission(None),
+        ..ReportedSettings::default()
+    };
+    assert!(own.settles(Permission, None));
+    assert!(!own.settles(Permission, Some("a")));
+}

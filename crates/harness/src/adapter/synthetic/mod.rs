@@ -3,7 +3,7 @@
 
 use super::{
     Adapter, ChatFeatures, Command, Event, FolderSettings, Input, Open, OpenFailure, Place,
-    ProcessStep, Saved, Step, Stream, Tool, TrustFiles, WriteKind, Writes,
+    ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind, Writes,
 };
 use crate::model::text::clean;
 use crate::model::{Applies, PermissionChoice, SettingKey};
@@ -17,10 +17,31 @@ mod tests;
 const VERSION: u32 = 1;
 /// How much of its standard error explains why the tool could not open.
 const MAX_STDERR: usize = 4 * 1024;
+const SUPPORT: [(SupportItem, Support); 11] = {
+    use Support::{Unknown, Yes};
+    use SupportItem::*;
+    [
+        (Approval, Yes),
+        (Question, Yes),
+        (Interrupt, Yes),
+        (Steer, Yes),
+        (Resume, Yes),
+        (History, Yes),
+        (Commands, Yes),
+        (Context, Yes),
+        (Compact, Yes),
+        (Work, Yes),
+        (Delegation, Unknown),
+    ]
+};
 
 pub struct Synthetic;
 
 impl Tool for Synthetic {
+    fn support(&self) -> &'static [(SupportItem, Support)] {
+        &SUPPORT
+    }
+
     fn features(&self) -> ChatFeatures {
         ChatFeatures {
             steer: true,

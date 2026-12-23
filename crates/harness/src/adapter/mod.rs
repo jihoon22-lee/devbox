@@ -18,6 +18,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use ts_rs::TS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +47,8 @@ pub fn older(version: &str, needed: &str) -> Option<bool> {
 
 /// What is known about a tool before it runs.
 pub trait Tool: Sync {
+    /// What is known before the tool is asked. What only an open tool can tell is false here and
+    /// `Unknown` in [`Tool::support`], and comes with `Event::Features`.
     fn features(&self) -> ChatFeatures;
     /// Appended to the profile's command; the caller quotes them for the shell. Gets the same
     /// value as [`Tool::open`].
@@ -59,9 +62,37 @@ pub trait Tool: Sync {
     fn open(&self, open: Open) -> Box<dyn Adapter>;
     /// `None` when what was saved cannot be read.
     fn load(&self, saved: &Saved) -> Option<Box<dyn Adapter>>;
+    /// What was seen to work with this tool: every item once, in the order of `SupportItem`.
+    fn support(&self) -> &'static [(SupportItem, Support)];
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SupportItem {
+    Approval,
+    Question,
+    Interrupt,
+    Steer,
+    Resume,
+    History,
+    Commands,
+    Context,
+    Compact,
+    Work,
+    Delegation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Support {
+    Yes,
+    No,
+    /// Not checked.
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(default, rename_all = "camelCase")]
 pub struct ChatFeatures {
     pub steer: bool,
     pub compact: bool,
@@ -86,40 +117,36 @@ pub struct Place<'a> {
     pub var: &'a dyn Fn(&str) -> Option<OsString>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Open {
     /// Goes in front of keys and request ids when the tool's own numbers start over each time.
     pub generation: u32,
     /// The real path.
     pub folder: PathBuf,
     /// `None` for a new conversation.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation: Option<Conversation>,
     /// A UUID the daemon made and stored for this generation, for a tool that lets us name a new
     /// conversation.
     pub fresh: String,
-    #[serde(default)]
     pub settings: ChosenSettings,
     /// What the tool last said, so that it does not go on with another model unnoticed.
-    #[serde(default)]
     pub reported: ReportedSettings,
     /// The stored total, for a tool that counts from zero in every process.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tokens: Option<TokenCount>,
     pub trust: FolderSettings,
     /// The settings files the user was shown. The tool is not opened if it would read others.
-    #[serde(default)]
     pub shown: Vec<PathBuf>,
     /// Instructions whose delivery is not confirmed. One found in the tool's history is accepted.
-    #[serde(default)]
     pub unsettled: Vec<String>,
     /// Devbox's version.
     pub client: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Conversation {
     /// Whatever the adapter chose, at most 1 KiB.
     pub id: String,
@@ -128,10 +155,12 @@ pub struct Conversation {
 }
 
 /// Whether the folder's own settings are used.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum FolderSettings {
     Use,
+    /// Also for a saved state that does not say.
+    #[default]
     Without,
     /// There are no such files, so nobody was asked.
     NotAsked,
@@ -241,7 +270,7 @@ pub enum Command {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ChatContent {
     Text { text: String },
@@ -340,6 +369,11 @@ pub enum Event {
     Commands(Vec<ChatCommand>),
     /// All background work the tool told of. `None` when it was asked and cannot be known.
     Work(Option<Vec<ChatWork>>),
+    /// What the tool said it can do. It replaces all that was known. Told when known, also before
+    /// `Opened`, and again in full when it changes.
+    Features(ChatFeatures),
+    /// Every model that can be chosen; it replaces the earlier list. Told as `Features` is.
+    Models(Vec<ChatModel>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -353,7 +387,7 @@ pub struct ItemUpdate {
     pub body: ChatItemBody,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum TurnBy {
     User,
@@ -384,7 +418,7 @@ pub enum FailReason {
     Other,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum OpenFailure {
     SignIn,
@@ -397,7 +431,7 @@ pub enum OpenFailure {
     Tool { message: String },
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TokenCount {
     pub input: u64,
@@ -406,18 +440,19 @@ pub struct TokenCount {
     pub cache_write: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatCommand {
     pub name: String,
     pub description: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatWork {
     pub id: String,
     pub command: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub turn: Option<String>,
 }

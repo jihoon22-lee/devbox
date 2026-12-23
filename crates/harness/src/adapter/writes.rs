@@ -5,11 +5,12 @@ use super::{Event, Step, Write};
 use crate::model::SettingKey;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub enum WriteKind {
     /// The tool's own protocol: `again` is written once more if the line does not arrive.
     Protocol {
+        #[serde(default)]
         again: String,
     },
     Instruction(String),
@@ -17,10 +18,12 @@ pub enum WriteKind {
     Interrupt(String),
     Setting(SettingKey),
     Compact,
+    #[default]
     Other,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 struct Sent {
     id: u64,
     kind: WriteKind,
@@ -30,6 +33,7 @@ struct Sent {
 
 /// The writes that are neither confirmed nor failed yet.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Writes {
     last: u64,
     sent: Vec<Sent>,

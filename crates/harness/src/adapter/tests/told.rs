@@ -1,0 +1,157 @@
+//! What a tool tells about itself, the types the app reads it with, and that a request's card
+//! shows every text written out.
+
+use super::check_contract;
+use crate::adapter::*;
+use crate::model::*;
+use ts_rs::TS;
+
+/// Adding a family makes this stop compiling.
+fn families() -> impl Iterator<Item = Family> {
+    std::iter::successors(Some(Family::Codex), |family| match family {
+        Family::Codex => Some(Family::Synthetic),
+        Family::Synthetic => None,
+    })
+}
+
+const ITEMS: [SupportItem; 11] = {
+    use SupportItem::*;
+    [
+        Approval, Question, Interrupt, Steer, Resume, History, Commands, Context, Compact, Work,
+        Delegation,
+    ]
+};
+
+#[test]
+fn every_tool_tells_each_item_once() {
+    for family in families() {
+        let tool = tool(family);
+        let support = tool.support();
+        let items: Vec<SupportItem> = support.iter().map(|(item, _)| *item).collect();
+        assert_eq!(items, ITEMS, "{family:?}");
+        let features = tool.features();
+        for (item, feature) in [
+            (SupportItem::Steer, features.steer),
+            (SupportItem::Compact, features.compact),
+            (SupportItem::Work, features.work),
+        ] {
+            let seen = support.contains(&(item, Support::Yes));
+            assert_eq!(feature, seen, "{family:?} {item:?}");
+        }
+    }
+
+    let unknown = |family| {
+        let support = tool(family).support().iter();
+        let other = support.filter(|(_, support)| *support != Support::Yes);
+        other.copied().collect::<Vec<_>>()
+    };
+    let delegation = [(SupportItem::Delegation, Support::Unknown)];
+    assert_eq!(unknown(Family::Codex), delegation);
+    assert_eq!(unknown(Family::Synthetic), delegation);
+    assert_eq!(tool(Family::Codex).resume_proven(), None);
+}
+
+#[test]
+fn the_app_can_read_what_a_tool_tells() {
+    let config = ts_rs::Config::new().with_large_int("number");
+    let declared = [
+        ChatFeatures::decl(&config),
+        FolderSettings::decl(&config),
+        ChatContent::decl(&config),
+        TurnBy::decl(&config),
+        OpenFailure::decl(&config),
+        TokenCount::decl(&config),
+        ChatCommand::decl(&config),
+        ChatWork::decl(&config),
+        SupportItem::decl(&config),
+        Support::decl(&config),
+    ]
+    .join("\n");
+    for part in [
+        "slashText: boolean",
+        "\"notAsked\"",
+        "\"type\": \"command\", name: string, args: string",
+        "\"type\": \"folderFiles\", files: Array<string>",
+        "cacheRead: number",
+        "turn?: string",
+        "\"delegation\"",
+        "\"unknown\"",
+    ] {
+        assert!(declared.contains(part), "{part} in {declared}");
+    }
+}
+
+/// What the contract says of a request with `ask`.
+fn asked(ask: ChatAsk) -> Result<(), &'static str> {
+    let request = ChatRequest {
+        id: "r".into(),
+        state: RequestState::Open,
+        ask,
+        ..ChatRequest::default()
+    };
+    let opened = Event::Opened {
+        conversation: "c".into(),
+        version: None,
+        replaced: false,
+    };
+    let item = Event::Item(ItemUpdate {
+        key: "r".into(),
+        turn: None,
+        open: true,
+        body: ChatItemBody::Request(request),
+    });
+    let line = Input::Line {
+        stream: Stream::Out,
+        bytes: b"",
+    };
+    let step = Step {
+        events: vec![opened, item],
+        ..Step::default()
+    };
+    let trace = [(Input::Started, Step::default()), (line, step)];
+    check_contract(&trace).map_err(|broken| broken.rule)
+}
+
+#[test]
+fn every_text_of_a_card_is_written_out() {
+    let permission = |texts: [&str; 6]| ChatAsk::Permission {
+        action: PermissionAction::Files,
+        subject: texts[0].into(),
+        folder: Some(texts[1].into()),
+        files: vec![ChatFile {
+            path: texts[2].into(),
+            change: ChatFileChange::Move {
+                to: texts[3].into(),
+            },
+            diff: texts[4].into(),
+            left_out: 0,
+        }],
+        reason: Some(texts[5].into()),
+    };
+    let question = |texts: [&str; 4]| ChatAsk::Question {
+        text: texts[0].into(),
+        fields: vec![ChatField {
+            label: texts[1].into(),
+            options: vec![FieldOption {
+                // Goes back to the tool as it is.
+                value: "\u{7}".into(),
+                label: texts[2].into(),
+                description: Some(texts[3].into()),
+            }],
+            ..ChatField::default()
+        }],
+    };
+    let caught = Err("what a tool did is written out");
+    assert_eq!(asked(permission(["a"; 6])), Ok(()));
+    for at in 0..6 {
+        let mut texts = ["a"; 6];
+        texts[at] = "\u{7}";
+        assert_eq!(asked(permission(texts)), caught, "permission {at}");
+    }
+    assert_eq!(asked(question(["a"; 4])), Ok(()));
+    for at in 0..4 {
+        let mut texts = ["a"; 4];
+        texts[at] = "\u{7}";
+        assert_eq!(asked(question(texts)), caught, "question {at}");
+    }
+}

@@ -1,11 +1,13 @@
 //! Opening: the handshake, the rights the thread is asked for and whether it got them.
 
-use super::wire::{self, Approval, LayerConfig, Model};
+use super::wire::{self, Approval, LayerConfig, ListedModel, Model};
 use super::{CODEX_MIN_VERSION, Pending, Phase, Session, codex_version, message};
 use crate::adapter::ItemUpdate;
 use crate::adapter::{Event, FolderSettings, Open, OpenFailure, Step, older};
 use crate::model::text::{clean, cut_end, short_id};
-use crate::model::{ChatItemBody, NoticeCode, NoticeLevel, ReportedPermission, ReportedSettings};
+use crate::model::{
+    ChatItemBody, ChatModel, NoticeCode, NoticeLevel, ReportedPermission, ReportedSettings,
+};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -249,6 +251,38 @@ fn rights(open: &Open, user: &Settings) -> Option<Rights> {
     })
 }
 
+/// The models the app may offer, in Codex's words.
+fn offered(listed: &[ListedModel]) -> Vec<ChatModel> {
+    listed
+        .iter()
+        .filter(|model| !model.hidden)
+        .map(|model| {
+            let name = model.display_name.as_deref();
+            let name = name.filter(|name| !name.is_empty());
+            ChatModel {
+                value: message(&model.model),
+                label: message(name.unwrap_or(&model.model)),
+                efforts: model
+                    .supported_reasoning_efforts
+                    .iter()
+                    .map(|effort| message(&effort.reasoning_effort))
+                    .collect(),
+                default_effort: model.default_reasoning_effort.as_deref().map(message),
+                is_default: model.is_default,
+            }
+        })
+        .collect()
+}
+
+/// What the state keeps of one, hidden or not.
+fn kept(model: ListedModel) -> Model {
+    Model {
+        model: model.model,
+        is_default: model.is_default,
+        default_reasoning_effort: model.default_reasoning_effort,
+    }
+}
+
 fn default_effort(models: &[Model], model: &str) -> Option<String> {
     let found = models.iter().find(|known| known.model == model)?;
     found.default_reasoning_effort.clone()
@@ -280,7 +314,8 @@ impl Session {
                 }
             }),
             Pending::Models => wire::read::<wire::Models>(result).map(|reply| {
-                self.0.models = Some(reply.data);
+                step.events.push(Event::Models(offered(&reply.data)));
+                self.0.models = Some(reply.data.into_iter().map(kept).collect());
                 self.start_thread(step);
             }),
             Pending::Config => wire::read::<wire::Config>(result).map(|reply| {
@@ -511,8 +546,15 @@ fn permission(reply: &wire::ThreadReply) -> ReportedPermission {
     if !sandbox.writable_roots.is_empty() {
         detail.push_str(&format!(" · +{}", sandbox.writable_roots.len()));
     }
+    // A model that approves in the user's place makes "asks first" untrue.
+    let reviewer = &reply.approvals_reviewer;
+    let users = reviewer == "user";
+    if !users {
+        detail.push_str(&format!(" · {reviewer}"));
+    }
     let value = CHOICES
         .iter()
+        .filter(|_| users)
         .find(|choice| {
             let kind = SANDBOXES.iter().find(|(mode, _)| *mode == choice.mode);
             profile.is_none()

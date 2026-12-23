@@ -52,6 +52,26 @@ pub struct ReportedPermission {
     pub detail: String,
 }
 
+impl ReportedSettings {
+    /// Whether this says that `key` now has the value asked for. `None` asked for the tool's own
+    /// setting, so any value told for `key` is the answer.
+    pub fn settles(&self, key: SettingKey, asked: Option<&str>) -> bool {
+        let answers = |told: Option<&str>| match asked {
+            Some(asked) => told == Some(asked),
+            None => told.is_some(),
+        };
+        match key {
+            SettingKey::Model => answers(self.model.as_deref()),
+            SettingKey::Effort => answers(self.effort.as_deref()),
+            // A permission of the tool's own need not be one of our choices.
+            SettingKey::Permission => match (&self.permission, asked) {
+                (Some(_), None) => true,
+                (told, _) => answers(told.as_ref().and_then(|told| told.value.as_deref())),
+            },
+        }
+    }
+}
+
 /// Offered narrowest first: each one allows more than the one before.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(default, rename_all = "camelCase")]

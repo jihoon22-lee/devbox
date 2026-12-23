@@ -124,6 +124,16 @@ fn the_choices_go_from_narrow_to_wide() {
 }
 
 #[test]
+fn a_model_that_approves_in_the_users_place_is_shown() {
+    let users = json!([user_layer(json!({"approvals_reviewer": "auto_review"}))]);
+    let mut drive = Drive::configured(open_of("/w"), users);
+    let step = drive.answer(|_| {});
+    // None of the choices says "asks first" truthfully, so none is named.
+    let expected = "on-request · workspaceWrite · auto_review".into();
+    assert_eq!(detail(&step), (None, expected));
+}
+
+#[test]
 fn every_directory_above_gets_an_answer() {
     let levels = |drive: &Drive| drive.thread_request()["params"]["config"]["projects"].clone();
     let mut open = open_of("/w/repo/a/b");
