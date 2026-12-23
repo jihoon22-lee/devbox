@@ -300,6 +300,8 @@ describe("with the runs and agents sections moved", () => {
     await agents(1000, address);
     const entry = () => window.history.state.__TSR_key;
     const before = entry();
+    // Folded, so that the press has the list to bring back.
+    act(() => useLayout.setState({ listCollapsed: true }));
     await userEvent.click(screen.getByRole("button", { name }));
     if (name === "에이전트") expect(list()).toBeInTheDocument();
     expect(entry()).toBe(before);
