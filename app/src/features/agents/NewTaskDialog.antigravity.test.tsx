@@ -4,10 +4,12 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire, projects } from "../projects/test-wire";
 import { NewTaskDialog } from "./NewTaskDialog";
+import { useStartDraft } from "./start/startDraft";
 import { profiles } from "./test-fixtures";
 
 beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  useStartDraft.getState().clear();
   localStorage.clear();
 });
 
@@ -54,46 +56,39 @@ test("the Antigravity tool is offered by its label like the others", async () =>
   expect(offered).toEqual(["Claude Code", "Codex", "Antigravity"]);
 });
 
-test("an Antigravity task always has a work folder, and its prompt is sent like any other", async () => {
+const BLOCKED = "Antigravity는 아직 작업 폴더에서만 시작할 수 있습니다.";
+
+test("an Antigravity task in a work folder sends its prompt like any other", async () => {
   const wire = await dialog("antigravity");
-  expect(screen.getByRole("combobox", { name: "도구" })).toHaveTextContent("Antigravity");
-  // The work folder cannot be turned off: devbox keeps the tool's connection beside it.
-  const folder = screen.getByLabelText("작업 폴더 만들기");
-  expect(folder).toBeChecked();
-  expect(folder).toBeDisabled();
-  expect(screen.getByText("Antigravity 작업에는 작업 폴더가 필요합니다.")).toBeInTheDocument();
-  await userEvent.type(screen.getByLabelText("제목"), "Fix login");
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "도구" })).toHaveTextContent("Antigravity"));
+  expect(screen.queryByText(BLOCKED)).not.toBeInTheDocument();
   await userEvent.type(screen.getByLabelText("지시문"), "fix it");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect(wire.request("agents.create").params).toMatchObject({
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({
     profile: "antigravity",
-    worktree: true,
+    target: { kind: "worktree", projectId: "a" },
     prompt: "fix it",
   });
 });
 
-test("a work folder turned off for another tool is back on for Antigravity, and stays the user's choice elsewhere", async () => {
+test("another place blocks Antigravity with the reason and stays the user's choice", async () => {
   const wire = await dialog("claude");
-  const folder = screen.getByLabelText("작업 폴더 만들기");
-  await userEvent.click(folder);
-  expect(folder).not.toBeChecked();
-  expect(screen.queryByText(/작업 폴더가 필요합니다/)).not.toBeInTheDocument();
-  // Picking Antigravity turns it on and shows the branch name again.
+  const own = screen.getByRole("radio", { name: "프로젝트" });
+  await userEvent.click(own);
+  expect(screen.queryByText(BLOCKED)).not.toBeInTheDocument();
   await openTools();
   await userEvent.keyboard("{End}{Enter}");
-  expect(screen.getByRole("combobox", { name: "도구" })).toHaveTextContent("Antigravity");
-  expect(folder).toBeChecked();
-  expect(folder).toBeDisabled();
-  expect(screen.queryByText("현재 체크아웃에서 실행")).not.toBeInTheDocument();
-  // Back on Claude Code, the user's own choice holds again.
+  expect(screen.getByText(BLOCKED)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "시작" })).toBeDisabled();
+  expect(own).toBeChecked();
   await openTools();
   await userEvent.keyboard("{Home}{Enter}");
-  expect(screen.getByRole("combobox", { name: "도구" })).toHaveTextContent("Claude Code");
-  expect(folder).not.toBeChecked();
-  expect(folder).toBeEnabled();
-  await userEvent.type(screen.getByLabelText("제목"), "Fix login");
+  expect(screen.queryByText(BLOCKED)).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect(wire.request("agents.create").params).toMatchObject({ profile: "claude", worktree: false });
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({
+    profile: "claude",
+    target: { kind: "project", projectId: "a" },
+  });
 });

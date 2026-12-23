@@ -1,4 +1,5 @@
 import { emitTo, listen } from "@tauri-apps/api/event";
+import { useAgentsUi } from "../features/agents/ui";
 import { useDocuments } from "../features/documents/store";
 import { SETTINGS_TABS, type SettingsTab } from "../features/settings/open";
 import { openNewTerminal } from "../features/terminal/newTerminal";
@@ -17,8 +18,9 @@ import { parseStartSource, type StartSource } from "./startSource";
 
 const eventName = "devbox://open-main";
 // Only open a view or dialog. Creation, launch, clipboard and send commands stay with the user in main.
-// The one exception is a new terminal: its folder is the one shown in the popout, which only the popout
-// knows. It carries no command, main checks the source and creates in its own scope.
+// Two requests carry the folder shown in the popout, which only the popout knows: a new terminal, which
+// carries no command and which main checks and creates in its own scope, and the new agent form, which
+// main only opens.
 const views = ["palette", "projects.open", "agents.new", "agents.nextWaiting", "source.quickOpen"] as const;
 const allowed = new Set<string>([
   ...views,
@@ -31,6 +33,7 @@ type Request =
   | `settings.tab.${SettingsTab}`
   | { agent: string }
   | { newTerminal: StartSource | null }
+  | { newAgent: StartSource | null }
   | { text: string; source: HandoffSource };
 
 function unavailable() {
@@ -83,7 +86,7 @@ export interface MainNavigationPrompt {
   answer(approved: boolean): void;
 }
 
-function navigation(value: unknown, showAgent: (id: string) => void) {
+function navigation(value: unknown, showAgent: (id?: string) => void) {
   if (typeof value === "string" && allowed.has(value)) {
     const command = useCommands.getState().items.get(value);
     if (!command) return;
@@ -109,6 +112,18 @@ function navigation(value: unknown, showAgent: (id: string) => void) {
       run: () => void openNewTerminal({ source }),
     };
   }
+  if ("newAgent" in value) {
+    const source = parseStartSource(value.newAgent);
+    if (source === undefined) return;
+    return {
+      kind: "page",
+      label: "새 에이전트 작업",
+      run: () => {
+        useAgentsUi.getState().setCreating(true, undefined, source);
+        showAgent();
+      },
+    };
+  }
   if ("text" in value && "source" in value) {
     const { text, source } = value;
     if (
@@ -128,7 +143,7 @@ function navigation(value: unknown, showAgent: (id: string) => void) {
 }
 
 export function receiveMainNavigation(
-  showAgent: (id: string) => void,
+  showAgent: (id?: string) => void,
   prompt: (request?: MainNavigationPrompt) => void,
 ) {
   let disposed = false;

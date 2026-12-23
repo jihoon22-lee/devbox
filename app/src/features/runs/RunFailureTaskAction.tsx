@@ -72,9 +72,12 @@ export function RunFailureTaskAction({ run, onOpenAgent }: { run: Run; onOpenAge
   };
   const draftNew = () =>
     readDraft((prompt) =>
-      useAgentsUi
-        .getState()
-        .setCreating(true, { title: `Fix failed run ${run.defId}`, projectId: run.projectId, prompt }),
+      useAgentsUi.getState().setCreating(true, {
+        title: `Fix failed run ${run.defId}`,
+        kind: "worktree",
+        projectId: run.projectId,
+        prompt,
+      }),
     );
   const appendToTask = (agentId: string) =>
     readDraft((prompt) => {

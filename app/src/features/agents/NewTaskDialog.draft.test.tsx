@@ -4,11 +4,13 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire, projects } from "../projects/test-wire";
 import { NewTaskDialog } from "./NewTaskDialog";
+import { useStartDraft } from "./start/startDraft";
 import { profiles } from "./test-fixtures";
 import { type AgentDraft, useAgentsUi } from "./ui";
 
 beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  useStartDraft.getState().clear();
   localStorage.clear();
   useCurrentProject.getState().set("a");
 });
@@ -34,31 +36,30 @@ async function open(draft: AgentDraft) {
 const project = () => screen.getByRole("combobox", { name: "프로젝트" });
 const CHOOSE = "에이전트 작업을 만들 프로젝트를 선택해 주세요.";
 
-test("a draft's title, project, base branch and work folder choice fill the form, and only [시작] starts it", async () => {
+test("a draft's title, project, base branch and place fill the form, and only [시작] starts it", async () => {
   const wire = await open({
     prompt: "원래 지시",
     title: "Same again",
+    kind: "worktree",
     projectId: "b",
     baseBranch: "develop",
-    worktree: false,
   });
   expect(screen.getByLabelText("제목")).toHaveValue("Same again");
   await waitFor(() => expect(project()).toHaveTextContent("family"));
   expect(screen.getByLabelText("기준 브랜치")).toHaveValue("develop");
-  expect(screen.getByLabelText("작업 폴더 만들기")).not.toBeChecked();
+  expect(screen.getByRole("radio", { name: "작업 폴더" })).toBeChecked();
   expect(screen.getByLabelText("지시문")).toHaveValue("원래 지시");
   await waitFor(() => expect(wire.requests("projects.prompts")).toHaveLength(1));
   expect(wire.request("projects.prompts").params).toEqual({ id: "b" });
   await act(async () => wire.reply("projects.prompts", { items: [] }));
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect(wire.request("agents.create").params).toEqual({
-    projectId: "b",
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toEqual({
+    requestId: expect.any(String),
+    target: { kind: "worktree", projectId: "b", baseBranch: "develop", branch: null },
     title: "Same again",
     profile: "claude",
-    baseBranch: "develop",
-    worktree: false,
     prompt: "원래 지시",
   });
 });
@@ -76,8 +77,8 @@ test("a missing draft project requires a deliberate replacement before starting"
   expect(wire.request("projects.prompts").params).toEqual({ id: "b" });
   await act(async () => wire.reply("projects.prompts", { items: [] }));
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect(wire.request("agents.create").params).toMatchObject({ projectId: "b", prompt: "원래 지시" });
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({ target: { projectId: "b" }, prompt: "원래 지시" });
 });
 
 test.each([
@@ -103,18 +104,18 @@ test("retyping the suggested name is explicit and clearing it explains automatic
   expect(branch).toHaveAccessibleDescription(/비우면 제목에서/);
   await userEvent.type(branch, "fix-login");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect(wire.request("agents.create").params).toMatchObject({ branch: "fix-login" });
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({ target: { branch: "fix-login" } });
 });
 
 test("when a branch occupies the entire agent prefix, renaming the suffix is not suggested", async () => {
   const wire = await open({ prompt: "원래 지시", title: "Fix Login" });
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
   await act(async () => {
     wire.deliver({
       type: "response",
-      id: wire.request("agents.create").id,
+      id: wire.request("agents.start").id,
       error: { code: "agents.branch_exists", detail: { branch: "agent" } },
     });
   });
@@ -132,5 +133,5 @@ test("a draft's project removed while the form is open blocks the start instead 
   await act(async () => wire.reply("projects.list", { rev: "2", items: [projects[0]] }));
   expect(await screen.findByText(CHOOSE)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "시작" })).toBeDisabled();
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
 });

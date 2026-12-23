@@ -1,0 +1,395 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { RpcProvider } from "../../../rpc/RpcProvider";
+import type { StartSource } from "../../../shell/startSource";
+import { useCurrentProject } from "../../projects/store";
+import { projects } from "../../projects/test-wire";
+import { AgentDataProvider } from "../AgentData";
+import { NewTaskDialog } from "../NewTaskDialog";
+import { profiles, task } from "../test-fixtures";
+import { type AgentDraft, useAgentsUi } from "../ui";
+import { StartWire } from "./start-wire";
+import { useStartDraft } from "./startDraft";
+
+const antigravity = { ...profiles[0]!, id: "antigravity", label: "Antigravity", hooks: "antigravity" as const };
+const STORAGE = "devbox.startDraft";
+
+beforeEach(() => {
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  useStartDraft.getState().clear();
+  localStorage.clear();
+  useCurrentProject.getState().set(undefined);
+});
+afterEach(() => useAgentsUi.getState().setCreating(false));
+
+function Host({ created }: { created: (id: string) => void }) {
+  const { creating, setCreating } = useAgentsUi();
+  return <NewTaskDialog open={creating} onOpenChange={setCreating} onCreated={created} />;
+}
+
+interface Options {
+  filled?: AgentDraft;
+  source?: StartSource | null;
+  scope?: string;
+  items?: typeof projects | null | "fail";
+  tasks?: ReturnType<typeof task>[];
+  answers?: StartWire["answers"];
+}
+/** Opens the form the way the app does: the request is in place before the form mounts. */
+async function open({ filled, source = null, scope, items = projects, tasks, answers }: Options = {}) {
+  useCurrentProject.getState().set(scope);
+  useAgentsUi.getState().setCreating(true, filled, source);
+  const wire = new StartWire({});
+  Object.assign(wire.answers, answers);
+  const created = vi.fn();
+  const view = render(
+    <RpcProvider client={wire.client}>
+      {tasks ? (
+        <AgentDataProvider>
+          <Host created={created} />
+        </AgentDataProvider>
+      ) : (
+        <Host created={created} />
+      )}
+    </RpcProvider>,
+  );
+  const lists = async () => {
+    await waitFor(() => expect(wire.requests("agents.profiles").length).toBeGreaterThan(0));
+    await act(async () => {
+      wire.reply("agents.profiles", { items: [...profiles, antigravity] });
+      if (items === "fail") wire.fail("projects.list");
+      else if (items) wire.reply("projects.list", { rev: "1", items });
+      if (tasks) wire.reply("agents.list", { rev: "1", items: tasks, nextCursor: null });
+    });
+  };
+  // While the form asks about a written draft, it reads nothing yet.
+  if (!screen.queryByRole("dialog", { name: "쓰던 초안을 바꿀까요?" })) await lists();
+  return { wire, created, view, lists };
+}
+const prompt = () => screen.getByLabelText("지시문");
+const startButton = () => screen.getByRole("button", { name: "시작" });
+const place = (name: string) => screen.getByRole("radio", { name });
+const stored = () => JSON.parse(localStorage.getItem(STORAGE) ?? "null")?.state?.draft;
+async function start(wire: StartWire, count = 1) {
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  await userEvent.click(startButton());
+  await waitFor(() => expect(wire.starts()).toHaveLength(count));
+  return wire.starts()[count - 1]!;
+}
+async function answer(wire: StartWire, error?: object) {
+  await act(async () => {
+    const id = wire.request("agents.start", -1).id;
+    wire.deliver(error ? { type: "response", id, error } : { type: "response", id, result: task("new", "preparing") });
+  });
+}
+
+test("the instruction has the first focus and nothing is stored by opening and closing", async () => {
+  await open();
+  expect(prompt()).toHaveFocus();
+  await userEvent.click(screen.getByRole("button", { name: "닫기" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(localStorage.getItem(STORAGE)).toBeNull();
+});
+
+test.each([
+  ["no project", []],
+  ["a failed list", "fail"],
+] as const)("with %s a new folder of its own still starts", async (_, items) => {
+  const { wire, created } = await open({ items: items as "fail" });
+  expect(place("독립 폴더")).toBeChecked();
+  expect(screen.getByText("새 폴더를 만들어 시작합니다. 작업을 끝내도 폴더는 남습니다.")).toBeVisible();
+  if (items === "fail") expect(await screen.findByText("프로젝트 목록을 불러오지 못했습니다.")).toBeVisible();
+  const sent = await start(wire);
+  expect(sent).toMatchObject({ target: { kind: "managed", projectId: null }, title: null, prompt: "" });
+  expect(sent.requestId).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+  await answer(wire);
+  expect(created).toHaveBeenCalledWith("new");
+});
+
+test("a list still loading does not hold back a folder, and the link is sent as it is", async () => {
+  const { wire } = await open({ items: null, source: { kind: "folder", path: "/srv/app" }, scope: "a" });
+  expect(await start(wire)).toMatchObject({ target: { kind: "directory", path: "/srv/app", projectId: "a" } });
+});
+
+test("a linked project that the list does not have is sent as none", async () => {
+  const { wire } = await open({ filled: { prompt: "p", kind: "managed", projectId: "gone" } });
+  expect(screen.queryByText("초안의 프로젝트가 목록에 없습니다.")).not.toBeInTheDocument();
+  expect(await start(wire)).toMatchObject({ target: { kind: "managed", projectId: null } });
+});
+
+test("the active shell's folder is asked for once and chosen", async () => {
+  const { wire } = await open({
+    source: { kind: "terminal", id: "t1" },
+    scope: "a",
+    answers: { "terminal.current_directory": () => ({ result: { path: "/home/me/code" } }) },
+  });
+  expect(await screen.findByText("~/code")).toBeVisible();
+  expect(place("폴더 선택")).toBeChecked();
+  expect(screen.getByText("고른 폴더에서 바로 시작합니다.")).toBeVisible();
+  expect(wire.requests("terminal.current_directory")).toHaveLength(1);
+  expect(await start(wire)).toMatchObject({
+    target: { kind: "directory", path: "/home/me/code", projectId: "a" },
+  });
+});
+
+test("without an active folder the chosen project's work folder is offered", async () => {
+  const { wire } = await open({ scope: "a" });
+  expect(place("작업 폴더")).toBeChecked();
+  expect(screen.getByText("Git 작업 폴더와 새 브랜치를 만들어 시작합니다.")).toBeVisible();
+  expect(await start(wire)).toMatchObject({
+    target: { kind: "worktree", projectId: "a", baseBranch: null, branch: null },
+  });
+});
+
+test("an unanswered or failed shell lookup blocks the start until a place is picked", async () => {
+  const { wire } = await open({ source: { kind: "terminal", id: "t1" } });
+  expect(screen.getByText("셸의 폴더를 확인하는 중…")).toBeVisible();
+  expect(startButton()).toBeDisabled();
+  await waitFor(() => expect(wire.requests("terminal.current_directory")).toHaveLength(1));
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("terminal.current_directory").id,
+      error: { code: "terminal.not_found", detail: { id: "t1" } },
+    }),
+  );
+  expect(screen.getByText(/다른 위치를 고르거나/)).toBeVisible();
+  expect(startButton()).toBeDisabled();
+  await userEvent.type(prompt(), "{Control>}{Enter}{/Control}");
+  expect(wire.starts()).toHaveLength(0);
+  await userEvent.click(place("독립 폴더"));
+  expect(startButton()).toBeEnabled();
+});
+
+test("a late answer about the shell does not undo a place the user picked", async () => {
+  const { wire } = await open({ source: { kind: "terminal", id: "t1" } });
+  await waitFor(() => expect(wire.requests("terminal.current_directory")).toHaveLength(1));
+  await userEvent.click(place("독립 폴더"));
+  await act(async () => wire.reply("terminal.current_directory", { path: "/late" }));
+  // A reconnect does not ask again for a place the user has left.
+  await reconnect(wire);
+  expect(wire.requests("terminal.current_directory")).toHaveLength(1);
+  expect(place("독립 폴더")).toBeChecked();
+  expect(stored()).toMatchObject({ kind: "managed" });
+});
+
+test("[폴더 바꾸기] takes ~ under home, refuses a relative path and returns to the instruction", async () => {
+  const { wire } = await open();
+  await userEvent.click(place("폴더 선택"));
+  expect(startButton()).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "폴더 바꾸기" }));
+  const field = await screen.findByLabelText("폴더");
+  await userEvent.clear(field);
+  await userEvent.type(field, "x{Enter}");
+  expect(await screen.findByText("/ 또는 ~로 시작하는 폴더 경로를 입력해 주세요.")).toBeVisible();
+  expect(screen.getByRole("dialog", { name: "폴더 선택" })).toBeInTheDocument();
+  await userEvent.clear(field);
+  await userEvent.type(field, "~/x{Control>}{Enter}{/Control}");
+  await userEvent.type(field, "{Enter}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "폴더 선택" })).not.toBeInTheDocument());
+  await waitFor(() => expect(prompt()).toHaveFocus());
+  expect(screen.getByText("~/x")).toBeVisible();
+  // Confirming the folder starts nothing.
+  expect(wire.starts()).toHaveLength(0);
+  expect(await start(wire)).toMatchObject({ target: { kind: "directory", path: "/home/me/x", projectId: null } });
+});
+
+test("a folder the daemon refuses is explained under the folder", async () => {
+  const { wire } = await open({ source: { kind: "folder", path: "/nope" } });
+  await start(wire);
+  await answer(wire, { code: "agents.folder_invalid", detail: { path: "/nope" } });
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("폴더를 열 수 없습니다: /nope");
+  expect(alert.closest("fieldset")).not.toBeNull();
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+});
+
+test.each([
+  ["/w/fix", true],
+  ["/w/fix/src", true],
+  ["/w/fix-2", false],
+])("the folder %s says whether it shares an open task's branch: %s", async (path, shared) => {
+  await open({
+    source: { kind: "folder", path },
+    tasks: [{ ...task("w"), title: "로그인", workdir: "/w/fix" }],
+  });
+  const note = "작업 로그인의 작업 폴더입니다. 같은 브랜치를 함께 고칩니다.";
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  if (shared) expect(await screen.findByText(note)).toBeVisible();
+  else expect(screen.queryByText(note)).not.toBeInTheDocument();
+});
+
+const LOST = "시작했는지 확인하지 못했습니다. 연결된 뒤 [시작]을 다시 누르면, 이미 시작한 작업은 그대로 엽니다.";
+async function reconnect(wire: StartWire) {
+  await act(async () => wire.close());
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+}
+
+test("after a lost answer, closing and reloading, [시작] sends the same request again", async () => {
+  const { wire } = await open();
+  await userEvent.type(prompt(), "fix it");
+  const first = await start(wire);
+  await act(async () => wire.close());
+  expect(await screen.findByRole("alert")).toHaveTextContent(LOST);
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  expect(wire.starts()).toHaveLength(1);
+  expect(await start(wire, 2)).toEqual(first);
+  await reconnect(wire);
+  await userEvent.click(screen.getByRole("button", { name: "닫기" }));
+  act(() => useAgentsUi.getState().setCreating(true, undefined, null));
+  expect(prompt()).toHaveValue("fix it");
+  expect(await start(wire, 3)).toEqual(first);
+});
+
+test("the request survives a reload of the window", async () => {
+  const before = await open();
+  await userEvent.type(prompt(), "fix it");
+  const first = await start(before.wire);
+  before.view.unmount();
+  const saved = localStorage.getItem(STORAGE)!;
+  useStartDraft.setState({ draft: undefined });
+  localStorage.setItem(STORAGE, saved);
+  await act(async () => useStartDraft.persist.rehydrate());
+  const { wire } = await open();
+  expect(prompt()).toHaveValue("fix it");
+  expect(await start(wire)).toEqual(first);
+});
+
+test("success clears the draft, and the next request is a new one", async () => {
+  const { wire } = await open();
+  await userEvent.type(prompt(), "one");
+  const first = await start(wire);
+  await answer(wire);
+  expect(useStartDraft.getState().draft).toBeUndefined();
+  act(() => useAgentsUi.getState().setCreating(true, undefined, null));
+  expect(prompt()).toHaveValue("");
+  expect((await start(wire, 2)).requestId).not.toBe(first.requestId);
+});
+
+test("a refused request keeps its number after an edit, a reused one gets a new number", async () => {
+  const { wire } = await open();
+  await userEvent.type(prompt(), "one");
+  const first = await start(wire);
+  await answer(wire, { code: "agents.tool_missing", detail: { command: "claude" } });
+  await userEvent.type(prompt(), " two");
+  const second = await start(wire, 2);
+  expect(second).toMatchObject({ requestId: first.requestId, prompt: "one two" });
+  await answer(wire, { code: "agents.request_reused", detail: { title: "이미 있는 작업" } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("이 요청으로 이미 시작한 작업이 있습니다: 이미 있는 작업");
+  expect((await start(wire, 3)).requestId).not.toBe(first.requestId);
+});
+
+test("[비우기] drops the stored draft and returns to the first place", async () => {
+  await open({ scope: "a" });
+  await userEvent.click(place("독립 폴더"));
+  await userEvent.type(prompt(), "x");
+  expect(stored()).toMatchObject({ kind: "managed", prompt: "x" });
+  await userEvent.click(screen.getByRole("button", { name: "비우기" }));
+  expect(localStorage.getItem(STORAGE) === null || stored() === undefined).toBe(true);
+  expect(place("작업 폴더")).toBeChecked();
+  expect(prompt()).toHaveValue("");
+});
+
+test.each([
+  "not json",
+  JSON.stringify({ state: { draft: { prompt: 3 } }, version: 0 }),
+  JSON.stringify({ state: { draft: { requestId: "r", kind: "elsewhere" } }, version: 0 }),
+])("a broken stored value (%s) does not break the dialog", async (value) => {
+  localStorage.setItem(STORAGE, value);
+  await act(async () => useStartDraft.persist.rehydrate());
+  await open();
+  expect(prompt()).toHaveValue("");
+  expect(place("독립 폴더")).toBeChecked();
+});
+
+test("a filled opener asks before replacing a written draft", async () => {
+  const first = await open();
+  await userEvent.type(prompt(), "mine");
+  const mine = stored();
+  first.view.unmount();
+  const second = await open({ filled: { prompt: "theirs", kind: "managed" } });
+  expect(screen.getByRole("dialog", { name: "쓰던 초안을 바꿀까요?" })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "초안 열기" }));
+  await second.lists();
+  expect(prompt()).toHaveValue("mine");
+  expect(stored()).toEqual(mine);
+  second.view.unmount();
+  const third = await open({ filled: { prompt: "theirs", kind: "managed" } });
+  await userEvent.click(screen.getByRole("button", { name: "바꾸기" }));
+  await third.lists();
+  expect(prompt()).toHaveValue("theirs");
+  expect(stored()).toMatchObject({ prompt: "theirs" });
+  expect(stored().requestId).not.toBe(mine.requestId);
+});
+
+test("Antigravity is blocked outside a work folder and the place is not changed for it", async () => {
+  localStorage.setItem("devbox.lastProfile", "antigravity");
+  const { wire } = await open();
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "도구" })).toHaveTextContent("Antigravity"));
+  expect(screen.getByText("Antigravity는 아직 작업 폴더에서만 시작할 수 있습니다.")).toBeVisible();
+  expect(startButton()).toBeDisabled();
+  expect(place("독립 폴더")).toBeChecked();
+  await userEvent.click(place("작업 폴더"));
+  act(() => screen.getByRole("combobox", { name: "프로젝트" }).focus());
+  await userEvent.keyboard("{Enter}");
+  await screen.findByRole("listbox");
+  await userEvent.keyboard("{Home}{Enter}");
+  expect(screen.queryByText(/아직 작업 폴더에서만/)).not.toBeInTheDocument();
+  // The project has no memory of its own, so it starts from the last tool anywhere.
+  expect(await start(wire)).toMatchObject({ profile: "antigravity", target: { kind: "worktree", projectId: "a" } });
+});
+
+test("a tool started in a folder of its own is remembered for everywhere only", async () => {
+  localStorage.setItem("devbox.newTask.lastProfile.a", "claude");
+  localStorage.setItem("devbox.lastProfile", "codex");
+  const { wire } = await open({ filled: { prompt: "p", kind: "managed", projectId: "a" } });
+  expect((await start(wire)).profile).toBe("codex");
+  await answer(wire);
+  expect(localStorage.getItem("devbox.newTask.lastProfile.a")).toBe("claude");
+});
+
+test("a bad title opens [자세히] and an empty one is left to the daemon", async () => {
+  await open({ filled: { prompt: "한글 지시", kind: "worktree", projectId: "a", title: "Fix\x07" } });
+  const details = screen.getByText("자세히").closest("details")!;
+  expect(details).toHaveAttribute("open");
+  expect(screen.getByLabelText("제목")).toHaveAccessibleDescription(/제어 문자/);
+  expect(startButton()).toBeDisabled();
+});
+
+test("an empty title starts without asking for a branch name, even for a Korean instruction", async () => {
+  const { wire } = await open({ scope: "a" });
+  expect(screen.getByText("자세히").closest("details")).not.toHaveAttribute("open");
+  expect(screen.getByLabelText("제목")).toHaveAttribute("placeholder", "비우면 지시문의 첫 줄");
+  await userEvent.type(prompt(), "로그인을 고쳐 줘");
+  expect(screen.queryByText(/영문이나 숫자가 없어/)).not.toBeInTheDocument();
+  expect(await start(wire)).toMatchObject({ title: null });
+});
+
+test("only a project's place asks for trust, and a refusal keeps the draft", async () => {
+  const folder = await open({ source: { kind: "folder", path: "/srv" }, scope: "a" });
+  await start(folder.wire);
+  expect(folder.wire.requests("projects.trust_preview")).toHaveLength(0);
+  expect(folder.wire.requests("projects.prompts")).toHaveLength(0);
+  folder.view.unmount();
+  useStartDraft.getState().clear();
+  const { wire } = await open({ scope: "a", answers: { "projects.trust_preview": () => ({ result: null }) } });
+  delete wire.answers["projects.trust_preview"];
+  await userEvent.click(place("프로젝트"));
+  expect(screen.getByText("프로젝트 폴더에서 바로 시작합니다.")).toBeVisible();
+  await userEvent.type(prompt(), "keep me");
+  await userEvent.click(startButton());
+  await waitFor(() => expect(wire.requests("projects.trust_preview").length).toBeGreaterThan(0));
+  await userEvent.click(screen.getByRole("button", { name: "닫기" }));
+  expect(wire.starts()).toHaveLength(0);
+  expect(stored()).toMatchObject({ kind: "project", prompt: "keep me" });
+});
+
+test("a failure with a title only says nothing after it", async () => {
+  await open({
+    scope: "a",
+    answers: { "projects.prompts": () => ({ error: { code: "projects.unsafe_prompt_path" } }) },
+  });
+  expect((await screen.findByRole("alert")).textContent).toBe("지시문 템플릿 경로를 안전하게 읽을 수 없습니다.");
+});

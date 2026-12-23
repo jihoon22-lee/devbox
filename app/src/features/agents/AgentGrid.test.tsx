@@ -84,7 +84,7 @@ function Grid() {
   return <AgentGrid tasks={data.tasks} onOpen={() => {}} />;
 }
 test.each([
-  { name: "no project", items: [], action: "프로젝트 추가" },
+  { name: "no project", items: [], action: "새 에이전트 작업" },
   { name: "closed work only", items: projects, action: "새 에이전트 작업" },
 ])("빈 격자도 다음 동작을 보인다: $name", async ({ items, action }) => {
   useAgentsUi.getState().setCreating(false);
@@ -107,8 +107,7 @@ test.each([
   });
   expect(screen.queryByRole("region", { name: "에이전트 터미널 격자" })).toBeNull();
   await userEvent.click(await screen.findByRole("button", { name: action }));
-  if (action === "새 에이전트 작업") expect(useAgentsUi.getState().creating).toBe(true);
-  else expect(await screen.findByRole("dialog", { name: "프로젝트 추가" })).toBeInTheDocument();
+  expect(useAgentsUi.getState().creating).toBe(true);
 });
 
 test("agent_state_mark_matches_across_list_header_and_grid", async () => {

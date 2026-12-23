@@ -6,6 +6,7 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { AgentDataProvider } from "../agents/AgentData";
 import { useDrafts } from "../agents/detail/drafts";
 import { NewTaskDialog } from "../agents/NewTaskDialog";
+import { useStartDraft } from "../agents/start/startDraft";
 import { profiles, task } from "../agents/test-fixtures";
 import { type AgentDraft, useAgentsUi } from "../agents/ui";
 import { useCurrentProject } from "../projects/store";
@@ -48,6 +49,7 @@ afterEach(() => {
   localStorage.removeItem("devbox.workspace.v1.run.p");
   cleanup();
   useAgentsUi.getState().setCreating(false);
+  useStartDraft.getState().clear();
   useCurrentProject.getState().set(undefined);
 });
 
@@ -124,10 +126,16 @@ test("failed_run_draft_has_summary_and_log_tail_within_the_create_limit", async 
   expect(prompt).not.toContain(def.command);
   expect(screen.getByLabelText("제목")).toHaveValue("Fix failed run web");
   await waitFor(() => expect(screen.getByRole("combobox", { name: "프로젝트" })).toHaveTextContent("웹 프로젝트"));
-  expect(useAgentsUi.getState().draft).toEqual({ title: "Fix failed run web", projectId: "p", prompt });
+  expect(useAgentsUi.getState().draft).toEqual({
+    title: "Fix failed run web",
+    kind: "worktree",
+    projectId: "p",
+    prompt,
+  });
+  expect(screen.getByRole("radio", { name: "작업 폴더" })).toBeChecked();
   // The note-length notice belongs to notes; the quote carries its own omission line.
   expect(screen.queryByText(/노트 내용이 길어/)).toBeNull();
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
 });
 
 test("failed_run_log_read_failure_shows_the_reason_and_opens_nothing", async () => {

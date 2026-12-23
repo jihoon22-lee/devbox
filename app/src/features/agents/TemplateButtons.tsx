@@ -38,7 +38,11 @@ export function TemplateButtons({
                   title: title.trim(),
                   branch:
                     baseBranch.trim() ||
-                    (branch ? `${BRANCH_PREFIX}${branch}` : previewBranch(title.trim(), Date.now())),
+                    (branch
+                      ? `${BRANCH_PREFIX}${branch}`
+                      : title.trim()
+                        ? previewBranch(title.trim(), Date.now())
+                        : ""),
                   project,
                 }),
               )

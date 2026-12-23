@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import s from "./Agents.module.css";
 import { BRANCH_PREFIX, branchNameProblem, titleSlug } from "./model";
 
@@ -20,8 +20,13 @@ const lowerAscii = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.t
  * an emptied field shows that name as its placeholder. A title without an ASCII letter or digit has
  * no name to follow, so the dialog asks for one.
  */
-export function useBranchName(title: string, enabled: boolean) {
-  const [edited, setEdited] = useState<string | null>(null);
+export function useBranchName(
+  title: string,
+  enabled: boolean,
+  /** The draft's edited name, `null` while it follows the title. */
+  edited: string | null,
+  onEdit: (name: string) => void,
+) {
   const suggested = titleSlug(title.trim());
   const value = edited ?? suggested;
   const name = value.trim();
@@ -39,7 +44,7 @@ export function useBranchName(title: string, enabled: boolean) {
     typed,
     problem,
     send: enabled && typed ? name : undefined,
-    edit: (next: string) => setEdited(lowerAscii(next)),
+    edit: (next: string) => onEdit(lowerAscii(next)),
   };
 }
 

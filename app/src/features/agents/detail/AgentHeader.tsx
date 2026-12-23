@@ -45,14 +45,20 @@ export function AgentHeader({
     <header className={s.header}>
       <div className={s.heading}>
         <TitleEditor key={task.id} task={task} />
-        {/* Open or closed: only fills the new task form with the first prompt and the project. [시작] starts it.
+        {/* Open or closed: only fills the new task form with the first prompt, the place and the project. [시작] starts it.
             Not in a popout: the form opens the new task in the window it started from, which would turn the
             popout into the agents page. */}
         {!popout && (
           <Button
             size="sm"
             onClick={() =>
-              useAgentsUi.getState().setCreating(true, { prompt: task.prompt, projectId: task.projectId ?? undefined })
+              useAgentsUi.getState().setCreating(true, {
+                prompt: task.prompt,
+                kind: task.location,
+                projectId: task.projectId,
+                // A folder of its own is made anew; a chosen folder is the same one.
+                ...(task.location === "directory" ? { path: task.workdir } : {}),
+              })
             }
           >
             같은 지시로 새 작업

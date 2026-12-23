@@ -1,5 +1,6 @@
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useStartDraft } from "../features/agents/start/startDraft";
 import { profiles, task } from "../features/agents/test-fixtures";
 import { DocumentCloseDialog } from "../features/documents/DocumentCloseDialog";
 import { keyId } from "../features/documents/offlineJournal";
@@ -59,6 +60,7 @@ afterEach(() => {
   cleanup();
   useToasts.setState({ items: [] });
   useApiTabs.getState().reset();
+  useStartDraft.getState().clear();
   useCurrentProject.getState().set(undefined);
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -151,7 +153,8 @@ test("popout shortcuts ask only the main window to open its sections, dialogs an
     ["Digit5", true, false, "go./notes"],
     ["Digit6", true, false, "go./tools"],
     ["KeyJ", true, true, "agents.nextWaiting"],
-    ["KeyN", true, true, "agents.new"],
+    // The popout shows an agent, so its work folder travels with the request.
+    ["KeyN", true, true, { newAgent: { kind: "folder", path: "/fixture/worktree" } }],
     ["KeyP", true, false, "source.quickOpen"],
     ["KeyO", true, true, "projects.open"],
     ["KeyP", true, true, "palette"],
@@ -212,19 +215,19 @@ test("creating an agent from the note waits for start, then passes only its fini
   const wire = mount("note", "/popout/note/a.md");
   wire.handlers["projects.trust_preview"] = () => trustPreview("a", { requiresApproval: false });
   wire.handlers["projects.prompts"] = () => ({ items: [] });
-  wire.handlers["agents.create"] = () => task("created", "preparing");
+  wire.handlers["agents.start"] = () => task("created", "preparing");
   const input = await screen.findByRole("textbox", { name: "노트 편집기" });
   await waitFor(() => expect(input).toHaveTextContent("alpha"));
   fireEvent.click(screen.getByRole("button", { name: "에이전트 작업 만들기" }));
   expect(await screen.findByLabelText("지시문")).toHaveValue("alpha");
   fireEvent.change(screen.getByLabelText("제목"), { target: { value: "New task" } });
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
   expect(native.emitTo).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "시작" }));
   await waitFor(() =>
     expect(native.emitTo).toHaveBeenCalledExactlyOnceWith("main", "devbox://open-main", { agent: "created" }),
   );
-  expect(wire.requests("agents.create")).toHaveLength(1);
+  expect(wire.requests("agents.start")).toHaveLength(1);
   expect(window.location.pathname).toBe("/popout/note/a.md");
   expect(input).toBeInTheDocument();
 });

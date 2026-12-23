@@ -72,9 +72,7 @@ async function mount({ path = "/agents", collapsed = false }: { path?: string; c
   await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
   const body = await screen.findByRole("region", { name: "본문" });
   const actions = () =>
-    ["프로젝트 추가", "새 에이전트 작업", "첫 입력 대기 작업 열기"].filter((name) =>
-      within(body).queryByRole("button", { name }),
-    );
+    ["새 에이전트 작업", "첫 입력 대기 작업 열기"].filter((name) => within(body).queryByRole("button", { name }));
   // Nothing is decided before the lists arrive: no flash of an action that does not apply.
   expect(actions()).toEqual([]);
   return { wire, router, body, actions };
@@ -102,7 +100,7 @@ async function setup({
 
 const now = Date.now();
 test.each([
-  { name: "no project", items: [], tasks: [], action: "프로젝트 추가", opens: "프로젝트 추가" },
+  { name: "no project", items: [], tasks: [], action: "새 에이전트 작업", opens: "새 에이전트 작업" },
   {
     name: "a project and no task",
     items: projects.slice(0, 1),
@@ -127,7 +125,7 @@ test.each([
     await waitFor(() => expect(actions()).toEqual([action]));
     await userEvent.click(within(body).getByRole("button", { name: action }));
     expect(await screen.findByRole("dialog", { name: opens })).toBeInTheDocument();
-    expect(wire.requests("agents.create")).toHaveLength(0);
+    expect(wire.requests("agents.start")).toHaveLength(0);
   },
 );
 
@@ -142,7 +140,7 @@ test("agent_empty_body_keeps_next_action_available_without_list: a waiting task 
   await userEvent.click(within(body).getByRole("button", { name: "첫 입력 대기 작업 열기" }));
   await waitFor(() => expect(router.state.location.search).toMatchObject({ id: "w1", view: "list" }));
   expect(await screen.findByRole("article", { name: "에이전트 작업 상세" })).toHaveTextContent("작업 w1");
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
 });
 
 test("an idle-only attention group offers an action when the list is collapsed", async () => {
@@ -155,33 +153,26 @@ test("an idle-only attention group offers an action when the list is collapsed",
   await waitFor(() => expect(router.state.location.search).toMatchObject({ id: "i" }));
 });
 
-// Moved from AgentList.test.tsx: [프로젝트 추가] is the body's action now, not the list's.
-test("shows_add_project_when_no_project_is_registered", async () => {
-  const { body } = await setup({ items: [], tasks: [] });
-  expect(await within(body).findByText("등록된 프로젝트가 없습니다")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "프로젝트 추가" })).toBe(
-    within(body).getByRole("button", { name: "프로젝트 추가" }),
-  );
-});
-test("hides_add_project_when_projects_exist", async () => {
-  const { body } = await setup({ items: projects, tasks: [] });
-  expect(await screen.findByText("에이전트 작업이 없습니다")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "프로젝트 추가" })).not.toBeInTheDocument();
+test.each([
+  ["no project is registered", []],
+  ["projects exist", projects],
+])("the empty body offers a new task whether or not %s", async (_, items) => {
+  const { body } = await setup({ items, tasks: [] });
+  expect(await within(body).findByText("열린 에이전트 작업이 없습니다")).toBeInTheDocument();
+  expect(
+    within(body).getByText("폴더나 프로젝트를 정해 에이전트 도구를 시작합니다. Ctrl+Shift+N으로도 엽니다."),
+  ).toBeInTheDocument();
   expect(within(body).getByRole("button", { name: "새 에이전트 작업" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "프로젝트 추가" })).not.toBeInTheDocument();
 });
 
-test("tasks that arrive before the project list decide nothing until it arrives", async () => {
+test("a new task is offered before the project list arrives", async () => {
   const { wire, actions } = await mount({});
   await act(async () => {
     wire.reply("agents.list", { rev: "1", items: [] });
     wire.reply("agents.profiles", { items: profiles });
   });
-  // The task list has arrived (the list says so), but the first step depends on the project count:
-  // no [새 에이전트 작업] flashes up for someone who has no project yet.
-  expect(await screen.findByText("에이전트 작업이 없습니다")).toBeInTheDocument();
-  expect(actions()).toEqual([]);
-  await act(async () => wire.reply("projects.list", { rev: "1", items: [] }));
-  await waitFor(() => expect(actions()).toEqual(["프로젝트 추가"]));
+  await waitFor(() => expect(actions()).toEqual(["새 에이전트 작업"]));
 });
 
 const FAILED = messageFor("internal").title;
@@ -204,7 +195,7 @@ test("a failed project list neither blanks the pick nor goes unexplained", async
 });
 
 test.each(["/agents", "/agents?view=grid"])(
-  "with no open task, a failed project list shows its error instead of a guessed first step: %s",
+  "with no open task, a failed project list shows its error beside the new task action: %s",
   async (path) => {
     const { wire, body, actions } = await mount({ path });
     await act(async () => {
@@ -213,12 +204,12 @@ test.each(["/agents", "/agents?view=grid"])(
     });
     const alert = await within(body).findByRole("alert");
     expect(alert).toHaveTextContent(FAILED);
-    expect(actions()).toEqual([]);
+    expect(actions()).toEqual(["새 에이전트 작업"]);
     await userEvent.click(within(alert).getByRole("button", { name: "다시 확인" }));
     await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(2));
     await act(async () => wire.reply("projects.list", { rev: "1", items: [] }));
-    await waitFor(() => expect(actions()).toEqual(["프로젝트 추가"]));
-    expect(within(body).queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(within(body).queryByRole("alert")).toBeNull());
+    expect(actions()).toEqual(["새 에이전트 작업"]);
   },
 );
 

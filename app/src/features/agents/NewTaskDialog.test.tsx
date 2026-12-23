@@ -5,10 +5,12 @@ import { useCurrentProject } from "../projects/store";
 import { ProjectWire, projects } from "../projects/test-wire";
 import { trustPreview } from "../projects/trust-fixtures";
 import { NewTaskDialog } from "./NewTaskDialog";
+import { useStartDraft } from "./start/startDraft";
 import { profiles, task } from "./test-fixtures";
 
 beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  useStartDraft.getState().clear();
   localStorage.clear();
 });
 
@@ -56,25 +58,23 @@ test("snapshots chosen profile, project, template, branch and worktree; guards I
   await screen.findByRole("listbox");
   await userEvent.keyboard("{End}{Enter}");
   await userEvent.type(screen.getByLabelText("기준 브랜치"), "develop");
-  await userEvent.click(screen.getByLabelText("작업 폴더 만들기"));
   await userEvent.click(screen.getByRole("button", { name: "템플릿: bugfix" }));
   expect(screen.getByLabelText("지시문")).toHaveValue("버그: Fix login\ndevelop devbox {{other}}");
   fireEvent.keyDown(screen.getByLabelText("지시문"), { key: "Enter", ctrlKey: true, isComposing: true });
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
   fireEvent.keyDown(screen.getByLabelText("지시문"), { key: "Enter", ctrlKey: true });
   fireEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect(wire.request("agents.create").params).toEqual({
-    projectId: "a",
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toEqual({
+    requestId: expect.any(String),
+    target: { kind: "worktree", projectId: "a", baseBranch: "develop", branch: null },
     title: "Fix login",
     profile: "codex",
-    baseBranch: "develop",
-    worktree: false,
     prompt: "버그: Fix login\ndevelop devbox {{other}}",
   });
   await userEvent.keyboard("{Escape}");
   expect(changed).not.toHaveBeenCalled();
-  await act(async () => wire.reply("agents.create", task("new", "preparing")));
+  await act(async () => wire.reply("agents.start", task("new", "preparing")));
   await waitFor(() => expect(created).toHaveBeenCalledWith("new"));
   expect(changed).toHaveBeenCalledWith(false);
   expect(localStorage.getItem(profileKey("a"))).toBe("codex");
@@ -86,38 +86,21 @@ test("requires a registered project and never sends null project", async () => {
   expect(screen.getByRole("button", { name: "시작" })).toBeDisabled();
   expect(screen.getByText("에이전트 작업을 만들 프로젝트를 등록해 주세요.")).toBeInTheDocument();
   expect(wire.requests("projects.prompts")).toHaveLength(0);
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
 });
 
-test("invalid saved profile falls back and a known failure starts a fresh request identity", async () => {
+test("invalid saved profile falls back and a known failure keeps the request number", async () => {
   const { wire } = await dialog(projects, "removed");
   await userEvent.type(screen.getByLabelText("제목"), "Retry");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  const first = wire.request("agents.create");
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  const first = wire.request("agents.start");
   expect((first.params as Record<string, unknown>).profile).toBe("claude");
   await act(async () => wire.deliver({ type: "response", id: first.id, error: { code: "agents.title_invalid" } }));
   expect(await screen.findByRole("alert")).toHaveTextContent("제목");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(2));
-  expect(wire.request("agents.create", 1).clientRequestId).not.toBe(first.clientRequestId);
-});
-
-test("lost create response retains request identity after reconnect", async () => {
-  const { wire, created } = await dialog();
-  await userEvent.type(screen.getByLabelText("제목"), "Ambiguous");
-  await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  const first = wire.request("agents.create");
-  await act(async () => wire.close());
-  expect(await screen.findByRole("alert")).toHaveTextContent("실행 결과");
-  await act(async () => wire.connect());
-  await waitFor(() => expect(wire.client.state).toBe("ready"));
-  await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(2));
-  expect(wire.request("agents.create", 1).clientRequestId).toBe(first.clientRequestId);
-  await act(async () => wire.reply("agents.create", task("new", "preparing")));
-  expect(created).toHaveBeenCalledWith("new");
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(2));
+  expect(wire.request("agents.start", 1).params).toEqual(first.params);
 });
 
 test("Ctrl+Enter while choosing a tool selects it without launching the previous profile", async () => {
@@ -127,11 +110,11 @@ test("Ctrl+Enter while choosing a tool selects it without launching the previous
   await userEvent.keyboard("{Enter}");
   await screen.findByRole("listbox");
   await userEvent.keyboard("{End}{Control>}{Enter}{/Control}");
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
   expect(screen.getByRole("combobox", { name: "도구" })).toHaveTextContent("Codex");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect((wire.request("agents.create").params as Record<string, unknown>).profile).toBe("codex");
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect((wire.request("agents.start").params as Record<string, unknown>).profile).toBe("codex");
 });
 
 test("a removed project is revalidated on refreshed lists and blocks stale creation", async () => {
@@ -143,7 +126,7 @@ test("a removed project is revalidated on refreshed lists and blocks stale creat
   await act(async () => wire.reply("projects.list", { rev: "2", items: [projects[1]] }));
   expect(await screen.findByText("에이전트 작업을 만들 프로젝트를 선택해 주세요.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "시작" })).toBeDisabled();
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
 });
 
 test("trust cancellation executes nothing and preview includes all commands and paths", async () => {
@@ -179,10 +162,10 @@ test("trust cancellation executes nothing and preview includes all commands and 
     "/fixture/devbox-agents/new",
   ])
     expect(screen.getByText(text)).toBeInTheDocument();
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
   await userEvent.click(screen.getByRole("button", { name: "승인 취소" }));
   expect(wire.requests("projects.trust_approve")).toHaveLength(0);
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
 });
 
 test("stale approval shows changed preview and requires another explicit approval", async () => {
@@ -222,13 +205,13 @@ test("stale approval shows changed preview and requires another explicit approva
   expect(await screen.findByText("changed setup")).toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent("바뀌었습니다");
   expect(wire.requests("projects.trust_approve")).toHaveLength(1);
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
   await userEvent.click(screen.getByRole("button", { name: "명령 실행 승인" }));
   await waitFor(() => expect(wire.requests("projects.trust_approve")).toHaveLength(2));
   expect(wire.request("projects.trust_approve", -1).params).toMatchObject({ expectedDigest: "digest-second" });
   await act(async () => wire.reply("projects.trust_approve", { rev: "2" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect(wire.request("agents.create").params).toMatchObject({ title: "Frozen title" });
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({ title: "Frozen title" });
 });
 
 test("cancel during approval and a late acknowledgement never creates a task", async () => {
@@ -241,7 +224,7 @@ test("cancel during approval and a late acknowledgement never creates a task", a
   await waitFor(() => expect(wire.requests("projects.trust_approve")).toHaveLength(1));
   await userEvent.click(screen.getByRole("button", { name: "승인 취소" }));
   await act(async () => wire.reply("projects.trust_approve", { rev: "2" }));
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
   expect(screen.queryByRole("dialog", { name: "프로젝트 명령 실행 승인" })).toBeNull();
 });
 
@@ -252,7 +235,7 @@ test("unmount cancels a pending preview before its late approval-free reply", as
   await waitFor(() => expect(wire.requests("projects.trust_preview")).toHaveLength(1));
   view.unmount();
   await act(async () => wire.reply("projects.trust_preview", trustPreview("a", { requiresApproval: false })));
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
 });
 
 test("removing the target while preview is pending cancels the frozen creation", async () => {
@@ -265,7 +248,7 @@ test("removing the target while preview is pending cancels the frozen creation",
   await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(2));
   await act(async () => wire.reply("projects.list", { rev: "2", items: [projects[1]] }));
   await act(async () => wire.reply("projects.trust_preview", trustPreview("a", { requiresApproval: false })));
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
   expect(screen.queryByRole("dialog", { name: "프로젝트 명령 실행 승인" })).toBeNull();
 });
 
@@ -276,8 +259,7 @@ test("a note draft fills the prompt without sending or bypassing the normal form
     const { wire } = await dialog();
     expect(screen.getByLabelText("지시문")).toHaveValue("selected note text");
     expect(screen.getByText("노트 내용이 길어 처음 64 KiB만 지시문에 넣었습니다.")).toBeVisible();
-    expect(wire.requests("agents.create")).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "시작" })).toBeDisabled();
+    expect(wire.requests("agents.start")).toHaveLength(0);
   } finally {
     useAgentsUi.getState().setCreating(false);
   }
@@ -303,9 +285,9 @@ test("remembers_the_last_tool_per_project", async () => {
   expect(tool()).toHaveTextContent("Claude Code");
   await userEvent.type(screen.getByLabelText("제목"), "Other project");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect(wire.request("agents.create").params).toMatchObject({ projectId: "b", profile: "claude" });
-  await act(async () => wire.reply("agents.create", task("new", "preparing")));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({ target: { projectId: "b" }, profile: "claude" });
+  await act(async () => wire.reply("agents.start", task("new", "preparing")));
   // The tool is remembered for the project it started in and updates the global fallback for future new projects.
   await waitFor(() => expect(localStorage.getItem(profileKey("b"))).toBe("claude"));
   expect(localStorage.getItem(profileKey("a"))).toBe("codex");
@@ -321,9 +303,9 @@ test("a project without a memory of its own starts from the global fallback and 
   expect(tool()).toHaveTextContent("Claude Code");
   await userEvent.type(screen.getByLabelText("제목"), "Old key");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect(wire.request("agents.create").params).toMatchObject({ projectId: "a", profile: "claude" });
-  await act(async () => wire.reply("agents.create", task("new", "preparing")));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({ target: { projectId: "a" }, profile: "claude" });
+  await act(async () => wire.reply("agents.start", task("new", "preparing")));
   await waitFor(() => expect(localStorage.getItem(profileKey("a"))).toBe("claude"));
   expect(localStorage.getItem("devbox.lastProfile")).toBe("claude");
 });
@@ -349,6 +331,7 @@ test("a tool picked in the dialog wins over the remembered one when the project 
 test("the branch name starts from the title, shows the fixed agent/ prefix and is not sent while unedited", async () => {
   const { wire } = await dialog();
   expect(branchField()).toHaveValue("");
+  await userEvent.click(screen.getByText("자세히"));
   await userEvent.type(screen.getByLabelText("제목"), "Fix Login  bug!");
   expect(screen.getByText("agent/")).toBeVisible();
   expect(branchField()).toHaveValue("fix-login-bug");
@@ -359,9 +342,9 @@ test("the branch name starts from the title, shows the fixed agent/ prefix and i
   await userEvent.click(screen.getByRole("button", { name: "템플릿: bugfix" }));
   expect(screen.getByLabelText("지시문")).toHaveValue("버그: Fix Login  bug!\nagent/fix-login-bug devbox {{other}}");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
   // It is only the title's own name, so the daemon still makes it and numbers it when it is taken.
-  expect(wire.request("agents.create").params).not.toHaveProperty("branch");
+  expect(wire.request("agents.start").params).toMatchObject({ target: { branch: null } });
 });
 
 test("a typed name stops following the title and is sent as typed", async () => {
@@ -376,20 +359,20 @@ test("a typed name stops following the title and is sent as typed", async () => 
   await userEvent.click(screen.getByRole("button", { name: "템플릿: bugfix" }));
   expect(screen.getByLabelText("지시문")).toHaveValue("버그: Fix more words\nagent/my-fix devbox {{other}}");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect(wire.request("agents.create").params).toMatchObject({ title: "Fix more words", branch: "my-fix" });
-  await act(async () => wire.reply("agents.create", task("new", "preparing")));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({ title: "Fix more words", target: { branch: "my-fix" } });
+  await act(async () => wire.reply("agents.start", task("new", "preparing")));
 });
 
-test("the app omits branch when the field is empty, and the empty field shows the name that will be used", async () => {
+test("the app sends no branch when the field is empty, and the empty field shows the name that will be used", async () => {
   const { wire } = await dialog();
   await userEvent.type(screen.getByLabelText("제목"), "Fix Login bug");
   await userEvent.clear(branchField());
   expect(branchField()).toHaveValue("");
   expect(branchField()).toHaveAttribute("placeholder", "fix-login-bug");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect(wire.request("agents.create").params).not.toHaveProperty("branch");
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({ target: { branch: null } });
 });
 
 test("a title without a name to follow leaves an empty field with no placeholder to promise one", async () => {
@@ -407,8 +390,8 @@ test("an uppercase letter typed in the branch name becomes lowercase instead of 
   expect(branchField()).toBeValid();
   expect(screen.getByRole("button", { name: "시작" })).toBeEnabled();
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect(wire.request("agents.create").params).toMatchObject({ branch: "fix-login" });
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({ target: { branch: "fix-login" } });
 });
 
 test("only ASCII capitals are lowercased, and the caret stays where the letter was typed", async () => {
@@ -437,15 +420,13 @@ test("korean_title_requires_a_branch_name", async () => {
   expect(screen.queryByText(/영문이나 숫자가 없어/)).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "시작" })).toBeEnabled();
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect(wire.request("agents.create").params).toEqual({
-    projectId: "a",
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toEqual({
+    requestId: expect.any(String),
+    target: { kind: "worktree", projectId: "a", baseBranch: null, branch: "fix-login" },
     title: "로그인 수정",
     profile: "claude",
-    baseBranch: null,
-    worktree: true,
     prompt: "",
-    branch: "fix-login",
   });
 });
 
@@ -464,7 +445,7 @@ test.each([
   expect(branchField()).toBeInvalid();
   expect(screen.getByRole("button", { name: "시작" })).toBeDisabled();
   fireEvent.keyDown(branchField(), { key: "Enter", ctrlKey: true });
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
   await userEvent.clear(branchField());
   expect(screen.getByRole("button", { name: "시작" })).toBeEnabled();
 });
@@ -474,10 +455,10 @@ test("a taken name is explained with the fixed code message and the typed name s
   await userEvent.type(screen.getByLabelText("제목"), "Fix");
   await userEvent.type(branchField(), "-taken");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  const first = wire.request("agents.create");
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  const first = wire.request("agents.start");
   // An edited name is asked for exactly, so a taken one is refused instead of numbered.
-  expect(first.params).toMatchObject({ branch: "fix-taken" });
+  expect(first.params).toMatchObject({ target: { branch: "fix-taken" } });
   await act(async () =>
     wire.deliver({
       type: "response",
@@ -491,9 +472,9 @@ test("a taken name is explained with the fixed code message and the typed name s
   expect(branchField()).toHaveValue("fix-taken");
   await userEvent.type(branchField(), "-2");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(2));
-  expect(wire.request("agents.create", 1).params).toMatchObject({ branch: "fix-taken-2" });
-  expect(wire.request("agents.create", 1).clientRequestId).not.toBe(first.clientRequestId);
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(2));
+  expect(wire.request("agents.start", 1).params).toMatchObject({ target: { branch: "fix-taken-2" } });
+  expect(wire.request("agents.start", 1).clientRequestId).not.toBe(first.clientRequestId);
 });
 
 test("without a work folder there is no branch to name, so the field is hidden and nothing is sent", async () => {
@@ -501,12 +482,12 @@ test("without a work folder there is no branch to name, so the field is hidden a
   await userEvent.type(screen.getByLabelText("제목"), "Fix");
   await userEvent.clear(branchField());
   await userEvent.type(branchField(), "my-fix");
-  await userEvent.click(screen.getByLabelText("작업 폴더 만들기"));
+  await userEvent.click(screen.getByRole("radio", { name: "프로젝트" }));
   expect(screen.queryByLabelText("브랜치 이름")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  expect(wire.request("agents.create").params).toMatchObject({ worktree: false });
-  expect(wire.request("agents.create").params).not.toHaveProperty("branch");
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({ target: { kind: "project", projectId: "a" } });
+  expect((wire.request("agents.start").params as { target: object }).target).not.toHaveProperty("branch");
 });
 
 test("shows_add_project_when_no_project_is_registered", async () => {
@@ -557,7 +538,7 @@ test("add_project_dialog_inside_new_task_does_not_submit_the_task", async () => 
   // The new-task form would claim (preventDefault) a Ctrl+Enter that bubbles out of the add dialog.
   expect(fireEvent.keyDown(path, { key: "Enter", ctrlKey: true })).toBe(true);
   await waitFor(() => expect(wire.requests("projects.add")).toHaveLength(1));
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
   expect(created).not.toHaveBeenCalled();
   await act(async () => wire.fail("projects.add"));
   await userEvent.keyboard("{Escape}");
@@ -569,6 +550,7 @@ test("add_project_dialog_inside_new_task_does_not_submit_the_task", async () => 
 const TEMPLATE_HELP = /템플릿의 예상 브랜치는 이름이 겹칠 때 바뀔 수 있습니다/;
 test("new_task_form_shows_field_labels_and_only_relevant_template_help", async () => {
   const { view } = await dialog();
+  await userEvent.click(screen.getByText("자세히"));
   for (const [name, role] of [
     ["제목", "textbox"],
     ["프로젝트", "combobox"],
@@ -576,10 +558,10 @@ test("new_task_form_shows_field_labels_and_only_relevant_template_help", async (
     ["기준 브랜치", "textbox"],
     ["지시문", "textbox"],
   ] as const) {
-    const label = screen.getByText(name, { selector: "label" });
-    expect(label).toBeVisible();
-    expect((label as HTMLLabelElement).control).toBe(screen.getByRole(role, { name }));
-    expect(screen.getByLabelText(name)).toBeInTheDocument();
+    const control = screen.getByRole(role, { name });
+    // "프로젝트" also names a place; the field's own label is the one that points at the control.
+    const labels = screen.getAllByText(name, { selector: "label" }) as HTMLLabelElement[];
+    expect(labels.find((label) => label.control === control)).toBeVisible();
   }
   expect(await screen.findByText(TEMPLATE_HELP)).toBeInTheDocument();
   expect(screen.getByLabelText("지시문")).toHaveAccessibleDescription("Ctrl+Enter로 시작");

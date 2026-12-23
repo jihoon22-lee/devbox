@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useStartDraft } from "../features/agents/start/startDraft";
 import { profiles, task } from "../features/agents/test-fixtures";
 import { useAgentsUi } from "../features/agents/ui";
 import { useCurrentProject } from "../features/projects/store";
@@ -14,6 +15,7 @@ vi.mock("../features/terminal/TerminalView", () => ({ TerminalView: () => <div /
 
 async function setup(path: string) {
   useAgentsUi.getState().setCreating(false);
+  useStartDraft.getState().clear();
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
   Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
   useLayout.setState({ listCollapsed: false, bottomOpen: false });
@@ -107,18 +109,12 @@ test("confirmed new selection survives stale list and a failed refresh", async (
   const { wire } = await setup("/notes?gateway=ws%3A%2F%2Ffixture&renderer=dom");
   act(() => useCommands.getState().items.get("agents.new")!.run());
   expect(await screen.findByRole("dialog", { name: "새 에이전트 작업" })).toBeInTheDocument();
-  // No current project is required globally; creation requires an explicit valid choice.
-  act(() => screen.getByRole("combobox", { name: "프로젝트" }).focus());
-  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
-  await userEvent.keyboard("{Enter}");
-  await screen.findByRole("listbox");
-  await userEvent.keyboard("{Home}{Enter}");
-  await waitFor(() => expect(wire.requests("projects.prompts")).toHaveLength(1));
-  await act(async () => wire.reply("projects.prompts", { items: [] }));
+  // No current project is required: a new folder of the task's own starts right away.
+  expect(screen.getByRole("radio", { name: "독립 폴더" })).toBeChecked();
   await userEvent.type(screen.getByLabelText("제목"), "New task");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
-  await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-  await act(async () => wire.reply("agents.create", { ...task("new", "preparing"), title: "New task" }));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  await act(async () => wire.reply("agents.start", { ...task("new", "preparing"), title: "New task" }));
   await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(2));
   await act(async () => wire.fail("agents.list"));
   await waitFor(() => expect(window.location.search).toContain("id=new"));
@@ -151,20 +147,18 @@ test("duplicates_closed_task_from_its_project_only_after_explicit_start", async 
     // Everything else keeps the form's usual defaults.
     expect(within(dialog).getByLabelText("제목")).toHaveValue("");
     expect(within(dialog).getByLabelText("기준 브랜치")).toHaveValue("");
-    expect(within(dialog).getByLabelText("작업 폴더 만들기")).toBeChecked();
+    expect(within(dialog).getByRole("radio", { name: "작업 폴더" })).toBeChecked();
     await waitFor(() => expect(wire.requests("projects.prompts")).toHaveLength(1));
     expect(wire.request("projects.prompts").params).toEqual({ id: "b" });
     await act(async () => wire.reply("projects.prompts", { items: [] }));
     await userEvent.type(within(dialog).getByLabelText("제목"), "Again");
     // Opening and filling the form starts nothing.
-    expect(wire.requests("agents.create")).toHaveLength(0);
+    expect(wire.requests("agents.start")).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole("button", { name: "시작" }));
-    await waitFor(() => expect(wire.requests("agents.create")).toHaveLength(1));
-    expect(wire.request("agents.create").params).toMatchObject({
-      projectId: "b",
+    await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+    expect(wire.request("agents.start").params).toMatchObject({
+      target: { kind: "worktree", projectId: "b", baseBranch: null },
       title: "Again",
-      baseBranch: null,
-      worktree: true,
       prompt: "원래 지시",
     });
   } finally {
@@ -177,7 +171,7 @@ test("new command from palette keeps the created dialog input focused", async ()
   fireEvent.keyDown(window, { code: "KeyP", ctrlKey: true, shiftKey: true });
   await userEvent.type(await screen.findByRole("combobox", { name: "명령 검색" }), "새 에이전트");
   await userEvent.keyboard("{Enter}");
-  expect(await screen.findByLabelText("제목")).toHaveFocus();
+  expect(await screen.findByLabelText("지시문")).toHaveFocus();
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
 });
 

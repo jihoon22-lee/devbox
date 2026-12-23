@@ -10,7 +10,7 @@ import { useAgentsUi } from "../ui";
 import { AgentHeader } from "./AgentHeader";
 
 test.each(["running", "idle", "closed"] as const)(
-  "[같은 지시로 새 작업] on a %s task opens the new task form with only its first prompt and project",
+  "[같은 지시로 새 작업] on a %s task opens the new task form with only its first prompt, place and project",
   async (state) => {
     useAgentsUi.getState().setCreating(false);
     const wire = new ProjectWire();
@@ -31,9 +31,12 @@ test.each(["running", "idle", "closed"] as const)(
     );
     try {
       await userEvent.click(screen.getByRole("button", { name: "같은 지시로 새 작업" }));
-      // Title, base branch and work folder keep the form's own defaults; nothing is started from here.
-      expect(useAgentsUi.getState()).toMatchObject({ creating: true, draft: { prompt: "원래 지시", projectId: "b" } });
-      expect(Object.keys(useAgentsUi.getState().draft ?? {}).sort()).toEqual(["projectId", "prompt"]);
+      // Title and base branch keep the form's own defaults; nothing is started from here.
+      expect(useAgentsUi.getState()).toMatchObject({
+        creating: true,
+        draft: { prompt: "원래 지시", kind: "worktree", projectId: "b" },
+      });
+      expect(Object.keys(useAgentsUi.getState().draft ?? {}).sort()).toEqual(["kind", "projectId", "prompt"]);
       expect(
         wire.sent.filter(
           (message) =>
@@ -46,6 +49,26 @@ test.each(["running", "idle", "closed"] as const)(
     }
   },
 );
+
+test.each([
+  ["directory", { path: "/srv/app" }],
+  ["managed", {}],
+] as const)("[같은 지시로 새 작업] on a %s task keeps its kind of place", async (location, place) => {
+  useAgentsUi.getState().setCreating(false);
+  render(
+    <RpcProvider client={new ProjectWire().client}>
+      <AgentHeader
+        task={{ ...task("a"), location, projectId: null, workdir: "/srv/app", prompt: "p" }}
+        place="~"
+        toolName="Codex"
+        now={1}
+      />
+    </RpcProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "같은 지시로 새 작업" }));
+  expect(useAgentsUi.getState().draft).toEqual({ prompt: "p", kind: location, projectId: null, ...place });
+  useAgentsUi.getState().setCreating(false);
+});
 
 test("header shows raw overlapping token counters, fixed closed age and cleanup diagnostics", async () => {
   const wire = new ProjectWire();

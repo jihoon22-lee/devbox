@@ -19,6 +19,7 @@ test("new task → approval in terminal → idle → instruct → diff → squas
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "프로젝트", exact: true })).toBeHidden();
   await page.keyboard.press("Control+Shift+N");
+  await page.getByRole("dialog", { name: "새 에이전트 작업" }).getByText("자세히", { exact: true }).click();
   await page.getByLabel("제목", { exact: true }).fill("Fix login");
   await page.getByRole("combobox", { name: "도구", exact: true }).click();
   await page.getByRole("option", { name: "Fake", exact: true }).click();

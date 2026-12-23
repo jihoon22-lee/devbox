@@ -104,6 +104,8 @@ test("poppers-open-at-their-trigger-and-selects-keep-one-line-at-each-ui-scale",
       // The list, with its [새 작업], is collapsed at this width.
       await page.keyboard.press("Control+Shift+N");
       const dialog = page.getByRole("dialog", { name: "새 에이전트 작업", exact: true });
+      // Opened from a task's detail, the form starts in that folder.
+      await dialog.getByRole("radio", { name: "작업 폴더", exact: true }).check();
       // A long chosen name stays on the trigger's one line, cut with an ellipsis, whole in the title.
       const project = dialog.getByRole("combobox", { name: "프로젝트", exact: true });
       await expect(project).toHaveAttribute("title", LONG);

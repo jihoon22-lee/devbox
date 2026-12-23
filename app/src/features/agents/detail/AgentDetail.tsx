@@ -51,7 +51,10 @@ export function AgentDetail({
   // Asked for by the buttons that point to the terminal; a tab picked by hand carries no request.
   const [terminalFocus, setTerminalFocus] = useState<number>();
   usePopoutTitle(task ? `${task.title} · ${stateLabel(task.state, task.firstInstruction)}` : "에이전트 작업", popout);
-  useStartSource("page", task ? { kind: "folder", path: task.workdir } : undefined);
+  // Merging or discarding removes a work folder, so a closed one is no place to start from. A tidied
+  // task keeps its files.
+  const folderGone = task?.location === "worktree" && task.state === "closed" && task.closedHow !== "archived";
+  useStartSource("page", task && !folderGone ? { kind: "folder", path: task.workdir } : undefined);
   const sessionAlive =
     !!task?.terminalId && sessions.items.some((session) => session.id === task.terminalId && session.alive);
   if (!task) return detail.error ? <QueryError query={detail} /> : <EmptyState title="에이전트 작업을 불러오는 중…" />;

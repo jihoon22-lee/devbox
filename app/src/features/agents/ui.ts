@@ -1,24 +1,21 @@
 import { create } from "zustand";
+import { activeSource, type StartSource } from "../../shell/startSource";
 import { type AgentFilter, DEFAULT_AGENT_FILTER } from "./model";
+import type { StartDraft } from "./start/startDraft";
 
 const MAX_DETAIL_TABS = 100;
 
 /** What the new task form starts from. Missing fields keep the form's usual defaults; nothing starts until [시작]. */
-export interface AgentDraft {
-  prompt: string;
-  truncated?: boolean;
-  title?: string;
-  /** A missing draft project needs an explicit replacement before the task can start. */
-  projectId?: string;
-  baseBranch?: string;
-  worktree?: boolean;
-}
+export type AgentDraft = { prompt: string } & Partial<Omit<StartDraft, "requestId" | "prompt">>;
 export const useAgentsUi = create<{
   creating: boolean;
   draft?: AgentDraft;
+  /** The pane that was active when the form was asked for. */
+  source?: StartSource | null;
   filter: AgentFilter;
   detailTabs: Record<string, string>;
-  setCreating(creating: boolean, draft?: AgentDraft): void;
+  /** Without `source` the pane active now; `null`: no active folder. */
+  setCreating(creating: boolean, draft?: AgentDraft, source?: StartSource | null): void;
   setFilter(patch: Partial<AgentFilter>): void;
   resetFilter(): void;
   setDetailTab(id: string, tab: string): void;
@@ -26,7 +23,12 @@ export const useAgentsUi = create<{
   creating: false,
   filter: DEFAULT_AGENT_FILTER,
   detailTabs: {},
-  setCreating: (creating, draft) => set({ creating, draft: creating ? draft : undefined }),
+  setCreating: (creating, draft, source) =>
+    set({
+      creating,
+      draft: creating ? draft : undefined,
+      source: !creating ? undefined : source === undefined ? (activeSource() ?? null) : source,
+    }),
   setFilter: (patch) => set((state) => ({ filter: { ...state.filter, ...patch } })),
   resetFilter: () => set({ filter: DEFAULT_AGENT_FILTER }),
   setDetailTab: (id, tab) =>

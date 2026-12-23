@@ -1,19 +1,25 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { RpcError } from "../../rpc/client";
 import { messageFor } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button, Dialog, Select, TextArea } from "../../ui";
-import { AddProjectAction, useNoRegisteredProjects } from "../projects/AddProjectAction";
 import { isRegisteredProject, ProjectDataBoundary, useProjectData } from "../projects/ProjectData";
-import { useCurrentProject } from "../projects/store";
 import { useProjectTrust } from "../projects/useProjectTrust";
 import { agentTaskKeys } from "./AgentData";
 import s from "./Agents.module.css";
-import { BranchNameField, useBranchName } from "./BranchName";
+import { useBranchName } from "./BranchName";
 import { rememberedProfile, rememberProfile } from "./lastProfile";
+import { LocationField } from "./start/LocationField";
+import { MoreFields, titleProblem } from "./start/MoreFields";
+import { useStartDraft } from "./start/startDraft";
+import { inProject, startTarget } from "./start/startPlace";
+import { type Opening, useStartForm } from "./start/useStartForm";
 import { TemplateButtons } from "./TemplateButtons";
 import { useAgentsUi } from "./ui";
+
+const LOST = "시작했는지 확인하지 못했습니다. 연결된 뒤 [시작]을 다시 누르면, 이미 시작한 작업은 그대로 엽니다.";
 
 interface Props {
   open: boolean;
@@ -23,38 +29,69 @@ interface Props {
 export function NewTaskDialog(props: Props) {
   return props.open ? (
     <ProjectDataBoundary>
-      <NewTaskForm {...props} />
+      <NewTaskOpening {...props} />
     </ProjectDataBoundary>
   ) : null;
 }
-function NewTaskForm({ open, onOpenChange, onCreated }: Props) {
+
+/** Decides what the form starts from: a written draft is not replaced without asking. */
+function NewTaskOpening(props: Props) {
+  // Read once: from here on the form is the user's.
+  const [asked] = useState(() => {
+    const { draft, source } = useAgentsUi.getState();
+    return { filled: draft, source: source ?? null, stored: useStartDraft.getState().draft };
+  });
+  const conflicts = !!asked.filled && !!asked.stored?.prompt.trim();
+  const [choice, setChoice] = useState<"keep" | "replace">();
+  if (conflicts && !choice)
+    return (
+      <Dialog
+        open={props.open}
+        onOpenChange={props.onOpenChange}
+        title="쓰던 초안을 바꿀까요?"
+        footer={
+          <>
+            <Button onClick={() => setChoice("keep")}>초안 열기</Button>
+            <Button variant="danger" onClick={() => setChoice("replace")}>
+              바꾸기
+            </Button>
+          </>
+        }
+      />
+    );
+  // A filled opener wins over a draft with no instruction, and over a written one only by [바꾸기].
+  const stored = !asked.filled || choice === "keep" ? asked.stored : undefined;
+  return <NewTaskForm {...props} opening={{ ...asked, stored }} replacing={choice === "replace"} />;
+}
+
+function NewTaskForm({
+  open,
+  onOpenChange,
+  onCreated,
+  opening,
+  replacing,
+}: Props & { opening: Opening; replacing: boolean }) {
   const uid = useId();
   const session = useRpcSession();
   const projects = useProjectData();
-  const noProjects = useNoRegisteredProjects();
   const profiles = useRpcQuery("agents.profiles", {});
-  const current = useCurrentProject((state) => state.id);
-  // Read once: from here on the form is the user's.
-  const [draft] = useState(() => useAgentsUi.getState().draft);
-  const [projectId, setProjectId] = useState(draft?.projectId ?? current ?? "");
-  // The tool picked in this dialog; until then the project's last tool is the default.
-  const [picked, setPicked] = useState<string | null>(null);
-  const [title, setTitle] = useState(draft?.title ?? ""),
-    [baseBranch, setBaseBranch] = useState(draft?.baseBranch ?? "");
-  const [worktree, setWorktree] = useState(draft?.worktree ?? true),
-    [prompt, setPrompt] = useState(draft?.prompt ?? "");
-  const project = projects.data?.items.find((p) => p.id === projectId);
+  const { draft, problem, update, reset } = useStartForm(opening, replacing);
+  const { kind, prompt, title } = draft;
+  const rules = inProject(kind);
+  const project = projects.data?.items.find((p) => p.id === draft.projectId);
   const options = profiles.data?.items ?? [];
   // A remembered tool that was removed since is ignored.
   const profile =
-    options.find((p) => p.id === picked) ?? options.find((p) => p.id === rememberedProfile(project?.id)) ?? options[0];
-  const prompts = useRpcQuery("projects.prompts", { id: project?.id ?? "" }, { enabled: !!project });
-  const templates = prompts.data?.items ?? [];
-  const create = useRpcMutation("agents.create");
-  const trust = useProjectTrust(project?.id ?? "");
+    options.find((p) => p.id === draft.profile) ??
+    options.find((p) => p.id === rememberedProfile(rules ? project?.id : undefined)) ??
+    options[0];
+  const prompts = useRpcQuery("projects.prompts", { id: project?.id ?? "" }, { enabled: rules && !!project });
+  const create = useRpcMutation("agents.start");
+  const target = `${kind}:${draft.projectId}`;
+  const trust = useProjectTrust(target);
   const mounted = useRef(true);
-  const target = useRef(project?.id);
-  target.current = project?.id;
+  const current = useRef(target);
+  current.current = target;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -63,66 +100,76 @@ function NewTaskForm({ open, onOpenChange, onCreated }: Props) {
   }, []);
   const qc = useQueryClient();
   const inFlight = useRef(false);
-  const titleProblem = /[\x00-\x1f\x7f-\x9f]/.test(title)
-    ? "제목에 제어 문자가 있습니다. 제목을 지우고 다시 입력해 주세요."
-    : [...title.trim()].length > 120
-      ? "제목을 120자 이내로 줄여 주세요."
-      : null;
-  const validTitle = title.trim().length > 0 && !titleProblem;
-  // devbox keeps Antigravity's connection beside the work folder, so its tasks always have one.
-  const needsFolder = profile?.hooks === "antigravity";
-  const useFolder = worktree || needsFolder;
-  const branch = useBranchName(title, useFolder);
+  const instruction = useRef<HTMLTextAreaElement>(null);
+  const focusInstruction = useCallback(() => instruction.current?.focus(), []);
+  const badTitle = titleProblem(title);
+  const branch = useBranchName(title, kind === "worktree", draft.branch, (next) => update({ branch: next }));
+  // devbox keeps Antigravity's connection beside the work folder, so it starts nowhere else yet.
+  const needsFolder = profile?.hooks === "antigravity" && kind !== "worktree";
+  const placed = rules ? !!project && !projects.isError : kind !== "directory" || draft.path !== "";
   const ready =
     session.state === "ready" &&
-    !!project &&
+    placed &&
     !!profile &&
-    validTitle &&
+    !needsFolder &&
+    !badTitle &&
     !branch.problem &&
-    !projects.isError &&
     !profiles.isError;
   const submit = async () => {
-    if (inFlight.current || !ready || !project || !profile) return;
+    if (inFlight.current || !ready || !profile) return;
     inFlight.current = true;
-    const params = {
-      projectId: project.id,
-      title: title.trim(),
+    // What is sent is what is stored, so the same draft sends the same request again. A link to a
+    // project the list no longer has is dropped.
+    const sent = {
+      ...draft,
       profile: profile.id,
-      baseBranch: baseBranch.trim() || null,
-      worktree: useFolder,
-      prompt,
-      ...(branch.send === undefined ? {} : { branch: branch.send }),
+      projectId: !rules && projects.data && !project ? null : draft.projectId,
     };
+    update({ profile: sent.profile, projectId: sent.projectId });
     try {
-      if (
-        !(await trust.ensure({
-          id: params.projectId,
-          operation: "create",
-          agentId: null,
-          worktrees: [],
-          worktree: params.worktree,
-        }))
-      )
-        return;
-      if (!mounted.current || target.current !== params.projectId || !isRegisteredProject(qc, params.projectId)) return;
-      const result = await create.mutateAsync(params);
-      rememberProfile(params.projectId, params.profile);
+      if (rules) {
+        const id = sent.projectId!;
+        const worktree = sent.kind === "worktree";
+        if (!(await trust.ensure({ id, operation: "create", agentId: null, worktrees: [], worktree }))) return;
+        if (!mounted.current || current.current !== target || !isRegisteredProject(qc, id)) return;
+      }
+      const result = await create.mutateAsync({
+        requestId: sent.requestId,
+        target: startTarget(sent),
+        title: sent.title.trim() || null,
+        profile: sent.profile,
+        prompt: sent.prompt,
+      });
+      rememberProfile(rules ? sent.projectId! : undefined, sent.profile);
+      useStartDraft.getState().clear();
       // A mutation result has no list revision. Cache only its own detail, then
       // refresh the authoritative list without treating refresh failure as create failure.
       qc.setQueryData(["agents.get", { id: result.id }], result);
       for (const queryKey of agentTaskKeys(result.id)) void qc.invalidateQueries({ queryKey }).catch(() => {});
       onCreated(result.id);
       onOpenChange(false);
-    } catch {
-      /* The typed mutation error is rendered below; identical retries keep RPC identity. */
+    } catch (error) {
+      // The number already made a task with other content: the next [시작] is a request of its own.
+      if (error instanceof RpcError && error.code === "agents.request_reused")
+        update({ requestId: crypto.randomUUID() });
     } finally {
       inFlight.current = false;
     }
   };
-  const queryError = projects.error ?? profiles.error ?? prompts.error;
+  const change: typeof update = (patch) => {
+    // A refusal of the folder does not describe another one.
+    if (patch.kind !== undefined || patch.path !== undefined) create.reset();
+    update(patch);
+  };
+  const queryError = profiles.error ?? (rules ? (projects.error ?? prompts.error) : null);
   const error = create.error ?? queryError;
   const message = error && messageFor(error.code, error.detail);
-  // [취소], Esc and a click outside: ignored while the create request is in flight, else they also drop a trust check.
+  // Some codes have a title only.
+  const said = message && [message.title, message.action].filter(Boolean).join(" ");
+  const folderRefused =
+    kind === "directory" &&
+    (create.error?.code === "agents.folder_invalid" || create.error?.code === "agents.folder_private");
+  // [닫기], Esc and a click outside: ignored while the request is in flight, else they also drop a trust check.
   const close = (value: boolean) => {
     if (!create.isPending) {
       trust.cancel();
@@ -136,10 +183,23 @@ function NewTaskForm({ open, onOpenChange, onCreated }: Props) {
         onOpenChange={close}
         title="새 에이전트 작업"
         width={560}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          focusInstruction();
+        }}
         footer={
           <>
+            <Button
+              disabled={create.isPending || trust.pending}
+              onClick={() => {
+                create.reset();
+                reset();
+              }}
+            >
+              비우기
+            </Button>
             <Button disabled={create.isPending} onClick={() => close(false)}>
-              취소
+              닫기
             </Button>
             <Button
               variant="primary"
@@ -174,112 +234,62 @@ function NewTaskForm({ open, onOpenChange, onCreated }: Props) {
             }
           }}
         >
-          <div className={s.field}>
-            <label htmlFor={`${uid}-title`}>제목</label>
-            <input
-              id={`${uid}-title`}
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              aria-invalid={titleProblem ? true : undefined}
-              aria-describedby={titleProblem ? `${uid}-title-problem` : undefined}
-              required
+          <div className={`${s.field} ${s.half}`}>
+            <label htmlFor={`${uid}-tool`}>도구</label>
+            <Select
+              id={`${uid}-tool`}
+              className={s.control}
+              label="도구"
+              value={profile?.id ?? ""}
+              onChange={(id) => update({ profile: id })}
+              disabled={create.isPending}
+              options={options.map((p) => ({ value: p.id, label: p.label }))}
             />
-            {titleProblem && (
-              <p id={`${uid}-title-problem`} className={s.problem}>
-                {titleProblem}
-              </p>
-            )}
           </div>
-          <div className={s.pair}>
-            <div className={s.field}>
-              <label htmlFor={`${uid}-project`}>프로젝트</label>
-              <Select
-                id={`${uid}-project`}
-                className={s.control}
-                label="프로젝트"
-                value={project?.id ?? ""}
-                onChange={setProjectId}
-                disabled={create.isPending}
-                options={(projects.data?.items ?? []).map((p) => ({ value: p.id, label: p.name }))}
-              />
-            </div>
-            <div className={s.field}>
-              <label htmlFor={`${uid}-tool`}>도구</label>
-              <Select
-                id={`${uid}-tool`}
-                className={s.control}
-                label="도구"
-                value={profile?.id ?? ""}
-                onChange={setPicked}
-                disabled={create.isPending}
-                options={options.map((p) => ({ value: p.id, label: p.label }))}
-              />
-            </div>
-          </div>
-          {draft?.projectId && projects.data && !project && projectId === draft.projectId && (
-            <p role="status">초안의 프로젝트가 목록에 없습니다.</p>
-          )}
-          {noProjects && (
-            <>
-              <p>에이전트 작업을 만들 프로젝트를 등록해 주세요.</p>
-              <AddProjectAction onAdded={setProjectId} />
-            </>
-          )}
-          {projects.data && !project && projects.data.items.length > 0 && (
-            <p>에이전트 작업을 만들 프로젝트를 선택해 주세요.</p>
-          )}
+          {needsFolder && <p role="status">Antigravity는 아직 작업 폴더에서만 시작할 수 있습니다.</p>}
           {profiles.data?.items.length === 0 && <p>사용할 도구가 없습니다. 설정에서 에이전트 도구를 확인해 주세요.</p>}
-          <div className={s.field}>
-            <label htmlFor={`${uid}-base`}>기준 브랜치</label>
-            <input
-              id={`${uid}-base`}
-              placeholder="비우면 현재 브랜치"
-              value={baseBranch}
-              onChange={(event) => setBaseBranch(event.target.value)}
-            />
-          </div>
-          <label className={s.check}>
-            <input
-              type="checkbox"
-              checked={useFolder}
-              disabled={needsFolder}
-              onChange={(event) => setWorktree(event.target.checked)}
-            />
-            작업 폴더 만들기
-          </label>
-          {needsFolder && <p className={s.muted}>{profile.label} 작업에는 작업 폴더가 필요합니다.</p>}
-          {useFolder ? <BranchNameField branch={branch} /> : <p>현재 체크아웃에서 실행</p>}
-          <TemplateButtons
-            templates={templates}
-            disabled={!project || create.isPending}
-            title={title}
-            baseBranch={baseBranch}
-            branch={branch.send}
-            project={project?.name ?? ""}
-            onFill={setPrompt}
+          <LocationField
+            draft={draft}
+            onChange={change}
+            disabled={create.isPending}
+            problem={problem}
+            refused={folderRefused ? (said ?? undefined) : undefined}
+            draftProject={opening.stored?.projectId ?? opening.filled?.projectId ?? null}
+            onFolderChosen={focusInstruction}
           />
-          {draft?.truncated && <p role="status">노트 내용이 길어 처음 64 KiB만 지시문에 넣었습니다.</p>}
+          {rules && (
+            <TemplateButtons
+              templates={prompts.data?.items ?? []}
+              disabled={!project || create.isPending}
+              title={title}
+              baseBranch={kind === "worktree" ? draft.baseBranch : ""}
+              branch={branch.send}
+              project={project?.name ?? ""}
+              onFill={(next) => update({ prompt: next })}
+            />
+          )}
+          {draft.truncated && <p role="status">노트 내용이 길어 처음 64 KiB만 지시문에 넣었습니다.</p>}
           <div className={s.field}>
             <label htmlFor={`${uid}-prompt`}>지시문</label>
             <TextArea
+              ref={instruction}
               id={`${uid}-prompt`}
               className={s.control}
               aria-describedby={`${uid}-prompt-help`}
               value={prompt}
-              onChange={(event) => setPrompt(event.target.value)}
+              onChange={(event) => update({ prompt: event.target.value })}
               maxRows={10}
             />
             <p id={`${uid}-prompt-help`} className={s.muted}>
               Ctrl+Enter로 시작
             </p>
           </div>
-          {(!projects.data || !profiles.data) && !queryError && <p role="status">프로젝트와 도구를 불러오는 중…</p>}
-          {trust.notice && <p role="alert">{trust.notice}</p>}
-          {message && (
-            <p role="alert">
-              {message.title} {message.action}
-            </p>
+          <MoreFields draft={draft} onChange={update} titleProblem={badTitle} branch={branch} />
+          {(!profiles.data || (rules && !projects.data)) && !queryError && (
+            <p role="status">프로젝트와 도구를 불러오는 중…</p>
           )}
+          {trust.notice && <p role="alert">{trust.notice}</p>}
+          {!folderRefused && said && <p role="alert">{create.error?.code === "connection_lost" ? LOST : said}</p>}
         </form>
       </Dialog>
       {trust.dialog}

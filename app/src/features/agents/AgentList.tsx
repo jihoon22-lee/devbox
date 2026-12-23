@@ -4,7 +4,6 @@ import { messageFor, messageText } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { useFirstDataPaint } from "../../shell/paintTrace";
 import { Button, EmptyState, ErrorState } from "../../ui";
-import { useNoRegisteredProjects } from "../projects/AddProjectAction";
 import { useProjectData } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
 import { agentTaskKeys } from "./AgentData";
@@ -29,7 +28,6 @@ export function AgentList({
   banner?: ReactNode;
 }) {
   const projects = useProjectData();
-  const noProjects = useNoRegisteredProjects();
   const currentProjectId = useCurrentProject((state) => state.id);
   const filter = useAgentsUi((state) => state.filter);
   const resetFilter = useAgentsUi((state) => state.resetFilter);
@@ -104,7 +102,7 @@ export function AgentList({
         </p>
       )}
       {bulkError && <p role="alert">{bulkError}</p>}
-      {/* [프로젝트 추가] and [새 에이전트 작업] are the body's action (AgentEmpty), so a collapsed list does not hide them. */}
+      {/* [새 에이전트 작업] is the body's action (AgentEmpty), so a collapsed list does not hide them. */}
       {data.list.data &&
         !error &&
         groups.length === 0 &&
@@ -118,14 +116,7 @@ export function AgentList({
             }
           />
         ) : (
-          <EmptyState
-            title="에이전트 작업이 없습니다"
-            body={
-              noProjects
-                ? "프로젝트를 추가한 뒤 새 에이전트 작업을 만들 수 있습니다."
-                : "새 에이전트 작업으로 도구와 지시문을 선택하세요."
-            }
-          />
+          <EmptyState title="에이전트 작업이 없습니다" body="새 에이전트 작업으로 도구와 지시문을 선택하세요." />
         ))}
       {groups.map((group) => {
         const lost =
