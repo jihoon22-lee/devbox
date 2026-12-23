@@ -76,7 +76,7 @@ pub(crate) fn requested(
     request_id: &str,
 ) -> rusqlite::Result<Option<(AgentTask, String)>> {
     tx.query_row(
-        "SELECT body,request_hash FROM agents_tasks WHERE request_id=?1",
+        "SELECT body,request_hash,id FROM agents_tasks WHERE request_id=?1",
         [request_id],
         |row| Ok((decode(row)?, row.get(1)?)),
     )
@@ -112,14 +112,19 @@ pub(crate) fn set_request(
     Ok(())
 }
 
+/// The body in column 0 of a row that also selects `id`. The parser's own message can quote the
+/// title or an instruction and errors are logged, so only the row and the column are named.
 pub(crate) fn decode(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentTask> {
     let body: String = row.get(0)?;
-    serde_json::from_str(&body)
-        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(e)))
+    serde_json::from_str(&body).map_err(|_| {
+        let id = row.get::<_, String>("id").unwrap_or_default();
+        let error = std::io::Error::other(format!("unreadable body of agent task {id}"));
+        rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(error))
+    })
 }
 
 pub fn get(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<AgentTask>> {
-    tx.query_row("SELECT body FROM agents_tasks WHERE id=?1", [id], decode)
+    tx.query_row("SELECT body,id FROM agents_tasks WHERE id=?1", [id], decode)
         .optional()
 }
 
@@ -128,7 +133,7 @@ pub fn list(
     tx: &Transaction<'_>,
     include_closed_since_ms: i64,
 ) -> rusqlite::Result<Vec<AgentTask>> {
-    let mut stmt = tx.prepare("SELECT body FROM agents_tasks WHERE state != 'closed' OR closed_ms >= ?1 ORDER BY updated_ms DESC, id")?;
+    let mut stmt = tx.prepare("SELECT body,id FROM agents_tasks WHERE state != 'closed' OR closed_ms >= ?1 ORDER BY updated_ms DESC, id")?;
     stmt.query_map([include_closed_since_ms], decode)?.collect()
 }
 
@@ -137,14 +142,14 @@ pub fn list(
 /// Only open tasks need lifecycle exit recovery and Codex metadata polling.
 pub(crate) fn open_tasks(tx: &Transaction<'_>) -> rusqlite::Result<Vec<AgentTask>> {
     let mut stmt = tx.prepare(
-        "SELECT body FROM agents_tasks WHERE state != 'closed' AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY updated_ms DESC, id",
+        "SELECT body,id FROM agents_tasks WHERE state != 'closed' AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY updated_ms DESC, id",
     )?;
     stmt.query_map([], decode)?.collect()
 }
 
 /// Only active turns and existing output waits are polled every pass.
 pub(crate) fn active_watch_tasks(tx: &Transaction<'_>) -> rusqlite::Result<Vec<AgentTask>> {
-    let mut stmt = tx.prepare("SELECT body FROM agents_tasks WHERE state IN ('running','waiting') AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY updated_ms DESC,id")?;
+    let mut stmt = tx.prepare("SELECT body,id FROM agents_tasks WHERE state IN ('running','waiting') AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY updated_ms DESC,id")?;
     stmt.query_map([], decode)?.collect()
 }
 
@@ -160,7 +165,7 @@ impl IdleCursor {
     /// another round if it ended (even when the last row was removed). Decode at most one task.
     pub(crate) fn next(self, tx: &Transaction<'_>) -> rusqlite::Result<Option<(Self, AgentTask)>> {
         let mut stmt = tx.prepare_cached(
-            "SELECT body,rowid FROM agents_tasks WHERE state='idle' AND rowid>?1 AND rowid<=?2 AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY rowid LIMIT 1",
+            "SELECT body,rowid,id FROM agents_tasks WHERE state='idle' AND rowid>?1 AND rowid<=?2 AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY rowid LIMIT 1",
         )?;
         let mut read = |after, through| {
             stmt.query_row(params![after, through], |row| {
@@ -343,6 +348,34 @@ mod tests {
             "new arrivals must not extend an existing round"
         );
         assert_eq!(sample(three).1, "d");
+    }
+
+    #[test]
+    fn an_unreadable_task_is_named_without_its_text() {
+        let mut db = rusqlite::Connection::open_in_memory().expect("owned database");
+        let tx = db.transaction().expect("transaction");
+        tx.execute_batch(MIGRATION_1).expect("task table");
+        tx.execute_batch(MIGRATION_5).expect("chat tables");
+        put(&tx, &task("broken-one")).expect("put");
+        tx.execute(
+            "UPDATE agents_tasks SET body=json_set(body,'$.port','PRIVATE-text')",
+            [],
+        )
+        .expect("another shape");
+        let errors = [
+            get(&tx, "broken-one").expect_err("get"),
+            list(&tx, 0).expect_err("list"),
+            open_tasks(&tx).expect_err("open"),
+            active_watch_tasks(&tx).expect_err("active"),
+        ];
+        for error in errors {
+            let said = format!("{error} {error:?}");
+            assert!(!said.contains("PRIVATE-text"), "{said}");
+            assert!(
+                said.contains("body") && said.contains("broken-one"),
+                "{said}"
+            );
+        }
     }
 
     #[test]

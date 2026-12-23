@@ -3,7 +3,7 @@
 use super::model::*;
 use devbox_harness::{adapter::Saved, model::ChatItemBody};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, types::Type};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatRow {
@@ -40,19 +40,13 @@ pub struct InstructionRow {
     pub state: InstructionState,
     pub version: u32,
     pub hash: String,
-    pub stored: StoredInstruction,
+    /// `None` when this version cannot read the body, which then stays as it is. A later task
+    /// shows such a row with its state and says that its text cannot be read.
+    pub stored: Option<StoredInstruction>,
 }
 
 fn encode<T: Serialize>(value: &T) -> rusqlite::Result<String> {
     serde_json::to_string(value).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
-}
-
-/// The parser's own message can quote the conversation and errors are logged, so it is left out.
-fn decode<T: DeserializeOwned>(column: usize, text: &str) -> rusqlite::Result<T> {
-    serde_json::from_str(text).map_err(|_| {
-        let error = std::io::Error::other("unreadable stored instruction");
-        rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(error))
-    })
 }
 
 fn number(row: &Row<'_>, column: usize) -> rusqlite::Result<u64> {
@@ -191,25 +185,44 @@ pub fn open_items(c: &Connection, id: &str) -> rusqlite::Result<Vec<ItemRow>> {
     Ok(items)
 }
 
-/// Replaces the instruction of this id or adds it, and raises the head.
+/// Closes an open item and leaves the rest of it as stored. Whether there was one to close.
+///
+/// For a row whose body cannot be read: [`put_item`] would replace the body with its stand-in.
+pub fn close_item(tx: &Transaction<'_>, chat: &mut ChatRow, key: &str) -> rusqlite::Result<bool> {
+    let change = chat.change + 1;
+    let closed = tx
+        .prepare_cached(
+            "UPDATE agents_items SET open=0,change=?3 WHERE chat=?1 AND key=?2 AND open=1",
+        )?
+        .execute(params![chat.id, key, change as i64])?;
+    if closed > 0 {
+        chat.change = change;
+    }
+    Ok(closed > 0)
+}
+
+/// Replaces the instruction of this id or adds it, and raises the head. A row without `stored`
+/// is only changed, and keeps its body. An id of another conversation is an error.
 pub fn put_instruction(
     tx: &Transaction<'_>,
     chat: &mut ChatRow,
     row: &InstructionRow,
 ) -> rusqlite::Result<()> {
     let state = encode(&row.state)?;
-    tx.execute(
-        "INSERT INTO agents_instructions(id,chat,place,state,version,hash,body) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET place=excluded.place,state=excluded.state,version=excluded.version,hash=excluded.hash,body=excluded.body",
-        params![
-            row.id,
-            chat.id,
-            row.place,
-            state.trim_matches('"'),
-            row.version,
-            row.hash,
-            encode(&row.stored)?,
-        ],
-    )?;
+    let state = state.trim_matches('"');
+    let written = match &row.stored {
+        Some(stored) => tx.execute(
+            "INSERT INTO agents_instructions(id,chat,place,state,version,hash,body) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET place=excluded.place,state=excluded.state,version=excluded.version,hash=excluded.hash,body=excluded.body WHERE agents_instructions.chat=excluded.chat",
+            params![row.id, chat.id, row.place, state, row.version, row.hash, encode(stored)?],
+        )?,
+        None => tx.execute(
+            "UPDATE agents_instructions SET place=?3,state=?4,version=?5,hash=?6 WHERE id=?1 AND chat=?2",
+            params![row.id, chat.id, row.place, state, row.version, row.hash],
+        )?,
+    };
+    if written == 0 {
+        return Err(rusqlite::Error::StatementChangedRows(0));
+    }
     chat.record.head += 1;
     Ok(())
 }
@@ -217,15 +230,23 @@ pub fn put_instruction(
 const INSTRUCTION: &str = "SELECT id,place,state,version,hash,body,chat FROM agents_instructions";
 
 fn instruction_row(row: &Row<'_>) -> rusqlite::Result<InstructionRow> {
+    let id: String = row.get(0)?;
     let state: String = row.get(2)?;
-    let body: String = row.get(5)?;
+    // One unreadable body must not take the other instructions with it.
+    let stored = row
+        .get::<_, String>(5)
+        .ok()
+        .and_then(|body| serde_json::from_str(&body).ok());
     Ok(InstructionRow {
-        id: row.get(0)?,
         place: row.get(1)?,
-        state: decode(2, &format!("\"{state}\""))?,
+        state: serde_json::from_str(&format!("\"{state}\"")).map_err(|_| {
+            let error = std::io::Error::other(format!("unreadable state of instruction {id}"));
+            rusqlite::Error::FromSqlConversionFailure(2, Type::Text, Box::new(error))
+        })?,
         version: row.get(3)?,
         hash: row.get(4)?,
-        stored: decode(5, &body)?,
+        stored,
+        id,
     })
 }
 

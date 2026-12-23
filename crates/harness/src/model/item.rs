@@ -270,7 +270,9 @@ impl ChatItemBody {
                 text.push_str(more);
                 bound_middle(text, MAX_TEXT);
             }
-            Self::Command { output, .. } | Self::Tool { output, .. } => {
+            Self::Command { output, .. }
+            | Self::Tool { output, .. }
+            | Self::Preparation { output, .. } => {
                 output.text.push_str(more);
                 middle_counted(&mut output.text, &mut output.left_out, MAX_OUTPUT);
             }

@@ -370,3 +370,87 @@ fn one_byte_over_is_cut_everywhere() {
     assert_eq!(len(&asked, "/ask/fields/0/preset/0"), 64 * KIB);
     assert_eq!(asked["complete"], false);
 }
+
+/// Bytes of everything a question's fields carry.
+fn asked(fields: &[ChatField]) -> usize {
+    fields
+        .iter()
+        .map(|field| {
+            field.name.len()
+                + field.label.len()
+                + field.preset.iter().map(String::len).sum::<usize>()
+                + field
+                    .options
+                    .iter()
+                    .map(|o| {
+                        o.value.len()
+                            + o.label.len()
+                            + o.description.as_ref().map_or(0, String::len)
+                    })
+                    .sum::<usize>()
+        })
+        .sum()
+}
+
+#[test]
+fn the_fields_of_a_question_have_a_total_limit() {
+    // Each text is within its own limit; together they are about 120 MiB.
+    let large = || ChatField {
+        options: (0..200)
+            .map(|_| FieldOption {
+                description: Some("d".repeat(4 * KIB)),
+                ..option(&"v".repeat(4 * KIB))
+            })
+            .collect(),
+        preset: vec!["p".repeat(4 * KIB); 200],
+        ..field("f", FieldKind::Many)
+    };
+    let request = bounded(question((0..50).map(|_| large()).collect()));
+    assert!(!request.complete);
+    assert_eq!(request.answers, vec![ChatChoice::Refuse]);
+    let ChatAsk::Question { fields, .. } = &request.ask else {
+        panic!("not a question")
+    };
+    assert!(asked(fields) <= 256 * KIB, "{}", asked(fields));
+    assert!(serde_json::to_vec(&request).expect("write").len() < 512 * KIB);
+    let last = fields[0].options.last().expect("option");
+    let texts = [
+        Some(&last.value),
+        Some(&last.label),
+        last.description.as_ref(),
+    ];
+    assert!(texts.iter().flatten().any(|text| text.ends_with('…')));
+
+    // Exactly the limit stays whole, one byte more does not.
+    let exact = |more: usize| {
+        let mut preset = vec!["p".repeat(64 * KIB); 3];
+        // `field` names and labels the field with one byte each.
+        preset.push("p".repeat(64 * KIB - 2 + more));
+        question(vec![ChatField {
+            preset,
+            ..field("f", FieldKind::Many)
+        }])
+    };
+    let ChatAsk::Question { fields, .. } = &exact(0).ask else {
+        panic!("not a question")
+    };
+    assert_eq!(asked(fields), 256 * KIB);
+    assert!(bounded(exact(0)).complete);
+    assert!(!bounded(exact(1)).complete);
+}
+
+#[test]
+fn a_preparation_takes_appended_output() {
+    let mut body = ChatItemBody::Preparation {
+        output: output("one\n"),
+        exit_code: None,
+        status: ItemStatus::Running,
+    };
+    assert!(body.append("two\n"));
+    assert!(body.append(&"x".repeat(64 * KIB)));
+    let ChatItemBody::Preparation { output, .. } = body else {
+        panic!("not a preparation")
+    };
+    assert_eq!(output.text.len(), 64 * KIB);
+    assert!(output.text.starts_with("one\ntwo\n") && output.left_out > 0);
+}

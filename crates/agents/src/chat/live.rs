@@ -1,6 +1,5 @@
 //! Text that is not stored yet. The actor writes it here and `agents.timeline` reads it.
 
-use devbox_harness::model::ChatItemBody;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
@@ -81,15 +80,4 @@ impl LiveTexts {
             let _ = resumed.await;
         }
     }
-}
-
-/// Adds streamed text to a body within its limits. `false` for a kind without text.
-pub fn append(body: &mut ChatItemBody, more: &str) -> bool {
-    // The adapters never stream into a preparation, so the common model leaves it out.
-    if let ChatItemBody::Preparation { output, .. } = body {
-        output.text.push_str(more);
-        body.bound();
-        return true;
-    }
-    body.append(more)
 }

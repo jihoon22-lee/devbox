@@ -56,6 +56,9 @@ fn daemon(temp: &tempfile::TempDir, started: Arc<tokio::sync::Notify>) -> Arc<Da
         .register::<devbox_agents::AgentsListMethod, _, _>(|s, _, p| async move {
             s.agents.list(p).await
         })
+        .register::<devbox_agents::AgentsTimeline, _, _>(|s, _, p| async move {
+            s.agents.timeline(p).await
+        })
         .register::<ProjectsScan, _, _>(move |_, _, _| {
             let started = started.clone();
             async move {
@@ -491,5 +494,91 @@ fn every_client_rejects_another_protocol() {
                 );
             }
         }
+    }
+}
+
+/// A conversation with one short answer and, after it, one larger than a frame can carry.
+async fn oversized_chat(d: &Daemon) {
+    use devbox_agents::chat::store::{ChatRow, insert, put_item};
+    let task: devbox_agents::AgentTask = serde_json::from_value(serde_json::json!({
+        "id":"a","projectId":null,"title":"t","profile":"codex","baseBranch":null,"branch":null,
+        "worktreePath":null,"location":"directory","workdir":"/owned","sessionId":null,
+        "terminalId":null,"state":"idle","reason":null,"attention":null,"port":20000,"prompt":"",
+        "followUps":[],"tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,
+        "closedMs":null,"mode":"chat"
+    }))
+    .expect("fixture task");
+    let answer = |text: String| -> devbox_agents::StoredItem {
+        serde_json::from_value(serde_json::json!({"item":{"kind":"answer","text":text}}))
+            .expect("fixture item")
+    };
+    let (short, long) = (
+        answer("short".into()),
+        answer("x".repeat(devbox_protocol::frame::FrameKind::Json.max_body())),
+    );
+    d.services
+        .db
+        .write(move |tx| {
+            devbox_agents::store::put(tx, &task)?;
+            let mut chat = ChatRow {
+                id: task.id,
+                generation: 1,
+                applied_seq: 0,
+                change: 0,
+                record: Default::default(),
+                adapter: None,
+            };
+            insert(tx, &chat)?;
+            put_item(tx, &mut chat, "one", false, &short)?;
+            put_item(tx, &mut chat, "two", false, &long)?;
+            Ok(())
+        })
+        .await
+        .expect("fixture conversation");
+}
+
+#[tokio::test]
+async fn an_oversized_item_does_not_end_the_connection() {
+    let temp = tempfile::tempdir().expect("create fixture directory");
+    let d = daemon(&temp, Arc::new(tokio::sync::Notify::new()));
+    oversized_chat(&d).await;
+    let (client, server) = UnixStream::pair().expect("create fixture socket pair");
+    let _serving = tokio::spawn(connection(server, d.clone(), CancellationToken::new()));
+    let mut wire = Wire::new(client, FrameCodec::default());
+    wire.send(json_frame(1, &hello()))
+        .await
+        .expect("send fixture message");
+    assert!(matches!(
+        receive(&mut wire).await,
+        ServerMessage::Welcome { .. }
+    ));
+    for (id, params) in [
+        (1, r#"{"id":"a","limit":1}"#),
+        (2, r#"{"id":"a","before":2}"#),
+    ] {
+        wire.send(json_frame(
+            1,
+            &ClientMessage::Request {
+                id,
+                method: "agents.timeline".into(),
+                params: RawValue::from_string(params.into()).expect("fixture JSON"),
+                client_request_id: None,
+            },
+        ))
+        .await
+        .expect("send fixture message");
+        let ServerMessage::Response {
+            result: Some(result),
+            ..
+        } = receive(&mut wire).await
+        else {
+            panic!("no page {id}")
+        };
+        let kind = if id == 1 { "hidden" } else { "answer" };
+        assert!(
+            result.get().contains(&format!(r#""kind":"{kind}""#)),
+            "{id}: {}",
+            result.get()
+        );
     }
 }

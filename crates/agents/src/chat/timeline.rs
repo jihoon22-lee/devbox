@@ -1,12 +1,14 @@
 //! `agents.timeline`: pages of a conversation's items, and what changed since a number.
 
-use super::live::{LiveCopy, append};
+use super::live::LiveCopy;
 use super::model::*;
 use super::store::item_row;
 use crate::{
     model::AgentsError,
     service::{AgentsService, Result},
 };
+use devbox_core::log::place_only;
+use devbox_harness::model::ChatItemBody;
 use devbox_protocol::{Fail, Internal};
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -14,6 +16,9 @@ const DEFAULT_LIMIT: u32 = 100;
 const MAX_LIMIT: u32 = 200;
 /// A page ends before its bodies pass this; it always holds one.
 const PAGE_BYTES: usize = 1024 * 1024;
+/// So the one item a page always holds is bounded too: a larger one is shown as hidden. Far
+/// below the frame limit, which would end the app's whole connection.
+const ITEM_BYTES: usize = 4 * 1024 * 1024;
 
 fn page(
     tx: &Transaction<'_>,
@@ -75,10 +80,16 @@ fn page(
                     part = number;
                 }
             }
-            if part > item.part && append(&mut item.body, &text) {
+            if part > item.part && item.body.append(&text) {
                 item.part = part;
-                size += text.len();
+                // Appending keeps a body within its limits, so it is measured again.
+                size = serde_json::to_vec(&item.body).map_or(usize::MAX, |body| body.len());
             }
+        }
+        if size > ITEM_BYTES {
+            let name = item.body.kind().to_owned();
+            size = name.len();
+            item.body = ChatItemBody::Hidden { name };
         }
         if !items.is_empty() && bytes + size > PAGE_BYTES {
             more = true;
@@ -113,7 +124,11 @@ impl AgentsService {
         #[cfg(test)]
         self.live.copied().await;
         self.db
-            .read(move |tx| page(tx, &request, limit as usize, live))
+            .read(move |tx| {
+                // The page joins conversation text, which a panic's message could quote.
+                let _place = place_only();
+                page(tx, &request, limit as usize, live)
+            })
             .await
             .internal("read conversation timeline")?
             .map_err(Fail::Domain)

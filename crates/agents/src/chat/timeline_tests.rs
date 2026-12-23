@@ -266,3 +266,41 @@ async fn only_a_conversation_has_a_timeline() {
     let empty = f.svc.timeline(of("a")).await.expect("empty");
     assert_eq!((empty.items.len(), empty.change, empty.more), (0, 0, false));
 }
+
+#[tokio::test]
+async fn an_item_too_large_for_a_frame_is_hidden_and_the_others_stay() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Running).await;
+    f.write("a", |tx, chat, _| {
+        chats::put_item(tx, chat, "one", false, &answer("one"))?;
+        chats::put_item(
+            tx,
+            chat,
+            "two",
+            false,
+            &answer(&"x".repeat(4 * 1024 * 1024)),
+        )
+    })
+    .await;
+    let read = f.svc.timeline(page(None, None, None)).await.expect("page");
+    assert_eq!(read.items.len(), 2);
+    assert_eq!(
+        read.items[1].body,
+        ChatItemBody::Hidden {
+            name: "answer".into()
+        }
+    );
+    let kept: i64 = f
+        .svc
+        .db
+        .read(|tx| {
+            tx.query_row(
+                "SELECT length(body) FROM agents_items WHERE key='two'",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .await
+        .expect("row");
+    assert!(kept > 4 * 1024 * 1024, "the row itself stays");
+}

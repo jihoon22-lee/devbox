@@ -52,7 +52,9 @@ pub struct GetTimeline {
 pub struct ChatTimeline {
     /// In the order on the screen.
     pub items: Vec<TimelineItem>,
-    /// Everything up to this change is applied; read on from it.
+    /// After `after_change` or without `before`: everything up to this change is in the answer;
+    /// read on from it. With `before`, the conversation's number at that moment, which says
+    /// nothing about rows read earlier and must not be adopted.
     pub change: u64,
     /// After `after_change`, that more rows were written; otherwise, that there are older rows.
     pub more: bool,

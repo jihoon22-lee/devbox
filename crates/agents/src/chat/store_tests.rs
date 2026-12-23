@@ -23,11 +23,11 @@ fn instruction(id: &str, state: InstructionState) -> InstructionRow {
         state,
         version: 1,
         hash: "hash".into(),
-        stored: StoredInstruction {
+        stored: Some(StoredInstruction {
             content: ChatContent::Text { text: "go".into() },
             reason: None,
             at_ms: 1,
-        },
+        }),
     }
 }
 
@@ -422,4 +422,163 @@ async fn an_older_client_reads_a_chat_in_the_list() {
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].id, "a");
     assert_eq!(tasks[0].terminal_id, None);
+}
+
+#[tokio::test]
+async fn an_unreadable_instruction_body_hides_neither_the_row_nor_the_others() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Running).await;
+    f.write("a", |tx, chat, _| {
+        for (id, place) in [("i1", 1), ("i2", 2), ("i3", 3)] {
+            let row = InstructionRow {
+                place,
+                ..instruction(id, InstructionState::Sending)
+            };
+            chats::put_instruction(tx, chat, &row)?;
+        }
+        // A content this version does not know, as a later one could store.
+        tx.execute(
+            "UPDATE agents_instructions SET body='{\"content\":{\"type\":\"later\"}}' WHERE id='i2'",
+            [],
+        )
+    })
+    .await;
+    let rows = f
+        .svc
+        .db
+        .read(|tx| chats::unfinished(tx, "a"))
+        .await
+        .expect("all three");
+    let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, ["i1", "i2", "i3"]);
+    assert!(rows[0].stored.is_some() && rows[2].stored.is_some());
+    assert_eq!(rows[1].stored, None);
+    let mut broken = rows[1].clone();
+    broken.state = InstructionState::Unknown;
+    broken.version = 2;
+    let row = broken.clone();
+    f.write("a", move |tx, chat, _| {
+        chats::put_instruction(tx, chat, &row)
+    })
+    .await;
+    let (found, body) = f
+        .svc
+        .db
+        .read(|tx| {
+            let body: String = tx.query_row(
+                "SELECT body FROM agents_instructions WHERE id='i2'",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok((chats::instruction(tx, "i2")?, body))
+        })
+        .await
+        .expect("the broken one");
+    assert_eq!(found, Some(("a".to_owned(), broken)));
+    assert_eq!(body, "{\"content\":{\"type\":\"later\"}}");
+}
+
+#[tokio::test]
+async fn an_instruction_of_another_conversation_is_not_overwritten() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Running).await;
+    f.chat("b", AgentState::Running).await;
+    f.write("a", |tx, chat, _| {
+        chats::put_instruction(tx, chat, &instruction("i1", InstructionState::Queued))
+    })
+    .await;
+    // The first write of a conversation gives its task the summary.
+    f.write("b", |_, _, _| Ok(())).await;
+    let before = (f.dump("a").await, f.dump("b").await);
+    f.write("b", |tx, chat, _| {
+        let head = chat.record.head;
+        for stored in [true, false] {
+            let mut row = instruction("i1", InstructionState::Unknown);
+            row.stored = row.stored.filter(|_| stored);
+            assert!(chats::put_instruction(tx, chat, &row).is_err(), "{stored}");
+        }
+        assert_eq!(chat.record.head, head);
+        Ok(())
+    })
+    .await;
+    assert_eq!((f.dump("a").await, f.dump("b").await), before);
+}
+
+#[tokio::test]
+async fn an_item_that_cannot_be_read_is_closed_without_touching_its_body() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Running).await;
+    f.write("a", |tx, chat, _| {
+        chats::put_item(tx, chat, "k", true, &answer("kept"))?;
+        tx.execute("UPDATE agents_items SET body='{\"later\":1}'", [])
+    })
+    .await;
+    let closed = f
+        .write("a", |tx, chat, _| {
+            Ok((
+                chats::close_item(tx, chat, "k")?,
+                chats::close_item(tx, chat, "k")?,
+                chats::close_item(tx, chat, "none")?,
+            ))
+        })
+        .await;
+    assert_eq!(closed, (true, false, false));
+    let row: (i64, i64, bool, String, String) = f
+        .svc
+        .db
+        .read(|tx| {
+            tx.query_row(
+                "SELECT position,change,open,kind,body FROM agents_items",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+        })
+        .await
+        .expect("row");
+    assert_eq!(row, (1, 2, false, "answer".into(), "{\"later\":1}".into()));
+    assert_eq!(f.row("a").await.change, 2);
+}
+
+#[tokio::test]
+async fn an_unreadable_adapter_state_makes_the_conversation_unreadable() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Running).await;
+    f.svc
+        .db
+        .write(|tx| tx.execute("UPDATE agents_chats SET adapter='{' WHERE id='a'", []))
+        .await
+        .expect("break");
+    let written = f
+        .svc
+        .chat_write("a", 1, |_, _, _| -> Result<()> { panic!("not called") })
+        .await
+        .expect("chat_write");
+    assert!(matches!(written, ChatWrite::Unreadable));
+    let summary = f.svc.get("a").await.expect("task").chat.expect("summary");
+    assert_eq!(summary.process, ChatProcess::Unknown);
+}
+
+#[tokio::test]
+async fn a_failed_write_is_rolled_back_and_announces_nothing() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Running).await;
+    let before = f.dump("a").await;
+    let mut tasks = f.svc.hub.subscribe("agents.changed");
+    let mut timeline = f.svc.hub.subscribe("agents.timeline_changed");
+    let failed = f
+        .svc
+        .chat_write("a", 1, |tx, chat, task| -> Result<()> {
+            task.reason = Some("half".into());
+            chats::put_item(tx, chat, "k", false, &answer("half")).expect("item");
+            Err(AgentsError::InvalidInput.into())
+        })
+        .await;
+    assert!(matches!(
+        failed,
+        Err(devbox_protocol::Fail::Domain(AgentsError::InvalidInput))
+    ));
+    assert_eq!(f.dump("a").await, before);
+    let quiet = std::time::Duration::from_millis(50);
+    assert!(tokio::time::timeout(quiet, tasks.recv()).await.is_err());
+    assert!(tokio::time::timeout(quiet, timeline.recv()).await.is_err());
 }

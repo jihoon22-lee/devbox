@@ -8,6 +8,9 @@ use ts_rs::TS;
 const MAX_FIELDS: usize = 50;
 const MAX_OPTIONS: usize = 200;
 const MAX_VALUE: usize = 64 * 1024;
+/// All the text of a question's fields together. Each limit above holds for one text, and fifty
+/// fields of two hundred options would still add up to more than the app's connection carries.
+const MAX_ASKED: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(default, rename_all = "camelCase")]
@@ -196,28 +199,67 @@ fn bound_asked(text: &mut String) -> bool {
     lost > 0
 }
 
-/// Says whether anything was taken away.
-pub(super) fn bound_fields(fields: &mut Vec<ChatField>) -> bool {
-    let mut cut = fields.len() > MAX_FIELDS;
-    fields.truncate(MAX_FIELDS);
-    for field in fields {
-        cut |= cut_end(&mut field.name, MAX_NAME);
-        cut |= cut_end(&mut field.label, MAX_NAME);
-        cut |= field.options.len() > MAX_OPTIONS || field.preset.len() > MAX_OPTIONS;
-        field.options.truncate(MAX_OPTIONS);
-        field.preset.truncate(MAX_OPTIONS);
-        for option in &mut field.options {
-            cut |= cut_end(&mut option.value, MAX_NAME);
-            cut |= cut_end(&mut option.label, MAX_NAME);
-            if let Some(description) = &mut option.description {
-                cut |= cut_end(description, MAX_NAME);
+/// What is left of [`MAX_ASKED`] and whether anything was taken away.
+struct Room {
+    left: usize,
+    cut: bool,
+}
+
+impl Room {
+    /// Brings one text within `limit` and what is left. `false`, with the text emptied, when
+    /// there is no room even for the mark.
+    fn take(&mut self, text: &mut String, limit: usize) -> bool {
+        let room = limit.min(self.left);
+        if text.len() > room {
+            self.cut = true;
+            if room < '…'.len_utf8() {
+                self.left = 0;
+                text.clear();
+                return false;
+            }
+            cut_end(text, room);
+            if room < limit {
+                // The total ran out here: nothing further is added.
+                self.left = 0;
+                return true;
             }
         }
-        for preset in &mut field.preset {
-            cut |= cut_end(preset, MAX_VALUE);
-        }
+        self.left -= text.len();
+        true
     }
-    cut
+}
+
+/// Says whether anything was taken away.
+pub(super) fn bound_fields(fields: &mut Vec<ChatField>) -> bool {
+    let mut room = Room {
+        left: MAX_ASKED,
+        cut: fields.len() > MAX_FIELDS,
+    };
+    fields.truncate(MAX_FIELDS);
+    fields.retain_mut(|field| {
+        if !room.take(&mut field.name, MAX_NAME) {
+            return false;
+        }
+        room.take(&mut field.label, MAX_NAME);
+        room.cut |= field.options.len() > MAX_OPTIONS || field.preset.len() > MAX_OPTIONS;
+        field.options.truncate(MAX_OPTIONS);
+        field.preset.truncate(MAX_OPTIONS);
+        field.options.retain_mut(|option| {
+            if !room.take(&mut option.value, MAX_NAME) {
+                return false;
+            }
+            room.take(&mut option.label, MAX_NAME);
+            if let Some(description) = &mut option.description {
+                room.take(description, MAX_NAME);
+            }
+            true
+        });
+        field
+            .preset
+            .retain_mut(|preset| room.take(preset, MAX_VALUE));
+        true
+    });
+    room.cut
 }
 
 /// `Err` names what is wrong: a field, or `choice` or `fields` for the wrong sort of answer.
