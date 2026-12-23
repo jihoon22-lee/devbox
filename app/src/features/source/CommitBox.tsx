@@ -15,8 +15,7 @@ export function CommitBox({ target }: { target: SourceTarget }) {
     !message.trim() || !status.data || status.isFetching || !!status.error || entry?.busy || !!entry?.uncertain;
   const submit = async () => {
     if (disabled || !status.data) return;
-    if (await commitSource(client, { target, message, amend, expect: status.data.expect }, push))
-      useCommitDrafts.getState().committed(key, message);
+    await commitSource(client, { target, message, amend, expect: status.data.expect }, push);
   };
   return (
     <section aria-label="커밋">

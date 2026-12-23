@@ -1,11 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { RpcError } from "../../rpc/client";
 import type { SourceTarget } from "../../rpc/gen/rpc";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { NotesWire } from "../notes/test-wire";
 import { CommitBox } from "./CommitBox";
-import { useSourceGit } from "./gitState";
+import { retryUncertain, useSourceGit } from "./gitState";
 
 const state = { branch: "main", headOid: "head", upstream: null, upstreamOid: null };
 afterEach(() => {
@@ -139,4 +139,34 @@ test("a commit that is not sent keeps the message, also after an earlier success
   fireEvent.click(screen.getByRole("button", { name: "커밋" }));
   await screen.findByText("데몬에 다시 연결한 뒤 실행하세요.");
   expect(message()).toHaveValue("second");
+});
+
+test("a successful commit keeps the push choice", async () => {
+  show({ projectId: "pushed" });
+  write("written");
+  fireEvent.click(amend());
+  fireEvent.click(push());
+  await commit();
+  await screen.findByText("커밋을 완료했습니다.");
+  expectBox("", false, true);
+});
+
+test("a commit confirmed by sending it again empties the message and switches amend off", async () => {
+  const target = { projectId: "resent" };
+  const view = show(target);
+  let attempts = 0;
+  view.wire.handlers["git.commit"] = () => {
+    if (++attempts === 1) view.wire.close();
+    return {};
+  };
+  write("written");
+  fireEvent.click(amend());
+  await commit();
+  await waitFor(() => expect(useSourceGit.getState().entries['["resent",null]']?.uncertain).toBeTruthy());
+  expectBox("written", true, false);
+  view.wire.connect();
+  await waitFor(() => expect(view.wire.client.state).toBe("ready"));
+  await act(() => retryUncertain(view.wire.client, target));
+  expect(view.wire.requests("git.commit")).toHaveLength(2);
+  expectBox("", false, false);
 });

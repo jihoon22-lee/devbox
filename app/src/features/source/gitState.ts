@@ -10,6 +10,7 @@ import type {
 } from "../../rpc/gen/rpc";
 import { RPC_ERROR_CODES } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
+import { useCommitDrafts } from "./commitDrafts";
 export type GitMethod =
   | "git.stage"
   | "git.unstage"
@@ -136,7 +137,6 @@ export async function prepareRemote(
     updateGit(target, { busy: false, error: gitError(error) });
   }
 }
-/** True only when this call made the commit. */
 export async function commitSource(
   client: RpcClient,
   input: GitCommitParams,
@@ -145,12 +145,12 @@ export async function commitSource(
 ) {
   if (client.state !== "ready") {
     updateGit(input.target, { error: "데몬에 다시 연결한 뒤 실행하세요." });
-    return false;
+    return;
   }
   const params = structuredClone(input),
     target = params.target;
   const previous = useSourceGit.getState().entries[sourceTargetKey(target)];
-  if (previous?.busy || (previous?.uncertain && previous.uncertain.requestId !== requestId)) return false;
+  if (previous?.busy || (previous?.uncertain && previous.uncertain.requestId !== requestId)) return;
   const attempt: GitAttempt = { action: { method: "git.commit", params, push }, requestId, daemonId: client.daemonId };
   updateGit(target, { busy: true, error: undefined, notice: undefined, committed: false, needsPush: false });
   try {
@@ -161,7 +161,7 @@ export async function commitSource(
       error: gitError(error),
       uncertain: error instanceof RpcError && error.code === "connection_lost" ? attempt : undefined,
     });
-    return false;
+    return;
   }
   updateGit(target, {
     busy: false,
@@ -170,8 +170,9 @@ export async function commitSource(
     needsPush: push,
     notice: "커밋을 완료했습니다.",
   });
+  // Here, so that a commit confirmed by sending it again empties its box too.
+  useCommitDrafts.getState().committed(sourceTargetKey(target), params.message);
   if (push) await prepareRemote(client, target, "git.push", false);
-  return true;
 }
 
 export async function retryUncertain(client: RpcClient, target: SourceTarget) {

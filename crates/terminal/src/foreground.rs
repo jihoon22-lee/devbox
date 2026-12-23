@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 /// The folder of the program in the foreground of the terminal that process `pane` was started on,
-/// or `None` when Linux does not tell.
+/// or `None` when Linux does not tell, or tells it only for another mount namespace.
 pub(crate) fn folder(pane: u32) -> Option<PathBuf> {
     folder_in(Path::new("/proc"), pane)
 }
@@ -20,7 +20,7 @@ fn folder_in(proc: &Path, pane: u32) -> Option<PathBuf> {
     let group: u32 = fields.nth(1)?.parse().ok().filter(|group| *group > 0)?;
     let own = std::fs::read_link(proc.join("self/ns/mnt")).ok()?;
     // A path from another mount namespace can name another folder here.
-    // Read links only: this runs for every listed shell, and a `stat` could hang on a remote drive.
+    // Read links only, for every listed shell: a `stat` of the folder could hang on a remote drive.
     let cwd = |pid: u32| {
         let dir = proc.join(pid.to_string());
         let shared = std::fs::read_link(dir.join("ns/mnt")).ok()? == own;
@@ -84,6 +84,8 @@ mod tests {
         process(proc.path(), 10, "bash", 5, 20, Some("/pane"));
         process(proc.path(), 5, "bash", 5, 20, Some("/session"));
         process(proc.path(), 20, "sudo", 5, 20, None);
+        // Linux shows neither link of another user's process.
+        std::fs::remove_file(proc.path().join("20/ns/mnt")).expect("fixture namespace");
         assert_eq!(folder_in(proc.path(), 10), Some("/session".into()));
     }
 
