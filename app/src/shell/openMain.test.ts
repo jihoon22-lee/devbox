@@ -227,6 +227,8 @@ test("typing in a terminal is not unsaved input, typing in another field is", ()
   const xterm = main.appendChild(document.createElement("textarea"));
   xterm.className = "xterm-helper-textarea";
   const field = main.appendChild(document.createElement("textarea"));
+  const search = main.appendChild(document.createElement("input"));
+  search.type = "search";
   const stop = receiveMainNavigation(vi.fn(), prompt);
   const type = (target: HTMLElement) => target.dispatchEvent(new Event("input", { bubbles: true }));
   try {
@@ -234,10 +236,15 @@ test("typing in a terminal is not unsaved input, typing in another field is", ()
     openMainEvent({ newTerminal: null });
     expect(prompt).not.toHaveBeenCalled();
     expect(open).toHaveBeenCalledOnce();
+    // Searching a list leaves nothing to lose.
+    type(search);
+    openMainEvent({ newTerminal: null });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledTimes(2);
     type(field);
     openMainEvent({ newTerminal: null });
     expect(prompt).toHaveBeenCalledOnce();
-    expect(open).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledTimes(2);
   } finally {
     stop();
     stopHandler();

@@ -1,25 +1,22 @@
-import { useState } from "react";
 import type { SourceTarget } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { Banner, Button } from "../../ui";
+import { emptyCommitDraft, useCommitDrafts } from "./commitDrafts";
 import { commitSource, gitError, prepareRemote, sourceTargetKey, useSourceGit } from "./gitState";
 export function CommitBox({ target }: { target: SourceTarget }) {
   const client = useRpc();
   const status = useRpcQuery("git.status", { target }, { staleTime: 0 });
-  const entry = useSourceGit((state) => state.entries[sourceTargetKey(target)]);
-  const [message, setMessage] = useState("");
-  const [amend, setAmend] = useState(false),
-    [push, setPush] = useState(false);
+  const key = sourceTargetKey(target);
+  const entry = useSourceGit((state) => state.entries[key]);
+  const { message, amend, push } = useCommitDrafts((state) => state.entries[key]) ?? emptyCommitDraft;
+  const edit = useCommitDrafts((state) => state.edit);
   const disabled =
     !message.trim() || !status.data || status.isFetching || !!status.error || entry?.busy || !!entry?.uncertain;
   const submit = async () => {
     if (disabled || !status.data) return;
-    await commitSource(client, { target, message, amend, expect: status.data.expect }, push);
-    if (useSourceGit.getState().entries[sourceTargetKey(target)]?.committed) {
-      setMessage("");
-      setAmend(false);
-    }
+    if (await commitSource(client, { target, message, amend, expect: status.data.expect }, push))
+      useCommitDrafts.getState().committed(key, message);
   };
   return (
     <section aria-label="커밋">
@@ -28,7 +25,7 @@ export function CommitBox({ target }: { target: SourceTarget }) {
         <textarea
           aria-label="커밋 메시지"
           value={message}
-          onChange={(event) => setMessage(event.target.value)}
+          onChange={(event) => edit(key, { message: event.target.value })}
           onKeyDown={(event) => {
             if (event.ctrlKey && event.key === "Enter") {
               event.preventDefault();
@@ -39,12 +36,12 @@ export function CommitBox({ target }: { target: SourceTarget }) {
       </label>
       <p>{[...(message.split("\n")[0] ?? "")].length}/72자 · 제목은 72자 이내를 권장합니다. Ctrl+Enter로 커밋합니다.</p>
       <label>
-        <input type="checkbox" checked={amend} onChange={(event) => setAmend(event.target.checked)} />
+        <input type="checkbox" checked={amend} onChange={(event) => edit(key, { amend: event.target.checked })} />
         마지막 커밋 수정(amend)
       </label>
       {amend && <p>마지막 커밋의 내용과 메시지를 바꿉니다.</p>}
       <label>
-        <input type="checkbox" checked={push} onChange={(event) => setPush(event.target.checked)} />
+        <input type="checkbox" checked={push} onChange={(event) => edit(key, { push: event.target.checked })} />
         커밋 후 push 확인
       </label>
       <Button disabled={disabled} onClick={() => void submit()}>

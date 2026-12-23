@@ -140,7 +140,8 @@ export function receiveMainNavigation(
     if (event.target) edited.add(event.target);
   };
   // Not xterm's own text field: every typed character edits it, and what was typed is already in the shell.
-  const fields = "main input, main textarea:not(.xterm-helper-textarea), main select";
+  // A search field is not input either: there is nothing in it to lose.
+  const fields = 'main input:not([type="search"]), main textarea:not(.xterm-helper-textarea), main select';
   const mayReplaceInput = () =>
     /^\/(tools|settings)\/?$/.test(location.pathname) ||
     Array.from(document.querySelectorAll(fields)).some((field) => edited.has(field));
