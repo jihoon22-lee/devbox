@@ -37,13 +37,13 @@
    - 실행 세대·도구 대화 ID·턴 ID·순번을 대조한다. 턴 ID가 없는 도구에는 수락 순서에 따라 로컬 턴 ID를 부여한다. 실행 중인 턴을 특정할 수 없으면 자동 완료 처리를 보류한다.
    - 데몬이 마지막으로 저장한 순번 이후를 재생한다. 재생 버퍼는 크기를 제한하고 손실 구간은 도구의 공식 이력으로 대조한다. 복구하지 못한 부분을 표시하고 완료·전송·승인을 추정하지 않는다.
    - 소켓 통신에 버전을 둔다. 앱을 업데이트하면 이전 버전이 띄운 실행 프로세스가 새 데몬에 붙는다. v1.1.0이 이 프로세스를 처음 배포하므로 지금 정한다. 새 데몬은 바로 앞 버전의 통신을 계속 처리한다. 처리할 수 없는 버전이면 프로세스를 끊지 않고 상태와 이력만 보여 주며, 사용자가 확인하고 다시 열 때 새 실행 파일로 바꾼다.
-   - **같은 대화로 다시 열기.** 통합 대화의 프로세스를 새로 띄우는 길을 하나로 둔다. 자동 종료 뒤의 다음 지시, 실행 중에 바꿀 수 없는 설정, 비정상 종료 뒤의 [재연결], 위임 도구 추가, 통신 버전 교체, 끝난 작업의 [이어서 하기](05-agent-experience.md)가 모두 이 길을 쓴다. 쉬는 중이고 이전 프로세스가 끝났는지 확인한 뒤, 저장한 대화 ID와 설정으로 열고 실행 세대를 올린다. 도구가 돌려준 대화 ID가 저장한 값과 다르거나 확인되지 않으면 아무것도 보내지 않고 이유를 보인다. 새 대화로 대신하지 않는다. 받아들여진 지시가 하나도 없어 도구에 기록이 없는 대화만 새 대화로 열고 그 사실을 보인다. 첫 지시 전에 ID를 알려 주지 않을 수 있는 Claude Code는 [AG-02의 방법](#ag-02--pr07--claude-code)으로 확인한다. 사용자가 다시 여는 요청은 새 `agents.reopen`이 받는다. 기존 `agents.resume`은 CLI 작업만 재개하며, tmux의 CLI 작업은 이 길을 쓰지 않는다.
+   - **같은 대화로 다시 열기.** 통합 대화의 프로세스를 새로 띄우는 길을 하나로 둔다. 자동 종료 뒤의 다음 지시, 실행 중에 바꿀 수 없는 설정, 비정상 종료 뒤의 [재연결], 위임 도구 추가, 통신 버전 교체, 끝난 작업의 [이어서 하기](05-agent-experience.md)가 모두 이 길을 쓴다. 쉬는 중이고 이전 프로세스가 끝났는지 확인한 뒤, 저장한 대화 ID와 설정으로 열고 실행 세대를 올린다. 도구가 돌려준 대화 ID가 저장한 값과 다르거나 확인되지 않으면 아무것도 보내지 않고 이유를 보인다. 새 대화로 대신하지 않는다. 받아들여진 지시가 하나도 없어 도구에 기록이 없는 대화만 새 대화로 열고 그 사실을 보인다. Claude Code의 ID는 [AG-02의 방법](#ag-02--pr07--claude-code)으로 첫 지시 전에 확인한다. 사용자가 다시 여는 요청은 새 `agents.reopen`이 받는다. 기존 `agents.resume`은 CLI 작업만 재개하며, tmux의 CLI 작업은 이 길을 쓰지 않는다.
    - **다시 연 뒤에 보내는 지시.** 다시 열게 만든 지시 하나만 보낸다. 도구에 보내기 시작한 적이 없는 지시여야 한다. 자동 종료나 설정 변경으로 다시 연 뒤에는 남은 예약을 평소 순서대로 이어 간다.
    - **비정상 종료 뒤.** [재연결]은 대화를 여는 데서 멈추고 아무 지시도 보내지 않는다. 프로세스가 없는 동안 쓴 글은 초안에 둔다. 연 뒤에 사용자가 새로 보내는 지시는 평소처럼 보내고, 멈춘 예약은 [계속]을 골라야 이어 간다([예약 규칙](05-agent-experience.md)). 자동 종료, 설정 변경, [중단]처럼 Devbox가 시켜서 끝난 것은 비정상 종료로 보지 않는다.
    - **프로세스를 끝내기 전.** 프로세스를 끝내면 도구 안의 배경 작업이 함께 끝나고, 확인받아 범위까지 정리하면 대화가 띄운 개발 서버도 끝난다. 설정 변경, 위임 추가, 통신 버전 교체, [CLI로 전환](05-agent-experience.md), 작업 끝내기처럼 사용자의 동작으로 끝낼 때는 먼저 아래 [남은 일 확인]을 한다. 남은 일이 있거나 알 수 없으면 무엇이 끝날 수 있는지 보이고, 확인받거나 그 일이 끝날 때까지 미룬다. 하네스만 비정상 종료하고 서버가 남았으면 서버는 그대로 두고 새 범위에서 연다.
    - 마지막 모델·추론 수준·권한은 작업에 저장하고 다시 열 때마다 넘긴다. 도구가 되살린다고 가정하지 않는다. Claude Code의 `-p --resume`은 계획 모드를 빼면 이전 권한 모드를 [되살리지 않는다](https://code.claude.com/docs/en/sessions#permission-mode-on-resume).
    - **쉬는 프로세스 끄기.** 마지막 활동 뒤 60분(설계 기본값)이 지난 통합 대화의 프로세스만 끈다. 진행 중인 턴, 답하지 않은 승인·질문, 남은 전송 예약, 전달을 확인하지 못한 지시, 실행 중인 부모·자식 작업(이 관계는 [PR11](06-agent-orchestration.md)에서 생기므로 그때 연결한다), 아래에서 찾은 남은 일이 있으면 끄지 않는다. 대화·초안·설정은 남고 목록에는 프로세스가 꺼졌다고 표시한다.
-   - **남은 일 확인.** 그 작업의 모든 범위를 본다. 이번 실행이 첫 턴 전에 띄운 프로세스를 뺀 나머지는 앞선 실행이 남긴 것까지 개발 서버 같은 배경 작업으로 본다. 도구 안에서 도는 작업과 일정은 프로세스로 보이지 않으므로 도구에서 확인한다. Claude Code는 턴이 끝날 때 `Stop` hook에 `background_tasks`와 `session_crons`를 담아 주고 그 뒤의 변화는 `background_tasks_changed`로 알린다. Oh My Pi는 `get_state`의 `isSettled`로 알린다. Codex에는 실험 기능인 `thread/backgroundTerminals/list`가 있다. 나머지 도구는 구현할 때 방법을 찾는다. 알 수 없으면 남은 일이 있는 것으로 보고 끄지 않는다. 첫 턴보다 늦게 뜬 MCP 서버도 배경 작업으로 보일 수 있다. 끄지 않는 쪽으로 틀리는 것이라 그대로 둔다.
+   - **남은 일 확인.** 그 작업의 모든 범위를 본다. 이번 실행이 첫 턴 전에 띄운 프로세스를 뺀 나머지는 앞선 실행이 남긴 것까지 개발 서버 같은 배경 작업으로 본다. 도구 안에서 도는 작업과 일정은 프로세스로 보이지 않으므로 도구에서 확인한다. Claude Code는 배경 작업이 바뀔 때마다 `background_tasks_changed`로 전체 목록을 알린다. 일정은 거기에 없어 열 때와 턴이 끝날 때마다 `initialize`의 답에서 확인한다. 폴더의 `.claude/scheduled_tasks.json`에 저장된 일정은 남은 일로 세지 않고 다음에 열 때 [폴더 신뢰]에서 묻는다. Oh My Pi는 `get_state`의 `isSettled`로 알린다. Codex에는 실험 기능인 `thread/backgroundTerminals/list`가 있다. 나머지 도구는 구현할 때 방법을 찾는다. 알 수 없으면 남은 일이 있는 것으로 보고 끄지 않는다. 첫 턴보다 늦게 뜬 MCP 서버도 배경 작업으로 보일 수 있다. 끄지 않는 쪽으로 틀리는 것이라 그대로 둔다.
    - **끄는 순서.** 새 지시를 먼저 붙잡고 조건을 다시 확인한 뒤 끈다. 그사이 들어온 지시는 [같은 대화로 다시 열기]로 넘긴다. 끄지 않게 되면 붙잡은 지시를 지금 프로세스에 보낸다.
    - 대화 ID와 도구의 기록이 남아 있고 재개를 확인한 도구에만 적용한다. 각 도구에 실제 재개를 확인한 가장 낮은 버전을 적어 두고 그보다 낮으면 쓰지 않는다. 확인은 PR17의 [실제 재개](12-acceptance-release.md)에서 하므로 그 전까지는 모든 도구에서 꺼 두고, 확인한 도구만 PR17에서 켠다. 새 버전에서 재개가 실패하면 그 도구의 자동 종료를 멈추고 알린다.
    - 시간은 `config.toml`의 새 영역 `[conversations]`의 `idle_stop_minutes`에 둔다. 0이거나 이 영역을 읽지 못하면 프로세스를 자동으로 끄지 않는다. `[agents]`에 새 키를 넣으면 1.0.5가 그 영역 전체를 읽지 못하지만, [모르는 영역은 알리고 무시한다](../../../config.md#병합-규칙).
@@ -68,16 +68,20 @@
 
 **처음 실패시킬 시험**  도구 사용 승인을 기다릴 때 창을 닫고 다른 창에서 복구한다. 이미 취소한 요청에 도착한 늦은 허용 응답은 실행되지 않아야 한다.
 
-1. [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)의 `-p`, `--input-format stream-json`, `--output-format stream-json`, `--verbose`로 시작한다. 지원하면 부분 출력을 켜고 최종 응답과 중복 표시되지 않게 합친다. 지시의 수락은 `--replay-user-messages`로 되돌아온 메시지로 확인한다. 되돌아오지 않는 종류도 있으므로 없으면 이력과 대조한다.
-2. [권한 요청 처리](https://code.claude.com/docs/en/hooks)를 위해 실행별 `--mcp-config`와 `--permission-prompt-tool`을 연결한다. 질문과 명령 승인을 구별하고, 승인 응답 경로가 없거나 만료되면 실행을 허용하지 않는다. [위임 권한](06-agent-orchestration.md)과 분리한다.
-   - 질문(`AskUserQuestion`)의 답은 승인 응답의 `updatedInput`에 넣어 돌려준다. [공식 형식](https://code.claude.com/docs/en/agent-sdk/user-input)은 Agent SDK 기준이므로 `--permission-prompt-tool`에서도 같은지 첫 시험에서 확인한다.
-   - [중단]은 [공식 안내](https://code.claude.com/docs/en/headless)에 따라 SIGINT로 현재 턴을 끝낸다. SIGTERM은 턴의 결과를 남기지 않으므로 작업 종료에만 쓴다. 중단과 함께 프로세스가 끝나면 `--resume`으로 이어 간다.
-   - 설치된 Paseo는 Claude Code를 Agent SDK로 연결해 질문 응답·중단·모델과 권한 모드 변경을 처리한다. 이 계획은 CLI를 직접 실행한다. 구현에 앞서 질문 응답과 중단이 CLI에서도 되는지 모델을 부르지 않는 합성 응답으로 확인하고, 그렇게 볼 수 없는 항목은 구현 뒤 최소 실사용에서 확인한다. 되지 않으면 [원장 §2](../../../PROGRESS.md#2-열린-결정)에 적어 연결 방식을 묻고, 그 답에 기대지 않는 과제는 계속한다.
-3. 종료 결과·오류·사용량과 대화 ID를 보관하고 `--resume`으로 같은 대화를 연다. 대화 ID는 턴마다 오는 `system/init`에 있어 첫 지시 전에는 알 수 없다.
-   - 실행별 `--settings`에 넣은 `SessionStart` hook의 `session_id`를 지시보다 먼저 받을 수 있는지 첫 시험에서 확인한다. 받을 수 있으면 그 값이 같을 때만 지시를 보낸다.
-   - 받을 수 없으면 그 대화의 기록이 있는지 먼저 확인하고 지시 하나를 보낸다. 이어 온 `system/init`의 ID가 다르면 바로 중단하고 알린다. 맞는 기록이 없으면 Claude Code는 [대화를 찾지 못했다고 알린다](https://code.claude.com/docs/en/sessions#resume-by-session-id-or-name). `--fork-session`은 쓰지 않는다.
+1. [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)의 `-p`, `--input-format stream-json`, `--output-format stream-json`, `--verbose`, `--include-partial-messages`로 시작한다. 부분 출력은 최종 응답과 중복 표시되지 않게 합친다. 지시마다 Devbox의 지시 ID를 `uuid`로 넣고, 그 ID의 `command_lifecycle`이 `started`면 수락된 것으로 본다. 그 전에 프로세스가 끝나면 [전달 확인 안 됨]으로 두고, 다시 열 때 대화 기록에서 같은 ID를 찾으면 수락된 것으로 바꾼다. 저절로 다시 보내지 않는다.
+2. 승인과 질문은 `--permission-prompt-tool stdio`로 같은 표준 입출력에서 받고(`can_use_tool`) 답한다. 승인용 MCP 서버는 두지 않는다. 읽기만 하는 명령과 사용자가 스스로 허용한 일은 도구가 묻지 않고 실행한다. 질문과 명령 승인을 구별하고, 승인 응답 경로가 없거나 만료되면 실행을 허용하지 않는다. [위임 권한](06-agent-orchestration.md)과 분리한다.
+   - 질문(`AskUserQuestion`)의 답은 승인 응답의 `updatedInput`에 넣어 돌려준다. [공식 형식](https://code.claude.com/docs/en/agent-sdk/user-input)은 Agent SDK 기준이고, CLI에서도 같은 것을 설치본에서 확인했다.
+   - [중단]은 표준 입력으로 `interrupt`(`cancel_queued: true`)를 보낸다. 현재 턴과 도구의 줄에 선 지시, 배경 하위 작업이 끝나고 프로세스와 배경 명령은 남는다. SIGINT는 언제나 프로세스까지 끝내므로 쓰지 않는다. 대화를 닫을 때는 열린 턴을 먼저 중단하고 표준 입력을 닫는다. 배경 작업이 남아 있으면 표준 입력을 닫는 대신 SIGTERM을 보낸다.
+   - 설치된 Paseo는 Claude Code를 Agent SDK로 연결해 질문 응답·중단·모델과 권한 모드 변경을 처리한다. 이 계획은 CLI를 직접 실행한다. 이 일들이 CLI의 표준 입출력만으로 되는 것을 설치본 2.1.357과 모델을 부르지 않는 합성 응답으로 확인했다. 이 통신 형식은 Agent SDK가 쓰는 것이고 CLI의 공식 안내에는 없다. 그래서 2.1.357보다 낮은 버전으로는 통합 대화를 열지 않는다. 실제 모델과 로그인으로만 볼 수 있는 항목은 구현 뒤 최소 실사용에서 확인한다.
+3. 종료 결과·오류·사용량과 대화 ID를 보관하고 `--resume`으로 같은 대화를 연다. 새 대화의 ID는 Devbox가 만들어 `--session-id`로 넘긴다.
+   - 지시를 보내기 전에 `initialize`와 `get_settings`를 물어 버전, 로그인, 대화 ID, 읽은 설정 파일, 모델과 권한을 확인한다. 받아들인 지시가 없어 기록이 없는 대화는 같은 ID를 `--session-id`로 다시 넘긴다.
+   - 그 뒤에도 도구가 보낸 줄의 `session_id`가 다르면 바로 프로세스를 끝내고 알린다. 맞는 기록이 없으면 Claude Code는 [대화를 찾지 못했다고 알린다](https://code.claude.com/docs/en/sessions#resume-by-session-id-or-name). `--fork-session`은 쓰지 않는다.
    - [공식 인증 방식](https://code.claude.com/docs/en/legal-and-compliance)을 따르며 사용자가 설치한 CLI가 인증을 처리한다. 앱에서 구독 자격을 복사하거나 대리 로그인하지 않는다.
-4. 이미 끝난 대화, 계정 불일치, 권한 응답 도구 연결 실패, 여러 질문, 부분 출력 뒤 취소를 시험한다. 기존 `--settings` hook·CLI 재개·대화 누락 복구도 확인한다.
+4. 이미 끝난 대화, 계정 불일치, 승인을 기다리는 중의 연결 끊김, 여러 질문, 부분 출력 뒤 취소를 시험한다. 기존 `--settings` hook·CLI 재개·대화 누락 복구도 확인한다.
+
+### 상세화 (2026-12-24)
+
+[과제 7.0~7.9](tasks/pr07-ag-02.md). 설치본 2.1.357과 가짜 모델로 만든 추적에 대어 썼고, 구현 전 독립 검토의 8건(보안 5건 포함)을 반영했다. part 1(7.0~7.7)은 `crates/harness` 안에서 끝난다. part 2(7.8, 7.9)는 밑그림이고 PR05와 PR06이 끝난 코드에 대고 다시 적는다.
 
 ## AG-03 · PR08 · Antigravity와 OpenCode
 
@@ -106,7 +110,7 @@
 | 도구 | 명령·스킬 목록 | 대화 중 변경 | 현재 문맥 크기 | 압축 |
 |---|---|---|---|---|
 | Codex | `skills/list`와 `skills/changed`. 고른 스킬은 글의 `$이름`과 `skill` 입력 항목으로 보낸다. | `turn/start`의 `model`·`effort`·`approvalPolicy`·`approvalsReviewer`·`sandboxPolicy`. 쉬는 중에 시작한 턴과 이후 턴에 적용된다. 실행 중인 턴에는 적용되지 않고, `turn/steer`에 넣은 값은 오류 없이 무시된다. | `thread/tokenUsage/updated`의 `last`와 `modelContextWindow`. `total`은 누적이다. | `thread/compact/start`. 요청은 바로 돌아오므로 `contextCompaction` 항목과 `turn/completed`로 끝을 확인한다. 진행 중인 턴을 끊으므로 쉬는 중에만 보낸다. |
-| Claude Code | `system/init`의 `slash_commands`. 첫 지시를 보내기 전에는 목록이 없을 수 있다. | [같은 대화로 다시 열기]에 `--model`·`--effort`·`--permission-mode`를 넘긴다. | 마지막 주 대화 응답의 입력·캐시 토큰과 `modelUsage`의 `contextWindow`. `modelUsage`의 토큰은 누적이다. | `/compact`. `compact_boundary`가 오지 않으면 압축하지 않은 것이다. |
+| Claude Code | `initialize`의 답과 `commands_changed`. 첫 지시 전에도 온다. | `set_model`, `apply_flag_settings`(추론 수준), `set_permission_mode`. 전체 허용과 도구 설정대로만 [같은 대화로 다시 열기]로 바꾼다. | `get_context_usage`의 `totalTokens`와 `maxTokens`. `modelUsage`의 `contextWindow`는 압축의 기준과 달라 쓰지 않는다. | `/compact`. `compact_boundary`가 오지 않으면 압축하지 않은 것이다. |
 | Antigravity | ACP의 명령 목록. 문서는 클라이언트의 명령 메뉴에 나온다고만 적는다. | 선택 항목 `model`·`thought_level`·`mode`. `mode`가 승인 방식이다. | 확인 필요. `/usage` 명령의 글로만 확인된다. | 명령 목록에 있을 때만 |
 | OpenCode | `available_commands_update`. 목록에 없는 `/` 글은 보통 지시로 받는다. | 선택 항목 `model`·`effort`. `mode`는 권한이 아니라 주 에이전트를 고른다. 권한 변경은 확인 필요. | `usage_update`의 `used`와 `size` | `/compact`. `session.compaction`(Preview)을 알리면 `compaction_update`로, 아니면 `_meta`의 표식으로 진행을 알린다. |
 | Pi | `get_commands`. 터미널 화면용 내장 명령은 빠진다. | `set_model`·`set_thinking_level`. 대화별 권한 모드는 찾지 못했다. | `get_session_stats`의 `contextUsage`. 압축 직후에는 비어 있다. | `compact` |
