@@ -371,7 +371,18 @@ fn options_newer_than_the_oldest_tmux_are_set_quietly() {
     }
 }
 
-/// tmux 3.2 can answer this to a client that reaches a server on its way out.
+#[test]
+fn a_dead_pane_has_no_folder_though_its_number_names_a_process() {
+    let pid = std::process::id().to_string();
+    assert_eq!(pane_folder("1", &pid), std::path::PathBuf::new());
+    assert_eq!(
+        pane_folder("0", &pid),
+        std::env::current_dir().expect("own folder")
+    );
+}
+
+/// A client that reaches a server on its way out can get this, on tmux 3.2 and on 3.6 alike
+/// (`list-sessions` on 3.6 in 6 of 25 tries).
 #[test]
 fn a_server_that_just_ended_counts_as_no_server() {
     let error = TmuxError::Failed {

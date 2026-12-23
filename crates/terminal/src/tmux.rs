@@ -454,10 +454,14 @@ impl Tmux {
         let (Some(dead), Some(pid)) = (fields.next(), fields.next()) else {
             return Ok(None);
         };
-        let (dead, pid) = (dead.to_owned(), pid.to_owned());
+        let (live, dead, pid) = (dead == "0", dead.to_owned(), pid.to_owned());
         let path = tokio::task::spawn_blocking(move || pane_folder(&dead, &pid))
             .await
             .map_err(std::io::Error::from)?;
+        // The shell can end between tmux's answer and the look into `/proc`.
+        if live && path.as_os_str().is_empty() && !self.session_present(name).await? {
+            return Ok(None);
+        }
         Ok(Some(path))
     }
     pub async fn capture_history(&self, name: &str, lines: u32) -> Result<Vec<u8>, TmuxError> {
