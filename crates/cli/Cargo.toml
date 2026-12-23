@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 devbox-daemon.workspace = true
+devbox-harness.workspace = true
 devbox-agents.workspace = true
 devbox-core.workspace = true
 devbox-notes.workspace = true

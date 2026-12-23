@@ -10,7 +10,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["process", "stdio"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -19,5 +19,5 @@ tokio.workspace = true
 ts-rs.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

@@ -68,6 +68,8 @@ pub struct Paths {
     pub backups_dir: PathBuf,
     /// Where the folders of `managed` tasks go. Made with the first one, not by `ensure_dirs`.
     pub work_dir: PathBuf,
+    /// Where the hosts of conversations listen, next to `socket`. Each host makes it.
+    pub agent_sockets: PathBuf,
 }
 
 impl Paths {
@@ -94,6 +96,7 @@ impl Paths {
         Ok(Self {
             work_dir,
             socket: runtime.join(format!("devbox-{}.sock", instance.as_str())),
+            agent_sockets: runtime.join(format!("devbox-{}-agents", instance.as_str())),
             instance_config_dir: config_dir.join(instance.as_str()),
             bin_dir: data_home.join(channel.storage_name).join("bin"),
             log_dir: state_dir.join("logs"),
@@ -107,6 +110,23 @@ impl Paths {
             xdg_config_home,
             config_dir,
         })
+    }
+
+    /// Short, because a socket path has a limit: the host's `Hello` names the whole task.
+    pub fn agent_socket(&self, id: &str, generation: u32) -> PathBuf {
+        let short: String = id
+            .strip_prefix('a')
+            .unwrap_or(id)
+            .chars()
+            .take(12)
+            .collect();
+        self.agent_sockets
+            .join(format!("{short}-{generation}.sock"))
+    }
+
+    pub fn host_start_file(&self, id: &str, generation: u32) -> PathBuf {
+        let folder = self.data_dir.join("agents").join(id);
+        folder.join(format!("host-{generation}.json"))
     }
 
     pub fn ensure_dirs(&self) -> Result<(), CoreError> {
@@ -278,6 +298,24 @@ mod tests {
         assert_eq!(p.state_dir, PathBuf::from("/s/devbox/prod"));
         assert_eq!(p.config_dir, PathBuf::from("/c/devbox"));
         assert_eq!(p.socket, PathBuf::from("/r/devbox-prod.sock"));
+    }
+
+    #[test]
+    fn a_host_has_a_short_socket_and_a_start_file_of_its_task() {
+        let e = env(&[("HOME", "/h"), ("XDG_RUNTIME_DIR", "/r")]);
+        let p = Paths::resolve(Instance::parse("dev").expect("parse fixture instance"), &e)
+            .expect("parse fixture instance");
+        let id = format!("a{}", "0123456789abcdef".repeat(2));
+        assert_eq!(
+            p.agent_socket(&id, 3),
+            PathBuf::from("/r/devbox-dev-agents/0123456789ab-3.sock")
+        );
+        assert_eq!(
+            p.host_start_file(&id, 3),
+            PathBuf::from(format!(
+                "/h/.local/share/devbox/dev/agents/{id}/host-3.json"
+            ))
+        );
     }
 
     #[test]

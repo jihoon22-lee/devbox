@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 mod agents;
+pub mod hosts;
 pub mod runtime;
 
 pub struct ChildGuard(pub Child);
@@ -55,7 +56,11 @@ impl TestDaemon {
             socket: paths.socket.clone(),
             paths,
             child: None,
-            extra_env: vec![("DEVBOX_NO_SCOPE".into(), "1".into())],
+            extra_env: vec![
+                ("DEVBOX_NO_SCOPE".into(), "1".into()),
+                // A tool host ends itself when this test process is gone.
+                ("DEVBOX_TEST_OWNER".into(), std::process::id().to_string()),
+            ],
             foreground: true,
         }
     }
@@ -204,6 +209,7 @@ pub fn exits(mut child: ChildGuard) -> std::process::ExitStatus {
 impl Drop for TestDaemon {
     fn drop(&mut self) {
         self.stop();
+        hosts::end_hosts(&self.instance);
         self.kill_tmux_server();
     }
 }

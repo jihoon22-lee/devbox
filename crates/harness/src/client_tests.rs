@@ -266,6 +266,19 @@ async fn client_names_the_reason() {
     assert!(!matches!(got, Ok(Some(_))), "{got:?}");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_silent_host_is_given_up_after_five_seconds() {
+    let (_folder, target, listener) = host();
+    let started = tokio::time::Instant::now();
+    let (client, _held) = tokio::join!(HostClient::connect(&target, 0), listener.accept());
+    assert!(matches!(
+        client,
+        Err(ConnectError::Wire(WireError::Truncated))
+    ));
+    let waited = started.elapsed();
+    assert_eq!(waited.as_secs(), 5, "{waited:?}");
+}
+
 #[tokio::test]
 async fn both_sides_check_the_peer() {
     let (_folder, target, listener) = host();

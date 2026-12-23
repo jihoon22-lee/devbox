@@ -800,6 +800,7 @@ dependencies = [
  "devbox-daemon",
  "devbox-documents",
  "devbox-git",
+ "devbox-harness",
  "devbox-lsp",
  "devbox-notes",
  "devbox-observe",

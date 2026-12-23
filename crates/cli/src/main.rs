@@ -2,6 +2,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use clap::{Parser, Subcommand};
+use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(name = "devbox", version)]
@@ -109,6 +110,14 @@ enum Cmd {
     },
     /// 버전만 출력한다.
     Version,
+    /// Runs one agent tool for the daemon.
+    #[command(hide = true)]
+    AgentHost {
+        #[arg(long)]
+        task: String,
+        #[arg(long)]
+        generation: u32,
+    },
 }
 
 #[derive(Subcommand)]
@@ -158,10 +167,19 @@ enum AgentCmd {
     },
 }
 
-fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<ExitCode> {
     let cli = Cli::parse();
     if let Some(instance) = cli.instance {
         devbox_cli::set_instance(&instance)?;
+    }
+    // Before the runtime and any logging: a host makes its own and opens no file of Devbox.
+    if let Cmd::AgentHost { task, generation } = cli.cmd {
+        let start_file = devbox_cli::paths()?.host_start_file(&task, generation);
+        return Ok(devbox_harness::host::run(devbox_harness::host::HostArgs {
+            task,
+            generation,
+            start_file,
+        }));
     }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -254,6 +272,7 @@ fn main() -> anyhow::Result<()> {
             }
             Cmd::ExecAttempt { .. } => unreachable!("attempt handled before runtime teardown"),
             Cmd::Exec { .. } => unreachable!("exec handled before runtime teardown"),
+            Cmd::AgentHost { .. } => unreachable!("a host runs before the runtime"),
             Cmd::RunExited { run, attempt } => devbox_cli::run_exited::run(run, attempt).await,
             Cmd::Note {
                 cmd: NoteCmd::Add { daily, text },
@@ -269,5 +288,6 @@ fn main() -> anyhow::Result<()> {
                 Ok(())
             }
         }
-    })
+    })?;
+    Ok(ExitCode::SUCCESS)
 }

@@ -22,7 +22,8 @@ const HELLO_WAIT: Duration = Duration::from_secs(5);
 /// Entries held for the daemon. When they are full, the socket is not read.
 const UNREAD: usize = 256;
 const MAX_QUEUED: usize = 32 * 1024 * 1024;
-/// What a queued message costs beside its body, so that empty ones are bounded too.
+/// What a queued message costs beside its body, so that empty ones are bounded too. So 31 messages
+/// of 1 MiB fit, not 32.
 const QUEUED_EXTRA: usize = 128;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,7 +72,8 @@ pub struct HostClient {
     entries: mpsc::Receiver<Received>,
     queue: mpsc::UnboundedSender<(ToHost, Vec<u8>)>,
     shared: Arc<Shared>,
-    /// Dropping the client stops both tasks: nothing still queued is written afterwards.
+    /// Dropping the client stops both tasks. A writer that is already running may still finish its
+    /// piece: a write whose result never arrives is settled by `last_write` of the next `Hello`.
     _tasks: JoinSet<()>,
 }
 

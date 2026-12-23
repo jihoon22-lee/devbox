@@ -10,6 +10,8 @@ pub mod client;
 #[cfg(test)]
 mod client_tests;
 
+pub mod host;
+
 pub mod model;
 
 pub mod adapter;
