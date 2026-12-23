@@ -1,0 +1,171 @@
+//! The commands written to the tool and which of them still wait for a response.
+
+use crate::adapter::{Step, WriteKind, Writes};
+use crate::model::SettingKey;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+
+/// Why a command was written, so that its response is understood. One list for both tools.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Why {
+    State {
+        #[serde(default)]
+        after: After,
+    },
+    Models,
+    Commands,
+    Stats,
+    LastText,
+    Filter,
+    Prompt {
+        #[serde(default)]
+        instruction: String,
+        /// The name, without "/", of an instruction sent as a command.
+        #[serde(default)]
+        command: Option<String>,
+    },
+    Steer {
+        #[serde(default)]
+        instruction: String,
+        #[serde(default)]
+        command: Option<String>,
+    },
+    /// `back`: we put the earlier value back.
+    Model {
+        #[serde(default)]
+        back: bool,
+    },
+    Effort {
+        #[serde(default)]
+        back: bool,
+    },
+    /// Pi's `clear_queue`.
+    Queue,
+    /// Pi's `abort`, Oh My Pi's `abort_and_restore_queue`.
+    Stop {
+        #[serde(default)]
+        turn: String,
+    },
+    Compact,
+    /// Oh My Pi's `/jobs kill`.
+    EndWork {
+        #[serde(default)]
+        work: String,
+    },
+    #[default]
+    Other,
+}
+
+/// What made us ask for `get_state`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum After {
+    Open,
+    Set,
+    Lost,
+    #[default]
+    Change,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Asked {
+    why: Why,
+    /// The write that carries the command.
+    write: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pipe {
+    writes: Writes,
+    last: u64,
+    asked: BTreeMap<u64, Asked>,
+}
+
+/// One object, as every line to the tool has to be: Pi dies of a bare `null`.
+fn line(fields: Value, name: &str, id: &str) -> String {
+    let mut line = match fields {
+        Value::Object(fields) => fields,
+        _ => Map::new(),
+    };
+    line.insert("type".into(), name.into());
+    line.insert("id".into(), id.into());
+    Value::Object(line).to_string()
+}
+
+impl Pipe {
+    /// Writes `{"id":"d<n>","type":<name>,…fields}`, n from 1. Gives n.
+    pub fn ask(&mut self, step: &mut Step, why: Why, name: &str, fields: Value) -> u64 {
+        self.last += 1;
+        let line = line(fields, name, &format!("d{}", self.last));
+        let kind = match &why {
+            Why::Prompt { instruction, .. } | Why::Steer { instruction, .. } => {
+                WriteKind::Instruction(instruction.clone())
+            }
+            Why::Model { back: false } => WriteKind::Setting(SettingKey::Model),
+            Why::Effort { back: false } => WriteKind::Setting(SettingKey::Effort),
+            Why::Stop { turn } => WriteKind::Interrupt(turn.clone()),
+            Why::Compact => WriteKind::Compact,
+            Why::EndWork { .. } => WriteKind::Other,
+            _ => WriteKind::Protocol {
+                again: line.clone(),
+            },
+        };
+        self.writes.push(step, kind, line);
+        let write = step.writes.last().map_or(0, |write| write.id);
+        self.asked.insert(self.last, Asked { why, write });
+        self.last
+    }
+
+    /// Writes `{"type":"extension_ui_response","id":<to>,…fields}`, which gets no response.
+    /// `request` is our id of it when the user answered, `None` when the adapter did.
+    pub fn reply(&mut self, step: &mut Step, request: Option<&str>, to: &str, fields: Value) {
+        let line = line(fields, "extension_ui_response", to);
+        let kind = match request {
+            Some(request) => WriteKind::Answer(request.to_owned()),
+            None => WriteKind::Protocol {
+                again: line.clone(),
+            },
+        };
+        self.writes.push(step, kind, line);
+    }
+
+    /// The number and the reason of the command with this id. Once.
+    pub fn answered(&mut self, id: &str) -> Option<(u64, Why)> {
+        let number: u64 = id.strip_prefix('d')?.parse().ok()?;
+        // `parse` also reads "+2" and "02".
+        if id != format!("d{number}") {
+            return None;
+        }
+        self.asked.remove(&number).map(|asked| (number, asked.why))
+    }
+
+    pub fn waits(&self, what: impl Fn(&Why) -> bool) -> bool {
+        self.asked.values().any(|asked| what(&asked.why))
+    }
+
+    pub fn wrote(&mut self, id: u64) -> Option<WriteKind> {
+        self.writes.wrote(id)
+    }
+
+    pub fn not_written(&mut self, id: u64, step: &mut Step) {
+        let before = step.writes.len();
+        self.writes.not_written(id, step);
+        let again = step.writes.get(before).map(|write| write.id);
+        // A command that is not written again gets no response.
+        self.asked.retain(|_, asked| {
+            if asked.write != id {
+                return true;
+            }
+            asked.write = again.unwrap_or(id);
+            again.is_some()
+        });
+    }
+}

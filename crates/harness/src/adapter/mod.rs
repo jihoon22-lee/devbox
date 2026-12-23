@@ -21,6 +21,7 @@ mod features;
 mod found;
 pub mod opencode;
 mod probe;
+pub mod rpc;
 pub mod synthetic;
 #[cfg(test)]
 pub(crate) mod tests;

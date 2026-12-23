@@ -1,0 +1,122 @@
+//! Steers the tool has and has not put into the conversation: which text of its own queue is
+//! which. An extension may change a text on the way in and may queue texts of its own, and a
+//! queued text comes into the conversation as it is. So they are paired when the queue grows.
+//! Only the SHA-256 of a text is kept.
+
+use crate::model::text::sha256_hex;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Steer {
+    instruction: String,
+    sent: String,
+    /// The text of the tool's queue that is taken to be this one.
+    queued: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Handed {
+    /// The tool's queue as it last told it.
+    queue: Vec<String>,
+    steers: Vec<Steer>,
+}
+
+fn hash(text: &str) -> String {
+    sha256_hex(text.as_bytes())
+}
+
+impl Handed {
+    pub fn sent(&mut self, instruction: &str, text: &str) {
+        self.steers.push(Steer {
+            instruction: instruction.to_owned(),
+            sent: hash(text),
+            queued: None,
+        });
+    }
+
+    /// The `steering` of a `queue_update`.
+    pub fn queue(&mut self, texts: &[String]) {
+        let queue: Vec<String> = texts.iter().map(|text| hash(text)).collect();
+        if queue.starts_with(&self.queue) {
+            for added in &queue[self.queue.len()..] {
+                self.pair(added);
+            }
+        }
+        self.queue = queue;
+    }
+
+    fn pair(&mut self, added: &String) {
+        // Our own text first, also when it was paired with another one before.
+        let own = self
+            .steers
+            .iter()
+            .position(|steer| steer.sent == *added && steer.queued.as_ref() != Some(added));
+        let at = own.or_else(|| self.steers.iter().position(|steer| steer.queued.is_none()));
+        if let Some(at) = at {
+            self.steers[at].queued = Some(added.clone());
+        }
+    }
+
+    /// The tool has said that it queued this one.
+    pub fn stands(&self, instruction: &str) -> bool {
+        self.steers
+            .iter()
+            .any(|steer| steer.instruction == instruction && steer.queued.is_some())
+    }
+
+    /// A message of the user. Takes it out when it is one of ours.
+    pub fn said(&mut self, text: &str) -> Option<String> {
+        let said = hash(text);
+        let at = self
+            .steers
+            .iter()
+            .position(|steer| *steer.queued.as_ref().unwrap_or(&steer.sent) == said)?;
+        Some(self.steers.remove(at).instruction)
+    }
+
+    /// False when it was never handed over or was already taken out.
+    pub fn forget(&mut self, instruction: &str) -> bool {
+        let before = self.steers.len();
+        self.steers.retain(|steer| steer.instruction != instruction);
+        self.steers.len() < before
+    }
+
+    /// The instructions of the texts the tool gave back, in their order.
+    pub fn given_back(&mut self, texts: &[String]) -> Vec<String> {
+        texts.iter().filter_map(|text| self.said(text)).collect()
+    }
+
+    /// The instructions that stood in the queue and left it without a word.
+    pub fn gone(&mut self) -> Vec<String> {
+        let queue = &self.queue;
+        let mut gone = Vec::new();
+        self.steers.retain(|steer| {
+            let left = steer
+                .queued
+                .as_ref()
+                .is_some_and(|queued| !queue.contains(queued));
+            if left {
+                gone.push(steer.instruction.clone());
+            }
+            !left
+        });
+        gone
+    }
+
+    /// A text of ours stands in the queue now.
+    pub fn left(&self) -> bool {
+        self.steers.iter().any(|steer| {
+            steer
+                .queued
+                .as_ref()
+                .is_some_and(|queued| self.queue.contains(queued))
+        })
+    }
+
+    /// An instruction was queued and has not been taken out.
+    pub fn any(&self) -> bool {
+        self.steers.iter().any(|steer| steer.queued.is_some())
+    }
+}
