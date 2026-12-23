@@ -149,6 +149,8 @@ mod apply_end_tests;
 #[cfg(test)]
 mod apply_fixture;
 #[cfg(test)]
+mod apply_rule_tests;
+#[cfg(test)]
 mod apply_tests;
 #[cfg(test)]
 mod launch_tests;

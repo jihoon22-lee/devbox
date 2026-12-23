@@ -132,7 +132,9 @@ fn write<T>(
         task.updated_ms = now_ms();
         store::put(tx, &task)?;
     }
-    let attention = task.attention.is_some() && task.attention != before_task.attention;
+    // The number names an alert: one that only changed its words is not told again.
+    let seq = |task: &AgentTask| task.attention.as_ref().map(|a| a.seq);
+    let attention = task.attention.is_some() && seq(&task) != seq(&before_task);
     let timeline =
         (chat.change > before.change || chat.record.head > before.record.head).then(|| {
             TimelineChanged {

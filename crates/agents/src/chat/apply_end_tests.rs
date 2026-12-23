@@ -359,7 +359,7 @@ async fn every_preparation_is_its_own_item() {
     f.starting("a").await;
     f.apply("a", vec![Change::Entry(record(1, Entry::Prep, "one"))])
         .await;
-    f.apply("a", vec![text("g1:prepare", 1, "more\n")]).await;
+    f.apply("a", vec![text("g1:prepare", 1, "\nmore")]).await;
     let written = f
         .svc
         .chat_write("a", 1, |_, chat, _| {
@@ -385,7 +385,7 @@ async fn every_preparation_is_its_own_item() {
             other => panic!("{}", other.kind()),
         })
         .collect();
-    assert_eq!(outputs, ["one\nmore\n", "two\n"]);
+    assert_eq!(outputs, ["one\nmore", "two"]);
 }
 
 #[tokio::test]
@@ -419,7 +419,7 @@ async fn a_preparation_that_fails_fails_the_conversation() {
             item.body,
             ChatItemBody::Preparation {
                 output: ChatOutput {
-                    text: "why\n".into(),
+                    text: "why".into(),
                     left_out: 0,
                 },
                 exit_code: Some(stored),

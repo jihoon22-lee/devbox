@@ -91,7 +91,8 @@ impl Reached {
 pub enum Change {
     /// A record `apply` writes down itself: `Prep`, `PrepEnd`, `Lost`, `TooLong`, and an `Err`
     /// that came before `Started`. The first `Prep` line opens the item `g<generation>:prepare`;
-    /// the later ones come as `Text`, each line followed by a line feed.
+    /// the later ones come as `Text`, each a line feed and then the line, which the caller has put
+    /// through `clean`: text is stored as given.
     Entry(Received),
     /// The host's `Started`. The actor reads the start time from `/proc`.
     Tool { process: Option<(i32, u64)> },
@@ -166,7 +167,6 @@ pub fn process_over(
 struct TurnOver {
     turn: String,
     end: TurnEnd,
-    quiet: bool,
     at_ms: i64,
 }
 

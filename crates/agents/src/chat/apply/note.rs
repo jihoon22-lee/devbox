@@ -91,12 +91,21 @@ impl Applying<'_, '_> {
         } else if changed {
             // An old notice must not stay beside another state.
             self.task.attention = None;
+        } else if let Some(alert) = &mut self.task.attention
+            && let Some(position) = alert.request
+            && !asking.iter().any(|row| row.position == position)
+            && let Some(row) = asking.last()
+            && let ChatItemBody::Request(request) = &row.stored.item
+        {
+            // Its request is answered and another still waits: the same alert, not a new one.
+            alert.message = attention_message(&asks(request));
+            alert.request = Some(row.position);
         }
         Ok(())
     }
 
     fn turn_note(&self, state: AgentState) -> rusqlite::Result<Option<Note>> {
-        let Some(over) = self.ended.as_ref().filter(|over| !over.quiet) else {
+        let Some(over) = &self.ended else {
             return Ok(None);
         };
         Ok(match &over.end {
@@ -115,11 +124,20 @@ impl Applying<'_, '_> {
                     FailReason::Server => "서비스에 문제가 있습니다",
                     FailReason::Other => message,
                 };
-                let message = format!("답변을 끝내지 못했습니다: {why}");
+                let message = sentence("답변을 끝내지 못했습니다", why);
                 Some(Note::new("failed", message, over.at_ms))
             }
             TurnEnd::Completed | TurnEnd::Quiet | TurnEnd::Interrupted => None,
         })
+    }
+}
+
+/// `head: target`, or the head alone.
+fn sentence(head: &str, target: &str) -> String {
+    if target.trim().is_empty() {
+        head.to_owned()
+    } else {
+        format!("{head}: {target}")
     }
 }
 
@@ -151,7 +169,7 @@ fn asks(request: &ChatRequest) -> String {
                 PermissionAction::Access => ("권한을", subject()),
                 PermissionAction::Tool => ("도구 사용을", subject()),
             };
-            format!("{what} 승인해 주세요: {target}")
+            sentence(&format!("{what} 승인해 주세요"), &target)
         }
     }
 }

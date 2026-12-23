@@ -2,7 +2,7 @@
 
 use super::{Applying, TurnOver, chats, item};
 use crate::chat::model::*;
-use crate::model::Tokens;
+use crate::{model::Tokens, state::AgentState};
 use devbox_harness::{
     adapter::{ChatContent, Conversation, Event, ItemUpdate, TurnBy, TurnEnd},
     model::{ChatItemBody, ItemStatus, NoticeCode, NoticeLevel, ReportedSettings},
@@ -75,7 +75,8 @@ impl Applying<'_, '_> {
         replaced: bool,
     ) -> rusqlite::Result<()> {
         let record = &mut self.chat.record;
-        if record.process != ChatProcess::Starting {
+        // Also from `Unknown`: an opening replayed after a panic still names the conversation.
+        if record.process == ChatProcess::Off {
             return Ok(());
         }
         let used = record
@@ -83,7 +84,7 @@ impl Applying<'_, '_> {
             .as_ref()
             .is_some_and(|earlier| earlier.id == id && earlier.used);
         record.conversation = Some(Conversation { id, used });
-        record.version = version.or(record.version.take());
+        record.version = version;
         record.process = ChatProcess::On;
         if replaced {
             let code = NoticeCode::NewConversation;
@@ -116,7 +117,14 @@ impl Applying<'_, '_> {
             started_ms: at_ms,
         });
         self.task.attention = None;
-        self.ended = None;
+        // A turn that starts and ends in one batch must leave what two batches leave.
+        if self.task.state == AgentState::Review {
+            self.task.state = AgentState::Running;
+        }
+        // A quiet turn tells nothing, so it does not take the place of the one that does.
+        if !quiet {
+            self.ended = None;
+        }
         match by {
             TurnBy::User => {
                 if let Some(instruction) = self.chat.record.awaiting_turn.take() {
@@ -164,12 +172,13 @@ impl Applying<'_, '_> {
             }
         }
         item::unconfirm_sending(self.tx, self.chat, at_ms)?;
-        self.ended = Some(TurnOver {
-            turn: id,
-            end,
-            quiet: open.quiet,
-            at_ms,
-        });
+        if !open.quiet {
+            self.ended = Some(TurnOver {
+                turn: id,
+                end,
+                at_ms,
+            });
+        }
         Ok(())
     }
 
@@ -224,11 +233,16 @@ impl Applying<'_, '_> {
         state: InstructionState,
         reason: Option<String>,
     ) -> rusqlite::Result<()> {
-        self.chat
-            .record
-            .awaiting_turn
-            .take_if(|waiting| waiting == id);
-        item::move_instruction(self.tx, self.chat, id, state, reason, at_ms)?;
+        // A late word changes nothing that was withdrawn or accepted: it could run twice.
+        let on_its_way = chats::instruction(self.tx, id)?.is_some_and(|(_, row)| {
+            matches!(
+                row.state,
+                InstructionState::Sending | InstructionState::Unknown
+            )
+        });
+        if on_its_way {
+            item::move_instruction(self.tx, self.chat, id, state, reason, at_ms)?;
+        }
         Ok(())
     }
 

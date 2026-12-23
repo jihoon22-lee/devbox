@@ -171,7 +171,7 @@ pub(super) fn open_preparation(
     if chats::item(tx, &chat.id, &key)?.is_some() {
         return Ok(());
     }
-    let text = clean(&String::from_utf8_lossy(line)) + "\n";
+    let text = clean(&String::from_utf8_lossy(line));
     let mut body = preparation(ItemStatus::Running, text, None);
     body.bound();
     put(tx, chat, &key, true, at_ms, None, body)
