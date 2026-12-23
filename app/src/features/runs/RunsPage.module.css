@@ -135,13 +135,23 @@
 .rowSummary > button {
   max-width: 100%;
 }
+/* The name of a definition without a run: a text, set out like the button of the others. */
+.rowSummary > .unstarted {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  font-size: var(--text-sm);
+  color: var(--fg);
+}
 .runName {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.listGroups tr:has(button[aria-pressed="true"]) > td {
+.listGroups tr:has(button[aria-pressed="true"]) > td,
+.listGroups tr:has([aria-current="true"]) > td {
   background: var(--selection);
 }
 .listGroups tr:has(button[aria-pressed="true"]) > td:first-child {

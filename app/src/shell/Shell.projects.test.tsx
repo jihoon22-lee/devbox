@@ -5,11 +5,16 @@ import { ProjectWire, projects } from "../features/projects/test-wire";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
 import { useToasts } from "../ui/Toast";
+import { resetWorkbench } from "../workbench/store";
 import { useCommands } from "./commands";
 import { Shell } from "./Shell";
 
 vi.mock("../features/terminal/TerminalView", () => ({ TerminalView: () => <div>터미널 화면</div> }));
 
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
+});
 test("title, Ctrl+Shift+O and registry open the project switcher", async () => {
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   const wire = new ProjectWire({ trustNotRequired: true });

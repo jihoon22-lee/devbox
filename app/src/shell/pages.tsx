@@ -4,7 +4,7 @@ import { PopoutAgent } from "../features/agents/detail/AgentDetail";
 import { CaptureWindow } from "../features/capture/CaptureWindow";
 import { NotesRoute, notesSearch } from "../features/notes/NotesPage";
 import { PopoutNote } from "../features/notes/PopoutNote";
-import { RunsPage } from "../features/runs/RunsPage";
+import { RunsRoute } from "../features/runs/RunsRoute";
 import { runsSearch } from "../features/runs/search";
 import { SearchRoute } from "../features/search/SearchPage";
 import { SettingsRoute } from "../features/settings/SettingsPage";
@@ -23,7 +23,7 @@ export { SettingsRoute };
 export const PAGES: RouterParts["pages"] = {
   "/source": { component: SourceRoute, validateSearch: sourceSearch },
   "/terminal": { component: TerminalPage },
-  "/runs": { component: RunsPage, validateSearch: runsSearch },
+  "/runs": { component: RunsRoute, validateSearch: runsSearch },
   "/agents": { component: AgentsPage, validateSearch: agentsSearch },
   "/tools": { component: ToolsPage, validateSearch: toolsSearch },
   "/search": { component: SearchRoute },

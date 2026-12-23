@@ -470,7 +470,7 @@ test.describe("run log", () => {
     await expect
       .poll(async () => (await stack.rpc("runtime.get", { runId: run.id })).run.exit?.code, { timeout: 15_000 })
       .toBe(0);
-    // The run page selects the project's only definition and shows its latest run.
+    const address = `/runs?runId=${run.id}&gateway=${encodeURIComponent(stack.gatewayUrl)}`;
     await page.addInitScript(
       (id) => localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id }, version: 0 })),
       projectId,
@@ -508,7 +508,7 @@ test.describe("run log", () => {
     const byTheme: Record<string, Record<number, string>> = {};
     for (const theme of THEMES) {
       await test.step(theme.name, async () => {
-        await showTheme(page, at("/runs", stack.gatewayUrl), theme);
+        await showTheme(page, address, theme);
         await expect(log.getByText("fg-97", { exact: true })).toBeVisible();
         byTheme[theme.theme] = await readColours(theme.name);
       });

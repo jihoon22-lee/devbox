@@ -4,12 +4,17 @@ import { ProjectWire } from "../features/projects/test-wire";
 import { usePinnedLogSources } from "../features/runs/pinnedSources";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
+import { resetWorkbench } from "../workbench/store";
 import { useBottomTabs } from "./BottomPanel";
 import { useLayout } from "./layout";
 import { Shell } from "./Shell";
 
 vi.mock("../features/terminal/TerminalView", () => ({ TerminalView: () => <div /> }));
 
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
+});
 test("shell registers terminal logs and problems; changing tabs and folding clean up live logs", async () => {
   window.history.replaceState({}, "", "/notes");
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
@@ -82,13 +87,14 @@ test("status navigation renders port and system details and returns to runs with
   fireEvent.click(await screen.findByRole("button", { name: "포트 8080" }));
   expect(await screen.findByRole("heading", { name: "포트 목록" })).toBeInTheDocument();
   expect(screen.getByText("owned")).toBeInTheDocument();
-  expect(window.location.search).toContain("view=ports");
+  expect(window.location.pathname).toBe("/runs");
+  expect(screen.getByRole("navigation", { name: "시스템 상태" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "포트 목록" })).toHaveAttribute("aria-current", "page");
   fireEvent.click(screen.getByRole("button", { name: "WSL 10/20GB" }));
   expect(await screen.findByRole("heading", { name: "WSL 리소스" })).toBeInTheDocument();
   expect(screen.getByText("10/20GB")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "실행 205" }));
-  await waitFor(() => expect(window.location.search).not.toContain("view="));
-  expect(window.location.pathname).toBe("/runs");
+  await waitFor(() => expect(window.location.pathname).toBe("/runs"));
   expect(window.location.search).toContain("gateway=");
   expect(window.location.search).toContain("renderer=dom");
   view.unmount();

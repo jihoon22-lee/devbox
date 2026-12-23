@@ -11,11 +11,12 @@ import { requestRunStopUndo } from "./RunStopUndo";
 import { liveRun } from "./runPresentation";
 export function useRunActions(
   projectId: string,
-  onRun: (run: Run) => void,
+  /** A run that a start or a restart made, and the one it follows, read at the click. */
+  onRun: (run: Run, previousId?: string) => void,
   options?: {
     definitions?: Definition[];
     shadowed?: Definition[];
-    onDeleted?: (id: string) => void;
+    runs?: Run[];
   },
 ) {
   const qc = useQueryClient();
@@ -68,14 +69,13 @@ export function useRunActions(
     perform(async () => {
       const result = await withTrust(() => restart.mutateAsync({ runId: run.id }));
       if (result) {
-        onRun(result);
+        onRun(result, run.id);
         await refresh(result.id);
       }
     });
   const stopRun = (run: Run, undoable = true) =>
     perform(async () => {
       const result = await stop.mutateAsync({ runId: run.id });
-      onRun(result);
       useToasts.getState().push({
         tone: "info",
         title: `${run.defId} 중지됨`,
@@ -90,15 +90,17 @@ export function useRunActions(
       if (run.kind !== "service") setConfirm(run);
       else void stopRun(run);
     } else if (kind === "restart" && run) void restartRun(run);
-    else if (kind === "start")
+    else if (kind === "start") {
+      const id = definition.def.kind === "schedule" ? definition.def.task : definition.def.id;
+      const previous = options?.runs?.find((row) => row.defId === id)?.id;
       void perform(async () => {
-        const id = definition.def.kind === "schedule" ? definition.def.task : definition.def.id;
         const result = await withTrust(() => start.mutateAsync({ projectId, id, worktree: null }));
         if (result) {
-          onRun(result);
+          onRun(result, previous);
           await refresh(result.id);
         }
       });
+    }
   };
   const requestDelete = (definition: Definition, run?: Run) => {
     if (definition.def.kind === "service" && liveRun(run)) {
@@ -122,7 +124,6 @@ export function useRunActions(
         throw error;
       }
       await refresh();
-      options?.onDeleted?.(definition.def.id);
       useToasts.getState().push({ tone: "info", title: `${definition.def.id} 정의 삭제됨` });
     });
   const deleteBody = (definition: Definition) => {

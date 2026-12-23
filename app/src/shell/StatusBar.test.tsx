@@ -2,8 +2,12 @@ import { focusManager } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire } from "../features/projects/test-wire";
+import { useSystemView } from "../features/runs/systemView";
 import * as settings from "../features/settings/open";
 import { RpcProvider } from "../rpc/RpcProvider";
+import * as history from "../workbench/history";
+import { activePane } from "../workbench/layout";
+import { resetWorkbench, useWorkbench } from "../workbench/store";
 import { portSummary, StatusBar } from "./StatusBar";
 
 const navigate = vi.hoisted(() => vi.fn());
@@ -23,6 +27,7 @@ function replyStats(wire: ProjectWire, rev = "1") {
 }
 afterEach(() => {
   cleanup();
+  resetWorkbench();
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   native.invoke.mockReset();
   native.listen.mockReset();
@@ -101,6 +106,9 @@ test("status queries start only visible and all stop polling while hidden or unm
 });
 
 test("status buttons navigate to existing run and observation views", async () => {
+  const section = vi.spyOn(history, "goSection");
+  const shown = () => [activePane(useWorkbench.getState().layout), useSystemView.getState().view];
+  const system = { kind: "page", name: "system" };
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
@@ -110,11 +118,12 @@ test("status buttons navigate to existing run and observation views", async () =
   await waitFor(() => expect(wire.requests("runtime.summary")).toHaveLength(1));
   await act(async () => replyStats(wire));
   fireEvent.click(await screen.findByRole("button", { name: "실행 205" }));
-  expect(navigate).toHaveBeenLastCalledWith({ to: "/runs" });
+  expect(section).toHaveBeenLastCalledWith("/runs");
   fireEvent.click(screen.getByRole("button", { name: "포트 5173, 8080" }));
-  expect(navigate).toHaveBeenLastCalledWith({ to: "/runs", search: { view: "ports" } });
+  expect(shown()).toEqual([system, "ports"]);
   fireEvent.click(screen.getByRole("button", { name: "WSL 6.1/20GB" }));
-  expect(navigate).toHaveBeenLastCalledWith({ to: "/runs", search: { view: "system" } });
+  expect(shown()).toEqual([system, "system"]);
+  expect(navigate).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: "앱 업데이트 정보" })).not.toBeInTheDocument();
   expect(native.invoke).not.toHaveBeenCalled();
   expect(native.listen).not.toHaveBeenCalled();

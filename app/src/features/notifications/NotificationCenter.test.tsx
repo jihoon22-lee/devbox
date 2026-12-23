@@ -8,6 +8,7 @@ import { Area } from "../../workbench/Area";
 import { LIMITS } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
 import { resetWorkbench } from "../../workbench/store";
+import { Wired } from "../../workbench/test-kinds";
 import { moveSections } from "../../workbench/test-moved";
 import { AgentDataProvider } from "../agents/AgentData";
 import { task } from "../agents/test-fixtures";
@@ -146,10 +147,12 @@ test("a notice of a moved section opens its pane, which keeps the focus after th
   const router = buildRouter(
     {
       frame: () => (
-        <TooltipProvider>
-          <NotificationCenter />
-          <Area />
-        </TooltipProvider>
+        <Wired>
+          <TooltipProvider>
+            <NotificationCenter />
+            <Area />
+          </TooltipProvider>
+        </Wired>
       ),
       pages: {},
       settings: () => null,
@@ -184,10 +187,12 @@ test("a notice a limit refuses hands the focus back to the bell", async () => {
   const router = buildRouter(
     {
       frame: () => (
-        <TooltipProvider>
-          <NotificationCenter />
-          <Area />
-        </TooltipProvider>
+        <Wired>
+          <TooltipProvider>
+            <NotificationCenter />
+            <Area />
+          </TooltipProvider>
+        </Wired>
       ),
       pages: {},
       settings: () => null,

@@ -5,6 +5,7 @@ import { ProjectWire } from "../features/projects/test-wire";
 import { openTab, projectKey, useTerminalLayout } from "../features/terminal/store";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
+import { resetWorkbench } from "../workbench/store";
 import { useLayout } from "./layout";
 import { Shell } from "./Shell";
 import { activeSource } from "./startSource";
@@ -13,6 +14,10 @@ vi.mock("../features/terminal/TerminalView", () => ({
   TerminalView: ({ id }: { id: string }) => <button type="button">view {id}</button>,
 }));
 
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
+});
 test("the bottom shell is the active pane while it was focused last; other panels and screens offer none", async () => {
   window.history.replaceState({}, "", "/terminal");
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});

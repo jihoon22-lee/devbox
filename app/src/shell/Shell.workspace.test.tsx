@@ -1,12 +1,17 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useCurrentProject } from "../features/projects/store";
 import { readWorkspace, setWorkspaceEnabled, writeWorkspace } from "../features/projects/workspace";
 import { RunWire, runFixture } from "../features/runs/test-wire";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
+import { resetWorkbench } from "../workbench/store";
 import { useLayout } from "./layout";
 import { Shell } from "./Shell";
 
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
+});
 beforeEach(() => {
   vi.stubGlobal("name", "popout-agent-owned");
   vi.stubGlobal("innerWidth", 1280);
@@ -61,7 +66,7 @@ test("the main shell retains control of project restoration", async () => {
   mountShell("/settings?tab=general&renderer=dom");
   expect(await screen.findByRole("checkbox", { name: "프로젝트별 작업 환경 기억" })).toBeChecked();
   fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true });
-  await screen.findByText("PID 111");
+  // Nothing is picked for the user: a press in the list opens the run's pane.
   fireEvent.click(await screen.findByRole("button", { name: "web 로그" }));
-  expect(readWorkspace("p", "run")).toEqual({ runId: runFixture.id });
+  await waitFor(() => expect(screen.getByRole("tabpanel")).toHaveTextContent(`PID ${runFixture.pid}`));
 });

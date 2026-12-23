@@ -7,6 +7,7 @@ import { projectKey, sessionsIn, useTerminalLayout } from "../features/terminal/
 import type { Session } from "../features/terminal/useSessions";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
+import { resetWorkbench } from "../workbench/store";
 import { Shell } from "./Shell";
 
 vi.mock("../features/terminal/TerminalView", () => ({
@@ -28,6 +29,10 @@ const terminal = (id: string, title: string): Session => ({
   createdMs: 1,
 });
 
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
+});
 test("launch opens its exact sessions through Shell navigation and fences a stale empty list", async () => {
   useTerminalLayout.setState({ byProject: {} });
   useCurrentProject.getState().set(undefined);

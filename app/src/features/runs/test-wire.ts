@@ -42,6 +42,11 @@ export class RunWire extends ProjectWire {
   shadowed: Definition[] = [];
   runs: Run[] = [{ ...runFixture }];
   selected: Run = { ...runFixture };
+  /** Runs that `runtime.get` answers by their ID; any other ID gets `selected`. */
+  records: Record<string, Run> = {};
+  cwd?: string;
+  /** `logs.open` waits for the test to answer it. */
+  holdLogs = false;
   /** What `runtime.runs` returns: the project's latest runs of every definition. */
   history: Run[] = [];
   historyFails = false;
@@ -78,7 +83,7 @@ export class RunWire extends ProjectWire {
         result = this.suggestions;
         break;
       case "runtime.get":
-        result = { rev: this.rev, run: this.selected };
+        result = { rev: this.rev, run: this.records[request.params.runId] ?? this.selected, cwd: this.cwd };
         break;
       case "runtime.runs":
         if (this.historyFails) {
@@ -125,6 +130,7 @@ export class RunWire extends ProjectWire {
         ];
         break;
       case "logs.open":
+        if (this.holdLogs) return;
         result = { streamId: 100 + this.requests("logs.open").length };
         break;
       default:

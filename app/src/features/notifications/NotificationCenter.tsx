@@ -7,7 +7,6 @@ import { Button } from "../../ui/Button";
 import { applyLink, readLink } from "../../workbench/links";
 import { useAgentSummary } from "../agents/AgentData";
 import { failureLabel } from "../agents/model";
-import { runNavigationState } from "../runs/search";
 import s from "./NotificationCenter.module.css";
 import { safeTarget, useNotifications } from "./store";
 export function relativeTime(atMs: number, now: number) {
@@ -95,7 +94,6 @@ export function NotificationCenter() {
                   } else
                     void navigate({
                       to: target.to,
-                      ...(target.to === "/runs" ? { state: runNavigationState() } : {}),
                       search: (previous: Record<string, unknown>) => ({
                         ...(typeof previous.gateway === "string" ? { gateway: previous.gateway } : {}),
                         ...(previous.renderer === "dom" ? { renderer: "dom" } : {}),

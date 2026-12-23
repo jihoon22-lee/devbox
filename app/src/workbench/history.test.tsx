@@ -12,7 +12,7 @@ import { moveTo, splitPane } from "./menus";
 import { MOVED } from "./moved";
 import { closeTargets, openTarget } from "./open";
 import { changeLayout, resetWorkbench, useWorkbench } from "./store";
-import { fakeKinds, run, section } from "./test-kinds";
+import { fakeKinds, run, section, Wired } from "./test-kinds";
 
 const moved = MOVED as Set<string>;
 const layout = () => useWorkbench.getState().layout;
@@ -34,9 +34,11 @@ async function start() {
   const router = buildRouter(
     {
       frame: () => (
-        <TooltipProvider>
-          <Area kinds={fakeKinds} />
-        </TooltipProvider>
+        <Wired>
+          <TooltipProvider>
+            <Area kinds={fakeKinds} />
+          </TooltipProvider>
+        </Wired>
       ),
       pages: {},
       settings: () => null,

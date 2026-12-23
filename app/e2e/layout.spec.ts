@@ -237,8 +237,14 @@ test("status-bar-keeps-the-daemon-version-whole-at-640-css-px", async ({ page, s
 test("실행 화면을 바꿔도 첫 버튼의 위치와 콘텐츠 모서리 여백이 유지된다", async ({ page, stack }) => {
   await page.goto(at("/runs", stack.gatewayUrl));
   await expect(page.getByText("데몬 연결됨")).toBeVisible();
-  const nav = page.getByRole("navigation", { name: "실행 관찰 화면" });
-  const first = nav.getByRole("button", { name: "실행 목록" });
+  // This window is too narrow for a list beside the body until it is asked for.
+  const openSystemPane = async () => {
+    await page.getByRole("button", { name: "목록 펼치기" }).click();
+    await page.getByRole("button", { name: "시스템 상태", exact: true }).click();
+  };
+  await openSystemPane();
+  const nav = page.getByRole("navigation", { name: "시스템 상태" });
+  const first = nav.getByRole("button", { name: "포트 목록" });
   await expect(first).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const start = await box(first);
@@ -251,8 +257,9 @@ test("실행 화면을 바꿔도 첫 버튼의 위치와 콘텐츠 모서리 여
     if (selected) {
       await page.goto(at(`/runs?projectId=${projectId}`, stack.gatewayUrl));
       await expect(page.getByRole("button", { name: "프로젝트 전환" })).toHaveText(/gamma/);
+      await openSystemPane();
     }
-    for (const name of ["포트 목록", "실행 목록"]) {
+    for (const name of ["WSL 리소스", "포트 목록"]) {
       await nav.getByRole("button", { name }).click();
       await expect(nav.getByRole("button", { name })).toHaveAttribute("aria-current", "page");
       const current = await box(first);

@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { runNavigationState } from "../runs/search";
 import { useNotifications } from "./store";
 
 interface Attention {
@@ -19,7 +18,7 @@ export interface RunNavigation {
   to: "/runs";
   search: { projectId: string; runId?: string; task?: string };
 }
-export type NativeNavigation = AgentNavigation | (RunNavigation & { state?: ReturnType<typeof runNavigationState> });
+export type NativeNavigation = AgentNavigation | RunNavigation;
 type NavigationIntent = NativeNavigation & { sequence: number };
 function mainHost() {
   return "__TAURI_INTERNALS__" in window && getCurrentWindow().label === "main";
@@ -76,7 +75,7 @@ export function subscribeNativeNavigation(navigate: (target: NativeNavigation) =
         if (cancelled || value.sequence < newest) return;
         const activatedAtMs = Date.now();
         const { sequence: _sequence, ...target } = value;
-        const shown = await navigate(target.to === "/runs" ? { ...target, state: runNavigationState() } : target);
+        const shown = await navigate(target);
         if (!cancelled && shown !== false && target.to === "/agents" && target.search.id) {
           useNotifications.getState().markReadIfUnchanged(`agent:${target.search.id}`, activatedAtMs);
         }

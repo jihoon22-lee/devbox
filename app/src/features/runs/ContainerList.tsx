@@ -1,13 +1,13 @@
 import type { ContainerInfo, ContainersResult } from "../../rpc/gen/rpc";
-import { Button, StatusDot } from "../../ui";
+import { Button, Menu, StatusDot } from "../../ui";
 import { DataTable } from "../../ui/DataTable";
-import type { RunSelection } from "./RunList";
+import { openItems, rowOpener } from "../../workbench/menus";
 import s from "./RunsPage.module.css";
 
 type RowProps = {
-  selected?: RunSelection;
+  /** The container of the active pane. */
+  activeId?: string;
   busy: boolean;
-  onSelect: (selection: RunSelection) => void;
   onAction: (action: "start" | "stop" | "restart", container: ContainerInfo) => void;
 };
 /** Only the current project's containers are listed open; the rest stay reachable in a folded group. */
@@ -44,9 +44,8 @@ export function ContainerList({
 function ContainerTable({
   label,
   rows,
-  selected,
+  activeId,
   busy,
-  onSelect,
   onAction,
 }: { label: string; rows: ContainerInfo[] } & RowProps) {
   return (
@@ -64,8 +63,8 @@ function ContainerTable({
                 variant="ghost"
                 size="sm"
                 aria-label={`${row.name} 로그`}
-                aria-pressed={selected && "containerId" in selected && selected.containerId === row.id}
-                onClick={() => onSelect({ containerId: row.id })}
+                aria-pressed={activeId === row.id}
+                {...rowOpener({ kind: "container", id: row.id })}
               >
                 <StatusDot tone={row.state === "running" ? "ok" : "idle"} label={row.state} />
                 {row.name}
@@ -105,6 +104,14 @@ function ContainerTable({
               >
                 재시작
               </Button>
+              <Menu
+                trigger={
+                  <Button size="sm" variant="ghost" aria-label={`${row.name} 더 보기`}>
+                    더 보기
+                  </Button>
+                }
+                items={openItems({ kind: "container", id: row.id })}
+              />
             </div>
           ),
         },

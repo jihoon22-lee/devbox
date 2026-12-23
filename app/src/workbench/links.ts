@@ -1,4 +1,5 @@
 import { type Scope, useCurrentProject } from "../features/projects/store";
+import { revealRun } from "../features/runs/runReveal";
 import { useLayout } from "../shell/layout";
 import { currentSection, goSection, showSection } from "./history";
 import { MOVED } from "./moved";
@@ -24,7 +25,11 @@ export const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export function readLink(pathname: string, search: Record<string, unknown>): Link | undefined {
   if (!MOVED.has(pathname)) return;
   let target: Target | undefined;
-  if (pathname === "/runs") target = parseTarget({ kind: "run", id: search.runId });
+  if (pathname === "/runs") {
+    target = parseTarget({ kind: "run", id: search.runId });
+    // Without a run the address names a project, and perhaps a definition in its list.
+    if (!target) return projectLink(search);
+  }
   // The grid view names no task of its own.
   else if (
     pathname === "/agents" &&
@@ -34,6 +39,17 @@ export function readLink(pathname: string, search: Record<string, unknown>): Lin
   )
     target = { kind: "agent", id: search.id };
   return target && { section: pathname, target };
+}
+
+const named = (value: unknown): value is string => typeof value === "string" && !!value.trim() && value.length <= 256;
+
+function projectLink({ projectId, task }: Record<string, unknown>): Link | undefined {
+  if (!named(projectId)) return;
+  return {
+    section: "/runs",
+    scope: { kind: "project", id: projectId },
+    ...(named(task) && { prepare: () => revealRun(projectId, task) }),
+  };
 }
 
 function showScope(scope: Scope): void {

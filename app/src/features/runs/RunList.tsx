@@ -8,10 +8,19 @@ import type {
 } from "../../rpc/gen/rpc";
 import { Button, Menu, StatusDot } from "../../ui";
 import { DataTable } from "../../ui/DataTable";
+import { openItems, rowOpener } from "../../workbench/menus";
 import { ContainerList } from "./ContainerList";
 import s from "./RunsPage.module.css";
 import { liveRun, resultLabel, runStateLabel, runTone, scheduleResultLabel } from "./runPresentation";
-export type RunSelection = { definitionId: string; runId?: string } | { containerId: string };
+/** What the active pane shows, so that its row can be marked. */
+export interface ActiveRow {
+  runId?: string;
+  /** The definition of that run, when it is one of this project's. */
+  defId?: string;
+  containerId?: string;
+}
+/** A stable callback: a marked row is brought into view once, when it appears. */
+const bringIntoView = (node: HTMLElement | null) => node?.scrollIntoView?.({ block: "nearest" });
 export function definitionNeedsTrust(definition: Definition, definitions: Definition[], status: TrustPreviewStatus) {
   if (status !== "approval_required") return false;
   const visited = new Set<string>();
@@ -34,9 +43,9 @@ export function RunList({
   containers,
   schedules,
   trust,
-  selected,
+  active = {},
+  revealed,
   busy,
-  onSelect,
   onAction,
   onStopOrphan,
   onEdit,
@@ -49,9 +58,10 @@ export function RunList({
   containers?: ContainersResult;
   schedules: ScheduleStatus[];
   trust: TrustPreviewStatus;
-  selected?: RunSelection;
+  active?: ActiveRow;
+  /** The definition an address pointed at. */
+  revealed?: string;
   busy: boolean;
-  onSelect: (selection: RunSelection) => void;
   onAction: (action: "start" | "stop" | "restart", definition: Definition, run?: Run) => void;
   onStopOrphan: (run: Run) => void;
   onEdit: (definition: Definition) => void;
@@ -89,21 +99,33 @@ export function RunList({
                     render: (row) => {
                       const run = runs.find((run) => run.defId === row.def.id);
                       const schedule = schedules.find((item) => item.id === row.def.id);
+                      const marked = revealed === row.def.id;
+                      const mark = marked ? { ref: bringIntoView, "aria-current": "true" as const } : {};
+                      const name = (
+                        <>
+                          <StatusDot tone={runTone(run)} label={run ? runStateLabel[run.state] : "미실행"} />
+                          <span className={s.runName}>{row.def.id}</span>
+                        </>
+                      );
                       return (
                         <div className={s.rowSummary}>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            title={row.def.id}
-                            aria-label={`${row.def.id} 로그`}
-                            aria-pressed={
-                              selected && "definitionId" in selected && selected.definitionId === row.def.id
-                            }
-                            onClick={() => onSelect({ definitionId: row.def.id, runId: run?.id })}
-                          >
-                            <StatusDot tone={runTone(run)} label={run ? runStateLabel[run.state] : "미실행"} />
-                            <span className={s.runName}>{row.def.id}</span>
-                          </Button>
+                          {run ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              title={row.def.id}
+                              aria-label={`${row.def.id} 로그`}
+                              aria-pressed={active.defId === row.def.id}
+                              {...mark}
+                              {...rowOpener({ kind: "run", id: run.id })}
+                            >
+                              {name}
+                            </Button>
+                          ) : (
+                            <span className={s.unstarted} title="아직 실행하지 않았습니다" {...mark}>
+                              {name}
+                            </span>
+                          )}
                           <span>
                             {row.source === "projectFile" ? "프로젝트 파일" : "이 PC"} · {resultLabel(run)} · 재시작{" "}
                             {run?.restarts ?? 0}회
@@ -145,6 +167,7 @@ export function RunList({
                               </Button>
                             }
                             items={[
+                              ...(run ? openItems({ kind: "run", id: run.id }) : []),
                               { label: "재시작", disabled: !run, onSelect: () => onAction("restart", row, run) },
                               { label: "수정", afterClose: true, onSelect: () => onEdit(row) },
                               ...(onDelete
@@ -168,7 +191,7 @@ export function RunList({
               />
             )}
             {kind === "service" && (
-              <OrphanRuns runs={orphans} selected={selected} busy={busy} onSelect={onSelect} onStop={onStopOrphan} />
+              <OrphanRuns runs={orphans} activeId={active.runId} busy={busy} onStop={onStopOrphan} />
             )}
           </section>
         );
@@ -176,9 +199,8 @@ export function RunList({
       <ContainerList
         result={containers}
         projectId={projectId}
-        selected={selected}
+        activeId={active.containerId}
         busy={busy}
-        onSelect={onSelect}
         onAction={onContainerAction}
       />
     </div>
@@ -188,15 +210,13 @@ const processLabel = (run: Run) => (run.pid == null ? `실행 ID ${run.id}` : `P
 /** Without a definition a service can no longer start, so only its log and stop remain. */
 function OrphanRuns({
   runs,
-  selected,
+  activeId,
   busy,
-  onSelect,
   onStop,
 }: {
   runs: Run[];
-  selected?: RunSelection;
+  activeId?: string;
   busy: boolean;
-  onSelect: (selection: RunSelection) => void;
   onStop: (run: Run) => void;
 }) {
   if (runs.length === 0) return null;
@@ -225,8 +245,8 @@ function OrphanRuns({
                   size="sm"
                   title={run.defId}
                   aria-label={`${name(run)} 로그`}
-                  aria-pressed={selected !== undefined && "definitionId" in selected && selected.runId === run.id}
-                  onClick={() => onSelect({ definitionId: run.defId, runId: run.id })}
+                  aria-pressed={activeId === run.id}
+                  {...rowOpener({ kind: "run", id: run.id })}
                 >
                   <StatusDot tone={runTone(run)} label={runStateLabel[run.state]} />
                   <span className={s.runName}>{run.defId}</span>

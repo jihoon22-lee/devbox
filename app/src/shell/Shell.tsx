@@ -23,6 +23,7 @@ import { TerminalCommands } from "../features/terminal/TerminalCommands";
 import { ToolsCommands } from "../features/tools/ToolsCommands";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ToastHost } from "../ui/Toast";
+import { goSection } from "../workbench/history";
 import { watchInput } from "../workbench/input";
 import { applyLink, readLink } from "../workbench/links";
 import { useBottomTabs } from "./bottomTabs";
@@ -168,7 +169,7 @@ export function Shell() {
               onLaunched={(result) => {
                 if (result.terminals > 0) void router.navigate({ to: "/terminal" });
                 else if (result.agents > 0) void router.navigate({ to: "/agents" });
-                else if (result.services > 0) void router.navigate({ to: "/runs" });
+                else if (result.services > 0) goSection("/runs");
               }}
             />
             <CommandPalette

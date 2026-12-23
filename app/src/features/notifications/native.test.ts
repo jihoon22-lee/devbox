@@ -160,7 +160,7 @@ test("run attention retains its typed target and warm run navigation wins over c
   await tick();
   snapshot.resolve(intent(1));
   await tick();
-  expect(navigate).toHaveBeenCalledExactlyOnceWith({ ...target, state: { runActivation: expect.any(String) } });
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(target);
   expect(mocks.invoke).toHaveBeenCalledWith("acknowledge_navigation", { sequence: 2 });
   deliver({ payload: { sequence: 3, to: "/runs", search: { projectId: "p" } } });
   await tick();

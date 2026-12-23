@@ -1,9 +1,6 @@
-import { useEffect, useRef } from "react";
-import type { PortInfo } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
-import { useRpc } from "../../rpc/RpcProvider";
 import { usePageVisible } from "../../shell/visibility";
-import { Button, ErrorState, useToasts } from "../../ui";
+import { Button, ErrorState } from "../../ui";
 import { type ObservationView, observationLabels } from "./ObservationNavigation";
 import { PortsTable, ProcessesTable } from "./ObservationTables";
 import { useProcessTermination } from "./ProcessTermination";
@@ -17,37 +14,9 @@ export function SystemOverview({
 }: {
   view: ObservationView;
   projectId?: string;
-  onOpenRun?: (projectId: string, runId: string) => void;
+  onOpenRun?: (runId: string) => void;
 }) {
-  const client = useRpc();
   const { system, ports } = useSystemMetrics(view);
-  const openRequest = useRef(0);
-  useEffect(
-    () => () => {
-      openRequest.current += 1;
-    },
-    [],
-  );
-  const openPortRun = onOpenRun
-    ? (port: PortInfo) => {
-        if (!port.runId) return;
-        const own = ++openRequest.current;
-        const runId = port.runId;
-        if (port.projectId) {
-          onOpenRun(port.projectId, runId);
-          return;
-        }
-        void client
-          .call("runtime.get", { runId })
-          .then(({ run }) => {
-            if (openRequest.current === own) onOpenRun(run.projectId, runId);
-          })
-          .catch(() => {
-            if (openRequest.current === own)
-              useToasts.getState().push({ tone: "danger", title: "실행 정보를 찾지 못했습니다" });
-          });
-      }
-    : undefined;
   const visible = usePageVisible();
   const processes = useRpcQuery(
     "observe.processes",
@@ -141,7 +110,12 @@ export function SystemOverview({
           <p>프로세스가 없습니다.</p>
         )
       ) : ports.data?.length ? (
-        <PortsTable ports={ports.data} actions={actions} projectId={projectId} onOpenRun={openPortRun} />
+        <PortsTable
+          ports={ports.data}
+          actions={actions}
+          projectId={projectId}
+          onOpenRun={onOpenRun && ((port) => port.runId && onOpenRun(port.runId))}
+        />
       ) : (
         <p>열린 포트가 없습니다.</p>
       )}

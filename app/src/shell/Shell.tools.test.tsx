@@ -4,6 +4,7 @@ import { ProjectWire } from "../features/projects/test-wire";
 import { useTransformHandoff } from "../features/tools/transforms/handoff";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider, useToasts } from "../ui";
+import { resetWorkbench } from "../workbench/store";
 import { useCommands } from "./commands";
 import { useLayout } from "./layout";
 import { Shell } from "./Shell";
@@ -28,6 +29,10 @@ vi.mock("./router", async (importOriginal) => {
       return router;
     },
   };
+});
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
 });
 it("Shell forwards the navigation rejection to handoff cleanup and a fixed toast", async () => {
   window.history.replaceState({}, "", "/notes");

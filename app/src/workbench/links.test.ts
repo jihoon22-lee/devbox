@@ -1,5 +1,6 @@
 import { useCurrentProject } from "../features/projects/store";
 import { writeWorkspace } from "../features/projects/workspace";
+import { useRunReveal } from "../features/runs/runReveal";
 import { bindProjectPanels, isListCollapsed, useLayout } from "../shell/layout";
 import { useToasts } from "../ui/Toast";
 import { watchInput } from "./input";
@@ -24,6 +25,17 @@ afterEach(() => {
   document.body.innerHTML = "";
   useToasts.setState({ items: [] });
   useCurrentProject.setState({ id: undefined, unlinked: false });
+});
+
+test("a run address naming only a project scopes the list, and a task asks the list to show it", () => {
+  const scope = { kind: "project", id: "p" };
+  expect(readLink("/runs", { projectId: "p" })).toEqual({ section: "/runs", scope });
+  const link = readLink("/runs", { projectId: "p", task: "t" })!;
+  expect(link).toMatchObject({ section: "/runs", scope });
+  expect(useRunReveal.getState().target).toBeUndefined();
+  applyLink(link);
+  expect(useRunReveal.getState().target).toMatchObject({ projectId: "p", task: "t" });
+  useRunReveal.setState({ target: undefined });
 });
 
 test("an address of a moved section gives its target", () => {

@@ -1,16 +1,16 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { LogLine, Run } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
-import { RpcProvider } from "../../rpc/RpcProvider";
-import { AgentDataProvider } from "../agents/AgentData";
+import { resetWorkbench } from "../../workbench/store";
+import { renderSection } from "../../workbench/test-area";
 import { useDrafts } from "../agents/detail/drafts";
 import { NewTaskDialog } from "../agents/NewTaskDialog";
 import { useStartDraft } from "../agents/start/startDraft";
 import { profiles, task } from "../agents/test-fixtures";
 import { type AgentDraft, useAgentsUi } from "../agents/ui";
 import { useCurrentProject } from "../projects/store";
-import { ProjectRuns } from "./RunsPage";
+import { RunsRoute } from "./RunsRoute";
 import { RunWire, runFixture, serviceDefinition } from "./test-wire";
 
 const failed = (id: string, startedMs: number, code: number): Run => ({
@@ -37,17 +37,27 @@ function TaskForm() {
 function show(wire: RunWire, run: Run) {
   wire.runs = [run];
   wire.selected = run;
-  render(
-    <RpcProvider client={wire.client}>
-      <ProjectRuns projectId="p" />
+  renderSection(
+    <>
+      <RunsRoute />
       <TaskForm />
-    </RpcProvider>,
+    </>,
+    { client: wire.client },
   );
 }
-const fixButton = () => screen.findByRole("button", { name: "에이전트로 고치기" });
+/** Opens the run's pane from its row, once. */
+const fixButton = async () => {
+  if (!screen.queryByRole("tabpanel")) await userEvent.click(await screen.findByRole("button", { name: "web 로그" }));
+  return screen.findByRole("button", { name: "에이전트로 고치기" });
+};
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
+  useCurrentProject.setState({ id: "p", unlinked: false });
+});
 afterEach(() => {
-  localStorage.removeItem("devbox.workspace.v1.run.p");
   cleanup();
+  resetWorkbench();
   useAgentsUi.getState().setCreating(false);
   useStartDraft.getState().clear();
   useCurrentProject.getState().set(undefined);
@@ -189,14 +199,8 @@ test("failed run appends masked log draft to an existing open agent task without
   const run = failed("run-9", 2_000, 1);
   wire.runs = [run];
   wire.selected = run;
-  const onOpenAgent = vi.fn();
-  render(
-    <RpcProvider client={wire.client}>
-      <AgentDataProvider>
-        <ProjectRuns projectId="p" onOpenAgent={onOpenAgent} />
-      </AgentDataProvider>
-    </RpcProvider>,
-  );
+  const { router } = renderSection(<RunsRoute />, { client: wire.client });
+  await userEvent.click(await screen.findByRole("button", { name: "web 로그" }));
   await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
   await act(async () =>
     wire.reply("agents.list", {
@@ -217,7 +221,7 @@ test("failed run appends masked log draft to an existing open agent task without
   await userEvent.click(await screen.findByRole("menuitem", { name: "열린 작업" }));
   await waitFor(() => expect(wire.requests("logs.search")).toHaveLength(1));
   await act(async () => wire.reply("logs.search", { items: [row("failure detail", "run-9")], nextCursor: null }));
-  await waitFor(() => expect(onOpenAgent).toHaveBeenCalledWith("a-open"));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ id: "a-open" }));
   expect(useDrafts.getState().text["a-open"]).toContain("실행 ID run-9");
   expect(useDrafts.getState().text["a-open"]).toContain("> failure detail");
   expect(wire.requests("agents.send")).toHaveLength(0);

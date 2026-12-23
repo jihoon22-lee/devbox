@@ -1,11 +1,13 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useAgentSummary } from "../features/agents/AgentData";
 import { memoryLabel, useSystemMetrics } from "../features/runs/systemMetrics";
+import { openSystem } from "../features/runs/systemView";
 import { UpdateStatus } from "../features/settings/Update";
 import { GitStatus } from "../features/source/GitStatus";
 import { useConnection } from "../rpc/connection";
 import { useRpcQuery, useTopicInvalidation } from "../rpc/query";
 import { StatusDot } from "../ui";
+import { goSection } from "../workbench/history";
 import s from "./StatusBar.module.css";
 import { usePageVisible } from "./visibility";
 
@@ -74,23 +76,18 @@ export function StatusBar() {
           에이전트 {agents.tasks.filter((task) => task.state !== "closed").length}(입력 대기 {agents.waiting})
         </button>
       )}
-      <button type="button" style={actionStyle} onClick={() => void navigate({ to: "/runs" })}>
+      <button type="button" style={actionStyle} onClick={() => goSection("/runs")}>
         실행 {summary.isError ? "조회 실패" : (summary.data?.active ?? "—")}
       </button>
       <button
         type="button"
         style={actionStyle}
         title={portText.all ? `포트 ${portText.all}` : undefined}
-        onClick={() => void navigate({ to: "/runs", search: { view: "ports" } })}
+        onClick={() => openSystem("ports")}
       >
         포트 {ports.isError ? "조회 실패" : ports.data ? portText.shown || "없음" : "—"}
       </button>
-      <button
-        type="button"
-        className={s.memory}
-        style={actionStyle}
-        onClick={() => void navigate({ to: "/runs", search: { view: "system" } })}
-      >
+      <button type="button" className={s.memory} style={actionStyle} onClick={() => openSystem("system")}>
         WSL {system.isError ? "조회 실패" : system.data ? memoryLabel(system.data) : "—"}
       </button>
       <GitStatus />

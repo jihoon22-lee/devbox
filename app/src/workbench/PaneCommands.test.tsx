@@ -11,7 +11,7 @@ import { activePane, focusPane } from "./layout";
 import { openTarget } from "./open";
 import { changeLayout, resetWorkbench, useWorkbench } from "./store";
 import { targetKey } from "./target";
-import { fakeKinds, renderArea, run, section } from "./test-kinds";
+import { fakeKinds, renderArea, run, section, Wired } from "./test-kinds";
 
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
@@ -117,10 +117,12 @@ test("in the bottom panel the pane keys do nothing and are not sent to its shell
   });
   useLayout.setState({ bottomOpen: true, bottomTab: "terminal" });
   render(
-    <TooltipProvider>
-      <Area kinds={fakeKinds} />
-      <BottomPanel />
-    </TooltipProvider>,
+    <Wired>
+      <TooltipProvider>
+        <Area kinds={fakeKinds} />
+        <BottomPanel />
+      </TooltipProvider>
+    </Wired>,
   );
   open(run("A"));
   open(run("B"), { place: "right" });
@@ -162,13 +164,15 @@ test("every key of the table is a command with keys, and the menu commands are t
 function WithPalette({ kinds }: { kinds: PaneKinds }) {
   const [shown, setShown] = useState(false);
   return (
-    <TooltipProvider>
-      <button type="button" onClick={() => setShown(true)}>
-        명령
-      </button>
-      <Area kinds={kinds} />
-      <CommandPalette open={shown} onOpenChange={setShown} />
-    </TooltipProvider>
+    <Wired>
+      <TooltipProvider>
+        <button type="button" onClick={() => setShown(true)}>
+          명령
+        </button>
+        <Area kinds={kinds} />
+        <CommandPalette open={shown} onOpenChange={setShown} />
+      </TooltipProvider>
+    </Wired>
   );
 }
 async function choose(label: string) {

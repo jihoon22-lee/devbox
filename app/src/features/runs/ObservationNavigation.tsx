@@ -1,6 +1,6 @@
-import { useNavigate } from "@tanstack/react-router";
 import { Button } from "../../ui";
 import s from "./RunsPage.module.css";
+import { useSystemView } from "./systemView";
 export type ObservationView = "system" | "ports" | "processes" | "units";
 export const observationLabels = {
   system: "WSL 리소스",
@@ -8,19 +8,12 @@ export const observationLabels = {
   processes: "프로세스 목록",
   units: "사용자 서비스",
 };
-export function ObservationNavigation({ view }: { view?: ObservationView }) {
-  const navigate = useNavigate();
+export function ObservationNavigation() {
+  const { view, set } = useSystemView();
   return (
-    <nav className={s.navigation} aria-label="실행 관찰 화면">
-      <Button aria-current={view ? undefined : "page"} onClick={() => void navigate({ to: "/runs", search: {} })}>
-        실행 목록
-      </Button>
+    <nav className={s.navigation} aria-label="시스템 상태">
       {(["ports", "processes", "units", "system"] as const).map((target) => (
-        <Button
-          key={target}
-          aria-current={target === view ? "page" : undefined}
-          onClick={() => void navigate({ to: "/runs", search: { view: target } })}
-        >
+        <Button key={target} aria-current={target === view ? "page" : undefined} onClick={() => set(target)}>
           {observationLabels[target]}
         </Button>
       ))}

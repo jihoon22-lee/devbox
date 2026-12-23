@@ -1,5 +1,8 @@
+import { queryOptions, useQueries } from "@tanstack/react-query";
+import type { RpcClient } from "../rpc/client";
+import { useRpcSession } from "../rpc/RpcProvider";
 import { type Tab, targetsIn } from "./layout";
-import { type Target, targetKey } from "./target";
+import { type Target, type TargetOf, targetKey } from "./target";
 
 /** `mark` is the accessible name of a dot, such as "터미널 벨". */
 export interface Label {
@@ -16,6 +19,27 @@ const PAGES = {
   search: "통합 검색",
   settings: "설정",
 };
+
+/**
+ * The name of one target, read once per tab. The key is its own: a `runtime.changed` must not read
+ * the name of every run tab again.
+ */
+export const nameQuery = (client: RpcClient, target: TargetOf<"run" | "container">) =>
+  queryOptions({
+    queryKey: ["pane.name", target.kind, target.id],
+    queryFn: async ({ signal }): Promise<{ title: string; projectId?: string } | null> => {
+      if (target.kind === "run") {
+        const { run } = await client.call("runtime.get", { runId: target.id }, { signal });
+        return { title: run.defId, projectId: run.projectId };
+      }
+      const { items } = await client.call("runtime.containers", {}, { signal });
+      const found = items.find((row) => row.id === target.id);
+      return found ? { title: found.name } : null;
+    },
+    staleTime: Number.POSITIVE_INFINITY,
+    networkMode: "always",
+    retry: false,
+  });
 
 /** The name of a kind, until the task that moves it here names each target. */
 function labelOf(target: Target): Label {
@@ -41,7 +65,21 @@ function labelOf(target: Target): Label {
 }
 
 export function useLabels(targets: Target[]): Map<string, Label> {
-  return new Map(targets.map((target) => [targetKey(target), labelOf(target)]));
+  const { client, state } = useRpcSession();
+  const read = targets.filter(
+    (target): target is TargetOf<"run" | "container"> => target.kind === "run" || target.kind === "container",
+  );
+  const names = useQueries({
+    queries: read.map((target) => ({ ...nameQuery(client, target), enabled: state === "ready" })),
+  });
+  const titles = new Map(read.map((target, index) => [targetKey(target), names[index]!.data?.title]));
+  return new Map(
+    targets.map((target) => {
+      const label = labelOf(target);
+      const title = titles.get(targetKey(target));
+      return [targetKey(target), title ? { ...label, title } : label];
+    }),
+  );
 }
 
 /** Titles of a row of tabs: equal ones get their project, and then their folder. */

@@ -1,44 +1,81 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ClientStream } from "../../rpc/client-streams";
 import type { LogFilter, LogLine, LogSource, OpenLogs } from "../../rpc/gen/rpc";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { type KeptLog, type LogRow, logKey, sameLine } from "./logState";
 import { LiveLogBuffer } from "./model";
 
 interface LogSnapshot {
-  lines: LogLine[];
+  lines: LogRow[];
+  /** Only while the rows kept from before are what is shown. */
+  held?: true;
   error: string | null;
   ended: boolean;
 }
 const empty: LogSnapshot = { lines: [], error: null, ended: false };
+/** As many rows as the live buffer holds, also with kept rows in front. */
+const MAX_ROWS = 10_000;
+/** How long a new read may take to reach the line the kept rows end with. */
+const CATCH_UP_MS = 5000;
 
-export function useLogLines(sources: LogSource[], filter: LogFilter, retry: number) {
+export function useLogLines(
+  sources: LogSource[],
+  filter: LogFilter,
+  retry: number,
+  kept?: { current: KeptLog | undefined },
+) {
   const { client, state, generation } = useRpcSession();
   // React can batch a reconnect into one ready-to-ready render. A new
   // Welcome replaces the transport even when the daemon generation is unchanged.
   const { welcomeCount } = client;
-  // A short run may finish before this view opens. Read its retained history,
-  // then follow the same stream; file/container-only selections remain live tails.
-  const from = sources.some((source) => source.kind === "run") ? { offset: 0 } : "tail";
-  const key = JSON.stringify({ sources, from, filter } satisfies OpenLogs);
+  const key = logKey(sources, filter);
   // Hide the old rows on the very render that changes the subscription, before effect cleanup.
   const request = useMemo(
     () => ({ client, state, generation, welcomeCount, key, retry }),
     [client, state, generation, welcomeCount, key, retry],
   );
+  // Kept rows stand in for the first read of this screen alone. A live tail goes on below them, after a
+  // gap; a read from the start replaces them.
+  const [first] = useState(() => {
+    const log = kept?.current;
+    if (log?.key !== key || !log.rows.length) return;
+    const tail = (JSON.parse(key) as OpenLogs).from === "tail";
+    const last = log.rows.at(-1)!;
+    return { log, retry, tail, rows: tail && !("gap" in last) ? [...log.rows, { gap: true } as const] : log.rows };
+  });
+  /** The request that was the first to open a stream. */
+  const reading = useRef<typeof request>(undefined);
+  const standsIn = (one: typeof request) =>
+    first && first.log.key === one.key && first.retry === one.retry && (!reading.current || reading.current === one)
+      ? first
+      : undefined;
   const [snapshot, setSnapshot] = useState<{ request: typeof request; view: LogSnapshot }>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `first` never changes, and only a new request opens.
   useEffect(() => {
     const params: OpenLogs = JSON.parse(request.key);
     setSnapshot(undefined);
     if (request.state !== "ready" || params.sources.length === 0) return;
+    reading.current ??= request;
+    const before = standsIn(request);
     let disposed = false;
     let ended = false;
     let shown = false;
+    let catchingUp = !!before && !before.tail;
     let timer: number | undefined;
+    let deadline: number | undefined;
     let stream: ClientStream | undefined;
     const live = new LiveLogBuffer();
     const publish = (error: string | null = null) => {
       shown = true;
-      setSnapshot({ request, view: { lines: live.snapshot(), error, ended } });
+      catchingUp = false;
+      window.clearTimeout(deadline);
+      const lines = live.snapshot();
+      const view: LogSnapshot = !before?.tail
+        ? { lines, error, ended }
+        : lines.length
+          ? { lines: [...before.rows, ...lines].slice(-MAX_ROWS), error, ended }
+          : { lines: before.rows, held: true, error, ended };
+      setSnapshot({ request, view });
     };
     const finish = (error: string | null = null) => {
       ended = true;
@@ -49,11 +86,19 @@ export function useLogLines(sources: LogSource[], filter: LogFilter, retry: numb
       stream?.end();
       stream = undefined;
     };
+    if (catchingUp) deadline = window.setTimeout(publish, CATCH_UP_MS);
     void request.client
       .openStream("logs.open", params, {
         onData(bytes, ack) {
           try {
             if (disposed || ended || !live.push(bytes)) return;
+            if (catchingUp) {
+              // Wait for the line the kept rows end with: swapping at the first one seen again would
+              // let the later lines push the place the user looks at out of the buffer.
+              const last = before!.log.last;
+              if (!last || live.snapshot().findLast((line: LogLine) => sameLine(line, last))) publish();
+              return;
+            }
             // No animation frame is required in a background window. New rows
             // never postpone an already scheduled update or hold stream credit.
             if (!shown) publish();
@@ -90,8 +135,16 @@ export function useLogLines(sources: LogSource[], filter: LogFilter, retry: numb
     return () => {
       disposed = true;
       window.clearTimeout(timer);
+      window.clearTimeout(deadline);
       close();
     };
   }, [request]);
-  return { ...(snapshot?.request === request ? snapshot.view : empty), connected: state === "ready" };
+  const waiting = standsIn(request);
+  const view: LogSnapshot =
+    snapshot?.request === request
+      ? snapshot.view
+      : waiting
+        ? { lines: waiting.rows, held: true, error: null, ended: false }
+        : empty;
+  return { ...view, connected: state === "ready" };
 }

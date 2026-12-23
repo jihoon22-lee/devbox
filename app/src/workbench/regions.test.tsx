@@ -7,7 +7,7 @@ import { TooltipProvider } from "../ui";
 import { Area } from "./Area";
 import { openTarget } from "./open";
 import { resetWorkbench } from "./store";
-import { fakeKinds, run, section } from "./test-kinds";
+import { fakeKinds, run, section, Wired } from "./test-kinds";
 
 let off: () => void;
 beforeAll(() => {
@@ -24,19 +24,21 @@ afterEach(() => off());
 
 function frame() {
   render(
-    <TooltipProvider>
-      <SectionLayout
-        list={
-          <>
-            <button type="button">첫 항목</button>
-            <button type="button">둘째 항목</button>
-          </>
-        }
-      >
-        <Area kinds={fakeKinds} />
-      </SectionLayout>
-      <BottomPanel />
-    </TooltipProvider>,
+    <Wired>
+      <TooltipProvider>
+        <SectionLayout
+          list={
+            <>
+              <button type="button">첫 항목</button>
+              <button type="button">둘째 항목</button>
+            </>
+          }
+        >
+          <Area kinds={fakeKinds} />
+        </SectionLayout>
+        <BottomPanel />
+      </TooltipProvider>
+    </Wired>,
   );
   act(() => void openTarget(run("A")));
 }
@@ -89,12 +91,14 @@ test("a folded list, a closed panel and a row without tabs are passed over", () 
 
 test("without a tab only the list and the bottom panel are left", () => {
   render(
-    <TooltipProvider>
-      <SectionLayout list={<button type="button">첫 항목</button>}>
-        <Area kinds={fakeKinds} />
-      </SectionLayout>
-      <BottomPanel />
-    </TooltipProvider>,
+    <Wired>
+      <TooltipProvider>
+        <SectionLayout list={<button type="button">첫 항목</button>}>
+          <Area kinds={fakeKinds} />
+        </SectionLayout>
+        <BottomPanel />
+      </TooltipProvider>
+    </Wired>,
   );
   f6();
   expect(button("첫 항목")).toHaveFocus();

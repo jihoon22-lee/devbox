@@ -14,6 +14,7 @@ import { useApiTabs } from "../features/tools/api/store";
 import { sendToTransforms, useTransformHandoff } from "../features/tools/transforms/handoff";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider, useToasts } from "../ui";
+import { resetWorkbench } from "../workbench/store";
 import { useCommands } from "./commands";
 import { NativeQuitPreparation } from "./NativeQuitPreparation";
 import { Shell } from "./Shell";
@@ -50,6 +51,10 @@ beforeAll(() => {
     getClientRects: { configurable: true, value: () => [] },
     getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
   });
+});
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
 });
 beforeEach(() => {
   vi.stubGlobal("__TAURI_INTERNALS__", {});

@@ -1,7 +1,7 @@
 import { homeOf, MOVED } from "./moved";
 
-test("no section has moved yet, and each kind of target has its section", () => {
-  expect([...MOVED]).toEqual([]);
+test("the runs section has moved, and each kind of target has its section", () => {
+  expect([...MOVED]).toEqual(["/runs"]);
   expect(homeOf({ kind: "terminal", id: "t" })).toBe("/terminal");
   expect(homeOf({ kind: "agent", id: "a" })).toBe("/agents");
   expect(homeOf({ kind: "document", root: "vault", path: "a.md" })).toBe("/notes");

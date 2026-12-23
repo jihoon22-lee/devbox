@@ -7,6 +7,7 @@ import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire, projects } from "../features/projects/test-wire";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
+import { resetWorkbench } from "../workbench/store";
 import { useCommands } from "./commands";
 import { useLayout } from "./layout";
 import { Shell } from "./Shell";
@@ -40,6 +41,10 @@ async function setup(path: string) {
   });
   return { wire, view };
 }
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
+});
 afterEach(() => {
   cleanup();
   window.history.replaceState({}, "", "/");

@@ -1,8 +1,12 @@
-import { SquareDashed } from "lucide-react";
+import { Activity, Box, Play, SquareDashed } from "lucide-react";
 import type { ReactNode } from "react";
+import { ContainerPane } from "../features/runs/ContainerPane";
+import { RunPane } from "../features/runs/RunPane";
+import { SystemPane } from "../features/runs/SystemPane";
 import { useStartSource } from "../shell/startSource";
 import { Button, EmptyState } from "../ui";
 import { sourceOfEmpty } from "./menus";
+import { closeTargets } from "./open";
 import { usePane } from "./pane";
 import type { Target, TargetOf } from "./target";
 
@@ -38,5 +42,17 @@ export function CannotOpen({ onClose }: { onClose: () => void }) {
 }
 
 export const KINDS: PaneKinds = {
+  run: { icon: <Play size={14} />, render: (target) => <RunPane id={target.id} /> },
+  container: { icon: <Box size={14} />, render: (target) => <ContainerPane id={target.id} /> },
+  page: {
+    icon: <Activity size={14} />,
+    // The other pages move here with their sections.
+    render: (target) =>
+      target.name === "system" ? (
+        <SystemPane />
+      ) : (
+        <CannotOpen onClose={() => void closeTargets([`page:${target.name}`])} />
+      ),
+  },
   empty: { icon: <SquareDashed size={14} />, render: (target) => <EmptyPane id={target.id} /> },
 };

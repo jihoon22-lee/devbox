@@ -1,7 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { activePane } from "../../workbench/layout";
+import { resetWorkbench, useWorkbench } from "../../workbench/store";
+import { renderSection } from "../../workbench/test-area";
+import { useCurrentProject } from "../projects/store";
 import { ProjectWire } from "../projects/test-wire";
 import { SystemOverview } from "./SystemOverview";
+import { openSystem, useSystemView } from "./systemView";
 
 const gib = 1024 ** 3;
 
@@ -166,58 +171,33 @@ test("a user manager that does not answer in time is named as the cause, with th
   expect(screen.getByRole("alert")).toHaveTextContent("사용자 서비스를 불러오지 못했습니다");
 });
 
-test("ports overview links port rows with runId to run logs, resolving projectId via runtime.get when absent", async () => {
+test("ports overview links port rows with runId to their run panes without reading the run first", async () => {
+  resetWorkbench();
+  useCurrentProject.setState({ id: undefined, unlinked: false });
+  useSystemView.setState({ view: "ports" });
   const wire = new ProjectWire();
-  const onOpenRun = vi.fn();
-  render(
-    <RpcProvider client={wire.client}>
-      <SystemOverview view="ports" onOpenRun={onOpenRun} />
-    </RpcProvider>,
-  );
+  renderSection(<></>, { client: wire.client });
+  act(() => openSystem());
   await waitFor(() => expect(wire.requests("observe.ports")).toHaveLength(1));
+  const port = (number: number, runId: string | null, projectId: string | null) => ({
+    port: number,
+    proto: "tcp",
+    addr: "127.0.0.1",
+    pid: number,
+    process: "node",
+    startTimeMs: 1,
+    projectId,
+    runId,
+    containerId: null,
+  });
   await act(async () =>
-    wire.reply("observe.ports", [
-      {
-        port: 3000,
-        proto: "tcp",
-        addr: "127.0.0.1",
-        pid: 10,
-        process: "node",
-        startTimeMs: 1,
-        projectId: "p1",
-        runId: "run-1",
-        containerId: null,
-      },
-      {
-        port: 4000,
-        proto: "tcp",
-        addr: "127.0.0.1",
-        pid: 11,
-        process: "node",
-        startTimeMs: 1,
-        projectId: null,
-        runId: "run-2",
-        containerId: null,
-      },
-      {
-        port: 5000,
-        proto: "tcp",
-        addr: "127.0.0.1",
-        pid: 12,
-        process: "other",
-        startTimeMs: 1,
-        projectId: null,
-        runId: null,
-        containerId: null,
-      },
-    ]),
+    wire.reply("observe.ports", [port(3000, "run-1", "p1"), port(4000, "run-2", null), port(5000, null, null)]),
   );
-  fireEvent.click(await screen.findByRole("button", { name: "포트 3000 실행 로그" }));
-  expect(onOpenRun).toHaveBeenCalledWith("p1", "run-1");
   expect(screen.queryByRole("button", { name: "포트 5000 실행 로그" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "포트 4000 실행 로그" }));
-  await waitFor(() => expect(wire.requests("runtime.get")).toHaveLength(1));
+  fireEvent.click(await screen.findByRole("button", { name: "포트 4000 실행 로그" }));
+  expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "run", id: "run-2" });
+  // The pane reads the run itself; the port needed no project.
+  await waitFor(() => expect(wire.requests("runtime.get").length).toBeGreaterThan(0));
   expect(wire.request("runtime.get").params).toEqual({ runId: "run-2" });
-  await act(async () => wire.reply("runtime.get", { rev: "1", run: { id: "run-2", projectId: "p2" } }));
-  await waitFor(() => expect(onOpenRun).toHaveBeenCalledWith("p2", "run-2"));
+  resetWorkbench();
 });
