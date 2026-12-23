@@ -9,7 +9,10 @@ const TEXT_INPUTS = new Set(["text", "search", "url", "tel", "email", "password"
 
 function takesText(element: Element | null | undefined) {
   const entry = element?.closest(TEXT_ENTRY);
-  return !!entry && (entry.tagName !== "INPUT" || TEXT_INPUTS.has((entry as HTMLInputElement).type));
+  if (!entry) return false;
+  // A read-only or disabled control inserts nothing either. `:disabled` includes a disabled fieldset.
+  if (entry.matches(":disabled") || (entry as HTMLInputElement).readOnly) return false;
+  return entry.tagName !== "INPUT" || TEXT_INPUTS.has((entry as HTMLInputElement).type);
 }
 
 /** 밖에서 끌어온 파일과 링크를 이 창이 열지 않게 한다. `data-file-drop`이 있는 요소 안은 그 화면에 맡긴다(PR10이 쓴다). */

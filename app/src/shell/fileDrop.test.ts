@@ -12,6 +12,11 @@ beforeEach(() => {
     <input />
     <input type="search" />
     <input type="checkbox" />
+    <textarea id="read-only-area" readonly></textarea>
+    <input id="read-only-input" readonly />
+    <textarea id="disabled-area" disabled></textarea>
+    <input id="disabled-input" disabled />
+    <fieldset disabled><input id="fieldset-input" /></fieldset>
     <div contenteditable="true"><span>편집기</span></div>
     <div contenteditable="false">읽기 전용</div>
     <div data-file-drop><p>받는 곳</p></div>`;
@@ -59,6 +64,13 @@ test.each(events)("%s: refuses a link except where text can be typed", (type) =>
   expect(drag("[type=checkbox]", type, types)).toEqual(refused);
   for (const selector of ["textarea", "input", "[type=search]", "[contenteditable=true] span"]) {
     expect(drag(selector, type, types)).toEqual(passed);
+  }
+});
+
+test.each(events)("%s: refuses a link on a field that cannot be edited", (type) => {
+  const types = ["text/uri-list"];
+  for (const id of ["read-only-area", "read-only-input", "disabled-area", "disabled-input", "fieldset-input"]) {
+    expect(drag(`#${id}`, type, types), id).toEqual(refused);
   }
 });
 
