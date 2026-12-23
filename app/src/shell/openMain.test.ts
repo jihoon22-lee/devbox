@@ -219,6 +219,31 @@ test("on the settings screen nothing is made before the confirmation", () => {
     history.replaceState(history.state, "", before);
   }
 });
+test("typing in a terminal is not unsaved input, typing in another field is", () => {
+  const open = vi.fn(async () => true);
+  const stopHandler = handleNewTerminals({ open, choose: vi.fn() });
+  const prompt = vi.fn();
+  const main = document.body.appendChild(document.createElement("main"));
+  const xterm = main.appendChild(document.createElement("textarea"));
+  xterm.className = "xterm-helper-textarea";
+  const field = main.appendChild(document.createElement("textarea"));
+  const stop = receiveMainNavigation(vi.fn(), prompt);
+  const type = (target: HTMLElement) => target.dispatchEvent(new Event("input", { bubbles: true }));
+  try {
+    type(xterm);
+    openMainEvent({ newTerminal: null });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledOnce();
+    type(field);
+    openMainEvent({ newTerminal: null });
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledOnce();
+  } finally {
+    stop();
+    stopHandler();
+    main.remove();
+  }
+});
 function openMainEvent(detail: unknown) {
   window.dispatchEvent(new CustomEvent("devbox://open-main", { detail, cancelable: true }));
 }

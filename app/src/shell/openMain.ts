@@ -139,9 +139,11 @@ export function receiveMainNavigation(
   const mark = (event: Event) => {
     if (event.target) edited.add(event.target);
   };
+  // Not xterm's own text field: every typed character edits it, and what was typed is already in the shell.
+  const fields = "main input, main textarea:not(.xterm-helper-textarea), main select";
   const mayReplaceInput = () =>
     /^\/(tools|settings)\/?$/.test(location.pathname) ||
-    Array.from(document.querySelectorAll("main input, main textarea, main select")).some((field) => edited.has(field));
+    Array.from(document.querySelectorAll(fields)).some((field) => edited.has(field));
   const receive = (value: unknown) => {
     if (disposed || pending || useDocuments.getState().windowClosing) return;
     if (document.querySelector(OPEN_POPUP)) return;

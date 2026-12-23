@@ -99,12 +99,32 @@ test("profiles that cannot be read are asked again from the menu", async () => {
   await openMenu();
   await waitFor(() => expect(wire.requests("terminal.profiles")).toHaveLength(1));
   await act(async () => wire.fail("terminal.profiles"));
+  await screen.findByRole("menuitem", { name: "프로필 다시 불러오기" });
+  expect(screen.queryByRole("menuitem", { name: "프로필 불러오는 중…" })).not.toBeInTheDocument();
   await pick("프로필 다시 불러오기");
   await waitFor(() => expect(wire.requests("terminal.profiles")).toHaveLength(2));
+  // Still the retry row while it reads again.
+  await openMenu();
+  expect(await screen.findByRole("menuitem", { name: "프로필 다시 불러오기" })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "프로필 불러오는 중…" })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
   await reply(wire, "terminal.profiles", { items: [{ name: "Python", command: "python3" }] });
   await openMenu();
   expect(await screen.findByRole("menuitem", { name: "Python" })).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: "프로필 다시 불러오기" })).not.toBeInTheDocument();
+});
+
+test("a disabled row holds the profiles' place while they are read", async () => {
+  const wire = mount();
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  await openMenu();
+  const names = () => screen.getAllByRole("menuitem").map((item) => item.textContent);
+  expect(await screen.findByRole("menuitem", { name: "프로필 불러오는 중…" })).toHaveAttribute("aria-disabled", "true");
+  expect(names()).toEqual(["홈에서 열기", "폴더 선택…", "프로필 불러오는 중…", "기존 zellij 세션에 붙기"]);
+  await waitFor(() => expect(wire.requests("terminal.profiles")).toHaveLength(1));
+  await reply(wire, "terminal.profiles", { items: [{ name: "Python", command: "python3" }] });
+  await screen.findByRole("menuitem", { name: "Python" });
+  expect(names()).toEqual(["홈에서 열기", "폴더 선택…", "Python", "기존 zellij 세션에 붙기"]);
 });
 
 test("nothing can be started while a terminal is being made", async () => {

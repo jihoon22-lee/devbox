@@ -13,6 +13,8 @@ export function NewTerminalControls() {
   const profiles = useRpcQuery("terminal.profiles", {}, { enabled: opened });
   const [zellijOpen, setZellijOpen] = useState(false);
   const zellij = useRpcQuery("terminal.zellij_list", {}, { enabled: zellijOpen });
+  // Reading again after a failure turns the query back to pending: the retry row stays.
+  const failed = profiles.isError || (!profiles.data && profiles.errorUpdateCount > 0);
   const items: MenuItem[] = [
     { label: "홈에서 열기", onSelect: () => void openNewTerminal({ at: "home" }) },
     { label: "폴더 선택…", afterClose: true, onSelect: () => chooseNewTerminalFolder() },
@@ -20,7 +22,9 @@ export function NewTerminalControls() {
       label: profile.name,
       onSelect: () => void openNewTerminal({ command: profile.command, label: profile.name }),
     })) ?? []),
-    ...(profiles.isError ? [{ label: "프로필 다시 불러오기", onSelect: () => void profiles.refetch() }] : []),
+    // Holds the profiles' place, so the last item does not move under the pointer.
+    ...(!profiles.data && !failed ? [{ label: "프로필 불러오는 중…", disabled: true, onSelect: () => {} }] : []),
+    ...(failed ? [{ label: "프로필 다시 불러오기", onSelect: () => void profiles.refetch() }] : []),
     { label: "기존 zellij 세션에 붙기", afterClose: true, onSelect: () => setZellijOpen(true) },
   ];
   return (
