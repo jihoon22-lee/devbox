@@ -1,0 +1,18 @@
+{"dir":"signal","ms":3,"msg":{"spawn":{"args":["--mode","rpc"],"cwd":"/fixture/1/a/b/work"}},"proc":"a"}
+{"dir":"out","ms":5,"msg":{"id":"a1","type":"get_state"},"proc":"a"}
+{"dir":"in","ms":1111,"msg":{"id":"a1","type":"response","command":"get_state","success":true,"data":{"model":{"id":"unknown","name":"unknown","api":"unknown","provider":"unknown","baseUrl":"","reasoning":false,"input":[],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":0,"maxTokens":0},"thinkingLevel":"off","isStreaming":false,"isCompacting":false,"steeringMode":"one-at-a-time","followUpMode":"one-at-a-time","sessionFile":"/fixture/1/user/.pi/agent/sessions/--fixture-1-a-b-work--/2026-12-23T17-22-17-948Z_01a2a3ec-d8dc-71b2-a434-79b11b441c30.jsonl","sessionId":"01a2a3ec-d8dc-71b2-a434-79b11b441c30","autoCompactionEnabled":true,"messageCount":0,"pendingMessageCount":0}},"proc":"a"}
+{"dir":"out","ms":1112,"msg":{"id":"a2","type":"get_available_models"},"proc":"a"}
+{"dir":"in","ms":1129,"msg":{"id":"a2","type":"response","command":"get_available_models","success":true,"data":{"models":[]}},"proc":"a"}
+{"dir":"out","ms":1129,"msg":{"id":"a3","type":"get_available_thinking_levels"},"proc":"a"}
+{"dir":"in","ms":1130,"msg":{"id":"a3","type":"response","command":"get_available_thinking_levels","success":true,"data":{"levels":["off"]}},"proc":"a"}
+{"dir":"out","ms":1130,"msg":{"id":"a4","type":"get_commands"},"proc":"a"}
+{"dir":"in","ms":1131,"msg":{"id":"a4","type":"response","command":"get_commands","success":true,"data":{"commands":[{"name":"llama","description":"Manage llama.cpp router models","source":"extension","sourceInfo":{"path":"builtin:llama.cpp","source":"builtin","scope":"temporary","origin":"top-level"}},{"name":"mcp","description":"Manage MCP servers: sign in, reconnect, enable or disable, and change exposure","source":"extension","sourceInfo":{"path":"builtin:mcp","source":"builtin","scope":"temporary","origin":"top-level"}}]}},"proc":"a"}
+{"dir":"out","ms":1131,"msg":{"id":"a5","type":"get_session_stats"},"proc":"a"}
+{"dir":"in","ms":1132,"msg":{"id":"a5","type":"response","command":"get_session_stats","success":true,"data":{"sessionFile":"/fixture/1/user/.pi/agent/sessions/--fixture-1-a-b-work--/2026-12-23T17-22-17-948Z_01a2a3ec-d8dc-71b2-a434-79b11b441c30.jsonl","sessionId":"01a2a3ec-d8dc-71b2-a434-79b11b441c30","userMessages":0,"assistantMessages":0,"toolCalls":0,"toolResults":0,"totalMessages":0,"tokens":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0},"cost":0}},"proc":"a"}
+{"dir":"out","ms":1132,"msg":{"id":"a6","type":"prompt","message":"hello"},"proc":"a"}
+{"dir":"in","ms":1133,"msg":{"id":"a6","type":"response","command":"prompt","success":false,"error":"No API key found for the selected model.\n\nUse /login to log into a provider via OAuth or API key. See:\n  /fixture/other\n  /fixture/other"},"proc":"a"}
+{"dir":"out","ms":2133,"msg":{"id":"a7","type":"set_model","provider":"mock","modelId":"mock-a"},"proc":"a"}
+{"dir":"in","ms":2134,"msg":{"id":"a7","type":"response","command":"set_model","success":false,"error":"Model not found: mock/mock-a"},"proc":"a"}
+{"dir":"signal","ms":2134,"msg":{"stdin":"EOF"},"proc":"a"}
+{"dir":"signal","ms":2208,"msg":{"exit":0,"stderr":"Warning: No models available. Use /login to log into a provider via OAuth or API key. See:\n  /fixture/other\n  /fixture/other"},"proc":"a"}
+{"dir":"signal","ms":2209,"msg":{}}
