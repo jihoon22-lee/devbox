@@ -125,11 +125,26 @@ test("leaving a project keeps its shell and opens a personal one", async ({ page
         [personal, null, true],
       ].toSorted(),
     );
+    // Rows alone would not show a shell that a restore put in two tabs or panes.
+    const tabs = page.locator("[data-terminal-page]").getByRole("tab");
+    await expect(tabs).toHaveCount(2);
+    const panes = page.locator("[data-terminal-page] [data-terminal-session]");
+    const shown: (string | null)[] = [];
+    for (const tab of await tabs.all()) {
+      await tab.click();
+      await expect(tab).toHaveAttribute("aria-selected", "true");
+      await expect(panes.first()).toBeVisible();
+      shown.push(...(await panes.evaluateAll((all) => all.map((one) => one.getAttribute("data-terminal-session")))));
+    }
+    expect(shown.toSorted()).toEqual([project, personal].toSorted());
   };
   await onlyPersonalIsUnlinked();
   await page.reload();
+  await expect(page.getByText("데몬 연결됨")).toBeVisible();
   await eachOnce();
   await stack.stopDaemon();
+  // Seen first, so that what is checked next is not the screen from before the stop.
+  await expect(page.getByText("다시 연결 중", { exact: true })).toBeVisible();
   await stack.startDaemon();
   await expect(page.getByText("데몬 연결됨")).toBeVisible();
   await eachOnce();

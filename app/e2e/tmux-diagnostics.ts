@@ -26,6 +26,7 @@ export class TmuxDiagnostics {
     // including compound capture/attach commands and control-mode grid clients.
     // `-vv` writes its logs into the current folder, so tmux runs in ours. Creation is the
     // exception: the session starts in the caller's folder, and the logs are moved afterwards.
+    // A server `new-session` started keeps writing its moved log: session folders and `home` share a filesystem here.
     const script = `#!/bin/sh
 logs=${quote(this.directory)}
 caller=$PWD
