@@ -1,0 +1,44 @@
+import { useQueryClient } from "@tanstack/react-query";
+import type { RpcError } from "../../rpc/client";
+import { messageFor } from "../../rpc/messages";
+import { useRpcMutation } from "../../rpc/query";
+import { useToasts } from "../../ui";
+import { announceProject } from "../projects/announceProject";
+import { useOptionalProjectData, useProjectList } from "../projects/ProjectData";
+
+/** Registering the viewed folder as a project. The list scope and tabs stay where they are. */
+export function useRegisterFolder(): {
+  /** False inside a registered project, and while the projects are unknown. */
+  offered(path: string): boolean;
+  register(path: string): Promise<void>;
+  pending: boolean;
+} {
+  const shared = useOptionalProjectData();
+  const own = useProjectList(!shared);
+  const projects = (shared ?? own).data?.items;
+  const add = useRpcMutation("projects.add");
+  const qc = useQueryClient();
+  return {
+    offered: (path) =>
+      !!projects &&
+      !projects.some(
+        (project) => path === project.path || path.startsWith(project.path === "/" ? "/" : `${project.path}/`),
+      ),
+    register: async (path) => {
+      try {
+        const project = await add.mutateAsync({ path });
+        useToasts.getState().push({
+          tone: "ok",
+          title: `프로젝트로 등록했습니다: ${project.name}`,
+          body: "이미 연 작업과 터미널은 그대로입니다. 새로 시작하는 작업부터 프로젝트의 설정을 씁니다.",
+        });
+        announceProject(qc, project);
+      } catch (error) {
+        const { code, detail } = error as RpcError;
+        const message = messageFor(code, detail);
+        useToasts.getState().push({ tone: "danger", title: message.title, body: message.action });
+      }
+    },
+    pending: add.isPending,
+  };
+}

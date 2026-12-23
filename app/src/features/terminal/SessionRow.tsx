@@ -19,6 +19,7 @@ export interface SessionRowProps {
   onSave: () => void;
   onPopout: () => void;
   onChangeProject: () => void;
+  onViewFolder: () => void;
   onMoveToSplit?: (dir: "row" | "column") => void;
   onEnd: () => void;
 }
@@ -37,6 +38,7 @@ export function SessionRow({
   onSave,
   onPopout,
   onChangeProject,
+  onViewFolder,
   onMoveToSplit,
   onEnd,
 }: SessionRowProps) {
@@ -104,6 +106,7 @@ export function SessionRow({
             onSelect: () => onDraft(session.title),
           },
           ...linkItems,
+          ...(session.alive ? [{ label: "이 폴더 보기", afterClose: true, onSelect: onViewFolder }] : []),
           { label: "새 창으로", disabled: !session.alive, onSelect: onPopout },
           ...(onMoveToSplit
             ? [
