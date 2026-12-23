@@ -6,7 +6,7 @@ Windows 11 + WSL에서 여러 프로젝트를 AI 에이전트와 함께 열고·
 - 이전 소스: [v0.9.0 태그](https://github.com/jihoon22-lee/devbox/tree/v0.9.0). 공개 상태는 GitHub Release에서 확인한다.
 - 설계: [01-design](docs/01-design.md)
 - 진행 원장: [PROGRESS](docs/PROGRESS.md)
-- [v1.1.0 설계와 작업 계획](docs/superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md)은 다음 버전의 제안이다. 현재 배포판의 기능은 아래 사용 안내에서 확인한다.
+- 다음 버전은 [v1.1.0 설계와 작업 계획](docs/superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md)에 따라 개발한다. 아직 배포한 기능이 아니다. 현재 배포판의 기능은 아래 사용 안내에서 확인한다.
 - 사용 안내: [docs/guide.md](docs/guide.md). 문서 전체는 아래 [문서](#문서)에 있다.
 - 라이선스: MIT([LICENSE](LICENSE)). 함께 배포하는 서드파티 소프트웨어의 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있다. 두 파일은 설치 폴더에도 들어간다.
 
