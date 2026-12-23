@@ -151,6 +151,7 @@ fn how(how: Option<CloseHow>) -> &'static str {
         Some(CloseHow::PullRequest) => "PR",
         Some(CloseHow::Discarded) => "폐기",
         Some(CloseHow::Archived) => "목록에서 정리",
+        Some(CloseHow::Ended) => "끝냄",
         None => "닫힘",
     }
 }

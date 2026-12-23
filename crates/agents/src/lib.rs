@@ -1,3 +1,4 @@
+mod close;
 pub mod command_path;
 mod error;
 pub mod hooks;
@@ -13,6 +14,7 @@ pub mod store;
 mod title;
 pub mod tracker;
 pub use actions::AgentTestSpec;
+pub use close::CloseAgent;
 use devbox_core::Migration;
 use devbox_protocol::{Exporter, method, topic};
 pub use lifecycle::KnownTasks;
@@ -70,6 +72,7 @@ method!(pub AgentsUsage = "agents.usage", query, GetAgent => AgentUsage, AgentsE
 method!(pub AgentsGitStats = "agents.git_stats", query, devbox_protocol::system::PingParams => AgentGitStats, AgentsError);
 method!(pub AgentsResources = "agents.resources", query, devbox_protocol::system::PingParams => AgentResources, AgentsError);
 method!(pub AgentsSetTitle = "agents.set_title", mutation, SetAgentTitle => AgentTask, AgentsError);
+method!(pub AgentsClose = "agents.close", mutation(always), CloseAgent => AgentTask, AgentsError);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
@@ -100,6 +103,7 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsGitStats>();
     e.method::<AgentsResources>();
     e.method::<AgentsSetTitle>();
+    e.method::<AgentsClose>();
     e.topic::<AgentsChangedTopic>();
     e.topic::<AgentsAttentionTopic>();
 }

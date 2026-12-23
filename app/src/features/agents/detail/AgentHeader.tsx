@@ -85,7 +85,9 @@ export function AgentHeader({
               ? "PR 생성"
               : task.closedHow === "archived"
                 ? "목록에서 정리"
-                : "폐기"}{" "}
+                : task.closedHow === "ended"
+                  ? "끝냄"
+                  : "폐기"}{" "}
           · {new Date(task.closedMs ?? task.updatedMs).toLocaleString("ko")}
           {task.prUrl && (
             <Button size="sm" onClick={() => openAgentPr(task.prUrl!)}>

@@ -80,6 +80,12 @@ async fn summary_lists_closed_agent_tasks_and_commits_of_the_day() {
                 None,
                 "2026-10-21T16:00:00+09:00",
             ),
+            task(
+                "정리한 글",
+                CloseHow::Ended,
+                None,
+                "2026-10-21T17:00:00+09:00",
+            ),
         ],
         commits: Commits {
             items: vec![Commit {
@@ -102,6 +108,7 @@ async fn summary_lists_closed_agent_tasks_and_commits_of_the_day() {
         "{out}"
     );
     assert!(out.contains("  - 실험 · 폐기\n"), "{out}");
+    assert!(out.contains("  - 정리한 글 · 끝냄\n"), "{out}");
     assert!(
         !out.contains("어제 일"),
         "yesterday's task is left out: {out}"

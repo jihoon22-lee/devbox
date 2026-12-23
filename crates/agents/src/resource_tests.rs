@@ -26,6 +26,9 @@ mod title_tests;
 #[path = "start_task_tests.rs"]
 mod start_task_tests;
 
+#[path = "close_tests.rs"]
+mod close_tests;
+
 #[tokio::test]
 async fn list_pages_count_escaped_json_bytes_and_return_every_task() {
     let fixture = Fixture::new().await;

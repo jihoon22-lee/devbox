@@ -17,13 +17,14 @@ impl AgentsService {
         let base_branch = task.base()?;
         open(&task)?;
         if task.worktree_path.is_none() && task.branch.is_none() {
+            let project_id = task.owner_project()?;
             let project = self
                 .projects
-                .get(task.owner_project()?)
+                .get(project_id)
                 .await
                 .map_err(|e| Fail::Internal(format!("inline discard project: {e:?}")))?
                 .ok_or(AgentsError::ProjectNotFound {
-                    id: task.owner_project()?.into(),
+                    id: project_id.into(),
                 })?;
             let repo = self.query_directory(&task).await?;
             if task.workdir != project.path || repo != Path::new(&project.path) {

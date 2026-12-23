@@ -46,8 +46,13 @@ impl AgentsService {
         let _guard = self.actions.lock().await;
         let task = self.get(id).await?;
         crate::actions::open(&task)?;
-        // Archiving only clears the list; anything that launches needs the project's rights.
-        if !archive {
+        // A folder task works outside its project's rules, linked or not, so no project is read.
+        // Archiving only clears the list; any other launch needs the project's rights.
+        let folder = matches!(
+            task.location,
+            TaskLocation::Managed | TaskLocation::Directory
+        );
+        if !archive && !folder {
             task.owner_project()?;
         }
         // Only current-launch evidence that setup reached the tool authorizes
@@ -95,35 +100,16 @@ impl AgentsService {
             }
             return Err(AgentsError::ClaudeConversationUnavailable.into());
         }
-        let project_id = task.owner_project()?;
-        let project = self
-            .projects
-            .get(project_id)
-            .await
-            .map_err(|e| devbox_protocol::Fail::Internal(format!("resume project: {e:?}")))?
-            .ok_or_else(|| AgentsError::ProjectNotFound {
-                id: project_id.into(),
-            })?;
-        if task.worktree_path.is_some() {
-            let (_, wt, branch) = self.owned_worktree(&task).await?;
-            if devbox_git::current_branch(&wt)
-                .await
-                .map_err(git_failure)?
-                .as_deref()
-                != Some(&branch)
-            {
-                return Err(AgentsError::UnsafeWorktree.into());
+        if folder {
+            // The same folder as at the start: a link put in its place leads somewhere else.
+            if self.checked_folder(&task.workdir).await? != Path::new(&task.workdir) {
+                return Err(AgentsError::FolderInvalid {
+                    path: task.workdir.clone(),
+                }
+                .into());
             }
         } else {
-            let directory = self.query_directory(&task).await?;
-            let canonical =
-                std::fs::canonicalize(&directory).map_err(|_| AgentsError::UnsafeWorktree)?;
-            if !canonical.is_dir()
-                || canonical != Path::new(&task.workdir)
-                || canonical != Path::new(&project.path)
-            {
-                return Err(AgentsError::UnsafeWorktree.into());
-            }
+            self.check_project_folder(&task).await?;
         }
         let profile = crate::profile::resolve(&self.profiles, &task.profile).ok_or(
             AgentsError::ProfileNotFound {
@@ -333,6 +319,40 @@ impl AgentsService {
             return Err(error);
         }
         self.get(id).await
+    }
+    /// The work folder, or without one the project's folder, is still the one the task started in.
+    async fn check_project_folder(&self, task: &AgentTask) -> Result<()> {
+        let project_id = task.owner_project()?;
+        let project = self
+            .projects
+            .get(project_id)
+            .await
+            .map_err(|e| devbox_protocol::Fail::Internal(format!("resume project: {e:?}")))?
+            .ok_or_else(|| AgentsError::ProjectNotFound {
+                id: project_id.into(),
+            })?;
+        if task.worktree_path.is_some() {
+            let (_, wt, branch) = self.owned_worktree(task).await?;
+            if devbox_git::current_branch(&wt)
+                .await
+                .map_err(git_failure)?
+                .as_deref()
+                != Some(&branch)
+            {
+                return Err(AgentsError::UnsafeWorktree.into());
+            }
+        } else {
+            let directory = self.query_directory(task).await?;
+            let canonical =
+                std::fs::canonicalize(&directory).map_err(|_| AgentsError::UnsafeWorktree)?;
+            if !canonical.is_dir()
+                || canonical != Path::new(&task.workdir)
+                || canonical != Path::new(&project.path)
+            {
+                return Err(AgentsError::UnsafeWorktree.into());
+            }
+        }
+        Ok(())
     }
     /// Restore correlation only after the replacement's exact terminal is gone.
     async fn rollback_resume(

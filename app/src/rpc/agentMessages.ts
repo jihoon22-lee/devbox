@@ -155,6 +155,14 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "에이전트를 이어서 실행할 수 없습니다.",
     action: "이전 도구 실행을 확인할 수 없습니다. 새 작업을 만들어 주세요.",
   },
+  "agents.tool_running": {
+    title: "도구가 아직 실행 중입니다.",
+    action: "도구까지 끝내려면 확인 창에서 [세션 끝내기]를 누르세요.",
+  },
+  "agents.close_unavailable": {
+    title: "이 작업은 폐기나 병합으로 닫습니다.",
+    action: "작업을 다시 열어 확인해 주세요.",
+  },
   "agents.review_unavailable": {
     title: "고정된 검토 객체를 찾을 수 없습니다.",
     action: "저장된 작업과 커밋 기록은 유지됩니다. Git 객체 보관 상태를 확인해 주세요.",

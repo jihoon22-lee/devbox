@@ -190,7 +190,6 @@ async fn a_linked_folder_task_has_no_project_rights() {
             code(f.svc.run_worktree(&f.project, &task.id).await),
             "agents.not_in_project"
         );
-        assert_eq!(code(f.svc.resume(&task.id).await), "agents.not_in_project");
         assert!(f.svc.changes(&task.id).await.expect("changes").is_none());
         assert!(
             f.svc

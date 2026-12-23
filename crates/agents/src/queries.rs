@@ -69,13 +69,14 @@ impl AgentsService {
         Ok(AgentRebaseStatus { owned, files })
     }
     pub(crate) async fn query_directory(&self, task: &AgentTask) -> Result<PathBuf> {
+        let project_id = task.owner_project()?;
         let project = self
             .projects
-            .get(task.owner_project()?)
+            .get(project_id)
             .await
             .map_err(|e| Fail::Internal(format!("agent query project: {e:?}")))?
             .ok_or_else(|| AgentsError::ProjectNotFound {
-                id: task.owner_project().unwrap_or_default().into(),
+                id: project_id.into(),
             })?;
         let directory = match &task.worktree_path {
             Some(path) => match std::fs::symlink_metadata(path) {

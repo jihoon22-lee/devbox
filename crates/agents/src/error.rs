@@ -54,6 +54,10 @@ domain_error! {
         ClaudeConversationUnavailable = "agents.claude_conversation_unavailable",
         ResumeUnavailable = "agents.resume_unavailable",
         ReviewUnavailable = "agents.review_unavailable",
+        // The tool is alive and the end was not confirmed for a running one.
+        ToolRunning = "agents.tool_running",
+        // The task has Git work of its own, which a discard or a merge closes.
+        CloseUnavailable = "agents.close_unavailable",
         DiscardSnapshotUnavailable { reason: String } = "agents.discard_snapshot_unavailable",
         ListChanged = "agents.list_changed",
         ProjectTrustRequired { id: String } = "agents.project_trust_required",
