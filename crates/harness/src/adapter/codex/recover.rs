@@ -127,9 +127,7 @@ impl Session {
         let Some(thread) = thread.filter(|_| self.0.phase == Phase::Opened) else {
             return;
         };
-        self.disown_turns();
-        self.forget_settings();
-        self.doubt_changes(step);
+        self.distrust(step);
 
         // One recovery at a time: an unfinished one may have lost its own replies, so it is
         // replaced, not waited for.
@@ -168,6 +166,13 @@ impl Session {
         self.ask_work_again(step);
     }
 
+    /// What lines that are missing may have changed is not trusted any more.
+    fn distrust(&mut self, step: &mut Step) {
+        self.disown_turns();
+        self.forget_settings();
+        self.doubt_changes(step);
+    }
+
     /// A line was too long to be read. A page that is out is taken to be that line: it is asked
     /// for once more in small, then given up.
     pub(super) fn too_long(&mut self, step: &mut Step) {
@@ -175,7 +180,12 @@ impl Session {
         let page = pending
             .find(|(_, pending)| matches!(pending, Pending::Items(_) | Pending::History { .. }));
         let page = page.map(|(id, _)| *id).filter(|_| !self.0.closing);
-        match page.and_then(|id| self.0.pending.remove(&id)) {
+        let page = page.and_then(|id| self.0.pending.remove(&id));
+        // It may have been another line than the page, so this is a gap either way.
+        if page.is_some() {
+            self.distrust(step);
+        }
+        match page {
             Some(Pending::Items(mut reading)) if !reading.small => {
                 reading.small = true;
                 reading.page = 0;

@@ -306,3 +306,56 @@ fn a_compaction_that_may_be_over_does_not_mark_the_next_turn() {
         );
     }
 }
+
+/// A turn running and the page of its items out, with rights that Codex has taken since.
+fn items_out() -> Drive {
+    let mut drive = running();
+    drive.input(Input::Lost);
+    drive.reply(READ, status(&[]));
+    drive.reply(TURNS, last("u-1", "inProgress"));
+    instruct(&mut drive, "i-2");
+    drive.reply("turn/start", json!({"turn": {"id": "u-1"}}));
+    drive
+}
+
+/// A reopened thread whose history is being searched, with a turn running.
+fn history_out() -> Drive {
+    let mut drive = reopened(&["i-9"]);
+    instruct(&mut drive, "i-1");
+    drive.line(&started("u-1"));
+    drive.reply("turn/start", json!({"turn": {"id": "u-1"}}));
+    drive
+}
+
+/// The page that is out takes the blame, but the line may as well have been another one.
+#[test]
+fn a_dropped_line_is_a_gap_whatever_page_is_out() {
+    for mut drive in [items_out(), history_out()] {
+        drive.line(&file_item());
+        let step = drive.line(
+            &json!({"id": 7, "method": "item/fileChange/requestApproval",
+            "params": {"threadId": "t-1", "turnId": "u-1", "itemId": "f"}}),
+        );
+        assert!(card(&step.events, "g1-7").is_some_and(|card| card.complete));
+        // Its standard error says nothing of what Codex did.
+        let step = drive.input(Input::TooLong {
+            stream: Stream::Err,
+        });
+        assert_eq!(step, Step::default());
+
+        let pages = count(&drive, ITEMS);
+        let step = too_long(&mut drive);
+        let shown = card(&step.events, "g1-7").expect("told again");
+        assert!(!shown.complete);
+        assert_eq!(
+            shown.answers,
+            [ChatChoice::Refuse, ChatChoice::RefuseAndStop]
+        );
+        assert_eq!(count(&drive, ITEMS), pages + 1);
+        instruct(&mut drive, "i-3");
+        let params = &drive.asked("turn/start")["params"];
+        for key in ["model", "effort", "approvalPolicy", "sandboxPolicy"] {
+            assert!(params.get(key).is_some(), "{key} in {params}");
+        }
+    }
+}
