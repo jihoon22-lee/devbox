@@ -1,0 +1,213 @@
+use super::config_folder;
+use super::past::{read, recall};
+use crate::adapter::{Conversation, Open, Place};
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
+
+const ID: &str = "11111111-2222-4333-8444-555555555555";
+const FIRST: &str = "00000001-0000-4000-8000-000000000001";
+const SECOND: &str = "00000002-0000-4000-8000-000000000002";
+const NINTH: &str = "00000009-0000-4000-8000-000000000009";
+
+fn write(file: &Path, text: &str) {
+    fs::create_dir_all(file.parent().expect("parent")).expect("folders");
+    fs::write(file, text).expect("file");
+}
+
+fn journal(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("fixtures/claude/2.1.357/journal")
+        .join(format!("{name}.jsonl"));
+    fs::read_to_string(path).expect("fixture")
+}
+
+fn open(id: &str, used: bool, unsettled: &[&str]) -> Open {
+    Open {
+        conversation: Some(Conversation {
+            id: id.into(),
+            used,
+        }),
+        unsettled: unsettled.iter().map(|&id| id.to_owned()).collect(),
+        ..Open::default()
+    }
+}
+
+fn used(open: &Open) -> bool {
+    open.conversation.as_ref().expect("a conversation").used
+}
+
+fn recalled(open: &mut Open, home: &Path, config: Option<&Path>) -> std::io::Result<()> {
+    let var = |name: &str| -> Option<OsString> {
+        (name == "CLAUDE_CONFIG_DIR")
+            .then(|| config.map(|config| config.as_os_str().to_owned()))
+            .flatten()
+    };
+    let place = Place {
+        folder: &home.join("work"),
+        home,
+        var: &var,
+        command: "claude",
+    };
+    recall(open, &place)
+}
+
+/// A temporary HOME and a `CLAUDE_CONFIG_DIR` beside it.
+fn folders() -> (TempDir, PathBuf, PathBuf) {
+    let folder = tempfile::tempdir().expect("folder");
+    let home = folder.path().join("home");
+    let config = folder.path().join("config");
+    (folder, home, config)
+}
+
+fn history(config: &Path, project: &str) -> PathBuf {
+    config
+        .join("projects")
+        .join(project)
+        .join(format!("{ID}.jsonl"))
+}
+
+#[test]
+fn a_history_file_means_the_conversation_was_used() {
+    let (_keep, home, config) = folders();
+    let used_after = |before: bool, config_var: Option<&Path>| {
+        let mut open = open(ID, before, &[]);
+        recalled(&mut open, &home, config_var).expect("readable");
+        used(&open)
+    };
+    fs::create_dir_all(config.join("projects/one")).expect("folder");
+    // A folder of that name is not a history.
+    fs::create_dir_all(history(&config, "one")).expect("folder");
+    assert!(!used_after(false, Some(&config)));
+    assert!(used_after(true, Some(&config)));
+    write(&history(&config, "two"), "");
+    assert!(used_after(false, Some(&config)));
+    assert!(used_after(true, Some(&config)));
+
+    assert!(!used_after(false, None));
+    write(&history(&home.join(".claude"), "p"), "");
+    assert!(used_after(false, None));
+}
+
+#[test]
+fn only_what_entered_the_conversation_is_confirmed() {
+    let cancelled = "b2b1804b-d36e-4c89-909b-0eca538e27ac";
+    let kept = "aa912b0d-5c3b-4956-b4df-7d954e95df3f";
+    for (name, asked, found) in [
+        ("steer", vec![SECOND, NINTH, FIRST], vec![SECOND, FIRST]),
+        ("killed", vec![SECOND, NINTH], vec![SECOND]),
+        ("cancelled", vec![cancelled, kept], vec![kept]),
+    ] {
+        let (_keep, home, config) = folders();
+        write(&history(&config, "p"), &journal(name));
+        let mut open = open(ID, false, &asked);
+        recalled(&mut open, &home, Some(&config)).expect("readable");
+        assert_eq!(open.unsettled, found, "{name}");
+        assert!(used(&open), "{name}");
+    }
+}
+
+#[test]
+fn what_cannot_be_looked_up_stays_unconfirmed() {
+    let (_keep, home, config) = folders();
+    write(&history(&config, "p"), &journal("killed"));
+    for (id, config) in [(ID, Path::new("rel")), ("../x", config.as_path())] {
+        for before in [false, true] {
+            let mut open = open(id, before, &[SECOND]);
+            let error = recalled(&mut open, &home, Some(config)).expect_err("not looked up");
+            assert_eq!(error.kind(), ErrorKind::InvalidInput);
+            assert_eq!(open.unsettled, Vec::<String>::new());
+            assert_eq!(used(&open), before);
+        }
+    }
+    let mut new = Open {
+        conversation: None,
+        ..open(ID, false, &[SECOND])
+    };
+    recalled(&mut new, &home, Some(&config)).expect("nothing to look up");
+    assert_eq!(new.unsettled, Vec::<String>::new());
+}
+
+#[test]
+fn the_profile_can_name_another_config_folder() {
+    let home = Path::new("/h");
+    let folder = |command: &str, variable: Option<&str>| {
+        let var = |name: &str| -> Option<OsString> {
+            (name == "CLAUDE_CONFIG_DIR")
+                .then(|| variable.map(OsString::from))
+                .flatten()
+        };
+        let place = Place {
+            folder: Path::new("/w"),
+            home,
+            var: &var,
+            command,
+        };
+        config_folder(&place)
+    };
+    for (command, expected) in [
+        ("CLAUDE_CONFIG_DIR=/a/b claude", "/a/b"),
+        ("CLAUDE_CONFIG_DIR=~/w claude --model x", "/h/w"),
+        ("env CLAUDE_CONFIG_DIR=\"$HOME/w\" claude", "/h/w"),
+        ("CLAUDE_CONFIG_DIR=${HOME}/w claude", "/h/w"),
+        ("CLAUDE_CONFIG_DIR='/a b/c' claude", "/a b/c"),
+        ("CLAUDE_CONFIG_DIR=/a CLAUDE_CONFIG_DIR=/b; claude", "/b"),
+    ] {
+        for variable in [None, Some("/v")] {
+            assert_eq!(
+                folder(command, variable),
+                Some(expected.into()),
+                "{command}"
+            );
+        }
+    }
+    for command in ["claude", "MY_CLAUDE_CONFIG_DIR=/x claude"] {
+        assert_eq!(folder(command, Some("/v")), Some("/v".into()), "{command}");
+        assert_eq!(
+            folder(command, None),
+            Some("/h/.claude".into()),
+            "{command}"
+        );
+    }
+    for command in [
+        "CLAUDE_CONFIG_DIR=$(pwd)/x claude",
+        "CLAUDE_CONFIG_DIR='$HOME/x' claude",
+        "CLAUDE_CONFIG_DIR=\"~/x\" claude",
+        "CLAUDE_CONFIG_DIR=rel claude",
+        "CLAUDE_CONFIG_DIR= claude",
+    ] {
+        assert_eq!(folder(command, Some("/v")), None, "{command}");
+    }
+    assert_eq!(folder("claude", Some("")), None);
+}
+
+#[test]
+fn a_long_history_is_read_from_its_end() {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = folder.path().join("history.jsonl");
+    let line = |id: &str, pad: usize| {
+        format!(
+            "{{\"type\":\"user\",\"uuid\":\"{id}\",\"pad\":\"{}\"}}\n",
+            "x".repeat(pad)
+        )
+    };
+    let found = |text: &str, max_read: u64, max_line: usize| {
+        write(&file, text);
+        let wanted = [FIRST.to_owned(), SECOND.to_owned(), NINTH.to_owned()];
+        let mut found = BTreeSet::new();
+        read(&file, &wanted, max_read, max_line, &mut found).expect("readable");
+        found.into_iter().collect::<Vec<_>>()
+    };
+    let two = line(FIRST, 200) + &line(SECOND, 0);
+    assert_eq!(found(&two, 200, 1000), [SECOND]);
+    assert_eq!(found(&two, 1000, 1000), [FIRST, SECOND]);
+    assert_eq!(found(&two, 1000, 150), [SECOND]);
+    // Cut off while it was written.
+    let cut = line(FIRST, 0) + &line(SECOND, 0)[..40];
+    assert_eq!(found(&cut, 1000, 1000), [FIRST]);
+    let unended = line(FIRST, 0) + line(SECOND, 0).trim_end();
+    assert_eq!(found(&unended, 1000, 1000), [FIRST, SECOND]);
+}

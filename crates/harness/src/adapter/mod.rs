@@ -7,6 +7,7 @@
 //! `ReportedSettings::settles` it or with a `SettingRefused` of its key, and an adapter says
 //! `SettingRefused` only while a `Set` waits.
 
+pub mod claude;
 pub mod codex;
 mod probe;
 pub mod synthetic;
