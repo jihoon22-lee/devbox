@@ -57,13 +57,14 @@ vi.mock("@xterm/xterm", () => ({
     unicode = { activeVersion: "" };
     options: any;
     events: Record<string, Function> = {};
+    oscCodes: number[] = [];
     parser = {
       registerCsiHandler: (_: unknown, cb: Function) => {
         this.events.csi = cb;
         return { dispose: vi.fn() };
       },
-      registerOscHandler: (_: number, cb: Function) => {
-        this.events.osc = cb;
+      registerOscHandler: (code: number) => {
+        this.oscCodes.push(code);
         return { dispose: vi.fn() };
       },
     };

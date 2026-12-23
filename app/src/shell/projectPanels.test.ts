@@ -197,3 +197,14 @@ test("limit saved entries, tolerate corrupt data, and reject unsafe keys", () =>
   localStorage.setItem("devbox.workspace.v1.panels.b", "[]!");
   expect(readWorkspace("b", "panels")).toBeUndefined();
 });
+
+test("leaving a project with remembering switched off counts an open bottom panel as restored", () => {
+  setWorkspaceEnabled(false);
+  unbind = bindProjectPanels();
+  switchTo("a");
+  useLayout.getState().toggleBottom();
+  expect(useLayout.getState()).toMatchObject({ bottomOpen: true, restoreBottom: false });
+  switchTo(undefined);
+  // Restored, so the panel starts no shell by itself.
+  expect(useLayout.getState()).toMatchObject({ bottomOpen: true, restoreBottom: true });
+});

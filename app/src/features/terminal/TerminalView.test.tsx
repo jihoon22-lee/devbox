@@ -418,8 +418,8 @@ test.each(["KeyT", "KeyE"])("a new tab/split uses the daemon's folder (%s)", asy
   });
 });
 
-test("the view registers no handler for folders printed to the screen", async () => {
+test("the view registers no handler for folders printed to the screen (OSC 7)", async () => {
   render(<TerminalView id="t1" />);
   await flush();
-  expect(mock.terms[0].events.osc).toBeUndefined();
+  expect(mock.terms[0].oscCodes).not.toContain(7);
 });
