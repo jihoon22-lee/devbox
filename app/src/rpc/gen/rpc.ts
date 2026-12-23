@@ -319,8 +319,17 @@ atMs: number,
  */
 reason?: FirstInstructionReason, };
 export type FirstInstructionReason = "unobserved";
+export type FolderCursor = { after: string, rev: string, };
+export type FolderEntry = { name: string, kind: EntryKind, };
+export type FolderFile = { text: string | null, size: number, unreadable: ReadOnlyReason | null, };
+export type FolderFileQuery = { view: string, path: string, };
+export type FolderTarget = { "task": string } | { "session": string };
+export type FolderTree = { entries: Array<FolderEntry>, nextCursor: FolderCursor | null, };
+export type FolderTreeQuery = { view: string, dir: string, showHidden: boolean, cursor: FolderCursor | null, };
 export type FolderUser = { kind: FolderUserKind, id: string, name: string, };
 export type FolderUserKind = "agent" | "terminal" | "run";
+export type FolderView = { id: string, path: string, git: boolean, };
+export type FoldersError = { "code": "folders.source_not_found" } | { "code": "folders.gone", "detail": { path: string, } } | { "code": "folders.private", "detail": { path: string, } } | { "code": "folders.not_found" } | { "code": "folders.entry_not_found" } | { "code": "folders.state_changed" } | { "code": "folders.limit_exceeded" } | { "code": "folders.invalid_input" };
 export type FollowUp = { atMs: number, text: string, instructionId?: string, delivery?: InstructionDelivery, };
 export type GetAgent = { id: string, };
 export type GetAgentPatch = { id: string, path: string, };
@@ -1026,6 +1035,9 @@ export interface Methods {
   "files.preview": { kind: "query"; confirm: "none"; params: PreviewFile; result: SourcePreview; error: FilesError };
   "files.stat": { kind: "query"; confirm: "none"; params: FileKey; result: EntryInfo; error: FilesError };
   "files.tree": { kind: "query"; confirm: "none"; params: FileTreeQuery; result: FileTree; error: FilesError };
+  "folders.open": { kind: "query"; confirm: "none"; params: FolderTarget; result: FolderView; error: FoldersError };
+  "folders.read": { kind: "query"; confirm: "none"; params: FolderFileQuery; result: FolderFile; error: FoldersError };
+  "folders.tree": { kind: "query"; confirm: "none"; params: FolderTreeQuery; result: FolderTree; error: FoldersError };
   "git.blame": { kind: "query"; confirm: "none"; params: GitPathQuery; result: Array<BlameLine>; error: SourceGitError };
   "git.branch_delete": { kind: "mutation"; confirm: "always"; params: GitBranchDeleteParams; result: Done; error: SourceGitError };
   "git.branches": { kind: "query"; confirm: "none"; params: GitTargetQuery; result: Array<SourceBranch>; error: SourceGitError };
@@ -1250,6 +1262,9 @@ export const METHOD_INFO = {
   "files.preview": { kind: "query", confirm: "none" },
   "files.stat": { kind: "query", confirm: "none" },
   "files.tree": { kind: "query", confirm: "none" },
+  "folders.open": { kind: "query", confirm: "none" },
+  "folders.read": { kind: "query", confirm: "none" },
+  "folders.tree": { kind: "query", confirm: "none" },
   "git.blame": { kind: "query", confirm: "none" },
   "git.branch_delete": { kind: "mutation", confirm: "always" },
   "git.branches": { kind: "query", confirm: "none" },
@@ -1500,6 +1515,14 @@ export const RPC_ERROR_CODES = [
   "files.not_found",
   "files.out_of_scope",
   "files.state_changed",
+  "folders.entry_not_found",
+  "folders.gone",
+  "folders.invalid_input",
+  "folders.limit_exceeded",
+  "folders.not_found",
+  "folders.private",
+  "folders.source_not_found",
+  "folders.state_changed",
   "git.conflict_partial",
   "git.conflict_stale",
   "git.invalid_target",
