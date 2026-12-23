@@ -33,6 +33,7 @@ method!(pub TerminalCreate = "terminal.create", mutation, CreateSession => Termi
 method!(pub TerminalRename = "terminal.rename", mutation, RenameSession => devbox_protocol::Done, TerminalError);
 method!(pub TerminalClose = "terminal.close", mutation(always), CloseSession => devbox_protocol::Done, TerminalError);
 method!(pub TerminalSetProject = "terminal.set_project", mutation, SetSessionProject => devbox_protocol::Done, TerminalError);
+method!(pub TerminalCurrentDirectory = "terminal.current_directory", query, SessionDirectory => CurrentDirectory, TerminalError);
 method!(pub TerminalZellijList = "terminal.zellij_list", query, devbox_protocol::system::PingParams => ZellijSessions, TerminalError);
 method!(pub Profiles = "terminal.profiles", query, devbox_protocol::system::PingParams => TerminalProfiles, TerminalError);
 topic!(pub TerminalChangedTopic = "terminal.changed", TerminalChanged);
@@ -44,6 +45,7 @@ pub fn export<X: Exporter>(exporter: &mut X) {
     exporter.method::<TerminalRename>();
     exporter.method::<TerminalClose>();
     exporter.method::<TerminalSetProject>();
+    exporter.method::<TerminalCurrentDirectory>();
     exporter.method::<TerminalZellijList>();
     exporter.method::<Profiles>();
     exporter.topic::<TerminalChangedTopic>();

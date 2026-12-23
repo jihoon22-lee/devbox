@@ -87,11 +87,22 @@ impl Tmux {
             .map_err(|_| TmuxError::Timeout)??;
         if !out.status.success() {
             return Err(TmuxError::Failed {
-                operation: args.first().unwrap_or(&"command").to_string(),
+                operation: args
+                    .iter()
+                    .find(|arg| **arg != "-u")
+                    .unwrap_or(&"command")
+                    .to_string(),
                 stderr: String::from_utf8_lossy(&out.stderr).trim().into(),
             });
         }
         Ok(out.stdout)
+    }
+    /// As [`Self::run`], for output that carries names and paths. Without a UTF-8 locale tmux
+    /// prints `_` for Korean text and for the tabs between fields unless told `-u`.
+    async fn run_utf8(&self, args: &[&str]) -> Result<String, TmuxError> {
+        let mut full = vec!["-u"];
+        full.extend_from_slice(args);
+        self.run(&full).await
     }
     pub async fn run(&self, args: &[&str]) -> Result<String, TmuxError> {
         self.output(args)
@@ -337,7 +348,7 @@ impl Tmux {
         let _ = self.run(&["kill-server"]).await;
     }
     pub async fn list(&self) -> Result<Vec<TmuxSession>, TmuxError> {
-        let output = match self.run(&["list-sessions", "-F", "#{session_name}\t#{session_attached}\t#{pane_current_command}\t#{pane_current_path}"]).await { Ok(out) => out, Err(error) if error.missing() => return Ok(vec![]), Err(error) => return Err(error) };
+        let output = match self.run_utf8(&["list-sessions", "-F", "#{session_name}\t#{session_attached}\t#{pane_current_command}\t#{pane_current_path}"]).await { Ok(out) => out, Err(error) if error.missing() => return Ok(vec![]), Err(error) => return Err(error) };
         Ok(output
             .lines()
             .filter_map(|line| {
@@ -350,6 +361,26 @@ impl Tmux {
                 })
             })
             .collect())
+    }
+    /// The working directory of the foreground program in session `name`, or `None` without
+    /// that session. `display-message` succeeds for a missing one and prints empty fields.
+    pub(crate) async fn current_path(&self, name: &str) -> Result<Option<String>, TmuxError> {
+        let target = Self::target(name)?;
+        let format = "#{session_name}\t#{pane_current_path}";
+        let output = match self
+            .run_utf8(&["display-message", "-p", "-t", &target, format])
+            .await
+        {
+            Ok(output) => output,
+            Err(error) if error.missing() => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        // Only the newline tmux adds: a directory name may end in one itself.
+        let line = output.strip_suffix('\n').unwrap_or(&output);
+        Ok(line
+            .split_once('\t')
+            .filter(|(session, path)| *session == name && !path.is_empty())
+            .map(|(_, path)| path.to_owned()))
     }
     pub async fn capture_history(&self, name: &str, lines: u32) -> Result<Vec<u8>, TmuxError> {
         let target = Self::target(name)?;

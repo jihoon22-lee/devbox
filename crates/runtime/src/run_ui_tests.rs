@@ -114,6 +114,23 @@ async fn ui_get_returns_old_selection_with_current_revision_and_original_cwd() {
     );
     assert_eq!(detail.run.pid, Some(999));
     assert_eq!(detail.run.restarts, 2);
+    assert_eq!(detail.cwd.as_deref(), Some("/owned/original"));
+    // A Windows run records its source folder too, but did not start in it.
+    run.run.windows = Some(WindowsRun {
+        directory: r"C:\owned".into(),
+        notice: "fixture".into(),
+    });
+    f.runs.save_run(&run).await.expect("fixture result");
+    let windows = f
+        .runs
+        .get(RunId {
+            run_id: "run-1".into(),
+        })
+        .await
+        .expect("fixture result");
+    assert_eq!(windows.cwd, None);
+    let wire = serde_json::to_value(&windows).expect("run detail");
+    assert!(wire.get("cwd").is_none(), "{wire}");
     assert_eq!(
         f.runs
             .location_context("run-1")

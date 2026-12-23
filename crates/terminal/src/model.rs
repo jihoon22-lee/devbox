@@ -35,6 +35,10 @@ pub struct TerminalSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub origin: Option<SessionOrigin>,
+    /// Where a live shell is now, for display; `cwd` stays where it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub current_path: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -66,6 +70,15 @@ pub struct CreateSession {
 pub struct RenameSession {
     pub id: String,
     pub title: String,
+}
+#[derive(Debug, Deserialize, Serialize, TS)]
+pub struct SessionDirectory {
+    pub id: String,
+}
+#[derive(Debug, Deserialize, Serialize, TS)]
+pub struct CurrentDirectory {
+    /// Absolute, with symbolic links resolved.
+    pub path: String,
 }
 #[derive(Debug, Deserialize, Serialize, TS)]
 pub struct CloseSession {

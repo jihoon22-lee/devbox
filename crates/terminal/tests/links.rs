@@ -372,6 +372,7 @@ fn the_wire_omits_an_unknown_origin_and_lets_confirmed_be_left_out() {
         command: "bash".into(),
         created_ms: 1,
         origin: None,
+        current_path: None,
     };
     let wire = serde_json::to_value(&session).expect("session");
     assert!(wire.get("origin").is_none(), "{wire}");

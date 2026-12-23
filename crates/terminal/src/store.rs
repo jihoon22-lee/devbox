@@ -23,6 +23,7 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TerminalSession> {
         created_ms: row.get(6)?,
         origin: row.get(7)?,
         alive: false,
+        current_path: None,
     })
 }
 pub fn all(tx: &Transaction, project_id: Option<&str>) -> rusqlite::Result<Vec<TerminalSession>> {

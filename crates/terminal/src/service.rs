@@ -10,6 +10,8 @@ use devbox_protocol::{Done, Fail, Internal};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::Mutex;
+#[path = "directory.rs"]
+mod directory;
 #[path = "link.rs"]
 mod link;
 #[path = "listing.rs"]
@@ -302,6 +304,7 @@ impl TerminalService {
             kind,
             command,
             alive: true,
+            current_path: None,
             origin,
             created_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
