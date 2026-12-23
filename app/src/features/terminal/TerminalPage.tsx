@@ -43,7 +43,7 @@ export function TerminalPage() {
   const attachable = visible.every((id) => sessions.items.some((item) => item.id === id && item.alive));
   const lastFocused = focusState.byProject[project];
   const focused = lastFocused && visible.includes(lastFocused) ? lastFocused : visible[0];
-  useStartSource("page", focused ? { kind: "terminal", id: focused } : undefined);
+  useStartSource("page", attachable && focused ? { kind: "terminal", id: focused } : undefined);
   const create = useCreateSession();
   const pending = useRef(new Set<string>());
   const [, setCreationVersion] = useState(0);

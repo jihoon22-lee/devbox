@@ -154,3 +154,22 @@ test("the task's work folder is where a new shell starts, whichever tab is open"
   await userEvent.click(screen.getByRole("tab", { name: "지시" }));
   expect(activeSource()).toEqual({ kind: "folder", path: "/fixture/worktree" });
 });
+
+test("an archived task still offers the work folder that was kept", async () => {
+  const wire = new ProjectWire({ trustNotRequired: true });
+  render(
+    <RpcProvider client={wire.client}>
+      <TooltipProvider>
+        <AgentDataProvider>
+          <ProjectDataProvider>
+            <Detail />
+          </ProjectDataProvider>
+        </AgentDataProvider>
+      </TooltipProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.get")).toHaveLength(1));
+  await act(async () => wire.reply("agents.get", { ...task("w", "closed"), closedHow: "archived" }));
+  await screen.findByText("목록에서 정리한 작업입니다");
+  expect(activeSource()).toEqual({ kind: "folder", path: "/fixture/worktree" });
+});

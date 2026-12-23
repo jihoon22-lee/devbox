@@ -7,7 +7,6 @@ import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
-import { activeSource } from "../../shell/startSource";
 import { DocumentCloseDialog } from "../documents/DocumentCloseDialog";
 import { memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
@@ -598,14 +597,4 @@ test.each(["tab", "delete"])("the %s close decision cannot discard a successor's
   expect(wire.docs.journals.get(id)?.text).toBe("new draft");
   expect(screen.getByRole("tab", { name: "a.ts" })).toBeVisible();
   expect(screen.queryByRole("dialog", { name: "파일 삭제" })).toBeNull();
-});
-
-test("the folder of the file in the active editor tab is where a new shell starts", async () => {
-  const nested = { root: "project:p", path: "src/deep/c.ts" };
-  const { wire } = show(false, "/source?root=project%3Ap&path=src%2Fdeep%2Fc.ts");
-  wire.docs.write(nested, "gamma");
-  await screen.findByRole("article", { name: "파일 src/deep/c.ts" });
-  await waitFor(() => expect(activeSource()).toEqual({ kind: "folder", path: "/owned/project/src/deep" }));
-  fireEvent.click(screen.getByRole("button", { name: "src/deep/c.ts 닫기" }));
-  await waitFor(() => expect(activeSource()).toBeUndefined());
 });

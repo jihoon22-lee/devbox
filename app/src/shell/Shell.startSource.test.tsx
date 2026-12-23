@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire } from "../features/projects/test-wire";
 import { openTab, projectKey, useTerminalLayout } from "../features/terminal/store";
@@ -44,6 +45,10 @@ test("the bottom shell is the active pane while it was focused last; other panel
   expect(activeSource()).toEqual({ kind: "terminal", id: "main" });
   act(() => under.focus());
   expect(activeSource()).toEqual({ kind: "terminal", id: "under" });
+  // Plain page text takes the focus to the page, not past it to the unmarked <main>.
+  await userEvent.click(document.querySelector("[data-terminal-page]") as HTMLElement);
+  expect(activeSource()).toEqual({ kind: "terminal", id: "main" });
+  act(() => under.focus());
   act(() => screen.getByRole("button", { name: "알림 0개" }).focus());
   expect(activeSource()).toEqual({ kind: "terminal", id: "under" });
   fireEvent.click(screen.getByRole("button", { name: "하단 패널 접기" }));

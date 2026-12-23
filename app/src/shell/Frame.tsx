@@ -27,7 +27,8 @@ export function Frame({ project, onOpenPalette }: { project: ReactNode; onOpenPa
       <main className={s.main} tabIndex={-1}>
         <ConnectionBanner />
         <StartupProblems />
-        <div className={s.content} data-start-area="page">
+        {/* Focusable, so a click on plain page text stays on the page instead of reaching <main>. */}
+        <div className={s.content} data-start-area="page" tabIndex={-1}>
           <SectionBoundary
             resetKey={path}
             onNavigate={() => void navigate({ to: path === "/agents" ? "/settings" : "/agents" })}

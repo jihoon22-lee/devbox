@@ -86,7 +86,11 @@ export function ProjectRuns({
     target,
     list.data,
   );
-  const cwd = run && detail.data?.cwd;
+  const [shown, setShown] = useState<LogSource[]>([]);
+  // Only the chosen run's log alone has a single folder; the ID keeps the last run's report from counting.
+  const [only, ...others] = shown;
+  const single = !others.length && only?.kind === "run" && only.runId === runId;
+  const cwd = run && single && detail.data?.cwd;
   useStartSource("page", cwd ? { kind: "folder", path: cwd } : undefined);
   const [editor, setEditor] = useState<{ definition?: Definition; suggestion?: Suggestion }>();
   const [detect, setDetect] = useState(false);
@@ -226,6 +230,7 @@ export function ProjectRuns({
               key={runId ?? container?.id}
               sources={sources}
               projectId={projectId}
+              onSourcesChange={setShown}
               onPinSources={(sources) => usePinnedLogSources.getState().set(projectId, sources)}
               onOpenLocation={openLocation}
             />

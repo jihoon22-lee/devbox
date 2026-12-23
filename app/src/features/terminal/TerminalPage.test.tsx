@@ -475,7 +475,10 @@ test("a scope change during a pending or failed refetch removes no pane", async 
 test("the focused pane, else the first one, is where a new shell starts from", async () => {
   useTerminalLayout.getState().update("all", (layout) => splitActive(openTab(layout, "left"), "left", "right", "row"));
   const wire = mount();
+  // A restored pane that the list has not confirmed is not shown yet.
+  expect(activeSource()).toBeUndefined();
   await replyList(wire, [session("left"), session("right")]);
+  await screen.findByText("focus left");
   expect(activeSource()).toEqual({ kind: "terminal", id: "left" });
   act(() => useTerminalFocus.getState().focus("all", "right"));
   expect(activeSource()).toEqual({ kind: "terminal", id: "right" });
