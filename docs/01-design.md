@@ -1,13 +1,13 @@
 # Devbox v1 설계 (설계 원장)
 
-- 상태: v3 확정 · 교차 검증 반영 · 권장안 확정(2026-10-08, 00-roadmap §5) · 세 계획 통합·검수 반영(2026-10-08, [08 §8·§9](https://github.com/jihoon22-lee/devbox/blob/842fa82e403231e67fc4dfb7e0d64b2ecc2af1d2/docs/superpowers/plans/2026-10-08-devbox-v1/08-review-record.md)) · S0b–S7 머지, `v1.0.0-rc.1`·`v1.0.0-rc.2` prerelease 공개 · S8(1.0.0 공개) 진행 중 · 구현과 달라진 설명은 S7-11(2026-10-29)에서 정정 · 진행 상태의 원장은 [PROGRESS](PROGRESS.md)
-- 작성: 2026-10-07 · 기준 원격 `main@72ff50c7`(v0.9.0 공개본). 이 PC의 로컬 main은 그 위에 원격에 없는 커밋 2개(끝난 계획 정리·의존성 보안 업데이트)가 더 있다
+- 상태: v3 확정 · 교차 검증 반영 · 권장안 확정(2026-10-08, 00-roadmap §5) · 세 계획 통합·검수 반영(2026-10-08, [08 §8·§9](https://github.com/jihoon22-lee/devbox/blob/842fa82e403231e67fc4dfb7e0d64b2ecc2af1d2/docs/superpowers/plans/2026-10-08-devbox-v1/08-review-record.md)) · S0b–S7 머지, `v1.0.0-rc.1`·`v1.0.0-rc.2` prerelease 공개 · S8 완료 · 구현과 달라진 설명은 S7-11(2026-10-29)에서 정정 · 진행 상태의 원장은 [PROGRESS](PROGRESS.md)
+- 작성: 2026-10-07 · 기준 원격 `main@72ff50c7`(v0.9.0 공개본). 작성 당시 이 PC의 로컬 main에는 그 위에 원격에 없는 커밋 2개(끝난 계획 정리·의존성 보안 업데이트)가 더 있었다
 - 입력:
   - 본질 기준 전면 리뷰(2026-10-07). 결론은 이 문서 §0·§2·§3에 흡수했고, 원본 보고서(`~/projects/devbox-review-2026-10-07/`)는 2026-10-08에 지웠다.
   - 아래 §0의 사용자 결정
   - [교차 검증 기록](https://github.com/jihoon22-lee/devbox/blob/842fa82e403231e67fc4dfb7e0d64b2ecc2af1d2/docs/superpowers/plans/2026-10-08-devbox-v1/08-review-record.md)
   - 다른 세션의 v0.9.0 리뷰 교차 검증 두 건(CV·AR, 2026-10-07). 결론·결함·재현 입력값은 08 §8, 00-roadmap §4와 이 문서 §9.4(옛 00-roadmap §7)에 옮겼고, 원본 폴더는 통합 뒤 지웠다(08 §9)
-- 이 문서는 하위 프로젝트 S0a–S6 전체가 따르는 공통 설계다. 실행 순서와 작업은 [00-roadmap](https://github.com/jihoon22-lee/devbox/blob/842fa82e403231e67fc4dfb7e0d64b2ecc2af1d2/docs/superpowers/plans/2026-10-08-devbox-v1/00-roadmap.md)과 각 계획 문서가 정한다(끝난 계획은 [docs/history.md](../../../history.md)).
+- v1.1.0의 [변경 설계](superpowers/plans/2026-12-23-devbox-v1.1.0/02-architecture.md)와 [실행 순서](superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md)는 구현 전 계획이다. v1 재구축 당시의 작업은 [00-roadmap](https://github.com/jihoon22-lee/devbox/blob/842fa82e403231e67fc4dfb7e0d64b2ecc2af1d2/docs/superpowers/plans/2026-10-08-devbox-v1/00-roadmap.md)과 각 계획 문서에 있다(끝난 계획은 [docs/history.md](history.md)).
 - 외부 검토 번호는 출처를 앞에 붙인다: `RV-`(본질 리뷰), `CV-`, `AR-`, `AU-`(10-03 감사: `docs/superpowers/plans/2026-10-03-product-readiness/08-traceability.md`(v0.9.0 공개본 커밋 `72ff50c7`에 있음: `git show 72ff50c7:<경로>`)의 S·W·AS·AX·K·C 번호에 `AU-`를 붙임), 교차 검증 소견 `UX-`·`FS-`·`SE-`·`PD-`·`PL-`.
 
 ## 0. 결정 요약
@@ -31,7 +31,7 @@
 | D15 | 앱 identifier는 `io.github.jihoon22lee.devbox`, 노트 vault 기본 위치는 `~/notes`다. | Q3·Q4 확정 |
 | D16 | 계획은 subagent-driven-development로 실행한다(과제별 구현 + 검토 하위 에이전트). | 권장안 확정 |
 
-1.0.0 뒤의 D3·D5 적용(F·G 동결, Windows 실행은 실험 기능)과 1.0.0 공개 기준은 [ADR 0018](../../../adr/0018-v1-release-gate-and-scope.md)이 정한다(사용자 결정 2026-11-25).
+1.0.0 뒤의 D3·D5 적용(F·G 동결, Windows 실행은 실험 기능)과 1.0.0 공개 기준은 [ADR 0018](adr/0018-v1-release-gate-and-scope.md)이 정한다(사용자 결정 2026-11-25).
 
 ### 0.1 점진 개선 의견과의 관계
 
@@ -103,7 +103,7 @@
 | 에이전트 | 검토: 변경(파일별 '봤음', 줄 인용으로 지시) · 커밋 · 실행(테스트) 탭 → 병합(merge·squash·rebase) · PR(gh) · 폐기 · 이어서 지시 | 강화 | Source 검토 흐름 |
 | 에이전트 | 기준 반영(rebase)과 뒤처짐 표시. 충돌 시 충돌 화면 또는 에이전트에게 해결 지시 | 신규 | |
 | 에이전트 | 정리: 병합·폐기 뒤 tmux 세션·worktree·로컬 브랜치 정리(기본 켬, teardown 명령 실행), 연결 없는 worktree·병합된 브랜치 정리 목록 | 유지 | `CleanupPanel` |
-| 에이전트 | 도구 프로필(`[[agents.profiles]]`의 `id`·`label`·`command`·`hooks`·`waitingPatterns`, 예: 명령 `claude --permission-mode plan`, [설정 파일 안내](../../../config.md)), 지시문 템플릿(`.devbox/prompts/*.md` + 변수 치환), 작업별 포트(`DEVBOX_PORT`부터 10개) | 신규 | |
+| 에이전트 | 도구 프로필(`[[agents.profiles]]`의 `id`·`label`·`command`·`hooks`·`waitingPatterns`, 예: 명령 `claude --permission-mode plan`, [설정 파일 안내](config.md)), 지시문 템플릿(`.devbox/prompts/*.md` + 변수 치환), 작업별 포트(`DEVBOX_PORT`부터 10개) | 신규 | |
 | 에이전트 | Windows 알림: 입력 대기·턴 종료·실패. 작업 표시줄 오버레이 배지·창 깜빡임, 같은 작업 알림은 교체 | 신규 | |
 | 에이전트 | MCP 서버: 프로젝트·실행·로그·문제·노트 조회, 작업 실행·노트 추가(쓰기는 설정에서 켬) | 유지 | `apps/devbox-agent/src/mcp` |
 | 에이전트 | 넣지 않음: 달러 비용·한도 대시보드(llm-usage와 겹침), 동시 실행 상한·대기열(wsl-resource-guard와 겹침), transcript 전체 뷰어(스크롤백·재개로 충분) | — | FS-17 |
@@ -525,7 +525,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
 
 ## 7. 데이터와 설정
 
-설정 파일 네 개(`~/.config/devbox/config.toml`·`config.local.toml`, 프로젝트의 `.devbox/devbox.toml`, Windows 앱의 `settings.json`)의 위치·키·병합 규칙은 [설정 파일 안내](../../../config.md)를 따른다. 아래 표는 설정 파일이 아닌 데이터·상태 위치와 설정 파일 밖의 폴더다.
+설정 파일 네 개(`~/.config/devbox/config.toml`·`config.local.toml`, 프로젝트의 `.devbox/devbox.toml`, Windows 앱의 `settings.json`)의 위치·키·병합 규칙은 [설정 파일 안내](config.md)를 따른다. 아래 표는 설정 파일이 아닌 데이터·상태 위치와 설정 파일 밖의 폴더다.
 
 | 위치 | 내용 | 공유 |
 |---|---|---|
@@ -540,7 +540,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
 - 설정은 파일이 원장이다. 화면에서 바꾸면 해당 파일에 쓴다. DB에는 화면 상태처럼 파일로 둘 필요가 없는 것만 둔다.
 - 앱에서 작업을 만들면 "프로젝트 파일에 저장"(기본)과 "이 PC에만 저장" 중 고른다. 같은 ID가 둘 다에 있으면 프로젝트 파일이 우선하고, 화면에 출처를 표시한다.
 
-`.devbox/devbox.toml`의 키와 예시는 [설정 파일 안내](../../../config.md#devboxdevboxtoml)를 따른다.
+`.devbox/devbox.toml`의 키와 예시는 [설정 파일 안내](config.md#devboxdevboxtoml)를 따른다.
 
 Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.devbox-v1\`까지만 있다. 그 아래는 소유자 해시·프로젝트 id·`main` 또는 `worktree-<해시>`를 거쳐 `files` 폴더다(S6-1a.3, `crates/runtime/src/windows_copy.rs`).
 
@@ -889,7 +889,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 
 CV·AR이 확정한 v0.9.0 결함을 새 구조에서 어떻게 막는지 적는다([08 §8](https://github.com/jihoon22-lee/devbox/blob/842fa82e403231e67fc4dfb7e0d64b2ecc2af1d2/docs/superpowers/plans/2026-10-08-devbox-v1/08-review-record.md)). "구조로 제거"도 시험 하나는 둔다. 구조가 막는다는 주장을 시험으로 고정하기 위해서다. 입력값은 AR이 실행으로 재현한 값이다.
 
-- 이 표는 00-roadmap §7에 있던 것을 S8-2(2026-11-03)에 옮겼다. 시험 위치의 S·Task 번호는 [끝난 계획](../../../history.md)의 과제다.
+- 이 표는 00-roadmap §7에 있던 것을 S8-2(2026-11-03)에 옮겼다. 시험 위치의 S·Task 번호는 [끝난 계획](history.md)의 과제다.
 
 | 출처 | v0.9.0 결함 | 새 구조에서 | 설계 | 시험 위치와 입력 |
 |---|---|---|---|---|
@@ -960,7 +960,7 @@ CV·AR이 확정한 v0.9.0 결함을 새 구조에서 어떻게 막는지 적는
 - **flaky 테스트:** 발견한 PR에서 고치거나 지운다. 재시도 래퍼·격리 목록은 만들지 않는다.
 - **PR 규칙:**
   - 하위 프로젝트 하나가 브랜치 하나·PR 하나다. 그 안의 작업 묶음은 로컬 기록·인계 지점이며 묶음별 push는 하지 않는다(00-roadmap §3).
-  - PR 전 하위 프로젝트 브랜치 전체를 별도 검토하고 PROGRESS에 결과를 남긴다. 최종 SHA의 `Frontend (pnpm)`·`Rust (Cargo workspace)`·`Rust (Windows)` 필수 CI와 PR 리뷰 규칙(자동 리뷰 3회 상한, 꺼지면 독립 검토 1회)을 마친 뒤 squash 머지한다([CONVENTIONS §8](../../../../CONVENTIONS.md)).
+  - PR 전 하위 프로젝트 브랜치 전체를 별도 검토하고 PROGRESS에 결과를 남긴다. 최종 SHA의 `Frontend (pnpm)`·`Rust (Cargo workspace)`·`Rust (Windows)` 필수 CI와 PR 리뷰 규칙(자동 리뷰 3회 상한, 꺼지면 독립 검토 1회)을 마친 뒤 squash 머지한다([CONVENTIONS §8](../CONVENTIONS.md)).
   - 진행 상태의 유일한 원장은 PROGRESS.md다. PR과 각 계획 문서 머리의 "상태" 줄은 이에 맞춘다. 체크박스는 작업 보조일 뿐이다.
 - **에이전트 작업 규칙(새 AGENTS.md, S0b 첫 과제):**
   - 한 장 이내로 쓴다.

@@ -1,11 +1,18 @@
 # 끝난 계획과 이전 기록
 
-v1 재구축의 끝난 계획 문서와 줄이기 전 진행 원장 전문을 가리킨다. 현재 규칙은 [CONVENTIONS](../CONVENTIONS.md), 설계는 [01-design](superpowers/plans/2026-10-08-devbox-v1/01-design.md), 진행 상태는 [PROGRESS](superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md)다. 진행 중인 계획 문서는 없다. 다음 작업 후보는 PROGRESS §1과 [GitHub 이슈](https://github.com/jihoon22-lee/devbox/issues)에 있다(착수는 사용자 지시와 승인된 계획만).
+v1 재구축의 끝난 계획 문서와 줄이기 전 진행 원장 전문을 가리킨다. 현재 규칙은 [CONVENTIONS](../CONVENTIONS.md), 설계는 [01-design](01-design.md), 진행 상태는 [PROGRESS](PROGRESS.md)다. [v1.1.0 계획](superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md)에 다음 버전의 설계와 실행 순서를 적었다. 현재 착수 범위는 PROGRESS §1과 [GitHub 이슈](https://github.com/jihoon22-lee/devbox/issues)에 있다(착수는 사용자 지시와 승인된 계획만).
 
 - 아래 계획 문서 가운데 `00`·`02`–`09`는 S8-2(2026-11-03)가 트리에서 지웠다(사용자 결정 4). 내용은 S7 머지 커밋 `842fa82e`(#651)와 같다.
 - 계획 10(`10-s7-s8-release.md`)은 1.0.0 공개 뒤 S8-6(2026-11-25)이 트리에서 지웠다. 내용은 `v1.0.0` 태그가 가리키는 main `a09a9966`(#656)과 같다. 위 `842fa82e`가 아니다.
 - 원문은 고정 링크로 보거나 저장소에서 `git show <커밋>:<경로>`로 읽는다.
 - 기록의 PASS·FAIL·NOT_RUN은 그 기록이 적은 source SHA의 결과다. 지금 상태로 읽지 않는다.
+
+## v1.0.5 운영 확인과 원장 이동
+
+2026-12-23에 현재 설계와 진행 원장을 `docs/`로 옮겼다. 이전 폴더의 마지막 두 문서는 [기록 PR #751](https://github.com/jihoon22-lee/devbox/pull/751) 병합본 `96ade088`에서 볼 수 있다.
+
+- [v1 설계 원문](https://github.com/jihoon22-lee/devbox/blob/96ade0880b611f515b72c5291c966069a778ac53/docs/superpowers/plans/2026-10-08-devbox-v1/01-design.md)
+- [v1.0.5 공개·운영 배포와 검증 기록 전문](https://github.com/jihoon22-lee/devbox/blob/96ade0880b611f515b72c5291c966069a778ac53/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) · [개선 결과와 남은 한계](https://github.com/jihoon22-lee/devbox/blob/96ade0880b611f515b72c5291c966069a778ac53/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md#1-현재-위치)
 
 ## v1 계획 문서
 
@@ -31,7 +38,7 @@ v1 재구축의 끝난 계획 문서와 줄이기 전 진행 원장 전문을 �
 
 ## 줄이기 전 진행 원장
 
-S8-2가 [PROGRESS](superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md)를 200줄 이하로 줄였다(사용자 결정 4). 이전 전문은 아래에 있다.
+S8-2가 [PROGRESS](PROGRESS.md)를 200줄 이하로 줄였다(사용자 결정 4). 이전 전문은 아래에 있다.
 
 - S0–S7-13: S7 머지 `842fa82e`. [고정 링크](https://github.com/jihoon22-lee/devbox/blob/842fa82e403231e67fc4dfb7e0d64b2ecc2af1d2/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) · `git show 842fa82e:docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md`
 - S7-14–S7-16과 S8 착수(S8-0이 이 브랜치에 기록): S8-2a 첫 커밋 `71b42eb4`(전문을 담은 마지막 PROGRESS). [고정 링크](https://github.com/jihoon22-lee/devbox/blob/71b42eb44b663e193d32f49f5759d27771a05e25/docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md) · `git show 71b42eb4:docs/superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md`. S8 PR은 squash로 머지했으므로 이 커밋은 PR [#653](https://github.com/jihoon22-lee/devbox/pull/653)(squash `08dffcd3`)에만 남는다.
@@ -53,4 +60,4 @@ S8-2가 [PROGRESS](superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md)를 200줄
 
 ## 이 PC에만 있는 근거
 
-- 기록이 가리키는 `devbox-verification/…`(Git common-dir `.git/devbox-verification/`)과 그 압축 보관(`.git/devbox-archive/`), 과제 기록 `.superpowers/sdd/`는 작성자의 PC에만 있다. 저장소와 GitHub에는 없다. 위치와 보관 해시는 [PROGRESS §6](superpowers/plans/2026-10-08-devbox-v1/PROGRESS.md#6-근거-보관)에 있다.
+- 기록이 가리키는 `devbox-verification/…`(Git common-dir `.git/devbox-verification/`)과 그 압축 보관(`.git/devbox-archive/`), 과제 기록 `.superpowers/sdd/`는 작성자의 PC에만 있다. 저장소와 GitHub에는 없다. 위치와 보관 해시는 [PROGRESS §6](PROGRESS.md#6-근거-보관)에 있다.

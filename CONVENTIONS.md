@@ -1,9 +1,8 @@
 # devbox — 공통 개발 규약
 
 이 문서는 공통 규약의 원장이다. v1은 Windows 11의 단일 Tauri v2 앱과 WSL Rust 데몬이다.
-설계는 [01-design](docs/superpowers/plans/2026-10-08-devbox-v1/01-design.md),
-끝난 실행 계획은 [docs/history.md](docs/history.md)가 가리키고(진행 중인 계획 문서는 없다. 다음 작업 후보는 PROGRESS §1과 GitHub 이슈에 있고, 착수는 사용자 지시와 승인된 계획만 한다),
-진행 상태의 유일한 원장은 설계와 같은 폴더의 PROGRESS.md다. 계획 예제와 충돌하면 사용자 지시와 이 규약을 우선한다.
+공통 설계는 [01-design](docs/01-design.md), 진행 상태의 유일한 원장은 [PROGRESS](docs/PROGRESS.md)다.
+[v1.1.0 실행 계획](docs/superpowers/plans/2026-12-23-devbox-v1.1.0/00-roadmap.md)에 다음 작업을, [이전 기록](docs/history.md)에 끝난 계획을 둔다. 계획 예제와 충돌하면 사용자 지시와 이 규약을 우선한다.
 
 ## 1. 환경
 
