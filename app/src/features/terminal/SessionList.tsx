@@ -7,6 +7,7 @@ import type { Scope } from "../projects/store";
 import { useTerminalFocus } from "./focus";
 import { NewSessionMenu } from "./NewSessionMenu";
 import { openPopout } from "./popout";
+import { SessionProjectDialog } from "./SessionProjectDialog";
 import { SessionRow } from "./SessionRow";
 import s from "./TerminalPage.module.css";
 import type { Session } from "./useSessions";
@@ -51,6 +52,8 @@ export function SessionList({
   const [editing, setEditing] = useState<string>();
   const [title, setTitle] = useState("");
   const [ending, setEnding] = useState<Session>();
+  // Held here: the row goes away when its shell leaves the list, and the dialog must not.
+  const [linking, setLinking] = useState<Session>();
   const [error, setError] = useState<string>();
   const [query, setQuery] = useState("");
   const home = useRpcQuery("system.info", {}).data?.homeDir;
@@ -155,12 +158,14 @@ export function SessionList({
           onPopout={() => {
             void openPopout("terminal", session.id).catch(() => setError("새 창을 열지 못했습니다. 다시 시도하세요"));
           }}
+          onChangeProject={() => setLinking(session)}
           onMoveToSplit={onMoveToSplit && ((dir) => onMoveToSplit(session.id, dir))}
           onEnd={() => {
             if (confirmPolicy("terminal.close") === "always") setEnding(session);
           }}
         />
       ))}
+      {linking && <SessionProjectDialog session={linking} onClose={() => setLinking(undefined)} />}
       <ConfirmDialog
         open={!!ending}
         title={`터미널 끝내기 · ${ending?.title ?? ""}`}

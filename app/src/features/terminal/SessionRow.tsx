@@ -1,5 +1,5 @@
 import { MoreHorizontal } from "lucide-react";
-import { Button, IconButton, Menu, StatusDot } from "../../ui";
+import { Button, IconButton, Menu, type MenuItem, StatusDot } from "../../ui";
 import s from "./TerminalPage.module.css";
 import type { Session } from "./useSessions";
 
@@ -18,6 +18,7 @@ export interface SessionRowProps {
   onDraft: (title: string | undefined) => void;
   onSave: () => void;
   onPopout: () => void;
+  onChangeProject: () => void;
   onMoveToSplit?: (dir: "row" | "column") => void;
   onEnd: () => void;
 }
@@ -35,10 +36,18 @@ export function SessionRow({
   onDraft,
   onSave,
   onPopout,
+  onChangeProject,
   onMoveToSplit,
   onEnd,
 }: SessionRowProps) {
   const cannotMove = !session.alive || !focusedSession || focusedSession === session.id;
+  // Agent terminals follow their task, and a start configuration's shells keep its project.
+  const linkItems: MenuItem[] =
+    session.kind === "agent"
+      ? []
+      : session.origin === "launch"
+        ? [{ label: "시작 구성이 연 터미널(연결 고정)", disabled: true, onSelect: () => {} }]
+        : [{ label: "프로젝트 연결 바꾸기…", afterClose: true, onSelect: onChangeProject }];
   return (
     <div className={s.row} data-terminal-list-session={session.id}>
       {draft !== undefined ? (
@@ -87,6 +96,7 @@ export function SessionRow({
             disabled: renaming || closing,
             onSelect: () => onDraft(session.title),
           },
+          ...linkItems,
           { label: "새 창으로", disabled: !session.alive, onSelect: onPopout },
           ...(onMoveToSplit
             ? [
