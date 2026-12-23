@@ -39,11 +39,9 @@ pub(crate) fn list(root: &Root, private: &Private, query: FolderTreeQuery) -> Re
         {
             continue;
         }
-        let stat = match statat(&folder, name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(stat) => stat,
-            // Without the right to search the folder nothing in it can be told apart.
-            Err(Errno::ACCESS) => return Err(FoldersError::NoPermission.into()),
-            Err(_) => continue,
+        // Some entries of a Windows drive refuse this; the others are still listed.
+        let Ok(stat) = statat(&folder, name, AtFlags::SYMLINK_NOFOLLOW) else {
+            continue;
         };
         if private.is(stat.st_dev, stat.st_ino) {
             continue;

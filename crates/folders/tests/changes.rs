@@ -1,112 +1,11 @@
-//! Finding files and showing Git changes in a view. What Git may run is tested with the daemon.
+//! Finding files and showing Git changes in a view. What Git may run is tested with the daemon,
+//! what stays private in `private_changes.rs`.
+mod changes_support;
+
+use changes_support::*;
 use devbox_documents::EntryKind;
 use devbox_folders::*;
-use devbox_protocol::Fail;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-/// An owned temporary folder, its links resolved.
-struct Fixture {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
-}
-
-fn fixture_in(parent: &Path) -> Fixture {
-    let dir = tempfile::tempdir_in(parent).expect("fixture");
-    let root = dir.path().canonicalize().expect("fixture");
-    Fixture { _dir: dir, root }
-}
-
-fn fixture() -> Fixture {
-    fixture_in(&std::env::temp_dir())
-}
-
-fn write(root: &Path, relative: &str, bytes: &[u8]) {
-    let path = root.join(relative);
-    std::fs::create_dir_all(path.parent().expect("parent")).expect("fixture folder");
-    std::fs::write(path, bytes).expect("fixture file");
-}
-
-/// Setup Git that takes nothing from the user's settings or environment.
-fn git(dir: &Path, args: &[&str]) -> String {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(dir).args(args);
-    for (key, _) in std::env::vars_os() {
-        if key.as_encoded_bytes().starts_with(b"GIT_") {
-            command.env_remove(key);
-        }
-    }
-    command
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
-    let output = command.output().expect("start fixture Git");
-    assert!(output.status.success(), "fixture git {args:?}");
-    String::from_utf8(output.stdout).expect("Git output")
-}
-
-/// A repository with `files` committed.
-fn repository(root: &Path, files: &[&str]) {
-    git(root, &["init", "-q", "-b", "main"]);
-    for file in files {
-        write(root, file, b"one\n");
-    }
-    git(root, &["add", "-A"]);
-    git(root, &["commit", "-q", "--allow-empty", "-m", "first"]);
-}
-
-async fn open(s: &FoldersService, path: &Path) -> String {
-    s.open(path.to_path_buf()).await.expect("open").id
-}
-
-async fn find(s: &FoldersService, view: &str, query: &str) -> FolderHits {
-    let query = FolderFind {
-        view: view.into(),
-        query: query.into(),
-        limit: 200,
-    };
-    s.find(query).await.expect("find")
-}
-
-fn paths(hits: &FolderHits) -> Vec<&str> {
-    hits.items.iter().map(|hit| hit.path.as_str()).collect()
-}
-
-async fn changes(s: &FoldersService, view: &str) -> Result<FolderChanges> {
-    s.changes(FolderViewRef { view: view.into() }).await
-}
-
-async fn changed(s: &FoldersService, view: &str) -> Vec<(String, FolderChangeStatus)> {
-    let listed = changes(s, view).await.expect("changes");
-    listed
-        .items
-        .into_iter()
-        .map(|c| (c.path, c.status))
-        .collect()
-}
-
-fn file(view: &str, path: &str) -> FolderFileQuery {
-    FolderFileQuery {
-        view: view.into(),
-        path: path.into(),
-    }
-}
-
-async fn patch(s: &FoldersService, view: &str, path: &str) -> Result<FolderPatch> {
-    s.patch(file(view, path)).await
-}
-
-fn refusal<T>(result: Result<T>) -> FoldersError {
-    match result {
-        Err(Fail::Domain(error)) => error,
-        Err(Fail::Internal(message)) => panic!("internal: {message}"),
-        Ok(_) => panic!("was not refused"),
-    }
-}
 
 #[tokio::test]
 async fn finds_tracked_and_new_files_but_not_ignored_ones() {
@@ -221,6 +120,8 @@ async fn a_huge_folder_stops_at_twenty_thousand_files() {
         let other = fixture();
         find(&s, &open(&s, &other.root).await, "").await;
         assert!(find(&s, &view, "f1").await.truncated);
+        std::fs::File::create(at.root.join("later")).expect("fixture file");
+        assert!(paths(&find(&s, &view, "later").await).is_empty(), "kept");
     }
 }
 
@@ -241,6 +142,8 @@ async fn links_and_deleted_files_are_not_found() {
     let s = FoldersService::new(Vec::new());
     let view = open(&s, &at.root).await;
 
+    assert_eq!(paths(&find(&s, &view, "txt").await), ["kept.txt"]);
+
     // The next candidate fills the place of one that is left out.
     let query = FolderFind {
         view,
@@ -248,62 +151,6 @@ async fn links_and_deleted_files_are_not_found() {
         limit: 1,
     };
     assert_eq!(paths(&s.find(query).await.expect("find")), ["kept.txt"]);
-}
-
-#[tokio::test]
-async fn private_folders_are_not_shown_as_changes() {
-    let at = fixture();
-    let data = ".local/share/devbox";
-    repository(
-        &at.root,
-        &["mine.txt", ".local/share/devbox/state.db", ".local/other"],
-    );
-    write(&at.root, "mine.txt", b"changed\n");
-    write(&at.root, &format!("{data}/state.db"), b"secret\n");
-    write(&at.root, &format!("{data}/new.db"), b"secret\n");
-    let s = FoldersService::new(vec![at.root.join(data)]);
-    let view = open(&s, &at.root).await;
-
-    assert_eq!(
-        changed(&s, &view).await,
-        [("mine.txt".to_owned(), FolderChangeStatus::Modified)]
-    );
-    assert!(paths(&find(&s, &view, "db").await).is_empty());
-    for path in [
-        ".local/share/devbox/state.db",
-        ".local/share/devbox/new.db",
-        data,
-        ".local/share",
-        ".local",
-    ] {
-        assert_eq!(
-            refusal(patch(&s, &view, path).await),
-            FoldersError::EntryNotFound,
-            "{path}"
-        );
-    }
-    for path in ["", ".", "mine.txt/.."] {
-        assert_eq!(
-            refusal(patch(&s, &view, path).await),
-            FoldersError::InvalidInput,
-            "{path:?}"
-        );
-    }
-    let shown = patch(&s, &view, "mine.txt").await.expect("patch");
-    assert!(shown.patch.contains("+changed") && !shown.missing);
-
-    // Also once the private files are gone from disk.
-    std::fs::remove_dir_all(at.root.join(".local")).expect("remove");
-    assert_eq!(changed(&s, &view).await.len(), 2);
-    for path in [".local/share/devbox/state.db", ".local/share", ".local"] {
-        assert_eq!(
-            refusal(patch(&s, &view, path).await),
-            FoldersError::EntryNotFound,
-            "{path}"
-        );
-    }
-    let gone = patch(&s, &view, ".local/other").await.expect("patch");
-    assert!(gone.patch.contains("-one"));
 }
 
 #[tokio::test]
@@ -393,68 +240,64 @@ async fn what_may_not_be_read_says_so() {
     for relative in ["file", "folder", "private"] {
         mode(relative, 0o000);
     }
-    let answers = [
-        refusal(s.read(file(&view, "file")).await),
-        refusal(s.read(file(&view, "folder/below")).await),
-        refusal(s.tree(tree("folder")).await),
-    ];
-    let hidden = refusal(s.read(file(&view, "private/secret")).await);
+    let file_read = s.read(file(&view, "file")).await;
+    let below = s.read(file(&view, "folder/below")).await;
+    let listed = s.tree(tree("folder")).await;
+    let hidden = s.read(file(&view, "private/secret")).await;
     mode("folder", 0o400);
-    let unsearchable = refusal(s.tree(tree("folder")).await);
+    let unsearchable = s.tree(tree("folder")).await;
     mode("", 0o000);
-    let searched = refusal(
-        s.find(FolderFind {
+    let searched = s
+        .find(FolderFind {
             view: view.clone(),
             query: String::new(),
             limit: 1,
         })
-        .await,
-    );
+        .await;
+    // Restored before anything can panic, so that the fixture can be removed.
     for relative in ["", "file", "folder", "private"] {
         mode(relative, 0o755);
     }
-    assert!(
-        answers.iter().all(|a| *a == FoldersError::NoPermission),
-        "{answers:?}"
-    );
-    assert_eq!(unsearchable, FoldersError::NoPermission);
-    assert_eq!(searched, FoldersError::NoPermission);
-    assert_eq!(hidden, FoldersError::EntryNotFound);
+    assert_eq!(refusal(file_read), FoldersError::NoPermission);
+    assert_eq!(refusal(below), FoldersError::NoPermission);
+    assert_eq!(refusal(listed), FoldersError::NoPermission);
+    assert_eq!(refusal(unsearchable), FoldersError::NoPermission);
+    assert_eq!(refusal(searched), FoldersError::NoPermission);
+    assert_eq!(refusal(hidden), FoldersError::EntryNotFound);
 }
 
-/// WSL mounts the root a second time, with the same files under it and no link on the way.
+/// Names longer than one answer may carry: 5,000 of them, each some 3,500 bytes.
 #[tokio::test]
-async fn the_second_mount_of_the_root_hides_the_same_changes() {
-    // Not under `/tmp`, which is a file system of its own that the second mount does not have.
-    let at = fixture_in(Path::new(env!("CARGO_TARGET_TMPDIR")));
-    let again = Path::new("/mnt/wslg/distro").join(at.root.strip_prefix("/").expect("absolute"));
-    let identity = |p: &Path| std::fs::metadata(p).map(|m| (m.dev(), m.ino())).ok();
-    if identity(&again) != identity(&at.root) {
-        eprintln!("skipped: no second mount of the root at /mnt/wslg/distro");
-        return;
+async fn the_paths_of_one_list_of_changes_are_limited() {
+    let at = fixture();
+    repository(&at.root, &[]);
+    let deep = vec!["d".repeat(250); 14].join("/");
+    std::fs::create_dir_all(at.root.join(&deep)).expect("folders");
+    for i in 0..5_000 {
+        std::fs::File::create(at.root.join(format!("{deep}/f{i:04}"))).expect("fixture file");
     }
-    repository(&at.root, &["mine.txt", "holder/private/state.db"]);
-    write(&at.root, "mine.txt", b"changed\n");
-    write(&at.root, "holder/private/state.db", b"secret\n");
-    write(&at.root, "holder/private/new.db", b"secret\n");
-    let s = FoldersService::new(vec![at.root.join("holder/private")]);
-    let view = open(&s, &again).await;
+    let s = FoldersService::new(Vec::new());
+    let view = open(&s, &at.root).await;
 
-    assert_eq!(
-        changed(&s, &view).await,
-        [("mine.txt".to_owned(), FolderChangeStatus::Modified)]
-    );
-    assert!(paths(&find(&s, &view, "db").await).is_empty());
-    for path in [
-        "holder/private/state.db",
-        "holder/private/new.db",
-        "holder/private",
-        "holder",
-    ] {
-        assert_eq!(
-            refusal(patch(&s, &view, path).await),
-            FoldersError::EntryNotFound,
-            "{path}"
-        );
+    let listed = changes(&s, &view).await.expect("changes");
+    let bytes: usize = listed.items.iter().map(|c| c.path.len()).sum();
+    assert!(listed.truncated && !listed.items.is_empty());
+    assert!(bytes <= 1024 * 1024, "{bytes}");
+}
+
+/// 200 files, each below 110 folders of its own.
+#[tokio::test]
+async fn only_the_nearest_twenty_thousand_folders_are_searched() {
+    let at = fixture();
+    repository(&at.root, &[]);
+    for i in 0..200 {
+        let deep = vec!["d"; 109].join("/");
+        write(&at.root, &format!("top{i:03}/{deep}/f"), b"");
     }
+    let s = FoldersService::new(Vec::new());
+    let view = open(&s, &at.root).await;
+
+    let hits = find(&s, &view, "top199").await;
+    assert!(hits.truncated);
+    assert_eq!(paths(&hits)[0], "top199");
 }

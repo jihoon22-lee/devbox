@@ -12,6 +12,8 @@ const MAX_VIEWS: usize = 64;
 struct View {
     id: String,
     root: Root,
+    /// Held while the view's file list is made, so that one is made at a time.
+    listing: Arc<tokio::sync::Mutex<()>>,
 }
 
 pub struct FoldersService {
@@ -19,6 +21,8 @@ pub struct FoldersService {
     /// The least recently used first.
     views: Mutex<VecDeque<Arc<View>>>,
     pub(crate) listed: find::Cache,
+    #[cfg(test)]
+    pub(crate) lists_made: std::sync::atomic::AtomicUsize,
 }
 
 impl FoldersService {
@@ -27,6 +31,8 @@ impl FoldersService {
             private,
             views: Mutex::default(),
             listed: find::Cache::default(),
+            #[cfg(test)]
+            lists_made: Default::default(),
         })
     }
 
@@ -54,6 +60,7 @@ impl FoldersService {
             Arc::new(View {
                 id: uuid::Uuid::new_v4().simple().to_string(),
                 root,
+                listing: Arc::default(),
             })
         });
         let id = view.id.clone();
@@ -102,6 +109,12 @@ impl FoldersService {
             self.views().retain(|v| v.id != id);
         }
         result
+    }
+
+    pub(crate) fn listing_gate(&self, id: &str) -> Result<Arc<tokio::sync::Mutex<()>>> {
+        let views = self.views();
+        let view = views.iter().find(|v| v.id == id);
+        Ok(view.ok_or(FoldersError::NotFound)?.listing.clone())
     }
 
     fn views(&self) -> MutexGuard<'_, VecDeque<Arc<View>>> {

@@ -519,3 +519,22 @@ async fn a_task_of_a_registered_project_is_searched_in_its_own_folder() {
     let view = open(&c, json!({"task":task})).await;
     assert_eq!(found(&c, &view, "made").await, ["made-here.txt"]);
 }
+
+#[tokio::test]
+async fn a_very_long_list_of_changes_keeps_the_connection() {
+    let d = fixture();
+    let c = d.client().await;
+    let repo = PathBuf::from(d.git_repo("projects/long"));
+    // 5,000 names of some 3,500 bytes each: more than one frame can carry.
+    let deep = vec!["d".repeat(250); 14].join("/");
+    std::fs::create_dir_all(repo.join(&deep)).expect("owned folders");
+    for i in 0..5_000 {
+        std::fs::File::create(repo.join(format!("{deep}/f{i:04}"))).expect("owned file");
+    }
+    let session = shell_in(&c, &repo).await;
+    let view = open(&c, json!({"session":session})).await;
+
+    let listed = call(&c, "folders.changes", json!({"view":view["id"]})).await;
+    assert_eq!(listed["truncated"], true);
+    assert!(!names(&c, &view).await.is_empty());
+}

@@ -8,7 +8,10 @@ mod status;
 
 use crate::{GitError, run::PATCH_DIFF};
 use command::View;
-use std::{collections::BTreeSet, ffi::OsString, ops::ControlFlow, os::unix::ffi::OsStringExt};
+use std::{
+    collections::BTreeSet, convert::Infallible, ffi::OsString, ops::ControlFlow,
+    os::unix::ffi::OsStringExt,
+};
 
 const CONFIG_KEYS: &str =
     r"^(filter\..*|extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$";
@@ -69,6 +72,9 @@ pub enum UntrustedPatch {
 pub enum UntrustedError {
     #[error("Git is too old to read this repository without running its commands")]
     OldGit,
+    /// An index can be made to name anything, as `note/../../elsewhere`.
+    #[error("Git answers for a file outside the opened folder")]
+    Outside,
     #[error(transparent)]
     Git(#[from] GitError),
 }
@@ -145,6 +151,20 @@ impl UntrustedFolder {
     }
 
     pub async fn patch(&self, path: &str) -> Result<UntrustedPatch, UntrustedError> {
+        let all = |_| std::future::ready(Ok::<_, Infallible>(()));
+        match self.patch_checked(path, all).await? {
+            Ok(patch) => Ok(patch),
+            Err(never) => match never {},
+        }
+    }
+
+    /// `patch`, after `check` has seen every file the text is about: Git answers for all index
+    /// entries below `path`. The text is dropped when one of them is refused.
+    pub async fn patch_checked<E, F: Future<Output = Result<(), E>>>(
+        &self,
+        path: &str,
+        check: impl FnOnce(Vec<String>) -> F,
+    ) -> Result<Result<UntrustedPatch, E>, UntrustedError> {
         if !relative(path) {
             return Err(GitError::InvalidInput.into());
         }
@@ -157,6 +177,9 @@ impl UntrustedFolder {
             "--src-prefix=a/",
             "--dst-prefix=b/",
             "--relative",
+            // The names, ahead of the text and from the same reading of the index.
+            "--patch-with-raw",
+            "-z",
             &self.base,
             "--",
             path,
@@ -168,16 +191,20 @@ impl UntrustedFolder {
                 && message.contains("could not fetch")
                 && message.contains("from promisor")
             {
-                return Ok(UntrustedPatch::Missing);
+                return Ok(Ok(UntrustedPatch::Missing));
             }
             return Err(command::failed("diff", &err).into());
         }
-        let mut patch = String::from_utf8(out).map_err(|_| GitError::InvalidEncoding)?;
+        let (names, text) = split_raw(&out)?;
+        if let Err(refused) = check(names).await {
+            return Ok(Err(refused));
+        }
+        let mut patch = String::from_utf8(text.to_vec()).map_err(|_| GitError::InvalidEncoding)?;
         let truncated = patch.len() > PATCH_LIMIT;
         if truncated {
             patch.truncate(patch.floor_char_boundary(PATCH_LIMIT));
         }
-        Ok(UntrustedPatch::Text { patch, truncated })
+        Ok(Ok(UntrustedPatch::Text { patch, truncated }))
     }
 
     /// Tracked files and new files that are not ignored.
@@ -219,6 +246,25 @@ impl UntrustedFolder {
             truncated,
         })
     }
+}
+
+/// The names and the text of `diff --patch-with-raw -z`: `:<modes and objects>\0<name>\0` per
+/// file, one more `\0`, then the text. A name that is not below the folder refuses the whole.
+fn split_raw(mut out: &[u8]) -> Result<(Vec<String>, &[u8]), UntrustedError> {
+    let mut names = Vec::new();
+    while out.starts_with(b":") {
+        let mut parts = out.splitn(3, |byte| *byte == 0);
+        let (Some(_), Some(name), Some(rest)) = (parts.next(), parts.next(), parts.next()) else {
+            return Err(GitError::InvalidOutput.into());
+        };
+        let name = std::str::from_utf8(name).ok().filter(|name| relative(name));
+        names.push(name.ok_or(UntrustedError::Outside)?.to_owned());
+        out = rest;
+    }
+    if names.is_empty() && !out.is_empty() {
+        return Err(GitError::InvalidOutput.into());
+    }
+    Ok((names, out.strip_prefix(b"\0").unwrap_or(out)))
 }
 
 /// A name below the opened folder. A crafted index can name anything.

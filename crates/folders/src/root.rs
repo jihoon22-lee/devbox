@@ -110,28 +110,28 @@ pub(crate) struct Private {
     paths: Vec<PathBuf>,
     /// Those that are there now.
     identities: Vec<(u64, u64)>,
-    /// The folders that hold one, as far up as the root.
-    above: Vec<(u64, u64)>,
+    /// Each folder on the way to one that is there, as far up as the root, with the names from
+    /// it to that path. They know a path that is gone or is a link, through any way to a parent.
+    above: Vec<((u64, u64), PathBuf)>,
 }
 
 impl Private {
     pub fn resolve(written: &[PathBuf]) -> Self {
         let resolved = written.iter().filter_map(|p| std::fs::canonicalize(p).ok());
         let paths: Vec<PathBuf> = written.iter().cloned().chain(resolved).collect();
-        let above = paths.iter().flat_map(|p| p.ancestors().skip(1));
+        let above = paths.iter().flat_map(|path| {
+            path.ancestors().skip(1).filter_map(move |folder| {
+                Some((
+                    identity(folder)?,
+                    path.strip_prefix(folder).ok()?.to_path_buf(),
+                ))
+            })
+        });
         Self {
             identities: written.iter().filter_map(|p| identity(p)).collect(),
-            above: above.filter_map(identity).collect(),
+            above: above.collect(),
             paths,
         }
-    }
-
-    /// Whether the folder at `path` holds something private, for Git, which answers for all
-    /// that is below a folder it is given.
-    pub fn inside(&self, path: &Path) -> bool {
-        self.paths.iter().any(|private| private.starts_with(path))
-            || std::fs::symlink_metadata(path)
-                .is_ok_and(|m| m.is_dir() && self.above.contains(&(m.dev(), m.ino())))
     }
 
     /// Whether `path`, which has no symbolic link in it, is private or in a private folder.
@@ -150,6 +150,22 @@ impl Private {
     pub fn is(&self, dev: u64, ino: u64) -> bool {
         self.identities.contains(&(dev, ino))
     }
+
+    /// Whether what has this identity, or `rest` below it, is private or in a private folder.
+    fn covers(&self, at: (u64, u64), rest: &str) -> bool {
+        self.identities.contains(&at)
+            || self
+                .above
+                .iter()
+                .any(|(folder, below)| *folder == at && Path::new(rest).starts_with(below))
+    }
+
+    /// Whether `rest` below the folder with this identity has something private in it.
+    fn has_below(&self, at: (u64, u64), rest: &str) -> bool {
+        self.above
+            .iter()
+            .any(|(folder, below)| *folder == at && below.starts_with(rest))
+    }
 }
 
 fn identity(path: &Path) -> Option<(u64, u64)> {
@@ -167,9 +183,11 @@ pub(crate) fn check(root: &Root, private: &Private, relative: &str) -> Result<()
         return Ok(());
     }
     check_name(root, private, relative)?;
+    test(private, (root.dev, root.ino), relative, false)?;
     // Every step on the way down from the held folder.
     for step in steps(relative) {
-        check_step(private, &root.below(step, OFlags::PATH)?)?;
+        let found = identity_of(&root.below(step, OFlags::PATH)?)?;
+        test(private, found, after(relative, step), false)?;
     }
     Ok(())
 }
@@ -177,10 +195,25 @@ pub(crate) fn check(root: &Root, private: &Private, relative: &str) -> Result<()
 /// `check` for a name Git gave, which may be gone from disk or be a link: every step on its way
 /// that is still there is tested.
 pub(crate) fn check_listed(root: &Root, private: &Private, relative: &str) -> Result<()> {
+    listed(root, private, relative, false)
+}
+
+/// `check_listed` for the path Git is asked about. Git answers for all that is below a folder, so
+/// one that holds something private is refused too.
+pub(crate) fn check_patched(root: &Root, private: &Private, relative: &str) -> Result<()> {
+    listed(root, private, relative, true)
+}
+
+fn listed(root: &Root, private: &Private, relative: &str, whole: bool) -> Result<()> {
     check_name(root, private, relative)?;
+    let path = root.path.join(relative);
+    if whole && private.paths.iter().any(|dir| dir.starts_with(&path)) {
+        return Err(FoldersError::EntryNotFound.into());
+    }
+    test(private, (root.dev, root.ino), relative, whole)?;
     for step in steps(relative) {
         match root.below(step, OFlags::PATH | OFlags::NOFOLLOW) {
-            Ok(step) => check_step(private, &step)?,
+            Ok(found) => test(private, identity_of(&found)?, after(relative, step), whole)?,
             // Missing, below a file or a link, or in a folder that may not be searched.
             Err(Fail::Domain(_)) => break,
             Err(error) => return Err(error),
@@ -207,9 +240,18 @@ fn steps(relative: &str) -> impl Iterator<Item = &str> {
     ends.chain([relative.len()]).map(|end| &relative[..end])
 }
 
-fn check_step(private: &Private, step: &OwnedFd) -> Result<()> {
+/// The names of `relative` after `step`.
+fn after<'a>(relative: &'a str, step: &str) -> &'a str {
+    relative[step.len()..].trim_start_matches('/')
+}
+
+fn identity_of(step: &OwnedFd) -> Result<(u64, u64)> {
     let stat = fstat(step).map_err(|e| Fail::Internal(format!("stat a viewed path: {e}")))?;
-    if private.is(stat.st_dev, stat.st_ino) {
+    Ok((stat.st_dev, stat.st_ino))
+}
+
+fn test(private: &Private, at: (u64, u64), rest: &str, whole: bool) -> Result<()> {
+    if private.covers(at, rest) || (whole && private.has_below(at, rest)) {
         return Err(FoldersError::EntryNotFound.into());
     }
     Ok(())
@@ -236,5 +278,31 @@ mod tests {
             check(&held, &private, "private/below"),
             Err(Fail::Domain(FoldersError::EntryNotFound))
         ));
+    }
+
+    /// The same for Git's names and for the path of a patch, which CI has no second mount for.
+    #[test]
+    fn listed_and_patched_paths_are_known_by_identity() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let root = dir.path().canonicalize().expect("fixture");
+        std::fs::create_dir_all(root.join("holder/private")).expect("fixture folder");
+        std::fs::create_dir_all(root.join("holder/other")).expect("fixture folder");
+        let mut private =
+            Private::resolve(&[root.join("holder/private"), root.join("holder/gone")]);
+        private.paths.clear();
+        let held = Root::open(root).expect("fixture");
+        let refused =
+            |answer: Result<()>| matches!(answer, Err(Fail::Domain(FoldersError::EntryNotFound)));
+        for path in [
+            "holder/private",
+            "holder/private/below/gone",
+            "holder/gone/file",
+        ] {
+            assert!(refused(check_listed(&held, &private, path)), "{path}");
+        }
+        assert!(check_listed(&held, &private, "holder").is_ok());
+        assert!(refused(check_patched(&held, &private, "holder")));
+        assert!(check_listed(&held, &private, "holder/other").is_ok());
+        assert!(check_patched(&held, &private, "holder/other").is_ok());
     }
 }

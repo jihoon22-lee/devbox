@@ -101,6 +101,29 @@ async fn nothing_outside_the_folder_is_shown() {
     assert_eq!(lab.markers.fired(), Vec::<String>::new());
     assert_eq!(snapshot(&repo.join(".git")), before);
 
+    // A name below a listed one that leads out again: Git would answer for it with `note`.
+    let repo = lab.repo("below", &[("note", "one\n")], "");
+    std::fs::remove_file(repo.join("note")).expect("owned file");
+    write(&repo.join("note/aa/bb/outside/secret.txt"), "placeholder\n");
+    lab.git(&repo, &["add", "-A"]);
+    std::fs::remove_dir_all(repo.join("note/aa")).expect("owned folder");
+    let index = std::fs::read(repo.join(".git/index")).expect("index");
+    let (from, to) = (
+        b"note/aa/bb/outside/secret.txt",
+        b"note/../../outside/secret.txt",
+    );
+    let at = index
+        .windows(from.len())
+        .position(|w| w == from)
+        .expect("entry");
+    let mut crafted = index;
+    crafted[at..at + to.len()].copy_from_slice(to);
+    std::fs::write(repo.join(".git/index"), crafted).expect("crafted index");
+    let folder = open(&repo).await.expect("work tree");
+    let patch = folder.patch("note").await;
+    assert!(!format!("{patch:?}").contains(SECRET), "{patch:?}");
+    assert!(patch.is_err(), "{patch:?}");
+
     let victim = lab.repo("victim", &[("v.txt", "one\n")], "");
     append(&victim.join("v.txt"), format!("{SECRET}\n").as_bytes());
     let repo = lab.repo("elsewhere", &[("v.txt", "one\n")], "");
