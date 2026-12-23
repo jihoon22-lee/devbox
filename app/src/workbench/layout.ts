@@ -38,6 +38,9 @@ export function targetsIn(root: Pane): Target[] {
 const leafIn = (pane: Pane, key: string) => leaves(pane).find((leaf) => targetKey(leaf.target) === key);
 const tabWith = (layout: Layout, key: string) => layout.tabs.find((tab) => leafIn(tab.root, key));
 
+/** The IDs of the panes of a tree. */
+export const paneIds = (root: Pane) => leaves(root).map((leaf) => leaf.id);
+
 export function findPane(layout: Layout, key: string): { tab: Tab; id: number; target: Target } | undefined {
   for (const tab of layout.tabs) {
     const leaf = leafIn(tab.root, key);

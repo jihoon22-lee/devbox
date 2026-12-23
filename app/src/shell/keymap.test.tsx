@@ -1,7 +1,7 @@
 import { fireEvent, render } from "@testing-library/react";
 import { McpCatalog } from "../features/tools/api/mcp/McpCatalog";
 import type { McpState } from "../features/tools/api/mcp/session";
-import { allowedWhileFocused, type Binding, matches, useKeymap } from "./keymap";
+import { allowedWhileFocused, type Binding, matches, popupOpen, useKeymap } from "./keymap";
 
 const binding: Binding = {
   id: "palette",
@@ -108,4 +108,15 @@ test.each([
   ["alert dialog", <div key="alert" role="alertdialog" />],
 ])("app shortcuts stay with an open %s", (_, popup) => {
   expect(pressSection(popup)).not.toHaveBeenCalled();
+});
+
+test("a popup that is closing does not count as open", () => {
+  const add = (html: string) => document.body.insertAdjacentHTML("beforeend", html);
+  expect(popupOpen()).toBe(false);
+  add('<div data-test role="dialog" data-state="closed"><div role="listbox"></div></div>');
+  add('<div data-test role="listbox" data-inline></div>');
+  expect(popupOpen()).toBe(false);
+  add('<div data-test role="menu" data-state="open"></div>');
+  expect(popupOpen()).toBe(true);
+  for (const node of document.querySelectorAll("[data-test]")) node.remove();
 });

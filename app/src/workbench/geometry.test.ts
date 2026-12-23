@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { edgeAt, paneToward, rectsOf } from "./geometry";
+import { dragRatio, edgeAt, paneToward, rectsOf } from "./geometry";
 import type { Pane } from "./layout";
 
 const leaf = (id: number, name: string): Pane => ({ kind: "leaf", id, target: { kind: "terminal", id: name } });
@@ -53,4 +53,21 @@ describe("geometry", () => {
     expect(edgeAt({ x: 3, y: 1.1 }, box)).toBe("up");
     expect(edgeAt({ x: 3, y: 2.9 }, box)).toBe("down");
   });
+});
+
+test("at 640 by 400 two panes each have room, and a drag keeps 240 by 120", () => {
+  const leaf = (id: number) => ({ kind: "leaf", id, target: { kind: "run", id: `${id}` } }) as const;
+  for (const dir of ["row", "column"] as const) {
+    for (const { rect } of rectsOf({ kind: "split", dir, ratio: 0.5, a: leaf(1), b: leaf(2) }).panes) {
+      expect(rect.width * 640).toBeGreaterThanOrEqual(240);
+      expect(rect.height * 400).toBeGreaterThanOrEqual(120);
+      expect((rect.x + rect.width) * 640).toBeLessThanOrEqual(640);
+      expect((rect.y + rect.height) * 400).toBeLessThanOrEqual(400);
+    }
+  }
+  expect(dragRatio(10, 640, 240)).toBe(0.375);
+  expect(dragRatio(630, 640, 240)).toBe(0.625);
+  expect(dragRatio(320, 640, 240)).toBe(0.5);
+  // No room for both: only the ratio counts.
+  expect(dragRatio(100, 400, 240)).toBe(0.25);
 });

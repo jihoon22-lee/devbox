@@ -1,0 +1,64 @@
+import { useEffect, useId, useRef } from "react";
+import { popupOpen } from "../shell/keymap";
+import { usePageVisible } from "../shell/visibility";
+import { composing } from "./input";
+import { FirstScreen, KINDS, type PaneKinds } from "./kinds";
+import { useLabels } from "./labels";
+import { activePane, targetsIn } from "./layout";
+import { bodyDrawn, requestFocus } from "./open";
+import { departed } from "./PaneFrame";
+import { PaneTree } from "./PaneTree";
+import { useWorkbench } from "./store";
+import { TabStrip } from "./TabStrip";
+import { targetKey } from "./target";
+import s from "./workbench.module.css";
+
+/** `pageVisible` follows the host window only while someone listens. */
+function WatchWindow() {
+  usePageVisible();
+  return null;
+}
+
+const nowhere = () => !document.activeElement || document.activeElement === document.body;
+
+/** The body of the main window: a row of tabs, and the panes of the active one. */
+export function Area({ kinds = KINDS }: { kinds?: PaneKinds }) {
+  const layout = useWorkbench((state) => state.layout);
+  const labels = useLabels(layout.tabs.flatMap((tab) => targetsIn(tab.root)));
+  const tab = layout.tabs.find((tab) => tab.id === layout.active);
+  const id = useId();
+  const ids = { tab: (tabId: string) => `${id}tab-${tabId}`, panel: `${id}panel` };
+  const panel = useRef<HTMLDivElement>(null);
+
+  useEffect(bodyDrawn, []);
+  // At the start nothing has the focus yet: the active pane takes it.
+  useEffect(() => {
+    const active = activePane(useWorkbench.getState().layout);
+    if (active && nowhere() && !popupOpen()) requestFocus(targetKey(active));
+  }, []);
+  // A pane that went by itself hands the focus to the next frame only, never into its screen:
+  // what the user types next must not land in another shell.
+  useEffect(() => {
+    if (!departed.focused) return;
+    departed.focused = false;
+    if (layout.active && nowhere() && !popupOpen() && !composing())
+      panel.current?.querySelector<HTMLElement>(":scope > [data-active]")?.focus({ preventScroll: true });
+  }, [layout]);
+
+  return (
+    <div className={s.area} data-workbench="">
+      <WatchWindow />
+      <TabStrip tabs={layout.tabs} active={layout.active} kinds={kinds} labels={labels} ids={ids} />
+      {/* One parent for every tab: a pane merged into the shown tab stays the same element. */}
+      <div
+        ref={panel}
+        className={s.panel}
+        role={tab ? "tabpanel" : undefined}
+        id={ids.panel}
+        aria-labelledby={tab && ids.tab(tab.id)}
+      >
+        {tab ? <PaneTree tab={tab} kinds={kinds} labels={labels} /> : <FirstScreen />}
+      </div>
+    </div>
+  );
+}

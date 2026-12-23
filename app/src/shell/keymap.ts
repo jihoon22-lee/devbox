@@ -48,3 +48,8 @@ export function useKeymap(bindings: Binding[]): void {
     return () => window.removeEventListener("keydown", onKey, { capture: true });
   }, [bindings]);
 }
+
+/** Whether a dialog or a menu is open. One that is closing stays in the document for a moment. */
+export function popupOpen(): boolean {
+  return [...document.querySelectorAll(OPEN_POPUP)].some((popup) => !popup.closest('[data-state="closed"]'));
+}

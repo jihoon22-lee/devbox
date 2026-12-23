@@ -71,3 +71,19 @@ test("real frame activity navigation survives a throwing section", async () => {
   await screen.findByText("터미널 본문");
   expect(screen.getByRole("navigation", { name: "섹션" })).toBeVisible();
 });
+
+test("inside a pane the failure offers to close instead of another section", () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const close = vi.fn();
+  function Child(): never {
+    throw Error("broken");
+  }
+  render(
+    <SectionBoundary resetKey="one" onClose={close}>
+      <Child />
+    </SectionBoundary>,
+  );
+  expect(screen.queryByRole("button", { name: "다른 섹션으로" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+  expect(close).toHaveBeenCalledOnce();
+});
