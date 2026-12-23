@@ -5,12 +5,14 @@ import { ProjectWire, projects } from "../features/projects/test-wire";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
 import { useToasts } from "../ui/Toast";
+import { rowOpener } from "../workbench/menus";
 import { openTarget } from "../workbench/open";
-import { resetWorkbench } from "../workbench/store";
+import { resetWorkbench, useWorkbench } from "../workbench/store";
 import { mounts } from "../workbench/test-kinds";
 import { moveSections } from "../workbench/test-moved";
 import { useCommands } from "./commands";
 import { useLayout } from "./layout";
+import { PAGES } from "./pages";
 import { Shell } from "./Shell";
 
 beforeEach(() => {
@@ -240,5 +242,24 @@ describe("with the runs and agents sections moved", () => {
     resize(1200);
     open("r3");
     expect(list()).toBeInTheDocument();
+  });
+
+  test("on a narrow window a double click on a row keeps the tab: the first press does not fold the list", async () => {
+    PAGES["/runs"] = {
+      ...PAGES["/runs"]!,
+      component: () => (
+        <button type="button" {...rowOpener({ kind: "run", id: "r1" })}>
+          행
+        </button>
+      ),
+    };
+    await agents(1000);
+    await userEvent.click(screen.getByRole("button", { name: "실행" }));
+    const row = await screen.findByRole("button", { name: "행" });
+    await userEvent.click(row);
+    expect(list()).toBeInTheDocument();
+    await userEvent.dblClick(row);
+    expect(useWorkbench.getState().layout.tabs).toEqual([expect.not.objectContaining({ preview: true })]);
+    expect(list()).toBeNull();
   });
 });

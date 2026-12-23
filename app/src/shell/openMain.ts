@@ -11,7 +11,8 @@ import {
   useTransformHandoff,
 } from "../features/tools/transforms/handoff";
 import { useToasts } from "../ui/Toast";
-import { applyLink, readLink } from "../workbench/links";
+import { AGENT_ID, applyLink, readLink } from "../workbench/links";
+import { interrupted } from "../workbench/open";
 import { useCommands } from "./commands";
 import { OPEN_POPUP } from "./keymap";
 import { SECTIONS } from "./sections";
@@ -98,7 +99,7 @@ function navigation(value: unknown, showAgent: (id?: string) => void) {
     };
   }
   if (!value || typeof value !== "object") return;
-  if ("agent" in value && typeof value.agent === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value.agent)) {
+  if ("agent" in value && typeof value.agent === "string" && AGENT_ID.test(value.agent)) {
     const id = value.agent;
     const link = readLink("/agents", { id });
     return {
@@ -107,8 +108,8 @@ function navigation(value: unknown, showAgent: (id?: string) => void) {
       run: link ? () => void applyLink(link, { outside: true }) : () => showAgent(id),
       // The user's own answer: the dialog that asked is still closing and must not count as in front.
       approved: link && (() => void applyLink(link)),
-      // Only adds a tab while a dialog or menu is open, so it need not wait for that.
-      behindPopups: !!link,
+      // Only adds a tab while something is in front, so it need not wait for that or ask.
+      addsBehind: !!link,
     };
   }
   if ("newTerminal" in value) {
@@ -174,8 +175,9 @@ export function receiveMainNavigation(
     if (disposed || pending || useDocuments.getState().windowClosing) return;
     const action = navigation(value, showAgent);
     if (!action) return;
-    const covered = !!document.querySelector(OPEN_POPUP);
-    if (covered && !action.behindPopups) return;
+    // A composition counts too for a link: the question below would take the focus from it.
+    const covered = action.addsBehind ? interrupted() : !!document.querySelector(OPEN_POPUP);
+    if (covered && !action.addsBehind) return;
     if (covered || action.kind === "overlay" || !mayReplaceInput()) {
       action.run();
       return;

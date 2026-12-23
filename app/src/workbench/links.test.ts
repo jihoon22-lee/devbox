@@ -94,13 +94,34 @@ test("opening a target folds only a list that showList unfolded on a narrow wind
   useLayout.setState({ listCollapsed: false, listAutoCollapsed: true, listShown: false });
   useLayout.getState().showList();
   openTarget(run("quiet"), { show: "behind" });
+  openTarget(run("pressed"), { place: "preview", show: "visible" });
   openFromOutside(run("told"));
   expect(useLayout.getState().listAutoCollapsed).toBe(false);
   openTarget(run("r1"));
   expect(useLayout.getState()).toMatchObject({ listAutoCollapsed: true, listShown: false });
+  // Nothing to fold: nothing is written.
+  const written = vi.spyOn(Storage.prototype, "setItem");
+  useLayout.getState().settleList();
+  expect(written).not.toHaveBeenCalled();
   // [목록 펼치기]: the user's own opening is left alone.
   useLayout.getState().toggleList();
   openTarget(run("r2"));
   expect(useLayout.getState()).toMatchObject({ listCollapsed: false, listAutoCollapsed: false });
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
+});
+
+test("the list the user folded stays folded: a link with a target never unfolds it", () => {
+  useLayout.setState({ listCollapsed: true, listAutoCollapsed: false, listShown: false });
+  expect(applyLink({ section: "/agents", target: run("r1") }, { outside: true })).toBe(true);
+  expect(applyLink({ section: "/agents", target: run("r2") })).toBe(true);
+  expect(useLayout.getState().listCollapsed).toBe(true);
+});
+
+test("folding again brings back the choice that showList set aside", () => {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1000 });
+  useLayout.setState({ listCollapsed: true, listAutoCollapsed: true, listShown: false });
+  useLayout.getState().showList();
+  openTarget(run("r1"));
+  expect(useLayout.getState()).toMatchObject({ listCollapsed: true, listAutoCollapsed: true });
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
 });

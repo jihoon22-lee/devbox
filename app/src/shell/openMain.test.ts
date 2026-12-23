@@ -1,4 +1,4 @@
-import { fireEvent } from "@testing-library/react";
+import { act, fireEvent } from "@testing-library/react";
 import { useDocuments } from "../features/documents/store";
 import { handleNewTerminals } from "../features/terminal/newTerminal";
 import { registerTransformsNavigation, useTransformHandoff } from "../features/tools/transforms/handoff";
@@ -267,15 +267,21 @@ test("an agent a popout asks for goes through the link of a moved section and st
   moved.add("/agents");
   const stopInput = watchInput(window);
   const showAgent = vi.fn();
-  const stop = receiveMainNavigation(showAgent, vi.fn());
+  const prompt = vi.fn();
+  const stop = receiveMainNavigation(showAgent, prompt);
   const request = () =>
     window.dispatchEvent(new CustomEvent("devbox://open-main", { detail: { agent: "a1" }, cancelable: true }));
-  const field = document.body.appendChild(document.createElement("textarea"));
+  // A field of the page: what is composed there has fired `input`, which the question before a move reads.
+  const field = document.body
+    .appendChild(document.createElement("main"))
+    .appendChild(document.createElement("textarea"));
   try {
     openTarget({ kind: "run", id: "seen" });
     field.focus();
     fireEvent.compositionStart(field);
+    fireEvent.input(field, { target: { value: "ㅎ" } });
     request();
+    expect(prompt).not.toHaveBeenCalled();
     const { layout } = useWorkbench.getState();
     expect(layout.tabs).toHaveLength(2);
     expect(activePane(layout)).toEqual({ kind: "run", id: "seen" });
@@ -287,11 +293,14 @@ test("an agent a popout asks for goes through the link of a moved section and st
     expect(useWorkbench.getState().layout.tabs).toHaveLength(2);
     expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "run", id: "seen" });
     dialog.remove();
+    // An edited field and nothing in front: the question comes first, as before.
     request();
+    expect(prompt).toHaveBeenCalledOnce();
+    act(() => prompt.mock.calls[0]![0].answer(true));
     expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "a1" });
     expect(showAgent).not.toHaveBeenCalled();
   } finally {
-    field.remove();
+    field.parentElement!.remove();
     stop();
     stopInput();
     moved.delete("/agents");

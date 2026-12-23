@@ -90,8 +90,8 @@ export function NotificationCenter() {
                   if (!target) return;
                   const link = readLink(target.to, target.search ?? {});
                   if (link) {
-                    opened.current = true;
-                    applyLink(link);
+                    // Refused by a limit, or no pane at all: the bell takes the focus back as usual.
+                    opened.current = applyLink(link) && !!link.target;
                   } else
                     void navigate({
                       to: target.to,

@@ -5,6 +5,8 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
 import { TooltipProvider } from "../../ui";
 import { Area } from "../../workbench/Area";
+import { LIMITS } from "../../workbench/layout";
+import { openTarget } from "../../workbench/open";
 import { resetWorkbench } from "../../workbench/store";
 import { moveSections } from "../../workbench/test-moved";
 import { AgentDataProvider } from "../agents/AgentData";
@@ -163,6 +165,41 @@ test("a notice of a moved section opens its pane, which keeps the focus after th
   await act(() => new Promise((done) => setTimeout(done)));
   expect(document.querySelector('[data-pane-target="run:r1"]')).toHaveFocus();
   expect(router.state.location.search).not.toHaveProperty("runId");
+  cleanup();
+  restore();
+  resetWorkbench();
+});
+
+test("a notice a limit refuses hands the focus back to the bell", async () => {
+  resetWorkbench();
+  const restore = moveSections("/runs");
+  for (let index = 0; index < LIMITS.tabs; index += 1) openTarget({ kind: "run", id: `t${index}` });
+  useNotifications.getState().push({
+    key: "run",
+    kind: "run",
+    title: "예약 실행 실패",
+    body: "",
+    target: { to: "/runs", search: { projectId: "p", runId: "r1" } },
+  });
+  const router = buildRouter(
+    {
+      frame: () => (
+        <TooltipProvider>
+          <NotificationCenter />
+          <Area />
+        </TooltipProvider>
+      ),
+      pages: {},
+      settings: () => null,
+      popouts: [],
+    },
+    createMemoryHistory({ initialEntries: ["/runs"] }),
+  );
+  render(<RouterProvider router={router} />);
+  const bell = await screen.findByRole("button", { name: "알림 1개" });
+  await userEvent.click(bell);
+  await userEvent.click(await screen.findByRole("button", { name: /예약 실행 실패/ }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "알림 0개" })).toHaveFocus());
   cleanup();
   restore();
   resetWorkbench();

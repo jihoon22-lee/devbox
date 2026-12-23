@@ -11,6 +11,8 @@ interface Layout {
   listAutoCollapsed: boolean;
   /** `showList` opened the list on a narrow frame. Never saved. */
   listShown: boolean;
+  /** The saved choice `showList` set aside; it counts while `listShown`. */
+  listCollapsedBefore: boolean;
   bottomOpen: boolean;
   bottomAutoCollapsed: boolean;
   /** A restored panel can attach but must never create a new shell on mount. */
@@ -37,13 +39,15 @@ export function isListCollapsed(layout: { listCollapsed: boolean; listAutoCollap
 const panelState = ({
   listWidth,
   listCollapsed,
+  listShown,
+  listCollapsedBefore,
   bottomOpen,
   bottomAutoCollapsed,
   bottomHeight,
   bottomTab,
 }: Layout) => ({
   listWidth,
-  listCollapsed,
+  listCollapsed: listShown ? listCollapsedBefore : listCollapsed,
   bottomOpen: bottomOpen || bottomAutoCollapsed,
   bottomHeight,
   bottomTab,
@@ -102,11 +106,12 @@ const storage = createJSONStorage<ReturnType<typeof panelState>>(() => ({
 }));
 export const useLayout = create<Layout>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       listWidth: 260,
       listCollapsed: false,
       listAutoCollapsed: false,
       listShown: false,
+      listCollapsedBefore: false,
       bottomOpen: false,
       bottomAutoCollapsed: false,
       restoreBottom: false,
@@ -118,13 +123,22 @@ export const useLayout = create<Layout>()(
           listShown: false,
           ...(isListCollapsed(s) ? { listCollapsed: false, listAutoCollapsed: false } : { listCollapsed: true }),
         })),
-      showList: () =>
-        set((s) => {
-          if (!isListCollapsed(s)) return s;
-          const narrow = autoCollapse(frameWidth ?? window.innerWidth, 0).list;
-          return { listCollapsed: false, listAutoCollapsed: false, listShown: narrow };
-        }),
-      settleList: () => set((s) => (s.listShown ? { listShown: false, listAutoCollapsed: true } : s)),
+      // Both look first: a `set` writes to storage even when nothing changes.
+      showList: () => {
+        const s = get();
+        if (!isListCollapsed(s)) return;
+        const narrow = autoCollapse(frameWidth ?? window.innerWidth, 0).list;
+        set({
+          listCollapsed: false,
+          listAutoCollapsed: false,
+          listShown: narrow,
+          listCollapsedBefore: s.listCollapsed,
+        });
+      },
+      settleList: () => {
+        const { listShown, listCollapsedBefore } = get();
+        if (listShown) set({ listShown: false, listAutoCollapsed: true, listCollapsed: listCollapsedBefore });
+      },
       toggleBottom: () => set((s) => ({ bottomOpen: !s.bottomOpen, restoreBottom: false, bottomAutoCollapsed: false })),
       setBottomTab: (tab) => set({ bottomTab: tab, restoreBottom: false }),
       setListWidth: (px) => {
@@ -153,7 +167,8 @@ export function bindProjectPanels() {
     }
     switching = true;
     try {
-      useLayout.setState(panel);
+      // The other project's list is not the one `showList` opened.
+      useLayout.setState({ ...panel, listShown: false });
     } finally {
       switching = false;
     }

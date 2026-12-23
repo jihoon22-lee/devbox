@@ -62,7 +62,7 @@ function intent(value: unknown): value is NavigationIntent {
  * Register before reading pending state; ack only a completed navigation while still mounted. `navigate`
  * answers `false` when the target only got a tab: its notice then stays unread.
  */
-export function subscribeNativeNavigation(navigate: (target: NativeNavigation) => unknown) {
+export function subscribeNativeNavigation(navigate: (target: NativeNavigation) => boolean | void | Promise<void>) {
   if (!mainHost()) return () => {};
   let cancelled = false;
   let release: (() => void) | undefined;

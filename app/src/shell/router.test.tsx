@@ -181,20 +181,12 @@ describe("the installed router and history", () => {
     view.unmount();
     window.history.replaceState({}, "", "/");
   });
-
-  test("a memory history adds an entry for every push", async () => {
-    const history = createMemoryHistory({ initialEntries: ["/notes"] });
-    history.push("/runs");
-    history.push("/agents");
-    await Promise.resolve();
-    expect(history.length).toBe(3);
-  });
 });
 
 test("an address that names a target opens it once for each navigation and keeps only gateway and renderer", async () => {
   const restore = moveSections("/runs");
   const opened = vi.spyOn(workbench, "openTarget");
-  window.history.replaceState({}, "", "/runs?runId=r1&gateway=g");
+  window.history.replaceState({}, "", "/runs?runId=r1&gateway=g&renderer=dom&extra=1");
   const router = buildRouter(
     () => <Outlet />,
     () => null,
@@ -207,11 +199,11 @@ test("an address that names a target opens it once for each navigation and keeps
     </StrictMode>,
   );
   const address = () => `${window.location.pathname}${window.location.search}`;
-  await waitFor(() => expect(address()).toBe("/runs?gateway=g"));
+  await waitFor(() => expect(address()).toBe("/runs?gateway=g&renderer=dom"));
   expect(opened.mock.calls).toEqual([[{ kind: "run", id: "r1" }]]);
   expect(window.history.length).toBe(length);
   await act(() => router.navigate({ to: "/runs", search: { runId: "r1" } }));
-  await waitFor(() => expect(address()).toBe("/runs?gateway=g"));
+  await waitFor(() => expect(address()).toBe("/runs?gateway=g&renderer=dom"));
   expect(opened).toHaveBeenCalledTimes(2);
   view.unmount();
   restore();

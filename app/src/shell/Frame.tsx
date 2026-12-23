@@ -1,6 +1,7 @@
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useRef } from "react";
 import { Area } from "../workbench/Area";
+import { sectionOf } from "../workbench/history";
 import { MOVED } from "../workbench/moved";
 import { ActivityBar } from "./ActivityBar";
 import { BottomPanel } from "./BottomPanel";
@@ -41,7 +42,7 @@ export function Frame({ project, onOpenPalette }: { project: ReactNode; onOpenPa
         {/* Focusable, so a click on plain page text stays on the page instead of reaching <main>. */}
         <div className={s.content} data-start-area="page" tabIndex={-1}>
           {/* The body keeps its place while moved sections change, so no pane mounts again. */}
-          {MOVED.has(`/${path.split("/")[1]}`) ? (
+          {MOVED.has(sectionOf(path)) ? (
             <SectionLayout list={page}>
               <Area />
             </SectionLayout>

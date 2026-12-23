@@ -4,7 +4,7 @@ import { buildRouter } from "../shell/router";
 import { TooltipProvider } from "../ui";
 import { Area } from "./Area";
 import { goSection } from "./history";
-import { activateTab, activePane, focusPane, targetsIn } from "./layout";
+import { activateTab, activePane, focusPane, openPane, targetsIn } from "./layout";
 import { moveTo, splitPane } from "./menus";
 import { MOVED } from "./moved";
 import { closeTargets, openTarget } from "./open";
@@ -25,12 +25,9 @@ const go = async (step: -1 | 1, expected: () => void) => {
 };
 
 let view: ReturnType<typeof render>;
-beforeEach(async () => {
-  resetWorkbench();
-  localStorage.clear();
-  moved.add("/runs").add("/agents");
+/** A main window that starts on the runs section, with the layout as it is. */
+async function start() {
   window.history.replaceState({}, "", "/runs");
-  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   const router = buildRouter(
     {
       frame: () => (
@@ -47,6 +44,13 @@ beforeEach(async () => {
   view = render(<RouterProvider router={router} />);
   await waitFor(() => expect(router.state.location.pathname).toBe("/runs"));
   await screen.findByRole("tablist");
+}
+beforeEach(async () => {
+  resetWorkbench();
+  localStorage.clear();
+  moved.add("/runs").add("/agents");
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  await start();
 });
 afterEach(() => {
   view.unmount();
@@ -145,4 +149,16 @@ test("a split from a menu adds one entry, and back returns to where the user was
   await user(() => splitPane("run:a", "down", fakeKinds));
   expect(length()).toBe(before + 1);
   await go(-1, () => expect(shown()).toEqual(run("b")));
+});
+
+test("back reaches the tab the window started with, also after a move that names no pane", async () => {
+  view.unmount();
+  resetWorkbench();
+  for (const id of ["b", "a"])
+    changeLayout((now) => openPane(now, run(id), { place: "tab", show: true }) as typeof now);
+  await start();
+  const other = () => layout().tabs.find((tab) => tab.id !== layout().active)!.id;
+  await user(() => changeLayout((now) => activateTab(now, other())));
+  expect(shown()).toEqual(run("b"));
+  await go(-1, () => expect(shown()).toEqual(run("a")));
 });

@@ -1,5 +1,5 @@
 import { type Scope, useCurrentProject } from "../features/projects/store";
-import { currentSection, goSection } from "./history";
+import { currentSection, goSection, showSection } from "./history";
 import { MOVED } from "./moved";
 import { interrupted, openFromOutside, openTarget } from "./open";
 import { parseTarget, type Target } from "./target";
@@ -14,7 +14,7 @@ export interface Link {
   prepare?: () => void;
 }
 
-const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+export const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
  * Reads the address of a moved section, which is also what a notice points at. The values come from
@@ -46,7 +46,8 @@ export function applyLink(link: Link, { outside = false }: { outside?: boolean }
   const behind = outside && interrupted();
   link.prepare?.();
   if (!behind) {
-    if (link.section && link.section !== currentSection()) goSection(link.section);
+    // With a target the list is not asked for, so a folded one stays folded.
+    if (link.section && link.section !== currentSection()) (link.target ? showSection : goSection)(link.section);
     if (link.scope) showScope(link.scope);
   }
   if (!link.target) return !behind;

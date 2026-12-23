@@ -30,7 +30,7 @@ export function quietly<T>(run: () => T): T {
   }
 }
 
-const sectionOf = (pathname: string) => `/${pathname.split("/")[1] ?? ""}`;
+export const sectionOf = (pathname: string) => `/${pathname.split("/")[1] ?? ""}`;
 /** The section of the address, also while the router still loads it. */
 export function currentSection(): string | undefined {
   return bound && sectionOf(bound.history.location.pathname);
@@ -50,12 +50,17 @@ export function recordPane(): void {
   if (pane && pane !== entryPane(bound)) bound.history.push(bound.history.location.href, { pane });
 }
 
+/** Goes to a section and leaves a folded list folded: for a caller that opens a target there. */
+export function showSection(path: string, own?: AnyRouter): void {
+  const pane = activeKey();
+  void (own ?? bound)?.navigate({ to: path, ...(pane && { state: { pane } }) });
+}
+
 /** Shows the list of a section. The body stays. `own` serves a frame whose router `buildRouter` did not make. */
 export function goSection(path: string, own?: AnyRouter): void {
   // Only where the body stays does a folded list hide the whole answer to the press.
   if (MOVED.has(path)) useLayout.getState().showList();
-  const pane = activeKey();
-  void (own ?? bound)?.navigate({ to: path, ...(pane && { state: { pane } }) });
+  showSection(path, own);
 }
 
 /** A change the user made to what is in front: another tab makes an entry, another pane of the tab does not. */
@@ -104,8 +109,7 @@ function openAddress(router: AnyRouter, pathname: string, search: Record<string,
   const { publicHref } = router.buildLocation({
     to: pathname,
     search: { ...(gateway !== undefined && { gateway }), ...(renderer !== undefined && { renderer }) },
-    _includeValidateSearch: true,
-  } as never);
+  });
   const pane = activeKey();
   router.history.replace(publicHref, pane ? { pane } : {});
 }
@@ -118,6 +122,9 @@ export function bindHistory(router: AnyRouter): () => void {
       // StrictMode builds two routers; the one that loads is the one on the screen.
       bound = router;
       openAddress(router, toLocation.pathname, toLocation.search as Record<string, unknown>);
+      // The entry the window starts on, or one of a plain navigation, names no pane: Back needs one.
+      const pane = activeKey();
+      if (pane && !entryPane(router)) memory.set(entryKey(router), pane);
     }),
     (router.history as RouterHistory).subscribe(({ action }) => {
       if (bound === router && (action.type === "BACK" || action.type === "FORWARD" || action.type === "GO"))

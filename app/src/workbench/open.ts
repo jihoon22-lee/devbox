@@ -3,7 +3,7 @@ import { useLayout } from "../shell/layout";
 import { mainWindow } from "../shell/mainWindow";
 import { pageVisible } from "../shell/visibility";
 import { useToasts } from "../ui";
-import { currentSection, goSection, quietly, recordPane } from "./history";
+import { currentSection, quietly, recordPane, showSection } from "./history";
 import { composing } from "./input";
 import { activePane, closePane, findPane, openPane, type Refusal } from "./layout";
 import { homeOf, MOVED } from "./moved";
@@ -49,7 +49,7 @@ function open(target: Target, options: Options): boolean {
   const seen = show !== "behind";
   // A section without the body would hide what was opened.
   const section = currentSection();
-  if (seen && section && !MOVED.has(section)) goSection(homeOf(target));
+  if (seen && section && !MOVED.has(section)) showSection(homeOf(target));
   if (
     !quietly(() =>
       changeOrWarn((layout) =>
@@ -66,7 +66,8 @@ function open(target: Target, options: Options): boolean {
 /** Opens a target at once. `false` outside the main window and over a limit. */
 export function openTarget(target: Target, options: Options = {}): boolean {
   const done = open(target, options);
-  if (done && options.show !== "behind") useLayout.getState().settleList();
+  // A single press only previews: the user is still in the list, and folding it would move the second click.
+  if (done && (options.show ?? "focus") === "focus") useLayout.getState().settleList();
   return done;
 }
 
