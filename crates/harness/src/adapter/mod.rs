@@ -3,6 +3,7 @@
 //! An adapter is a pure state machine: an input goes in, events and writes come out. It does no
 //! input or output, has no clock and no log, so a recorded trace is a test of it.
 
+pub mod codex;
 pub mod synthetic;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -21,13 +22,26 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Family {
+    Codex,
     Synthetic,
 }
 
 pub fn tool(family: Family) -> &'static dyn Tool {
     match family {
+        Family::Codex => &codex::Codex,
         Family::Synthetic => &synthetic::Synthetic,
     }
+}
+
+/// Whether `version` is below `needed`, by three numbers. `None` when either cannot be read.
+pub fn older(version: &str, needed: &str) -> Option<bool> {
+    fn numbers(version: &str) -> Option<[u64; 3]> {
+        let mut parts = version.split(['-', '+']).next()?.split('.');
+        let mut next = || parts.next()?.parse().ok();
+        let numbers = [next()?, next()?, next()?];
+        parts.next().is_none().then_some(numbers)
+    }
+    Some(numbers(version)? < numbers(needed)?)
 }
 
 /// What is known about a tool before it runs.

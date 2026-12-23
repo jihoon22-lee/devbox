@@ -1,0 +1,419 @@
+//! `codex app-server`: JSON lines over pipes, one thread per conversation.
+
+mod items;
+mod open;
+mod trust;
+mod turn;
+mod wire;
+
+#[cfg(test)]
+mod open_tests;
+#[cfg(test)]
+mod replay;
+#[cfg(test)]
+mod trust_tests;
+#[cfg(test)]
+mod turn_tests;
+
+use super::{
+    Adapter, ChatFeatures, Command, Event, FolderSettings, Input, Open, OpenFailure, Place,
+    ProcessStep, Saved, Step, Stream, Tool, TrustFiles, WriteKind, Writes,
+};
+use crate::model::text::{Cleaner, clean, cut_end};
+use crate::model::{Applies, PermissionChoice, SettingKey};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::time::Duration;
+use wire::Envelope;
+
+const VERSION: u32 = 1;
+pub const CODEX_MIN_VERSION: &str = "0.180.0";
+/// How much of its standard error explains why the tool could not open.
+const MAX_STDERR: usize = 4 * 1024;
+/// For a message of the tool in an event.
+const MAX_MESSAGE: usize = 4 * 1024;
+
+/// The version inside `userAgent`, which reads `<client name>/<version> (…)`.
+pub fn codex_version(user_agent: &str) -> Option<String> {
+    let (_, rest) = user_agent.split_once('/')?;
+    let version = rest.split_whitespace().next()?;
+    version
+        .starts_with(|c: char| c.is_ascii_digit())
+        .then(|| version.to_owned())
+}
+
+pub struct Codex;
+
+impl Tool for Codex {
+    fn features(&self) -> ChatFeatures {
+        ChatFeatures {
+            steer: true,
+            compact: true,
+            slash_text: false,
+            work: true,
+        }
+    }
+
+    fn arguments(&self, _open: &Open) -> Vec<String> {
+        vec!["app-server".into()]
+    }
+
+    fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {
+        trust::files(place)
+    }
+
+    fn permissions(&self, _trust: FolderSettings) -> Vec<PermissionChoice> {
+        open::CHOICES
+            .iter()
+            .map(|choice| PermissionChoice {
+                value: choice.value.into(),
+                label: choice.label.into(),
+                note: choice.note.into(),
+            })
+            .collect()
+    }
+
+    fn applies(&self, _key: SettingKey, _value: Option<&str>) -> Applies {
+        Applies::WithInstruction
+    }
+
+    fn resume_proven(&self) -> Option<&'static str> {
+        Some(CODEX_MIN_VERSION)
+    }
+
+    fn open(&self, open: Open) -> Box<dyn Adapter> {
+        Box::new(Session(State::new(open)))
+    }
+
+    fn load(&self, saved: &Saved) -> Option<Box<dyn Adapter>> {
+        if saved.version != VERSION {
+            return None;
+        }
+        let state = serde_json::from_str(&saved.state).ok()?;
+        Some(Box::new(Session(state)))
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Phase {
+    #[default]
+    Opening,
+    Opened,
+    Failed,
+}
+
+/// A request of ours that has no reply yet.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Pending {
+    Initialize,
+    Account,
+    Models,
+    Config,
+    Skills,
+    Thread,
+    Turn {
+        instruction: String,
+        model: Option<String>,
+        effort: Option<String>,
+    },
+    Steer {
+        instruction: String,
+    },
+}
+
+/// An item that may still get text.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct OpenItem {
+    turn: String,
+    /// A command may outlive its turn.
+    command: bool,
+    cleaner: Cleaner,
+    /// The part of the reasoning summary that was last added to.
+    summary: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct State {
+    open: Open,
+    writes: Writes,
+    last_request: u64,
+    pending: BTreeMap<u64, Pending>,
+    phase: Phase,
+    closing: bool,
+    /// The end of the standard error, kept only until the tool is open.
+    stderr: String,
+    version: Option<String>,
+    /// The three replies `thread/start` waits for.
+    signed_in: bool,
+    models: Option<Vec<wire::Model>>,
+    config: Option<open::Settings>,
+    /// The rights the thread was asked for.
+    rights: Option<open::Rights>,
+    thread: Option<String>,
+    /// What holds for the next turn.
+    model: Option<String>,
+    effort: Option<String>,
+    turn: Option<String>,
+    ended: Option<String>,
+    /// Instructions written as a turn whose turn has not started.
+    awaiting: BTreeSet<String>,
+    /// Instructions handed to Codex whose `userMessage` has not come. Only the open ones, since
+    /// the state is saved again and again and a generation can last for days.
+    unechoed: BTreeSet<String>,
+    items: BTreeMap<String, OpenItem>,
+    /// Hashes of the warnings already shown.
+    warned: BTreeSet<String>,
+    /// Name and path of the skills that are on.
+    skills: BTreeMap<String, String>,
+}
+
+impl State {
+    fn new(open: Open) -> Self {
+        Self {
+            open,
+            writes: Writes::default(),
+            last_request: 0,
+            pending: BTreeMap::new(),
+            phase: Phase::Opening,
+            closing: false,
+            stderr: String::new(),
+            version: None,
+            signed_in: false,
+            models: None,
+            config: None,
+            rights: None,
+            thread: None,
+            model: None,
+            effort: None,
+            turn: None,
+            ended: None,
+            awaiting: BTreeSet::new(),
+            unechoed: BTreeSet::new(),
+            items: BTreeMap::new(),
+            warned: BTreeSet::new(),
+            skills: BTreeMap::new(),
+        }
+    }
+}
+
+/// A tool's text for a message.
+fn message(text: &str) -> String {
+    let mut text = clean(text);
+    cut_end(&mut text, MAX_MESSAGE);
+    text
+}
+
+pub(super) struct Session(State);
+
+impl Session {
+    fn request(&mut self, step: &mut Step, pending: Pending, method: &str, params: Value) {
+        self.0.last_request += 1;
+        let id = self.0.last_request;
+        let line = wire::request(id, method, &params);
+        let kind = match &pending {
+            Pending::Turn { instruction, .. } | Pending::Steer { instruction } => {
+                WriteKind::Instruction(instruction.clone())
+            }
+            _ => WriteKind::Protocol {
+                again: line.clone(),
+            },
+        };
+        self.0.pending.insert(id, pending);
+        self.0.writes.push(step, kind, line);
+    }
+
+    /// A line of the protocol that gets no reply.
+    fn tell(&mut self, step: &mut Step, line: String) {
+        let again = line.clone();
+        self.0
+            .writes
+            .push(step, WriteKind::Protocol { again }, line);
+    }
+
+    fn line(&mut self, step: &mut Step, bytes: &[u8]) {
+        if self.0.phase == Phase::Failed {
+            return;
+        }
+        let Some(line) = Envelope::parse(bytes) else {
+            return;
+        };
+        match (line.method, line.id) {
+            // No request of the server is answered yet. Its ids are its own and may equal ours.
+            (Some(_), Some(id)) => {
+                let error = json!({"code": -32601, "message": "Not supported"});
+                self.tell(step, json!({"id": id, "error": error}).to_string());
+            }
+            (Some(method), None) => {
+                if let Some(params) = line.params {
+                    self.notification(step, &method, &params);
+                }
+            }
+            (None, Some(id)) => {
+                let pending = wire::read(&id).and_then(|id| self.0.pending.remove(&id));
+                if let Some(pending) = pending {
+                    let reply = match (line.error, line.result) {
+                        (Some(error), _) => Err(error.message),
+                        (None, Some(result)) => Ok(result),
+                        (None, None) => return,
+                    };
+                    self.reply(step, pending, reply);
+                }
+            }
+            (None, None) => {}
+        }
+    }
+
+    fn reply(
+        &mut self,
+        step: &mut Step,
+        pending: Pending,
+        reply: Result<Box<serde_json::value::RawValue>, String>,
+    ) {
+        match pending {
+            Pending::Turn {
+                instruction,
+                model,
+                effort,
+            } => match reply {
+                Ok(_) => {
+                    self.0.model = model.or(self.0.model.take());
+                    self.0.effort = effort.or(self.0.effort.take());
+                }
+                Err(error) => self.refused(step, instruction, &error),
+            },
+            Pending::Steer { instruction } => {
+                if let Err(error) = reply {
+                    self.refused(step, instruction, &error);
+                }
+            }
+            Pending::Skills => {
+                if let Ok(result) = reply {
+                    self.skills(step, &result);
+                }
+            }
+            opening => match reply {
+                Ok(result) => self.opening(step, opening, &result),
+                Err(error) => self.fail(
+                    step,
+                    OpenFailure::Tool {
+                        message: message(&error),
+                    },
+                ),
+            },
+        }
+    }
+
+    fn refused(&mut self, step: &mut Step, instruction: String, error: &str) {
+        self.0.awaiting.remove(&instruction);
+        self.0.unechoed.remove(&instruction);
+        step.events.push(Event::Refused {
+            instruction,
+            message: message(error),
+        });
+    }
+
+    /// Only the first outcome of the opening counts.
+    fn fail(&mut self, step: &mut Step, failure: OpenFailure) {
+        if self.0.phase == Phase::Opening {
+            self.0.phase = Phase::Failed;
+            self.0.stderr = String::new();
+            step.events.push(Event::OpenFailed(failure));
+        }
+    }
+
+    fn command(&mut self, step: &mut Step, command: Command) {
+        match command {
+            Command::Instruct {
+                id,
+                content,
+                settings,
+            } => self.instruct(step, id, &content, &settings),
+            Command::Steer { id, turn, content } => self.steer(step, id, &turn, &content),
+            // Task 5.6.
+            Command::Answer { .. }
+            | Command::Interrupt { .. }
+            | Command::Set { .. }
+            | Command::Compact
+            | Command::EndWork { .. } => {}
+        }
+    }
+
+    fn complaint(&mut self, bytes: &[u8]) {
+        let stderr = &mut self.0.stderr;
+        stderr.push_str(&String::from_utf8_lossy(bytes));
+        stderr.push('\n');
+        let over = stderr.len().saturating_sub(MAX_STDERR);
+        stderr.drain(..stderr.ceil_char_boundary(over));
+    }
+
+    fn not_written(&mut self, step: &mut Step, id: u64) {
+        let before = step.events.len();
+        self.0.writes.not_written(id, step);
+        for event in &step.events[before..] {
+            if let Event::Returned { instruction } = event {
+                self.0.awaiting.remove(instruction);
+                self.0.unechoed.remove(instruction);
+                self.0.pending.retain(|_, pending| {
+                    !matches!(pending, Pending::Turn { instruction: id, .. }
+                        | Pending::Steer { instruction: id } if id == instruction)
+                });
+            }
+        }
+    }
+}
+
+impl Adapter for Session {
+    fn step(&mut self, input: Input<'_>) -> Step {
+        let mut step = Step::default();
+        match input {
+            Input::Started => self.initialize(&mut step),
+            Input::Line {
+                stream: Stream::Out,
+                bytes,
+            } => self.line(&mut step, bytes),
+            Input::Line {
+                stream: Stream::Err,
+                bytes,
+            } => {
+                if self.0.phase == Phase::Opening {
+                    self.complaint(bytes);
+                }
+            }
+            Input::Wrote(id) => {
+                self.0.writes.wrote(id);
+            }
+            Input::NotWritten(id) => self.not_written(&mut step, id),
+            Input::Do(command) => self.command(&mut step, command),
+            Input::Close => {
+                self.0.closing = true;
+                step.process = Some(ProcessStep::CloseInput);
+            }
+            Input::Ended { .. } => {
+                let message = message(self.0.stderr.trim_end());
+                self.fail(&mut step, OpenFailure::Tool { message });
+            }
+            // Task 5.6 reads back what was lost.
+            Input::TooLong { .. } | Input::Lost | Input::Wake => {}
+        }
+        step
+    }
+
+    fn wake(&self) -> Option<Duration> {
+        None
+    }
+
+    fn save(&self) -> Saved {
+        // Strings, numbers and maps with string or number keys always serialize.
+        let state = serde_json::to_string(&self.0).unwrap_or_default();
+        Saved {
+            version: VERSION,
+            state,
+        }
+    }
+}

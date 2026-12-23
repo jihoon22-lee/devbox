@@ -1,0 +1,304 @@
+//! Codex's items as the common items, and the text that arrives in pieces.
+
+use super::wire::{self, ToolCall};
+use super::{OpenItem, Session};
+use crate::adapter::{Event, ItemUpdate, Step};
+use crate::model::text::{Cleaner, clean, short_id, visible};
+use crate::model::{
+    ChatField, ChatFile, ChatFileChange, ChatItemBody, ChatOutput, FieldKind, FieldOption,
+    ItemStatus,
+};
+use serde_json::value::RawValue;
+
+fn status(said: Option<&str>, completed: bool) -> ItemStatus {
+    match said {
+        Some("inProgress") => ItemStatus::Running,
+        Some("completed") => ItemStatus::Done,
+        Some("failed") => ItemStatus::Failed,
+        Some("declined") => ItemStatus::Refused,
+        Some("interrupted") => ItemStatus::Stopped,
+        _ if completed => ItemStatus::Done,
+        _ => ItemStatus::Running,
+    }
+}
+
+fn texts(content: &[wire::Content]) -> String {
+    let texts: Vec<&str> = content
+        .iter()
+        .filter_map(|part| part.text.as_deref())
+        .collect();
+    texts.join("\n")
+}
+
+fn fields(questions: Vec<wire::Question>) -> Vec<ChatField> {
+    questions
+        .into_iter()
+        .enumerate()
+        .map(|(at, question)| {
+            let options = question.options.unwrap_or_default();
+            let kind = if options.is_empty() {
+                FieldKind::Text
+            } else {
+                FieldKind::One
+            };
+            ChatField {
+                name: format!("q{}", at + 1),
+                label: visible(&question.title),
+                kind,
+                other: kind == FieldKind::One,
+                options: options
+                    .into_iter()
+                    .map(|option| FieldOption {
+                        label: visible(&option),
+                        value: option,
+                        description: None,
+                    })
+                    .collect(),
+                ..ChatField::default()
+            }
+        })
+        .collect()
+}
+
+/// The diff of an added or removed file, from its content.
+fn whole(content: &str, sign: char) -> String {
+    let lines = content.lines().count();
+    if lines == 0 {
+        return String::new();
+    }
+    let range = if sign == '+' {
+        format!("-0,0 +1,{lines}")
+    } else {
+        format!("-1,{lines} +0,0")
+    };
+    let body: String = content
+        .lines()
+        .map(|line| format!("{sign}{line}\n"))
+        .collect();
+    format!("@@ {range} @@\n{body}")
+}
+
+fn file(change: wire::Change) -> ChatFile {
+    let (kind, diff) = match change.kind.kind.as_str() {
+        "add" => (ChatFileChange::Add, whole(&change.diff, '+')),
+        "delete" => (ChatFileChange::Delete, whole(&change.diff, '-')),
+        _ => {
+            let kind = match change.kind.move_path {
+                Some(to) => ChatFileChange::Move { to: clean(&to) },
+                None => ChatFileChange::Edit,
+            };
+            (kind, change.diff)
+        }
+    };
+    ChatFile {
+        path: clean(&change.path),
+        change: kind,
+        diff: clean(&diff),
+        left_out: 0,
+    }
+}
+
+fn tool(kind: &str, call: ToolCall, completed: bool) -> ChatItemBody {
+    let arguments = call.arguments.map(|raw| raw.get().to_owned());
+    let input = match kind {
+        "webSearch" => call.query,
+        "imageGeneration" => call.revised_prompt,
+        "collabAgentToolCall" => arguments.or(call.prompt),
+        _ => arguments,
+    };
+    let output = if let Some(error) = call.error {
+        error.message
+    } else if kind == "mcpToolCall" {
+        let result = call
+            .result
+            .as_deref()
+            .and_then(wire::read::<wire::McpResult>);
+        result.map_or_else(String::new, |result| texts(&result.content))
+    } else {
+        texts(&call.content_items.unwrap_or_default())
+    };
+    ChatItemBody::Tool {
+        name: clean(call.tool.as_deref().unwrap_or(kind)),
+        server: call
+            .server
+            .filter(|_| kind == "mcpToolCall")
+            .map(|server| clean(&server)),
+        input: clean(&input.unwrap_or_default()),
+        output: ChatOutput {
+            text: clean(&output),
+            left_out: 0,
+        },
+        // Some of these have no status of their own.
+        status: status(call.status.as_deref(), completed),
+    }
+}
+
+/// The body of an item, and the cleaner of the text it may still get. `None` when the item cannot
+/// be read.
+fn body(kind: &str, item: &RawValue, completed: bool) -> Option<(ChatItemBody, Cleaner)> {
+    let mut cleaner = Cleaner::default();
+    let body = match kind {
+        "agentMessage" => {
+            let message: wire::AgentMessage = wire::read(item)?;
+            ChatItemBody::Answer {
+                text: cleaner.push(&message.text),
+                questions: fields(message.questions.unwrap_or_default()),
+            }
+        }
+        "reasoning" => {
+            let reasoning: wire::Reasoning = wire::read(item)?;
+            ChatItemBody::Thinking {
+                text: cleaner.push(&reasoning.summary.join("\n\n")),
+            }
+        }
+        "plan" => {
+            let plan: wire::Plan = wire::read(item)?;
+            ChatItemBody::Plan {
+                text: cleaner.push(&plan.text),
+            }
+        }
+        "commandExecution" => {
+            let command: wire::CommandExecution = wire::read(item)?;
+            // The pieces miss the start of the output, so the end replaces them.
+            let output = command.aggregated_output.unwrap_or_default();
+            ChatItemBody::Command {
+                command: clean(&command.command),
+                folder: command.cwd.map(|folder| clean(&folder)),
+                output: ChatOutput {
+                    text: cleaner.push(&output),
+                    left_out: 0,
+                },
+                exit_code: command.exit_code,
+                status: status(command.status.as_deref(), completed),
+            }
+        }
+        "fileChange" => {
+            let change: wire::FileChange = wire::read(item)?;
+            ChatItemBody::Files {
+                files: change.changes.into_iter().map(file).collect(),
+                more: 0,
+                status: status(change.status.as_deref(), completed),
+            }
+        }
+        "mcpToolCall"
+        | "dynamicToolCall"
+        | "collabAgentToolCall"
+        | "webSearch"
+        | "imageGeneration" => tool(kind, wire::read(item)?, completed),
+        "contextCompaction" => ChatItemBody::Compaction {
+            status: status(None, completed),
+        },
+        _ => ChatItemBody::Hidden { name: kind.into() },
+    };
+    Some((body, cleaner))
+}
+
+impl Session {
+    /// `item/started` and `item/completed`. Item ids start over in every turn.
+    pub(super) fn item(&mut self, step: &mut Step, params: &RawValue, completed: bool) {
+        let Some(notice) = wire::read::<wire::ItemNotice>(params) else {
+            return;
+        };
+        let Some(head) = wire::read::<wire::ItemHead>(&notice.item) else {
+            return;
+        };
+        let turn = short_id(&notice.turn_id);
+        let key = format!("{turn}/{}", short_id(&head.id));
+        if head.kind == "userMessage" {
+            self.user_message(step, key, turn, &notice.item);
+            return;
+        }
+        let Some((body, cleaner)) = body(&head.kind, &notice.item, completed) else {
+            return;
+        };
+        if completed {
+            self.0.items.remove(&key);
+        } else {
+            let item = OpenItem {
+                turn: turn.clone(),
+                command: head.kind == "commandExecution",
+                cleaner,
+                summary: None,
+            };
+            self.0.items.insert(key.clone(), item);
+        }
+        step.events.push(Event::Item(ItemUpdate {
+            key,
+            turn: Some(turn),
+            open: !completed,
+            body,
+        }));
+    }
+
+    /// One with a client id is ours: the first one says that it arrived, any other says nothing.
+    fn user_message(&mut self, step: &mut Step, key: String, turn: String, item: &RawValue) {
+        let Some(said) = wire::read::<wire::UserMessage>(item) else {
+            return;
+        };
+        if let Some(instruction) = said.client_id {
+            if self.0.unechoed.remove(&instruction) {
+                self.0.awaiting.remove(&instruction);
+                step.events.push(Event::Accepted { instruction });
+            }
+            return;
+        }
+        step.events.push(Event::Item(ItemUpdate {
+            key,
+            turn: Some(turn),
+            open: false,
+            body: ChatItemBody::User {
+                text: clean(&texts(&said.content)),
+                instruction: None,
+            },
+        }));
+    }
+
+    pub(super) fn delta(&mut self, step: &mut Step, params: &RawValue) {
+        let Some(delta) = wire::read::<wire::Delta>(params) else {
+            return;
+        };
+        let key = format!("{}/{}", short_id(&delta.turn_id), short_id(&delta.item_id));
+        let Some(item) = self.0.items.get_mut(&key) else {
+            return;
+        };
+        let mut piece = delta.delta;
+        if let Some(part) = delta.summary_index {
+            if item.summary.is_some_and(|last| last != part) {
+                piece.insert_str(0, "\n\n");
+            }
+            item.summary = Some(part);
+        }
+        let text = item.cleaner.push(&piece);
+        if !text.is_empty() {
+            step.events.push(Event::Append { key, text });
+        }
+    }
+
+    /// The plan of a turn as one item, a line per step.
+    pub(super) fn plan_updated(&mut self, step: &mut Step, params: &RawValue) {
+        let Some(update) = wire::read::<wire::PlanUpdate>(params) else {
+            return;
+        };
+        let lines: Vec<String> = update
+            .plan
+            .iter()
+            .map(|step| {
+                let mark = match step.status.as_str() {
+                    "completed" => "[x]",
+                    "inProgress" => "[~]",
+                    _ => "[ ]",
+                };
+                format!("{mark} {}", step.step)
+            })
+            .collect();
+        let turn = short_id(&update.turn_id);
+        step.events.push(Event::Item(ItemUpdate {
+            key: format!("{turn}/plan"),
+            turn: Some(turn),
+            open: false,
+            body: ChatItemBody::Plan {
+                text: clean(&lines.join("\n")),
+            },
+        }));
+    }
+}
