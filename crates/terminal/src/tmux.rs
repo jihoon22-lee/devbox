@@ -395,10 +395,10 @@ impl Tmux {
         let _ = self.run(&["kill-server"]).await;
     }
     pub async fn list(&self) -> Result<Vec<TmuxSession>, TmuxError> {
-        // A folder name may hold line breaks, even ones that look like a row of their own. tmux
-        // swaps each for a control character, which keeps one row per line and which a listed
-        // folder may not contain.
-        let format = "#{session_name}\t#{session_attached}\t#{pane_current_command}\t#{s/\n/\u{1}/:pane_current_path}";
+        // A folder name may hold line breaks, even ones that look like a row of their own, and a
+        // program may name itself with tabs too. tmux swaps each for a control character, which
+        // keeps one row per line and which a listed folder may not contain.
+        let format = "#{session_name}\t#{session_attached}\t#{s/[\t\n]/\u{1}/:pane_current_command}\t#{s/\n/\u{1}/:pane_current_path}";
         let output = match self.run_utf8(&["list-sessions", "-F", format]).await {
             Ok(output) => output,
             Err(error) if error.missing() => return Ok(vec![]),

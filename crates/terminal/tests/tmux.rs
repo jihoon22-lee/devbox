@@ -322,3 +322,63 @@ async fn shift_enter_reaches_a_program_that_did_not_ask_for_extended_keys_as_ent
     );
     assert_eq!(bytes, ["0d", "78"], "{version} {sent:?}");
 }
+/// tmux prints a program's name as the program chose it, so a name can carry the two
+/// characters that separate the fields and rows of the list.
+#[tokio::test]
+async fn a_program_name_with_tabs_and_line_breaks_keeps_its_shell_listed() {
+    let fixture = Fixture::new();
+    let t = &fixture.tmux;
+    t.start_direct().await.expect("start fixture tmux");
+    let home = fixture.home.path().canonicalize().expect("cwd");
+    // Printed raw, this cuts the real row short of its folder and adds a complete row `forged`.
+    let renamed = r#"exec bash -c 'exec -a "$(printf "sh\t/wrong\nforged\t0\tbash")" sleep 30'"#;
+    t.new_session("renamed", &home, Some(renamed), &[])
+        .await
+        .expect("renamed program");
+    t.new_session("plain", &home, Some("sleep 30"), &[])
+        .await
+        .expect("plain session");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let query = [
+            "display-message",
+            "-p",
+            "-t",
+            "=renamed:",
+            "#{pane_current_command}",
+        ];
+        while !t.run(&query).await.expect("name").contains("forged") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("renamed program deadline");
+    let mut sessions = t.list().await.expect("list sessions");
+    sessions.sort_by(|a, b| a.name.cmp(&b.name));
+    let home = home.display().to_string();
+    assert_eq!(
+        sessions
+            .iter()
+            .map(|s| (s.name.as_str(), s.path.as_str()))
+            .collect::<Vec<_>>(),
+        [("plain", home.as_str()), ("renamed", home.as_str())]
+    );
+    assert_eq!(
+        sessions[1].command,
+        "sh\u{1}/wrong\u{1}forged\u{1}0\u{1}bash"
+    );
+}
+#[tokio::test]
+async fn a_folder_name_that_ends_in_a_carriage_return_is_listed_complete() {
+    let fixture = Fixture::new();
+    let t = &fixture.tmux;
+    t.start_direct().await.expect("start fixture tmux");
+    let folder = fixture.home.path().join("ends\r");
+    std::fs::create_dir(&folder).expect("fixture folder");
+    let folder = folder.canonicalize().expect("cwd");
+    t.new_session("s1", &folder, Some("sleep 30"), &[])
+        .await
+        .expect("new session");
+    let sessions = t.list().await.expect("list sessions");
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].path, folder.display().to_string());
+}
