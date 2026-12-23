@@ -45,6 +45,25 @@ fn failure(info: Option<&RawValue>) -> FailReason {
     }
 }
 
+impl wire::Turn {
+    /// How it ended; `None` while it runs.
+    pub(super) fn end(&self) -> Option<TurnEnd> {
+        Some(match self.status.as_str() {
+            "failed" => {
+                let error = self.error.as_ref();
+                let info = error.and_then(|error| error.codex_error_info.as_deref());
+                TurnEnd::Failed {
+                    reason: failure(info),
+                    message: error.map_or_else(String::new, |error| message(&error.message)),
+                }
+            }
+            "interrupted" => TurnEnd::Interrupted,
+            "inProgress" => return None,
+            _ => TurnEnd::Completed,
+        })
+    }
+}
+
 impl Session {
     /// The content as Codex reads it. A command is a skill.
     fn input(&self, content: &ChatContent) -> Value {
@@ -86,11 +105,12 @@ impl Session {
         let Some(thread) = self.takes(step, &id) else {
             return;
         };
-        let changed = |chosen: &Option<String>, current: &Option<String>| {
-            chosen.clone().filter(|_| chosen != current)
-        };
-        let model = changed(&settings.model, &self.0.model);
-        let effort = changed(&settings.effort, &self.0.effort);
+        // "The tool's own" is a value too: it is worked out and sent when it is not in force.
+        let model = self.model_for(settings.model.as_ref());
+        let used = model.as_deref().or(self.0.model.as_deref());
+        let effort = self.effort_for(settings.effort.as_ref(), used);
+        let model = model.filter(|model| self.0.model.as_ref() != Some(model));
+        let effort = effort.filter(|effort| self.0.effort.as_ref() != Some(effort));
         let mut params = json!({
             "threadId": thread,
             "clientUserMessageId": id,
@@ -102,12 +122,23 @@ impl Session {
         if let Some(effort) = &effort {
             params["effort"] = json!(effort);
         }
+        let rights = match self.turn_rights(settings, &mut params) {
+            Ok(rights) => rights,
+            Err(why) => {
+                self.refused(step, id, why);
+                return;
+            }
+        };
+        if rights.is_some() && settings.permission.is_some() {
+            self.notice_profile(step);
+        }
         self.0.awaiting.insert(id.clone());
         self.0.unechoed.insert(id.clone());
         let pending = Pending::Turn {
             instruction: id,
             model,
             effort,
+            rights,
         };
         self.request(step, pending, "turn/start", params);
     }
@@ -116,11 +147,9 @@ impl Session {
         let Some(thread) = self.takes(step, &id) else {
             return;
         };
-        let long = self.0.long_turn.as_deref();
-        let long = long.filter(|long| short_id(long) == turn);
         let params = json!({
             "threadId": thread,
-            "expectedTurnId": long.unwrap_or(turn),
+            "expectedTurnId": self.full_turn(turn),
             "clientUserMessageId": id,
             "input": self.input(content),
         });
@@ -151,6 +180,7 @@ impl Session {
             _ if scope.is_none() => {}
             "turn/started" => self.turn_started(step, params),
             "turn/completed" => self.turn_completed(step, params),
+            "thread/settings/updated" => self.settings_updated(step, params),
             "error" => self.retrying(step, params),
             "thread/tokenUsage/updated" => usage(step, params),
             "turn/plan/updated" => self.plan_updated(step, params),
@@ -166,31 +196,38 @@ impl Session {
     }
 
     fn turn_started(&mut self, step: &mut Step, params: &RawValue) {
-        let Some(notice) = wire::read::<wire::TurnNotice>(params) else {
-            return;
-        };
-        let turn = short_id(&notice.turn.id);
+        if let Some(notice) = wire::read::<wire::TurnNotice>(params) {
+            self.start_turn(step, &notice.turn.id);
+        }
+    }
+
+    /// `id` as Codex wrote it. Once for each turn.
+    pub(super) fn start_turn(&mut self, step: &mut Step, id: &str) {
+        let turn = short_id(id);
         if self.0.turn.as_ref() == Some(&turn) || self.0.ended.as_ref() == Some(&turn) {
             return;
         }
         // Its end never came. One turn is open at a time.
         if let Some(lost) = self.0.turn.clone() {
-            self.end_turn(step, lost, TurnEnd::Interrupted);
+            self.end_turn(step, lost, TurnEnd::Interrupted, false);
         }
-        let by = if self.0.awaiting.is_empty() {
-            TurnBy::Tool
-        } else {
+        // A compaction asked for before the waiting instruction comes first.
+        let quiet = self.0.compacts > 0 && (self.0.awaiting.is_empty() || !self.0.compact_behind);
+        let by = if quiet || !self.0.awaiting.is_empty() {
             TurnBy::User
+        } else {
+            TurnBy::Tool
         };
-        self.0.awaiting.clear();
-        let long = turn != notice.turn.id && notice.turn.id.len() <= MAX_MESSAGE;
-        self.0.long_turn = long.then(|| notice.turn.id.clone());
+        if quiet {
+            self.0.compacts -= 1;
+        } else {
+            self.0.awaiting.clear();
+            self.0.compact_behind = false;
+        }
+        let long = turn != id && id.len() <= MAX_MESSAGE;
+        self.0.long_turn = long.then(|| id.to_owned());
         self.0.turn = Some(turn.clone());
-        step.events.push(Event::TurnStarted {
-            turn,
-            by,
-            quiet: false,
-        });
+        step.events.push(Event::TurnStarted { turn, by, quiet });
     }
 
     fn turn_completed(&mut self, step: &mut Step, params: &RawValue) {
@@ -202,23 +239,20 @@ impl Session {
         if self.0.turn.as_ref() != Some(&turn) {
             return;
         }
-        let end = match notice.turn.status.as_str() {
-            "failed" => {
-                let error = notice.turn.error.as_ref();
-                let info = error.and_then(|error| error.codex_error_info.as_deref());
-                TurnEnd::Failed {
-                    reason: failure(info),
-                    message: error.map_or_else(String::new, |error| message(&error.message)),
-                }
-            }
-            "interrupted" => TurnEnd::Interrupted,
-            _ => TurnEnd::Completed,
-        };
-        self.end_turn(step, turn, end);
+        let interrupted = notice.turn.status == "interrupted";
+        let end = notice.turn.end().unwrap_or(TurnEnd::Completed);
+        self.end_turn(step, turn, end, interrupted);
     }
 
-    /// Closes what the turn left open, then ends it. A command may still be running.
-    fn end_turn(&mut self, step: &mut Step, turn: String, end: TurnEnd) {
+    /// Closes what the turn left open, then ends it. A command may still be running: the list
+    /// of work says which, and after the user's interrupt those of this turn are ended.
+    pub(super) fn end_turn(
+        &mut self,
+        step: &mut Step,
+        turn: String,
+        end: TurnEnd,
+        interrupted: bool,
+    ) {
         self.0.items.retain(|key, item: &mut OpenItem| {
             let left = item.turn == turn && !item.command;
             if left {
@@ -231,7 +265,13 @@ impl Session {
         });
         self.0.turn = None;
         self.0.ended = Some(turn.clone());
-        step.events.push(Event::TurnEnded { turn, end });
+        step.events.push(Event::TurnEnded {
+            turn: turn.clone(),
+            end,
+        });
+        if self.0.items.values().any(|item| item.command) {
+            self.ask_work(step, interrupted.then_some(turn));
+        }
     }
 
     /// One notice per turn, rewritten on every try.

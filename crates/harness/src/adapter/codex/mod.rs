@@ -1,15 +1,21 @@
 //! `codex app-server`: JSON lines over pipes, one thread per conversation.
 
 mod config;
+mod incoming;
 mod items;
 mod open;
+mod recover;
 mod requests;
+mod settings;
 mod trust;
 mod turn;
 mod wire;
+mod work;
 
 #[cfg(test)]
 mod open_tests;
+#[cfg(test)]
+mod recover_tests;
 #[cfg(test)]
 mod replay;
 #[cfg(test)]
@@ -31,7 +37,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
-use wire::Envelope;
 
 const VERSION: u32 = 1;
 pub const CODEX_MIN_VERSION: &str = "0.180.0";
@@ -158,11 +163,35 @@ enum Pending {
         model: Option<String>,
         #[serde(default)]
         effort: Option<String>,
+        #[serde(default)]
+        rights: Option<config::Rights>,
     },
     Steer {
         #[serde(default)]
         instruction: String,
     },
+    Interrupt {
+        #[serde(default)]
+        turn: String,
+    },
+    Compact,
+    Terminals(work::Listing),
+    Terminate {
+        #[serde(default)]
+        item: Option<String>,
+        #[serde(default)]
+        work: work::Background,
+    },
+    History {
+        #[serde(default)]
+        page: u8,
+    },
+    Read,
+    LastTurn {
+        #[serde(default)]
+        open: Option<String>,
+    },
+    Items(recover::Reading),
 }
 
 /// An item that may still get text.
@@ -177,6 +206,10 @@ struct OpenItem {
     summary: Option<u64>,
     /// What a file item changes, as a request about it shows it.
     changes: Option<requests::Changes>,
+    /// The terminal of a command, by which the list of work names it.
+    process: Option<String>,
+    /// Set while a command that outlived its turn runs on.
+    background: Option<work::Background>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -205,7 +238,7 @@ struct State {
     models: Option<Vec<wire::Model>>,
     #[serde(default)]
     config: Option<config::Settings>,
-    /// The rights the thread was asked for.
+    /// The rights that hold; `None` when Codex says others than were ever asked for.
     #[serde(default)]
     rights: Option<config::Rights>,
     #[serde(default)]
@@ -239,10 +272,24 @@ struct State {
     /// Name and path of the skills that are on.
     #[serde(default)]
     skills: BTreeMap<String, String>,
+    /// Compactions asked for whose turn has not started.
+    #[serde(default)]
+    compacts: u32,
+    /// The last of them was asked for while an instruction waited for its turn.
+    #[serde(default)]
+    compact_behind: bool,
+    /// The conversation asked for was not there, and a new one was made.
+    #[serde(default)]
+    replaced: bool,
 }
 
 impl State {
     fn new(open: Open) -> Self {
+        // Found again in the history of a reopened conversation.
+        let unechoed = match &open.conversation {
+            Some(_) => open.unsettled.iter().cloned().collect(),
+            None => BTreeSet::new(),
+        };
         Self {
             open,
             writes: Writes::default(),
@@ -263,11 +310,14 @@ impl State {
             long_turn: None,
             ended: None,
             awaiting: BTreeSet::new(),
-            unechoed: BTreeSet::new(),
+            unechoed,
             items: BTreeMap::new(),
             requests: BTreeMap::new(),
             warned: BTreeSet::new(),
             skills: BTreeMap::new(),
+            compacts: 0,
+            compact_behind: false,
+            replaced: false,
         }
     }
 }
@@ -290,6 +340,8 @@ impl Session {
             Pending::Turn { instruction, .. } | Pending::Steer { instruction } => {
                 WriteKind::Instruction(instruction.clone())
             }
+            Pending::Interrupt { turn } => WriteKind::Interrupt(turn.clone()),
+            Pending::Compact => WriteKind::Compact,
             _ => WriteKind::Protocol {
                 again: line.clone(),
             },
@@ -304,83 +356,6 @@ impl Session {
         self.0
             .writes
             .push(step, WriteKind::Protocol { again }, line);
-    }
-
-    fn line(&mut self, step: &mut Step, bytes: &[u8]) {
-        if self.0.phase == Phase::Failed {
-            return;
-        }
-        let Some(line) = Envelope::parse(bytes) else {
-            return;
-        };
-        match (line.method, line.id) {
-            (Some(method), Some(id)) => {
-                self.server_request(step, &id, &method, line.params.as_deref());
-            }
-            (Some(method), None) => {
-                if let Some(params) = line.params {
-                    self.notification(step, &method, &params);
-                }
-            }
-            (None, Some(id)) => {
-                let pending = wire::read(&id).and_then(|id| self.0.pending.remove(&id));
-                if let Some(pending) = pending {
-                    let reply = match (line.error, line.result) {
-                        (Some(error), _) => Err(error.message),
-                        (None, Some(result)) => Ok(result),
-                        // A turn or steer is settled by its `userMessage` instead.
-                        (None, None)
-                            if matches!(pending, Pending::Turn { .. } | Pending::Steer { .. }) =>
-                        {
-                            return;
-                        }
-                        (None, None) => Err(open::UNREADABLE.to_owned()),
-                    };
-                    self.reply(step, pending, reply);
-                }
-            }
-            (None, None) => {}
-        }
-    }
-
-    fn reply(
-        &mut self,
-        step: &mut Step,
-        pending: Pending,
-        reply: Result<Box<serde_json::value::RawValue>, String>,
-    ) {
-        match pending {
-            Pending::Turn {
-                instruction,
-                model,
-                effort,
-            } => match reply {
-                Ok(_) => {
-                    self.0.model = model.or(self.0.model.take());
-                    self.0.effort = effort.or(self.0.effort.take());
-                }
-                Err(error) => self.refused(step, instruction, &error),
-            },
-            Pending::Steer { instruction } => {
-                if let Err(error) = reply {
-                    self.refused(step, instruction, &error);
-                }
-            }
-            Pending::Skills => {
-                if let Ok(result) = reply {
-                    self.skills(step, &result);
-                }
-            }
-            opening => match reply {
-                Ok(result) => self.opening(step, opening, &result),
-                Err(error) => self.fail(
-                    step,
-                    OpenFailure::Tool {
-                        message: message(&error),
-                    },
-                ),
-            },
-        }
     }
 
     fn refused(&mut self, step: &mut Step, instruction: String, error: &str) {
@@ -410,11 +385,11 @@ impl Session {
             } => self.instruct(step, id, &content, &settings),
             Command::Steer { id, turn, content } => self.steer(step, id, &turn, &content),
             Command::Answer { request, answer } => self.answer(step, request, &answer),
-            // Task 5.6, second part.
-            Command::Interrupt { .. }
-            | Command::Set { .. }
-            | Command::Compact
-            | Command::EndWork { .. } => {}
+            Command::Interrupt { turn } => self.interrupt(step, turn),
+            Command::Compact => self.compact(step),
+            Command::EndWork { work } => self.end_work(step, work),
+            // Every setting of Codex goes with an instruction.
+            Command::Set { .. } => {}
         }
     }
 
@@ -424,31 +399,6 @@ impl Session {
         stderr.push('\n');
         let over = stderr.len().saturating_sub(MAX_STDERR);
         stderr.drain(..stderr.ceil_char_boundary(over));
-    }
-
-    fn not_written(&mut self, step: &mut Step, id: u64) {
-        let before = step.events.len();
-        self.0.writes.not_written(id, step);
-        let failed: Vec<String> = step.events[before..]
-            .iter()
-            .filter_map(|event| match event {
-                Event::AnswerFailed { request } => Some(request.clone()),
-                _ => None,
-            })
-            .collect();
-        for event in &step.events[before..] {
-            if let Event::Returned { instruction } = event {
-                self.0.awaiting.remove(instruction);
-                self.0.unechoed.remove(instruction);
-                self.0.pending.retain(|_, pending| {
-                    !matches!(pending, Pending::Turn { instruction: id, .. }
-                        | Pending::Steer { instruction: id } if id == instruction)
-                });
-            }
-        }
-        for request in failed {
-            self.answer_failed(step, &request);
-        }
     }
 }
 
@@ -493,8 +443,12 @@ impl Adapter for Session {
                 let message = message(self.0.stderr.trim_end());
                 self.fail(&mut step, OpenFailure::Tool { message });
             }
-            // Task 5.6 reads back what was lost.
-            Input::TooLong { .. } | Input::Lost | Input::Wake => {}
+            // A dropped line of its output may have been the end of a turn.
+            Input::Lost
+            | Input::TooLong {
+                stream: Stream::Out,
+            } => self.lost(&mut step),
+            Input::TooLong { .. } | Input::Wake => {}
         }
         step
     }

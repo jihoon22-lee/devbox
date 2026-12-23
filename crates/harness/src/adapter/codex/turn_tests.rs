@@ -2,6 +2,7 @@
 //! `items.rs`.
 
 mod items;
+mod settings;
 mod steer;
 
 use super::open_tests::{Drive, open_of, user_layer};

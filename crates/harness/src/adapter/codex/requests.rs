@@ -31,6 +31,9 @@ fn marked(said: Option<String>, subagent: bool) -> Option<String> {
 
 /// The longest string id of a request that gets a card.
 const MAX_ID: usize = 256;
+/// What "for this chat" covers, as it was tried: the identical command, the same file.
+const SAME_COMMAND: &str = "계속 허용하면 똑같은 명령을 다시 묻지 않습니다.";
+const SAME_FILE: &str = "계속 허용하면 같은 파일의 변경을 다시 묻지 않습니다.";
 
 /// A request that Codex has not said it is done with.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -281,6 +284,8 @@ impl Session {
             complete: card.complete,
             state: RequestState::Open,
         });
+        let offers = matches!(&body, ChatItemBody::Request(request)
+            if request.complete && request.answers.contains(&ChatChoice::AllowChat));
         body.bound();
         let ChatItemBody::Request(request) = &body else {
             return;
@@ -298,6 +303,25 @@ impl Session {
             (Reply::Questions(names), _) if !request.complete => names.clear(),
             _ => {}
         }
+        // Added after the tool's own reason was kept, so it is not kept twice. A second cut
+        // takes from the middle, so the line stays.
+        let covers = match &reply {
+            Reply::Command => Some(SAME_COMMAND),
+            Reply::Files { .. } => Some(SAME_FILE),
+            _ => None,
+        };
+        if let (true, Some(line), ChatItemBody::Request(request)) = (offers, covers, &mut body)
+            && let ChatAsk::Permission { reason, .. } = &mut request.ask
+        {
+            *reason = Some(match reason.take() {
+                Some(said) => format!("{said}\n{line}"),
+                None => line.to_owned(),
+            });
+        }
+        body.bound();
+        let ChatItemBody::Request(request) = &body else {
+            return;
+        };
         let asked = Asked {
             id,
             reply,

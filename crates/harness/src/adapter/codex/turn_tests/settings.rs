@@ -1,0 +1,176 @@
+//! The settings and rights that go with an instruction.
+
+use super::super::open_tests::{Drive, open_of, user_layer};
+use crate::adapter::*;
+use crate::model::*;
+use serde_json::{Value, json};
+
+fn chosen(model: Option<&str>, effort: Option<&str>, permission: Option<&str>) -> ChosenSettings {
+    ChosenSettings {
+        model: model.map(Into::into),
+        effort: effort.map(Into::into),
+        permission: permission.map(Into::into),
+    }
+}
+
+fn instruct(drive: &mut Drive, id: &str, settings: ChosenSettings) -> Step {
+    drive.command(Command::Instruct {
+        id: id.into(),
+        content: ChatContent::Text { text: "hi".into() },
+        settings,
+    })
+}
+
+fn turn_params(drive: &Drive) -> &Value {
+    &drive.asked("turn/start")["params"]
+}
+
+const RIGHTS: [&str; 4] = [
+    "approvalPolicy",
+    "approvalsReviewer",
+    "sandboxPolicy",
+    "permissions",
+];
+
+fn rights_sent(drive: &Drive) -> Vec<&str> {
+    let params = turn_params(drive);
+    RIGHTS
+        .into_iter()
+        .filter(|key| params.get(key).is_some())
+        .collect()
+}
+
+fn opened_with(permission: &str, layers: Value) -> Drive {
+    let mut open = open_of("/w");
+    open.settings = chosen(None, None, Some(permission));
+    let mut drive = Drive::configured(open, layers);
+    drive.answer(|_| {});
+    drive
+}
+
+fn said(sandbox: Value, approval: &str, model: &str, effort: Value) -> Value {
+    json!({"method": "thread/settings/updated", "params": {"threadId": "t-1", "threadSettings": {
+        "approvalPolicy": approval, "approvalsReviewer": "user", "sandboxPolicy": sandbox,
+        "activePermissionProfile": null, "model": model, "effort": effort,
+    }}})
+}
+
+#[test]
+fn the_rights_of_an_instruction_go_with_it() {
+    let narrow = chosen(None, None, Some("read-only"));
+    let mut drive = opened_with("full", json!([]));
+    instruct(&mut drive, "i-1", narrow.clone());
+    let params = turn_params(&drive);
+    assert_eq!(params["approvalPolicy"], "on-request");
+    assert_eq!(params["approvalsReviewer"], "user");
+    assert_eq!(
+        params["sandboxPolicy"],
+        json!({"type": "readOnly", "networkAccess": false})
+    );
+
+    // Refused: what holds stays.
+    drive.error("turn/start", "no");
+    instruct(&mut drive, "i-2", narrow.clone());
+    assert_eq!(rights_sent(&drive).len(), 3);
+    drive.reply("turn/start", json!({"turn": {"id": "u-1"}}));
+    instruct(&mut drive, "i-3", narrow.clone());
+    assert!(rights_sent(&drive).is_empty());
+
+    // Codex says otherwise.
+    let full = json!({"type": "dangerFullAccess"});
+    drive.line(&said(full, "never", "gpt-d", json!("medium")));
+    instruct(&mut drive, "i-4", narrow);
+    assert_eq!(rights_sent(&drive).len(), 3);
+
+    let mut drive = opened_with("read-only", json!([]));
+    instruct(&mut drive, "i-1", chosen(None, None, Some("read-only")));
+    assert!(rights_sent(&drive).is_empty());
+}
+
+#[test]
+fn what_codex_said_is_not_undone_by_the_reply() {
+    let mut drive = opened_with("full", json!([]));
+    instruct(&mut drive, "i-1", chosen(None, None, Some("read-only")));
+    // Codex did not do as asked.
+    let full = json!({"type": "dangerFullAccess"});
+    let step = drive.line(&said(full, "never", "gpt-a", Value::Null));
+    assert_eq!(
+        step.events,
+        [Event::Reported(ReportedSettings {
+            model: Some("gpt-a".into()),
+            effort: Some("high".into()),
+            permission: Some(ReportedPermission {
+                value: Some("full".into()),
+                detail: "never · dangerFullAccess".into(),
+            }),
+        })]
+    );
+    drive.reply("turn/start", json!({"turn": {"id": "u-1"}}));
+    instruct(&mut drive, "i-2", chosen(None, None, Some("read-only")));
+    assert_eq!(rights_sent(&drive).len(), 3);
+}
+
+#[test]
+fn a_permission_that_cannot_be_asked_for_refuses_the_instruction() {
+    let profile = user_layer(json!({"default_permissions": ":read-only"}));
+    let defines = json!({"name": {"type": "later"}, "config": {"permissions": {"mine": {}}}});
+    for (layers, permission) in [
+        (json!([]), Some("everything")),
+        (json!([profile, defines]), None),
+    ] {
+        let mut drive = opened_with("full", layers);
+        let before = drive.sent.len();
+        let step = instruct(&mut drive, "i-1", chosen(None, None, permission));
+        assert!(
+            matches!(&step.events[..], [Event::Refused { instruction, message }]
+                if instruction == "i-1" && !message.is_empty()),
+            "{step:?}"
+        );
+        assert_eq!(drive.sent.len(), before);
+    }
+}
+
+#[test]
+fn the_users_profile_is_named_and_a_chosen_level_says_so() {
+    let layers = json!([user_layer(json!({"default_permissions": ":read-only"}))]);
+    let mut drive = opened_with("full", layers);
+    instruct(&mut drive, "i-1", chosen(None, None, None));
+    assert_eq!(turn_params(&drive)["permissions"], ":read-only");
+    assert!(turn_params(&drive).get("sandboxPolicy").is_none());
+    drive.reply("turn/start", json!({"turn": {"id": "u-1"}}));
+    let step = instruct(&mut drive, "i-2", chosen(None, None, Some("workspace")));
+    assert_eq!(
+        turn_params(&drive)["sandboxPolicy"],
+        json!({"type": "workspaceWrite", "writableRoots": [], "networkAccess": false,
+            "excludeTmpdirEnvVar": false, "excludeSlashTmp": false})
+    );
+    assert!(
+        step.events
+            .iter()
+            .any(|event| matches!(event, Event::Item(item)
+            if item.key == "permission-profile")),
+        "{step:?}"
+    );
+}
+
+#[test]
+fn the_tools_own_value_comes_back() {
+    let mut drive = Drive::opened(open_of("/w"));
+    instruct(
+        &mut drive,
+        "i-1",
+        chosen(Some("gpt-a"), Some("xhigh"), None),
+    );
+    drive.reply("turn/start", json!({"turn": {"id": "u-1"}}));
+    // No reasoning chosen: the default of the model this instruction uses.
+    instruct(&mut drive, "i-2", chosen(Some("gpt-d"), None, None));
+    assert_eq!(turn_params(&drive)["model"], "gpt-d");
+    assert_eq!(turn_params(&drive)["effort"], "medium");
+    drive.reply("turn/start", json!({"turn": {"id": "u-2"}}));
+    instruct(&mut drive, "i-3", chosen(Some("gpt-a"), None, None));
+    drive.reply("turn/start", json!({"turn": {"id": "u-3"}}));
+    // No model chosen: the default model.
+    instruct(&mut drive, "i-4", chosen(None, None, None));
+    assert_eq!(turn_params(&drive)["model"], "gpt-d");
+    assert_eq!(turn_params(&drive)["effort"], "medium");
+}

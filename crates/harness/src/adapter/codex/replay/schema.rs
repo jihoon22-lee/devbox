@@ -38,6 +38,13 @@ fn check_schema(line: &Value) {
         "thread/resume" => "ThreadResumeParams",
         "turn/start" => "TurnStartParams",
         "turn/steer" => "TurnSteerParams",
+        "turn/interrupt" => "TurnInterruptParams",
+        "thread/compact/start" => "ThreadCompactStartParams",
+        "thread/read" => "ThreadReadParams",
+        "thread/turns/list" => "ThreadTurnsListParams",
+        "thread/items/list" => "ThreadItemsListParams",
+        "thread/backgroundTerminals/list" => "ThreadBackgroundTerminalsListParams",
+        "thread/backgroundTerminals/terminate" => "ThreadBackgroundTerminalsTerminateParams",
         _ => panic!("no definition named for {method}"),
     };
     let definitions = definitions();

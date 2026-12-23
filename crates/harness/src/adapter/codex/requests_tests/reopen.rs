@@ -90,7 +90,8 @@ fn a_request_of_a_subagent_says_so() {
     let ChatAsk::Permission { reason, .. } = card(&step).ask else {
         panic!("{step:?}");
     };
-    assert_eq!(reason.as_deref(), Some(mark));
+    let covers = "계속 허용하면 똑같은 명령을 다시 묻지 않습니다.";
+    assert_eq!(reason, Some(format!("{mark}\n{covers}")));
     let step = drive.line(&line(1, FILES, json!({"reason": "why", "itemId": "c"})));
     let ChatAsk::Permission { reason, .. } = card(&step).ask else {
         panic!("{step:?}");

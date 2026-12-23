@@ -201,16 +201,27 @@ impl Session {
         let Some(notice) = wire::read::<wire::ItemNotice>(params) else {
             return;
         };
-        let Some(head) = wire::read::<wire::ItemHead>(&notice.item) else {
+        self.record(step, &notice.turn_id, &notice.item, completed);
+    }
+
+    /// An item as a notification or a page of the history has it.
+    pub(super) fn record(
+        &mut self,
+        step: &mut Step,
+        turn_id: &str,
+        raw: &RawValue,
+        completed: bool,
+    ) {
+        let Some(head) = wire::read::<wire::ItemHead>(raw) else {
             return;
         };
-        let turn = short_id(&notice.turn_id);
+        let turn = short_id(turn_id);
         let key = format!("{turn}/{}", short_id(&head.id));
         if head.kind == "userMessage" {
-            self.user_message(step, key, turn, &notice.item);
+            self.user_message(step, key, turn, raw);
             return;
         }
-        let Some((body, cleaner)) = body(&head.kind, &notice.item, completed) else {
+        let Some((body, cleaner)) = body(&head.kind, raw, completed) else {
             // An open card must not go on offering the changes of before.
             let held = self
                 .0
@@ -223,11 +234,16 @@ impl Session {
             }
             return;
         };
+        let mut ran_on = false;
         if completed {
-            self.0.items.remove(&key);
+            let item = self.0.items.remove(&key);
+            ran_on = item.is_some_and(|item| item.background.is_some());
         } else {
+            let process = (head.kind == "commandExecution")
+                .then(|| wire::read::<wire::CommandExecution>(raw)?.process_id)
+                .flatten();
             let changes = (head.kind == "fileChange").then(|| {
-                let item = wire::read::<Value>(&notice.item).unwrap_or_default();
+                let item = wire::read::<Value>(raw).unwrap_or_default();
                 shown_changes(&item["changes"])
             });
             let item = OpenItem {
@@ -236,6 +252,8 @@ impl Session {
                 command: head.kind == "commandExecution",
                 cleaner,
                 summary: None,
+                process: process.map(|process| short_id(&process)),
+                background: None,
             };
             self.0.items.insert(key.clone(), item);
         }
@@ -245,6 +263,9 @@ impl Session {
             open: !completed,
             body,
         }));
+        if ran_on {
+            self.tell_work(step);
+        }
         if !completed && head.kind == "fileChange" {
             self.ask_again(step, &key);
         }

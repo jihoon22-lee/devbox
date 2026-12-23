@@ -174,12 +174,15 @@ impl Approval {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ThreadReply {
-    pub thread: Id,
-    pub model: String,
+    /// Not in `thread/settings/updated`, which otherwise says the same under two other names.
     #[serde(default)]
+    pub thread: Option<Id>,
+    pub model: String,
+    #[serde(default, alias = "effort")]
     pub reasoning_effort: Option<String>,
     pub approval_policy: Approval,
     pub approvals_reviewer: String,
+    #[serde(alias = "sandboxPolicy")]
     pub sandbox: Sandbox,
     #[serde(default)]
     pub active_permission_profile: Option<Id>,
@@ -344,6 +347,8 @@ pub(super) struct ItemHead {
     #[serde(rename = "type")]
     pub kind: String,
     pub id: String,
+    #[serde(default)]
+    pub status: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -388,6 +393,8 @@ pub(super) struct Reasoning {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CommandExecution {
+    #[serde(default)]
+    pub process_id: Option<String>,
     #[serde(default)]
     pub command: String,
     #[serde(default)]
@@ -475,4 +482,73 @@ pub(super) struct Delta {
     pub delta: String,
     #[serde(default)]
     pub summary_index: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SettingsNotice {
+    pub thread_settings: ThreadReply,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Terminals {
+    pub data: Vec<ListedTerminal>,
+    #[serde(default)]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ListedTerminal {
+    pub item_id: String,
+    pub process_id: String,
+    #[serde(default)]
+    pub command: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Terminated {
+    pub terminated: bool,
+}
+
+/// A page of `thread/items/list`.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct History {
+    pub data: Vec<Entry>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Entry {
+    pub turn_id: String,
+    pub item: Box<RawValue>,
+    #[serde(default)]
+    pub completed_at_ms: Option<IgnoredAny>,
+}
+
+/// A page of `thread/turns/list`.
+#[derive(Deserialize)]
+pub(super) struct LastTurn {
+    pub data: Vec<Turn>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ThreadStatus {
+    pub thread: Statused,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Statused {
+    pub status: Status,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Status {
+    /// What it waits for the user for.
+    #[serde(default)]
+    pub active_flags: Vec<String>,
 }

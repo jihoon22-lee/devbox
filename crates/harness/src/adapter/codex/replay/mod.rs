@@ -62,6 +62,9 @@ pub(super) struct Play<'a> {
     pub reload: bool,
     /// Fed before every line of the tool.
     pub noise: &'a [Vec<u8>],
+    /// Whether the resumed conversation had an instruction; `true` when not said.
+    pub used: Option<bool>,
+    pub unsettled: &'a [&'a str],
 }
 
 pub(super) struct Replay {
@@ -266,7 +269,7 @@ pub(super) fn replay(name: &str, play: &Play<'_>) -> Replay {
         folder: PathBuf::from(params["cwd"].as_str().unwrap_or("/fixture/1/work")),
         conversation: resumed.then(|| Conversation {
             id: thread.clone(),
-            used: true,
+            used: play.used.unwrap_or(true),
         }),
         fresh: "f-1".into(),
         settings: ChosenSettings::default(),
@@ -274,7 +277,7 @@ pub(super) fn replay(name: &str, play: &Play<'_>) -> Replay {
         tokens: None,
         trust: FolderSettings::NotAsked,
         shown: Vec::new(),
-        unsettled: Vec::new(),
+        unsettled: play.unsettled.iter().map(|id| (*id).to_owned()).collect(),
         client: "0.0.0".into(),
     };
     let ahead = lines
@@ -332,6 +335,16 @@ pub(super) fn replay(name: &str, play: &Play<'_>) -> Replay {
                 continue;
             };
             let params = &msg["params"];
+            let command = match method.as_str() {
+                "turn/interrupt" => Some(Command::Interrupt {
+                    turn: params["turnId"].as_str().expect("a turn").into(),
+                }),
+                "thread/compact/start" => Some(Command::Compact),
+                _ => None,
+            };
+            if let Some(command) = command {
+                run.step(Input::Do(command), at);
+            }
             let turn = matches!(method.as_str(), "turn/start" | "turn/steer");
             if opens(&msg["method"]) || turn && params["threadId"] != thread.as_str() {
                 continue;

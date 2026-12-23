@@ -37,7 +37,7 @@ pub(super) struct Settings {
     pub(super) other_profiles: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub(super) enum Access {
     Mode(String),
@@ -57,6 +57,14 @@ pub(super) struct Rights {
     pub(super) approval: Approval,
     pub(super) reviewer: String,
     pub(super) access: Access,
+}
+
+impl Rights {
+    pub(super) fn same(&self, other: &Self) -> bool {
+        self.approval.same(&other.approval)
+            && self.reviewer == other.reviewer
+            && self.access == other.access
+    }
 }
 
 /// The kinds of layer this adapter knows, as `config/read` names them.
@@ -217,9 +225,13 @@ fn hooks_shown(layers: &[wire::Layer], open: &Open) -> bool {
 
 /// The rights to ask for: the choice made here, else the user's own, else the narrow defaults.
 /// `None` for a choice this version does not know.
-pub(super) fn rights(open: &Open, user: &Settings) -> Option<Rights> {
+pub(super) fn rights(
+    trust: FolderSettings,
+    chosen: Option<&str>,
+    user: &Settings,
+) -> Option<Rights> {
     let reviewer = user.reviewer.clone().unwrap_or_else(|| "user".into());
-    let (approval, access) = match &open.settings.permission {
+    let (approval, access) = match chosen {
         Some(value) => {
             let choice = CHOICES.iter().find(|choice| choice.value == value)?;
             (
@@ -229,7 +241,7 @@ pub(super) fn rights(open: &Open, user: &Settings) -> Option<Rights> {
         }
         None => {
             // What Codex itself picks for a folder it does not trust.
-            let fallback = if open.trust == FolderSettings::Without {
+            let fallback = if trust == FolderSettings::Without {
                 "untrusted"
             } else {
                 "on-request"

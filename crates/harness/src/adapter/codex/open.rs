@@ -46,7 +46,7 @@ pub(super) const CHOICES: [Choice; 3] = [
 ];
 
 /// The sandbox modes and what a reply calls them.
-const SANDBOXES: [(&str, &str); 3] = [
+pub(super) const SANDBOXES: [(&str, &str); 3] = [
     ("read-only", "readOnly"),
     ("workspace-write", "workspaceWrite"),
     ("danger-full-access", "dangerFullAccess"),
@@ -92,7 +92,7 @@ fn offered(listed: &[Box<RawValue>]) -> Vec<ChatModel> {
         .collect()
 }
 
-fn default_effort(models: &[Model], model: &str) -> Option<String> {
+pub(super) fn default_effort(models: &[Model], model: &str) -> Option<String> {
     let found = models.iter().find(|known| known.model == model)?;
     found.default_reasoning_effort.clone()
 }
@@ -146,7 +146,8 @@ impl Session {
             Pending::Thread => wire::read::<wire::ThreadReply>(result).map(|reply| {
                 self.opened(step, reply);
             }),
-            Pending::Skills | Pending::Turn { .. } | Pending::Steer { .. } => Some(()),
+            // Not part of the opening.
+            _ => Some(()),
         };
         if read.is_none() {
             let message = UNREADABLE.into();
@@ -182,8 +183,8 @@ impl Session {
     }
 
     /// Sends `thread/start` or `thread/resume` once everything it depends on is here.
-    fn start_thread(&mut self, step: &mut Step) {
-        let (true, Some(models), Some(user)) = (self.0.signed_in, &self.0.models, &self.0.config)
+    pub(super) fn start_thread(&mut self, step: &mut Step) {
+        let (true, true, Some(user)) = (self.0.signed_in, self.0.models.is_some(), &self.0.config)
         else {
             return;
         };
@@ -193,7 +194,8 @@ impl Session {
             self.fail(step, OpenFailure::Tool { message });
             return;
         };
-        let Some(rights) = rights(open, user) else {
+        let chosen = open.settings.permission.as_deref();
+        let Some(rights) = rights(open.trust, chosen, user) else {
             self.fail(step, OpenFailure::OtherSettings);
             return;
         };
@@ -227,15 +229,8 @@ impl Session {
         let method = match &open.conversation {
             Some(conversation) => {
                 // A resumed thread would otherwise go on with what it last had.
-                let usual = models.iter().find(|known| known.is_default);
-                model = model
-                    .or_else(|| user.model.clone())
-                    .or_else(|| usual.map(|known| known.model.clone()));
-                effort = effort.or_else(|| user.effort.clone()).or_else(|| {
-                    model
-                        .as_deref()
-                        .and_then(|model| default_effort(models, model))
-                });
+                model = self.model_for(model.as_ref());
+                effort = self.effort_for(effort.as_ref(), model.as_deref());
                 params["threadId"] = json!(conversation.id);
                 params["excludeTurns"] = json!(true);
                 "thread/resume"
@@ -253,82 +248,62 @@ impl Session {
         self.request(step, Pending::Thread, method, params);
     }
 
-    /// Whether the thread has what was asked for.
-    fn as_asked(&self, reply: &wire::ThreadReply) -> bool {
-        let (Some(rights), Some(user)) = (&self.0.rights, &self.0.config) else {
-            return false;
-        };
-        if !reply.approval_policy.same(&rights.approval)
-            || reply.approvals_reviewer != rights.reviewer
-        {
-            return false;
-        }
-        match &rights.access {
-            Access::Profile(name) => reply
-                .active_permission_profile
-                .as_ref()
-                .is_some_and(|profile| profile.id == *name),
-            Access::Mode(mode) => {
-                let sandbox = &reply.sandbox;
-                let kind = SANDBOXES.iter().find(|(sent, _)| sent == mode);
-                if kind.is_none_or(|(_, kind)| sandbox.kind != *kind) {
-                    return false;
-                }
-                sandbox.kind != "workspaceWrite"
-                    || sandbox.network() == user.workspace.network_access
-                        && sandbox
-                            .writable_roots
-                            .iter()
-                            .all(|root| user.workspace.writable_roots.contains(root))
-            }
-        }
-    }
-
     fn opened(&mut self, step: &mut Step, reply: wire::ThreadReply) {
+        let Some(thread) = reply.thread.as_ref().map(|thread| thread.id.clone()) else {
+            let message = UNREADABLE.into();
+            self.fail(step, OpenFailure::Tool { message });
+            return;
+        };
         let asked = self.0.open.conversation.as_ref();
-        if asked.is_some_and(|conversation| conversation.id != reply.thread.id) {
+        if asked.is_some_and(|conversation| conversation.id != thread) {
             self.fail(step, OpenFailure::OtherConversation);
             return;
         }
-        if !self.as_asked(&reply) {
+        let asked_for = self.0.rights.as_ref();
+        if !asked_for.is_some_and(|rights| self.holds(rights, &reply)) {
             self.fail(step, OpenFailure::OtherSettings);
             return;
         }
-        if reply.thread.id.len() > MAX_CONVERSATION {
+        if thread.len() > MAX_CONVERSATION {
             let message = "Codex의 대화 ID가 너무 깁니다.".into();
             self.fail(step, OpenFailure::Tool { message });
             return;
         }
         self.0.phase = Phase::Opened;
         self.0.stderr = String::new();
-        self.0.thread = Some(reply.thread.id.clone());
+        self.0.thread = Some(thread.clone());
         self.0.model = Some(reply.model.clone());
         self.0.effort = reply
             .reasoning_effort
             .clone()
             .or_else(|| default_effort(self.0.models.as_deref().unwrap_or_default(), &reply.model));
         step.events.push(Event::Opened {
-            conversation: reply.thread.id.clone(),
+            conversation: thread,
             version: self.0.version.as_deref().map(message),
-            replaced: false,
+            replaced: self.0.replaced,
         });
         step.events.push(Event::Reported(ReportedSettings {
             model: self.0.model.as_deref().map(message),
             effort: self.0.effort.as_deref().map(message),
             permission: Some(permission(&reply)),
         }));
-        self.notice_profile(step);
+        if self.0.open.settings.permission.is_some() {
+            self.notice_profile(step);
+        }
+        if self.0.open.conversation.is_some() && !self.0.unechoed.is_empty() {
+            self.search_history(step, 1, None);
+        }
     }
 
     /// The limits of the user's own permission profile do not come along with a level chosen
     /// here, so that is said.
-    fn notice_profile(&mut self, step: &mut Step) {
+    pub(super) fn notice_profile(&mut self, step: &mut Step) {
         let profile = self
             .0
             .config
             .as_ref()
             .and_then(|user| user.profile.as_ref());
-        let (Some(profile), Some(_)) = (profile, &self.0.open.settings.permission) else {
+        let Some(profile) = profile else {
             return;
         };
         let mut name = clean(profile);
@@ -350,7 +325,7 @@ impl Session {
 }
 
 /// What the reply says the thread may do.
-fn permission(reply: &wire::ThreadReply) -> ReportedPermission {
+pub(super) fn permission(reply: &wire::ThreadReply) -> ReportedPermission {
     let profile = reply.active_permission_profile.as_ref();
     let sandbox = &reply.sandbox;
     let approval = reply.approval_policy.word();

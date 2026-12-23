@@ -102,7 +102,7 @@ fn a_command_is_asked_and_answered() {
                 subject: "ls".into(),
                 folder: Some("/w".into()),
                 files: Vec::new(),
-                reason: Some("why".into()),
+                reason: Some("why\n계속 허용하면 똑같은 명령을 다시 묻지 않습니다.".into()),
             },
             answers: all.iter().map(|(choice, _)| *choice).collect(),
             complete: true,
@@ -176,7 +176,7 @@ fn files_are_asked_with_the_changes_of_their_item() {
                 diff: "@@ -0,0 +1,1 @@\n+x\n".into(),
                 left_out: 0,
             }],
-            reason: None,
+            reason: Some("계속 허용하면 같은 파일의 변경을 다시 묻지 않습니다.".into()),
         }
     );
     assert!(request.complete);
@@ -359,7 +359,13 @@ fn what_is_kept_of_a_request_is_bounded() {
     let params = json!({"questions": [{"id": big, "question": "q"}]});
     ask(&mut drive, 2, INPUT, params);
     file_item(&mut drive, added("x\n"));
-    ask(&mut drive, 3, FILES, json!({"reason": big}));
+    let step = ask(&mut drive, 3, FILES, json!({"reason": big}));
+    let ChatAsk::Permission { reason, .. } = card(&step).ask else {
+        panic!("{step:?}");
+    };
+    // The line that says what "for this chat" covers outlives the cut.
+    let reason = reason.unwrap_or_default();
+    assert!(reason.ends_with("\n계속 허용하면 같은 파일의 변경을 다시 묻지 않습니다."));
     let state = drive.adapter.save().state;
     assert!(state.len() < 256 * 1024, "{}", state.len());
 
