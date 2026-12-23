@@ -371,14 +371,33 @@ fn options_newer_than_the_oldest_tmux_are_set_quietly() {
     }
 }
 
-#[test]
-fn a_dead_pane_has_no_folder_though_its_number_names_a_process() {
-    let pid = std::process::id().to_string();
-    assert_eq!(pane_folder("1", &pid), std::path::PathBuf::new());
-    assert_eq!(
-        pane_folder("0", &pid),
-        std::env::current_dir().expect("own folder")
-    );
+#[tokio::test]
+async fn a_dead_pane_has_no_folder_though_its_number_names_a_process() {
+    // The process of a pane: one without a terminal, as this test's own in CI, has no folder.
+    let owned = Owned::new();
+    owned
+        .tmux
+        .start_direct()
+        .await
+        .expect("start owned fixture server");
+    let folder = owned
+        .home
+        .path()
+        .canonicalize()
+        .expect("canonical fixture directory");
+    owned
+        .tmux
+        .new_session("live", &folder, Some("sleep 30"), &[])
+        .await
+        .expect("owned fixture session");
+    let pid = owned
+        .tmux
+        .run_utf8(&["display-message", "-p", "-t", "=live:", "#{pane_pid}"])
+        .await
+        .expect("query");
+    let pid = pid.trim_end();
+    assert_eq!(pane_folder("1", pid), std::path::PathBuf::new());
+    assert_eq!(pane_folder("0", pid), folder);
 }
 
 /// A client that reaches a server on its way out can get this, on tmux 3.2 and on 3.6 alike
