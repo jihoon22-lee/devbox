@@ -336,3 +336,76 @@ fn a_settled_instruction_is_not_kept() {
         assert!(late.events.is_empty(), "{id}");
     }
 }
+
+/// What says what a tool did is shown with every character it has.
+#[test]
+fn what_a_tool_did_is_not_shown_as_something_else() {
+    let mut drive = running();
+    let mut body = |mut said: Value| {
+        said["id"] = json!("x");
+        let step = drive.line(&item("item/completed", said));
+        update(&step.events[0]).body.clone()
+    };
+    let command = body(json!({"type": "commandExecution", "command": "echo a\rls",
+        "cwd": "/w/\u{202e}gpj", "aggregatedOutput": "1\r2", "status": "completed"}));
+    let ChatItemBody::Command {
+        command,
+        folder,
+        output,
+        ..
+    } = command
+    else {
+        panic!("a command");
+    };
+    assert_eq!(command, "echo a\\u{d}ls");
+    assert_eq!(folder.as_deref(), Some("/w/\\u{202e}gpj"));
+    assert_eq!(output.text, "2");
+
+    let files = body(
+        json!({"type": "fileChange", "status": "completed", "changes": [
+            {"path": "evil.sh\rREADME.md", "diff": "@@\n",
+                "kind": {"type": "update", "move_path": "a\u{202e}hs.txt"}},
+        ]}),
+    );
+    let ChatItemBody::Files { files, .. } = files else {
+        panic!("files");
+    };
+    assert_eq!(files[0].path, "evil.sh\\u{d}README.md");
+    let to = "a\\u{202e}hs.txt".into();
+    assert_eq!(files[0].change, ChatFileChange::Move { to });
+
+    let tool = body(
+        json!({"type": "mcpToolCall", "server": "s\rt", "tool": "a\u{202e}b",
+        "status": "completed", "arguments": {"q": "\u{202e}"}}),
+    );
+    let ChatItemBody::Tool {
+        name,
+        server,
+        input,
+        ..
+    } = tool
+    else {
+        panic!("a tool");
+    };
+    assert_eq!(name, "a\\u{202e}b");
+    assert_eq!(server.as_deref(), Some("s\\u{d}t"));
+    assert_eq!(input, "{\"q\":\"\\u{202e}\"}");
+    let search = body(json!({"type": "webSearch", "query": "\u{1b}[8mhidden"}));
+    let ChatItemBody::Tool { input, .. } = search else {
+        panic!("a tool");
+    };
+    assert_eq!(input, "\\u{1b}[8mhidden");
+}
+
+#[test]
+fn five_hundred_skills_are_listed() {
+    let mut drive = Drive::opened(open_of("/w"));
+    let skills: Vec<Value> = (0..501)
+        .map(|n| {
+            json!({"name": format!("s{n}"), "description": "", "path": format!("/s/{n}"),
+                "enabled": true})
+        })
+        .collect();
+    let step = drive.reply("skills/list", json!({"data": [{"skills": skills}]}));
+    assert!(matches!(&step.events[..], [Event::Commands(commands)] if commands.len() == 500));
+}

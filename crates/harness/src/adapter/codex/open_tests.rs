@@ -457,3 +457,128 @@ fn what_the_daemon_knows_of_codex_before_it_runs() {
         }
     );
 }
+
+#[test]
+fn a_warning_that_comes_before_the_resumed_thread_is_shown() {
+    let mut open = open_of("/w");
+    open.conversation = Some(Conversation {
+        id: "t-9".into(),
+        used: true,
+    });
+    let mut drive = Drive::configured(open, json!([]));
+    let line = |method: &str, thread: &str| {
+        json!({"method": method, "params": {"threadId": thread,
+            "message": format!("{method} of {thread}"), "turn": {"id": "u-1"}}})
+    };
+    assert!(drive.line(&line("warning", "t-other")).events.is_empty());
+    assert!(drive.line(&line("turn/started", "t-9")).events.is_empty());
+    let step = drive.line(&line("warning", "t-9"));
+    assert!(matches!(
+        &step.events[..],
+        [Event::Item(update)] if matches!(
+            &update.body,
+            ChatItemBody::Notice { text, .. } if text == "warning of t-9"
+        )
+    ));
+    drive.answer(|_| {});
+    assert_eq!(drive.failure(), None);
+}
+
+#[test]
+fn a_resume_sends_these_lines_in_this_order() {
+    let mut open = open_of("/w");
+    open.conversation = Some(Conversation {
+        id: "t-9".into(),
+        used: true,
+    });
+    let drive = Drive::configured(open, json!([]));
+    let sent: Vec<(Option<u64>, &str)> = drive
+        .sent
+        .iter()
+        .map(|line| {
+            (
+                line["id"].as_u64(),
+                line["method"].as_str().expect("a method"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (Some(1), "initialize"),
+            (None, "initialized"),
+            (Some(2), "account/read"),
+            (Some(3), "model/list"),
+            (Some(4), "config/read"),
+            (Some(5), "skills/list"),
+            (Some(6), "thread/resume"),
+        ]
+    );
+}
+
+#[test]
+fn a_saved_state_without_a_later_field_still_loads() {
+    let mut drive = Drive::opened(open_of("/w"));
+    drive.command(Command::Instruct {
+        id: "i-1".into(),
+        content: ChatContent::Text { text: "hi".into() },
+        settings: ChosenSettings::default(),
+    });
+    let saved = drive.adapter.save();
+    let state: Value = serde_json::from_str(&saved.state).expect("JSON");
+    // Enums with values are tagged, so that a later variant or field can be told apart.
+    assert_eq!(
+        state["rights"]["access"],
+        json!({"type": "mode", "value": "workspace-write"})
+    );
+    assert_eq!(state["pending"]["7"]["type"], "turn");
+
+    let loads = |state: &Value| {
+        Codex
+            .load(&Saved {
+                version: saved.version,
+                state: state.to_string(),
+            })
+            .is_some()
+    };
+    let at = [
+        "",
+        "/rights",
+        "/config",
+        "/config/workspace",
+        "/models/0",
+        "/pending/7",
+    ];
+    for pointer in at {
+        let object = state.pointer(pointer).expect("there").as_object();
+        for key in object.expect("an object").keys() {
+            if key == "open" || key == "type" {
+                continue;
+            }
+            let mut without = state.clone();
+            let object = without.pointer_mut(pointer).expect("there");
+            object.as_object_mut().expect("an object").remove(key);
+            assert!(loads(&without), "{pointer}/{key}");
+        }
+    }
+}
+
+#[test]
+fn a_config_reply_without_its_layers_is_not_read_as_none() {
+    for reply in [json!({}), json!({"layers": null}), json!({"config": {}})] {
+        let mut drive = Drive::new(open_of("/w"));
+        drive.reply("initialize", json!({"userAgent": "devbox/0.180.0 (x)"}));
+        drive.reply(
+            "account/read",
+            json!({"account": {}, "requiresOpenaiAuth": true}),
+        );
+        drive.reply("model/list", json!({"data": []}));
+        drive.reply("config/read", reply.clone());
+        let message = "Codex의 답을 읽지 못했습니다.".into();
+        assert_eq!(
+            drive.failure(),
+            Some(&OpenFailure::Tool { message }),
+            "{reply}"
+        );
+    }
+}

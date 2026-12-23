@@ -107,7 +107,11 @@ enum Phase {
 
 /// A request of ours that has no reply yet.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 enum Pending {
     Initialize,
     Account,
@@ -116,11 +120,15 @@ enum Pending {
     Skills,
     Thread,
     Turn {
+        #[serde(default)]
         instruction: String,
+        #[serde(default)]
         model: Option<String>,
+        #[serde(default)]
         effort: Option<String>,
     },
     Steer {
+        #[serde(default)]
         instruction: String,
     },
 }
@@ -141,35 +149,56 @@ struct OpenItem {
 #[serde(rename_all = "camelCase")]
 struct State {
     open: Open,
+    #[serde(default)]
     writes: Writes,
+    #[serde(default)]
     last_request: u64,
+    #[serde(default)]
     pending: BTreeMap<u64, Pending>,
+    #[serde(default)]
     phase: Phase,
+    #[serde(default)]
     closing: bool,
     /// The end of the standard error, kept only until the tool is open.
+    #[serde(default)]
     stderr: String,
+    #[serde(default)]
     version: Option<String>,
     /// The three replies `thread/start` waits for.
+    #[serde(default)]
     signed_in: bool,
+    #[serde(default)]
     models: Option<Vec<wire::Model>>,
+    #[serde(default)]
     config: Option<open::Settings>,
     /// The rights the thread was asked for.
+    #[serde(default)]
     rights: Option<open::Rights>,
+    #[serde(default)]
     thread: Option<String>,
     /// What holds for the next turn.
+    #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
     effort: Option<String>,
+    #[serde(default)]
     turn: Option<String>,
+    #[serde(default)]
     ended: Option<String>,
     /// Instructions written as a turn whose turn has not started.
+    #[serde(default)]
     awaiting: BTreeSet<String>,
     /// Instructions handed to Codex whose `userMessage` has not come. Only the open ones, since
     /// the state is saved again and again and a generation can last for days.
+    #[serde(default)]
     unechoed: BTreeSet<String>,
+    #[serde(default)]
     items: BTreeMap<String, OpenItem>,
     /// Hashes of the warnings already shown.
+    #[serde(default)]
     warned: BTreeSet<String>,
     /// Name and path of the skills that are on.
+    #[serde(default)]
     skills: BTreeMap<String, String>,
 }
 

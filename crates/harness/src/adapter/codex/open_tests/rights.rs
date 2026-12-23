@@ -335,3 +335,38 @@ fn notices(drive: &Drive) -> Vec<(&str, &str)> {
     });
     notices.collect()
 }
+
+/// Codex puts the hooks of the main checkout's `config.toml` into the worktree's own layer.
+#[test]
+fn a_worktree_with_the_main_checkouts_hooks_opens() {
+    let hooks = json!({"hooks": {"session_start": []}});
+    let own = PathBuf::from("/w/wt/.codex/hooks.json");
+    let main = PathBuf::from("/w/main/.codex/config.toml");
+    let drive = |shown: &[&PathBuf], config: &Value| {
+        let mut open = open_of("/w/wt");
+        open.trust = FolderSettings::Use;
+        open.shown = shown.iter().copied().cloned().collect();
+        Drive::configured(open, json!([project_layer("/w/wt", config.clone())]))
+    };
+    let asks = |drive: &Drive| {
+        let files = vec![PathBuf::from("/w/wt/.codex/config.toml")];
+        assert_eq!(drive.failure(), Some(&OpenFailure::FolderFiles { files }));
+    };
+    let opened = drive(&[&main, &own], &hooks);
+    assert_eq!(opened.failure(), None);
+    opened.thread_request();
+
+    let more = json!({"hooks": {}, "model": "gpt-a"});
+    asks(&drive(&[&main, &own], &more));
+    asks(&drive(&[&own], &hooks));
+    // A file that is a layer of its own is not where these hooks come from.
+    let mut open = open_of("/w/wt");
+    open.trust = FolderSettings::Use;
+    let above = PathBuf::from("/w/.codex/config.toml");
+    open.shown = vec![above, own.clone()];
+    let layers = json!([
+        project_layer("/w/wt", hooks.clone()),
+        project_layer("/w", json!({})),
+    ]);
+    asks(&Drive::configured(open, layers));
+}

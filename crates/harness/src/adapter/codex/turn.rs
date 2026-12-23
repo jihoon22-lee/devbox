@@ -10,8 +10,8 @@ use crate::model::{ChatItemBody, ChosenSettings, ItemStatus, NoticeCode, NoticeL
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
-/// What a tool may list without filling the state without end.
-const MAX_SKILLS: usize = 200;
+/// The actor's limit of the command list, kept here too so the state stays bounded.
+const MAX_SKILLS: usize = 500;
 const MAX_WARNINGS: usize = 100;
 /// It tells the user to trust the folder in their settings, but we opened it that way.
 const UNTRUSTED_WARNING: &str = "Project-local config, hooks, and exec policies are disabled";
@@ -129,11 +129,17 @@ impl Session {
 
     pub(super) fn notification(&mut self, step: &mut Step, method: &str, params: &RawValue) {
         let scope = wire::read::<wire::Scope>(params).and_then(|scope| scope.thread_id);
-        if scope.is_some() && scope != self.0.thread {
+        let warning = matches!(method, "warning" | "configWarning" | "deprecationNotice");
+        // A resumed thread can warn before the reply that names it. Nothing else may come then.
+        let ours = match &self.0.open.conversation {
+            Some(asked) if warning && self.0.phase == Phase::Opening => Some(&asked.id),
+            _ => self.0.thread.as_ref(),
+        };
+        if scope.is_some() && scope.as_ref() != ours {
             return;
         }
         match method {
-            "warning" | "configWarning" | "deprecationNotice" => self.warning(step, params),
+            _ if warning => self.warning(step, params),
             "skills/changed" if self.0.phase == Phase::Opened => self.ask_skills(step),
             _ if scope.is_none() => {}
             "turn/started" => self.turn_started(step, params),
@@ -292,6 +298,7 @@ impl Session {
                 // A name that had to be changed would not reach the skill.
                 || skill.name.len() > 256
                 || clean(&skill.name) != skill.name
+                // A cut path would not lead to the skill, and the state keeps every one.
                 || skill.path.len() > MAX_MESSAGE
             {
                 continue;

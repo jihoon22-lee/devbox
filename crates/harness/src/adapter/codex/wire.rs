@@ -65,21 +65,18 @@ pub(super) struct Models {
 }
 
 /// Also kept in the adapter's state.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub(super) struct Model {
     pub model: String,
-    #[serde(default)]
     pub is_default: bool,
-    #[serde(default)]
     pub default_reasoning_effort: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub(super) struct Config {
-    /// Highest first.
-    #[serde(default)]
-    pub layers: Option<Vec<Layer>>,
+    /// Highest first. Required: read as none, a reply without them would widen the rights.
+    pub layers: Vec<Layer>,
 }
 
 #[derive(Deserialize)]
@@ -117,12 +114,20 @@ pub(super) struct LayerWorkspace {
     pub exclude_slash_tmp: Option<bool>,
 }
 
-/// An approval policy, sent back as it was read.
+/// An approval policy, sent back as it was read. It is stored in that shape too, so it has no
+/// tag.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(super) enum Approval {
     Name(String),
     Granular { granular: BTreeMap<String, bool> },
+}
+
+/// Matches no reply.
+impl Default for Approval {
+    fn default() -> Self {
+        Self::Name(String::new())
+    }
 }
 
 impl Approval {

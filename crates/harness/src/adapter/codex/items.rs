@@ -84,14 +84,14 @@ fn file(change: wire::Change) -> ChatFile {
         "delete" => (ChatFileChange::Delete, whole(&change.diff, '-')),
         _ => {
             let kind = match change.kind.move_path {
-                Some(to) => ChatFileChange::Move { to: clean(&to) },
+                Some(to) => ChatFileChange::Move { to: visible(&to) },
                 None => ChatFileChange::Edit,
             };
             (kind, change.diff)
         }
     };
     ChatFile {
-        path: clean(&change.path),
+        path: visible(&change.path),
         change: kind,
         diff: clean(&diff),
         left_out: 0,
@@ -118,12 +118,12 @@ fn tool(kind: &str, call: ToolCall, completed: bool) -> ChatItemBody {
         texts(&call.content_items.unwrap_or_default())
     };
     ChatItemBody::Tool {
-        name: clean(call.tool.as_deref().unwrap_or(kind)),
+        name: visible(call.tool.as_deref().unwrap_or(kind)),
         server: call
             .server
             .filter(|_| kind == "mcpToolCall")
-            .map(|server| clean(&server)),
-        input: clean(&input.unwrap_or_default()),
+            .map(|server| visible(&server)),
+        input: visible(&input.unwrap_or_default()),
         output: ChatOutput {
             text: clean(&output),
             left_out: 0,
@@ -162,8 +162,8 @@ fn body(kind: &str, item: &RawValue, completed: bool) -> Option<(ChatItemBody, C
             // The pieces miss the start of the output, so the end replaces them.
             let output = command.aggregated_output.unwrap_or_default();
             ChatItemBody::Command {
-                command: clean(&command.command),
-                folder: command.cwd.map(|folder| clean(&folder)),
+                command: visible(&command.command),
+                folder: command.cwd.map(|folder| visible(&folder)),
                 output: ChatOutput {
                     text: cleaner.push(&output),
                     left_out: 0,

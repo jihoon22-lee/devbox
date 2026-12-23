@@ -84,14 +84,21 @@ pub(super) struct Settings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub(super) enum Access {
     Mode(String),
     Profile(String),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// Matches no reply.
+impl Default for Access {
+    fn default() -> Self {
+        Self::Mode(String::new())
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub(super) struct Rights {
     approval: Approval,
     reviewer: String,
@@ -152,7 +159,11 @@ fn settings(layers: &[wire::Layer], open: &Open) -> Result<Settings, OpenFailure
             let keys: BTreeMap<String, IgnoredAny> =
                 wire::read(&layer.config).ok_or_else(unreadable)?;
             let file: PathBuf = codex.join("config.toml");
-            if !keys.is_empty() && !open.shown.contains(&file) {
+            let hooks_only = keys.len() == 1 && keys.contains_key("hooks");
+            if !keys.is_empty()
+                && !open.shown.contains(&file)
+                && !(hooks_only && hooks_shown(layers, open))
+            {
                 unshown.push(file);
             }
             out.folder_profiles |= config.permissions.is_some_and(|map| !map.is_empty());
@@ -184,6 +195,20 @@ fn settings(layers: &[wire::Layer], open: &Open) -> Result<Settings, OpenFailure
         exclude_slash_tmp,
     };
     Ok(out)
+}
+
+/// Whether the user was shown a `config.toml` that is no layer of its own. A linked worktree's
+/// layer takes the hooks of the main checkout's file, and `Open` does not say where that
+/// checkout is, so any such file counts.
+fn hooks_shown(layers: &[wire::Layer], open: &Open) -> bool {
+    open.shown.iter().any(|file| {
+        let codex = file.parent();
+        file.ends_with(".codex/config.toml")
+            && !layers.iter().any(|layer| {
+                let folder = layer.name.dot_codex_folder.as_deref().map(Path::new);
+                folder == codex
+            })
+    })
 }
 
 /// The rights to ask for: the choice made here, else the user's own, else the narrow defaults.
@@ -259,7 +284,7 @@ impl Session {
                 self.start_thread(step);
             }),
             Pending::Config => wire::read::<wire::Config>(result).map(|reply| {
-                match settings(&reply.layers.unwrap_or_default(), &self.0.open) {
+                match settings(&reply.layers, &self.0.open) {
                     Ok(settings) => {
                         self.0.config = Some(settings);
                         self.start_thread(step);

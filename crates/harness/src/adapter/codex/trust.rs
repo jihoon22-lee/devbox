@@ -98,17 +98,23 @@ fn repository_root(folder: &Path) -> io::Result<Option<&Path>> {
     Ok(None)
 }
 
-/// The main checkout of a linked worktree.
-fn main_checkout(root: &Path) -> io::Result<Option<PathBuf>> {
-    let git = root.join(".git");
+/// Where the `.git` file of a folder points.
+fn pointed(folder: &Path) -> io::Result<Option<PathBuf>> {
+    let git = folder.join(".git");
     if !is_file(&git)? {
         return Ok(None);
     }
-    let pointer = fs::read_to_string(&git)?;
-    let Some(gitdir) = pointer.trim().strip_prefix("gitdir:") else {
+    let text = fs::read_to_string(&git)?;
+    let target = text.trim().strip_prefix("gitdir:");
+    Ok(target.map(|target| folder.join(target.trim())))
+}
+
+/// The main checkout of a linked worktree: the folder above the common git folder whose `.git`
+/// is that folder or points at it. A bare repository has none.
+fn main_checkout(root: &Path) -> io::Result<Option<PathBuf>> {
+    let Some(gitdir) = pointed(root)? else {
         return Ok(None);
     };
-    let gitdir = root.join(gitdir.trim());
     // A submodule has no `commondir`.
     let Some(common) = present(fs::read_to_string(gitdir.join("commondir")))? else {
         return Ok(None);
@@ -116,10 +122,10 @@ fn main_checkout(root: &Path) -> io::Result<Option<PathBuf>> {
     let Some(common) = present(fs::canonicalize(gitdir.join(common.trim())))? else {
         return Ok(None);
     };
-    // The git folder of a bare repository is not inside a checkout.
-    if common.file_name().is_some_and(|name| name == ".git") {
-        Ok(common.parent().map(Path::to_owned))
-    } else {
-        Ok(None)
-    }
+    let Some(parent) = common.parent() else {
+        return Ok(None);
+    };
+    let marker = pointed(parent)?.unwrap_or_else(|| parent.join(".git"));
+    let same = present(fs::canonicalize(marker))?.is_some_and(|marker| marker == common);
+    Ok(same.then(|| parent.to_owned()))
 }

@@ -161,3 +161,54 @@ fn a_folder_that_cannot_be_read_is_an_error() {
     }
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).expect("opened");
 }
+
+/// A linked worktree `<at>` of the git folder `<common>`.
+fn worktree(root: &Path, at: &str, common: &str) {
+    write(
+        root,
+        &format!("{common}/worktrees/w/HEAD"),
+        "ref: refs/heads/w\n",
+    );
+    write(root, &format!("{common}/worktrees/w/commondir"), "../..\n");
+    let gitdir = root.join(common).join("worktrees/w");
+    write(
+        root,
+        &format!("{at}/.git"),
+        &format!("gitdir: {}\n", gitdir.display()),
+    );
+}
+
+#[test]
+fn a_checkout_that_points_at_a_bare_folder_is_the_main_one() {
+    let (_keep, root) = root();
+    write(&root, "proj/.bare/HEAD", "ref: refs/heads/main\n");
+    write(&root, "proj/.git", "gitdir: ./.bare\n");
+    worktree(&root, "proj/feat", "proj/.bare");
+    write(&root, "proj/feat/.codex/config.toml", "");
+    write(&root, "proj/.codex/config.toml", "");
+    write(&root, "proj/.codex/hooks.json", "{}");
+    assert_eq!(
+        found(&root, "proj/feat", None),
+        [
+            "proj/.codex/config.toml",
+            "proj/.codex/hooks.json",
+            "proj/feat/.codex/config.toml",
+        ]
+    );
+}
+
+#[test]
+fn a_bare_repository_next_to_another_one_has_no_checkout() {
+    let (_keep, root) = root();
+    write(&root, "x/repo.git/HEAD", "ref: refs/heads/main\n");
+    write(&root, "x/.git/HEAD", "ref: refs/heads/main\n");
+    write(&root, "x/.codex/hooks.json", "{}");
+    worktree(&root, "x/wt", "x/repo.git");
+    write(&root, "x/wt/.codex/config.toml", "");
+    assert_eq!(found(&root, "x/wt", None), ["x/wt/.codex/config.toml"]);
+    // A pointer at some other folder does not make it one either.
+    fs::remove_dir_all(root.join("x/.git")).expect("removed");
+    write(&root, "x/other/HEAD", "ref: refs/heads/main\n");
+    write(&root, "x/.git", "gitdir: ./other\n");
+    assert_eq!(found(&root, "x/wt", None), ["x/wt/.codex/config.toml"]);
+}
