@@ -11,7 +11,7 @@ async fn seed(
 ) -> AgentTask {
     let task: AgentTask = serde_json::from_value(serde_json::json!({
         "id":"tool-recovery","projectId":f.project,"title":"Owned recovery","profile":"missing","baseBranch":"main",
-        "branch":null,"worktreePath":null,"workdir":f.repo,"sessionId":null,"terminalId":terminal,
+        "branch":null,"worktreePath":null,"location":"project","workdir":f.repo,"sessionId":null,"terminalId":terminal,
         "state":state,"toolExited":exited,"reason":null,"attention":null,"port":20000,"prompt":"",
         "followUps":[],"tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null
     })).expect("owned task");

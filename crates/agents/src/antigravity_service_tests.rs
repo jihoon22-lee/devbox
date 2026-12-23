@@ -86,7 +86,7 @@ async fn a_start_without_a_work_folder_is_refused_before_anything_exists() {
 fn reserved(id: &str, profile: &str, workdir: &Path, worktree: bool) -> AgentTask {
     serde_json::from_value(serde_json::json!({
         "id":id,"projectId":"p","title":"Owned","profile":profile,"baseBranch":"main",
-        "branch":worktree.then_some("agent/fix"),"worktreePath":worktree.then_some(workdir),
+        "branch":worktree.then_some("agent/fix"),"worktreePath":worktree.then_some(workdir),"location":if worktree {"worktree"} else {"project"},
         "workdir":workdir,"sessionId":null,"terminalId":null,"state":"preparing","reason":null,
         "attention":null,"port":20000,"prompt":"owned prompt","followUps":[],"tokens":null,
         "prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null
@@ -351,7 +351,7 @@ async fn a_first_launch_queues_its_prompt_and_stops_at_a_folder_that_appeared_me
 async fn running(f: &Fixture, session: Option<&str>, resumed: bool) {
     let task: AgentTask = serde_json::from_value(serde_json::json!({
         "id":"agy","projectId":f.project,"title":"Owned","profile":"antigravity","baseBranch":"main",
-        "branch":"agent/fix","worktreePath":"/owned/project-agents/fix","workdir":"/owned/project-agents/fix",
+        "branch":"agent/fix","worktreePath":"/owned/project-agents/fix","location":"worktree","workdir":"/owned/project-agents/fix",
         "sessionId":session,"terminalId":"term","state":"running","reason":null,"attention":null,
         "port":20000,"prompt":"owned prompt","followUps":[],"tokens":null,"prUrl":null,
         "closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null

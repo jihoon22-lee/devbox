@@ -20,7 +20,7 @@ async fn owned() -> (Fixture, AgentTask, PathBuf) {
     let task: AgentTask = serde_json::from_value(serde_json::json!({
         "id":"run-selector", "projectId":fixture.project, "title":"Owned runtime selector",
         "profile":"missing-profile", "baseBranch":"main", "branch":"agent/run-selector",
-        "worktreePath":directory, "workdir":directory, "sessionId":null, "terminalId":null,
+        "worktreePath":directory,"location":"worktree", "workdir":directory, "sessionId":null, "terminalId":null,
         "state":"idle", "reason":null, "attention":null, "port":20120, "prompt":"",
         "followUps":[], "tokens":null, "prUrl":null, "closedHow":null,
         "createdMs":0, "updatedMs":0, "closedMs":null

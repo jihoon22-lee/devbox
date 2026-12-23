@@ -16,6 +16,7 @@ export function task(
     baseBranch: "main",
     branch: `agent/${id}`,
     worktreePath: "/fixture/worktree",
+    location: "worktree",
     workdir: "/fixture/worktree",
     sessionId: "s",
     terminalId: "t",

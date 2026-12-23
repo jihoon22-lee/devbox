@@ -215,6 +215,11 @@ impl AgentsService {
                         starting_since_ms: (profile.hooks == crate::profile::Hooks::Pi)
                             .then_some(now),
                         first_instruction,
+                        location: if p.worktree {
+                            TaskLocation::Worktree
+                        } else {
+                            TaskLocation::Project
+                        },
                     };
                     if let Err(error) = crate::limits::serialized(&task, crate::limits::TASK_BYTES)
                     {

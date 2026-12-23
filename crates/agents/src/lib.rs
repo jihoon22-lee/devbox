@@ -1,4 +1,5 @@
 pub mod command_path;
+mod error;
 pub mod hooks;
 pub mod model;
 pub mod plan;
@@ -31,6 +32,11 @@ pub const MIGRATIONS: &[Migration] = &[
         domain: "agents",
         version: 3,
         sql: store::MIGRATION_3,
+    },
+    Migration {
+        domain: "agents",
+        version: 4,
+        sql: store::MIGRATION_4,
     },
 ];
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);

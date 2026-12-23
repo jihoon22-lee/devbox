@@ -56,7 +56,7 @@ async fn action_fixture() -> (Fixture, AgentTask, PathBuf) {
     git(&wt, &["commit", "-m", "agent"]);
     let task: AgentTask = serde_json::from_value(serde_json::json!({
         "id":"review-task","projectId":fixture.project,"title":"Review","profile":"claude","baseBranch":"main",
-        "branch":"agent/review","worktreePath":wt,"workdir":wt,"sessionId":null,"terminalId":null,
+        "branch":"agent/review","worktreePath":wt,"location":"worktree","workdir":wt,"sessionId":null,"terminalId":null,
         "state":"idle","reason":null,"attention":null,"port":20000,"prompt":"owned prompt","followUps":[],
         "tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null
     })).expect("owned task");

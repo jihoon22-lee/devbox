@@ -201,7 +201,7 @@ mod tests {
         // A repeated session changes nothing on a task that has it.
         let mut task: crate::model::AgentTask = serde_json::from_value(serde_json::json!({
             "id": "a", "projectId": "p", "title": "t", "profile": "opencode",
-            "baseBranch": "main", "branch": null, "worktreePath": null, "workdir": "/w",
+            "baseBranch": "main", "branch": null, "worktreePath": null, "location": "project", "workdir": "/w",
             "sessionId": null, "terminalId": null, "state": "running", "reason": null,
             "attention": null, "port": 1, "prompt": "", "followUps": [], "tokens": null,
             "prUrl": null, "closedHow": null, "createdMs": 1, "updatedMs": 1, "closedMs": null,

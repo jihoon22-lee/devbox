@@ -13,6 +13,29 @@ CREATE TABLE agents_tasks (
 CREATE INDEX agents_tasks_project ON agents_tasks(project_id);
 CREATE INDEX agents_tasks_state ON agents_tasks(state);";
 
+/// Lets a task have no project and records where each one works. A body that is not a JSON object
+/// is copied byte for byte. `rowid` is copied because `IdleCursor` walks in its order.
+pub const MIGRATION_4: &str = "
+CREATE TABLE agents_tasks_4 (
+  id TEXT PRIMARY KEY, project_id TEXT, state TEXT NOT NULL, updated_ms INTEGER NOT NULL,
+  closed_ms INTEGER, body TEXT NOT NULL, request_id TEXT UNIQUE, request_hash TEXT);
+INSERT INTO agents_tasks_4(rowid,id,project_id,state,updated_ms,closed_ms,body)
+  SELECT rowid,id,project_id,state,updated_ms,closed_ms,
+    CASE WHEN json_valid(body) THEN CASE WHEN json_type(body)='object' THEN json_set(body,'$.location',
+      CASE WHEN json_extract(body,'$.worktreePath') IS NULL THEN 'project' ELSE 'worktree' END)
+    ELSE body END ELSE body END
+  FROM agents_tasks;
+CREATE TABLE agents_runtime_4 (id TEXT PRIMARY KEY REFERENCES agents_tasks_4(id), body TEXT NOT NULL);
+INSERT INTO agents_runtime_4(rowid,id,body) SELECT rowid,id,body FROM agents_runtime;
+CREATE TABLE agents_closed_reviews_4 (id TEXT PRIMARY KEY REFERENCES agents_tasks_4(id), body TEXT NOT NULL);
+INSERT INTO agents_closed_reviews_4(rowid,id,body) SELECT rowid,id,body FROM agents_closed_reviews;
+DROP TABLE agents_runtime; DROP TABLE agents_closed_reviews; DROP TABLE agents_tasks;
+ALTER TABLE agents_tasks_4 RENAME TO agents_tasks;
+ALTER TABLE agents_runtime_4 RENAME TO agents_runtime;
+ALTER TABLE agents_closed_reviews_4 RENAME TO agents_closed_reviews;
+CREATE INDEX agents_tasks_project ON agents_tasks(project_id);
+CREATE INDEX agents_tasks_state ON agents_tasks(state);";
+
 pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
     let body = serde_json::to_string(task)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
@@ -219,6 +242,7 @@ mod tests {
             activity_seq: 0,
             starting_since_ms: None,
             first_instruction: None,
+            location: crate::model::TaskLocation::Worktree,
         }
     }
     #[test]

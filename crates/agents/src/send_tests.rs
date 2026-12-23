@@ -2,7 +2,7 @@ use super::*;
 fn provisional() -> (AgentTask, Reservation) {
     let mut task: AgentTask = serde_json::from_value(serde_json::json!({
         "id":"owned","projectId":"p","title":"fixture","profile":"fixture","baseBranch":"main",
-        "branch":null,"worktreePath":null,"workdir":"/owned","sessionId":"session","terminalId":"terminal",
+        "branch":null,"worktreePath":null,"location":"project","workdir":"/owned","sessionId":"session","terminalId":"terminal",
         "state":"idle","reason":null,"attention":{"kind":"idle","message":"old attention","atMs":1},
         "port":20000,"prompt":"prompt","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,
         "createdMs":0,"updatedMs":1,"closedMs":null,"activitySeq":4

@@ -440,6 +440,7 @@ impl AgentsService {
                         if clear {
                             task.branch = None;
                             task.worktree_path = None;
+                            task.location = crate::model::TaskLocation::Project;
                             if let Some(repo) = repo_path {
                                 task.workdir = repo;
                             }

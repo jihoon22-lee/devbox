@@ -120,6 +120,7 @@ impl Fixture {
             activity_seq: 0,
             starting_since_ms: None,
             first_instruction: None,
+            location: TaskLocation::Project,
         };
         self.svc
             .db

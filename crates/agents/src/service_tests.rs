@@ -22,7 +22,7 @@ fn same_state_session_metadata_and_closed_hooks() {
     assert_eq!(t.session_id.as_deref(), Some("session"));
 }
 fn task() -> crate::model::AgentTask {
-    serde_json::from_str(r#"{"id":"a","projectId":"p","title":"x","profile":"claude","baseBranch":"main","branch":null,"worktreePath":null,"workdir":"/tmp","sessionId":null,"terminalId":null,"state":"preparing","reason":null,"attention":null,"port":20000,"prompt":"","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null}"#).expect("owned fixture")
+    serde_json::from_str(r#"{"id":"a","projectId":"p","title":"x","profile":"claude","baseBranch":"main","branch":null,"worktreePath":null,"location":"project","workdir":"/tmp","sessionId":null,"terminalId":null,"state":"preparing","reason":null,"attention":null,"port":20000,"prompt":"","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null}"#).expect("owned fixture")
 }
 
 #[test]

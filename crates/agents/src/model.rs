@@ -1,8 +1,9 @@
 // crates/agents/src/model.rs
 use crate::state::{AgentState, CloseHow};
-use devbox_protocol::domain_error;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+pub use crate::error::*;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -88,6 +89,20 @@ pub enum FirstInstructionReason {
     Unobserved,
 }
 
+/// Where a task works. `project_id` only groups it in lists and gives it no rights by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TaskLocation {
+    /// A folder of its own that devbox made for the task.
+    Managed,
+    /// A folder the user picked.
+    Directory,
+    /// The registered project's own folder.
+    Project,
+    /// A work folder and branch devbox made from the project.
+    Worktree,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTask {
@@ -141,6 +156,10 @@ pub struct AgentTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub first_instruction: Option<FirstInstruction>,
+    /// Where the task works.
+    // No default: a record the upgrade missed is a read error, not a guess. Kept last, so a
+    // record written again keeps the key where the upgrade put it.
+    pub location: TaskLocation,
 }
 
 impl AgentTask {
@@ -428,129 +447,6 @@ pub struct AgentRebaseStatus {
 #[serde(rename_all = "camelCase")]
 pub struct AgentTest {
     pub run_id: String,
-}
-
-domain_error! {
-    pub enum AgentsError {
-        TitleInvalid = "agents.title_invalid",
-        SlugExhausted = "agents.slug_exhausted",
-        NotFound { id: String } = "agents.not_found",
-        ProjectNotFound { id: String } = "agents.project_not_found",
-        ProfileNotFound { id: String } = "agents.profile_not_found",
-        BadState { state: String } = "agents.bad_state",
-        WorktreeDirty { files: Vec<String> } = "agents.worktree_dirty",
-        WorktreeChangesHidden = "agents.worktree_changes_hidden",
-        BaseDirty { files: Vec<String> } = "agents.base_dirty",
-        BaseNotCheckedOut { branch: String } = "agents.base_not_checked_out",
-        Conflict { files: Vec<String> } = "agents.conflict",
-        UnmergedCommits { count: u32 } = "agents.unmerged_commits",
-        GhMissing = "agents.gh_missing",
-        NotRepo = "agents.not_repo",
-        StateChanged { head: String, base: String, unmerged: u32 } = "agents.state_changed",
-        OperationInProgress = "agents.operation_in_progress",
-        UnsafeWorktree = "agents.unsafe_worktree",
-        BranchExists { branch: String } = "agents.branch_exists",
-        WorktreeAddPartial { branch: String, path: String, path_exists: bool, branch_exists: Option<bool>, worktree_registered: Option<bool> } = "agents.worktree_add_partial",
-        InvalidInput = "agents.invalid_input",
-        SessionMissing = "agents.session_missing",
-        SessionMetadata { diagnostic: crate::tracker::Diagnostic } = "agents.session_metadata",
-        InputTooLarge { limit_bytes: u32 } = "agents.input_too_large",
-        ControlCharacters = "agents.control_characters",
-        PrTitleTooLong { limit_bytes: u32 } = "agents.pr_title_too_long",
-        SquashMessageTooLong { limit_bytes: u32 } = "agents.squash_message_too_long",
-        TeardownCommandTooLong { limit_bytes: u32 } = "agents.teardown_command_too_long",
-        TeardownCommandInvalid = "agents.teardown_command_invalid",
-        // Which `[agent] teardown` command failed (1-based) and its exit code, `None` when it was
-        // killed or timed out. Its text stays out; the user reads it in the file.
-        TeardownFailed { index: u32, exit_code: Option<i32> } = "agents.teardown_failed",
-        // A work folder with initialized submodules: Git removes it only with force, which devbox
-        // never uses. `path` is the folder, for the command that removes it.
-        WorktreeHasSubmodules { path: String } = "agents.worktree_has_submodules",
-        DeliveryUnknown = "agents.delivery_unknown",
-        AwaitingInput = "agents.awaiting_input",
-        ToolStarting = "agents.tool_starting",
-        ClaudeConversationUnavailable = "agents.claude_conversation_unavailable",
-        ResumeUnavailable = "agents.resume_unavailable",
-        ReviewUnavailable = "agents.review_unavailable",
-        DiscardSnapshotUnavailable { reason: String } = "agents.discard_snapshot_unavailable",
-        ListChanged = "agents.list_changed",
-        ProjectTrustRequired { id: String } = "agents.project_trust_required",
-        ToolMissing { command: String } = "agents.tool_missing",
-        // The profile's tool family keeps its connection beside the task's work folder, so a task
-        // without one is refused before anything starts. `tool` is the profile's label.
-        WorkFolderRequired { tool: String } = "agents.work_folder_required",
-        // A folder of the hooks folder's name is beside the work folder and is not this task's.
-        // `path` is that folder, for the user to remove or rename.
-        HooksFolderExists { path: String } = "agents.hooks_folder_exists",
-        // The prompt of a task whose tool gets it pasted starts with `!` or `/`, which the tool
-        // would run as a shell or tool command. `tool` is the profile's label.
-        FirstInstructionCommand { tool: String } = "agents.first_instruction_command",
-        // The prompt of a `promptArg` profile that gets it as an argument of its own (`""` or a
-        // separate flag) starts with `-`, which the tool could read as an option. `tool` is the
-        // profile's label.
-        PromptOption { tool: String } = "agents.prompt_option",
-        // `[agent] copy` failed while copying a project file into the new work folder.
-        CopyFailed { path: Option<String>, reason: String } = "agents.copy_failed",
-        // Pre-send tmux session lookup or pane capture failed before any input left devbox.
-        PaneCaptureUnavailable = "agents.pane_capture_unavailable",
-        // Exact exit command (`exit`, `quit`, `:q`) blocked on opencode sends so the session is
-        // not terminated unexpectedly.
-        ExitCommandBlocked { command: String } = "agents.exit_command_blocked",
-    }
-}
-
-pub(crate) fn project_trust_failure(
-    error: devbox_protocol::Fail<devbox_projects::ProjectsError>,
-) -> devbox_protocol::Fail<AgentsError> {
-    match error {
-        devbox_protocol::Fail::Domain(devbox_projects::ProjectsError::TrustRequired { id }) => {
-            AgentsError::ProjectTrustRequired { id }.into()
-        }
-        devbox_protocol::Fail::Domain(devbox_projects::ProjectsError::NotFound { id }) => {
-            AgentsError::ProjectNotFound { id }.into()
-        }
-        other => devbox_protocol::Fail::Internal(format!(
-            "project configuration authorization: {other:?}"
-        )),
-    }
-}
-
-pub fn git_failure(error: devbox_git::GitError) -> devbox_protocol::Fail<AgentsError> {
-    use devbox_git::GitError as G;
-    use devbox_protocol::Fail;
-    let domain = match error {
-        G::BaseDirty { files } => AgentsError::BaseDirty { files },
-        G::WorktreeDirty { files } => AgentsError::WorktreeDirty { files },
-        G::WorktreeChangesHidden => AgentsError::WorktreeChangesHidden,
-        G::BaseNotCheckedOut { branch } => AgentsError::BaseNotCheckedOut { branch },
-        G::Conflict { files } => AgentsError::Conflict { files },
-        G::GhMissing => AgentsError::GhMissing,
-        G::NotRepo => AgentsError::NotRepo,
-        G::InvalidInput => AgentsError::InvalidInput,
-        G::OperationInProgress => AgentsError::OperationInProgress,
-        G::UnsafeWorktree => AgentsError::UnsafeWorktree,
-        G::BranchExists { branch } => AgentsError::BranchExists { branch },
-        G::WorktreeAddPartial {
-            branch,
-            path,
-            path_exists,
-            branch_exists,
-            worktree_registered,
-            cause,
-        } => {
-            // Keep remaining resources actionable; the underlying process/IO cause stays in logs.
-            tracing::error!(?cause, "partial agent worktree creation");
-            AgentsError::WorktreeAddPartial {
-                branch,
-                path,
-                path_exists,
-                branch_exists,
-                worktree_registered,
-            }
-        }
-        other => return Fail::Internal(format!("agent git operation: {other:?}")),
-    };
-    Fail::Domain(domain)
 }
 
 #[cfg(test)]

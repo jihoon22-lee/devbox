@@ -84,6 +84,7 @@ impl AgentsService {
             self.update(&task.id, move |t| {
                 t.branch = None;
                 t.worktree_path = None;
+                t.location = crate::model::TaskLocation::Project;
                 t.workdir = project.path;
                 t.updated_ms = now_ms();
                 true

@@ -13,7 +13,7 @@ async fn interrupted(fixture: &Fixture, slug: &str, resources: Resources) -> (Ag
     );
     let task: AgentTask = serde_json::from_value(serde_json::json!({
         "id":slug,"projectId":fixture.project,"title":"Interrupted","profile":"claude",
-        "baseBranch":"main","branch":branch,"worktreePath":wt,"workdir":wt,"sessionId":null,
+        "baseBranch":"main","branch":branch,"worktreePath":wt,"location":"worktree","workdir":wt,"sessionId":null,
         "terminalId":null,"state":"preparing","reason":null,"attention":null,"port":20000,
         "prompt":"","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,
         "createdMs":0,"updatedMs":0,"closedMs":null
@@ -139,5 +139,68 @@ async fn reconcile_keeps_resources_partial_unless_all_owned_ones_match() {
             failed.worktree_path.is_some(),
             "partial resources stay recorded"
         );
+    }
+}
+
+/// A worktree task whose start has reserved its folder and branch and made neither.
+async fn reserved(fixture: &Fixture, slug: &str) -> AgentTask {
+    let wt = crate::plan::worktree_dir(&fixture.repo, slug).expect("owned path");
+    let task: AgentTask = serde_json::from_value(serde_json::json!({
+        "id":slug,"projectId":fixture.project,"title":"Reserved","profile":"claude",
+        "baseBranch":"main","branch":format!("agent/{slug}"),"worktreePath":wt,"workdir":wt,
+        "sessionId":null,"terminalId":null,"state":"preparing","reason":null,"attention":null,
+        "port":20000,"prompt":"","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,
+        "createdMs":0,"updatedMs":0,"closedMs":null,"location":"worktree"
+    }))
+    .expect("owned task");
+    let row = task.clone();
+    fixture
+        .svc
+        .db
+        .write(move |tx| {
+            store::put(tx, &row)?;
+            let mut binding = Binding::new(0);
+            binding.launch_id = Some("reserved".into());
+            store::put_binding(tx, &row.id, &binding)
+        })
+        .await
+        .expect("reserved start");
+    task
+}
+
+#[tokio::test]
+async fn a_start_that_fails_before_its_folder_becomes_a_project_task() {
+    let fixture = Fixture::new().await;
+    // The start reports its own failure.
+    let failed = reserved(&fixture, "failed").await;
+    fixture
+        .svc
+        .preparation_failed(
+            &failed.id,
+            &crate::prepare::PreparationFailure::Failed {
+                error: Box::new(devbox_protocol::Fail::Domain(AgentsError::NotRepo)),
+                launch_id: Some("reserved".into()),
+            },
+        )
+        .await
+        .expect("record failure");
+    let failed = fixture.svc.get(&failed.id).await.expect("task");
+    // The daemon restarts in the middle of the start.
+    let restarted = reserved(&fixture, "restarted").await;
+    fixture.svc.reconcile().await.expect("restart reconcile");
+    let restarted = fixture.svc.get(&restarted.id).await.expect("task");
+    let project = fixture
+        .svc
+        .projects
+        .get(&fixture.project)
+        .await
+        .expect("project")
+        .expect("registered");
+    for task in [failed, restarted] {
+        assert_eq!(task.state, AgentState::Failed, "{task:?}");
+        assert_eq!(task.worktree_path, None, "{task:?}");
+        assert_eq!(task.workdir, project.path);
+        let wire = serde_json::to_value(&task).expect("json");
+        assert_eq!(wire["location"], "project", "{task:?}");
     }
 }

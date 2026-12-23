@@ -91,7 +91,7 @@ async fn another_task(f: &Fixture, slug: &str, port: u16) -> (AgentTask, PathBuf
     git(&wt, &["commit", "-qm", slug]);
     let task: AgentTask = serde_json::from_value(serde_json::json!({
         "id":format!("{slug}-task"),"projectId":f.project,"title":slug,"profile":"claude","baseBranch":"main",
-        "branch":branch,"worktreePath":wt,"workdir":wt,"sessionId":null,"terminalId":null,
+        "branch":branch,"worktreePath":wt,"location":"worktree","workdir":wt,"sessionId":null,"terminalId":null,
         "state":"idle","reason":null,"attention":null,"port":port,"prompt":"owned prompt","followUps":[],
         "tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null
     }))
