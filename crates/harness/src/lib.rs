@@ -1,3 +1,11 @@
 //! Talks to agent tools over pipes and turns what they write into one common model.
 //!
 //! This layer knows nothing about tasks, projects or storage.
+
+pub mod wire;
+#[cfg(test)]
+mod wire_tests;
+
+pub mod client;
+#[cfg(test)]
+mod client_tests;

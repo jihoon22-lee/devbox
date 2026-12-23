@@ -9,5 +9,13 @@ license.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+rustix = { workspace = true, features = ["process"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
 [dev-dependencies]
 serde_json.workspace = true
+tempfile.workspace = true
