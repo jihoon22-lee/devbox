@@ -1,0 +1,130 @@
+import { createBrowserHistory, RouterProvider } from "@tanstack/react-router";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { buildRouter } from "../shell/router";
+import { TooltipProvider } from "../ui";
+import { Area } from "./Area";
+import { goSection } from "./history";
+import { activateTab, activePane, focusPane, targetsIn } from "./layout";
+import { moveTo } from "./menus";
+import { MOVED } from "./moved";
+import { closeTargets, openTarget } from "./open";
+import { changeLayout, resetWorkbench, useWorkbench } from "./store";
+import { fakeKinds, run, section } from "./test-kinds";
+
+const moved = MOVED as Set<string>;
+const layout = () => useWorkbench.getState().layout;
+const shown = () => activePane(layout());
+const count = () => layout().tabs.flatMap((tab) => targetsIn(tab.root)).length;
+const path = () => window.location.pathname;
+const length = () => window.history.length;
+/** Each user action is an event of its own, so the browser history does not merge them. */
+const user = (action: () => unknown) => act(async () => void action());
+const go = async (step: -1 | 1, expected: () => void) => {
+  act(() => window.history.go(step));
+  await waitFor(expected);
+};
+
+let view: ReturnType<typeof render>;
+beforeEach(async () => {
+  resetWorkbench();
+  localStorage.clear();
+  moved.add("/runs").add("/agents");
+  window.history.replaceState({}, "", "/runs");
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const router = buildRouter(
+    {
+      frame: () => (
+        <TooltipProvider>
+          <Area kinds={fakeKinds} />
+        </TooltipProvider>
+      ),
+      pages: {},
+      settings: () => null,
+      popouts: [],
+    },
+    createBrowserHistory(),
+  );
+  view = render(<RouterProvider router={router} />);
+  await waitFor(() => expect(router.state.location.pathname).toBe("/runs"));
+  await screen.findByRole("tablist");
+});
+afterEach(() => {
+  view.unmount();
+  moved.clear();
+  window.history.replaceState({}, "", "/");
+});
+
+test("back and forward show the list and the pane of that entry, and never reopen a closed one", async () => {
+  await user(() => openTarget(run("a")));
+  await user(() => goSection("/agents"));
+  await user(() => openTarget(run("b")));
+  await go(-1, () => expect(shown()).toEqual(run("a")));
+  expect(path()).toBe("/agents");
+  await go(-1, () => expect(path()).toBe("/runs"));
+  expect(shown()).toEqual(run("a"));
+  expect(section("run:a")).toHaveFocus();
+
+  await user(() => closeTargets(["run:b"]));
+  await go(1, () => expect(path()).toBe("/agents"));
+  // The entry whose pane was closed: only its list, which is the same here.
+  await go(1, () => expect(window.history.state.pane).toBe("run:b"));
+  expect(shown()).toEqual(run("a"));
+  expect(count()).toBe(1);
+});
+
+test("goSection and openTarget of one event make one entry, and back leaves it", async () => {
+  await user(() => openTarget(run("a")));
+  const before = length();
+  await user(() => {
+    goSection("/agents");
+    openTarget(run("b"));
+  });
+  expect(length()).toBe(before + 1);
+  expect(path()).toBe("/agents");
+  await go(-1, () => expect(path()).toBe("/runs"));
+  expect(shown()).toEqual(run("a"));
+});
+
+test("a tab switch adds an entry; going through the recent tabs adds it once, when it is settled", async () => {
+  await user(() => openTarget(run("a")));
+  await user(() => openTarget(run("b")));
+  await user(() => openTarget(run("c")));
+  const [a, b] = layout().tabs;
+  // A pane that leaves with the focus hands it on, which settles the tab it goes to.
+  act(() => (document.activeElement as HTMLElement).blur());
+  const before = length();
+  await user(() => changeLayout((now) => activateTab(now, b!.id, true)));
+  await user(() => changeLayout((now) => activateTab(now, a!.id, true)));
+  expect(length()).toBe(before);
+  await user(() => changeLayout((now) => activateTab(now, a!.id)));
+  expect(length()).toBe(before + 1);
+  await go(-1, () => expect(shown()).toEqual(run("c")));
+});
+
+test("focus within a tab changes what the entry remembers; open behind, close and move add nothing", async () => {
+  await user(() => openTarget(run("a")));
+  await user(() => openTarget(run("b"), { place: "right" }));
+  const before = length();
+  await user(() => changeLayout((now) => focusPane(now, "run:a")));
+  await user(() => openTarget(run("quiet"), { show: "behind" }));
+  await user(() => openTarget(run("a")));
+  expect(length()).toBe(before);
+  await user(() => openTarget(run("c")));
+  await user(() => closeTargets(["run:quiet"]));
+  await user(() => moveTo({ pane: "run:b" }, { index: 0 }));
+  expect(length()).toBe(before + 1);
+  // The entry of before remembers the pane the focus went to last, not the one that was opened.
+  await go(-1, () => expect(shown()).toEqual(run("a")));
+});
+
+test("opening from a section without the body goes to the target's section; a tab behind stays put", async () => {
+  await user(() => goSection("/notes"));
+  await waitFor(() => expect(path()).toBe("/notes"));
+  await user(() => openTarget(run("quiet"), { show: "behind" }));
+  expect(path()).toBe("/notes");
+  const before = length();
+  await user(() => openTarget(run("a")));
+  expect(path()).toBe("/runs");
+  expect(length()).toBe(before + 1);
+  expect(shown()).toEqual(run("a"));
+});

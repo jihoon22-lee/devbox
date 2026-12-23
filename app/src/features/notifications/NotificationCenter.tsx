@@ -1,9 +1,10 @@
 import * as D from "@radix-ui/react-dialog";
 import { useNavigate } from "@tanstack/react-router";
 import { Bell, X } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useVisibleClock } from "../../shell/visibility";
 import { Button } from "../../ui/Button";
+import { applyLink, readLink } from "../../workbench/links";
 import { useAgentSummary } from "../agents/AgentData";
 import { failureLabel } from "../agents/model";
 import { runNavigationState } from "../runs/search";
@@ -24,6 +25,8 @@ export function NotificationCenter() {
   const { items, unread, idleSnoozeUntilMs, markRead, markAllRead, clear, snoozeIdle, clearIdleSnooze } =
     useNotifications();
   const navigate = useNavigate();
+  // The pane an item opened keeps the focus: the closing center must not hand it back to the bell.
+  const opened = useRef(false);
   const now = useVisibleClock(open ? 60_000 : false);
   const effectiveNow = Math.max(now, Date.now());
   const snoozed = idleSnoozeUntilMs > effectiveNow;
@@ -39,7 +42,14 @@ export function NotificationCenter() {
         </Button>
       </D.Trigger>
       <D.Portal>
-        <D.Content className={s.center} aria-describedby={undefined}>
+        <D.Content
+          className={s.center}
+          aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            if (opened.current) event.preventDefault();
+            opened.current = false;
+          }}
+        >
           <div className={s.header}>
             <D.Title>알림 센터 · 읽지 않음 {unread}개</D.Title>
             <D.Close asChild>
@@ -77,7 +87,12 @@ export function NotificationCenter() {
                   markRead(item.key);
                   setOpen(false);
                   const target = safeTarget(item.target);
-                  if (target)
+                  if (!target) return;
+                  const link = readLink(target.to, target.search ?? {});
+                  if (link) {
+                    opened.current = true;
+                    applyLink(link);
+                  } else
                     void navigate({
                       to: target.to,
                       ...(target.to === "/runs" ? { state: runNavigationState() } : {}),

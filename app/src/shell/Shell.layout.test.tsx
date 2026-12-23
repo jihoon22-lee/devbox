@@ -1,9 +1,14 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire, projects } from "../features/projects/test-wire";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
 import { useToasts } from "../ui/Toast";
+import { openTarget } from "../workbench/open";
+import { resetWorkbench } from "../workbench/store";
+import { mounts } from "../workbench/test-kinds";
+import { moveSections } from "../workbench/test-moved";
 import { useCommands } from "./commands";
 import { useLayout } from "./layout";
 import { Shell } from "./Shell";
@@ -179,4 +184,61 @@ test("'목록 펼치기'에서 Ctrl+Shift+B로 목록을 열면 포커스가 목
   expect(expand()).toHaveFocus();
   toggleKey();
   expect(list()).toHaveFocus();
+});
+
+// What the sections that have moved to the one body do. None has yet, so the test moves two.
+describe("with the runs and agents sections moved", () => {
+  let restore: () => void;
+  beforeEach(() => {
+    resetWorkbench();
+    mounts.clear();
+    restore = moveSections("/runs", "/agents");
+  });
+  afterEach(() => {
+    cleanup();
+    restore();
+    resetWorkbench();
+    useCurrentProject.setState({ id: undefined, unlinked: false });
+  });
+  const press = async (name: "실행" | "에이전트") => {
+    await userEvent.click(screen.getByRole("button", { name }));
+    await screen.findByText(name === "실행" ? "/runs 목록" : "/agents 목록");
+  };
+  const open = (id: string) => act(() => void openTarget({ kind: "run", id }));
+
+  test("the sections change the list while the pane stays mounted, and so does the scope", async () => {
+    await agents(1280);
+    open("r1");
+    const pane = screen.getByRole("textbox", { name: "r1 입력" });
+    await press("실행");
+    expect(screen.getByRole("button", { name: "실행" })).toHaveAttribute("aria-pressed", "true");
+    await press("에이전트");
+    act(() => useCurrentProject.setState({ id: "p" }));
+    expect(screen.getByRole("textbox", { name: "r1 입력" })).toBe(pane);
+    expect(mounts.get("r1")).toBe(1);
+  });
+
+  test("on a narrow window the list the activity bar unfolded folds again when a target opens", async () => {
+    await agents(1000);
+    expect(list()).toBeNull();
+    await press("실행");
+    expect(list()).toBeInTheDocument();
+    // Picked in the list: the pane takes the focus, not the button that now stands for the list.
+    act(() => screen.getByRole("complementary", { name: "목록" }).focus());
+    open("r1");
+    expect(list()).toBeNull();
+    await waitFor(() => expect(document.querySelector('[data-pane-target="run:r1"]')).toHaveFocus());
+
+    await userEvent.click(expand()!);
+    open("r2");
+    expect(list()).toBeInTheDocument();
+
+    resize(1000);
+    resize(1200);
+    resize(1000);
+    await press("에이전트");
+    resize(1200);
+    open("r3");
+    expect(list()).toBeInTheDocument();
+  });
 });

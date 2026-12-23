@@ -5,55 +5,35 @@ import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { ActivityUplink } from "../features/activity/uplink";
 import { AgentCommands } from "../features/agents/AgentCommands";
 import { AgentDataProvider } from "../features/agents/AgentData";
-import { PopoutAgentGrid } from "../features/agents/AgentGrid";
-import { AgentsPage, agentsSearch } from "../features/agents/AgentsPage";
-import { PopoutAgent } from "../features/agents/detail/AgentDetail";
-import { CaptureWindow } from "../features/capture/CaptureWindow";
 import { NotesCommands } from "../features/notes/NotesCommands";
-import { NotesRoute, notesSearch } from "../features/notes/NotesPage";
-import { PopoutNote } from "../features/notes/PopoutNote";
 import { AttentionBridge } from "../features/notifications/AttentionBridge";
 import { subscribeNativeNavigation } from "../features/notifications/native";
-import { ProblemsPanel } from "../features/problems/ProblemsPanel";
 import { ProjectDataProvider } from "../features/projects/ProjectData";
 import { ProjectSwitcher } from "../features/projects/ProjectSwitcher";
 import { ProjectTitle } from "../features/projects/ProjectTitle";
 import { WorkspaceOwner } from "../features/projects/workspace";
-import { BottomLogs } from "../features/runs/BottomLogs";
 import { RunStopUndo } from "../features/runs/RunStopUndo";
-import { RunsPage } from "../features/runs/RunsPage";
-import { runsSearch } from "../features/runs/search";
 import { SearchCommands } from "../features/search/SearchCommands";
-import { SearchRoute } from "../features/search/SearchPage";
-import { openSettings, registerSettingsNavigation, useSettingsUi } from "../features/settings/open";
+import { registerSettingsNavigation, useSettingsUi } from "../features/settings/open";
 import { restorePreferences } from "../features/settings/preferences";
 import { SettingsCommands } from "../features/settings/SettingsCommands";
-import { SettingsRoute } from "../features/settings/SettingsPage";
-import { sourceSearch } from "../features/source/editor/location";
-import { PopoutCode } from "../features/source/PopoutCode";
 import { SourceCommands } from "../features/source/SourceCommands";
-import { SourceRoute } from "../features/source/SourcePage";
 import { SourceSession } from "../features/source/session";
-import { BottomTerminal } from "../features/terminal/BottomTerminal";
-import { PopoutTerminal } from "../features/terminal/PopoutTerminal";
 import { TerminalCommands } from "../features/terminal/TerminalCommands";
-import { TerminalPage } from "../features/terminal/TerminalPage";
-import { toolsSearch } from "../features/tools/search";
 import { ToolsCommands } from "../features/tools/ToolsCommands";
-import { ToolsPage } from "../features/tools/ToolsPage";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ToastHost } from "../ui/Toast";
-import { registerBottomTab } from "./BottomPanel";
+import { watchInput } from "../workbench/input";
+import { applyLink, readLink } from "../workbench/links";
+import { useBottomTabs } from "./bottomTabs";
 import { CommandPalette, type PaletteTrace } from "./CommandPalette";
-import { useCommands } from "./commands";
 import { Frame } from "./Frame";
-import { type Binding, OPEN_POPUP, useKeymap } from "./keymap";
 import { bindProjectPanels, useLayout } from "./layout";
 import { consumeNativeIntents, useNativeRuntime } from "./nativeRuntime";
 import { forwardSelections, type MainNavigationPrompt, openMain, receiveMainNavigation } from "./openMain";
+import { PAGES, POPOUTS, SettingsRoute } from "./pages";
 import { buildRouter, protectPopoutHistory } from "./router";
-import { SECTIONS } from "./sections";
-import { uiBindings } from "./uiShortcuts";
+import { useShellKeys } from "./useShellKeys";
 
 // Browser popouts opened directly in a tab have no target name. Pin their initial kind too.
 function windowLabel() {
@@ -69,6 +49,9 @@ export function Shell() {
   useLayoutEffect(() => {
     if (ownsAttention) return bindProjectPanels();
   }, [ownsAttention]);
+  useLayoutEffect(() => {
+    if (ownsAttention) return watchInput(window);
+  }, [ownsAttention]);
   const [paletteTrace, setPaletteTrace] = useState<PaletteTrace>();
   const [projects, setProjects] = useState(false);
   const forward = ownsAttention ? undefined : openMain;
@@ -79,24 +62,9 @@ export function Shell() {
         frame: () => (
           <Frame project={<ProjectTitle onOpen={() => setProjects(true)} />} onOpenPalette={() => setPalette(true)} />
         ),
-        pages: {
-          "/source": { component: SourceRoute, validateSearch: sourceSearch },
-          "/terminal": { component: TerminalPage },
-          "/runs": { component: RunsPage, validateSearch: runsSearch },
-          "/agents": { component: AgentsPage, validateSearch: agentsSearch },
-          "/tools": { component: ToolsPage, validateSearch: toolsSearch },
-          "/search": { component: SearchRoute },
-          "/notes": { component: NotesRoute, validateSearch: notesSearch },
-        },
+        pages: PAGES,
         settings: SettingsRoute,
-        popouts: [
-          { path: "/popout/terminal/$id", component: PopoutTerminal },
-          { path: "/popout/agent/$id", component: PopoutAgent },
-          { path: "/popout/agents-grid", component: PopoutAgentGrid },
-          { path: "/popout/note/$key", component: PopoutNote },
-          { path: "/popout/capture", component: CaptureWindow },
-          { path: "/popout/code/$key", component: PopoutCode },
-        ],
+        popouts: POPOUTS,
       }),
     [ownsAttention, label],
   );
@@ -123,7 +91,11 @@ export function Shell() {
     if (!ownsAttention) return protectPopoutHistory(router.history);
   }, [ownsAttention, router]);
   useEffect(() => {
-    if (ownsAttention) return subscribeNativeNavigation((target) => router.navigate(target));
+    if (!ownsAttention) return;
+    return subscribeNativeNavigation((target) => {
+      const link = readLink(target.to, { ...target.search });
+      return link ? applyLink(link, { outside: true }) : router.navigate(target);
+    });
   }, [ownsAttention, router]);
   useEffect(() => {
     if (!ownsAttention || !("__TAURI_INTERNALS__" in window)) return;
@@ -150,113 +122,9 @@ export function Shell() {
     [router, forward],
   );
   const showPalette = useMemo(() => () => (forward ? forward("palette") : setPalette(true)), [forward]);
-  const bindings = useMemo<Binding[]>(
-    () => [
-      ...uiBindings(label),
-      ...SECTIONS.map((section) => ({
-        id: `go.${section.path}`,
-        code: `Digit${section.digit}`,
-        ctrl: true,
-        scope: "app" as const,
-        label: `${section.label} 열기`,
-        run: () => (forward ? forward(`go.${section.path}`) : void router.navigate({ to: section.path })),
-      })),
-      {
-        id: "palette",
-        code: "KeyP",
-        ctrl: true,
-        shift: true,
-        scope: "app",
-        label: "명령 팔레트",
-        run: showPalette,
-      },
-      {
-        id: "projects.open",
-        code: "KeyO",
-        ctrl: true,
-        shift: true,
-        scope: "app",
-        label: "프로젝트 전환",
-        run: () => (forward ? forward("projects.open") : setProjects(true)),
-      },
-      { id: "palette.f1", code: "F1", scope: "app", label: "명령 팔레트", run: showPalette },
-      { id: "palette.k", code: "KeyK", ctrl: true, scope: "app", label: "명령 팔레트", run: showPalette },
-      { id: "nav.back", code: "ArrowLeft", alt: true, scope: "app", label: "뒤로", run: () => router.history.back() },
-      {
-        id: "nav.forward",
-        code: "ArrowRight",
-        alt: true,
-        scope: "app",
-        label: "앞으로",
-        run: () => router.history.forward(),
-      },
-    ],
-    [router, forward, showPalette, label],
-  );
-  useKeymap(bindings);
-  useEffect(() => registerBottomTab({ id: "terminal", label: "터미널", render: () => <BottomTerminal /> }), []);
-  useEffect(
-    () =>
-      registerBottomTab({
-        id: "logs",
-        label: "로그",
-        render: () => (
-          <BottomLogs
-            onOpenCode={(key, location) => void router.navigate({ to: "/source", search: { ...key, ...location } })}
-          />
-        ),
-      }),
-    [router],
-  );
-  useEffect(
-    () =>
-      registerBottomTab({
-        id: "problems",
-        label: "문제",
-        render: () => (
-          <ProblemsPanel
-            onOpenCode={(key, location) => void router.navigate({ to: "/source", search: { ...key, ...location } })}
-          />
-        ),
-      }),
-    [router],
-  );
-  useEffect(() => {
-    const cleanupPreferences = restorePreferences();
-    const onMouse = (event: MouseEvent) => {
-      if (event.defaultPrevented || document.querySelector(OPEN_POPUP)) return;
-      if (event.button !== 3 && event.button !== 4) return;
-      event.preventDefault();
-      if (event.button === 3) router.history.back();
-      else router.history.forward();
-    };
-    window.addEventListener("mouseup", onMouse);
-    return () => {
-      window.removeEventListener("mouseup", onMouse);
-      cleanupPreferences();
-    };
-  }, [router]);
-  const register = useCommands((state) => state.register);
-  useEffect(() => {
-    const cleanups = bindings
-      .filter((binding) => !binding.id.startsWith("palette."))
-      .map((binding) =>
-        register({
-          id: binding.id,
-          label: binding.label,
-          keys: [
-            ...(binding.ctrl ? ["Ctrl"] : []),
-            ...(binding.shift ? ["Shift"] : []),
-            ...(binding.alt ? ["Alt"] : []),
-            ({ Backquote: "`", Equal: "=", Minus: "-" } as Record<string, string>)[binding.code] ??
-              binding.code.replace(/^(Key|Digit)/, ""),
-          ],
-          run: binding.run,
-        }),
-      );
-    cleanups.push(register({ id: "settings.open", label: "설정 열기", run: () => openSettings("general") }));
-    return () => cleanups.forEach((cleanup) => cleanup());
-  }, [bindings, register]);
+  useEffect(() => restorePreferences(), []);
+  useShellKeys({ label, router, forward, showPalette, openProjects: setProjects });
+  useBottomTabs(router);
   return (
     <ProjectDataProvider>
       <AgentDataProvider>

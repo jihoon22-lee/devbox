@@ -1,7 +1,12 @@
+import { popupOpen } from "../shell/keymap";
+import { useLayout } from "../shell/layout";
 import { mainWindow } from "../shell/mainWindow";
 import { pageVisible } from "../shell/visibility";
 import { useToasts } from "../ui";
+import { currentSection, goSection, quietly, recordPane } from "./history";
+import { composing } from "./input";
 import { activePane, closePane, findPane, openPane, type Refusal } from "./layout";
+import { homeOf, MOVED } from "./moved";
 import { changeLayout, useWorkbench } from "./store";
 import { type Target, targetKey } from "./target";
 
@@ -27,20 +32,44 @@ export function changeOrWarn(next: Parameters<typeof changeLayout>[0]): boolean 
   return !refusal;
 }
 
-/** Opens a target at once. `false` outside the main window and over a limit. */
-export function openTarget(
-  target: Target,
-  options: { place?: "tab" | "preview" | "right" | "down"; beside?: string; show?: Show } = {},
-): boolean {
+interface Options {
+  place?: "tab" | "preview" | "right" | "down";
+  beside?: string;
+  show?: Show;
+}
+
+function open(target: Target, options: Options): boolean {
   if (!mainWindow()) return false;
   const { beside, show = "focus" } = options;
   let { place = "tab" } = options;
   // A shell or a page is not something the next click should replace.
   if (place === "preview" && (target.kind === "terminal" || target.kind === "page")) place = "tab";
   const seen = show !== "behind";
-  if (!changeOrWarn((layout) => openPane(layout, target, { place, beside, show: seen, fill: seen }))) return false;
+  // A section without the body would hide what was opened.
+  const section = currentSection();
+  if (seen && section && !MOVED.has(section)) goSection(homeOf(target));
+  if (!quietly(() => changeOrWarn((layout) => openPane(layout, target, { place, beside, show: seen, fill: seen }))))
+    return false;
+  if (seen) recordPane();
   if (show === "focus") requestFocus(targetKey(target));
   return true;
+}
+
+/** Opens a target at once. `false` outside the main window and over a limit. */
+export function openTarget(target: Target, options: Options = {}): boolean {
+  const done = open(target, options);
+  if (done && options.show !== "behind") useLayout.getState().settleList();
+  return done;
+}
+
+/** Whether something is in front that a target nobody asked for must not disturb. */
+export const interrupted = (): boolean => popupOpen() || composing();
+
+/** A target that came unasked. During a popup or a composition the tab the user looks at stays: `false`. */
+export function openFromOutside(target: Target): boolean {
+  if (!interrupted()) return open(target, {});
+  open(target, { show: "behind" });
+  return false;
 }
 
 export function newTab(): void {

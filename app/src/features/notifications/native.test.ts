@@ -1,4 +1,5 @@
 import { nativeAttention, nativeBadge, subscribeNativeNavigation } from "./native";
+import { useNotifications } from "./store";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn(), label: "main" }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
@@ -165,4 +166,16 @@ test("run attention retains its typed target and warm run navigation wins over c
   await tick();
   expect(navigate).toHaveBeenCalledTimes(1);
   off();
+});
+
+test("a target that was not shown keeps its notice unread and is still acknowledged once", async () => {
+  native();
+  const marked = vi.spyOn(useNotifications.getState(), "markReadIfUnchanged");
+  mocks.listen.mockResolvedValue(vi.fn());
+  mocks.invoke.mockImplementation((name) => Promise.resolve(name === "pending_navigation" ? intent(1) : undefined));
+  const stop = subscribeNativeNavigation(() => false);
+  await tick();
+  expect(marked).not.toHaveBeenCalled();
+  expect(mocks.invoke).toHaveBeenCalledWith("acknowledge_navigation", { sequence: 1 });
+  stop();
 });

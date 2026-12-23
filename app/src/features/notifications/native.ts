@@ -58,8 +58,11 @@ function intent(value: unknown): value is NavigationIntent {
     (valid(runId) || valid(task))
   );
 }
-/** Register before reading pending state; ack only a completed navigation while still mounted. */
-export function subscribeNativeNavigation(navigate: (target: NativeNavigation) => Promise<void> | void) {
+/**
+ * Register before reading pending state; ack only a completed navigation while still mounted. `navigate`
+ * answers `false` when the target only got a tab: its notice then stays unread.
+ */
+export function subscribeNativeNavigation(navigate: (target: NativeNavigation) => unknown) {
   if (!mainHost()) return () => {};
   let cancelled = false;
   let release: (() => void) | undefined;
@@ -73,8 +76,8 @@ export function subscribeNativeNavigation(navigate: (target: NativeNavigation) =
         if (cancelled || value.sequence < newest) return;
         const activatedAtMs = Date.now();
         const { sequence: _sequence, ...target } = value;
-        await navigate(target.to === "/runs" ? { ...target, state: runNavigationState() } : target);
-        if (!cancelled && target.to === "/agents" && target.search.id) {
+        const shown = await navigate(target.to === "/runs" ? { ...target, state: runNavigationState() } : target);
+        if (!cancelled && shown !== false && target.to === "/agents" && target.search.id) {
           useNotifications.getState().markReadIfUnchanged(`agent:${target.search.id}`, activatedAtMs);
         }
         if (!cancelled) await invoke("acknowledge_navigation", { sequence: value.sequence });

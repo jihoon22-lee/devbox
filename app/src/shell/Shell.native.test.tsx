@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { profiles, task } from "../features/agents/test-fixtures";
+import { useAgentsUi } from "../features/agents/ui";
+import { useNotifications } from "../features/notifications/store";
 import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire, projects } from "../features/projects/test-wire";
 import { openTab, useTerminalLayout } from "../features/terminal/store";
@@ -8,6 +10,10 @@ import { useApiTabs } from "../features/tools/api/store";
 import { useTransformHandoff } from "../features/tools/transforms/handoff";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
+import { activePane } from "../workbench/layout";
+import { openTarget } from "../workbench/open";
+import { resetWorkbench, useWorkbench } from "../workbench/store";
+import { moveSections } from "../workbench/test-moved";
 import { useCommands } from "./commands";
 import { useLayout } from "./layout";
 import { Shell } from "./Shell";
@@ -417,3 +423,46 @@ test("a native popout whose project disappeared leaves the saved layouts alone",
     localStorage.clear();
   }
 });
+
+test.each(["new task dialog", "Korean composition"])(
+  "a notification that arrives during a %s only adds its tab",
+  async (during) => {
+    resetWorkbench();
+    useNotifications.getState().clear();
+    const restore = moveSections("/agents");
+    window.history.replaceState({}, "", "/agents");
+    const listeners = trackListeners();
+    const { view } = await setup();
+    await waitFor(() => expect(listeners.count("devbox://navigate")).toBe(1));
+    act(() => void openTarget({ kind: "run", id: "seen" }));
+    act(() => {
+      useNotifications.getState().push({ key: "agent:a1", id: "a1", kind: "agent", title: "작업", body: "" });
+    });
+    let field: HTMLTextAreaElement;
+    if (during === "new task dialog") {
+      act(() => useAgentsUi.getState().setCreating(true));
+      field = (await screen.findByRole("textbox", { name: "지시문" })) as HTMLTextAreaElement;
+      act(() => field.focus());
+    } else {
+      field = document.querySelector("main")!.appendChild(document.createElement("textarea"));
+      act(() => field.focus());
+      fireEvent.compositionStart(field);
+    }
+    fireEvent.change(field, { target: { value: "쓰던 글" } });
+
+    await act(async () => listeners.emit("devbox://navigate", intent(1, "a1")));
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("acknowledge_navigation", { sequence: 1 }));
+
+    const { layout } = useWorkbench.getState();
+    expect(layout.tabs).toHaveLength(2);
+    expect(activePane(layout)).toEqual({ kind: "run", id: "seen" });
+    expect(document.activeElement).toBe(field);
+    expect(field).toHaveValue("쓰던 글");
+    expect(useNotifications.getState().unread).toBe(1);
+    expect(mocks.invoke.mock.calls.filter(([name]) => name === "acknowledge_navigation")).toHaveLength(1);
+    act(() => useAgentsUi.getState().setCreating(false));
+    view.unmount();
+    restore();
+    resetWorkbench();
+  },
+);

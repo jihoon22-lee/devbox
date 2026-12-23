@@ -37,7 +37,10 @@ export function SectionLayout({ list, children }: { list: ReactNode; children: R
   useEffect(() => {
     const target = focusNext.current;
     focusNext.current = undefined;
-    if (target === "expand" && collapsed) expand.current?.focus();
+    // Unless the focus went elsewhere in the same event: a pane opened from a list that folds keeps it.
+    const active = document.activeElement;
+    const lost = !active || active === document.body || active === handle.current || aside.current?.contains(active);
+    if (target === "expand" && collapsed && lost) expand.current?.focus();
     if (target === "list" && !collapsed) aside.current?.focus();
   }, [collapsed]);
   return (

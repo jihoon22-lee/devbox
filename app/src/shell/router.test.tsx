@@ -1,5 +1,15 @@
-import { createMemoryHistory, Outlet, RouterProvider } from "@tanstack/react-router";
+import {
+  createBrowserHistory,
+  createMemoryHistory,
+  Outlet,
+  type RouterHistory,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
+import * as workbench from "../workbench/open";
+import { resetWorkbench } from "../workbench/store";
+import { moveSections } from "../workbench/test-moved";
 import { buildRouter, lastSection, protectPopoutHistory } from "./router";
 
 test("popout history blocks main sections and other kinds but retains note navigation and code renames", async () => {
@@ -110,4 +120,101 @@ test("chosen start section changes only the index redirect and preserves explici
   render(<RouterProvider router={explicit} />);
   await waitFor(() => expect(explicit.state.location.pathname).toBe("/notes"));
   localStorage.removeItem("devbox.startSection");
+});
+
+// What history.ts relies on in the installed router-core 1.171.35 and history 1.162.5.
+describe("the installed router and history", () => {
+  const main = (history: RouterHistory) =>
+    buildRouter(
+      () => <Outlet />,
+      () => <p>설정 페이지</p>,
+      history,
+    );
+  function watch(router: ReturnType<typeof main>) {
+    const seen: string[] = [];
+    router.subscribe("onBeforeNavigate", ({ toLocation }) => seen.push(toLocation.href));
+    return seen;
+  }
+
+  test("onBeforeNavigate fires once, in place, at the start, on a move, on the same address and on back and forward", async () => {
+    window.history.replaceState({}, "", "/notes");
+    const router = main(createBrowserHistory());
+    const seen = watch(router);
+    const view = render(
+      <StrictMode>
+        <RouterProvider router={router} />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(seen).toEqual(["/notes"]));
+    act(() => {
+      void router.navigate({ to: "/runs" });
+      expect(seen).toEqual(["/notes", "/runs"]);
+    });
+    await act(() => router.navigate({ to: "/runs" }));
+    expect(seen).toEqual(["/notes", "/runs", "/runs"]);
+    act(() => router.history.back());
+    await waitFor(() => expect(seen).toHaveLength(4));
+    expect(seen[3]).toBe("/notes");
+    act(() => router.history.forward());
+    await waitFor(() => expect(seen).toHaveLength(5));
+    expect(seen[4]).toBe("/runs");
+    view.unmount();
+    window.history.replaceState({}, "", "/");
+  });
+
+  test("a browser history merges a push and a replace of one microtask; another state makes another entry", async () => {
+    window.history.replaceState({}, "", "/notes");
+    const router = main(createBrowserHistory());
+    const view = render(<RouterProvider router={router} />);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/notes"));
+    let length = window.history.length;
+    await act(async () => {
+      router.history.push("/runs", { pane: "a" });
+      router.history.push("/agents", { pane: "b" });
+      router.history.replace("/agents", { pane: "c" });
+    });
+    expect(window.history.length).toBe(length + 1);
+    expect(window.history.state.pane).toBe("c");
+    length = window.history.length;
+    await act(() => router.navigate({ to: "/agents", state: { pane: "d" } }));
+    expect(window.history.length).toBe(length + 1);
+    view.unmount();
+    window.history.replaceState({}, "", "/");
+  });
+
+  test("a memory history adds an entry for every push", async () => {
+    const history = createMemoryHistory({ initialEntries: ["/notes"] });
+    history.push("/runs");
+    history.push("/agents");
+    await Promise.resolve();
+    expect(history.length).toBe(3);
+  });
+});
+
+test("an address that names a target opens it once for each navigation and keeps only gateway and renderer", async () => {
+  const restore = moveSections("/runs");
+  const opened = vi.spyOn(workbench, "openTarget");
+  window.history.replaceState({}, "", "/runs?runId=r1&gateway=g");
+  const router = buildRouter(
+    () => <Outlet />,
+    () => null,
+    createBrowserHistory(),
+  );
+  const length = window.history.length;
+  const view = render(
+    <StrictMode>
+      <RouterProvider router={router} />
+    </StrictMode>,
+  );
+  const address = () => `${window.location.pathname}${window.location.search}`;
+  await waitFor(() => expect(address()).toBe("/runs?gateway=g"));
+  expect(opened.mock.calls).toEqual([[{ kind: "run", id: "r1" }]]);
+  expect(window.history.length).toBe(length);
+  await act(() => router.navigate({ to: "/runs", search: { runId: "r1" } }));
+  await waitFor(() => expect(address()).toBe("/runs?gateway=g"));
+  expect(opened).toHaveBeenCalledTimes(2);
+  view.unmount();
+  restore();
+  resetWorkbench();
+  window.history.replaceState({}, "", "/");
 });

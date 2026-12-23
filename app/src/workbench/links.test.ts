@@ -1,0 +1,106 @@
+import { useCurrentProject } from "../features/projects/store";
+import { useLayout } from "../shell/layout";
+import { useToasts } from "../ui/Toast";
+import { watchInput } from "./input";
+import { activePane, LIMITS, targetsIn } from "./layout";
+import { applyLink, readLink } from "./links";
+import { MOVED } from "./moved";
+import { openFromOutside, openTarget } from "./open";
+import { resetWorkbench, useWorkbench } from "./store";
+import { run } from "./test-kinds";
+
+const moved = MOVED as Set<string>;
+const shown = () => activePane(useWorkbench.getState().layout);
+const all = () => useWorkbench.getState().layout.tabs.flatMap((tab) => targetsIn(tab.root));
+
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
+  moved.add("/runs").add("/agents");
+});
+afterEach(() => {
+  moved.clear();
+  document.body.innerHTML = "";
+  useToasts.setState({ items: [] });
+  useCurrentProject.setState({ id: undefined, unlinked: false });
+});
+
+test("an address of a moved section gives its target", () => {
+  expect(readLink("/runs", { runId: "r1" })).toEqual({ section: "/runs", target: run("r1") });
+  expect(readLink("/agents", { id: "a_1-B", view: "list" })).toEqual({
+    section: "/agents",
+    target: { kind: "agent", id: "a_1-B" },
+  });
+});
+
+test("anything else gives nothing: an unmoved section, no target, or a value today's parsers refuse", () => {
+  for (const [path, search] of [
+    ["/notes", { runId: "r1" }],
+    ["/runs", {}],
+    ["/runs", { runId: "  " }],
+    ["/runs", { runId: 7 }],
+    ["/runs", { runId: "r".repeat(257) }],
+    ["/runs", { runId: ["r1"] }],
+    ["/agents", {}],
+    ["/agents", { id: "" }],
+    ["/agents", { id: "../x" }],
+    ["/agents", { id: "a".repeat(129) }],
+    ["/agents", { id: "a1", view: "grid" }],
+  ] as const)
+    expect(readLink(path, search), JSON.stringify([path, search])).toBeUndefined();
+  moved.clear();
+  expect(readLink("/runs", { runId: "r1" })).toBeUndefined();
+});
+
+test("applying a link prepares the screen first, then shows scope and target", () => {
+  const prepare = vi.fn(() => expect(all()).toEqual([]));
+  expect(applyLink({ prepare, target: run("r1"), scope: { kind: "project", id: "p" } })).toBe(true);
+  expect(prepare).toHaveBeenCalledOnce();
+  expect(shown()).toEqual(run("r1"));
+  expect(useCurrentProject.getState().id).toBe("p");
+  expect(applyLink({ scope: { kind: "unlinked" } })).toBe(true);
+  expect(useCurrentProject.getState()).toMatchObject({ id: undefined, unlinked: true });
+});
+
+test.each(["dialog", "composition"])("a target nobody asked for stays behind during a %s", (kind) => {
+  const stop = watchInput(window);
+  openTarget(run("seen"));
+  const field = document.body.appendChild(document.createElement("textarea"));
+  field.focus();
+  if (kind === "dialog") document.body.appendChild(document.createElement("div")).setAttribute("role", "dialog");
+  else field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  const focus = useWorkbench.getState().focus;
+
+  expect(openFromOutside(run("later"))).toBe(false);
+  expect(applyLink({ target: run("linked"), scope: { kind: "unlinked" } }, { outside: true })).toBe(false);
+
+  expect(all()).toEqual([run("seen"), run("later"), run("linked")]);
+  expect(shown()).toEqual(run("seen"));
+  expect(useWorkbench.getState().focus).toBe(focus);
+  expect(useCurrentProject.getState().unlinked).toBe(false);
+  expect(document.activeElement).toBe(field);
+  stop();
+});
+
+test("a target from outside is shown when nothing is in the way, and a refusal answers false", () => {
+  expect(openFromOutside(run("r1"))).toBe(true);
+  expect(shown()).toEqual(run("r1"));
+  for (let index = 1; index < LIMITS.tabs; index += 1) openTarget(run(`t${index}`));
+  expect(openFromOutside(run("over"))).toBe(false);
+});
+
+test("opening a target folds only a list that showList unfolded on a narrow window", () => {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1000 });
+  useLayout.setState({ listCollapsed: false, listAutoCollapsed: true, listShown: false });
+  useLayout.getState().showList();
+  openTarget(run("quiet"), { show: "behind" });
+  openFromOutside(run("told"));
+  expect(useLayout.getState().listAutoCollapsed).toBe(false);
+  openTarget(run("r1"));
+  expect(useLayout.getState()).toMatchObject({ listAutoCollapsed: true, listShown: false });
+  // [목록 펼치기]: the user's own opening is left alone.
+  useLayout.getState().toggleList();
+  openTarget(run("r2"));
+  expect(useLayout.getState()).toMatchObject({ listCollapsed: false, listAutoCollapsed: false });
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
+});

@@ -1,0 +1,54 @@
+import { type Scope, useCurrentProject } from "../features/projects/store";
+import { currentSection, goSection } from "./history";
+import { MOVED } from "./moved";
+import { interrupted, openFromOutside, openTarget } from "./open";
+import { parseTarget, type Target } from "./target";
+
+export interface Link {
+  /** The list on the left. Without it the list stays (settings, search). */
+  section?: string;
+  /** Only on an address that names a project and no target. */
+  scope?: Scope;
+  target?: Target;
+  /** Puts a view, a tab or a line number into the screen's store before it opens. */
+  prepare?: () => void;
+}
+
+const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * Reads the address of a moved section, which is also what a notice points at. The values come from
+ * outside (a notification, a deep link, another window), so each is checked before use.
+ */
+export function readLink(pathname: string, search: Record<string, unknown>): Link | undefined {
+  if (!MOVED.has(pathname)) return;
+  let target: Target | undefined;
+  if (pathname === "/runs") target = parseTarget({ kind: "run", id: search.runId });
+  // The grid view names no task of its own.
+  else if (
+    pathname === "/agents" &&
+    search.view !== "grid" &&
+    typeof search.id === "string" &&
+    AGENT_ID.test(search.id)
+  )
+    target = { kind: "agent", id: search.id };
+  return target && { section: pathname, target };
+}
+
+function showScope(scope: Scope): void {
+  const project = useCurrentProject.getState();
+  if (scope.kind === "unlinked") project.showUnlinked();
+  else project.set(scope.kind === "project" ? scope.id : undefined);
+}
+
+/** `outside`: nobody pressed anything here, so a dialog, a menu or a composition is not disturbed. */
+export function applyLink(link: Link, { outside = false }: { outside?: boolean } = {}): boolean {
+  const behind = outside && interrupted();
+  link.prepare?.();
+  if (!behind) {
+    if (link.section && link.section !== currentSection()) goSection(link.section);
+    if (link.scope) showScope(link.scope);
+  }
+  if (!link.target) return !behind;
+  return outside ? openFromOutside(link.target) : openTarget(link.target);
+}

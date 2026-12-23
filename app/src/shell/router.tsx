@@ -12,6 +12,7 @@ import {
 import type { ReactNode } from "react";
 import { startSection } from "../features/settings/preferences";
 import { EmptyState } from "../ui";
+import { bindHistory } from "../workbench/history";
 import { SECTIONS } from "./sections";
 
 const paths = new Set([...SECTIONS.map((section) => section.path), "/settings"]);
@@ -118,8 +119,10 @@ export function buildRouter(
   const popoutRoutes = parts.popouts
     .filter(({ path }) => !parts.popoutLabel || parts.popoutLabel.startsWith(`popout-${path.split("/")[2]}-`))
     .map((popout) => createRoute({ getParentRoute: () => rootRoute, path: popout.path, component: popout.component }));
-  return createRouter({
+  const router = createRouter({
     routeTree: rootRoute.addChildren([...mainRoutes, ...popoutRoutes]),
     history,
   });
+  if (!parts.popoutLabel) bindHistory(router);
+  return router;
 }

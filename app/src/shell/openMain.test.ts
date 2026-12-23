@@ -1,7 +1,13 @@
+import { fireEvent } from "@testing-library/react";
 import { useDocuments } from "../features/documents/store";
 import { handleNewTerminals } from "../features/terminal/newTerminal";
 import { registerTransformsNavigation, useTransformHandoff } from "../features/tools/transforms/handoff";
 import { useToasts } from "../ui/Toast";
+import { watchInput } from "../workbench/input";
+import { activePane, closePane } from "../workbench/layout";
+import { MOVED } from "../workbench/moved";
+import { openTarget } from "../workbench/open";
+import { resetWorkbench, useWorkbench } from "../workbench/store";
 import { useCommands } from "./commands";
 import { type MainNavigationPrompt, openMain, receiveMainNavigation } from "./openMain";
 
@@ -254,3 +260,41 @@ test("typing in a terminal is not unsaved input, typing in another field is", ()
 function openMainEvent(detail: unknown) {
   window.dispatchEvent(new CustomEvent("devbox://open-main", { detail, cancelable: true }));
 }
+
+test("an agent a popout asks for goes through the link of a moved section and stays behind a composition", () => {
+  resetWorkbench();
+  const moved = MOVED as Set<string>;
+  moved.add("/agents");
+  const stopInput = watchInput(window);
+  const showAgent = vi.fn();
+  const stop = receiveMainNavigation(showAgent, vi.fn());
+  const request = () =>
+    window.dispatchEvent(new CustomEvent("devbox://open-main", { detail: { agent: "a1" }, cancelable: true }));
+  const field = document.body.appendChild(document.createElement("textarea"));
+  try {
+    openTarget({ kind: "run", id: "seen" });
+    field.focus();
+    fireEvent.compositionStart(field);
+    request();
+    const { layout } = useWorkbench.getState();
+    expect(layout.tabs).toHaveLength(2);
+    expect(activePane(layout)).toEqual({ kind: "run", id: "seen" });
+    fireEvent.compositionEnd(field);
+    const dialog = document.body.appendChild(document.createElement("div"));
+    dialog.setAttribute("role", "dialog");
+    useWorkbench.setState({ layout: closePane(useWorkbench.getState().layout, "agent:a1") });
+    request();
+    expect(useWorkbench.getState().layout.tabs).toHaveLength(2);
+    expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "run", id: "seen" });
+    dialog.remove();
+    request();
+    expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "a1" });
+    expect(showAgent).not.toHaveBeenCalled();
+  } finally {
+    field.remove();
+    stop();
+    stopInput();
+    moved.delete("/agents");
+    resetWorkbench();
+  }
+});

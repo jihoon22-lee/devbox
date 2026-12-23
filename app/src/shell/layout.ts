@@ -9,6 +9,8 @@ interface Layout {
   listCollapsed: boolean;
   /** A narrow frame hid the list. Never saved, so widening the frame shows the list again. */
   listAutoCollapsed: boolean;
+  /** `showList` opened the list on a narrow frame. Never saved. */
+  listShown: boolean;
   bottomOpen: boolean;
   bottomAutoCollapsed: boolean;
   /** A restored panel can attach but must never create a new shell on mount. */
@@ -16,6 +18,10 @@ interface Layout {
   bottomTab: string;
   bottomHeight: number;
   toggleList(): void;
+  /** Opens a folded list. */
+  showList(): void;
+  /** Folds again the list that `showList` opened on a narrow frame. */
+  settleList(): void;
   toggleBottom(): void;
   setBottomTab(tab: string): void;
   setListWidth(px: number): void;
@@ -62,6 +68,10 @@ function readPanels(value: unknown, fallback: ReturnType<typeof panelState>) {
 let owner: string | undefined;
 let switching = false;
 let frameHeight: number | undefined;
+let frameWidth: number | undefined;
+export function observeFrameWidth(width?: number) {
+  frameWidth = width;
+}
 export function observeFrameHeight(height?: number) {
   frameHeight = height;
 }
@@ -96,6 +106,7 @@ export const useLayout = create<Layout>()(
       listWidth: 260,
       listCollapsed: false,
       listAutoCollapsed: false,
+      listShown: false,
       bottomOpen: false,
       bottomAutoCollapsed: false,
       restoreBottom: false,
@@ -103,7 +114,17 @@ export const useLayout = create<Layout>()(
       bottomHeight: 260,
       // A hidden list always opens, even one the user collapsed before the frame narrowed.
       toggleList: () =>
-        set((s) => (isListCollapsed(s) ? { listCollapsed: false, listAutoCollapsed: false } : { listCollapsed: true })),
+        set((s) => ({
+          listShown: false,
+          ...(isListCollapsed(s) ? { listCollapsed: false, listAutoCollapsed: false } : { listCollapsed: true }),
+        })),
+      showList: () =>
+        set((s) => {
+          if (!isListCollapsed(s)) return s;
+          const narrow = autoCollapse(frameWidth ?? window.innerWidth, 0).list;
+          return { listCollapsed: false, listAutoCollapsed: false, listShown: narrow };
+        }),
+      settleList: () => set((s) => (s.listShown ? { listShown: false, listAutoCollapsed: true } : s)),
       toggleBottom: () => set((s) => ({ bottomOpen: !s.bottomOpen, restoreBottom: false, bottomAutoCollapsed: false })),
       setBottomTab: (tab) => set({ bottomTab: tab, restoreBottom: false }),
       setListWidth: (px) => {

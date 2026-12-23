@@ -11,6 +11,7 @@ import {
   useTransformHandoff,
 } from "../features/tools/transforms/handoff";
 import { useToasts } from "../ui/Toast";
+import { applyLink, readLink } from "../workbench/links";
 import { useCommands } from "./commands";
 import { OPEN_POPUP } from "./keymap";
 import { SECTIONS } from "./sections";
@@ -99,7 +100,16 @@ function navigation(value: unknown, showAgent: (id?: string) => void) {
   if (!value || typeof value !== "object") return;
   if ("agent" in value && typeof value.agent === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value.agent)) {
     const id = value.agent;
-    return { kind: "page", label: "에이전트 작업 열기", run: () => showAgent(id) };
+    const link = readLink("/agents", { id });
+    return {
+      kind: "page",
+      label: "에이전트 작업 열기",
+      run: link ? () => void applyLink(link, { outside: true }) : () => showAgent(id),
+      // The user's own answer: the dialog that asked is still closing and must not count as in front.
+      approved: link && (() => void applyLink(link)),
+      // Only adds a tab while a dialog or menu is open, so it need not wait for that.
+      behindPopups: !!link,
+    };
   }
   if ("newTerminal" in value) {
     const source = parseStartSource(value.newTerminal);
@@ -162,10 +172,11 @@ export function receiveMainNavigation(
     Array.from(document.querySelectorAll(fields)).some((field) => edited.has(field));
   const receive = (value: unknown) => {
     if (disposed || pending || useDocuments.getState().windowClosing) return;
-    if (document.querySelector(OPEN_POPUP)) return;
     const action = navigation(value, showAgent);
     if (!action) return;
-    if (action.kind === "overlay" || !mayReplaceInput()) {
+    const covered = !!document.querySelector(OPEN_POPUP);
+    if (covered && !action.behindPopups) return;
+    if (covered || action.kind === "overlay" || !mayReplaceInput()) {
       action.run();
       return;
     }
@@ -178,7 +189,8 @@ export function receiveMainNavigation(
         if (disposed || pending !== request) return;
         pending = undefined;
         prompt();
-        if (approved && !useDocuments.getState().windowClosing && history.state?.__TSR_key === entry) action.run();
+        if (approved && !useDocuments.getState().windowClosing && history.state?.__TSR_key === entry)
+          (action.approved ?? action.run)();
       },
     };
     pending = request;

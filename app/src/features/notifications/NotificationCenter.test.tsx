@@ -3,6 +3,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
+import { TooltipProvider } from "../../ui";
+import { Area } from "../../workbench/Area";
+import { resetWorkbench } from "../../workbench/store";
+import { moveSections } from "../../workbench/test-moved";
 import { AgentDataProvider } from "../agents/AgentData";
 import { task } from "../agents/test-fixtures";
 import { ProjectWire } from "../projects/test-wire";
@@ -125,4 +129,41 @@ test("notification center toggles 30-minute idle snooze and markReadIfUnchanged 
   expect(useNotifications.getState().unread).toBe(1);
   act(() => useNotifications.getState().markReadIfUnchanged("agent:x", firstAt));
   expect(useNotifications.getState().unread).toBe(0);
+});
+
+test("a notice of a moved section opens its pane, which keeps the focus after the center closes", async () => {
+  resetWorkbench();
+  const restore = moveSections("/runs");
+  useNotifications.getState().push({
+    key: "run",
+    kind: "run",
+    title: "예약 실행 실패",
+    body: "",
+    target: { to: "/runs", search: { projectId: "p", runId: "r1" } },
+  });
+  const router = buildRouter(
+    {
+      frame: () => (
+        <TooltipProvider>
+          <NotificationCenter />
+          <Area />
+        </TooltipProvider>
+      ),
+      pages: {},
+      settings: () => null,
+      popouts: [],
+    },
+    createMemoryHistory({ initialEntries: ["/runs"] }),
+  );
+  render(<RouterProvider router={router} />);
+  await userEvent.click(await screen.findByRole("button", { name: "알림 1개" }));
+  await userEvent.click(await screen.findByRole("button", { name: /예약 실행 실패/ }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(document.querySelector('[data-pane-target="run:r1"]')).toHaveFocus());
+  await act(() => new Promise((done) => setTimeout(done)));
+  expect(document.querySelector('[data-pane-target="run:r1"]')).toHaveFocus();
+  expect(router.state.location.search).not.toHaveProperty("runId");
+  cleanup();
+  restore();
+  resetWorkbench();
 });
