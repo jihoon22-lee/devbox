@@ -135,8 +135,8 @@ pub home_dir: Option<String>, pub notes_vault: Option<String>
 pub cwd: Option<String>
 ```
 
-- 폴더는 tmux의 `#{pane_current_path}`로 묻는다. UTF-8 로캘이 없으면 tmux는 출력의 한글과 **탭**을 `_`로 바꾼다(tmux 3.6에서 확인). 지금의 `list()`는 탭으로 칸을 나누므로 LANG이 없는 데몬에서는 모든 셸이 끝난 것으로 보인다. `list-sessions`와 폴더 조회를 `tmux -u`로 실행해 둘 다 고친다.
-- `current_directory`는 소유한 세션이 DB와 tmux에 모두 있을 때만 답한다. 없으면 `not_found`. 답은 `create`와 같은 검사(절대 경로, 폴더, 제어 문자 없음)를 거친다. 지워진 폴더의 ` (deleted)` 꼬리는 떼고 `cwd_invalid { path }`로 답한다. 목록의 `currentPath`에서도 같은 꼬리를 뗀다. 꼬리까지 포함한 경로가 실제로 있으면 그것이 이름이므로 떼지 않는다. `display-message`는 없는 세션에도 성공으로 끝나므로 종료 코드로 판정하지 않는다. 끝의 줄바꿈은 하나만 뗀다.
+- 폴더는 tmux에 칸의 프로세스 ID만 묻고, 그 터미널 앞에서 도는 프로그램의 작업 폴더를 Linux(`/proc`)에서 읽는다. tmux 3.4와 3.5는 일부 이름(이름 속 `$HOME`, 제어 문자)을 출력할 때 바꾸기 때문이다. UTF-8 로캘이 없으면 tmux는 출력의 한글과 **탭**을 `_`로 바꾼다(tmux 3.6에서 확인). 지금의 `list()`는 탭으로 칸을 나누므로 LANG이 없는 데몬에서는 모든 셸이 끝난 것으로 보인다. `list-sessions`를 `tmux -u`로 실행해 고친다.
+- `current_directory`는 소유한 세션이 DB와 tmux에 모두 있을 때만 답한다. 없으면 `not_found`. 답은 `create`와 같은 검사(절대 경로, 폴더, 제어 문자 없음)를 거친다. 지워진 폴더의 ` (deleted)` 꼬리는 떼고 `cwd_invalid { path }`로 답한다. 목록의 `currentPath`에서도 같은 꼬리를 뗀다. 꼬리까지 포함한 경로가 실제로 있으면 그것이 이름이므로 떼지 않는다. `display-message`는 없는 세션에도 성공으로 끝나므로 종료 코드로 판정하지 않는다.
 - `shareTerminalLive`는 같은 변경 번호에서도 `currentPath`를 새 값으로 바꾼다.
 
 **시험** `directory.rs`: `follows_cd_through_links_and_special_names`(한글·공백·`$`·따옴표·끝의 `;`), `ignores_a_printed_osc7`, `sessions_and_paths_survive_a_daemon_without_a_locale`(시험이 자신을 LANG·LC_ALL·LC_CTYPE 없이 다시 실행), `a_program_in_front_reports_its_own_folder`, `a_deleted_folder_is_refused_with_its_last_path`, `an_ended_or_unknown_session_has_no_directory`, `an_agent_terminal_reports_its_folder`, `list_reports_folders_of_live_sessions_only`. `system.info`의 새 필드가 없는 옛 응답도 읽힌다. `runtime.get`은 Linux 실행의 폴더만 준다. `revisions`는 같은 번호의 폴더 변경을 받아들인다.

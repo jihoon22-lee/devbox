@@ -107,8 +107,8 @@
 | 에이전트 | Windows 알림: 입력 대기·턴 종료·실패. 작업 표시줄 오버레이 배지·창 깜빡임, 같은 작업 알림은 교체 | 신규 | |
 | 에이전트 | MCP 서버: 프로젝트·실행·로그·문제·노트 조회, 작업 실행·노트 추가(쓰기는 설정에서 켬) | 유지 | `apps/devbox-agent/src/mcp` |
 | 에이전트 | 넣지 않음: 달러 비용·한도 대시보드(llm-usage와 겹침), 동시 실행 상한·대기열(wsl-resource-guard와 겹침), transcript 전체 뷰어(스크롤백·재개로 충분) | — | FS-17 |
-| 터미널 | tmux 기반 세션(앱을 닫아도 유지), 탭·분할(분할 칸 하나 = tmux 세션 하나), 프로젝트별 시작 위치, 프로필, 검색·링크·복사, 분리 창, 빠른 호출 전역 단축키 | 유지 | `terminal-engine` |
-| 터미널 | 셸 연동 최소 범위(OSC 7 현재 위치 → 새 탭·분할 위치, 벨 표시) | 단순화 | ShellIntegration |
+| 터미널 | tmux 기반 세션(앱을 닫아도 유지), 탭·분할(분할 칸 하나 = tmux 세션 하나), 프로젝트에 연결하거나 연결하지 않은 셸, 활성 칸의 실제 폴더에서 새 터미널, 프로필, 검색·링크·복사, 분리 창, 빠른 호출 전역 단축키 | 유지 | `terminal-engine` |
+| 터미널 | 셸 연동 최소 범위(벨 표시). 현재 폴더는 터미널 출력(OSC 7)이 아니라 데몬이 확인한 값을 쓴다 | 단순화 | ShellIntegration |
 | 터미널 | 기존 zellij 세션에 붙기 | 단순화 | 새 세션은 tmux로 |
 | 실행 | 작업(일회성)·서비스(상시)·예약(cron, DST 고려). 의존 순서, 재시작 정책(systemd), 환경 변수·비밀 참조, 실행할 worktree 선택 | 유지 | `runtime-engine` |
 | 실행 | 서비스 준비 상태: `ports_hint` 포트가 수신 중이면 "준비됨"(관찰만). Windows 대상 서비스는 port마다 그 실행의 소유 Windows Job 안 프로세스가 연 loopback·wildcard listener가 있을 때만 준비됨이며, 무관 listener·조회 실패는 미준비다. port가 없는 Windows 서비스는 시작 시 준비됨(S6-4a). 서비스 의존 순서는 앞 서비스의 준비됨을 기다린다(기본 60초, 넘으면 실패). health 실패로 재시작하지 않는다 | 단순화 | v0.9.0 health probe·유예·health 재시작 폐기(AR-F02, IR-4) |
@@ -297,12 +297,22 @@ unbind -a
 set -g mouse off
 set -g status off
 set -ga terminal-overrides ',*:smcup@:rmcup@'
+set -g default-terminal "tmux-256color"
+set -ga terminal-overrides ',xterm-256color:Tc'
 set -g window-size latest
 set -g history-limit 50000
-set -g allow-passthrough on
+set -gq allow-passthrough on
+set -g set-clipboard on
+set -g exit-empty off
+set -g escape-time 0
+set -s extended-keys on
+set -sq extended-keys-format csi-u
 ```
 
+- `allow-passthrough`는 `-gq`로 켠다. tmux 3.2는 이 옵션을 몰라서, `q`가 없으면 첫 셸 화면을 오류 화면이 덮는다.
 - 화면의 분할 칸 하나 = tmux 세션 하나이다. tmux 안의 분할은 쓰지 않는다.
+- 새 세션의 시작 폴더는 `new-session` 클라이언트의 작업 폴더로 넘긴다. `-c`는 쓰지 않는다. tmux가 그 값을 형식 문자열로 펼쳐 폴더 이름 속 명령이 실행될 수 있기 때문이다.
+- 살아 있는 셸의 지금 폴더는 데몬이 tmux에서 칸의 프로세스 ID를 받아 Linux(`/proc`)에서 읽는다. 앞에서 도는 프로그램의 폴더를 쓴다. tmux 3.4와 3.5는 일부 폴더 이름을 출력할 때 바꾸기 때문이다.
 - 에이전트 명령은 pane 안에서 `systemd-run --user --scope --unit devbox-<i>-agent-<id> -- <도구 명령>`으로 실행해 에이전트별 CPU·메모리를 잰다(cgroup v2, user manager가 cpu·memory·pids 위임, 실측). scope는 tmux unit과 별도 cgroup이지만 tmux 종료로 PTY가 닫히면 SIGHUP을 받아 끝날 수 있다(S0a 실측). SIGHUP을 무시하는 프로세스는 남을 수 있으므로, 에이전트 작업을 닫을 때 scope를 명시적으로 멈춘다. 세션 유지 보장은 데몬 재시작에 대한 것이며 tmux 서버 자체 종료는 포함하지 않는다.
 - **화면 터미널:**
   - 데몬이 PTY(`portable-pty`)로 `tmux -L devbox-<i> attach -t <세션>` 클라이언트를 띄우고, 출력은 스트림(§5.1)으로 보낸다.
@@ -570,7 +580,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ ▣ devbox   [devbox ▾ · main]           ⌕ 명령·검색 (Ctrl+Shift+P)   🔔2  ●  │ 제목 표시줄 36px
+│ ▣ devbox [devbox ▾ · main] [+ 새 터미널▾] ⌕ 명령·검색 (Ctrl+Shift+P)  🔔2 ● │ 제목 표시줄 36px
 ├────┬─────────────────────┬───────────────────────────────────────────────┤
 │ 에 │ (섹션별 목록)         │                                               │
 │ 터 │                     │              본문 (분할 가능)                  │
@@ -591,7 +601,8 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 - **하단 패널:** 터미널·로그(출처 선택·고정)·문제 세 탭. Ctrl+\`로 토글. 소스·노트 섹션에서는 기본으로 닫혀 있다.
 - **상태 표시줄:** 데몬 연결, 에이전트·실행 요약, 포트, WSL 메모리. 클릭하면 해당 화면.
 - **제목 표시줄:**
-  - 프로젝트 전환기(Ctrl+Shift+O)를 연다. 전환기는 프로젝트 카드(브랜치·변경 수·실행 중 서비스·포트·에이전트·최근 노트)와 [시작 구성 실행]을 보여 준다.
+  - 프로젝트 전환기(Ctrl+Shift+O)를 연다. 전환기의 첫 두 행은 [전체]와 [미연결]이고, 그 아래는 프로젝트 카드(브랜치·변경 수·실행 중 서비스·포트·에이전트·최근 노트)와 [시작 구성 실행]을 보여 준다.
+  - [새 터미널]과 그 메뉴(홈에서 열기·폴더 선택·프로필·기존 zellij 세션에 붙기)는 모든 섹션에 있다.
   - 명령 팔레트 입구, 알림 센터(🔔), 데몬 연결 점(●, 초록 연결·노랑 재연결 중·빨강 끊김)이 있다.
   - 배포판 이름은 툴팁으로 보여 준다.
 - **뒤로·앞으로:** Alt+←/→, 마우스 4·5번 버튼.
@@ -599,7 +610,8 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 - **창 크기에 따른 접기:** 1100px 미만이면 목록 영역, 760px 높이 미만이면 하단 패널을 자동으로 접는다. 본문은 기본 창에서 화면의 65% 이상을 가진다.
 - **범위 규칙:**
   - 에이전트·알림·상태 표시줄은 모든 프로젝트를 보여 주고, 필터 칩으로 좁힌다.
-  - 터미널·실행·소스·노트는 현재 프로젝트만 보여 준다.
+  - 터미널 목록은 조회 범위(전체·미연결·프로젝트)를 따른다.
+  - 실행·소스·노트는 현재 프로젝트만 보여 준다. 전체와 미연결에서 실행·소스·로그·문제는 프로젝트 선택 안내를 보인다.
   - 에이전트 검토는 전역 프로젝트 맥락을 바꾸지 않고 상세 안에서 한다.
 
 ### 8.2 섹션별 화면
@@ -607,13 +619,21 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 | 섹션 | 배치 | 핵심 동작 |
 |---|---|---|
 | 에이전트 | [목록 \| 격자] 전환. 목록: 긴급순 그룹(입력 대기·실패·검토 대기·실행 중·준비 중·닫힘 24시간), 행에 hook 메시지 한 줄. 상세: 머리줄(작업·프로젝트·브랜치·도구·상태·경과·CPU·메모리·토큰·뒤처짐) + 동작 버튼 + 탭(터미널·변경·커밋·실행) + 지시 작성란(Enter 줄바꿈, Ctrl+Enter 보내기) | 새 작업(Ctrl+Shift+N), 다음 입력 대기로(Ctrl+Shift+J), 이어서 지시, 테스트 실행, 기준 반영, 병합▾·PR·폐기, 재개, 새 창 |
-| 터미널 | 목록: 프로젝트별 세션. 본문: 탭 + 분할(칸마다 tmux 세션) | 새 세션, 분할, 분리 창, 검색, 선택을 변환 도구로 |
+| 터미널 | 목록: 조회 범위의 터미널(이름·폴더로 찾기). 본문: 탭 + 분할(칸마다 tmux 세션) | 새 터미널, 분할, 프로젝트 연결 바꾸기, 분리 창, 검색, 선택을 변환 도구로 |
 | 실행 | 목록: 서비스·작업·예약·컨테이너 그룹(상태 점. 컨테이너 그룹은 현재 프로젝트의 컨테이너 + 접힌 '다른 컨테이너'). 목록 위 [포트 목록]·[프로세스 목록]·[사용자 서비스]·[WSL 리소스]. 본문: 선택한 실행의 로그(가상 스크롤, 시각·스트림 열) + 위쪽 포트·자원 칩 | 시작·중지·재시작, 로그 검색·필터·소스 병합, 포트 열기·점유 종료, 문제 이동 |
 | 소스 | 목록 위 [파일 \| 변경 \| 브랜치] 전환. 본문: 편집기 탭·diff 탭·충돌 해결 | 파일 편집, stage/commit/push, 충돌 해결, 정리, 미리보기 |
 | 노트 | 목록: 폴더 트리 + 태그 + 활동(일·주). 본문: 편집기(미리보기 분할), 오른쪽 백링크(접기) | 새 노트, 일일 기록(Ctrl+Alt+D), 빠른 캡처, 노트에서 에이전트 작업 |
 | 도구 | 목록: API 컬렉션 트리 · 웹훅 · 변환 도구 · 개발 환경 점검. 본문: 요청 \| 응답 2분할(1100px 미만이면 응답이 아래로), 요청 종류에 맞는 패널만 | 보내기(Ctrl+Enter), 저장, 코드 생성, 가져오기, 응답을 노트에 |
 | 검색(본문 탭) | Ctrl+Shift+F로 열리는 통합 검색 탭(노트·코드·파일 이름) | 결과 열기, 저장된 검색 |
 | 설정 | 일반·단축키·에이전트(도구 프로필·hook)·실행·노트·활동·비밀·앱 진단·정보 | 다시 설정, 지원 번들, 업데이트 |
+
+**터미널**
+- 새 터미널의 시작 폴더는 고른 폴더, 활성 칸의 실제 폴더, 조회 범위인 프로젝트의 폴더, WSL 홈 순서로 정한다. 분할은 나누는 칸의 폴더를 쓴다. zellij 연결은 폴더를 정하지 않는다.
+- 새 셸은 누른 때의 조회 범위가 프로젝트면 그 프로젝트에 연결한다. 전체와 미연결이면 연결하지 않는다. [홈에서 열기]는 늘 연결하지 않은 셸을 홈에서 연다.
+- 기준 셸이 끝났거나 폴더를 쓸 수 없으면 만들지 않고 [폴더 다시 선택] 창을 연다.
+- 전체로 바꾸면 보던 탭과 초점이 이어지고 셸에 다시 붙지 않는다. 다른 프로젝트나 미연결로 바꾸면 그 범위의 저장된 배치를 연다.
+- 하단 터미널은 프로젝트마다 하나이고, 전체와 미연결은 연결 없는 셸 하나를 함께 쓴다.
+- 프로젝트 연결을 바꾸면 표시와 묶음만 바뀌고 프로세스는 그대로다. 에이전트 터미널과 시작 구성이 연 터미널은 바꾸지 않는다. 연 방법을 모르는 옛 터미널은 확인을 받는다.
 
 ### 8.3 디자인 시스템 (`app/src/ui`)
 
@@ -711,6 +731,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 | 명령 팔레트 | Ctrl+Shift+P, F1 (터미널·편집기 밖에서는 Ctrl+K도) |
 | 빠른 열기 | 터미널·편집기 밖에서 Ctrl+P (팔레트와 같은 창, 파일·노트·프로젝트·요청) |
 | 프로젝트 전환 | Ctrl+Shift+O |
+| 새 터미널 | Ctrl+Shift+T (주 창 어디서나. 분리 창에서는 주 창에 요청) |
 | 목록 접기 | Ctrl+Shift+B |
 | 하단 패널 | Ctrl+\` |
 | 새 에이전트 작업 | Ctrl+Shift+N |
@@ -779,7 +800,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 | `secrets` | 데이터 키(DPAPI blob via interop)·AEAD·비밀 CRUD·복구 문자열 | `secrets.list/set/delete/export_key/import_key` | — |
 | `projects` | 프로젝트·worktree 목록, 탐색, clone, `.devbox/devbox.toml` 읽기·감시, 시작 구성 | `projects.list/add/clone/remove/launch` | `projects.changed` |
 | `git` | git CLI(porcelain v2): 상태·diff·hunk·commit·branch·stash·log·blame·remote·충돌·worktree·rebase·정리·gh PR | `git.status/diff/stage/commit/...` | `git.changed`(조회한 checkout의 Git 폴더를 500ms마다 확인. 5분 동안 쓰지 않은 감시는 마지막 `git.changed`를 내고 멈춘다. 128개를 넘으면 가장 오래 쓰지 않은 감시를 바꾼다) |
-| `terminal` | tmux 서버·세션 관리, PTY attach 스트림, 스크롤백 선채움, 격자용 읽기 전용 attach, 프로필, OSC 7 | `terminal.list/create/attach/resize/close` | `terminal.changed`, 스트림 |
+| `terminal` | tmux 서버·세션 관리, PTY attach 스트림, 스크롤백 선채움, 격자용 읽기 전용 attach, 프로필, 셸의 실제 폴더 조회, 프로젝트 연결과 연 방법(직접·시작 구성) 기록 | `terminal.list/create/attach/resize/close/set_project/current_directory` | `terminal.changed`, 스트림 |
 | `agents` | 에이전트 작업 상태 기계(§9.2), 준비·hook·재개·기록 고정·기준 반영·정리, 자원·토큰, 도구 프로필·템플릿·포트 | `agents.create/list/send/resume/rebase/merge/pr/discard/cleanup` | `agents.changed`, `agents.attention` |
 | `runtime` | 작업·서비스·예약 정의(DB + toml 병합), `systemd-run` 실행, 실행 래퍼 보고, cron(DST), 놓친 예약, Windows 대상 동기화·실행, Docker 컨테이너 | `runtime.list/start/stop/restart/logs/containers` | `runtime.changed`, 로그 스트림 |
 | `observe` | 포트(`/proc/net/tcp*`)·프로세스(`/proc`)·사용자 systemd unit 목록(읽기 전용)·문제 추출·WSL 자원(PSI·meminfo·df)·로그 소스(파일 tail·컨테이너 로그) | `observe.ports/processes/units/problems/system` | `observe.problems.changed` |
