@@ -67,7 +67,12 @@ export function FolderChanges({ view, selected, onSelect, lost }: Props) {
 
 function Changed({ view, change, lost }: { view: string; change: FolderChange; lost: (cause: RpcError) => void }) {
   if (change.repository) return <p className={s.note}>안에 있는 다른 Git 저장소입니다.</p>;
-  if (WHOLE.includes(change.status)) return <FolderFile key={change.path} view={view} path={change.path} lost={lost} />;
+  if (WHOLE.includes(change.status)) {
+    // Reading either would only answer that there is no such file.
+    if (change.link) return <p className={s.note}>링크입니다.</p>;
+    if (change.submodule) return <p className={s.note}>하위 모듈입니다.</p>;
+    return <FolderFile key={change.path} view={view} path={change.path} lost={lost} />;
+  }
   return <Patch key={change.path} view={view} path={change.path} lost={lost} />;
 }
 

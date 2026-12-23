@@ -327,7 +327,11 @@ filtered: boolean,
 /**
  * Another Git repository inside the folder.
  */
-repository: boolean, };
+repository: boolean, 
+/**
+ * A symbolic link or a submodule on disk now: neither has a content to read.
+ */
+link: boolean, submodule: boolean, };
 export type FolderChangeStatus = "added" | "modified" | "deleted" | "conflicted" | "untracked";
 export type FolderChanges = { items: Array<FolderChange>, truncated: boolean, };
 export type FolderCursor = { after: string, rev: string, };

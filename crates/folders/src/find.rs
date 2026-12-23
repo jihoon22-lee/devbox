@@ -17,8 +17,9 @@ use tokio::sync::watch;
 const MAX_FILES: usize = 20_000;
 const MAX_FOLDERS: usize = 20_000;
 const MAX_HITS: u32 = 200;
-/// A walk answers what it has by then: the search runs while the user types.
-const WALK_TIME: Duration = Duration::from_secs(2);
+/// A walk and a check of names on disk answer what they have by then: the search runs while
+/// the user types, and a repository can hold names that are slow to look at.
+pub(crate) const WALK_TIME: Duration = Duration::from_secs(2);
 const KEPT: Duration = Duration::from_secs(30);
 
 pub(crate) struct Listing {
@@ -113,7 +114,8 @@ impl FoldersService {
         let folder = self.within(&query.view, |root, _| root.readable()).await?;
         let listing = self.list(&query.view, folder).await?;
         self.within(&query.view, move |root, private| {
-            hits(root, private, &listing, &query.query, query.limit as usize)
+            let limit = query.limit as usize;
+            hits(root, private, &listing, &query.query, limit, WALK_TIME)
         })
         .await
     }
@@ -270,13 +272,15 @@ fn walk(root: &Root, private: &Private, time: Duration, mut bytes: usize) -> Res
     Ok(Listing::new(files, truncated))
 }
 
-/// The best `limit` entries of the list and its folders that are there and may be shown.
+/// The best `limit` entries of the list and its folders that are there and may be shown, as
+/// far as `time` allows looking at them.
 fn hits(
     root: &Root,
     private: &Private,
     listing: &Listing,
     query: &str,
     limit: usize,
+    time: Duration,
 ) -> Result<FolderHits> {
     let files = listing.files.iter().map(|f| (f.as_str(), EntryKind::File));
     let folders = listing.folders().map(|f| (f, EntryKind::Directory));
@@ -292,9 +296,14 @@ fn hits(
         })
         .collect();
     ranked.sort_unstable_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
-    let mut items = Vec::new();
+    let (mut items, mut truncated) = (Vec::new(), listing.truncated);
+    let started = Instant::now();
     for (_, _, path, kind) in ranked {
         if items.len() == limit {
+            break;
+        }
+        if started.elapsed() >= time {
+            truncated = true;
             break;
         }
         if is_there(root, private, path, kind)? {
@@ -304,10 +313,7 @@ fn hits(
             });
         }
     }
-    Ok(FolderHits {
-        items,
-        truncated: listing.truncated,
-    })
+    Ok(FolderHits { items, truncated })
 }
 
 /// Git lists deleted files, links and submodules, and names below a private folder.
@@ -343,6 +349,21 @@ mod tests {
         assert!(ended.files.is_empty() && ended.truncated);
         let whole = walk(&root, &private, Duration::MAX, MAX_NAMES_BYTES).expect("walk");
         assert_eq!(whole.files, ["file"]);
+        assert!(!whole.truncated);
+    }
+
+    #[test]
+    fn looking_at_found_names_ends_at_its_time_limit() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let path = dir.path().canonicalize().expect("fixture");
+        std::fs::write(path.join("file"), "").expect("fixture file");
+        let root = Root::open(path).expect("fixture");
+        let private = Private::resolve(&[]);
+        let listing = Listing::new(vec!["file".into()], false);
+        let ended = hits(&root, &private, &listing, "", 10, Duration::ZERO).expect("hits");
+        assert!(ended.items.is_empty() && ended.truncated);
+        let whole = hits(&root, &private, &listing, "", 10, Duration::MAX).expect("hits");
+        assert_eq!(whole.items.len(), 1);
         assert!(!whole.truncated);
     }
 

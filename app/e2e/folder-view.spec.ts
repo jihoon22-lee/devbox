@@ -129,9 +129,9 @@ test("an unregistered repository is read without running it", async ({ page, sta
   }
   for (const name of ["new.txt", "file-link", "folder-link"]) {
     await changed.getByRole("button", { name: new RegExp(`^${name.replace(".", "\\.")}`) }).click();
-    // A link is named as a new file and its content is refused.
+    // A link is named as a new file and only said to be a link.
     if (name === "new.txt") await expect(view.locator(".cm-content")).toContainText("new");
-    else await expect(view).toContainText("파일이나 폴더를 찾을 수 없습니다.");
+    else await expect(view).toContainText("링크입니다.");
     await expect(view).not.toContainText(SECRET);
   }
   expect(fired()).toEqual([]);

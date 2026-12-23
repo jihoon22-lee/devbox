@@ -334,7 +334,7 @@ async fn the_file_list_is_limited_in_bytes() {
     assert!(!whole.truncated);
 
     let blob = lab.git(&repo, &["hash-object", "-w", "aaaa"]);
-    for name in ["x".repeat(MAX_NAME_BYTES - 1), "y".repeat(MAX_NAME_BYTES)] {
+    for name in ["x".repeat(MAX_NAME_BYTES - 1), "0".repeat(MAX_NAME_BYTES)] {
         let entry = format!("100644,{blob},{name}");
         lab.git(&repo, &["update-index", "--add", "--cacheinfo", &entry]);
     }
@@ -343,4 +343,31 @@ async fn the_file_list_is_limited_in_bytes() {
     let lengths: Vec<_> = files.paths.iter().map(String::len).collect();
     assert_eq!(lengths, [4, 4, 4, MAX_NAME_BYTES - 1]);
     assert!(files.truncated);
+    // The list of changes has the same limit for one name.
+    let changes = folder.changes(5000).await.expect("changes");
+    let lengths: Vec<_> = changes.items.iter().map(|c| c.path.len()).collect();
+    assert_eq!(lengths, [MAX_NAME_BYTES - 1]);
+    assert!(changes.truncated);
+    // A name that is left out counts toward the number of files.
+    let counted = folder.files(4).await.expect("files");
+    assert_eq!(counted.paths.len(), 3, "{:?}", counted.paths);
+    assert!(counted.truncated);
+}
+
+#[tokio::test]
+async fn the_list_of_changes_is_limited_in_bytes() {
+    let Some(lab) = isolated("the_list_of_changes_is_limited_in_bytes", |_| Vec::new()) else {
+        return;
+    };
+    let repo = lab.repo("changed", &[("aaaa", "1\n"), ("bbbb", "2\n")], "");
+    for name in ["aaaa", "bbbb", "cccc"] {
+        write(&repo.join(name), "changed\n");
+    }
+    let folder = open(&repo).await.expect("work tree");
+    let cut = folder.changes_within(5000, 8).await.expect("changes");
+    assert_eq!(cut.items.len(), 2);
+    assert!(cut.truncated);
+    let whole = folder.changes_within(5000, 12).await.expect("changes");
+    assert_eq!(whole.items.len(), 3);
+    assert!(!whole.truncated);
 }

@@ -171,11 +171,14 @@ test("a folder that may not be read says so at its place, and further pages are 
   expect(wire.requests("folders.open")).toHaveLength(1);
 });
 
-const change = (path: string, status: string, more: { filtered?: boolean; repository?: boolean } = {}) => ({
+type Flags = { filtered?: boolean; repository?: boolean; link?: boolean; submodule?: boolean };
+const change = (path: string, status: string, more: Flags = {}) => ({
   path,
   status,
   filtered: false,
   repository: false,
+  link: false,
+  submodule: false,
   ...more,
 });
 
@@ -212,6 +215,20 @@ test("changes show patches, new files, and why something cannot be shown", async
   await userEvent.click(screen.getByRole("button", { name: /vendor/ }));
   expect(screen.getByText("안에 있는 다른 Git 저장소입니다.")).toBeVisible();
   expect(wire.requests("folders.read")).toHaveLength(1);
+});
+
+test("a new link and an added submodule say what they are and are not read", async () => {
+  const { wire } = show({ only: "changes" });
+  await opened(wire);
+  await wire.answer("folders.changes", {
+    items: [change("new-link", "untracked", { link: true }), change("module", "added", { submodule: true })],
+    truncated: false,
+  });
+  await userEvent.click(screen.getByRole("button", { name: /new-link/ }));
+  expect(screen.getByText("링크입니다.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: /module/ }));
+  expect(screen.getByText("하위 모듈입니다.")).toBeVisible();
+  expect(wire.requests("folders.read")).toHaveLength(0);
 });
 
 test("a patch is shown read-only, and a cut one says so", async () => {

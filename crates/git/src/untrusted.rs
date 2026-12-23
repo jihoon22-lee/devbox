@@ -151,7 +151,16 @@ impl UntrustedFolder {
     }
 
     pub async fn changes(&self, limit: usize) -> Result<UntrustedChanges, UntrustedError> {
-        Ok(status::changes(&self.view, &self.prefix, limit).await?)
+        self.changes_within(limit, MAX_NAMES_BYTES).await
+    }
+
+    /// `changes` with another total for the names.
+    pub async fn changes_within(
+        &self,
+        limit: usize,
+        bytes: usize,
+    ) -> Result<UntrustedChanges, UntrustedError> {
+        Ok(status::changes(&self.view, &self.prefix, limit, bytes).await?)
     }
 
     pub async fn patch(&self, path: &str) -> Result<UntrustedPatch, UntrustedError> {
@@ -233,6 +242,8 @@ impl UntrustedFolder {
         ];
         let mut paths = BTreeSet::new();
         let mut truncated = false;
+        // They count toward `limit`, or an index full of them is read to its end.
+        let mut left_out = 0;
         self.view
             .records(&args, |record| {
                 // Another repository inside is listed as a folder, not a file.
@@ -243,14 +254,20 @@ impl UntrustedFolder {
                     // A conflicted file is listed once per stage.
                     Ok(path) if paths.contains(path) => {}
                     Ok(path) if relative(path) && path.len() < MAX_NAME_BYTES => {
-                        if paths.len() == limit || path.len() > bytes {
+                        if paths.len() + left_out >= limit || path.len() > bytes {
                             truncated = true;
                             return Ok(ControlFlow::Break(()));
                         }
                         bytes -= path.len();
                         paths.insert(path.to_owned());
                     }
-                    _ => truncated = true,
+                    _ => {
+                        truncated = true;
+                        left_out += 1;
+                        if paths.len() + left_out >= limit {
+                            return Ok(ControlFlow::Break(()));
+                        }
+                    }
                 }
                 Ok(ControlFlow::Continue(()))
             })

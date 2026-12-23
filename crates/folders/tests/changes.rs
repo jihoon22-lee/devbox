@@ -301,3 +301,36 @@ async fn only_the_nearest_twenty_thousand_folders_are_searched() {
     assert!(hits.truncated);
     assert_eq!(paths(&hits)[0], "top199");
 }
+
+/// Neither has a content of its own to read, so the list says what it is.
+#[tokio::test]
+async fn a_new_link_and_an_added_submodule_say_what_they_are() {
+    let at = fixture();
+    repository(&at.root, &["kept.txt"]);
+    let head = git(&at.root, &["rev-parse", "HEAD"]);
+    let gitlink = format!("160000,{},module", head.trim());
+    git(
+        &at.root,
+        &["update-index", "--add", "--cacheinfo", &gitlink],
+    );
+    std::fs::create_dir(at.root.join("module")).expect("folder");
+    symlink("kept.txt", at.root.join("new-link")).expect("link");
+    write(&at.root, "new.txt", b"new\n");
+    let s = FoldersService::new(Vec::new());
+    let view = open(&s, &at.root).await;
+
+    let listed = changes(&s, &view).await.expect("changes");
+    let flags: Vec<_> = listed
+        .items
+        .iter()
+        .map(|c| (c.path.as_str(), c.link, c.submodule))
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            ("module", false, true),
+            ("new-link", true, false),
+            ("new.txt", false, false),
+        ]
+    );
+}

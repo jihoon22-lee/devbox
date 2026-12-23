@@ -1,6 +1,9 @@
 //! The list of changes: `status` porcelain v2 and the filtered files among them.
 
-use super::{UntrustedChange, UntrustedChanges, UntrustedStatus, command, command::View, relative};
+use super::{
+    MAX_NAME_BYTES, UntrustedChange, UntrustedChanges, UntrustedStatus, command, command::View,
+    relative,
+};
 use crate::GitError;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -12,6 +15,7 @@ pub(super) async fn changes(
     view: &View,
     prefix: &[u8],
     limit: usize,
+    mut bytes: usize,
 ) -> Result<UntrustedChanges, GitError> {
     let args = [
         "status",
@@ -41,8 +45,12 @@ pub(super) async fn changes(
             Some(folder) if repository => folder,
             _ => path,
         });
-        match path.filter(|path| relative(path)) {
-            Some(path) if found.len() < limit || found.contains_key(path) => {
+        match path.filter(|path| relative(path) && path.len() < MAX_NAME_BYTES) {
+            Some(path) if found.contains_key(path) => {
+                found.insert(path.to_owned(), (status, repository));
+            }
+            Some(path) if found.len() < limit && path.len() <= bytes => {
+                bytes -= path.len();
                 found.insert(path.to_owned(), (status, repository));
             }
             _ => truncated = true,

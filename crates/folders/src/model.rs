@@ -102,6 +102,9 @@ pub struct FolderChange {
     pub filtered: bool,
     /// Another Git repository inside the folder.
     pub repository: bool,
+    /// A symbolic link or a submodule on disk now: neither has a content to read.
+    pub link: bool,
+    pub submodule: bool,
 }
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
