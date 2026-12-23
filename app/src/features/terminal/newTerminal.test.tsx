@@ -382,9 +382,11 @@ test("a shell that ends after the deadline is not reported as a failed start", a
   const wire = await launch();
   await runToDeadline(wire);
   await reply(wire, "terminal.list", { rev: "2", items: [session("n")] });
+  // A count from here: a slow machine adds a poll to the reads before the deadline.
+  const reads = wire.requests("terminal.list").length;
   await advance(4000);
   // The watch is over: nothing reads the list that would now say the shell ended.
-  expect(wire.requests("terminal.list")).toHaveLength(4);
+  expect(wire.requests("terminal.list")).toHaveLength(reads);
   expect(said).toEqual([]);
   expect(shells("all")).toEqual([["n"]]);
 });

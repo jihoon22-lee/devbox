@@ -69,6 +69,15 @@ async fn reaches(h: &Harness, id: &str, expected: &Path) {
     })
     .await;
 }
+/// Waits until the pane runs its program: until then tmux reports the server's folder.
+async fn started(h: &Harness, id: &str) {
+    bounded(async {
+        while listed(h, id).await.command == "tmux" {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
 fn assert_not_found(result: Result<String, Fail<TerminalError>>, id: &str) {
     assert!(
         matches!(&result, Err(Fail::Domain(TerminalError::NotFound { id: missing })) if missing == id),
@@ -376,6 +385,7 @@ async fn sessions_and_paths_survive_a_daemon_without_a_locale() {
     let h = Harness::new();
     let cwd = folder(&h, SPECIAL);
     let session = shell(&h, &cwd).await;
+    started(&h, &session.id).await;
     let row = listed(&h, &session.id).await;
     assert!(row.alive, "a session without a locale looks ended: {row:?}");
     assert_eq!(row.current_path.as_deref(), cwd.to_str());
@@ -390,6 +400,7 @@ async fn folder_names_tmux_would_rewrite_are_read_as_they_are() {
     for name in ["a$HOME", "b${x}", r"c\001d", r"e\$HOME", "한 글 $_x"] {
         let cwd = folder(&h, name);
         let session = shell(&h, &cwd).await;
+        started(&h, &session.id).await;
         let current = directory(&h, &session.id).await.ok();
         let row = listed(&h, &session.id).await.current_path;
         if current.as_deref() != cwd.to_str() || row.as_deref() != cwd.to_str() {
@@ -408,6 +419,8 @@ async fn a_folder_name_that_is_not_utf8_is_refused_and_hides_no_row() {
     std::fs::create_dir(start.join(std::ffi::OsStr::from_bytes(b"bad\xff"))).expect("folder");
     let broken = shell(&h, &start).await;
     let other = shell(&h, &plain).await;
+    started(&h, &broken.id).await;
+    started(&h, &other.id).await;
     run(&h, &broken.id, "cd -- \"$(printf 'bad\\377')\"").await;
     let row = bounded(async {
         loop {

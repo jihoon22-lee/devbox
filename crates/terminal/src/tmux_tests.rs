@@ -190,11 +190,30 @@ async fn a_new_session_reports_its_folder_as_soon_as_it_is_answered() {
         .expect("canonical fixture directory");
     for index in 0..10 {
         let name = format!("fresh{index}");
+        let begun = std::time::Instant::now();
         owned
             .tmux
             .new_session(&name, &folder, Some("sleep 30"), &[])
             .await
             .expect("owned fixture session");
+        // A creation this slow may have used up `wait_started`'s limit: wait for the program then.
+        // A quicker one has to show it at once, which is what this test is about.
+        if begun.elapsed() >= Duration::from_millis(500) {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while owned
+                    .tmux
+                    .list()
+                    .await
+                    .expect("list")
+                    .iter()
+                    .any(|row| row.name == name && row.command == "tmux")
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the program starts");
+        }
         let listed = owned.tmux.list().await.expect("list");
         let row = listed.iter().find(|row| row.name == name).expect("new row");
         assert_eq!(row.path, folder, "{row:?}");
