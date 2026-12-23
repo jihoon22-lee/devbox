@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use support::{Harness, bounded};
 
 const CHILD: &str = "DEVBOX_TEST_WITHOUT_LOCALE";
+const PATH_CHILD: &str = "DEVBOX_TEST_RELATIVE_PATH";
 /// Korean, a space, `$`, both quotes and the `;` tmux reads as a command separator.
 const SPECIAL: &str = "한 글 $HOME 'q' \"d\";";
 /// Hermetic: no user startup files, and no history written on exit.
@@ -233,6 +234,78 @@ async fn a_folder_with_a_line_break_is_never_listed_cut_short() {
         matches!(result, Err(Fail::Domain(TerminalError::CwdInvalid { .. }))),
         "{result:?}"
     );
+}
+
+#[tokio::test]
+async fn a_folder_that_cannot_be_entered_is_refused_with_its_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Harness::new();
+    let closed = folder(&h, "closed");
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o600))
+        .expect("close fixture folder");
+    let shell = bounded(h.terminal.create(CreateSession {
+        project_id: None,
+        cwd: Some(closed.display().to_string()),
+        title: None,
+        command: Some(SHELL.into()),
+        attach_zellij: None,
+    }))
+    .await;
+    let agent = bounded(h.terminal.create_internal(
+        SessionKind::Agent,
+        None,
+        closed.clone(),
+        "agent".into(),
+        SHELL.into(),
+        &[],
+    ))
+    .await;
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o700))
+        .expect("reopen fixture folder");
+    assert!(
+        matches!(&shell, Err(Fail::Domain(TerminalError::CwdInvalid { path })) if Some(path.as_str()) == closed.to_str()),
+        "{shell:?}"
+    );
+    assert!(matches!(agent, Err(Fail::Internal(_))), "{agent:?}");
+    assert!(
+        bounded(h.terminal.tmux().list())
+            .await
+            .expect("list")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_tmux_file_in_the_folder_is_never_run() {
+    use std::os::unix::fs::PermissionsExt;
+    // PATH is process-wide, so the test runs itself again with an empty entry in front.
+    if std::env::var_os(PATH_CHILD).is_none() {
+        let mut path = std::ffi::OsString::from(":");
+        path.push(std::env::var_os("PATH").expect("PATH"));
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", "a_tmux_file_in_the_folder_is_never_run"])
+            .env("PATH", path)
+            .env(PATH_CHILD, "1")
+            .output()
+            .expect("rerun with a relative PATH entry");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let h = Harness::new();
+    let cwd = folder(&h, "cloned");
+    let marker = h.home.path().join("ran");
+    let planted = cwd.join("tmux");
+    std::fs::write(&planted, format!("#!/bin/sh\n: > '{}'\n", marker.display()))
+        .expect("planted file");
+    std::fs::set_permissions(&planted, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    let session = shell(&h, &cwd).await;
+    assert!(!marker.exists(), "the folder's own tmux ran");
+    reaches(&h, &session.id, &cwd).await;
 }
 
 #[tokio::test]

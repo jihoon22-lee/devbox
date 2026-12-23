@@ -351,13 +351,17 @@ impl TerminalService {
                 Ok::<(), TmuxError>(())
             }
             .await;
-            return Err(Fail::Internal(match cleanup {
-                Ok(()) => format!("create terminal {}: {error}", session.id),
-                Err(cleanup) => format!(
+            return Err(match cleanup {
+                // A shell has an origin; agent terminals keep reporting an internal failure.
+                Ok(()) if matches!(error, TmuxError::Folder(_)) && origin.is_some() => {
+                    TerminalError::CwdInvalid { path: session.cwd }.into()
+                }
+                Ok(()) => Fail::Internal(format!("create terminal {}: {error}", session.id)),
+                Err(cleanup) => Fail::Internal(format!(
                     "create terminal {} failed: {error}; cleanup unresolved: {cleanup}",
                     session.id
-                ),
-            }));
+                )),
+            });
         }
         let row = session.clone();
         let hub = self.hub.clone();

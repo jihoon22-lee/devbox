@@ -1,4 +1,5 @@
 //! Commands only target the devbox instance's dedicated server and exact sessions.
+use crate::program;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -13,6 +14,9 @@ pub enum TmuxError {
     Spawn(#[from] std::io::Error),
     #[error("tmux command timed out")]
     Timeout,
+    /// The folder of a new session could not be entered, so no client ran.
+    #[error("tmux new-session: cannot enter the folder: {0}")]
+    Folder(std::io::Error),
     #[error("invalid tmux session name")]
     InvalidSession,
 }
@@ -75,7 +79,10 @@ impl Tmux {
         self.cmd_with("-L")
     }
     fn cmd_with(&self, socket_flag: &str) -> Command {
-        let mut command = Command::new("tmux");
+        self.cmd_from(Path::new("tmux"), socket_flag)
+    }
+    fn cmd_from(&self, program: &Path, socket_flag: &str) -> Command {
+        let mut command = Command::new(program);
         command
             .args([socket_flag, &self.socket, "-f"])
             .arg(&self.conf)
@@ -260,8 +267,6 @@ impl Tmux {
             "-d".into(),
             "-s".into(),
             name.into(),
-            "-c".into(),
-            Self::escape_arg(&cwd.to_string_lossy()),
             "-x".into(),
             "200".into(),
             "-y".into(),
@@ -280,7 +285,7 @@ impl Tmux {
             args.push("--".into());
             args.push(Self::escape_arg(command));
         }
-        self.create_command(&args.iter().map(String::as_str).collect::<Vec<_>>())
+        self.create_command(cwd, &args.iter().map(String::as_str).collect::<Vec<_>>())
             .await?;
         self.wait_started(name).await;
         Ok(())
@@ -307,13 +312,28 @@ impl Tmux {
         })
         .await;
     }
-    async fn create_command(&self, args: &[&str]) -> Result<(), TmuxError> {
-        let mut child = self
-            .cmd()
+    async fn create_command(&self, cwd: &Path, args: &[&str]) -> Result<(), TmuxError> {
+        // `-N`: this client must never start the server, which would keep its folder.
+        let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+        let program = program::find("tmux", &path)
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no tmux on PATH"))?;
+        let mut command = self.cmd_from(&program, "-NL");
+        // The folder is not passed with `-c`: tmux expands that as a format, running any `#(..)`.
+        // A detached session takes its client's folder; tmux would prefer a `$PWD` naming it.
+        command
             .args(args)
+            .current_dir(cwd)
+            .env_remove("PWD")
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()?;
+            .stderr(Stdio::piped());
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            // `dir/.` resolves only in a folder that exists and may be entered.
+            Err(error) if tokio::fs::metadata(cwd.join(".")).await.is_err() => {
+                return Err(TmuxError::Folder(error));
+            }
+            Err(error) => return Err(error.into()),
+        };
         let mut pipe = child.stderr.take().expect("piped creation stderr");
         let mut stderr = Vec::new();
         let result = tokio::time::timeout(Duration::from_secs(10), async {

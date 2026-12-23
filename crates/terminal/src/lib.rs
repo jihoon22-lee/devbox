@@ -5,6 +5,7 @@ mod attach_gate;
 mod attach_history;
 mod limits;
 pub mod model;
+mod program;
 mod service;
 mod store;
 pub mod tmux;

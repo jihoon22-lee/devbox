@@ -44,6 +44,12 @@ async fn durable_tool_marker_recovers_exact_live_preparing_launch() {
     f.svc
         .terminal
         .tmux()
+        .start_direct()
+        .await
+        .expect("owned server");
+    f.svc
+        .terminal
+        .tmux()
         .new_session("owned-tool", &f.repo, Some("sleep 60"), &[])
         .await
         .expect("owned live terminal");
@@ -76,6 +82,12 @@ async fn durable_tool_marker_never_resurrects_or_overrides_unproven_launches() {
         devbox_terminal::TMUX_CONF,
     )
     .expect("owned config");
+    f.svc
+        .terminal
+        .tmux()
+        .start_direct()
+        .await
+        .expect("owned server");
     f.svc
         .terminal
         .tmux()
@@ -212,6 +224,12 @@ async fn a_pi_launch_the_poll_finds_running_is_held_for_30_s_from_then() {
         devbox_terminal::TMUX_CONF,
     )
     .expect("owned config");
+    f.svc
+        .terminal
+        .tmux()
+        .start_direct()
+        .await
+        .expect("owned server");
     f.svc
         .terminal
         .tmux()

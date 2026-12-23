@@ -268,3 +268,71 @@ async fn line_breaks_in_folder_names_change_no_row() {
         ]
     );
 }
+
+#[tokio::test]
+async fn a_folder_name_is_never_read_as_a_tmux_format() {
+    let owned = Owned::new();
+    owned
+        .tmux
+        .start_direct()
+        .await
+        .expect("start owned fixture server");
+    let home = owned
+        .home
+        .path()
+        .canonicalize()
+        .expect("canonical fixture directory");
+    let names = [
+        "a#Sb",
+        "a##b",
+        "a#[b",
+        "a##[b",
+        "a#{session_name}b",
+        "j#(exit 1)k",
+    ];
+    let mut wrong = vec![];
+    for (index, name) in names.iter().enumerate() {
+        let folder = home.join(name);
+        std::fs::create_dir(&folder).expect("fixture folder");
+        let session = format!("format{index}");
+        owned
+            .tmux
+            .new_session(&session, &folder, Some("sleep 30"), &[])
+            .await
+            .expect("owned fixture session");
+        let path = owned.tmux.current_path(&session).await.expect("query");
+        if path.as_deref() != folder.to_str() {
+            wrong.push((name, path));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[tokio::test]
+async fn a_creation_in_a_folder_that_is_gone_fails_without_a_session() {
+    let owned = Owned::new();
+    owned
+        .tmux
+        .start_direct()
+        .await
+        .expect("start owned fixture server");
+    let gone = owned.home.path().join("gone");
+    let result = owned
+        .tmux
+        .new_session("gone", &gone, Some("sleep 30"), &[])
+        .await;
+    assert!(result.is_err(), "{result:?}");
+    assert!(!owned.tmux.session_present("gone").await.expect("query"));
+}
+
+#[tokio::test]
+async fn a_creation_never_starts_the_server() {
+    // The server would keep the folder of the shell that happened to start it.
+    let owned = Owned::new();
+    let result = owned
+        .tmux
+        .new_session("first", owned.home.path(), Some("sleep 30"), &[])
+        .await;
+    assert!(result.is_err(), "{result:?}");
+    assert!(!owned.tmux.session_present("first").await.expect("query"));
+}
