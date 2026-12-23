@@ -2,11 +2,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type { Methods } from "../../rpc/gen/rpc";
 import { useRpcMutation, useRpcQuery, useTopicInvalidation } from "../../rpc/query";
+import type { Scope } from "../projects/store";
 
 export type Session = Methods["terminal.create"]["result"];
 export type NewSession = Methods["terminal.create"]["params"];
-export function useSessions(projectId: string | null, options: { enabled?: boolean } = {}) {
-  const params = { projectId };
+/** Always every shell: whether one is alive must not depend on what a list shows. */
+export function useSessions(options: { enabled?: boolean } = {}) {
+  const params = { projectId: null };
   const query = useRpcQuery("terminal.list", params, {
     ...options,
     staleTime: 0,
@@ -15,11 +17,13 @@ export function useSessions(projectId: string | null, options: { enabled?: boole
     refetchOnWindowFocus: true,
   });
   useTopicInvalidation("terminal.changed", [["terminal.list", params]]);
-  const items = useMemo(
-    () => query.data?.items.filter((session) => session.projectId === projectId) ?? [],
-    [query.data, projectId],
-  );
+  const items = useMemo(() => query.data?.items ?? [], [query.data]);
   return { ...query, items };
+}
+/** Which shells a list shows. Never use the result to decide that a shell is gone. */
+export function inScope(items: Session[], scope: Scope): Session[] {
+  if (scope.kind === "all") return items;
+  return items.filter((session) => (scope.kind === "project" ? session.projectId === scope.id : !session.projectId));
 }
 export function useCreateSession() {
   const mutation = useRpcMutation("terminal.create");

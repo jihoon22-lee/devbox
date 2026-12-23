@@ -298,7 +298,7 @@ export function TerminalView({
           {state === "lost" && "연결 끊김 · 입력 전송 안 됨"}
           {state === "ended" && (
             <>
-              세션이 끝났습니다
+              터미널이 끝났습니다
               {onClose && (
                 <Button size="sm" onClick={onClose}>
                   닫기

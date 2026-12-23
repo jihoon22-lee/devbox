@@ -4,7 +4,7 @@ import { useCommands } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
 import { SectionLayout } from "../../shell/SectionLayout";
 import { Button, EmptyState, IconButton, Tabs } from "../../ui";
-import { useCurrentProject } from "../projects/store";
+import { scopeOf, useCurrentProject } from "../projects/store";
 import { pushCreateFailure } from "./createFailure";
 import { useTerminalFocus } from "./focus";
 import { PaneTree } from "./PaneTree";
@@ -23,12 +23,13 @@ import {
   useTerminalLayout,
 } from "./store";
 import s from "./TerminalPage.module.css";
-import { useCreateSession, useSessions } from "./useSessions";
+import { inScope, useCreateSession, useSessions } from "./useSessions";
 
 export function TerminalPage() {
-  const projectId = useCurrentProject((state) => state.id) ?? null;
+  const scope = scopeOf(useCurrentProject());
+  const projectId = scope.kind === "project" ? scope.id : null;
   const project = projectKey(projectId);
-  const sessions = useSessions(projectId);
+  const sessions = useSessions();
   const layout = useTerminalLayout((state) => state.byProject[project] ?? EMPTY_LAYOUT);
   const pendingLaunch = useTerminalLayout((state) => state.pendingLaunches[project]);
   const update = useTerminalLayout((state) => state.update);
@@ -36,8 +37,8 @@ export function TerminalPage() {
   const [focusRequest, setFocusRequest] = useState<{ session: string; version: number }>();
   const active = layout.tabs.find((tab) => tab.id === layout.active);
   const visible = active ? sessionsIn(active.root) : [];
-  // Restored pane IDs are local preferences. Only attach after the project-scoped
-  // list confirms them. Keep the last confirmed panes mounted during a refresh.
+  // Restored pane IDs are local preferences. Only attach after the complete list
+  // confirms them. Keep the last confirmed panes mounted during a refresh.
   const attachable = visible.every((id) => sessions.items.some((item) => item.id === id && item.alive));
   const lastFocused = focusState.byProject[project];
   const focused = lastFocused && visible.includes(lastFocused) ? lastFocused : visible[0];
@@ -158,8 +159,8 @@ export function TerminalPage() {
     <SectionLayout
       list={
         <SessionList
-          sessions={sessions.items}
-          projectTitle={projectId ? "프로젝트 터미널" : "프로젝트 없음"}
+          sessions={inScope(sessions.items, scope)}
+          scope={scope}
           loading={!sessions.data && !sessions.isError}
           failed={sessions.isError}
           disabled={creating}
@@ -235,10 +236,10 @@ export function TerminalPage() {
         ) : (
           <EmptyState
             title="열린 터미널이 없습니다"
-            body="Ctrl+Shift+T로 새 세션을 엽니다. 앱을 닫아도 세션은 계속 실행됩니다."
+            body="Ctrl+Shift+T로 새 터미널을 엽니다. 앱을 닫아도 터미널은 계속 실행됩니다."
             action={
               <Button variant="primary" disabled={creating} onClick={() => void newSession("tab")}>
-                새 세션 열기
+                새 터미널 열기
               </Button>
             }
           />

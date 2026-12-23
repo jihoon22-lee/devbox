@@ -36,6 +36,13 @@
   margin: 0;
   font-size: var(--text-sm);
 }
+.find {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+.find input {
+  width: 100%;
+}
 .row {
   display: flex;
   align-items: center;

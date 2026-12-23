@@ -26,7 +26,7 @@ test("an exited terminal still exposes record cleanup", async () => {
           loading={false}
           failed={false}
           disabled={false}
-          projectTitle="프로젝트"
+          scope={{ kind: "project", id: "p" }}
           onRetry={vi.fn()}
           onOpen={vi.fn()}
           onNew={vi.fn()}
@@ -37,8 +37,8 @@ test("an exited terminal still exposes record cleanup", async () => {
   );
   await waitFor(() => expect(wire.client.state).toBe("ready"));
   await userEvent.click(screen.getByRole("button", { name: "끝난 작업 메뉴" }));
-  expect(await screen.findByRole("menuitem", { name: "세션 끝내기" })).not.toHaveAttribute("aria-disabled", "true");
-  await userEvent.click(screen.getByRole("menuitem", { name: "세션 끝내기" }));
-  await userEvent.click(await screen.findByRole("button", { name: "세션 끝내기" }));
+  expect(await screen.findByRole("menuitem", { name: "터미널 끝내기" })).not.toHaveAttribute("aria-disabled", "true");
+  await userEvent.click(screen.getByRole("menuitem", { name: "터미널 끝내기" }));
+  await userEvent.click(await screen.findByRole("button", { name: "터미널 끝내기" }));
   await waitFor(() => expect(wire.requests("terminal.close")).toHaveLength(1));
 });

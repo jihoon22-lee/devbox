@@ -18,7 +18,7 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
   const focusRequest = useNativeRuntime((state) => state.bottomFocus);
   const client = useRpc();
   const project = projectKey(projectId);
-  const list = useSessions(projectId);
+  const list = useSessions();
   const create = useCreateSession();
   const createRef = useRef(create);
   createRef.current = create;
@@ -104,7 +104,7 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
   if (error || ended)
     return (
       <ErrorState
-        title={ended ? "하단 터미널 세션이 끝났습니다" : "하단 터미널을 만들지 못했습니다"}
+        title={ended ? "하단 터미널이 끝났습니다" : "하단 터미널을 만들지 못했습니다"}
         action={<Button onClick={retryCreate}>다시 시도</Button>}
       />
     );

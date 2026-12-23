@@ -41,7 +41,7 @@ export function AgentDetail({
   const listed = data.tasks.find((task) => task.id === id);
   const task = detail.data ?? listed;
   const projects = useProjectData();
-  const sessions = useSessions(task?.projectId ?? null, { enabled: !!task });
+  const sessions = useSessions({ enabled: !!task });
   const storedTab = useAgentsUi((state) => state.detailTabs[id]);
   const tab = storedTab && tabs.some((item) => item.id === storedTab) ? storedTab : "terminal";
   const setTab = (next: string) => useAgentsUi.getState().setDetailTab(id, next);

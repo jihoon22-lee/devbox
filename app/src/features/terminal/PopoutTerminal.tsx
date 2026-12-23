@@ -17,7 +17,7 @@ export function PopoutTerminal() {
       {id && !ended ? (
         <TerminalView id={id} autoFocus onClose={() => setEnded(true)} />
       ) : (
-        <EmptyState title="터미널 세션이 끝났습니다" />
+        <EmptyState title="터미널이 끝났습니다" />
       )}
     </div>
   );

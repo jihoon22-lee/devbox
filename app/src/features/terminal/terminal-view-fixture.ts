@@ -19,7 +19,7 @@ vi.mock("../../rpc/query", () => ({
   useRpcQuery: (method: string) => (method === "system.info" ? mock.metadata : { data: { items: [] } }),
   confirmPolicy: () => "always",
 }));
-vi.mock("./useSessions", () => {
+vi.mock("./useSessions", async (importOriginal) => {
   const items = ["s1", "s2", "s3"].map((id) => ({
     id,
     projectId: null,
@@ -31,6 +31,7 @@ vi.mock("./useSessions", () => {
     createdMs: 1,
   }));
   return {
+    ...(await importOriginal<typeof import("./useSessions")>()),
     useSessions: () => ({ data: { rev: "1", items }, items, isError: false, isFetching: false }),
     useCreateSession: () => mock.create,
   };

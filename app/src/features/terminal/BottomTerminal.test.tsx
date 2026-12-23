@@ -40,25 +40,21 @@ function mount() {
   );
   return wire;
 }
-test.each(["missing", "ended", "another project"])(
-  "a restored bottom panel never creates a replacement for %s",
-  async (kind) => {
-    localStorage.setItem("devbox.layout", JSON.stringify({ version: 0, state: { bottomOpen: true } }));
-    await useLayout.persist.rehydrate();
-    if (kind !== "missing") localStorage.setItem("devbox.bottomTerminal.none", "old");
-    const wire = mount();
-    await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
-    const items =
-      kind === "missing" ? [] : [{ ...session("old", kind === "ended" ? null : "p"), alive: kind !== "ended" }];
-    await act(async () => wire.reply("terminal.list", { rev: "1", items }));
-    const open = await screen.findByRole("button", { name: "새 하단 터미널 열기" });
-    expect(wire.requests("terminal.create")).toHaveLength(0);
-    expect(screen.queryByText("terminal old")).not.toBeInTheDocument();
-    await userEvent.click(open);
-    await waitFor(() => expect(wire.requests("terminal.create")).toHaveLength(1));
-    expect(wire.request("terminal.create").params).toMatchObject({ command: null, attachZellij: null });
-  },
-);
+test.each(["missing", "ended"])("a restored bottom panel never creates a replacement for %s", async (kind) => {
+  localStorage.setItem("devbox.layout", JSON.stringify({ version: 0, state: { bottomOpen: true } }));
+  await useLayout.persist.rehydrate();
+  if (kind !== "missing") localStorage.setItem("devbox.bottomTerminal.none", "old");
+  const wire = mount();
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
+  const items = kind === "missing" ? [] : [{ ...session("old"), alive: false }];
+  await act(async () => wire.reply("terminal.list", { rev: "1", items }));
+  const open = await screen.findByRole("button", { name: "새 하단 터미널 열기" });
+  expect(wire.requests("terminal.create")).toHaveLength(0);
+  expect(screen.queryByText("terminal old")).not.toBeInTheDocument();
+  await userEvent.click(open);
+  await waitFor(() => expect(wire.requests("terminal.create")).toHaveLength(1));
+  expect(wire.request("terminal.create").params).toMatchObject({ command: null, attachZellij: null });
+});
 test("a restored bottom panel reconnects its remembered live session", async () => {
   localStorage.setItem("devbox.layout", JSON.stringify({ version: 0, state: { bottomOpen: true } }));
   await useLayout.persist.rehydrate();
@@ -68,6 +64,33 @@ test("a restored bottom panel reconnects its remembered live session", async () 
   expect(screen.queryByText("terminal kept")).not.toBeInTheDocument();
   await act(async () => wire.reply("terminal.list", { rev: "1", items: [session("kept")] }));
   expect(await screen.findByText("terminal kept")).toBeVisible();
+  expect(wire.requests("terminal.create")).toHaveLength(0);
+});
+test("a restored bottom panel reconnects its remembered shell after it was linked to another project", async () => {
+  localStorage.setItem("devbox.layout", JSON.stringify({ version: 0, state: { bottomOpen: true } }));
+  await useLayout.persist.rehydrate();
+  localStorage.setItem("devbox.bottomTerminal.none", "moved");
+  const wire = mount();
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
+  expect(wire.request("terminal.list").params).toEqual({ projectId: null });
+  await act(async () => wire.reply("terminal.list", { rev: "1", items: [session("moved", "p")] }));
+  expect(await screen.findByText("terminal moved")).toBeVisible();
+  expect(wire.requests("terminal.create")).toHaveLength(0);
+});
+test("a project switch waits for a fresh list before it creates or ends a bottom shell", async () => {
+  localStorage.setItem("devbox.bottomTerminal.none", "free");
+  localStorage.setItem("devbox.bottomTerminal.project:p", "newer");
+  const wire = mount();
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
+  await act(async () => wire.reply("terminal.list", { rev: "1", items: [session("free")] }));
+  expect(await screen.findByText("terminal free")).toBeVisible();
+  // The cached list does not know the remembered shell of p yet.
+  await act(async () => useCurrentProject.getState().set("p"));
+  await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(1));
+  expect(wire.requests("terminal.create")).toHaveLength(0);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await act(async () => wire.reply("terminal.list", { rev: "2", items: [session("free"), session("newer", "p")] }));
+  expect(await screen.findByText("terminal newer")).toBeVisible();
   expect(wire.requests("terminal.create")).toHaveLength(0);
 });
 test("StrictMode creates once, retains a just-created ID through list refresh, and remembers per project", async () => {
@@ -81,39 +104,19 @@ test("StrictMode creates once, retains a just-created ID through list refresh, a
   expect(await screen.findByText("terminal bottom")).toBeVisible();
   expect(wire.requests("terminal.create")).toHaveLength(1);
   expect(screen.getByText("terminal bottom")).toBeVisible();
+  const beforeSwitch = wire.requests("terminal.list").length;
   await act(async () => useCurrentProject.getState().set("p"));
-  await waitFor(() =>
-    expect(
-      wire.requests("terminal.list").filter((request) => (request.params as { projectId: string }).projectId === "p")
-        .length,
-    ).toBeGreaterThan(0),
-  );
-  await act(async () => {
-    for (const request of wire
-      .requests("terminal.list")
-      .filter((request) => (request.params as { projectId: string }).projectId === "p"))
-      wire.deliver({ type: "response", id: request.id, result: { rev: "2", items: [] } });
-  });
+  await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(beforeSwitch));
+  await act(async () => wire.reply("terminal.list", { rev: "2", items: [session("bottom")] }));
   await waitFor(() => expect(wire.requests("terminal.create")).toHaveLength(2));
   expect(wire.request("terminal.create", 1).params).toMatchObject({ projectId: "p", title: "하단" });
   await act(async () => useCurrentProject.getState().set(undefined));
   const beforeRefresh = wire.requests("terminal.list").length;
   await act(async () => wire.reply("terminal.create", session("project-bottom", "p")));
   await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(beforeRefresh));
-  await act(async () => {
-    for (const request of wire.requests("terminal.list").slice(beforeRefresh))
-      wire.deliver({
-        type: "response",
-        id: request.id,
-        result: {
-          rev: "3",
-          items:
-            (request.params as { projectId: string | null }).projectId === "p"
-              ? [session("project-bottom", "p")]
-              : [session("bottom"), session("project-bottom", "p")],
-        },
-      });
-  });
+  await act(async () =>
+    wire.reply("terminal.list", { rev: "3", items: [session("bottom"), session("project-bottom", "p")] }),
+  );
   expect(localStorage.getItem("devbox.bottomTerminal.project:p")).toBe("project-bottom");
   expect(screen.queryByText("terminal project-bottom")).not.toBeInTheDocument();
 });
@@ -129,7 +132,7 @@ test("a confirmed session disappears in a newer list without automatically repla
   await act(async () => wire.connect());
   await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(2));
   await act(async () => wire.reply("terminal.list", { rev: "2", items: [] }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("세션이 끝났습니다");
+  expect(await screen.findByRole("alert")).toHaveTextContent("하단 터미널이 끝났습니다");
   expect(wire.requests("terminal.create")).toHaveLength(0);
   await userEvent.click(screen.getByRole("button", { name: "다시 시도" }));
   await waitFor(() => expect(wire.requests("terminal.create")).toHaveLength(1));
