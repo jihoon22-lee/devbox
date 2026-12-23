@@ -1,0 +1,239 @@
+//! Model and reasoning. Both tools answer success to a level they do not know and then turn
+//! reasoning off or leave it without a value, so only what `get_state` says is believed.
+
+use super::message;
+use super::pipe::{After, Pipe, Why};
+use super::wire::odd;
+use crate::adapter::{Event, Step};
+use crate::model::{ReportedSettings, SettingKey};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+const BAD_MODEL: &str = "모델은 \"제공자/모델\"로 적으세요.";
+const UNKNOWN: &str = "지금 값을 알 수 없습니다.";
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Named {
+    #[serde(deserialize_with = "odd")]
+    provider: String,
+    #[serde(deserialize_with = "odd")]
+    id: String,
+}
+
+/// What `get_state` says, as far as it is read.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ToolState {
+    #[serde(deserialize_with = "odd")]
+    pub session_id: String,
+    #[serde(deserialize_with = "odd")]
+    pub session_file: Option<String>,
+    #[serde(deserialize_with = "odd")]
+    pub message_count: u64,
+    #[serde(deserialize_with = "odd")]
+    pub is_streaming: bool,
+    #[serde(deserialize_with = "odd")]
+    model: Option<Named>,
+    /// What was set, such as `auto`; only Oh My Pi says it.
+    #[serde(deserialize_with = "odd")]
+    configured_thinking_level: Option<String>,
+    #[serde(deserialize_with = "odd")]
+    thinking_level: Option<String>,
+}
+
+impl ToolState {
+    /// "provider/model". `None` without one, also for the tools' `unknown/unknown`.
+    pub fn model(&self) -> Option<String> {
+        let Named { provider, id } = self.model.as_ref()?;
+        let none =
+            provider.is_empty() || id.is_empty() || (provider == "unknown" && id == "unknown");
+        (!none).then(|| format!("{provider}/{id}"))
+    }
+
+    pub fn effort(&self) -> Option<String> {
+        let effort = &self.configured_thinking_level;
+        effort.as_ref().or(self.thinking_level.as_ref()).cloned()
+    }
+
+    fn reported(&self) -> ReportedSettings {
+        ReportedSettings {
+            model: self.model(),
+            effort: self.effort(),
+            permission: None,
+        }
+    }
+}
+
+/// Model and reasoning: what the tool last said, and the change the user waits for.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    told: ReportedSettings,
+    asked: Option<(SettingKey, Option<String>)>,
+}
+
+/// The permission is never changed or reported here.
+fn value_of(settings: &ReportedSettings, key: SettingKey) -> Option<&str> {
+    match key {
+        SettingKey::Model => settings.model.as_deref(),
+        SettingKey::Effort => settings.effort.as_deref(),
+        SettingKey::Permission => None,
+    }
+}
+
+fn refuse(step: &mut Step, key: SettingKey, message: String) {
+    step.events.push(Event::SettingRefused { key, message });
+}
+
+fn ask_state(step: &mut Step, pipe: &mut Pipe, after: After) {
+    pipe.ask(step, Why::State { after }, "get_state", json!({}));
+}
+
+/// Writes the command that sets `value`. False when it cannot be written.
+fn write(step: &mut Step, pipe: &mut Pipe, key: SettingKey, value: &str, back: bool) -> bool {
+    let (why, name, fields): (Why, &str, Value) = match key {
+        SettingKey::Model => match value.split_once('/') {
+            Some((provider, model)) if !provider.is_empty() && !model.is_empty() => (
+                Why::Model { back },
+                "set_model",
+                json!({"provider": provider, "modelId": model}),
+            ),
+            _ => return false,
+        },
+        SettingKey::Effort => (
+            Why::Effort { back },
+            "set_thinking_level",
+            json!({"level": value}),
+        ),
+        SettingKey::Permission => return false,
+    };
+    pipe.ask(step, why, name, fields);
+    true
+}
+
+impl Settings {
+    /// Takes the state the conversation was opened with. The adapter reports it, with the
+    /// permission.
+    pub fn begin(&mut self, state: &ToolState) -> ReportedSettings {
+        self.told = state.reported();
+        self.told.clone()
+    }
+
+    pub fn set(
+        &mut self,
+        step: &mut Step,
+        pipe: &mut Pipe,
+        key: SettingKey,
+        value: Option<String>,
+    ) {
+        // Neither tool changes it while it runs.
+        if key == SettingKey::Permission {
+            return refuse(step, key, String::new());
+        }
+        match &value {
+            Some(value) => {
+                if !write(step, pipe, key, value, false) {
+                    return refuse(step, key, BAD_MODEL.into());
+                }
+            }
+            None => ask_state(step, pipe, After::Set),
+        }
+        self.asked = Some((key, value));
+    }
+
+    /// `set_model` or `set_thinking_level` was answered.
+    pub fn answered(&mut self, step: &mut Step, pipe: &mut Pipe, why: &Why, error: Option<&str>) {
+        let (key, back) = match why {
+            Why::Model { back } => (SettingKey::Model, *back),
+            Why::Effort { back } => (SettingKey::Effort, *back),
+            _ => return,
+        };
+        if back {
+            // Whether it worked shows in the state. It must not end a later change.
+            return ask_state(step, pipe, After::Change);
+        }
+        match error {
+            None => ask_state(step, pipe, After::Set),
+            Some(error) => {
+                if self.asked.take_if(|(asked, _)| *asked == key).is_some() {
+                    refuse(step, key, message(error));
+                }
+            }
+        }
+    }
+
+    /// `get_state` was answered; `None` when it failed.
+    pub fn told(
+        &mut self,
+        step: &mut Step,
+        pipe: &mut Pipe,
+        after: After,
+        state: Option<&ToolState>,
+    ) {
+        // Only an answer to a question written after the change can end it without its value.
+        let ours = matches!(after, After::Set | After::Lost);
+        let Some(state) = state else {
+            if ours && let Some((key, _)) = self.asked.take() {
+                refuse(step, key, UNKNOWN.into());
+            }
+            return;
+        };
+        let mut now = state.reported();
+        let Some((key, value)) = self.asked.take() else {
+            return self.report(step, now);
+        };
+        if now.settles(key, value.as_deref()) {
+            self.keep(&now);
+            step.events.push(Event::Reported(now));
+        } else if !ours {
+            // The tools say that the level changed before they answer the command.
+            match key {
+                SettingKey::Model => now.model = None,
+                SettingKey::Effort => now.effort = None,
+                SettingKey::Permission => {}
+            }
+            self.report(step, now);
+            self.asked = Some((key, value));
+        } else if let Some(value) = value {
+            let message = match key {
+                SettingKey::Model => format!("모델을 바꾸지 못했습니다: {value}"),
+                _ => format!("이 모델에서 쓸 수 없는 추론 수준입니다: {value}"),
+            };
+            refuse(step, key, message);
+            if let Some(earlier) = value_of(&self.told, key) {
+                write(step, pipe, key, earlier, true);
+            }
+        } else {
+            refuse(step, key, UNKNOWN.into());
+        }
+    }
+
+    /// What was not said keeps its earlier value.
+    fn keep(&mut self, now: &ReportedSettings) {
+        let told = &mut self.told;
+        told.model = now.model.clone().or(told.model.take());
+        told.effort = now.effort.clone().or(told.effort.take());
+    }
+
+    fn report(&mut self, step: &mut Step, now: ReportedSettings) {
+        let before = self.told.clone();
+        self.keep(&now);
+        if self.told != before {
+            step.events.push(Event::Reported(now));
+        }
+    }
+
+    /// The tool says that something changed.
+    pub fn changed(&mut self, step: &mut Step, pipe: &mut Pipe) {
+        // A response still to come was written after this notice, so it has the new value.
+        if !pipe.waits(|why| matches!(why, Why::State { .. })) {
+            ask_state(step, pipe, After::Change);
+        }
+    }
+
+    /// The line of a change did not arrive. `Pipe` has already refused it.
+    pub fn forget(&mut self) {
+        self.asked = None;
+    }
+}

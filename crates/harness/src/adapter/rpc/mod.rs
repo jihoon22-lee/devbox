@@ -4,6 +4,7 @@ pub mod fail;
 pub mod grown;
 pub mod handed;
 pub mod pipe;
+pub mod settings;
 pub mod wire;
 
 #[cfg(test)]

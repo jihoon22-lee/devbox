@@ -3,14 +3,17 @@
 mod grown;
 mod handed;
 mod pipe;
+mod settings;
 
 use super::Complaint;
 use super::fail::reason;
 use super::grown::Grown;
 use super::handed::Handed;
 use super::pipe::{After, Pipe, Why};
+use super::settings::Settings;
 use super::wire::{self, Line};
 use crate::adapter::{FailReason, Step};
+use crate::model::SettingKey;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -233,4 +236,14 @@ fn a_saved_piece_without_a_later_field_still_loads() {
     handed.sent("i", "a");
     handed.queue(&["a".into()]);
     loads_without_any_field(&handed);
+
+    let mut settings = Settings::default();
+    settings.begin(&settings::state("mock/mock-a", Some("medium")));
+    settings.set(
+        &mut step,
+        &mut pipe,
+        SettingKey::Effort,
+        Some("high".into()),
+    );
+    loads_without_any_field(&settings);
 }

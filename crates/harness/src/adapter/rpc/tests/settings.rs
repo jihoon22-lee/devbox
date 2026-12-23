@@ -1,0 +1,323 @@
+use crate::adapter::rpc::pipe::{After, Pipe, Why};
+use crate::adapter::rpc::settings::{Settings, ToolState};
+use crate::adapter::{Event, Step};
+use crate::model::{ReportedSettings, SettingKey};
+use serde_json::{Value, json};
+
+const MODEL: &str = "mock/mock-a";
+const UNKNOWN: &str = "지금 값을 알 수 없습니다.";
+
+pub(super) fn state(model: &str, effort: Option<&str>) -> ToolState {
+    let (provider, id) = model.split_once('/').expect("provider/id");
+    serde_json::from_value(json!({
+        "model": {"provider": provider, "id": id},
+        "thinkingLevel": effort,
+    }))
+    .expect("a state")
+}
+
+fn reported(model: Option<&str>, effort: Option<&str>) -> Event {
+    Event::Reported(ReportedSettings {
+        model: model.map(str::to_owned),
+        effort: effort.map(str::to_owned),
+        permission: None,
+    })
+}
+
+fn refused(key: SettingKey, message: &str) -> Vec<Event> {
+    vec![Event::SettingRefused {
+        key,
+        message: message.to_owned(),
+    }]
+}
+
+/// The lines of a step without our ids.
+fn lines(step: &Step) -> Vec<Value> {
+    step.writes
+        .iter()
+        .map(|write| {
+            let mut line: Value = serde_json::from_slice(&write.bytes).expect("JSON");
+            line.as_object_mut().expect("an object").remove("id");
+            line
+        })
+        .collect()
+}
+
+fn get_state() -> Vec<Value> {
+    vec![json!({"type": "get_state"})]
+}
+
+fn effort_line(level: &str) -> Vec<Value> {
+    vec![json!({"type": "set_thinking_level", "level": level})]
+}
+
+fn model_line(provider: &str, id: &str) -> Vec<Value> {
+    vec![json!({"type": "set_model", "provider": provider, "modelId": id})]
+}
+
+/// A conversation opened with `mock/mock-a` and `medium`.
+struct Drive {
+    settings: Settings,
+    pipe: Pipe,
+}
+
+impl Drive {
+    fn new() -> Self {
+        Self::opened(&state(MODEL, Some("medium")))
+    }
+
+    fn opened(state: &ToolState) -> Self {
+        let mut settings = Settings::default();
+        settings.begin(state);
+        Self {
+            settings,
+            pipe: Pipe::default(),
+        }
+    }
+
+    fn set(&mut self, key: SettingKey, value: Option<&str>) -> Step {
+        let mut step = Step::default();
+        let value = value.map(str::to_owned);
+        self.settings.set(&mut step, &mut self.pipe, key, value);
+        step
+    }
+
+    fn changed(&mut self) -> Step {
+        let mut step = Step::default();
+        self.settings.changed(&mut step, &mut self.pipe);
+        step
+    }
+
+    fn command(&mut self, asked: &Step) -> Why {
+        let line: Value = serde_json::from_slice(&asked.writes[0].bytes).expect("JSON");
+        let id = line["id"].as_str().expect("an id");
+        self.pipe.answered(id).expect("waits").1
+    }
+
+    /// The response to the command of `asked`.
+    fn answer(&mut self, asked: &Step, error: Option<&str>) -> Step {
+        let why = self.command(asked);
+        let mut step = Step::default();
+        self.settings
+            .answered(&mut step, &mut self.pipe, &why, error);
+        step
+    }
+
+    /// The response to the `get_state` of `asked`.
+    fn told(&mut self, asked: &Step, state: Option<&ToolState>) -> Step {
+        let Why::State { after } = self.command(asked) else {
+            panic!("not a get_state");
+        };
+        let mut step = Step::default();
+        self.settings.told(&mut step, &mut self.pipe, after, state);
+        step
+    }
+}
+
+#[test]
+fn a_state_is_read_as_far_as_needed() {
+    let read: ToolState = serde_json::from_value(json!({
+        "sessionId": "s", "sessionFile": "/f.jsonl", "messageCount": 3, "isStreaming": true,
+        "model": {"provider": "a", "id": "b/c"},
+        "thinkingLevel": "high", "configuredThinkingLevel": "auto",
+    }))
+    .expect("a state");
+    assert_eq!(read.session_id, "s");
+    assert_eq!(read.session_file.as_deref(), Some("/f.jsonl"));
+    assert_eq!((read.message_count, read.is_streaming), (3, true));
+    assert_eq!(read.model().as_deref(), Some("a/b/c"));
+    assert_eq!(read.effort().as_deref(), Some("auto"));
+
+    for none in [
+        json!({}),
+        json!({"model": {"provider": "unknown", "id": "unknown"}}),
+        json!({"model": {"id": "x"}}),
+        json!({"model": 7, "thinkingLevel": 7}),
+    ] {
+        let read: ToolState = serde_json::from_value(none.clone()).expect("a state");
+        assert_eq!((read.model(), read.effort()), (None, None), "{none}");
+    }
+
+    let mut settings = Settings::default();
+    let told = settings.begin(&state(MODEL, Some("medium")));
+    assert_eq!(Event::Reported(told), reported(Some(MODEL), Some("medium")));
+}
+
+#[test]
+fn a_change_ends_with_what_the_tool_says_it_has() {
+    use SettingKey::{Effort, Model, Permission};
+
+    // A change the tool turns down, and one it takes.
+    let mut drive = Drive::new();
+    let set = drive.set(Model, Some("a/b/c"));
+    assert_eq!((lines(&set), set.events.len()), (model_line("a", "b/c"), 0));
+    let answer = drive.answer(&set, Some("Model not found: a/b/c"));
+    assert_eq!(answer.events, refused(Model, "Model not found: a/b/c"));
+    assert!(answer.writes.is_empty());
+
+    let set = drive.set(Model, Some("mock/mock-b"));
+    let asked = drive.answer(&set, None);
+    assert_eq!((lines(&asked), asked.events.len()), (get_state(), 0));
+    let told = drive.told(&asked, Some(&state("mock/mock-b", Some("medium"))));
+    assert_eq!(told.events, [reported(Some("mock/mock-b"), Some("medium"))]);
+    assert!(told.writes.is_empty());
+
+    // What cannot be written.
+    for value in ["b", "/b", "a/"] {
+        let set = drive.set(Model, Some(value));
+        assert!(set.writes.is_empty(), "{value}");
+        let message = "모델은 \"제공자/모델\"로 적으세요.";
+        assert_eq!(set.events, refused(Model, message), "{value}");
+    }
+    let set = drive.set(Permission, Some("always-ask"));
+    assert!(set.writes.is_empty());
+    assert_eq!(set.events, refused(Permission, ""));
+
+    // The value it already has, and the tool's own setting.
+    let mut drive = Drive::new();
+    let set = drive.set(Effort, Some("medium"));
+    assert_eq!(lines(&set), effort_line("medium"));
+    let asked = drive.answer(&set, None);
+    let same = state(MODEL, Some("medium"));
+    let told = drive.told(&asked, Some(&same));
+    assert_eq!(told.events, [reported(Some(MODEL), Some("medium"))]);
+    let asked = drive.set(Effort, None);
+    assert_eq!((lines(&asked), asked.events.len()), (get_state(), 0));
+    let told = drive.told(&asked, Some(&same));
+    assert_eq!(told.events, [reported(Some(MODEL), Some("medium"))]);
+
+    // Another value than asked: the earlier one is put back and `off` is never reported.
+    let set = drive.set(Effort, Some("bogus"));
+    let asked = drive.answer(&set, None);
+    let told = drive.told(&asked, Some(&state(MODEL, Some("off"))));
+    let message = "이 모델에서 쓸 수 없는 추론 수준입니다: bogus";
+    assert_eq!(told.events, refused(Effort, message));
+    assert_eq!(lines(&told), effort_line("medium"));
+    let asked = drive.answer(&told, None);
+    assert_eq!((lines(&asked), asked.events.len()), (get_state(), 0));
+    assert_eq!(drive.told(&asked, Some(&same)), Step::default());
+
+    // Putting it back failed: what the tool has is then reported.
+    let set = drive.set(Effort, Some("bogus"));
+    let asked = drive.answer(&set, None);
+    let off = state(MODEL, Some("off"));
+    let back = drive.told(&asked, Some(&off));
+    let asked = drive.answer(&back, Some("no"));
+    assert!(asked.events.is_empty());
+    let told = drive.told(&asked, Some(&off));
+    assert_eq!(told.events, [reported(Some(MODEL), Some("off"))]);
+
+    // No value instead of the one asked for, and another model.
+    let mut drive = Drive::new();
+    let set = drive.set(Effort, Some("bogus"));
+    let asked = drive.answer(&set, None);
+    let told = drive.told(&asked, Some(&state(MODEL, None)));
+    assert_eq!(told.events, refused(Effort, message));
+    assert_eq!(lines(&told), effort_line("medium"));
+    let set = drive.set(Model, Some("mock/mock-b"));
+    let asked = drive.answer(&set, None);
+    let told = drive.told(&asked, Some(&state("mock/mock-c", Some("medium"))));
+    let message = "모델을 바꾸지 못했습니다: mock/mock-b";
+    assert_eq!(told.events, refused(Model, message));
+    assert_eq!(lines(&told), model_line("mock", "mock-a"));
+
+    // Nothing to put back.
+    let mut drive = Drive::opened(&state(MODEL, None));
+    let set = drive.set(Effort, Some("high"));
+    let asked = drive.answer(&set, None);
+    let told = drive.told(&asked, Some(&state(MODEL, None)));
+    assert_eq!(told.events.len(), 1);
+    assert!(told.writes.is_empty());
+
+    // The same after lines were lost.
+    let mut drive = Drive::new();
+    drive.set(Effort, Some("high"));
+    let mut step = Step::default();
+    drive
+        .settings
+        .told(&mut step, &mut drive.pipe, After::Lost, Some(&off));
+    let message = "이 모델에서 쓸 수 없는 추론 수준입니다: high";
+    assert_eq!(step.events, refused(Effort, message));
+    assert_eq!(lines(&step), effort_line("medium"));
+
+    // The tool's own setting that it does not tell, and a state that cannot be had.
+    let mut drive = Drive::new();
+    let asked = drive.set(Effort, None);
+    let told = drive.told(&asked, Some(&state(MODEL, None)));
+    assert_eq!(told.events, refused(Effort, UNKNOWN));
+    assert!(told.writes.is_empty());
+    let set = drive.set(Model, Some("mock/mock-b"));
+    let asked = drive.answer(&set, None);
+    let told = drive.told(&asked, None);
+    assert_eq!(told.events, refused(Model, UNKNOWN));
+    assert!(told.writes.is_empty());
+
+    // Nothing asked: only a difference is reported.
+    let asked = drive.changed();
+    let told = drive.told(&asked, Some(&same));
+    assert_eq!(told, Step::default());
+    let asked = drive.changed();
+    let told = drive.told(&asked, Some(&off));
+    assert_eq!(told.events, [reported(Some(MODEL), Some("off"))]);
+    let asked = drive.changed();
+    assert_eq!(drive.told(&asked, None), Step::default());
+}
+
+#[test]
+fn an_older_answer_does_not_refuse_a_change() {
+    let mut drive = Drive::new();
+    let older = drive.changed();
+    let set = drive.set(SettingKey::Effort, Some("high"));
+    // It says neither the old value of the waiting setting nor a refusal.
+    let told = drive.told(&older, Some(&state(MODEL, Some("off"))));
+    assert_eq!(told, Step::default());
+    let asked = drive.answer(&set, None);
+    let told = drive.told(&asked, Some(&state(MODEL, Some("high"))));
+    assert_eq!(told.events, [reported(Some(MODEL), Some("high"))]);
+
+    let mut drive = Drive::new();
+    let older = drive.changed();
+    let set = drive.set(SettingKey::Effort, Some("high"));
+    let told = drive.told(&older, Some(&state("mock/mock-b", Some("off"))));
+    assert_eq!(told.events, [reported(Some("mock/mock-b"), None)]);
+    let asked = drive.answer(&set, None);
+    // The earlier effort was not overwritten, so it is what is put back.
+    let told = drive.told(&asked, Some(&state("mock/mock-b", Some("off"))));
+    assert_eq!(lines(&told), effort_line("medium"));
+
+    // A failed one does not either.
+    let mut drive = Drive::new();
+    let older = drive.changed();
+    let set = drive.set(SettingKey::Effort, Some("high"));
+    assert_eq!(drive.told(&older, None), Step::default());
+    let answer = drive.answer(&set, Some("no"));
+    assert_eq!(answer.events, refused(SettingKey::Effort, "no"));
+}
+
+#[test]
+fn a_change_of_the_tool_is_asked_about_once() {
+    let mut drive = Drive::new();
+    let asked = drive.changed();
+    assert_eq!(lines(&asked), get_state());
+    assert_eq!(drive.changed(), Step::default());
+    let told = drive.told(&asked, Some(&state(MODEL, Some("medium"))));
+    assert_eq!(told, Step::default());
+    assert_eq!(lines(&drive.changed()), get_state());
+}
+
+#[test]
+fn a_change_that_did_not_arrive_waits_for_nothing() {
+    let mut drive = Drive::new();
+    let set = drive.set(SettingKey::Effort, Some("high"));
+    let mut step = Step::default();
+    drive.pipe.not_written(set.writes[0].id, &mut step);
+    assert_eq!(step.events, refused(SettingKey::Effort, ""));
+    drive.settings.forget();
+    let mut step = Step::default();
+    let off = state(MODEL, Some("off"));
+    drive
+        .settings
+        .told(&mut step, &mut drive.pipe, After::Set, Some(&off));
+    assert_eq!(step.events, [reported(Some(MODEL), Some("off"))]);
+    assert!(step.writes.is_empty());
+}
