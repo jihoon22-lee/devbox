@@ -10,14 +10,17 @@ import { projectKey } from "./store";
 import { TerminalView } from "./TerminalView";
 import { useCreateSession, useSessions } from "./useSessions";
 
+/** Everything and unlinked share the one shell that belongs to no project. */
+const bottomKey = (projectId: string | null) => (projectId ? projectKey(projectId) : "none");
+
 export function BottomTerminal() {
   const projectId = useCurrentProject((state) => state.id) ?? null;
-  return <ProjectBottomTerminal key={projectKey(projectId)} projectId={projectId} />;
+  return <ProjectBottomTerminal key={bottomKey(projectId)} projectId={projectId} />;
 }
 function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
   const focusRequest = useNativeRuntime((state) => state.bottomFocus);
   const client = useRpc();
-  const project = projectKey(projectId);
+  const project = bottomKey(projectId);
   const list = useSessions();
   const create = useCreateSession();
   const createRef = useRef(create);
@@ -120,7 +123,8 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
         }}
       />
     );
-  if (attachOnly && list.data && !list.items.some((row) => row.alive && row.id === id))
+  // The cached list may predate this panel; only a fetch made since it appeared can say a shell is missing.
+  if (attachOnly && list.isFetchedAfterMount && list.data && !list.items.some((row) => row.alive && row.id === id))
     return (
       <EmptyState
         title="다시 연결할 하단 터미널이 없습니다"

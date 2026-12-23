@@ -14,8 +14,8 @@ import {
   EMPTY_LAYOUT,
   moveToSplit,
   openTab,
-  projectKey,
   prune,
+  scopeKey,
   sessionsIn,
   setRatio,
   splitActive,
@@ -28,7 +28,7 @@ import { inScope, useCreateSession, useSessions } from "./useSessions";
 export function TerminalPage() {
   const scope = scopeOf(useCurrentProject());
   const projectId = scope.kind === "project" ? scope.id : null;
-  const project = projectKey(projectId);
+  const project = scopeKey(scope);
   const sessions = useSessions();
   const layout = useTerminalLayout((state) => state.byProject[project] ?? EMPTY_LAYOUT);
   const pendingLaunch = useTerminalLayout((state) => state.pendingLaunches[project]);

@@ -1,16 +1,10 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useMemo, useRef } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { useCommands } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
+import { mainWindow } from "../../shell/mainWindow";
 import { createNote, openDaily } from "./actions";
 import { NotesSession } from "./session";
-
-/** The same window test as the shell's `ownsAttention`: popouts leave app shortcuts to the main window. */
-function mainWindow(): boolean {
-  if ("__TAURI_INTERNALS__" in window) return getCurrentWindow().label === "main";
-  return !window.name.startsWith("popout-") && !window.location.pathname.startsWith("/popout/");
-}
 
 /**
  * Notes shortcuts and palette commands, plus this window's document session (`NotesSession`).

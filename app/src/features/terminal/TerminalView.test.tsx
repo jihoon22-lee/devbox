@@ -7,6 +7,7 @@ import { TooltipProvider, useToasts } from "../../ui";
 import { useCurrentProject } from "../projects/store";
 import { setTerminalFont } from "../settings/preferences";
 import { useTerminalFocus } from "./focus";
+import { showEverything } from "./scope";
 import { emptyLayout, openTab, splitActive, useTerminalLayout } from "./store";
 import { TerminalPage } from "./TerminalPage";
 import { TerminalView } from "./TerminalView";
@@ -20,8 +21,8 @@ const flush = async () => {
 };
 test("selecting an existing split session focuses its real view, including selecting the same session again", async () => {
   useCurrentProject.getState().set(undefined);
-  useTerminalLayout.setState({ byProject: { none: splitActive(openTab(emptyLayout(), "s1"), "s1", "s2", "row") } });
-  useTerminalFocus.setState({ byProject: { none: "s1" }, cwd: {}, bells: {} });
+  useTerminalLayout.setState({ byProject: { all: splitActive(openTab(emptyLayout(), "s1"), "s1", "s2", "row") } });
+  useTerminalFocus.setState({ byProject: { all: "s1" }, cwd: {}, bells: {} });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <TooltipProvider>
@@ -53,8 +54,8 @@ test("directly focusing another pane supersedes an old selection request when it
   useCurrentProject.getState().set(undefined);
   const split = splitActive(openTab(emptyLayout(), "s1"), "s1", "s2", "row");
   const layout = { ...openTab(split, "s3"), active: split.active };
-  useTerminalLayout.setState({ byProject: { none: layout } });
-  useTerminalFocus.setState({ byProject: { none: "s1" }, cwd: {}, bells: {} });
+  useTerminalLayout.setState({ byProject: { all: layout } });
+  useTerminalFocus.setState({ byProject: { all: "s1" }, cwd: {}, bells: {} });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <TooltipProvider>
@@ -70,7 +71,7 @@ test("directly focusing another pane supersedes an old selection request when it
   const input = document.createElement("textarea");
   document.querySelector('[data-terminal-session="s1"]')!.append(input);
   act(() => input.focus());
-  expect(useTerminalFocus.getState().byProject.none).toBe("s1");
+  expect(useTerminalFocus.getState().byProject.all).toBe("s1");
   await userEvent.click(screen.getByRole("tab", { name: "s3" }));
   await flush();
   await userEvent.click(screen.getByRole("tab", { name: "s1 +1" }));
@@ -78,7 +79,7 @@ test("directly focusing another pane supersedes an old selection request when it
   expect(mock.terms).toHaveLength(5);
   expect(mock.terms[3].focus).toHaveBeenCalledTimes(1);
   expect(mock.terms[4].focus).not.toHaveBeenCalled();
-  expect(useTerminalFocus.getState().byProject.none).toBe("s1");
+  expect(useTerminalFocus.getState().byProject.all).toBe("s1");
 });
 beforeEach(() => {
   for (const list of [mock.terms, mock.links, mock.fits, mock.searches, mock.webgl, mock.callbacks]) list.length = 0;
@@ -99,6 +100,27 @@ beforeEach(() => {
   Object.defineProperty(document, "fonts", { configurable: true, value: { load: vi.fn().mockResolvedValue([]) } });
 });
 afterEach(() => vi.unstubAllGlobals());
+test("leaving a project for everything attaches no shell again", async () => {
+  useCurrentProject.getState().set("a");
+  const split = splitActive(openTab(emptyLayout(), "s1"), "s1", "s2", "row");
+  useTerminalLayout.setState({ byProject: { "project:a": split } });
+  useTerminalFocus.setState({ byProject: { "project:a": "s2" }, cwd: {}, bells: {} });
+  const terms = mock.terms.length,
+    links = mock.links.length;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider>
+        <TerminalPage />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+  await flush();
+  await act(async () => showEverything());
+  await flush();
+  expect(mock.terms).toHaveLength(terms + 2);
+  expect(mock.links).toHaveLength(links + 2);
+  for (const term of mock.terms.slice(terms)) expect(term.dispose).not.toHaveBeenCalled();
+});
 test("callbacks update without remount, raw binary remains bytes and cleanup owns one link", async () => {
   const first = vi.fn(),
     next = vi.fn();
@@ -372,8 +394,8 @@ test("readable old font storage cannot override the live or newly opened font af
 
 test.each(["KeyT", "KeyE"])("remote OSC cannot choose a local new tab/split cwd (%s)", async (code) => {
   useCurrentProject.getState().set(undefined);
-  useTerminalLayout.setState({ byProject: { none: openTab(emptyLayout(), "s1") } });
-  useTerminalFocus.setState({ byProject: { none: "s1" }, cwd: {}, bells: {} });
+  useTerminalLayout.setState({ byProject: { all: openTab(emptyLayout(), "s1") } });
+  useTerminalFocus.setState({ byProject: { all: "s1" }, cwd: {}, bells: {} });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <TooltipProvider>

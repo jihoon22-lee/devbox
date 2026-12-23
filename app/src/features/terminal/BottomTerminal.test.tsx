@@ -1,3 +1,4 @@
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
@@ -29,11 +30,17 @@ beforeEach(() => {
   useCurrentProject.getState().set(undefined);
   useLayout.setState({ bottomOpen: false, bottomTab: "terminal", restoreBottom: false });
 });
+let cache: QueryClient;
+function CacheProbe() {
+  cache = useQueryClient();
+  return null;
+}
 function mount() {
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
       <StrictMode>
+        <CacheProbe />
         <BottomTerminal />
       </StrictMode>
     </RpcProvider>,
@@ -184,5 +191,54 @@ test("global focus reaches the retained bottom terminal without creating another
   const terminal = await screen.findByText("terminal kept");
   act(() => useNativeRuntime.setState({ bottomFocus: 7 }));
   expect(terminal).toHaveAttribute("data-focus-request", "7");
+  expect(wire.requests("terminal.create")).toHaveLength(0);
+});
+
+test("a live bottom shell is attached again from everything, unlinked and a project alike", async () => {
+  localStorage.setItem("devbox.bottomTerminal.none", "free");
+  localStorage.setItem("devbox.bottomTerminal.project:p", "mine");
+  const wire = mount();
+  const items = [session("free"), session("mine", "p")];
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
+  await act(async () => wire.reply("terminal.list", { rev: "1", items }));
+  expect(await screen.findByText("terminal free")).toBeVisible();
+  for (const [change, shown] of [
+    [() => useCurrentProject.getState().set("p"), "terminal mine"],
+    [() => useCurrentProject.getState().showUnlinked(), "terminal free"],
+    [() => useCurrentProject.getState().set("p"), "terminal mine"],
+    [() => useCurrentProject.getState().set(undefined), "terminal free"],
+  ] as const) {
+    const before = wire.requests("terminal.list").length;
+    await act(async () => change());
+    await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(before));
+    await act(async () => wire.reply("terminal.list", { rev: "1", items }));
+    expect(await screen.findByText(shown)).toBeVisible();
+  }
+  expect(wire.requests("terminal.create")).toHaveLength(0);
+});
+
+test("a restored panel says there is no shell only after a list fetched since it appeared", async () => {
+  localStorage.setItem("devbox.bottomTerminal.none", "free");
+  localStorage.setItem("devbox.bottomTerminal.project:p", "newer");
+  const wire = mount();
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
+  await act(async () => wire.reply("terminal.list", { rev: "1", items: [session("free")] }));
+  expect(await screen.findByText("terminal free")).toBeVisible();
+  await act(async () => {
+    useLayout.setState({ restoreBottom: true });
+    useCurrentProject.getState().set("p");
+  });
+  await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(1));
+  const missing = () => screen.queryByText("다시 연결할 하단 터미널이 없습니다");
+  expect(missing()).not.toBeInTheDocument();
+  await act(async () => wire.reply("terminal.list", { rev: "2", items: [session("free")] }));
+  await waitFor(() => expect(missing()).toBeInTheDocument());
+  // A later poll in flight must not take the message away.
+  const before = wire.requests("terminal.list").length;
+  act(() => {
+    void cache.invalidateQueries({ queryKey: ["terminal.list"] });
+  });
+  await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(before));
+  expect(missing()).toBeInTheDocument();
   expect(wire.requests("terminal.create")).toHaveLength(0);
 });

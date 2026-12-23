@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { Project } from "../../rpc/gen/rpc";
 import { confirmPolicy, invalidateIfNewer, useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Button, ConfirmDialog, Dialog, useToasts } from "../../ui";
+import { showEverything } from "../terminal/scope";
 import { projectKey, useTerminalLayout } from "../terminal/store";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { ProjectCard } from "./ProjectCard";
@@ -157,7 +158,7 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
       {
         onSuccess: ({ rev }) => {
           recordProjectRemoval(qc, id, rev);
-          if (useCurrentProject.getState().id === id) useCurrentProject.getState().set(undefined);
+          if (useCurrentProject.getState().id === id) showEverything();
           void invalidateIfNewer(qc, PROJECT_KEYS, rev);
         },
         onSettled: () => {

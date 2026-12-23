@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import type { Scope } from "../projects/store";
+import { useTerminalFocus } from "./focus";
 
 export type Pane =
   | { kind: "leaf"; session: string }
@@ -20,7 +22,11 @@ export interface Layout {
 }
 export const emptyLayout = (): Layout => ({ tabs: [] });
 export const EMPTY_LAYOUT: Layout = emptyLayout();
-export const projectKey = (id?: string | null) => (id ? `project:${id}` : "none");
+export const projectKey = (id: string) => `project:${id}`;
+export const scopeKey = (scope: Scope): string => {
+  if (scope.kind === "project") return projectKey(scope.id);
+  return scope.kind === "all" ? "all" : "none";
+};
 const clamp = (ratio: number) => (Number.isFinite(ratio) ? Math.max(0.15, Math.min(0.85, ratio)) : 0.5);
 export function sessionsIn(pane: Pane): string[] {
   return pane.kind === "leaf" ? [pane.session] : [...sessionsIn(pane.a), ...sessionsIn(pane.b)];
@@ -71,6 +77,22 @@ export function moveToSplit(layout: Layout, session: string, target: string, dir
   if (!layout.tabs.some((tab) => sessionsIn(tab.root).includes(target))) return layout;
   const detached = closePane(layout, session);
   return splitActive(detached, target, session, dir);
+}
+/** Shows `tab` of another scope in `target`, without undoing a wider split made there. */
+export function carryTab(target: Layout, tab: Tab): Layout {
+  const moving = sessionsIn(tab.root);
+  const wider = target.tabs.find((item) => {
+    const held = sessionsIn(item.root);
+    return held.length > moving.length && moving.every((id) => held.includes(id));
+  });
+  if (wider) return target.active === wider.id ? target : { ...target, active: wider.id };
+  // Tabs before this one hold none of the shells, so its index survives their removal.
+  const at = target.tabs.findIndex((item) => sessionsIn(item.root).some((id) => moving.includes(id)));
+  const tabs = moving
+    .reduce(closePane, target)
+    .tabs.map((item) => (item.id === tab.id ? { ...item, id: crypto.randomUUID() } : item));
+  tabs.splice(at < 0 ? tabs.length : at, 0, tab);
+  return { tabs, active: tab.id };
 }
 export function prune(layout: Layout, alive: Set<string>): Layout {
   return layout.tabs
@@ -201,10 +223,20 @@ export const useTerminalLayout = create<Store>()(
         },
       })),
       partialize: ({ byProject }) => ({ byProject }),
-      merge: (saved, current) => ({
-        ...current,
-        byProject: sanitizeProjects(record(saved) ? saved.byProject : undefined),
-      }),
+      merge: (saved, current) => {
+        const byProject = sanitizeProjects(record(saved) ? saved.byProject : undefined);
+        // Before "all" existed, work without a project was what everything showed. Filled once: it is saved from now on.
+        byProject.all ??= byProject.none ?? emptyLayout();
+        return { ...current, byProject };
+      },
     },
   ),
 );
+/** The focused shell of the active tab, or else its first pane. */
+export function activeSession(key: string): string | undefined {
+  const layout = useTerminalLayout.getState().byProject[key];
+  const active = layout?.tabs.find((tab) => tab.id === layout.active);
+  const visible = active ? sessionsIn(active.root) : [];
+  const focused = useTerminalFocus.getState().byProject[key];
+  return focused && visible.includes(focused) ? focused : visible[0];
+}

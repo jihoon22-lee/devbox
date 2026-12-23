@@ -1,7 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { profiles, task } from "../features/agents/test-fixtures";
+import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire, projects } from "../features/projects/test-wire";
+import { openTab, useTerminalLayout } from "../features/terminal/store";
 import { useApiTabs } from "../features/tools/api/store";
 import { useTransformHandoff } from "../features/tools/transforms/handoff";
 import { RpcProvider } from "../rpc/RpcProvider";
@@ -14,7 +16,9 @@ const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn(), label: "main
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: mocks.label }) }));
-vi.mock("../features/terminal/TerminalView", () => ({ TerminalView: () => <div /> }));
+vi.mock("../features/terminal/TerminalView", () => ({
+  TerminalView: ({ id }: { id: string }) => <div data-testid={`view-${id}`} />,
+}));
 const intent = (sequence: number, id: string) => ({ sequence, to: "/agents", search: { id, view: "list" } });
 const nativeReply = async (name: string) => (name === "activity_drain" ? { events: [] } : undefined);
 beforeEach(() => {
@@ -313,4 +317,94 @@ test("global palette preserves route search and queues while an existing modal i
   expect(window.location.search).toContain("gateway=");
   expect(window.location.search).toContain("renderer=dom");
   view.unmount();
+});
+
+const shell = (id: string, projectId: string | null = null) => ({
+  id,
+  projectId,
+  title: "하단",
+  cwd: "/fixture",
+  command: "bash",
+  kind: "shell",
+  alive: true,
+  createdMs: 1,
+});
+async function replyShells(wire: ProjectWire, items: unknown[]) {
+  await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(0));
+  await act(async () => wire.reply("terminal.list", { rev: "1", items }));
+}
+test.each(["all", "unlinked", "a"])(
+  "the tray and Ctrl+` attach the live bottom shell of %s without creating one",
+  async (scope) => {
+    const key = scope === "a" ? "project:a" : "none";
+    localStorage.setItem(`devbox.bottomTerminal.${key}`, "live");
+    if (scope === "a") useCurrentProject.getState().set("a");
+    else if (scope === "unlinked") useCurrentProject.getState().showUnlinked();
+    else useCurrentProject.getState().set(undefined);
+    try {
+      const { wire, view } = await setup();
+      const { useNativeRuntime } = await import("./nativeRuntime");
+      act(() => useNativeRuntime.getState().push({ kind: "bottom-terminal", wasFocused: false }));
+      await replyShells(wire, [shell("live", scope === "a" ? "a" : null)]);
+      expect(await screen.findByTestId("view-live")).toBeInTheDocument();
+      fireEvent.keyDown(window, { code: "Backquote", ctrlKey: true });
+      expect(screen.queryByTestId("view-live")).toBeNull();
+      const before = wire.requests("terminal.list").length;
+      fireEvent.keyDown(window, { code: "Backquote", ctrlKey: true });
+      await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(before));
+      await replyShells(wire, [shell("live", scope === "a" ? "a" : null)]);
+      expect(await screen.findByTestId("view-live")).toBeInTheDocument();
+      expect(wire.requests("terminal.create")).toHaveLength(0);
+      view.unmount();
+    } finally {
+      useCurrentProject.getState().set(undefined);
+      localStorage.clear();
+    }
+  },
+);
+test("leaving a project for everything with the bottom panel open creates no shell", async () => {
+  localStorage.setItem("devbox.bottomTerminal.project:a", "mine");
+  // Open without a project and as restored, so this panel never creates a shell there.
+  useLayout.setState({ bottomOpen: true, restoreBottom: true });
+  try {
+    const { wire, view } = await setup();
+    const answer = async (text: () => HTMLElement) =>
+      // A new panel may join a fetch already in flight, so answer every list request until it settles.
+      waitFor(async () => {
+        await act(async () => {
+          for (const { id } of wire.requests("terminal.list"))
+            wire.deliver({ type: "response", id, result: { rev: "1", items: [shell("mine", "a")] } });
+        });
+        expect(text()).toBeInTheDocument();
+      });
+    act(() => useCurrentProject.getState().set("a"));
+    await answer(() => screen.getByTestId("view-mine"));
+    const { showEverything } = await import("../features/terminal/scope");
+    await act(async () => showEverything());
+    await answer(() => screen.getByText("다시 연결할 하단 터미널이 없습니다"));
+    expect(useLayout.getState().bottomOpen).toBe(true);
+    expect(wire.requests("terminal.create")).toHaveLength(0);
+    view.unmount();
+  } finally {
+    useCurrentProject.getState().set(undefined);
+    localStorage.clear();
+  }
+});
+test("a native popout whose project disappeared leaves the saved layouts alone", async () => {
+  mocks.label = "popout-agent-a1";
+  useCurrentProject.getState().set("gone");
+  useTerminalLayout.setState({ byProject: {} });
+  useTerminalLayout.getState().update("project:gone", (layout) => openTab(layout, "s1"));
+  const stored = localStorage.getItem("devbox.terminalLayout");
+  window.history.replaceState({}, "", "/tools");
+  try {
+    const { view } = await setup();
+    await waitFor(() => expect(useCurrentProject.getState().id).toBeUndefined());
+    expect(localStorage.getItem("devbox.terminalLayout")).toBe(stored);
+    view.unmount();
+  } finally {
+    useCurrentProject.getState().set(undefined);
+    useTerminalLayout.setState({ byProject: {} });
+    localStorage.clear();
+  }
 });
