@@ -139,7 +139,11 @@ impl Tool for Synthetic {
             Some(conversation) => ("--resume", &conversation.id),
             None => ("--session-id", &open.fresh),
         };
-        vec![flag.into(), id.clone()]
+        let mut arguments = vec![flag.into(), id.clone()];
+        if self.start_apart(open.trust) {
+            arguments.extend(["--folder".into(), open.folder.display().to_string()]);
+        }
+        arguments
     }
 
     fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {

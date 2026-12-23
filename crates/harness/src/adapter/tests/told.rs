@@ -81,6 +81,27 @@ fn helpers_are_named_as_the_kernel_names_them() {
 }
 
 #[test]
+fn a_tool_started_apart_is_told_the_folder() {
+    use FolderSettings::{NotAsked, Use, Without};
+    for family in families() {
+        let tool = tool(family);
+        for trust in [Use, Without, NotAsked] {
+            if !tool.start_apart(trust) {
+                continue;
+            }
+            let open = Open {
+                folder: "/w/a b".into(),
+                trust,
+                ..Open::default()
+            };
+            let arguments = tool.arguments(&open);
+            let named = arguments.iter().any(|word| word.contains("/w/a b"));
+            assert!(named, "{family:?} {trust:?} {arguments:?}");
+        }
+    }
+}
+
+#[test]
 fn codex_needs_nothing_more() {
     let codex = tool(Family::Codex);
     let dir = tempfile::TempDir::new().expect("folder");

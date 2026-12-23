@@ -222,6 +222,13 @@ impl Contract {
                 "a turn's items are closed when it ends",
             )?;
         }
+        if step.process.is_some() && !self.closed {
+            let open = self.turn.is_some() || self.items.values().any(|item| item.open);
+            hold(
+                !open,
+                "a tool that is ended without Close leaves nothing open",
+            )?;
+        }
         Ok(())
     }
 

@@ -22,7 +22,7 @@ fn what_the_tool_kept_is_used_to_open_it() {
     let received = run.received();
     let starts: Vec<_> = received.iter().filter(|r| r["argv"].is_array()).collect();
     let here = std::env::current_dir().expect("folder");
-    let started = |flag: &str, settings: Value| json!({"argv": [script, flag, "f-1"], "folder": here, "settings": settings});
+    let started = |flag: &str, settings: Value| json!({"argv": [script, flag, "f-1"], "asked": null, "folder": here, "settings": settings});
     assert_eq!(
         starts,
         [
@@ -30,6 +30,24 @@ fn what_the_tool_kept_is_used_to_open_it() {
             &started("--resume", json!("only for the tool"))
         ]
     );
+}
+
+#[test]
+fn a_run_started_apart_gets_the_folder() {
+    let dir = TempDir::new().expect("folder");
+    let script = Run::script(dir.path(), &json!([]));
+    let apart = Open {
+        trust: FolderSettings::Without,
+        ..open(dir.path())
+    };
+    let mut run = Run::start(script.clone(), apart);
+    run.until(is_opened);
+    run.give(Input::Close);
+    run.end();
+    let first = run.received().swap_remove(0);
+    assert_eq!(first["asked"], json!(dir.path()));
+    let argv = json!([script, "--session-id", "f-1", "--folder", dir.path()]);
+    assert_eq!(first["argv"], argv);
 }
 
 #[test]

@@ -54,18 +54,22 @@ pub trait Tool: Sync {
     /// What is known before the tool is asked. What only an open tool can tell is false here and
     /// `Unknown` in [`Tool::support`], and comes with `Event::Features`.
     fn features(&self) -> ChatFeatures;
-    /// Corrects `open` by what the tool itself has kept: whether the conversation was used, and
-    /// which of the unsettled instructions arrived. A setting the profile's command has already
-    /// decided may be written into `settings`, for a tool that does not say so itself. Changes
-    /// nothing else. Called right before `arguments`, for a new start and for every reopening.
-    /// `open` can be used even after an error, and the error never quotes the tool's record. An
-    /// instruction that is not in the record may be left out of `unsettled`: it stays unconfirmed.
+    /// Corrects `open` by what the tool itself has kept: the conversation (another one, or whether
+    /// it was used) and which of the unsettled instructions arrived. One that is found stays in
+    /// `unsettled`, and the adapter says `Accepted` for it after `Opened`. One that is not found
+    /// stays unconfirmed: a tool that cannot be asked through the pipes takes it out here, also
+    /// before it returns an error, because its adapter takes what is left as found. A setting the
+    /// profile's command has already decided may be written into `settings`, for a tool that does
+    /// not say so itself. Changes nothing else. Called right before `environment` and
+    /// `arguments`, for a new start and for every reopening. `open` can be used even after an
+    /// error, and the error never quotes the tool's record.
     fn recall(&self, _open: &mut Open, _place: &Place<'_>) -> io::Result<()> {
         Ok(())
     }
     /// Variables for the tool alone. The values go into the start file, never into a command
     /// line, a log or an error. After an error the tool is not started, so that it never opens
-    /// without a variable that narrows its rights.
+    /// without a variable that narrows its rights. `open` is already corrected by
+    /// [`Tool::recall`].
     fn environment(
         &self,
         _place: &Place<'_>,
@@ -78,7 +82,9 @@ pub trait Tool: Sync {
     fn start_apart(&self, _trust: FolderSettings) -> bool {
         false
     }
-    /// Processes the tool keeps for itself. They are not the user's work.
+    /// Processes the tool keeps for itself: they are not named to the user before a conversation
+    /// is ended, and they end with it. Leave out what is not certain, or a server of the user ends
+    /// unannounced.
     fn helpers(&self) -> &'static [Helper] {
         &[]
     }
@@ -87,10 +93,11 @@ pub trait Tool: Sync {
     fn arguments(&self, open: &Open) -> Vec<String>;
     /// `without` is false too when the profile's command keeps the files from being left out.
     fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles>;
-    /// Narrowest first. `shown` are the folder's settings files this conversation is opened
-    /// with, `command` is the profile's command as written. Choices either of them would override
-    /// are left out. An empty list leaves only the tool's own setting. Before the user has
-    /// answered about the folder's settings, it is asked with `NotAsked` and no files.
+    /// Narrowest first. `shown` are the folder's settings files the user was shown. They count
+    /// only with `Use`: with `Without` they are passed too, but the tool does not read them.
+    /// `command` is the profile's command as written. Choices either of them would override are
+    /// left out. An empty list leaves only the tool's own setting. Before the user has answered
+    /// about the folder's settings, it is asked with `NotAsked` and no files.
     fn permissions(
         &self,
         trust: FolderSettings,
@@ -166,7 +173,8 @@ pub struct Helper {
 pub struct Place<'a> {
     pub folder: &'a Path,
     pub home: &'a Path,
-    /// The environment the tool will get.
+    /// The environment the tool will get, without what [`Tool::environment`] adds. `command` may
+    /// set variables that win over it.
     pub var: &'a dyn Fn(&str) -> Option<OsString>,
     /// The profile's command as written.
     pub command: &'a str,
@@ -185,6 +193,7 @@ pub struct Open {
     /// A UUID the daemon made and stored for this generation, for a tool that lets us name a new
     /// conversation.
     pub fresh: String,
+    /// Has to hold when `Opened` is said: no `Set` follows for it.
     pub settings: ChosenSettings,
     /// What the tool last said, so that it does not go on with another model unnoticed.
     pub reported: ReportedSettings,
@@ -194,7 +203,9 @@ pub struct Open {
     pub trust: FolderSettings,
     /// The settings files the user was shown. The tool is not opened if it would read others.
     pub shown: Vec<PathBuf>,
-    /// Instructions whose delivery is not confirmed. One found in the tool's history is accepted.
+    /// Instructions whose delivery is not confirmed. The adapter says `Accepted` after `Opened`
+    /// for each one it finds in the tool's history, or, if it cannot ask the tool, for each one
+    /// [`Tool::recall`] left here.
     pub unsettled: Vec<String>,
     /// Devbox's version.
     pub client: String,
@@ -217,7 +228,7 @@ pub enum FolderSettings {
     /// Also for a saved state that does not say.
     #[default]
     Without,
-    /// There are no such files, so nobody was asked.
+    /// There are no such files, or the user has not answered yet.
     NotAsked,
 }
 
@@ -227,8 +238,10 @@ pub trait Adapter: Send {
     /// How long without any input before `Wake` is wanted. Asked after every step and after a
     /// load.
     fn wake(&self) -> Option<Duration>;
-    /// Until a tool call ends, the state also holds its command, folder, tool name and input,
-    /// shortened to the limits of an item: some tools do not repeat them when they say it ended.
+    /// Everything a later step needs: after `load(save())` the same input gives the same answer.
+    /// Never the user's text, the values of an answer or text that is still streaming. For a tool
+    /// that does not repeat them when it says a tool call ended, also the call's command, folder,
+    /// tool name and input until then, shortened to the limits of an item.
     fn save(&self) -> Saved;
 }
 
@@ -272,7 +285,9 @@ pub struct Step {
     pub events: Vec<Event>,
     pub writes: Vec<Write>,
     /// May be asked for without `Close` too, when the process behind the tool died or only ending
-    /// it stops it; the same step then closes every open turn, request and item. Only `Close` is
+    /// it stops it. The same step then closes every open turn, request and item, and says
+    /// `Returned` for an instruction the tool only had in its queue: whatever is left open the
+    /// daemon takes for a sudden end, marks the task failed and alerts the user. Only `Close` is
     /// followed by a stop of the scope after 10 seconds, so ask for `StopScope` on `Wake` if the
     /// tool does not end.
     pub process: Option<ProcessStep>,
@@ -433,7 +448,8 @@ pub enum Event {
         value: Option<String>,
     },
     Context {
-        /// `None`: not known until the next answer, as right after a compaction.
+        /// `None`: not known until the next answer, as right after a compaction; the earlier
+        /// number is dropped.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         used: Option<u64>,
         /// `None`: not said, the earlier one stays.
@@ -457,6 +473,8 @@ pub enum Event {
 pub struct ItemUpdate {
     /// One within a conversation.
     pub key: String,
+    /// `None` only for work that belongs to no turn, such as that of a subagent: it does not
+    /// count as the answer to an instruction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<String>,
     pub open: bool,

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The synthetic tool: a scripted stand-in for an agent tool, for tests.
 
-    tool.py <script.json> (--session-id <id> | --resume <id>)
+    tool.py <script.json> (--session-id <id> | --resume <id>) [--folder <work folder>]
 
 The script is [{"on": <line>, "do": [<action>, ...]}]. Each line received takes the first entry
 left with the same "on" (open, instruct, steer, answer, interrupt, set, compact, endWork, close);
@@ -273,9 +273,12 @@ class Tool:
         self.emit("work", [])
 
     def run(self):
+        words = self.arguments
+        asked = words[words.index("--folder") + 1] if "--folder" in words else None
         started = {
             "argv": [sys.argv[1], *self.arguments],
             "folder": os.getcwd(),
+            "asked": asked,
             "settings": os.environ.get("SYNTHETIC_SETTINGS"),
         }
         self.record(json.dumps(started))
