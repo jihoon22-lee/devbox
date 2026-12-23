@@ -200,6 +200,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
             |s, _, p| async move { s.agents.event(p).await },
         );
     let router = router
+        .register::<devbox_agents::AgentsSetTitle, _, _>(|s, _, p| async move {
+            s.agents.set_title(p).await
+        })
         .register::<devbox_agents::AgentsSend, _, _>(
             |s, _, p| async move { s.agents.send(p).await },
         )

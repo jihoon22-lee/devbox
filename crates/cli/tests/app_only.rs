@@ -1,0 +1,93 @@
+mod support;
+use devbox_cli::client::{Client, ClientError};
+use devbox_protocol::frame::FrameCodec;
+use devbox_protocol::message::{ClientKind, ClientMessage, ServerMessage, json_frame, parse_json};
+use futures::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use support::{TestDaemon, bounded};
+
+fn fixture() -> TestDaemon {
+    let mut d = TestDaemon::fixture();
+    d.paths.ensure_dirs().expect("owned fixture");
+    std::fs::write(
+        d.paths.instance_config_dir.join("tmux.conf"),
+        devbox_terminal::TMUX_CONF,
+    )
+    .expect("owned fixture");
+    d.write_config("[[agents.profiles]]\nid='idle'\nlabel='I'\ncommand='sleep 60'\nhooks='none'\n");
+    d.launch();
+    d
+}
+
+async fn title(c: &Client, id: &str) -> String {
+    let body = bounded(c.raw_call("agents.get", json!({"id":id}), None))
+        .await
+        .expect("agents.get");
+    serde_json::from_str::<Value>(&body).expect("task")["title"]
+        .as_str()
+        .expect("title")
+        .into()
+}
+
+/// The renderer: an App hello and one request, both on channel 1.
+async fn renderer(d: &TestDaemon, method: &str, params: Value) -> ServerMessage {
+    let stream = tokio::net::UnixStream::connect(&d.socket)
+        .await
+        .expect("renderer socket");
+    let mut wire = tokio_util::codec::Framed::new(stream, FrameCodec::default());
+    wire.send(json_frame(
+        1,
+        &ClientMessage::Hello {
+            version: devbox_cli::VERSION.into(),
+            protocol: devbox_protocol::PROTOCOL_VERSION,
+            client: ClientKind::App,
+            instance: d.instance.clone(),
+        },
+    ))
+    .await
+    .expect("renderer hello");
+    let _ = bounded(wire.next()).await.expect("welcome").expect("frame");
+    wire.send(json_frame(
+        1,
+        &ClientMessage::Request {
+            id: 1,
+            method: method.into(),
+            params: serde_json::value::to_raw_value(&params).expect("params"),
+            client_request_id: Some("owned-app-only-1".into()),
+        },
+    ))
+    .await
+    .expect("renderer request");
+    let frame = bounded(wire.next())
+        .await
+        .expect("response")
+        .expect("frame");
+    parse_json::<ServerMessage>(&frame).expect("reply")
+}
+
+#[tokio::test]
+async fn a_shell_client_cannot_rename_a_task() {
+    let d = fixture();
+    let repo = d.git_repo("projects/app");
+    let test = d.client().await;
+    let project = d.add_project(&test, &repo).await;
+    let id = d.create_agent(&test, &project, "idle", false).await;
+    let rename = json!({"id":id,"title":"Renamed","expect":{"title":"Fix login"}});
+    for kind in [ClientKind::Cli, ClientKind::Mcp] {
+        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
+            .await
+            .expect("fixture client");
+        let result = bounded(other.raw_call("agents.set_title", rename.clone(), None)).await;
+        assert!(
+            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
+            "{kind:?}: {result:?}"
+        );
+        assert_eq!(title(&test, &id).await, "Fix login", "{kind:?}");
+    }
+    let reply = renderer(&d, "agents.set_title", rename).await;
+    assert!(
+        matches!(&reply, ServerMessage::Response { error: None, .. }),
+        "{reply:?}"
+    );
+    assert_eq!(title(&test, &id).await, "Renamed");
+}

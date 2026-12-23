@@ -4,6 +4,8 @@ use devbox_protocol::domain_error;
 domain_error! {
     pub enum AgentsError {
         TitleInvalid = "agents.title_invalid",
+        // A rename started from another title. `title` is the current one.
+        TitleChanged { title: String } = "agents.title_changed",
         SlugExhausted = "agents.slug_exhausted",
         NotFound { id: String } = "agents.not_found",
         ProjectNotFound { id: String } = "agents.project_not_found",

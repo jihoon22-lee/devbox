@@ -357,7 +357,7 @@ async fn handle(
             } else if method == "activity.ingest" {
                 ch != 0 && state.client == Some(ClientKind::App)
             } else {
-                true
+                crate::app_only::allowed(&method, ch, state.client, &d.services.paths.instance)
             };
             if !allowed {
                 return send(

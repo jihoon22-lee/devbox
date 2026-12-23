@@ -9,6 +9,7 @@ import { useAgentsUi } from "../ui";
 import { CleanupNotice } from "./CleanupNotice";
 import s from "./Detail.module.css";
 import { openAgentPr } from "./links";
+import { TitleEditor } from "./TitleEditor";
 
 function elapsed(seconds: number) {
   const minutes = Math.floor(seconds / 60);
@@ -42,7 +43,7 @@ export function AgentHeader({
   return (
     <header className={s.header}>
       <div className={s.heading}>
-        <h1>{task.title}</h1>
+        <TitleEditor key={task.id} task={task} />
         {/* Open or closed: only fills the new task form with the first prompt and the project. [시작] starts it.
             Not in a popout: the form opens the new task in the window it started from, which would turn the
             popout into the agents page. */}

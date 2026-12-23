@@ -1,4 +1,5 @@
 mod agent_test;
+mod app_only;
 mod debug;
 mod dedupe;
 pub mod doctor;

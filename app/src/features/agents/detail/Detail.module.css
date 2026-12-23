@@ -28,6 +28,22 @@
 .heading > button {
   flex: none;
 }
+.titleEdit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.titleEdit input {
+  flex: 1;
+  min-width: 12rem;
+}
+.titleEdit p {
+  flex-basis: 100%;
+  margin: 0;
+}
 .identity,
 .metrics,
 .actions {

@@ -9,6 +9,7 @@ pub mod service;
 pub mod start;
 pub mod state;
 pub mod store;
+mod title;
 pub mod tracker;
 pub use actions::AgentTestSpec;
 use devbox_core::Migration;
@@ -17,6 +18,7 @@ pub use lifecycle::KnownTasks;
 pub use limits::{contains_command_line, input as validate_input};
 pub use model::*;
 pub use service::{AgentRuntime, AgentsService};
+pub use title::{SetAgentTitle, TitleExpect};
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
         domain: "agents",
@@ -64,6 +66,7 @@ method!(pub AgentsCommits = "agents.commits", query, GetAgent => AgentCommits, A
 method!(pub AgentsUsage = "agents.usage", query, GetAgent => AgentUsage, AgentsError);
 method!(pub AgentsGitStats = "agents.git_stats", query, devbox_protocol::system::PingParams => AgentGitStats, AgentsError);
 method!(pub AgentsResources = "agents.resources", query, devbox_protocol::system::PingParams => AgentResources, AgentsError);
+method!(pub AgentsSetTitle = "agents.set_title", mutation, SetAgentTitle => AgentTask, AgentsError);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
@@ -92,6 +95,7 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsUsage>();
     e.method::<AgentsGitStats>();
     e.method::<AgentsResources>();
+    e.method::<AgentsSetTitle>();
     e.topic::<AgentsChangedTopic>();
     e.topic::<AgentsAttentionTopic>();
 }
