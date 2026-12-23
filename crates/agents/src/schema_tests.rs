@@ -270,6 +270,16 @@ fn schema_four_keeps_every_task_runtime_and_closed_review() {
         count(&db, "SELECT count(*) FROM pragma_foreign_key_check"),
         0
     );
+    for child in ["agents_runtime", "agents_closed_reviews"] {
+        let parent: String = db
+            .query_row(
+                "SELECT \"table\" FROM pragma_foreign_key_list(?1)",
+                [child],
+                |row| row.get(0),
+            )
+            .expect("foreign key");
+        assert_eq!(parent, "agents_tasks", "{child}");
+    }
     assert_eq!(
         count(
             &db,
@@ -367,7 +377,8 @@ fn a_failed_upgrade_leaves_schema_three() {
         )
         .into_boxed_str(),
     );
-    assert!(owned.open(&migrations).is_err());
+    let failed = owned.open(&migrations).err().expect("the upgrade fails");
+    assert!(failed.to_string().contains("agents_absent"), "{failed}");
     let db = owned.connect();
     assert_eq!(dump(&db), records);
     let after: String = db.query_row(schema, [], |row| row.get(0)).expect("schema");

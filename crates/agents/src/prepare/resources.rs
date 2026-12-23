@@ -24,9 +24,12 @@ impl AgentsService {
         let (Some(path), Some(branch)) = (&task.worktree_path, &task.branch) else {
             return Ok(());
         };
+        let Ok(project_id) = task.owner_project() else {
+            return Ok(());
+        };
         let Some(project) = self
             .projects
-            .get(&task.project_id)
+            .get(project_id)
             .await
             .map_err(|e| internal("reconcile project", format!("{e:?}")))?
         else {

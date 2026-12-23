@@ -25,13 +25,14 @@ impl AgentsService {
         &self,
         task: &AgentTask,
     ) -> Result<(devbox_projects::Project, PathBuf, String)> {
+        let project_id = task.owner_project()?;
         let project = self
             .projects
-            .get(&task.project_id)
+            .get(project_id)
             .await
             .map_err(|e| Fail::Internal(format!("agent ownership project: {e:?}")))?
             .ok_or_else(|| AgentsError::ProjectNotFound {
-                id: task.project_id.clone(),
+                id: project_id.into(),
             })?;
         let (Some(path), Some(branch)) = (&task.worktree_path, &task.branch) else {
             return Err(AgentsError::UnsafeWorktree.into());
@@ -99,13 +100,14 @@ impl AgentsService {
         if task.state != AgentState::Closed {
             return Err(AgentsError::UnsafeWorktree.into());
         }
+        let project_id = task.owner_project()?;
         let project = self
             .projects
-            .get(&task.project_id)
+            .get(project_id)
             .await
             .map_err(|e| Fail::Internal(format!("agent ownership project: {e:?}")))?
             .ok_or_else(|| AgentsError::ProjectNotFound {
-                id: task.project_id.clone(),
+                id: project_id.into(),
             })?;
         let (Some(path), Some(branch)) = (&task.worktree_path, &task.branch) else {
             return Err(AgentsError::UnsafeWorktree.into());
@@ -133,7 +135,7 @@ impl AgentsService {
         if !binding.is_some_and(|b| b.resources == Resources::Owned) {
             return Err(AgentsError::UnsafeWorktree.into());
         }
-        let tasks = self.cleanup_tasks(&task.project_id).await?;
+        let tasks = self.cleanup_tasks(project_id).await?;
         if tasks.iter().any(|t| {
             t.state != AgentState::Closed
                 && (t.branch == task.branch || t.worktree_path == task.worktree_path)
@@ -179,7 +181,7 @@ impl AgentsService {
                 Ok(store::list(tx, i64::MIN)?
                     .into_iter()
                     .filter(|t| {
-                        t.project_id == project_id
+                        t.owner_project().ok() == Some(project_id.as_str())
                             && t.closed_how != Some(crate::state::CloseHow::Archived)
                     })
                     .collect())
@@ -358,7 +360,8 @@ impl AgentsService {
             {
                 let (project, _, _) = self.owned_worktree(task).await?;
                 if snapshot.as_ref().is_some_and(|s| {
-                    s.canonical_path() != project.path || s.project_id() != task.project_id
+                    s.canonical_path() != project.path
+                        || task.owner_project().ok() != Some(s.project_id())
                 }) {
                     return Err(AgentsError::UnsafeWorktree.into());
                 }
@@ -401,10 +404,10 @@ impl AgentsService {
                     head: devbox_git::run::resolve(&path, "HEAD")
                         .await
                         .map_err(git_failure)?,
-                    base: devbox_git::run::resolve(&path, &task.base_branch)
+                    base: devbox_git::run::resolve(&path, task.base()?)
                         .await
                         .map_err(git_failure)?,
-                    unmerged: devbox_git::mutate::unmerged_count(&path, &branch, &task.base_branch)
+                    unmerged: devbox_git::mutate::unmerged_count(&path, &branch, task.base()?)
                         .await
                         .map_err(git_failure)?,
                 }

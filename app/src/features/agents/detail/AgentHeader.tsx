@@ -3,7 +3,7 @@ import { useRpcQuery } from "../../../rpc/query";
 import { Button } from "../../../ui";
 import { AgentStateMark } from "../AgentStateMark";
 import type { AgentTask } from "../model";
-import { attentionNote, failureLabel } from "../model";
+import { attentionNote, failureLabel, ownerProject } from "../model";
 import { TokenMetrics } from "../TokenMetrics";
 import { useAgentsUi } from "../ui";
 import { CleanupNotice } from "./CleanupNotice";
@@ -20,7 +20,7 @@ function elapsed(seconds: number) {
 }
 export function AgentHeader({
   task,
-  projectName,
+  place,
   toolName,
   now,
   resource,
@@ -28,7 +28,8 @@ export function AgentHeader({
   popout = false,
 }: {
   task: AgentTask;
-  projectName: string;
+  /** The project or folder the task is shown under (`taskPlace`). */
+  place: string;
   toolName: string;
   now: number;
   resource?: Methods["agents.resources"]["result"]["items"][number];
@@ -50,7 +51,9 @@ export function AgentHeader({
         {!popout && (
           <Button
             size="sm"
-            onClick={() => useAgentsUi.getState().setCreating(true, { prompt: task.prompt, projectId: task.projectId })}
+            onClick={() =>
+              useAgentsUi.getState().setCreating(true, { prompt: task.prompt, projectId: task.projectId ?? undefined })
+            }
           >
             같은 지시로 새 작업
           </Button>
@@ -58,8 +61,8 @@ export function AgentHeader({
       </div>
       <div className={s.identity}>
         <AgentStateMark state={task.state} firstInstruction={task.firstInstruction} />
-        <span>{projectName}</span>
-        <span>{task.branch ?? task.baseBranch}</span>
+        <span title={task.workdir}>{place}</span>
+        {(task.branch ?? task.baseBranch) && <span>{task.branch ?? task.baseBranch}</span>}
         <span>{toolName}</span>
       </div>
       <div className={s.metrics}>
@@ -91,7 +94,7 @@ export function AgentHeader({
           )}
         </p>
       )}
-      {task.cleanupError && <CleanupNotice error={task.cleanupError} projectId={task.projectId} popout={popout} />}
+      {task.cleanupError && <CleanupNotice error={task.cleanupError} projectId={ownerProject(task)} popout={popout} />}
     </header>
   );
 }

@@ -183,9 +183,9 @@ impl AgentsService {
     ) -> PreparationResult {
         let repo = Path::new(&project.path);
         if let (Some(path), Some(branch)) = (&task.worktree_path, &task.branch) {
+            let base_branch = task.base().map_err(Fail::Domain)?;
             if let Err(error) =
-                devbox_git::mutate::worktree_add(repo, Path::new(path), branch, &task.base_branch)
-                    .await
+                devbox_git::mutate::worktree_add(repo, Path::new(path), branch, base_branch).await
             {
                 if let devbox_git::GitError::WorktreeAddPartial {
                     branch: observed_branch,
@@ -269,7 +269,7 @@ impl AgentsService {
             .terminal
             .create_internal_with_id(
                 (devbox_terminal::SessionKind::Agent, terminal_uuid),
-                Some(task.project_id.clone()),
+                task.project_id.clone(),
                 task.workdir.clone().into(),
                 task.title.clone(),
                 format!("bash {}", crate::plan::sh_quote(&script.to_string_lossy())),
@@ -397,9 +397,9 @@ impl AgentsService {
             .unwrap_or_default();
         let clear =
             matches!(resources, crate::tracker::Resources::Planned) && task.worktree_path.is_some();
-        let repo_path = if clear {
+        let repo_path = if let Some(project_id) = task.owner_project().ok().filter(|_| clear) {
             self.projects
-                .get(&task.project_id)
+                .get(project_id)
                 .await
                 .map_err(|e| internal("failure project", format!("{e:?}")))?
                 .map(|p| p.path)

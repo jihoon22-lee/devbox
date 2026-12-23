@@ -76,7 +76,12 @@ async fn action_fixture() -> (Fixture, AgentTask, PathBuf) {
 }
 
 async fn expect(fixture: &Fixture, task: &AgentTask) -> ReviewExpect {
-    let changes = fixture.svc.changes(&task.id).await.expect("review");
+    let changes = fixture
+        .svc
+        .changes(&task.id)
+        .await
+        .expect("review")
+        .expect("a task with a base");
     ReviewExpect {
         head_oid: changes.head_oid,
         base_oid: Some(changes.base_oid),
@@ -456,3 +461,6 @@ exec "$DEVBOX_REVIEW_REAL_GIT" "$@"
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[path = "owner_tests.rs"]
+mod owner_tests;

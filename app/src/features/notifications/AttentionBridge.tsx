@@ -7,7 +7,7 @@ import { useNativeRuntime } from "../../shell/nativeRuntime";
 import { pageVisible } from "../../shell/visibility";
 import { useActivityHealth } from "../activity/useActivityStatus";
 import { useAgentData } from "../agents/AgentData";
-import { STATE_LABEL, toolLabel } from "../agents/model";
+import { STATE_LABEL, taskFolder, toolLabel } from "../agents/model";
 import { nativeAttention, nativeBadge, type RunNavigation } from "./native";
 import { NOTICE_LIMIT, type Notice, type NoticeInput, PENDING_SCHEDULE_LIMIT, useNotifications } from "./store";
 
@@ -195,7 +195,7 @@ function startsWithPluginFamily(message: string, family: string | undefined) {
   if (family !== "opencode" && family !== "pi") return false;
   return message.startsWith(family) && !/[A-Za-z0-9-]/.test(message.charAt(family.length));
 }
-/** "프로젝트 · 도구 — " from the caches or event fallback. opencode and pi messages already start with their tool name. */
+/** "프로젝트 또는 폴더 · 도구 — " from the caches or event fallback. opencode and pi messages already start with their tool name. */
 function bodyPrefix(
   profileId: string | undefined,
   message: string,
@@ -219,6 +219,8 @@ export function AttentionBridge({
   const { client, qc, state } = useRpcSession();
   const data = useAgentData();
   useRunNotifications(client);
+  const system = useRpcQuery("system.info", {});
+  const home = system.data?.homeDir;
   useActivityHealth();
   useEffect(
     () =>
@@ -251,8 +253,10 @@ export function AttentionBridge({
                 .getQueryData<Methods["projects.list"]["result"]>(["projects.list", {}])
                 ?.items.find((item) => item.id === projectId)?.name
             : undefined;
+          const homeDir = qc.getQueryData<Methods["system.info"]["result"]>(["system.info", {}])?.homeDir;
+          const place = project ?? (task && taskFolder(task, homeDir));
           const profiles = qc.getQueryData<Methods["agents.profiles"]["result"]>(["agents.profiles", {}]);
-          const body = `${bodyPrefix(profileId, event.message, project, profiles?.items)}${event.message}`;
+          const body = `${bodyPrefix(profileId, event.message, place, profiles?.items)}${event.message}`;
           const title = `${task?.title ?? event.title ?? "에이전트 작업"} · ${STATE_LABEL[event.state]}`;
           if (!recordAttention(client, event.id, "live", event, title, body)) return;
           const current = location();
@@ -280,6 +284,8 @@ export function AttentionBridge({
   // Catch up attention items entered while disconnected or before mount (1:CB-07).
   useEffect(() => {
     if (state !== "ready" || !data.list.data) return;
+    // A folder task's notice is written once, so it waits for the home folder that shortens its path.
+    if (system.isPending && data.tasks.some((task) => taskFolder(task))) return;
     const projects = qc.getQueryData<Methods["projects.list"]["result"]>(["projects.list", {}]);
     const profiles =
       data.profiles.data ?? qc.getQueryData<Methods["agents.profiles"]["result"]>(["agents.profiles", {}]);
@@ -292,13 +298,13 @@ export function AttentionBridge({
     );
     waiting.sort((a, b) => b.attention.atMs - a.attention.atMs);
     for (const { task, attention } of waiting.slice(0, NOTICE_LIMIT)) {
-      const project = projects?.items.find((item) => item.id === task.projectId)?.name;
-      const body = `${bodyPrefix(task.profile, attention.message, project, profiles?.items)}${attention.message}`;
+      const place = projects?.items.find((item) => item.id === task.projectId)?.name ?? taskFolder(task, home);
+      const body = `${bodyPrefix(task.profile, attention.message, place, profiles?.items)}${attention.message}`;
       const title = `${task.title} · ${STATE_LABEL[task.state]}`;
       recordAttention(client, task.id, { batch }, attention, title, body);
     }
     useNotifications.getState().pushBatch(batch);
-  }, [client, qc, state, data.list.data, data.tasks, data.profiles.data]);
+  }, [client, qc, state, data.list.data, data.tasks, data.profiles.data, system.isPending, home]);
   useEffect(() => {
     nativeBadge(data.attention, data.tasks.filter((item) => item.state !== "closed").length);
     useNativeRuntime.setState({

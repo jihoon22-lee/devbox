@@ -122,15 +122,8 @@ test("agent_state_mark_matches_across_list_header_and_grid", async () => {
     <RpcProvider client={wire.client}>
       {items.map((item) => (
         <div key={item.id}>
-          <AgentRow
-            task={item}
-            selected={false}
-            projectName="devbox"
-            toolName="Claude Code"
-            now={1000}
-            onSelect={() => {}}
-          />
-          <AgentHeader task={item} projectName="devbox" toolName="Claude Code" now={1000} />
+          <AgentRow task={item} selected={false} place="devbox" toolName="Claude Code" now={1000} onSelect={() => {}} />
+          <AgentHeader task={item} place="devbox" toolName="Claude Code" now={1000} />
         </div>
       ))}
       <AgentGrid tasks={items} onOpen={() => {}} />

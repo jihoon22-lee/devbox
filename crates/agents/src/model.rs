@@ -107,10 +107,11 @@ pub enum TaskLocation {
 #[serde(rename_all = "camelCase")]
 pub struct AgentTask {
     pub id: String,
-    pub project_id: String,
+    /// The project the task is listed under. Ask `owner_project` for rights.
+    pub project_id: Option<String>,
     pub title: String,
     pub profile: String,
-    pub base_branch: String,
+    pub base_branch: Option<String>,
     pub branch: Option<String>,
     pub worktree_path: Option<String>,
     pub workdir: String,

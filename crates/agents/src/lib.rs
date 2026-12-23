@@ -60,7 +60,7 @@ method!(pub AgentsDiscard = "agents.discard", mutation(always), DiscardAgent => 
 method!(pub AgentsTest = "agents.test", mutation, GetAgent => AgentTest, AgentsError);
 method!(pub AgentsCleanupCandidates = "agents.cleanup_candidates", query, CleanupCandidates => CleanupOptions, AgentsError);
 method!(pub AgentsCleanup = "agents.cleanup", mutation(always), CleanupAgents => devbox_protocol::Done, AgentsError);
-method!(pub AgentsChanges = "agents.changes", query, GetAgent => AgentChanges, AgentsError);
+method!(pub AgentsChanges = "agents.changes", query, GetAgent => Option<AgentChanges>, AgentsError);
 method!(pub AgentsPatch = "agents.patch", query, GetAgentPatch => AgentPatch, AgentsError);
 method!(pub AgentsCommits = "agents.commits", query, GetAgent => AgentCommits, AgentsError);
 method!(pub AgentsUsage = "agents.usage", query, GetAgent => AgentUsage, AgentsError);
@@ -131,11 +131,13 @@ mod usage_plugins;
 mod bounded;
 
 mod closed_review;
+mod discard;
 mod discard_snapshot;
 mod family_patterns;
 mod limits;
 mod listing;
 mod metrics;
+mod owner;
 mod resources;
 mod send;
 mod watch;

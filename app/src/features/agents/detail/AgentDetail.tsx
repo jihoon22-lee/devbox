@@ -9,7 +9,7 @@ import { TerminalView } from "../../terminal/TerminalView";
 import { usePopoutTitle } from "../../terminal/usePopoutTitle";
 import { useSessions } from "../../terminal/useSessions";
 import { useAgentsData } from "../hooks";
-import { stateLabel, toolLabel } from "../model";
+import { stateLabel, taskPlace, toolLabel } from "../model";
 import { useAgentsUi } from "../ui";
 import { AgentActions } from "./AgentActions";
 import { AgentHeader } from "./AgentHeader";
@@ -42,6 +42,7 @@ export function AgentDetail({
   const listed = data.tasks.find((task) => task.id === id);
   const task = detail.data ?? listed;
   const projects = useProjectData();
+  const home = useRpcQuery("system.info", {}).data?.homeDir;
   const sessions = useSessions({ enabled: !!task });
   const storedTab = useAgentsUi((state) => state.detailTabs[id]);
   const tab = storedTab && tabs.some((item) => item.id === storedTab) ? storedTab : "terminal";
@@ -69,9 +70,7 @@ export function AgentDetail({
     <article className={s.detail} aria-label="에이전트 작업 상세">
       <AgentHeader
         task={task}
-        projectName={
-          projects.data?.items.find((project) => project.id === task.projectId)?.name ?? "프로젝트를 찾을 수 없음"
-        }
+        place={taskPlace(task, projects.data?.items, home)}
         toolName={toolLabel(data.profiles.data?.items, task.profile)}
         now={data.now}
         resource={data.resources.get(id)}

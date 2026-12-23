@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { messageFor, messageText } from "../../rpc/messages";
-import { useRpcMutation } from "../../rpc/query";
+import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { useFirstDataPaint } from "../../shell/paintTrace";
 import { Button, EmptyState, ErrorState } from "../../ui";
 import { useNoRegisteredProjects } from "../projects/AddProjectAction";
@@ -12,7 +12,7 @@ import { AgentFilterBar } from "./AgentFilterBar";
 import { AgentRow } from "./AgentRow";
 import s from "./Agents.module.css";
 import type { useAgentsData } from "./hooks";
-import { type AgentTask, filterTasks, groupByUrgency, isAgentFilterActive, toolLabel } from "./model";
+import { type AgentTask, filterTasks, groupByUrgency, isAgentFilterActive, taskPlace, toolLabel } from "./model";
 import { useAgentsUi } from "./ui";
 
 export function AgentList({
@@ -45,7 +45,7 @@ export function AgentList({
       mountedRef.current = false;
     };
   }, []);
-  const names = new Map((projects.data?.items ?? []).map((p) => [p.id, p.name]));
+  const home = useRpcQuery("system.info", {}).data?.homeDir;
   const error = data.list.error && messageFor(data.list.error.code, data.list.error.detail);
   const metricsError = data.statsError ?? data.resourcesError;
   const filterActive = isAgentFilterActive(filter, currentProjectId);
@@ -148,7 +148,7 @@ export function AgentList({
                 task={task}
                 selected={task.id === selected}
                 now={data.now}
-                projectName={names.get(task.projectId) ?? "프로젝트를 찾을 수 없음"}
+                place={taskPlace(task, projects.data?.items, home)}
                 toolName={toolLabel(data.profiles.data?.items, task.profile)}
                 stats={data.stats.get(task.id)}
                 resources={data.resources.get(task.id)}

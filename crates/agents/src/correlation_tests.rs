@@ -90,10 +90,10 @@ impl Fixture {
     async fn seed(&self, binding: Binding) {
         let task = AgentTask {
             id: "a".into(),
-            project_id: "p".into(),
+            project_id: Some("p".into()),
             title: "test".into(),
             profile: "codex".into(),
-            base_branch: "main".into(),
+            base_branch: Some("main".into()),
             branch: None,
             worktree_path: None,
             workdir: self.workdir.clone(),

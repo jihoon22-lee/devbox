@@ -46,6 +46,10 @@ impl AgentsService {
         let _guard = self.actions.lock().await;
         let task = self.get(id).await?;
         crate::actions::open(&task)?;
+        // Archiving only clears the list; anything that launches needs the project's rights.
+        if !archive {
+            task.owner_project()?;
+        }
         // Only current-launch evidence that setup reached the tool authorizes
         // continuing without the original worktree/setup preparation plan.
         let phase = self.tool_phase(&task).await?;
@@ -91,13 +95,14 @@ impl AgentsService {
             }
             return Err(AgentsError::ClaudeConversationUnavailable.into());
         }
+        let project_id = task.owner_project()?;
         let project = self
             .projects
-            .get(&task.project_id)
+            .get(project_id)
             .await
             .map_err(|e| devbox_protocol::Fail::Internal(format!("resume project: {e:?}")))?
-            .ok_or(AgentsError::ProjectNotFound {
-                id: task.project_id.clone(),
+            .ok_or_else(|| AgentsError::ProjectNotFound {
+                id: project_id.into(),
             })?;
         if task.worktree_path.is_some() {
             let (_, wt, branch) = self.owned_worktree(&task).await?;
@@ -287,7 +292,7 @@ impl AgentsService {
             .terminal
             .create_internal_with_id(
                 (devbox_terminal::SessionKind::Agent, terminal_uuid),
-                Some(task.project_id.clone()),
+                task.project_id.clone(),
                 Path::new(&task.workdir).into(),
                 task.title.clone(),
                 format!("bash {}", crate::plan::sh_quote(&script.to_string_lossy())),

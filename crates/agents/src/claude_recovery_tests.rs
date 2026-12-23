@@ -131,6 +131,7 @@ fn archived_old_missing_conversation_keeps_files_and_rejects_stale_actions() {
             let mut stopped = stopped;
             stopped.branch = Some("agent/retained".into());
             stopped.worktree_path = Some(worktree.into());
+            stopped.location = crate::model::TaskLocation::Worktree;
             stopped.workdir = worktree.into();
             let saved = stopped.clone();
             f.svc
@@ -155,7 +156,7 @@ fn archived_old_missing_conversation_keeps_files_and_rejects_stale_actions() {
             let remaining = f
                 .svc
                 .cleanup_candidates(CleanupCandidates {
-                    project_id: stopped.project_id.clone(),
+                    project_id: stopped.project_id.clone().expect("a project task"),
                 })
                 .await
                 .expect("list cleanup candidates after archiving");
@@ -163,7 +164,7 @@ fn archived_old_missing_conversation_keeps_files_and_rejects_stale_actions() {
             assert!(
                 f.svc
                     .cleanup(CleanupAgents {
-                        project_id: stopped.project_id.clone(),
+                        project_id: stopped.project_id.clone().expect("a project task"),
                         worktrees: vec![worktree.into()],
                         branches: vec!["agent/retained".into()]
                     })

@@ -1,0 +1,94 @@
+//! `devbox mcp` and the CLI of sessions started before an update keep running their older binary.
+//! It reads the whole task list at once, so one task of a shape it does not know fails all of it.
+use serde_json::{Value, value::RawValue};
+
+/// Differs from the daemon's version and precedes 1.1. An unreadable version counts as older.
+pub(crate) fn is_older(version: &str, daemon: &str) -> bool {
+    if version == daemon {
+        return false;
+    }
+    // Only major and minor count, so that a 1.1 prerelease reads the new shape.
+    let mut parts = version.split('.').map(str::parse::<u64>);
+    match (parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor))) => (major, minor) < (1, 1),
+        _ => true,
+    }
+}
+
+/// Leaves out of an `agents.list` answer only the tasks that the v1.0.5 shape cannot read.
+/// `rev`, `nextAfterId` and the answers of other methods stay as they are.
+pub(crate) fn readable(method: &str, answer: Box<RawValue>) -> Box<RawValue> {
+    if method != "agents.list" {
+        return answer;
+    }
+    let Ok(mut list) = serde_json::from_str::<Value>(answer.get()) else {
+        return answer;
+    };
+    if let Some(items) = list.get_mut("items").and_then(Value::as_array_mut) {
+        items.retain(reads_as_1_0_5);
+    }
+    serde_json::value::to_raw_value(&list).unwrap_or(answer)
+}
+
+/// The closed reasons are written out: the old program does not learn the ones added later.
+fn reads_as_1_0_5(task: &Value) -> bool {
+    task["projectId"].is_string()
+        && task["baseBranch"].is_string()
+        && match &task["closedHow"] {
+            Value::Null => true,
+            how => matches!(
+                how.as_str(),
+                Some("merged" | "pullRequest" | "discarded" | "archived")
+            ),
+        }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_clients_before_one_one_are_older() {
+        for older in ["1.0.5", "1.0.0-rc.1", "0.9.0", "", "unknown", "1"] {
+            assert!(is_older(older, "1.1.1"), "{older}");
+        }
+        for current in ["1.1.0", "1.1.0-rc.1", "1.1.1", "2.0.0"] {
+            assert!(!is_older(current, "1.1.1"), "{current}");
+        }
+        for same in ["1.0.5", "unknown"] {
+            assert!(!is_older(same, same), "{same}");
+        }
+    }
+
+    fn answer(value: &Value) -> Box<RawValue> {
+        RawValue::from_string(value.to_string()).expect("fixture JSON")
+    }
+
+    #[test]
+    fn ended_tasks_are_left_out_and_the_cursor_stays() {
+        let task = |id: &str, how: Option<&str>| json!({"id":id,"projectId":"p","baseBranch":"main","closedHow":how});
+        let old = [
+            task("open", None),
+            task("merged", Some("merged")),
+            task("pr", Some("pullRequest")),
+            task("discarded", Some("discarded")),
+            task("archived", Some("archived")),
+        ];
+        let mut items = old.to_vec();
+        items.insert(1, task("ended", Some("ended")));
+        items.push(json!({"id":"unlinked","projectId":null,"baseBranch":"main","closedHow":null}));
+        items.push(json!({"id":"baseless","projectId":"p","baseBranch":null,"closedHow":null}));
+        let listed = answer(&json!({"rev":"7","items":items,"nextAfterId":"ended"}));
+        let kept: Value =
+            serde_json::from_str(readable("agents.list", listed).get()).expect("answer");
+        assert_eq!(kept, json!({"rev":"7","items":old,"nextAfterId":"ended"}));
+    }
+
+    #[test]
+    fn answers_of_other_methods_stay_as_they_are() {
+        let other = answer(&json!({"items":[{"id":"x","projectId":null}]}));
+        let text = other.get().to_owned();
+        assert_eq!(readable("agents.get", other).get(), text);
+    }
+}

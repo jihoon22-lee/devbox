@@ -47,7 +47,11 @@ impl AgentsService {
         task: &AgentTask,
         branch: &str,
     ) -> Result<Option<Release>> {
-        if devbox_git::mutate::unmerged_count(repo, branch, &task.base_branch)
+        // Nothing to compare against keeps the branch.
+        let Ok(base_branch) = task.base() else {
+            return Ok(None);
+        };
+        if devbox_git::mutate::unmerged_count(repo, branch, base_branch)
             .await
             .map_err(git_failure)?
             == 0
@@ -69,7 +73,7 @@ impl AgentsService {
         let off_base = match (task.closed_how, task.closed_merge_oid.as_deref()) {
             (Some(CloseHow::PullRequest), _) => true,
             (Some(CloseHow::Merged), Some(result)) => {
-                match devbox_git::run::is_ancestor(repo, result, &task.base_branch).await {
+                match devbox_git::run::is_ancestor(repo, result, base_branch).await {
                     Ok(on_base) => on_base,
                     // No answer keeps the branch; the rest of the list still shows.
                     Err(error) => {
@@ -140,7 +144,7 @@ impl AgentsService {
         } else {
             tip.unwrap_or(head)
         };
-        let base = devbox_git::run::resolve(repo, &task.base_branch)
+        let base = devbox_git::run::resolve(repo, task.base()?)
             .await
             .map_err(git_failure)?;
         let unmerged = devbox_git::mutate::unmerged_count(repo, &moved, &base)

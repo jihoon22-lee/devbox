@@ -23,7 +23,10 @@ async function confirmRebase() {
 }
 async function setup(inline = false, trustRequired = false) {
   const wire = new ProjectWire({ trustNotRequired: !trustRequired });
-  const item = { ...task("a1", "idle"), ...(inline ? { worktreePath: null, branch: null } : {}) };
+  const item = {
+    ...task("a1", "idle"),
+    ...(inline ? { worktreePath: null, branch: null, location: "project" as const } : {}),
+  };
   render(
     <TooltipProvider>
       <RpcProvider client={wire.client}>
@@ -537,7 +540,7 @@ test("the VS Code item is only in the Windows app", async () => {
 test("a task without a worktree folder has neither folder item", async () => {
   Object.assign(window, { __TAURI_INTERNALS__: {} });
   try {
-    await openMore({ ...task("a1", "idle"), worktreePath: null, branch: null });
+    await openMore({ ...task("a1", "idle"), worktreePath: null, branch: null, location: "project" });
     await screen.findByRole("menuitem", { name: "테스트 실행" });
     expect(screen.queryByRole("menuitem", { name: /작업 폴더 터미널|VS Code로 작업 폴더/ })).toBeNull();
   } finally {

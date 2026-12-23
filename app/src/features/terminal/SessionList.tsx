@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { confirmPolicy, useRpcMutation, useRpcQuery } from "../../rpc/query";
+import { shortFolder } from "../../shell/homePath";
 import { Button, ConfirmDialog, EmptyState, ErrorState } from "../../ui";
 import { useOptionalProjectData, useProjectList } from "../projects/ProjectData";
 import type { Scope } from "../projects/store";
@@ -13,12 +14,6 @@ import s from "./TerminalPage.module.css";
 import type { Session } from "./useSessions";
 
 const TITLES = { all: "전체 터미널", unlinked: "미연결 터미널", project: "프로젝트 터미널" };
-/** The home folder as `~`; other folders, and every folder while home is unknown, stay as they are. */
-function shortFolder(path: string, home?: string) {
-  if (!home) return path;
-  if (path === home) return "~";
-  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
-}
 
 export function SessionList({
   sessions,

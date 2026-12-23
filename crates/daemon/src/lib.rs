@@ -13,6 +13,7 @@ mod locations;
 mod logs;
 mod lsp;
 pub mod observe;
+mod older_client;
 pub mod outbox;
 mod problems;
 mod response_note;

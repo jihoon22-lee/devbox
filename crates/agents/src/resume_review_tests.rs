@@ -98,6 +98,7 @@ async fn preparation_failure_cannot_convert_worktree_resume_to_inline() {
             task.tool_exited = false;
             task.branch = Some("agent/never-created".into());
             task.worktree_path = Some(format!("{}/never-created", task.workdir));
+            task.location = crate::model::TaskLocation::Worktree;
             task.workdir = task.worktree_path.clone().expect("planned path");
             crate::store::put(tx, &task)
         })

@@ -132,6 +132,7 @@ async fn run_worktree_rejects_unowned_or_inline_directories() {
             }
             "inline" => {
                 task.worktree_path = None;
+                task.location = crate::model::TaskLocation::Project;
                 task.branch = None;
                 task.workdir = fixture.repo.to_string_lossy().into_owned();
             }

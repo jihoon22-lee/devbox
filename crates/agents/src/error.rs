@@ -19,6 +19,9 @@ domain_error! {
         UnmergedCommits { count: u32 } = "agents.unmerged_commits",
         GhMissing = "agents.gh_missing",
         NotRepo = "agents.not_repo",
+        // The task did not start in a project, so the project's rules do not apply to it.
+        NotInProject = "agents.not_in_project",
+        NoBaseBranch = "agents.no_base_branch",
         StateChanged { head: String, base: String, unmerged: u32 } = "agents.state_changed",
         OperationInProgress = "agents.operation_in_progress",
         UnsafeWorktree = "agents.unsafe_worktree",

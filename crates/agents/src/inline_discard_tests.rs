@@ -24,6 +24,7 @@ pub(super) async fn case(mode: &str) {
         .update(&task.id, move |task| {
             task.branch = None;
             task.worktree_path = None;
+            task.location = crate::model::TaskLocation::Project;
             task.workdir = workdir;
             task.state = AgentState::Running;
             true
@@ -49,7 +50,8 @@ pub(super) async fn case(mode: &str) {
         .svc
         .changes(&task.id)
         .await
-        .expect("confirmed changes");
+        .expect("confirmed changes")
+        .expect("a task with a base");
     let result = fixture
         .svc
         .discard(DiscardAgent {

@@ -8,12 +8,12 @@ import { confirmPolicy, useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { useToasts } from "../../../ui";
 import { isProjectTrustError, useProjectTrust } from "../../projects/useProjectTrust";
-import type { AgentTask } from "../model";
+import { type AgentTask, ownerProject } from "../model";
 import { useAgentResult } from "./data";
 import { openAgentPr } from "./links";
 import { freshReviewPatch, reviewSnapshot } from "./reviewPatch";
 
-type Changes = Methods["agents.changes"]["result"];
+type Changes = NonNullable<Methods["agents.changes"]["result"]>;
 type Check = Methods["agents.discard_check"]["result"];
 type Intent =
   | { kind: "merge"; strategy: MergeKind; message: string | null }
@@ -69,10 +69,13 @@ export function useReviewAction(task: AgentTask, onConflict: (files: string[]) =
     return `${message.title} ${message.action ?? ""}${error.diagnosticId ? ` · 진단 ${error.diagnosticId}` : ""}`;
   };
   const refresh = async (intent: Intent, stamp: number) => {
+    // Only a task with a project's rights offers these actions.
+    const owner = ownerProject(task);
+    if (!owner) return false;
     setLoading(true);
     if (
       !(await trust.ensure({
-        id: task.projectId,
+        id: owner,
         operation: intent.kind,
         agentId: task.id,
         worktrees: [],

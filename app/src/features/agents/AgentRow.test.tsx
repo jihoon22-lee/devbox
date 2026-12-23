@@ -25,7 +25,7 @@ test("waiting_and_idle_rows_keep_visible_status_with_messages", async () => {
           key={id}
           task={{ ...task(id, state), attention: { kind, message, atMs: 1 } }}
           selected={id === "w"}
-          projectName="devbox"
+          place="devbox"
           toolName="Claude Code"
           now={1000}
           onSelect={() => {}}
@@ -80,12 +80,12 @@ test("restated_attention_messages_leave_only_the_state", async () => {
             <AgentRow
               task={item}
               selected={false}
-              projectName="devbox"
+              place="devbox"
               toolName="Claude Code"
               now={1000}
               onSelect={() => {}}
             />
-            <AgentHeader task={item} projectName="devbox" toolName="Claude Code" now={1000} />
+            <AgentHeader task={item} place="devbox" toolName="Claude Code" now={1000} />
           </div>
         );
       })}
@@ -135,7 +135,7 @@ test("selected row uses actual resource/token fields and hides unavailable metri
       <AgentRow
         task={{ ...task("r"), tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 }, tokensTruncated: true }}
         selected
-        projectName="devbox"
+        place="devbox"
         toolName="Claude Code"
         now={60001}
         stats={{ id: "r", changedFiles: 2, added: 0, removed: 0, ahead: 1, behind: 3 }}
@@ -163,14 +163,7 @@ test("a missing Claude conversation offers explicit recovery choices", async () 
   const item = { ...task("ended", "failed"), reason: "claude_conversation_missing", toolExited: true };
   render(
     <RpcProvider client={wire.client}>
-      <AgentRow
-        task={item}
-        selected={false}
-        projectName="project"
-        toolName="Claude Code"
-        now={1000}
-        onSelect={() => {}}
-      />
+      <AgentRow task={item} selected={false} place="project" toolName="Claude Code" now={1000} onSelect={() => {}} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.client.state).toBe("ready"));
@@ -193,7 +186,7 @@ test("external kill displays explicit resume, typed failure then confirmed retry
       <AgentRow
         task={{ ...task("f", "failed"), reason: "killed:9" }}
         selected={false}
-        projectName="devbox"
+        place="devbox"
         toolName="Claude Code"
         now={1000}
         onSelect={() => {}}
@@ -224,7 +217,7 @@ test.each(["codex", "removed-profile"])(
         <AgentRow
           task={{ ...task("cached"), profile, tokens: { input: 9, output: 3, cacheRead: 4, cacheWrite: 0 } }}
           selected={false}
-          projectName="devbox"
+          place="devbox"
           toolName={profile}
           now={1000}
           onSelect={() => {}}
@@ -248,7 +241,7 @@ test("unknown token usage stays hidden even when the record is truncated", async
       <AgentRow
         task={{ ...task("unknown"), profile: "removed-profile", tokens: null, tokensTruncated: true }}
         selected={false}
-        projectName="devbox"
+        place="devbox"
         toolName="removed-profile"
         now={1000}
         onSelect={() => {}}
@@ -280,7 +273,7 @@ test("row renders diff counts and fetches its own latest test only when visible"
       <AgentRow
         task={task("m")}
         selected={false}
-        projectName="devbox"
+        place="devbox"
         toolName="Claude Code"
         now={1000}
         stats={{ id: "m", changedFiles: 3, added: 18, removed: 4, ahead: 2, behind: 0 }}

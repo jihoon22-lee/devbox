@@ -186,6 +186,7 @@ async fn late_reconcile_only_touches_tasks_unchanged_since_the_first_attempt() {
     created.terminal_id = None;
     created.branch = Some("agent/created".into());
     created.worktree_path = Some(f.root.path().join("absent").to_string_lossy().into_owned());
+    created.location = crate::model::TaskLocation::Worktree;
     put(&f, created.clone()).await;
     relaunched.terminal_id = Some("new-terminal".into());
     put(&f, relaunched.clone()).await;

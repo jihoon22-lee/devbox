@@ -196,10 +196,10 @@ mod tests {
     fn task(id: &str) -> AgentTask {
         AgentTask {
             id: id.into(),
-            project_id: "p".into(),
+            project_id: Some("p".into()),
             title: "Title".into(),
             profile: "claude".into(),
-            base_branch: "main".into(),
+            base_branch: Some("main".into()),
             branch: Some("agent/fix".into()),
             worktree_path: Some("/tmp/owned".into()),
             workdir: "/tmp/owned".into(),
@@ -291,7 +291,7 @@ mod tests {
             serde_json::to_string(&get(&tx, "live").expect("get").expect("exists")).expect("json"),
             serde_json::to_string(&original).expect("json")
         );
-        original.project_id = "other".into();
+        original.project_id = Some("other".into());
         original.state = AgentState::Idle;
         original.updated_ms = 20;
         put(&tx, &original).expect("upsert");

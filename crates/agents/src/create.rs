@@ -142,7 +142,7 @@ impl AgentsService {
                     }
                     let existing = store::list(tx, i64::MIN)?;
                     for task in &existing {
-                        if task.project_id == project.id
+                        if task.owner_project().ok() == Some(project.id.as_str())
                             && let Some(branch) = &task.branch
                             && let Some(slug) = branch.strip_prefix("agent/")
                         {
@@ -183,10 +183,10 @@ impl AgentsService {
                         crate::first_instruction::queued(&profile, &p.prompt, now);
                     let task = AgentTask {
                         id,
-                        project_id: project.id,
+                        project_id: Some(project.id),
                         title,
                         profile: profile.id.clone(),
-                        base_branch: base,
+                        base_branch: Some(base),
                         branch,
                         worktree_path: worktree.clone(),
                         workdir: worktree.unwrap_or(project.path),

@@ -58,7 +58,7 @@ pub async fn preview(
                 .get(id)
                 .await
                 .map_err(|_| ProjectsError::TrustContextInvalid)?;
-            if task.project_id != p.id {
+            if task.owner_project().ok() != Some(p.id.as_str()) {
                 return Err(ProjectsError::TrustContextInvalid.into());
             }
             let branch = match operation {

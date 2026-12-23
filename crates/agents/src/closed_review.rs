@@ -42,7 +42,7 @@ impl AgentsService {
             .map_err(git_failure)?;
         let snapshot = ClosedReview {
             changes: AgentChanges {
-                base: task.base_branch.clone(),
+                base: task.base()?.into(),
                 ahead,
                 behind,
                 head_oid: head.into(),

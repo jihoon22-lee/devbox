@@ -23,7 +23,7 @@ test.each(["running", "idle", "closed"] as const)(
             prompt: "원래 지시",
             followUps: [{ atMs: 2000, text: "이어서 보낸 지시", delivery: "delivered" }],
           }}
-          projectName="family"
+          place="family"
           toolName="Codex"
           now={999999}
         />
@@ -57,7 +57,7 @@ test("header shows raw overlapping token counters, fixed closed age and cleanup 
   };
   render(
     <RpcProvider client={wire.client}>
-      <AgentHeader task={item} projectName="fixture" toolName="Codex" now={999999} />
+      <AgentHeader task={item} place="fixture" toolName="Codex" now={999999} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("agents.usage")).toHaveLength(1));
@@ -82,7 +82,7 @@ function header(cleanupError: string) {
     <RpcProvider client={wire.client}>
       <AgentHeader
         task={{ ...task("a", "closed", 1000), closedHow: "merged", cleanupError }}
-        projectName="fixture"
+        place="fixture"
         toolName="Codex"
         now={999999}
       />
@@ -206,7 +206,7 @@ test("no cleanup notice is shown when nothing was left behind", () => {
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
-      <AgentHeader task={task("a", "closed", 1000)} projectName="fixture" toolName="Codex" now={999999} />
+      <AgentHeader task={task("a", "closed", 1000)} place="fixture" toolName="Codex" now={999999} />
     </RpcProvider>,
   );
   expect(screen.queryByText(/정리하지 못한 항목/)).not.toBeInTheDocument();
@@ -228,7 +228,7 @@ test("cleanup notice links directly to agents settings for the task project exce
     };
     const { rerender } = render(
       <RpcProvider client={wire.client}>
-        <AgentHeader task={item} projectName="fixture" toolName="Codex" now={999999} />
+        <AgentHeader task={item} place="fixture" toolName="Codex" now={999999} />
       </RpcProvider>,
     );
     await userEvent.click(screen.getByRole("button", { name: "정리 후보 보기" }));
@@ -237,7 +237,7 @@ test("cleanup notice links directly to agents settings for the task project exce
     expect(nav).toHaveBeenCalledOnce();
     rerender(
       <RpcProvider client={wire.client}>
-        <AgentHeader task={item} projectName="fixture" toolName="Codex" now={999999} popout />
+        <AgentHeader task={item} place="fixture" toolName="Codex" now={999999} popout />
       </RpcProvider>,
     );
     expect(screen.queryByRole("button", { name: "정리 후보 보기" })).toBeNull();
@@ -252,7 +252,7 @@ test("elapsed time uses days and hours for long-running tasks", () => {
     <RpcProvider client={wire.client}>
       <AgentHeader
         task={task("a", "running", 1000)}
-        projectName="fixture"
+        place="fixture"
         toolName="Codex"
         now={1000 + 26 * 3600_000}
         behind={0}

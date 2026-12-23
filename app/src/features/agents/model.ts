@@ -1,6 +1,26 @@
 import type { Methods } from "../../rpc/gen/rpc";
+import { shortFolder } from "../../shell/homePath";
 export type AgentTask = Methods["agents.get"]["result"];
 export type ToolProfile = Methods["agents.profiles"]["result"]["items"][number];
+const inProject = (location: AgentTask["location"]) => location === "project" || location === "worktree";
+/** The project whose rules apply to the task. A folder task, linked or not, has none. */
+export function ownerProject(task: Pick<AgentTask, "location" | "projectId">): string | undefined {
+  return inProject(task.location) ? (task.projectId ?? undefined) : undefined;
+}
+/** The name lists show a task under: its project, or a folder task's folder without one. */
+export function taskPlace(
+  task: AgentTask,
+  projects: { id: string; name: string }[] | undefined,
+  home?: string,
+): string {
+  const name = projects?.find((project) => project.id === task.projectId)?.name;
+  if (name) return name;
+  return inProject(task.location) ? "프로젝트를 찾을 수 없음" : shortFolder(task.workdir, home);
+}
+/** A folder task's folder, for where no project names it. */
+export function taskFolder(task: AgentTask, home?: string) {
+  return inProject(task.location) ? undefined : shortFolder(task.workdir, home);
+}
 const GROUPS = [
   { key: "attention", label: "입력·지시 대기", states: ["waiting", "idle"], oldestFirst: true },
   { key: "failed", label: "실패", states: ["failed"], oldestFirst: false },

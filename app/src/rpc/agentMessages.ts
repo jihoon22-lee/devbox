@@ -168,6 +168,8 @@ export const AGENT_MESSAGES: Messages<Domain> = {
             title: "삭제할 파일의 상태를 확인하지 못했습니다.",
             action: "파일을 읽을 수 있는지와 크기를 확인한 뒤 다시 검토하세요.",
           },
+  "agents.not_in_project": { title: "프로젝트에서 시작한 작업이 아니라 이 동작을 쓸 수 없습니다." },
+  "agents.no_base_branch": { title: "기준 브랜치가 없는 작업이라 이 동작을 쓸 수 없습니다." },
   "agents.list_changed": { title: "목록을 읽는 동안 작업이 바뀌었습니다.", action: "목록을 다시 확인해 주세요." },
   "agents.project_trust_required": {
     title: "프로젝트 명령 실행 승인이 필요합니다.",

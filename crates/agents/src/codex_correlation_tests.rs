@@ -158,6 +158,7 @@ async fn recovery_can_still_discover_the_only_thread_in_a_dedicated_worktree() {
     f.svc
         .update("a", |task| {
             task.worktree_path = Some(task.workdir.clone());
+            task.location = crate::model::TaskLocation::Worktree;
             true
         })
         .await

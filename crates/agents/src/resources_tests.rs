@@ -354,6 +354,11 @@ async fn review_regression_live_review_agents_are_sampled_until_exit() {
                 );
                 task.worktree_path = (mode.ends_with("worktree")).then(|| "/owned/worktree".into());
                 task.branch = (mode.ends_with("worktree")).then(|| "agent/owned".into());
+                task.location = if mode.ends_with("worktree") {
+                    crate::model::TaskLocation::Worktree
+                } else {
+                    crate::model::TaskLocation::Project
+                };
                 let mut binding = store::binding(tx, "a")?.expect("owned binding");
                 binding.resources = if mode == "owned-worktree" {
                     crate::tracker::Resources::Owned

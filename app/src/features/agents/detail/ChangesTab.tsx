@@ -99,7 +99,7 @@ export function ChangesTab({
     refreshed?.path !== path ||
     refreshed?.snapshot !== snapshot ||
     refreshed?.version !== readVersion;
-  const signature = useReviewSignature(changes.data, current, patch.data);
+  const signature = useReviewSignature(changes.data ?? undefined, current, patch.data);
   useEffect(() => {
     if (!signature || stale) return;
     setVerified((previous) =>
@@ -136,8 +136,9 @@ export function ChangesTab({
           기준 {changes.data.base} 대비 · 앞섬 {changes.data.ahead} · 뒤처짐 {changes.data.behind}
         </p>
       )}
-      {!changes.data && !changes.error && <p role="status">변경 내용을 불러오는 중…</p>}
-      {changes.data && !files.length && <EmptyState title="변경한 파일이 없습니다" />}
+      {changes.data === undefined && !changes.error && <p role="status">변경 내용을 불러오는 중…</p>}
+      {/* `null`: the task has no base branch, so there is nothing to compare. */}
+      {changes.data !== undefined && !files.length && <EmptyState title="변경한 파일이 없습니다" />}
       {!!files.length && (
         <div className={s.changes}>
           <ChangesList

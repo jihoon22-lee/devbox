@@ -72,7 +72,7 @@ pub(super) struct ClosedTask {
 pub(super) struct OpenTask {
     pub title: String,
     pub state: AgentState,
-    pub project: String,
+    pub project: Option<String>,
     pub branch: Option<String>,
     pub updated_ms: i64,
 }
@@ -271,12 +271,10 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
     let open_lines = open_tasks
         .iter()
         .map(|t| {
-            let mut line = format!(
-                "{} · {} · {}",
-                clean(&t.title),
-                agent_state_label(t.state),
-                clean(&t.project)
-            );
+            let mut line = format!("{} · {}", clean(&t.title), agent_state_label(t.state));
+            if let Some(project) = &t.project {
+                line.push_str(&format!(" · {}", clean(project)));
+            }
             if let Some(branch) = t.branch.as_deref().map(clean).filter(|b| !b.is_empty()) {
                 line.push_str(&format!(" ({branch})"));
             }
@@ -402,7 +400,7 @@ impl SummarySources for Live {
             .map(|t| OpenTask {
                 title: t.title,
                 state: t.state,
-                project: name(&t.project_id),
+                project: t.project_id.as_deref().map(name),
                 branch: t.branch,
                 updated_ms: t.updated_ms,
             })
