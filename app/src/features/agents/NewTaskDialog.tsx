@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef } from "react";
 import { RpcError } from "../../rpc/client";
 import { messageFor } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
@@ -11,13 +11,13 @@ import { agentTaskKeys } from "./AgentData";
 import s from "./Agents.module.css";
 import { useBranchName } from "./BranchName";
 import { rememberedProfile, rememberProfile } from "./lastProfile";
+import { DraftChoice } from "./start/DraftChoice";
 import { LocationField } from "./start/LocationField";
 import { MoreFields, titleProblem } from "./start/MoreFields";
 import { useStartDraft } from "./start/startDraft";
 import { inProject, startTarget } from "./start/startPlace";
 import { type Opening, useStartForm } from "./start/useStartForm";
 import { TemplateButtons } from "./TemplateButtons";
-import { useAgentsUi } from "./ui";
 
 const LOST = "시작했는지 확인하지 못했습니다. 연결된 뒤 [시작]을 다시 누르면, 이미 시작한 작업은 그대로 엽니다.";
 
@@ -29,39 +29,11 @@ interface Props {
 export function NewTaskDialog(props: Props) {
   return props.open ? (
     <ProjectDataBoundary>
-      <NewTaskOpening {...props} />
+      <DraftChoice open={props.open} onOpenChange={props.onOpenChange}>
+        {(opening, replacing) => <NewTaskForm {...props} opening={opening} replacing={replacing} />}
+      </DraftChoice>
     </ProjectDataBoundary>
   ) : null;
-}
-
-/** Decides what the form starts from: a written draft is not replaced without asking. */
-function NewTaskOpening(props: Props) {
-  // Read once: from here on the form is the user's.
-  const [asked] = useState(() => {
-    const { draft, source } = useAgentsUi.getState();
-    return { filled: draft, source: source ?? null, stored: useStartDraft.getState().draft };
-  });
-  const conflicts = !!asked.filled && !!asked.stored?.prompt.trim();
-  const [choice, setChoice] = useState<"keep" | "replace">();
-  if (conflicts && !choice)
-    return (
-      <Dialog
-        open={props.open}
-        onOpenChange={props.onOpenChange}
-        title="쓰던 초안을 바꿀까요?"
-        footer={
-          <>
-            <Button onClick={() => setChoice("keep")}>초안 열기</Button>
-            <Button variant="danger" onClick={() => setChoice("replace")}>
-              바꾸기
-            </Button>
-          </>
-        }
-      />
-    );
-  // A filled opener wins over a draft with no instruction, and over a written one only by [바꾸기].
-  const stored = !asked.filled || choice === "keep" ? asked.stored : undefined;
-  return <NewTaskForm {...props} opening={{ ...asked, stored }} replacing={choice === "replace"} />;
 }
 
 function NewTaskForm({
@@ -123,7 +95,7 @@ function NewTaskForm({
     const sent = {
       ...draft,
       profile: profile.id,
-      projectId: !rules && projects.data && !project ? null : draft.projectId,
+      projectId: !rules && projects.data && !projects.isError && !project ? null : draft.projectId,
     };
     update({ profile: sent.profile, projectId: sent.projectId });
     try {
@@ -192,6 +164,7 @@ function NewTaskForm({
             <Button
               disabled={create.isPending || trust.pending}
               onClick={() => {
+                trust.cancel();
                 create.reset();
                 reset();
               }}
@@ -213,10 +186,8 @@ function NewTaskForm({
       >
         <form
           className={s.form}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit();
-          }}
+          // A browser submits a form with one text field on Enter. Only [시작] and Ctrl+Enter start.
+          onSubmit={(event) => event.preventDefault()}
           onKeyDown={(event) => {
             if (
               event.key === "Enter" &&
@@ -284,7 +255,7 @@ function NewTaskForm({
               Ctrl+Enter로 시작
             </p>
           </div>
-          <MoreFields draft={draft} onChange={update} titleProblem={badTitle} branch={branch} />
+          <MoreFields draft={draft} onChange={update} titleProblem={badTitle} branch={branch} refusal={create.error} />
           {(!profiles.data || (rules && !projects.data)) && !queryError && (
             <p role="status">프로젝트와 도구를 불러오는 중…</p>
           )}

@@ -54,7 +54,8 @@ export function AgentHeader({
             onClick={() =>
               useAgentsUi.getState().setCreating(true, {
                 prompt: task.prompt,
-                kind: task.location,
+                // A work folder that could not be made leaves `project` with a base branch; a project start has none.
+                kind: task.location === "project" && task.baseBranch ? "worktree" : task.location,
                 projectId: task.projectId,
                 // A folder of its own is made anew; a chosen folder is the same one.
                 ...(task.location === "directory" ? { path: task.workdir } : {}),

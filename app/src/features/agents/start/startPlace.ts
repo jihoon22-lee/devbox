@@ -11,9 +11,15 @@ type Place = Pick<StartDraft, "kind" | "path" | "projectId">;
 /** Whether a project's rules apply: it is then required, trusted and remembered per tool. */
 export const inProject = (kind: StartDraft["kind"]) => kind === "project" || kind === "worktree";
 
+/** The project a new task is first linked to. */
+const linkOf = (scope: Scope) => (scope.kind === "project" ? scope.id : null);
+
+/** The place of a shell whose folder is not known, yet or at all. */
+export const unknownFolder = (scope: Scope) => ({ kind: "directory" as const, path: "", projectId: linkOf(scope) });
+
 /** The first place when there is no shell to ask. */
 export function placeWithoutShell(source: Exclude<StartSource, { kind: "terminal" }> | null, scope: Scope): Place {
-  const projectId = scope.kind === "project" ? scope.id : null;
+  const projectId = linkOf(scope);
   if (source) return { kind: "directory", path: source.path, projectId };
   return { kind: projectId ? "worktree" : "managed", path: "", projectId };
 }
@@ -26,9 +32,7 @@ export async function defaultPlace(
 ): Promise<Place & { problem?: string }> {
   if (source?.kind !== "terminal") return placeWithoutShell(source ?? null, scope);
   const unknown = (reason: string) => ({
-    kind: "directory" as const,
-    path: "",
-    projectId: scope.kind === "project" ? scope.id : null,
+    ...unknownFolder(scope),
     problem: `${reason} 다른 위치를 고르거나 [폴더 바꾸기]로 폴더를 정해 주세요.`,
   });
   try {

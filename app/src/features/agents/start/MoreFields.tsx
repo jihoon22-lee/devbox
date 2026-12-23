@@ -9,22 +9,34 @@ export function titleProblem(title: string) {
   return [...title.trim()].length > 120 ? "제목을 120자 이내로 줄여 주세요." : null;
 }
 
+/** Refusals of `agents.start` that ask for another title or branch name. */
+const NAME_REFUSALS = ["agents.title_invalid", "agents.slug_exhausted", "agents.branch_exists"];
+
 /** The fields a start rarely needs. A wrong value among them keeps the section open. */
 export function MoreFields({
   draft,
   onChange,
   titleProblem,
   branch,
+  refusal,
 }: {
   draft: StartDraft;
   onChange: (patch: Partial<StartDraft>) => void;
   titleProblem: string | null;
   branch: ReturnType<typeof useBranchName>;
+  /** Why the last start was refused. */
+  refusal: { code: string } | null;
 }) {
   const uid = useId();
   const wrong = !!titleProblem || !!branch.problem;
   const [open, setOpen] = useState(wrong);
   if (wrong && !open) setOpen(true);
+  // Opened once per refusal, so the user can close it again.
+  const [seen, setSeen] = useState(refusal);
+  if (refusal !== seen) {
+    setSeen(refusal);
+    if (refusal && NAME_REFUSALS.includes(refusal.code)) setOpen(true);
+  }
   return (
     <details className={s.more} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary onClick={(event) => wrong && event.preventDefault()}>자세히</summary>

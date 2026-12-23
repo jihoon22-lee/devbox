@@ -55,9 +55,12 @@ export function LocationField({ draft, onChange, disabled, problem, refused, dra
   const project = items.find((item) => item.id === draft.projectId);
   const options = items.map((item) => ({ value: item.id, label: item.name }));
   const sharing = draft.kind === "directory" ? workFolderTask(tasks ?? [], draft.path) : undefined;
-  // An unread list cannot say the linked project is gone, so it stays linked.
-  const link = projects.data ? (project?.id ?? NONE) : (draft.projectId ?? NONE);
-  if (!projects.data && draft.projectId) options.push({ value: draft.projectId, label: "지금 연결한 프로젝트" });
+  // An unread list, or one that failed to refresh, cannot say the linked project is gone: it stays linked.
+  const read = !!projects.data && !projects.isError;
+  const kept = read || project ? null : draft.projectId;
+  const link = read ? (project?.id ?? NONE) : (draft.projectId ?? NONE);
+  const links = [{ value: NONE, label: "없음" }, ...options];
+  if (kept) links.push({ value: kept, label: "지금 연결한 프로젝트" });
   const submit = async (path: string) => {
     try {
       const folder = await absoluteFolder(client, path.trim());
@@ -118,13 +121,11 @@ export function LocationField({ draft, onChange, disabled, problem, refused, dra
             value={link}
             onChange={(value) => onChange({ projectId: value === NONE ? null : value })}
             disabled={disabled}
-            options={[{ value: NONE, label: "없음" }, ...options]}
+            options={links}
           />
         )}
       </div>
-      {!inProject(draft.kind) && projects.isError && !projects.data && (
-        <p role="status">프로젝트 목록을 불러오지 못했습니다.</p>
-      )}
+      {!inProject(draft.kind) && projects.isError && <p role="status">프로젝트 목록을 불러오지 못했습니다.</p>}
       {inProject(draft.kind) && (
         <>
           {draftProject && draft.projectId === draftProject && projects.data && !project && (

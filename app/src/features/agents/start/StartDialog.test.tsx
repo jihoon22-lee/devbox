@@ -1,9 +1,10 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import type { StartSource } from "../../../shell/startSource";
 import { useCurrentProject } from "../../projects/store";
 import { projects } from "../../projects/test-wire";
+import { trustPreview } from "../../projects/trust-fixtures";
 import { AgentDataProvider } from "../AgentData";
 import { NewTaskDialog } from "../NewTaskDialog";
 import { profiles, task } from "../test-fixtures";
@@ -367,21 +368,25 @@ test("an empty title starts without asking for a branch name, even for a Korean 
   expect(await start(wire)).toMatchObject({ title: null });
 });
 
-test("only a project's place asks for trust, and a refusal keeps the draft", async () => {
+test("only a project's place asks for trust", async () => {
   const folder = await open({ source: { kind: "folder", path: "/srv" }, scope: "a" });
   await start(folder.wire);
   expect(folder.wire.requests("projects.trust_preview")).toHaveLength(0);
   expect(folder.wire.requests("projects.prompts")).toHaveLength(0);
-  folder.view.unmount();
-  useStartDraft.getState().clear();
-  const { wire } = await open({ scope: "a", answers: { "projects.trust_preview": () => ({ result: null }) } });
-  delete wire.answers["projects.trust_preview"];
+});
+
+test("a declined approval starts nothing and keeps the draft", async () => {
+  const { wire } = await open({
+    scope: "a",
+    answers: { "projects.trust_preview": () => ({ result: trustPreview("a") }) },
+  });
   await userEvent.click(place("프로젝트"));
   expect(screen.getByText("프로젝트 폴더에서 바로 시작합니다.")).toBeVisible();
   await userEvent.type(prompt(), "keep me");
   await userEvent.click(startButton());
-  await waitFor(() => expect(wire.requests("projects.trust_preview").length).toBeGreaterThan(0));
-  await userEvent.click(screen.getByRole("button", { name: "닫기" }));
+  await userEvent.click(await screen.findByRole("button", { name: "승인 취소" }));
+  expect(screen.queryByRole("dialog", { name: "프로젝트 명령 실행 승인" })).not.toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "새 에이전트 작업" })).toBeInTheDocument();
   expect(wire.starts()).toHaveLength(0);
   expect(stored()).toMatchObject({ kind: "project", prompt: "keep me" });
 });
@@ -392,4 +397,104 @@ test("a failure with a title only says nothing after it", async () => {
     answers: { "projects.prompts": () => ({ error: { code: "projects.unsafe_prompt_path" } }) },
   });
   expect((await screen.findByRole("alert")).textContent).toBe("지시문 템플릿 경로를 안전하게 읽을 수 없습니다.");
+});
+
+test("submitting the form itself, as Enter in a lone text field does, starts nothing", async () => {
+  const { wire } = await open();
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  fireEvent.submit(prompt().closest("form")!);
+  await act(async () => {});
+  // A start stores the draft before it sends.
+  expect(stored()).toBeUndefined();
+  expect(wire.starts()).toHaveLength(0);
+});
+
+/** What another window does: it writes the key, and this window gets the storage event. */
+async function otherWindow(draft: object | undefined) {
+  if (draft) localStorage.setItem(STORAGE, JSON.stringify({ state: { draft }, version: 0 }));
+  else localStorage.removeItem(STORAGE);
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent("storage", { key: STORAGE, storageArea: localStorage }));
+  });
+}
+const theirs = {
+  requestId: "theirs",
+  kind: "managed",
+  path: "",
+  projectId: null,
+  profile: null,
+  prompt: "written elsewhere",
+  title: "",
+  baseBranch: "",
+  branch: null,
+};
+
+test("a draft another window wrote is asked about at the next opening", async () => {
+  await otherWindow(theirs);
+  await open({ filled: { prompt: "note", kind: "managed" } });
+  expect(screen.getByRole("dialog", { name: "쓰던 초안을 바꿀까요?" })).toBeInTheDocument();
+});
+
+test("an open form keeps its text, and the next opening reads what another window left", async () => {
+  await open();
+  await userEvent.type(prompt(), "mine");
+  await otherWindow(theirs);
+  expect(prompt()).toHaveValue("mine");
+  await userEvent.click(screen.getByRole("button", { name: "닫기" }));
+  act(() => useAgentsUi.getState().setCreating(true, undefined, null));
+  expect(prompt()).toHaveValue("written elsewhere");
+  await userEvent.click(screen.getByRole("button", { name: "닫기" }));
+  // The other window started it.
+  await otherWindow(undefined);
+  act(() => useAgentsUi.getState().setCreating(true, undefined, null));
+  expect(prompt()).toHaveValue("");
+});
+
+test.each([
+  ["agents.title_invalid", undefined],
+  ["agents.slug_exhausted", undefined],
+  ["agents.branch_exists", { branch: "agent/x" }],
+])("a refusal that asks for another name (%s) opens [자세히]", async (code, detail) => {
+  const { wire } = await open({ scope: "a" });
+  const details = () => screen.getByText("자세히").closest("details")!;
+  await start(wire);
+  expect(details()).not.toHaveAttribute("open");
+  await answer(wire, { code, detail });
+  await waitFor(() => expect(details()).toHaveAttribute("open"));
+  await userEvent.click(screen.getByText("자세히"));
+  await waitFor(() => expect(details()).not.toHaveAttribute("open"));
+});
+
+test("after a failed refresh the old list does not drop a link it lacks", async () => {
+  const { wire } = await open({ filled: { prompt: "p", kind: "managed", projectId: "later" } });
+  const sub = wire.sent.find((message) => message.topic === "projects.changed")!;
+  await act(async () => wire.deliver({ type: "event", subId: sub.id, rev: "2", payload: { rev: "2" } }));
+  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(2));
+  await act(async () => wire.fail("projects.list"));
+  expect(await screen.findByText("프로젝트 목록을 불러오지 못했습니다.")).toBeVisible();
+  expect(await start(wire)).toMatchObject({ target: { kind: "managed", projectId: "later" } });
+});
+
+test("[비우기] also drops the alert of a failed trust check", async () => {
+  await open({
+    scope: "a",
+    answers: { "projects.trust_preview": () => ({ error: { code: "internal" } }) },
+  });
+  await userEvent.type(prompt(), "x");
+  await userEvent.click(startButton());
+  expect(await screen.findByRole("alert")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "비우기" }));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+const LINKED = "지금 연결한 프로젝트";
+test.each([
+  ["worktree", "프로젝트", false],
+  ["managed", "프로젝트 연결", true],
+] as const)("an unread list offers the linked project only as a link: %s", async (kind, name, offered) => {
+  await open({ items: "fail", filled: { prompt: "p", kind, projectId: "a" } });
+  act(() => screen.getByRole("combobox", { name }).focus());
+  await userEvent.keyboard("{Enter}");
+  await screen.findByRole("listbox");
+  expect(!!screen.queryByRole("option", { name: LINKED })).toBe(offered);
 });

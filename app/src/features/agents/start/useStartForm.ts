@@ -4,7 +4,7 @@ import type { StartSource } from "../../../shell/startSource";
 import { scopeOf, useCurrentProject } from "../../projects/store";
 import type { AgentDraft } from "../ui";
 import { type StartDraft, useStartDraft } from "./startDraft";
-import { defaultPlace, placeWithoutShell } from "./startPlace";
+import { defaultPlace, placeWithoutShell, unknownFolder } from "./startPlace";
 
 export interface Opening {
   stored?: StartDraft;
@@ -19,10 +19,9 @@ function firstDraft({ stored, filled, source }: Opening) {
   if (stored) return { draft: stored, ask: false };
   const scope = scopeOf(useCurrentProject.getState());
   const ask = !filled?.kind && source?.kind === "terminal";
-  const shell = { kind: "directory" as const, path: "", projectId: scope.kind === "project" ? scope.id : null };
   const draft: StartDraft = {
     requestId: crypto.randomUUID(),
-    ...(source?.kind === "terminal" ? shell : placeWithoutShell(source, scope)),
+    ...(source?.kind === "terminal" ? unknownFolder(scope) : placeWithoutShell(source, scope)),
     profile: null,
     title: "",
     baseBranch: "",

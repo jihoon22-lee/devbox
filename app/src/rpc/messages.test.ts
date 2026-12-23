@@ -38,7 +38,7 @@ test("a tool that needs a work folder says so and where to turn one on", () => {
   // The new task window: the checkbox is right there.
   expect(messageFor("agents.work_folder_required", { tool: "Antigravity" })).toEqual({
     title: "Antigravity 작업에는 작업 폴더가 필요합니다.",
-    action: "[작업 폴더 만들기]를 켜고 다시 시작하세요.",
+    action: "위치를 [작업 폴더]로 바꾸고 다시 시작하세요.",
   });
   // A project's start configuration: the entry is in the project's file.
   expect(messageFor("projects.launch_work_folder_required", { tool: "Antigravity" })).toEqual({

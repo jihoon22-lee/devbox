@@ -46,7 +46,7 @@ const toolLabel = (d: unknown) => {
 /** A new task of a tool that keeps its connection beside the work folder, started without one. */
 export const workFolderRequired = (d: unknown) => ({
   title: `${toolLabel(d)}${toolLabel(d) === "이 도구" ? "의" : ""} 작업에는 작업 폴더가 필요합니다.`,
-  action: "[작업 폴더 만들기]를 켜고 다시 시작하세요.",
+  action: "위치를 [작업 폴더]로 바꾸고 다시 시작하세요.",
 });
 /** A first instruction devbox would paste into the tool, which the tool would run as a command. */
 export const firstInstructionCommand = (d: unknown) => ({

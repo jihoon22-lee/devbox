@@ -32,6 +32,8 @@ function parseStartDraft(value: unknown): StartDraft | undefined {
   return value as StartDraft;
 }
 
+const STORAGE_KEY = "devbox.startDraft";
+
 /** The unfinished new task, kept on this PC until it starts or is emptied. */
 export const useStartDraft = create<{ draft?: StartDraft; save(draft: StartDraft): void; clear(): void }>()(
   persist(
@@ -41,7 +43,7 @@ export const useStartDraft = create<{ draft?: StartDraft; save(draft: StartDraft
       clear: () => set({ draft: undefined }),
     }),
     {
-      name: "devbox.startDraft",
+      name: STORAGE_KEY,
       storage: safeStorage,
       partialize: (state) => ({ draft: state.draft }),
       merge: (saved, current) => ({
@@ -51,3 +53,15 @@ export const useStartDraft = create<{ draft?: StartDraft; save(draft: StartDraft
     },
   ),
 );
+
+// Another window (a note popout) writes the same key. Only the next opening reads it: an open form
+// holds its own copy.
+window.addEventListener("storage", (event) => {
+  if (event.key !== STORAGE_KEY && event.key !== null) return;
+  try {
+    if (event.storageArea && event.storageArea !== localStorage) return;
+  } catch {
+    return;
+  }
+  void useStartDraft.persist.rehydrate();
+});

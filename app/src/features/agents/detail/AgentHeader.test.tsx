@@ -50,15 +50,18 @@ test.each(["running", "idle", "closed"] as const)(
   },
 );
 
+// A failed work folder is rewritten to `project` but keeps its base branch; a project start has none.
 test.each([
-  ["directory", { path: "/srv/app" }],
-  ["managed", {}],
-] as const)("[같은 지시로 새 작업] on a %s task keeps its kind of place", async (location, place) => {
+  ["work folder that could not be made", "project", "main", { kind: "worktree" }],
+  ["project start", "project", null, { kind: "project" }],
+  ["chosen folder", "directory", null, { kind: "directory", path: "/srv/app" }],
+  ["new folder", "managed", null, { kind: "managed" }],
+] as const)("[같은 지시로 새 작업] after a %s proposes that place", async (_, location, baseBranch, place) => {
   useAgentsUi.getState().setCreating(false);
   render(
     <RpcProvider client={new ProjectWire().client}>
       <AgentHeader
-        task={{ ...task("a"), location, projectId: null, workdir: "/srv/app", prompt: "p" }}
+        task={{ ...task("a"), location, baseBranch, projectId: null, workdir: "/srv/app", prompt: "p" }}
         place="~"
         toolName="Codex"
         now={1}
@@ -66,7 +69,7 @@ test.each([
     </RpcProvider>,
   );
   await userEvent.click(screen.getByRole("button", { name: "같은 지시로 새 작업" }));
-  expect(useAgentsUi.getState().draft).toEqual({ prompt: "p", kind: location, projectId: null, ...place });
+  expect(useAgentsUi.getState().draft).toEqual({ prompt: "p", projectId: null, ...place });
   useAgentsUi.getState().setCreating(false);
 });
 

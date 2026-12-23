@@ -24,6 +24,14 @@ test("new task → approval in terminal → idle → instruct → diff → squas
   await page.getByRole("combobox", { name: "도구", exact: true }).click();
   await page.getByRole("option", { name: "Fake", exact: true }).click();
   await page.getByLabel("지시문", { exact: true }).fill("fix it");
+  // Outside [작업 폴더] the title is the form's only text field: Enter there must not start the task.
+  await page.getByRole("radio", { name: "프로젝트", exact: true }).check();
+  await page.getByLabel("제목", { exact: true }).press("Enter");
+  await expect(page.getByRole("button", { name: "시작", exact: true })).toBeEnabled();
+  await page.waitForTimeout(1000);
+  await expect(page.getByRole("dialog", { name: "새 에이전트 작업", exact: true })).toBeVisible();
+  expect((await stack.rpc("agents.list", { includeClosedHours: 24 })).items).toEqual([]);
+  await page.getByRole("radio", { name: "작업 폴더", exact: true }).check();
   const createdAt = Date.now();
   await page.getByRole("button", { name: "시작", exact: true }).click();
   const group = page.getByRole("region", { name: "입력·지시 대기", exact: true });
