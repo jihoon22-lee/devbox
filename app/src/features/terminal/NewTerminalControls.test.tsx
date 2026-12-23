@@ -128,10 +128,19 @@ test("a disabled row holds the profiles' place while they are read", async () =>
 });
 
 test("nothing can be started while a terminal is being made", async () => {
-  mount();
+  const wire = mount();
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
   act(() => useNewTerminal.setState({ busy: true }));
-  expect(screen.getByRole("button", { name: "새 터미널" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "새 터미널 메뉴" })).toBeDisabled();
+  // Not `disabled`: the browser would take the focus away from a button that has it.
+  for (const name of ["새 터미널", "새 터미널 메뉴"]) {
+    const button = screen.getByRole("button", { name });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).not.toHaveAttribute("disabled");
+  }
+  await openMenu();
+  await reply(wire, "terminal.profiles", { items: [{ name: "Python", command: "python3" }] });
+  for (const name of ["홈에서 열기", "폴더 선택…", "Python", "기존 zellij 세션에 붙기"])
+    expect(await screen.findByRole("menuitem", { name })).toHaveAttribute("aria-disabled", "true");
 });
 
 const session = {
@@ -157,6 +166,19 @@ async function mountedPage() {
   await reply(wire, "terminal.list", { rev: "1", items: [] });
   return wire;
 }
+
+test("a creation that fails leaves the focus on the button that started it", async () => {
+  const wire = await mountedPage();
+  const button = screen.getByRole("button", { name: "새 터미널" });
+  button.focus();
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => expect(wire.requests("terminal.create")).toHaveLength(1));
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  expect(button).not.toHaveAttribute("disabled");
+  await act(async () => wire.fail("terminal.create"));
+  await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
+  expect(button).toHaveFocus();
+});
 
 test("a zellij pick closes its dialog at once and the focus ends in the new pane", async () => {
   const wire = await mountedPage();
