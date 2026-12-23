@@ -46,9 +46,11 @@ export function applyLink(link: Link, { outside = false }: { outside?: boolean }
   const behind = outside && interrupted();
   link.prepare?.();
   if (!behind) {
-    // With a target the list is not asked for, so a folded one stays folded.
-    if (link.section && link.section !== currentSection()) (link.target ? showSection : goSection)(link.section);
+    // Before the list: a project's saved panels come in with it and may fold the list.
     if (link.scope) showScope(link.scope);
+    // With a target the list is not asked for, so a folded one stays folded.
+    if (link.section && !link.target) goSection(link.section);
+    else if (link.section && link.section !== currentSection()) showSection(link.section);
   }
   if (!link.target) return !behind;
   return outside ? openFromOutside(link.target) : openTarget(link.target);

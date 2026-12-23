@@ -44,6 +44,7 @@ async function start() {
   view = render(<RouterProvider router={router} />);
   await waitFor(() => expect(router.state.location.pathname).toBe("/runs"));
   await screen.findByRole("tablist");
+  return router;
 }
 beforeEach(async () => {
   resetWorkbench();
@@ -156,9 +157,28 @@ test("back reaches the tab the window started with, also after a move that names
   resetWorkbench();
   for (const id of ["b", "a"])
     changeLayout((now) => openPane(now, run(id), { place: "tab", show: true }) as typeof now);
-  await start();
+  const router = await start();
   const other = () => layout().tabs.find((tab) => tab.id !== layout().active)!.id;
+  // The way a command still moves: nothing of the body in the call.
+  await user(() => router.navigate({ to: "/agents" }));
   await user(() => changeLayout((now) => activateTab(now, other())));
   expect(shown()).toEqual(run("b"));
   await go(-1, () => expect(shown()).toEqual(run("a")));
+});
+
+test("the section and pane that are shown add no entry: the one the window started on, and one goSection made", async () => {
+  view.unmount();
+  resetWorkbench();
+  changeLayout((now) => openPane(now, run("a"), { place: "tab", show: true }) as typeof now);
+  await start();
+  // `history.length` cannot tell: a push from the middle of the stack cuts the entries ahead off.
+  const entry = () => window.history.state.__TSR_key;
+  let before = entry();
+  await user(() => goSection("/runs"));
+  expect(entry()).toBe(before);
+  await user(() => goSection("/agents"));
+  before = entry();
+  await user(() => goSection("/agents"));
+  expect(entry()).toBe(before);
+  await go(-1, () => expect(path()).toBe("/runs"));
 });

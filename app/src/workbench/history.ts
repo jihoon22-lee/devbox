@@ -52,8 +52,13 @@ export function recordPane(): void {
 
 /** Goes to a section and leaves a folded list folded: for a caller that opens a target there. */
 export function showSection(path: string, own?: AnyRouter): void {
+  const router = own ?? bound;
+  if (!router) return;
   const pane = activeKey();
-  void (own ?? bound)?.navigate({ to: path, ...(pane && { state: { pane } }) });
+  // The same address with the same pane would be an entry Back seems to ignore.
+  const { href } = router.history.location;
+  if (pane === entryPane(router) && router.buildLocation({ to: path }).href === href) return;
+  void router.navigate({ to: path, ...(pane && { state: { pane } }) });
 }
 
 /** Shows the list of a section. The body stays. `own` serves a frame whose router `buildRouter` did not make. */

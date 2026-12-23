@@ -167,8 +167,11 @@ export function bindProjectPanels() {
     }
     switching = true;
     try {
-      // The other project's list is not the one `showList` opened.
-      useLayout.setState({ ...panel, listShown: false });
+      // A list `showList` holds open stays open and is still to be folded; its saved choice is the new project's.
+      const { listShown } = useLayout.getState();
+      useLayout.setState(
+        listShown ? { ...panel, listCollapsed: false, listCollapsedBefore: panel.listCollapsed } : panel,
+      );
     } finally {
       switching = false;
     }

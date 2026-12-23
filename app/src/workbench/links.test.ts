@@ -1,5 +1,6 @@
 import { useCurrentProject } from "../features/projects/store";
-import { useLayout } from "../shell/layout";
+import { writeWorkspace } from "../features/projects/workspace";
+import { bindProjectPanels, isListCollapsed, useLayout } from "../shell/layout";
 import { useToasts } from "../ui/Toast";
 import { watchInput } from "./input";
 import { activePane, LIMITS, targetsIn } from "./layout";
@@ -123,5 +124,17 @@ test("folding again brings back the choice that showList set aside", () => {
   useLayout.getState().showList();
   openTarget(run("r1"));
   expect(useLayout.getState()).toMatchObject({ listCollapsed: true, listAutoCollapsed: true });
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
+});
+
+// The other project's saved panels come in with the switch: the list the link asked for must still show.
+test.each([1280, 1000])("a link with only a scope shows the list over that project's saved fold (%s px)", (width) => {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+  useLayout.setState({ listCollapsed: false, listAutoCollapsed: width < 1100, listShown: false });
+  writeWorkspace("p", "panels", { listCollapsed: true });
+  const unbind = bindProjectPanels();
+  applyLink({ section: "/runs", scope: { kind: "project", id: "p" } });
+  expect(isListCollapsed(useLayout.getState())).toBe(false);
+  unbind();
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
 });

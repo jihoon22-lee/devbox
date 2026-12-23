@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire, projects } from "../features/projects/test-wire";
+import { readWorkspace, writeWorkspace } from "../features/projects/workspace";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
 import { useToasts } from "../ui/Toast";
@@ -262,4 +263,26 @@ describe("with the runs and agents sections moved", () => {
     expect(useWorkbench.getState().layout.tabs).toEqual([expect.not.objectContaining({ preview: true })]);
     expect(list()).toBeNull();
   });
+
+  test("the choice saved across restarts is the user's while the activity bar holds the list open", async () => {
+    useLayout.setState({ listCollapsed: true });
+    await agents(1000);
+    await press("실행");
+    expect(list()).toBeInTheDocument();
+    expect(saved()).toMatchObject({ listCollapsed: true });
+  });
+
+  test.each([false, true])(
+    "a project switch keeps the list to be folded again, and the new project's saved fold (%s)",
+    async (folded) => {
+      writeWorkspace("p", "panels", { listCollapsed: folded });
+      await agents(1000);
+      await press("실행");
+      act(() => useCurrentProject.setState({ id: "p" }));
+      expect(list()).toBeInTheDocument();
+      open("r1");
+      expect(list()).toBeNull();
+      expect(readWorkspace("p", "panels")).toMatchObject({ listCollapsed: folded });
+    },
+  );
 });
