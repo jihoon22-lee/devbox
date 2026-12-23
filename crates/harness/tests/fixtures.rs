@@ -35,6 +35,20 @@ const TRACES: [(&str, usize); 23] = [
 
 const PATHS: [&str; 5] = ["/home/", "/root/", "/Users/", "/tmp/", "/mnt/c/"];
 const TOKEN_PREFIXES: [&str; 3] = ["sk-", "sess-", "eyJ"];
+/// Account and host names that many machines have, and that the recordings use as plain words.
+const ORDINARY_NAMES: [&str; 11] = [
+    "root",
+    "user",
+    "dev",
+    "admin",
+    "runner",
+    "codex",
+    "ubuntu",
+    "debian",
+    "localhost",
+    "test",
+    "build",
+];
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
@@ -66,13 +80,28 @@ fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-/// A whole token, so that a short host or user name does not match inside another word.
 fn has_word(line: &str, word: &str) -> bool {
-    !word.is_empty()
-        && line.match_indices(word).any(|(at, _)| {
-            !line[..at].chars().next_back().is_some_and(is_word)
-                && !line[at + word.len()..].chars().next().is_some_and(is_word)
-        })
+    line.match_indices(word).any(|(at, _)| {
+        !line[..at].chars().next_back().is_some_and(is_word)
+            && !line[at + word.len()..].chars().next().is_some_and(is_word)
+    })
+}
+
+/// An ordinary name is not personal. A short one is a whole word, so that it does not match inside another.
+fn has_name(line: &str, name: &str) -> bool {
+    if name.is_empty()
+        || ORDINARY_NAMES
+            .iter()
+            .any(|ordinary| name.eq_ignore_ascii_case(ordinary))
+    {
+        return false;
+    }
+    let (line, name) = (line.to_lowercase(), name.to_lowercase());
+    if name.chars().count() >= 5 {
+        line.contains(&name)
+    } else {
+        has_word(&line, &name)
+    }
 }
 
 fn has_email(line: &str) -> bool {
@@ -117,8 +146,8 @@ fn personal_kinds(line: &str, host: &str, user: &str) -> Vec<&'static str> {
         ("path", PATHS.iter().any(|path| line.contains(path))),
         ("e-mail", has_email(&line)),
         ("token", has_token(&line)),
-        ("host name", has_word(&line, host)),
-        ("user name", has_word(&line, user)),
+        ("host name", has_name(&line, host)),
+        ("user name", has_name(&line, user)),
     ]
     .into_iter()
     .filter_map(|(kind, found)| found.then_some(kind))
@@ -151,8 +180,8 @@ fn fixtures_hold_no_personal_values() {
         found.join("\n")
     );
 
-    assert!(personal_kinds("\"see @ref.txt\"", host, &user).is_empty());
-    assert!(personal_kinds("\"see\\n@ref.txt, @deprecated\"", host, &user).is_empty());
+    assert!(personal_kinds("\"see @ref.txt\"", "", "").is_empty());
+    assert!(personal_kinds("\"see\\n@ref.txt, @deprecated\"", "", "").is_empty());
     assert_eq!(personal_kinds("a@example.org", "", ""), ["e-mail"]);
     assert_eq!(personal_kinds("key sk-0123456789abcdef", "", ""), ["token"]);
     assert!(personal_kinds("task-0123456789abcdef", "", "").is_empty());
@@ -160,14 +189,28 @@ fn fixtures_hold_no_personal_values() {
         personal_kinds("on\\nbox-1 by someone", "box-1", "someone"),
         ["host name", "user name"]
     );
-    assert!(personal_kinds("writableRoots", "", "root").is_empty());
+    // An ordinary name is not personal, in any case.
+    assert!(personal_kinds("the root user of localhost", "LocalHost", "Root").is_empty());
+    assert!(personal_kinds("codex in dev", "codex", "dev").is_empty());
+    // A long name is found inside a longer word and in other letters.
+    assert_eq!(
+        personal_kinds("of alexander22", "", "alexander"),
+        ["user name"]
+    );
+    assert_eq!(
+        personal_kinds("on DESKTOP-Q7", "desktop-q7", ""),
+        ["host name"]
+    );
+    // A short name is found only as a word.
+    assert_eq!(personal_kinds("by KIM.", "", "kim"), ["user name"]);
+    assert!(personal_kinds("skimmed kimono", "", "kim").is_empty());
 
     let copy =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("personal-{}", std::process::id()));
     fs::create_dir_all(&copy).expect("copy folder");
     let text = read(&codex().join("01-startup-simple-turn.jsonl"));
     fs::write(copy.join("copy.jsonl"), format!("{text}\"/home/x\"\n")).expect("copy");
-    let found = personal_values(&copy, host, &user);
+    let found = personal_values(&copy, "", "");
     fs::remove_dir_all(&copy).expect("remove copy");
     assert_eq!(found.len(), 1, "{found:?}");
 }
@@ -206,11 +249,12 @@ fn fixtures_keep_their_lines() {
                 "{at}"
             );
             assert!(fields.get("ms").is_some_and(Value::is_u64), "{at}");
-            // A string is a raw line that was not JSON.
+            // Only the malformed input probes are raw lines, written as a string.
+            let raw = name == "01-protocol-errors" && (15..=17).contains(&(number + 1));
             assert!(
                 fields
                     .get("msg")
-                    .is_some_and(|msg| msg.is_object() || msg.is_string()),
+                    .is_some_and(|msg| msg.is_object() || raw && msg.is_string()),
                 "{at}"
             );
         }
