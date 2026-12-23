@@ -15,8 +15,9 @@ while the phase is idle or failed: the app checks by itself at start, so the rel
 and every document window's own code answers it.
 
 Each native call is one PowerShell start through WSL interop, so the watch of the product's runner sees the Windows
-side only every 4 to 6 s. Its times (`oldExitedAfter`, `newAppAfter`) are those of the first poll that saw the event:
-upper bounds. The connection gap is measured apart from that, inside WSL, every 100 ms.
+side only every 4 to 6 s, or up to 80 s later when a call that never started is repeated (common.run_repeating). Its
+times (`oldExitedAfter`, `newAppAfter`) are those of the first poll that saw the event: upper bounds, and the time limits
+are judged on them, so a late answer never passes. The connection gap is measured apart from that, inside WSL, every 100 ms.
 
 This module holds the connection gap, the command order, the decisions and the run itself; update_fixture.py holds
 the fixture and the shape. Windows work goes through the session's reviewed helpers only.
@@ -196,10 +197,12 @@ def drive_update(call, target_version, clock=time, log=None):
         deadline = clock.monotonic() + bound
         while True:
             snapshot = snapshot_of(step('update_status'), 'update_status')
-            if snapshot['phase'] in wanted:
+            late = clock.monotonic() >= deadline  # before success: one answer can take far longer than a poll
+            if snapshot['phase'] in wanted and not late:
                 return snapshot
-            if snapshot['phase'] == 'failed' or clock.monotonic() >= deadline:
-                raise UpdateFailed('%s ended in phase %s (error %s)' % (what, snapshot['phase'], snapshot.get('error')), snapshot)
+            if snapshot['phase'] == 'failed' or late:
+                raise UpdateFailed('%s ended in phase %s (error %s)%s' % (what, snapshot['phase'], snapshot.get('error'),
+                                                                        ' after its %d s limit' % bound if late else ''), snapshot)
             clock.sleep(1)
 
     snapshot = snapshot_of(step('update_status'), 'update_status')
@@ -228,8 +231,8 @@ def drive_update(call, target_version, clock=time, log=None):
 
 
 def watch_update(observe, status, clock=time, bound=None, rows=None):
-    """Poll update-observe (one PowerShell start each, 4 to 6 s apart; the summary's times are those of the first poll that
-    saw the event) until the product's runner has finished and its relaunched app runs. While the old app still
+    """Poll update-observe (one PowerShell start each, usually 4 to 6 s apart; the summary's times are those of the first
+    poll that saw the event) until the product's runner has finished and its relaunched app runs. While the old app still
     runs, `status()` (the app's own update_status, or None when it cannot be asked) shows a cancelled or refused install.
     Returns the summary; the rows (bounded) are kept as evidence."""
     rows = rows if rows is not None else []
@@ -258,6 +261,10 @@ def watch_update(observe, status, clock=time, bound=None, rows=None):
         failed = [label for label in summary['outcomes'] if label.split(':')[0] in ('failed', 'unknown', 'cancelled')]
         if failed and not row.get('staged'):
             raise UpdateFailed('The update runner recorded %s' % ', '.join(failed), {**summary, 'last': row})
+        # The first poll without the old app is all that is known of its exit, however late that poll came.
+        if summary['oldExitedAfter'] is not None and summary['oldExitedAfter'] >= TIMEOUTS['exit']:
+            raise UpdateFailed('The app did not exit for the install within %d s (seen gone after %.1f s)' % (TIMEOUTS['exit'], summary['oldExitedAfter']),
+                               {**summary, 'last': row})
         # Success needs the runner's own `installed` record. The relaunched app removes the stage folder when it finds
         # that record and no other (platform/update.rs:74-79, runner_recovery.rs:157-168, 237-308), so a folder that was
         # seen and is gone while that app runs is the same record, read by the product (`acknowledged`).
@@ -266,7 +273,7 @@ def watch_update(observe, status, clock=time, bound=None, rows=None):
             summary['installed'] = 'recorded'
         elif summary['stageSeen'] and not row.get('outcomes') and row.get('newApps') and not failed:
             summary['installed'] = 'acknowledged'
-        if summary['oldExitedAfter'] is not None and row.get('newApps') and not row.get('staged') and summary['installed']:
+        if summary['oldExitedAfter'] is not None and row.get('newApps') and not row.get('staged') and summary['installed'] and clock.monotonic() < deadline:
             summary['newAppAfter'] = now
             summary['last'] = row
             return summary

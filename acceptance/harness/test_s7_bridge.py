@@ -89,7 +89,10 @@ class Repeat(Isolated):
                                    ('another line', done(1, b'', LINE.encode() + other), ARGV), ('another error', done(1, b'', other), ARGV),
                                    ('the line inside a longer one', done(1, b'', b'said ' + LINE.encode()), ARGV),
                                    ('no line', done(1, b'', b'\n'), ARGV), ('exit 2', done(2, b'', LINE.encode()), ARGV),
-                                   ('python3', lost(), ['python3', '-B', 'x.py']), ('timeout', subprocess.TimeoutExpired(ARGV, 5, stderr=LINE.encode()), ARGV)):
+                                   ('python3', lost(), ['python3', '-B', 'x.py']), ('timeout', subprocess.TimeoutExpired(ARGV, 5, stderr=LINE.encode()), ARGV),
+                                   ('another errno', done(1, b'', LINE.encode().replace(b'failed 110', b'failed 24')), ARGV),
+                                   ('a longer errno', done(1, b'', LINE.encode().replace(b'failed 110', b'failed 1100')), ARGV),
+                                   ('stdout not captured', done(1, None, LINE.encode()), ARGV)):
             with self.subTest(name):
                 run = answers(result, done())
                 with self.assertRaises(common.CommandFailed):

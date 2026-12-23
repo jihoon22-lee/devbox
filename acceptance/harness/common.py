@@ -184,7 +184,12 @@ class CommandFailed(RuntimeError):
 # WSL may find no contiguous memory for one of a call's four interop connections (order:7 allocation failure). The Windows
 # half calls CreateProcess only after all four connected, and the Linux half gives up with exit 1 when one does not arrive
 # (WSL 2.7.12: interop.cpp CreateProcessVmMode, binfmt.cpp CreateNtProcessUtilityVm). So that result with nothing on
-# stdout proves that the program never ran, and only that result is safe to repeat.
+# stdout means that the program did not run, and only that result is safe to repeat.
+# Errno 110 (timed out) is the whole point: no connection was waiting when the wait ended. Any other errno means one had
+# arrived (util.cpp), and if it was the fourth, Windows goes on to CreateProcess. One very short gap remains: the fourth
+# connection completes after the last wait ended but before the listener closes, and the program that then starts is not
+# reliably ended. All this was read in WSL 2.7.12: after a WSL update the source needs a new look (the pattern does not
+# pin the source line).
 BRIDGE_PAUSES = (2, 4, 8, 8, 8)
 BRIDGE_FAILURE = re.compile(r'<3>WSL \(\d+ - [^)]*\) ERROR: UtilAcceptVsock:\d+: accept4 failed 110')
 # The driver's result file holds this very list, so a repeat during the clean-up is in whatever writes the result next.
@@ -194,7 +199,7 @@ BRIDGE_LOG_ENV = 'S7_BRIDGE_LOG'
 
 
 def bridge_never_opened(result):
-    if result.returncode != 1 or result.stdout:
+    if result.returncode != 1 or result.stdout is None or result.stdout:  # None: not captured, so not known to be empty
         return False
     stderr = result.stderr or ''
     if isinstance(stderr, bytes):
