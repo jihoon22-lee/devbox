@@ -1,8 +1,10 @@
 //! Process-wide logging. Keep the returned guard alive until shutdown.
 use crate::{CoreError, Paths};
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::Write as _;
+use std::marker::PhantomData;
 use std::sync::{Mutex, OnceLock};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{EnvFilter, Layer};
@@ -81,24 +83,51 @@ pub fn init_logging(paths: &Paths, stderr: bool) -> Result<LogGuard, CoreError> 
     Ok(LogGuard { _worker: worker })
 }
 
+thread_local! {
+    static PLACE_ONLY: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Not `Send`: it speaks of this thread, so it cannot be held across an await.
+#[must_use = "only the place is kept while this is held"]
+pub struct PlaceOnly(PhantomData<*const ()>);
+
+/// Until it is dropped, a panic on this thread writes only its place in the source to the crash
+/// file, for code whose panic text could quote a conversation.
+pub fn place_only() -> PlaceOnly {
+    PLACE_ONLY.with(|held| held.set(held.get() + 1));
+    PlaceOnly(PhantomData)
+}
+
+impl Drop for PlaceOnly {
+    fn drop(&mut self) {
+        PLACE_ONLY.with(|held| held.set(held.get().saturating_sub(1)));
+    }
+}
+
 pub fn install_panic_hook(paths: &Paths, version: &'static str) {
     let dir = paths.log_dir.clone();
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current();
         let mut text = format!(
-            "version: {version}\nthread: {}\nlocation: {}\nmessage: {}\nrecent:\n",
+            "version: {version}\nthread: {}\nlocation: {}\n",
             thread.name().unwrap_or("unnamed"),
             info.location()
                 .map(|location| location.to_string())
                 .unwrap_or_default(),
-            info.payload()
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
-                .unwrap_or("non-string panic payload")
         );
-        // Never wait for a lock from a panic hook, including a reentrant panic.
-        append_recent(&mut text, ring());
+        if PLACE_ONLY.try_with(Cell::get).unwrap_or(0) == 0 {
+            let _ = write!(
+                text,
+                "message: {}\nrecent:\n",
+                info.payload()
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("non-string panic payload")
+            );
+            // Never wait for a lock from a panic hook, including a reentrant panic.
+            append_recent(&mut text, ring());
+        }
         let ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())

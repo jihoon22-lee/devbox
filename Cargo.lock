@@ -715,6 +715,7 @@ dependencies = [
  "chrono",
  "devbox-core",
  "devbox-git",
+ "devbox-harness",
  "devbox-projects",
  "devbox-protocol",
  "devbox-secrets",

@@ -36,6 +36,26 @@ ALTER TABLE agents_closed_reviews_4 RENAME TO agents_closed_reviews;
 CREATE INDEX agents_tasks_project ON agents_tasks(project_id);
 CREATE INDEX agents_tasks_state ON agents_tasks(state);";
 
+/// Conversations and their timeline, and what Devbox remembers about tools and folders.
+pub const MIGRATION_5: &str = "
+CREATE TABLE agents_chats (
+  id TEXT PRIMARY KEY REFERENCES agents_tasks(id), generation INTEGER NOT NULL, applied_seq INTEGER NOT NULL,
+  change INTEGER NOT NULL, body TEXT NOT NULL, adapter TEXT);
+CREATE TABLE agents_items (
+  chat TEXT NOT NULL REFERENCES agents_chats(id), position INTEGER NOT NULL, key TEXT NOT NULL,
+  change INTEGER NOT NULL, kind TEXT NOT NULL, open INTEGER NOT NULL, body TEXT NOT NULL,
+  UNIQUE (chat, position), UNIQUE (chat, key));
+CREATE UNIQUE INDEX agents_items_change ON agents_items(chat, change);
+CREATE INDEX agents_items_open ON agents_items(chat) WHERE open=1;
+CREATE TABLE agents_instructions (
+  id TEXT PRIMARY KEY, chat TEXT NOT NULL REFERENCES agents_chats(id), place INTEGER NOT NULL, state TEXT NOT NULL,
+  version INTEGER NOT NULL, hash TEXT NOT NULL, body TEXT NOT NULL);
+CREATE INDEX agents_instructions_place ON agents_instructions(chat, place);
+CREATE TABLE agents_folder_trust (
+  tool TEXT NOT NULL, path TEXT NOT NULL, inode TEXT NOT NULL, answer TEXT NOT NULL, files TEXT NOT NULL,
+  answered_ms INTEGER NOT NULL, PRIMARY KEY (tool, path)) WITHOUT ROWID;
+CREATE TABLE agents_tool_worked (tool TEXT PRIMARY KEY, version TEXT NOT NULL, at_ms INTEGER NOT NULL) WITHOUT ROWID;";
+
 pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
     let body = serde_json::to_string(task)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
@@ -112,17 +132,19 @@ pub fn list(
     stmt.query_map([include_closed_since_ms], decode)?.collect()
 }
 
+// The watchers of command-line tasks leave conversations out: they have no terminal to watch.
+
 /// Only open tasks need lifecycle exit recovery and Codex metadata polling.
 pub(crate) fn open_tasks(tx: &Transaction<'_>) -> rusqlite::Result<Vec<AgentTask>> {
     let mut stmt = tx.prepare(
-        "SELECT body FROM agents_tasks WHERE state != 'closed' ORDER BY updated_ms DESC, id",
+        "SELECT body FROM agents_tasks WHERE state != 'closed' AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY updated_ms DESC, id",
     )?;
     stmt.query_map([], decode)?.collect()
 }
 
 /// Only active turns and existing output waits are polled every pass.
 pub(crate) fn active_watch_tasks(tx: &Transaction<'_>) -> rusqlite::Result<Vec<AgentTask>> {
-    let mut stmt = tx.prepare("SELECT body FROM agents_tasks WHERE state IN ('running','waiting') ORDER BY updated_ms DESC,id")?;
+    let mut stmt = tx.prepare("SELECT body FROM agents_tasks WHERE state IN ('running','waiting') AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY updated_ms DESC,id")?;
     stmt.query_map([], decode)?.collect()
 }
 
@@ -138,7 +160,7 @@ impl IdleCursor {
     /// another round if it ended (even when the last row was removed). Decode at most one task.
     pub(crate) fn next(self, tx: &Transaction<'_>) -> rusqlite::Result<Option<(Self, AgentTask)>> {
         let mut stmt = tx.prepare_cached(
-            "SELECT body,rowid FROM agents_tasks WHERE state='idle' AND rowid>?1 AND rowid<=?2 ORDER BY rowid LIMIT 1",
+            "SELECT body,rowid FROM agents_tasks WHERE state='idle' AND rowid>?1 AND rowid<=?2 AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY rowid LIMIT 1",
         )?;
         let mut read = |after, through| {
             stmt.query_row(params![after, through], |row| {
@@ -158,7 +180,7 @@ impl IdleCursor {
             return Ok(Some(next));
         }
         let end = tx.query_row(
-            "SELECT max(rowid) FROM agents_tasks WHERE state='idle'",
+            "SELECT max(rowid) FROM agents_tasks WHERE state='idle' AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id)",
             [],
             |r| r.get::<_, Option<i64>>(0),
         )?;
@@ -284,6 +306,8 @@ mod tests {
             activity_seq: 0,
             starting_since_ms: None,
             first_instruction: None,
+            mode: crate::model::AgentMode::Cli,
+            chat: None,
             location: crate::model::TaskLocation::Worktree,
         }
     }
@@ -292,6 +316,7 @@ mod tests {
         let mut db = rusqlite::Connection::open_in_memory().expect("owned database");
         let tx = db.transaction().expect("transaction");
         tx.execute_batch(MIGRATION_1).expect("task table");
+        tx.execute_batch(MIGRATION_5).expect("chat tables");
         let add = |id| {
             let mut row = task(id);
             row.state = AgentState::Idle;
@@ -325,6 +350,7 @@ mod tests {
         let mut db = rusqlite::Connection::open_in_memory().expect("owned database");
         let tx = db.transaction().expect("transaction");
         tx.execute_batch(MIGRATION_1).expect("migration");
+        tx.execute_batch(MIGRATION_5).expect("chat tables");
         let indexes: i64 = tx.query_row("SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('agents_tasks_project','agents_tasks_state')",[],|r|r.get(0)).expect("indexes");
         assert_eq!(indexes, 2);
         let mut original = task("live");

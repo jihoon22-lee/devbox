@@ -205,6 +205,8 @@ impl AgentsService {
                         starting_since_ms: (profile.hooks == crate::profile::Hooks::Pi)
                             .then_some(now),
                         first_instruction,
+                        mode: crate::model::AgentMode::Cli,
+                        chat: None,
                         location,
                     };
                     if let Err(error) = crate::limits::serialized(&task, crate::limits::TASK_BYTES)

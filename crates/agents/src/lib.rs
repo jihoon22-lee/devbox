@@ -1,3 +1,4 @@
+pub mod chat;
 mod close;
 pub mod command_path;
 mod error;
@@ -14,6 +15,7 @@ pub mod store;
 mod title;
 pub mod tracker;
 pub use actions::AgentTestSpec;
+pub use chat::model::*;
 pub use close::CloseAgent;
 use devbox_core::Migration;
 use devbox_protocol::{Exporter, method, topic};
@@ -45,6 +47,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 4,
         sql: store::MIGRATION_4,
     },
+    Migration {
+        domain: "agents",
+        version: 5,
+        sql: store::MIGRATION_5,
+    },
 ];
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);
 method!(pub AgentsStart = "agents.start", mutation, StartAgentTask => AgentTask, AgentsError);
@@ -74,6 +81,8 @@ method!(pub AgentsGitStats = "agents.git_stats", query, devbox_protocol::system:
 method!(pub AgentsResources = "agents.resources", query, devbox_protocol::system::PingParams => AgentResources, AgentsError);
 method!(pub AgentsSetTitle = "agents.set_title", mutation, SetAgentTitle => AgentTask, AgentsError);
 method!(pub AgentsClose = "agents.close", mutation(always), CloseAgent => AgentTask, AgentsError);
+method!(pub AgentsTimeline = "agents.timeline", query, GetTimeline => ChatTimeline, AgentsError);
+topic!(pub AgentsTimelineChangedTopic = "agents.timeline_changed", TimelineChanged);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
@@ -105,8 +114,10 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsResources>();
     e.method::<AgentsSetTitle>();
     e.method::<AgentsClose>();
+    e.method::<AgentsTimeline>();
     e.topic::<AgentsChangedTopic>();
     e.topic::<AgentsAttentionTopic>();
+    e.topic::<AgentsTimelineChangedTopic>();
 }
 
 mod antigravity;

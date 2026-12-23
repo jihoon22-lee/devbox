@@ -14,6 +14,8 @@ domain_error! {
         // The folder is one Devbox keeps for itself.
         FolderPrivate { path: String } = "agents.folder_private",
         NotFound { id: String } = "agents.not_found",
+        // A conversation was asked of a command-line task.
+        NotChat {} = "agents.not_chat",
         ProjectNotFound { id: String } = "agents.project_not_found",
         ProfileNotFound { id: String } = "agents.profile_not_found",
         BadState { state: String } = "agents.bad_state",

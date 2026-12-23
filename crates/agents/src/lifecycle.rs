@@ -342,6 +342,10 @@ impl AgentsService {
             .await
             .map_err(|e| Fail::Internal(format!("agent reconcile tmux: {e}")))?;
         for task in self.all_tasks(None).await? {
+            // A conversation has no terminal; its own restart handling follows its host.
+            if task.mode == AgentMode::Chat {
+                continue;
+            }
             if known.is_some_and(|known| known.0.get(&task.id) != Some(&task)) {
                 continue;
             }

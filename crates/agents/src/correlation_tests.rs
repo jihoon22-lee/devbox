@@ -120,6 +120,8 @@ impl Fixture {
             activity_seq: 0,
             starting_since_ms: None,
             first_instruction: None,
+            mode: crate::model::AgentMode::Cli,
+            chat: None,
             location: TaskLocation::Project,
         };
         self.svc

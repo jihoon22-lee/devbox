@@ -62,6 +62,8 @@ pub struct AgentsService {
     pub(crate) started_ms: i64,
     /// The token totals read again after a turn's end (see `refresh_tokens`).
     pub(crate) token_refreshes: crate::metrics::TokenRefreshes,
+    /// Text of conversations that is not stored yet.
+    pub(crate) live: crate::chat::live::LiveTexts,
     /// Tasks whose first instruction was queued when this daemon started, until the watcher's
     /// first sight of their pane (see `first_instruction`).
     pub(crate) unobserved: std::sync::Mutex<std::collections::HashSet<String>>,
@@ -125,6 +127,7 @@ impl AgentsService {
             launches: Arc::default(),
             started_ms: now_ms(),
             token_refreshes: Default::default(),
+            live: Default::default(),
             unobserved: Default::default(),
             created: Default::default(),
         }

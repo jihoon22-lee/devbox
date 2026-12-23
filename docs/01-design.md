@@ -343,6 +343,7 @@ set -sq extended-keys-format csi-u
 - 이벤트는 커밋 뒤에 발행하고, 그 커밋의 `rev`를 담는다.
 - enum 컬럼은 공통 `ToSql/FromSql` 파생 매크로로 처리한다(문자열 수작업 parse 금지).
 - 테이블 이름은 `<domain>_<name>`이다. 다른 도메인의 테이블은 그 도메인 서비스를 통해서만 접근한다.
+- `agents`의 표: 작업(`agents_tasks`), 실행(`agents_runtime`), 닫힌 검토(`agents_closed_reviews`), 대화(`agents_chats`)와 그 항목(`agents_items`)·지시(`agents_instructions`), 폴더의 도구 설정을 쓸지 답한 것(`agents_folder_trust`), 이 PC에서 턴이 끝까지 간 도구의 버전(`agents_tool_worked`).
 
 ### 4.5 로그와 진단
 

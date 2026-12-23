@@ -3,6 +3,7 @@ use crate::state::{AgentState, CloseHow};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub use crate::chat::model::ChatSummary;
 pub use crate::error::*;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -103,6 +104,17 @@ pub enum TaskLocation {
     Worktree,
 }
 
+/// How a task's tool is run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentMode {
+    /// A command-line tool in a terminal.
+    #[default]
+    Cli,
+    /// A conversation the daemon holds with the tool.
+    Chat,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTask {
@@ -157,6 +169,12 @@ pub struct AgentTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub first_instruction: Option<FirstInstruction>,
+    #[serde(default)]
+    pub mode: AgentMode,
+    /// What the conversation of a `chat` task is doing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub chat: Option<ChatSummary>,
     /// Where the task works.
     // No default: a record the upgrade missed is a read error, not a guess. Kept last, so a
     // record written again keeps the key where the upgrade put it.
