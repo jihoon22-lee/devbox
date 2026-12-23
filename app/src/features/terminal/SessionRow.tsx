@@ -40,6 +40,7 @@ export function SessionRow({
   onMoveToSplit,
   onEnd,
 }: SessionRowProps) {
+  const program = [projectName, session.command].filter(Boolean).join(" · ");
   const cannotMove = !session.alive || !focusedSession || focusedSession === session.id;
   // Agent terminals follow their task, and a start configuration's shells keep its project.
   const linkItems: MenuItem[] =
@@ -82,7 +83,13 @@ export function SessionRow({
           <span className={s.text}>
             <span>{session.title}</span>
             <span className={s.command} title={folder.full}>
-              {[projectName, session.command, folder.short].filter(Boolean).join(" · ")}
+              <span className={s.program}>{folder.short ? `${program} · ` : program}</span>
+              {folder.short && (
+                // Cut at its start, where paths are alike; `bdi` keeps `~/`, `/` and dots in place.
+                <span className={s.folder}>
+                  <bdi dir="ltr">{folder.short}</bdi>
+                </span>
+              )}
             </span>
           </span>
         </button>

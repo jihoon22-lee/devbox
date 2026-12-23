@@ -18,6 +18,7 @@ import { showEverything } from "./scope";
 import { openTab, projectKey, sessionsIn, setRatio, splitActive, useTerminalLayout } from "./store";
 import { TerminalCommands } from "./TerminalCommands";
 import { TerminalPage } from "./TerminalPage";
+import s from "./TerminalPage.module.css";
 import type { Session } from "./useSessions";
 
 vi.mock("./TerminalView", () => ({
@@ -73,6 +74,9 @@ function mount() {
   );
   return wire;
 }
+/** The second line of a row, which is split into the program and the folder. */
+const wholeLine = (text: string) => (_: string, element: Element | null) =>
+  !!element?.hasAttribute("title") && element.textContent === text;
 let cache: QueryClient;
 function CacheProbe() {
   cache = useQueryClient();
@@ -238,12 +242,27 @@ test("a row names its project only under everything and shortens the home folder
   await act(async () => wire.reply("system.info", { homeDir: "/home/u" }));
   await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
   await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
-  const line = await screen.findByText("미연결 · bash · ~/work");
+  const line = await screen.findByText(wholeLine("미연결 · bash · ~/work"));
   expect(line).toHaveAttribute("title", "/home/u/work");
-  expect(screen.getByText(`${projects[0]!.name} · bash · ~`)).toHaveAttribute("title", "/home/u");
-  expect(screen.getByText("프로젝트 확인 불가 · bash · /home/user2/x")).toBeVisible();
+  expect(screen.getByText(wholeLine(`${projects[0]!.name} · bash · ~`))).toHaveAttribute("title", "/home/u");
+  expect(screen.getByText(wholeLine("프로젝트 확인 불가 · bash · /home/user2/x"))).toBeVisible();
   await act(async () => useCurrentProject.getState().showUnlinked());
-  expect(screen.getByText("bash · ~/work")).toBeVisible();
+  expect(screen.getByText(wholeLine("bash · ~/work"))).toBeVisible();
+});
+
+test("a long folder is its own part of the row's line, and the button still says all of it", async () => {
+  const folder = "/home/u/projects/devbox-wt/feat-a";
+  const wire = mount();
+  await replyList(wire, [{ ...session("free"), currentPath: folder }]);
+  const line = await screen.findByText(wholeLine(`미연결 · bash · ${folder}`));
+  const path = line.querySelector("bdi");
+  expect(path).toHaveTextContent(folder);
+  expect(path).toHaveAttribute("dir", "ltr");
+  expect(s.folder).toBeTruthy();
+  expect(path?.parentElement).toHaveClass(s.folder!);
+  // jsdom drops the space at the end of the first part; a browser keeps it.
+  const name = /free.*미연결 · bash · ?\/home\/u\/projects\/devbox-wt\/feat-a/;
+  expect(screen.getByRole("button", { name })).toBeVisible();
 });
 
 test("a project list that cannot be read is said so instead of a name", async () => {
@@ -251,7 +270,7 @@ test("a project list that cannot be read is said so instead of a name", async ()
   await replyList(wire, [session("mine", "a")]);
   await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
   await act(async () => wire.fail("projects.list"));
-  expect(await screen.findByText("프로젝트 확인 불가 · bash · /fixture")).toBeVisible();
+  expect(await screen.findByText(wholeLine("프로젝트 확인 불가 · bash · /fixture"))).toBeVisible();
 });
 
 test("finding by folder and choosing goes to the pane that already shows the shell", async () => {
