@@ -40,10 +40,12 @@ pub async fn preview(
                 })
                 .await
                 .map_err(|_| ProjectsError::TrustContextInvalid)?;
-            if p.worktrees
-                .iter()
-                .any(|path| !candidates.worktrees.contains(path))
-            {
+            // A folder that became used passes: the app reads the list again after this and says
+            // who is inside, and `agents.cleanup` refuses it.
+            if p.worktrees.iter().any(|path| {
+                !candidates.worktrees.contains(path)
+                    && !candidates.in_use.iter().any(|used| &used.path == path)
+            }) {
                 return Err(ProjectsError::TrustContextInvalid.into());
             }
             (!p.worktrees.is_empty(), p.worktrees.clone())

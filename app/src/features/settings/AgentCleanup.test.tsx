@@ -132,6 +132,32 @@ test("a used folder is listed apart with who uses it, and cannot be selected", a
   expect(screen.getByRole("button", { name: "선택 항목 정리" })).toBeDisabled();
 });
 
+test("a used folder can be selected once a refresh finds it free", async () => {
+  const wire = await showList({ worktrees: [], branches: [], inUse: [USED] });
+  await screen.findByRole("region", { name: "사용 중인 폴더" });
+  await userEvent.click(screen.getByRole("button", { name: "정리 목록 새로고침" }));
+  await waitFor(() => expect(wire.requests("agents.cleanup_candidates")).toHaveLength(2));
+  await act(async () => wire.reply("agents.cleanup_candidates", { worktrees: [USED.path], branches: [] }));
+  await userEvent.click(await screen.findByRole("checkbox", { name: USED.path }));
+  expect(screen.queryByRole("region", { name: "사용 중인 폴더" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "선택 항목 정리" })).toBeEnabled();
+});
+
+test("returning to the list reads it again, since a shell that left sends no event", async () => {
+  const wire = new ProjectWire({ trustNotRequired: true });
+  useCurrentProject.getState().set("owned");
+  const view = (shown: boolean) => (
+    <RpcProvider client={wire.client}>{shown && <AgentCleanup projectId="owned" />}</RpcProvider>
+  );
+  const { rerender } = render(view(true));
+  await waitFor(() => expect(wire.requests("agents.cleanup_candidates")).toHaveLength(1));
+  await act(async () => wire.reply("agents.cleanup_candidates", { worktrees: [], branches: [], inUse: [USED] }));
+  await screen.findByRole("region", { name: "사용 중인 폴더" });
+  rerender(view(false));
+  rerender(view(true));
+  await waitFor(() => expect(wire.requests("agents.cleanup_candidates")).toHaveLength(2));
+});
+
 test("a cleanup refused for a used folder names who uses it and says to clean up again", async () => {
   const alert = await refuse({ code: "agents.folder_in_use", detail: { users: USED.users, total: 2 } });
   expect(alert).toHaveTextContent('터미널 "zsh"을(를) 끝내거나 다른 폴더로 옮긴 뒤 다시 정리하세요.');
@@ -185,10 +211,13 @@ test.each(["custom", "collision"])(
     if (mode === "custom") qc.setQueryData([CANDIDATES, { projectId: "owned" }], BRANCH_ONLY);
     show = true;
     rerender();
+    // The list is read on mount even with a kept answer; a press waits for that read.
+    await waitFor(() => expect(wire.requests(CANDIDATES)).toHaveLength(1));
+    await act(async () => wire.reply(CANDIDATES, BRANCH_ONLY));
     await userEvent.click(await screen.findByRole("checkbox", { name: BRANCH }));
     const scan = vi.spyOn(qc.getQueryCache(), "getAll");
     await userEvent.click(screen.getByRole("button", { name: "선택 항목 정리" }));
-    expect(wire.requests(CANDIDATES)).toHaveLength(mode === "custom" ? 1 : 0);
+    expect(wire.requests(CANDIDATES)).toHaveLength(mode === "custom" ? 2 : 1);
     if (mode === "custom") {
       await act(async () => wire.reply(CANDIDATES, BRANCH_ONLY));
       expect(await screen.findByRole("dialog")).toHaveTextContent(BRANCH);

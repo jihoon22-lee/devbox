@@ -19,7 +19,8 @@ const RECHECK = "정리 후보를 다시 확인해 주세요.";
 export function AgentCleanup({ projectId }: { projectId: string }) {
   const { client, qc } = useRpcSession();
   const key = ["agents.cleanup_candidates", { projectId }] as const;
-  const candidates = useRpcQuery(...key);
+  // A shell that leaves a folder sends no event, so a kept answer would still call it used.
+  const candidates = useRpcQuery(...key, { staleTime: 0 });
   useTopicInvalidation("agents.changed", [key]);
   const cleanup = useRpcMutation("agents.cleanup");
   const trust = useProjectTrust(projectId);
@@ -190,6 +191,10 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
     <section aria-label="정리 후보">
       <h3>현재 프로젝트의 정리 후보</h3>
       <p>닫힌 작업의 폴더와 브랜치 중 삭제할 항목을 선택하세요.</p>
+      {/* A second read would cancel the one a press is waiting for. */}
+      <Button disabled={cleanup.isPending || preparing} onClick={() => void candidates.refetch()}>
+        정리 목록 새로고침
+      </Button>
       <QueryResult pending={candidates.isPending} error={candidates.error} retry={() => void candidates.refetch()}>
         {candidates.data && (
           <CleanupLists

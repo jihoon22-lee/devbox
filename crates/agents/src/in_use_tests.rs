@@ -110,7 +110,9 @@ async fn a_user_that_appears_during_teardown_keeps_the_folder() {
         })
         .to_string();
         let enter = async {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             while !started.exists() {
+                assert!(std::time::Instant::now() < deadline, "teardown never ran");
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
             f.svc
