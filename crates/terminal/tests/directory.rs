@@ -173,6 +173,69 @@ async fn an_ended_or_unknown_session_has_no_directory() {
 }
 
 #[tokio::test]
+async fn a_live_session_without_a_folder_is_not_a_missing_one() {
+    let h = Harness::new();
+    let cwd = folder(&h, "work");
+    let _server = shell(&h, &cwd).await;
+    bounded(
+        h.terminal
+            .tmux()
+            .run(&["set", "-g", "remain-on-exit", "on"]),
+    )
+    .await
+    .expect("keep ended panes");
+    let session = bounded(h.terminal.create_internal(
+        SessionKind::Agent,
+        None,
+        cwd,
+        "ended".into(),
+        "true".into(),
+        &[],
+    ))
+    .await
+    .expect("short-lived terminal");
+    let refused = bounded(async {
+        loop {
+            match directory(&h, &session.id).await {
+                Ok(_) => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
+                Err(error) => return error,
+            }
+        }
+    })
+    .await;
+    assert!(
+        matches!(&refused, Fail::Domain(TerminalError::CwdInvalid { path }) if path.is_empty()),
+        "{refused:?}"
+    );
+    assert_eq!(listed(&h, &session.id).await.current_path, None);
+}
+
+#[tokio::test]
+async fn a_folder_with_a_line_break_is_never_listed_cut_short() {
+    let h = Harness::new();
+    let start = folder(&h, "start");
+    let broken = folder(&h, "start/two\nlines");
+    let session = shell(&h, &start).await;
+    run(&h, &session.id, "cd -- \"$(printf 'two\\nlines')\"").await;
+    let row = bounded(async {
+        loop {
+            let row = listed(&h, &session.id).await;
+            if row.current_path.as_deref() != start.to_str() {
+                return row;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(row.current_path, None, "{broken:?}");
+    let result = directory(&h, &session.id).await;
+    assert!(
+        matches!(result, Err(Fail::Domain(TerminalError::CwdInvalid { .. }))),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
 async fn an_agent_terminal_reports_its_folder() {
     let h = Harness::new();
     let cwd = folder(&h, "agent work");

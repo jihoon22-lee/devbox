@@ -72,9 +72,12 @@ impl Tmux {
         &self.conf
     }
     fn cmd(&self) -> Command {
+        self.cmd_with("-L")
+    }
+    fn cmd_with(&self, socket_flag: &str) -> Command {
         let mut command = Command::new("tmux");
         command
-            .args(["-L", &self.socket, "-f"])
+            .args([socket_flag, &self.socket, "-f"])
             .arg(&self.conf)
             .env_remove("TMUX")
             .env_remove("TMUX_TMPDIR")
@@ -82,27 +85,27 @@ impl Tmux {
         command
     }
     pub(crate) async fn output(&self, args: &[&str]) -> Result<Vec<u8>, TmuxError> {
-        let out = tokio::time::timeout(Duration::from_secs(10), self.cmd().args(args).output())
+        Self::finish(self.cmd(), args).await
+    }
+    async fn finish(mut command: Command, args: &[&str]) -> Result<Vec<u8>, TmuxError> {
+        let out = tokio::time::timeout(Duration::from_secs(10), command.args(args).output())
             .await
             .map_err(|_| TmuxError::Timeout)??;
         if !out.status.success() {
             return Err(TmuxError::Failed {
-                operation: args
-                    .iter()
-                    .find(|arg| **arg != "-u")
-                    .unwrap_or(&"command")
-                    .to_string(),
+                operation: args.first().unwrap_or(&"command").to_string(),
                 stderr: String::from_utf8_lossy(&out.stderr).trim().into(),
             });
         }
         Ok(out.stdout)
     }
     /// As [`Self::run`], for output that carries names and paths. Without a UTF-8 locale tmux
-    /// prints `_` for Korean text and for the tabs between fields unless told `-u`.
+    /// prints `_` for Korean text and for the tabs between fields unless told `-u`. The flag
+    /// shares an argument with `-L`, so the command keeps its place in the argument list.
     async fn run_utf8(&self, args: &[&str]) -> Result<String, TmuxError> {
-        let mut full = vec!["-u"];
-        full.extend_from_slice(args);
-        self.run(&full).await
+        Self::finish(self.cmd_with("-uL"), args)
+            .await
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     }
     pub async fn run(&self, args: &[&str]) -> Result<String, TmuxError> {
         self.output(args)
@@ -278,7 +281,31 @@ impl Tmux {
             args.push(Self::escape_arg(command));
         }
         self.create_command(&args.iter().map(String::as_str).collect::<Vec<_>>())
-            .await
+            .await?;
+        self.wait_started(name).await;
+        Ok(())
+    }
+    /// Under a systemd user bus a new pane stays tmux's own fork until it has moved into a scope,
+    /// and reports the server's folder meanwhile. Waits that out but never fails a creation: an
+    /// ended program or a failed query ends the wait, and a program really called `tmux` only
+    /// uses up the limit.
+    async fn wait_started(&self, name: &str) {
+        let Ok(target) = Self::target(name) else {
+            return;
+        };
+        let format = "#{session_name}\t#{pane_current_command}";
+        let query = ["display-message", "-p", "-t", &target, format];
+        let starting = format!("{name}\ttmux\n");
+        let _ = tokio::time::timeout(Duration::from_millis(500), async {
+            while self
+                .run_utf8(&query)
+                .await
+                .is_ok_and(|seen| seen == starting)
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
     }
     async fn create_command(&self, args: &[&str]) -> Result<(), TmuxError> {
         let mut child = self
@@ -348,9 +375,18 @@ impl Tmux {
         let _ = self.run(&["kill-server"]).await;
     }
     pub async fn list(&self) -> Result<Vec<TmuxSession>, TmuxError> {
-        let output = match self.run_utf8(&["list-sessions", "-F", "#{session_name}\t#{session_attached}\t#{pane_current_command}\t#{pane_current_path}"]).await { Ok(out) => out, Err(error) if error.missing() => return Ok(vec![]), Err(error) => return Err(error) };
+        // A folder name may hold line breaks, even ones that look like a row of their own. tmux
+        // swaps each for a control character, which keeps one row per line and which a listed
+        // folder may not contain.
+        let format = "#{session_name}\t#{session_attached}\t#{pane_current_command}\t#{s/\n/\u{1}/:pane_current_path}";
+        let output = match self.run_utf8(&["list-sessions", "-F", format]).await {
+            Ok(output) => output,
+            Err(error) if error.missing() => return Ok(vec![]),
+            Err(error) => return Err(error),
+        };
         Ok(output
-            .lines()
+            // Not `lines`, which would also drop a carriage return that ends a folder name.
+            .split_terminator('\n')
             .filter_map(|line| {
                 let mut fields = line.splitn(4, '\t');
                 Some(TmuxSession {
@@ -363,7 +399,8 @@ impl Tmux {
             .collect())
     }
     /// The working directory of the foreground program in session `name`, or `None` without
-    /// that session. `display-message` succeeds for a missing one and prints empty fields.
+    /// that session. `display-message` succeeds for a missing one and prints empty fields. The path
+    /// of a live session can be empty too, such as that of a pane kept after its program ended.
     pub(crate) async fn current_path(&self, name: &str) -> Result<Option<String>, TmuxError> {
         let target = Self::target(name)?;
         let format = "#{session_name}\t#{pane_current_path}";

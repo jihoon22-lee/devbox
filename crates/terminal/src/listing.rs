@@ -58,7 +58,8 @@ impl TerminalService {
             };
             let observed = Live {
                 command: session.command,
-                path: (!path.is_empty()).then_some(path),
+                // A folder `create` would refuse, such as one with a line break, is left out.
+                path: (!path.is_empty() && !path.contains(char::is_control)).then_some(path),
             };
             live.insert(session.name, observed);
         }

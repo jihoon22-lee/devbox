@@ -172,3 +172,99 @@ async fn current_path_strips_only_the_newline_tmux_adds() {
     let missing = owned.tmux.current_path("missing").await.expect("query");
     assert_eq!(missing, None);
 }
+
+/// Means something only with a systemd user bus (`XDG_RUNTIME_DIR` set): tmux then moves each
+/// new pane into a scope of its own first, and until that is done reports its own folder.
+#[tokio::test]
+async fn a_new_session_reports_its_folder_as_soon_as_it_is_answered() {
+    let owned = Owned::new();
+    owned
+        .tmux
+        .start_direct()
+        .await
+        .expect("start owned fixture server");
+    let folder = owned
+        .home
+        .path()
+        .canonicalize()
+        .expect("canonical fixture directory");
+    for index in 0..10 {
+        let name = format!("fresh{index}");
+        owned
+            .tmux
+            .new_session(&name, &folder, Some("sleep 30"), &[])
+            .await
+            .expect("owned fixture session");
+        let listed = owned.tmux.list().await.expect("list");
+        let row = listed.iter().find(|row| row.name == name).expect("new row");
+        assert_eq!(Path::new(&row.path), folder, "{row:?}");
+        assert_ne!(row.command, "tmux", "{row:?}");
+        let path = owned.tmux.current_path(&name).await.expect("query");
+        assert_eq!(path.as_deref(), folder.to_str());
+    }
+}
+
+#[tokio::test]
+async fn a_program_called_tmux_does_not_fail_a_creation() {
+    let owned = Owned::new();
+    owned
+        .tmux
+        .start_direct()
+        .await
+        .expect("start owned fixture server");
+    let command = format!("exec tmux -L {} wait-for never", owned.tmux.socket());
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        owned
+            .tmux
+            .new_session("nested", owned.home.path(), Some(&command), &[]),
+    )
+    .await
+    .expect("bounded wait")
+    .expect("a creation running tmux");
+    let listed = owned.tmux.list().await.expect("list");
+    assert_eq!(listed[0].command, "tmux", "{listed:?}");
+}
+
+#[tokio::test]
+async fn line_breaks_in_folder_names_change_no_row() {
+    let owned = Owned::new();
+    owned
+        .tmux
+        .start_direct()
+        .await
+        .expect("start owned fixture server");
+    let home = owned
+        .home
+        .path()
+        .canonicalize()
+        .expect("canonical fixture directory");
+    // The second line looks like a row of its own.
+    let folders = [home.join("a\nforged\t0\tsh\t\n\nb\n"), home.join("plain")];
+    for (name, folder) in ["broken", "plain"].iter().zip(&folders) {
+        std::fs::create_dir(folder).expect("fixture folder");
+        owned
+            .tmux
+            .new_session(name, folder, Some("sleep 30"), &[])
+            .await
+            .expect("owned fixture session");
+    }
+    let marked = folders[0]
+        .to_str()
+        .expect("fixture path")
+        .replace('\n', "\u{1}");
+    let mut listed = owned.tmux.list().await.expect("list");
+    listed.sort_by(|a, b| a.name.cmp(&b.name));
+    let seen: Vec<_> = listed
+        .iter()
+        .map(|row| (row.name.as_str(), Path::new(&row.path)))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            // Not a folder name anyone can use, and not a shorter one that somebody could.
+            ("broken", Path::new(&marked)),
+            ("plain", folders[1].as_path())
+        ]
+    );
+}
