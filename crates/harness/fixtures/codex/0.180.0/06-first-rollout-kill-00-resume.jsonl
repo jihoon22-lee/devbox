@@ -1,0 +1,6 @@
+{"dir": "out", "ms": 0, "msg": {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "devbox-probe", "title": "Probe", "version": "0.0.1"}, "capabilities": {"experimentalApi": true, "requestAttestation": false}}}}
+{"dir": "in", "ms": 99, "msg": {"id": 1, "result": {"userAgent": "devbox-probe/0.180.0 (fixture) unknown (devbox-probe; 0.0.1)", "codexHome": "/fixture/1/codex_home", "platformFamily": "unix", "platformOs": "linux"}}}
+{"dir": "in", "ms": 99, "msg": {"method": "remoteControl/status/changed", "params": {"status": "disabled", "serverName": "fixture-host", "installationId": "00000000-0000-4000-8000-000000000000", "environmentId": null}, "emittedAtMs": 1798030963785}}
+{"dir": "out", "ms": 101, "msg": {"method": "initialized"}}
+{"dir": "out", "ms": 101, "msg": {"id": 2, "method": "thread/resume", "params": {"threadId": "01a2a2ff-331e-7cd0-b17e-d515ae3c6175"}}}
+{"dir": "in", "ms": 125, "msg": {"error": {"code": -32600, "message": "no rollout found for thread id 01a2a2ff-331e-7cd0-b17e-d515ae3c6175"}, "id": 2}}
