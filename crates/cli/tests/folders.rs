@@ -2,6 +2,7 @@
 mod support;
 use devbox_cli::client::{Client, ClientError};
 use devbox_protocol::message::ClientKind;
+use devbox_test_support::{Markers, OUTSIDE_SECRET, hostile_repo, old_git};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use support::{TestDaemon, bounded};
@@ -10,7 +11,14 @@ use support::{TestDaemon, bounded};
 const SHELL: &str = "env HISTFILE=/dev/null bash --norc --noprofile";
 
 fn fixture() -> TestDaemon {
+    fixture_with(|_| Vec::new())
+}
+
+/// `env` is added to the daemon's environment; it is given the daemon's home.
+fn fixture_with(env: impl FnOnce(&Path) -> Vec<(String, String)>) -> TestDaemon {
     let mut d = TestDaemon::fixture();
+    let added = env(d.home.path());
+    d.extra_env.extend(added);
     d.paths.ensure_dirs().expect("owned fixture");
     std::fs::write(
         d.paths.instance_config_dir.join("tmux.conf"),
@@ -94,6 +102,19 @@ async fn open(c: &Client, target: Value) -> Value {
 
 fn tree_of(view: &Value) -> Value {
     json!({"view":view["id"],"dir":"","showHidden":false,"cursor":null})
+}
+
+fn find_of(view: &Value, query: &str) -> Value {
+    json!({"view":view["id"],"query":query,"limit":200})
+}
+
+async fn found(c: &Client, view: &Value, query: &str) -> Vec<String> {
+    call(c, "folders.find", find_of(view, query)).await["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|hit| hit["path"].as_str().expect("path").into())
+        .collect()
 }
 
 async fn names(c: &Client, view: &Value) -> Vec<String> {
@@ -326,6 +347,7 @@ async fn the_daemon_keeps_its_own_folders_out_of_a_view() {
     let above = data.parent().expect("parent");
     let session = shell_in(&c, above).await;
     let view = open(&c, json!({"session":session})).await;
+    assert_eq!(view["path"], json!(above));
     let own = data
         .file_name()
         .and_then(|n| n.to_str())
@@ -349,6 +371,9 @@ async fn only_the_app_may_open_a_folder() {
             ("folders.open", json!({"task":task})),
             ("folders.tree", tree_of(&view)),
             ("folders.read", json!({"view":view["id"],"path":"a"})),
+            ("folders.find", find_of(&view, "")),
+            ("folders.changes", json!({"view":view["id"]})),
+            ("folders.patch", json!({"view":view["id"],"path":"a"})),
         ] {
             assert_eq!(
                 refused(&other, method, params).await,
@@ -357,4 +382,140 @@ async fn only_the_app_may_open_a_folder() {
             );
         }
     }
+}
+
+/// The answer or the refusal's code, as the app would get it.
+async fn answer(c: &Client, method: &str, params: Value) -> String {
+    match bounded(c.raw_call(method, params, None)).await {
+        Ok(body) => body,
+        Err(ClientError::Rpc { code, .. }) => code,
+        Err(error) => panic!("{method}: {error:?}"),
+    }
+}
+
+/// Every file below `dir` with its content and time.
+fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
+    let mut files = Vec::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).expect("owned folder") {
+            let entry = entry.expect("owned entry");
+            let meta = entry.metadata().expect("owned entry");
+            if meta.is_dir() {
+                folders.push(entry.path());
+                continue;
+            }
+            let content = std::fs::read(entry.path()).unwrap_or_default();
+            files.push((entry.path(), content, meta.modified().expect("time")));
+        }
+    }
+    files.sort();
+    files
+}
+
+/// The repository that carries every command, below the daemon's home so that the daemon's Git
+/// reads the planted global settings too.
+fn planted(d: &TestDaemon) -> (Markers, PathBuf) {
+    let root = folder(d, "hostile");
+    let markers = Markers::new(&root);
+    let repo = hostile_repo(&root, d.home.path(), &markers);
+    (markers, repo)
+}
+
+#[tokio::test]
+async fn opening_changes_runs_nothing_from_the_repository() {
+    let d = fixture_with(|home| {
+        // What the daemon might have inherited, each naming a command.
+        let script = home.join("inherited");
+        devbox_test_support::write_executable(
+            &script,
+            &format!(
+                "#!/bin/sh\n: > '{}'\n",
+                home.join("inherited-ran").display()
+            ),
+        );
+        let script = script.to_str().expect("path").to_owned();
+        [
+            ("GIT_CONFIG_COUNT", "1".to_owned()),
+            ("GIT_CONFIG_KEY_0", "core.fsmonitor".to_owned()),
+            ("GIT_CONFIG_VALUE_0", script.clone()),
+            (
+                "GIT_CONFIG_PARAMETERS",
+                format!("'diff.external'='{script}'"),
+            ),
+            ("GIT_EXTERNAL_DIFF", script),
+        ]
+        .map(|(key, value)| (key.to_owned(), value))
+        .into()
+    });
+    let c = d.client().await;
+    let (markers, repo) = planted(&d);
+    let before = snapshot(&repo.join(".git"));
+    let session = shell_in(&c, &repo).await;
+    let view = open(&c, json!({"session":session})).await;
+
+    let listed = call(&c, "folders.changes", json!({"view":view["id"]})).await;
+    let mut answers = listed.to_string();
+    let items = listed["items"].as_array().expect("items");
+    for name in ["a.txt", "gone.txt", "plain.txt", "new-link", "new.txt"] {
+        assert!(items.iter().any(|item| item["path"] == name), "{listed}");
+    }
+    for item in items {
+        let params = json!({"view":view["id"],"path":item["path"]});
+        let patch = answer(&c, "folders.patch", params.clone()).await;
+        assert!(patch.starts_with('{'), "{item}: {patch}");
+        answers += &patch;
+        answers += &answer(&c, "folders.read", params).await;
+    }
+    for query in ["", "secret"] {
+        answers += &answer(&c, "folders.find", find_of(&view, query)).await;
+    }
+
+    assert_eq!(markers.fired(), Vec::<String>::new());
+    assert!(!d.home.path().join("inherited-ran").exists());
+    assert_eq!(snapshot(&repo.join(".git")), before);
+    assert!(!answers.contains(OUTSIDE_SECRET), "{answers}");
+}
+
+#[tokio::test]
+async fn an_old_git_finds_files_by_walking() {
+    let d = fixture_with(|home| {
+        let mut path = old_git(home).into_os_string();
+        path.push(":");
+        path.push(std::env::var_os("PATH").expect("PATH"));
+        vec![("PATH".to_owned(), path.into_string().expect("PATH"))]
+    });
+    let c = d.client().await;
+    let (markers, repo) = planted(&d);
+    let session = shell_in(&c, &repo).await;
+    let view = open(&c, json!({"session":session})).await;
+
+    assert_eq!(
+        refused(&c, "folders.changes", json!({"view":view["id"]})).await,
+        "folders.git_unsupported"
+    );
+    // Only a walk answers an ignored name.
+    assert_eq!(found(&c, &view, "ignored").await[0], "ignored");
+    assert_eq!(found(&c, &view, "new.txt").await, ["new.txt"]);
+    assert_eq!(markers.fired(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_task_of_a_registered_project_is_searched_in_its_own_folder() {
+    let d = fixture();
+    let c = d.client().await;
+    let repo = d.git_repo("projects/app");
+    let project = d.add_project(&c, &repo).await;
+    let task = d.create_agent(&c, &project, "idle", true).await;
+    d.wait_for(&c, &task, "running", std::time::Duration::from_secs(10))
+        .await;
+    let workdir = call(&c, "agents.get", json!({"id":task})).await["workdir"]
+        .as_str()
+        .map(PathBuf::from)
+        .expect("workdir");
+    std::fs::write(workdir.join("made-here.txt"), "").expect("owned file");
+    std::fs::write(Path::new(&repo).join("made-there.txt"), "").expect("owned file");
+
+    let view = open(&c, json!({"task":task})).await;
+    assert_eq!(found(&c, &view, "made").await, ["made-here.txt"]);
 }

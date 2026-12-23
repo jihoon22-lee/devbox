@@ -27,7 +27,8 @@ pub(crate) fn file(root: &Root, private: &Private, path: &str) -> Result<FolderF
             .take(CODE_LIMIT + 1)
             .read_to_end(&mut read)
             .map_err(|error| match error.kind() {
-                ErrorKind::WouldBlock | ErrorKind::PermissionDenied | ErrorKind::InvalidInput => {
+                ErrorKind::PermissionDenied => FoldersError::NoPermission.into(),
+                ErrorKind::WouldBlock | ErrorKind::InvalidInput => {
                     FoldersError::EntryNotFound.into()
                 }
                 _ => Fail::Internal(format!("read a viewed file: {error}")),

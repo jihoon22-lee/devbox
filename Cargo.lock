@@ -934,7 +934,9 @@ name = "devbox-folders"
 version = "1.0.5"
 dependencies = [
  "devbox-documents",
+ "devbox-git",
  "devbox-protocol",
+ "devbox-search",
  "rustix",
  "serde",
  "sha2",

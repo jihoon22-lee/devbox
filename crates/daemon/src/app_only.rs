@@ -6,7 +6,10 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "agents.close",
     "agents.set_title",
     "agents.start",
+    "folders.changes",
+    "folders.find",
     "folders.open",
+    "folders.patch",
     "folders.read",
     "folders.tree",
 ];

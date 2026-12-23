@@ -2,8 +2,9 @@
 use crate::root::{Private, Root, check, is_git};
 use crate::{FolderCursor, FolderEntry, FolderTree, FolderTreeQuery, FoldersError, Result};
 use devbox_documents::EntryKind;
-use devbox_protocol::Internal;
+use devbox_protocol::{Fail, Internal};
 use rustix::fs::{AtFlags, Dir, FileType, OFlags, statat};
+use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 
 const PAGE: usize = 256;
@@ -14,7 +15,12 @@ pub(crate) fn list(root: &Root, private: &Private, query: FolderTreeQuery) -> Re
     let folder = root.below(&query.dir, OFlags::RDONLY | OFlags::DIRECTORY)?;
     let at = root.path.join(&query.dir);
     let (mut entries, mut versions, mut scanned) = (Vec::new(), Vec::new(), 0);
-    for row in Dir::read_from(&folder).internal("read a viewed folder")? {
+    // Reading a folder's names asks for the right to search it too.
+    let rows = Dir::read_from(&folder).map_err(|error| match error {
+        Errno::ACCESS => FoldersError::NoPermission.into(),
+        error => Fail::Internal(format!("read a viewed folder: {error}")),
+    })?;
+    for row in rows {
         let row = row.internal("read a viewed entry")?;
         let name = row.file_name();
         if matches!(name.to_bytes(), b"." | b"..") {
@@ -33,8 +39,11 @@ pub(crate) fn list(root: &Root, private: &Private, query: FolderTreeQuery) -> Re
         {
             continue;
         }
-        let Ok(stat) = statat(&folder, name, AtFlags::SYMLINK_NOFOLLOW) else {
-            continue;
+        let stat = match statat(&folder, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => stat,
+            // Without the right to search the folder nothing in it can be told apart.
+            Err(Errno::ACCESS) => return Err(FoldersError::NoPermission.into()),
+            Err(_) => continue,
         };
         if private.is(stat.st_dev, stat.st_ino) {
             continue;

@@ -3,6 +3,7 @@ use crate::{FoldersError, Result};
 use devbox_protocol::Fail;
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, Stat, fstat, openat2};
 use rustix::io::Errno;
+use std::fs::File;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -56,6 +57,11 @@ impl Root {
         }
     }
 
+    /// The held folder once more, readable, for those that read it on their own.
+    pub fn readable(&self) -> Result<File> {
+        Ok(self.below("", OFlags::RDONLY | OFlags::DIRECTORY)?.into())
+    }
+
     /// Opens `relative` (`""` is the folder itself) beneath the held descriptor, through no link.
     pub fn below(&self, relative: &str, flags: OFlags) -> Result<OwnedFd> {
         let relative = if relative.is_empty() { "." } else { relative };
@@ -72,11 +78,10 @@ impl Root {
             | Errno::LOOP
             | Errno::XDEV
             | Errno::NAMETOOLONG
-            | Errno::ACCESS
-            | Errno::PERM
             // A socket or a device without a driver.
             | Errno::NXIO
             | Errno::NODEV => FoldersError::EntryNotFound.into(),
+            Errno::ACCESS | Errno::PERM => FoldersError::NoPermission.into(),
             error => Fail::Internal(format!("open below a viewed folder: {error}")),
         })
     }
@@ -105,15 +110,28 @@ pub(crate) struct Private {
     paths: Vec<PathBuf>,
     /// Those that are there now.
     identities: Vec<(u64, u64)>,
+    /// The folders that hold one, as far up as the root.
+    above: Vec<(u64, u64)>,
 }
 
 impl Private {
     pub fn resolve(written: &[PathBuf]) -> Self {
         let resolved = written.iter().filter_map(|p| std::fs::canonicalize(p).ok());
+        let paths: Vec<PathBuf> = written.iter().cloned().chain(resolved).collect();
+        let above = paths.iter().flat_map(|p| p.ancestors().skip(1));
         Self {
-            paths: written.iter().cloned().chain(resolved).collect(),
             identities: written.iter().filter_map(|p| identity(p)).collect(),
+            above: above.filter_map(identity).collect(),
+            paths,
         }
+    }
+
+    /// Whether the folder at `path` holds something private, for Git, which answers for all
+    /// that is below a folder it is given.
+    pub fn inside(&self, path: &Path) -> bool {
+        self.paths.iter().any(|private| private.starts_with(path))
+            || std::fs::symlink_metadata(path)
+                .is_ok_and(|m| m.is_dir() && self.above.contains(&(m.dev(), m.ino())))
     }
 
     /// Whether `path`, which has no symbolic link in it, is private or in a private folder.
@@ -148,6 +166,31 @@ pub(crate) fn check(root: &Root, private: &Private, relative: &str) -> Result<()
     if relative.is_empty() {
         return Ok(());
     }
+    check_name(root, private, relative)?;
+    // Every step on the way down from the held folder.
+    for step in steps(relative) {
+        check_step(private, &root.below(step, OFlags::PATH)?)?;
+    }
+    Ok(())
+}
+
+/// `check` for a name Git gave, which may be gone from disk or be a link: every step on its way
+/// that is still there is tested.
+pub(crate) fn check_listed(root: &Root, private: &Private, relative: &str) -> Result<()> {
+    check_name(root, private, relative)?;
+    for step in steps(relative) {
+        match root.below(step, OFlags::PATH | OFlags::NOFOLLOW) {
+            Ok(step) => check_step(private, &step)?,
+            // Missing, below a file or a link, or in a folder that may not be searched.
+            Err(Fail::Domain(_)) => break,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+/// By the text of the path alone.
+fn check_name(root: &Root, private: &Private, relative: &str) -> Result<()> {
     let plain = |part: &str| !matches!(part, "" | "." | "..") && !part.contains('\0');
     if !relative.split('/').all(plain) {
         return Err(FoldersError::InvalidInput.into());
@@ -155,14 +198,19 @@ pub(crate) fn check(root: &Root, private: &Private, relative: &str) -> Result<()
     if relative.split('/').any(is_git) || private.named(&root.path.join(relative)) {
         return Err(FoldersError::EntryNotFound.into());
     }
-    // Every step on the way down from the held folder.
+    Ok(())
+}
+
+/// `a`, `a/b` and `a/b/c` of `a/b/c`.
+fn steps(relative: &str) -> impl Iterator<Item = &str> {
     let ends = relative.match_indices('/').map(|(at, _)| at);
-    for end in ends.chain([relative.len()]) {
-        let step = root.below(&relative[..end], OFlags::PATH)?;
-        let stat = fstat(&step).map_err(|e| Fail::Internal(format!("stat a viewed path: {e}")))?;
-        if private.is(stat.st_dev, stat.st_ino) {
-            return Err(FoldersError::EntryNotFound.into());
-        }
+    ends.chain([relative.len()]).map(|end| &relative[..end])
+}
+
+fn check_step(private: &Private, step: &OwnedFd) -> Result<()> {
+    let stat = fstat(step).map_err(|e| Fail::Internal(format!("stat a viewed path: {e}")))?;
+    if private.is(stat.st_dev, stat.st_ino) {
+        return Err(FoldersError::EntryNotFound.into());
     }
     Ok(())
 }
@@ -183,5 +231,10 @@ mod tests {
         assert!(private.holds(&root.join("private")));
         assert!(private.holds(&below));
         assert!(!private.holds(&root));
+        let held = Root::open(root).expect("fixture");
+        assert!(matches!(
+            check(&held, &private, "private/below"),
+            Err(Fail::Domain(FoldersError::EntryNotFound))
+        ));
     }
 }

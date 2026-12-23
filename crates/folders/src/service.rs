@@ -1,3 +1,4 @@
+use crate::find;
 use crate::root::{Private, Root};
 use crate::*;
 use devbox_protocol::{Fail, Internal};
@@ -17,6 +18,7 @@ pub struct FoldersService {
     private: Vec<PathBuf>,
     /// The least recently used first.
     views: Mutex<VecDeque<Arc<View>>>,
+    pub(crate) listed: find::Cache,
 }
 
 impl FoldersService {
@@ -24,6 +26,7 @@ impl FoldersService {
         Arc::new(Self {
             private,
             views: Mutex::default(),
+            listed: find::Cache::default(),
         })
     }
 
@@ -76,7 +79,7 @@ impl FoldersService {
     }
 
     /// Runs `work` in the view's folder, after seeing that its path still leads there.
-    async fn within<T: Send + 'static>(
+    pub(crate) async fn within<T: Send + 'static>(
         &self,
         id: &str,
         work: impl FnOnce(&Root, &Private) -> Result<T> + Send + 'static,

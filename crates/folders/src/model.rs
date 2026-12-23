@@ -57,6 +57,67 @@ pub struct FolderFile {
     pub unreadable: Option<ReadOnlyReason>,
 }
 
+/// Files and folders below the view whose names match.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FolderFind {
+    pub view: String,
+    pub query: String,
+    /// 1 to 200.
+    pub limit: u32,
+}
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderHit {
+    pub path: String,
+    pub kind: EntryKind,
+}
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderHits {
+    pub items: Vec<FolderHit>,
+    /// The folder holds more files than are searched.
+    pub truncated: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FolderViewRef {
+    pub view: String,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum FolderChangeStatus {
+    Added,
+    Modified,
+    Deleted,
+    Conflicted,
+    Untracked,
+}
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderChange {
+    pub path: String,
+    pub status: FolderChangeStatus,
+    /// A configured filter applies, which did not run.
+    pub filtered: bool,
+    /// Another Git repository inside the folder.
+    pub repository: bool,
+}
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderChanges {
+    pub items: Vec<FolderChange>,
+    pub truncated: bool,
+}
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderPatch {
+    pub patch: String,
+    pub truncated: bool,
+    /// The partial clone has not downloaded what the patch needs.
+    pub missing: bool,
+}
+
 domain_error! { pub enum FoldersError {
     SourceNotFound = "folders.source_not_found",
     Gone { path: String } = "folders.gone",
@@ -66,4 +127,10 @@ domain_error! { pub enum FoldersError {
     StateChanged = "folders.state_changed",
     LimitExceeded = "folders.limit_exceeded",
     InvalidInput = "folders.invalid_input",
+    NoPermission = "folders.no_permission",
+    NotRepo = "folders.not_repo",
+    GitUnsupported = "folders.git_unsupported",
+    GitFailed = "folders.git_failed",
+    DiffTooLarge = "folders.diff_too_large",
+    DiffNotText = "folders.diff_not_text",
 } }

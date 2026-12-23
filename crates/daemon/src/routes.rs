@@ -192,7 +192,16 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         )
         .register::<devbox_folders::FoldersRead, _, _>(
             |s, _, p| async move { s.folders.read(p).await },
-        );
+        )
+        .register::<devbox_folders::FoldersFind, _, _>(
+            |s, _, p| async move { s.folders.find(p).await },
+        )
+        .register::<devbox_folders::FoldersChanges, _, _>(|s, _, p| async move {
+            s.folders.changes(p).await
+        })
+        .register::<devbox_folders::FoldersPatch, _, _>(|s, _, p| async move {
+            s.folders.patch(p).await
+        });
     let router = router
         .register::<devbox_agents::AgentsCreate, _, _>(
             |s, _, p| async move { s.agents.create(p).await },

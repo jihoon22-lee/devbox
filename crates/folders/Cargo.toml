@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 devbox-protocol.workspace = true
 devbox-documents.workspace = true
+devbox-git.workspace = true
+devbox-search.workspace = true
 serde.workspace = true
 ts-rs.workspace = true
 thiserror.workspace = true
