@@ -194,7 +194,7 @@ fn a_costly_note_takes_no_longer_than_its_time() {
 /// Each diagram trimmed goes over the whole answer again, and an empty one gives nothing back.
 #[test]
 fn trimming_diagrams_takes_no_longer_than_the_time() {
-    let blocks = 8_000;
+    let blocks = 16_000;
     let html: String = (0..blocks)
         .map(|idx| format!("<div class=\"mermaid-block\" data-idx=\"{idx}\"></div>\n"))
         .collect();
