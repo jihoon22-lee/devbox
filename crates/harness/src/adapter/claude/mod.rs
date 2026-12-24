@@ -2,6 +2,7 @@
 
 mod open;
 pub mod past;
+mod settings;
 pub mod trust;
 mod wire;
 
@@ -11,6 +12,8 @@ mod open_tests;
 mod past_tests;
 #[cfg(test)]
 mod replay;
+#[cfg(test)]
+mod settings_tests;
 #[cfg(test)]
 mod trust_tests;
 
@@ -147,6 +150,35 @@ enum Pending {
     Asks,
     Model,
     Mode(String),
+    /// From here on each is one line of a `Set`; see [`Pending::sets`].
+    LookModel,
+    SetModel {
+        #[serde(default)]
+        asked: Option<String>,
+        #[serde(default)]
+        sent: String,
+    },
+    ModelRead {
+        #[serde(default)]
+        asked: Option<String>,
+        #[serde(default)]
+        resolved: Option<String>,
+    },
+    LookEffort {
+        #[serde(default)]
+        value: Option<String>,
+    },
+    ApplyEffort {
+        #[serde(default)]
+        value: Option<String>,
+    },
+    EffortRead {
+        #[serde(default)]
+        value: Option<String>,
+    },
+    LookPermission(String),
+    AsksThen(String),
+    SetMode(String),
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -257,11 +289,9 @@ impl Session {
         }
         match (line.kind.as_deref(), line.subtype.as_deref()) {
             (Some("control_response"), _) => self.response(step, &line),
-            (Some("system"), Some("commands_changed")) => {
-                let changed: Option<wire::CommandsChanged> = line.read();
-                if let Some(listed) = changed.and_then(|changed| changed.commands) {
-                    self.0.commands = open::commands(&listed);
-                }
+            (Some("system"), Some("commands_changed")) => self.commands_changed(step, &line),
+            (Some("system"), Some("init" | "status")) if self.is_open() => {
+                self.changed(step, &line);
             }
             _ => {}
         }
@@ -283,8 +313,10 @@ impl Session {
             _ => return,
         };
         let pending = number.and_then(|number: u64| self.0.pending.remove(&number));
-        if let Some(pending) = pending {
-            self.opening(step, pending, reply);
+        match pending {
+            Some(pending) if pending.sets().is_some() => self.setting(step, pending, reply),
+            Some(pending) => self.opening(step, pending, reply),
+            None => {}
         }
     }
 
@@ -300,7 +332,7 @@ impl Session {
     }
 
     fn command(&mut self, step: &mut Step, command: Command) {
-        if self.0.phase != Phase::Opened {
+        if !self.is_open() {
             return;
         }
         match command {
@@ -308,15 +340,29 @@ impl Session {
             Command::Instruct { id, .. } | Command::Steer { id, .. } => {
                 step.events.push(Event::Returned { instruction: id });
             }
-            Command::Set { key, .. } => step.events.push(Event::SettingRefused {
-                key,
-                message: String::new(),
-            }),
+            Command::Set { key, value } => self.set(step, key, value),
             // Tasks 7.3 to 7.6.
             Command::Answer { .. }
             | Command::Interrupt { .. }
             | Command::Compact
             | Command::EndWork { .. } => {}
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.0.phase == Phase::Opened
+    }
+
+    /// The rest of a `Set` whose line did not arrive is dropped with it.
+    fn not_written(&mut self, step: &mut Step, id: u64) {
+        let before = step.events.len();
+        self.0.writes.not_written(id, step);
+        for event in &step.events[before..] {
+            if let Event::SettingRefused { key, .. } = event {
+                self.0
+                    .pending
+                    .retain(|_, pending| pending.sets() != Some(*key));
+            }
         }
     }
 
@@ -349,7 +395,7 @@ impl Adapter for Session {
             Input::Wrote(id) => {
                 self.0.writes.wrote(id);
             }
-            Input::NotWritten(id) => self.0.writes.not_written(id, &mut step),
+            Input::NotWritten(id) => self.not_written(&mut step, id),
             Input::Do(command) => self.command(&mut step, command),
             Input::Close => step.process = Some(ProcessStep::CloseInput),
             Input::Ended { .. } => {

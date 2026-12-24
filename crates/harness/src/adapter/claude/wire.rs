@@ -222,6 +222,15 @@ pub(super) struct ModeSet {
     pub mode: Option<String>,
 }
 
+/// What `system` `init` and `status` say of the settings.
+#[derive(Deserialize)]
+pub(super) struct Changed {
+    #[serde(default, deserialize_with = "loose")]
+    pub model: Option<String>,
+    #[serde(default, rename = "permissionMode", deserialize_with = "loose")]
+    pub permission_mode: Option<String>,
+}
+
 /// `system` `commands_changed`.
 #[derive(Deserialize)]
 pub(super) struct CommandsChanged {

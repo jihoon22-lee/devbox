@@ -339,6 +339,8 @@ impl Session {
                 }
                 self.0.mode = answer.mode;
             }
+            // The lines of a `Set` are not answered here.
+            _ => {}
         }
         if !self.0.pending.is_empty() {
             return;
