@@ -190,6 +190,25 @@ describe("Markdown", () => {
     ["`src/a.ts:12`", { path: "src/a.ts", line: 12 }],
     ["| x |\n|---|\n| `docs/a.md` |", { path: "docs/a.md" }],
     ["[`src/a.ts`](https://e.x/)", { web: "https://e.x/" }, "src/a.ts (e.x)"],
+    // Line breaks in the text of a link would push the host off the screen.
+    [
+      `[https://accounts.google.com/${"\\\n".repeat(40)}](https://evil.com/login)`,
+      { web: "https://evil.com/login" },
+      "(evil.com)",
+    ],
+    [
+      `[https://accounts.google.com/ ${"&#10;".repeat(40)}](https://evil.com/login)`,
+      { web: "https://evil.com/login" },
+      "(evil.com)",
+    ],
+    [`[a${"&#x2028;&#x85;&#12;&#13;\n".repeat(40)}b](https://evil.com/)`, { web: "https://evil.com/" }, "(evil.com)"],
+    [
+      `[![a\n${"x  \n".repeat(40)}b](https://i.x/a.png)](https://evil.com/)`,
+      { web: "https://evil.com/" },
+      "(evil.com)",
+    ],
+    ["[src/a.ts](../../other.ts)", { path: "../../other.ts" }, "src/a.ts (../../other.ts)"],
+    ["[see src/a\\.ts](docs/b.md:3)", { path: "docs/b.md", line: 3 }, "(docs/b.md)"],
   ])("one_link_opens_one_address: %j", (text, opens, shown) => {
     const onPath = vi.fn();
     const { root, all } = draw(text, { onPath });
@@ -197,6 +216,10 @@ describe("Markdown", () => {
     expect(pressable).toHaveLength(opens ? 1 : 0);
     if (shown) expect(root.textContent).toContain(shown);
     expect(root.textContent).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/);
+    for (const link of pressable) {
+      expect(link.querySelector("br")).toBeNull();
+      expect(link.textContent).not.toMatch(/[\n\r\f\u0085\u2028\u2029]/);
+    }
     if (!opens) return;
     fireEvent.click(pressable[0]!);
     if ("web" in opens) {
@@ -245,6 +268,36 @@ describe("Markdown", () => {
     expect(texts(first.all("code"))).toEqual(["src/a.ts", "cat src/a.ts"]);
     first.unmount();
     expect(draw("`src/a.ts`").all("button")).toHaveLength(0);
+  });
+
+  it("cuts a long label in the middle where the host or path has to follow it", () => {
+    const label = `start${"a".repeat(3000)}end`;
+    const { all } = draw(`[${label}](https://evil.com/) [${label}](docs/b.md)`, { onPath: () => {} });
+    const [web] = all('[role="link"]');
+    const shown = web!.querySelector("bdi")!.textContent!;
+    expect([...shown]).toHaveLength(80);
+    expect(shown).toMatch(/^starta+…a+end$/);
+    expect(web!.title).toBe(`https://evil.com/\n${label}`);
+    // Its own path does not look like one: nothing follows, so nothing is cut.
+    expect(all("button")[0]).toHaveTextContent(label);
+  });
+
+  it("counts a wide character twice when it cuts a label", () => {
+    draw(`[${"가".repeat(300)}](https://evil.com/)`);
+    expect(screen.getByRole("link").querySelector("bdi")!.textContent).toBe(`${"가".repeat(25)}…${"가".repeat(14)}`);
+  });
+
+  it("does not cut an address that names its host", () => {
+    const url = `https://e.x/${"a".repeat(300)}`;
+    draw(`<${url}>`);
+    expect(screen.getByRole("link").textContent).toBe(url);
+  });
+
+  it("adds no path to a label that is not another path", () => {
+    const { root } = draw("[설계](docs/a.md) [src/a.ts](src/a.ts#L3) [a.ts](a.ts:12) [the fix](src/b.ts)", {
+      onPath: () => {},
+    });
+    expect(root.textContent).not.toContain("(");
   });
 
   it("continues the numbers of a long list and marks its chunks", () => {

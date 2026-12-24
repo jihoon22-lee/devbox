@@ -120,6 +120,8 @@
   color: var(--accent);
   text-decoration: underline;
   cursor: pointer;
+  /* In a plan line breaks show; in a link they would push the host or the path away. */
+  white-space: normal;
 }
 .path {
   padding: 0;

@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { cleanup, screen, within } from "@testing-library/react";
 import type { ChatItemBody, ItemStatus, RequestState, TimelineItem } from "../../../rpc/gen/rpc";
 import * as words from "./chatText";
-import { answerRow, mountList, requestRow, row, sizedList, timelinePage } from "./testing";
+import { answerRow, mountList, openRow, requestRow, row, sizedList, timelinePage } from "./testing";
 
 vi.mock("./chatText", async (original) => {
   const actual = await original<typeof words>();
@@ -316,4 +319,14 @@ test("a row is named, so that it can be gone through one by one", async () => {
   const names = screen.getAllByRole("article").map((each) => each.getAttribute("aria-label"));
   // The label of the tool that answers is not known here: its ID stands for it.
   expect(names).toEqual(["나", "claude", "승인 요청"]);
+});
+
+test("the user's own row is marked in a way Markdown cannot draw", async () => {
+  await mount(row(1, { kind: "user", text: "네" }), openRow(2, "**나**\n\n네", 1));
+  const [mine, theirs] = screen.getByRole("log").querySelectorAll("[data-row]");
+  expect(mine).toHaveAttribute("data-user");
+  expect(theirs).not.toHaveAttribute("data-user");
+  // jsdom applies no module style sheet.
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "Chat.module.css"), "utf8");
+  expect(css).toMatch(/\.row\[data-user\]\s*\{[^}]*background:[^}]*border-left:/);
 });

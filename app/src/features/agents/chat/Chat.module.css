@@ -49,6 +49,12 @@
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--border);
 }
+/* The user's own words. No Markdown of an answer can draw this, so an answer cannot pass for them. */
+.row[data-user] {
+  padding-left: var(--space-2);
+  background: var(--bg-2);
+  border-left: 3px solid var(--accent);
+}
 /* Text of the tool exactly as sent: line breaks kept, long words wrapped. */
 .text,
 .code {

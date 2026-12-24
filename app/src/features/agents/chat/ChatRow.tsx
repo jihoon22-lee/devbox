@@ -28,7 +28,13 @@ export const ChatRow = memo(
     if (!item) return null;
     return (
       // Takes the focus of a button that goes away, and of a jump to the row.
-      <article className={s.row} data-row={position} aria-label={rowName(item.body, tool)} tabIndex={-1}>
+      <article
+        className={s.row}
+        data-row={position}
+        data-user={item.body.kind === "user" || undefined}
+        aria-label={rowName(item.body, tool)}
+        tabIndex={-1}
+      >
         <RowBoundary body={item.body} below={below(item)}>
           <ItemView item={item} workdir={workdir} asks={asks} height={height} />
         </RowBoundary>
