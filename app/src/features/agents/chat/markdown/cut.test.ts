@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type Cut, cut, type Piece, source } from "./cut";
 import { parser } from "./parser";
 import { document, random } from "./random";
+import { read } from "./read";
 
 type Top = [name: string, from: number, to: number];
 
@@ -57,6 +58,15 @@ const cases = [
 
 // Documents the random ones failed on, each shrunk to the lines that made it fail.
 const found = [
+  "- > 안 인용\n  ===\n:-:|\n   ~~~\n~~~\n```ts",
+  ">  - a\n> ===\n1.\n   ~~~\n```",
+  "- 항목\n  - \n      여섯 칸\n| a | b |\n   ~~~\n~~~\n\n###### 여섯",
+  "+ 더하기\n  > 들여 인용\n> ===\n  ```\n```",
+  "-     다섯\n  > 들여 인용\n> ===\n  ```\n````",
+  "- \n  1.\n      여섯 칸\n  |-|\n\n  ```sh\n\n|",
+  "- 항목\n  - \n      여섯 칸\n| a | b |\n   ~~~\n~~~\n\n###### 여섯",
+  "+ 더하기\n  > 들여 인용\n> ===\n  ```\n\n[ref]: https://example.com",
+  "- \n  1.\n      여섯 칸\n\n  ```sh\n\n|",
   "- ```\n~~~",
   "- 항목\n- \n\n   ```\n```ts",
   "- 항목\n---\n   ```\n```",
@@ -90,6 +100,50 @@ describe("cut", () => {
       for (const piece of pieces) seen.add(piece.kind);
     }
     expect([...seen].sort()).toEqual(["code", "markdown", "rows"]);
+  });
+
+  it("cuts a long markdown piece before a new block after a blank line", () => {
+    expect(kinds("하나\n\n둘\n\n셋")).toEqual(["markdown"]);
+    const { pieces } = cut("하나 문단\n\n# 둘\n\n> 셋\n\n넷", undefined, 4);
+    expect(pieces.map((piece) => piece.from)).toEqual([0, 7, 12, 17]);
+    expect(cut("가".repeat(20_000).concat("\n\n").repeat(3)).pieces).toHaveLength(2);
+  });
+
+  it.each([
+    "- 하나\n\n- 둘",
+    "- 하나\n\n  이어짐",
+    "-\n\n- 둘",
+    "  ```\n\n뒤",
+    "<!--\n\n뒤\n-->",
+    "<pre>\n\n뒤\n</pre>",
+    "- <!--\n\n  뒤",
+    "    코드\n\n    코드",
+    "하나\n둘",
+  ])("does not cut inside what is open: %j", (text) => {
+    expect(cut(text, undefined, 0).pieces).toHaveLength(1);
+  });
+
+  it.each([0, 40])("keeps the blocks when long pieces are cut every %i characters", (long) => {
+    let cuts = 0;
+    const gap = random(3);
+    // More blank lines than the documents have, so that there are places to cut at.
+    const spaced = documents.map((text) => text.replace(/\n/g, () => (gap() < 0.3 ? "\n\n" : "\n")));
+    for (const text of [...cases, ...found, ...documents, ...spaced]) {
+      const { pieces } = cut(text, undefined, long);
+      expect(joined(text, pieces)).toBe(text);
+      expect({ text, blocks: fromPieces(text, pieces) }).toEqual({ text, blocks: blocks(text) });
+      cuts += pieces.length - cut(text).pieces.length;
+    }
+    expect(cuts).toBeGreaterThan(1000);
+  });
+
+  it("keeps a run of more than 200 closing parentheses as plain text", () => {
+    expect(kinds(`http://a.bc/${")".repeat(200)}`)).toEqual(["markdown"]);
+    expect(kinds(`http://a.bc/${")".repeat(201)}\n\n뒤`)).toEqual(["plain", "markdown"]);
+    const parse = vi.spyOn(parser, "startParse");
+    read(`http://a.bc/${")".repeat(32_000)}`, false);
+    expect(parse.mock.calls.reduce((sum, [input]) => sum + input.length, 0)).toBe(0);
+    parse.mockRestore();
   });
 
   it("does not close a tilde fence with backticks", () => {
@@ -143,12 +197,12 @@ describe("cut", () => {
 });
 
 describe("cut of a growing text", () => {
-  const grows = (text: string, step: () => number) => {
+  const grows = (text: string, step: () => number, long?: number) => {
     let before: Cut | undefined;
     for (let end = 0; end < text.length; ) {
       end = Math.min(text.length, end + step());
-      const now = cut(text.slice(0, end), before);
-      expect(now).toEqual(cut(text.slice(0, end)));
+      const now = cut(text.slice(0, end), before, long);
+      expect(now).toEqual(cut(text.slice(0, end), undefined, long));
       // A piece that keeps its place and is not the last is the object it was.
       now.pieces.slice(0, -1).forEach((piece, index) => {
         const old = before?.pieces[index];
@@ -163,6 +217,12 @@ describe("cut of a growing text", () => {
     for (const text of [...cases, ...found]) grows(text, () => 1 + Math.floor(step() * 40));
     for (const text of documents.slice(0, 100)) grows(text, () => 1);
     for (const text of documents.slice(100)) grows(text, () => 1 + Math.floor(step() * 30));
+  });
+
+  it("cuts long pieces of a growing text the same", () => {
+    const step = random(9);
+    for (const text of [...cases, ...found, ...documents.slice(0, 500)])
+      grows(text, () => 1 + Math.floor(step() * 30), 20);
   });
 
   it("goes on where it stopped with plain text", () => {

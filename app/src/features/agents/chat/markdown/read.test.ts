@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { parser } from "./parser";
 import { document, random } from "./random";
 import { type Block, type Reading, read, readSlowly } from "./read";
 
@@ -122,7 +123,7 @@ describe("read", () => {
 
   it("grows the same as a fresh read", () => {
     const next = random(11);
-    const long = [
+    const chunks = [
       "[글][ref] 와 [x]\n\n",
       `${list(90)}\n`,
       `| a |\n|---|\n${"| 1 |\n".repeat(230)}`,
@@ -130,20 +131,78 @@ describe("read", () => {
       "```\n코드\n```\n",
     ];
     for (let doc = 0; doc < 250; doc++) {
+      const long = doc % 2 ? 60 : undefined;
       const text =
-        doc % 10 ? document(next) : long.map(() => long[Math.floor(next() * long.length)]).join("\n") + document(next);
+        doc % 10
+          ? document(next)
+          : chunks.map(() => chunks[Math.floor(next() * chunks.length)]).join("\n") + document(next);
       let before: Reading | undefined;
       for (let end = 0; end < text.length; ) {
         end = Math.min(text.length, end + 1 + Math.floor(next() * (text.length > 500 ? 200 : 9)));
-        const now: Reading = read(text.slice(0, end), true, before);
+        const now: Reading = read(text.slice(0, end), true, before, long);
         expect({ end, text, blocks: shapes(now) }).toEqual({
           end,
           text,
-          blocks: shapes(read(text.slice(0, end), true)),
+          blocks: shapes(read(text.slice(0, end), true, undefined, long)),
         });
         before = now;
       }
     }
+  });
+
+  it("reads the same blocks and links however long pieces are cut", () => {
+    const next = random(5);
+    const parts = [
+      "[글][ref] 와 [x]\n",
+      "[ref]: /first\n",
+      "[x]: /x\n",
+      "[ref]: /second\n",
+      "## 제목\n",
+      "- 하나\n- 둘\n",
+    ];
+    const told = (reading: Reading) =>
+      reading.blocks.map((block) => [
+        block.kind,
+        block.key,
+        block.kind === "node" ? [block.node.to - block.node.from, block.node.toTree().toString()] : null,
+        "refs" in block ? [block.refs.get("ref"), block.refs.get("x")] : null,
+      ]);
+    for (let doc = 0; doc < 100; doc++) {
+      const text = Array.from({ length: 12 }, () => parts[Math.floor(next() * parts.length)]).join("\n");
+      let before: Reading | undefined;
+      for (let end = 0; end < text.length; ) {
+        end = Math.min(text.length, end + 1 + Math.floor(next() * 40));
+        const now: Reading = read(text.slice(0, end), true, before, 0);
+        const whole = read(text.slice(0, end), true, undefined, Number.POSITIVE_INFINITY);
+        // A block that names nothing keeps the map it was made with, so only named ones are compared.
+        const links = (reading: Reading) =>
+          told(reading).map((entry, i) => {
+            const block = reading.blocks[i] as Block;
+            const names =
+              block.kind === "node" &&
+              block.node.name !== "LinkReference" &&
+              block.text.slice(block.node.from, block.node.to).includes("[");
+            return names ? entry : entry.slice(0, 3);
+          });
+        expect({ text, end, blocks: links(now) }).toEqual({ text, end, blocks: links(whole) });
+        expect(now.chunks.flat()).toEqual(now.blocks);
+        expect(now.chunks.map((chunk) => chunk.length)).toEqual(whole.chunks.map((chunk) => chunk.length));
+        before = now;
+      }
+    }
+  });
+
+  it("does not parse finished pieces again", () => {
+    const text = "문단 하나 **굵게** 입니다.\n\n".repeat(20_000);
+    const before = read(text, true);
+    const parse = vi.spyOn(parser, "startParse");
+    const { now, made } = grow(before, `${text}한 줄`, true);
+    // `grow` reads once on top of `before` and once from the start.
+    const lengths = parse.mock.calls.map(([input]) => input.length);
+    parse.mockRestore();
+    expect(lengths[0]).toBeLessThan(40_000);
+    expect(made.length).toBeLessThanOrEqual(2);
+    expect(now.chunks.filter((chunk, i) => chunk !== before.chunks[i])).toHaveLength(1);
   });
 
   it("slowly_ends_the_same", () => {

@@ -17,6 +17,17 @@ const ROWS = 200;
 const RUN_LENGTH = 32 * 1024;
 const RUN_MARKS = 2000;
 const NESTING = 32;
+// The grammar's autolink counts them again for each one it drops from the end of an address.
+const PARENTHESES = ")".repeat(201);
+const LONG = 32 * 1024;
+// The HTML blocks that go on over blank lines, and what ends them.
+const HTML: [RegExp, RegExp][] = [
+  [/^<(?:script|pre|style|textarea)(?:\s|>|$)/i, /<\/(?:script|pre|style|textarea)>/i],
+  [/^<!--/, /-->/],
+  [/^<\?/, /\?>/],
+  [/^<![A-Z]/, />/],
+  [/^<!\[CDATA\[/, /\]\]>/],
+];
 
 interface Fence {
   mark: string;
@@ -31,7 +42,8 @@ interface State {
   /** Any other fence. It stays in the Markdown, but no line inside it starts anything. */
   fence: (Fence & { base: number; quote: number }) | null;
   /** The open paragraph, table or quoted paragraph. A table cannot interrupt one that began with a pipe. */
-  leaf: { pipe: boolean; quote: number; reference: boolean } | null;
+  /** `mixed`: it stands in a quote and a list item at once, where an underline may be a lazy line. */
+  leaf: { pipe: boolean; quote: number; reference: boolean; mixed: boolean } | null;
   table: { piped: boolean; rows: number; whole: boolean } | null;
   /** The line before, if a delimiter line would make it the head of a table. */
   header: { from: number; cells: number } | null;
@@ -39,13 +51,22 @@ interface State {
    * The content column of the outermost open list item, 0 outside a list. An item that began empty ends at a blank
    * line while `bare` is 1 (nothing in it yet) or 2 (its first block is open).
    */
-  list: { width: number; bare: number };
+  list: { width: number; bare: number; inner: number };
   /** The kinds of list that are open, also inside a quote: they let an empty or a later item interrupt. */
   open: { bullet: boolean; ordered: boolean };
   run: { from: number; marks: number } | null;
+  /** The line before was blank. */
+  blank: boolean;
+  /** An open HTML block that a blank line does not end, and the list item column it stands at. */
+  html: { end: RegExp; base: number } | null;
+  /**
+   * A fence inside a list or a quote ended without its closing marks. This reader follows only the outermost
+   * container, so the fence may in truth go on: no long piece is cut after it.
+   */
+  unsure: boolean;
 }
 
-const noList = { width: 0, bare: 0 };
+const noList = { width: 0, bare: 0, inner: 0 };
 const noKinds = { bullet: false, ordered: false };
 const committed = new WeakMap<Cut, { state: State; at: number }>();
 
@@ -60,6 +81,9 @@ const start = (): State => ({
   list: noList,
   open: noKinds,
   run: null,
+  blank: false,
+  html: null,
+  unsure: false,
 });
 
 const copy = (state: State): State => ({
@@ -216,14 +240,19 @@ function run(state: State, text: string, from: number, to: number, fresh: boolea
   }
   state.run.marks += markCount(text, from, to);
   if (state.segment.kind === "plain") return;
-  if (deep || to - state.run.from > RUN_LENGTH || state.run.marks > RUN_MARKS) {
+  if (
+    deep ||
+    text.slice(from, to).includes(PARENTHESES) ||
+    to - state.run.from > RUN_LENGTH ||
+    state.run.marks > RUN_MARKS
+  ) {
     segment(state, "plain", state.run.from);
     if (state.table) state.table.whole = false;
   }
 }
 
 /** One line, from `from` to its newline or the end of the text at `to`. */
-function read(state: State, text: string, from: number, to: number) {
+function read(state: State, text: string, from: number, to: number, long: number) {
   const next = Math.min(to + 1, text.length);
   const line = text.slice(from, Math.min(to, from + HEAD));
   let at = from;
@@ -231,6 +260,8 @@ function read(state: State, text: string, from: number, to: number) {
   const blank = at === to;
   const header = state.header;
   state.header = null;
+  const afterBlank = state.blank;
+  state.blank = blank;
 
   const { code } = state;
   if (code) {
@@ -269,6 +300,15 @@ function read(state: State, text: string, from: number, to: number) {
       return;
     }
     state.fence = null;
+    // An indented fence outside any list or quote cannot end here.
+    state.unsure = true;
+  }
+
+  const { html } = state;
+  if (html && ((!blank && found.indent < html.base) || html.end.test(text.slice(from, to)))) state.html = null;
+  else if (!html && !blank && !found.quote && found.rest.startsWith("<") && (found.item || found.indent < 4)) {
+    const style = HTML.find(([begins]) => begins.test(found.rest));
+    if (style && !style[1].test(text.slice(from, to))) state.html = { end: style[1], base: found.item?.width ?? 0 };
   }
 
   if (blank) {
@@ -282,20 +322,25 @@ function read(state: State, text: string, from: number, to: number) {
 
   const { list, leaf } = state;
   const nested = list.width > 0 && found.indent >= list.width;
-  const indent = nested ? found.indent - list.width : found.indent;
+  // Inside a nested item the indentation counts from that item's content.
+  const indent = nested ? found.indent - (found.indent >= list.inner ? list.inner : list.width) : found.indent;
   const lazy = (list.width > 0 && !nested) || (leaf !== null && found.quote < leaf.quote);
   const trimmed = line.slice(blanks(line, 0, 0)[0]);
   // A line inside a quote is judged by what follows the quote marks.
   const body = found.quote ? found.quoted.replace(/^(?:>[ \t]?)+/, "").trimStart() : trimmed;
 
-  if (leaf && found.quote <= leaf.quote && !(leaf.reference && !/^["'(]/.test(body))) {
+  // A quote left of the item's content is no line of the quote that was inside it.
+  const left = found.quote > 0 && found.indent < list.width;
+  if (leaf && !left && found.quote <= leaf.quote && !(leaf.reference && !/^["'(]/.test(body))) {
     if (found.quote && !body) {
       close(state, from);
       // A quote left of the item's content has ended the list.
       if (found.indent < list.width) state.list = noList;
       return;
     }
-    if (indent < 4 && UNDERLINE.test(body) && found.quote === leaf.quote && !lazy) {
+    // Inside a bullet list an empty bullet interrupts before it could underline.
+    const bullet = state.open.bullet && ITEM.test(body);
+    if (indent < 4 && UNDERLINE.test(body) && found.quote === leaf.quote && !lazy && !bullet && !leaf.mixed) {
       run(state, text, from, to, false);
       state.leaf = null;
       state.table = null;
@@ -326,7 +371,7 @@ function read(state: State, text: string, from: number, to: number) {
         run(state, text, from, to, true);
       } else if (header && /^[-:|]/.test(trimmed) && DELIMITER.test(trimmed) && cells(trimmed) === header.cells) {
         state.table = { piped: text[header.from] === "|", rows: 0, whole: true };
-        state.leaf = { pipe: true, quote: 0, reference: false };
+        state.leaf = { pipe: true, quote: 0, reference: false, mixed: false };
         // The head stands at the first column, so every list has ended.
         state.list = noList;
         state.open = noKinds;
@@ -342,11 +387,17 @@ function read(state: State, text: string, from: number, to: number) {
 
   const quoted = Boolean(found.quote && leaf?.quote);
   close(state, from);
+  // A long piece ends here: after a blank line an unindented line that is no list item starts a block of its own.
+  const starts = afterBlank && at === from && !found.item && !state.html && !state.unsure;
+  if (starts && state.segment.kind === "markdown" && from - state.segment.from > long) segment(state, "markdown", from);
   const isItem = found.item !== null && !found.quote && indent < 4;
   if (isItem && found.item && !nested) {
-    state.list = { width: found.item.width, bare: found.item.bare ? 1 : 0 };
+    state.list = { width: found.item.width, bare: found.item.bare ? 1 : 0, inner: found.item.width };
   } else if (nested) {
-    state.list.bare = state.list.bare === 1 ? 2 : isItem ? state.list.bare : 0;
+    // Lines deeper than the item's content belong to its first block.
+    state.list.bare = state.list.bare === 1 ? 2 : isItem || found.indent > list.width ? state.list.bare : 0;
+    if (isItem && found.item) state.list.inner = found.item.width;
+    else if (found.indent < list.inner) state.list.inner = list.width;
   } else {
     state.list = noList;
   }
@@ -372,7 +423,9 @@ function read(state: State, text: string, from: number, to: number) {
   run(state, text, from, to, true, found.count > NESTING);
   if (found.code || !found.rest || HEADING.test(found.rest) || RULE.test(found.quote ? found.rest : trimmed)) return;
   const reference = DEFINITION.test(found.rest);
-  state.leaf = { pipe: hasPipe(found.rest), quote: found.quote, reference };
+  const before = line.slice(0, line.length - found.rest.length);
+  const mixed = (found.bullet || found.ordered) && before.includes(">");
+  state.leaf = { pipe: hasPipe(found.rest), quote: found.quote, reference, mixed };
   if (at === from && !found.count && !trimmed.startsWith("<") && !HEADING.test(line) && hasPipe(line)) {
     state.header = { from, cells: cells(line) };
   }
@@ -387,19 +440,20 @@ const same = (a: Piece, b: Piece) => {
 export const source = (text: string, { from, to }: Piece) =>
   text.slice(from, to < text.length && text[to - 1] === "\n" ? to - 1 : to);
 
-export function cut(text: string, before?: Cut): Cut {
+/** `long` is how long a piece of Markdown may grow before it is cut at the next place where nothing is open. */
+export function cut(text: string, before?: Cut, long = LONG): Cut {
   const old = before && text.startsWith(before.text) ? before : undefined;
   const resume = old && committed.get(old);
   let state = resume ? copy(resume.state) : start();
   let at = resume ? resume.at : 0;
   for (let end = text.indexOf("\n", at); end >= 0; end = text.indexOf("\n", at)) {
-    read(state, text, at, end);
+    read(state, text, at, end, long);
     at = end + 1;
   }
   const kept = { state, at };
   // The last line may still change its meaning, so it is read on a copy.
   state = copy(state);
-  if (at < text.length) read(state, text, at, text.length);
+  if (at < text.length) read(state, text, at, text.length, long);
 
   const { code } = state;
   if (code) {

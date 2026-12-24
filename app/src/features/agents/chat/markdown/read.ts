@@ -42,11 +42,36 @@ interface Part {
   source: string;
   tree?: Tree;
   entries: Entry[];
+  /** The definitions of all entries, and whether any of them looks a name up. */
+  defines: [string, string][];
+  named: boolean;
   /** For rows: the table they lengthen, as it is shown. */
   table?: { base: Block; shown: Block };
 }
 
-const kept = new WeakMap<Reading, { cut: Cut; parts: Map<number, Part>; refs: Refs }>();
+interface State {
+  cut: Cut;
+  parts: Part[];
+  /** How many blocks there are after each part, and after each chunk. */
+  ends: number[];
+  chunkEnds: number[];
+  refs: Refs;
+}
+
+const kept = new WeakMap<Reading, State>();
+
+function part(piece: Piece, held: boolean, content: string, entries: Entry[], tree?: Tree): Part {
+  const defines = entries.flatMap((found) => found.defines);
+  return {
+    piece,
+    held,
+    source: content,
+    tree,
+    entries,
+    defines,
+    named: entries.some((found) => found.names.length > 0),
+  };
+}
 
 const isList = (node: SyntaxNode) => node.name === "BulletList" || node.name === "OrderedList";
 const name = (label: string) => label.replace(/\s+/g, " ").trim().toLowerCase();
@@ -189,7 +214,7 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
       if (entries.length % GROUP === 0) yield;
     }
   }
-  return { piece, held, source: content, tree, entries };
+  return part(piece, held, content, entries, tree);
 }
 
 function sameKind(a: Block, b: Block): boolean {
@@ -212,7 +237,7 @@ function code(piece: Piece & { kind: "code" }, text: string, open: boolean, prio
   const block: Block = same
     ? old
     : { kind: "code", key: String(piece.from), info: piece.info, code: body, closed: piece.closed };
-  return { piece, held: open, source: "", entries: [entry(block, piece.from, piece.to)] };
+  return part(piece, open, "", [entry(block, piece.from, piece.to)]);
 }
 
 function plain(piece: Piece, text: string, prior: Part | undefined): Part {
@@ -228,95 +253,131 @@ function plain(piece: Piece, text: string, prior: Part | undefined): Part {
     );
     from = to;
   }
-  return { piece, held: false, source: "", entries };
+  return part(piece, false, "", entries);
 }
 
-export function* readSlowly(text: string, open: boolean, before?: Reading): Generator<void, Reading> {
+const samePairs = (a: [string, string][], b: [string, string][]) =>
+  a.length === b.length && a.every(([key, url], i) => b[i]?.[0] === key && b[i]?.[1] === url);
+
+/** The first definition of a name holds, across the pieces. The map is the old one while it says the same. */
+function refsOf(parts: Part[], state: State | undefined): Refs {
+  const before = state?.parts ?? [];
+  const stale =
+    !state ||
+    before.slice(parts.length).some((old) => old.defines.length > 0) ||
+    parts.some((now, i) => now !== before[i] && !samePairs(now.defines, before[i]?.defines ?? []));
+  if (!stale) return state.refs;
+  const refs = new Map<string, string>();
+  for (const { defines } of parts) for (const [key, url] of defines) if (!refs.has(key)) refs.set(key, url);
+  const known = state?.refs;
+  const same = known && known.size === refs.size && [...refs].every(([key, url]) => known.get(key) === url);
+  return same ? known : refs;
+}
+
+/**
+ * Gives new blocks their map. An older block is new only if a name it looked up reads differently. Only the parts
+ * that changed are walked, and those that look names up when the definitions changed.
+ */
+function resolve(parts: Part[], refs: Refs, state: State | undefined) {
+  parts.forEach((now, index) => {
+    if (now === state?.parts[index] && (refs === state.refs || !now.named)) return;
+    let changed: Entry[] | undefined;
+    now.entries.forEach((found, at) => {
+      const { block } = found;
+      if (!("refs" in block)) return;
+      // A block made just now has no map yet.
+      if (block.refs === NO_REFS) block.refs = refs;
+      else if (found.names.some((key) => block.refs.get(key) !== refs.get(key))) {
+        changed ??= now.entries.slice();
+        changed[at] = { ...found, block: { ...block, refs } };
+      }
+    });
+    if (changed) parts[index] = { ...now, entries: changed };
+  });
+}
+
+/** The blocks of the parts. Those of the parts that stayed are copied as they are, without a look at them. */
+function blocksOf(parts: Part[], state: State | undefined, old: Reading | undefined) {
+  let start = 0;
+  while (start < parts.length && parts[start] === state?.parts[start]) start++;
+  // Rows lengthen the table of the part before them.
+  while (start > 0 && (parts[start]?.piece.kind === "rows" || state?.parts[start]?.piece.kind === "rows")) start--;
+  const ends = state?.ends.slice(0, start) ?? [];
+  const stayed = ends.at(-1) ?? 0;
+  const blocks = old?.blocks.slice(0, stayed) ?? [];
+  for (let index = start; index < parts.length; index++) {
+    const now = parts[index] as Part;
+    if (now.piece.kind === "rows") {
+      blocks.pop();
+      const base = (parts[index - 1] as Part).entries.at(-1)?.block as Block & { kind: "table" };
+      const rest = { text: now.source, count: now.piece.count };
+      const shown = now.table?.base === base && now.table.shown.kind === "table" ? now.table.shown : undefined;
+      now.table = { base, shown: shown && shown.rest?.text === rest.text ? shown : { ...base, rest } };
+      blocks.push(now.table.shown);
+    } else for (const { block } of now.entries) blocks.push(block);
+    ends.push(blocks.length);
+  }
+  return { blocks, ends, stayed };
+}
+
+/** Groups the blocks from where they changed. Up to 40 plain nodes are drawn together, any other block alone. */
+function chunksOf(blocks: Block[], stayed: number, state: State | undefined, old: Reading | undefined) {
+  const before = old?.chunks ?? [];
+  let count = before.length;
+  while (count > 0) {
+    const end = state?.chunkEnds[count - 1] as number;
+    const last = before[count - 1] as readonly Block[];
+    // A chunk of nodes with room left takes what comes after it.
+    if (end < stayed || (end === stayed && !(last[0]?.kind === "node" && last.length < GROUP))) break;
+    count--;
+  }
+  const chunks = before.slice(0, count);
+  const chunkEnds = state?.chunkEnds.slice(0, count) ?? [];
+  let at = chunkEnds.at(-1) ?? 0;
+  while (at < blocks.length) {
+    let end = at + 1;
+    if (blocks[at]?.kind === "node") while (end - at < GROUP && blocks[end]?.kind === "node") end++;
+    const chunk = blocks.slice(at, end);
+    const last = before[chunks.length];
+    const same = last?.length === chunk.length && chunk.every((block, i) => block === last[i]);
+    chunks.push(same ? last : chunk);
+    chunkEnds.push(end);
+    at = end;
+  }
+  return { chunks, chunkEnds };
+}
+
+export function* readSlowly(text: string, open: boolean, before?: Reading, long?: number): Generator<void, Reading> {
   const old = before && text.startsWith(before.text) ? before : undefined;
   const state = old && kept.get(old);
-  const pieces = cut(text, state?.cut);
-  const parts = new Map<number, Part>();
-  const list: Part[] = [];
+  const pieces = cut(text, state?.cut, long);
+  const known = new Map(state?.parts.map((found) => [found.piece.from, found]));
+  const parts: Part[] = [];
   for (const [index, piece] of pieces.pieces.entries()) {
     const held = open && index === pieces.pieces.length - 1;
-    const found = state?.parts.get(piece.from);
+    const found = known.get(piece.from);
     const prior = found?.piece.kind === piece.kind ? found : undefined;
-    let part: Part;
-    if (prior && prior.piece === piece && prior.held === held) part = prior;
-    else if (piece.kind === "markdown") part = yield* markdown(piece, text, held, prior);
-    else if (piece.kind === "code") part = code(piece, text, held, prior);
-    else if (piece.kind === "plain") part = plain(piece, text, prior);
-    else part = { piece, held: false, source: text.slice(piece.from, piece.to), entries: [], table: prior?.table };
-    parts.set(piece.from, part);
-    list.push(part);
+    let now: Part;
+    if (prior && prior.piece === piece && prior.held === held) now = prior;
+    else if (piece.kind === "markdown") now = yield* markdown(piece, text, held, prior);
+    else if (piece.kind === "code") now = code(piece, text, held, prior);
+    else if (piece.kind === "plain") now = plain(piece, text, prior);
+    else now = { ...part(piece, false, text.slice(piece.from, piece.to), []), table: prior?.table };
+    parts.push(now);
     yield;
   }
 
-  // The first definition of a name holds, across the pieces.
-  let refs = new Map<string, string>();
-  for (const part of list) {
-    for (const { defines } of part.entries) for (const [key, url] of defines) if (!refs.has(key)) refs.set(key, url);
-  }
-  const known = state?.refs;
-  if (known && known.size === refs.size && [...refs].every(([key, url]) => known.get(key) === url))
-    refs = known as Map<string, string>;
-
-  const blocks: Block[] = [];
-  for (const part of list) {
-    const { piece } = part;
-    let changed: Entry[] | undefined;
-    part.entries.forEach((found, index) => {
-      let { block } = found;
-      if (!("refs" in block)) return;
-      // A block made just now has no map yet. An older one is new only if a name it looked up reads differently.
-      if (block.refs === NO_REFS) block.refs = refs;
-      else if (found.names.some((key) => (block as { refs: Refs }).refs.get(key) !== refs.get(key))) {
-        block = { ...block, refs };
-        changed ??= part.entries.slice();
-        changed[index] = { ...found, block };
-      }
-    });
-    if (changed) part.entries = changed;
-    for (const { block } of part.entries) blocks.push(block);
-
-    if (piece.kind !== "rows") continue;
-    const base = blocks.pop() as Block & { kind: "table" };
-    const rest = { text: part.source, count: piece.count };
-    const shown = part.table?.base === base && part.table.shown.kind === "table" ? part.table.shown : undefined;
-    const same = shown?.rest?.text === rest.text;
-    part.table = { base, shown: same ? (shown as Block) : { ...base, rest } };
-    blocks.push(part.table.shown);
-  }
-
-  const chunks: (readonly Block[])[] = [];
-  let run: Block[] = [];
-  const push = (chunk: Block[]) => {
-    const last = old?.chunks[chunks.length];
-    const same = last?.length === chunk.length && chunk.every((block, i) => block === last[i]);
-    chunks.push(same ? last : chunk);
-  };
-  const flush = () => {
-    if (run.length) push(run);
-    run = [];
-  };
-  for (const block of blocks) {
-    if (block.kind !== "node") {
-      flush();
-      push([block]);
-    } else {
-      run.push(block);
-      if (run.length === GROUP) flush();
-    }
-  }
-  flush();
-
+  const refs = refsOf(parts, state);
+  resolve(parts, refs, state);
+  const { blocks, ends, stayed } = blocksOf(parts, state, old);
+  const { chunks, chunkEnds } = chunksOf(blocks, stayed, state, old);
   const reading = { text, blocks, chunks };
-  kept.set(reading, { cut: pieces, parts, refs });
+  kept.set(reading, { cut: pieces, parts, ends, chunkEnds, refs });
   return reading;
 }
 
-export function read(text: string, open: boolean, before?: Reading): Reading {
-  const steps = readSlowly(text, open, before);
+export function read(text: string, open: boolean, before?: Reading, long?: number): Reading {
+  const steps = readSlowly(text, open, before, long);
   let step = steps.next();
   while (!step.done) step = steps.next();
   return step.value;
