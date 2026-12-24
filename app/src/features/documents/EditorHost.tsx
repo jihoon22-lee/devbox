@@ -1,4 +1,5 @@
-import { Compartment, EditorState, type Extension, type StateEffect } from "@codemirror/state";
+import type { LanguageSupport } from "@codemirror/language";
+import { Compartment, EditorState, type Extension, type StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { DocKey } from "../../rpc/gen/rpc";
@@ -30,8 +31,12 @@ import { useDocuments } from "./store";
 
 export interface EditorHostProps {
   docKey: DocKey;
-  /** A language name or file name; notes default to Markdown. */
+  /** A language name or file name. */
   language?: string;
+  /** A language of its own, in place of `language`. */
+  languageSupport?: () => Promise<LanguageSupport>;
+  /** Where the cursor of a document begins that this window shows for the first time. */
+  start?(doc: Text): number;
   readOnly?: boolean;
   /** Ctrl+S. Defaults to saving the document through the store. */
   onSave?: () => void;
@@ -57,6 +62,8 @@ export const EDITABLE: ReadonlySet<DocState> = new Set<DocState>(["Clean", "Dirt
 export function EditorHost({
   docKey,
   language,
+  languageSupport,
+  start,
   readOnly = false,
   onSave,
   ariaLabel = "문서 편집기",
@@ -72,6 +79,7 @@ export function EditorHost({
   const active = useRef<string | undefined>(undefined);
   const save = useRef(onSave);
   const extra = useRef(extensions);
+  const first = useRef(start);
   const initialLabel = useRef(ariaLabel);
   const wantedLayer = useRef(layer);
   const placed = useRef<StateEffect<unknown>>(undefined);
@@ -85,17 +93,17 @@ export function EditorHost({
   const windowClosing = useDocuments((s) => s.windowClosing);
   const closing = useDocuments((s) => !!(id && s.closingDocs[id]));
   const locked = readOnly || windowClosing || closing || !state || !EDITABLE.has(state);
-  const kind = useDocuments((s) => (id ? s.docs[id]?.policy.kind : undefined)) ?? "note";
 
   const lockedNow = useRef(locked);
 
   useLayoutEffect(() => {
     save.current = onSave;
     extra.current = extensions;
+    first.current = start;
     wantedLayer.current = layer;
     tellFailed.current = onLayerFailed;
     lockedNow.current = locked;
-  }, [onSave, extensions, layer, onLayerFailed, locked]);
+  }, [onSave, extensions, start, layer, onLayerFailed, locked]);
 
   const reportFailure = useCallback((error: unknown) => {
     const shown = active.current;
@@ -178,7 +186,7 @@ export function EditorHost({
     }
     let next = states.current.get(doc.id);
     if (!next) {
-      next = createState(doc.id, doc.text, ariaLabel, extra.current);
+      next = createState(doc.id, doc.text, ariaLabel, extra.current, first.current);
       states.current.set(doc.id, next);
     }
     active.current = doc.id;
@@ -254,7 +262,7 @@ export function EditorHost({
     const target = id;
     if (!target || !loaded || active.current !== target) return;
     let cancelled = false;
-    void languageFor(language, kind).then(
+    void (languageSupport?.() ?? languageFor(language)).then(
       (support) => {
         if (cancelled) return;
         const spec = { effects: languageSlot.reconfigure(support ?? []) };
@@ -271,12 +279,18 @@ export function EditorHost({
     return () => {
       cancelled = true;
     };
-  }, [id, loaded, language, kind]);
+  }, [id, loaded, language, languageSupport]);
 
   return <div ref={host} data-keyscope="editor" style={{ height: "100%" }} />;
 }
 
-function createState(id: string, text: string, label: string, extensions: Extension = []): EditorState {
+function createState(
+  id: string,
+  text: string,
+  label: string,
+  extensions: Extension = [],
+  start: (doc: Text) => number = () => 0,
+): EditorState {
   const dispatch = useDocuments.getState().dispatch;
   const handlers = {
     edit: (next: string) => dispatch(id, { type: "edit", text: next }),
@@ -287,8 +301,10 @@ function createState(id: string, text: string, label: string, extensions: Extens
     },
   };
   // Starts locked; the editing effect unlocks it for editable states.
+  const doc = Text.of(text.split(/\r\n?|\n/));
   return EditorState.create({
-    doc: text,
+    doc,
+    selection: { anchor: start(doc) },
     extensions: [documentExtensions(handlers, true, label), extraSlot.of(extensions), documentId.of(id)],
   });
 }

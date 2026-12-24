@@ -56,6 +56,11 @@ function write(change: Partial<Saved>, now: Saved): void {
   }
 }
 
+/** The notes just made that no editor has shown yet, by path. */
+const made = new Set<string>();
+/** Whether the note was just made, and so its cursor goes to its end. Only the first who asks is told so. */
+export const takeMade = (path: string): boolean => made.delete(path);
+
 export const useNoteViews = create<NoteViews>()((set, get) => ({
   modes: {},
   failed: {},
@@ -68,6 +73,7 @@ export const useNoteViews = create<NoteViews>()((set, get) => ({
   },
   settle(path, toWrite = false) {
     const { modes } = get();
+    if (toWrite) made.add(path);
     const now = chosenView(get(), path);
     const mode = toWrite && now === "read" ? "edit" : now;
     if (modes[path] !== mode) set({ modes: { ...modes, [path]: mode } });

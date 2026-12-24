@@ -1,6 +1,6 @@
-import type { Extension, StateEffect } from "@codemirror/state";
+import type { Extension, StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { useToasts } from "../../ui";
 import { usePane } from "../../workbench/pane";
@@ -8,8 +8,11 @@ import { EDITABLE, EditorHost } from "../documents/EditorHost";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { noteHost } from "./editor/guard";
+import { start } from "./editor/touch";
+import { noteLanguage } from "./markdown/language";
 import { noteKey } from "./notePaths";
 import { type Place, usePlace, usePlaces } from "./notePlace";
+import { takeMade } from "./noteViews";
 import { findHeading } from "./outline";
 import { imagePaste } from "./pasteImage";
 import { textArrived, useOutline } from "./useOutline";
@@ -114,9 +117,12 @@ export function NoteEditor({
     ],
     [client],
   );
+  const first = useCallback((doc: Text) => (takeMade(path) ? doc.length : start(doc)), [path]);
   return (
     <EditorHost
       docKey={key}
+      languageSupport={noteLanguage}
+      start={first}
       ariaLabel="노트 편집기"
       extensions={extensions}
       onView={setView}

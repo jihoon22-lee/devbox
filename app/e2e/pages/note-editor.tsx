@@ -12,6 +12,8 @@ import { keyId, memoryJournal } from "../../src/features/documents/offlineJourna
 import { useDocuments } from "../../src/features/documents/store";
 import { field, filter, guard, keys, listener, plugin, SafeWidget } from "../../src/features/notes/editor/guard";
 import { editLayer } from "../../src/features/notes/editor/index";
+import { placed, start } from "../../src/features/notes/editor/touch";
+import { noteLanguage } from "../../src/features/notes/markdown/language";
 import { NoteBody } from "../../src/features/notes/NoteBody";
 import { useNoteMode } from "../../src/features/notes/noteMode";
 import { useNoteViews } from "../../src/features/notes/noteViews";
@@ -181,7 +183,15 @@ async function show(note: typeof key | undefined) {
       (views ? (
         <Views path={note.path} />
       ) : (
-        <EditorHost docKey={note} layer={layer} readOnly={readOnly} onLayerFailed={() => counts.failed++} />
+        <EditorHost
+          docKey={note}
+          languageSupport={noteLanguage}
+          start={start}
+          extensions={placed}
+          layer={layer}
+          readOnly={readOnly}
+          onLayerFailed={() => counts.failed++}
+        />
       )),
   );
   const id = note && useDocuments.getState().find(note)?.id;

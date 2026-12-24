@@ -2,7 +2,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import { watchComposition } from "../documents/composition";
-import { MAX_IMAGE_BYTES, pasteImage } from "./pasteImage";
+import { imagePaste, MAX_IMAGE_BYTES, pasteImage } from "./pasteImage";
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
 let view: EditorView | undefined;
@@ -113,6 +113,20 @@ test.each([
   ["behind the selected text, which stays", "앞 ¦고른 글¦ 뒤", `앞 고른 글${picture}¦ 뒤`],
 ])("a picture goes %s", async (_, before, after) => {
   expect(await pasteAt(before)).toBe(after);
+});
+
+test("a picture goes to the end of a note just opened, and to its start once the cursor was put there", async () => {
+  const pasted = async (place: boolean) => {
+    // The paste handler brings along what knows of the cursor.
+    const state = EditorState.create({ doc: "글\n\n끝", extensions: imagePaste(() => null) });
+    const v = new EditorView({ state });
+    view = v;
+    if (place) v.dispatch({ selection: { anchor: 0 } });
+    await pasteImage(v, png(), { notePath: "a.md", attach: async () => attached, onError: vi.fn() });
+    return v.state.doc.toString();
+  };
+  expect(await pasted(false)).toBe(`글\n\n끝\n\n${picture}`);
+  expect(await pasted(true)).toBe(`${picture}글\n\n끝`);
 });
 
 test("a picture waits for the end of a composition, and says so when the note is gone by then", async () => {

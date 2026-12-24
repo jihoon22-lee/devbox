@@ -1,6 +1,6 @@
 import { undo } from "@codemirror/commands";
 import { markdownLanguage } from "@codemirror/lang-markdown";
-import { EditorState } from "@codemirror/state";
+import { EditorState, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -14,6 +14,7 @@ import { targetKey } from "../../workbench/target";
 import { activeEditors } from "../documents/editorStates";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
+import { placed, start } from "./editor/touch";
 import { noteKey, noteTarget } from "./notePaths";
 import { useNoteViews } from "./noteViews";
 import { askSubPage, childFolder, linkChange, linkLabel, relativeLink } from "./subPage";
@@ -23,10 +24,15 @@ import { NotesWire } from "./test-wire";
 /** `text` with `¦` for the cursor (two for a selection), and what it is after the link went in. */
 function put(marked: string): string {
   const [head = "", middle = "", tail] = marked.split("¦");
-  const state = EditorState.create({
-    doc: head + middle + (tail ?? ""),
+  const { state } = EditorState.create({ doc: head + middle + (tail ?? ""), extensions: placed }).update({
     selection: { anchor: head.length, head: head.length + (tail === undefined ? 0 : middle.length) },
   });
+  return state.update({ changes: linkChange(state, "[새](a/b.md)") }).state.doc.toString();
+}
+/** The same into a note just opened, in which nobody has put the cursor yet. */
+function putFresh(text: string): string {
+  const doc = Text.of(text.split("\n"));
+  const state = EditorState.create({ doc, selection: { anchor: start(doc) }, extensions: placed });
   return state.update({ changes: linkChange(state, "[새](a/b.md)") }).state.doc.toString();
 }
 
@@ -66,13 +72,9 @@ test.each([
     "    <script src=a>\n\n# 제목\n\n끝¦",
     "    <script src=a>\n\n# 제목\n\n끝[새](a/b.md)",
   ],
-  ["to the end when no cursor was placed", "¦# 제목\n\n끝\n", "# 제목\n\n끝\n\n[새](a/b.md)\n"],
+  ["to the start of the note when the cursor was put there", "¦글\n\n끝\n", "[새](a/b.md)글\n\n끝\n"],
+  ["below a heading at the start from before it", "¦# 제목\n\n끝\n", "# 제목\n\n[새](a/b.md)\n\n끝\n"],
   ["into an empty note", "¦", "[새](a/b.md)"],
-  [
-    "before a fence left open at the end when no cursor was placed",
-    "¦글\n\n```\ncode",
-    "글\n\n[새](a/b.md)\n\n```\ncode",
-  ],
   ["below a heading from before it", "글\n\n¦# 제목\n뒤", "글\n\n# 제목\n\n[새](a/b.md)\n\n뒤"],
   ["below a heading from inside its marks", "#¦# 제목", "## 제목\n\n[새](a/b.md)"],
   ["at the cursor at the start of a heading's text", "## ¦제목", "## [새](a/b.md)제목"],
@@ -87,6 +89,16 @@ test.each([
   ["below the quote from before its first mark", "글\n\n¦> a", "글\n\n> a\n\n[새](a/b.md)"],
 ])("the link goes %s", (_, before, after) => {
   expect(put(before)).toBe(after);
+});
+
+test.each([
+  ["to the end", "# 제목\n\n끝\n", "# 제목\n\n끝\n\n[새](a/b.md)\n"],
+  ["to the end of plain text", "글\n\n끝", "글\n\n끝\n\n[새](a/b.md)"],
+  ["into an empty note", "", "[새](a/b.md)"],
+  ["below front matter that is all there is", "---\na: 1\n---", "---\na: 1\n---\n\n[새](a/b.md)"],
+  ["before a fence left open at the end", "글\n\n```\ncode", "글\n\n[새](a/b.md)\n\n```\ncode"],
+])("with no cursor placed the link goes %s", (_, before, after) => {
+  expect(putFresh(before)).toBe(after);
 });
 
 test("a label is one line, cut at 200 characters before it is escaped", () => {

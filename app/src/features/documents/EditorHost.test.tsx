@@ -1,5 +1,7 @@
 import { isolateHistory } from "@codemirror/commands";
-import { EditorState } from "@codemirror/state";
+import { markdown } from "@codemirror/lang-markdown";
+import { language } from "@codemirror/language";
+import { EditorState, type Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
@@ -251,4 +253,26 @@ test("renaming and recreating the old path keeps independent document undo histo
   undo(editor().content);
   expect(docs().find(renamed)?.text).toBe("alpha");
   expect(docs().find(a)?.text).toBe("recreated independent");
+});
+
+test("a document first shown has its cursor where `start` says, and keeps its own place afterwards", async () => {
+  daemon.write(a, "하나\r\n둘\n");
+  await docs().settled();
+  const start = vi.fn((doc: Text) => doc.length);
+  const rendered = render(<EditorHost docKey={b} start={start} />);
+  expect(editor().view.state.selection.main.head).toBe(4);
+  rendered.rerender(<EditorHost docKey={a} start={start} />);
+  const { view } = editor();
+  expect(start.mock.calls.map(([doc]) => doc.toString())).toEqual(["beta", view.state.doc.toString()]);
+  act(() => view.dispatch({ selection: { anchor: 1 } }));
+  rendered.rerender(<EditorHost docKey={b} start={start} />);
+  rendered.rerender(<EditorHost docKey={a} start={start} />);
+  expect(editor().view.state.selection.main.head).toBe(1);
+  expect(start).toHaveBeenCalledTimes(2);
+});
+
+test("a given language is put on in place of the one the name asks for", async () => {
+  const support = markdown();
+  render(<EditorHost docKey={a} language="a.ts" languageSupport={() => Promise.resolve(support)} />);
+  await vi.waitFor(() => expect(editor().view.state.facet(language)).toBe(support.language));
 });

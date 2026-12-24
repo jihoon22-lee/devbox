@@ -1,6 +1,7 @@
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import type { ChangeSpec, EditorState } from "@codemirror/state";
 import { create } from "zustand";
+import { placed } from "./editor/touch";
 import { frontEnd } from "./markdown/front";
 import { folderOf } from "./notePaths";
 import { chosenView, useNoteViews } from "./noteViews";
@@ -83,8 +84,7 @@ const OPEN_HTML: [RegExp, RegExp][] = [
 export function linkChange(state: EditorState, link: string): ChangeSpec {
   const { doc } = state;
   const { main } = state.selection;
-  // From 14.10 the field `placed` says this exactly.
-  const unplaced = main.empty && main.head === 0;
+  const unplaced = state.field(placed, false) === false;
   const at = unplaced ? doc.length : main.to;
   const text = doc.toString();
   const lineBlank = (number: number) => number < 1 || number > doc.lines || !doc.line(number).text.trim();

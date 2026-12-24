@@ -1,8 +1,6 @@
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { markdown } from "@codemirror/lang-markdown";
 import { bracketMatching, indentOnInput, type LanguageSupport } from "@codemirror/language";
-import { languages } from "@codemirror/language-data";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { Annotation, Compartment, EditorState, type Extension, Prec } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
@@ -70,11 +68,7 @@ export function placeholderState(label: string): EditorState {
   return EditorState.create({ extensions: [codeTheme, editingSlot.of(editing(true, label))] });
 }
 
-/** Notes use Markdown with fenced code highlighting; other documents load their parser on demand. */
-export async function languageFor(
-  language: string | undefined,
-  kind: "note" | "code",
-): Promise<LanguageSupport | null> {
-  if (!language && kind === "note") return markdown({ codeLanguages: languages });
+/** The parser a language name or file name asks for, loaded on demand. */
+export async function languageFor(language: string | undefined): Promise<LanguageSupport | null> {
   return language ? loadLanguage(language) : null;
 }

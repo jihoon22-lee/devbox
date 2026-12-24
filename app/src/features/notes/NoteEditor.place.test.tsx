@@ -1,3 +1,4 @@
+import { language } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, type MockInstance, test, vi } from "vitest";
@@ -6,9 +7,12 @@ import { ToastHost, useToasts } from "../../ui";
 import { memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { useOpenDocument } from "../documents/useOpenDocument";
+import { placed } from "./editor/touch";
+import { noteLanguage } from "./markdown/language";
 import { NoteEditor } from "./NoteEditor";
 import { noteKey } from "./notePaths";
 import { requestPlace, usePlaces } from "./notePlace";
+import { takeMade, useNoteViews } from "./noteViews";
 import { NotesSession } from "./session";
 import { NotesWire } from "./test-wire";
 
@@ -21,9 +25,9 @@ const TEXT = "# 첫째\n\n본문\n\n## 둘째\n\n끝\n";
 let wire: NotesWire;
 let scrolled: MockInstance<typeof EditorView.scrollIntoView>;
 
-function Open() {
-  useOpenDocument(noteKey("a.md"), { kind: "note" });
-  return <NoteEditor path="a.md" candidates={[]} />;
+function Open({ path }: { path: string }) {
+  useOpenDocument(noteKey(path), { kind: "note" });
+  return <NoteEditor path={path} candidates={[]} />;
 }
 beforeEach(() => {
   wire = new NotesWire();
@@ -34,11 +38,11 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const show = () =>
+const show = (path = "a.md") =>
   render(
     <RpcProvider client={wire.client}>
       <NotesSession journal={memoryJournal()} windowId="main" />
-      <Open />
+      <Open path={path} />
       <ToastHost />
     </RpcProvider>,
   );
@@ -59,4 +63,32 @@ test("a heading that is not there is said and the note stays where it was", asyn
   expect(await screen.findByText("‘설치’ 제목을 찾지 못했습니다.")).toBeInTheDocument();
   expect(scrolled).not.toHaveBeenCalled();
   expect(usePlaces.getState().places).toEqual({});
+});
+
+test("the cursor of a note begins at its text, and at the end of a note just made", async () => {
+  const shown = async () => {
+    const content = await screen.findByRole("textbox", { name: "노트 편집기" });
+    await waitFor(() => expect(content).toHaveAttribute("aria-readonly", "false"));
+    return EditorView.findFromDOM(content)!;
+  };
+  const first = show();
+  const { state } = await shown();
+  expect(state.selection.main.head).toBe(2);
+  expect(state.field(placed)).toBe(false);
+  first.unmount();
+
+  wire.docs.write(noteKey("new.md"), "# 새 노트\n\n");
+  useNoteViews.getState().settle("new.md", true);
+  const made = show("new.md");
+  expect((await shown()).state.selection.main.head).toBe(8);
+  made.unmount();
+  // Once: when the note is opened again it is a note like any other.
+  expect(takeMade("new.md")).toBe(false);
+});
+
+test("a note is read with the rules of notes", async () => {
+  show();
+  const content = await screen.findByRole("textbox", { name: "노트 편집기" });
+  const { language: support } = await noteLanguage();
+  await waitFor(() => expect(EditorView.findFromDOM(content)?.state.facet(language)).toBe(support));
 });

@@ -4,6 +4,7 @@ import { RpcError } from "../../rpc/client";
 import type { Attached, AttachImage } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { whenQuiet } from "../documents/composition";
+import { placed } from "./editor/touch";
 import { linkChange } from "./subPage";
 
 /** The daemon's attachment limit (`notes.attach`); larger images are refused before any call. */
@@ -81,7 +82,8 @@ export async function pasteImage(view: EditorView, file: Blob & { name?: string 
 
 /** Paste handler for the note editor: takes the first image of the clipboard, if any. */
 export function imagePaste(deps: () => PasteDeps | null): Extension {
-  return EditorView.domEventHandlers({
+  // `placed` in every view of the note: with no cursor placed the picture goes to the end.
+  const paste = EditorView.domEventHandlers({
     paste(event, view) {
       const file = [...(event.clipboardData?.files ?? [])].find((item) => item.type.startsWith("image/"));
       const current = deps();
@@ -91,4 +93,5 @@ export function imagePaste(deps: () => PasteDeps | null): Extension {
       return true;
     },
   });
+  return [placed, paste];
 }
