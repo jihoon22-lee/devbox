@@ -14,7 +14,7 @@ import { renameNote } from "./renameStatus";
 import { moveToTrash } from "./trash";
 
 /** The menu of a note in any list of notes. */
-export function noteMenu({
+function noteMenu({
   client,
   path,
   vault,
@@ -45,18 +45,15 @@ export function useRowMenus() {
   const { client } = useRpcSession();
   const { vault, favorites } = useVaultNotes();
   const [renaming, setRenaming] = useState<string | null>(null);
+  // The panes follow once the daemon moved the note (`documents.moved`).
+  const relocate = (from: string, to: string) => {
+    if (to !== from) void renameNote(client, from, to);
+  };
   return {
+    relocate,
     menuOf: (path: string) =>
       noteMenu({ client, path, vault, favorite: favorites.includes(path), rename: setRenaming }),
-    dialog: (
-      <RenameDialog
-        path={renaming}
-        onClose={() => setRenaming(null)}
-        onRename={(from, to) => {
-          if (to !== from) void renameNote(client, from, to);
-        }}
-      />
-    ),
+    dialog: <RenameDialog path={renaming} onClose={() => setRenaming(null)} onRename={relocate} />,
   };
 }
 

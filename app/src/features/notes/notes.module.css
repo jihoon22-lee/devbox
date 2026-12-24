@@ -10,7 +10,7 @@
   overflow: hidden;
 }
 .find {
-  padding: var(--space-2) var(--space-2) 0;
+  padding: var(--space-2) var(--space-2) var(--space-1);
 }
 .find input {
   box-sizing: border-box;
@@ -40,16 +40,23 @@
 /* Icon, title and folder; a snippet takes the line under them. */
 .results .treeButton {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) fit-content(50%);
+  grid-template-columns: auto minmax(0, 1fr) fit-content(40%);
   align-content: center;
+  /* The snippet stays with its title, and rows stand apart. */
+  row-gap: 0;
   min-height: var(--row-md);
+  padding-block: var(--space-1);
+}
+/* The column bounds the title here, not the share `.noteRow` gives it. */
+.results .noteRow .treeLabel {
+  max-width: none;
 }
 .results .where {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .snippet {
-  grid-column: 1 / -1;
+  grid-column: 2 / -1;
   min-width: 0;
   overflow: hidden;
   color: var(--fg-muted);

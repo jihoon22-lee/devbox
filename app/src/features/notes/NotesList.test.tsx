@@ -1,11 +1,14 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
+import { RpcProvider } from "../../rpc/RpcProvider";
+import { TooltipProvider } from "../../ui";
 import * as open from "../../workbench/open";
 import { resetWorkbench } from "../../workbench/store";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
+import { NotesList } from "./NotesList";
 import { noteTarget } from "./notePaths";
 import { showNotes } from "./test-pane";
 import { NotesWire } from "./test-wire";
@@ -165,6 +168,7 @@ test("the star of the note head and the row menu keep and drop a favourite", asy
   expect(stored().favorites).toEqual([]);
 });
 
+const list = () => within(screen.getByRole("tabpanel"));
 const finding = () => screen.findByRole("searchbox", { name: "노트 찾기" });
 const type = (box: HTMLElement, value: string) => fireEvent.change(box, { target: { value } });
 const hit = (path: string, title: string) => ({ path, title, snippet: `${title} 둘째 줄`, rangesUtf16: [] });
@@ -231,6 +235,60 @@ test("search.changed reads the results again", async () => {
   await waitFor(() => expect(wire.requests("search.notes")).toHaveLength(2));
 });
 
+test("the same text searched again after the box was empty reads the notes again", async () => {
+  wire.handlers["search.notes"] = () => hits([hit("a/plan.md", "Plan")]);
+  showNotes(wire);
+  const box = await finding();
+  type(box, "pl");
+  await screen.findByRole("button", { name: "Plan a" });
+  type(box, "");
+  // Nothing on screen hears of this change.
+  wire.handlers["search.notes"] = () => hits([hit("b.md", "B")]);
+  act(() => wire.emit("search.changed", { rev: "2" }, "2"));
+  type(box, "pl");
+  expect(await screen.findByRole("button", { name: "B 보관함" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Plan a" })).toBeNull();
+});
+
+test("a list closed and opened again reads its search again", async () => {
+  wire.handlers["search.notes"] = () => hits([hit("a/plan.md", "Plan")]);
+  const shell = (open: boolean) => (
+    <TooltipProvider>
+      <RpcProvider client={wire.client}>{open && <NotesList />}</RpcProvider>
+    </TooltipProvider>
+  );
+  const view = render(shell(true));
+  type(await finding(), "pl");
+  await screen.findByRole("button", { name: "Plan a" });
+  view.rerender(shell(false));
+  wire.handlers["search.notes"] = () => hits([hit("b.md", "B")]);
+  view.rerender(shell(true));
+  expect(await screen.findByRole("button", { name: "B 보관함" })).toBeVisible();
+});
+
+test("a failed search says so and asks again on [다시 시도]", async () => {
+  wire.handlers["search.notes"] = () => {
+    throw new RpcError("internal");
+  };
+  showNotes(wire);
+  type(await finding(), "pl");
+  await list().findByRole("alert");
+  wire.handlers["search.notes"] = () => hits([hit("a/plan.md", "Plan")]);
+  await userEvent.click(list().getByRole("button", { name: "다시 시도" }));
+  expect(await screen.findByRole("button", { name: "Plan a" })).toBeVisible();
+  expect(list().queryByRole("alert")).toBeNull();
+});
+
+test("note search turned off offers no retry that cannot succeed", async () => {
+  wire.handlers["search.notes"] = () => {
+    throw new RpcError("search.notes_disabled");
+  };
+  showNotes(wire);
+  type(await finding(), "pl");
+  expect(await list().findByRole("alert")).toHaveTextContent("노트 검색을 껐습니다.");
+  expect(list().queryByRole("button", { name: "다시 시도" })).toBeNull();
+});
+
 test("Down goes to the first result and Escape clears, neither while composing", async () => {
   wire.handlers["search.notes"] = () => hits([hit("a/plan.md", "Plan"), hit("b.md", "B")]);
   showNotes(wire);
@@ -268,32 +326,50 @@ test("a result row opens a preview tab as the other lists do", async () => {
   expect(opened).toHaveBeenCalledWith(noteTarget("a/plan.md"), { place: "preview", show: "visible" });
 });
 
-test("a tag lists its notes, the next 256 follow, and [태그 목록] goes back", async () => {
+test("a tag lists its notes, the next page follows, and [태그 목록] goes back", async () => {
   const note = (n: number) => ({ path: `t/${n}.md`, title: `N${n}` });
-  wire.handlers["notes.tags"] = () => ({ rev: "1", items: [{ tag: "업무", count: 257 }], truncated: false });
+  wire.handlers["notes.tags"] = () => ({ rev: "1", items: [{ tag: "업무", count: 3 }], truncated: false });
   wire.handlers["notes.with_tag"] = ({ cursor }) =>
     cursor
-      ? { rev: "1", items: [note(256)], nextCursor: null }
-      : { rev: "1", items: Array.from({ length: 256 }, (_, n) => note(n)), nextCursor: "t/255.md" };
+      ? { rev: "1", items: [note(2)], nextCursor: null }
+      : { rev: "1", items: [note(0), note(1)], nextCursor: "t/1.md" };
   const opened = vi.spyOn(open, "openTarget");
   useNoteList.setState({ tab: "tags" });
   showNotes(wire);
-  await press("#업무 257");
+  await press("#업무 3");
   expect(await screen.findByRole("heading", { name: "#업무" })).toBeVisible();
   fireEvent.click(await screen.findByRole("button", { name: "N0 t" }));
   expect(opened).toHaveBeenCalledWith(noteTarget("t/0.md"), { place: "preview", show: "visible" });
   await press("더 보기");
-  await screen.findByRole("button", { name: "N256 t" });
+  await screen.findByRole("button", { name: "N2 t" });
   expect(wire.requests("notes.with_tag")).toEqual([
     { tag: "업무", cursor: null },
-    { tag: "업무", cursor: "t/255.md" },
+    { tag: "업무", cursor: "t/1.md" },
   ]);
   expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
   act(() => wire.emit("notes.changed", { rev: "2", paths: [] }, "2"));
   await waitFor(() => expect(wire.requests("notes.with_tag").length).toBeGreaterThan(2));
   await press("태그 목록");
   expect(await screen.findByRole("list", { name: "태그" })).toBeVisible();
-}, 30_000);
+});
+
+test("a failed next page keeps the rows and offers [다시 시도]", async () => {
+  let fails = true;
+  wire.handlers["notes.with_tag"] = ({ cursor }) => {
+    if (cursor && fails) throw new RpcError("notes.busy");
+    const path = cursor ? "b.md" : "a.md";
+    return { rev: "1", items: [{ path, title: path }], nextCursor: cursor ? null : "a.md" };
+  };
+  useNoteList.setState({ tab: "tags", tag: "업무" });
+  showNotes(wire);
+  await press("더 보기");
+  expect(await list().findByRole("alert")).toHaveTextContent("노트 링크를 고치는 중입니다.");
+  expect(screen.getByRole("button", { name: "a.md 보관함" })).toBeVisible();
+  fails = false;
+  await userEvent.click(list().getByRole("button", { name: "다시 시도" }));
+  expect(await screen.findByRole("button", { name: "b.md 보관함" })).toBeVisible();
+  expect(list().queryByRole("alert")).toBeNull();
+});
 
 test("a tag nothing carries says so", async () => {
   wire.handlers["notes.with_tag"] = () => ({ rev: "1", items: [], nextCursor: null });

@@ -1,5 +1,6 @@
-import { messageText } from "../../rpc/messages";
+import { useQueryClient } from "@tanstack/react-query";
 import { NoteRow, useRowMenus } from "./NoteRow";
+import { NotesErrorState } from "./NotesErrorState";
 import { folderOf } from "./notePaths";
 import s from "./notes.module.css";
 import { useNoteList } from "./useNoteList";
@@ -49,13 +50,11 @@ export function NoteResults() {
   const text = useNoteList((state) => state.query);
   const { items, truncated, error } = useNoteSearch(text);
   const { menuOf, dialog } = useRowMenus();
+  const cache = useQueryClient();
+  const again = () => void cache.refetchQueries({ queryKey: ["search.notes"], type: "active" });
   return (
     <div className={s.scroll}>
-      {error && (
-        <p role="alert" className={s.notice}>
-          {messageText(error.code, error.detail, error.diagnosticId)}
-        </p>
-      )}
+      {error && <NotesErrorState error={error} retry={again} />}
       {items && !items.length && <NothingFound>{`‘${text}’이 들어 있는 노트가 없습니다.`}</NothingFound>}
       <ul className={s.results}>
         {items?.map((hit) => (

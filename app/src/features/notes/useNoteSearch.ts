@@ -28,6 +28,8 @@ export function useNoteSearch(text: string): { items?: NoteHit[]; truncated: boo
     queryKey: ["search.notes", params],
     queryFn: ({ signal }) => client.call("search.notes", params, { signal }),
     enabled: state === "ready" && asked !== "",
+    // Nobody hears of a change while no results are on screen, so a kept answer is read again.
+    staleTime: 0,
     networkMode: "always",
     retry: false,
     meta: { generation },

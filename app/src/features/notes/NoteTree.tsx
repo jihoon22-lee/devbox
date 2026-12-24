@@ -9,13 +9,11 @@ import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { createNote } from "./actions";
 import { type ListRow, listRows } from "./listRows";
-import { NoteRow, noteMenu, RowMenu } from "./NoteRow";
+import { NoteRow, RowMenu, useRowMenus } from "./NoteRow";
 import { NotesErrorState } from "./NotesErrorState";
 import { noteMemory, useVaultNotes } from "./noteMemory";
 import { fileName, folderOf, joinPath, noteTarget } from "./notePaths";
 import s from "./notes.module.css";
-import { RenameDialog } from "./RenameDialog";
-import { renameNote } from "./renameStatus";
 import { type TreeRow, treeRows } from "./treeRows";
 import { useLostPaths } from "./useLostPaths";
 import { flipped, useNoteList } from "./useNoteList";
@@ -46,7 +44,7 @@ export function NoteTree({ onTemplate }: { onTemplate(folder: string): void }) {
     return active?.kind === "document" && active.root === "vault" ? active.path : undefined;
   });
   const { collapsed, closed, allRecent, folder: chosen, revealed, select } = useNoteList();
-  const [renaming, setRenaming] = useState<string | null>(null);
+  const { menuOf, relocate, dialog } = useRowMenus();
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [startAt, setStartAt] = useState<{ index: number }>();
   const items = tree.data?.items;
@@ -95,10 +93,6 @@ export function NoteTree({ onTemplate }: { onTemplate(folder: string): void }) {
     openTarget(noteTarget(pressed.current));
   };
 
-  // The panes follow once the daemon moved the note (`documents.moved`).
-  const relocate = (from: string, to: string) => {
-    if (to !== from) void renameNote(client, from, to);
-  };
   const move = (from: string, folder: string) => relocate(from, joinPath(folder, fileName(from)));
   const dropOn = (folder: string) => ({
     onDragOver: (event: DragEvent) => {
@@ -131,9 +125,6 @@ export function NoteTree({ onTemplate }: { onTemplate(folder: string): void }) {
       refuse(event);
     },
   };
-  const menuOf = (path: string) =>
-    noteMenu({ client, path, vault, favorite: favorites.includes(path), rename: setRenaming });
-
   const folderMenu = (folder: string) => [
     { label: "여기에 새 노트", onSelect: () => void createNote(client, folder) },
     { label: "여기에 템플릿으로 만들기…", afterClose: true, onSelect: () => onTemplate(folder) },
@@ -241,7 +232,7 @@ export function NoteTree({ onTemplate }: { onTemplate(folder: string): void }) {
         label="노트 목록"
         rowHeight={28}
       />
-      <RenameDialog path={renaming} onClose={() => setRenaming(null)} onRename={relocate} />
+      {dialog}
     </div>
   );
 }
