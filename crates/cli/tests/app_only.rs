@@ -158,3 +158,36 @@ async fn the_text_of_answers_goes_only_to_the_app() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_shell_cannot_ask_for_a_quote() {
+    let d = TestDaemon::start();
+    let source = json!({"kind":"run","runId":"run-1"});
+    let request = json!({
+        "lines":[{"source":source,"at":"10:00","stream":"stdout","text":"ready"}],
+        "titles":[{"source":source,"title":"web"}],
+        "skipped":0,
+    });
+    for kind in [ClientKind::Cli, ClientKind::Mcp] {
+        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
+            .await
+            .expect("fixture client");
+        let result = bounded(other.raw_call("logs.quote", request.clone(), None)).await;
+        assert!(
+            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
+            "{kind:?}: {result:?}"
+        );
+    }
+    let ServerMessage::Response {
+        result: Some(quote),
+        error: None,
+        ..
+    } = renderer(&d, "logs.quote", request).await
+    else {
+        panic!("the app may ask for a quote");
+    };
+    assert_eq!(
+        serde_json::from_str::<Value>(quote.get()).expect("quote"),
+        json!({"text":"출처: web\n> 10:00 stdout ready","lines":1,"omitted":0,"masked":0})
+    );
+}

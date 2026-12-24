@@ -271,3 +271,106 @@ async fn recorded_run_stdout_stderr_are_streamed_and_searched() {
     );
     stream.close().await.expect("fixture result");
 }
+
+#[tokio::test]
+async fn nothing_of_a_quote_reaches_the_daemon_log() {
+    use devbox_secrets::{SecretsService, SetSecret, crypto::Key};
+    use serde_json::json;
+    const NAME: &str = "OWNED_QUOTE_NAME";
+    const VALUE: &str = "owned-quote-value";
+    let mut daemon = support::TestDaemon::fixture();
+    daemon.paths.ensure_dirs().expect("owned folders");
+    let key = [7; 32];
+    {
+        // Stored before the daemon starts, so that it begins without the key.
+        let paths = daemon.paths.clone();
+        let migrations = devbox_secrets::MIGRATIONS;
+        let db = devbox_core::Db::open(&paths.db_path, &paths.backups_dir, "test", migrations)
+            .expect("owned database");
+        let store = SecretsService::with_key(db, paths, Key::from_bytes(key))
+            .await
+            .expect("owned key");
+        let (name, value) = (NAME.into(), VALUE.into());
+        store
+            .set(SetSecret { name, value })
+            .await
+            .expect("owned value");
+    }
+    daemon.extra_env.push(("RUST_LOG".into(), "trace".into()));
+    daemon.launch();
+    let client = daemon.client().await;
+    let source = json!({"kind":"file","path":"/var/log/owned-quote-path"});
+    let line =
+        |text: &str, at: &str| json!({"source":source,"at":at,"stream":"stdout","text":text});
+    let text = format!("owned-quote-line {VALUE}");
+    let request = |lines: Vec<serde_json::Value>| {
+        let titles = [json!({"source":source,"title":format!("owned-quote-title {VALUE}")})];
+        json!({"lines":lines,"titles":titles,"skipped":0})
+    };
+    let good = request(vec![line(&text, "10:00")]);
+    let mut untitled = good.clone();
+    untitled["titles"][0]["source"]["path"] = "/var/log/owned-quote-other".into();
+    let mut malformed = good.clone();
+    malformed["lines"] = text.clone().into();
+    let ask = |request: &serde_json::Value| {
+        let call = client.raw_call("logs.quote", request.clone(), None);
+        async move { bounded(call).await.map_err(|error| format!("{error:?}")) }
+    };
+
+    let mut answers = vec![(ask(&good).await, "secrets.key_mismatch")];
+    let app = bounded(Client::connect(
+        &daemon.socket,
+        ClientKind::App,
+        &daemon.instance,
+    ))
+    .await
+    .expect("native client");
+    let unlock = devbox_protocol::secrets::Unlock { key: key.into() };
+    app.raw_call("secrets.unlock", &unlock, None)
+        .await
+        .expect("unlock");
+    let quote = ask(&good).await.expect("quote");
+    assert!(quote.contains("owned-quote-line [REDACTED]") && !quote.contains(VALUE));
+    for (request, code) in [
+        (
+            request(vec![line(&text, "10:00"); 201]),
+            "observe.limit_exceeded",
+        ),
+        (
+            request(vec![line(&format!("{text}\0"), "10:00")]),
+            "observe.invalid_input",
+        ),
+        (
+            request(vec![line(&text, &VALUE.repeat(3))]),
+            "observe.invalid_input",
+        ),
+        (untitled, "observe.invalid_input"),
+        (malformed, "invalid_params"),
+    ] {
+        answers.push((ask(&request).await, code));
+    }
+    for at in 0..4 {
+        let (name, value) = (format!("LARGE_{at}"), "v".repeat(256 * 1024));
+        client
+            .call::<devbox_secrets::Set>(&SetSecret { name, value })
+            .await
+            .expect("owned large value");
+    }
+    answers.push((ask(&good).await, "internal"));
+    for (answer, code) in answers {
+        let error = answer.expect_err(code);
+        assert!(error.contains(code), "{code}: {error}");
+        assert!(!error.contains("owned-quote"), "{error}");
+    }
+
+    daemon.stop();
+    let mut logs = std::fs::read_to_string(daemon.home.path().join("stderr.log")).expect("log");
+    for file in std::fs::read_dir(&daemon.paths.log_dir).expect("log folder") {
+        logs += &std::fs::read_to_string(file.expect("log file").path()).expect("log file");
+    }
+    assert!(logs.contains("mask a log quote"), "the log is written");
+    for private in ["owned-quote", NAME, "LARGE_"] {
+        let line = logs.lines().find(|line| line.contains(private));
+        assert_eq!(line, None, "{private}");
+    }
+}

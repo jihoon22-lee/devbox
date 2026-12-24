@@ -17,6 +17,7 @@ pub mod observe;
 mod older_client;
 pub mod outbox;
 mod problems;
+mod quote;
 mod response_note;
 pub mod routes;
 mod secret_routes;
@@ -327,6 +328,9 @@ pub async fn run(paths: Paths, foreground: bool) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod quote_tests;
 
 #[cfg(test)]
 mod response_note_tests;

@@ -92,6 +92,43 @@ pub struct SearchResult {
     pub items: Vec<LogLine>,
     pub next_cursor: Option<SearchCursor>,
 }
+// The types of a quote deliberately have no Debug implementation: they hold log lines that are not
+// masked yet.
+#[derive(Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct QuoteLogs {
+    /// As on the screen: at most 200 lines and 256 KiB of text.
+    pub lines: Vec<QuoteLine>,
+    /// One for each source of the lines, at most 8.
+    pub titles: Vec<QuoteTitle>,
+    /// How many lines the app left out in front for those limits.
+    pub skipped: u32,
+}
+#[derive(Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct QuoteLine {
+    pub source: LogSource,
+    /// The time as the screen shows it.
+    pub at: String,
+    pub stream: LogStream,
+    pub text: String,
+}
+#[derive(Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct QuoteTitle {
+    pub source: LogSource,
+    pub title: String,
+}
+#[derive(Serialize, Deserialize, TS)]
+pub struct LogQuote {
+    pub text: String,
+    /// The lines in `text`.
+    pub lines: u32,
+    /// `skipped` and the lines left out here because the text would be too long.
+    pub omitted: u32,
+    /// The masked places in `text`.
+    pub masked: u32,
+}
 domain_error! {
     pub enum ObserveError {
         InvalidInput = "observe.invalid_input",
@@ -105,6 +142,8 @@ domain_error! {
         InvalidCursor = "observe.invalid_cursor",
         LimitExceeded = "observe.limit_exceeded",
         StreamUnsupported = "observe.stream_unsupported",
+        SecretsLocked = "secrets_locked",
+        SecretKeyMismatch = "secrets.key_mismatch",
     }
 }
 

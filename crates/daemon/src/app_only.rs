@@ -22,6 +22,8 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "folders.patch",
     "folders.read",
     "folders.tree",
+    // A client that may ask for one can try values until its own text comes back masked.
+    "logs.quote",
 ];
 
 /// Topics whose events carry the text of a conversation.
@@ -92,12 +94,11 @@ mod tests {
 
     #[test]
     fn every_agent_and_folder_method_is_listed_once() {
-        let declared: Vec<&str> = crate::routes::declared()
-            .methods
-            .into_iter()
-            .filter(|method| method.starts_with("agents.") || method.starts_with("folders."))
-            .collect();
-        for method in &declared {
+        let declared = crate::routes::declared().methods;
+        let decided = declared
+            .iter()
+            .filter(|method| method.starts_with("agents.") || method.starts_with("folders."));
+        for method in decided {
             let listed = APP_ONLY.iter().chain(SHARED).filter(|m| *m == method);
             assert_eq!(listed.count(), 1, "decide who may call {method}");
         }

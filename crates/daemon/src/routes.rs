@@ -109,6 +109,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_observe::LogsSearch, _, _>(|s, ctx, p| async move {
             super::logs::search(s, ctx, p).await
         })
+        .register::<devbox_observe::LogsQuote, _, _>(|s, _, p| async move {
+            super::quote::quote(&s.secrets, p).await
+        })
         .register::<devbox_runtime::RuntimeContainers, _, _>(|s, ctx, _| async move {
             super::observe::containers(s, ctx.cancel).await
         })
