@@ -349,14 +349,22 @@ impl Run<'_> {
 
     /// The user's action behind a line we wrote while recording, as far as one is read yet.
     fn command(&mut self, msg: &Value) -> Option<Command> {
-        if msg["type"] == "prompt" && msg["streamingBehavior"].is_null() {
-            return Some(Command::Instruct {
-                id: format!("i{}", self.at),
-                content: content(&text(&msg["message"])),
-                settings: ChosenSettings::default(),
-            });
-        }
+        let steer = || Command::Steer {
+            id: format!("s{}", self.at),
+            turn: String::new(),
+            content: content(&text(&msg["message"])),
+        };
         let (key, value) = match msg["type"].as_str()? {
+            "prompt" if msg["streamingBehavior"].is_null() => {
+                return Some(Command::Instruct {
+                    id: format!("i{}", self.at),
+                    content: content(&text(&msg["message"])),
+                    settings: ChosenSettings::default(),
+                });
+            }
+            "prompt" if msg["streamingBehavior"] == "steer" => return Some(steer()),
+            "steer" => return Some(steer()),
+            "compact" => return Some(Command::Compact),
             "set_model" => (
                 SettingKey::Model,
                 format!("{}/{}", text(&msg["provider"]), text(&msg["modelId"])),

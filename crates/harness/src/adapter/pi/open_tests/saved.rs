@@ -69,9 +69,21 @@ fn a_saved_state_without_a_later_field_still_loads() {
         json!({"type": "tool_execution_start", "toolCallId": "c1", "toolName": "bash",
             "args": {"command": "ls"}}),
         json!({"type": "compaction_start"}),
+        json!({"type": "queue_update", "steering": ["look here"], "followUp": []}),
     ] {
         fed(&mut talking, line);
     }
+    talking.step(Input::Do(Command::Steer {
+        id: "s1".into(),
+        turn: String::new(),
+        content: ChatContent::Text {
+            text: "look here".into(),
+        },
+    }));
+    fed(
+        &mut talking,
+        json!({"type": "queue_update", "steering": ["look here", "look here"], "followUp": []}),
+    );
     for drive in [before, after, waiting, talking] {
         let saved = drive.adapter.save();
         let fields: serde_json::Map<String, Value> =

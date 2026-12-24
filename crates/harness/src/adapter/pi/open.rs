@@ -183,6 +183,9 @@ impl Session {
             }
             Why::Stats if head.success => lists::totals(step, line),
             Why::Prompt { instruction, .. } => self.prompted(step, instruction, line, error),
+            Why::Steer { instruction, .. } => self.steered(step, instruction, line, error),
+            Why::Queue if head.success => self.given_back(step, line),
+            Why::Compact => self.compacted(step, error),
             _ => {}
         }
     }

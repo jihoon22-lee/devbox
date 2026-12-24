@@ -10,6 +10,8 @@ mod item_tests;
 #[cfg(test)]
 mod open_tests;
 #[cfg(test)]
+mod steer_tests;
+#[cfg(test)]
 mod trust_tests;
 #[cfg(test)]
 mod turn_tests;
@@ -204,12 +206,22 @@ impl Adapter for Session {
                     self.instruct(&mut step, id, &content);
                 }
             }
+            Input::Do(Command::Steer { id, content, .. }) => {
+                if self.0.phase == Phase::Opened {
+                    self.steer(&mut step, id, &content);
+                }
+            }
+            Input::Do(Command::Compact) => {
+                if self.0.phase == Phase::Opened {
+                    self.compact(&mut step);
+                }
+            }
             Input::Do(Command::Set { key, value }) => {
                 if self.0.phase == Phase::Opened {
                     self.0.settings.set(&mut step, &mut self.0.pipe, key, value);
                 }
             }
-            // Tasks 9.3 and 9.4 add the other commands.
+            // Task 9.4 adds the other commands.
             Input::Do(_) => {}
             Input::Close => {
                 self.0.closed = true;
@@ -248,9 +260,15 @@ impl Session {
     fn not_written(&mut self, step: &mut Step, id: u64) {
         let before = step.events.len();
         self.0.pipe.not_written(id, step);
-        let refused = |event: &Event| matches!(event, Event::SettingRefused { .. });
-        if step.events[before..].iter().any(refused) {
-            self.0.settings.forget();
+        for event in &step.events[before..] {
+            match event {
+                Event::SettingRefused { .. } => self.0.settings.forget(),
+                // Else a later steer of the same text would be taken for this one.
+                Event::Returned { instruction } => {
+                    self.0.talk.handed.forget(instruction);
+                }
+                _ => {}
+            }
         }
     }
 }

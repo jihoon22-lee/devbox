@@ -1,5 +1,6 @@
 //! The turns of a conversation and what is in them. It writes no command.
 
+use super::handed::Handed;
 use super::items::{Call, Fill, ToolLine, ToolResult};
 use super::wire::{Line, odd, said};
 use super::{fail, message};
@@ -43,6 +44,8 @@ struct Streaming {
 struct Failure {
     status: Option<u16>,
     text: String,
+    /// A retry, or a notice of ours, has said it.
+    told: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -51,6 +54,8 @@ pub struct Talk {
     pub turn: Option<Turn>,
     /// By `short_id(toolCallId)`.
     pub calls: BTreeMap<String, Call>,
+    /// The steers and the tool's own queue.
+    pub handed: Handed,
     #[serde(skip)]
     generation: u32,
     #[serde(skip)]
@@ -95,6 +100,14 @@ struct Message {
     is_error: bool,
     #[serde(deserialize_with = "odd")]
     details: Option<Box<RawValue>>,
+}
+
+/// `queue_update`. Its `followUp` is never ours.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Queued {
+    #[serde(deserialize_with = "odd")]
+    steering: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -194,6 +207,13 @@ impl Talk {
         {
             step.events.push(Event::Accepted { instruction });
         }
+        // A steer that left the queue of a run that went to its end is in the conversation,
+        // though the line of its message was lost.
+        if matches!(how, TurnEnd::Completed | TurnEnd::Failed { .. }) && !turn.stopping {
+            for instruction in self.handed.gone() {
+                step.events.push(Event::Accepted { instruction });
+            }
+        }
         step.events.push(Event::TurnEnded {
             turn: turn.id,
             end: how,
@@ -211,8 +231,8 @@ impl Talk {
         }
     }
 
-    /// The lines both tools write in one shape: `message_*`, `auto_retry_*`, `extension_error`.
-    /// False for any other.
+    /// The lines both tools write in one shape: `message_*`, `auto_retry_*`, `extension_error`,
+    /// `queue_update`. False for any other.
     pub fn read(&mut self, step: &mut Step, line: &Line<'_>, fill: Fill) -> bool {
         match line.kind.as_str() {
             "message_start" => self.message_started(step, line.read::<Messaged>().message),
@@ -220,6 +240,7 @@ impl Talk {
             "message_end" => self.message_ended(step, line.read::<Messaged>().message, fill),
             "auto_retry_start" => self.retrying(step, line.read()),
             "auto_retry_end" => self.close_retry(step),
+            "queue_update" => self.handed.queue(&line.read::<Queued>().steering),
             "extension_error" => {
                 let said = line.read::<Trouble>().error;
                 self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, &said);
@@ -227,6 +248,17 @@ impl Talk {
             _ => return false,
         }
         true
+    }
+
+    /// The tool goes on within the turn. A failed answer that no retry told of would be in no
+    /// place once the next one is fine.
+    pub fn went_on(&mut self, step: &mut Step) {
+        let Some(failed) = self.failed.as_mut().filter(|failed| !failed.told) else {
+            return;
+        };
+        failed.told = true;
+        let text = failed.text.clone();
+        self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, &text);
     }
 
     /// `tool_execution_start`.
@@ -341,7 +373,12 @@ impl Talk {
             "user" if self.turn.as_ref().is_some_and(|turn| turn.first.is_some()) => {
                 self.accept_first(step);
             }
+            // A steer of ours, or what somebody else said.
             "user" => {
+                if let Some(instruction) = self.handed.said(&message.content) {
+                    step.events.push(Event::Accepted { instruction });
+                    return;
+                }
                 let (key, turn) = self.next_key();
                 let body = ChatItemBody::User {
                     text: clean(&message.content),
@@ -375,6 +412,7 @@ impl Talk {
                 self.failed = (how == "error").then(|| Failure {
                     status: message.error_status,
                     text: fail::text(&message.error_message),
+                    told: false,
                 });
             }
             // Only for a call whose end line was lost.
@@ -455,6 +493,9 @@ impl Talk {
 
     /// One notice for all the tries of a turn, rewritten by each.
     fn retrying(&mut self, step: &mut Step, said: Trouble) {
+        if let Some(failed) = &mut self.failed {
+            failed.told = true;
+        }
         let turn = self.turn_id();
         let key = self.retry.get_or_insert_with(|| {
             let of = turn.clone();

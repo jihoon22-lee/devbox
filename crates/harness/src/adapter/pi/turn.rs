@@ -18,6 +18,31 @@ const BUSY: [&str; 2] = [
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
+struct Returning {
+    #[serde(deserialize_with = "odd")]
+    data: GivenBack,
+}
+
+/// What `clear_queue` took out of Pi's queue.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct GivenBack {
+    #[serde(deserialize_with = "odd")]
+    steering: Vec<String>,
+    #[serde(deserialize_with = "odd")]
+    follow_up: Vec<String>,
+}
+
+/// `compaction_start`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Compacting {
+    #[serde(deserialize_with = "odd")]
+    reason: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
 struct Accepting {
     #[serde(deserialize_with = "odd")]
     data: Disposition,
@@ -52,19 +77,35 @@ struct Settled {
     aborted: bool,
 }
 
+/// The name of an instruction sent as a command.
+fn command(content: &ChatContent) -> Option<String> {
+    match content {
+        ChatContent::Command { name, .. } => Some(name.clone()),
+        ChatContent::Text { .. } => None,
+    }
+}
+
+/// How an instruction ends that Pi answered with an error.
+fn turned_down(instruction: String, error: &str) -> Event {
+    if BUSY.iter().any(|busy| error.contains(busy)) {
+        Event::Returned { instruction }
+    } else {
+        Event::Refused {
+            instruction,
+            message: message(error),
+        }
+    }
+}
+
 impl Session {
     pub(super) fn instruct(&mut self, step: &mut Step, instruction: String, content: &ChatContent) {
         if self.0.closed {
             step.events.push(Event::Returned { instruction });
             return;
         }
-        let command = match content {
-            ChatContent::Command { name, .. } => Some(name.clone()),
-            ChatContent::Text { .. } => None,
-        };
         let why = Why::Prompt {
             instruction,
-            command,
+            command: command(content),
         };
         let fields = json!({"message": text(content)});
         self.0.pipe.ask(step, why, "prompt", fields);
@@ -79,15 +120,7 @@ impl Session {
         error: Option<&str>,
     ) {
         if let Some(error) = error {
-            step.events
-                .push(if BUSY.iter().any(|busy| error.contains(busy)) {
-                    Event::Returned { instruction }
-                } else {
-                    Event::Refused {
-                        instruction,
-                        message: message(error),
-                    }
-                });
+            step.events.push(turned_down(instruction, error));
         } else if line.read::<Accepting>().data.disposition == "started" {
             // Pi says this before the `agent_start` of the run.
             let talk = &mut self.0.talk;
@@ -101,13 +134,128 @@ impl Session {
         }
     }
 
+    /// Sent even when the turn has ended: Pi then starts one with it.
+    pub(super) fn steer(&mut self, step: &mut Step, instruction: String, content: &ChatContent) {
+        if self.0.closed {
+            step.events.push(Event::Returned { instruction });
+            return;
+        }
+        let text = text(content);
+        self.0.talk.handed.sent(&instruction, &text);
+        let why = Why::Steer {
+            instruction,
+            command: command(content),
+        };
+        let fields = json!({"message": text, "streamingBehavior": "steer"});
+        self.0.pipe.ask(step, why, "prompt", fields);
+    }
+
+    /// The response of a `prompt` that steers.
+    pub(super) fn steered(
+        &mut self,
+        step: &mut Step,
+        instruction: String,
+        line: &Line<'_>,
+        error: Option<&str>,
+    ) {
+        let handed = &mut self.0.talk.handed;
+        if let Some(error) = error {
+            if handed.forget(&instruction) {
+                step.events.push(turned_down(instruction, error));
+            }
+            return;
+        }
+        match line.read::<Accepting>().data.disposition.as_str() {
+            "queued" => {
+                if handed.stands(&instruction) {
+                    step.events.push(Event::Waiting { instruction });
+                }
+                self.empty_queue(step);
+            }
+            // The turn ended meanwhile.
+            "started" => {
+                handed.forget(&instruction);
+                let talk = &mut self.0.talk;
+                talk.start(step, TurnBy::User, false, Some(instruction));
+            }
+            _ => {
+                if handed.forget(&instruction) {
+                    step.events.push(Event::Accepted {
+                        instruction: instruction.clone(),
+                    });
+                    if self.0.talk.turn.is_none() {
+                        step.events.push(Event::Finished { instruction });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Pi keeps a text in its queue after a turn that an extension or the user stopped, until
+    /// the next instruction. It is taken back, or its instruction would stay on its way.
+    fn empty_queue(&mut self, step: &mut Step) {
+        let talk = &self.0.talk;
+        let asked = self.0.pipe.waits(|why| *why == Why::Queue);
+        if talk.turn.is_none() && talk.handed.left() && !asked {
+            self.0.pipe.ask(step, Why::Queue, "clear_queue", json!({}));
+        }
+    }
+
+    /// The response of `clear_queue`.
+    pub(super) fn given_back(&mut self, step: &mut Step, line: &Line<'_>) {
+        let given = line.read::<Returning>().data;
+        for texts in [given.steering, given.follow_up] {
+            for instruction in self.0.talk.handed.given_back(&texts) {
+                step.events.push(Event::Returned { instruction });
+            }
+        }
+    }
+
+    pub(super) fn compact(&mut self, step: &mut Step) {
+        // Pi stops a run to compact, so it is not asked while one goes.
+        if self.0.talk.turn.is_some() {
+            step.events.push(Event::CompactFailed {
+                message: String::new(),
+            });
+            return;
+        }
+        self.0.pipe.ask(step, Why::Compact, "compact", json!({}));
+    }
+
+    /// The response of `compact`.
+    pub(super) fn compacted(&mut self, step: &mut Step, error: Option<&str>) {
+        let talk = &mut self.0.talk;
+        match &talk.turn {
+            // Why it failed is already told by its item and notice.
+            Some(turn) if turn.quiet => {
+                let how = if turn.stopping {
+                    TurnEnd::Interrupted
+                } else {
+                    TurnEnd::Completed
+                };
+                talk.end(step, how);
+                self.0
+                    .pipe
+                    .ask(step, Why::Stats, "get_session_stats", json!({}));
+            }
+            // The line of its start was lost.
+            None if error.is_none() => {
+                talk.start(step, TurnBy::User, true, None);
+                talk.end(step, TurnEnd::Completed);
+            }
+            _ => step.events.push(Event::CompactFailed {
+                message: message(error.unwrap_or_default()),
+            }),
+        }
+    }
+
     /// A line that is about turns and what is in them.
     pub(super) fn talked(&mut self, step: &mut Step, line: &Line<'_>, opening: bool) {
         let talk = &mut self.0.talk;
         if opening {
             // Only what is there to be seen: Pi has no turn of ours yet.
             let shown = match line.kind.as_str() {
-                "extension_error" => true,
+                "extension_error" | "queue_update" => true,
                 "message_start" => line.read::<Messaged>().message.role == "custom",
                 _ => false,
             };
@@ -120,6 +268,8 @@ impl Session {
             "agent_start" => {
                 if talk.turn.is_none() {
                     talk.start(step, TurnBy::Tool, false, None);
+                } else {
+                    talk.went_on(step);
                 }
             }
             "agent_settled" => self.settled(step, line),
@@ -133,7 +283,16 @@ impl Session {
                 let (id, failed) = (&call.tool_call_id, call.is_error);
                 talk.done(step, id, &call.result, failed, items::fill);
             }
-            "compaction_start" => talk.compaction(step, line, true),
+            "compaction_start" => {
+                // A compaction we asked for has a turn of its own.
+                if talk.turn.is_none()
+                    && line.read::<Compacting>().reason == "manual"
+                    && self.0.pipe.waits(|why| *why == Why::Compact)
+                {
+                    talk.start(step, TurnBy::User, true, None);
+                }
+                talk.compaction(step, line, true);
+            }
             "compaction_end" => talk.compaction(step, line, false),
             _ => {
                 talk.read(step, line, items::fill);
@@ -146,17 +305,17 @@ impl Session {
     fn settled(&mut self, step: &mut Step, line: &Line<'_>) {
         let talk = &mut self.0.talk;
         // A quiet turn ends with the response of its command.
-        if talk.turn.as_ref().is_none_or(|turn| turn.quiet) {
-            return;
+        if talk.turn.as_ref().is_some_and(|turn| !turn.quiet) {
+            let how = if line.read::<Settled>().aborted {
+                TurnEnd::Interrupted
+            } else {
+                talk.outcome()
+            };
+            talk.end(step, how);
+            self.0
+                .pipe
+                .ask(step, Why::Stats, "get_session_stats", json!({}));
         }
-        let how = if line.read::<Settled>().aborted {
-            TurnEnd::Interrupted
-        } else {
-            talk.outcome()
-        };
-        talk.end(step, how);
-        self.0
-            .pipe
-            .ask(step, Why::Stats, "get_session_stats", json!({}));
+        self.empty_queue(step);
     }
 }
