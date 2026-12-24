@@ -7,7 +7,7 @@ it("opens by Shift+F10, focuses the action, sends the captured selection and clo
   const send = vi.fn();
   const get = vi.fn(() => "selected");
   render(
-    <SelectionMenu label="선택 영역" getSelection={get} onSend={send}>
+    <SelectionMenu label="선택 영역" getSelection={get} items={[{ label: "보내기", onSelect: send }]}>
       <span>content</span>
     </SelectionMenu>,
   );
@@ -23,7 +23,7 @@ it("opens by Shift+F10, focuses the action, sends the captured selection and clo
 it("supports ContextMenu and Escape with focus restored, and ignores empty selections", () => {
   const get = vi.fn(() => "selected");
   render(
-    <SelectionMenu label="선택 영역" getSelection={get} onSend={vi.fn()}>
+    <SelectionMenu label="선택 영역" getSelection={get} items={[{ label: "보내기", onSelect: vi.fn() }]}>
       <span>content</span>
     </SelectionMenu>,
   );
@@ -39,7 +39,7 @@ it("supports ContextMenu and Escape with focus restored, and ignores empty selec
 });
 it("dismisses on outside pointer input", () => {
   render(
-    <SelectionMenu label="선택 영역" getSelection={() => "selected"} onSend={vi.fn()}>
+    <SelectionMenu label="선택 영역" getSelection={() => "selected"} items={[{ label: "보내기", onSelect: vi.fn() }]}>
       <span>content</span>
     </SelectionMenu>,
   );
@@ -56,7 +56,7 @@ it("scales menu coordinates and viewport bounds by root UI zoom", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
     render(
-      <SelectionMenu label="선택 영역" getSelection={() => "selected"} onSend={vi.fn()}>
+      <SelectionMenu label="선택 영역" getSelection={() => "selected"} items={[{ label: "보내기", onSelect: vi.fn() }]}>
         <span>content</span>
       </SelectionMenu>,
     );

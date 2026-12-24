@@ -6,9 +6,9 @@ import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, Button } from "../../ui";
 import { VirtualList } from "../../ui/VirtualList";
 import { useKeptRef } from "../../workbench/kept";
-import { sendToTransforms } from "../tools/transforms/handoff";
 import { SelectionMenu } from "../tools/transforms/SelectionMenu";
 import { LogBody, type LogLocation } from "./LogBody";
+import { useLogQuote } from "./LogQuoteTools";
 import { LogSources } from "./LogSources";
 import s from "./LogView.module.css";
 import { useLogColors } from "./logColors";
@@ -159,6 +159,7 @@ function LogSession({
       }
     : undefined;
   const lines = search?.lines ?? live.lines;
+  const quote = useLogQuote(lines, projectId);
   const count = lines.reduce((total, row) => total + ("gap" in row ? 0 : 1), 0);
   const tools = (
     <>
@@ -186,6 +187,7 @@ function LogSession({
             ...(stream ? { streams: [stream] } : {}),
           };
           setSearch(null);
+          quote.selection.clear();
           patch({ filter: next, follow: true });
         }}
       >
@@ -223,12 +225,18 @@ function LogSession({
       <Button size="sm" aria-pressed={!colors} onClick={toggle}>
         출력 색상 끄기
       </Button>
+      {quote.button}
     </>
   );
   return (
     <section className={fill ? `${s.view} ${s.fill}` : s.view} aria-label="실행 로그">
       {!fill && tools}
-      <div className={s.interior} data-has-lines={lines.length > 0} inert={fill && toolsOpen}>
+      <div
+        className={s.interior}
+        data-has-lines={lines.length > 0}
+        inert={fill && toolsOpen}
+        onKeyDown={(event) => event.key === "Escape" && quote.selection.clear()}
+      >
         <div
           className={s.feedback}
           role={fill ? "region" : undefined}
@@ -280,13 +288,8 @@ function LogSession({
         <SelectionMenu
           label="로그 선택 작업"
           className={s.selection}
-          getSelection={(element) => {
-            const selection = window.getSelection();
-            if (!selection || !element.contains(selection.anchorNode) || !element.contains(selection.focusNode))
-              return "";
-            return selection.toString();
-          }}
-          onSend={(text) => void sendToTransforms(text, "log")}
+          getSelection={quote.getSelection}
+          items={quote.items}
         >
           <VirtualList
             key={search?.anchor ?? "live"}
@@ -295,17 +298,25 @@ function LogSession({
             label="로그 줄"
             startAt={search ? undefined : place.startAt}
             onTopChange={place.onTopChange}
+            visible={quote.visible}
             onAtBottomChange={(atBottom) => patch({ follow: followState(follow, { type: "userScrolled", atBottom }) })}
             renderItem={(line) =>
               "gap" in line ? (
                 <div className={`${s.row} ${s.gap}`}>탭이 숨어 있던 동안의 줄은 빠졌습니다</div>
               ) : (
-                <LogBody line={line} colors={colors} onOpenLocation={openLocation} />
+                <LogBody
+                  line={line}
+                  colors={colors}
+                  onOpenLocation={openLocation}
+                  picked={quote.selection.isPicked(line)}
+                  handlers={quote.selection.handlers(line)}
+                />
               )
             }
           />
         </SelectionMenu>
       </div>
+      {quote.dialog}
       <div className={s.footer}>
         {fill && (
           <Button size="sm" aria-expanded={toolsOpen} onClick={() => patch({ toolsOpen: !toolsOpen })}>
