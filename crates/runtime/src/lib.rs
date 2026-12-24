@@ -50,6 +50,7 @@ mod run_store;
 mod schedule_model;
 mod schedule_service;
 mod schedule_store;
+mod schedule_timers;
 pub mod scheduler;
 mod service;
 mod store;
