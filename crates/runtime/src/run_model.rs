@@ -82,14 +82,49 @@ pub struct RunsQuery {
     pub agent_id: Option<String>,
     #[serde(default = "default_limit")]
     pub limit: u32,
+    /// Runs of one definition; its ID is unique only within `project_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub def_id: Option<String>,
+    /// Without one the call answers a single unpaged list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cursor: Option<RunsCursor>,
+}
+impl Default for RunsQuery {
+    fn default() -> Self {
+        Self {
+            project_id: None,
+            agent_id: None,
+            limit: default_limit(),
+            def_id: None,
+            cursor: None,
+        }
+    }
 }
 fn default_limit() -> u32 {
     100
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "at", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum RunsCursor {
+    Newest,
+    /// The last row of the page before; callers send it back unchanged.
+    After {
+        started_ms: i64,
+        id: String,
+        filter: String,
+    },
+}
 #[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct RunsResult {
     pub rev: String,
     pub items: Vec<Run>,
+    /// Present only when a cursor was sent and older rows remain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_cursor: Option<RunsCursor>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]

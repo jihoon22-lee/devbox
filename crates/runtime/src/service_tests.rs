@@ -433,7 +433,8 @@ async fn prepared_graph_requires_current_project_trust_but_local_only_does_not()
             .runs(RunsQuery {
                 project_id: Some(f.project.clone()),
                 agent_id: None,
-                limit: 100
+                limit: 100,
+                ..Default::default()
             })
             .await
             .expect("runs")
@@ -477,7 +478,8 @@ async fn prepared_graph_preflights_every_dependency_before_execution() {
             .runs(RunsQuery {
                 project_id: None,
                 agent_id: None,
-                limit: 100
+                limit: 100,
+                ..Default::default()
             })
             .await
             .expect("runs")

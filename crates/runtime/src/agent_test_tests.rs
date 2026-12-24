@@ -77,7 +77,8 @@ async fn agent_test_rejects_stale_or_reapproved_changed_snapshot_and_command_sub
                 .runs(RunsQuery {
                     project_id: None,
                     agent_id: None,
-                    limit: 100
+                    limit: 100,
+                    ..Default::default()
                 })
                 .await
                 .expect("fixture result")
@@ -157,6 +158,7 @@ async fn runs_query_filters_agent_tests_by_agent_id_and_backfills_legacy_worktre
             project_id: Some(f.project.clone()),
             agent_id: Some("agent-1".into()),
             limit: 1,
+            ..Default::default()
         })
         .await
         .expect("latest agent test despite unrelated newer activity");
@@ -167,6 +169,7 @@ async fn runs_query_filters_agent_tests_by_agent_id_and_backfills_legacy_worktre
             project_id: Some(f.project.clone()),
             agent_id: Some("agent-1".into()),
             limit: 100,
+            ..Default::default()
         })
         .await
         .expect("filtered runs");

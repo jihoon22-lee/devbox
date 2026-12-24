@@ -282,6 +282,7 @@ impl RuntimeFixture {
             project_id: Some(project.into()),
             agent_id: None,
             limit: 100,
+            ..Default::default()
         }))
         .await
         .expect("fixture runs")

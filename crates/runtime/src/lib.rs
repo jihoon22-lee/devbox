@@ -27,6 +27,9 @@ mod launch_tests;
 pub mod logfile;
 mod model;
 mod reconcile;
+mod run_index;
+#[cfg(test)]
+mod run_index_tests;
 mod run_model;
 mod run_store;
 mod schedule_model;
@@ -78,6 +81,11 @@ pub const MIGRATIONS: &[Migration] = &[
         domain: "runtime",
         version: 5,
         sql: schedule_store::MIGRATION_5,
+    },
+    Migration {
+        domain: "runtime",
+        version: 6,
+        sql: run_index::MIGRATION_6,
     },
 ];
 

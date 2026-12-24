@@ -115,20 +115,62 @@ impl RuntimeService {
         })
     }
     pub async fn runs(&self, p: RunsQuery) -> R<RunsResult> {
+        if p.def_id.is_some() && p.project_id.is_none() {
+            return Err(RuntimeError::OwnerRequired.into());
+        }
         let limit = p.limit.clamp(1, 256);
-        let (items, rev) = self
+        let filter = run_index::Filters {
+            project: p.project_id.as_deref(),
+            agent: p.agent_id.as_deref(),
+            definition: p.def_id.as_deref(),
+        }
+        .key();
+        let paged = p.cursor.is_some();
+        let after = match p.cursor {
+            None | Some(RunsCursor::Newest) => None,
+            Some(RunsCursor::After {
+                started_ms,
+                id,
+                filter: of,
+            }) => {
+                if of != filter || id.is_empty() || id.len() > 128 || id.contains('\0') {
+                    return Err(RuntimeError::InvalidCursor.into());
+                }
+                Some((started_ms, id))
+            }
+        };
+        // One row past the page tells whether another page exists.
+        let read = limit + u32::from(paged);
+        let (mut items, rev) = self
             .db
             .read(move |tx| {
+                let filters = run_index::Filters {
+                    project: p.project_id.as_deref(),
+                    agent: p.agent_id.as_deref(),
+                    definition: p.def_id.as_deref(),
+                };
+                let after = after.as_ref().map(|(at, id)| (*at, id.as_str()));
                 Ok((
-                    run_store::list(tx, p.project_id.as_deref(), p.agent_id.as_deref(), limit)?,
+                    run_index::list(tx, filters, after, read)?,
                     devbox_core::current_rev(tx)?,
                 ))
             })
             .await
             .internal("list executions")?;
+        let more = items.len() > limit as usize;
+        items.truncate(limit as usize);
+        let next_cursor = match items.last() {
+            Some(last) if more => Some(RunsCursor::After {
+                started_ms: i64::try_from(last.run.started_ms).internal("page executions")?,
+                id: last.run.id.clone(),
+                filter,
+            }),
+            _ => None,
+        };
         Ok(RunsResult {
             rev: rev.to_string(),
             items: items.into_iter().map(|s| s.run).collect(),
+            next_cursor,
         })
     }
 }

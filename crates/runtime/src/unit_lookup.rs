@@ -1,4 +1,4 @@
-use crate::{R, RuntimeService};
+use crate::{R, RuntimeService, run_index};
 use devbox_protocol::Internal;
 
 /// Live execution identity for observers, independent of paginated history queries.
@@ -10,19 +10,34 @@ pub struct LiveUnitRun {
 }
 impl RuntimeService {
     pub async fn live_unit_runs(&self) -> R<Vec<LiveUnitRun>> {
-        self.db.read(|tx| {
-            tx.prepare("SELECT json_extract(body,'$.run.unit'),id,project_id FROM runtime_runs WHERE json_extract(body,'$.run.state') IN ('starting','running','restarting') ORDER BY id")?
-                .query_map([], |row| Ok(LiveUnitRun { unit: row.get(0)?, run_id: row.get(1)?, project_id: row.get(2)? }))?.collect()
-        }).await.internal("read live execution units")
+        self.db
+            .read(|tx| {
+                tx.prepare(run_index::LIVE_UNIT_RUNS)?
+                    .query_map([], |row| {
+                        Ok(LiveUnitRun {
+                            unit: row.get(0)?,
+                            run_id: row.get(1)?,
+                            project_id: row.get(2)?,
+                        })
+                    })?
+                    .collect()
+            })
+            .await
+            .internal("read live execution units")
     }
 }
 
 impl RuntimeService {
     pub async fn summary(&self, _: crate::RunSummaryQuery) -> R<crate::RunSummary> {
-        let (active, active_services, rev) = self.db.read(|tx| {
-            let (active, services) = tx.query_row("SELECT count(*),count(CASE WHEN json_extract(body,'$.run.kind')='service' THEN 1 END) FROM runtime_runs WHERE json_extract(body,'$.run.state') IN ('starting','running','restarting')", [], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            Ok((active, services, devbox_core::current_rev(tx)?))
-        }).await.internal("read live execution summary")?;
+        let (active, active_services, rev) = self
+            .db
+            .read(|tx| {
+                let (active, services) =
+                    tx.query_row(run_index::SUMMARY, [], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                Ok((active, services, devbox_core::current_rev(tx)?))
+            })
+            .await
+            .internal("read live execution summary")?;
         Ok(crate::RunSummary {
             rev: rev.to_string(),
             active,

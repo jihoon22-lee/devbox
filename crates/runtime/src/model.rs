@@ -95,6 +95,7 @@ domain_error! {
         DetectLimit { subject: String, limit: u32 } = "runtime.detect_limit",
         DetectIo { file: String, message: String } = "runtime.detect_io",
         InvalidCursor = "runtime.invalid_cursor",
+        OwnerRequired = "runtime.owner_required",
         WindowsCopyBusy = "runtime.windows_copy_busy",
         WindowsCopyUnavailable = "runtime.windows_copy_unavailable",
         SecretsLocked = "secrets_locked",

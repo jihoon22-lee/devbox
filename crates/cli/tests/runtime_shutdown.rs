@@ -64,6 +64,7 @@ impl Fixture {
             project_id: Some(self.project.clone()),
             agent_id: None,
             limit: 100,
+            ..Default::default()
         }))
         .await
         .expect("fixture result")

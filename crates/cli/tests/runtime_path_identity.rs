@@ -115,6 +115,7 @@ async fn transient_paths_preserve_percent_spaces_quotes_and_instance_identity() 
             project_id: Some(project.clone()),
             agent_id: None,
             limit: 100,
+            ..Default::default()
         })
         .await
         .expect("runs")

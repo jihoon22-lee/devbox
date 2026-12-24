@@ -287,7 +287,8 @@ async fn this_pc_only_windows_run_ignores_stale_project_trust() {
             .runs(RunsQuery {
                 project_id: Some(f.project.clone()),
                 agent_id: None,
-                limit: 10
+                limit: 10,
+                ..Default::default()
             })
             .await
             .expect("fixture result")
@@ -350,7 +351,8 @@ async fn windows_run_with_project_dependency_requires_current_snapshot_before_sy
             .runs(RunsQuery {
                 project_id: Some(f.project.clone()),
                 agent_id: None,
-                limit: 10
+                limit: 10,
+                ..Default::default()
             })
             .await
             .expect("fixture result")
