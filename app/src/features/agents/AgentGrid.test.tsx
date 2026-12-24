@@ -11,7 +11,7 @@ import { AgentList } from "./AgentList";
 import { AgentRow } from "./AgentRow";
 import { AgentHeader } from "./detail/AgentHeader";
 import { useAgentsData } from "./hooks";
-import { profiles, task } from "./test-fixtures";
+import { chatTask, profiles, task } from "./test-fixtures";
 import { useAgentsUi } from "./ui";
 
 const terminal = vi.fn();
@@ -316,4 +316,13 @@ test("the grid's pane shows a failed task list and reads it again", async () => 
   expect(offered()).toBeNull();
   await userEvent.click(within(alert).getByRole("button", { name: "다시 확인" }));
   await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(2));
+});
+
+test("the tile of a conversation shows no terminal", () => {
+  const open = vi.fn();
+  render(<AgentGrid tasks={[chatTask("c")]} onOpen={open} />);
+  expect(screen.getByText("대화로 실행하는 작업입니다")).toBeInTheDocument();
+  expect(terminal).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "작업 c 대화 열기" }));
+  expect(open).toHaveBeenCalledWith("c");
 });

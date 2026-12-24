@@ -1,0 +1,127 @@
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import type { TimelineItem } from "../../../rpc/gen/rpc";
+import { Button } from "../../../ui";
+import { QueryError } from "../detail/QueryError";
+import s from "./Chat.module.css";
+import { ItemView } from "./ItemView";
+import { type ChatView, useChat } from "./useChat";
+
+/** What a row gets from the list. */
+export interface ListPlace {
+  readonly movedAt: { readonly current: number };
+}
+
+/** The reader is at the end within this. */
+const END = 24;
+
+/**
+ * A conversation with what its list keeps. `load` takes the reader to an older row, so it lets go
+ * of the end: the rows it reads are not trimmed away again.
+ */
+export function useListedChat(id: string) {
+  const atEnd = useRef(true);
+  const following = useRef(true);
+  const view = useChat(id, atEnd);
+  const read = view.load;
+  const load = useCallback(
+    (position: number) => {
+      following.current = false;
+      atEnd.current = false;
+      return read(position);
+    },
+    [read],
+  );
+  return { view: { ...view, load } satisfies ChatView, atEnd, following };
+}
+
+/** A request that wants an answer, or whose answer is on its way. */
+function waits({ body }: TimelineItem) {
+  return body.kind === "request" && (body.state.type === "open" || body.state.type === "answering");
+}
+
+/**
+ * The rows of a conversation, in a list that follows its end while the reader is there, keeps the
+ * line being read where it is, and waits at a request that wants an answer.
+ */
+export function ChatItems({
+  chat: { view, atEnd, following },
+  workdir,
+}: {
+  chat: ReturnType<typeof useListedChat>;
+  workdir: string;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  /** The first row on screen and how far below the top of the list it is. */
+  const anchor = useRef<{ position: string; offset: number }>(undefined);
+  /** Where the list put itself, so that its own scroll is not taken for the reader's. */
+  const own = useRef<number>(undefined);
+  const movedAt = useRef(0);
+  const [place] = useState<ListPlace>(() => ({ movedAt }));
+
+  const rows = () => [...(box.current?.querySelectorAll<HTMLElement>("[data-position]") ?? [])];
+  const below = (el: HTMLElement) => el.scrollHeight - el.clientHeight - el.scrollTop;
+  const remember = (el: HTMLElement) => {
+    const first = rows().find((row) => row.offsetTop + row.offsetHeight > el.scrollTop);
+    anchor.current = first && { position: first.dataset.position!, offset: first.offsetTop - el.scrollTop };
+    atEnd.current = following.current && below(el) <= END;
+  };
+  const move = (el: HTMLElement, top: number) => {
+    if (Math.abs(el.scrollTop - top) < 1) return;
+    el.scrollTop = top;
+    own.current = el.scrollTop;
+    movedAt.current = performance.now();
+  };
+
+  // Every render: rows came, went or grew, or what stands around the list took some of its height.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const held = anchor.current;
+    const row = held && rows().find((candidate) => candidate.dataset.position === held.position);
+    if (row) move(el, row.offsetTop - held.offset);
+    if (following.current) {
+      const end = el.scrollHeight - el.clientHeight;
+      // The oldest open request that was not read past.
+      const card = rows().find((each) => each.dataset.card && each.offsetTop + each.offsetHeight > el.scrollTop);
+      if (!card) move(el, end);
+      else if (card.offsetTop + card.offsetHeight > el.scrollTop + el.clientHeight)
+        move(el, Math.max(el.scrollTop, Math.min(end, card.offsetTop)));
+    }
+    remember(el);
+  });
+
+  const { items, error, loading } = view;
+  return (
+    <div className={s.items}>
+      <QueryError query={{ error, refetch: async () => view.retry() }} />
+      <div
+        ref={box}
+        className={s.log}
+        role="log"
+        aria-label="대화"
+        aria-live="off"
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          if (el.scrollTop !== own.current) following.current = below(el) <= END;
+          own.current = undefined;
+          remember(el);
+        }}
+      >
+        {view.hasOlder && (
+          <div>
+            <Button size="sm" onClick={view.loadOlder}>
+              앞 내용 더 보기
+            </Button>
+          </div>
+        )}
+        {loading && <p className={s.note}>대화를 불러오는 중…</p>}
+        {!loading && !error && items.length === 0 && <p className={s.note}>아직 주고받은 내용이 없습니다</p>}
+        {items.map((item) => (
+          <div key={item.position} className={s.row} data-position={item.position} data-card={waits(item) || undefined}>
+            <ItemView item={item} workdir={workdir} place={place} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

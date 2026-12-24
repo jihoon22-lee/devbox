@@ -2,7 +2,7 @@ import type { QueryKey } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
-import { type AgentTask, attentionCount, groupByUrgency, hookMissing, type ToolProfile } from "./model";
+import { type AgentTask, attentionCount, groupByUrgency, hookMissing, isChat, type ToolProfile } from "./model";
 
 export const AGENT_KEYS = [
   ["agents.list", { includeClosedHours: 24 }],
@@ -43,7 +43,7 @@ function nextDeadlineMs(tasks: AgentTask[], profiles: ToolProfile[], nowMs: numb
       if (expires > nowMs && expires < earliest) earliest = expires;
       continue;
     }
-    if (t.state !== "running") continue;
+    if (t.state !== "running" || isChat(t)) continue;
     const kind = hooks.get(t.profile);
     let since: number | undefined;
     if (kind === "pi") {

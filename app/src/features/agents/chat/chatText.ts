@@ -1,0 +1,115 @@
+import type { ChatFailure, ChatFileChange, ChatItemBody, NoticeCode, OpenFailure } from "../../../rpc/gen/rpc";
+
+/** Code units of an open text that are drawn. */
+export const TAIL = 64 * 1024;
+
+/** The end of a text that still grows, from the start of a line, so that a piece costs the end only. */
+export function openTail(text: string): { text: string; cut: boolean } {
+  if (text.length <= TAIL) return { text, cut: false };
+  let from = text.length - TAIL;
+  const line = text.indexOf("\n", from - 1);
+  if (line >= 0 && line + 1 < text.length) from = line + 1;
+  // Not between the two halves of a character.
+  else if ((text.charCodeAt(from) & 0xfc00) === 0xdc00) from++;
+  return { text: text.slice(from), cut: true };
+}
+
+type Words = { title: string; next: string; text?: string };
+
+function openText(why: OpenFailure, tool: string): Words {
+  switch (why.type) {
+    case "signIn":
+      return { title: `${tool}에 로그인하지 않았습니다`, next: "새 터미널에서 로그인한 뒤 [재연결]을 누르세요." };
+    case "gone":
+      return {
+        title: "도구에 이 대화의 기록이 없습니다",
+        next: "[터미널에서 새로 시작]을 누르거나 [같은 지시로 새 작업]으로 다시 시작하세요.",
+      };
+    case "inUse":
+      return { title: "다른 프로그램이 이 대화를 쓰고 있습니다", next: "그 프로그램을 끝낸 뒤 [재연결]을 누르세요." };
+    case "otherConversation":
+      return {
+        title: "도구가 다른 대화를 열어 아무것도 보내지 않았습니다",
+        next: "[재연결]을 누르세요. 다시 같으면 [터미널에서 새로 시작]을 누르세요.",
+      };
+    // No screen chooses a permission yet, so [재연결] would stop for the same reason.
+    case "otherSettings":
+      return { title: "도구가 고른 모델이나 권한을 쓰지 않아 멈췄습니다", next: "[터미널에서 새로 시작]을 누르세요." };
+    case "folderFiles":
+      return {
+        title: "작업 폴더에 확인하지 않은 도구 설정이 있습니다",
+        next: "[재연결]을 누르면 설정을 쓸지 묻습니다.",
+      };
+    case "tooOld":
+      return {
+        title: `도구 버전(${why.version})이 낮아 대화를 열 수 없습니다`,
+        next: "도구를 업데이트한 뒤 [재연결]을 누르거나 [터미널에서 새로 시작]을 누르세요.",
+      };
+    case "tool":
+      return {
+        title: "도구가 대화를 열지 못했습니다",
+        next: "내용을 확인하고 [재연결]을 누르세요.",
+        text: why.message,
+      };
+  }
+}
+
+export function failureText(failure: ChatFailure, tool: string): Words {
+  switch (failure.type) {
+    case "start":
+      return { title: "대화를 시작하지 못했습니다", next: "[재연결]을 누르세요.", text: failure.text };
+    case "prepare":
+      return {
+        title: `준비 명령이 실패했습니다(종료 코드 ${failure.code})`,
+        next: "대화의 출력을 보고 고친 뒤 [재연결]을 누르세요.",
+      };
+    case "lost":
+      return {
+        title: "답변 중에 도구가 종료되었습니다",
+        next: "[재연결]하면 이 대화를 이어서 엽니다. 지시는 저절로 보내지 않습니다.",
+      };
+    case "open":
+      return openText(failure.why, tool);
+  }
+}
+
+const NOTICE: Record<Exclude<NoticeCode, "tool">, string> = {
+  newConversation: "도구에 이전 대화가 없어 새 대화로 시작했습니다",
+  startedByTool: "도구가 스스로 시작했습니다",
+  toolEnded: "도구가 답변 중에 종료되었습니다",
+  outputLost: "Devbox가 꺼져 있는 동안의 출력 일부를 저장하지 못했습니다",
+  lineTooLong: "너무 긴 출력 한 줄을 건너뛰었습니다",
+  unknownRequest: "도구가 보낸 요청을 지원하지 않아 거절했습니다",
+  turnFailed: "답변을 끝내지 못했습니다",
+  retrying: "다시 시도하는 중",
+  endedQuietly: "도구가 끝을 알리지 않아, 조용해진 뒤 끝난 것으로 보았습니다",
+  turnStopped: "답변을 중단했습니다",
+  requestLost: "도구가 기다리는 요청을 확인하지 못했습니다. 중단한 뒤 다시 지시하세요",
+  interruptFailed: "중단하지 못했습니다",
+  compactFailed: "문맥을 압축하지 못했습니다",
+  idleStopOff: "이 도구의 대화를 다시 열지 못해, 쉬는 대화의 도구를 자동으로 끝내지 않습니다",
+};
+/** The notices whose words of the tool follow ours. */
+const WITH_TEXT = new Set<NoticeCode>(["unknownRequest", "turnFailed", "retrying", "compactFailed"]);
+
+export function noticeText(body: Extract<ChatItemBody, { kind: "notice" }>): string {
+  // A code of a later daemon is not in the table.
+  const ours = body.code === "tool" ? undefined : (NOTICE[body.code] as string | undefined);
+  if (!ours) return body.text || "알림";
+  return WITH_TEXT.has(body.code) && body.text ? `${ours}: ${body.text}` : ours;
+}
+
+export function changeText(change: ChatFileChange): string {
+  switch (change.type) {
+    case "add":
+      return "추가";
+    case "edit":
+      return "수정";
+    case "write":
+      return "쓰기";
+    case "delete":
+      return "삭제";
+    case "move":
+      return `이동 → ${change.to}`;
+  }
+}

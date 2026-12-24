@@ -1,0 +1,223 @@
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import type { ChatConversation, ChatFailure, ChatTimeline } from "../../../rpc/gen/rpc";
+import { RpcProvider } from "../../../rpc/RpcProvider";
+import { TooltipProvider } from "../../../ui";
+import { ProjectDataProvider } from "../../projects/ProjectData";
+import { ProjectWire } from "../../projects/test-wire";
+import { AgentDataProvider } from "../AgentData";
+import { AgentDetail } from "../detail/AgentDetail";
+import { useAgentsData } from "../hooks";
+import type { AgentTask } from "../model";
+import { chatTask, conversation, profiles } from "../test-fixtures";
+import { useAgentsUi } from "../ui";
+import { ChatTab } from "./ChatTab";
+
+// A conversation shows no terminal; xterm would only complain about jsdom.
+vi.mock("../../terminal/TerminalView", () => ({ TerminalView: () => null }));
+
+beforeEach(() => useAgentsUi.setState({ detailTabs: {} }));
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const history: ChatTimeline = {
+  items: [
+    { position: 1, atMs: 1, turn: null, open: false, body: { kind: "user", text: "처음" }, part: 0, shown: null },
+  ],
+  change: 1,
+  more: false,
+};
+
+async function mount(state: Partial<ChatConversation> = {}, task: AgentTask = chatTask("c"), rows = history) {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <ChatTab task={task} />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(1));
+  await act(async () => wire.reply("agents.timeline", rows));
+  await waitFor(() => expect(wire.requests("agents.conversation")).toHaveLength(1));
+  await act(async () => wire.reply("agents.profiles", { items: profiles }));
+  await act(async () => wire.reply("agents.conversation", conversation("c", state)));
+  await screen.findByText("처음");
+  return wire;
+}
+const line = () => screen.queryByRole("status")?.textContent ?? "";
+const long = () => Date.now() - 31_000;
+
+test.each<[string, Partial<ChatConversation>, string]>([
+  ["starting", { process: "starting" }, "대화를 여는 중…"],
+  ["a turn", { turn: { id: "t", by: "user", startedMs: Date.now() - 65_000 } }, "답변 중 · 1분"],
+  ["sending", { sending: Date.now() }, "지시를 보내는 중…"],
+  ["sending with no sign", { sending: long() }, "도구가 지시를 받았다는 표시가 없습니다."],
+  ["compacting", { compacting: Date.now() }, "문맥을 압축하는 중…"],
+  ["compacting with no sign", { compacting: long() }, "도구가 압축을 시작했다는 표시가 없습니다."],
+  [
+    "compacting in a turn",
+    { compacting: long(), turn: { id: "t", by: "user", startedMs: long() } },
+    "문맥을 압축하는 중…",
+  ],
+  [
+    "a setting not answered",
+    { pending: [{ key: "model", value: "m", state: "asked", message: null, atMs: long() }] },
+    "도구가 바꾼 설정에 답하지 않습니다.",
+  ],
+  ["stopping", { stopping: Date.now(), turn: { id: "t", by: "user", startedMs: long() } }, "중단하는 중…"],
+  ["off", { process: "off" }, "도구를 꺼 두었습니다. 지시를 보내면 이 대화를 이어서 엽니다."],
+  ["unknown", { process: "unknown" }, "이 버전에서 조작할 수 없는 대화입니다. 내용은 볼 수 있습니다."],
+])("the process line: %s", async (_name, state, text) => {
+  await mount(state);
+  expect(line()).toBe(text);
+});
+
+test("a preparation that runs is named while starting", async () => {
+  await mount({ process: "starting" }, chatTask("c", "preparing"), {
+    ...history,
+    items: [
+      ...history.items,
+      {
+        position: 2,
+        atMs: 2,
+        turn: null,
+        open: true,
+        body: { kind: "preparation", output: { text: "", leftOut: 0 }, status: "running" },
+        part: 0,
+        shown: null,
+      },
+    ],
+  });
+  expect(line()).toBe("준비 명령을 실행하는 중…");
+});
+
+test("at rest there is no line", async () => {
+  await mount({ pending: [{ key: "model", value: "m", state: "asked", message: null, atMs: Date.now() }] });
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+test.each<[ChatFailure, string, string, string?]>([
+  [{ type: "start", text: "spawn failed" }, "대화를 시작하지 못했습니다", "[재연결]을 누르세요.", "spawn failed"],
+  [
+    { type: "prepare", code: 2 },
+    "준비 명령이 실패했습니다(종료 코드 2)",
+    "대화의 출력을 보고 고친 뒤 [재연결]을 누르세요.",
+  ],
+  [
+    { type: "lost" },
+    "답변 중에 도구가 종료되었습니다",
+    "[재연결]하면 이 대화를 이어서 엽니다. 지시는 저절로 보내지 않습니다.",
+  ],
+  [
+    { type: "open", why: { type: "signIn" } },
+    "Claude Code에 로그인하지 않았습니다",
+    "새 터미널에서 로그인한 뒤 [재연결]을 누르세요.",
+  ],
+  [
+    { type: "open", why: { type: "gone" } },
+    "도구에 이 대화의 기록이 없습니다",
+    "[터미널에서 새로 시작]을 누르거나 [같은 지시로 새 작업]으로 다시 시작하세요.",
+  ],
+  [
+    { type: "open", why: { type: "inUse" } },
+    "다른 프로그램이 이 대화를 쓰고 있습니다",
+    "그 프로그램을 끝낸 뒤 [재연결]을 누르세요.",
+  ],
+  [
+    { type: "open", why: { type: "otherConversation" } },
+    "도구가 다른 대화를 열어 아무것도 보내지 않았습니다",
+    "[재연결]을 누르세요. 다시 같으면 [터미널에서 새로 시작]을 누르세요.",
+  ],
+  [
+    { type: "open", why: { type: "otherSettings" } },
+    "도구가 고른 모델이나 권한을 쓰지 않아 멈췄습니다",
+    "[터미널에서 새로 시작]을 누르세요.",
+  ],
+  [
+    { type: "open", why: { type: "folderFiles", files: [".codex/config.toml"] } },
+    "작업 폴더에 확인하지 않은 도구 설정이 있습니다",
+    "[재연결]을 누르면 설정을 쓸지 묻습니다.",
+  ],
+  [
+    { type: "open", why: { type: "tooOld", version: "0.1" } },
+    "도구 버전(0.1)이 낮아 대화를 열 수 없습니다",
+    "도구를 업데이트한 뒤 [재연결]을 누르거나 [터미널에서 새로 시작]을 누르세요.",
+  ],
+  [
+    { type: "open", why: { type: "tool", message: "<b>bad</b>" } },
+    "도구가 대화를 열지 못했습니다",
+    "내용을 확인하고 [재연결]을 누르세요.",
+    "<b>bad</b>",
+  ],
+])("a failure %o says what to do", async (failure, title, next, words) => {
+  await mount({ process: "off", failure }, chatTask("c", "failed"));
+  await screen.findByText(title);
+  const status = screen.getByRole("status");
+  expect(within(status).getByText(next)).toBeInTheDocument();
+  if (words) expect(within(status).getByText(words)).toBeInTheDocument();
+  expect(status.textContent).toBe(title + next + (words ?? ""));
+});
+
+test("a failure before the first tool is the task's own", async () => {
+  await mount({ process: "off", generation: 0 }, { ...chatTask("c", "failed"), reason: "branch_exists" });
+  const status = screen.getByRole("status");
+  expect(within(status).getByText("에이전트 작업이 실패했습니다")).toBeInTheDocument();
+  expect(within(status).getByText("[같은 지시로 새 작업]으로 다시 시작하세요.")).toBeInTheDocument();
+});
+
+test("a closed conversation has its items and no line", async () => {
+  await mount({ process: "off" }, chatTask("c", "closed"));
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.getByText("처음")).toBeInTheDocument();
+});
+
+const permissions = [{ value: "wide", label: "모두 허용", note: "" }];
+test.each<[ChatConversation["reported"], string | null]>([
+  [{ permission: { value: "wide", detail: "never" } }, "권한: 모두 허용 · never"],
+  [{ permission: { detail: "자동 검토" } }, "권한: 자동 검토"],
+  [{}, null],
+])("the permission the tool reports: %o", async (reported, text) => {
+  await mount({ reported, permissions });
+  if (text) expect(screen.getByText(text)).toBeInTheDocument();
+  else expect(screen.queryByText(/^권한:/)).not.toBeInTheDocument();
+});
+
+function Detail() {
+  const data = useAgentsData();
+  return <AgentDetail id="c" data={data} />;
+}
+async function detail(task: AgentTask) {
+  const wire = new ProjectWire({ trustNotRequired: true });
+  render(
+    <RpcProvider client={wire.client}>
+      <TooltipProvider>
+        <AgentDataProvider>
+          <ProjectDataProvider>
+            <Detail />
+          </ProjectDataProvider>
+        </AgentDataProvider>
+      </TooltipProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.get")).toHaveLength(1));
+  await act(async () => wire.reply("agents.get", task));
+  await screen.findByRole("tab", { name: "대화" });
+  return wire;
+}
+const tabs = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
+
+test("a conversation task without a base branch has three tabs and reads no terminals", async () => {
+  useAgentsUi.setState({ detailTabs: { c: "terminal" } });
+  const wire = await detail({ ...chatTask("c"), location: "managed", baseBranch: null, worktreePath: null });
+  expect(tabs()).toEqual(["대화", "파일", "변경"]);
+  expect(screen.getByRole("tab", { name: "대화" })).toHaveAttribute("aria-selected", "true");
+  await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(1));
+  expect(wire.requests("terminal.list")).toHaveLength(0);
+  expect(screen.queryByLabelText("에이전트에게 보낼 지시")).not.toBeInTheDocument();
+});
+
+test("with a base branch there are commits and runs, and a closed one is still read", async () => {
+  const wire = await detail(chatTask("c", "closed"));
+  expect(tabs()).toEqual(["대화", "파일", "변경", "커밋", "실행"]);
+  await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(1));
+});

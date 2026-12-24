@@ -4,20 +4,18 @@ import { useRpcQuery } from "../../../rpc/query";
 import { useStartSource } from "../../../shell/startSource";
 import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
 import { useKeptScroll } from "../../../workbench/kept";
-import { closeTargets, requestFocus } from "../../../workbench/open";
+import { closeTargets } from "../../../workbench/open";
 import { usePane } from "../../../workbench/pane";
 import { targetKey } from "../../../workbench/target";
 import { FolderView } from "../../folders/FolderView";
 import { useProjectData } from "../../projects/ProjectData";
 import { openPopout } from "../../terminal/popout";
-import { ShellElsewhere } from "../../terminal/ShellElsewhere";
-import { useShellPlace } from "../../terminal/shown";
 import { takePane } from "../../terminal/shownPlaces";
-import { TerminalView } from "../../terminal/TerminalView";
 import { usePopoutTitle } from "../../terminal/usePopoutTitle";
 import { useSessions } from "../../terminal/useSessions";
+import { ChatTab } from "../chat/ChatTab";
 import { useAgentsData } from "../hooks";
-import { type AgentTask, stateLabel, taskFolder, taskPlace, toolLabel } from "../model";
+import { type AgentTask, isChat, stateLabel, taskFolder, taskPlace, toolLabel } from "../model";
 import { useAgentsUi } from "../ui";
 import { AgentActions } from "./AgentActions";
 import { AgentHeader } from "./AgentHeader";
@@ -29,11 +27,13 @@ import { holdUser } from "./holdUser";
 import { InstructionsTab } from "./InstructionsTab";
 import { QueryError } from "./QueryError";
 import { RunTab, useAgentRuns } from "./RunTab";
+import { TerminalTab } from "./TerminalTab";
 
 /** Commits and test runs compare with a base branch, so a task without one has neither. */
 function tabsOf(task: AgentTask) {
+  const chat = isChat(task);
   return [
-    { id: "terminal", label: "터미널" },
+    chat ? { id: "chat", label: "대화" } : { id: "terminal", label: "터미널" },
     { id: "files", label: "파일" },
     { id: "changes", label: "변경" },
     ...(task.baseBranch !== null
@@ -42,22 +42,10 @@ function tabsOf(task: AgentTask) {
           { id: "run", label: "실행" },
         ]
       : []),
-    { id: "instructions", label: "지시" },
+    // A conversation shows its instructions among its items.
+    ...(chat ? [] : [{ id: "instructions", label: "지시" }]),
   ];
 }
-/** The shell of an open task, which one place of the window shows at a time. */
-function TaskShell(props: { id: string; focusRequest?: number; mayFocus?: () => boolean }) {
-  const { key: paneKey } = usePane();
-  const place = useShellPlace(props.id, "agent");
-  const takeHere = () => {
-    place.take();
-    // The button goes with the notice: the frame holds the focus until the screen is ready for it.
-    if (paneKey) requestFocus(paneKey);
-  };
-  if (place.elsewhere) return <ShellElsewhere at={place.elsewhere} from="agent" onTake={takeHere} />;
-  return place.here ? <TerminalView {...props} /> : null;
-}
-
 export function AgentDetail({
   id,
   data,
@@ -73,10 +61,12 @@ export function AgentDetail({
   const task = detail.data ?? listed;
   const projects = useProjectData();
   const home = useRpcQuery("system.info", {}).data?.homeDir;
-  const sessions = useSessions({ enabled: !!task });
+  const chat = !!task && isChat(task);
+  // A conversation has no shell to look for.
+  const sessions = useSessions({ enabled: !!task && !chat });
   const storedTab = useAgentsUi((state) => state.detailTabs[id]);
   const tabs = task ? tabsOf(task) : [];
-  const tab = storedTab && tabs.some((item) => item.id === storedTab) ? storedTab : "terminal";
+  const tab = storedTab && tabs.some((item) => item.id === storedTab) ? storedTab : (tabs[0]?.id ?? "terminal");
   const setTab = (next: string) => useAgentsUi.getState().setDetailTab(id, next);
   const [focus, setFocus] = useState<number>();
   // Asked for by the buttons that point to the terminal; a tab picked by hand carries no request.
@@ -112,7 +102,7 @@ export function AgentDetail({
     );
   if (task.closedHow === "archived")
     return <EmptyState title="목록에서 정리한 작업입니다" body="작업 파일과 Git 브랜치를 보존했습니다." />;
-  const instruct = () => setFocus((previous) => (previous ?? 0) + 1);
+  const instruct = () => (chat ? setTab("chat") : setFocus((previous) => (previous ?? 0) + 1));
   // Going to the terminal tab asks for the shell here, as opening the task does.
   const takeTerminal = () => {
     if (paneId !== undefined) takePane(paneId);
@@ -200,31 +190,14 @@ export function AgentDetail({
         role="tabpanel"
         aria-label={tabs.find((item) => item.id === tab)?.label}
       >
-        {tab === "terminal" &&
-          (task.terminalId ? (
-            <div className={s.terminal}>
-              {task.state === "closed" ? (
-                <TerminalView id={task.terminalId} readOnly />
-              ) : (
-                <TaskShell
-                  id={task.terminalId}
-                  focusRequest={terminalFocus ?? paneFocus}
-                  mayFocus={terminalFocus === undefined ? holdsFocus : mayFocus.current}
-                />
-              )}
-            </div>
-          ) : (
-            <EmptyState
-              title="연결된 터미널이 없습니다"
-              body={
-                task.state === "closed"
-                  ? "닫힌 작업의 기록을 확인하세요."
-                  : task.reason === "claude_conversation_missing"
-                    ? "[새 대화로 시작]을 선택하면 이 폴더에서 Claude Code를 엽니다."
-                    : "재개하면 터미널을 다시 엽니다."
-              }
-            />
-          ))}
+        {tab === "chat" && <ChatTab task={task} />}
+        {tab === "terminal" && (
+          <TerminalTab
+            task={task}
+            focusRequest={terminalFocus ?? paneFocus}
+            mayFocus={terminalFocus === undefined ? holdsFocus : mayFocus.current}
+          />
+        )}
         {tab === "files" && folderView("files")}
         {tab === "changes" &&
           (task.baseBranch === null ? (
@@ -241,7 +214,7 @@ export function AgentDetail({
         {tab === "run" && <RunTab task={task} />}
         {tab === "instructions" && <InstructionsTab task={task} />}
       </div>
-      {task.state !== "closed" && (
+      {!chat && task.state !== "closed" && (
         <Compose
           agentId={id}
           agentState={task.state}

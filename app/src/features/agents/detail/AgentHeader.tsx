@@ -3,7 +3,7 @@ import { useRpcQuery } from "../../../rpc/query";
 import { Button } from "../../../ui";
 import { AgentStateMark } from "../AgentStateMark";
 import type { AgentTask } from "../model";
-import { attentionNote, failureLabel, ownerProject, repeatKind } from "../model";
+import { attentionNote, elapsed, failureLabel, isChat, ownerProject, repeatKind } from "../model";
 import { TokenMetrics } from "../TokenMetrics";
 import { useAgentsUi } from "../ui";
 import { CleanupNotice } from "./CleanupNotice";
@@ -11,13 +11,6 @@ import s from "./Detail.module.css";
 import { openAgentPr } from "./links";
 import { TitleEditor } from "./TitleEditor";
 
-function elapsed(seconds: number) {
-  const minutes = Math.floor(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  if (hours >= 24) return `${Math.floor(hours / 24)}일 ${hours % 24}시간`;
-  if (hours > 0) return `${hours}시간 ${minutes % 60}분`;
-  return minutes > 0 ? `${minutes}분` : `${seconds}초`;
-}
 export function AgentHeader({
   task,
   place,
@@ -43,7 +36,8 @@ export function AgentHeader({
   const usage = useRpcQuery("agents.usage", { id: task.id });
   const seconds = Math.max(0, Math.floor(((task.closedMs ?? now) - task.createdMs) / 1000));
   const tokens = usage.data ? usage.data.tokens : task.tokens;
-  const note = attentionNote(task);
+  // A failed conversation's attention says the same as why it failed.
+  const note = isChat(task) && task.state === "failed" ? undefined : attentionNote(task);
   return (
     <header className={s.header}>
       <div className={s.heading}>
@@ -85,7 +79,7 @@ export function AgentHeader({
       </div>
       {usage.error && <p role="status">토큰 기록을 다시 확인하지 못했습니다.</p>}
       {task.state === "review" && task.reason === "claude_conversation_missing" && <p>{failureLabel(task.reason)}</p>}
-      {task.state === "failed" && <p role="alert">{failureLabel(task.reason)}</p>}
+      {task.state === "failed" && <p role="alert">{failureLabel(task.reason, isChat(task))}</p>}
       {note && task.reason !== "claude_conversation_missing" && <p>{note}</p>}
       {task.state === "closed" && (
         <p>
