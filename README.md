@@ -159,7 +159,7 @@ v0.9.0 데이터는 자동으로 옮기지 않는다. 순서는 **새 앱 수동
 1. 필요하면 설정 → 일반에서 "Windows 시작 시 devbox 실행"을 먼저 끈다. 일반 제거 시 설치 프로그램도 해당 채널의 자동 시작 등록을 지운다. 앱 업데이트 중에는 이 등록을 유지한다.
 2. 앱의 설정 → 앱 진단에서 [WSL 쪽 정리]를 누른다. 이 채널의 터미널을 모두 끝내고 WSL 서비스와 실행 파일을 지운다. 데이터·설정과 다른 채널은 남는다.
 3. 트레이 메뉴의 [종료]로 Devbox를 끝낸 뒤 Windows 설정의 설치된 앱에서 Devbox를 제거한다. 설치 폴더의 다른 파일은 남는다([v0.9.0에서 옮기기](#v090에서-옮기기)). accept 채널을 조용히 제거한 수용 시험에서는 레지스트리 값 `HKCU\Software\github\Devbox Accept`(설치 폴더 기억)가 남았다. 그 밖에 Windows에 남는 항목은 아직 확인하지 않았다.
-4. WSL에는 devbox가 쓰는 설정(`~/.config/devbox`), 데이터(`~/.local/share/devbox/prod`), 로그(`~/.local/state/devbox/prod/logs`) 폴더가 남는다. 필요 없으면 직접 지운다. 노트 vault(기본 `~/notes`)는 devbox 폴더가 아니라 사용자의 노트 파일이므로 제거와 상관없이 그대로 남는다.
+4. WSL에는 devbox가 쓰는 설정(`~/.config/devbox`), 데이터(`~/.local/share/devbox/prod`), 로그(`~/.local/state/devbox/prod/logs`) 폴더가 남는다. 필요 없으면 직접 지운다. 노트 vault(기본 `~/notes`)와 독립 폴더 작업이 일한 `~/devbox-work`는 devbox 폴더가 아니라 사용자의 파일이므로 제거와 상관없이 그대로 남는다.
 
 ## 알려진 제한
 
