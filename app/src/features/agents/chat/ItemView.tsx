@@ -4,8 +4,10 @@ import { toDraft } from "./answer";
 import s from "./Chat.module.css";
 import { changeText, noticeText, openTail } from "./chatText";
 import type { Feed } from "./feed";
+import { Markdown } from "./markdown/Markdown";
 import { QuestionForm } from "./QuestionForm";
-import { AnsweringContext, RequestCard } from "./RequestCard";
+import { AnsweringContext, RefuseOnly, RequestCard } from "./RequestCard";
+import { RowBoundary } from "./RowBoundary";
 import { useRow } from "./useFeed";
 
 const STATUS: Record<ItemStatus, string> = {
@@ -96,8 +98,9 @@ function Questions({ fields, position, asks }: { fields: ChatField[]; position: 
   ));
 }
 
-function body(item: TimelineItem, workdir: string, asks: boolean): ReactNode {
+function Body({ item, workdir, asks }: { item: TimelineItem; workdir: string; asks: boolean }): ReactNode {
   const { body, open } = item;
+  const keep = `${item.position}:${body.kind}`;
   switch (body.kind) {
     case "user":
       return (
@@ -109,20 +112,20 @@ function body(item: TimelineItem, workdir: string, asks: boolean): ReactNode {
     case "answer":
       return (
         <>
-          <Text text={body.text} open={open} />
+          <Markdown text={body.text} open={open} keep={keep} />
           <Questions fields={body.questions} position={item.position} asks={asks} />
         </>
       );
     case "thinking":
       return (
         <Fold name="생각">
-          <Text text={body.text} open={open} />
+          <Markdown text={body.text} open={open} keep={keep} />
         </Fold>
       );
     case "plan":
       return (
         <Fold name="계획" shown>
-          <Text text={body.text} open={open} />
+          <Markdown text={body.text} open={open} keep={keep} softBreaks />
         </Fold>
       );
     case "command":
@@ -217,7 +220,14 @@ export const ItemView = memo(function ItemView({
       // Takes the focus of a button that goes away.
       tabIndex={item.body.kind === "request" ? -1 : undefined}
     >
-      {body(item, workdir, asks)}
+      <RowBoundary
+        body={item.body}
+        below={
+          item.body.kind === "request" && item.body.state.type === "open" && <RefuseOnly item={item} body={item.body} />
+        }
+      >
+        <Body item={item} workdir={workdir} asks={asks} />
+      </RowBoundary>
     </div>
   );
 });

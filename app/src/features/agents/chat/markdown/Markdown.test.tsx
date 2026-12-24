@@ -179,6 +179,17 @@ describe("Markdown", () => {
     // A Cyrillic letter in place of the first one.
     ["[https://\u0430pple.com/](https://\u0430pple.com/)", { web: "https://\u0430pple.com/" }, "(xn--pple-43d.com)"],
     ["<https://\u0430pple.com/x>", { web: "https://\u0430pple.com/x" }, "(xn--pple-43d.com)"],
+    ["<https://google.com@evil.com/>", { web: "https://google.com@evil.com/" }, "(evil.com)"],
+    [
+      "[https://google.com@evil.com/](https://google.com@evil.com/)",
+      { web: "https://google.com@evil.com/" },
+      "(evil.com)",
+    ],
+    ["<https://%65vil.com/a?q=evil.com#evil.com>", { web: "https://%65vil.com/a?q=evil.com#evil.com" }, "(evil.com)"],
+    ["<https://Example.com/>", { web: "https://Example.com/" }, "(example.com)"],
+    ["`src/a.ts:12`", { path: "src/a.ts", line: 12 }],
+    ["| x |\n|---|\n| `docs/a.md` |", { path: "docs/a.md" }],
+    ["[`src/a.ts`](https://e.x/)", { web: "https://e.x/" }, "src/a.ts (e.x)"],
   ])("one_link_opens_one_address: %j", (text, opens, shown) => {
     const onPath = vi.fn();
     const { root, all } = draw(text, { onPath });
@@ -224,6 +235,16 @@ describe("Markdown", () => {
     // jsdom applies no module style sheet.
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "Markdown.module.css"), "utf8");
     expect(css).toMatch(/\.soft li[,\s][^{}]*\{\s*white-space: pre-line;/);
+  });
+
+  it("shows inline code that is a path as a button in code style", () => {
+    const onPath = vi.fn();
+    const first = draw("`src/a.ts` 와 `cat src/a.ts`", { onPath });
+    expect(texts(first.all("button > code"))).toEqual(["src/a.ts"]);
+    expect(texts(first.all("button"))).toEqual(["src/a.ts"]);
+    expect(texts(first.all("code"))).toEqual(["src/a.ts", "cat src/a.ts"]);
+    first.unmount();
+    expect(draw("`src/a.ts`").all("button")).toHaveLength(0);
   });
 
   it("continues the numbers of a long list and marks its chunks", () => {

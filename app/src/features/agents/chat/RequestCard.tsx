@@ -246,3 +246,16 @@ export function RequestCard({ item, body }: { item: TimelineItem; body: Request 
     </>
   );
 }
+
+/** For an open request whose card cannot be drawn: what was asked is not on screen, so it can only be refused. */
+export function RefuseOnly({ item, body }: { item: TimelineItem; body: Request }): ReactNode {
+  const chat = useContext(AnsweringContext);
+  const [failure, setFailure] = useKept<RpcError | undefined>(`chat.card:${chat?.task}:${body.id}`, undefined);
+  if (!chat) return null;
+  return (
+    <>
+      <Answers item={item} body={{ ...body, complete: false }} chat={chat} failure={failure} onFailure={setFailure} />
+      {failure && <p role="alert">{messageText(failure.code, failure.detail, failure.diagnosticId)}</p>}
+    </>
+  );
+}

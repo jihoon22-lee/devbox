@@ -5,6 +5,8 @@ import { ProjectWire } from "../../projects/test-wire";
 import { useDrafts } from "../detail/drafts";
 import { chatTask, conversation } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
+import * as words from "./chatText";
+import * as blocks from "./markdown/Blocks";
 import { fakeLayout } from "./test-layout";
 
 let now = 1000;
@@ -501,4 +503,45 @@ test.each([
   expectOn(button("거절하고 중단"));
   await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "거절" })[0]!));
   expect(chat.sent()).toHaveLength(1);
+});
+
+describe("a_row_that_throws_leaves_the_others", () => {
+  const said = (position: number, text: string): TimelineItem => ({
+    ...card(position),
+    open: false,
+    shown: null,
+    body: { kind: "answer", text, questions: [] },
+  });
+  beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
+
+  it("shows the stored text of the one row", async () => {
+    const real = blocks.drawChunk;
+    vi.spyOn(blocks, "drawChunk").mockImplementation((chunk, index, context) => {
+      if (chunk[0]?.kind === "node" && chunk[0].text.includes("둘째")) throw new Error("cannot draw");
+      return real(chunk, index, context);
+    });
+    await mount([said(1, "첫째"), said(2, "**둘째**"), said(3, "셋째")]);
+    expect(screen.getByText("첫째")).toBeInTheDocument();
+    expect(screen.getByText("셋째")).toBeInTheDocument();
+    expect(screen.getByText("이 항목을 그리지 못했습니다")).toBeInTheDocument();
+    expect(screen.getByText("**둘째**", { selector: "pre" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "거절" })).not.toBeInTheDocument();
+  });
+
+  it("leaves only the way to refuse on an open request", async () => {
+    vi.spyOn(words, "changeText").mockImplementation(() => {
+      throw new Error("cannot draw");
+    });
+    const chat = await mount([said(1, "첫째"), card(2), said(3, "셋째")]);
+    expect(screen.getByText("첫째")).toBeInTheDocument();
+    expect(screen.getByText("셋째")).toBeInTheDocument();
+    expect(screen.getByText("이 항목을 그리지 못했습니다")).toBeInTheDocument();
+    expect(document.querySelector("pre")).toHaveTextContent("command-2");
+    expect(screen.queryByRole("button", { name: "이번만 허용" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /계속 허용/ })).not.toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "거절" })));
+    expect(chat.sent().map((request) => request.params)).toMatchObject([
+      { request: "r2", shown: "shown-2", answer: { type: "choice", choice: "refuse" } },
+    ]);
+  });
 });

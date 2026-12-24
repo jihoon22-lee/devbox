@@ -63,7 +63,28 @@ test("thinking is folded and a plan is unfolded", async () => {
   expect(summary("생각")).not.toHaveAttribute("open");
   expect(summary("계획")).toHaveAttribute("open");
   expect(summary("생각")).toHaveTextContent("살펴본다");
-  expect(summary("계획")).toHaveTextContent("1. 고친다");
+  expect(within(summary("계획")).getByRole("listitem")).toHaveTextContent("고친다");
+});
+
+test("answers, thinking and plans are Markdown, the user's words are characters", async () => {
+  const long = `${"긴 줄\n\n".repeat(20_000)}**끝**`;
+  await mount(
+    page(
+      [
+        row(1, { kind: "user", text: "**그대로**" }),
+        row(2, { kind: "thinking", text: "**생각**" }),
+        row(3, { kind: "plan", text: "첫 줄\n둘째 줄" }),
+        row(4, { kind: "answer", text: long, questions: [] }, { open: true }),
+      ],
+      1,
+    ),
+  );
+  expect(screen.getByText("**그대로**")).toBeInTheDocument();
+  expect(screen.getByText("생각", { selector: "strong" })).toBeInTheDocument();
+  expect(screen.getByText(/첫 줄/, { selector: "p" }).textContent).toBe("첫 줄\n둘째 줄");
+  // An open answer is drawn whole.
+  expect(screen.getByText("끝", { selector: "strong" })).toBeInTheDocument();
+  expect(screen.queryByText("앞부분은 끝난 뒤에 보입니다")).not.toBeInTheDocument();
 });
 
 test("a command shows its folder, state, failing code and folded output", async () => {
@@ -235,7 +256,8 @@ test("markup and links of a tool are characters", async () => {
     ),
   );
   expect(text()).toContain(hostile);
-  expect(screen.getByRole("log").querySelectorAll("img, a")).toHaveLength(0);
+  expect(text()).toContain('<img src=x onerror="alert(1)"> 글');
+  expect(screen.getByRole("log").querySelectorAll("img, a, [href]")).toHaveLength(0);
 });
 
 test("a hidden character stays written as the daemon wrote it", async () => {
@@ -349,9 +371,14 @@ test("a card that arrives with many rows after it is stopped at, and one read pa
   expect(chat.log().scrollTop).toBe(22 * ROW - VIEW);
 });
 
+const ran = (position: number, text = "a\nb") =>
+  row(position, { kind: "command", command: "ls", output: output(text), status: "done" });
+const running = (position: number, text: string) =>
+  row(position, { kind: "command", command: "ls", output: output(text), status: "running" }, { open: true });
+
 test("a_flood_draws_only_its_end", async () => {
   const closed = row(1, { kind: "notice", level: "info", code: "turnStopped", text: "" });
-  const chat = await mount(page([closed, row(2, { kind: "answer", text: "", questions: [] }, { open: true })], 1));
+  const chat = await mount(page([closed, running(2, "")], 1));
   const piece = `${"x".repeat(1023)}\n`.repeat(16);
   const draws = vi.mocked(words.openTail);
   draws.mockClear();
@@ -365,17 +392,19 @@ test("a_flood_draws_only_its_end", async () => {
   expect(draws.mock.calls.length).toBeGreaterThan(0);
   expect(draws.mock.calls.length).toBeLessThanOrEqual(64);
   expect(still).not.toHaveBeenCalled();
-  const body = () => (chat.rows()[1]!.textContent ?? "").replace("앞부분은 끝난 뒤에 보입니다", "");
+  const body = () =>
+    (chat.rows()[1]!.querySelector("details > div:last-child")?.textContent ?? "").replace(
+      "앞부분은 끝난 뒤에 보입니다",
+      "",
+    );
   expect(body().length).toBeLessThanOrEqual(words.TAIL);
   expect(body().startsWith("x".repeat(1023))).toBe(true);
   expect(screen.getByText("앞부분은 끝난 뒤에 보입니다")).toBeInTheDocument();
-  await chat.push(answer(2, piece.repeat(64)));
+  await chat.push(ran(2, piece.repeat(64)));
   expect(body()).toHaveLength(1024 * 1024);
   expect(screen.queryByText("앞부분은 끝난 뒤에 보입니다")).not.toBeInTheDocument();
 });
 
-const ran = (position: number) =>
-  row(position, { kind: "command", command: "ls", output: output("a\nb"), status: "done" });
 /** A reader's press on the heading of a fold; `toggle` follows in a later task. */
 async function press(name: string) {
   folding.measured = true;
@@ -461,11 +490,10 @@ test("a row asked for is scrolled to", async () => {
 });
 
 test("one piece of text draws one row again", async () => {
-  const open = (position: number) =>
-    row(position, { kind: "answer", text: `r${position}`, questions: [] }, { open: true });
+  const open = (position: number) => running(position, `r${position}`);
   const notice = (position: number) => row(position, { kind: "notice", level: "info", code: "turnStopped", text: "" });
   const chat = await mount(page([notice(1), open(2), notice(3), open(4), open(5)], 1));
-  // A closed notice words itself and an open answer cuts its tail on every draw of its row.
+  // A closed notice words itself and an open command cuts the tail of its output on every draw of its row.
   const notices = vi.mocked(words.noticeText);
   const tails = vi.mocked(words.openTail);
   notices.mockClear();

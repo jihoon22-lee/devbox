@@ -6,6 +6,7 @@ import s from "./Chat.module.css";
 import { ChatItems, useListedChat } from "./ChatItems";
 import { Composer } from "./Composer";
 import type { Feed } from "./feed";
+import { OpenedContext, openedOf } from "./opened";
 import { ProcessLine } from "./ProcessLine";
 import { QueueList } from "./QueueList";
 import { useConversation, useFeed } from "./useFeed";
@@ -70,7 +71,9 @@ export function ChatTab({
   return (
     <div className={s.chat}>
       <PermissionLine feed={feed} />
-      <ChatItems chat={chat} workdir={task.workdir} answering={answering} />
+      <OpenedContext.Provider value={openedOf(task.id)}>
+        <ChatItems chat={chat} workdir={task.workdir} answering={answering} />
+      </OpenedContext.Provider>
       <ProcessLine task={task} feed={feed} popout={popout} />
       {/* A closed task answers anything with `bad_state`. */}
       {!closed && (

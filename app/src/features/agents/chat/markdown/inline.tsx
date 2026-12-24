@@ -4,7 +4,7 @@ import { decodeHTMLStrict } from "entities";
 import { Fragment, type ReactNode } from "react";
 import { openExternal } from "../../../../shell/external";
 import { useToasts } from "../../../../ui";
-import { paths, target } from "./links";
+import { namesHost, paths, target, wholePath } from "./links";
 import s from "./Markdown.module.css";
 import { type Refs, name as refName } from "./read";
 
@@ -67,7 +67,7 @@ function reference(url: string, label: ReactNode, literal: string | undefined, d
       >
         <bdi>{label}</bdi>
         {/* An address says where it leads only if the host that is opened can be read in it. */}
-        {!literal?.includes(to.host) && (
+        {!(literal !== undefined && namesHost(literal, to.host)) && (
           <span className={s.host}>
             {" "}
             (<bdi>{to.host}</bdi>)
@@ -141,7 +141,15 @@ function element(node: SyntaxNode, draw: Draw, depth: number, typed: boolean): R
       const marks = node.getChildren("CodeMark");
       let code = draw.text.slice(marks[0]?.to ?? node.from, marks.at(-1)?.from ?? node.to).replace(/\r?\n/g, " ");
       if (draw.table) code = code.replace(/\\\|/g, "|");
-      return <code className={s.code}>{shown(code, draw)}</code>;
+      const drawn = <code className={s.code}>{shown(code, draw)}</code>;
+      const { onPath } = draw;
+      const found = !draw.inLink && onPath ? wholePath(code) : undefined;
+      if (!found || !onPath) return drawn;
+      return (
+        <button type="button" className={s.path} onClick={() => onPath(found.path, found.line)}>
+          {drawn}
+        </button>
+      );
     }
     case "Link":
     case "Image":

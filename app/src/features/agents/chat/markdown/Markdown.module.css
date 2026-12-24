@@ -11,6 +11,10 @@
 .chunk[data-continued] > :first-child {
   margin-top: 0;
 }
+/* Inside one box the margins of two items fold into one; across two boxes they would add up. */
+.chunk[data-continued] > :first-child > li:first-child > p {
+  margin-top: 0;
+}
 .markdown p,
 .markdown ul,
 .markdown ol,
@@ -88,9 +92,11 @@
   margin: var(--space-1) 0;
   padding: var(--space-2) var(--space-3);
   overflow-x: auto;
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   color: var(--term-fg);
-  background: var(--term-bg);
+  /* Not the editor's background: on it the red of a removed line is below 4.5:1 in the dark theme. */
+  background: var(--bg-0);
   line-height: var(--leading-code);
   overflow-wrap: normal;
 }

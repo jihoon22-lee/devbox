@@ -44,6 +44,14 @@ export function target(url: string): Target {
   return { kind: "path", path: unpercent(bare), line: line === undefined ? undefined : Number(line) };
 }
 
+/**
+ * The address as written shows the host that is opened: its authority is that host and nothing else. A user part,
+ * an escape or a port makes it something a reader may take for another site.
+ */
+export function namesHost(literal: string, host: string): boolean {
+  return /^(?:https?:\/\/)?([^/\\?#]*)/i.exec(literal)?.[1] === host;
+}
+
 const LIMIT = 20_000;
 const RUN = /[\p{L}\p{N}_./-]+/gu;
 const EXTENSION = /\.[A-Za-z0-9]{1,8}(?![A-Za-z0-9_/]|[.-][A-Za-z0-9_])/g;
@@ -89,4 +97,10 @@ export function paths(text: string): (string | Found)[] {
   }
   if (done < text.length || !parts.length) parts.push(text.slice(done));
   return parts;
+}
+
+/** The path, if the whole text is one. */
+export function wholePath(text: string): Found | undefined {
+  const [first, ...rest] = paths(text);
+  return typeof first === "object" && !rest.length && first.text === text ? first : undefined;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { paths, target } from "./links";
+import { namesHost, paths, target, wholePath } from "./links";
 
 const web = (href: string, host: string) => ({ kind: "web", href, host });
 const path = (name: string, line?: number) => ({ kind: "path", path: name, line });
@@ -70,5 +70,43 @@ describe("paths", () => {
     const long = `src/a.ts ${"a".repeat(19_992)}`;
     expect(long).toHaveLength(20_001);
     expect(paths(long)).toEqual([long]);
+  });
+});
+
+describe("namesHost", () => {
+  it.each(["https://example.com", "http://example.com/a?b#c", "https://example.com\\a", "www.example.com/a"])(
+    "%j says where it leads",
+    (literal) => {
+      const to = target(literal);
+      expect(to.kind === "web" && namesHost(literal, to.host)).toBe(true);
+    },
+  );
+
+  it.each([
+    "https://google.com@evil.com/",
+    "https://%65vil.com/a?host=evil.com",
+    "https://%65vil.com/evil.com",
+    "https://%65vil.com/#evil.com",
+    "https://google.com@evil.com?evil.com",
+    "https://Example.com/",
+    "https:evil.com",
+    "https://evil.com:443/",
+  ])("%j does not", (literal) => {
+    const to = target(literal);
+    expect(to.kind === "web" && namesHost(literal, to.host)).toBe(false);
+  });
+});
+
+describe("wholePath", () => {
+  it.each([
+    ["src/a.ts", { path: "src/a.ts" }],
+    ["a.ts:12", { path: "a.ts", line: 12 }],
+    ["cargo test src/a.ts", undefined],
+    [" src/a.ts", undefined],
+    ["src/a.ts()", undefined],
+    ["a.b", undefined],
+    ["https://e.x/a.ts", undefined],
+  ])("reads %j", (text, expected) => {
+    expect(wholePath(text)).toEqual(expected && { ...expected, text });
   });
 });

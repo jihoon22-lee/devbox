@@ -11,6 +11,7 @@ import type { AgentTask } from "../model";
 import { chatTask, conversation, profiles } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
 import { ChatTab } from "./ChatTab";
+import { openedOf } from "./opened";
 
 // A conversation shows no terminal; xterm would only complain about jsdom.
 vi.mock("../../terminal/TerminalView", () => ({ TerminalView: () => null }));
@@ -341,4 +342,22 @@ test("a_request_far_above_is_shown", async () => {
   );
   expect(await screen.findByText("make far")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "거절" })).toBeInTheDocument();
+});
+
+test("what was opened in an answer is kept for its task", async () => {
+  const code = `\`\`\`\n${"줄\n".repeat(41)}\`\`\``;
+  const rows: ChatTimeline = {
+    ...history,
+    items: [
+      ...history.items,
+      { ...history.items[0]!, position: 2, body: { kind: "answer", text: code, questions: [] } },
+    ],
+  };
+  await mount({}, chatTask("kept"), rows);
+  fireEvent.click(screen.getByRole("button", { name: "모두 보기 (41줄)" }));
+  expect(openedOf("kept").get("2:answer:0")).toBe(true);
+  expect(openedOf("c").has("2:answer:0")).toBe(false);
+  cleanup();
+  await mount({}, chatTask("kept"), rows);
+  expect(screen.queryByRole("button", { name: /모두 보기/ })).not.toBeInTheDocument();
 });
