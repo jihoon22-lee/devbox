@@ -62,13 +62,21 @@ pub(crate) fn tool_name(family: Family) -> String {
         Family::Codex => "codex".into(),
         Family::Claude => "claude".into(),
         Family::Synthetic => "synthetic".into(),
+        Family::Antigravity => "antigravity".into(),
+        Family::OpenCode => "opencode".into(),
     }
 }
 
 /// The tool that a stored [`tool_name`] stands for.
 pub(crate) fn named_tool(name: &str) -> Option<&'static dyn Tool> {
     // Every family there is.
-    let families = [Family::Codex, Family::Claude, Family::Synthetic];
+    let families = [
+        Family::Codex,
+        Family::Claude,
+        Family::Synthetic,
+        Family::Antigravity,
+        Family::OpenCode,
+    ];
     let family = families.into_iter().find(|of| tool_name(*of) == name)?;
     Some(adapter::tool(family))
 }
@@ -347,7 +355,9 @@ mod tests {
             None => Some(Family::Codex),
             Some(Family::Codex) => Some(Family::Claude),
             Some(Family::Claude) => Some(Family::Synthetic),
-            Some(Family::Synthetic) => None,
+            Some(Family::Synthetic) => Some(Family::Antigravity),
+            Some(Family::Antigravity) => Some(Family::OpenCode),
+            Some(Family::OpenCode) => None,
         }
     }
 

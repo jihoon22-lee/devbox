@@ -3,9 +3,9 @@
 
 use super::super::environment::environment_in;
 use super::super::trust::HOME;
-use super::super::{ASK, trust_files, trust_note};
+use super::super::{ASK, trust_files};
 use super::{CONTENT, OWN, RULED, policies, root, write};
-use crate::adapter::{FolderSettings, Open, Place};
+use crate::adapter::{FolderSettings, Open, Place, TrustFiles};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::fs;
@@ -34,10 +34,9 @@ fn given(
         var: &var,
         command: "opencode",
     };
-    let note = trust_note(&place);
-    let without = trust_files(&place).expect("readable").without;
+    let TrustFiles { without, note, .. } = trust_files(&place).expect("readable");
     assert_eq!(without, note.is_none());
-    assert!(without || note == Some(HOME));
+    assert!(without || note.as_deref() == Some(HOME));
     let result = environment_in(&root.join("etc"), &place, &open);
     if trust == FolderSettings::Without {
         assert_eq!(result.is_ok(), without);

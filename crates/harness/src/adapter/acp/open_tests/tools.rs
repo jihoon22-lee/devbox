@@ -1,10 +1,8 @@
 //! What the two tools answer before and around an opening.
 
 use super::*;
-use crate::adapter::{antigravity, opencode};
 use crate::model::{Applies, SettingKey};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 fn recalled(family: Family, mut open: Open) -> Open {
     let place = Place {
@@ -124,12 +122,8 @@ fn each_tool_tells_how_it_is_run() {
     assert_eq!(antigravity.resume_proven(), None);
 }
 
-/// What the probe will ask of the two tools.
 #[test]
 fn each_tool_tells_what_a_conversation_leaves_out() {
-    assert_eq!(opencode::MODELS_ARGUMENTS, ["models", "--standalone"]);
-    assert_eq!(antigravity::MODELS_ARGUMENTS, ["models"]);
-    assert_eq!(opencode::probe_limit(), Duration::from_secs(30));
     let words = [
         "--model=a",
         "--model",
@@ -141,12 +135,17 @@ fn each_tool_tells_what_a_conversation_leaves_out() {
         "--dangerously-skip-permissions",
     ]
     .map(String::from);
-    let left = |name: &str, rights| (name.to_owned(), rights);
-    assert_eq!(
-        antigravity::ignored(&words),
-        [left("--model", false), left("--mode", true)]
-    );
-    assert_eq!(opencode::ignored(&words), []);
+    let left = |name: &str, rights| IgnoredOption {
+        name: name.into(),
+        rights,
+    };
+    // Beside an option about rights that holds, nothing is said of the mode's.
+    let all = [left("--model", false), left("--mode", false)];
+    assert_eq!(Antigravity.ignored(&words), all);
+    let words = ["--log-file=a", "--mode=plan", "--effort", "low"].map(String::from);
+    let all = [left("--mode", true), left("--effort", false)];
+    assert_eq!(Antigravity.ignored(&words), all);
+    assert_eq!(OpenCode.ignored(&words), []);
 }
 
 #[test]

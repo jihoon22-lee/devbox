@@ -233,3 +233,24 @@ fn a_lost_reply_while_stopping_a_run_ends_the_process() {
         assert_eq!(step.process, Some(ProcessStep::CloseInput));
     }
 }
+
+#[test]
+fn a_line_that_cannot_be_read_is_a_missing_one() {
+    for line in ["plain text", r#"{"id":3,"result":{"stop"#, "[1]", "5"] {
+        let mut talk = running(&Plain);
+        assert_eq!(talk.wake(), None);
+        assert_eq!(talk.raw(line.as_bytes()), Step::default(), "{line}");
+        assert_eq!(talk.wake(), secs(60), "{line}");
+        assert_eq!(
+            turns(&wake(&mut talk).events),
+            [ended("g1-t1", TurnEnd::Quiet)],
+            "{line}"
+        );
+    }
+    // What can be read is no gap, also when nothing is done about it.
+    for line in ["", " \t", "{}", r#"{"id":99}"#, r#"{"method":5}"#] {
+        let mut talk = running(&Plain);
+        assert_eq!(talk.raw(line.as_bytes()), Step::default(), "{line}");
+        assert_eq!(talk.wake(), None, "{line}");
+    }
+}

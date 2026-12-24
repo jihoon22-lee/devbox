@@ -16,9 +16,9 @@ mod change;
 use change::Change;
 
 /// Of one option, and the models whose efforts are kept.
-const MAX_VALUES: usize = 500;
+pub(super) const MAX_VALUES: usize = 500;
 /// Of one model.
-const MAX_EFFORTS: usize = 32;
+pub(super) const MAX_EFFORTS: usize = 32;
 
 /// One of `configOptions`.
 #[derive(Default, Deserialize)]
@@ -41,7 +41,7 @@ fn text(raw: Option<Box<RawValue>>) -> Option<String> {
 }
 
 /// Whether a value can be sent back to the tool as it is shown.
-fn choosable(value: &str) -> bool {
+pub(super) fn choosable(value: &str) -> bool {
     !value.is_empty() && message(value) == value
 }
 

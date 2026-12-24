@@ -16,6 +16,7 @@ mod checkout_tests;
 pub mod claude;
 pub mod codex;
 mod diff;
+mod family;
 mod features;
 mod found;
 pub mod opencode;
@@ -26,6 +27,7 @@ pub(crate) mod tests;
 mod writes;
 
 pub use crate::wire::Stream;
+pub use family::*;
 pub use features::{ChatFeatures, ChatWork};
 pub use probe::*;
 pub use writes::*;
@@ -37,26 +39,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use ts_rs::TS;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Family {
-    Codex,
-    Claude,
-    Synthetic,
-    Antigravity,
-    OpenCode,
-}
-
-pub fn tool(family: Family) -> &'static dyn Tool {
-    match family {
-        Family::Codex => &codex::Codex,
-        Family::Claude => &claude::Claude,
-        Family::Synthetic => &synthetic::Synthetic,
-        Family::Antigravity => &antigravity::Antigravity,
-        Family::OpenCode => &opencode::OpenCode,
-    }
-}
 
 /// Whether `version` is below `needed`, by three numbers. `None` when either cannot be read.
 pub fn older(version: &str, needed: &str) -> Option<bool> {

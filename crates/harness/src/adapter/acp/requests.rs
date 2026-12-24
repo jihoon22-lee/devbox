@@ -21,6 +21,22 @@ enum UserRequest {
     Question(FormRequest),
 }
 
+impl UserRequest {
+    /// Half a character was replaced somewhere in the line: the card does not say what the tool
+    /// has, so it can only be refused.
+    fn doubt(&mut self) {
+        match self {
+            Self::Approval(permission) => {
+                permission.unreadable = true;
+                // The tool's own id may be another one.
+                let own = |id: &String| !id.contains(char::REPLACEMENT_CHARACTER);
+                permission.reject = permission.reject.take().filter(own);
+            }
+            Self::Question(form) => form.unreadable = true,
+        }
+    }
+}
+
 /// The reply that was written.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -109,8 +125,9 @@ impl Session {
         id: &RawValue,
         method: &str,
         params: Option<&RawValue>,
+        mended: bool,
     ) {
-        let request = if method == wire::ELICITATION {
+        let mut request = if method == wire::ELICITATION {
             let Some(form) = wire::form(params) else {
                 self.refuse(step, id, method);
                 return;
@@ -119,6 +136,9 @@ impl Session {
         } else {
             UserRequest::Approval(Box::new(wire::permission(params)))
         };
+        if mended {
+            request.doubt();
+        }
         let asked = match request {
             UserRequest::Approval(_) => Asked::Permission,
             UserRequest::Question(_) => Asked::Question,
@@ -260,6 +280,8 @@ impl Session {
         let ask = ChatAsk::Question {
             text: visible(&form.message),
             fields,
+            // No recorded form says that another than the tool asks.
+            asker: None,
         };
         let offered = accept.then_some(ChatChoice::Accept);
         (ask, offered, Kind::Question { fields: slots })
@@ -267,8 +289,8 @@ impl Session {
 
     pub(super) fn answer(&mut self, step: &mut Step, request: String, answer: &ChatAnswer) {
         let cards = &self.state.requests.open;
+        // One for a card that is closed is late.
         let Some(at) = cards.iter().position(|card| card.id == request) else {
-            step.events.push(Event::RequestClosed { request });
             return;
         };
         let card = &cards[at];

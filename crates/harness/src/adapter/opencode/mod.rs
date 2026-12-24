@@ -16,18 +16,18 @@ mod own_tests;
 mod trust_tests;
 
 pub use environment::environment;
-pub use trust::{files as trust_files, note as trust_note};
+pub use trust::files as trust_files;
 
 use crate::adapter::acp::{
     self, Asked, AvailableCommand, Call, Child, ErrorReply, Holds, Initialized, NotTaken, Part,
-    Remark, Retry, SIGN_IN, Session, Steering,
+    Probing, Remark, Retry, SIGN_IN, Session, Steering, listed_model,
 };
 use crate::adapter::checkout::{Seen, seen};
 use crate::adapter::{
-    Adapter, ChatFeatures, FailReason, FolderSettings, Helper, Open, Place, Saved, Support,
-    SupportItem, Tool, TrustFiles,
+    Adapter, ChatFeatures, FailReason, FolderSettings, Helper, IgnoredOption, Open, Place, Probe,
+    Saved, Support, SupportItem, Tool, TrustFiles,
 };
-use crate::model::{Applies, PermissionChoice, ReportedPermission, SettingKey};
+use crate::model::{Applies, ChatModel, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use std::io;
@@ -103,20 +103,6 @@ const SUPPORT: [(SupportItem, Support); 11] = {
         (Delegation, Unknown),
     ]
 };
-
-/// What `opencode models` needs to leave no server behind, for the probe.
-pub const MODELS_ARGUMENTS: [&str; 2] = ["models", "--standalone"];
-
-/// The first start in an empty data folder took 4 to 14 seconds.
-pub fn probe_limit() -> Duration {
-    Duration::from_secs(30)
-}
-
-/// Options of the profile's command that a conversation does not use, each with whether it is
-/// about rights. There are none: an option `acp` does not know ends the tool with its name.
-pub fn ignored(_words: &[String]) -> Vec<(String, bool)> {
-    Vec::new()
-}
 
 pub struct OpenCode;
 
@@ -196,6 +182,21 @@ impl Tool for OpenCode {
     fn support(&self) -> &'static [(SupportItem, Support)] {
         &SUPPORT
     }
+
+    fn probe(&self, client: &str) -> (Vec<String>, Box<dyn Probe>) {
+        let arguments = self.arguments(&Open::default());
+        (arguments, Box::new(Probing::new(&OpenCode, client)))
+    }
+
+    /// The first start in an empty data folder took 4 to 14 seconds.
+    fn probe_limit(&self) -> Duration {
+        Duration::from_secs(30)
+    }
+
+    /// There are none: an option `acp` does not know ends the tool with its name.
+    fn ignored(&self, _words: &[String]) -> Vec<IgnoredOption> {
+        Vec::new()
+    }
 }
 
 /// Whether the JSON at `pointer` inside a `_meta` is true.
@@ -217,6 +218,20 @@ impl Part for OpenCode {
                 json!({"opencode/child-session-updates": true}),
             ),
         ])
+    }
+
+    /// Without `--standalone` it leaves a server behind.
+    fn listing(&self) -> &'static [&'static str] {
+        &["models", "--standalone"]
+    }
+
+    /// `<provider>/<model>` in each line, and nothing else.
+    fn models(&self, list: &str) -> Vec<ChatModel> {
+        let lines = list.lines().map(str::trim_end);
+        lines
+            .filter(|line| line.contains('/') && !line.contains(char::is_whitespace))
+            .map(|line| listed_model(line, line))
+            .collect()
     }
 
     fn steers(&self, told: &Initialized) -> bool {

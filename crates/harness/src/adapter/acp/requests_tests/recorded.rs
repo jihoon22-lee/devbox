@@ -172,22 +172,22 @@ fn rows() -> Vec<Trace> {
                 (
                     20,
                     &[
-                        "Files Running Add /fixture/1/gp/repo/sub/n.cwd \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of file\\n\"",
-                        "g1-r1 Files [AllowOnce, RefuseAndStop] Add /fixture/1/gp/repo/sub/n.cwd \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of file\\n\" about g1-t1/1",
+                        "Files Running Add /fixture/1/gp/repo/sub/n.cwd \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of text\\n\"",
+                        "g1-r1 Files [AllowOnce, RefuseAndStop] Add /fixture/1/gp/repo/sub/n.cwd \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of text\\n\" about g1-t1/1",
                     ],
                 ),
                 (
                     24,
                     &[
-                        "Files Running Add /fixture/1/gp/repo/sub/n.root \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of file\\n\"",
-                        "g1-r2 Files [AllowOnce, RefuseAndStop] Add /fixture/1/gp/repo/sub/n.root \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of file\\n\" about g1-t1/3",
+                        "Files Running Add /fixture/1/gp/repo/sub/n.root \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of text\\n\"",
+                        "g1-r2 Files [AllowOnce, RefuseAndStop] Add /fixture/1/gp/repo/sub/n.root \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of text\\n\" about g1-t1/3",
                     ],
                 ),
                 (
                     27,
                     &[
-                        "Files Running Add /fixture/1/gp/repo/sub/n.gp \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of file\\n\"",
-                        "g1-r3 Files [AllowOnce, RefuseAndStop] Add /fixture/1/gp/repo/sub/n.gp \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of file\\n\" about g1-t1/5",
+                        "Files Running Add /fixture/1/gp/repo/sub/n.gp \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of text\\n\"",
+                        "g1-r3 Files [AllowOnce, RefuseAndStop] Add /fixture/1/gp/repo/sub/n.gp \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of text\\n\" about g1-t1/5",
                     ],
                 ),
                 (
@@ -282,7 +282,7 @@ fn rows() -> Vec<Trace> {
                 (
                     83,
                     &[
-                        "Files Refused Add /fixture/1/outside/o.txt \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of file\\n\"",
+                        "Files Refused Add /fixture/1/outside/o.txt \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of text\\n\"",
                     ],
                 ),
                 (84, &["tokens 10125 200 0 0", "end Interrupted"]),
@@ -303,7 +303,7 @@ fn rows() -> Vec<Trace> {
                 (
                     23,
                     &[
-                        "g1-r2 Files [AllowOnce, RefuseAndStop] Add /fixture/1/outside/o.txt \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of file\\n\" about g1-t2/1",
+                        "g1-r2 Files [AllowOnce, RefuseAndStop] Add /fixture/1/outside/o.txt \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of text\\n\" about g1-t2/1",
                         "steer false",
                     ],
                 ),

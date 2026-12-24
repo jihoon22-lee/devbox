@@ -108,6 +108,12 @@ fn half_a_character_can_only_be_refused() {
         assert!(!card.complete, "{call}");
         assert_eq!(card.answers, [Refuse], "{call}");
     }
+    // An id with half a character is not sent back as another one.
+    let mut talk = asked(&Plain);
+    let line = br#"{"id":0,"method":"session/request_permission","params":{"sessionId":"n1","toolCall":{"rawInput":{"command":"ls"}},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"no\ud83d","kind":"reject_once"}]}}"#;
+    assert!(!card(&talk.raw(line).events).complete);
+    let step = talk.feed(answer("g1-r1", Refuse));
+    assert_eq!(sent(&step), [cancelled(0)]);
 }
 
 #[test]

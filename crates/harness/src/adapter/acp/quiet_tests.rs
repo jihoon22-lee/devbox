@@ -551,15 +551,6 @@ fn a_dead_process_is_ended_once() {
             },
         ),
         (
-            Command::Answer {
-                request: "g1-r1".into(),
-                answer: ChatAnswer::Choice {
-                    choice: ChatChoice::AllowOnce,
-                },
-            },
-            closed_request("g1-r1"),
-        ),
-        (
             Command::Set {
                 key: SettingKey::Model,
                 value: None,
@@ -570,9 +561,16 @@ fn a_dead_process_is_ended_once() {
     for (command, event) in commands {
         assert_eq!(talk.feed(Input::Do(command)).events, [event]);
     }
+    let late = Command::Answer {
+        request: "g1-r1".into(),
+        answer: ChatAnswer::Choice {
+            choice: ChatChoice::AllowOnce,
+        },
+    };
+    assert_eq!(talk.feed(Input::Do(late)), Step::default());
     assert_eq!(talk.written.len(), written);
     let step = wake(&mut talk);
-    assert_eq!(step.process, Some(ProcessStep::StopScope));
+    assert_eq!(step.process, Some(ProcessStep::Kill));
     assert_eq!(talk.wake(), None);
     assert_eq!(wake(&mut talk).process, None);
 }

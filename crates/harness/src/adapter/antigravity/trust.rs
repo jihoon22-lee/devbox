@@ -9,7 +9,7 @@ use std::io;
 use std::path::Path;
 
 /// Shown below the list of files.
-pub const NOTE: &str = "Antigravity는 이 폴더의 설정을 빼고 시작할 수 없습니다.";
+pub(super) const NOTE: &str = "Antigravity는 이 폴더의 설정을 빼고 시작할 수 없습니다.";
 
 pub(super) const FOLDERS: [&str; 4] = [".agents", ".agent", "_agents", "_agent"];
 const FILES: [&str; 6] = [
@@ -57,9 +57,11 @@ pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
             found.file(gemini.join("config.json"))?;
         }
     }
+    let files = found.into_files();
     Ok(TrustFiles {
-        files: found.into_files(),
         without: false,
+        note: (!files.is_empty()).then(|| NOTE.to_owned()),
+        files,
     })
 }
 

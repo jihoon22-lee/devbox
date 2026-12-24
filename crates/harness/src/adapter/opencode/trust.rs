@@ -18,8 +18,8 @@ pub(super) const COMMAND: &str = "프로필의 명령이 OpenCode의 설정을 �
 pub(super) const EMPTY: &str = "프로필의 명령이 환경 변수를 비우고 OpenCode를 시작해 Devbox가 이 폴더의 설정을 빼거나 먼저 묻게 할 수 없습니다. 무엇을 먼저 물을지는 OpenCode의 설정만 정합니다.";
 pub(super) const HOME: &str = "이 폴더의 설정을 빼면 홈 폴더의 OpenCode 설정이 막아 둔 것까지 풀릴 수 있어 빼고 시작할 수 없습니다.";
 
-/// Why the folder's settings cannot be left out, for the screen that asks about its files.
-pub fn note(place: &Place<'_>) -> Option<&'static str> {
+/// Why the folder's settings cannot be left out.
+fn note(place: &Place<'_>) -> Option<&'static str> {
     match start(place.command) {
         Start::Empty => Some(EMPTY),
         Start::Unsure => Some(COMMAND),
@@ -47,8 +47,10 @@ pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
             found.entries(&own.join(name))?;
         }
     }
+    let note = note(place);
     Ok(TrustFiles {
         files: found.into_files(),
-        without: note(place).is_none(),
+        without: note.is_none(),
+        note: note.map(str::to_owned),
     })
 }

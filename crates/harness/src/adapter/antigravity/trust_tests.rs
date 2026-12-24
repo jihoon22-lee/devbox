@@ -1,4 +1,5 @@
-use super::{SKIP, TRUST_NOTE, permissions, recall, trust_files};
+use super::trust::NOTE;
+use super::{SKIP, permissions, recall, trust_files};
 use crate::adapter::{FolderSettings, Open, Place};
 use std::ffi::OsString;
 use std::fs;
@@ -358,18 +359,23 @@ fn a_folder_that_cannot_be_read_is_an_error() {
 fn they_cannot_be_left_out() {
     // `without` is false in every search above.
     assert_eq!(
-        TRUST_NOTE,
+        NOTE,
         "Antigravity는 이 폴더의 설정을 빼고 시작할 수 없습니다."
     );
     let (_keep, root) = root();
-    let trust = trust_files(&Place {
-        folder: &root,
-        home: &root.join("home"),
-        var: &no_variable,
-        command: "agy",
-    })
-    .expect("readable");
-    assert!(!trust.without);
+    let trust = || {
+        let place = Place {
+            folder: &root,
+            home: &root.join("home"),
+            var: &no_variable,
+            command: "agy",
+        };
+        trust_files(&place).expect("readable")
+    };
+    // Without a file nothing is asked.
+    assert_eq!((trust().without, trust().note), (false, None));
+    write(&root, ".agents/hooks.json");
+    assert_eq!((trust().without, trust().note), (false, Some(NOTE.into())));
 }
 
 #[test]

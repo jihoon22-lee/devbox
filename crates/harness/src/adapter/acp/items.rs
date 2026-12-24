@@ -477,7 +477,7 @@ fn whole(name: Option<&str>, title: Option<&str>, input: Option<&Map<String, Val
 fn hunked(old: &str, new: &str) -> Sides {
     Sides {
         diff: hunk(old, new),
-        hidden: alike(old, new),
+        hidden: alike(old, new, &[old, new].map(visible)),
     }
 }
 

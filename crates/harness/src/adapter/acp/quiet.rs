@@ -27,7 +27,7 @@ enum Ending {
     No,
     /// We asked for the process to end.
     Asked,
-    /// It did not, and its scope is to be stopped.
+    /// It did not, and is to be killed.
     Forced,
 }
 
@@ -147,7 +147,7 @@ impl Session {
     }
 
     /// Lines are missing here.
-    pub(super) fn lose(&mut self) {
+    pub(super) fn distrust(&mut self) {
         if self.state.turns.turn.is_some() {
             self.state.quiet.lost = true;
         } else {
@@ -253,7 +253,7 @@ impl Session {
         }
         if self.ended_itself() {
             self.state.quiet.ending = Ending::Forced;
-            step.process = Some(ProcessStep::StopScope);
+            step.process = Some(ProcessStep::Kill);
             return;
         }
         let reopen = self.state.quiet.reopen.as_ref();
@@ -461,9 +461,8 @@ fn refusal(command: &Command) -> Option<Event> {
             message: String::new(),
         },
         Command::Interrupt { turn } => Event::InterruptFailed { turn: turn.clone() },
-        Command::Answer { request, .. } => Event::RequestClosed {
-            request: request.clone(),
-        },
+        // Its card is closed: a late answer.
+        Command::Answer { .. } => return None,
         Command::Set { key, .. } => Event::SettingRefused {
             key: *key,
             message: String::new(),

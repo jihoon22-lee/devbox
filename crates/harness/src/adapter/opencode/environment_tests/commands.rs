@@ -2,9 +2,9 @@
 
 use super::super::environment::environment_in;
 use super::super::trust::{COMMAND, EMPTY};
-use super::super::{ASK, permissions_in, trust_files, trust_note};
+use super::super::{ASK, permissions_in, trust_files};
 use super::{CONTENT, OWN, RULED, policies, root, run, write};
-use crate::adapter::{FolderSettings, Open, Place};
+use crate::adapter::{FolderSettings, Open, Place, TrustFiles};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::ErrorKind;
@@ -60,15 +60,14 @@ fn a_rule_the_command_leaves_out_decides_nothing() {
 }
 
 /// The sentence for the user and whether anything can be chosen, which have to agree.
-fn told(root: &Path, command: &str) -> Option<&'static str> {
+fn told(root: &Path, command: &str) -> Option<String> {
     let place = Place {
         folder: &root.join("up/p"),
         home: &root.join("home"),
         var: &|_| None,
         command,
     };
-    let note = trust_note(&place);
-    let without = trust_files(&place).expect("readable").without;
+    let TrustFiles { without, note, .. } = trust_files(&place).expect("readable");
     assert_eq!(without, note.is_none(), "{command}");
     let choices = permissions_in(&root.join("etc"), FolderSettings::NotAsked, command);
     assert_eq!(choices.len(), usize::from(without), "{command}");
@@ -194,7 +193,7 @@ fn any_other_command_gets_only_the_policies_and_no_choice() {
             expected,
             "{command}"
         );
-        assert_eq!(told(&root, command), Some(COMMAND), "{command}");
+        assert_eq!(told(&root, command).as_deref(), Some(COMMAND), "{command}");
     }
 }
 
@@ -217,7 +216,7 @@ fn a_command_that_empties_the_environment_gets_nothing() {
             let given = run(&root, command, None, trust, None).expect("holds");
             assert_eq!(given, [], "{command}");
         }
-        assert_eq!(told(&root, command), Some(EMPTY), "{command}");
+        assert_eq!(told(&root, command).as_deref(), Some(EMPTY), "{command}");
     }
 }
 

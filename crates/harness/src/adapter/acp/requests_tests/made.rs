@@ -131,9 +131,8 @@ fn a_request_gets_one_reply() {
         refusal.events,
         [closed_request("g1-r2"), closed_request("g1-r3")]
     );
-    let after = talk.feed(answer("g1-r1", AllowOnce));
-    assert_eq!(after.events, [closed_request("g1-r1")]);
-    assert!(after.writes.is_empty());
+    let late = talk.feed(answer("g1-r1", AllowOnce));
+    assert_eq!(late, Step::default());
 }
 
 #[test]
@@ -173,9 +172,8 @@ fn a_number_used_again_is_a_new_card() {
     assert_eq!(step.events[0], closed_request("g1-r1"));
     assert_eq!(card(&step.events).id, "g1-r2");
     assert!(step.writes.is_empty());
-    let old = talk.feed(answer("g1-r1", AllowOnce));
-    assert_eq!(old.events, [closed_request("g1-r1")]);
-    assert!(old.writes.is_empty());
+    let late = talk.feed(answer("g1-r1", AllowOnce));
+    assert_eq!(late, Step::default());
 }
 
 #[test]

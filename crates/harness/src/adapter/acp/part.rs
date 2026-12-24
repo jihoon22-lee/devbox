@@ -2,7 +2,7 @@
 
 use super::wire::{AvailableCommand, ErrorReply, Initialized, SIGN_IN, SessionReply};
 use crate::adapter::{FailReason, Open, Tool};
-use crate::model::{ChatFileChange, ReportedPermission, SettingKey};
+use crate::model::{ChatFileChange, ChatModel, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use std::time::Duration;
@@ -129,6 +129,18 @@ pub(in crate::adapter) trait Part: Tool {
     /// Laid over `clientCapabilities`, field by field.
     fn announce(&self) -> Map<String, Value> {
         Map::new()
+    }
+    /// The arguments of a run that lists the models, for the probe.
+    fn listing(&self) -> &'static [&'static str] {
+        &[]
+    }
+    /// The models such a run wrote.
+    fn models(&self, _list: &str) -> Vec<ChatModel> {
+        Vec::new()
+    }
+    /// Its standard error says that nobody is signed in.
+    fn signed_out(&self, _error: &str) -> bool {
+        false
     }
     /// The tool said it takes an instruction into a running turn.
     fn steers(&self, _told: &Initialized) -> bool {

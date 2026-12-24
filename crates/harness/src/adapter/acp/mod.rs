@@ -8,6 +8,7 @@ mod form;
 mod items;
 mod open;
 mod part;
+mod probe;
 mod quiet;
 mod requests;
 mod settings;
@@ -28,6 +29,8 @@ mod open_tests;
 #[cfg(test)]
 mod plain;
 #[cfg(test)]
+mod probe_tests;
+#[cfg(test)]
 mod quiet_tests;
 #[cfg(test)]
 mod replay;
@@ -46,6 +49,7 @@ pub(in crate::adapter) use open::recall;
 pub(in crate::adapter) use part::{
     Asked, Call, Change, Child, Holds, News, NotTaken, Part, Remark, Retry, Steering, StepState,
 };
+pub(in crate::adapter) use probe::{Probing, listed_model};
 pub(in crate::adapter) use wire::{
     AvailableCommand, ErrorReply, Initialized, SIGN_IN, SessionReply,
 };
@@ -54,11 +58,12 @@ use super::{
     Adapter, ChatFeatures, Command, Event, Input, ItemUpdate, Open, OpenFailure, ProcessStep,
     Saved, Step, Stream, WriteKind, Writes,
 };
-use crate::model::text::{clean, cut_end};
+use crate::model::text::{clean, cut_end, mend_surrogates};
 use crate::model::{ChatItemBody, NoticeCode, NoticeLevel, SettingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::time::Duration;
 use wire::Message;
@@ -230,37 +235,46 @@ impl Session {
         if self.state.phase == Phase::Failed {
             return;
         }
-        match wire::parse(bytes) {
+        let line = mend_surrogates(bytes);
+        let Some(message) = wire::parse(&line) else {
+            // It may have been a reply, or a change that nobody saw.
+            if bytes.iter().any(|byte| !byte.is_ascii_whitespace()) {
+                self.distrust();
+            }
+            return;
+        };
+        match message {
             // The tool's ids are its own and may equal ours.
-            Some(Message::Request {
+            Message::Request {
                 id,
                 method,
                 params,
                 long,
-            }) => {
+            } => {
                 self.number_used(step, &id);
                 let session = wire::session_of(params.as_deref());
                 let ours = self.state.phase == Phase::Opened
                     && session.as_deref() == Some(self.state.conversation.as_str());
                 let asks = method == wire::PERMISSION || method == wire::ELICITATION;
                 if asks && ours && !long {
-                    self.user_request(step, &id, &method, params.as_deref());
+                    let mended = matches!(line, Cow::Owned(_));
+                    self.user_request(step, &id, &method, params.as_deref(), mended);
                 } else {
                     self.refuse(step, &id, &method);
                 }
             }
-            Some(Message::Cancel { id }) => self.withdrawn(step, &id),
-            Some(Message::Reply { id, result }) => self.reply(step, id, result),
-            Some(Message::Update { session, update })
+            Message::Cancel { id } => self.withdrawn(step, &id),
+            Message::Reply { id, result } => self.reply(step, id, result),
+            Message::Update { session, update }
                 if session.as_deref() == Some(self.state.conversation.as_str()) =>
             {
                 self.update(step, update);
             }
-            Some(Message::Notification { method, params }) => {
+            Message::Notification { method, params } => {
                 self.child_news(step, &method, &params);
             }
             // Of another conversation, or a line nothing is done about.
-            Some(Message::Update { .. }) | None => {}
+            Message::Update { .. } | Message::Other => {}
         }
     }
 
@@ -389,7 +403,7 @@ impl Adapter for Session {
             Input::Lost
             | Input::TooLong {
                 stream: Stream::Out,
-            } => self.lose(),
+            } => self.distrust(),
             Input::TooLong { .. } => {}
             Input::Wake => self.woke(&mut step),
         }

@@ -6,17 +6,17 @@ mod trust;
 #[cfg(test)]
 mod trust_tests;
 
-pub use trust::{NOTE as TRUST_NOTE, files as trust_files};
+pub use trust::files as trust_files;
 
 use crate::adapter::acp::{
-    self, Asked, Call, ErrorReply, Holds, Initialized, NotTaken, Part, Remark, Session,
-    SessionReply,
+    self, Asked, Call, ErrorReply, Holds, Initialized, NotTaken, Part, Probing, Remark, Session,
+    SessionReply, listed_model,
 };
 use crate::adapter::{
-    Adapter, ChatFeatures, FailReason, FolderSettings, Open, Place, Saved, Support, SupportItem,
-    Tool, TrustFiles,
+    Adapter, ChatFeatures, FailReason, FolderSettings, IgnoredOption, Open, Place, Probe, Saved,
+    Support, SupportItem, Tool, TrustFiles,
 };
-use crate::model::{Applies, PermissionChoice, ReportedPermission, SettingKey};
+use crate::model::{Applies, ChatModel, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use std::ffi::OsStr;
@@ -109,9 +109,6 @@ const SUPPORT: [(SupportItem, Support); 11] = {
 /// Weakest first. One that is not here goes after them.
 const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
-/// What lists the models, for the probe.
-pub const MODELS_ARGUMENTS: [&str; 1] = ["models"];
-
 /// The options `agy acp` documents.
 const ACP_OPTIONS: [&str; 9] = [
     "--add-dir",
@@ -125,18 +122,31 @@ const ACP_OPTIONS: [&str; 9] = [
     "--disable-telemetry",
 ];
 
-/// Options of the profile's command that a conversation does not use, each once, with whether it
-/// is about rights. `agy` says nothing about them: `--model`, `--effort` and `--mode` are dropped
-/// without a word.
-pub fn ignored(words: &[String]) -> Vec<(String, bool)> {
-    let mut ignored: Vec<(String, bool)> = Vec::new();
-    for word in words.iter().filter(|word| word.starts_with('-')) {
-        let name = word.split('=').next().unwrap_or(word);
-        if !ACP_OPTIONS.contains(&name) && ignored.iter().all(|(known, _)| known != name) {
-            ignored.push((name.into(), name == "--mode"));
+/// Those of them that say what a conversation may do. They hold in it too.
+const RIGHTS: [&str; 4] = ["--add-dir", "--agent", "--sandbox", SKIP];
+
+/// `agy` drops them without a word: `--model`, `--effort` and `--mode` too.
+fn ignored(words: &[String]) -> Vec<IgnoredOption> {
+    let words = words.iter().filter(|word| word.starts_with('-'));
+    let names = words.map(|word| word.split('=').next().unwrap_or(word));
+    let mode_alone = !names.clone().any(|name| RIGHTS.contains(&name));
+    let mut ignored: Vec<IgnoredOption> = Vec::new();
+    for name in names.filter(|name| !ACP_OPTIONS.contains(name)) {
+        if ignored.iter().all(|known| known.name != name) {
+            ignored.push(IgnoredOption {
+                name: name.into(),
+                rights: name == "--mode" && mode_alone,
+            });
         }
     }
     ignored
+}
+
+fn weakest_first(efforts: &mut [String]) {
+    efforts.sort_by_key(|effort| {
+        let at = EFFORTS.iter().position(|known| known == effort);
+        at.unwrap_or(EFFORTS.len())
+    });
 }
 
 pub struct Antigravity;
@@ -197,11 +207,61 @@ impl Tool for Antigravity {
     fn support(&self) -> &'static [(SupportItem, Support)] {
         &SUPPORT
     }
+
+    fn probe(&self, client: &str) -> (Vec<String>, Box<dyn Probe>) {
+        let arguments = self.arguments(&Open::default());
+        (arguments, Box::new(Probing::new(&Antigravity, client)))
+    }
+
+    fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
+        ignored(words)
+    }
 }
 
 impl Part for Antigravity {
     fn needs(&self) -> Option<&'static str> {
         Some(ANTIGRAVITY_MIN_VERSION)
+    }
+
+    fn listing(&self) -> &'static [&'static str] {
+        &["models"]
+    }
+
+    /// `<model>-<effort>`, a tab and `<name> (<effort>)` in each line. A line whose two efforts
+    /// are not the same word names a model as it is.
+    fn models(&self, list: &str) -> Vec<ChatModel> {
+        let mut models: Vec<ChatModel> = Vec::new();
+        for (slug, name) in list.lines().filter_map(|line| line.split_once('\t')) {
+            let (slug, name) = (slug.trim(), name.trim());
+            let pair = slug.rsplit_once('-').zip(name.rsplit_once(" ("));
+            let pair = pair.filter(|((_, effort), (_, told))| {
+                let told = told.strip_suffix(')');
+                told.is_some_and(|told| told.eq_ignore_ascii_case(effort))
+            });
+            let (value, label, effort) = match pair {
+                Some(((value, effort), (label, _))) => (value, label.trim_end(), Some(effort)),
+                None => (slug, name, None),
+            };
+            let at = models.iter().position(|model| model.value == value);
+            let at = at.unwrap_or_else(|| {
+                models.push(listed_model(value, label));
+                models.len() - 1
+            });
+            let efforts = &mut models[at].efforts;
+            if let Some(effort) = effort
+                && efforts.iter().all(|known| known != effort)
+            {
+                efforts.push(effort.into());
+            }
+        }
+        for model in &mut models {
+            weakest_first(&mut model.efforts);
+        }
+        models
+    }
+
+    fn signed_out(&self, error: &str) -> bool {
+        error.contains("Please sign in")
     }
 
     fn steers(&self, _told: &Initialized) -> bool {
@@ -249,10 +309,7 @@ impl Part for Antigravity {
             .filter(|effort| !effort.contains('-'))
             .map(str::to_owned)
             .collect();
-        efforts.sort_by_key(|effort| {
-            let at = EFFORTS.iter().position(|known| known == effort);
-            at.unwrap_or(EFFORTS.len())
-        });
+        weakest_first(&mut efforts);
         Some(efforts)
     }
 

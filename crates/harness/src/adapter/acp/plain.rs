@@ -1,6 +1,6 @@
 //! A tool that changes nothing: the protocol as it is written.
 
-use super::{Child, Initialized, News, Part, Session};
+use super::{Child, Initialized, News, Part, Probing, Session};
 use crate::adapter::*;
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use serde_json::value::RawValue;
@@ -11,7 +11,6 @@ use std::path::PathBuf;
 macro_rules! plain {
     ($name:ident, { $($item:item)* }) => {
         pub(super) struct $name;
-
 
         impl Tool for $name {
             fn features(&self) -> ChatFeatures {
@@ -31,6 +30,7 @@ macro_rules! plain {
                 Ok(TrustFiles {
                     files: Vec::new(),
                     without: false,
+                    note: None,
                 })
             }
 
@@ -61,6 +61,15 @@ macro_rules! plain {
 
             fn support(&self) -> &'static [(SupportItem, Support)] {
                 &[]
+            }
+
+            fn probe(&self, client: &str) -> (Vec<String>, Box<dyn Probe>) {
+                let arguments = self.arguments(&Open::default());
+                (arguments, Box::new(Probing::new(&$name, client)))
+            }
+
+            fn ignored(&self, _words: &[String]) -> Vec<IgnoredOption> {
+                Vec::new()
             }
         }
 

@@ -1,7 +1,7 @@
 //! Opening: the handshake, then the conversation that is resumed or made anew.
 
 use super::wire::{ErrorReply, Initialized, Listed, SIGN_IN, SessionReply, UNREADABLE};
-use super::{Pending, Phase, Session, message};
+use super::{Part, Pending, Phase, Session, message};
 use crate::adapter::{Event, Open, OpenFailure, Step, older};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
@@ -21,6 +21,34 @@ pub(in crate::adapter) fn recall(open: &mut Open) {
     open.unsettled.clear();
 }
 
+/// What `initialize` says of us.
+pub(super) fn handshake(part: &dyn Part, client: &str) -> Value {
+    let mut capabilities = json!({"elicitation": {"form": {}}});
+    for (name, value) in part.announce() {
+        capabilities[name] = value;
+    }
+    json!({
+        "protocolVersion": 1,
+        "clientCapabilities": capabilities,
+        "clientInfo": {"name": "devbox", "title": "Devbox", "version": client},
+    })
+}
+
+/// Whether the tool that said this can be talked to.
+pub(super) fn judge(part: &dyn Part, told: &Initialized) -> Result<(), OpenFailure> {
+    let version = told.version.as_deref().map(message);
+    if let (Some(version), Some(needed)) = (version, part.needs())
+        && older(&version, needed) == Some(true)
+    {
+        return Err(OpenFailure::TooOld { version });
+    }
+    if told.protocol != Some(1) {
+        let message = "Devbox가 아는 ACP 판이 아닙니다.".into();
+        return Err(OpenFailure::Tool { message });
+    }
+    Ok(())
+}
+
 impl Session {
     pub(super) fn initialize(&mut self, step: &mut Step) {
         let open = &self.state.open;
@@ -30,15 +58,7 @@ impl Session {
             self.fail(step, OpenFailure::Tool { message });
             return;
         }
-        let mut capabilities = json!({"elicitation": {"form": {}}});
-        for (name, value) in self.part.announce() {
-            capabilities[name] = value;
-        }
-        let params = json!({
-            "protocolVersion": 1,
-            "clientCapabilities": capabilities,
-            "clientInfo": {"name": "devbox", "title": "Devbox", "version": open.client},
-        });
+        let params = handshake(self.part, &open.client);
         self.request(step, Pending::Initialize, "initialize", params);
     }
 
@@ -78,16 +98,8 @@ impl Session {
     fn initialized(&mut self, step: &mut Step, result: &RawValue) {
         let told = Initialized::read(result);
         self.state.version = told.version.as_deref().map(message);
-        if let (Some(version), Some(needed)) = (&self.state.version, self.part.needs())
-            && older(version, needed) == Some(true)
-        {
-            let version = version.clone();
-            self.fail(step, OpenFailure::TooOld { version });
-            return;
-        }
-        if told.protocol != Some(1) {
-            let message = "Devbox가 아는 ACP 판이 아닙니다.".into();
-            self.fail(step, OpenFailure::Tool { message });
+        if let Err(failure) = judge(self.part, &told) {
+            self.fail(step, failure);
             return;
         }
         self.state.steers = self.part.steers(&told);

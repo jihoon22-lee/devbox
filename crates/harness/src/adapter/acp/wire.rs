@@ -66,6 +66,8 @@ pub(super) enum Message {
         session: Option<String>,
         update: Update,
     },
+    /// Nothing is done about it.
+    Other,
 }
 
 /// What one `session/update` says, as far as it is acted on.
@@ -242,9 +244,13 @@ fn object(fields: &Fields, name: &str) -> Fields {
     field(fields, name).unwrap_or_default()
 }
 
-/// `None` for what is not one JSON object, and for what nothing is done about.
+/// `None` for what is not one JSON object.
 pub(super) fn parse(line: &[u8]) -> Option<Message> {
-    let mut fields: Fields = serde_json::from_slice(line).ok()?;
+    let fields = serde_json::from_slice(line).ok()?;
+    Some(known(fields).unwrap_or(Message::Other))
+}
+
+fn known(mut fields: Fields) -> Option<Message> {
     if fields.contains_key("method") {
         let method: String = field(&fields, "method")?;
         let Some(id) = fields.remove("id") else {

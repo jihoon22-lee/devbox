@@ -124,6 +124,8 @@ fn starts_the_tool(family: Family, command: &str) -> bool {
         Family::Claude => name.is_some_and(|name| name == "claude"),
         // The scripted tool is run by an interpreter.
         Family::Synthetic => name.is_some_and(|name| name != "env"),
+        Family::Antigravity => name.is_some_and(|name| name == "agy"),
+        Family::OpenCode => name.is_some_and(|name| name == "opencode"),
     }
 }
 
@@ -495,6 +497,10 @@ mod tests {
             (Family::Claude, "npx claude", false),
             (Family::Synthetic, "python3 tool.py", true),
             (Family::Synthetic, "env python3 tool.py", false),
+            (Family::Antigravity, "agy --mode plan", true),
+            (Family::Antigravity, "npx agy", false),
+            (Family::OpenCode, "/usr/bin/opencode", true),
+            (Family::OpenCode, "env opencode", false),
         ];
         for (family, command, told) in cases {
             let profile: ToolProfile = serde_json::from_value(serde_json::json!({
