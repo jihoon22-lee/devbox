@@ -128,6 +128,8 @@ export function useOverview(
     pending: listed && !data && !read.error,
     narrowed: read.data ? narrowed : (kept.current?.narrowed ?? false),
     fetching:
+      // Rows read before the list was hidden or folded answer nothing that happens now.
+      !enabled ||
       !read.data ||
       read.isFetching ||
       settled.text !== filter.text ||

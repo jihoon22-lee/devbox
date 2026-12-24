@@ -4,7 +4,7 @@ import { Button, Menu, StatusDot } from "../../ui";
 import { openItems, rowOpener } from "../../workbench/menus";
 import { rowKey, shortId } from "./overview";
 import s from "./RunsPage.module.css";
-import { dayText, liveRun, runPlace, runStateLabel, runTone } from "./runPresentation";
+import { dayText, liveRun, runPlace, runStateLabel, runTone, scheduleResultLabel } from "./runPresentation";
 
 /** What a row's buttons do. One object for the life of the list, so that rows stay memoized. */
 export interface RowHandlers {
@@ -21,15 +21,23 @@ export const bringIntoView = (node: HTMLElement | null) => node?.scrollIntoView?
 /** A schedule shows how its last start went; the others, their run. */
 function scheduleTone(row: OverviewRow): { tone: "idle" | "progress" | "ok" | "danger"; label: string } {
   const result = row.schedule?.last?.result;
-  if (result === "claimed" || result === "running") return { tone: "progress", label: "실행 중" };
-  if (result === "failed") return { tone: "danger", label: "실패" };
-  return result === "succeeded" ? { tone: "ok", label: "성공" } : { tone: "idle", label: "미실행" };
+  if (!result) return { tone: "idle", label: "미실행" };
+  const tone =
+    result === "claimed" || result === "running"
+      ? "progress"
+      : result === "failed"
+        ? "danger"
+        : result === "succeeded"
+          ? "ok"
+          : "idle";
+  return { tone, label: scheduleResultLabel[result] };
 }
 
 export const DefinitionName = memo(function DefinitionName({
   row,
   label,
   line,
+  next,
   pressed,
   revealed,
   expanded,
@@ -42,6 +50,8 @@ export const DefinitionName = memo(function DefinitionName({
   row: OverviewRow;
   label: string;
   line: string;
+  /** The next time `line` gives. */
+  next?: number;
   pressed: boolean;
   revealed: boolean;
   expanded: boolean;
@@ -53,7 +63,6 @@ export const DefinitionName = memo(function DefinitionName({
 }) {
   const run = row.run?.run;
   const runId = row.schedule ? row.schedule.last?.runId : run?.id;
-  const next = row.schedule?.nextMs;
   const mark = revealed ? { ref: bringIntoView, "aria-current": "true" as const } : {};
   const dot = row.schedule
     ? scheduleTone(row)

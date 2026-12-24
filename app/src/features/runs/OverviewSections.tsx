@@ -4,11 +4,12 @@ import type { Scope } from "../projects/store";
 import type { ActiveRow } from "./ContainerList";
 import { DefinitionActions, DefinitionName, type RowHandlers } from "./DefinitionRow";
 import { LiveRunActions, LiveRunName } from "./LiveRuns";
-import { type OwnerProject, ownerKey, rowKey, rowNames, runLine, scheduleLine } from "./overview";
+import { type OwnerProject, ownerKey, rowKey, rowNames, runLine, scheduleLine, shownNext } from "./overview";
 import s from "./RunsPage.module.css";
 import { useExpandedRows } from "./runFilters";
 import { runPlace } from "./runPresentation";
 
+const NO_TASKS: AgentTask[] = [];
 const GROUPS: [OverviewGroup, string][] = [
   ["service", "서비스"],
   ["task", "작업"],
@@ -63,10 +64,18 @@ export function OverviewSections({
     const props = (row: OverviewRow) => {
       const key = rowKey(row);
       const { label, repeated } = names.get(key)!;
+      const reason = unread.get(ownerKey(row.owner));
       const line = row.schedule
-        ? scheduleLine(row, owner(row), unread.get(ownerKey(row.owner)))
+        ? scheduleLine(row, owner(row), reason)
         : runLine(row, { owner: owner(row), ports, repeated, place: runPlace(row.run?.folder, tasks, home) });
-      return { key, shared: { row, label }, line, pressed: isActive(row, active), revealed: revealed === key };
+      return {
+        key,
+        shared: { row, label },
+        next: shownNext(row, reason),
+        line,
+        pressed: isActive(row, active),
+        revealed: revealed === key,
+      };
     };
     return (
       <section key={group} aria-label={label} data-run-group={group}>
@@ -86,13 +95,15 @@ export function OverviewSections({
                 key: "name",
                 title: "이름 · 상태",
                 render: (row) => {
-                  const { key, shared, line, pressed, revealed } = props(row);
+                  const { key, shared, next, line, pressed, revealed } = props(row);
                   const name = { ...shared, line, pressed, revealed };
                   return row.definition.state === "known" ? (
                     <DefinitionName
                       {...name}
+                      next={next}
                       expanded={expanded.has(key)}
-                      tasks={tasks}
+                      // Only an open row reads them: a change of a task draws no other row.
+                      tasks={expanded.has(key) ? tasks : NO_TASKS}
                       home={home}
                       busy={busy}
                       onToggle={toggle}

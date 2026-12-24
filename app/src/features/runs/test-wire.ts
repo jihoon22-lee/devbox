@@ -74,6 +74,8 @@ export class RunWire extends ProjectWire {
   holdOverview = false;
   unavailable: UnavailableOwner[] = [];
   readMs = 1;
+  /** `runtime.list` gets no answer. */
+  holdList = false;
   /** The overview's rows instead of those made from `defs` and `runs`. */
   rows?: OverviewRow[];
   /** The listening ports instead of the one of `run-1`. */
@@ -105,6 +107,7 @@ export class RunWire extends ProjectWire {
         result = { rev: this.rev, items: this.projects };
         break;
       case "runtime.list":
+        if (this.holdList) return;
         result = {
           rev: this.rev,
           defs: this.defs,

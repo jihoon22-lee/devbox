@@ -86,6 +86,17 @@ test.each([
   }
 });
 
+test.each([
+  ["a hidden window", setHidden],
+  ["a collapsed list", collapse],
+] as const)("%s answers no reveal with the rows it read before", async (_, leave) => {
+  await mount();
+  expect(latest.fetching).toBe(false);
+  await leave(true);
+  expect(latest.data).toBeDefined();
+  expect(latest.fetching).toBe(true);
+});
+
 test("retry() after an action reads at once, inside the interval", async () => {
   const wire = await mount();
   await changed(wire, "2");

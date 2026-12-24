@@ -136,6 +136,30 @@ test("run failure deduplicates the event before both native toast and notificati
   expect(mocks.attention).toHaveBeenCalledTimes(2);
   expect(useNotifications.getState().items).toHaveLength(0);
 });
+test("a run that ended while the window is hidden is still announced", async () => {
+  mocks.attention.mockReset();
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentDataProvider>
+        <AttentionBridge />
+      </AgentDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.sent.some((message) => message.topic === "notify.raised")).toBe(true));
+  const sub = wire.sent.find((message) => message.topic === "notify.raised")!;
+  await act(async () =>
+    wire.deliver({
+      type: "event",
+      subId: sub.id,
+      rev: "1",
+      payload: { id: "event-1", projectId: "p", runId: "run-1", task: "build", reason: "startLimit" },
+    }),
+  );
+  expect(mocks.attention).toHaveBeenCalledTimes(1);
+  expect(useNotifications.getState().items).toHaveLength(1);
+});
 test("preflight and trust failures retain the exact project and task without inventing a run", async () => {
   mocks.attention.mockReset();
   const wire = new ProjectWire();

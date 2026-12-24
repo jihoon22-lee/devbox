@@ -328,3 +328,20 @@ test("an address from [미연결] still shows the row of its task", async () => 
   await waitFor(async () => expect(await row("api")).toHaveAttribute("aria-current", "true"), { timeout: 3_000 });
   await waitFor(() => expect(shown()).toEqual({ kind: "run", id: "run-2" }));
 });
+
+test("a definition read that gets no answer is given up, and the next press reads again", async () => {
+  const wire = new RunWire();
+  await show(wire);
+  await userEvent.click(await list().findByRole("button", { name: "web 더 보기" }));
+  wire.holdList = true;
+  await userEvent.click(await screen.findByRole("menuitem", { name: "수정" }));
+  await waitFor(() => expect(wire.requests("runtime.list")).toHaveLength(1));
+  const { id } = wire.request("runtime.list");
+  await waitFor(() => expect(wire.sent).toContainEqual({ type: "cancel", id }), { timeout: 7_000 });
+  await act(async () => wire.deliver({ type: "response", id, error: { code: "cancelled" } }));
+  expect(await list().findByText("폴더가 제때 답하지 않았습니다.")).toBeVisible();
+  wire.holdList = false;
+  await userEvent.click(list().getByRole("button", { name: "web 더 보기" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "수정" }));
+  expect(await screen.findByRole("heading", { name: "작업 수정" })).toBeVisible();
+});

@@ -103,18 +103,23 @@ export function runLine(
     .join(" · ");
 }
 
+/** The next time a schedule's line gives: none when its project could not be read. */
+export const shownNext = (row: OverviewRow, reason?: UnavailableReason["kind"]) =>
+  reason && reason !== "notReached" ? undefined : row.schedule?.nextMs;
+
 /** The second line of a schedule; `reason` is why its project could not be read. */
 export function scheduleLine(row: OverviewRow, owner?: string, reason?: UnavailableReason["kind"]): string {
   const schedule = row.schedule!;
   const last = schedule.last ? `최근 ${scheduleResultLabel[schedule.last.result]}` : "최근 없음";
   const head = [owner, sourceText(row), `작업 ${schedule.task}`];
+  const next = shownNext(row, reason);
   // The scheduler has no deadline on the folder: a slow one still runs when it answers.
   const tail =
     reason === "timeout"
       ? [last, "프로젝트 폴더가 답하지 않아 다음 실행을 확인하지 못했습니다."]
       : reason && reason !== "notReached"
         ? [last, "프로젝트를 읽지 못해 예약을 실행하지 않습니다."]
-        : [schedule.nextMs === undefined ? "다음 없음" : `다음 ${dayText(schedule.nextMs)}`, last];
+        : [next === undefined ? "다음 없음" : `다음 ${dayText(next)}`, last];
   return [...head, ...tail].filter(Boolean).join(" · ");
 }
 

@@ -12,6 +12,9 @@ import { DefineDialog } from "./DefineDialog";
 import { requestRunStopUndo } from "./RunStopUndo";
 import { liveRun } from "./runPresentation";
 
+/** As long as the app waits for other reads before it gives up. */
+const READ_MS = 5_000;
+
 /** A definition read at the press, with what a delete has to say about it. */
 interface Picked {
   owner: RunOwner;
@@ -93,8 +96,11 @@ export function useRunActions(
     reading.current = true;
     setError(undefined);
     setNotice(undefined);
+    // Neither side bounds this read, and a folder that does not answer would hold the latch for good.
+    const abort = new AbortController();
+    const limit = setTimeout(() => abort.abort(), READ_MS);
     try {
-      const list = await readRuntimeList(client, { projectId: owner.id, cursor: null }, new AbortController().signal);
+      const list = await readRuntimeList(client, { projectId: owner.id, cursor: null }, abort.signal);
       const definition = list.defs.find((row) => row.def.id === id);
       if (definition) open({ owner, definition, list });
       else {
@@ -102,8 +108,10 @@ export function useRunActions(
         reload();
       }
     } catch (failure) {
-      fail(failure);
+      if (abort.signal.aborted) setNotice("폴더가 제때 답하지 않았습니다.");
+      else fail(failure);
     } finally {
+      clearTimeout(limit);
       reading.current = false;
     }
   };

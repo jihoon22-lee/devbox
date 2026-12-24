@@ -8,6 +8,7 @@ import { useToasts } from "../../ui";
 import { ToastHost } from "../../ui/Toast";
 import { resetWorkbench } from "../../workbench/store";
 import { renderSection } from "../../workbench/test-area";
+import { task } from "../agents/test-fixtures";
 import { useCurrentProject } from "../projects/store";
 import { trustPreview } from "../projects/trust-fixtures";
 import { RunStopUndo } from "./RunStopUndo";
@@ -482,6 +483,10 @@ test("a schedule says whether its project could be read, and opens the run of it
     ),
   ).toBeVisible();
   expect(screen.getByText("d · 이 PC · 작업 build · 다음 없음 · 최근 없음")).toBeVisible();
+  // A line that gives no next time has no tooltip with one.
+  expect(screen.getByText(/^alpha · .*다음 12월 25일/)).toHaveAttribute("title");
+  expect(screen.getByText(/^beta · /)).not.toHaveAttribute("title");
+  expect(screen.getByText(/^c · /)).not.toHaveAttribute("title");
   expect(screen.getByRole("button", { name: "nightly-a 로그" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "nightly-d 로그" })).toBeNull();
 });
@@ -524,6 +529,8 @@ test("one changed run among 600 rows draws one row again", async () => {
   // The ports and project names have arrived.
   await screen.findByText(/포트 8123/);
   drawn.count = 0;
+  // A change of the agent tasks draws no closed row.
+  await act(async () => wire.reply("agents.list", { rev: "2", items: [task("t1", "running")] }));
   wire.rows = rows.map((row, index) =>
     index === 300 ? { ...row, run: { run: { ...row.run!.run, restarts: 4 } } } : row,
   );
@@ -532,3 +539,19 @@ test("one changed run among 600 rows draws one row again", async () => {
   await screen.findByText(/재시작 4회/, undefined, { timeout: 10_000 });
   expect(drawn.count).toBe(1);
 }, 60_000);
+
+test.each([
+  ["stopped", "중지됨"],
+  ["skippedMissed", "지난 예약 건너뜀"],
+  ["skippedTrust", "승인 필요로 건너뜀"],
+] as const)("the dot of a schedule whose last start was %s says %s", async (result, label) => {
+  const wire = everything([
+    rowOf("a", "nightly", undefined, {
+      group: "schedule",
+      schedule: { task: "build", cron: "0 3 * * *", last: { atMs: 1, result } },
+    }),
+  ]);
+  show(wire);
+  const rows = within(await screen.findByRole("region", { name: "예약" }));
+  expect(rows.getByRole("img", { name: label })).toBeInTheDocument();
+});

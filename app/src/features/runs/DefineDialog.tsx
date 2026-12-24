@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useId, useRef, useState } from "react";
 import type { DefineResult, Definition, DefinitionList, Suggestion } from "../../rpc/gen/rpc";
-import { messageFor } from "../../rpc/messages";
+import { messageFor, messageText } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Banner, Button, Dialog, ErrorState, TextArea } from "../../ui";
 import { KeyValueEditor } from "../../ui/KeyValueEditor";
@@ -29,7 +29,9 @@ export function DefineDialog({
   const [savedNotice, setSavedNotice] = useState(false);
   const locked = useRef(false);
   const mutation = useRpcMutation("runtime.define");
-  const list = useRpcQuery("runtime.list", { projectId, cursor: null });
+  // Never from the cache: `runtime.define` replaces a definition of the same ID.
+  const list = useRpcQuery("runtime.list", { projectId, cursor: null }, { staleTime: 0 });
+  const unchecked = !editing && !(list.isFetchedAfterMount && list.isSuccess);
   const qc = useQueryClient();
   const defs = list.data?.defs ?? []; // read in render: the dialog re-renders when the list arrives
   const queryKey = ["runtime.list", { projectId, cursor: null }];
@@ -40,7 +42,7 @@ export function DefineDialog({
     setForm((current) => ({ ...current, [key]: value }));
   };
   const save = () => {
-    if (locked.current) return;
+    if (locked.current || unchecked) return;
     let def: ReturnType<typeof buildChecked>;
     try {
       def = buildChecked(form, suggestion, editing, defs);
@@ -83,7 +85,7 @@ export function DefineDialog({
           <Button disabled={mutation.isPending} onClick={onClose}>
             닫기
           </Button>
-          <Button variant="primary" form={formId} type="submit" disabled={mutation.isPending}>
+          <Button variant="primary" form={formId} type="submit" disabled={mutation.isPending || unchecked}>
             {mutation.isPending ? "저장 중…" : "저장"}
           </Button>
         </>
@@ -104,7 +106,20 @@ export function DefineDialog({
         defs.some(({ def, source }) => def.id === form.id && source === "projectFile") && (
           <Banner tone="info">같은 이름의 프로젝트 파일 정의가 우선합니다. 이 PC 정의는 저장되어 있습니다.</Banner>
         )}
-      {list.error && (
+      {unchecked && !list.error && <p role="status">실행 목록을 불러오는 중…</p>}
+      {list.error && unchecked && (
+        <Banner
+          tone="danger"
+          actions={
+            <Button onClick={() => void list.refetch()} disabled={list.isFetching}>
+              다시 시도
+            </Button>
+          }
+        >
+          실행 목록을 불러오지 못했습니다. {messageText(list.error.code, list.error.detail, list.error.diagnosticId)}
+        </Banner>
+      )}
+      {list.error && !unchecked && (
         <Banner
           tone="danger"
           actions={
