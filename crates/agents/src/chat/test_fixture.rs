@@ -18,7 +18,13 @@ use std::sync::Arc;
 struct TestEnv(std::path::PathBuf);
 impl Env for TestEnv {
     fn var(&self, name: &str) -> Option<String> {
-        (name == "HOME").then(|| self.0.display().to_string())
+        let path = match name {
+            "HOME" => self.0.clone(),
+            // Without it the sockets would be in the user's own `/run/user`.
+            "XDG_RUNTIME_DIR" => self.0.join("runtime"),
+            _ => return None,
+        };
+        Some(path.display().to_string())
     }
     fn uid(&self) -> u32 {
         1000
