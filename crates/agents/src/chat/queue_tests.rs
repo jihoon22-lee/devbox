@@ -542,3 +542,14 @@ async fn a_conversation_that_cannot_be_read_says_so() {
         assert!(error.contains("ChatUnreadable"), "{error}");
     }
 }
+
+#[tokio::test]
+async fn an_end_after_an_earlier_stop_tells_of_the_unsent_instruction() {
+    let f = Fixture::new();
+    answering(&f, "a", true).await;
+    f.apply("a", vec![ended("t1", TurnEnd::Interrupted)]).await;
+    asked(&f, "a", "late", SubmitHow::Send).await;
+    f.apply("a", vec![over(false)]).await;
+    let note = f.task("a").await.attention.expect("note");
+    assert_eq!(note.message, "도구가 종료되어 지시를 보내지 못했습니다");
+}

@@ -503,6 +503,65 @@ async fn a_steer_the_user_stopped_comes_back_without_an_alert() {
     assert_ne!(task["attention"]["kind"], "failed", "{task}");
 }
 
+fn interrupted() -> Value {
+    event(
+        "turnEnded",
+        json!({"turn":"$turn","end":{"type":"interrupted"}}),
+    )
+}
+
+fn refuses() -> Value {
+    event("refused", json!({"instruction":"$id","message":"no room"}))
+}
+
+/// The stop keeps the reservations waiting, not the alert of what is typed afterwards.
+#[tokio::test]
+async fn a_refusal_after_an_earlier_stop_tells_the_user() {
+    let chat = Chat::launched();
+    let gate = chat.daemon.home.path().join("gate");
+    let mut first = held_turn(&gate);
+    first.push(interrupted());
+    chat.write_script(json!([
+        rule("instruct", first),
+        rule("instruct", vec![refuses()])
+    ]));
+    let client = chat.daemon.client().await;
+    let (id, _) = answering(&chat, &client).await;
+    submit(&client, &id, "b", "queue").await;
+    std::fs::write(&gate, "").expect("gate");
+    state(&client, &id, "idle").await;
+    submit(&client, &id, "late", "send").await;
+    chat.rows_when(|rows| rows.contains(&"late:refused".into()))
+        .await;
+    let alert = not_sent(&client, &id).await;
+    assert_eq!(alert["kind"], "failed");
+    assert_eq!(alert["message"], "지시를 보내지 못했습니다: no room");
+}
+
+/// It outlived the stop inside the tool, so a refusal is the tool's own.
+#[tokio::test]
+async fn a_steer_the_tool_kept_over_a_stop_tells_the_user_when_refused() {
+    let chat = Chat::launched();
+    let gate = chat.daemon.home.path().join("gate");
+    let waiting = event("waiting", json!({"instruction":"$id"}));
+    let script = json!([waiting, interrupted(), {"waitFor":gate}, refuses()]);
+    chat.write_script(steered(script));
+    let client = chat.daemon.client().await;
+    let (id, turn) = answering(&chat, &client).await;
+    submit(&client, &id, "aside", &format!("steer:{turn}")).await;
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while chat.record().await["turn"] != Value::Null {
+        assert!(std::time::Instant::now() < deadline, "the turn ends");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    std::fs::write(&gate, "").expect("gate");
+    chat.rows_when(|rows| rows.contains(&"aside:refused".into()))
+        .await;
+    let alert = not_sent(&client, &id).await;
+    assert_eq!(alert["kind"], "failed");
+    assert_eq!(alert["message"], "지시를 보내지 못했습니다: no room");
+}
+
 #[tokio::test]
 async fn a_late_sign_settles_it() {
     let chat = Chat::launched();

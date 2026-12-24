@@ -320,7 +320,11 @@ impl Applying<'_, '_> {
             )
         });
         if let Some((_, row)) = on_its_way {
-            if queue::sent_number(&row) > self.chat.record.stopped {
+            // A refusal of one the tool kept over the stop is for the tool's own reason.
+            let held = row.stored.as_ref().is_some_and(|stored| stored.in_tool);
+            if queue::sent_number(&row) > self.chat.record.stopped
+                || (held && state == InstructionState::Refused)
+            {
                 self.not_sent = Some((reason.clone(), at_ms));
             }
             item::move_instruction(self.tx, self.chat, id, state, reason, at_ms)?;

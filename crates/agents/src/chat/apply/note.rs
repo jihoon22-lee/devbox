@@ -116,8 +116,8 @@ impl Applying<'_, '_> {
     /// An instruction did not run and nothing goes on by itself. Not when the user stopped.
     fn not_sent_note(&self, state: AgentState) -> Option<Note> {
         let (reason, at_ms) = self.not_sent.as_ref()?;
-        let stopped = self.chat.record.paused == Some(PauseReason::Interrupted)
-            || matches!(&self.ended, Some(over) if over.end == TurnEnd::Interrupted);
+        // Only the turn stopped now: `paused` stays long after what is typed next.
+        let stopped = matches!(&self.ended, Some(over) if over.end == TurnEnd::Interrupted);
         if state != AgentState::Idle || stopped {
             return None;
         }
