@@ -1,4 +1,4 @@
-import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, type Extension, type StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { DocKey } from "../../rpc/gen/rpc";
@@ -41,6 +41,8 @@ export interface EditorHostProps {
   onView?: (view: EditorView | null) => void;
   /** What the edit view adds to a note: a module constant. Without it the slot stays empty. */
   layer?: Extension;
+  /** Where the editor scrolls to: once for each new object, in the same transaction as a new `layer`. */
+  place?: StateEffect<unknown>;
   /** The layer threw and is already off. Once for each document. */
   onLayerFailed?(error: unknown): void;
 }
@@ -61,6 +63,7 @@ export function EditorHost({
   extensions,
   onView,
   layer,
+  place,
   onLayerFailed,
 }: EditorHostProps) {
   const host = useRef<HTMLDivElement>(null);
@@ -71,6 +74,7 @@ export function EditorHost({
   const extra = useRef(extensions);
   const initialLabel = useRef(ariaLabel);
   const wantedLayer = useRef(layer);
+  const placed = useRef<StateEffect<unknown>>(undefined);
   const tellFailed = useRef(onLayerFailed);
   const id = useDocuments((s) => {
     const wanted = keyId(docKey);
@@ -104,7 +108,8 @@ export function EditorHost({
   // must not be read: a remount (StrictMode) or a quick tab switch would keep that instead.
   const restoring = useRef(false);
   const keepScroll = useCallback((id: string, editor: EditorView) => {
-    if (restoring.current) return;
+    // A hidden editor is at no place either.
+    if (restoring.current || !editor.scrollDOM.clientHeight) return;
     const scroll = editor.scrollSnapshot();
     const held = heldChanges(editor.state);
     // What is held goes into the kept state, so the place moves with it.
@@ -131,6 +136,11 @@ export function EditorHost({
       },
     });
     view.current = created;
+    // A hidden editor goes to its kept place only when it is seen, long after the measure that is waited for.
+    const scrolled = () => {
+      restoring.current = false;
+    };
+    created.scrollDOM.addEventListener("scroll", scrolled);
     const off = useDocuments.getState().registerEditor((target, text) => {
       // Inactive states track store text through the session-level state pool.
       if (target === active.current) bringIn(created, text);
@@ -156,7 +166,6 @@ export function EditorHost({
     if (!current) return;
     if (active.current) {
       leaveScreen(active.current, current.state);
-      keepScroll(active.current, current);
       if (activeEditors.get(active.current) === current) activeEditors.delete(active.current);
     }
     const docs = useDocuments.getState().docs;
@@ -194,23 +203,36 @@ export function EditorHost({
     setStateSafely(current, next, reportFailure);
     const scroll = editorScrolls.get(doc.id);
     restoring.current = !!scroll;
-    if (!scroll) return;
-    current.dispatch({ effects: scroll });
-    current.requestMeasure({
-      read: () => current.scrollDOM.clientHeight,
-      write: (height) => {
-        if (height) restoring.current = false;
-      },
-    });
+    if (scroll) {
+      current.dispatch({ effects: scroll });
+      current.requestMeasure({
+        read: () => current.scrollDOM.clientHeight,
+        write: (height) => {
+          if (height) restoring.current = false;
+        },
+      });
+    }
+    return () => {
+      // Here and not in the next run: the next document may be one to read, which hides the editor.
+      if (active.current) keepScroll(active.current, current);
+    };
   }, [id, loaded, ariaLabel, keepScroll, reportFailure]);
 
   useLayoutEffect(() => {
     const current = view.current;
     if (!current || !loaded || !id || active.current !== id) return;
-    const wanted = failedLayers.has(id) ? undefined : layer;
-    if (layerSlot.get(current.state) !== (wanted ?? codeColors))
-      current.dispatch({ effects: layerSlot.reconfigure(wanted ?? codeColors) });
-  }, [id, loaded, layer]);
+    const wanted = (failedLayers.has(id) ? undefined : layer) ?? codeColors;
+    const effects: StateEffect<unknown>[] = [];
+    if (layerSlot.get(current.state) !== wanted) effects.push(layerSlot.reconfigure(wanted));
+    if (place && place !== placed.current) {
+      effects.push(place);
+      restoring.current = false;
+    }
+    placed.current = place;
+    if (effects.length) current.dispatch({ effects });
+    // Measured now, so that the first paint is at the place.
+    if (place && effects.includes(place)) current.lineBlockAtHeight(0);
+  }, [id, loaded, layer, place]);
 
   useLayoutEffect(() => {
     const current = view.current;

@@ -1,27 +1,30 @@
-import { ExternalLink, Link2, ListTree, SquareSplitHorizontal, Star } from "lucide-react";
+import { ExternalLink, Link2, ListTree, MoveHorizontal, SquareSplitHorizontal, Star } from "lucide-react";
 import { useMemo, useRef } from "react";
-import { Button, EmptyState, IconButton, SplitPane } from "../../ui";
-import { useNarrow } from "../../ui/useNarrow";
+import { useRpcSession } from "../../rpc/RpcProvider";
+import { Banner, Button, EmptyState, IconButton } from "../../ui";
 import { useKept } from "../../workbench/kept";
+import { requestFocus } from "../../workbench/open";
+import { usePane } from "../../workbench/pane";
+import type { Target } from "../../workbench/target";
 import { useOpenDocument } from "../documents/useOpenDocument";
 import { setFavorite } from "./actions";
 import { CompareView } from "./CompareView";
 import { InsertSummary } from "./InsertSummary";
-import { NoteEditor } from "./NoteEditor";
+import { NoteBody } from "./NoteBody";
 import { NoteTaskButton } from "./NoteTaskButton";
 import { useVaultNotes } from "./noteMemory";
+import { EDIT_FAILED, useNoteMode, whyNotView } from "./noteMode";
 import { noteKey, stem } from "./notePaths";
 import s from "./notes.module.css";
+import { type NoteMode, useNoteViews } from "./noteViews";
 import { openNotePopout } from "./openNoteWindow";
 import { PathLine } from "./PathLine";
-import { Preview } from "./Preview";
 import { OpenError, ReadOnlyBar, SaveError } from "./ReadOnlyBar";
 import { RecoveryView } from "./RecoveryView";
 import { SaveStatus } from "./SaveStatus";
-import { SidePanel } from "./SidePanel";
 import { useSubPage } from "./SubPageDialog";
 import { useNoteTree } from "./useNoteTree";
-import type { WikiCandidate } from "./wikiComplete";
+import { ViewSwitch } from "./ViewSwitch";
 
 /** What the user chose last: a new pane starts with it, so a preview stays on while going through notes. */
 const last = { preview: false, ratio: 0.5, outline: true, backlinks: true };
@@ -37,57 +40,23 @@ function useChoice<K extends keyof typeof last>(name: K, popout: boolean, alone:
   return [value, choose] as const;
 }
 
-/** The editor, its preview split and the side panel, which goes under the editor in a narrow pane. */
-function NoteBody({
-  path,
-  candidates,
-  preview,
-  ratio,
-  onRatio,
-  outline,
-  backlinks,
-  onOpen,
-}: {
-  path: string;
-  candidates: WikiCandidate[];
-  preview: boolean;
-  ratio: number;
-  onRatio(ratio: number): void;
-  outline: boolean;
-  backlinks: boolean;
-  onOpen(path: string, show?: "behind"): void;
-}) {
-  const box = useRef<HTMLDivElement>(null);
-  const narrow = useNarrow(box, 640);
-  return (
-    <div ref={box} className={s.workspace} data-preview={preview ? "on" : "off"} data-narrow={narrow || undefined}>
-      <SplitPane dir="row" ratio={preview ? ratio : 1} min={preview ? 0.15 : 0} onRatio={onRatio} label="미리보기 너비">
-        <NoteEditor path={path} candidates={candidates} />
-        {/* Its own for each note: a popout must not keep showing the former one. */}
-        {preview ? <Preview key={path} path={path} onOpenNote={onOpen} /> : null}
-      </SplitPane>
-      {(outline || backlinks) && (
-        <SidePanel path={path} outline={outline} backlinks={backlinks} narrow={narrow} onOpen={onOpen} />
-      )}
-    </div>
-  );
-}
-
 /**
- * One open note: header with the save state, the read-only / conflict / recovery panels, and the
- * editor with an optional preview split and the side panel. The editor stays mounted while the
- * panels come and go, so every note keeps its own undo history. The text is read by what uses it:
- * a key typed does not draw this view again.
+ * One open note: header with the save state and the views, the read-only / conflict / recovery panels,
+ * and the note itself. The editor stays mounted while the panels come and go, so every note keeps its
+ * own undo history. The text is read by what uses it: a key typed does not draw this view again.
  */
 export function NoteView({
   path,
   popout = false,
   onOpen,
+  onOpenTarget,
   onClose,
 }: {
   path: string;
   popout?: boolean;
   onOpen(path: string, show?: "behind"): void;
+  /** Opens what a `devbox:` link names. A popout has none. */
+  onOpenTarget?(target: Target, show?: "behind"): void;
   /** Closes the pane. A popout has none. */
   onClose?: () => void;
 }) {
@@ -104,6 +73,14 @@ export function NoteView({
   const { vault, favorites } = useVaultNotes();
   const favorite = favorites.includes(path);
   const subPage = useSubPage(path, popout, onOpen);
+  const { mode, failed } = useNoteMode(path);
+  const wide = useNoteViews((views) => views.wide);
+  const online = useRpcSession().state === "ready";
+  const { key: pane } = usePane();
+  const choose = (next: NoteMode) => {
+    useNoteViews.getState().choose(path, next);
+    if (pane) requestFocus(pane);
+  };
   if (missing)
     return (
       <EmptyState
@@ -124,6 +101,13 @@ export function NoteView({
         <InsertSummary onOpen={onOpen} />
         <NoteTaskButton host={host} path={path} />
         <span className={s.spacer} />
+        <ViewSwitch mode={mode} off={(view) => whyNotView(path, view, online)} onChoose={choose} />
+        <IconButton
+          label="넓게 보기"
+          pressed={wide}
+          icon={<MoveHorizontal size={16} />}
+          onClick={() => useNoteViews.getState().setWide(!wide)}
+        />
         {!popout && (
           <IconButton
             label="즐겨찾기"
@@ -135,7 +119,8 @@ export function NoteView({
         )}
         <IconButton
           label="미리보기 분할"
-          pressed={preview}
+          pressed={preview && mode !== "read"}
+          disabled={mode === "read"}
           icon={<SquareSplitHorizontal size={16} />}
           onClick={() => setPreview(!preview)}
         />
@@ -171,15 +156,19 @@ export function NoteView({
       <SaveError docKey={key} />
       <CompareView docKey={key} />
       <RecoveryView docKey={key} />
+      {failed && <Banner tone="warn">{EDIT_FAILED}</Banner>}
       <NoteBody
         path={path}
         candidates={candidates}
+        mode={mode}
+        failed={failed}
         preview={preview}
         ratio={ratio}
         onRatio={setRatio}
         outline={outline}
         backlinks={backlinks}
         onOpen={onOpen}
+        onOpenTarget={onOpenTarget}
       />
     </article>
   );

@@ -15,6 +15,7 @@ import { activeEditors } from "../documents/editorStates";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { noteKey, noteTarget } from "./notePaths";
+import { useNoteViews } from "./noteViews";
 import { askSubPage, childFolder, linkChange, linkLabel, relativeLink } from "./subPage";
 import { showNotes } from "./test-pane";
 import { NotesWire } from "./test-wire";
@@ -140,6 +141,7 @@ beforeEach(() => {
   resetWorkbench();
   localStorage.clear();
   useToasts.setState({ items: [] });
+  useNoteViews.setState({ modes: {}, last: "edit" });
   wire = new NotesWire();
   wire.docs.write(noteKey(parent), "부모 글");
   wire.tree = [{ path: parent, dir: false, title: "장애" }];
@@ -195,6 +197,14 @@ test("the link names the note the daemon made, which opens as a normal tab; one 
   await waitFor(() => expect(view().state.doc.toString()).toBe(typed));
   act(() => void undo(view()));
   expect(view().state.doc.toString()).toBe("앞부모 글");
+});
+
+test("a sub-page opens to be written also when the last note was read", async () => {
+  useNoteViews.setState({ modes: { [parent]: "edit" }, last: "read" });
+  await ask();
+  await answered();
+  await waitFor(() => expect(childTab()).toBeDefined());
+  expect(useNoteViews.getState().modes[child]).toBe("edit");
 });
 
 test("a parent another window took keeps its text; [링크 다시 넣기] puts the link in once", async () => {

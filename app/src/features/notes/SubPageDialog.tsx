@@ -13,7 +13,8 @@ import { useDocuments } from "../documents/store";
 import { errorText } from "./actions";
 import { noteKey, noteTarget, titleProblem } from "./notePaths";
 import s from "./notes.module.css";
-import { childFolder, linkChange, linkLabel, relativeLink, useSubPageAsk } from "./subPage";
+import { chosenView, useNoteViews } from "./noteViews";
+import { childFolder, linkChange, linkLabel, NO_CURSOR, relativeLink, useSubPageAsk, whyNoSubPage } from "./subPage";
 import { useWhyLocked, whyLocked } from "./whyLocked";
 
 /** A sub-page that was made while its link could not go into the parent. */
@@ -147,7 +148,8 @@ function SubPageDialog({
  */
 export function useSubPage(path: string, popout: boolean, onOpen: (path: string) => void) {
   const { client } = useRpcSession();
-  const locked = useWhyLocked(path);
+  const reading = useNoteViews((views) => chosenView(views, path) === "read");
+  const locked = useWhyLocked(path) ?? (reading ? NO_CURSOR : undefined);
   const docId = useDocuments((state) => state.find(noteKey(path))?.id);
   const [asking, setAsking] = useState(false);
   const [lost, setLost] = useKept<Lost[]>("subPage.lost", () => []);
@@ -170,7 +172,7 @@ export function useSubPage(path: string, popout: boolean, onOpen: (path: string)
   const forget = (entry: Lost) => setLost((list) => list.filter((other) => other !== entry));
 
   const create = async (title: string) => {
-    const reason = whyLocked(path);
+    const reason = whyNoSubPage(path);
     const parent = useDocuments.getState().find(noteKey(path));
     if (reason || !parent) throw reason;
     const stayed = startedHere();
@@ -179,6 +181,7 @@ export function useSubPage(path: string, popout: boolean, onOpen: (path: string)
       title,
       template: null,
     });
+    useNoteViews.getState().settle(child, true);
     setAsking(false);
     insertLink(parent.id, child, title, (linked) => {
       if (linked) {
@@ -244,7 +247,7 @@ export function useSubPage(path: string, popout: boolean, onOpen: (path: string)
   return {
     locked,
     ask: () => {
-      if (!whyLocked(path)) setAsking(true);
+      if (!whyNoSubPage(path)) setAsking(true);
     },
     banner,
     dialog,

@@ -1,0 +1,83 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { forceParsing } from "@codemirror/language";
+import { EditorView } from "@codemirror/view";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { RpcProvider } from "../../rpc/RpcProvider";
+import { ToastHost, TooltipProvider } from "../../ui";
+import { memoryJournal } from "../documents/offlineJournal";
+import { useDocuments } from "../documents/store";
+import { NoteView } from "./NoteView";
+import { noteKey } from "./notePaths";
+import { NotesSession } from "./session";
+import { NotesWire } from "./test-wire";
+
+Object.defineProperties(Range.prototype, {
+  getClientRects: { configurable: true, value: () => [] },
+  getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
+});
+
+const AWKWARD = resolve(__dirname, "../../../../crates/notes/tests/fixtures/awkward");
+/** The text of the file as the editor has it: no byte order mark, one kind of line end. */
+const textOf = (name: string) =>
+  readFileSync(resolve(AWKWARD, name), "utf8")
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n");
+
+beforeEach(() => localStorage.clear());
+afterEach(cleanup);
+
+const editor = () => screen.getByRole("textbox", { name: "노트 편집기", hidden: true });
+const views = () => within(screen.getByRole("group", { name: "노트 보기" }));
+const choose = (name: string) => fireEvent.click(views().getByRole("button", { name }));
+const toggle = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+/** Every place of the cursor that a line has. */
+function visitLines(view: EditorView) {
+  for (let line = 1; line <= view.state.doc.lines; line++)
+    act(() => view.dispatch({ selection: { anchor: view.state.doc.line(line).to }, scrollIntoView: true }));
+}
+
+test.each(readdirSync(AWKWARD).filter((name) => name.endsWith(".md")))("looking at %s writes nothing", async (name) => {
+  const text = textOf(name);
+  const wire = new NotesWire();
+  wire.docs.write(noteKey("a.md"), text);
+  wire.handlers["notes.render"] = () => ({ html: '<span data-at="0"></span>\n<p>그린 글</p>', mermaid: [] });
+  render(
+    <TooltipProvider>
+      <RpcProvider client={wire.client}>
+        <NotesSession journal={memoryJournal()} windowId="main" />
+        <NoteView path="a.md" onOpen={() => {}} />
+        <ToastHost />
+      </RpcProvider>
+    </TooltipProvider>,
+  );
+  await waitFor(() => expect(editor()).toHaveAttribute("aria-readonly", "false"));
+  const view = EditorView.findFromDOM(editor()) as EditorView;
+  const first = view.state.doc;
+  expect(first.toString()).toBe(text);
+  const update = vi.spyOn(view, "update");
+  act(() => void forceParsing(view, view.state.doc.length, 5000));
+
+  for (let round = 0; round < 3; round++) {
+    choose("편집");
+    visitLines(view);
+    choose("원문");
+    visitLines(view);
+    toggle("미리보기 분할");
+    choose("읽기");
+    await screen.findByRole("region", { name: "읽기" });
+    await waitFor(() => expect(screen.getByRole("region", { name: "읽기" })).toHaveTextContent("그린 글"));
+    toggle("넓게 보기");
+  }
+  choose("편집");
+  await act(async () => useDocuments.getState().settled());
+
+  expect(update).toHaveBeenCalled();
+  expect(update.mock.calls.flatMap(([transactions]) => transactions).filter((tr) => tr.docChanged)).toEqual([]);
+  expect(view.state.doc).toBe(first);
+  expect(useDocuments.getState().find(noteKey("a.md"))).toMatchObject({ editSeq: 0, state: "Clean" });
+  expect(wire.docs.count("documents.save")).toBe(0);
+  expect(wire.docs.count("documents.journal")).toBe(0);
+});

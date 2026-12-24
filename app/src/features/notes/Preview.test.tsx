@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
@@ -7,7 +7,11 @@ import { holdNote, NotesWire } from "./test-wire";
 
 const mermaid = vi.hoisted(() => ({
   initialize: vi.fn(),
-  render: vi.fn(async (id: string, source: string) => ({ svg: `<svg data-id="${id}"><text>${source}</text></svg>` })),
+  render: vi.fn(
+    async (id: string, source: string): Promise<{ svg: string }> => ({
+      svg: `<svg data-id="${id}"><text>${source}</text></svg>`,
+    }),
+  ),
 }));
 vi.mock("mermaid", () => ({ default: mermaid }));
 const external = vi.hoisted(() => ({ openExternal: vi.fn(async () => {}) }));
@@ -60,6 +64,30 @@ test("the render request carries the note path so relative images resolve from i
   expect(wire.requests("notes.render")).toEqual([{ path: "sub/a.md", text: "# a" }]);
 });
 
+test("while an answer is on its way nothing more is asked, then the newest text", async () => {
+  const answers: ((value: unknown) => void)[] = [];
+  wire.handlers["notes.render"] = () => new Promise((resolve) => answers.push(resolve));
+  const asked = () => wire.requests("notes.render").map(({ text }) => text);
+  const type = async (text: string) => {
+    act(() => holdNote("sub/a.md", text));
+    await act(() => new Promise((done) => setTimeout(done, 400)));
+  };
+  render(
+    <RpcProvider client={wire.client}>
+      <Preview path="sub/a.md" onOpenNote={opened} />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(asked()).toEqual(["# a"]));
+  await type("# ab");
+  await type("# abc");
+  expect(asked()).toEqual(["# a"]);
+  answers[0]?.({ html: "<h1>a</h1>", mermaid: [] });
+  await waitFor(() => expect(asked()).toEqual(["# a", "# abc"]));
+  answers[1]?.({ html: "<h1>abc</h1>", mermaid: [] });
+  expect(await screen.findByRole("heading", { name: "abc" })).toBeInTheDocument();
+  expect(asked()).toHaveLength(2);
+});
+
 test("remote images never reach the page; inline data images stay; scripts and handlers are dropped", async () => {
   const host = await shown();
   const sources = [...host.querySelectorAll("img")].map((img) => img.getAttribute("src"));
@@ -105,6 +133,24 @@ test("mermaid renders in strict mode, skips budget placeholders and replaces onl
   expect(mermaid.render.mock.calls[0]?.[1]).toBe("graph TD; A-->B");
   expect(host.querySelector('[data-idx="0"] svg')).not.toBeNull();
   expect(host.querySelector('[data-idx="1"] svg')).toBeNull();
+});
+
+test("a diagram is measured where it cannot make the page longer, and nothing of it stays there", async () => {
+  const places: { style: string; there: boolean; place: HTMLElement }[] = [];
+  mermaid.render.mockImplementationOnce(async (...args: unknown[]) => {
+    const place = args[2] as HTMLElement;
+    places.push({ style: `${place.style.position} ${place.style.overflow}`, there: place.isConnected, place });
+    // What mermaid leaves behind when it fails.
+    place.append("rest");
+    throw new Error("syntax");
+  });
+  const before = document.body.childElementCount;
+  await shown();
+  expect(await screen.findByText("다이어그램을 그리지 못했습니다. 문법을 확인해 주세요.")).toBeInTheDocument();
+  expect(places).toEqual([{ style: "fixed hidden", there: true, place: expect.any(HTMLElement) }]);
+  await waitFor(() => expect(places[0]?.place.isConnected).toBe(false));
+  // The container of the test itself.
+  expect(document.body.childElementCount).toBe(before + 1);
 });
 
 test("links cannot navigate the app: no href survives; web links open outside, note links open the note", async () => {

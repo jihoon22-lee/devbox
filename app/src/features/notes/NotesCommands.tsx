@@ -10,10 +10,17 @@ import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { createNote, openDaily } from "./actions";
 import { noteMemory, useVaultNotes } from "./noteMemory";
+import { whyNotView } from "./noteMode";
 import { noteTarget } from "./notePaths";
+import { moveNoteViews, NOTE_MODES, type NoteMode, useNoteViews } from "./noteViews";
 import { NotesSession } from "./session";
-import { askSubPage } from "./subPage";
-import { whyLocked } from "./whyLocked";
+import { askSubPage, whyNoSubPage } from "./subPage";
+
+const VIEW_LABELS: Record<NoteMode, string> = {
+  edit: "노트: 편집으로 보기",
+  source: "노트: 원문으로 보기",
+  read: "노트: 읽기로 보기",
+};
 
 /** The user is in a note, or in no pane at all with the notes listed. */
 function aboutNotes(): boolean {
@@ -22,8 +29,9 @@ function aboutNotes(): boolean {
   return !document.activeElement?.closest("[data-pane-target]") && window.location.pathname === "/notes";
 }
 
-/** "하위 페이지 추가" in the palette, while the pane in front shows a note. */
-function useSubPageCommand(): void {
+/** What the palette has for the note in the pane in front: its views and "하위 페이지 추가". */
+function useNoteCommands(): void {
+  const { client } = useRpcSession();
   const register = useCommands((state) => state.register);
   const note = useWorkbench((state) => {
     const active = activePane(state.layout);
@@ -31,19 +39,45 @@ function useSubPageCommand(): void {
   });
   useEffect(() => {
     if (!note || !mainWindow()) return;
-    return register({
-      id: "notes.subPage",
-      label: "하위 페이지 추가",
-      pane: true,
-      run: () => {
-        const locked = whyLocked(note);
-        if (locked) return void useToasts.getState().push({ tone: "warn", title: locked });
-        askSubPage(note);
-        // Another page can be in front of the panes.
-        openTarget(noteTarget(note));
-      },
-    });
-  }, [note, register]);
+    /** `run` unless there is a reason not to. */
+    const command = (id: string, label: string, why: () => string | undefined, run: () => void) =>
+      register({
+        id,
+        label,
+        pane: true,
+        run: () => {
+          const reason = why();
+          if (reason) return void useToasts.getState().push({ tone: "warn", title: reason });
+          run();
+          // Another page can be in front of the panes.
+          openTarget(noteTarget(note));
+        },
+      });
+    const { getState } = useNoteViews;
+    const cleanups = [
+      command(
+        "notes.subPage",
+        "하위 페이지 추가",
+        () => whyNoSubPage(note),
+        () => askSubPage(note),
+      ),
+      ...NOTE_MODES.map((mode) =>
+        command(
+          `notes.view.${mode}`,
+          VIEW_LABELS[mode],
+          () => whyNotView(note, mode, client.state === "ready"),
+          () => getState().choose(note, mode),
+        ),
+      ),
+      command(
+        "notes.wide",
+        "노트: 넓게 보기",
+        () => undefined,
+        () => getState().setWide(!getState().wide),
+      ),
+    ];
+    return () => cleanups.forEach((cleanup) => cleanup());
+  }, [client, note, register]);
 }
 
 /** Favourites and recent notes follow what the daemon renamed. Only the main window writes them. */
@@ -69,6 +103,20 @@ function useMovedNotes(): void {
     if (!vault) return;
     for (const moved of waiting.current.splice(0)) noteMemory.moved(vault, moved.from, moved.to);
   }, [vault]);
+}
+
+/** The views of notes that are not open follow a rename, in every window. */
+function useMovedViews(): void {
+  const { client } = useRpcSession();
+  useEffect(
+    () =>
+      client.subscribe(
+        "documents.moved",
+        (_rev, { from, to }) => moveNoteViews(from, to),
+        () => {},
+      ),
+    [client],
+  );
 }
 
 /**
@@ -126,7 +174,8 @@ export function NotesCommands({ navigate }: { navigate: () => void }) {
   );
   useKeymap(bindings);
   useMovedNotes();
-  useSubPageCommand();
+  useMovedViews();
+  useNoteCommands();
   useEffect(() => {
     if (!mainWindow()) return;
     const cleanups = [

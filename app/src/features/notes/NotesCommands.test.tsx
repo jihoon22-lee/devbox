@@ -2,10 +2,12 @@ import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { useCommands } from "../../shell/commands";
+import { useToasts } from "../../ui";
 import { openTarget } from "../../workbench/open";
 import { resetWorkbench } from "../../workbench/store";
 import { NotesCommands } from "./NotesCommands";
 import { noteTarget } from "./notePaths";
+import { useNoteViews } from "./noteViews";
 import { useSubPageAsk } from "./subPage";
 import { noteSelection } from "./test-selection";
 import { holdNote, NotesWire } from "./test-wire";
@@ -115,4 +117,60 @@ test("the palette asks the note pane in front for a sub-page", async () => {
   act(() => command()?.run());
   expect(useSubPageAsk.getState().path).toBe("a.md");
   useSubPageAsk.setState({ path: undefined });
+});
+
+test("the palette changes the view of the note pane in front, and its width", async () => {
+  useNoteViews.setState({ modes: {}, last: "edit", wide: false });
+  useToasts.setState({ items: [] });
+  show();
+  await ready();
+  const run = (id: string) => act(() => useCommands.getState().items.get(id)?.run());
+  holdNote("a.md", "x");
+  act(() => void openTarget(noteTarget("a.md")));
+  const labels = [...useCommands.getState().items.values()].filter(({ pane }) => pane).map(({ label }) => label);
+  expect(labels).toEqual([
+    "하위 페이지 추가",
+    "노트: 편집으로 보기",
+    "노트: 원문으로 보기",
+    "노트: 읽기로 보기",
+    "노트: 넓게 보기",
+  ]);
+  run("notes.view.source");
+  expect(useNoteViews.getState().modes["a.md"]).toBe("source");
+  run("notes.view.read");
+  expect(useNoteViews.getState().modes["a.md"]).toBe("read");
+  run("notes.subPage");
+  expect(useSubPageAsk.getState().path).toBeUndefined();
+  expect(useToasts.getState().items.at(-1)?.title).toBe("편집이나 원문 보기에서 넣을 수 있습니다.");
+  run("notes.view.edit");
+  act(() => wire.close());
+  run("notes.view.read");
+  expect(useNoteViews.getState().modes["a.md"]).toBe("edit");
+  expect(useToasts.getState().items.at(-1)?.title).toBe("데몬에 연결되면 볼 수 있습니다.");
+  run("notes.wide");
+  expect(useNoteViews.getState().wide).toBe(true);
+});
+
+test("a new note opens to be written also when notes are read", async () => {
+  useNoteViews.setState({ modes: {}, last: "read" });
+  show();
+  await ready();
+  fireEvent.keyDown(window, { code: "KeyN", ctrlKey: true });
+  await waitFor(() => expect(noteSelection().path).toBe("새 노트.md"));
+  expect(useNoteViews.getState()).toMatchObject({ modes: { "새 노트.md": "edit" }, last: "read" });
+});
+
+test("a daily note opens to be written when it was just made, and else like any other note", async () => {
+  useNoteViews.setState({ modes: {}, last: "read" });
+  show();
+  await ready();
+  const daily = async (path: string, created: boolean) => {
+    wire.handlers["notes.daily"] = () => ({ path, created });
+    fireEvent.keyDown(window, { code: "KeyD", ctrlKey: true, altKey: true });
+    await waitFor(() => expect(noteSelection().path).toBe(path));
+  };
+  await daily("daily/2026-10-24.md", true);
+  await daily("daily/2026-10-25.md", false);
+  expect(useNoteViews.getState()).toMatchObject({ modes: { "daily/2026-10-24.md": "edit" }, last: "read" });
+  expect(useNoteViews.getState().modes["daily/2026-10-25.md"]).toBeUndefined();
 });

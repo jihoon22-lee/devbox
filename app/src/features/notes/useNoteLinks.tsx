@@ -7,7 +7,8 @@ import { startedHere } from "../../workbench/input";
 import { findPane, openPane } from "../../workbench/layout";
 import { usePane } from "../../workbench/pane";
 import { useWorkbench } from "../../workbench/store";
-import { targetKey } from "../../workbench/target";
+import { type Target, targetKey } from "../../workbench/target";
+import { openDevboxLink, readDevboxLink } from "./devboxLinks";
 import { followable, type NoteLink, resolveLink } from "./linkTarget";
 import { NoteRow } from "./NoteRow";
 import { folderOf, noteTarget, stem } from "./notePaths";
@@ -43,10 +44,14 @@ function Choice({ paths, onChoose, onClose }: { paths: string[]; onChoose(path: 
   );
 }
 
-/** The one way the links of the note `path` are followed. `choice` asks which of several notes. */
+/**
+ * The one way the links of the note `path` are followed. `choice` asks which of several notes.
+ * `onOpenTarget` opens what a `devbox:` link names; a popout has none.
+ */
 export function useNoteLinks(
   path: string,
   onOpen: (path: string, show?: "behind") => void,
+  onOpenTarget?: (target: Target, show?: "behind") => void,
 ): { follow(link: NoteLink): void; choice: ReactNode } {
   const { client } = useRpcSession();
   const { id } = usePane();
@@ -77,7 +82,8 @@ export function useNoteLinks(
   };
 
   const follow = (link: NoteLink) => {
-    if (!followable(link)) return;
+    const devbox = link.kind === "md" ? readDevboxLink(link.href) : null;
+    if (!devbox && !followable(link)) return;
     presses += 1;
     const press = presses;
     const stayed = startedHere();
@@ -87,6 +93,11 @@ export function useNoteLinks(
       shown.current === path &&
       (id === undefined || findPane(useWorkbench.getState().layout, targetKey(noteTarget(path)))?.id === id);
     const warn = (title: string) => useToasts.getState().push({ tone: "warn", title });
+    if (devbox) {
+      if (onOpenTarget) void openDevboxLink(client, devbox, onOpenTarget, current);
+      else warn("주 창에서 열 수 있습니다.");
+      return;
+    }
     void resolveLink(client, path, link).then(
       (result) => {
         if (!current()) return;

@@ -3,10 +3,20 @@ import type { ChangeSpec, EditorState } from "@codemirror/state";
 import { create } from "zustand";
 import { frontEnd } from "./markdown/front";
 import { folderOf } from "./notePaths";
+import { chosenView, useNoteViews } from "./noteViews";
+import { whyLocked } from "./whyLocked";
 
 /** The palette asks the screen of the note `path` for the dialog. */
 export const useSubPageAsk = create<{ path?: string }>(() => ({}));
 export const askSubPage = (path: string) => useSubPageAsk.setState({ path });
+
+/** The link goes to the cursor, and what is read has none. */
+export const NO_CURSOR = "편집이나 원문 보기에서 넣을 수 있습니다.";
+
+/** Why no sub-page can be added to the note now. */
+export function whyNoSubPage(path: string): string | undefined {
+  return whyLocked(path) ?? (chosenView(useNoteViews.getState(), path) === "read" ? NO_CURSOR : undefined);
+}
 
 export const childFolder = (parent: string): string => parent.replace(/\.md$/i, "");
 

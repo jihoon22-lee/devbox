@@ -12,6 +12,25 @@ export function holdNote(path: string, text: string) {
   useDocuments.setState({ docs: { [path]: doc as unknown as Doc } });
 }
 
+/** What `notes.render` answers for headings, check boxes and paragraphs of one line each, with its marks. */
+export function drawLines({ text }: { text?: unknown }) {
+  let at = 0;
+  const html = String(text)
+    .split("\n")
+    .map((line) => {
+      const begins = at;
+      at += line.length + 1;
+      if (!line) return "";
+      const mark = `<span data-at="${begins}"></span>\n`;
+      const [, box, item] = /^- \[([ x])\] (.*)$/.exec(line) ?? [];
+      if (item !== undefined)
+        return `${mark}<ul><li><span data-task="${begins + 2}:${box === "x" ? 1 : 0}"></span>\n${item}</li></ul>`;
+      return line.startsWith("# ") ? `${mark}<h1>${line.slice(2)}</h1>` : `${mark}<p>${line}</p>`;
+    })
+    .join("\n");
+  return { html, mermaid: [] };
+}
+
 type Handler = (params: Record<string, unknown>) => unknown;
 type Request = { id: number; method: string; params: Record<string, unknown> };
 

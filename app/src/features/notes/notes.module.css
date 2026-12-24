@@ -240,6 +240,11 @@
 .spacer {
   flex: 1;
 }
+.viewSwitch {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-1);
+}
 .saveStatus {
   color: var(--fg-muted);
   font-size: var(--text-xs);
@@ -278,10 +283,42 @@
 .workspace[data-preview="off"] > :first-child > [role="separator"] {
   visibility: hidden;
 }
+/* The editor and what is read stand in one place, one of them at a time. */
+.views {
+  height: 100%;
+}
 .preview {
   height: 100%;
   overflow: auto;
   border-left: 1px solid var(--border);
+}
+.preview:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.read {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.read .preview {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  border-left: 0;
+}
+.read .previewBody {
+  max-width: var(--note-width, 76ch);
+  margin-inline: auto;
+}
+.readError {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  color: var(--danger);
+  font-size: var(--text-sm);
 }
 .previewBody {
   padding: var(--space-3) var(--space-4);
@@ -295,6 +332,13 @@
 }
 .previewBody img {
   max-width: 100%;
+}
+.previewBody pre,
+.previewBody [data-wide] {
+  overflow-x: auto;
+}
+.previewBody li:has(> input, > p > input) {
+  list-style: none;
 }
 .previewBody :global(.md-image-missing) {
   color: var(--fg-muted);

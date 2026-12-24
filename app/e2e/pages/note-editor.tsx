@@ -10,9 +10,14 @@ import { layerSlot } from "../../src/features/documents/editorLayer";
 import { activeEditors } from "../../src/features/documents/editorStates";
 import { keyId, memoryJournal } from "../../src/features/documents/offlineJournal";
 import { useDocuments } from "../../src/features/documents/store";
-import { FakeDocumentsDaemon } from "../../src/features/documents/test-daemon";
 import { field, filter, guard, keys, listener, plugin, SafeWidget } from "../../src/features/notes/editor/guard";
 import { editLayer } from "../../src/features/notes/editor/index";
+import { NoteBody } from "../../src/features/notes/NoteBody";
+import { useNoteMode } from "../../src/features/notes/noteMode";
+import { useNoteViews } from "../../src/features/notes/noteViews";
+import { drawLines, NotesWire } from "../../src/features/notes/test-wire";
+import { ViewSwitch } from "../../src/features/notes/ViewSwitch";
+import { RpcProvider } from "../../src/rpc/RpcProvider";
 import { codeColors } from "../../src/ui/code/theme";
 
 /** Every broken layer throws once the second composed syllable has begun. */
@@ -114,7 +119,9 @@ for (const name of Object.keys(layers)) if (name !== "note") layers[name] = [gua
 
 const key = { root: "vault", path: "note.md" };
 const other = { root: "vault", path: "other.md" };
-const daemon = new FakeDocumentsDaemon();
+const wire = new NotesWire();
+wire.handlers["notes.render"] = drawLines;
+const daemon = wire.docs;
 const counts = { starts: 0, ends: 0, failed: 0 };
 document.addEventListener("compositionstart", () => counts.starts++);
 document.addEventListener("compositionend", () => counts.ends++);
@@ -129,10 +136,36 @@ function editor(): EditorView {
   return view;
 }
 
+/** The body of a note with the buttons of its views. A fake `notes.render` draws what is read. */
+function Views({ path }: { path: string }) {
+  const { mode, failed } = useNoteMode(path);
+  return (
+    <RpcProvider client={wire.client}>
+      <div style={{ height: "100%", display: "flex", flexDirection: "column" }}>
+        <ViewSwitch mode={mode} off={() => undefined} onChoose={(next) => useNoteViews.getState().choose(path, next)} />
+        <NoteBody
+          path={path}
+          candidates={[]}
+          mode={mode}
+          failed={failed}
+          preview={false}
+          ratio={0.5}
+          onRatio={() => {}}
+          outline={false}
+          backlinks={false}
+          onOpen={() => {}}
+        />
+      </div>
+    </RpcProvider>
+  );
+}
+
 interface Options {
   layer?: string;
   readOnly?: boolean;
   zoom?: number;
+  /** With the three views of a note around the editor, which has the layer of notes then. */
+  views?: boolean;
 }
 const root = createRoot(document.getElementById("root") as HTMLElement);
 let shownWith: Options = {};
@@ -140,11 +173,16 @@ const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
 /** Shows this note, or nothing at all, and waits until the editor has it. */
 async function show(note: typeof key | undefined) {
-  const { layer: name = "note", readOnly } = shownWith;
+  const { layer: name = "note", readOnly, views } = shownWith;
   const layer = layers[name];
   if (!layer) throw new Error(`Unknown layer ${name}`);
   root.render(
-    note && <EditorHost docKey={note} layer={layer} readOnly={readOnly} onLayerFailed={() => counts.failed++} />,
+    note &&
+      (views ? (
+        <Views path={note.path} />
+      ) : (
+        <EditorHost docKey={note} layer={layer} readOnly={readOnly} onLayerFailed={() => counts.failed++} />
+      )),
   );
   const id = note && useDocuments.getState().find(note)?.id;
   const drawn = () =>

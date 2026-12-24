@@ -12,13 +12,14 @@ import { headingNow, useOutline } from "./useOutline";
 
 const ROW = 28;
 
-/** The cursor at the first letter of the heading, and the heading at the top of the editor. */
-function goTo(path: string, list: Heading[], index: number) {
+/** The cursor at the first letter of the heading, and the heading at the top of the editor. In what is read there is no cursor. */
+function goTo(path: string, list: Heading[], index: number, onGo?: (at: number) => void) {
   const id = useDocuments.getState().find(noteKey(path))?.id;
   const view = id ? activeEditors.get(id) : undefined;
   if (!view) return;
   const heading = headingNow(view.state, list, index);
   if (!heading) return;
+  if (onGo) return onGo(heading.at);
   const marks = /^ {0,3}#{1,6}[ \t]*/.exec(view.state.sliceDoc(heading.at, view.state.doc.lineAt(heading.at).to));
   view.dispatch({
     selection: { anchor: heading.at + (marks?.[0].length ?? 0) },
@@ -27,7 +28,7 @@ function goTo(path: string, list: Heading[], index: number) {
   view.focus();
 }
 
-function Outline({ path, ...fold }: SectionFold & { path: string }) {
+function Outline({ path, onGo, ...fold }: SectionFold & { path: string; onGo?(at: number): void }) {
   const list = useOutline(path, true);
   return (
     <PanelSection as="nav" name="목차" count={list?.length} {...fold}>
@@ -47,7 +48,7 @@ function Outline({ path, ...fold }: SectionFold & { path: string }) {
                   type="button"
                   className={s.treeButton}
                   title={heading.text}
-                  onClick={() => goTo(path, list, index)}
+                  onClick={() => goTo(path, list, index, onGo)}
                 >
                   <span className={s.treeLabel}>{heading.text}</span>
                 </button>
@@ -70,12 +71,15 @@ export function SidePanel({
   backlinks,
   narrow,
   onOpen,
+  onGo,
 }: {
   path: string;
   outline: boolean;
   backlinks: boolean;
   narrow: boolean;
   onOpen(path: string): void;
+  /** Takes the place of a heading instead of the editor. */
+  onGo?(at: number): void;
 }) {
   const [opened, setOpened] = useState<"outline" | "backlinks">();
   const fold = (name: "outline" | "backlinks"): SectionFold => ({
@@ -85,7 +89,7 @@ export function SidePanel({
   });
   return (
     <div className={s.side}>
-      {outline && <Outline path={path} {...fold("outline")} />}
+      {outline && <Outline path={path} onGo={onGo} {...fold("outline")} />}
       {backlinks && <Backlinks path={path} onOpen={onOpen} {...fold("backlinks")} />}
     </div>
   );

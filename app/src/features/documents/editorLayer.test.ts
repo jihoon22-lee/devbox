@@ -347,6 +347,28 @@ describe("EditorHost", () => {
     expect(failed).not.toHaveBeenCalled();
   });
 
+  test("goes to a new place once, in the transaction of the layer that came with it", () => {
+    const layer = EditorView.editorAttributes.of({ class: "layered" });
+    const place = EditorView.scrollIntoView(3);
+    const shown = (props: Partial<Parameters<typeof EditorHost>[0]>) =>
+      createElement(EditorHost, { docKey: key, ...props });
+    const rendered = render(shown({}));
+    const sent = vi.spyOn(current(), "update");
+    const withPlace = () =>
+      sent.mock.calls.flatMap(([transactions]) =>
+        transactions.filter(({ effects }) => effects.some(({ value }) => value === place.value)),
+      );
+    rendered.rerender(shown({ layer, place }));
+    expect(withPlace()).toHaveLength(1);
+    expect(withPlace()[0]?.effects).toHaveLength(2);
+    expect(layerSlot.get(current().state)).toBe(layer);
+    // The same object says nothing new, with another layer or another drawing of the page.
+    rendered.rerender(shown({ place }));
+    rendered.rerender(shown({ place, readOnly: true }));
+    expect(withPlace()).toHaveLength(1);
+    expect(layerSlot.get(current().state)).toBe(codeColors);
+  });
+
   test("sends a new layer and locks with the state it puts in", () => {
     const rendered = render(createElement(EditorHost, { docKey: key }));
     const view = EditorView.findFromDOM(screen.getByRole("textbox", { name: "문서 편집기" })) as EditorView;

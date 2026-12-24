@@ -1,4 +1,4 @@
-import type { Extension } from "@codemirror/state";
+import type { Extension, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
@@ -7,6 +7,7 @@ import { usePane } from "../../workbench/pane";
 import { EDITABLE, EditorHost } from "../documents/EditorHost";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
+import { noteHost } from "./editor/guard";
 import { noteKey } from "./notePaths";
 import { type Place, usePlace, usePlaces } from "./notePlace";
 import { findHeading } from "./outline";
@@ -19,7 +20,29 @@ import { type WikiCandidate, wikiCompletion } from "./wikiComplete";
  * `[[` completion from the vault list and image paste (`notes.attach`). `NoteView` opens the
  * note; its undo history lives as long as its session.
  */
-export function NoteEditor({ path, candidates }: { path: string; candidates: WikiCandidate[] }) {
+export function NoteEditor({
+  path,
+  candidates,
+  hidden = false,
+  layer,
+  place: placed,
+  onLayerFailed,
+  goTo,
+  arrived: seen = true,
+}: {
+  path: string;
+  candidates: WikiCandidate[];
+  /** The note is read: the editor only holds its text. */
+  hidden?: boolean;
+  layer?: Extension;
+  /** Where the editor goes together with `layer`. */
+  place?: StateEffect<unknown>;
+  onLayerFailed?(error: unknown): void;
+  /** Goes to a place of the text in the view that stands before the editor. */
+  goTo?(at: number): void;
+  /** Whether what is on the screen can go to a place yet. */
+  arrived?: boolean;
+}) {
   const { client } = useRpcSession();
   const key = useMemo(() => noteKey(path), [path]);
   const current = useRef(path);
@@ -31,8 +54,8 @@ export function NoteEditor({ path, candidates }: { path: string; candidates: Wik
   const { focusRequest, holdsFocus } = usePane();
   const [view, setView] = useState<EditorView | null>(null);
   useEffect(() => {
-    if (view && focusRequest !== undefined && holdsFocus()) view.focus();
-  }, [view, focusRequest, holdsFocus]);
+    if (view && !hidden && focusRequest !== undefined && holdsFocus()) view.focus();
+  }, [view, hidden, focusRequest, holdsFocus]);
   const place = usePlaces((state) => state.places[path]);
   const named = !!place && "heading" in place;
   const outline = useOutline(path, named);
@@ -46,11 +69,18 @@ export function NoteEditor({ path, candidates }: { path: string; candidates: Wik
       if (at === undefined)
         useToasts.getState().push({ tone: "warn", title: `‘${to.heading}’ 제목을 찾지 못했습니다.` });
     }
-    if (at !== undefined) view?.dispatch({ effects: EditorView.scrollIntoView(at, { y: "start" }) });
+    if (at === undefined) return;
+    if (goTo) goTo(at);
+    else view?.dispatch({ effects: EditorView.scrollIntoView(at, { y: "start" }) });
   };
-  usePlace(path, !!view && arrived && (!named || !!outline), go);
+  usePlace(path, !!view && arrived && seen && (!named || !!outline), go);
   const extensions = useMemo<Extension>(
     () => [
+      noteHost.of({
+        docId: () => useDocuments.getState().find(noteKey(current.current))?.id,
+        // `EditorHost` tells of the failure.
+        leave() {},
+      }),
       wikiCompletion(
         () => items.current,
         () => current.current,
@@ -84,5 +114,15 @@ export function NoteEditor({ path, candidates }: { path: string; candidates: Wik
     ],
     [client],
   );
-  return <EditorHost docKey={key} ariaLabel="노트 편집기" extensions={extensions} onView={setView} />;
+  return (
+    <EditorHost
+      docKey={key}
+      ariaLabel="노트 편집기"
+      extensions={extensions}
+      onView={setView}
+      layer={layer}
+      place={placed}
+      onLayerFailed={onLayerFailed}
+    />
+  );
 }

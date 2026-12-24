@@ -5,6 +5,7 @@ import { startedHere } from "../../workbench/input";
 import { openTarget } from "../../workbench/open";
 import { noteMemory } from "./noteMemory";
 import { noteTarget } from "./notePaths";
+import { useNoteViews } from "./noteViews";
 import { newNoteFolder } from "./useNoteList";
 
 function describe(error: unknown) {
@@ -52,6 +53,7 @@ export async function createNote(
   const stayed = startedHere();
   try {
     const { path } = await client.call("notes.create", { folder, title, template });
+    useNoteViews.getState().settle(path, true);
     return show(path, () => stayed() && wanted()) ? path : undefined;
   } catch (error) {
     failed(error);
@@ -63,7 +65,8 @@ export async function createNote(
 export async function openDaily(client: RpcClient): Promise<string | undefined> {
   const stayed = startedHere();
   try {
-    const { path } = await client.call("notes.daily", { date: null });
+    const { path, created } = await client.call("notes.daily", { date: null });
+    if (created) useNoteViews.getState().settle(path, true);
     return show(path, stayed) ? path : undefined;
   } catch (error) {
     showError(error);

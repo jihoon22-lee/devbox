@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
-import { TooltipProvider } from "../../ui";
+import { ToastHost, TooltipProvider } from "../../ui";
 import { emptyLayout } from "../../workbench/layout";
 import { useWorkbench } from "../../workbench/store";
 import { memoryJournal } from "../documents/offlineJournal";
@@ -34,7 +34,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 /** The popout of `a.md` with its preview, after its link was pressed. */
-async function pressed() {
+async function pressed(asks = 1) {
   const router = buildRouter(
     { frame: () => null, pages: {}, popouts: [{ path: "/popout/note/$key", component: PopoutNote }] },
     createMemoryHistory({ initialEntries: ["/popout/note/a.md"] }),
@@ -44,6 +44,7 @@ async function pressed() {
       <RpcProvider client={wire.client}>
         <NotesSession journal={memoryJournal()} windowId="popout-note-61" />
         <RouterProvider router={router} />
+        <ToastHost />
       </RpcProvider>
     </TooltipProvider>,
   );
@@ -51,7 +52,7 @@ async function pressed() {
   await waitFor(() => expect(editor).toHaveTextContent("a body"));
   fireEvent.click(screen.getByRole("button", { name: "미리보기 분할" }));
   fireEvent.click(await screen.findByRole("link", { name: "가" }));
-  await waitFor(() => expect(answers).toHaveLength(1));
+  await waitFor(() => expect(answers).toHaveLength(asks));
   return { router, editor };
 }
 const answer = (value: unknown) =>
@@ -79,4 +80,12 @@ test("after typing, no dialog comes up over it", async () => {
   fireEvent.keyDown(editor, { key: "x" });
   await answer({ paths: ["x/b.md", "y/b.md"], ambiguous: true });
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a devbox: link only says where it can be opened, and asks nothing", async () => {
+  wire.handlers["notes.render"] = () => ({ html: '<a href="devbox:run/r1">가</a>', mermaid: [] });
+  const { router } = await pressed(0);
+  expect(await screen.findByText("주 창에서 열 수 있습니다.")).toBeInTheDocument();
+  expect(wire.requests("runtime.get")).toEqual([]);
+  expect(router.state.location.pathname).toBe("/popout/note/a.md");
 });

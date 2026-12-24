@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DocKey, SourcePreview } from "../../rpc/gen/rpc";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { inTurn } from "../notes/inTurn";
 import { RenderedPreview } from "../notes/RenderedPreview";
 import { openFile } from "./openFile";
 import { previewLink, svgBlob } from "./previewHelpers";
@@ -10,25 +11,36 @@ export function Preview({ docKey, text }: { docKey: DocKey; text: string }) {
   const { client, state } = useRpcSession();
   const [result, setResult] = useState<{ root: string; path: string; text: string; rendered: SourcePreview }>();
   const [error, setError] = useState<string>();
+  const newest = useRef(text);
+  const turn = useRef<ReturnType<typeof inTurn>>(undefined);
+  useLayoutEffect(() => {
+    newest.current = text;
+  }, [text]);
   useEffect(() => {
-    setError(undefined);
     if (state !== "ready") return;
     let live = true;
     const key = { root: docKey.root, path: docKey.path };
-    const timer = setTimeout(() => {
-      void client.call("files.preview", { key, text }).then(
+    turn.current = inTurn(250, () => {
+      const text = newest.current;
+      return client.call("files.preview", { key, text }).then(
         (rendered) => {
           if (live) setResult({ ...key, text, rendered });
         },
         () => {
-          if (live) setError("미리보기를 불러오지 못했습니다.");
+          if (live && text === newest.current) setError("미리보기를 불러오지 못했습니다.");
         },
       );
-    }, 250);
+    });
     return () => {
       live = false;
-      clearTimeout(timer);
+      turn.current?.stop();
+      turn.current = undefined;
     };
+  }, [client, state, docKey.root, docKey.path]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each of these asks for another drawing.
+  useEffect(() => {
+    setError(undefined);
+    turn.current?.changed();
   }, [client, state, docKey.root, docKey.path, text]);
   const current =
     result?.root === docKey.root && result.path === docKey.path && result.text === text ? result.rendered : undefined;

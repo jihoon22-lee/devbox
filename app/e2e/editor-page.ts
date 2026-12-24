@@ -12,8 +12,11 @@ type Editor = Window & { noteEditor: NoteEditorPage };
 export interface EditorPage {
   page: Page;
   ime: Ime;
-  /** Opens one note. `layer` is a name the page knows, by default what notes use; `zoom` is `<html>`'s. */
-  open(text: string, options?: { layer?: string; readOnly?: boolean; zoom?: number }): Promise<void>;
+  /**
+   * Opens one note. `layer` is a name the page knows, by default what notes use; `zoom` is `<html>`'s;
+   * `views` adds the buttons of the three views.
+   */
+  open(text: string, options?: Parameters<NoteEditorPage["open"]>[1]): Promise<void>;
   /** The editor's text, the text on screen, the saved text, the compositions and the calls of `onLayerFailed`. */
   read(): Promise<{ text: string; shown: string; saved: string; starts: number; ends: number; failed: number }>;
   /** The file on disk changed to this. */

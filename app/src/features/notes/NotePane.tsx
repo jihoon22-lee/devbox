@@ -5,7 +5,7 @@ import { findPane, keepTab } from "../../workbench/layout";
 import { closeTargets, openTarget } from "../../workbench/open";
 import { usePane } from "../../workbench/pane";
 import { changeLayout, useWorkbench } from "../../workbench/store";
-import { targetKey } from "../../workbench/target";
+import { type Target, targetKey } from "../../workbench/target";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { NoteView } from "./NoteView";
@@ -13,10 +13,10 @@ import { noteMemory } from "./noteMemory";
 import { noteKey, noteTarget } from "./notePaths";
 
 /** A link followed from a note: the note that was read stays. */
-function follow(from: string, to: string, show?: "behind"): void {
+function follow(from: string, target: Target, show?: "behind"): void {
   const tab = findPane(useWorkbench.getState().layout, targetKey(noteTarget(from)))?.tab;
   if (tab?.preview) changeLayout((layout) => keepTab(layout, tab.id));
-  openTarget(noteTarget(to), { place: "preview", show });
+  openTarget(target, { place: "preview", show });
 }
 
 /** A note that is on screen with its text goes to the head of the recent notes. */
@@ -40,7 +40,8 @@ export function NotePane({ path }: { path: string }) {
   return (
     <NoteView
       path={path}
-      onOpen={(to, show) => follow(path, to, show)}
+      onOpen={(to, show) => follow(path, noteTarget(to), show)}
+      onOpenTarget={(target, show) => follow(path, target, show)}
       onClose={() => void closeTargets([targetKey(noteTarget(path))])}
     />
   );
