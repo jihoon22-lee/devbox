@@ -90,16 +90,37 @@ pub(crate) fn representative(
     project: &str,
     definition: &str,
 ) -> rusqlite::Result<Option<StoredRun>> {
-    let find = |query| {
-        tx.query_row(query, params![project, definition], |row| {
-            decode(row.get(0)?)
-        })
-        .optional()
-    };
-    match find(run_index::REPRESENTATIVE_LIVE)? {
+    match find(tx, run_index::REPRESENTATIVE_LIVE, project, definition)? {
         Some(run) => Ok(Some(run)),
-        None => find(run_index::REPRESENTATIVE_NEWEST),
+        None => newest(tx, project, definition),
     }
+}
+
+/// The newest run of one definition, live or not.
+pub(crate) fn newest(
+    tx: &Transaction<'_>,
+    project: &str,
+    definition: &str,
+) -> rusqlite::Result<Option<StoredRun>> {
+    find(tx, run_index::REPRESENTATIVE_NEWEST, project, definition)
+}
+
+fn find(
+    tx: &Transaction<'_>,
+    query: &str,
+    project: &str,
+    definition: &str,
+) -> rusqlite::Result<Option<StoredRun>> {
+    tx.prepare_cached(query)?
+        .query_row(params![project, definition], |row| decode(row.get(0)?))
+        .optional()
+}
+
+/// Every live run of every project, newest first.
+pub(crate) fn live_runs(tx: &Transaction<'_>) -> rusqlite::Result<Vec<StoredRun>> {
+    tx.prepare(run_index::LIVE_RUNS)?
+        .query_map([], |row| decode(row.get(0)?))?
+        .collect()
 }
 
 pub(crate) fn has_live_services(tx: &Transaction<'_>) -> rusqlite::Result<bool> {

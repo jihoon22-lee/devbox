@@ -26,6 +26,10 @@ pub mod launch;
 mod launch_tests;
 pub mod logfile;
 mod model;
+mod overview;
+mod overview_model;
+mod overview_read;
+mod overview_rows;
 mod reconcile;
 mod run_index;
 #[cfg(test)]
@@ -50,6 +54,7 @@ pub use execution::{
 };
 pub use graph::PreparedGraph;
 pub use model::*;
+pub use overview_model::*;
 pub use run_model::*;
 pub use schedule_model::*;
 pub use service::RuntimeService;
@@ -92,6 +97,7 @@ pub const MIGRATIONS: &[Migration] = &[
 method!(pub RuntimeContainers = "runtime.containers", query, ContainersQuery => ContainersResult, ContainerError);
 method!(pub RuntimeContainerAction = "runtime.container_action", mutation(reversible), ContainerActionParams => ContainerActionResult, ContainerError);
 method!(pub RuntimeDetect = "runtime.detect", query, DetectRuns => Vec<Suggestion>, RuntimeError);
+method!(pub RuntimeOverview = "runtime.overview", query, OverviewQuery => Overview, RuntimeError);
 method!(pub RuntimeList = "runtime.list", query, ListRuns => DefinitionList, RuntimeError);
 method!(pub RuntimeDefine = "runtime.define", mutation, DefineRun => DefineResult, RuntimeError);
 method!(pub RuntimeUndefine = "runtime.undefine", mutation(always), UndefineRun => devbox_protocol::Done, RuntimeError);
@@ -120,6 +126,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<RuntimeSummary>();
     x.method::<RuntimeGet>();
     x.method::<RuntimeList>();
+    x.method::<RuntimeOverview>();
     x.method::<RuntimeDefine>();
     x.method::<RuntimeUndefine>();
     x.topic::<RuntimeChanged>();
@@ -171,3 +178,10 @@ mod windows_copy_lifecycle_tests;
 mod windows_copy_store_tests;
 #[cfg(test)]
 mod windows_copy_test_support;
+
+#[cfg(test)]
+mod overview_page_tests;
+#[cfg(test)]
+mod overview_read_tests;
+#[cfg(test)]
+mod overview_tests;

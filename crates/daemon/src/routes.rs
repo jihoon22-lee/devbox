@@ -149,6 +149,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_runtime::RuntimeList, _, _>(
             |s, _, p| async move { s.runs.list(p).await },
         )
+        .register::<devbox_runtime::RuntimeOverview, _, _>(|s, _, p| async move {
+            s.runs.overview(p).await
+        })
         .register::<devbox_runtime::RuntimeDefine, _, _>(
             |s, _, p| async move { s.runs.define(p).await },
         )

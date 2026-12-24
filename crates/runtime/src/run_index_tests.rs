@@ -263,6 +263,7 @@ async fn every_run_query_uses_its_index() {
         (run_index::LIVE_SERVICES, "runtime_runs_live"),
         (run_index::HAS_LIVE_SERVICES, "runtime_runs_live"),
         (run_index::LIVE_SERVICE_IDS, "runtime_runs_live"),
+        (run_index::LIVE_RUNS, "runtime_runs_live"),
         (run_index::LIVE_UNIT_RUNS, "runtime_runs_live"),
         (run_index::SUMMARY, "runtime_runs_live"),
         (run_index::REPRESENTATIVE_LIVE, "runtime_runs_live"),

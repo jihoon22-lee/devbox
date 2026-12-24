@@ -150,11 +150,11 @@ pub(crate) fn last(
     tx: &Transaction<'_>,
     project: &str,
     id: &str,
-) -> rusqlite::Result<Option<(i64, ScheduleOutcome)>> {
-    tx.query_row("SELECT at_ms,result FROM runtime_schedule_claims WHERE project_id=?1 AND schedule_id=?2 ORDER BY at_ms DESC LIMIT 1",params![project,id],|r| {
+) -> rusqlite::Result<Option<(i64, ScheduleOutcome, Option<String>)>> {
+    tx.query_row("SELECT at_ms,result,run_id FROM runtime_schedule_claims WHERE project_id=?1 AND schedule_id=?2 ORDER BY at_ms DESC LIMIT 1",params![project,id],|r| {
         let text:String=r.get(1)?;
         let outcome=serde_json::from_str(&text).map_err(|e| rusqlite::Error::FromSqlConversionFailure(1,rusqlite::types::Type::Text,Box::new(e)))?;
-        Ok((r.get(0)?,outcome))
+        Ok((r.get(0)?,outcome,r.get(2)?))
     }).optional()
 }
 /// Returns (changed, notify). The marker and result commit together.

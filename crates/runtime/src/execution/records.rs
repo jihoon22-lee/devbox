@@ -24,6 +24,7 @@ impl RuntimeService {
         let value = value.clone();
         let project = value.run.project_id.clone();
         let hub = self.hub.clone();
+        let area = self.area_rev.clone();
         let notification = value
             .schedule
             .clone()
@@ -51,13 +52,7 @@ impl RuntimeService {
                             Some(run.id),
                         );
                     }
-                    hub.publish::<RuntimeChanged>(
-                        rev,
-                        &RuntimeChange {
-                            rev: rev.to_string(),
-                            project_id: project,
-                        },
-                    );
+                    crate::service::publish_changed(&hub, &area, &project, rev);
                 },
             )
             .await
