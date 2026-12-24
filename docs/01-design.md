@@ -826,7 +826,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 - `sys.rs`: OS·외부 명령
 - `tests/`
 
-`agents.start`·`agents.set_title`·`agents.close`, 대화의 메서드(아래 표)와 토픽 `agents.timeline_changed`, `folders.*`는 앱 채널에서만 받는다(`crates/daemon/src/app_only.rs`). 셸의 `devbox` 명령과 MCP는 부를 수 없다. 작업 목록(`agents.list`·`agents.get`, 토픽 `agents.attention`, MCP `devbox_agents`)은 그들도 읽는다. 거기에는 대화로 하는 작업의 첫 지시, 제목, 폴더와 알림 한 줄(마지막 답의 첫 줄, 승인을 기다리는 명령이나 파일, 또는 질문)이 들어 있다.
+`agents.start`·`agents.set_title`·`agents.close`, 대화의 메서드(아래 표)와 토픽 `agents.timeline_changed`, `folders.*`는 앱 채널에서만 받는다(`crates/daemon/src/app_only.rs`). 셸의 `devbox` 명령과 MCP는 부를 수 없다. 작업 목록(`agents.list`·`agents.get`, 토픽 `agents.attention`, MCP `devbox_agents`)은 그들도 읽는다. 거기에는 대화로 하는 작업의 첫 지시, 제목, 폴더와 알림 한 줄(마지막 답의 첫 줄, 승인을 기다리는 명령이나 파일, 질문, 또는 도구가 알린 실패 이유)이 들어 있다.
 
 | crate | 책임 | 주요 메서드(예) | 이벤트 |
 |---|---|---|---|
