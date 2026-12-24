@@ -3,7 +3,7 @@ import type { ChatConversation, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { draftOf, useDrafts, useSending } from "../detail/drafts";
 import { chatTask } from "../test-fixtures";
-import { forgetWindow } from "./submission";
+import { forgetWindow, returns } from "./submission";
 import { button, commandLine, mount, names, type Props, row, turn } from "./test-composer";
 import { boxText, chatEditor, composeText, pasteText, pressKey, typeText } from "./testing";
 
@@ -125,7 +125,7 @@ test("an_edit_after_sending_survives", async () => {
   chat.press();
   chat.press();
   await chat.sent(1);
-  expect(button(/^보내기/)).toBeDisabled();
+  expect(button(/^보내는 중…$/)).toBeDisabled();
   chat.type("고친 글");
   await chat.answer();
   expect(boxText()).toBe("고친 글");
@@ -289,6 +289,20 @@ test("a stopped conversation asks about the folder and sends the same instructio
   expect(chat.params()).toEqual({ ...chat.params(0), trust: { digest: "d", answer: "without" } });
   await chat.answer();
   await waitFor(() => expect(boxText()).toBe(""));
+});
+
+test("a cancelled folder question keeps the text also when another one was written before it came", async () => {
+  const chat = await mount({ state: { process: "off" } });
+  chat.type("글");
+  chat.press();
+  await chat.sent(1);
+  chat.type("그 다음");
+  await act(async () =>
+    chat.wire.deliver({ type: "response", id: chat.wire.request("agents.submit", -1).id, error: untrusted }),
+  );
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "취소" })));
+  expect(boxText()).toBe("그 다음\n\n글");
+  expect(returns("c")).toEqual([]);
 });
 
 test("a cancelled folder question keeps the text and sends nothing more", async () => {

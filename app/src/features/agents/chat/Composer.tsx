@@ -45,7 +45,7 @@ export function Composer({
 }): ReactNode {
   const { id } = task;
   const { compose } = useChatStatus(feed, task);
-  const { send, stopFirst, busy, steering, refusal, dialogs } = useSend(feed, task);
+  const { send, stopFirst, busy, sending, refusal, dialogs } = useSend(feed, task);
   const enterSends = usePreferences((preferences) => preferences.enterSends);
   const { names, suggest } = useCommands(feed);
   const tool = useConversation(feed, (now) => now.tool) ?? "";
@@ -109,7 +109,7 @@ export function Composer({
           task={task}
           feed={feed}
           busy={busy}
-          steering={steering}
+          sending={sending}
           onSteer={(turn) => press(() => sendAs({ steer: turn }))}
           onInstead={(turn) => press(() => setAsked({ task: id, turn }))}
         />

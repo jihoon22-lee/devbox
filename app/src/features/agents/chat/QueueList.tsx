@@ -6,13 +6,12 @@ import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
-import { putLast } from "../detail/drafts";
+import { putLast, useSending } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
 import s from "./Chat.module.css";
 import { resumable } from "./chatStatus";
 import { pausedText } from "./chatText";
 import type { Feed } from "./feed";
-import { useStopAndSend } from "./stopAndSend";
 import { askedHere, asRpcError, returned, returning, returns, unanswered } from "./submission";
 import { useAskFirst } from "./useAskFirst";
 import { hasFailed, useChatStatus } from "./useChatStatus";
@@ -47,8 +46,8 @@ function Queue({ task, feed, conversation }: { task: AgentTask; feed: Feed; conv
   // The texts on their way back are in the storage, which tells nobody.
   const [, setDrawn] = useState(0);
   const redraw = () => setDrawn((drawn) => drawn + 1);
-  // One that ends may have put its text there.
-  useStopAndSend(id);
+  // An instruction that did not get its answer may have put its text there.
+  useSending(({ keys }) => keys[id]);
 
   const listed = new Set(items.map((item) => item.id));
   const left = returns(id).filter(({ instruction }) => !listed.has(instruction) && !waiting.has(instruction));

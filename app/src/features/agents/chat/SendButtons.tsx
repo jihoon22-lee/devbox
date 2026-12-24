@@ -10,6 +10,7 @@ import { PassingButton } from "./toComposer";
 import { toolText } from "./toolText";
 import { useChatStatus } from "./useChatStatus";
 import { useConversation } from "./useFeed";
+import type { SendHow } from "./useSend";
 
 /**
  * What can be done with the text that is written, as `chatStatus` says. The first button submits the form, which is
@@ -19,7 +20,7 @@ export function SendButtons({
   task,
   feed,
   busy,
-  steering,
+  sending,
   onSteer,
   onInstead,
 }: {
@@ -27,8 +28,8 @@ export function SendButtons({
   feed: Feed;
   /** An instruction is on its way. */
   busy: boolean;
-  /** Into the answer. */
-  steering: boolean;
+  /** Which way: the button that was pressed says so. */
+  sending?: SendHow;
   /** Both are called with the turn that was on screen. */
   onSteer(turn: string): void;
   onInstead(turn: string): void;
@@ -51,11 +52,19 @@ export function SendButtons({
   return (
     <>
       <Button type="submit" variant={variant} disabled={off || compose.state !== "open" || !written}>
-        {compose.how === "queue" ? "전송 예약" : "보내기"} <Kbd keys={enterSends ? ["Enter"] : ["Ctrl", "Enter"]} />
+        {sending === "send" ? (
+          "보내는 중…"
+        ) : sending === "queue" ? (
+          "전송 예약하는 중…"
+        ) : (
+          <>
+            {compose.how === "queue" ? "전송 예약" : "보내기"} <Kbd keys={enterSends ? ["Enter"] : ["Ctrl", "Enter"]} />
+          </>
+        )}
       </Button>
       {steer !== undefined && (
         <PassingButton off={off} title={toolText(tool).steer} onClick={() => onSteer(steer)}>
-          {steering ? "개입하는 중…" : "지금 개입"}
+          {typeof sending === "object" ? "개입하는 중…" : "지금 개입"}
         </PassingButton>
       )}
       {instead !== undefined && (

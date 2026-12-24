@@ -1,14 +1,13 @@
 import { create } from "zustand";
 import type { RpcClient } from "../../../rpc/client";
-import { draftOf, markSending, putLast, useSending } from "../detail/drafts";
+import { draftOf, markSending, useSending } from "../detail/drafts";
 import { contentKey } from "./content";
 import type { Feed } from "./feed";
-import { type Outgoing, outAs, outgoing, post, returning, unsentText } from "./submission";
+import { keep, outAs, outgoing, post, unsentText } from "./submission";
 
 /** How long the answer may take to end. */
 const WAIT_MS = 10_000;
 const UNCONFIRMED = "중단을 확인하지 못해 보내지 않았습니다. 지금 상태를 보고 다시 보내세요.";
-const MAYBE = "앞의 지시를 보냈는지 확인하지 못했습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.";
 
 interface Run {
   running: boolean;
@@ -52,20 +51,6 @@ function over(feed: Feed, generation: number, turn: string): Promise<boolean> {
 }
 
 /**
- * Keeps a text that was not seen to go, unless the draft, which could be changed meanwhile, still has it. It is
- * added there only if it certainly did not go: with no answer to it, the queue's list has it and says so.
- * Answers whether that is so.
- */
-function keep(task: string, { content, text }: Outgoing): boolean {
-  const now = draftOf(task).text.trim();
-  if (now.startsWith(text) || now.endsWith(text)) return false;
-  const requestId = outAs(task, contentKey(content));
-  if (requestId === undefined) putLast(task, text);
-  else returning(task, requestId, text);
-  return requestId !== undefined;
-}
-
-/**
  * Stops `turn`, and once it is over sends the draft as it was when this was called, once. The daemon stopped the
  * queue as it took the stop, so nothing else gets in between. Without a confirmed end nothing is sent, and the text
  * is kept.
@@ -96,8 +81,8 @@ export async function stopAndSend(client: RpcClient, feed: Feed, turn: string): 
   } catch {
     // The stop was refused or its answer was lost.
   } finally {
-    // `requestId`: only an instruction that was sent has one, so its own answer is what is missing.
-    if (last.message !== undefined && keep(task, draft) && last.requestId !== undefined) last.message = MAYBE;
+    // It was not sent now, but may have been before.
+    if (last.message === UNCONFIRMED) keep(task, draft.text, outAs(task, contentKey(draft.content)));
     release();
     markSending(task, false);
     put(task, last);

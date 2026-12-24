@@ -47,8 +47,8 @@ export function useSend(
   /** [중단하고 보내기], once the user has agreed. */
   stopFirst(turn: string): void;
   busy: boolean;
-  /** Of `busy`: into the answer. */
-  steering: boolean;
+  /** Of `busy`: which way was pressed. */
+  sending?: SendHow;
   refusal?: string;
   dialogs: ReactNode;
 } {
@@ -64,7 +64,7 @@ export function useSend(
   const [notice, setNotice] = useKept<Notice | undefined>(`chat.notice:${id}`, undefined);
   // Outside this screen: after a look at another tab the same text is not offered again.
   const busy = useSending(({ keys }) => !!keys[id]);
-  const [steering, setSteering] = useKept(`chat.steering:${id}`, false);
+  const [sending, setSending] = useKept<SendHow | undefined>(`chat.sending:${id}`, undefined);
   const { message } = useStopAndSend(id);
   useArrived(id, queue, delivered, setNotice);
   /** The task on screen, which may be another one by the time of an answer. */
@@ -88,7 +88,7 @@ export function useSend(
     // A name with nothing behind it got its mark only as this was pressed.
     if (typeof how === "object" && draft.content.type === "command") return;
     markSending(id, true);
-    setSteering(typeof how === "object");
+    setSending(how);
     begin();
     // Awaited: callbacks given to `mutate` are not called once the tab is hidden.
     void (async () => {
@@ -100,7 +100,7 @@ export function useSend(
         ),
       );
       markSending(id, false);
-      setSteering(false);
+      setSending(undefined);
       if (!done) return;
       if ("notice" in done) return setNotice(done.notice);
       // Its row is at the end. One that waits in the queue has none yet.
@@ -111,7 +111,7 @@ export function useSend(
     send,
     stopFirst: (turn) => void stopFirst(turn),
     busy,
-    steering,
+    sending,
     refusal: notice ? unsentText(notice) : message,
     dialogs: ask.dialogs,
   };

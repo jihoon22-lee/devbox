@@ -1,7 +1,7 @@
 import { RpcError } from "../../../rpc/client";
 import type { ChatContent, QueuedInstruction, SubmitInstruction } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
-import { type Draft, draftOf, useDrafts } from "../detail/drafts";
+import { type Draft, draftOf, putLast, useDrafts } from "../detail/drafts";
 import { contentKey, contentOf } from "./content";
 import type { SendHow } from "./useSend";
 
@@ -148,12 +148,16 @@ export function returns(task: string): { instruction: string; text: string }[] {
     .map(({ instruction, text }) => ({ instruction, text }));
 }
 
-/** Why the last press did not send. `requestId`: of a request that may still have arrived. */
-export type Notice = { error: RpcError; requestId: string } | "withdrawn";
-export const unsentText = (notice: Notice) =>
-  notice === "withdrawn"
-    ? "앞서 되돌린 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다."
-    : messageText(notice.error.code, notice.error.detail, notice.error.diagnosticId);
+/**
+ * Why the last press did not send. `requestId`: of a request that may still have arrived. `listed`: so may its text,
+ * which is not in the draft any more.
+ */
+export type Notice = { error: RpcError; requestId: string; listed?: boolean } | "withdrawn";
+export function unsentText(notice: Notice): string {
+  if (notice === "withdrawn") return "앞서 되돌린 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다.";
+  if (notice.listed) return "앞의 지시를 보냈는지 확인하지 못했습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.";
+  return messageText(notice.error.code, notice.error.detail, notice.error.diagnosticId);
+}
 
 const plain = ({ text }: Draft) => contentOf({ text });
 /**
@@ -181,13 +185,26 @@ export function outgoing(task: string): Outgoing {
 }
 
 /**
+ * Keeps a text that was not seen to go, unless the draft, which could be changed meanwhile, still has it. Without a
+ * `requestId` it certainly did not go, and is added to the draft. With the one it may have arrived with, the queue's
+ * list has it and says so. Answers whether it is there.
+ */
+export function keep(task: string, text: string, requestId?: string): boolean {
+  const now = draftOf(task).text.trim();
+  if (now.startsWith(text) || now.endsWith(text)) return false;
+  if (requestId === undefined) putLast(task, text);
+  else returning(task, requestId, text);
+  return requestId !== undefined;
+}
+
+/**
  * Sends what was taken from the draft of `task`, and empties the draft unless it was changed since. Answers how it
- * went out, or why it did not. `undefined`: the user cancelled, or it was seen to have arrived although the answer
- * was lost.
+ * went out, or why it did not: the text is kept then. `undefined`: the user cancelled, or it was seen to have arrived
+ * although the answer was lost.
  */
 export async function post(
   task: string,
-  { content, version }: Omit<Outgoing, "text">,
+  { content, text, version }: Outgoing,
   how: SendHow,
   call: (request: Pick<SubmitInstruction, "requestId" | "content" | "how">) => Promise<QueuedInstruction | undefined>,
 ): Promise<{ how: SendHow } | { notice: Notice } | undefined> {
@@ -197,6 +214,7 @@ export async function post(
     useDrafts.getState().write(task, draft.text, { name: content.name, origin: draft.origin });
     version = draftOf(task).version;
   }
+  const before = outAs(task, contentKey(content));
   const sent = submission(task, contentKey(content), how);
   const { requestId } = sent;
   const way: SubmitInstruction["how"] =
@@ -204,16 +222,23 @@ export async function post(
   try {
     const row = await call({ requestId, content, how: way });
     // Cancelled: the text and its number stay for the next press.
-    if (!row) return undefined;
+    if (!row) {
+      keep(task, text, before);
+      return undefined;
+    }
     settled(requestId);
-    if (row.state === "withdrawn") return { notice: "withdrawn" };
+    if (row.state === "withdrawn") {
+      keep(task, text);
+      return { notice: "withdrawn" };
+    }
     if (draftOf(task).version === version) useDrafts.getState().set(task, "");
     return { how: sent.how };
   } catch (failed) {
     const error = asRpcError(failed);
-    if (!unanswered(error)) settled(requestId);
+    const lost = unanswered(error);
+    if (!lost) settled(requestId);
     // Seen to have arrived already: nothing is left to confirm.
     else if (!pending(requestId)) return undefined;
-    return { notice: { error, requestId } };
+    return { notice: { error, requestId, listed: keep(task, text, lost ? requestId : undefined) } };
   }
 }

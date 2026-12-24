@@ -111,25 +111,39 @@ test.each<[string, string, string, Partial<ChatConversation>]>([
     "agents.submit",
     { turn, features: { steer: true, compact: false, slashText: false, work: false } },
   ],
+  ["보내기", "보내는 중…", "agents.submit", {}],
+  ["전송 예약", "전송 예약하는 중…", "agents.submit", { turn }],
   ["변경 취소", "취소하는 중…", "agents.configure", setting("confirm")],
   ["확인하고 바꾸기", "바꾸는 중…", "agents.configure", setting("confirm")],
   ["재연결", "재연결하는 중…", "agents.reopen", { process: "unknown" }],
 ])("[%s] says '%s' until its answer is there", async (name, waiting, method, state) => {
   const wire = await mount(state);
   act(() => typeText("글"));
-  const button = screen.getByRole("button", { name });
+  const button = screen.getByRole("button", { name: new RegExp(`^${name}`) });
+  const off = () => button.matches(":disabled, [aria-disabled=true]");
   const others = () => screen.getAllByRole("button").flatMap((each) => (each === button ? [] : [each.textContent]));
   const before = others();
   await act(async () => fireEvent.click(button));
   await waitFor(() => expect(button).toHaveTextContent(waiting));
-  expect(button).toHaveAttribute("aria-disabled", "true");
+  expect(off()).toBe(true);
   // Only the one that was pressed.
   expect(others()).toEqual(before);
   fireEvent.click(button);
   expect(wire.requests(method)).toHaveLength(1);
   await act(async () => wire.fail(method));
   await waitFor(() => expect(button).toHaveTextContent(name));
-  expect(button).not.toHaveAttribute("aria-disabled");
+  expect(off()).toBe(false);
+});
+
+test("a text that was sent before a new one was written is on the list if it may have arrived", async () => {
+  const wire = await mount();
+  act(() => typeText("보낼 글"));
+  act(() => pressKey({ key: "Enter", ctrlKey: true }));
+  await waitFor(() => expect(wire.requests("agents.submit")).toHaveLength(1));
+  act(() => useDrafts.getState().set("c", "그 다음 일"));
+  await act(async () => wire.fail("agents.submit"));
+  expect(boxText()).toBe("그 다음 일");
+  expect(within(screen.getByRole("region", { name: "예약 목록" })).getByText("보낼 글")).toBeInTheDocument();
 });
 
 test("a text that may have arrived in place of the answer is on the list, not in the draft", async () => {

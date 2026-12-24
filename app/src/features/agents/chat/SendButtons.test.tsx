@@ -3,7 +3,7 @@ import { RpcProvider } from "../../../rpc/RpcProvider";
 import { useDrafts, useSending } from "../detail/drafts";
 import { chatTask } from "../test-fixtures";
 import { forgetMessage } from "./stopAndSend";
-import { forgetWindow } from "./submission";
+import { forgetWindow, returns } from "./submission";
 import { button, commandLine, mount, names, type Props, row, turn } from "./test-composer";
 import { boxText, composeText, pressKey, typeText } from "./testing";
 
@@ -174,6 +174,45 @@ test("a press names the turn that was on screen, and has no part in a later key"
   pressKey({ key: "Enter", ctrlKey: true });
   await chat.sent(2);
   expect(chat.params()).toMatchObject({ content: { type: "text", text: "둘세" }, how: { type: "queue" } });
+});
+
+describe.each<[string, Props["state"], string]>([
+  ["보내기", {}, "turn_running"],
+  ["전송 예약", answering, "chat_changed"],
+  ["지금 개입", answering, "turn_over"],
+])("a text that [%s] did not send", (name, state, code) => {
+  const sent = async () => {
+    const chat = await mount({ state });
+    chat.type("보낼 글");
+    fireEvent.click(button(new RegExp(`^${name}`)));
+    await chat.sent(1);
+    return chat;
+  };
+
+  test.each([
+    ["is in the draft once", "보낼 글"],
+    ["is in the draft once, that goes on", "보낼 글과 더"],
+    ["is at the end of another draft", "다시 쓴 글", "다시 쓴 글\n\n보낼 글"],
+  ])("%s after a refusal", async (_name, draft, kept = draft) => {
+    const chat = await sent();
+    chat.type(draft);
+    await chat.refuse(`agents.${code}`);
+    expect(boxText()).toBe(kept);
+    expect(returns("c")).toEqual([]);
+    expect(screen.getByRole("alert")).not.toHaveTextContent("이미 보냈을 수 있으니");
+  });
+
+  test("may have arrived after a lost answer, and is not added to another draft", async () => {
+    const chat = await sent();
+    chat.type("다시 쓴 글");
+    const { requestId } = chat.params();
+    await chat.lose();
+    expect(boxText()).toBe("다시 쓴 글");
+    expect(returns("c")).toEqual([{ instruction: requestId, text: "보낼 글" }]);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "앞의 지시를 보냈는지 확인하지 못했습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.",
+    );
+  });
 });
 
 test("the key sends as the button said when it was pressed, also after the last letter", async () => {
