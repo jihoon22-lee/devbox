@@ -547,6 +547,7 @@ fn a_plain_command_is_read_as_the_words_of_its_program() {
         ("codex", &["codex"][..]),
         ("FOO=1 codex --search", &["codex", "--search"]),
         ("env FOO=1 codex", &["codex"]),
+        (r#"env "FOO=1" 'a.b=2' codex"#, &["codex"]),
         ("FOO='a b' env BAR=\"c;d\" /opt/codex", &["/opt/codex"]),
         (
             r#"codex -c 'model="x y"'"#,
@@ -580,6 +581,7 @@ fn a_command_the_shell_would_change_is_not_read() {
         "codex a\\ b",
         "codex 'open",
         "env -i codex",
+        "env --split-string=codex",
         "FOO=1",
         "env",
         "",

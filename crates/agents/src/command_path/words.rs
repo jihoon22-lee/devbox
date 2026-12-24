@@ -23,6 +23,11 @@ pub(crate) fn plain_words(command: &str) -> Option<Vec<String>> {
         if words.next_if(|word| word.text == "env").is_none() {
             break;
         }
+        // `env` reads them as assignments however they were quoted.
+        while words
+            .next_if(|word| word.text.contains('=') && !word.text.starts_with('-'))
+            .is_some()
+        {}
         // An option of `env` may take the next word, so the program cannot be told.
         if words.peek().is_some_and(|word| word.text.starts_with('-')) {
             return None;

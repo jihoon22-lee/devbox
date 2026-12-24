@@ -60,6 +60,15 @@ impl Group {
     }
 }
 
+impl Group {
+    /// For a group whose leader was reaped: kills what is left and forgets the number, which may
+    /// be given to another process from then on.
+    pub(crate) fn end(&mut self) {
+        self.kill();
+        self.0 = None;
+    }
+}
+
 impl Drop for Group {
     fn drop(&mut self) {
         self.kill();

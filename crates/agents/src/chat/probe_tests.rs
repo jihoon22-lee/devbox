@@ -1,7 +1,7 @@
 //! The runner against owned scripts and the two scripted tools.
 
 use super::launch::ToolLine;
-use super::probe::run;
+use super::probe::{Shell, run};
 use crate::plan::sh_quote;
 use devbox_harness::adapter::{self, *};
 use std::{
@@ -36,7 +36,7 @@ impl Owned {
     }
 
     fn folder(&self) -> PathBuf {
-        self.dir.path().join("data/agent-probe")
+        self.dir.path().join("agent-probe")
     }
 
     async fn ask(&self, probe: impl Probe + 'static, limit: Duration) -> Probed {
@@ -82,6 +82,7 @@ fn alive(pid: &str) -> bool {
 }
 
 async fn gone(pid: &str, within: Duration) {
+    pid.trim().parse::<u32>().expect("a process number");
     let until = Instant::now() + within;
     while alive(pid) {
         assert!(Instant::now() < until, "{pid} still runs");
@@ -176,6 +177,107 @@ async fn the_tool_is_asked_in_an_empty_private_folder() {
     assert_eq!(std::fs::read_dir(&folder).expect("folder").count(), 0);
 }
 
+#[tokio::test]
+async fn a_tool_that_never_stops_writing_is_ended_at_the_limit() {
+    let owned = Owned::script("echo $$ > \"$here/self\"\nexec yes\n");
+    let probe = Scripted(|_: ProbeInput<'_>| wait());
+    let probed = owned.ask(probe, Duration::from_millis(500)).await;
+    assert_eq!(probed, failed(""));
+    gone(&owned.read("self"), Duration::from_millis(500)).await;
+}
+
+#[tokio::test]
+async fn the_limit_ends_a_run_for_files_too() {
+    let owned = Owned::script(
+        "case \"$1\" in\n\
+         make) echo $$ > \"$here/generator\"; echo a > \"$2/one\"; exec sleep 30 ;;\n\
+         *) echo ready; cat > /dev/null ;;\n\
+         esac\n",
+    );
+    let probe = Scripted(|input: ProbeInput<'_>| match input {
+        ProbeInput::Line(_) => ProbeStep::Files {
+            arguments: vec!["make".into()],
+            names: vec!["one".into()],
+        },
+        _ => wait(),
+    });
+    let probed = owned.ask(probe, Duration::from_secs(2)).await;
+    assert_eq!(probed, failed(""));
+    gone(&owned.read("generator"), Duration::from_secs(1)).await;
+    assert_eq!(
+        std::fs::read_dir(owned.folder()).expect("folder").count(),
+        0
+    );
+}
+
+fn answers_at_once() -> impl Probe {
+    Scripted(|input: ProbeInput<'_>| match input {
+        ProbeInput::Line(_) => ProbeStep::Done(finished()),
+        _ => wait(),
+    })
+}
+
+#[tokio::test]
+async fn folders_left_by_an_earlier_daemon_are_removed_once() {
+    let owned = Owned::script("echo ready\n");
+    let folder = owned.folder();
+    std::fs::create_dir_all(folder.join("files-left/deep")).expect("left");
+    std::fs::create_dir(folder.join("other")).expect("other");
+    let open = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(&folder, open).expect("mode");
+    assert_eq!(owned.ask(answers_at_once(), PLENTY).await, finished());
+    assert!(!folder.join("files-left").exists());
+    assert!(folder.join("other").exists());
+    let mode = std::fs::metadata(&folder).expect("folder").permissions();
+    assert_eq!(mode.mode() & 0o777, 0o700);
+    // Later ones may belong to a probe that runs now.
+    std::fs::create_dir(folder.join("files-now")).expect("now");
+    assert_eq!(owned.ask(answers_at_once(), PLENTY).await, finished());
+    assert!(folder.join("files-now").exists());
+}
+
+#[tokio::test]
+async fn a_link_in_the_place_of_the_folder_is_not_used() {
+    let owned = Owned::script(": > \"$here/ran\"\necho ready\n");
+    let elsewhere = owned.dir.path().join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join("files-theirs")).expect("elsewhere");
+    std::os::unix::fs::symlink(&elsewhere, owned.folder()).expect("link");
+    assert_eq!(owned.ask(answers_at_once(), PLENTY).await, failed(""));
+    assert!(elsewhere.join("files-theirs").exists());
+    assert!(!owned.dir.path().join("ran").exists());
+}
+
+#[tokio::test]
+async fn the_shell_is_not_found_on_the_path_of_the_tool() {
+    let mut owned = Owned::script("echo ready\n");
+    owned.line.path = Some("/nonexistent".into());
+    assert_eq!(owned.ask(answers_at_once(), PLENTY).await, finished());
+}
+
+#[test]
+fn the_tool_is_asked_without_what_a_conversation_is_started_without() {
+    let owned = Owned::script("");
+    let folder = owned.folder();
+    let shell = Shell {
+        line: &owned.line,
+        folder: &folder,
+    };
+    let command = shell.command(&[]);
+    let removed: Vec<_> = command
+        .as_std()
+        .get_envs()
+        .filter(|(_, value)| value.is_none())
+        .map(|(key, _)| key.to_string_lossy().into_owned())
+        .collect();
+    for key in [
+        "NOTIFY_SOCKET",
+        "TMUX",
+        "CLAUDE_CODE_RESUME_INTERRUPTED_TURN",
+    ] {
+        assert!(removed.iter().any(|removed| removed == key), "{key}");
+    }
+}
+
 /// Runs `arguments` once beside the first tool and keeps how it ended. Unless `stop`, the first
 /// tool is asked for one more line.
 async fn run_once(
@@ -209,8 +311,8 @@ async fn run_once(
         _ => wait(),
     });
     let probed = owned.ask(probe, limit).await;
-    if let Ok(pid) = std::fs::read_to_string(owned.dir.path().join("child")) {
-        gone(&pid, Duration::from_secs(1)).await;
+    if case.contains("/child") {
+        gone(&owned.read("child"), Duration::from_secs(1)).await;
     }
     let (code, out, err) = ran.lock().expect("ran").take().expect("it ran");
     (probed, code, out, err)

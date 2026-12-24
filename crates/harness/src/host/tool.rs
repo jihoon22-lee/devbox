@@ -244,17 +244,22 @@ fn bash() -> PathBuf {
         .unwrap_or_else(|| "/bin/bash".into())
 }
 
-fn command(start: &StartFile, line: &str) -> Command {
+/// `line` run by the shell a tool is started with, without the variables a tool must not get.
+pub fn shell(line: &str) -> Command {
     let mut command = Command::new(bash());
-    command
-        .arg("-c")
-        .arg(line)
-        .current_dir(&start.folder)
-        .process_group(0)
-        .stdout(Stdio::piped());
+    command.arg("-c").arg(line);
     for key in REMOVED {
         command.env_remove(key);
     }
+    command
+}
+
+fn command(start: &StartFile, line: &str) -> Command {
+    let mut command = shell(line);
+    command
+        .current_dir(&start.folder)
+        .process_group(0)
+        .stdout(Stdio::piped());
     command
 }
 

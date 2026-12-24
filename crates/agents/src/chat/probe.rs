@@ -6,10 +6,16 @@ use crate::bounded::{self, Group};
 use crate::plan::sh_quote;
 use devbox_harness::{
     adapter::{Probe, ProbeInput, ProbeStep, Probed},
+    client::own_uid,
+    host,
     model::text::clean,
 };
 use std::{
-    path::Path,
+    collections::BTreeSet,
+    fs,
+    io::ErrorKind,
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex},
     time::Duration,
@@ -34,7 +40,7 @@ const MAX_OUTPUT: usize = 1024 * 1024;
 
 /// One probe within `limit`. `line` is the profile's command without arguments, since what a
 /// probe runs a second time takes others than the `arguments` of the first. `folder` is Devbox's
-/// own empty one and is made when it is not there.
+/// own one for this and is made when it is not there.
 pub(super) async fn run(
     line: &ToolLine,
     arguments: &[String],
@@ -44,7 +50,7 @@ pub(super) async fn run(
 ) -> Probed {
     let deadline = Instant::now() + limit;
     let shell = Shell { line, folder };
-    let tool = make_private(folder)
+    let tool = prepare(folder)
         .ok()
         .and_then(|()| Running::start(shell.command(arguments)));
     let Some(mut tool) = tool else {
@@ -59,29 +65,53 @@ fn failed(message: String) -> Probed {
     Probed::Failed { message }
 }
 
-fn make_private(folder: &Path) -> std::io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(folder)
+/// The folder as a private one of this user, without what an earlier daemon left in it.
+fn prepare(folder: &Path) -> std::io::Result<()> {
+    match crate::folder::create_private(folder) {
+        Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error),
+        _ => {}
+    }
+    let found = fs::symlink_metadata(folder)?;
+    if !found.is_dir() || found.uid() != own_uid() {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
+    sweep(folder);
+    Ok(())
+}
+
+/// Removes the folders of `Shell::files` that a daemon that died could not. Only at the first use
+/// of a folder, when no probe of this process has made one; the lock keeps others waiting.
+fn sweep(folder: &Path) {
+    static SWEPT: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    let mut swept = SWEPT.lock().unwrap_or_else(|poison| poison.into_inner());
+    if !swept.insert(folder.to_owned()) {
+        return;
+    }
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let ours = entry.file_name().to_string_lossy().starts_with("files-");
+        if ours && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            // One that cannot be removed only takes space.
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// How each process of one probe is started.
-struct Shell<'a> {
-    line: &'a ToolLine,
-    folder: &'a Path,
+pub(super) struct Shell<'a> {
+    pub(super) line: &'a ToolLine,
+    pub(super) folder: &'a Path,
 }
 
 impl Shell<'_> {
-    fn command(&self, arguments: &[String]) -> Command {
+    pub(super) fn command(&self, arguments: &[String]) -> Command {
         let mut script = self.line.tool.clone();
         for argument in arguments {
             script.push(' ');
             script.push_str(&sh_quote(argument));
         }
-        let mut command = Command::new("bash");
-        command.arg("-c").arg(script).current_dir(self.folder);
+        let mut command = host::shell(&script);
+        command.current_dir(self.folder);
         if let Some(path) = &self.line.path {
             command.env("PATH", path);
         }
@@ -127,7 +157,7 @@ impl Shell<'_> {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let mut code = None;
         if let Ok(mut child) = command.spawn() {
-            let group = Group(child.id());
+            let mut group = Group(child.id());
             let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
             let ended = timeout_at(deadline, async {
                 tokio::try_join!(
@@ -136,16 +166,20 @@ impl Shell<'_> {
                     async {
                         let status = child.wait().await.map_err(drop)?;
                         // What it left running could hold the pipes open.
-                        group.kill();
+                        group.end();
                         Ok(status)
                     }
                 )
             })
             .await;
-            group.kill();
             match ended {
                 Ok(Ok((_, _, status))) => code = status.code(),
-                _ => drop(child.wait().await),
+                // Killed before it is reaped, while the number is surely its own.
+                _ => {
+                    group.kill();
+                    let _ = child.wait().await;
+                    group.0 = None;
+                }
             }
         }
         ProbeInput::Ran { code, out, err }
@@ -286,7 +320,7 @@ impl Running {
             }
             self.exited = true;
             // What it left running could hold the pipe open.
-            self.group.kill();
+            self.group.end();
         }
         let rest = self.line.read(&mut self.stdout);
         timeout(DRAIN_WAIT, rest).await.ok().flatten()
@@ -322,6 +356,7 @@ impl Running {
         .await;
         self.group.kill();
         let _ = self.child.wait().await;
+        self.group.0 = None;
         self.complaining.abort();
     }
 }
