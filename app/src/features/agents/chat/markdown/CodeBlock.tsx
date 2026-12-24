@@ -86,24 +86,24 @@ const Group = memo(function Group({ segments }: { segments: Segment[] }) {
   );
 });
 
-function Copy({ code }: { code: string }) {
-  const [said, setSaid] = useState("복사");
+export function Copy({ text, label = "복사" }: { text: string; label?: string }) {
+  const [said, setSaid] = useState<string>();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = async () => {
     let now = "복사했습니다";
     try {
-      await navigator.clipboard.writeText(code);
+      await navigator.clipboard.writeText(text);
     } catch {
       now = "복사하지 못했습니다";
     }
     setSaid(now);
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => setSaid("복사"), SAID);
+    timer.current = setTimeout(() => setSaid(undefined), SAID);
   };
   return (
     <Button size="sm" onClick={() => void copy()}>
-      {said}
+      {said ?? label}
     </Button>
   );
 }
@@ -126,7 +126,7 @@ export function CodeBlock({ info, code, open, keep }: { info: string; code: stri
     <div className={s.block}>
       <div className={s.head}>
         <span>{language}</span>
-        <Copy code={code} />
+        <Copy text={code} />
       </div>
       <pre className={s.pre}>
         {groups.map((segments, index) => (

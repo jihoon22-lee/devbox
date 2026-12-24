@@ -1,17 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { Methods } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
 import { useRpcQuery } from "../../rpc/query";
 import { shortFolder } from "../../shell/homePath";
 import { useStartSource } from "../../shell/startSource";
 import { Banner, Button, ErrorState, Tabs } from "../../ui";
-import { useKept } from "../../workbench/kept";
+import { useKept, useKeptRef } from "../../workbench/kept";
 import { PaneContext, usePane } from "../../workbench/pane";
 import { FolderChanges } from "./FolderChanges";
 import { FolderFile } from "./FolderFile";
 import s from "./Folders.module.css";
 import { FolderTree } from "./FolderTree";
+import { type OpenRequest, useOpenRequest } from "./openRequest";
 import { readsView, useFolderView } from "./useFolderView";
 import { useRegisterFolder } from "./useRegisterFolder";
 
@@ -26,6 +27,10 @@ interface Props {
   goneText?: string;
   /** The view is the pane itself: it stays while the tab is hidden, and new work starts in its folder. */
   inPane?: boolean;
+  /** Part of a screen in a pane: what was chosen and read stays with the pane while that screen shows another part. */
+  kept?: boolean;
+  /** A file to show in [파일]. Each version is handled once. */
+  open?: OpenRequest;
   /** Offers [닫기] where the folder could not be opened. */
   onClose?: () => void;
 }
@@ -36,13 +41,13 @@ export function FolderView(props: Props) {
   // A dialog opened from a pane keeps nothing: without the pane's ID `useKept` is ordinary state.
   const apart = useMemo(() => ({ ...pane, id: undefined }), [pane]);
   return (
-    <PaneContext.Provider value={props.inPane ? pane : apart}>
+    <PaneContext.Provider value={props.inPane || props.kept ? pane : apart}>
       <Opened key={JSON.stringify(props.target)} {...props} />
     </PaneContext.Provider>
   );
 }
 
-function Opened({ target, currentPath, only, canRegister = true, goneText, inPane, onClose }: Props) {
+function Opened({ target, currentPath, only, canRegister = true, goneText, inPane, open, onClose }: Props) {
   const { view, notice, error, lost, reopen } = useFolderView(target);
   const qc = useQueryClient();
   const home = useRpcQuery("system.info", {}).data?.homeDir;
@@ -127,7 +132,7 @@ function Opened({ target, currentPath, only, canRegister = true, goneText, inPan
               onSelect={setTab}
             />
           )}
-          <Body key={view.path} view={view} tab={shownTab} lost={lost} />
+          <Body key={view.path} name={JSON.stringify(target)} view={view} tab={shownTab} open={open} lost={lost} />
         </>
       )}
     </div>
@@ -135,12 +140,17 @@ function Opened({ target, currentPath, only, canRegister = true, goneText, inPan
 }
 
 function Body({
+  name,
   view,
   tab,
+  open,
   lost,
 }: {
+  /** Whose folder it is. */
+  name: string;
   view: Methods["folders.open"]["result"];
   tab: string;
+  open?: OpenRequest;
   lost: ReturnType<typeof useFolderView>["lost"];
 }) {
   // By path: another folder has other files.
@@ -153,6 +163,16 @@ function Body({
       if (!next.delete(dir)) next.add(dir);
       return next;
     });
+  const readBefore = useKeptRef(`scroll:file:${open?.path ?? ""}`, 0);
+  const [line, setLine] = useState<{ line: number; version: number }>();
+  const opening = useOpenRequest(name, tab === "files" ? open : undefined, ({ path, line, version }) => {
+    const folders = path.split("/").slice(0, -1);
+    setExpanded((now) => new Set([...now, ...folders.map((_, at) => folders.slice(0, at + 1).join("/"))]));
+    setFile(path);
+    setLine(line === undefined ? undefined : { line, version });
+    // Or the file would go back to where it was read before, away from the line.
+    if (line !== undefined) readBefore.current = 0;
+  });
   if (tab === "changes")
     return view.git ? (
       <FolderChanges view={view.id} selected={change} onSelect={setChange} lost={lost} />
@@ -165,13 +185,18 @@ function Body({
         <FolderTree
           view={view.id}
           selected={file}
-          onSelect={setFile}
+          onSelect={(path) => {
+            setLine(undefined);
+            setFile(path);
+          }}
           expanded={expanded}
           onToggle={toggle}
           lost={lost}
         />
       </div>
-      <div className={s.content}>{file && <FolderFile key={file} view={view.id} path={file} lost={lost} />}</div>
+      <div className={s.content}>
+        {file && !opening && <FolderFile key={file} view={view.id} path={file} lost={lost} reveal={line} />}
+      </div>
     </div>
   );
 }

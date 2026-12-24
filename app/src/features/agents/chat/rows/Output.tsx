@@ -1,0 +1,54 @@
+import type { ReactNode } from "react";
+import type { ChatOutput } from "../../../../rpc/gen/rpc";
+import { Button } from "../../../../ui";
+import s from "../Chat.module.css";
+import { openTail } from "../chatText";
+import { Copy } from "../markdown/CodeBlock";
+import { useOpened } from "../opened";
+import { tail } from "./summary";
+
+export function LeftOut({ bytes }: { bytes: number }): ReactNode {
+  return bytes > 0 ? <p className={s.note}>가운데 {Math.ceil(bytes / 1024)}KB를 줄였습니다</p> : null;
+}
+
+/** What the text under it is, and the way to copy all of it. */
+export function TextHead({ label, copy }: { label: string; copy?: string }): ReactNode {
+  return (
+    <div className={s.textHead}>
+      <span>{label}</span>
+      {copy && <Copy text={copy} />}
+    </div>
+  );
+}
+
+/** What a command or a tool put out: its end, where the reason of a failure stands, until all is asked for. */
+export function Output({
+  output: { text, leftOut },
+  growing,
+  keep,
+  label,
+}: {
+  output: ChatOutput;
+  growing: boolean;
+  keep: string;
+  label: string;
+}): ReactNode {
+  const [all, setAll] = useOpened(`${keep}:all`, false);
+  const end = tail(text);
+  // While it grows a piece costs the end only.
+  const whole = growing ? openTail(text) : { text, cut: false };
+  return (
+    <>
+      <TextHead label={label} copy={text} />
+      <LeftOut bytes={leftOut} />
+      {!text && !leftOut && <p className={s.note}>출력이 없습니다</p>}
+      {end.cut && !all && (
+        <Button size="sm" data-more onClick={() => setAll(true)}>
+          모두 보기 ({end.lines}줄)
+        </Button>
+      )}
+      {all && whole.cut && <p className={s.note}>앞부분은 끝난 뒤에 보입니다</p>}
+      {text && <div className={s.code}>{all ? whole.text : end.shown}</div>}
+    </>
+  );
+}

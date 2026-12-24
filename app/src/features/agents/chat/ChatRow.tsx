@@ -3,7 +3,7 @@ import type { TimelineItem } from "../../../rpc/gen/rpc";
 import s from "./Chat.module.css";
 import { rowName } from "./chatText";
 import type { Feed } from "./feed";
-import { ItemView } from "./ItemView";
+import { ItemView, isBlank } from "./ItemView";
 import { RefuseOnly } from "./RequestCard";
 import { RowBoundary } from "./RowBoundary";
 import { useIsLastAnswer, useRow } from "./useFeed";
@@ -30,6 +30,8 @@ export const ChatRow = memo(
       // Takes the focus of a button that goes away, and of a jump to the row.
       <article
         className={s.row}
+        // The list still finds it, without a height.
+        hidden={isBlank(item)}
         data-row={position}
         data-user={item.body.kind === "user" || undefined}
         aria-label={rowName(item.body, tool)}

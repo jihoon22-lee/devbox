@@ -16,8 +16,7 @@ export function topIn(el: HTMLElement) {
   return top;
 }
 
-const chunksOf = (row: HTMLElement) =>
-  [...row.querySelectorAll<HTMLElement>("[data-chunk]")].filter((chunk) => !chunk.closest("details:not([open])"));
+const chunksOf = (row: HTMLElement) => [...row.querySelectorAll<HTMLElement>("[data-chunk]")];
 
 /** The piece of the text at a distance from the top of the row. */
 export function chunkAt(row: HTMLElement, inside: number): HTMLElement | undefined {
@@ -31,8 +30,9 @@ export function chunkAt(row: HTMLElement, inside: number): HTMLElement | undefin
  */
 export function insideOf(row: HTMLElement, { chunk, offset }: Pick<Place, "chunk" | "offset">): number | undefined {
   if (chunk === undefined) return Math.min(offset, row.offsetHeight);
-  if (!row.querySelector("[data-chunk]")) return undefined;
   const chunks = chunksOf(row);
+  // A fold that is closed has no text to wait for.
+  if (!chunks.length && !row.querySelector("button[aria-expanded='false']")) return undefined;
   const found = chunks.find((each) => each.dataset.chunk === String(chunk));
   // The text is another one now, or it is folded.
   if (!found) return 0;

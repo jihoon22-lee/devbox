@@ -7,6 +7,7 @@ import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, EmptyState, useToasts } from "../../../ui";
 import type { DiffRange } from "../../../ui/diff";
 import { useKept, useKeptScroll } from "../../../workbench/kept";
+import { type OpenRequest, useOpenRequest } from "../../folders/openRequest";
 import { ChangesList } from "../../source/ChangesList";
 import { SourceDiff } from "../../source/SourceDiff";
 import s from "./Detail.module.css";
@@ -31,15 +32,28 @@ export function ChangesTab({
   agentId,
   closed,
   worktreePath,
+  open,
   onQuote,
 }: {
   agentId: string;
   closed?: boolean;
   worktreePath?: string | null;
+  /** A file to show. Each version is handled once. */
+  open?: OpenRequest;
   onQuote?: () => void;
 }) {
   const changes = useRpcQuery("agents.changes", { id: agentId });
   const [selected, setSelected] = useKept<string | undefined>("changes.file", undefined);
+  /** The file that was asked for from elsewhere: another one must not be read as its change. */
+  const [asked, setAsked] = useKept<string | undefined>("changes.asked", undefined);
+  const opening = useOpenRequest(`changes:${agentId}`, open, ({ path }) => {
+    setSelected(path);
+    setAsked(path);
+  });
+  const select = (path: string) => {
+    setSelected(path);
+    setAsked(undefined);
+  };
   const entries = useSeen((state) => state.entries);
   const [verified, setVerified] = useState<Record<string, { signature: string; snapshot: string }>>({});
   const [refreshed, setRefreshed] = useState<{ path: string; snapshot: string; version: number }>();
@@ -52,7 +66,14 @@ export function ChangesTab({
   const [readVersion, setReadVersion] = useState(0);
   const [selection, setSelection] = useState<{ path: string; patch: string; range: DiffRange }>();
   const files = changes.data?.files ?? [];
-  const current = files.find((file) => file.path === selected) ?? files[0];
+  const chosen = files.find((file) => file.path === selected);
+  const absent = opening || (!chosen && asked !== undefined && asked === selected);
+  const current = absent ? undefined : (chosen ?? files[0]);
+  // The list may be older than the change.
+  const looked = changes.isFetchedAfterMount && !changes.isFetching;
+  useEffect(() => {
+    if (absent && changes.data && !changes.isFetchedAfterMount && !changes.isFetching) void changes.refetch();
+  });
   const path = current?.path ?? "";
   const patchScroll = useKeptScroll(`patch:${path}`);
   const patch = useRpcQuery("agents.patch", { id: agentId, path }, { enabled: !!current });
@@ -141,13 +162,16 @@ export function ChangesTab({
       {changes.data === undefined && !changes.error && <p role="status">변경 내용을 불러오는 중…</p>}
       {/* `null`: the task has no base branch, so there is nothing to compare. */}
       {changes.data !== undefined && !files.length && <EmptyState title="변경한 파일이 없습니다" />}
+      {absent && !!changes.data && (
+        <p role="status">{looked ? "이 파일은 지금 변경 목록에 없습니다." : "변경 내용을 불러오는 중…"}</p>
+      )}
       {!!files.length && (
         <div className={s.changes}>
           <ChangesList
             mode="review"
             files={files}
             selectedPath={path}
-            onSelectPath={setSelected}
+            onSelectPath={select}
             isSeen={seen}
             className={s.files}
             itemClassName={s.file}
@@ -163,7 +187,7 @@ export function ChangesTab({
                     if (marked) useSeen.getState().unmark(agentId, path);
                     else {
                       useSeen.getState().mark(agentId, path, signature);
-                      if (nextUnseen) setSelected(nextUnseen.path);
+                      if (nextUnseen) select(nextUnseen.path);
                     }
                   }}
                 >
@@ -222,7 +246,7 @@ export function ChangesTab({
                   : "최신 변경 내용을 확인하지 못했습니다. 표시된 내용은 이전 조회 결과입니다."}
               </p>
             )}
-            {!patch.data && !patch.error && <p role="status">파일 변경 내용을 불러오는 중…</p>}
+            {current && !patch.data && !patch.error && <p role="status">파일 변경 내용을 불러오는 중…</p>}
             {patch.data?.truncated && <p role="status">파일 변경 내용이 너무 길어 일부만 가져왔습니다.</p>}
             {patch.data && (
               <SourceDiff

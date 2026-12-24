@@ -188,3 +188,23 @@ test("StrictMode cleanup leaves one usable editor", () => {
   expect(rendered.container.querySelectorAll(".cm-editor")).toHaveLength(1);
   expect(editor().view.state.doc.toString()).toBe("hello");
 });
+
+test("a line is chosen when it is asked for, and not again when the text changes", () => {
+  const text = (count: number) => Array.from({ length: count }, (_, i) => `line ${i + 1}`).join("\n");
+  const code = (value: string, reveal?: { line: number; version: number }) => (
+    <CodeView value={value} ariaLabel="코드" readOnly reveal={reveal} />
+  );
+  const rendered = render(code(text(20), { line: 12, version: 1 }));
+  const chosen = () => {
+    const { state } = editor().view;
+    const { from, to } = state.selection.main;
+    return [state.doc.lineAt(from).number, state.sliceDoc(from, to)];
+  };
+  expect(chosen()).toEqual([12, "line 12"]);
+  act(() => editor().view.dispatch({ selection: { anchor: 0 } }));
+  rendered.rerender(code(text(21), { line: 12, version: 1 }));
+  expect(chosen()[0]).toBe(1);
+  // One behind the end is the last one.
+  rendered.rerender(code(text(21), { line: 99, version: 2 }));
+  expect(chosen()).toEqual([21, "line 21"]);
+});

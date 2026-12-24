@@ -8,12 +8,14 @@ import { closeTargets } from "../../../workbench/open";
 import { usePane } from "../../../workbench/pane";
 import { targetKey } from "../../../workbench/target";
 import { FolderView } from "../../folders/FolderView";
+import { type OpenRequest, openRequest } from "../../folders/openRequest";
 import { useProjectData } from "../../projects/ProjectData";
 import { openPopout } from "../../terminal/popout";
 import { takePane } from "../../terminal/shownPlaces";
 import { usePopoutTitle } from "../../terminal/usePopoutTitle";
 import { useSessions } from "../../terminal/useSessions";
 import { ChatTab } from "../chat/ChatTab";
+import { TaskFilesProvider } from "../chat/taskFiles";
 import { useAgentsData } from "../hooks";
 import { type AgentTask, isChat, stateLabel, taskFolder, taskPlace, toolLabel } from "../model";
 import { useAgentsUi } from "../ui";
@@ -69,6 +71,8 @@ export function AgentDetail({
   const tab = storedTab && tabs.some((item) => item.id === storedTab) ? storedTab : (tabs[0]?.id ?? "terminal");
   const setTab = (next: string) => useAgentsUi.getState().setDetailTab(id, next);
   const [focus, setFocus] = useState<number>();
+  /** The last file a row of the conversation led to, and the tab that shows it. */
+  const [asked, setAsked] = useState<{ tab: string; open: OpenRequest }>();
   // Asked for by the buttons that point to the terminal; a tab picked by hand carries no request.
   const [terminalFocus, setTerminalFocus] = useState<number>();
   // The pane's own request: the shell takes it if it is still wanted, and it outdates the buttons'.
@@ -124,6 +128,10 @@ export function AgentDetail({
     // Or the composer would take the focus each time the conversation's tab comes back.
     setFocus(undefined);
   };
+  const showFile = (next: "files" | "changes", path: string, line?: number) => {
+    setAsked({ tab: next, open: openRequest(path, line) });
+    selectTab(next);
+  };
   const pressResume = () => {
     selectTab("terminal");
     held.current = holdUser(paneKey);
@@ -141,6 +149,10 @@ export function AgentDetail({
         target={{ task: id }}
         only={only}
         canRegister={canRegister}
+        // A look at the conversation in between keeps the file. [변경] opens the folder anew, which may have
+        // become a repository.
+        kept={chat && only === "files"}
+        open={asked?.tab === only ? asked.open : undefined}
         // Closing may remove a work folder; one that was kept opens as usual.
         goneText={folderGone ? "작업 폴더가 없거나 열 수 없습니다." : undefined}
       />
@@ -197,7 +209,11 @@ export function AgentDetail({
         role="tabpanel"
         aria-label={tabs.find((item) => item.id === tab)?.label}
       >
-        {tab === "chat" && <ChatTab task={task} focusRequest={focus} popout={popout} />}
+        {tab === "chat" && (
+          <TaskFilesProvider task={task} show={showFile}>
+            <ChatTab task={task} focusRequest={focus} popout={popout} />
+          </TaskFilesProvider>
+        )}
         {tab === "terminal" && (
           <TerminalTab
             task={task}
@@ -214,6 +230,7 @@ export function AgentDetail({
               agentId={id}
               closed={task.state === "closed"}
               worktreePath={task.worktreePath}
+              open={asked?.tab === "changes" ? asked.open : undefined}
               onQuote={instruct}
             />
           ))}

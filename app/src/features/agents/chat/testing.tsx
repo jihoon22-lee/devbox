@@ -143,7 +143,7 @@ export function sizedList({ width, height, row }: { width: number; height: numbe
     const drawn = el.hasAttribute("data-index") ? el.querySelector<HTMLElement>("[data-row]") : el;
     if (!(drawn instanceof HTMLElement) || !drawn.dataset.row) return 0;
     const chunks = Math.max(1, drawn.querySelectorAll("[data-chunk]").length);
-    const folds = drawn.querySelectorAll("details[open]").length;
+    const folds = drawn.querySelectorAll("button[aria-expanded='true']").length;
     return (tall.get(Number(drawn.dataset.row)) ?? chunks * view.row) + folds * view.fold;
   };
   vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {

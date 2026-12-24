@@ -23,7 +23,7 @@ const SAME = 2;
 
 const FIELDS = "input, textarea, select, [contenteditable]";
 /** What changes the height of a row when it is pressed. */
-const OPENS = "button[aria-expanded], [data-more], summary";
+const OPENS = "button[aria-expanded], [data-more]";
 
 const scrollOf = (el: HTMLElement): Scroll => ({
   top: el.scrollTop,

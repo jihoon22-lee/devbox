@@ -1,20 +1,19 @@
 import { type ReactNode, useContext } from "react";
-import type { ChatField, ChatFile, ChatOutput, ItemStatus, TimelineItem } from "../../../rpc/gen/rpc";
+import type { ChatField, ItemStatus, TimelineItem } from "../../../rpc/gen/rpc";
 import { toDraft } from "./answer";
 import s from "./Chat.module.css";
-import { changeText, noticeText, openTail } from "./chatText";
+import { noticeText, openTail } from "./chatText";
 import { Markdown } from "./markdown/Markdown";
-import { useOpened } from "./opened";
 import { QuestionForm } from "./QuestionForm";
 import { AnsweringContext, RequestCard } from "./RequestCard";
+import { CommandRow } from "./rows/CommandRow";
+import { FilesRow } from "./rows/FilesRow";
+import { Fold, Status } from "./rows/Fold";
+import { Output } from "./rows/Output";
+import { firstLine, startsOpen } from "./rows/summary";
+import { ToolRow } from "./rows/ToolRow";
+import { usePressPath } from "./taskFiles";
 
-const STATUS: Record<ItemStatus, string> = {
-  running: "실행 중",
-  done: "완료",
-  failed: "실패",
-  refused: "거절됨",
-  stopped: "중단됨",
-};
 const COMPACTION: Record<ItemStatus, string> = {
   running: "문맥을 압축하는 중…",
   done: "문맥을 압축했습니다",
@@ -23,71 +22,13 @@ const COMPACTION: Record<ItemStatus, string> = {
   stopped: "문맥 압축을 중단했습니다",
 };
 /** Text of the tool as characters. While it still grows, only its end is drawn. */
-function Text({ text, open, className = s.text }: { text: string; open: boolean; className?: string }) {
+function Text({ text, open }: { text: string; open: boolean }) {
   const end = open ? openTail(text) : { text, cut: false };
   return (
     <>
       {end.cut && <p className={s.note}>앞부분은 끝난 뒤에 보입니다</p>}
-      <div className={className}>{end.text}</div>
+      <div className={s.text}>{end.text}</div>
     </>
-  );
-}
-
-function LeftOut({ bytes }: { bytes: number }) {
-  return bytes > 0 ? <p className={s.note}>가운데 {Math.ceil(bytes / 1024)}KB를 줄였습니다</p> : null;
-}
-
-interface FoldProps {
-  /** "<position>:<part>": it stays as it is while its row is off screen, or another tab is looked at. */
-  keep: string;
-  name: string;
-  /** Open until the reader folds it. */
-  shown?: boolean;
-  children: ReactNode;
-}
-function Fold({ keep, name, shown = false, children }: FoldProps) {
-  const [open, setOpen] = useOpened(keep, shown);
-  return (
-    <details
-      open={open}
-      onToggle={({ currentTarget }) => {
-        // The browser tells of one that is drawn open as well.
-        if (currentTarget.open !== open) setOpen(currentTarget.open);
-      }}
-    >
-      <summary>{name}</summary>
-      {children}
-    </details>
-  );
-}
-
-function Output({ item, output, shown }: { item: TimelineItem; output: ChatOutput; shown?: boolean }) {
-  if (!output.text && !output.leftOut) return null;
-  return (
-    <Fold keep={`${item.position}:output`} name="출력" shown={shown}>
-      <LeftOut bytes={output.leftOut} />
-      <Text text={output.text} open={item.open} className={s.code} />
-    </Fold>
-  );
-}
-
-function Files({ files, position }: { files: ChatFile[]; position: number }) {
-  return (
-    <ul className={s.files}>
-      {files.map((file, index) => (
-        <li key={index}>
-          <span>
-            {changeText(file.change)} {file.path}
-          </span>
-          {(file.diff || file.leftOut > 0) && (
-            <Fold keep={`${position}:diff:${index}`} name="변경 내용">
-              <LeftOut bytes={file.leftOut} />
-              <div className={s.code}>{file.diff}</div>
-            </Fold>
-          )}
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -111,6 +52,9 @@ function Questions({ fields, position, asks }: { fields: ChatField[]; position: 
   ));
 }
 
+/** Nothing was thought that can be read: such a row takes no room. */
+export const isBlank = ({ open, body }: TimelineItem) => body.kind === "thinking" && !open && !body.text.trim();
+
 /** What a row says, by its kind. */
 export function ItemView({
   item,
@@ -126,6 +70,7 @@ export function ItemView({
 }): ReactNode {
   const { body, open } = item;
   const keep = `${item.position}:${body.kind}`;
+  const onPath = usePressPath();
   switch (body.kind) {
     case "user":
       return (
@@ -137,71 +82,58 @@ export function ItemView({
     case "answer":
       return (
         <>
-          <Markdown text={body.text} open={open} keep={keep} height={height} />
+          <Markdown text={body.text} open={open} keep={keep} height={height} onPath={onPath} />
           <Questions fields={body.questions} position={item.position} asks={asks} />
         </>
       );
     case "thinking":
+      if (isBlank(item)) return null;
       return (
-        <Fold keep={keep} name="생각">
-          <Markdown text={body.text} open={open} keep={keep} />
+        <Fold
+          keep={keep}
+          head={
+            <>
+              <span className={s.main}>생각</span> <span className={s.about}>{firstLine(body.text)}</span>
+            </>
+          }
+        >
+          {() => <Markdown text={body.text} open={open} keep={keep} onPath={onPath} />}
         </Fold>
       );
     case "plan":
       return (
-        <Fold keep={keep} name="계획" shown>
-          <Markdown text={body.text} open={open} keep={keep} height={height} softBreaks />
-        </Fold>
+        <>
+          <strong>계획</strong>
+          <Markdown text={body.text} open={open} keep={keep} height={height} softBreaks onPath={onPath} />
+        </>
       );
     case "command":
-      return (
-        <>
-          <div className={s.code}>{`$ ${body.command}`}</div>
-          {body.folder && body.folder !== workdir && <p className={s.note}>{body.folder}</p>}
-          <p className={s.status}>
-            <span>{STATUS[body.status]}</span>
-            {!!body.exitCode && <span>종료 코드 {body.exitCode}</span>}
-          </p>
-          <Output item={item} output={body.output} />
-        </>
-      );
+      return <CommandRow item={item} body={body} workdir={workdir} />;
     case "files":
-      return (
-        <>
-          <Files files={body.files} position={item.position} />
-          {body.more > 0 && <p className={s.note}>외 {body.more}개</p>}
-          <p className={s.status}>{STATUS[body.status]}</p>
-        </>
-      );
+      return <FilesRow item={item} body={body} />;
     case "tool":
-      return (
-        <>
-          <strong>{body.server ? `${body.server} · ${body.name}` : body.name}</strong>
-          <p className={s.status}>{STATUS[body.status]}</p>
-          {body.input && (
-            <Fold keep={`${item.position}:input`} name="입력">
-              <div className={s.code}>{body.input}</div>
-            </Fold>
-          )}
-          <Output item={item} output={body.output} />
-        </>
-      );
+      return <ToolRow item={item} body={body} />;
     case "request":
       return <RequestCard item={item} body={body} />;
     case "compaction":
       return <p className={s.note}>{COMPACTION[body.status]}</p>;
     case "preparation":
       return (
-        <>
-          <strong>준비 명령</strong>
-          <p className={s.status}>
-            <span>{STATUS[body.status]}</span>
-            {body.exitCode !== undefined && <span>종료 코드 {body.exitCode}</span>}
-          </p>
-          <Output item={item} output={body.output} shown />
-        </>
+        <Fold
+          keep={keep}
+          first={startsOpen(body)}
+          head={
+            <>
+              <span className={s.main}>준비 명령</span> <Status status={body.status} exitCode={body.exitCode} />
+            </>
+          }
+        >
+          {() => <Output output={body.output} growing={open} keep={`${item.position}:output`} label="출력" />}
+        </Fold>
       );
     case "notice":
+      // Nobody asked for what follows, so it has a heading of its own.
+      if (body.code === "startedByTool") return <h3 className={s.turn}>{noticeText(body)}</h3>;
       return (
         <p className={s.note} data-level={body.level}>
           {noticeText(body)}

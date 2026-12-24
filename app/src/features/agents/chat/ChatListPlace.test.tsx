@@ -48,13 +48,13 @@ const commandRow = (position: number) =>
     output: { text: "줄", leftOut: 0 },
   });
 const fold = (chat: { log(): HTMLElement }, position: number) =>
-  article(chat, position).querySelector<HTMLDetailsElement>("details")!;
-/** The browser tells of an opened fold a little later. */
-const toggle = async (details: HTMLDetailsElement) => {
-  const to = !details.open;
-  await act(async () => fireEvent.click(details.querySelector("summary")!));
+  article(chat, position).querySelector<HTMLElement>("button[aria-expanded]")!;
+const isOpen = (button: HTMLElement) => button.getAttribute("aria-expanded") === "true";
+const toggle = async (button: HTMLElement) => {
+  const to = !isOpen(button);
+  await act(async () => fireEvent.click(button));
   await frames(3);
-  expect(details.open).toBe(to);
+  expect(isOpen(button)).toBe(to);
 };
 
 describe("the place of the reader", () => {
@@ -217,9 +217,15 @@ describe("the place of the reader", () => {
   });
 
   test("a fold stays as it was left while its row is away", async () => {
-    const plan = row(52, { kind: "plan", text: "계획" });
+    const said = row(52, {
+      kind: "tool",
+      name: "/context",
+      input: "",
+      output: { text: "문맥", leftOut: 0 },
+      status: "done",
+    });
     const chat = await mountList(
-      page([...answerRows(1, 49), commandRow(50), commandRow(51), plan, ...answerRows(53, 100)], 1),
+      page([...answerRows(1, 49), commandRow(50), commandRow(51), said, ...answerRows(53, 100)], 1),
     );
     await chat.scrollTo(4900);
     await toggle(fold(chat, 50));
@@ -227,13 +233,13 @@ describe("the place of the reader", () => {
     await chat.scrollTo(1000);
     expect(article(chat, 50)).toBeNull();
     await chat.scrollTo(4900);
-    expect(fold(chat, 50).open).toBe(true);
-    expect(fold(chat, 51).open).toBe(false);
-    expect(fold(chat, 52).open).toBe(false);
+    expect(isOpen(fold(chat, 50))).toBe(true);
+    expect(isOpen(fold(chat, 51))).toBe(false);
+    expect(isOpen(fold(chat, 52))).toBe(false);
     await toggle(fold(chat, 50));
     await chat.scrollTo(1000);
     await chat.scrollTo(4900);
-    expect(fold(chat, 50).open).toBe(false);
+    expect(isOpen(fold(chat, 50))).toBe(false);
   });
 
   test("a place inside an opened output is found again after a look at another tab", async () => {
@@ -250,7 +256,7 @@ describe("the place of the reader", () => {
     const back = await mountList(undefined, { wire: chat.wire });
     await sized.resized();
     await frames(4);
-    expect(fold(back, 50).open).toBe(true);
+    expect(isOpen(fold(back, 50))).toBe(true);
     expect(back.top()).toEqual(at);
   });
 

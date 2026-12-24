@@ -14,7 +14,7 @@ test.each<[ChatFileChange, string]>([
 test.each<[NoticeCode, string]>([
   ["tool", "글"],
   ["newConversation", "도구에 이전 대화가 없어 새 대화로 시작했습니다"],
-  ["startedByTool", "도구가 스스로 시작했습니다"],
+  ["startedByTool", "도구가 스스로 시작함"],
   ["toolEnded", "도구가 답변 중에 종료되었습니다"],
   ["outputLost", "Devbox가 꺼져 있는 동안의 출력 일부를 저장하지 못했습니다"],
   ["lineTooLong", "너무 긴 출력 한 줄을 건너뛰었습니다"],

@@ -389,16 +389,16 @@ test("opening_a_row_stops_following", async () => {
 test("a fold is read where it was opened, and closed again the end is followed", async () => {
   const chat = await mountList(page([...answerRows(1, 9), command(10)], 1));
   sized.tall.set(10, 400);
-  await act(async () => fireEvent.click(screen.getByText("출력", { selector: "summary" })));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /^\$ ls/ })));
   await sized.resized();
   await frames(3);
   await chat.push(answerRow(11));
   expect(chat.log().scrollTop).toBe(end(10));
   sized.tall.delete(10);
-  await act(async () => fireEvent.click(screen.getByText("출력", { selector: "summary" })));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /^\$ ls/ })));
   await sized.resized();
   await chat.scrollTo(end(11));
-  await act(async () => fireEvent.click(screen.getByText("출력", { selector: "summary" })));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /^\$ ls/ })));
   expect(chat.following()).toBe(false);
   await frames(3);
   expect(chat.following()).toBe(true);

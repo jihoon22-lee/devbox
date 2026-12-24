@@ -84,6 +84,154 @@
   list-style: none;
   overflow-wrap: anywhere;
 }
+/* What a tool did: one line, and what is under it. */
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.head {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.head > * {
+  flex: none;
+}
+.head > .main,
+.head > .about,
+.head > .path {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.head > .about,
+.head > .path {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+/* The name of what was done stays whole for longest. */
+.head > .about,
+.head > .path {
+  flex-shrink: 9999;
+}
+.head > .about {
+  color: var(--fg-muted);
+}
+/* The folders give way before the name of the file does. */
+.head > .path {
+  display: flex;
+}
+.path > span {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.path > span:first-child {
+  flex-shrink: 9999;
+}
+.state {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+.under {
+  padding-left: calc(14px + var(--space-2));
+}
+/* For a screen reader only. `display: none` would not be read. */
+.spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.textHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+.ways {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0;
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.way {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.running {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.turn {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+/* A change that could not be read, as characters. */
+.raw {
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.raw [data-kind] {
+  white-space: pre;
+}
+.diff[data-wrap] .raw [data-kind] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.raw [data-kind="add"] {
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+.raw [data-kind="del"] {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+.raw [data-kind="meta"] {
+  color: var(--fg-muted);
+}
+/* As wide as its longest line: a box that is left out of the drawing cuts off what stands over its side. */
+.diff:not([data-wrap]) [data-group] {
+  min-width: max-content;
+}
+/* A group that is off screen is not drawn, and has the height of its lines. */
+.diff[data-long] [data-group] {
+  content-visibility: auto;
+  contain-intrinsic-height: auto calc(var(--lines) * 1lh);
+}
 .permission {
   padding: 0 var(--space-3);
 }

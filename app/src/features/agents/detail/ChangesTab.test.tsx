@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
 import { ChangesTab } from "./ChangesTab";
@@ -120,4 +121,45 @@ test("tauri worktree changes offer VS Code open button only for non-deleted safe
   } finally {
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   }
+});
+
+test("a file that was asked for is looked for in the list as it is now", async () => {
+  const wire = new ProjectWire();
+  const tree = (tab: ReactNode) => <RpcProvider client={wire.client}>{tab}</RpcProvider>;
+  const view = render(tree(<ChangesTab agentId="late" />));
+  await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
+  await act(async () => wire.reply("agents.changes", { ...changes, files: [changes.files[1]] }));
+  await screen.findByRole("button", { name: /M next.txt/ });
+  view.rerender(tree(null));
+  // Within the time in which a list is not read again by itself.
+  view.rerender(tree(<ChangesTab agentId="late" open={{ path: "new.txt", version: 1 }} />));
+  expect(screen.queryByText("이 파일은 지금 변경 목록에 없습니다.")).not.toBeInTheDocument();
+  await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(2));
+  await act(async () => wire.reply("agents.changes", changes));
+  expect(await screen.findByRole("button", { name: /R old.txt/ })).toHaveAttribute("aria-current", "true");
+});
+
+test("a_file_not_in_the_list_is_said", async () => {
+  const wire = new ProjectWire();
+  const tab = (open?: { path: string; version: number }) => (
+    <RpcProvider client={wire.client}>
+      <ChangesTab agentId="asked" open={open} />
+    </RpcProvider>
+  );
+  const view = render(tab({ path: "gone.txt", version: 1 }));
+  await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
+  await act(async () => wire.reply("agents.changes", changes));
+  expect(await screen.findByText("이 파일은 지금 변경 목록에 없습니다.")).toBeInTheDocument();
+  expect(wire.requests("agents.patch")).toHaveLength(0);
+  expect(screen.queryByText("파일 변경 내용을 불러오는 중…")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { current: true })).not.toBeInTheDocument();
+  // The list still works.
+  fireEvent.click(screen.getByRole("button", { name: /M next.txt/ }));
+  expect(screen.queryByText("이 파일은 지금 변경 목록에 없습니다.")).not.toBeInTheDocument();
+  await waitFor(() => expect(wire.requests("agents.patch").at(-1)?.params).toMatchObject({ path: "next.txt" }));
+  // The same request does not choose again.
+  view.rerender(tab({ path: "gone.txt", version: 1 }));
+  expect(screen.getByRole("button", { name: /M next.txt/ })).toHaveAttribute("aria-current", "true");
+  view.rerender(tab({ path: "new.txt", version: 2 }));
+  expect(screen.getByRole("button", { name: /R old.txt/ })).toHaveAttribute("aria-current", "true");
 });

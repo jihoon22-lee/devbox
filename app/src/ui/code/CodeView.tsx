@@ -16,6 +16,8 @@ export interface CodeViewProps {
   ariaLabel: string;
   /** Given the editor's scrolling element, so that a read-only screen can keep its place. */
   scrollRef?: RefCallback<HTMLElement>;
+  /** Chooses that line and shows it in the middle, once for each version. */
+  reveal?: { line: number; version: number };
 }
 
 const externalValue = Annotation.define<boolean>();
@@ -34,7 +36,7 @@ function attributes(ariaLabel: string, readOnly: boolean) {
   });
 }
 
-export function CodeView({ value, language, readOnly = false, onChange, ariaLabel, scrollRef }: CodeViewProps) {
+export function CodeView({ value, language, readOnly = false, onChange, ariaLabel, scrollRef, reveal }: CodeViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const initial = useRef({ value, readOnly, ariaLabel });
   const change = useRef(onChange);
@@ -129,6 +131,19 @@ export function CodeView({ value, language, readOnly = false, onChange, ariaLabe
       cancelled = true;
     };
   }, [language]);
+
+  const wanted = reveal?.line;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The same line can be asked for again.
+  useLayoutEffect(() => {
+    const view = editor.current?.view;
+    if (!view || wanted === undefined) return;
+    const { doc } = view.state;
+    const line = doc.line(Math.min(Math.max(wanted, 1), doc.lines));
+    view.dispatch({
+      selection: { anchor: line.from, head: line.to },
+      effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+    });
+  }, [wanted, reveal?.version]);
 
   return <div ref={host} />;
 }

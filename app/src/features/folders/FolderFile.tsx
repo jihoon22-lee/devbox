@@ -12,7 +12,17 @@ const UNREADABLE: Partial<Record<ReadOnlyReason, string>> = {
   encoding: "UTF-8이 아닌 파일이라 볼 수 없습니다.",
 };
 
-export function FolderFile({ view, path, lost }: { view: string; path: string; lost: (cause: RpcError) => void }) {
+export function FolderFile({
+  view,
+  path,
+  lost,
+  reveal,
+}: {
+  view: string;
+  path: string;
+  lost: (cause: RpcError) => void;
+  reveal?: { line: number; version: number };
+}) {
   const file = useRpcQuery("folders.read", { view, path }, { staleTime: 0 });
   const reason = file.data?.unreadable;
   const scrollRef = useKeptScroll(`file:${path}`);
@@ -33,6 +43,8 @@ export function FolderFile({ view, path, lost }: { view: string; path: string; l
             ariaLabel={path}
             readOnly
             scrollRef={scrollRef}
+            // Not in the text of an earlier look: the one that replaces it would lose the line again.
+            reveal={file.isFetchedAfterMount ? reveal : undefined}
           />
         </div>
       )}

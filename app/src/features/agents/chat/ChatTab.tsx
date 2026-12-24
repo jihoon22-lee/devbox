@@ -1,7 +1,8 @@
 import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { useRpcQuery } from "../../../rpc/query";
 import { Button } from "../../../ui";
 import { appendLast, useDrafts } from "../detail/drafts";
-import type { AgentTask } from "../model";
+import { type AgentTask, toolLabel } from "../model";
 import s from "./Chat.module.css";
 import { ChatList, useList } from "./ChatList";
 import { Composer } from "./Composer";
@@ -11,6 +12,7 @@ import { OpenedContext, openedOf } from "./opened";
 import { ProcessLine } from "./ProcessLine";
 import { QueueList } from "./QueueList";
 import { AnsweringContext } from "./RequestCard";
+import { StillRunning } from "./StillRunning";
 import { useConversation, useFeed } from "./useFeed";
 
 /** The permission the tool says it works with. */
@@ -54,6 +56,7 @@ export function ChatTab({
 }): ReactNode {
   // Read by the parts themselves: nothing of the conversation draws this whole tab again.
   const feed = useFeed(task.id);
+  const profiles = useRpcQuery("agents.profiles", {}).data?.items;
   const closed = task.state === "closed";
   /** Texts put into the draft: each one takes the reader to the composer. */
   const [composed, setComposed] = useState(0);
@@ -77,6 +80,7 @@ export function ChatTab({
           <AnsweringContext.Provider value={answering}>
             <ChatList key={task.id} feed={feed} task={task} popout={popout} />
           </AnsweringContext.Provider>
+          {!closed && <StillRunning feed={feed} tool={toolLabel(profiles, task.profile)} />}
         </OpenedContext.Provider>
         <ProcessLine task={task} feed={feed} popout={popout} />
         {/* A closed task answers anything with `bad_state`. */}

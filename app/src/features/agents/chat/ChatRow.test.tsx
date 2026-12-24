@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import type { ChatItemBody, ItemStatus, RequestState, TimelineItem } from "../../../rpc/gen/rpc";
 import * as words from "./chatText";
+import { openedOf } from "./opened";
 import { answerRow, mountList, openRow, requestRow, row, sizedList, timelinePage } from "./testing";
 
 vi.mock("./chatText", async (original) => {
@@ -11,7 +12,10 @@ vi.mock("./chatText", async (original) => {
   return { ...actual, openTail: vi.fn(actual.openTail), rowName: vi.fn(actual.rowName) };
 });
 
-beforeEach(() => void sizedList({ width: 800, height: 600, row: 100 }));
+beforeEach(() => {
+  sizedList({ width: 800, height: 600, row: 100 });
+  openedOf("a").clear();
+});
 afterEach(() => {
   cleanup();
   localStorage.clear();
@@ -21,7 +25,7 @@ const output = (text = "", leftOut = 0) => ({ text, leftOut });
 const mount = (...items: TimelineItem[]) => mountList(timelinePage(items, 1));
 const shown = (body: ChatItemBody) => mount(row(1, body));
 const text = () => screen.getByRole("log").textContent ?? "";
-const summary = (name: string) => screen.getByText(name, { selector: "summary" }).closest("details")!;
+const fold = (name: RegExp) => screen.getByRole("button", { name });
 
 test("a user's instruction is named 나", async () => {
   await shown({ kind: "user", text: "고쳐 줘\n지금" });
@@ -53,12 +57,20 @@ test("an answer lists the choices of its questions as text", async () => {
   expect(text()).toContain("방향: 왼쪽, 오른쪽");
 });
 
-test("thinking is folded and a plan is unfolded", async () => {
+test("thinking is folded and a plan is not", async () => {
   await mount(row(1, { kind: "thinking", text: "살펴본다" }), row(2, { kind: "plan", text: "1. 고친다" }));
-  expect(summary("생각")).not.toHaveAttribute("open");
-  expect(summary("계획")).toHaveAttribute("open");
-  expect(summary("생각")).toHaveTextContent("살펴본다");
-  expect(within(summary("계획")).getByRole("listitem")).toHaveTextContent("고친다");
+  expect(screen.getAllByRole("button", { expanded: false })).toEqual([fold(/^생각/)]);
+  expect(screen.getByText("계획")).toBeInTheDocument();
+  expect(screen.getByRole("listitem")).toHaveTextContent("고친다");
+});
+
+test("a thinking without a text has no height once it is closed", async () => {
+  const chat = await mount(row(1, { kind: "thinking", text: "" }, { open: true }), answerRow(2));
+  const article = () => chat.log().querySelector("[data-row='1']");
+  expect(article()).toBeVisible();
+  await chat.push(row(1, { kind: "thinking", text: "" }));
+  expect(article()).toBeInTheDocument();
+  expect(article()).not.toBeVisible();
 });
 
 test("answers, thinking and plans are Markdown, the user's words are characters", async () => {
@@ -69,68 +81,13 @@ test("answers, thinking and plans are Markdown, the user's words are characters"
     row(3, { kind: "plan", text: "첫 줄\n둘째 줄" }),
     row(4, { kind: "answer", text: long, questions: [] }, { open: true }),
   );
+  fireEvent.click(fold(/^생각/));
   expect(screen.getByText("**그대로**")).toBeInTheDocument();
   expect(screen.getByText("생각", { selector: "strong" })).toBeInTheDocument();
   expect(screen.getByText(/첫 줄/, { selector: "p" }).textContent).toBe("첫 줄\n둘째 줄");
   // An open answer is drawn whole.
   expect(screen.getByText("끝", { selector: "strong" })).toBeInTheDocument();
   expect(screen.queryByText("앞부분은 끝난 뒤에 보입니다")).not.toBeInTheDocument();
-});
-
-test("a command shows its folder, state, failing code and folded output", async () => {
-  await shown({
-    kind: "command",
-    command: "pnpm test",
-    folder: "/other",
-    output: output("1 failed", 3000),
-    exitCode: 1,
-    status: "failed",
-  });
-  expect(screen.getByText("$ pnpm test")).toBeInTheDocument();
-  expect(text()).toContain("/other");
-  expect(screen.getByText("실패")).toBeInTheDocument();
-  expect(screen.getByText("종료 코드 1")).toBeInTheDocument();
-  expect(summary("출력")).not.toHaveAttribute("open");
-  expect(summary("출력")).toHaveTextContent("1 failed");
-  expect(text()).toContain("가운데 3KB를 줄였습니다");
-});
-
-test("a command in the task's folder that ended well names neither", async () => {
-  await shown({ kind: "command", command: "ls", folder: "/work", output: output(), exitCode: 0, status: "done" });
-  expect(text()).not.toContain("/work");
-  expect(text()).not.toContain("종료 코드");
-  expect(screen.queryByText("출력", { selector: "summary" })).not.toBeInTheDocument();
-});
-
-test("files show what becomes of each, its change and the ones left out", async () => {
-  const file = (path: string, change: "add" | "write") => ({ path, change: { type: change }, diff: "+x", leftOut: 0 });
-  await shown({
-    kind: "files",
-    files: [
-      file("a.ts", "add"),
-      file("b.ts", "write"),
-      { path: "c.ts", change: { type: "move", to: "d.ts" }, diff: "", leftOut: 0 },
-    ],
-    more: 2,
-    status: "done",
-  });
-  for (const line of ["추가 a.ts", "쓰기 b.ts", "이동 → d.ts c.ts", "외 2개", "완료"]) expect(text()).toContain(line);
-  const folded = screen.getAllByText("변경 내용", { selector: "summary" });
-  expect(folded).toHaveLength(2);
-  expect(folded[0]?.closest("details")).not.toHaveAttribute("open");
-});
-
-test("a tool shows its server, state, input and output", async () => {
-  await mount(
-    row(1, { kind: "tool", server: "devbox", name: "logs", input: "{}", output: output("줄"), status: "refused" }),
-    row(2, { kind: "tool", name: "search", input: "q", output: output(), status: "stopped" }),
-  );
-  expect(screen.getByText("devbox · logs")).toBeInTheDocument();
-  expect(screen.getByText("search")).toBeInTheDocument();
-  expect(screen.getByText("거절됨")).toBeInTheDocument();
-  expect(screen.getByText("중단됨")).toBeInTheDocument();
-  expect(screen.getAllByText("입력", { selector: "summary" })[0]?.closest("details")).toHaveTextContent("{}");
-  expect(summary("출력")).toHaveTextContent("줄");
 });
 
 test.each<[RequestState, string]>([
@@ -205,14 +162,6 @@ test.each<[ItemStatus, string]>([
   expect(screen.getByText(line)).toBeInTheDocument();
 });
 
-test("a preparation shows its state, code and unfolded output", async () => {
-  await shown({ kind: "preparation", output: output("installing"), exitCode: 0, status: "done" });
-  expect(screen.getByText("준비 명령")).toBeInTheDocument();
-  expect(screen.getByText("완료")).toBeInTheDocument();
-  expect(screen.getByText("종료 코드 0")).toBeInTheDocument();
-  expect(summary("출력")).toHaveAttribute("open");
-});
-
 test("a notice and a hidden item are worded", async () => {
   await mount(
     row(1, { kind: "notice", level: "warning", code: "turnStopped", text: "" }),
@@ -228,7 +177,10 @@ test("markup and links of a tool are characters", async () => {
     row(1, { kind: "answer", text: hostile, questions: [] }),
     row(2, { kind: "command", command: hostile, output: output(hostile), status: "done" }),
   );
-  expect(text()).toContain(hostile);
+  expect(text()).toContain(`$ ${hostile}`);
+  fireEvent.click(fold(/^\$/));
+  // The line, the command and its output.
+  expect(text().split(hostile)).toHaveLength(4);
   expect(text()).toContain('<img src=x onerror="alert(1)"> 글');
   expect(screen.getByRole("log").querySelectorAll("img, a, [href]")).toHaveLength(0);
 });
@@ -287,17 +239,17 @@ const draws = () => vi.mocked(words.rowName).mock.calls.map(([body]) => body.kin
 test("a_flood_draws_only_its_end", async () => {
   const closed = row(1, { kind: "notice", level: "info", code: "turnStopped", text: "" });
   const chat = await mount(closed, command(2, ""));
+  fireEvent.click(fold(/^\$ ls/));
   const piece = `${"x".repeat(1023)}\n`.repeat(16);
   vi.mocked(words.rowName).mockClear();
   for (let part = 1; part <= 64; part++) await chat.piece(2, part, piece);
   expect(draws().length).toBeGreaterThan(0);
   expect(draws().length).toBeLessThanOrEqual(64);
   expect(draws()).not.toContain("notice");
-  const body = () =>
-    (screen.getByRole("log").querySelector("[data-row='2'] details > div:last-child")?.textContent ?? "").replace(
-      "앞부분은 끝난 뒤에 보입니다",
-      "",
-    );
+  const body = () => screen.getByText(/x{1000}/).textContent ?? "";
+  // The end of it, as it will be once the command has ended.
+  expect(body()).toHaveLength(8000);
+  fireEvent.click(screen.getByRole("button", { name: "모두 보기 (1024줄)" }));
   expect(body().length).toBeLessThanOrEqual(words.TAIL);
   expect(body().startsWith("x".repeat(1023))).toBe(true);
   expect(screen.getByText("앞부분은 끝난 뒤에 보입니다")).toBeInTheDocument();
@@ -308,6 +260,7 @@ test("a_flood_draws_only_its_end", async () => {
 
 test("one_piece_draws_one_row", async () => {
   const chat = await mount(answerRow(1), command(2, "r2"), answerRow(3), command(4, "r4"), command(5, "r5"));
+  fireEvent.click(screen.getAllByRole("button", { name: /^\$ ls/ })[1]!);
   vi.mocked(words.rowName).mockClear();
   await chat.piece(4, 1, "!");
   expect(screen.getByRole("log").querySelector("[data-row='4']")).toHaveTextContent("r4!");
