@@ -5,7 +5,7 @@ import { ProjectWire } from "../../projects/test-wire";
 import { useDrafts, useSending } from "../detail/drafts";
 import { chatTask, conversation, profiles } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
-import { forgetWindow, returns } from "./submission";
+import { forgetWindow, returned, returns } from "./submission";
 import { sizedList } from "./testing";
 
 beforeEach(() => {
@@ -132,31 +132,34 @@ test("a window that did not ask only offers a returned text", async () => {
   expect(useDrafts.getState().text.c).toBe("초안\n\nu의 글");
 });
 
-test("a second press that is too late does not lose the text of the first", async () => {
-  const chat = await lost();
-  // Another tab and back, and pressed before the list is read again.
-  chat.view.unmount();
-  await chat.open([row("u", { state: "unknown" })]);
-  fireEvent.click(await screen.findByRole("button", { name: "초안으로 되돌리기" }));
-  await waitFor(() => expect(chat.wire.requests("agents.queue")).toHaveLength(2));
-  await act(async () =>
-    chat.wire.deliver({
-      type: "response",
-      id: chat.wire.request("agents.queue", -1).id,
-      error: { code: "agents.instruction_changed" },
-    }),
-  );
-  const sub = chat.wire.sent.filter((m) => m.topic === "agents.timeline_changed").at(-1)!;
-  const states = chat.wire.requests("agents.conversation").length;
-  const pages = chat.wire.requests("agents.timeline").length;
-  const payload = { id: "c", change: 1, head: 2, live: [] };
-  await act(async () => chat.wire.deliver({ type: "event", subId: sub.id, rev: "20", payload }));
-  await waitFor(() => expect(chat.wire.requests("agents.conversation").length).toBeGreaterThan(states));
-  await act(async () => chat.wire.reply("agents.conversation", conversation("c", { queue: queue([]) })));
-  await waitFor(() => expect(chat.wire.requests("agents.timeline").length).toBeGreaterThan(pages));
-  await chat.read([]);
-  await waitFor(() => expect(useDrafts.getState().text.c).toBe("초안\n\nu의 글"));
-});
+test.each(["agents.instruction_changed", "agents.chat_off"])(
+  "a second press refused with %s does not lose the text of the first",
+  async (code) => {
+    const chat = await lost();
+    // Another tab and back, and pressed before the list is read again.
+    chat.view.unmount();
+    await chat.open([row("u", { state: "unknown" })]);
+    fireEvent.click(await screen.findByRole("button", { name: "초안으로 되돌리기" }));
+    await waitFor(() => expect(chat.wire.requests("agents.queue")).toHaveLength(2));
+    await act(async () =>
+      chat.wire.deliver({
+        type: "response",
+        id: chat.wire.request("agents.queue", -1).id,
+        error: { code },
+      }),
+    );
+    const sub = chat.wire.sent.filter((m) => m.topic === "agents.timeline_changed").at(-1)!;
+    const states = chat.wire.requests("agents.conversation").length;
+    const pages = chat.wire.requests("agents.timeline").length;
+    const payload = { id: "c", change: 1, head: 2, live: [] };
+    await act(async () => chat.wire.deliver({ type: "event", subId: sub.id, rev: "20", payload }));
+    await waitFor(() => expect(chat.wire.requests("agents.conversation").length).toBeGreaterThan(states));
+    await act(async () => chat.wire.reply("agents.conversation", conversation("c", { queue: queue([]) })));
+    await waitFor(() => expect(chat.wire.requests("agents.timeline").length).toBeGreaterThan(pages));
+    await chat.read([]);
+    await waitFor(() => expect(useDrafts.getState().text.c).toBe("초안\n\nu의 글"));
+  },
+);
 
 /** Another button of the row, before the list is read again: the connection is back, and the old row still there. */
 const pressAfter = async (name: string, state: QueuedInstruction["state"]) => {
@@ -190,4 +193,17 @@ test.each(others)("[%s] that the daemon took settles an earlier taking back", as
   await chat.dropped();
   await chat.read([]);
   expect(useDrafts.getState().text.c).toBe("초안");
+});
+
+test("a first press that is refused leaves no text behind", async () => {
+  const chat = await lost();
+  // Nothing left over from the lost try: what follows is a first one.
+  returns("c").forEach(({ instruction }) => returned("c", instruction));
+  chat.view.unmount();
+  await chat.open([row("u", { state: "unknown" })]);
+  fireEvent.click(await screen.findByRole("button", { name: "초안으로 되돌리기" }));
+  await waitFor(() => expect(chat.wire.requests("agents.queue")).toHaveLength(2));
+  const { id } = chat.wire.request("agents.queue", -1);
+  await act(async () => chat.wire.deliver({ type: "response", id, error: { code: "agents.chat_off" } }));
+  expect(returns("c")).toEqual([]);
 });

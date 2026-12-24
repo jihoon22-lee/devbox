@@ -313,8 +313,10 @@ test("an answer lost after the instruction was seen to arrive says nothing", asy
   chat.press();
   await chat.sent(1);
   chat.show({ state: { queue: { paused: null, direct: null, items: [row(chat.params().requestId)] } } });
-  await waitFor(() => expect(boxText()).toBe(""));
+  // The draft waits for the send to end.
+  expect(boxText()).toBe("글");
   await chat.lose();
+  await waitFor(() => expect(boxText()).toBe(""));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 

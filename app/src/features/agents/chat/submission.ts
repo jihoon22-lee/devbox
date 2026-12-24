@@ -106,9 +106,6 @@ export const asRpcError = (error: unknown) => (error instanceof RpcError ? error
 /** Whether a request that failed this way may still have been taken: its number is kept then. */
 export const unanswered = (error: RpcError) => error.code === "connection_lost" || error.code === "internal";
 
-/** Whether this window still waits to learn what became of a number it asked with. */
-export const pending = (requestId: string) => mine.has(requestId);
-
 /** The daemon answered this number. */
 export function settled(requestId: string): void {
   mine.delete(requestId);
@@ -248,7 +245,7 @@ export function keep(
 /**
  * Sends what was taken from the draft of the task, and takes it out of the draft unless that was changed since. What
  * the app put behind it meanwhile stays. Answers how it went out, or why it did not: the text is kept then.
- * `undefined`: the user cancelled, or it was seen to have arrived although the answer was lost.
+ * `undefined`: the user cancelled.
  */
 export async function post(
   feed: Pick<Feed, "id" | "missed">,
@@ -293,8 +290,6 @@ export async function post(
     const why = asRpcError(failed);
     const lost = unanswered(why);
     if (!lost) answered();
-    // Seen to have arrived already: nothing is left to confirm.
-    else if (!pending(requestId)) return undefined;
     return { notice: { why, requestId, kept: keep(feed, out, lost ? requestId : undefined) } };
   }
 }

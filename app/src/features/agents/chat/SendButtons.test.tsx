@@ -222,6 +222,39 @@ describe.each<[string, Props["state"], string]>([
   });
 });
 
+describe("an instruction that is seen while another send is on its way", () => {
+  const seen = (chat: Awaited<ReturnType<typeof mount>>, id: string) =>
+    chat.show({ state: { queue: { paused: null, direct: null, items: [row(id)] } } });
+
+  test("is left to the answer, which takes the whole draft that went out", async () => {
+    const chat = await mount();
+    chat.type("보낼 글");
+    chat.press();
+    await chat.sent(1);
+    const first = chat.params().requestId;
+    await chat.lose();
+    act(() => intoDraft("c", "되돌린 글"));
+    chat.press();
+    await chat.sent(2);
+    seen(chat, first);
+    expect(boxText()).toBe("보낼 글\n\n되돌린 글");
+    await chat.answer();
+    expect(boxText()).toBe("");
+  });
+
+  test("is cut from the draft once that send has ended, also without an answer", async () => {
+    const chat = await mount();
+    chat.type("보낼 글");
+    chat.press();
+    await chat.sent(1);
+    act(() => intoDraft("c", "되돌린 글"));
+    seen(chat, chat.params().requestId);
+    await chat.lose();
+    await waitFor(() => expect(boxText()).toBe("되돌린 글"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 test.each([
   ["withdrawn", "앞서 되돌린 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다."],
   ["accepted", "이미 보낸 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다."],

@@ -1,6 +1,7 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { Button, Dialog } from "../../../ui";
 import s from "./Chat.module.css";
+import { ignoreHeld } from "./useHeadSaid";
 import { useStillness } from "./useStillness";
 
 /** One way to go on. */
@@ -11,11 +12,6 @@ interface Yes {
   variant?: "primary" | "danger";
   press: () => void;
 }
-
-/** The Enter that sent the request, or answered the question before, may still be down. */
-const ignoreHeld = (event: KeyboardEvent) => {
-  if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
-};
 
 /**
  * A question before a request goes out. Such dialogs follow each other in one place, so a press goes on only

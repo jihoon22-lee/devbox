@@ -15,14 +15,19 @@ import { useConversation, useDelivered } from "./useFeed";
 /** Now, after the reservations, or into the answer that is being made. */
 export type SendHow = "send" | "queue" | { steer: string };
 
-/** Forgets the numbers the daemon is seen to have, and the texts kept for them: those requests did arrive. */
+/**
+ * Forgets the numbers the daemon is seen to have, and the texts kept for them: those requests did arrive. Not while a
+ * send is on its way: its answer says what becomes of the draft, which may begin with what is seen.
+ */
 function useArrived(
   task: string,
   queue: ChatQueue | undefined,
   delivered: ReadonlySet<string>,
+  onItsWay: boolean,
   setNotice: (next: (now: Notice | undefined) => Notice | undefined) => void,
 ) {
   useEffect(() => {
+    if (onItsWay) return;
     const ids = [...(queue?.items.map((item) => item.id) ?? []), ...delivered];
     for (const { requestId, hash, first } of known(task, ids)) {
       if (written(draftOf(task)).some((content) => textHash(contentKey(content)) === hash))
@@ -33,7 +38,7 @@ function useArrived(
       setNotice((now) => (now?.requestId === requestId ? undefined : now));
       forgetMessage(task, requestId);
     }
-  }, [task, queue, delivered, setNotice]);
+  }, [task, queue, delivered, onItsWay, setNotice]);
 }
 
 /**
@@ -66,7 +71,7 @@ export function useSend(
   const busy = useSending(({ keys }) => !!keys[id]);
   const [sending, setSending] = useKept<SendHow | undefined>(`chat.sending:${id}`, undefined);
   const { message } = useStopAndSend(id);
-  useArrived(id, queue, delivered, setNotice);
+  useArrived(id, queue, delivered, busy, setNotice);
   /** The task on screen, which may be another one by the time of an answer. */
   const shown = useRef(id);
   shown.current = id;

@@ -181,6 +181,8 @@ test("a held Enter does not press [문맥 압축] again", async () => {
   // The dialog gives the focus back here while the key that answered it may still be down.
   expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
   expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
+  // A held Tab goes on to the next one.
+  expect(fireEvent.keyDown(button, { key: "Tab", repeat: true })).toBe(true);
 });
 
 test("a_turn_that_starts_while_asking", async () => {

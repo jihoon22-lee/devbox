@@ -398,7 +398,8 @@ test("a fold is read where it was opened, and closed again the end is followed",
   await act(async () => fireEvent.click(screen.getByRole("button", { name: /^\$ ls/ })));
   await sized.resized();
   await chat.scrollTo(end(11));
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: /^\$ ls/ })));
+  // Not awaited: two frames later the end is followed again, and a busy machine lets them pass in the wait.
+  fireEvent.click(screen.getByRole("button", { name: /^\$ ls/ }));
   expect(chat.following()).toBe(false);
   await frames(3);
   expect(chat.following()).toBe(true);

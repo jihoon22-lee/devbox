@@ -35,7 +35,7 @@ export async function takeBack(
     restore(task, id);
   } catch (failed) {
     const error = asRpcError(failed);
-    if (!unanswered(error) && !(triedBefore && error.code === "agents.instruction_changed")) returned(task, id);
+    if (!unanswered(error) && !triedBefore) returned(task, id);
     throw error;
   } finally {
     waiting.delete(id);

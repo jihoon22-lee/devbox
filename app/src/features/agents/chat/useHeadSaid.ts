@@ -3,9 +3,12 @@ import type { RpcError } from "../../../rpc/client";
 import { messageText } from "../../../rpc/messages";
 import { asRpcError } from "./submission";
 
-/** A held Enter clicks a button again and again, also one that a closed dialog gave the focus back to. */
+/**
+ * A held Enter or Space presses a button again and again, also one that a closed dialog gave the focus back to, or one
+ * that has just taken the place of another. A held Tab goes on.
+ */
 export const ignoreHeld = (event: KeyboardEvent) => {
-  if (event.repeat) event.preventDefault();
+  if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
 };
 
 /**

@@ -164,11 +164,14 @@ test("a refused answer marks its field and keeps what was typed", async () => {
       more: false,
     }),
   );
-  await waitFor(() => expect(send()).not.toHaveAttribute("aria-disabled"));
   expect(screen.getByLabelText("나")).toHaveAttribute("aria-invalid", "true");
   expect(screen.getByLabelText("가")).not.toHaveAttribute("aria-invalid", "true");
   expect(screen.getByLabelText("나")).toHaveValue("x");
   expect(screen.getByRole("alert")).toHaveTextContent("답을 보내지 못했습니다");
+  // Unlocked: it takes a press again once it has stood. Its look waits for that too, on a real clock.
+  await later(600);
+  await act(async () => fireEvent.click(send()));
+  expect(chat.sent()).toHaveLength(2);
 });
 
 test("a secret is kept nowhere while the rest is kept for the pane", async () => {

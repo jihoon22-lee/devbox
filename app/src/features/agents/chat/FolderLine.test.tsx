@@ -169,6 +169,8 @@ test.each([["바꾸기"], ["여기서 터미널 열기"]])("a held Enter does no
   // Not prevented, the browser would click the button again.
   expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
   expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
+  // A held Tab goes on to the next one.
+  expect(fireEvent.keyDown(button, { key: "Tab", repeat: true })).toBe(true);
 });
 
 test("a_terminal_here_is_another_shell", async () => {
