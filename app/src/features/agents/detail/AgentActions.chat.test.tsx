@@ -4,7 +4,7 @@ import { RpcProvider } from "../../../rpc/RpcProvider";
 import { TooltipProvider } from "../../../ui";
 import { ProjectWire } from "../../projects/test-wire";
 import { contentKey } from "../chat/content";
-import { useQueueEdits } from "../chat/queueEdit";
+import { useQueueEdits } from "../chat/queueEditing";
 import { returning } from "../chat/submission";
 import { fakeClock } from "../chat/test-layout";
 import type { AgentTask } from "../model";

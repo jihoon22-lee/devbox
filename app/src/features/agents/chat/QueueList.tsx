@@ -15,7 +15,7 @@ import type { Feed } from "./feed";
 import { OpenedContext, openedOf } from "./opened";
 import { QueueEdit } from "./QueueEdit";
 import { QueueItem } from "./QueueItem";
-import { queueOrder, useQueueEdits } from "./queueEdit";
+import { queueOrder, useQueueEdits } from "./queueEditing";
 import { usePassedFocus } from "./queueFocus";
 import { QueueButton, QueueContext, QueueRow, type QueueWork } from "./queueParts";
 import { restore, takeBack, useLostReturns } from "./queueReturns";

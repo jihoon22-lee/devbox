@@ -6,7 +6,7 @@ import { useDrafts, useSending } from "../detail/drafts";
 import { chatTask, conversation } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
 import { contentOf } from "./content";
-import { useQueueEdits } from "./queueEdit";
+import { useQueueEdits } from "./queueEditing";
 import { forgetWindow } from "./submission";
 import { mountTab } from "./test-tab";
 import { boxText, sentRow, sizedList, timelinePage, typeText } from "./testing";

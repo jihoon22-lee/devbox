@@ -5,7 +5,7 @@ import s from "./Chat.module.css";
 import { contentText } from "./content";
 import type { Feed } from "./feed";
 import { Copy } from "./markdown/CodeBlock";
-import { useEditLocked } from "./queueEdit";
+import { useEditLocked } from "./queueEditing";
 import { QueueButton, QueueRow, QueueText, useQueueWork } from "./queueParts";
 import { changeInstead } from "./queueReturns";
 import { useRecordCheck } from "./recordCheck";

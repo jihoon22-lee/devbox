@@ -1,5 +1,5 @@
 import { type AgentTask, isChat } from "../model";
-import { isEdited, useQueueEdits } from "./queueEdit";
+import { isEdited, useQueueEdits } from "./queueEditing";
 import { returns } from "./submission";
 
 /**

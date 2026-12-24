@@ -1,6 +1,6 @@
 import type { ChatContent, QueuedInstruction } from "../../../rpc/gen/rpc";
 import { contentKey } from "./content";
-import { editPlace, type QueueEditing, queueOrder, useQueueEdits } from "./queueEdit";
+import { editPlace, type QueueEditing, queueOrder, useQueueEdits } from "./queueEditing";
 
 const text = (value: string): ChatContent => ({ type: "text", text: value });
 const item = (over: Partial<QueuedInstruction> = {}): QueuedInstruction => ({

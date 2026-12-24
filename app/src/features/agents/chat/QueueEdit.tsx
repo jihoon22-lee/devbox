@@ -13,7 +13,7 @@ import type { AgentTask } from "../model";
 import s from "./Chat.module.css";
 import { contentKey, contentOf, contentText } from "./content";
 import type { Feed } from "./feed";
-import { type EditPlace, editPlace, type QueueEditing, savingKey, useQueueEdits } from "./queueEdit";
+import { type EditPlace, editPlace, type QueueEditing, savingKey, useQueueEdits } from "./queueEditing";
 import { QueueRow, useQueueWork } from "./queueParts";
 import { asRpcError, intoDraft, returned } from "./submission";
 import { PassingButton, ToComposerContext } from "./toComposer";
