@@ -12,8 +12,11 @@ test.skip(!process.env.DEVBOX_MEASURE, "측정할 때만 실행한다");
 
 // One set here, so that the whole run takes about ten minutes: nothing else may use the PC meanwhile.
 const SETS = Number(process.env.DEVBOX_MEASURE_SETS) || 1;
-/** Empty pieces, 20 ms each, so that neither the head nor the closing of the answer is in a sample. */
-const LEAD = Array.from({ length: 250 }, () => "");
+/**
+ * Empty pieces, 20 ms each, so that neither the head nor the closing of the answer is in a sample. A head of 1 MiB
+ * takes much longer than one of 100 KiB until it is on the screen.
+ */
+const lead = (bytes: number) => Array.from({ length: bytes > 512 * 1024 ? 1500 : 250 }, () => "");
 const TRAIL = Array.from({ length: 100 }, () => "");
 const COMPOSER = '[aria-label="에이전트에게 보낼 지시"]';
 
@@ -160,7 +163,8 @@ function filled(bytes: number, block: (n: number) => string) {
 }
 
 // The head of "1MiB" leaves room for the pieces: above 1 MiB the daemon cuts the middle out.
-const SIZES = { "100KiB": 100 * 1024, "1MiB": 1000 * 1024 };
+const ALL = { "100KiB": 100 * 1024, "1MiB": 1000 * 1024 };
+const SIZES = process.env.DEVBOX_MEASURE_SMALL ? { "100KiB": ALL["100KiB"] } : ALL;
 
 test("streamed text reaches the screen", async ({ page, stack }, info) => {
   test.setTimeout(30 * 60_000);
@@ -178,7 +182,7 @@ test("streamed text reaches the screen", async ({ page, stack }, info) => {
         const title = `${name}-${set}`;
         const id = await startChat(stack, folder, title, "hello");
         const marked = Array.from({ length: RUNS }, (_, n) => piece(`⟦${n}:$now⟧`));
-        const tail = [...LEAD, ...marked, ...TRAIL];
+        const tail = [...lead(bytes), ...marked, ...TRAIL];
         writeFileSync(join(folder, `${name}.json`), JSON.stringify({ head: head(bytes), tail, every: 20 }));
         await idle(stack, id);
         await show(page, id, title, "echo: hello");
@@ -213,7 +217,7 @@ test("streamed text reaches the screen", async ({ page, stack }, info) => {
       measured(`${name} received`, summary.received);
     }
   }
-  expect(names).toHaveLength(10);
+  expect(names).toHaveLength(5 * Object.keys(SIZES).length);
 });
 
 /** The time from the click until the last row is in sight and the composer takes text. */
