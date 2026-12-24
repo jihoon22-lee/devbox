@@ -382,7 +382,9 @@ pub(crate) fn plain(value: Option<&str>) -> bool {
 }
 
 /// Whether the tool certainly works with the value from before the change of `key`. A `Set` that is
-/// out may have given it another one, and so may the opening that goes on.
+/// out may have given it another one, and so may the opening that goes on. It holds only while no
+/// tool mixes `WithInstruction` with another way of changing inside one setting: a value chosen
+/// `WithInstruction` leaves no row, so `before` could be a value the tool does not have yet.
 fn has_before(record: &ChatRecord, key: SettingKey) -> bool {
     use PendingState::{Confirm, Waiting};
     let out = record.asked.as_ref().is_some_and(|asked| asked.key == key);
