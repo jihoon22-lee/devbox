@@ -92,6 +92,22 @@ impl Codex {
             .collect()
     }
 
+    /// The text of each instruction, in their order.
+    pub fn told(&self) -> Vec<String> {
+        let instructs = |line: &Value| {
+            let method = line["line"]["method"].as_str().unwrap_or_default();
+            ["turn/start", "turn/steer"].contains(&method)
+        };
+        let received = self.received().into_iter();
+        received
+            .filter(instructs)
+            .filter_map(|line| {
+                let text = &line["line"]["params"]["input"][0]["text"];
+                text.as_str().map(str::to_owned)
+            })
+            .collect()
+    }
+
     /// The turns that have ended.
     pub fn completed(&self) -> usize {
         let received = self.received();
