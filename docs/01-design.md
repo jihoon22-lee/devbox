@@ -475,7 +475,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
   - R8: 관찰 시각(`observedMs`·`lastSyncedMs` 등)만 바뀐 상태는 rev를 올리지 않고 `*.changed`도 내지 않는다. 관찰 시각은 상태 표시용 별도 필드로만 보낸다(CV-F07).
 - **예외: 대화.** 대화의 항목과 상태는 공용 훅이 아니라 작업마다 하나인 `Feed`가 읽는다(`app/src/features/agents/chat/feed.ts`). 화면이 행마다 알림을 받아, 글 한 조각에 그 행 하나만 다시 그리려는 것이다. `agents.timeline`·`agents.conversation`을 따로 조회하지 않는다.
 - 폴링은 기본적으로 쓰지 않는다. 이벤트 원천이 없는 관찰 대상(포트·프로세스·WSL 자원)만, 화면이 보일 때 2–5초 간격으로 조회한다. 창을 트레이로 닫거나 최소화한 동안은 보이지 않는 것으로 보고, 다시 보이면 곧바로 한 번 조회한다.
-- 실행 목록(`runtime.overview`)은 `runtime.changed`가 올 때(1초에 한 번까지) 읽고, 읽지 못한 프로젝트가 있을 때만 30초마다 다시 읽는다. 실행 목록이 보이는 동안 `runtime.containers`는 5초, `observe.units`는 10초마다 읽는다. 상태줄의 `observe.port_list`는 3초이며 그 안의 컨테이너 포트는 30초 안에 읽은 것(`containers: "recent"`)을 쓴다. 컨테이너 포트는 실행 목록이나 포트 목록이 보이면 10초 안에, Devbox가 시작·중지·재시작한 뒤에는 3초 안에 다시 읽는다. [포트 목록]이 보이면 `containers: "now"`로 읽는다. 목록을 접거나 보이지 않으면 읽지 않는다.
+- 실행 목록(`runtime.overview`)은 `runtime.changed`가 올 때(1초에 한 번까지) 읽고, 읽지 못한 프로젝트가 있을 때만 30초마다 다시 읽는다. 실행 목록이 보이는 동안 `runtime.containers`는 5초, `observe.units`는 10초마다 읽는다. 상태줄의 `observe.port_list`는 3초이며 그 안의 컨테이너 포트는 30초 안에 읽은 것(`containers: "recent"`)을 쓴다. 컨테이너 포트는 실행 목록이 보이면 10초 안에, Devbox가 시작·중지·재시작한 뒤에는 3초 안에 다시 읽는다. [포트 목록]이 보이면 `containers: "now"`로 읽어 3초마다 새로 읽는다(2초 안에 읽은 답은 다시 쓴다). 목록을 접거나 보이지 않으면 읽지 않는다.
 
 ### 5.6 dev-gateway
 
