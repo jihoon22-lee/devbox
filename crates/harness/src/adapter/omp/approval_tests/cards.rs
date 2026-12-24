@@ -227,6 +227,16 @@ fn a_nested_call_can_be_allowed_only_when_it_is_shown_whole() {
             true,
         ),
         ("bash", "Allow tool: bash\nReason: it writes", false),
+        // A generic tool of omp.
+        ("todo", "Allow tool: todo", true),
+        // A tool of an extension may have a title of its own, so one line may not be all.
+        ("echo97", "Allow tool: echo97", false),
+        ("echo97", "Allow tool: echo97\nReason: it writes", false),
+        (
+            "echo97",
+            "Allow tool: echo97\nArguments:\n{\n  \"text\": \"hi\"\n}",
+            true,
+        ),
         ("write", "Allow tool: write\nPath: a\nContent:\nx", true),
         ("bash", "Allow tool: bash\nCommand: ls", false),
         ("edit", "Allow tool: edit\nFile: a", false),

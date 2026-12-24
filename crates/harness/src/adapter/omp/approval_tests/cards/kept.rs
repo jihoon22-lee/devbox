@@ -47,7 +47,7 @@ fn a_cut_card_says_why_it_cannot_be_allowed() {
 }
 
 #[test]
-fn an_unasked_write_is_said_unless_it_is_for_a_service() {
+fn an_unasked_write_is_said_unless_no_file_is_changed() {
     let long = "x".repeat(300 * 1024);
     let cases = [
         ("@/abs/at.txt", "x", true),
@@ -59,6 +59,22 @@ fn an_unasked_write_is_said_unless_it_is_for_a_service() {
         ("a", &long, true),
         ("[proc://dev/kill]", "", false),
         ("proc://dev/kill", "", false),
+        ("PROC://dev/kill", "", false),
+        ("[proc://dev#1A2B]", "", false),
+        // A message to another agent, which omp never asks about.
+        ("agent://One", "hi", false),
+        // omp turns these into a file, or changes something through them.
+        ("file:///abs/x", "x", true),
+        ("[file:///abs/x]", "x", true),
+        ("unknown://x", "x", true),
+        ("local://plan.md", "x", true),
+        ("vault://v/a.md", "x", true),
+        ("ssh://host/etc/hosts", "x", true),
+        ("cfg://tools", "x", true),
+        ("conflict://1", "x", true),
+        // Not the brackets that omp takes off.
+        ("[proc://dev/kill", "x", true),
+        ("[proc://dev#no]", "x", true),
     ];
     for (path, content, said) in cases {
         let mut drive = opened(Some("always-ask"));

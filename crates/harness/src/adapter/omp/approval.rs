@@ -1,12 +1,13 @@
 //! Approvals of omp and the dialogs of its extensions: the card of an approval, what an answer
 //! to it allows, and the notice about what ran unasked.
 
+use super::items::plain;
 use super::work::Jobs;
 use super::{Session, State, form};
 use crate::adapter::Step;
 use crate::adapter::diff::whole;
 use crate::adapter::rpc::dialogs::{self, Asked, Card, Reply};
-use crate::adapter::rpc::items::{Call, ELIDED, ToolResult, addressed, path, plain};
+use crate::adapter::rpc::items::{Call, ELIDED, ToolResult, path};
 use crate::adapter::rpc::talk::Talk;
 use crate::model::text::{patch, short_id, visible};
 use crate::model::{
@@ -145,11 +146,42 @@ const OWN_TITLE: [&str; 14] = [
     "write",
 ];
 
+/// The tools of omp 19.8.0 that have the generic title. With the MCP tools, the only ones whose
+/// title says by its one line that there was no input: a tool of an extension may have its own.
+const GENERIC_TITLE: [&str; 20] = [
+    "ask",
+    "checkpoint",
+    "context_notes",
+    "github",
+    "gitlab",
+    "goal",
+    "learn",
+    "manage_skill",
+    "memory_edit",
+    "new_context",
+    "recall",
+    "reflect",
+    "retain",
+    "rewind",
+    "security_scan",
+    "think",
+    "todo",
+    "video_read",
+    "wait",
+    "yield",
+];
+
+/// The schemes whose `write` changes no file: a service, and a message to another agent, which
+/// omp never asks about. omp's other handlers do change something (`ssh://`, `cfg://`,
+/// `conflict://`); `local://`, `vault://`, `file://` and unknown schemes reach a disk.
+const UNASKED_SCHEMES: [&str; 2] = ["agent", "proc"];
+
 /// Whether the title of a call made inside another says all of its input. It has no other source.
 fn told_whole(tool: &str, title: &str) -> bool {
     let mut lines = title.lines().skip(1).skip_while(|line| of_omp(line));
     // Without arguments omp says nothing after what it says of the call.
-    if !OWN_TITLE.contains(&tool) && title.lines().skip(1).all(of_omp) {
+    let generic = tool.starts_with("mcp__") || GENERIC_TITLE.contains(&tool);
+    if generic && title.lines().skip(1).all(of_omp) {
         return !elided(title);
     }
     let says_input = match lines.next() {
@@ -358,8 +390,24 @@ fn changes_a_file(call: &Call) -> bool {
     if call.name == "edit" {
         return path.is_some() || args.get("input").is_some_and(Value::is_string);
     }
-    // Writing to a service changes no file: `proc://…`, which omp also takes in brackets.
-    path.is_some_and(|path| !addressed(path.strip_prefix('[').unwrap_or(path)))
+    path.is_some_and(|path| !changes_nothing(path))
+}
+
+/// Whether omp takes a `write` of this path to one of [`UNASKED_SCHEMES`]. It takes brackets
+/// around a whole path off first, with the tag of a file after `#`.
+fn changes_nothing(path: &str) -> bool {
+    let tagged = |inner: &&str| match inner.split_once('#') {
+        Some((_, tag)) => tag.len() == 4 && tag.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        None => true,
+    };
+    let inner = path.trim_end().strip_prefix('[');
+    let inner = inner.and_then(|rest| rest.strip_suffix(']')).filter(tagged);
+    let scheme = inner.unwrap_or(path).split_once("://");
+    scheme.is_some_and(|(scheme, _)| {
+        UNASKED_SCHEMES
+            .iter()
+            .any(|unasked| scheme.eq_ignore_ascii_case(unasked))
+    })
 }
 
 /// Whether the result of a command says that it called tools, which are asked about one by one.

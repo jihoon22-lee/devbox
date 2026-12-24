@@ -302,28 +302,29 @@ fn the_state_holds_nothing_that_was_said() {
 }
 
 #[test]
-fn a_write_to_a_path_that_is_not_plain_claims_no_file() {
-    // Pi drops an `@` in front, so `@/abs` is outside the folder.
-    for path in [
-        "@/abs/at.txt",
-        "@notes.md",
-        "file:///etc/hosts",
-        "a:b",
-        "[x]",
-    ] {
-        let mut drive = running();
-        let args = json!({"path": path, "content": "x"});
-        let lines = [
-            start("c", "write", args),
-            end("c", json!({"content": [text("done")]}), false),
-        ];
-        for line in lines {
-            let step = fed(&mut drive, line);
-            let body = &item(&step).body;
-            assert!(
-                matches!(body, ChatItemBody::Tool { .. }),
-                "{path}: {body:?}"
-            );
+fn a_path_pi_does_not_take_as_written_claims_no_file() {
+    // Pi drops an `@` in front and resolves `file://`, so these can leave the folder. To it
+    // `:` and `[` are parts of a name.
+    let cases = [
+        ("@/abs/at.txt", false),
+        ("@notes.md", false),
+        ("file:///etc/hosts", false),
+        ("a:b", true),
+        ("[x]", true),
+    ];
+    for tool in ["write", "edit"] {
+        for (path, file) in cases {
+            let mut drive = running();
+            let args = json!({"path": path, "content": "x"});
+            // An edit that says no patch is shown as a tool.
+            let details = json!({"patch": "@@ -1 +1 @@\n-a\n+b\n"});
+            let result = json!({"content": [text("done")], "details": details});
+            for line in [start("c", tool, args), end("c", result, false)] {
+                let step = fed(&mut drive, line);
+                let body = &item(&step).body;
+                let shown = matches!(body, ChatItemBody::Files { .. });
+                assert_eq!(shown, file, "{tool} {path}: {body:?}");
+            }
         }
     }
 }
