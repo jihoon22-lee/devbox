@@ -247,13 +247,16 @@ impl Run {
         }
         let id = sent["request_id"].as_str().expect("an id");
         let traced = !(set && subtype == "get_settings") && self.claim(request, id);
-        if traced || directs(request) {
+        // The traces were recorded without the mode an opening sets, so that is answered here.
+        let opening_mode = subtype == "set_permission_mode" && !self.opened;
+        if traced || directs(request) && !opening_mode {
             return;
         }
         let (body, at) = match subtype {
             "initialize" => (self.initialize(), 0),
             "get_settings" => (self.settings(), 0),
             "get_context_usage" => (json!({"totalTokens": 1000, "maxTokens": 400000}), 0),
+            "set_permission_mode" => (json!({"mode": request["mode"]}), line),
             _ => (json!({}), line),
         };
         let answer = json!({"type": "control_response",

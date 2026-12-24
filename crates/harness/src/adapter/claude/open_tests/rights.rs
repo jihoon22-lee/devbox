@@ -62,9 +62,19 @@ fn a_profile_that_allows_everything_is_held_to_the_chosen_mode() {
         }
     }
 
-    let drive = asked(Some("acceptEdits"), Some("plan"), settings());
-    assert_eq!(then_set(&drive), Vec::<Value>::new());
-    assert_eq!(mode_of(&drive), Some("plan"));
+    // A narrower mode of the tool stays, and a plan is entered from "default".
+    for chosen in ["plan", "default", "acceptEdits", "bypassPermissions"] {
+        let mut drive = asked(Some(chosen), Some("plan"), settings());
+        assert_eq!(
+            then_set(&drive),
+            [mode("default"), mode("plan")],
+            "{chosen}"
+        );
+        drive.reply("set_permission_mode", json!({"mode": "default"}));
+        assert!(!drive.is_open());
+        drive.reply("set_permission_mode", json!({"mode": "plan"}));
+        assert_eq!(mode_of(&drive), Some("plan"), "{chosen}");
+    }
 
     // A plan that is approved goes back to the mode from before it.
     for first in [Some("default"), Some("bypassPermissions"), None] {
@@ -193,6 +203,22 @@ fn a_conversation_the_tool_reopens_in_plan_mode_returns_to_asking() {
         drive.questions(answering(Some("plan")), modes_of(folder, user));
         assert_eq!(then_set(&drive), [mode("default"), mode("plan")]);
     }
+}
+
+#[test]
+fn a_chosen_plan_the_tool_is_already_in_is_entered_from_default() {
+    let mut open = open_of("/w");
+    open.conversation = Some(Conversation {
+        id: super::ID.into(),
+        used: true,
+    });
+    open.settings.permission = Some("plan".into());
+    open.trust = FolderSettings::Use;
+    open.shown = vec![PathBuf::from("/w/.claude/settings.json")];
+    let mut drive = Drive::new(open);
+    drive.questions(answering(Some("plan")), modes_of(Some("acceptEdits"), None));
+    drive.reply("apply_flag_settings", json!({}));
+    assert_eq!(then_set(&drive), [mode("default"), mode("plan")]);
 }
 
 #[test]

@@ -243,13 +243,8 @@ fn user_set_plan_checks(settings: &Settings) -> bool {
 /// The mode to set when no permission was chosen and the folder or the tool decided a wider one
 /// than the user did.
 fn narrowed<'a>(mode: &str, settings: &'a Settings) -> Option<&'a str> {
-    // The tool restores the plan of a conversation that ended in it, and approving the plan goes
-    // back to the folder's or the user's mode unless it is entered from "default" again.
-    if mode == "plan" {
-        return Some("plan");
-    }
-    // A folder cannot turn on bypass, so the user or the profile did.
-    if mode == "bypassPermissions" {
+    // Plan is narrow already; a folder cannot turn on bypass, so the user or the profile did.
+    if mode == "plan" || mode == "bypassPermissions" {
         return None;
     }
     let user = OWN
@@ -425,10 +420,12 @@ impl Session {
                 .and_then(|mode| narrowed(mode, &settings))
                 .map(str::to_owned),
         };
+        // Approving a plan goes back to the mode from before it, which nobody chose when the
+        // tool was already in the plan: it is entered from "default" again.
+        let wanted = wanted.or_else(|| (mode == Some("plan")).then(|| "plan".into()));
         let Some(wanted) = wanted else {
             return;
         };
-        // The tool goes back to the mode from before the plan when the plan is approved.
         if wanted == "plan" {
             self.set_mode(step, "default".into());
         }
