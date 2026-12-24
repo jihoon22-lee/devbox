@@ -4,7 +4,7 @@
 //! raw HTML `src="http…"` is dropped (01 §6.4, CSP `img-src 'self' data:`).
 //! Image loading is injected, so this module stays pure.
 
-use crate::nesting::too_deep;
+use crate::nesting;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html};
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -36,19 +36,29 @@ pub enum ImageResult {
 /// `<div class="mermaid-block" data-idx="N"></div>` and its source is pushed in order.
 /// `load_image` gets the image `src` as written; a failure only replaces that image.
 pub fn render(body: &str, load_image: &dyn Fn(&str) -> ImageResult) -> (String, Vec<String>) {
+    let (events, mermaid_blocks) = events_of(body, load_image);
+    let mut raw_html = String::new();
+    html::push_html(&mut raw_html, events.into_iter());
+    (clean(&raw_html), mermaid_blocks)
+}
+
+/// The events of a body as they are written, and its mermaid sources.
+fn events_of<'a>(
+    body: &'a str,
+    load_image: &dyn Fn(&str) -> ImageResult,
+) -> (Vec<Event<'a>>, Vec<String>) {
     let mut mermaid_blocks: Vec<String> = Vec::new();
 
     let parser = Parser::new_ext(body, OPTIONS);
 
     let events = rewrite_events(parser, &mut mermaid_blocks, load_image);
+    (events, mermaid_blocks)
+}
 
-    let mut raw_html = String::new();
-    html::push_html(&mut raw_html, events.into_iter());
-
+fn clean(raw_html: &str) -> String {
     let mut builder = sanitizer();
     builder.attribute_filter(filter_attribute);
-    let clean_html = builder.clean(&raw_html).to_string();
-    (clean_html, mermaid_blocks)
+    builder.clean(raw_html).to_string()
 }
 
 /// Replaces mermaid code blocks and images in the event stream.
@@ -259,8 +269,8 @@ pub(crate) fn filter_attribute<'a>(
     (!kept.is_empty()).then(|| Cow::Owned(kept.join(" ")))
 }
 
-/// Quotes, lists and raw tags nested deeper than this are not rendered: the sanitizer's
-/// time grows with the square of the depth.
+/// Elements nested deeper than this, as the HTML parser nests them, are not rendered: the
+/// sanitizer's time grows with the square of the depth.
 pub(crate) const MAX_NESTING: usize = 200;
 
 /// Inline image base64 allowed in one render response.
@@ -284,7 +294,8 @@ impl Default for Budget {
     }
 }
 
-/// The rendered html alone exceeds the response budget, or nests beyond [`MAX_NESTING`].
+/// The rendered html alone exceeds the response budget, or would cost the sanitizer more
+/// than a note may ([`MAX_NESTING`] and the other limits of `nesting`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OverBudget;
 
@@ -303,23 +314,25 @@ pub fn escaped_len(s: &str) -> usize {
 /// every later image becomes a `budget` notice; when html + mermaid sources exceed
 /// `budget.total`, mermaid sources are emptied from the last block backwards and
 /// their placeholders get `data-reason="budget"`. [`OverBudget`] when the html alone is
-/// too big or the body nests too deep.
+/// too big or too costly to sanitize.
 pub fn render_bounded(
     body: &str,
     load_image: &dyn Fn(&str) -> ImageResult,
     budget: Budget,
 ) -> Result<(String, Vec<String>), OverBudget> {
-    if too_deep(Parser::new_ext(body, OPTIONS)) {
-        return Err(OverBudget);
-    }
-    within_budget(load_image, budget, |load| render(body, load))
+    let count = nesting::needs_count(Parser::new_ext(body, OPTIONS));
+    within_budget(load_image, budget, |load| {
+        let (events, mermaid) = events_of(body, load);
+        let raw_html = nesting::written(events, count)?;
+        Ok((clean(&raw_html), mermaid))
+    })
 }
 
 /// Runs `render` with the image budget, then fits its output into the response budget.
 pub(crate) fn within_budget(
     load_image: &dyn Fn(&str) -> ImageResult,
     budget: Budget,
-    render: impl FnOnce(&dyn Fn(&str) -> ImageResult) -> (String, Vec<String>),
+    render: impl FnOnce(&dyn Fn(&str) -> ImageResult) -> Result<(String, Vec<String>), OverBudget>,
 ) -> Result<(String, Vec<String>), OverBudget> {
     let used = std::cell::Cell::new(0_usize);
     let full = std::cell::Cell::new(false);
@@ -338,7 +351,7 @@ pub(crate) fn within_budget(
         }
         other => other,
     };
-    let (mut html, mut mermaid) = render(&bounded);
+    let (mut html, mut mermaid) = render(&bounded)?;
     let item = |s: &String| escaped_len(s) + 3;
     let mut size = escaped_len(&html) + mermaid.iter().map(item).sum::<usize>();
     for idx in (0..mermaid.len()).rev() {

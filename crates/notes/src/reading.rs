@@ -4,14 +4,12 @@
 //! its side (`align`). Every position is a UTF-16 offset into the whole note text,
 //! front matter included, with CRLF counted as one, which is the editor's position.
 use crate::links::{ParsedWikilink, parse_wikilinks};
-use crate::nesting::too_deep;
+use crate::nesting;
 use crate::render::{
     Budget, ImageResult, OPTIONS, OverBudget, filter_attribute, html_escape, rewrite_events,
     sanitizer, within_budget,
 };
-use pulldown_cmark::{
-    Alignment, BrokenLink, CodeBlockKind, Event, LinkType, Parser, Tag, TagEnd, html,
-};
+use pulldown_cmark::{Alignment, BrokenLink, CodeBlockKind, Event, LinkType, Parser, Tag, TagEnd};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -28,15 +26,16 @@ pub(crate) fn render_reading(
 ) -> Result<(String, Vec<String>), OverBudget> {
     let base = text.len() - crate::frontmatter::parse(text).1.len();
     let mut events = parse(&text[base..], base, &Wiki::new());
-    if too_deep(events.iter().map(|(event, _)| event)) {
-        return Err(OverBudget);
-    }
+    let count = nesting::needs_count(events.iter().map(|(event, _)| event));
     // A link the Markdown parser reads wins over a wiki link inside or around it.
-    let written: Vec<Range<usize>> = events
-        .iter()
-        .filter(|(event, _)| matches!(event, Event::Start(Tag::Link { .. })))
-        .map(|(_, range)| range.start + base..range.end + base)
-        .collect();
+    let mut written: Vec<Range<usize>> = Vec::new();
+    for (event, range) in &events {
+        let inside = |outer: &Range<usize>| range.start + base < outer.end;
+        // A link inside another one, as `<…>` in a label, is covered by the outer range.
+        if matches!(event, Event::Start(Tag::Link { .. })) && !written.last().is_some_and(inside) {
+            written.push(range.start + base..range.end + base);
+        }
+    }
     let links = parse_wikilinks(text);
     let wiki: Wiki = links
         .iter()
@@ -58,7 +57,7 @@ pub(crate) fn render_reading(
     }
     let marked = within_budget(load_image, budget, |load| {
         let events = mark(text, base, events, &wiki, Some(&nonce));
-        draw(events, load, Some(&nonce))
+        draw(events, load, Some(&nonce), count)
     })?;
     if !marked.0.contains(&nonce) {
         return Ok(marked);
@@ -66,7 +65,12 @@ pub(crate) fn render_reading(
     // An unclosed `<title>` and the like turned the marks into text: draw without them.
     within_budget(load_image, budget, |load| {
         let events = parse(&text[base..], base, &Wiki::new());
-        draw(mark(text, base, events, &Wiki::new(), None), load, None)
+        draw(
+            mark(text, base, events, &Wiki::new(), None),
+            load,
+            None,
+            count,
+        )
     })
 }
 
@@ -299,11 +303,10 @@ fn mark<'a>(
                 match nonce.filter(|_| images == 0) {
                     Some(nonce) => {
                         let target = html_escape(links[&range.start].target);
-                        // The empty comment ends a raw tag left unfinished right before,
-                        // whose `href` this link would otherwise get.
-                        Event::InlineHtml(
-                            format!("<!----><a data-wiki=\"{nonce}:{target}\">").into(),
-                        )
+                        // `</>` is nothing by itself and its `>` ends a tag left unfinished
+                        // right before, whose `href` this link would otherwise get. A comment
+                        // left open stays open.
+                        Event::InlineHtml(format!("</><a data-wiki=\"{nonce}:{target}\">").into())
                     }
                     None => continue,
                 }
@@ -346,11 +349,11 @@ fn draw(
     events: Vec<Event>,
     load_image: &dyn Fn(&str) -> ImageResult,
     nonce: Option<&str>,
-) -> (String, Vec<String>) {
+    count: bool,
+) -> Result<(String, Vec<String>), OverBudget> {
     let mut mermaid = Vec::new();
     let events = rewrite_events(events.into_iter(), &mut mermaid, load_image);
-    let mut raw = String::new();
-    html::push_html(&mut raw, events.into_iter());
+    let raw = nesting::written(events, count)?;
     let prefix = nonce.map(|nonce| format!("{nonce}:"));
     let mut builder = sanitizer();
     builder
@@ -373,5 +376,5 @@ fn draw(
                 _ => filter_attribute(element, attribute, value),
             },
         );
-    (builder.clean(&raw).to_string(), mermaid)
+    Ok((builder.clean(&raw).to_string(), mermaid))
 }

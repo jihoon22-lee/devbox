@@ -42,6 +42,7 @@ zeroize = { version = "1", features = ["derive"] }
 data-encoding = "2"
 anyhow = "1"
 ammonia = "4"
+html5ever = "0.40"
 axum = { version = "0.8", features = ["ws"] }
 bytes = "1"
 clap = { version = "4", features = ["derive"] }

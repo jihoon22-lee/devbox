@@ -1,519 +1,507 @@
-//! The guard against notes that cost the HTML parser inside the sanitizer seconds or
-//! hundreds of megabytes. Counted from the Markdown events, before anything is written:
-//! - depth, as the parser's time grows with its square: Markdown quotes, lists, links,
-//!   images, footnotes and emphasis of every kind, plus raw elements still open
-//!   ([`MAX_NESTING`]);
-//! - the raw tags once more, blind to comments, quotes and raw text, as a backstop for
-//!   whatever the reading above gets differently from the parser ([`BACKSTOP`]);
-//! - for every element opened, the formatting elements open or left open, because the
-//!   parser opens those again in each new block ([`MAX_REOPENED`]).
-use crate::render::MAX_NESTING;
-use pulldown_cmark::{Event, Tag, TagEnd};
-use std::borrow::Borrow;
-use std::collections::HashMap;
+//! What a note's HTML asks of the sanitizer, counted by the HTML parser itself: html5ever
+//! reads the written HTML, the one `ammonia` reads next, into a sink that builds nothing
+//! and stops at the first limit. Plain Markdown nests shallow and is counted only when its
+//! text is full of what the serializer reads over again.
 
-const BACKSTOP: usize = 1_000;
-const MAX_REOPENED: usize = 200_000;
+use crate::render::{MAX_NESTING, OverBudget};
+use html5ever::interface::tree_builder::{
+    ElementFlags, NodeOrText, QuirksMode, TreeSink, create_element,
+};
+use html5ever::tendril::StrTendril;
+use html5ever::tokenizer::{
+    BufferQueue, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
+};
+use html5ever::tree_builder::TreeBuilder;
+use html5ever::{Attribute, ExpandedName, QualName, local_name, ns};
+use pulldown_cmark::{Event, Tag, html};
+use std::borrow::{Borrow, Cow};
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
 
-/// Elements that hold nothing, and the ones a body ignores.
-const VOID: &[&str] = &[
-    "area", "base", "basefont", "bgsound", "body", "br", "col", "embed", "head", "hr", "html",
-    "image", "img", "input", "keygen", "link", "meta", "param", "source", "track", "wbr",
-];
-/// Outside a table these are ignored, and inside one they close each other.
-const TABLE_PARTS: &[&str] = &["colgroup", "tbody", "td", "tfoot", "th", "thead", "tr"];
-const FORMATTING: &[&str] = &[
-    "a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u",
-];
-/// html5ever's special elements: an implied end does not reach past them.
-const SPECIAL: &[&str] = &[
-    "address",
-    "applet",
-    "article",
-    "aside",
-    "blockquote",
-    "button",
-    "caption",
-    "center",
-    "colgroup",
-    "dd",
-    "details",
-    "dir",
-    "div",
-    "dl",
-    "dt",
-    "fieldset",
-    "figcaption",
-    "figure",
-    "footer",
-    "form",
-    "frame",
-    "frameset",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "header",
-    "hgroup",
-    "iframe",
-    "li",
-    "listing",
-    "main",
-    "marquee",
-    "menu",
-    "nav",
-    "noembed",
-    "noframes",
-    "noscript",
-    "object",
-    "ol",
-    "p",
-    "plaintext",
-    "pre",
-    "script",
-    "section",
-    "select",
-    "style",
-    "summary",
-    "table",
-    "tbody",
-    "td",
-    "template",
-    "textarea",
-    "tfoot",
-    "th",
-    "thead",
-    "title",
-    "tr",
-    "ul",
-    "xmp",
-];
-/// Opening one of these ends the paragraph before it.
-const ENDS_PARAGRAPH: &[&str] = &[
-    "address",
-    "article",
-    "aside",
-    "blockquote",
-    "center",
-    "dd",
-    "details",
-    "dialog",
-    "dir",
-    "div",
-    "dl",
-    "dt",
-    "fieldset",
-    "figcaption",
-    "figure",
-    "footer",
-    "form",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "header",
-    "hgroup",
-    "hr",
-    "li",
-    "listing",
-    "main",
-    "menu",
-    "nav",
-    "ol",
-    "p",
-    "plaintext",
-    "pre",
-    "search",
-    "section",
-    "summary",
-    "table",
-    "ul",
-    "xmp",
-];
-/// What follows one of these is text up to its closing tag.
-const RAW_TEXT: &[&str] = &[
-    "iframe", "noembed", "noframes", "script", "style", "textarea", "title", "xmp",
-];
+/// Elements open at once, the one that holds the innermost text included: each token the
+/// parser and the sanitizer read may walk all of them.
+const MAX_DEPTH: usize = MAX_NESTING + 1;
+/// Elements, comments and text nodes. The parser makes formatting elements again in every
+/// cell and paragraph, so this is not bounded by the size of the note.
+const MAX_NODES: u64 = 1_000_000;
+/// Bytes of attribute names and values over all elements, those made again included: the
+/// sanitizer writes each copy out.
+const MAX_ATTRIBUTE_BYTES: u64 = 8 * 1024 * 1024;
+/// Children the tree walks past to move a node: what comes before an open `<table>` costs
+/// as much as its parent already holds.
+const MAX_MOVED: u64 = 200_000_000;
+/// Attributes set against each other: every formatting element is compared with those
+/// open around it, attribute by attribute.
+const MAX_COMPARED: u64 = 5_000_000;
+/// Bytes the serializer reads over again: from each `&` or non-breaking space it writes, it
+/// looks ahead for the next `<` or `>`, over the whole text if there is none.
+const MAX_RESCANNED: u64 = 60_000_000_000;
+/// The tokenizer sets each attribute of a tag against those before it, unseen until the tag
+/// ends: what could separate them is counted while no token comes out, squared per tag.
+const MAX_TAG_WORK: u64 = 2_500_000_000;
+/// Fed this much at a time, so that the parse stops soon after a limit.
+const PIECE: usize = 64;
+/// Markdown without raw HTML that nests no deeper than this is well within every limit.
+const PLAIN_DEPTH: usize = 32;
 
-/// The raw elements still open, each with the Markdown block it was opened in.
-#[derive(Default)]
-struct Open {
-    list: Vec<(String, u32)>,
-    names: HashMap<String, usize>,
-    formatting: usize,
-}
-impl Open {
-    fn push(&mut self, name: &str, block: u32) {
-        *self.names.entry(name.to_owned()).or_default() += 1;
-        self.formatting += usize::from(FORMATTING.contains(&name));
-        self.list.push((name.to_owned(), block));
-    }
-
-    fn retain(&mut self, mut keep: impl FnMut(usize, &str, u32) -> bool) {
-        let mut index = 0;
-        let (names, formatting) = (&mut self.names, &mut self.formatting);
-        self.list.retain(|(name, block)| {
-            let kept = keep(index, name, *block);
-            index += 1;
-            if !kept {
-                if let Some(count) = names.get_mut(name) {
-                    *count -= 1;
-                }
-                *formatting -= usize::from(FORMATTING.contains(&name.as_str()));
-            }
-            kept
-        });
-    }
-
-    /// A closing tag takes back one element of its own name only.
-    fn close(&mut self, name: &str) {
-        if self.names.get(name).is_some_and(|count| *count > 0)
-            && let Some(last) = self.list.iter().rposition(|(open, _)| open == name)
-        {
-            self.retain(|index, _, _| index != last);
-        }
-    }
-
-    /// An implied end of the element at `from`: all that is inside goes, except the
-    /// formatting elements, which the parser opens again.
-    fn end_from(&mut self, from: usize) {
-        self.retain(|index, name, _| index < from || FORMATTING.contains(&name));
-    }
-
-    fn end_paragraph(&mut self) {
-        let found = self
-            .list
-            .iter()
-            .rposition(|(name, _)| SPECIAL.contains(&name.as_str()));
-        if let Some(from) = found.filter(|at| self.list[*at].0 == "p") {
-            self.end_from(from);
-        }
-    }
-
-    fn end_item(&mut self, items: &[&str]) {
-        let found = self.list.iter().rposition(|(name, _)| {
-            let name = name.as_str();
-            items.contains(&name)
-                || SPECIAL.contains(&name) && !["address", "div", "p"].contains(&name)
-        });
-        if let Some(from) = found.filter(|at| items.contains(&self.list[*at].0.as_str())) {
-            self.end_from(from);
-        }
-    }
-}
-
-/// What a piece of raw HTML leaves the parser inside, up to a later piece.
-enum Until {
-    Comment,
-    RawText(&'static str),
-}
-
-#[derive(Default)]
-struct Nesting {
-    containers: usize,
-    emphasis: usize,
-    /// The raw elements as the parser is taken to read them.
-    read: Open,
-    /// Every tag, wherever it is written.
-    blind: Open,
-    /// The open Markdown blocks, and whether something in one keeps its end from
-    /// dropping what was opened in it.
-    blocks: Vec<(u32, bool)>,
-    last_block: u32,
-    reopened: usize,
-    until: Option<Until>,
-    /// `<svg>` or `<math>` was opened, where `<style>` and the like hold markup.
-    foreign: bool,
-}
-impl Nesting {
-    fn too_much(&self) -> bool {
-        self.containers + self.read.list.len() > MAX_NESTING
-            || self.blind.list.len() > BACKSTOP
-            || self.reopened > MAX_REOPENED
-    }
-
-    fn element(&mut self) {
-        self.reopened = self
-            .reopened
-            .saturating_add(self.emphasis + self.read.formatting);
-    }
-
-    fn block(&self) -> u32 {
-        self.blocks.last().map_or(0, |(id, _)| *id)
-    }
-
-    /// The parser drops unknown and ordinary inline elements when a paragraph, item,
-    /// heading or cell ends.
-    fn end_block(&mut self) {
-        if let Some((block, false)) = self.blocks.pop() {
-            for open in [&mut self.read, &mut self.blind] {
-                open.retain(|_, name, at| at != block || FORMATTING.contains(&name));
-            }
-        }
-    }
-
-    /// An element that is not inline: the end of the block around it may not reach what
-    /// comes after it.
-    fn hold(&mut self, name: &str) {
-        let holds = name == "hr"
-            || !VOID.contains(&name)
-                && !TABLE_PARTS.contains(&name)
-                && (SPECIAL.contains(&name)
-                    || ENDS_PARAGRAPH.contains(&name)
-                    || ["math", "svg"].contains(&name));
-        if let Some(block) = self.blocks.last_mut().filter(|_| holds) {
-            block.1 = true;
-        }
-    }
-
-    fn start(&mut self, name: &str) {
-        self.element();
-        match name {
-            "li" => self.read.end_item(&["li"]),
-            "dd" | "dt" => self.read.end_item(&["dd", "dt"]),
-            "option"
-                if self
-                    .read
-                    .list
-                    .last()
-                    .is_some_and(|(top, _)| top == "option") =>
-            {
-                self.read.close("option");
-            }
-            "math" | "svg" => self.foreign = true,
+/// Whether the HTML written for these events has to be counted.
+pub(crate) fn needs_count<'a>(events: impl Iterator<Item = impl Borrow<Event<'a>>>) -> bool {
+    let mut depth = 0_usize;
+    for event in events {
+        match event.borrow() {
+            Event::Html(_) | Event::InlineHtml(_) => return true,
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth = depth.saturating_sub(1),
             _ => {}
         }
-        if ENDS_PARAGRAPH.contains(&name) {
-            self.read.end_paragraph();
-        }
-        if !VOID.contains(&name) && !TABLE_PARTS.contains(&name) {
-            self.read.push(name, self.block());
+        if depth > PLAIN_DEPTH {
+            return true;
         }
     }
+    false
+}
 
-    fn end(&mut self, name: &str) {
-        let implied: &[&str] = match name {
-            "ruby" => &["rb", "rp", "rt", "rtc"],
-            "select" => &["optgroup", "option"],
-            _ => &[],
-        };
-        if !implied.is_empty() && self.read.names.get(name).is_some_and(|count| *count > 0) {
-            self.read.retain(|_, open, _| !implied.contains(&open));
+/// What the serializer reads again in `text`, after `waiting` characters that look ahead.
+/// The lead byte of U+00A0 stands for all that start with it, `·` among them.
+fn rescanned(text: &[u8], waiting: &mut u64, attribute: bool) -> u64 {
+    let mut read = 0;
+    for &byte in text {
+        match byte {
+            b'<' | b'>' => *waiting = 0,
+            b'"' if attribute => *waiting = 0,
+            _ => read += *waiting,
         }
-        self.read.close(name);
+        *waiting += u64::from(matches!(byte, b'&' | 0xc2));
     }
+    read
+}
 
-    /// Every `<name` and `</name` of one raw piece.
-    fn count_blind(&mut self, html: &str) -> bool {
-        for (at, _) in html.match_indices('<') {
-            let tag = &html.as_bytes()[at + 1..];
-            let closing = tag.first() == Some(&b'/');
-            let tag = &tag[usize::from(closing)..];
-            if !tag.first().is_some_and(u8::is_ascii_alphabetic) {
-                continue;
-            }
-            // Cut short so that names without an end cost no more than the text.
-            let name: Vec<u8> = tag
-                .iter()
-                .take(32)
-                .take_while(|&&b| !b.is_ascii_whitespace() && b != b'/' && b != b'>')
-                .map(u8::to_ascii_lowercase)
-                .collect();
-            let name = String::from_utf8_lossy(&name);
-            self.hold(&name);
-            if closing {
-                self.blind.close(&name);
-            } else if !VOID.contains(&&*name) && !TABLE_PARTS.contains(&&*name) {
-                self.blind.push(&name, self.block());
-                if self.too_much() {
-                    return true;
-                }
-            }
-        }
-        false
-    }
+/// The HTML of these events, unless sanitizing it would cost more than a note may. What is
+/// counted leaves out the data of inlined images: an `<img>` is never made again, the budget
+/// for images bounds them, and their `/`s are not attributes.
+pub(crate) fn written(events: Vec<Event>, counted: bool) -> Result<String, OverBudget> {
+    let mut short = String::new();
+    html::push_html(
+        &mut short,
+        events.iter().map(|event| match event {
+            Event::Start(Tag::Image {
+                link_type,
+                dest_url,
+                title,
+                id,
+            }) if dest_url.starts_with("data:") => Event::Start(Tag::Image {
+                link_type: *link_type,
+                dest_url: "data:".into(),
+                title: title.clone(),
+                id: id.clone(),
+            }),
+            other => other.clone(),
+        }),
+    );
+    check(&short, counted)?;
+    drop(short);
+    let mut full = String::new();
+    html::push_html(&mut full, events.into_iter());
+    Ok(full)
+}
 
-    /// The tags of one raw piece as the tokenizer finds them, past comments, quoted
-    /// values and raw text.
-    fn count_read(&mut self, html: &str) -> bool {
-        let mut rest = match self.until {
-            None => Some(html),
-            Some(Until::Comment) => after_comment(html),
-            Some(Until::RawText(name)) => closing_tag(html, name),
-        };
-        if rest.is_some() {
-            self.until = None;
-        }
-        while let Some(html) = rest {
-            let Some(open) = html.find('<') else {
-                break;
-            };
-            let html = &html[open + 1..];
-            if let Some(comment) = html.strip_prefix("!--") {
-                rest = comment
-                    .strip_prefix('>')
-                    .or_else(|| comment.strip_prefix("->"))
-                    .or_else(|| after_comment(comment));
-                if rest.is_none() {
-                    self.until = Some(Until::Comment);
-                }
-                continue;
-            }
-            let closing = html.starts_with('/');
-            let tag = &html[usize::from(closing)..];
-            if !tag.starts_with(|c: char| c.is_ascii_alphabetic()) {
-                // `<!`, `<?` and `</ ` open a comment that the next `>` ends.
-                rest = if closing || html.starts_with(['!', '?']) {
-                    html.split_once('>').map(|(_, after)| after)
-                } else {
-                    Some(html)
-                };
-                continue;
-            }
-            let length = tag
-                .find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
-                .unwrap_or(tag.len());
-            let name = tag[..length].to_ascii_lowercase();
-            // A tag left unfinished is finished by the `>` of whatever is written next.
-            rest = tag_end(&tag[length..]).map(|end| &tag[length + end..]);
-            if closing {
-                self.end(&name);
-                continue;
-            }
-            self.start(&name);
-            if self.too_much() {
-                return true;
-            }
-            if let Some(&raw) = RAW_TEXT.iter().find(|raw| **raw == name)
-                && !self.foreign
-            {
-                rest = rest.and_then(|after| closing_tag(after, raw));
-                if rest.is_none() {
-                    self.until = Some(Until::RawText(raw));
-                }
-            }
-        }
-        self.too_much()
-    }
-
-    fn raw(&mut self, html: &str) -> bool {
-        self.count_blind(html) || self.count_read(html)
-    }
-
-    fn markdown(&mut self, event: &Event, block: &mut String) -> bool {
-        match event {
-            Event::Start(Tag::HtmlBlock) => {}
-            Event::Start(tag) => {
-                self.element();
-                match tag {
-                    Tag::Emphasis | Tag::Strong | Tag::Link { .. } => {
-                        self.emphasis += 1;
-                        self.containers += 1;
-                    }
-                    Tag::BlockQuote(_)
-                    | Tag::List(_)
-                    | Tag::Strikethrough
-                    | Tag::Image { .. }
-                    | Tag::FootnoteDefinition(_) => self.containers += 1,
-                    Tag::Paragraph | Tag::Heading { .. } | Tag::Item | Tag::TableCell => {
-                        self.last_block += 1;
-                        self.blocks.push((self.last_block, false));
-                    }
-                    _ => {}
-                }
-            }
-            Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Link) => {
-                self.emphasis -= 1;
-                self.containers -= 1;
-            }
-            Event::End(
-                TagEnd::BlockQuote(_)
-                | TagEnd::List(_)
-                | TagEnd::Strikethrough
-                | TagEnd::Image
-                | TagEnd::FootnoteDefinition,
-            ) => self.containers -= 1,
-            Event::End(
-                TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item | TagEnd::TableCell,
-            ) => self.end_block(),
-            // One block arrives line by line, and a tag or comment may span lines.
-            Event::Html(line) => block.push_str(line),
-            Event::End(TagEnd::HtmlBlock) => {
-                let much = self.raw(block);
-                block.clear();
-                return much;
-            }
-            Event::InlineHtml(tag) => return self.raw(tag),
-            Event::End(_) | Event::Text(_) => {}
-            _ => self.element(),
-        }
-        self.too_much()
+/// [`OverBudget`] when sanitizing `html` would cost more than a note may.
+/// `counted` says the Markdown calls for it; plain text full of `&` calls for it too.
+pub(crate) fn check(html: &str, counted: bool) -> Result<(), OverBudget> {
+    let counted = counted || rescanned(html.as_bytes(), &mut 0, false) > MAX_RESCANNED;
+    if counted && count(html).stopped {
+        Err(OverBudget)
+    } else {
+        Ok(())
     }
 }
 
-/// What follows the end of a comment.
-fn after_comment(html: &str) -> Option<&str> {
-    html.match_indices('>')
-        .find(|(at, _)| html[..*at].ends_with("--") || html[..*at].ends_with("--!"))
-        .map(|(at, _)| &html[at + 1..])
+/// Parses `html` as `ammonia` does (`parse_fragment` in a `<div>`), up to the first limit passed.
+fn count(html: &str) -> Counts {
+    let sink = Counter::new();
+    let name = QualName::new(None, ns!(html), local_name!("div"));
+    let context = create_element(&sink, name, Vec::new());
+    let builder = TreeBuilder::new_for_fragment(sink, context, None, Default::default());
+    let options = TokenizerOpts {
+        initial_state: Some(builder.tokenizer_state_for_context_elem(false)),
+        ..Default::default()
+    };
+    let watch = Watch {
+        builder,
+        pending: Cell::new(0),
+        tag_work: Cell::new(0),
+    };
+    let tokenizer = Tokenizer::new(watch, options);
+    let input = BufferQueue::default();
+    let watch = &tokenizer.sink;
+    let mut rest = html;
+    while !rest.is_empty() && !watch.over() {
+        let mut end = PIECE.min(rest.len());
+        while !rest.is_char_boundary(end) {
+            end += 1;
+        }
+        let separators = rest.as_bytes()[..end]
+            .iter()
+            .filter(|byte| {
+                matches!(
+                    byte,
+                    b' ' | b'\t' | b'\n' | b'\r' | 0xc | b'/' | b'"' | b'\''
+                )
+            })
+            .count();
+        watch.pending.set(watch.pending.get() + separators as u64);
+        input.push_back(rest[..end].into());
+        // The tokenizer pauses at each `</script>` and then goes on.
+        while !input.is_empty() {
+            let _ = tokenizer.feed(&input);
+        }
+        rest = &rest[end..];
+    }
+    // What is held back to the end, as a long `&name` is, has its cost too.
+    if !watch.over() {
+        tokenizer.end();
+    }
+    let over = watch.over();
+    let mut counts = watch.builder.sink.counts.take();
+    counts.stopped = over;
+    counts
 }
 
-/// The rest from the closing tag of a raw text element.
-fn closing_tag<'a>(html: &'a str, name: &str) -> Option<&'a str> {
-    html.match_indices("</")
-        .find(|(at, _)| {
-            let after = &html.as_bytes()[at + 2..];
-            after.len() >= name.len()
-                && after[..name.len()].eq_ignore_ascii_case(name.as_bytes())
-                && after
-                    .get(name.len())
-                    .is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>'))
+/// Watches the tokens on their way to the tree builder.
+struct Watch {
+    builder: TreeBuilder<Node, Counter>,
+    /// Separators fed since the last token came out.
+    pending: Cell<u64>,
+    tag_work: Cell<u64>,
+}
+
+impl Watch {
+    fn over(&self) -> bool {
+        let pending = self.pending.get();
+        self.tag_work.get() + pending * pending > MAX_TAG_WORK
+            || self.builder.sink.counts.borrow().over()
+    }
+}
+
+impl TokenSink for Watch {
+    type Handle = Node;
+
+    fn process_token(&self, token: Token, line: u64) -> TokenSinkResult<Node> {
+        if let Token::TagToken(_) = token {
+            let pending = self.pending.get();
+            self.tag_work.set(self.tag_work.get() + pending * pending);
+        }
+        // An error can come out in the middle of a tag.
+        if !matches!(token, Token::ParseError(_)) {
+            self.pending.set(0);
+        }
+        self.builder.process_token(token, line)
+    }
+
+    fn end(&self) {
+        self.builder.end();
+    }
+
+    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
+        self.builder
+            .adjusted_current_node_present_but_not_in_html_namespace()
+    }
+}
+
+#[derive(Default)]
+struct Counts {
+    /// Indexed by node id; the document is node 0.
+    places: Vec<Place>,
+    /// Which node each list of children belongs to, so that all move at once.
+    owners: Vec<usize>,
+    /// Attributes added to `<html>` after it was made.
+    added: HashSet<QualName>,
+    deepest: usize,
+    nodes: u64,
+    attribute_bytes: u64,
+    moved: u64,
+    /// The most attributes on one formatting element so far.
+    widest: u64,
+    compared: u64,
+    rescanned: u64,
+    /// Times a node was taken out of its place.
+    moves: usize,
+    /// A limit was passed, the tokenizer's included.
+    stopped: bool,
+}
+
+struct Place {
+    /// The list of children this node is in.
+    parent: Option<usize>,
+    /// The list of its own children.
+    inside: usize,
+    /// What [`Counts::above`] last found, and after how many moves.
+    above: usize,
+    seen: usize,
+    children: u64,
+    /// Its attributes, if it is a formatting element.
+    formatting: Option<u64>,
+    /// Text after text joins it instead of making a node.
+    text_last: bool,
+    /// Characters of the text its children end with that are still looking ahead.
+    waiting: u64,
+}
+
+impl Counts {
+    fn over(&self) -> bool {
+        self.deepest > MAX_DEPTH
+            || self.nodes > MAX_NODES
+            || self.attribute_bytes > MAX_ATTRIBUTE_BYTES
+            || self.moved > MAX_MOVED
+            || self.compared > MAX_COMPARED
+            || self.rescanned > MAX_RESCANNED
+    }
+
+    fn add(&mut self, parent: Option<usize>) -> usize {
+        let id = self.places.len();
+        self.places.push(Place {
+            parent,
+            inside: self.owners.len(),
+            above: 0,
+            seen: 0,
+            children: 0,
+            formatting: None,
+            text_last: false,
+            waiting: 0,
+        });
+        self.owners.push(id);
+        id
+    }
+
+    fn parent(&self, id: usize) -> Option<usize> {
+        self.places[id].parent.map(|list| self.owners[list])
+    }
+
+    /// Nodes above `id`, the document included, counted no further than the limit. Kept
+    /// until something moves.
+    fn above(&mut self, id: usize) -> usize {
+        if self.places[id].seen != self.moves + 1 {
+            let (mut node, mut above) = (id, 0);
+            while let Some(parent) = self.parent(node).filter(|_| above <= MAX_DEPTH + 1) {
+                node = parent;
+                above += 1;
+            }
+            self.places[id].above = above;
+            self.places[id].seen = self.moves + 1;
+        }
+        self.places[id].above
+    }
+
+    /// Puts `child` into `parent`, as the last child or before another.
+    fn insert(&mut self, parent: usize, child: &NodeOrText<Node>, last: bool) {
+        match child {
+            NodeOrText::AppendText(text) => {
+                let waiting = &mut self.places[parent].waiting;
+                self.rescanned += rescanned(text.as_bytes(), waiting, false);
+                if !(last && self.places[parent].text_last) {
+                    self.nodes += 1;
+                    self.places[parent].children += 1;
+                }
+                self.places[parent].text_last |= last;
+            }
+            NodeOrText::AppendNode(node) => {
+                self.places[node.id].parent = Some(self.places[parent].inside);
+                self.places[parent].children += 1;
+                if last {
+                    self.places[parent].text_last = false;
+                    self.places[parent].waiting = 0;
+                }
+                // Not counted: the document and the `<html>` element the fragment is parsed into.
+                let depth = self.above(parent).saturating_sub(1) + usize::from(parent != 0);
+                self.deepest = self.deepest.max(depth);
+                if let Some(attributes) = self.places[node.id].formatting {
+                    self.widest = self.widest.max(attributes);
+                    self.compared += depth as u64 * self.widest;
+                }
+            }
+        }
+    }
+}
+
+/// The elements the parser lists and opens again.
+fn is_formatting(name: &str) -> bool {
+    matches!(
+        name,
+        "a" | "b"
+            | "big"
+            | "code"
+            | "em"
+            | "font"
+            | "i"
+            | "nobr"
+            | "s"
+            | "small"
+            | "strike"
+            | "strong"
+            | "tt"
+            | "u"
+    )
+}
+
+type Node = Rc<Element>;
+
+struct Element {
+    id: usize,
+    name: QualName,
+    template: Option<Node>,
+    integration_point: bool,
+}
+
+struct Counter {
+    counts: RefCell<Counts>,
+    document: Node,
+}
+
+/// A node with no name: the document, a comment or the content of a `<template>`.
+fn unnamed(id: usize) -> Node {
+    Rc::new(Element {
+        id,
+        name: QualName::new(None, ns!(), local_name!("")),
+        template: None,
+        integration_point: false,
+    })
+}
+
+impl Counter {
+    fn new() -> Self {
+        let mut counts = Counts::default();
+        let document = unnamed(counts.add(None));
+        Self {
+            counts: RefCell::new(counts),
+            document,
+        }
+    }
+
+    fn comment(&self) -> Node {
+        let mut counts = self.counts.borrow_mut();
+        counts.nodes += 1;
+        unnamed(counts.add(None))
+    }
+}
+
+impl TreeSink for Counter {
+    type Handle = Node;
+    type Output = ();
+    type ElemName<'a> = ExpandedName<'a>;
+
+    fn finish(self) {}
+    fn parse_error(&self, _msg: Cow<'static, str>) {}
+    fn set_quirks_mode(&self, _mode: QuirksMode) {}
+    fn append_doctype_to_document(&self, _: StrTendril, _: StrTendril, _: StrTendril) {}
+
+    fn get_document(&self) -> Node {
+        self.document.clone()
+    }
+
+    fn elem_name<'a>(&'a self, target: &'a Node) -> ExpandedName<'a> {
+        target.name.expanded()
+    }
+
+    fn create_element(&self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Node {
+        let mut counts = self.counts.borrow_mut();
+        counts.nodes += 1;
+        counts.rescanned += attrs
+            .iter()
+            .map(|attr| rescanned(attr.value.as_bytes(), &mut 0, true))
+            .sum::<u64>();
+        counts.attribute_bytes += attrs
+            .iter()
+            .map(|attr| (attr.name.local.len() + attr.value.len()) as u64)
+            .sum::<u64>();
+        let id = counts.add(None);
+        if name.ns == ns!(html) && is_formatting(&name.local) {
+            counts.places[id].formatting = Some(attrs.len() as u64);
+        }
+        let template = flags.template.then(|| {
+            counts.nodes += 1;
+            let list = counts.places[id].inside;
+            unnamed(counts.add(Some(list)))
+        });
+        Rc::new(Element {
+            id,
+            name,
+            template,
+            integration_point: flags.mathml_annotation_xml_integration_point,
         })
-        .map(|(at, _)| &html[at..])
-}
-
-/// The length up to and including the `>` that ends a tag, read as attributes: a quote
-/// only quotes where a value starts, and a `=` may start a name.
-fn tag_end(attributes: &str) -> Option<usize> {
-    #[derive(Clone, Copy)]
-    enum At {
-        BeforeName,
-        Name,
-        AfterName,
-        BeforeValue,
-        Quoted(u8),
-        Unquoted,
     }
-    let mut state = At::BeforeName;
-    for (index, c) in attributes.bytes().enumerate() {
-        let space = c.is_ascii_whitespace();
-        state = match (state, c) {
-            (At::Quoted(quote), _) if c == quote => At::BeforeName,
-            (At::Quoted(quote), _) => At::Quoted(quote),
-            (_, b'>') => return Some(index + 1),
-            (At::BeforeName | At::Name | At::AfterName, b'/') => At::BeforeName,
-            (At::Name | At::AfterName, b'=') => At::BeforeValue,
-            (At::Name, _) if space => At::AfterName,
-            (At::BeforeName | At::AfterName | At::BeforeValue, _) if space => state,
-            (At::BeforeValue, b'"' | b'\'') => At::Quoted(c),
-            (At::BeforeValue, _) => At::Unquoted,
-            (At::Unquoted, _) if space => At::BeforeName,
-            (At::Unquoted, _) => At::Unquoted,
-            (At::BeforeName | At::Name | At::AfterName, _) => At::Name,
-        };
-    }
-    None
-}
 
-/// Whether a note nests or repeats beyond what is rendered.
-pub(crate) fn too_deep<'a>(events: impl Iterator<Item = impl Borrow<Event<'a>>>) -> bool {
-    let mut nesting = Nesting::default();
-    let mut block = String::new();
-    events
-        .into_iter()
-        .any(|event| nesting.markdown(event.borrow(), &mut block))
+    fn create_comment(&self, _text: StrTendril) -> Node {
+        self.comment()
+    }
+
+    fn create_pi(&self, _target: StrTendril, _data: StrTendril) -> Node {
+        self.comment()
+    }
+
+    fn append(&self, parent: &Node, child: NodeOrText<Node>) {
+        self.counts.borrow_mut().insert(parent.id, &child, true);
+    }
+
+    fn append_before_sibling(&self, sibling: &Node, child: NodeOrText<Node>) {
+        let mut counts = self.counts.borrow_mut();
+        if let Some(parent) = counts.parent(sibling.id) {
+            counts.moved += counts.places[parent].children;
+            counts.insert(parent, &child, false);
+        }
+    }
+
+    fn append_based_on_parent_node(&self, element: &Node, prev: &Node, child: NodeOrText<Node>) {
+        let parented = self.counts.borrow().places[element.id].parent.is_some();
+        if parented {
+            self.append_before_sibling(element, child);
+        } else {
+            self.append(prev, child);
+        }
+    }
+
+    fn remove_from_parent(&self, target: &Node) {
+        let mut counts = self.counts.borrow_mut();
+        if let Some(parent) = counts.parent(target.id) {
+            counts.moved += counts.places[parent].children;
+            counts.places[parent].children -= 1;
+            counts.places[parent].text_last = false;
+            counts.places[target.id].parent = None;
+            counts.moves += 1;
+        }
+    }
+
+    /// Only ever into an element just made, which has no children of its own.
+    fn reparent_children(&self, node: &Node, new_parent: &Node) {
+        let counts = &mut *self.counts.borrow_mut();
+        let moving = counts.places[node.id].inside;
+        let empty = counts.places[new_parent.id].inside;
+        counts.owners[moving] = new_parent.id;
+        counts.owners[empty] = node.id;
+        counts.places[node.id].inside = empty;
+        counts.places[new_parent.id].inside = moving;
+        counts.moves += 1;
+        let children = std::mem::take(&mut counts.places[node.id].children);
+        counts.moved += children;
+        counts.places[new_parent.id].children = children;
+    }
+
+    fn add_attrs_if_missing(&self, _target: &Node, attrs: Vec<Attribute>) {
+        let mut counts = self.counts.borrow_mut();
+        // `RcDom` gathers the names already there each time.
+        counts.moved += (counts.added.len() + attrs.len()) as u64;
+        counts.added.extend(attrs.into_iter().map(|attr| attr.name));
+    }
+
+    fn get_template_contents(&self, target: &Node) -> Node {
+        target.template.clone().unwrap_or_else(|| target.clone())
+    }
+
+    fn same_node(&self, x: &Node, y: &Node) -> bool {
+        x.id == y.id
+    }
+
+    fn is_mathml_annotation_xml_integration_point(&self, target: &Node) -> bool {
+        target.integration_point
+    }
 }

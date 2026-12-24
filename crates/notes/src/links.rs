@@ -79,12 +79,12 @@ fn parse_line(
     line_utf16_offset: usize,
     links: &mut Vec<ParsedWikilink>,
 ) {
-    let bytes = line.as_bytes();
+    let (bytes, end) = (line.as_bytes(), line.rfind("]]").unwrap_or(0)); // the last `]]`
     let mut cursor = 0;
     let mut cursor_utf16 = 0;
     let mut inline_code_ticks: Option<usize> = None;
 
-    while cursor < bytes.len() && links.len() < MAX_WIKILINKS_PER_DOC {
+    while cursor < end && links.len() < MAX_WIKILINKS_PER_DOC {
         if bytes[cursor] == b'`' {
             let run = ascii_run(bytes, cursor, b'`');
             match inline_code_ticks {
@@ -141,9 +141,6 @@ fn parse_line(
                 cursor = to;
                 cursor_utf16 += link_utf16;
                 continue;
-            } else {
-                // No later `[[` of this line can close either.
-                break;
             }
         }
 
