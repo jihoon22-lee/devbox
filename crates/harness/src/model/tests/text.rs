@@ -1,4 +1,4 @@
-use crate::model::text::{Cleaner, clean, short_id, visible};
+use crate::model::text::{Cleaner, clean, patch, short_id, visible};
 
 #[test]
 fn terminal_sequences_are_cleaned_away() {
@@ -169,4 +169,24 @@ fn a_saved_cleaner_leaves_out_what_is_default() {
     cleaner.push("a\r\u{1b}]xy");
     let all = serde_json::json!({"state": "str", "returned": true, "given": true, "taken": 2});
     assert_eq!(saved(&cleaner), all);
+}
+
+#[test]
+fn a_diff_keeps_every_character_that_was_written() {
+    let table = [
+        ("a\r\nb\r\n", "a\nb\n"),
+        ("+rm x\rsafe\n", "+rm x\\u{d}safe\n"),
+        (
+            "+a\u{1b}]0;never ends\n+b\n",
+            "+a\\u{1b}]0;never ends\n+b\n",
+        ),
+        ("done\r", "done\\u{d}"),
+        // A change of nothing but the line ending must not look like none.
+        ("-a\r\n+a\n", "-a\\u{d}\n+a\n"),
+        // The diff's own lines say nothing of how the file's lines end.
+        ("@@ -1 +1 @@\n-a\r\n+b\r\n", "@@ -1 +1 @@\n-a\n+b\n"),
+    ];
+    for (input, expected) in table {
+        assert_eq!(patch(input), expected, "{input:?}");
+    }
 }

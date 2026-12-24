@@ -155,6 +155,23 @@ pub fn visible(text: &str) -> String {
     out
 }
 
+/// For the diff of a file: like [`visible`], except that a carriage return at the end of a line
+/// is only its line ending. Where lines end both ways, every one is written out, so that a change
+/// of nothing but the ending does not look like none.
+pub fn patch(text: &str) -> String {
+    // The diff's own lines end in a plain LF whatever the file's lines do.
+    let own = ["@@", "--- ", "+++ ", "\\ No newline"];
+    let mut lines = text
+        .split_inclusive('\n')
+        .filter(|line| line.ends_with('\n') && !own.iter().any(|start| line.starts_with(start)));
+    let bare = lines.any(|line| !line.ends_with("\r\n"));
+    if bare {
+        visible(text)
+    } else {
+        visible(&text.replace("\r\n", "\n"))
+    }
+}
+
 /// Control and direction characters, and those drawn as nothing or as a blank.
 fn unseen(c: char) -> bool {
     match c {

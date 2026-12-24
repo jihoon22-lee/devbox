@@ -4,7 +4,7 @@ use super::requests::shown_changes;
 use super::wire::{self, ToolCall};
 use super::{OpenItem, Session};
 use crate::adapter::{Event, ItemUpdate, Step};
-use crate::model::text::{Cleaner, clean, short_id, visible};
+use crate::model::text::{Cleaner, clean, patch, short_id, visible};
 use crate::model::{
     ChatField, ChatFile, ChatFileChange, ChatItemBody, ChatOutput, FieldKind, FieldOption,
     ItemStatus,
@@ -81,21 +81,23 @@ pub(super) fn whole(content: &str, sign: char) -> String {
 }
 
 fn file(change: wire::Change) -> ChatFile {
+    // First, since `whole` takes the line endings apart.
+    let written = patch(&change.diff);
     let (kind, diff) = match change.kind.kind.as_str() {
-        "add" => (ChatFileChange::Add, whole(&change.diff, '+')),
-        "delete" => (ChatFileChange::Delete, whole(&change.diff, '-')),
+        "add" => (ChatFileChange::Add, whole(&written, '+')),
+        "delete" => (ChatFileChange::Delete, whole(&written, '-')),
         _ => {
             let kind = match change.kind.move_path {
                 Some(to) => ChatFileChange::Move { to: visible(&to) },
                 None => ChatFileChange::Edit,
             };
-            (kind, change.diff)
+            (kind, written)
         }
     };
     ChatFile {
         path: visible(&change.path),
         change: kind,
-        diff: clean(&diff),
+        diff,
         left_out: 0,
     }
 }

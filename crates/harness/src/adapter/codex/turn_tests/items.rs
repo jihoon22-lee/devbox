@@ -374,6 +374,20 @@ fn what_a_tool_did_is_not_shown_as_something_else() {
     let to = "a\\u{202e}hs.txt".into();
     assert_eq!(files[0].change, ChatFileChange::Move { to });
 
+    // What was written into a file is all there, also what a terminal would have hidden.
+    let files = body(
+        json!({"type": "fileChange", "status": "completed", "changes": [
+            {"path": "/a", "diff": "rm x\rsafe\n\u{1b}]0;\nlast", "kind": {"type": "add"}},
+        ]}),
+    );
+    let ChatItemBody::Files { files, .. } = files else {
+        panic!("files");
+    };
+    assert_eq!(
+        files[0].diff,
+        "@@ -0,0 +1,3 @@\n+rm x\\u{d}safe\n+\\u{1b}]0;\n+last\n"
+    );
+
     let tool = body(
         json!({"type": "mcpToolCall", "server": "s\rt", "tool": "a\u{202e}b",
         "status": "completed", "arguments": {"q": "\u{202e}"}}),
