@@ -149,17 +149,12 @@ fn one_line(label: &str) -> String {
     words.join(" ")
 }
 
-/// Masked as the one line it becomes. A stored value with line breaks of its own is only there
-/// before the lines are joined.
+/// Masked twice: as it came, where a stored value with line breaks of its own is found, then as
+/// the one line it becomes, where one with blanks is.
 fn masked_label(label: &str, mask: &mut impl FnMut(&str) -> (String, u32)) -> (String, u32) {
-    let (line, count) = mask(&one_line(label));
-    if count > 0 {
-        return (line, count);
-    }
-    match mask(label) {
-        (_, 0) => (line, 0),
-        found => found,
-    }
+    let (label, first) = mask(label);
+    let (line, second) = mask(&one_line(&label));
+    (line, first + second)
 }
 
 /// One line, cut before the escaping so that no escape is cut in half.
@@ -382,7 +377,9 @@ mod tests {
         let body = |text: &str| {
             let out = shown(text, &[task("일")]);
             assert!(leaves_the_note_open(&out), "{out}");
-            out.split_once("\n\n").expect("source line").1.to_owned()
+            let body = out.split_once("\n\n").expect("source line").1.to_owned();
+            assert_eq!(html_as_text(body.clone()), body);
+            body
         };
         // Code and autolinks are not HTML.
         let kept = "`<a>` <https://example.com>\n\n```\n<b>\n```";
@@ -406,7 +403,15 @@ mod tests {
         let mask = |text: &str| {
             let mut out = text.to_owned();
             let mut count = 0;
-            for value in ["pa ss[word]", "-ab\ncd-"] {
+            // As the stored ones are searched for: a value around another one first.
+            let values = [
+                "longer-line-value\nxy",
+                "longer-line-value",
+                "pa ss[word]",
+                "ghp_token",
+                "-ab\ncd-",
+            ];
+            for value in values {
                 count += out.matches(value).count() as u32;
                 out = out.replace(value, "[REDACTED]");
             }
@@ -416,6 +421,19 @@ mod tests {
             let (out, masked) = compose("t", &[log(label)], AT, mask).expect("composed");
             assert_eq!(masked, 1, "{out}");
             assert!(out.starts_with("출처: x \\[REDACTED\\] y · "), "{out}");
+        }
+        // A find on the one line must not stop the search for what only the lines hold.
+        for (label, shown, count) in [
+            ("x longer-line-value\nxy y", "x \\[REDACTED\\] y", 1),
+            (
+                "x ghp_token -ab\ncd- y",
+                "x \\[REDACTED\\] \\[REDACTED\\] y",
+                2,
+            ),
+        ] {
+            let (out, masked) = compose("t", &[log(label)], AT, mask).expect("composed");
+            assert_eq!(masked, count, "{out}");
+            assert!(out.starts_with(&format!("출처: {shown} · ")), "{out}");
         }
     }
 
