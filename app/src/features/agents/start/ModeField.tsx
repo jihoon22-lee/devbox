@@ -12,21 +12,24 @@ import type { StartDraft } from "./startDraft";
 import { ToolFacts } from "./ToolFacts";
 
 /** How the chosen tool is run: what it answered about conversations, and the way that follows from it. */
-export function useStartMode(profile: string | undefined, picked: AgentMode | undefined) {
+export function useStartMode(profile: string | undefined, draft: StartDraft) {
+  // A request on its way to the daemon stays as it was, whatever the tool answers now.
+  const sent = draft.profile === profile ? draft.sent : undefined;
+  const picked = draft.mode;
   const client = useRpc();
   const qc = useQueryClient();
   const params = { profile: profile ?? "" };
   const query = useRpcQuery("agents.capabilities", params, { enabled: !!profile, staleTime: 0 });
   const failed = query.isError;
   const support = failed ? undefined : query.data;
-  const mode = picked ?? firstMode(support, failed);
+  const mode = sent ?? picked ?? firstMode(support, failed);
   return {
     support,
     error: query.error,
     mode,
-    blocked: !!mode && blocksStart(mode, support),
+    blocked: !sent && !!mode && blocksStart(mode, support),
     /** A start without a choice of the user's waits for the answer. */
-    asking: !mode || (!picked && query.isFetching),
+    asking: !mode || (!sent && (!picked || !!draft.modeFilled) && query.isFetching),
     checking: query.isFetching,
     failed,
     /** Asks the tool again; the answer takes the place of the remembered one. */

@@ -1,6 +1,7 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ChatSupport } from "../../../rpc/gen/rpc";
+import { messageText } from "../../../rpc/messages";
 import { chatReady } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
 import { emptyForm, openStart, pickTool, radio, startButton } from "./start-chat";
@@ -102,6 +103,7 @@ test("a question that fails chooses the terminal, says why and can be asked agai
   await act(async () => wire.fail("agents.capabilities"));
   await waitFor(() => expect(radio("터미널")).toBeChecked());
   expect(radio("대화")).toBeEnabled();
+  expect(screen.getByText(messageText("internal"))).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "다시 확인" })).toBeInTheDocument();
   expect(screen.queryByText("도구를 확인하는 중…")).not.toBeInTheDocument();
 });

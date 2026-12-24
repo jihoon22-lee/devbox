@@ -1,6 +1,8 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { emptyForm, openStart, radio, startButton } from "./start/start-chat";
+import type { ChatSupport } from "../../rpc/gen/rpc";
+import { projects } from "../projects/test-wire";
+import { emptyForm, openStart, pickProject, radio, startButton } from "./start/start-chat";
 import { useStartDraft } from "./start/startDraft";
 import { chatReady, chatTask, task } from "./test-fixtures";
 import { repeatDraft, useAgentsUi } from "./ui";
@@ -116,4 +118,129 @@ test.each([
   await screen.findByText(rights ? "Devbox에서 지시하고 답을 봅니다." : "도구의 터미널 화면에서 직접 씁니다.");
   expect(radio(way)).toBeChecked();
   expect(useStartDraft.getState().draft).toBeUndefined();
+});
+
+type Opened = Awaited<ReturnType<typeof openStart>>;
+/** Presses [시작] and loses the connection before the daemon answers. */
+async function startAndLose({ wire }: Opened) {
+  await userEvent.type(instruction(), "고쳐 줘");
+  await userEvent.click(startButton());
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  await act(async () => wire.close());
+  await screen.findByText(/시작했는지 확인하지 못했습니다/);
+}
+/** The daemon is back, and the tool is answered about anew. */
+async function reconnect({ wire }: Opened, support: ChatSupport) {
+  const asked = wire.requests("agents.capabilities").length;
+  wire.capabilities = support;
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.requests("agents.capabilities").length).toBeGreaterThan(asked));
+  await waitFor(() => expect(startButton()).toBeEnabled());
+}
+/** The same page opened again: only what was stored is left. */
+async function reload({ view }: Opened, support: ChatSupport) {
+  view.unmount();
+  useAgentsUi.getState().setCreating(false);
+  const saved = localStorage.getItem("devbox.startDraft")!;
+  useStartDraft.setState({ draft: undefined });
+  localStorage.setItem("devbox.startDraft", saved);
+  await act(async () => useStartDraft.persist.rehydrate());
+  const opened = await openStart(support);
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  return opened;
+}
+
+const changed: [string, ChatSupport | null, ChatSupport][] = [
+  ["a failed question, then a tool that is ready", null, chatReady()],
+  ["a tool that was ready, then signed out", chatReady(), { state: "signIn" }],
+];
+describe.each(changed)("a_retry_after_a_lost_answer_is_the_same_request: %s", (_, before, after) => {
+  async function lost() {
+    const opened = await openStart(before);
+    if (!before) await act(async () => opened.wire.fail("agents.capabilities"));
+    await waitFor(() => expect(radio(before ? "대화" : "터미널")).toBeChecked());
+    await startAndLose(opened);
+    return opened;
+  }
+
+  test("after the connection is back", async () => {
+    const opened = await lost();
+    const first = opened.wire.starts()[0];
+    await reconnect(opened, after);
+    await userEvent.click(startButton());
+    await waitFor(() => expect(opened.wire.starts()).toHaveLength(2));
+    expect(opened.wire.starts()[1]).toEqual(first);
+  });
+
+  test("after a reload", async () => {
+    const opened = await lost();
+    const first = opened.wire.starts()[0];
+    const again = await reload(opened, after);
+    await userEvent.click(startButton());
+    await waitFor(() => expect(again.wire.starts()).toHaveLength(1));
+    expect(again.wire.starts()[0]).toEqual(first);
+  });
+});
+
+test("a change of the form lets go of the way that was sent", async () => {
+  const opened = await openStart(chatReady());
+  await waitFor(() => expect(radio("대화")).toBeChecked());
+  await startAndLose(opened);
+  await reconnect(opened, { state: "unsupported" });
+  expect(radio("대화")).toBeChecked();
+  await userEvent.type(instruction(), " 더");
+  await waitFor(() => expect(radio("터미널")).toBeChecked());
+});
+
+test("an answered refusal lets go of the way that was sent", async () => {
+  const { wire } = await openStart(chatReady());
+  await waitFor(() => expect(radio("대화")).toBeChecked());
+  await userEvent.type(instruction(), "고쳐 줘");
+  await userEvent.click(startButton());
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(useStartDraft.getState().draft?.sent).toBe("chat");
+  await act(async () => wire.fail("agents.start"));
+  expect(useStartDraft.getState().draft?.sent).toBeUndefined();
+  expect(useStartDraft.getState().draft?.mode).toBeUndefined();
+});
+
+const terminalOnly: ChatSupport = { state: "unsupported" };
+
+test("a filled way is dropped when the project brings another tool", async () => {
+  localStorage.setItem("devbox.newTask.lastProfile.a", "claude");
+  localStorage.setItem("devbox.newTask.lastProfile.b", "codex");
+  const { wire } = await openStart(null, repeatDraft({ ...chatTask("c", "closed"), projectId: "a" }));
+  await act(async () => wire.reply("agents.capabilities", chatReady()));
+  await pickProject("family");
+  await waitFor(() => expect(wire.requests("agents.capabilities")).toHaveLength(2));
+  await act(async () => wire.reply("agents.capabilities", terminalOnly));
+  await waitFor(() => expect(radio("터미널")).toBeChecked());
+  expect(startButton()).toBeEnabled();
+});
+
+test("a way that was only filled waits for the tool's answer", async () => {
+  const { wire } = await openStart(null, repeatDraft({ ...chatTask("c", "closed"), prompt: "p" }));
+  await userEvent.click(startButton());
+  expect(wire.requests("agents.start")).toHaveLength(0);
+  await act(async () => wire.reply("agents.capabilities", terminalOnly));
+  await screen.findByText(/아직 터미널로만 시작할 수 있습니다/);
+  expect(radio("대화")).toBeChecked();
+  expect(startButton()).toBeDisabled();
+  expect(wire.requests("agents.start")).toHaveLength(0);
+});
+
+test("a retry keeps the link of a project that was removed since", async () => {
+  const { wire } = await openStart(chatReady(), { prompt: "", kind: "managed", projectId: "b" });
+  await waitFor(() => expect(radio("대화")).toBeChecked());
+  await startAndLose({ wire } as Opened);
+  await reconnect({ wire } as Opened, chatReady());
+  const sub = wire.sent.filter((m) => m.topic === "projects.changed").at(-1)!;
+  const lists = wire.requests("projects.list").length;
+  await act(async () => wire.deliver({ type: "event", subId: sub.id, rev: "3", payload: { rev: "3" } }));
+  await waitFor(() => expect(wire.requests("projects.list").length).toBeGreaterThan(lists));
+  await act(async () => wire.reply("projects.list", { rev: "3", items: [projects[0]] }));
+  await userEvent.click(startButton());
+  await waitFor(() => expect(wire.starts()).toHaveLength(2));
+  expect(wire.starts()[1]).toEqual(wire.starts()[0]);
+  expect(wire.starts()[1]).toMatchObject({ target: { kind: "managed", projectId: "b" } });
 });

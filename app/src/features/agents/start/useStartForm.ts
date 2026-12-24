@@ -28,6 +28,7 @@ function firstDraft({ stored, filled, source }: Opening) {
     branch: null,
     ...(filled?.kind ? { path: "", projectId: null } : {}),
     ...filled,
+    ...(filled?.mode ? { modeFilled: true } : {}),
     prompt: filled?.prompt ?? "",
   };
   return { draft, ask };
@@ -51,13 +52,20 @@ export function useStartForm(opening: Opening, replacing: boolean) {
     stored.current = store;
     if (store) useStartDraft.getState().save(next);
   };
+  /** What the start itself notes about the draft: no change of the user's. */
+  const record = (patch: Partial<StartDraft>) => set({ ...latest.current, ...patch }, true);
+  /** A change of the form: what was sent is no longer what it holds, and a used number is left. */
   const update = (patch: Partial<StartDraft>) => {
     if (patch.kind !== undefined || patch.path !== undefined) {
       lookup.current++;
       setAsking(0);
       setProblem("");
     }
-    set({ ...latest.current, ...patch }, true);
+    record({
+      sent: undefined,
+      ...(latest.current.reused ? { requestId: crypto.randomUUID(), reused: false } : {}),
+      ...patch,
+    });
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: [바꾸기] is the user's own change, stored once.
   useEffect(() => {
@@ -92,5 +100,5 @@ export function useStartForm(opening: Opening, replacing: boolean) {
     setProblem(next.ask ? ASKING : "");
     setAsking((count) => (next.ask ? count + 1 : 0));
   };
-  return { draft, problem, update, reset };
+  return { draft, problem, update, record, reset };
 }

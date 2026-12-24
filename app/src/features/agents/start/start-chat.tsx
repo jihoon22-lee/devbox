@@ -48,3 +48,9 @@ export async function pickTool(label: string) {
   await userEvent.keyboard("{Enter}");
   await userEvent.click(await screen.findByRole("option", { name: label }));
 }
+
+export async function pickProject(name: string) {
+  act(() => screen.getByRole("combobox", { name: "프로젝트" }).focus());
+  await userEvent.keyboard("{Enter}");
+  await userEvent.click(await screen.findByRole("option", { name }));
+}

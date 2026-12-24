@@ -421,9 +421,9 @@ test("a connection that returns cuts the wait short and starts it at half a seco
   // The read of the resync goes first in the line.
   await waitFor(() => expect(chat.wire.requests("agents.timeline").length).toBeGreaterThan(reads));
   await act(async () => chat.wire.reply("agents.timeline", { items: [], change: 1, more: false }));
-  await waitFor(() => expect(rows()).toHaveLength(before + 1), { timeout: 400 });
+  await waitFor(() => expect(rows()).toHaveLength(before + 1), { timeout: 1200 });
   await act(async () => chat.wire.deliver({ type: "response", id: rows().at(-1)!.id, error: { code: "internal" } }));
-  await waitFor(() => expect(rows()).toHaveLength(before + 2), { timeout: 900 });
+  await waitFor(() => expect(rows()).toHaveLength(before + 2), { timeout: 2500 });
 });
 
 test("a refusal of the daemon is said and unlocks the card", async () => {

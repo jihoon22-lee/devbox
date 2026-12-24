@@ -320,7 +320,7 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   }),
   "agents.request_reused": (d) => ({
     title: `이 요청으로 이미 시작한 작업이 있습니다: ${field(d, "title")}`,
-    action: "지금 내용으로 따로 시작하려면 [시작]을 다시 누르세요.",
+    action: "그 작업은 목록에서 여세요. 지금 내용으로 따로 시작하려면 내용을 고친 뒤 [시작]을 누르세요.",
   }),
   "agents.folder_invalid": (d) => ({
     title: `폴더를 열 수 없습니다: ${field(d, "path")}`,

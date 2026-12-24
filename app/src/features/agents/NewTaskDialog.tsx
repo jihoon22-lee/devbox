@@ -11,13 +11,14 @@ import { agentTaskKeys } from "./AgentData";
 import s from "./Agents.module.css";
 import { useBranchName } from "./BranchName";
 import { useAskFirst } from "./chat/useAskFirst";
-import { rememberedProfile, rememberProfile } from "./lastProfile";
+import { rememberProfile } from "./lastProfile";
 import { DraftChoice } from "./start/DraftChoice";
 import { LocationField } from "./start/LocationField";
 import { ModeField, useHeldStart, useStartMode } from "./start/ModeField";
 import { MoreFields, titleProblem } from "./start/MoreFields";
 import { useStartDraft } from "./start/startDraft";
 import { inProject, startTarget } from "./start/startPlace";
+import { sendAs, toolOf } from "./start/startSend";
 import { type Opening, useStartForm } from "./start/useStartForm";
 import { TemplateButtons } from "./TemplateButtons";
 
@@ -49,22 +50,18 @@ function NewTaskForm({
   const session = useRpcSession();
   const projects = useProjectData();
   const profiles = useRpcQuery("agents.profiles", {});
-  const { draft, problem, update, reset } = useStartForm(opening, replacing);
+  const { draft, problem, update, record, reset } = useStartForm(opening, replacing);
   const { kind, prompt, title } = draft;
   const rules = inProject(kind);
   const project = projects.data?.items.find((p) => p.id === draft.projectId);
   const options = profiles.data?.items ?? [];
-  // A remembered tool that was removed since is ignored.
-  const profile =
-    options.find((p) => p.id === draft.profile) ??
-    options.find((p) => p.id === rememberedProfile(rules ? project?.id : undefined)) ??
-    options[0];
+  const profile = toolOf(options, draft, projects.data?.items ?? []);
   const prompts = useRpcQuery("projects.prompts", { id: project?.id ?? "" }, { enabled: rules && !!project });
   const create = useRpcMutation("agents.start");
   const target = `${kind}:${draft.projectId}`;
   const trust = useProjectTrust(target);
   const ask = useAskFirst();
-  const way = useStartMode(profile?.id, draft.mode);
+  const way = useStartMode(profile?.id, draft);
   const mounted = useRef(true);
   const current = useRef(target);
   current.current = target;
@@ -97,14 +94,14 @@ function NewTaskForm({
     const { mode } = way;
     if (way.asking || !mode) return waiting.hold();
     inFlight.current = true;
-    // What is sent is what is stored, so the same draft sends the same request again (a way not chosen
-    // by hand follows the tool's answer). A link to a project the list no longer has is dropped.
+    // What is sent is what is stored, so the same draft sends the same request again. A link to a
+    // project the list no longer has is dropped, but not from a request that may have arrived.
     const sent = {
       ...draft,
       profile: profile.id,
-      projectId: !rules && projects.data && !projects.isError && !project ? null : draft.projectId,
+      projectId: !rules && !draft.sent && projects.data && !projects.isError && !project ? null : draft.projectId,
     };
-    update({ profile: sent.profile, projectId: sent.projectId });
+    record({ profile: sent.profile, projectId: sent.projectId });
     try {
       if (rules) {
         const id = sent.projectId!;
@@ -122,7 +119,7 @@ function NewTaskForm({
       };
       const result = await ask.run(
         "시작",
-        (answers) => create.mutateAsync({ ...request, ...answers }),
+        (answers) => sendAs(record, mode, () => create.mutateAsync({ ...request, ...answers })),
         sent.kind === "worktree" ? {} : undefined,
       );
       if (!result) return;
@@ -135,9 +132,9 @@ function NewTaskForm({
       onCreated(result.id);
       onOpenChange(false);
     } catch (error) {
-      // The number already made a task with other content: the next [시작] is a request of its own.
-      if (error instanceof RpcError && error.code === "agents.request_reused")
-        update({ requestId: crypto.randomUUID() });
+      // The number already made a task with other content. It is kept, so a press without a change
+      // cannot start a second one.
+      if (error instanceof RpcError && error.code === "agents.request_reused") record({ reused: true });
     } finally {
       inFlight.current = false;
     }
@@ -147,7 +144,9 @@ function NewTaskForm({
   const change: typeof update = (patch) => {
     // A refusal of the folder does not describe another one.
     if (patch.kind !== undefined || patch.path !== undefined) create.reset();
-    update(patch);
+    // A way chosen or filled for one tool says nothing about the tool another place brings.
+    const next = toolOf(options, { ...draft, ...patch }, projects.data?.items ?? []);
+    update(next === profile ? patch : { ...patch, mode: undefined });
   };
   const queryError = profiles.error ?? (rules ? (projects.error ?? prompts.error) : null);
   const error = create.error ?? queryError;
@@ -240,7 +239,7 @@ function NewTaskForm({
               tool={profile.label}
               disabled={create.isPending}
               // With the tool: a change of project must not carry the choice to another one.
-              onPick={(mode) => update({ mode, profile: profile.id })}
+              onPick={(mode) => update({ mode, modeFilled: false, profile: profile.id })}
             />
           )}
           {needsFolder && <p role="status">Antigravity는 아직 작업 폴더에서만 시작할 수 있습니다.</p>}
