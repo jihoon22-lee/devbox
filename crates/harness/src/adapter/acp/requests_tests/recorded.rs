@@ -228,7 +228,12 @@ fn rows() -> Vec<Trace> {
                     ],
                 ),
                 (72, &[]),
-                (73, &[]),
+                (
+                    73,
+                    &[
+                        "Tool Failed todowrite - \"No tool named \\\"todowrite\\\" is currently available. Please use a tool from the available tool list.\"",
+                    ],
+                ),
                 (
                     80,
                     &[
