@@ -270,11 +270,13 @@ fn each_run_opens_as_recorded() {
     });
     opened_record(&noted, 5);
 
+    // Pi answers with a new id where the file is gone, so the emptiness has to be seen first.
     let gone = run("sess_create", 77, |open| {
-        let id = open.fresh.clone();
         stored(open, "/fixture/1/nope.jsonl", "/fixture/1/a/b/work", true);
-        let record = open.conversation.as_mut().expect("stored");
-        record.id = record.id.replace(STORED, &id);
+        open.tokens = Some(TokenCount {
+            output: 1,
+            ..TokenCount::default()
+        });
     });
     assert_eq!(gone.at(79), [Event::OpenFailed(OpenFailure::Gone)]);
 

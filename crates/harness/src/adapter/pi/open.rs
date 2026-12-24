@@ -6,7 +6,9 @@ use crate::adapter::rpc::pipe::{After, Why};
 use crate::adapter::rpc::settings::{ToolState, flags, wanted};
 use crate::adapter::rpc::wire::{Line, odd};
 use crate::adapter::rpc::{Record, message};
-use crate::adapter::{Conversation, Event, FolderSettings, Open, OpenFailure, Step, TurnBy};
+use crate::adapter::{
+    Conversation, Event, FolderSettings, Open, OpenFailure, Step, TokenCount, TurnBy,
+};
 use crate::model::ReportedPermission;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -195,7 +197,7 @@ impl Session {
         if self.0.phase != Phase::Opening {
             return;
         }
-        let (conversation, state) = match self.check(state) {
+        let (conversation, replaced, state) = match self.check(state) {
             Ok(checked) => checked,
             Err(failure) => return self.fail(step, failure),
         };
@@ -204,7 +206,7 @@ impl Session {
         step.events.push(Event::Opened {
             conversation,
             version: None,
-            replaced: false,
+            replaced,
         });
         let mut reported = self.0.settings.begin(&state);
         reported.permission = Some(ReportedPermission {
@@ -228,7 +230,11 @@ impl Session {
         }
     }
 
-    fn check(&self, state: Result<ToolState, String>) -> Result<(String, ToolState), OpenFailure> {
+    /// Gives what `Opened` says of the conversation: its text and whether it is a new one.
+    fn check(
+        &self,
+        state: Result<ToolState, String>,
+    ) -> Result<(String, bool, ToolState), OpenFailure> {
         let tool = |text: &str| OpenFailure::Tool {
             message: message(text),
         };
@@ -240,14 +246,20 @@ impl Session {
         let stored: Option<&Conversation> = open.conversation.as_ref();
         let used = stored.is_some_and(|conversation| conversation.used);
         // Pi makes an empty conversation where the file is gone, and says nothing.
-        if used && state.message_count == 0 {
+        let empty = used && state.message_count == 0;
+        // It writes the file with the first message, so one of commands alone has none. Without a
+        // token no answer of a model can be lost.
+        let counted = open
+            .tokens
+            .is_some_and(|tokens| tokens != TokenCount::default());
+        if empty && counted {
             return Err(OpenFailure::Gone);
         }
         let asked = match Record::of(open)? {
             Some(record) => record.id,
             None => open.fresh.clone(),
         };
-        if state.session_id != asked {
+        if !empty && state.session_id != asked {
             return Err(OpenFailure::OtherConversation);
         }
         let Some(model) = state.model() else {
@@ -259,8 +271,8 @@ impl Session {
             return Err(OpenFailure::OtherSettings);
         }
         // Kept letter for letter: another text reads as a conversation that was never used.
-        if let Some(conversation) = stored.filter(|conversation| conversation.used) {
-            return Ok((conversation.id.clone(), state));
+        if let Some(conversation) = stored.filter(|conversation| conversation.used && !empty) {
+            return Ok((conversation.id.clone(), false, state));
         }
         let record = Record {
             id: state.session_id.clone(),
@@ -270,7 +282,7 @@ impl Session {
         serde_json::to_string(&record)
             .ok()
             .filter(|text| text.len() <= MAX_RECORD)
-            .map(|text| (text, state))
+            .map(|text| (text, empty, state))
             .ok_or_else(|| tool(TOO_LONG))
     }
 }

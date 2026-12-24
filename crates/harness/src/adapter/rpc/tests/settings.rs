@@ -359,8 +359,8 @@ fn what_was_chosen_goes_before_what_was_said() {
     assert_eq!(flags(&open), ["--model", "p/m", "--thinking", "low"]);
 }
 
-/// One change in the order the tools say it: the notice, then the response. `between` runs after
-/// the change is settled, while the question asked after the response is still unanswered.
+/// Two changes in the order the tools say each: the notice, then the response. The question asked
+/// after the first response is answered only once the second change waits.
 fn changes_in_a_row(first: (SettingKey, &str), second: (SettingKey, &str)) {
     let mut drive = Drive::new();
     let (mut model, mut effort) = (MODEL.to_owned(), "medium".to_owned());

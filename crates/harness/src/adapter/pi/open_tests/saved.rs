@@ -1,11 +1,12 @@
 //! The recorded runs as a whole, and what is kept between two steps.
 
-use super::{Drive, FRESH, open, state};
+use super::{Drive, FRESH, STORED, failed, open, state, stored};
 use crate::adapter::pi::Pi;
 use crate::adapter::pi::turn_tests::{begun, chat, fed};
+use crate::adapter::rpc::Record;
 use crate::adapter::rpc::replay::{Play, replay, runs};
 use crate::adapter::*;
-use crate::model::SettingKey;
+use crate::model::{ReportedSettings, SettingKey};
 use serde_json::{Value, json};
 
 #[test]
@@ -111,4 +112,67 @@ fn another_version_is_not_loaded() {
         ..saved
     };
     assert!(Pi.load(&other).is_none());
+}
+
+/// Pi writes its file with the first message, so a conversation of commands alone has none.
+#[test]
+fn an_empty_conversation_that_never_had_a_token_goes_on_anew() {
+    for tokens in [None, Some(TokenCount::default())] {
+        let mut given = open();
+        stored(&mut given, "/w/s.jsonl", "/w", true);
+        given.tokens = tokens;
+        let step = Drive::new(given).told(state(FRESH, "/w/new.jsonl", 0));
+        let record = Record {
+            id: FRESH.into(),
+            file: "/w/new.jsonl".into(),
+            folder: "/w".into(),
+        };
+        let expected = Event::Opened {
+            conversation: serde_json::to_string(&record).expect("a record"),
+            version: None,
+            replaced: true,
+        };
+        assert_eq!(step.events.first(), Some(&expected));
+    }
+    let mut given = open();
+    stored(&mut given, "/w/s.jsonl", "/w", true);
+    given.tokens = Some(TokenCount {
+        input: 1,
+        ..TokenCount::default()
+    });
+    let step = Drive::new(given).told(state(STORED, "/w/s.jsonl", 0));
+    assert_eq!(*failed(&step), OpenFailure::Gone);
+}
+
+#[test]
+fn a_change_that_was_not_written_is_refused_once() {
+    let mut drive = Drive::new(open());
+    drive.told(state(FRESH, "/w/s.jsonl", 0));
+    let set = drive.step(Input::Do(Command::Set {
+        key: SettingKey::Model,
+        value: Some("mock/mock-b".into()),
+    }));
+    let step = drive.step(Input::NotWritten(set.writes[0].id));
+    assert!(matches!(
+        step.events.as_slice(),
+        [Event::SettingRefused {
+            key: SettingKey::Model,
+            ..
+        }]
+    ));
+
+    // Nothing waits any more: what Pi holds is reported as it is.
+    let asked = drive.line(Stream::Out, json!({"type": "thinking_level_changed"}));
+    let line: Value = serde_json::from_slice(&asked.writes[0].bytes).expect("JSON");
+    let mut data = state(FRESH, "/w/s.jsonl", 0);
+    data["model"]["id"] = "mock-c".into();
+    let answer = json!({"type": "response", "id": line["id"], "command": "get_state",
+        "success": true, "data": data});
+    let step = drive.line(Stream::Out, answer);
+    let now = ReportedSettings {
+        model: Some("mock/mock-c".into()),
+        effort: Some("medium".into()),
+        permission: None,
+    };
+    assert_eq!(step.events, [Event::Reported(now)]);
 }

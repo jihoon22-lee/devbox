@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// Everything `.pi` can be asked about.
-const NAMES: [&str; 8] = [
+const NAMES: [&str; 9] = [
     ".pi/APPEND_SYSTEM.md",
     ".pi/SYSTEM.md",
+    ".pi/commands",
     ".pi/extensions",
     ".pi/mcp.json",
     ".pi/prompts",
@@ -237,4 +238,28 @@ fn a_git_folder_through_proc_does_not_end_the_search() {
             fs::remove_dir_all(marker).expect("cleared");
         }
     }
+}
+
+/// Pi renames it to `.pi/prompts` at a start that finds none of those, and then loads it.
+#[test]
+fn the_old_name_of_prompts_counts_too() {
+    let (_keep, root) = root();
+    write(&root, "w/.pi/commands/a.md");
+    assert_eq!(found(&root, "w", "home"), ["w/.pi/commands"]);
+    write(&root, "w/.pi/prompts/b.md");
+    assert_eq!(
+        found(&root, "w", "home"),
+        ["w/.pi/commands", "w/.pi/prompts"]
+    );
+}
+
+#[test]
+fn a_folder_of_too_many_entries_is_listed_as_itself() {
+    let (_keep, root) = root();
+    for at in 0..200 {
+        write(&root, &format!("w/.pi/extensions/{at}.ts"));
+    }
+    assert_eq!(found(&root, "w", "home").len(), 200);
+    write(&root, "w/.pi/extensions/200.ts");
+    assert_eq!(found(&root, "w", "home"), ["w/.pi/extensions"]);
 }

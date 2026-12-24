@@ -19,7 +19,8 @@ const EACH: [&str; 5] = [
     ".pi/APPEND_SYSTEM.md",
 ];
 /// Text only, so one question for the folder, not one for each new skill.
-const WHOLE: [&str; 3] = [".pi/skills", ".pi/prompts", ".pi/themes"];
+/// `.pi/commands` is the old name of `.pi/prompts`: a start without the latter renames it.
+const WHOLE: [&str; 4] = [".pi/skills", ".pi/prompts", ".pi/themes", ".pi/commands"];
 /// Also in the folders above.
 const SKILLS: &str = ".agents/skills";
 
