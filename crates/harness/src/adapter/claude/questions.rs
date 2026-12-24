@@ -163,6 +163,7 @@ impl Session {
         &mut self,
         step: &mut Step,
         turn: Option<String>,
+        id: &str,
         key: String,
         input: &Value,
     ) {
@@ -170,7 +171,8 @@ impl Session {
         if text.is_empty() {
             return;
         }
-        self.0.plan_item = Some(key.clone());
+        let key = self.new_key(key);
+        self.0.plan_item = Some((id.to_owned(), key.clone()));
         step.events.push(Event::Item(ItemUpdate {
             key,
             turn,
@@ -181,9 +183,8 @@ impl Session {
 
     /// The key of the plan item of the call `id`.
     pub(super) fn plan_of(&self, id: &str) -> Option<String> {
-        let key = self.0.plan_item.as_ref();
-        key.filter(|key| key.rsplit('/').next() == Some(id))
-            .cloned()
+        let item = self.0.plan_item.as_ref();
+        item.filter(|(of, _)| of == id).map(|(_, key)| key.clone())
     }
 
     /// Takes note of the mode the tool was just heard to be in. It goes back to the one from

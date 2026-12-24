@@ -184,3 +184,22 @@ fn what_flows_is_not_kept() {
     let saved = drive.adapter.save().state;
     assert!(!saved.contains("let me thi"), "{saved}");
 }
+
+#[test]
+fn half_an_emoji_does_not_empty_a_field() {
+    let mut drive = working();
+    let line = |block: &str| {
+        format!(
+            r#"{{"type":"assistant","session_id":"{ID}","message":{{"id":"m","content":[{block}]}}}}"#
+        )
+    };
+    let call =
+        r#"{"type":"tool_use","id":"a","name":"Bash","input":{"command":"echo \ud83d \\ud83d"}}"#;
+    let step = drive.input(crate::adapter::claude::replay::out(line(call).as_bytes()));
+    assert_eq!(body(&step.events[0]), &running("echo \u{fffd} \\ud83d"));
+    let answered = r#"{"type":"text","text":"a\udc00b\ud83d\ude00"}"#;
+    let step = drive.input(crate::adapter::claude::replay::out(
+        line(answered).as_bytes(),
+    ));
+    assert_eq!(body(&step.events[0]), &answer("a\u{fffd}b\u{1f600}"));
+}

@@ -44,8 +44,9 @@ fn failures_have_a_reason() {
         (json!("billing_error"), json!({}), UsageLimit),
         (Value::Null, status(500), Server),
         (json!("server_error"), json!({}), Server),
+        // The pair a dropped connection really carries.
         (
-            Value::Null,
+            json!("server_error"),
             json!({"api_error": "connection_failed"}),
             Network,
         ),
@@ -101,7 +102,7 @@ fn a_blocked_instruction_never_shows_its_words() {
     let reason = failed(FailReason::Other, "not this one");
     assert!(events.contains(&ended("g1-t1", reason)), "{events:?}");
     let events = run(text("BLOCK me"), false);
-    let silent = failed(FailReason::Other, "");
+    let silent = failed(FailReason::Other, "이 지시는 훅이 막았습니다.");
     assert!(events.contains(&ended("g1-t1", silent)), "{events:?}");
 
     let events = run(slash("hello", "BLOCK me"), true);
@@ -125,4 +126,81 @@ fn a_blocked_instruction_never_shows_its_words() {
     };
     let reloaded = replay("e15_hook", None, &reloaded);
     assert_eq!(reloaded.events, played.events);
+}
+
+#[test]
+fn the_reason_of_a_failure_comes_before_the_answer() {
+    let mut drive = given("one", text("hi"));
+    drive.line(&life("one", "started"));
+    let reason = "Auto mode could not check some actions Claude tried, so they did not run: \
+                  Bash. To run them, use another permission mode. [auto_mode_unchecked]";
+    let step = drive.line(&result(json!({"is_error": true, "result": "ok",
+        "errors": [reason], "terminal_reason": "completed"})));
+    assert_eq!(
+        step.events[0],
+        ended("g1-t1", failed(FailReason::Other, reason))
+    );
+}
+
+fn blocked_line(reason: Option<&str>) -> Value {
+    let mut outcome = json!({"kind": "blocked_by_hook"});
+    if let Some(reason) = reason {
+        outcome["reason"] = json!(reason);
+    }
+    system("informational", json!({"prompt_submit_outcome": outcome}))
+}
+
+#[test]
+fn only_the_result_says_that_a_hook_ended_the_turn() {
+    let warned = |turn: &str, key: &str, reason: &str| {
+        let body = notice(NoticeLevel::Warning, NoticeCode::Tool, reason);
+        item(key, Some(turn), body)
+    };
+    // One of two that went in together is blocked, the other is answered.
+    let mut drive = given("one", text("hi"));
+    drive.command(steer("two", text("too")));
+    drive.line(&life("one", "started"));
+    drive.line(&life("two", "started"));
+    drive.line(&blocked_line(Some("not this one")));
+    let step = drive.line(&result(json!({})));
+    assert_eq!(
+        step.events,
+        [
+            warned("g1-t1", "g1-t1/n1", "not this one"),
+            completed("g1-t1")
+        ]
+    );
+
+    // A block with no turn and no command waiting is not carried into the next turn.
+    for between in [true, false] {
+        let mut drive = opened();
+        drive.line(&blocked_line(Some("old")));
+        if between {
+            drive.line(&result(
+                json!({"prompt_ending": {"kind": "blocked_by_hook"}}),
+            ));
+        }
+        drive.line(&requesting(&[]));
+        let step = drive.line(&result(json!({})));
+        assert_eq!(step.events, [completed("g1-t1")], "{between}");
+    }
+}
+
+#[test]
+fn a_block_without_a_reason_is_still_told() {
+    let fallback = "이 지시는 훅이 막았습니다.";
+    let body = notice(NoticeLevel::Warning, NoticeCode::Tool, fallback);
+    let mut drive = given("one", text("hi"));
+    drive.line(&life("one", "started"));
+    drive.line(&said(json!({})));
+    let step = drive.line(&blocked_line(None));
+    assert_eq!(step.events, [item("g1-t1/n1", Some("g1-t1"), body.clone())]);
+
+    let mut drive = given("one", slash("hello", ""));
+    drive.line(&life("one", "started"));
+    drive.line(&blocked_line(None));
+    let step = drive.line(&result(
+        json!({"prompt_ending": {"kind": "blocked_by_hook"}}),
+    ));
+    assert_eq!(step.events, [item("g1/n1", None, body), finished("one")]);
 }

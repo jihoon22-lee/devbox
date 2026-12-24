@@ -149,6 +149,8 @@ struct Run {
     /// The `Set` that has not finished.
     set: Option<(SettingKey, Option<String>)>,
     turn: bool,
+    /// The adapter asked for `Terminate`.
+    leaving: bool,
     /// Instructions not done yet, and whether each was accepted.
     unfinished: Vec<(String, bool)>,
     /// The requests that belong to no turn.
@@ -185,6 +187,11 @@ impl Run {
         for event in &step.events {
             self.note(event);
         }
+        // Only a tool that left and was asked to end is waited for.
+        self.leaving |= step.process == Some(ProcessStep::Terminate);
+        self.leaving &= !matches!(input, Input::Wake | Input::Ended { .. });
+        let wake = self.leaving.then(|| std::time::Duration::from_secs(10));
+        assert_eq!(self.adapter.wake(), wake, "line {line}");
         if !step.events.is_empty() {
             let events = self.replay.events.entry(line).or_default();
             events.extend(step.events.clone());
@@ -522,6 +529,7 @@ pub(super) fn replay(name: &str, run: Option<&str>, play: &Play<'_>) -> Replay {
         opened: false,
         set: None,
         turn: false,
+        leaving: false,
         unfinished: Vec::new(),
         turnless: Vec::new(),
     };

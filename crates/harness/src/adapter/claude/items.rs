@@ -9,6 +9,9 @@ use crate::model::{ChatFile, ChatFileChange, ChatItemBody, ChatOutput, ItemStatu
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// How many call keys are kept to tell a reused id.
+const MAX_USED: usize = 1024;
+
 /// Where the turn is in the messages of the model; a message holds blocks.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -460,11 +463,12 @@ impl Session {
         let before = before.unwrap_or_else(|| format!("g{}", self.0.open.generation));
         let key = format!("{before}/{}", short_id(&id));
         if name == "ExitPlanMode" {
-            return self.plan_item(step, turn, key, &input);
+            return self.plan_item(step, turn, &short_id(&id), key, &input);
         }
         let Some(body) = body(&name, &input) else {
             return;
         };
+        let key = self.new_key(key);
         self.0.items.push(OpenItem {
             key: key.clone(),
             turn: turn.clone(),
@@ -524,6 +528,21 @@ impl Session {
             }
         }
         Some((key, turn))
+    }
+
+    /// `key`, with a suffix when a call of this turn already had it: a tool may use an id again,
+    /// and an item that ended is not written to.
+    pub(super) fn new_key(&mut self, key: String) -> String {
+        let used = &mut self.0.used;
+        if let Some((_, times)) = used.iter_mut().find(|(used, _)| *used == key) {
+            *times += 1;
+            return format!("{key}~{times}");
+        }
+        if used.len() == MAX_USED {
+            used.remove(0);
+        }
+        used.push((key.clone(), 1));
+        key
     }
 
     /// The turn has spoken or called a tool.

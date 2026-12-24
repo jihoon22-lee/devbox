@@ -1,4 +1,5 @@
-use crate::model::text::{Cleaner, clean, patch, short_id, visible};
+use crate::model::text::{Cleaner, clean, mend_surrogates, patch, short_id, visible};
+use std::borrow::Cow;
 
 #[test]
 fn terminal_sequences_are_cleaned_away() {
@@ -188,5 +189,29 @@ fn a_diff_keeps_every_character_that_was_written() {
     ];
     for (input, expected) in table {
         assert_eq!(patch(input), expected, "{input:?}");
+    }
+}
+
+#[test]
+fn a_surrogate_without_its_other_half_is_replaced() {
+    let table = [
+        (r#""a\ud83d""#, r#""a\ufffd""#),
+        (r#""\udc00b""#, r#""\ufffdb""#),
+        (r#""\uD83D\uD83D\uDE00""#, r#""\ufffd\uD83D\uDE00""#),
+        (r#""\ud83dA\\\udfff""#, r#""\ufffdA\\\ufffd""#),
+    ];
+    for (input, expected) in table {
+        let mended = mend_surrogates(input.as_bytes());
+        assert_eq!(mended.as_ref(), expected.as_bytes(), "{input}");
+    }
+    // Pairs, an escaped backslash and a cut line stay, and nothing is copied.
+    for kept in [
+        r#""\ud83d\ude00""#,
+        r#""\\ud83d\n""#,
+        r#""\u00e9\"#,
+        r#""\ud8"#,
+    ] {
+        let mended = mend_surrogates(kept.as_bytes());
+        assert!(matches!(mended, Cow::Borrowed(_)), "{kept}");
     }
 }

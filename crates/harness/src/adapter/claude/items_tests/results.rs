@@ -18,7 +18,11 @@ fn a_code_that_is_no_failure_is_not_guessed() {
         command("ls", ItemStatus::Done, None, "")
     );
     assert_eq!(
-        command_result(json!({}), false, "(Bash completed with no output)"),
+        command_result(
+            json!({"tool_use_result": {"stdout": ""}}),
+            false,
+            "(Bash completed with no output)"
+        ),
         command("ls", ItemStatus::Done, Some(0), "")
     );
     assert_eq!(
@@ -136,4 +140,88 @@ fn every_character_written_into_a_file_is_shown() {
         edited,
         files("/f", ChatFileChange::Edit, &diff, ItemStatus::Done)
     );
+}
+
+#[test]
+fn output_the_tool_cut_is_not_told_as_whole() {
+    let more = json!({"tool_use_result": {"stdout": "start", "persistedOutputSize": 105}});
+    let ChatItemBody::Command { output, .. } = command_result(more, false, "x") else {
+        panic!("not a command");
+    };
+    assert_eq!((output.text.as_str(), output.left_out), ("start", 100));
+}
+
+#[test]
+fn a_subagents_success_does_not_say_its_code() {
+    assert_eq!(
+        command_result(json!({}), false, "two lines"),
+        command("ls", ItemStatus::Done, None, "two lines")
+    );
+}
+
+#[test]
+fn a_deleted_cell_shows_only_what_was_there() {
+    let mut drive = working();
+    let input = json!({"notebook_path": "/n", "edit_mode": "delete", "new_source": "x"});
+    drive.line(&uses("a", "NotebookEdit", input));
+    let more = json!({"tool_use_result": {"notebook_path": "/n", "edit_mode": "delete",
+        "old_source": "gone", "new_source": "x"}});
+    let step = drive.line(&came("a", "done", false, more));
+    let wanted = files("/n", ChatFileChange::Edit, "-gone\n", ItemStatus::Done);
+    assert_eq!(body(&step.events[0]), &wanted);
+}
+
+#[test]
+fn an_id_used_again_is_another_item() {
+    let mut drive = working();
+    let remove = uses("call_0", "Bash", json!({"command": "rm -rf build"}));
+    drive.line(&remove);
+    drive.line(&came("call_0", "", false, json!({})));
+    let step = drive.line(&uses("call_0", "Bash", json!({"command": "ls"})));
+    let ls = first("call_0~2", true, running("ls"));
+    assert_eq!(step.events, [ls]);
+    let step = drive.line(&came("call_0", "here", false, json!({})));
+    let done = command("ls", ItemStatus::Done, None, "here");
+    assert_eq!(step.events, [first("call_0~2", false, done)]);
+    // Neither is open any more.
+    assert_eq!(
+        drive.line(&came("call_0", "late", false, json!({}))).events,
+        []
+    );
+
+    // A subagent's call with the id of the call that started it.
+    let step = drive.line(&uses("call_1", "Agent", json!({})));
+    assert_eq!(step.events.len(), 1);
+    let mut inside = uses("call_1", "Bash", json!({"command": "pwd"}));
+    inside["parent_tool_use_id"] = json!("call_1");
+    let step = drive.line(&inside);
+    assert_eq!(step.events, [first("call_1~2", true, running("pwd"))]);
+    let step = drive.line(&came("call_1", "/w", false, json!({})));
+    assert!(matches!(&step.events[..], [Event::Item(u)] if u.key == "g1-t1/call_1~2"));
+    let step = drive.line(&came("call_1", "report", false, json!({})));
+    assert_eq!(
+        step.events,
+        [
+            append("g1-t1/call_1", "report"),
+            closed("g1-t1/call_1", ItemStatus::Done)
+        ]
+    );
+
+    // The count starts over with the turn, and work without a turn keeps its own.
+    drive.line(&json!({"type": "result", "session_id": ID}));
+    let mut alone = uses("call_0", "Bash", json!({"command": "a"}));
+    alone["parent_tool_use_id"] = json!("gone");
+    let keys = |step: Step| match &step.events[..] {
+        [Event::Item(update)] => update.key.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(keys(drive.line(&alone)), "g1/call_0");
+    assert_eq!(keys(drive.line(&alone)), "g1/call_0~2");
+    drive.line(
+        &json!({"type": "system", "subtype": "status", "status": "requesting",
+        "session_id": ID}),
+    );
+    let again = uses("call_0", "Bash", json!({"command": "b"}));
+    assert_eq!(keys(drive.line(&again)), "g1-t2/call_0");
+    assert_eq!(keys(drive.line(&alone)), "g1/call_0~3");
 }

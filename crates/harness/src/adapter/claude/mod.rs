@@ -42,7 +42,7 @@ use super::{
     OpenFailure, Place, ProcessStep, Saved, Step, Stream, Support, SupportItem, TokenCount, Tool,
     TrustFiles, WriteKind, Writes,
 };
-use crate::model::text::{clean, cut_end};
+use crate::model::text::{clean, cut_end, mend_surrogates};
 use crate::model::{Applies, ChatItemBody, NoticeCode, NoticeLevel, PermissionChoice, SettingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -207,7 +207,8 @@ enum Pending {
         wire: Option<String>,
     },
     /// How full the context is, asked after a turn.
-    Context,
+    /// With the number of its write, to ask again when that did not arrive.
+    Context(u64),
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -261,12 +262,14 @@ struct State {
     hook_told: bool,
     /// Said that the guard kept something of the folder out.
     kept_out_told: bool,
-    /// The key of the last plan item of this turn.
-    plan_item: Option<String>,
+    /// The call and the key of the last plan item of this turn.
+    plan_item: Option<(String, String)>,
     /// The user approved a plan in this turn and the tool has not said its mode since.
     plan_approved: bool,
     /// The last mode other than plan the tool was heard in, in the tool's words.
     before_plan: Option<String>,
+    /// The keys calls have had and how often each, of the turn and of work without one.
+    used: Vec<(String, u32)>,
     /// Accepted commands that have no turn yet.
     held: Vec<String>,
     /// Why a hook blocked the instruction of this turn.
@@ -328,7 +331,8 @@ impl Session {
         if self.0.phase == Phase::Failed || self.0.left.is_some() {
             return;
         }
-        let Some(line) = wire::parse(bytes) else {
+        let bytes = mend_surrogates(bytes);
+        let Some(line) = wire::parse(&bytes) else {
             return;
         };
         if self.0.phase == Phase::Opening {
@@ -355,7 +359,7 @@ impl Session {
                     .as_deref()
                     .is_some_and(|id| id != self.conversation())
             {
-                return self.leave_conversation(step);
+                return self.leave_conversation(step, &line);
             }
             for id in line.uuids() {
                 self.entered(step, id);
@@ -404,7 +408,7 @@ impl Session {
         };
         let pending = number.and_then(|number: u64| self.0.pending.remove(&number));
         match pending {
-            Some(Pending::Context) => self.context(step, reply),
+            Some(Pending::Context(_)) => self.context(step, reply),
             Some(Pending::Interrupt { turn, wire }) => self.interrupted(step, turn, wire, reply),
             Some(pending) if pending.sets().is_some() => self.setting(step, pending, reply),
             Some(pending) => self.opening(step, pending, reply),
@@ -450,6 +454,7 @@ impl Session {
     fn not_written(&mut self, step: &mut Step, id: u64) {
         let before = step.events.len();
         self.0.writes.not_written(id, step);
+        (self.0.pending).retain(|_, p| !matches!(p, Pending::Context(write) if *write == id));
         self.answer_lost(step);
         let mut refused = None;
         for event in &step.events[before..] {

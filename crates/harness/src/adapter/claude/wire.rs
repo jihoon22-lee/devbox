@@ -411,6 +411,11 @@ pub(super) struct Decision {
 /// (`originalFile`, `updated_file`) are left out on purpose.
 #[derive(Default, Deserialize)]
 pub(super) struct Done {
+    /// The size of the whole output, when the tool kept it in a file.
+    #[serde(default, rename = "persistedOutputSize", deserialize_with = "loose")]
+    pub persisted_output_size: Option<u64>,
+    #[serde(default, deserialize_with = "loose")]
+    pub edit_mode: Option<String>,
     #[serde(default, deserialize_with = "loose")]
     pub stdout: Option<String>,
     #[serde(

@@ -125,3 +125,19 @@ fn what_is_over_is_forgotten() {
     assert!(!saved.contains("instruction-"), "{saved}");
     assert!(!saved.contains("echo forgotten"), "{saved}");
 }
+
+#[test]
+fn a_question_that_did_not_arrive_is_asked_again() {
+    let mut drive = opened();
+    drive.line(&requesting(&[]));
+    let step = drive.unconfirmed(Input::Do(Command::Compact));
+    assert_eq!(step.writes, []);
+    let step = drive.unconfirmed(crate::adapter::claude::replay::out(
+        result(json!({})).to_string().as_bytes(),
+    ));
+    let asked = step.writes[0].id;
+    drive.input(Input::NotWritten(asked));
+    drive.line(&requesting(&[]));
+    let step = drive.line(&result(json!({})));
+    assert_eq!(step.writes.len(), 1, "{step:?}");
+}

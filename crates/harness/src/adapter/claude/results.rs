@@ -100,7 +100,11 @@ fn changed(done: &wire::Done, path: &str) -> ChatItemBody {
     let (change, diff, actual) = if let Some(notebook) = &done.notebook_path {
         // First, since `marked` and `whole` take the line endings apart.
         let old = marked(&patch(done.old_source.as_deref().unwrap_or_default()), '-');
-        let new = marked(&patch(done.new_source.as_deref().unwrap_or_default()), '+');
+        // A deleted cell's `new_source` is not written anywhere.
+        let new = match done.edit_mode.as_deref() {
+            Some("delete") => String::new(),
+            _ => marked(&patch(done.new_source.as_deref().unwrap_or_default()), '+'),
+        };
         (ChatFileChange::Edit, old + &new, Some(notebook))
     } else if done.kind.as_deref() == Some("create") {
         let content = patch(&texts(done.content.as_deref()));
@@ -212,9 +216,14 @@ fn close(
     };
     match *body {
         ChatItemBody::Command { command, .. } if told => {
+            let mut left_out = 0;
             let mut text = match done.and_then(|done| done.stdout.clone()) {
                 // Standard error is mixed into it.
-                Some(stdout) => stdout,
+                Some(stdout) => {
+                    let whole = done.and_then(|done| done.persisted_output_size);
+                    left_out = whole.unwrap_or(0).saturating_sub(stdout.len() as u64);
+                    stdout
+                }
                 None => said(content, meta),
             };
             let mut code = None;
@@ -228,8 +237,10 @@ fn close(
                     text = String::new();
                 }
                 // A code the tool took for no failure is not said.
-                let read = done.and_then(|done| done.return_code_interpretation.as_ref());
-                code = read.is_none().then_some(0);
+                // Without the result's details, as for a subagent, nothing tells that.
+                code = done
+                    .filter(|done| done.return_code_interpretation.is_none())
+                    .map(|_| 0);
             }
             full(
                 step,
@@ -238,7 +249,7 @@ fn close(
                     folder: None,
                     output: ChatOutput {
                         text: clean(&text),
-                        left_out: 0,
+                        left_out,
                     },
                     exit_code: code,
                     status,

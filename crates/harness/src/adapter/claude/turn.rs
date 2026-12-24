@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
 
+const HOOK_BLOCKED: &str = "이 지시는 훅이 막았습니다.";
 const LEFT: &str = "도구가 다른 대화로 넘어가서 멈췄습니다.";
 /// How long a tool that was asked to end gets before its scope is stopped.
 const LEAVING: Duration = Duration::from_secs(10);
@@ -96,10 +97,11 @@ fn reason(result: &TurnResult, error: Option<&str>) -> FailReason {
         FailReason::SignIn
     } else if status == Some(429) || is(&["rate_limit", "billing_error"]) {
         FailReason::UsageLimit
-    } else if status.is_some_and(|status| status >= 500) || is(&["server_error"]) {
-        FailReason::Server
+    // A dropped connection is also called a server error.
     } else if api == Some("connection_failed") {
         FailReason::Network
+    } else if status.is_some_and(|status| status >= 500) || is(&["server_error"]) {
+        FailReason::Server
     } else {
         FailReason::Other
     }
@@ -210,6 +212,8 @@ impl Session {
         self.0.last_turn += 1;
         let id = format!("g{}-t{}", self.0.open.generation, self.0.last_turn);
         self.0.held.clear();
+        self.0.blocked = None;
+        self.0.api_error = None;
         self.0.message = Default::default();
         self.0.turn = Some(Turn {
             id: id.clone(),
@@ -224,11 +228,18 @@ impl Session {
 
     /// Closes what is still open in the turn, then `TurnEnded`.
     fn end_turn(&mut self, step: &mut Step, end: TurnEnd) {
+        // A block that did not end the turn is still told in it.
+        if self.0.turn.is_some()
+            && let Some(reason) = self.0.blocked.take()
+        {
+            self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, &reason);
+        }
         let Some(turn) = self.0.turn.take() else {
             return;
         };
-        self.0.blocked = None;
         self.0.api_error = None;
+        let of_turn = format!("{}/", turn.id);
+        self.0.used.retain(|(key, _)| !key.starts_with(&of_turn));
         self.0.plan_item = None;
         self.0.plan_approved = false;
         self.close_requests(step, Some(&turn.id));
@@ -238,7 +249,15 @@ impl Session {
 
     /// The line is of another conversation: closes everything, gives back what waited, asks for
     /// `Terminate`.
-    pub(super) fn leave_conversation(&mut self, step: &mut Step) {
+    pub(super) fn leave_conversation(&mut self, step: &mut Step, line: &wire::Line<'_>) {
+        // What the line says went in is not given back: whether it did is unknown.
+        let mut named = line.uuids().to_vec();
+        if line.kind.as_deref() == Some("command_lifecycle")
+            && let Some(said) = line.read::<wire::Lifecycle>()
+            && !matches!(said.state.as_deref(), Some("queued" | "cancelled"))
+        {
+            named.extend(said.command_uuid);
+        }
         if self.0.turn.is_none() {
             let by = if self.0.held.is_empty() {
                 TurnBy::Tool
@@ -255,7 +274,7 @@ impl Session {
         self.end_turn(step, TurnEnd::Failed { reason, message });
         // What was only written may have been read: it stays unconfirmed.
         for given in std::mem::take(&mut self.0.given) {
-            if given.state == GivenState::Waiting {
+            if given.state == GivenState::Waiting && !named.contains(&given.id) {
                 step.events.push(Event::Returned {
                     instruction: given.id,
                 });
@@ -328,11 +347,14 @@ impl Session {
             return;
         };
         if self.0.turn.is_none() && self.0.held.is_empty() {
+            self.0.blocked = None;
+            self.0.api_error = None;
             return;
         }
         let ending = result.prompt_ending.as_ref();
         let ending = ending.and_then(|ending| ending.kind.as_deref());
-        let blocked = self.0.blocked.is_some() || ending == Some("blocked_by_hook");
+        // A block the hook told of may be of something steered in, not of this turn.
+        let blocked = ending == Some("blocked_by_hook");
         if self.0.turn.is_some() {
             let end = self.end_of(&result, blocked);
             self.end_turn(step, end);
@@ -346,7 +368,7 @@ impl Session {
         self.ask_context(step);
     }
 
-    fn end_of(&self, result: &TurnResult, blocked: bool) -> TurnEnd {
+    fn end_of(&mut self, result: &TurnResult, blocked: bool) -> TurnEnd {
         let terminal = result.terminal_reason.as_deref();
         if terminal.is_some_and(|terminal| terminal.starts_with("aborted")) {
             return TurnEnd::Interrupted;
@@ -354,17 +376,18 @@ impl Session {
         // The text of a blocked instruction's result holds the instruction.
         if blocked {
             let reason = FailReason::Other;
-            let message = self.0.blocked.clone().unwrap_or_default();
+            let message = (self.0.blocked.take()).unwrap_or_else(|| HOOK_BLOCKED.into());
             return TurnEnd::Failed { reason, message };
         }
         if result.is_error != Some(true) {
             return TurnEnd::Completed;
         }
-        let text = result.result.as_deref().filter(|text| !text.is_empty());
+        // `result` may be the model's answer, not why it failed.
         let first = result.errors.as_ref().and_then(|errors| errors.first());
+        let text = first.or(result.result.as_ref());
         TurnEnd::Failed {
             reason: reason(result, self.0.api_error.as_deref()),
-            message: message(text.or(first.map(String::as_str)).unwrap_or_default()),
+            message: message(text.map_or("", String::as_str)),
         }
     }
 
@@ -377,7 +400,7 @@ impl Session {
                 _ => continue,
             };
             if blocked {
-                let reason = self.0.blocked.take().unwrap_or_default();
+                let reason = (self.0.blocked.take()).unwrap_or_else(|| HOOK_BLOCKED.into());
                 self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, &reason);
             } else {
                 let output = clean(result.result.as_deref().unwrap_or_default());
@@ -432,12 +455,16 @@ impl Session {
 
     /// How full the context is; the question calls no model.
     fn ask_context(&mut self, step: &mut Step) {
-        let waiting = (self.0.pending.values()).any(|p| matches!(p, Pending::Context));
+        let waiting = (self.0.pending.values()).any(|p| matches!(p, Pending::Context(_)));
         if waiting || self.0.closing {
             return;
         }
         let request = json!({"subtype": "get_context_usage", "detail": "summary"});
-        self.ask(step, Pending::Context, WriteKind::Other, request);
+        self.ask(step, Pending::Context(0), WriteKind::Other, request);
+        if let Some(write) = step.writes.last() {
+            let number = self.0.last_request;
+            self.0.pending.insert(number, Pending::Context(write.id));
+        }
     }
 
     pub(super) fn context(&mut self, step: &mut Step, reply: Result<Option<&str>, String>) {
@@ -460,7 +487,10 @@ impl Session {
         if let Some(outcome) = &said.prompt_submit_outcome
             && outcome.kind.as_deref() == Some("blocked_by_hook")
         {
-            let reason = message(outcome.reason.as_deref().unwrap_or_default());
+            let mut reason = message(outcome.reason.as_deref().unwrap_or_default());
+            if reason.is_empty() {
+                reason = HOOK_BLOCKED.into();
+            }
             // A turn that has spoken goes on: only what was steered into it is blocked.
             if self.0.turn.as_ref().is_some_and(|turn| turn.said) {
                 self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, &reason);

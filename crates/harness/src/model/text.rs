@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 
 /// Stands for what [`middle`] took out.
 pub(super) const MARK: &str = "\n…\n";
@@ -170,6 +171,32 @@ pub fn patch(text: &str) -> String {
     } else {
         visible(&text.replace("\r\n", "\n"))
     }
+}
+
+/// A line of a tool with `\ufffd` for every surrogate escape that lacks its other half. One
+/// such escape makes `serde_json` refuse the whole string, so a command would read as empty.
+/// Any other line is returned as it is.
+pub fn mend_surrogates(line: &[u8]) -> Cow<'_, [u8]> {
+    let mut line = Cow::Borrowed(line);
+    let unit = |line: &[u8], at: usize| {
+        let hex = line.get(at..at + 6)?.strip_prefix(b"\\u")?;
+        u16::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()
+    };
+    let mut at = 0;
+    while let Some(next) = line[at..].iter().position(|byte| *byte == b'\\') {
+        at += next;
+        // Both characters of `\\` are passed over, so what follows it is no escape.
+        at += match unit(&line, at) {
+            Some(0xd800..=0xdbff) if matches!(unit(&line, at + 6), Some(0xdc00..=0xdfff)) => 12,
+            Some(0xd800..=0xdfff) => {
+                line.to_mut()[at..at + 6].copy_from_slice(b"\\ufffd");
+                6
+            }
+            _ => 2,
+        };
+        at = at.min(line.len());
+    }
+    line
 }
 
 /// Control and direction characters, and those drawn as nothing or as a blank.

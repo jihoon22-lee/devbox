@@ -101,7 +101,9 @@ fn every_block_gives_these_items() {
     let inside = "echo inside-subagent";
     let inner = "g1-t1/toolu_2_0";
     assert_eq!(items(&sub, 17), [first("toolu_2_0", true, running(inside))]);
-    assert_eq!(items(&sub, 18), [done(inner, inside, "inside-subagent")]);
+    // A subagent's line cannot tell a code that is no failure.
+    let inner_done = command(inside, Done, None, "inside-subagent");
+    assert_eq!(items(&sub, 18), [item(inner, "g1-t1", false, inner_done)]);
     assert_eq!(
         items(&sub, 21),
         [append(agent, "subagent says done"), closed(agent, Done)]
@@ -180,6 +182,15 @@ fn every_block_gives_these_items() {
             other => panic!("{line}: {other:?}"),
         }
     }
+    // The tool kept the rest of this output in a file.
+    let [Event::Item(long)] = &items(&results, 85)[..] else {
+        panic!("85");
+    };
+    assert!(
+        matches!(&long.body, ChatItemBody::Command { output, .. }
+            if output.left_out == 160_893 - 2_003 && output.text.starts_with("line 1 of a long output")),
+        "{long:?}"
+    );
     assert!(matches!(
         items(&results, 156).as_slice(),
         [Event::Append { .. }, Event::Closed { status: Done, .. }]

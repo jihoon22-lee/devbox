@@ -142,3 +142,38 @@ fn a_tool_that_left_and_does_not_end_is_stopped() {
     assert_eq!(drive.adapter.wake(), None);
     assert_eq!(drive.input(Input::Wake), Step::default());
 }
+
+#[test]
+fn what_the_foreign_line_names_is_not_given_back() {
+    let left = failed(FailReason::Other, "도구가 다른 대화로 넘어가서 멈췄습니다.");
+    for line in [
+        json!({"type": "command_lifecycle", "command_uuid": "v", "state": "started",
+            "session_id": "other"}),
+        json!({"type": "system", "subtype": "init", "user_message_uuids": ["v"],
+            "session_id": "other"}),
+    ] {
+        let mut drive = given("u", text("first"));
+        drive.line(&life("u", "started"));
+        for id in ["v", "w"] {
+            drive.command(steer(id, text("x")));
+            drive.line(&life(id, "queued"));
+        }
+        let step = drive.line(&line);
+        assert_eq!(
+            step.events,
+            [ended("g1-t1", left.clone()), returned("w")],
+            "{line}"
+        );
+    }
+
+    // Queued or taken back, it did not go in.
+    for state in ["queued", "cancelled"] {
+        let mut drive = given("u", text("first"));
+        drive.line(&life("u", "started"));
+        drive.command(steer("v", text("x")));
+        drive.line(&life("v", "queued"));
+        let step = drive.line(&json!({"type": "command_lifecycle", "command_uuid": "v",
+            "state": state, "session_id": "other"}));
+        assert_eq!(step.events[1], returned("v"), "{state}");
+    }
+}
