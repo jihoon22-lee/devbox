@@ -1,6 +1,6 @@
 //! Instructions and the turns they run in: the part of them that is Pi's own.
 
-use super::{Session, items};
+use super::{Session, State, items};
 use crate::adapter::rpc::items::ToolLine;
 use crate::adapter::rpc::pipe::Why;
 use crate::adapter::rpc::wire::{Line, odd};
@@ -131,6 +131,7 @@ impl Session {
                 instruction: instruction.clone(),
             });
             step.events.push(Event::Finished { instruction });
+            self.0.dialogs.handled(step);
         }
     }
 
@@ -208,6 +209,44 @@ impl Session {
             for instruction in self.0.talk.handed.given_back(&texts) {
                 step.events.push(Event::Returned { instruction });
             }
+        }
+    }
+
+    /// The order is a safety rule: a dialog that is cancelled before the abort can be read by
+    /// its extension as "go on" and run a command.
+    pub(super) fn interrupt(&mut self, step: &mut Step, turn: String) {
+        let open = self.0.talk.turn.as_mut().filter(|open| open.id == turn);
+        let Some(open) = open else {
+            step.events.push(Event::InterruptFailed { turn });
+            return;
+        };
+        open.stopping = true;
+        let State { pipe, dialogs, .. } = &mut self.0;
+        // So that no steer left in the queue runs after the stop.
+        pipe.ask(step, Why::Queue, "clear_queue", json!({}));
+        let why = Why::Stop { turn: turn.clone() };
+        pipe.ask(step, why, "abort", json!({}));
+        dialogs.cancel(step, pipe, &turn);
+    }
+
+    /// The stop of `turn` did not happen.
+    pub(super) fn go_on(&mut self, turn: &str) {
+        if let Some(open) = self.0.talk.turn.as_mut().filter(|open| open.id == turn) {
+            open.stopping = false;
+        }
+    }
+
+    /// The response of `abort`.
+    pub(super) fn stopped(&mut self, step: &mut Step, turn: String, error: Option<&str>) {
+        let open = self
+            .0
+            .talk
+            .turn
+            .as_ref()
+            .is_some_and(|open| open.id == turn);
+        if error.is_some() && open {
+            self.go_on(&turn);
+            step.events.push(Event::InterruptFailed { turn });
         }
     }
 

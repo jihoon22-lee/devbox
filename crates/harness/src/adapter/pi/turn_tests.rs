@@ -104,6 +104,7 @@ fn told(event: &Event, keys: &mut HashMap<String, char>) -> Option<String> {
         }
         Event::Append { key, text } => format!("{} += {text:?}", item(key)),
         Event::Closed { key, status } => format!("{} ends {status:?}", item(key)),
+        Event::RequestClosed { request } => format!("{} answered", item(request)),
         _ => return None,
     })
 }
@@ -139,8 +140,27 @@ fn shown(body: &ChatItemBody) -> String {
         } => format!("tool {name} {input} {:?} {status:?}", output.text),
         ChatItemBody::Compaction { status } => format!("compaction {status:?}"),
         ChatItemBody::Notice { level, code, text } => format!("notice {level:?} {code:?} {text}"),
+        ChatItemBody::Request(request) => card(request),
         other => format!("{other:?}"),
     }
+}
+
+fn card(request: &ChatRequest) -> String {
+    let ChatAsk::Question { text, fields } = &request.ask else {
+        return format!("{request:?}");
+    };
+    let mut card = format!("question {text:?}");
+    for field in fields {
+        card += &format!(" {}", field.label);
+        if !field.options.is_empty() {
+            let options: Vec<&str> = field.options.iter().map(|o| o.label.as_str()).collect();
+            card += &format!("[{}]", options.join(", "));
+        }
+        for preset in &field.preset {
+            card += &format!("={preset}");
+        }
+    }
+    format!("{card} {:?}", request.answers)
 }
 
 /// Whether `text` is `pattern`, in which "…" stands for anything.

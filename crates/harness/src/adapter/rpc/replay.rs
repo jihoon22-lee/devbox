@@ -4,11 +4,13 @@
 //! Only the answer to the opening `get_state` is taken from the trace. Later ones are made up from
 //! what the tool holds by then: the adapter may ask at other moments than the recording did.
 
+mod input;
+
 use crate::adapter::tests::Contract;
 use crate::adapter::*;
-use crate::model::{ChatItemBody, ChosenSettings, ReportedSettings, SettingKey};
+use crate::model::{ChatItemBody, ChosenSettings, ReportedSettings};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// For a new conversation whose tool never said an id.
@@ -209,6 +211,12 @@ struct Run<'a> {
     waiting: Vec<Value>,
     /// By the line of a recorded command turned into one of ours: the id of what was written.
     converted: BTreeMap<usize, String>,
+    /// The open turn and the open requests, as the events said them.
+    turn: Option<String>,
+    requests: BTreeSet<String>,
+    /// The type of the recorded line we wrote last.
+    wrote_last: String,
+    generation: u32,
 }
 
 /// Something still to be given to the adapter.
@@ -267,6 +275,10 @@ impl Run<'_> {
                 self.held.succeeded(sent, &Value::Null);
                 reply(true, Value::Null)
             }
+            // A recorded stop may be `abort` alone; we empty the queue before it all the same.
+            "clear_queue" if converted && !self.recorded(command) => {
+                reply(true, json!({"steering": [], "followUp": []}))
+            }
             _ if converted || self.recorded(command) => None,
             _ => reply(false, Value::Null),
         }
@@ -294,7 +306,7 @@ impl Run<'_> {
             panic!("line {line}: {broken:?}");
         }
         for event in &step.events {
-            self.opened |= matches!(event, Event::Opened { .. });
+            self.see(event);
         }
         if !step.events.is_empty() {
             let events = self.replay.events.entry(line).or_default();
@@ -306,7 +318,16 @@ impl Run<'_> {
             let sent: Value = serde_json::from_slice(bytes).expect("JSON");
             assert!(sent.is_object(), "one object: {sent}");
             next.push_back(Next::Wrote(write.id));
-            if converted {
+            // The answer of a dialog gets no response.
+            if sent["type"] == "extension_ui_response" {
+                self.replay.writes.push((line, sent));
+                continue;
+            }
+            // One action of the user may write several commands: the recorded line is paired
+            // with the one of its own type, else with the first.
+            let recorded = self.lines.iter().find(|(at, _)| *at == line);
+            let own = recorded.is_some_and(|(_, out)| out["msg"]["type"] == sent["type"]);
+            if converted && (own || !self.converted.contains_key(&line)) {
                 self.converted.insert(line, text(&sent["id"]));
             }
             match self.made_up(&sent, converted) {
@@ -346,54 +367,6 @@ impl Run<'_> {
         msg["id"] = sent["id"].clone();
         Some(msg)
     }
-
-    /// The user's action behind a line we wrote while recording, as far as one is read yet.
-    fn command(&mut self, msg: &Value) -> Option<Command> {
-        let steer = || Command::Steer {
-            id: format!("s{}", self.at),
-            turn: String::new(),
-            content: content(&text(&msg["message"])),
-        };
-        let (key, value) = match msg["type"].as_str()? {
-            "prompt" if msg["streamingBehavior"].is_null() => {
-                return Some(Command::Instruct {
-                    id: format!("i{}", self.at),
-                    content: content(&text(&msg["message"])),
-                    settings: ChosenSettings::default(),
-                });
-            }
-            "prompt" if msg["streamingBehavior"] == "steer" => return Some(steer()),
-            "steer" => return Some(steer()),
-            "compact" => return Some(Command::Compact),
-            "set_model" => (
-                SettingKey::Model,
-                format!("{}/{}", text(&msg["provider"]), text(&msg["modelId"])),
-            ),
-            "set_thinking_level" => {
-                self.held.level = Some(msg["level"].clone());
-                (SettingKey::Effort, text(&msg["level"]))
-            }
-            _ => return None,
-        };
-        Some(Command::Set {
-            key,
-            value: Some(value),
-        })
-    }
-}
-
-/// What the user wrote, as the app sends it.
-fn content(text: &str) -> ChatContent {
-    match text.strip_prefix('/') {
-        Some(command) => {
-            let (name, args) = command.split_once(' ').unwrap_or((command, ""));
-            ChatContent::Command {
-                name: name.into(),
-                args: args.into(),
-            }
-        }
-        None => ChatContent::Text { text: text.into() },
-    }
 }
 
 /// The id the arguments ask for.
@@ -418,6 +391,7 @@ pub(in crate::adapter) fn replay(family: Family, name: &str, play: &Play<'_>) ->
         .clone()
         .unwrap_or_else(|| default_open(family, name, spawn));
     let args = tool(family).arguments(&open);
+    let generation = open.generation;
     let adapter = tool(family).open(open);
     let saved = adapter.save();
     let mut run = Run {
@@ -441,13 +415,19 @@ pub(in crate::adapter) fn replay(family: Family, name: &str, play: &Play<'_>) ->
         },
         waiting: Vec::new(),
         converted: BTreeMap::new(),
+        turn: None,
+        requests: BTreeSet::new(),
+        wrote_last: String::new(),
+        generation,
     };
     run.step(Input::Started, spawn);
 
     let lines = run.lines.clone();
     let mut ended = false;
+    let mut before = lines[0].1["ms"].as_u64().unwrap_or(0);
     for &(at, line) in &lines[1..] {
         run.at = at;
+        before = run.waited(before, line, at);
         let msg = &line["msg"];
         match line["dir"].as_str() {
             Some("in") => {
@@ -470,7 +450,9 @@ pub(in crate::adapter) fn replay(family: Family, name: &str, play: &Play<'_>) ->
             }
             // A tool that is not open is given no command.
             Some("out") if run.opened => {
-                if let Some(command) = run.command(msg) {
+                let command = run.command(msg);
+                run.wrote_last = text(&msg["type"]);
+                if let Some(command) = command {
                     run.step(Input::Do(command), at);
                 }
             }

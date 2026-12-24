@@ -12,6 +12,8 @@ mod open_tests;
 #[cfg(test)]
 mod steer_tests;
 #[cfg(test)]
+mod stop_tests;
+#[cfg(test)]
 mod trust_tests;
 #[cfg(test)]
 mod turn_tests;
@@ -20,12 +22,13 @@ mod turn_tests;
 pub(in crate::adapter) use open::efforts;
 
 use super::rpc::Complaint;
+use super::rpc::dialogs::Dialogs;
 use super::rpc::pipe::Pipe;
 use super::rpc::settings::Settings;
 use super::rpc::talk::Talk;
 use super::{
     Adapter, ChatFeatures, Command, Event, FolderSettings, Input, Open, Place, ProcessStep, Saved,
-    Step, Stream, Support, SupportItem, Tool, TrustFiles,
+    Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use serde::{Deserialize, Serialize};
@@ -158,6 +161,8 @@ struct State {
     standing: Option<String>,
     #[serde(default)]
     talk: Talk,
+    #[serde(default)]
+    dialogs: Dialogs,
     /// The input of the tool is being closed.
     #[serde(default)]
     closed: bool,
@@ -176,6 +181,7 @@ impl State {
             asked_while_opening: false,
             standing: None,
             talk,
+            dialogs: Dialogs::default(),
             closed: false,
         }
     }
@@ -186,6 +192,7 @@ pub(super) struct Session(State);
 impl Adapter for Session {
     fn step(&mut self, input: Input<'_>) -> Step {
         let mut step = Step::default();
+        let turn = self.turn_id();
         match input {
             Input::Started => self.start(&mut step),
             Input::Line {
@@ -197,7 +204,9 @@ impl Adapter for Session {
                 bytes,
             } => self.complained(bytes),
             Input::Wrote(id) => {
-                self.0.pipe.wrote(id);
+                if let Some(WriteKind::Answer(request)) = self.0.pipe.wrote(id) {
+                    self.0.dialogs.wrote(&mut step, &request);
+                }
             }
             Input::NotWritten(id) => self.not_written(&mut step, id),
             Input::Do(Command::Instruct { id, content, .. }) => {
@@ -221,20 +230,35 @@ impl Adapter for Session {
                     self.0.settings.set(&mut step, &mut self.0.pipe, key, value);
                 }
             }
-            // Task 9.4 adds the other commands.
-            Input::Do(_) => {}
+            Input::Do(Command::Answer { request, answer }) => {
+                if self.0.phase == Phase::Opened {
+                    let (dialogs, pipe) = (&mut self.0.dialogs, &mut self.0.pipe);
+                    dialogs.answer(&mut step, pipe, &request, &answer);
+                }
+            }
+            Input::Do(Command::Interrupt { turn }) => {
+                if self.0.phase == Phase::Opened {
+                    self.interrupt(&mut step, turn);
+                }
+            }
+            // Pi tells of no background work.
+            Input::Do(Command::EndWork { .. }) => {}
             Input::Close => {
                 self.0.closed = true;
                 step.process = Some(ProcessStep::CloseInput);
             }
             Input::Ended { .. } => self.ended(&mut step),
-            Input::TooLong { .. } | Input::Lost | Input::Wake => {}
+            Input::Wake => self.0.dialogs.woke(&mut step),
+            Input::TooLong { .. } | Input::Lost => {}
+        }
+        if let Some(turn) = turn.filter(|turn| self.turn_id().as_ref() != Some(turn)) {
+            self.0.dialogs.over(&turn);
         }
         step
     }
 
     fn wake(&self) -> Option<Duration> {
-        None
+        self.0.dialogs.wait()
     }
 
     fn save(&self) -> Saved {
@@ -248,6 +272,10 @@ impl Adapter for Session {
 }
 
 impl Session {
+    fn turn_id(&self) -> Option<String> {
+        self.0.talk.turn.as_ref().map(|turn| turn.id.clone())
+    }
+
     /// Only the first outcome of the opening counts.
     fn fail(&mut self, step: &mut Step, failure: super::OpenFailure) {
         if self.0.phase == Phase::Opening {
@@ -267,6 +295,8 @@ impl Session {
                 Event::Returned { instruction } => {
                     self.0.talk.handed.forget(instruction);
                 }
+                // Else what is asked from now on would be cancelled unseen.
+                Event::InterruptFailed { turn } => self.go_on(turn),
                 _ => {}
             }
         }

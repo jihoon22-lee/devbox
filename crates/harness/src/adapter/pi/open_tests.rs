@@ -479,7 +479,9 @@ fn a_dialog_with_a_time_does_not_stop_the_opening() {
         json!({"type": "extension_ui_request", "id": "u1", "method": "confirm",
             "title": "Start?", "timeout": 3000}),
     );
-    assert_eq!(asked, Step::default());
+    // Nothing is written: only the user is told that it went unanswered.
+    assert_eq!(asked.writes, []);
+    assert!(matches!(asked.events[..], [Event::Item(_)]), "{asked:?}");
     let step = drive.told(state(FRESH, "/w/s.jsonl", 0));
     opened(&step);
     let lines = step

@@ -106,7 +106,9 @@ fn each_run_steers_as_recorded() {
         false,
         &[(28, &["end Interrupted"]), (41, &["accepted s15"])],
     );
-    assert_eq!(wrote(&stopped, "clear_queue"), [28]);
+    // The recording stopped without emptying the queue. We empty it with the stop, and again for
+    // the text that is still there, since the trace has no answer for the first.
+    assert_eq!(wrote(&stopped, "clear_queue"), [23, 28]);
     reads(
         "ext_run",
         false,

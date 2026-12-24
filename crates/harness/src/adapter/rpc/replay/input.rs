@@ -1,0 +1,119 @@
+//! What the replayer makes of what happened around the tool: the user's actions behind the lines
+//! we wrote while recording, and the time that passed.
+
+use super::{Run, text};
+use crate::adapter::*;
+use crate::model::{ChatItemBody, ChosenSettings, SettingKey};
+use serde_json::Value;
+use std::time::Duration;
+
+impl Run<'_> {
+    /// Keeps what a later action of the user is about.
+    pub(super) fn see(&mut self, event: &Event) {
+        match event {
+            Event::Opened { .. } => self.opened = true,
+            Event::TurnStarted { turn, .. } => self.turn = Some(turn.clone()),
+            Event::TurnEnded { .. } => self.turn = None,
+            Event::Item(update) => {
+                if let ChatItemBody::Request(request) = &update.body {
+                    self.requests.insert(request.id.clone());
+                }
+            }
+            Event::RequestClosed { request } => {
+                self.requests.remove(request);
+            }
+            _ => {}
+        }
+    }
+
+    /// Gives `Wake` when the gap before this line is as long as the adapter asked for. Gives the
+    /// time of this line.
+    pub(super) fn waited(&mut self, before: u64, line: &Value, at: usize) -> u64 {
+        let now = line["ms"].as_u64().unwrap_or(before);
+        let gap = Duration::from_millis(now.saturating_sub(before));
+        if self.adapter.wake().is_some_and(|wait| gap >= wait) {
+            self.step(Input::Wake, at);
+        }
+        now
+    }
+
+    /// The user's action behind a line we wrote while recording, as far as one is read yet.
+    pub(super) fn command(&mut self, msg: &Value) -> Option<Command> {
+        let steer = || Command::Steer {
+            id: format!("s{}", self.at),
+            turn: String::new(),
+            content: content(&text(&msg["message"])),
+        };
+        let (key, value) = match msg["type"].as_str()? {
+            "prompt" if msg["streamingBehavior"].is_null() => {
+                return Some(Command::Instruct {
+                    id: format!("i{}", self.at),
+                    content: content(&text(&msg["message"])),
+                    settings: ChosenSettings::default(),
+                });
+            }
+            "prompt" if msg["streamingBehavior"] == "steer" => return Some(steer()),
+            "steer" => return Some(steer()),
+            "compact" => return Some(Command::Compact),
+            // Emptying the queue and then stopping is one press of the user.
+            "abort" if self.wrote_last == "clear_queue" => return None,
+            "abort" | "clear_queue" => {
+                let turn = self.turn.clone()?;
+                return Some(Command::Interrupt { turn });
+            }
+            "extension_ui_response" => return self.answer(msg),
+            "set_model" => (
+                SettingKey::Model,
+                format!("{}/{}", text(&msg["provider"]), text(&msg["modelId"])),
+            ),
+            "set_thinking_level" => {
+                self.held.level = Some(msg["level"].clone());
+                (SettingKey::Effort, text(&msg["level"]))
+            }
+            _ => return None,
+        };
+        Some(Command::Set {
+            key,
+            value: Some(value),
+        })
+    }
+
+    /// The answer of a dialog that is still open for the adapter.
+    fn answer(&self, msg: &Value) -> Option<Command> {
+        let request = format!("g{}-{}", self.generation, text(&msg["id"]));
+        if !self.requests.contains(&request) {
+            return None;
+        }
+        let answer = if let Some(value) = msg["value"].as_str() {
+            ChatAnswer::Fields {
+                fields: vec![FieldAnswer {
+                    name: "value".into(),
+                    values: vec![value.into()],
+                }],
+            }
+        } else if msg["confirmed"] == true {
+            ChatAnswer::Choice {
+                choice: ChatChoice::Accept,
+            }
+        } else {
+            ChatAnswer::Choice {
+                choice: ChatChoice::Refuse,
+            }
+        };
+        Some(Command::Answer { request, answer })
+    }
+}
+
+/// What the user wrote, as the app sends it.
+fn content(text: &str) -> ChatContent {
+    match text.strip_prefix('/') {
+        Some(command) => {
+            let (name, args) = command.split_once(' ').unwrap_or((command, ""));
+            ChatContent::Command {
+                name: name.into(),
+                args: args.into(),
+            }
+        }
+        None => ChatContent::Text { text: text.into() },
+    }
+}

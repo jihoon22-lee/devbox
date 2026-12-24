@@ -71,6 +71,8 @@ fn a_saved_state_without_a_later_field_still_loads() {
             "args": {"command": "ls"}}),
         json!({"type": "compaction_start"}),
         json!({"type": "queue_update", "steering": ["look here"], "followUp": []}),
+        json!({"type": "extension_ui_request", "id": "u1", "method": "confirm", "title": "t",
+            "timeout": 5}),
     ] {
         fed(&mut talking, line);
     }

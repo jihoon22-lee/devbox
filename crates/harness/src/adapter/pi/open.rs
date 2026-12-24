@@ -1,6 +1,7 @@
 //! Opening and reopening a conversation, and what Pi answers to the questions we ask.
 
-use super::{Phase, Session, UNASKED};
+use super::{Phase, Session, State, UNASKED};
+use crate::adapter::rpc::dialogs::{self, Asked};
 use crate::adapter::rpc::lists::{self, Listed, Model};
 use crate::adapter::rpc::pipe::{After, Why};
 use crate::adapter::rpc::settings::{ToolState, flags, wanted};
@@ -9,7 +10,7 @@ use crate::adapter::rpc::{Record, message};
 use crate::adapter::{
     Conversation, Event, FolderSettings, Open, OpenFailure, Step, TokenCount, TurnBy,
 };
-use crate::model::ReportedPermission;
+use crate::model::{NoticeCode, NoticeLevel, ReportedPermission};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -96,13 +97,6 @@ struct Commands {
     commands: Vec<Listed>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Asking {
-    #[serde(deserialize_with = "odd")]
-    method: String,
-}
-
 fn data<T: DeserializeOwned + Default>(line: &Line<'_>) -> T {
     line.read::<Data<T>>().data
 }
@@ -142,17 +136,44 @@ impl Session {
         let opening = self.0.phase == Phase::Opening;
         match line.kind.as_str() {
             "response" => self.response(step, &line),
-            // No answer is written: Pi does not hear one while it opens.
-            "extension_ui_request" if opening => {
-                let method = line.read::<Asking>().method;
-                self.0.asked_while_opening |=
-                    matches!(method.as_str(), "select" | "confirm" | "input" | "editor");
+            "extension_ui_request" if opening => self.asked_early(step, &line.read()),
+            "extension_ui_request" => {
+                let State {
+                    dialogs,
+                    pipe,
+                    talk,
+                    ..
+                } = &mut self.0;
+                dialogs.asked(step, pipe, talk, &line.read(), |asked, _| {
+                    dialogs::card(asked)
+                });
             }
             "thinking_level_changed" if !opening => {
                 self.0.settings.changed(step, &mut self.0.pipe);
             }
             _ => self.talked(step, &line, opening),
         }
+    }
+
+    /// What an extension asks while Pi opens. No answer is written: Pi does not hear one then.
+    fn asked_early(&mut self, step: &mut Step, asked: &Asked) {
+        let level = match asked.method.as_str() {
+            "select" | "confirm" | "input" | "editor" => NoticeLevel::Warning,
+            "notify" => {
+                let State {
+                    dialogs,
+                    pipe,
+                    talk,
+                    ..
+                } = &mut self.0;
+                return dialogs.asked(step, pipe, talk, asked, |_, _| None);
+            }
+            _ => return,
+        };
+        self.0.asked_while_opening = true;
+        let title = &asked.title;
+        let text = format!("확장이 시작하면서 물은 것에 답하지 못했습니다: {title}");
+        self.0.talk.notice(step, level, NoticeCode::Tool, &text);
     }
 
     fn response(&mut self, step: &mut Step, line: &Line<'_>) {
@@ -188,6 +209,7 @@ impl Session {
             Why::Steer { instruction, .. } => self.steered(step, instruction, line, error),
             Why::Queue if head.success => self.given_back(step, line),
             Why::Compact => self.compacted(step, error),
+            Why::Stop { turn } => self.stopped(step, turn, error),
             _ => {}
         }
     }

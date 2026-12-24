@@ -341,6 +341,11 @@ impl Talk {
         );
     }
 
+    /// Our id of a request the tool asked with `id`.
+    pub fn request_id(&self, id: &str) -> String {
+        format!("g{}-{}", self.generation, short_id(id))
+    }
+
     fn turn_id(&self) -> Option<String> {
         self.turn.as_ref().map(|turn| turn.id.clone())
     }

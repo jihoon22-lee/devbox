@@ -1,5 +1,6 @@
 //! The pieces without a tool: tables, no traces.
 
+mod dialogs;
 mod grown;
 mod handed;
 mod lists;

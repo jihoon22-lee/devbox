@@ -1,5 +1,6 @@
 //! What the adapters of Pi and Oh My Pi share of their line protocol. Only they use it.
 
+pub mod dialogs;
 pub mod fail;
 pub mod folder;
 pub mod grown;
