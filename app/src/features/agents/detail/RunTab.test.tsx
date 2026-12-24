@@ -4,7 +4,8 @@ import { TooltipProvider } from "../../../ui";
 import { PaneContext } from "../../../workbench/pane";
 import { ProjectWire } from "../../projects/test-wire";
 import { runFixture } from "../../runs/test-wire";
-import { task } from "../test-fixtures";
+import { chatTask, task } from "../test-fixtures";
+import { useDrafts } from "./drafts";
 import { RunTab, useAgentRuns } from "./RunTab";
 
 vi.mock("../../terminal/TerminalView", () => ({ TerminalView: () => <div>터미널</div> }));
@@ -234,3 +235,40 @@ test.each(["answered as unknown", "still on its way"] as const)(
     expect(await screen.findByRole("button", { name: "에이전트에게 실패 로그 보내기" })).toBeDisabled();
   },
 );
+
+test("a conversation puts the failure log into its draft once and sends nothing", async () => {
+  const onInstruct = vi.fn();
+  const wire = new ProjectWire({ trustNotRequired: true });
+  useAgentRuns.getState().set("c", "run-1");
+  render(
+    <RpcProvider client={wire.client}>
+      <TooltipProvider>
+        {/* Also while the conversation waits for an answer: nothing is typed into a terminal. */}
+        <RunTab task={chatTask("c", "waiting")} onInstruct={onInstruct} />
+      </TooltipProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("runtime.get")).toHaveLength(1));
+  await act(async () => {
+    wire.reply("projects.config", { config: { agent: { test: "true" } }, error: null });
+    wire.reply("runtime.get", {
+      rev: "1",
+      run: { ...runFixture, kind: "agentTest", state: "failed", exit: { code: 1 } },
+    });
+  });
+  const button = await screen.findByRole("button", { name: "실패 로그를 지시에 넣기" });
+  expect(screen.queryByRole("button", { name: "에이전트에게 실패 로그 보내기" })).not.toBeInTheDocument();
+  for (const times of [1, 2]) {
+    fireEvent.click(button);
+    await waitFor(() => expect(wire.requests("logs.search")).toHaveLength(times));
+    await act(async () =>
+      wire.reply("logs.search", {
+        items: [{ src: { kind: "run", runId: "run-1" }, text: "boom", ts: "1", stream: "stderr" }],
+        nextCursor: null,
+      }),
+    );
+    await waitFor(() => expect(onInstruct).toHaveBeenCalledTimes(times));
+  }
+  expect(useDrafts.getState().text.c?.split("> boom")).toHaveLength(2);
+  expect(wire.requests("agents.send")).toHaveLength(0);
+});

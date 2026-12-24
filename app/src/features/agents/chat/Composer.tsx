@@ -1,0 +1,150 @@
+import { type ReactNode, useEffect } from "react";
+import type { RpcError } from "../../../rpc/client";
+import type { ChatConversation, TimelineItem } from "../../../rpc/gen/rpc";
+import { messageText } from "../../../rpc/messages";
+import { useRpcMutation } from "../../../rpc/query";
+import { useRpcSession } from "../../../rpc/RpcProvider";
+import { Button, Kbd } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
+import { ComposeBox } from "../detail/ComposeBox";
+import { markSending, useDrafts, useSending } from "../detail/drafts";
+import type { AgentTask } from "../model";
+import { asRpcError, known, settled, submission, textHash, unanswered } from "./submission";
+
+/** Why the last press did not send. `requestId`: of a request that may still have arrived. */
+type Notice = { error: RpcError; requestId: string } | "withdrawn";
+
+/** Forgets the numbers the daemon is seen to have: those requests did arrive. */
+function useArrived(
+  task: string,
+  conversation: ChatConversation | undefined,
+  items: TimelineItem[],
+  setNotice: (next: (now: Notice | undefined) => Notice | undefined) => void,
+) {
+  useEffect(() => {
+    const ids = conversation?.queue.items.map((item) => item.id) ?? [];
+    for (const { body } of items) if (body.kind === "user" && body.instruction) ids.push(body.instruction);
+    for (const { requestId, hash } of known(task, ids)) {
+      const drafts = useDrafts.getState();
+      if (textHash((drafts.text[task] ?? "").trim()) === hash) drafts.set(task, "");
+      // What was said about the lost answer no longer holds.
+      setNotice((now) => (now && now !== "withdrawn" && now.requestId === requestId ? undefined : now));
+    }
+  }, [task, conversation, items, setNotice]);
+}
+
+/**
+ * Where the instructions of an open conversation are written. One button says what a press does:
+ * send now, or wait in the queue for the answer that is being made.
+ */
+export function Composer({
+  task,
+  conversation,
+  items,
+  focusRequest,
+}: {
+  task: AgentTask;
+  conversation?: ChatConversation;
+  items: TimelineItem[];
+  focusRequest?: number;
+}): ReactNode {
+  const { id } = task;
+  const text = useDrafts((state) => state.text[id] ?? "");
+  const submit = useRpcMutation("agents.submit");
+  const interrupt = useRpcMutation("agents.interrupt");
+  const { state } = useRpcSession();
+  // Both kept by the pane, so that they are there after a look at another tab.
+  const [notice, setNotice] = useKept<Notice | undefined>(`chat.notice:${id}`, undefined);
+  const [unstopped, setUnstopped] = useKept<{ turn: string; error: RpcError } | undefined>(
+    `chat.stop:${id}`,
+    undefined,
+  );
+  // Outside this screen: after a look at another tab the same text is not offered again.
+  const sending = useSending((state) => !!state.keys[id]);
+  useArrived(id, conversation, items, setNotice);
+
+  const turn = conversation?.turn;
+  const busy =
+    !!conversation &&
+    (!!turn || conversation.requests.length > 0 || conversation.sending !== null || conversation.compacting !== null);
+  // The process line says why.
+  const blocked =
+    !conversation ||
+    task.state === "failed" ||
+    conversation.process === "unknown" ||
+    conversation.process === "starting" ||
+    state !== "ready";
+  const send = (value: string) => {
+    const content = value.trim();
+    if (!conversation || blocked || !content || useSending.getState().keys[id]) return;
+    const drafts = useDrafts.getState();
+    if ((drafts.text[id] ?? "") !== value) drafts.set(id, value);
+    const revision = useDrafts.getState().revisions[id];
+    const { requestId, how } = submission(id, content, busy ? "queue" : "send");
+    markSending(id, true);
+    setNotice(undefined);
+    setUnstopped(undefined);
+    // Awaited: callbacks given to `mutate` are not called once the tab is hidden.
+    void (async () => {
+      try {
+        const row = await submit.mutateAsync({
+          id,
+          requestId,
+          generation: conversation.generation,
+          content: { type: "text", text: content },
+          how: { type: how },
+        });
+        settled(requestId);
+        if (row.state === "withdrawn") setNotice("withdrawn");
+        else if (useDrafts.getState().revisions[id] === revision) useDrafts.getState().set(id, "");
+      } catch (failed) {
+        const error = asRpcError(failed);
+        if (!unanswered(error)) settled(requestId);
+        setNotice({ error, requestId });
+      } finally {
+        markSending(id, false);
+      }
+    })();
+  };
+  const stop = async (of: string, generation: number) => {
+    setUnstopped(undefined);
+    try {
+      await interrupt.mutateAsync({ id, generation, what: { type: "turn", turn: of } });
+    } catch (failed) {
+      setUnstopped({ turn: of, error: asRpcError(failed) });
+    }
+  };
+  const asked = interrupt.variables;
+  const stopping =
+    !!conversation?.interrupting ||
+    (interrupt.isPending && asked?.id === id && asked.what.type === "turn" && asked.what.turn === turn?.id);
+  return (
+    <ComposeBox
+      draftId={id}
+      placeholder="다음 지시를 쓰세요. Enter 줄바꿈, Ctrl+Enter 보내기"
+      focusRequest={focusRequest}
+      onSubmit={send}
+    >
+      <Button type="submit" variant="primary" disabled={blocked || !text.trim() || sending}>
+        {busy ? "전송 예약" : "보내기"} <Kbd keys={["Ctrl", "Enter"]} />
+      </Button>
+      {turn && conversation && (
+        <Button disabled={stopping || state !== "ready"} onClick={() => void stop(turn.id, conversation.generation)}>
+          {stopping ? "중단하는 중…" : "중단"}
+        </Button>
+      )}
+      {notice && <p role="alert">{noticeLine(notice)}</p>}
+      {/* Not said over another answer. */}
+      {unstopped && (!turn || turn.id === unstopped.turn) && <p role="alert">{stopLine(unstopped.error)}</p>}
+    </ComposeBox>
+  );
+}
+
+const failureText = (error: RpcError) => messageText(error.code, error.detail, error.diagnosticId);
+const noticeLine = (notice: Notice) =>
+  notice === "withdrawn"
+    ? "앞서 되돌린 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다."
+    : failureText(notice.error);
+// The daemon's words for `turn_over` are written for steering.
+const stopLine = (error: RpcError) =>
+  error.code === "agents.turn_over" ? "답변이 이미 끝났습니다" : failureText(error);

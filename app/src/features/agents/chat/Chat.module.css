@@ -55,6 +55,20 @@
 .permission {
   padding: 0 var(--space-3);
 }
+.queue {
+  max-height: 30%;
+  overflow: auto;
+  padding: var(--space-1) var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.queue ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.queue li {
+  padding: var(--space-1) 0;
+}
 .process {
   padding: var(--space-2) var(--space-3);
   border-top: 1px solid var(--border);

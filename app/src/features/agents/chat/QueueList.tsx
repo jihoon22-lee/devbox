@@ -1,0 +1,171 @@
+import { type ReactNode, useEffect, useState } from "react";
+import type { RpcError } from "../../../rpc/client";
+import type { ChatContent, ChatConversation, QueueChange, QueuedInstruction } from "../../../rpc/gen/rpc";
+import { messageText } from "../../../rpc/messages";
+import { useRpcMutation } from "../../../rpc/query";
+import { useRpcSession } from "../../../rpc/RpcProvider";
+import { Button } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
+import { appendLast, useDrafts } from "../detail/drafts";
+import type { AgentTask } from "../model";
+import s from "./Chat.module.css";
+import { pausedText } from "./chatText";
+import { asRpcError, returned, returning, returns, unanswered } from "./submission";
+import type { ChatView } from "./useChat";
+
+/** Instructions whose taking back this window still waits for: their answer settles them. */
+const waiting = new Set<string>();
+
+const contentText = (content: ChatContent) =>
+  content.type === "text" ? content.text : `/${content.name} ${content.args}`.trim();
+
+/** Puts a text that was taken back at the end of the draft, once. */
+function restore(task: string, instruction: string) {
+  const text = returned(task, instruction);
+  if (text === undefined) return;
+  const drafts = useDrafts.getState();
+  drafts.set(task, appendLast(drafts.text[task] ?? "", text));
+}
+
+/** The instructions that are not finished, in their order, and why they do not go on. */
+export function QueueList({
+  task,
+  conversation,
+  gone,
+}: {
+  task: AgentTask;
+  conversation: ChatConversation;
+  gone: ChatView["gone"];
+}): ReactNode {
+  const { id } = task;
+  const { paused, items } = conversation.queue;
+  const change = useRpcMutation("agents.queue");
+  const { state } = useRpcSession();
+  const [failure, setFailure] = useKept<RpcError | undefined>(`chat.queue:${id}`, undefined);
+  // The texts on their way back are in the storage, which tells nobody.
+  const [, setDrawn] = useState(0);
+  const redraw = () => setDrawn((drawn) => drawn + 1);
+
+  const listed = new Set(items.map((item) => item.id));
+  const away = returns(id)
+    .filter(({ instruction }) => !listed.has(instruction) && !waiting.has(instruction))
+    .map((entry) => ({ ...entry, fate: gone(entry.instruction) }));
+  // A row that left the list after a lost answer: what became of it decides where its text goes.
+  useEffect(() => {
+    for (const { instruction, fate } of away) {
+      if (fate === "notSent") restore(id, instruction);
+      else if (fate === "sent") returned(id, instruction);
+      else continue;
+      // What was said about the lost answer no longer holds.
+      setFailure(undefined);
+    }
+  });
+  const lost = away.filter(({ fate }) => fate === "unsure");
+
+  const apply = (next: QueueChange) => {
+    setFailure(undefined);
+    return change.mutateAsync({ id, generation: conversation.generation, change: next });
+  };
+  const run = (next: QueueChange) => apply(next).catch((failed) => setFailure(asRpcError(failed)));
+  /** Keeps the row's text nowhere: an earlier try to take it back is forgotten. */
+  const finish = (instruction: string, next: QueueChange) => {
+    returned(id, instruction);
+    void run(next);
+  };
+  const takeBack = async (row: QueuedInstruction) => {
+    // Kept first: once the daemon withdraws it, the text is nowhere else.
+    returning(id, row.id, contentText(row.content));
+    waiting.add(row.id);
+    try {
+      await apply(
+        row.state === "unknown"
+          ? { type: "settle", instruction: row.id, delivered: false }
+          : { type: "remove", instruction: row.id, version: row.version },
+      );
+      restore(id, row.id);
+    } catch (failed) {
+      const error = asRpcError(failed);
+      if (!unanswered(error)) returned(id, row.id);
+      setFailure(error);
+    } finally {
+      waiting.delete(row.id);
+      redraw();
+    }
+  };
+
+  if (!paused && !items.length && !lost.length && !failure) return null;
+  const busy = change.isPending || state !== "ready";
+  // Something else has to be settled first.
+  const resumable = paused !== "unknown" && paused !== "setting" && task.state !== "failed";
+  const button = (name: string, press: () => void) => (
+    <Button size="sm" disabled={busy} onClick={press}>
+      {name}
+    </Button>
+  );
+  const removal = (row: QueuedInstruction) =>
+    button("지우기", () => finish(row.id, { type: "remove", instruction: row.id, version: row.version }));
+  return (
+    <section className={s.queue} aria-label="예약 목록">
+      {paused && (
+        <p className={s.status}>
+          <span>{pausedText(paused)}</span>
+          {resumable && button("계속", () => void run({ type: "resume" }))}
+        </p>
+      )}
+      <ul>
+        {items.map((row) => (
+          <li key={row.id}>
+            <div className={s.text}>{contentText(row.content)}</div>
+            <div className={s.status}>
+              {row.state === "queued" && removal(row)}
+              {row.state === "sending" && <span>보내는 중</span>}
+              {row.state === "unknown" && (
+                <>
+                  <span>전달 확인 안 됨</span>
+                  {button("전달됨으로 표시", () =>
+                    finish(row.id, { type: "settle", instruction: row.id, delivered: true }),
+                  )}
+                  {button("초안으로 되돌리기", () => void takeBack(row))}
+                </>
+              )}
+              {row.state === "refused" && (
+                <>
+                  <span>도구가 거절했습니다{row.reason && `: ${row.reason}`}</span>
+                  {button("초안으로 되돌리기", () => void takeBack(row))}
+                  {removal(row)}
+                </>
+              )}
+            </div>
+          </li>
+        ))}
+        {lost.map(({ instruction, text }) => (
+          <li key={instruction}>
+            <div className={s.text}>{text}</div>
+            <p className={s.note}>이 지시가 목록에 없습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.</p>
+            <div className={s.status}>
+              <Button
+                size="sm"
+                onClick={() => {
+                  restore(id, instruction);
+                  redraw();
+                }}
+              >
+                초안으로 옮기기
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  returned(id, instruction);
+                  redraw();
+                }}
+              >
+                닫기
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {failure && <p role="alert">{messageText(failure.code, failure.detail, failure.diagnosticId)}</p>}
+    </section>
+  );
+}

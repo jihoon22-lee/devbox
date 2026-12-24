@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ChatConversation, ChatFailure, ChatTimeline } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { TooltipProvider } from "../../../ui";
@@ -213,11 +213,56 @@ test("a conversation task without a base branch has three tabs and reads no term
   expect(screen.getByRole("tab", { name: "대화" })).toHaveAttribute("aria-selected", "true");
   await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(1));
   expect(wire.requests("terminal.list")).toHaveLength(0);
-  expect(screen.queryByLabelText("에이전트에게 보낼 지시")).not.toBeInTheDocument();
+  // The conversation's own box, not also the terminal task's.
+  expect(screen.getAllByLabelText("에이전트에게 보낼 지시")).toHaveLength(1);
 });
 
 test("with a base branch there are commits and runs, and a closed one is still read", async () => {
   const wire = await detail(chatTask("c", "closed"));
   expect(tabs()).toEqual(["대화", "파일", "변경", "커밋", "실행"]);
   await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(1));
+});
+
+test("a_request_for_the_focus_is_used_once", async () => {
+  const wire = await detail(chatTask("c"));
+  const box = () => screen.getByLabelText("에이전트에게 보낼 지시");
+  expect(box()).not.toHaveFocus();
+  fireEvent.click(screen.getByRole("tab", { name: "변경" }));
+  await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("agents.changes", {
+      base: "main",
+      ahead: 1,
+      behind: 0,
+      headOid: "h",
+      baseOid: "b",
+      files: [{ path: "a.txt", oldPath: null, status: "modified", added: 1, removed: 1 }],
+    }),
+  );
+  await waitFor(() => expect(wire.requests("agents.patch")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("agents.patch", {
+      patch: "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old text\n+new text\n",
+      truncated: false,
+    }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "변경 전 1줄" }));
+  fireEvent.click(await screen.findByRole("button", { name: "지시에 인용" }));
+  expect(screen.getByRole("tab", { name: "대화" })).toHaveAttribute("aria-selected", "true");
+  await waitFor(() => expect(box()).toHaveFocus());
+
+  fireEvent.click(screen.getByRole("tab", { name: "파일" }));
+  const tab = screen.getByRole("tab", { name: "대화" });
+  tab.focus();
+  fireEvent.click(tab);
+  expect(box()).not.toHaveFocus();
+  expect(tab).toHaveFocus();
+});
+
+test("a_closed_conversation_only_reads", async () => {
+  await mount({ queue: { paused: "ended", direct: null, items: [] } }, chatTask("c", "closed"));
+  expect(screen.getByText("처음")).toBeInTheDocument();
+  expect(screen.queryByLabelText("에이전트에게 보낼 지시")).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "예약 목록" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });

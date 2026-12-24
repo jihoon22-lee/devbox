@@ -10,10 +10,10 @@ import { useKept } from "../../../workbench/kept";
 import { useProjectTrust } from "../../projects/useProjectTrust";
 import { LogView } from "../../runs/LogView";
 import { resultLabel } from "../../runs/runPresentation";
-import { type AgentTask, ownerProject } from "../model";
+import { type AgentTask, isChat, ownerProject } from "../model";
 import s from "./Detail.module.css";
 import { useAgentResult } from "./data";
-import { markSending, useSending } from "./drafts";
+import { markSending, useDrafts, useSending } from "./drafts";
 import { readFailureLogs } from "./failureLogs";
 import { QueryError } from "./QueryError";
 export const useAgentRuns = create<{
@@ -25,7 +25,16 @@ export const useAgentRuns = create<{
 }));
 const logsKey = (task: string, run: string) => `logs:${task}:${run}`;
 
-export function RunTab({ task }: { task: AgentTask }) {
+export function RunTab({
+  task,
+  onInstruct,
+}: {
+  task: AgentTask;
+  /** Goes to where the next instruction is written. */
+  onInstruct?: () => void;
+}) {
+  // A conversation gets the log in its draft: the user sends it, also while an answer is made.
+  const chat = isChat(task);
   const selected = useAgentRuns((state) => state.runs[task.id]);
   const test = useRpcMutation("agents.test");
   const send = useRpcMutation("agents.send");
@@ -85,7 +94,9 @@ export function RunTab({ task }: { task: AgentTask }) {
     }
   };
   const sendLogs = async () => {
-    if (!id || task.state === "closed" || task.state === "waiting" || sending.current || sent === id) return;
+    if (!id || task.state === "closed" || sending.current) return;
+    // Text sent while a terminal task waits could answer its approval prompt, as in the composer.
+    if (!chat && (task.state === "waiting" || sent === id)) return;
     const key = logsKey(task.id, id);
     if (useSending.getState().keys[key]) return;
     markSending(key, true);
@@ -96,16 +107,21 @@ export function RunTab({ task }: { task: AgentTask }) {
     try {
       const text = await readFailureLogs(client, id, controller.signal);
       controller.signal.throwIfAborted();
-      updateAgent(await send.mutateAsync({ id: task.id, text }));
-      setSent(id);
-      setFeedback("실패 로그를 보냈습니다.");
+      if (chat) {
+        useDrafts.getState().appendOnce(task.id, text);
+        onInstruct?.();
+      } else {
+        updateAgent(await send.mutateAsync({ id: task.id, text }));
+        setSent(id);
+        setFeedback("실패 로그를 보냈습니다.");
+      }
     } catch (error) {
       // Before the abort check: the log may have arrived also when this screen has gone.
       if (error instanceof RpcError && error.code === "agents.delivery_unknown") setSent(id);
       if (controller.signal.aborted) return;
       if (error instanceof RpcError) {
         setFeedback(messageText(error.code, error.detail, error.diagnosticId));
-      } else setFeedback(localizedError(error, "실패 로그를 보내지 못했습니다."));
+      } else setFeedback(localizedError(error, `실패 로그를 ${chat ? "넣지" : "보내지"} 못했습니다.`));
     } finally {
       markSending(key, false);
       if (sending.current === controller) {
@@ -160,13 +176,16 @@ export function RunTab({ task }: { task: AgentTask }) {
           {button}
           {detail.data?.run.state === "failed" && task.state !== "closed" && (
             <Button
-              // Text sent while the agent waits could answer its approval prompt, as in the composer.
               disabled={
-                state !== "ready" || busy || onItsWay || test.isPending || sent === id || task.state === "waiting"
+                state !== "ready" ||
+                busy ||
+                onItsWay ||
+                test.isPending ||
+                (!chat && (sent === id || task.state === "waiting"))
               }
               onClick={() => void sendLogs()}
             >
-              에이전트에게 실패 로그 보내기
+              {chat ? "실패 로그를 지시에 넣기" : "에이전트에게 실패 로그 보내기"}
             </Button>
           )}
           {feedback && <p role="status">{feedback}</p>}

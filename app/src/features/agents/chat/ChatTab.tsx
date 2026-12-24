@@ -3,7 +3,9 @@ import type { ChatConversation } from "../../../rpc/gen/rpc";
 import type { AgentTask } from "../model";
 import s from "./Chat.module.css";
 import { ChatItems, useListedChat } from "./ChatItems";
+import { Composer } from "./Composer";
 import { ProcessLine } from "./ProcessLine";
+import { QueueList } from "./QueueList";
 
 /** The permission the tool says it works with. */
 function permissionLine(conversation: ChatConversation | undefined) {
@@ -13,7 +15,7 @@ function permissionLine(conversation: ChatConversation | undefined) {
   return name ? `권한: ${name} · ${reported.detail}` : `권한: ${reported.detail}`;
 }
 
-export function ChatTab({ task }: { task: AgentTask }): ReactNode {
+export function ChatTab({ task, focusRequest }: { task: AgentTask; focusRequest?: number }): ReactNode {
   const chat = useListedChat(task.id);
   const { view } = chat;
   const permission = permissionLine(view.conversation);
@@ -26,6 +28,13 @@ export function ChatTab({ task }: { task: AgentTask }): ReactNode {
         conversation={view.conversation}
         preparing={view.items.some((item) => item.open && item.body.kind === "preparation")}
       />
+      {/* A closed task answers anything with `bad_state`. */}
+      {task.state !== "closed" && (
+        <>
+          {view.conversation && <QueueList task={task} conversation={view.conversation} gone={view.gone} />}
+          <Composer task={task} conversation={view.conversation} items={view.items} focusRequest={focusRequest} />
+        </>
+      )}
     </div>
   );
 }

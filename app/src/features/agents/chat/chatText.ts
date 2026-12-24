@@ -1,4 +1,11 @@
-import type { ChatFailure, ChatFileChange, ChatItemBody, NoticeCode, OpenFailure } from "../../../rpc/gen/rpc";
+import type {
+  ChatFailure,
+  ChatFileChange,
+  ChatItemBody,
+  NoticeCode,
+  OpenFailure,
+  PauseReason,
+} from "../../../rpc/gen/rpc";
 
 /** Code units of an open text that are drawn. */
 export const TAIL = 64 * 1024;
@@ -97,6 +104,24 @@ export function noticeText(body: Extract<ChatItemBody, { kind: "notice" }>): str
   const ours = body.code === "tool" ? undefined : (NOTICE[body.code] as string | undefined);
   if (!ours) return body.text || "알림";
   return WITH_TEXT.has(body.code) && body.text ? `${ours}: ${body.text}` : ours;
+}
+
+const PAUSED: Record<PauseReason, string> = {
+  user: "예약을 멈췄습니다",
+  interrupted: "중단해서 예약을 멈췄습니다",
+  failed: "답변이 실패해 예약을 멈췄습니다",
+  restarted: "Devbox가 다시 시작되어 예약을 멈췄습니다",
+  ended: "도구가 종료되어 예약을 멈췄습니다",
+  replaced: "새 대화로 바뀌어 예약을 멈췄습니다",
+  returned: "보내지 못한 지시가 있어 예약을 멈췄습니다",
+  unknown: "전달을 확인하지 못한 지시가 있어 예약을 멈췄습니다",
+  trust: "폴더의 도구 설정을 확인해야 이어 갑니다",
+  setting: "바꾼 설정이 적용되지 않아 예약을 멈췄습니다",
+};
+
+export function pausedText(reason: PauseReason): string {
+  // A reason of a later daemon is not in the table.
+  return (PAUSED[reason] as string | undefined) ?? PAUSED.user;
 }
 
 export function changeText(change: ChatFileChange): string {

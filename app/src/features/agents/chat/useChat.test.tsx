@@ -407,3 +407,75 @@ test("a state read lost with the connection is not an error", async () => {
   await act(() => new Promise<void>((done) => setTimeout(done, 20)));
   expect(chat.view.result.current.error).toBeNull();
 });
+
+const queued = (id: string) => ({
+  id,
+  content: { type: "text", text: id },
+  state: "queued",
+  reason: null,
+  version: 1,
+  atMs: 1,
+});
+const sentRow = (position: number, instruction: string) =>
+  row(position, { body: { kind: "user", text: instruction, instruction } });
+
+async function queue(chat: Awaited<ReturnType<typeof mount>>, ...ids: string[]) {
+  const reads = () => chat.wire.requests("agents.conversation");
+  const sent = reads().length;
+  if (chat.view.result.current.conversation) {
+    const sub = chat.wire.sent.filter((m) => m.topic === "agents.changed").at(-1)!;
+    await act(async () =>
+      chat.wire.deliver({ type: "event", subId: sub.id, rev: String(10 + sent), payload: { id: "a" } }),
+    );
+    await waitFor(() => expect(reads()).toHaveLength(sent + 1));
+  } else await waitFor(() => expect(reads()).toHaveLength(1));
+  await act(async () =>
+    chat.wire.reply("agents.conversation", { id: "a", head: 1, queue: { items: ids.map(queued) } }),
+  );
+  await waitFor(() => expect(chat.view.result.current.conversation?.queue.items.map((item) => item.id)).toEqual(ids));
+}
+
+test("an instruction gone from the queue is judged by a read that started afterwards", async () => {
+  const chat = await mount();
+  const gone = (id: string) => chat.view.result.current.gone(id);
+  await chat.reply(page([row(1)], 7));
+  await queue(chat, "i1", "i2", "i3");
+  expect(gone("never")).toBe("unsure");
+  await queue(chat, "i3");
+  expect(gone("i1")).toBe("reading");
+  // Read without a notice.
+  await chat.asked(2);
+  expect(chat.params()[1]).toEqual({ id: "a", afterChange: 7, limit: 200 });
+  await chat.reply(page([sentRow(2, "i2")], 8));
+  expect(gone("i1")).toBe("notSent");
+  expect(gone("i2")).toBe("sent");
+
+  // A read that was on its way before the answer does not count.
+  await act(async () => chat.notice(9));
+  await chat.asked(3);
+  await queue(chat);
+  await chat.reply(page([], 9));
+  expect(gone("i3")).toBe("reading");
+  await chat.asked(4);
+  await chat.reply(page([], 9));
+  expect(gone("i3")).toBe("notSent");
+
+  // Read again from the last page: what was seen says nothing any more.
+  await act(async () => chat.notice(10));
+  await chat.asked(5);
+  await chat.reply(page([], 3));
+  await chat.asked(6);
+  await chat.reply(page([row(1)], 3));
+  expect(gone("i1")).toBe("unsure");
+  expect(gone("i2")).toBe("unsure");
+});
+
+test("a row that was let go still tells that its instruction was sent", async () => {
+  const chat = await mount();
+  await chat.reply(page([sentRow(1, "i1")], 7));
+  await act(async () => chat.notice(8));
+  await chat.asked(2);
+  await chat.reply(page(rows(2, 350), 8));
+  expect(chat.view.result.current.items[0]?.position).toBe(51);
+  expect(chat.view.result.current.gone("i1")).toBe("sent");
+});

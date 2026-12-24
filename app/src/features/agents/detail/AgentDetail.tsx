@@ -102,7 +102,11 @@ export function AgentDetail({
     );
   if (task.closedHow === "archived")
     return <EmptyState title="목록에서 정리한 작업입니다" body="작업 파일과 Git 브랜치를 보존했습니다." />;
-  const instruct = () => (chat ? setTab("chat") : setFocus((previous) => (previous ?? 0) + 1));
+  // Asks the composer for the focus: the conversation's in its tab, or the one under the tabs.
+  const instruct = () => {
+    if (chat) setTab("chat");
+    setFocus((previous) => (previous ?? 0) + 1);
+  };
   // Going to the terminal tab asks for the shell here, as opening the task does.
   const takeTerminal = () => {
     if (paneId !== undefined) takePane(paneId);
@@ -117,6 +121,8 @@ export function AgentDetail({
     if (next === "terminal") takeTerminal();
     setTab(next);
     setTerminalFocus(undefined);
+    // Or the composer would take the focus each time the conversation's tab comes back.
+    setFocus(undefined);
   };
   const pressResume = () => {
     selectTab("terminal");
@@ -190,7 +196,7 @@ export function AgentDetail({
         role="tabpanel"
         aria-label={tabs.find((item) => item.id === tab)?.label}
       >
-        {tab === "chat" && <ChatTab task={task} />}
+        {tab === "chat" && <ChatTab task={task} focusRequest={focus} />}
         {tab === "terminal" && (
           <TerminalTab
             task={task}
@@ -211,7 +217,7 @@ export function AgentDetail({
             />
           ))}
         {tab === "commits" && <CommitsTab agentId={id} />}
-        {tab === "run" && <RunTab task={task} />}
+        {tab === "run" && <RunTab task={task} onInstruct={instruct} />}
         {tab === "instructions" && <InstructionsTab task={task} />}
       </div>
       {!chat && task.state !== "closed" && (

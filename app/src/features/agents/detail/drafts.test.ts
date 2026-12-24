@@ -1,4 +1,11 @@
-import { composingDrafts, useDrafts } from "./drafts";
+import { appendLast, composingDrafts, useDrafts } from "./drafts";
+
+test("a returned text goes after the draft unless the draft already ends with it", () => {
+  expect(appendLast("", "계속")).toBe("계속");
+  expect(appendLast("계속해서 고쳐 줘", "계속")).toBe("계속해서 고쳐 줘\n\n계속");
+  expect(appendLast("먼저\n", "계속")).toBe("먼저\n\n계속");
+  expect(appendLast("먼저\n\n계속", "계속")).toBe("먼저\n\n계속");
+});
 
 const stored = (text: Record<string, string>) => JSON.stringify({ state: { text }, version: 0 });
 const storedText = () => JSON.parse(localStorage.getItem("devbox.agentDrafts")!).state.text;

@@ -17,14 +17,43 @@ export interface ChatView {
   /** Reads older rows until the row at `position` is in `items`. False: there is no such row. */
   load(position: number): Promise<boolean>;
   conversation?: ChatConversation;
+  /**
+   * What became of an instruction that is not in `conversation.queue.items`. The state and the rows
+   * are read apart, so not being listed does not yet mean it was taken back. `reading`: wait.
+   * `unsure`: this window never saw it listed, so it cannot tell.
+   */
+  gone(instruction: string): "sent" | "notSent" | "reading" | "unsure";
   loading: boolean;
   error: RpcError | null;
   retry(): void;
 }
 
 /** What is held of one conversation. It outlives a hidden window, not another task. */
-type Store = { id: string; timeline: Timeline; loaded: boolean; error: RpcError | null };
-const blank = (id: string): Store => ({ id, timeline: empty, loaded: false, error: null });
+type Store = {
+  id: string;
+  timeline: Timeline;
+  loaded: boolean;
+  error: RpcError | null;
+  /** Instructions seen as a row, also rows let go since, and instructions seen in the queue. */
+  sent: Set<string>;
+  queued: Set<string>;
+  /** By instruction that left the queue, the reads of changes started by then. */
+  dropped: Map<string, number>;
+  /** Reads of changes started, and the number of the last one that succeeded. */
+  started: number;
+  finished: number;
+};
+const blank = (id: string): Store => ({
+  id,
+  timeline: empty,
+  loaded: false,
+  error: null,
+  sent: new Set(),
+  queued: new Set(),
+  dropped: new Map(),
+  started: 0,
+  finished: 0,
+});
 
 type Params = Omit<Methods["agents.timeline"]["params"], "id">;
 
@@ -91,6 +120,7 @@ function follow(
     const page = await client.call("agents.timeline", { id: store.id, ...params });
     // Ends the job: nothing of a late answer may be taken.
     if (closed) throw new RpcError("cancelled");
+    for (const { body } of page.items) if (body.kind === "user" && body.instruction) store.sent.add(body.instruction);
     return page;
   };
   const latest = async () => {
@@ -102,6 +132,8 @@ function follow(
   const answer = async (params: Params, held = store.timeline.change) => {
     const page = await read(params);
     if (page.change >= held) return page;
+    // What was seen belongs to the later state.
+    for (const seen of [store.sent, store.queued, store.dropped]) seen.clear();
     await latest();
     return undefined;
   };
@@ -122,7 +154,9 @@ function follow(
   };
   // Only this, or a whole sync, says that the newest rows are here again.
   const changes = async () => {
+    const number = ++store.started;
     await newer();
+    store.finished = number;
     store.error = null;
   };
   const again = async (position: number) => {
@@ -200,6 +234,8 @@ function follow(
 
   return {
     sync,
+    /** Reads the changes without a notice. */
+    check: () => void run(owed ? catchUp : changes),
     loadOlder() {
       if (olderQueued) return;
       olderQueued = true;
@@ -270,7 +306,9 @@ export function useChat(id: string, atEnd: { readonly current: boolean }): ChatV
           before.id === held.id &&
           before.timeline === held.timeline &&
           before.loaded === held.loaded &&
-          before.error === held.error
+          before.error === held.error &&
+          // A read that brought nothing still settles what left the queue.
+          (!held.dropped.size || before.finished === held.finished)
             ? before
             : { ...held },
         ),
@@ -292,6 +330,38 @@ export function useChat(id: string, atEnd: { readonly current: boolean }): ChatV
     };
   }, [client, qc, id, visible, atEnd]);
 
+  // A cached answer of before this window's time would name instructions whose rows it never read.
+  const answered = conversation.isFetchedAfterMount ? conversation.data : undefined;
+  useEffect(() => {
+    const held = store.current;
+    // `queue` is absent only in a partial answer.
+    const items = answered?.id === held.id ? answered.queue?.items : undefined;
+    if (!items) return;
+    const listed = new Set(items.map((item) => item.id));
+    let read = false;
+    for (const instruction of held.queued) {
+      if (listed.has(instruction) || held.dropped.has(instruction)) continue;
+      held.dropped.set(instruction, held.started);
+      read ||= !held.sent.has(instruction);
+    }
+    for (const instruction of listed) {
+      held.queued.add(instruction);
+      held.dropped.delete(instruction);
+    }
+    if (read) reader.current?.check();
+  }, [answered]);
+
+  const gone = useCallback(
+    (instruction: string): ReturnType<ChatView["gone"]> => {
+      const held = store.current;
+      if (held.id !== id) return "unsure";
+      if (held.sent.has(instruction)) return "sent";
+      if (!held.queued.has(instruction)) return "unsure";
+      const from = held.dropped.get(instruction);
+      return from === undefined || held.finished <= from ? "reading" : "notSent";
+    },
+    [id],
+  );
   const loadOlder = useCallback(() => reader.current?.loadOlder(), []);
   const load = useCallback((position: number) => reader.current?.load(position) ?? Promise.resolve(false), []);
   const { refetch } = conversation;
@@ -311,6 +381,7 @@ export function useChat(id: string, atEnd: { readonly current: boolean }): ChatV
     loadOlder,
     load,
     conversation: conversation.data,
+    gone,
     loading: !view.loaded && !error,
     error,
     retry,
