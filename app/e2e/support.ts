@@ -55,7 +55,10 @@ if [ "$1" = "logs" ]; then
   lines=${quote(join(home, "docker-log-"))}$id
   if [ -f "$lines" ]; then
     case " $* " in
-      *" --tail 200 "*) exec tail -n 200 -f "$lines" ;;
+      *" --tail "*)
+        last=$*
+        last=\${last#*--tail }
+        exec tail -n "\${last%% *}" -f "$lines" ;;
       *" --follow "*) exec tail -n +1 -f "$lines" ;;
       *) exec cat "$lines" ;;
     esac
