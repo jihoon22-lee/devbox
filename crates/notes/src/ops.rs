@@ -2,6 +2,7 @@
 //! Every write is a `devbox-documents` CAS or no-replace operation.
 use crate::R;
 use crate::attachments::{self, AssetError, MAX_ASSET_BYTES};
+use crate::insert_model::InsertPlace;
 use crate::links::{join_relative, percent_decode};
 use crate::model::*;
 use crate::reading::render_reading;
@@ -10,7 +11,7 @@ use crate::service::{NotesService, VAULT, docs_fail, invalid};
 use crate::templates::{self, TemplateInput};
 use crate::vault::{self, MAX_TITLE_BYTES, hidden};
 use data_encoding::BASE64;
-use devbox_documents::{DocKind, DocumentsError, Expect, NOTE_LIMIT};
+use devbox_documents::{DiskRev, DocKind, DocumentsError, Expect, NOTE_LIMIT};
 use devbox_protocol::{Done, Fail, Internal};
 use std::collections::HashMap;
 
@@ -33,6 +34,38 @@ pub(crate) fn template_problem(problem: TemplateProblem) -> Fail<NotesError> {
     NotesError::InvalidTemplate { problem }.into()
 }
 
+/// A new note whose name, folder and template are checked. Nothing of it is written yet.
+pub(crate) struct NewNote {
+    /// The wanted path, before any suffix.
+    path: String,
+    title: String,
+    template: Option<String>,
+    date: String,
+    time: String,
+    pc: String,
+}
+
+impl NewNote {
+    /// The `n`th path (1 to 100) and the text a note at it starts with.
+    pub(crate) fn candidate(&self, n: usize) -> R<(String, String)> {
+        let path = vault::with_suffix(&self.path, n);
+        let text = match &self.template {
+            None => format!("# {}\n", self.title),
+            Some(content) => {
+                let input = TemplateInput {
+                    target: path.clone(),
+                    title: self.title.clone(),
+                    date: self.date.clone(),
+                    time: self.time.clone(),
+                    pc: self.pc.clone(),
+                };
+                templates::render(content, &input).map_err(template_problem)?
+            }
+        };
+        Ok((path, text))
+    }
+}
+
 /// Image `src` values in document order (remote ones are blocked by the renderer).
 fn image_sources(body: &str) -> Vec<String> {
     use pulldown_cmark::{Event, Parser, Tag};
@@ -46,36 +79,11 @@ fn image_sources(body: &str) -> Vec<String> {
 
 impl NotesService {
     pub async fn create(&self, p: CreateNote) -> R<CreatedNote> {
-        let title = p.title.trim();
-        if !vault::valid_folder(&p.folder)
-            || title.is_empty()
-            || title.len() > MAX_TITLE_BYTES
-            || title.chars().any(char::is_control)
-        {
-            return Err(NotesError::InvalidName.into());
-        }
-        let name = vault::note_file_name(title).ok_or(NotesError::InvalidName)?;
-        let template = match p.template.as_deref() {
-            None => None,
-            Some(name) => Some(self.template_text(name).await?),
-        };
-        let (date, time) = (self.s.today)();
-        let pc = (self.s.pc)().await;
+        let new = self
+            .new_note(&p.folder, &p.title, p.template.as_deref())
+            .await?;
         for n in 1..=MAX_TRIES {
-            let path = vault::with_suffix(&vault::join(&p.folder, &name), n);
-            let text = match &template {
-                None => format!("# {title}\n"),
-                Some(content) => {
-                    let input = TemplateInput {
-                        target: path.clone(),
-                        title: title.into(),
-                        date: date.clone(),
-                        time: time.clone(),
-                        pc: pc.clone(),
-                    };
-                    templates::render(content, &input).map_err(template_problem)?
-                }
-            };
+            let (path, text) = new.candidate(n)?;
             match self
                 .s
                 .docs
@@ -91,6 +99,66 @@ impl NotesService {
             }
         }
         Err(NotesError::Exists.into())
+    }
+    pub(crate) async fn new_note(
+        &self,
+        folder: &str,
+        title: &str,
+        template: Option<&str>,
+    ) -> R<NewNote> {
+        let title = title.trim();
+        if !vault::valid_folder(folder)
+            || title.is_empty()
+            || title.len() > MAX_TITLE_BYTES
+            || title.chars().any(char::is_control)
+        {
+            return Err(NotesError::InvalidName.into());
+        }
+        let name = vault::note_file_name(title).ok_or(NotesError::InvalidName)?;
+        let template = match template {
+            None => None,
+            Some(name) => Some(self.template_text(name).await?),
+        };
+        let (date, time) = (self.s.today)();
+        Ok(NewNote {
+            path: vault::join(folder, &name),
+            title: title.into(),
+            template,
+            date,
+            time,
+            pc: (self.s.pc)().await,
+        })
+    }
+    /// Where a text would go now: an existing note with its version on disk, or the first free
+    /// name of a new one, which is not taken by asking.
+    pub async fn insert_target(&self, place: &InsertPlace) -> R<(String, Option<DiskRev>)> {
+        match place {
+            InsertPlace::Existing { path } => {
+                let note = self.read(NotePath { path: path.clone() }).await?;
+                Ok((note.path, Some(note.rev)))
+            }
+            InsertPlace::New {
+                folder,
+                title,
+                template,
+            } => {
+                let new = self.new_note(folder, title, template.as_deref()).await?;
+                for n in 1..=MAX_TRIES {
+                    let (path, _) = new.candidate(n)?;
+                    match self.s.docs.stat_entry(&self.key(&path)).await {
+                        Ok(_) => continue,
+                        Err(Fail::Domain(DocumentsError::NotFound)) => return Ok((path, None)),
+                        Err(e) => return Err(docs_fail(e)),
+                    }
+                }
+                Err(NotesError::Exists.into())
+            }
+        }
+    }
+    /// `YYYY-MM-DD HH:MM` now, local.
+    pub fn now_minute(&self) -> String {
+        let (date, time) = (self.s.today)();
+        format!("{date} {time}")
     }
     async fn template_text(&self, name: &str) -> R<String> {
         let path = format!("{}/{name}.md", self.s.settings.templates_folder);

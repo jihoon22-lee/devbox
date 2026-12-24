@@ -191,3 +191,35 @@ async fn a_shell_cannot_ask_for_a_quote() {
         json!({"text":"출처: web\n> 10:00 stdout ready","lines":1,"omitted":0,"masked":0})
     );
 }
+
+#[tokio::test]
+async fn a_shell_client_cannot_preview_a_note_insert() {
+    let d = fixture();
+    let params = json!({
+        "place":{"kind":"new","folder":"","title":"Trouble","template":null},
+        "text":"one line",
+        "sources":[{"kind":"log","label":"web"}],
+    });
+    for kind in [ClientKind::Cli, ClientKind::Mcp] {
+        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
+            .await
+            .expect("fixture client");
+        let result = bounded(other.raw_call("notes.insert_preview", params.clone(), None)).await;
+        assert!(
+            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
+            "{kind:?}: {result:?}"
+        );
+    }
+    let reply = renderer(&d, "notes.insert_preview", params).await;
+    let ServerMessage::Response {
+        error: None,
+        result: Some(result),
+        ..
+    } = &reply
+    else {
+        panic!("{reply:?}");
+    };
+    let preview: Value = serde_json::from_str(result.get()).expect("preview");
+    assert_eq!(preview["path"], "Trouble.md");
+    assert_eq!(preview["rev"], Value::Null);
+}

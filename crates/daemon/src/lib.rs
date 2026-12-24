@@ -7,6 +7,7 @@ pub mod env_file;
 mod exe;
 mod folders;
 mod hostname;
+mod insert_note;
 mod knowledge;
 mod knowledge_routes;
 mod launch;
@@ -336,6 +337,9 @@ pub async fn run(paths: Paths, foreground: bool) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod quote_tests;
+
+#[cfg(test)]
+mod insert_note_tests;
 
 #[cfg(test)]
 mod response_note_tests;

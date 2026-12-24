@@ -220,6 +220,8 @@ domain_error! {
         OpenUnsaved = "notes.open_unsaved",
         SummaryBroken = "notes.summary_broken",
         Conflict = "notes.conflict",
+        // Stored values cannot be read, so a text cannot be searched for them.
+        SecretsLocked = "secrets_locked",
         // `[notes]` did not load, so there is no vault (no default is assumed).
         Disabled = "notes.disabled",
     }
