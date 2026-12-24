@@ -50,6 +50,8 @@ pub(crate) struct Standing {
     pub unknown: bool,
     /// When the stop of the open turn was sent.
     pub stopping: Option<i64>,
+    /// When the `Set` that is waited for went out.
+    pub asked_since: Option<i64>,
 }
 
 /// Whether the tool may be opened again. The daemon's own reasons come from `next_step`, so only
@@ -65,7 +67,8 @@ pub(crate) fn may_open(
     }
     let longer = |since: Option<i64>, limit| since.is_some_and(|at| now_ms - at > limit);
     let gone = matches!(s.process, ChatProcess::Off | ChatProcess::Unknown) || s.failed;
-    let unanswered = longer(s.sending_since, SENDING_MS) || longer(s.awaiting_since, SENDING_MS);
+    let sent = [s.sending_since, s.awaiting_since, s.asked_since];
+    let unanswered = sent.into_iter().any(|since| longer(since, SENDING_MS));
     let stuck = longer(s.stopping, STOP_MS) || (!s.turn && unanswered);
     // Only the tool's own record can tell whether an unconfirmed instruction arrived.
     let idle = s.process == ChatProcess::On
@@ -73,7 +76,9 @@ pub(crate) fn may_open(
         && !s.requests
         && s.awaiting_since.is_none()
         && s.sending_since.is_none();
-    if !why.by_user() || gone || stuck || (idle && (s.unknown || why == ReopenFor::Trust)) {
+    let settled = s.asked_since.is_none();
+    let idle_too = idle && settled && (s.unknown || why == ReopenFor::Trust);
+    if !why.by_user() || gone || stuck || idle_too {
         Ok(())
     } else if s.process == ChatProcess::On && !idle {
         // What `agents.submit` would call busy too, but for a `direct` that is not sent yet.

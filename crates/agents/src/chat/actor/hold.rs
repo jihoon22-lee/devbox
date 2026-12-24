@@ -60,7 +60,9 @@ impl Inbox {
                 biased;
                 message = self.messages.recv() => match message? {
                     // These come from the holder.
-                    message @ (ActorMessage::Stop { .. } | ActorMessage::ReopenHeld { .. }) => {
+                    message @ (ActorMessage::Stop { .. }
+                    | ActorMessage::ReopenHeld { .. }
+                    | ActorMessage::Configure { held: true, .. }) => {
                         return Some(Taken::Message(message));
                     }
                     message => self.waiting.push_back(message),

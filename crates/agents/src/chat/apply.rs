@@ -13,12 +13,13 @@ pub(super) use note::alert;
 
 use super::model::*;
 use super::queue;
+use super::settings;
 use super::store::{self as chats, ChatRow};
 use crate::{model::AgentTask, service::Result};
 use devbox_harness::{
     adapter::{Event, Input, Stream, TurnEnd},
     client::Received,
-    model::{ItemStatus, NoticeCode, NoticeLevel},
+    model::{ItemStatus, NoticeCode, NoticeLevel, SettingKey},
     wire::Entry,
 };
 use devbox_protocol::Internal;
@@ -111,8 +112,8 @@ pub enum Change {
     /// The conversation cannot go on as it is, for a reason the records do not carry. The first
     /// reason stays.
     Failed { at_ms: i64, failure: ChatFailure },
-    /// The open tool tells of its background work: the list starts empty.
-    ListsWork,
+    /// A `Set` of this setting certainly did not reach the tool.
+    NotSet { at_ms: i64, key: SettingKey },
     /// The process has ended. `asked`: we told it to.
     Over { at_ms: i64, asked: bool },
 }
@@ -179,6 +180,7 @@ pub fn process_over(
     chat.record.tool_process = None;
     chat.record.work = None;
     chat.record.clear_stop();
+    settings::over(&mut chat.record);
     chat.record.process = ChatProcess::Off;
     Ok(left)
 }
@@ -270,10 +272,8 @@ impl<'a, 't> Applying<'a, 't> {
                     }
                 }
                 Change::Over { at_ms, asked } => self.over(at_ms, asked)?,
-                Change::ListsWork => {
-                    if self.chat.record.process != ChatProcess::Off {
-                        self.chat.record.work.get_or_insert_default();
-                    }
+                Change::NotSet { at_ms, key } => {
+                    settings::not_set(&mut self.chat.record, key, at_ms);
                 }
                 Change::Text { .. } => {}
             }

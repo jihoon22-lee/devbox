@@ -3,7 +3,7 @@
 use super::{
     Actor, BATCH, BATCH_BYTES, OPEN, Panicked, SAVE,
     end_host::tell,
-    link::{Link, add_unsent, process_of, settings_of},
+    link::{Link, add_unsent, process_of},
 };
 use crate::{
     chat::{
@@ -11,7 +11,8 @@ use crate::{
         fault::Fault,
         model::{ChatProcess, InstructionState},
         procs::since_tool,
-        queue::{decide, mark_sending},
+        queue::{Decided, decide, mark_sending},
+        settings,
         store::{self as chats, ChatRow, ReadChat},
         submit::Refusal,
         wire::TrustAnswer,
@@ -87,6 +88,19 @@ pub(crate) enum Sends {
     Settled,
 }
 
+/// What a write decided besides what it stored.
+#[derive(Default)]
+struct Went {
+    /// An instruction, the answer to a request or a setting is on its way.
+    sent: bool,
+    answered: bool,
+    set: bool,
+    /// The tool is off, and an instruction needs it.
+    open: bool,
+    /// A setting needs the tool opened again.
+    reopen: bool,
+}
+
 /// What may go out with a write.
 struct Out {
     steer: Option<Command>,
@@ -97,8 +111,7 @@ struct Out {
 }
 
 impl AgentsService {
-    /// Gives the adapter `steer`, or else the instruction that `next_step` names, within the
-    /// write that stores it. Whether one went in.
+    /// Gives the adapter `steer`, or else what `next_step` names, within the write that stores it.
     fn send_next(
         &self,
         id: &str,
@@ -107,24 +120,42 @@ impl AgentsService {
         chat: &mut ChatRow,
         task: &AgentTask,
         out: Out,
-    ) -> rusqlite::Result<bool> {
+    ) -> rusqlite::Result<Went> {
+        let mut went = Went::default();
         let command = match out.steer {
             Some(command) => command,
-            None => {
-                let Some(mut row) = decide(tx, chat, task, out.held)?.1 else {
-                    return Ok(false);
-                };
-                // Without a readable body there is nothing to send.
-                let Some(stored) = row.stored.clone() else {
-                    return Ok(false);
-                };
-                mark_sending(tx, chat, &mut row)?;
-                Command::Instruct {
-                    id: row.id,
-                    content: stored.content,
-                    settings: settings_of(link.tool, &link.open),
+            None => match decide(tx, chat, task, out.held)? {
+                Decided::Send(mut row) => {
+                    // Without a readable body there is nothing to send.
+                    let Some(stored) = &mut row.stored else {
+                        return Ok(went);
+                    };
+                    stored.sent_with = Some((chat.generation, chat.record.chosen.clone()));
+                    let content = stored.content.clone();
+                    mark_sending(tx, chat, &mut row)?;
+                    Command::Instruct {
+                        id: row.id,
+                        content,
+                        settings: settings::carried_by(
+                            &chat.record,
+                            link.tool,
+                            &link.open.settings,
+                        ),
+                    }
                 }
-            }
+                Decided::Set => {
+                    if let Some(command) = settings::ask(&mut chat.record, now_ms()) {
+                        self.give(id, link, command);
+                        went.set = true;
+                    }
+                    return Ok(went);
+                }
+                Decided::Reopen => {
+                    went.reopen = true;
+                    return Ok(went);
+                }
+                Decided::Open | Decided::Nothing => return Ok(went),
+            },
         };
         // One that nobody read is empty: then all that runs is asked about.
         if chat.record.baseline.is_none() {
@@ -136,7 +167,8 @@ impl AgentsService {
         self.give(id, link, command);
         let sent: Vec<u64> = link.writes[before..].iter().map(|write| write.id).collect();
         link.instructions.extend(sent);
-        Ok(true)
+        went.sent = true;
+        Ok(went)
     }
 
     /// Gives the adapter a command within the write that stores what it answers.
@@ -312,13 +344,13 @@ impl Actor {
                 let mut command = None;
                 let mut sends = false;
                 let mut answer = None;
-                let mut answered = false;
+                let mut went = Went::default();
                 if let Some(ask) = ask {
                     match (ask.act)(tx, chat, task, linked) {
                         Ok(steer) => command = steer,
                         Err(Refusal::Domain(error)) => {
                             let refused = Err(Fail::Domain(error));
-                            return Ok((link, refused, false, false, false));
+                            return Ok((link, refused, None));
                         }
                         Err(Refusal::Sql(error)) => return Err(error).internal("store an ask"),
                     }
@@ -329,8 +361,6 @@ impl Actor {
                     .as_mut()
                     .map(|link| std::mem::take(&mut link.changes))
                     .unwrap_or_default();
-                let mut sent = false;
-                let mut open = false;
                 apply_then(tx, chat, task, changes, |tx, chat, task| {
                     let Some(link) = &mut link else {
                         return Ok(Vec::new());
@@ -339,7 +369,7 @@ impl Actor {
                         // An answer or a stop is no instruction: nothing follows its write.
                         let other = command.take_if(|c| !matches!(c, Command::Steer { .. }));
                         if let Some(other) = other {
-                            answered = matches!(other, Command::Answer { .. });
+                            went.answered = matches!(other, Command::Answer { .. });
                             svc.give(&id, link, other);
                         }
                         let out = Out {
@@ -347,7 +377,10 @@ impl Actor {
                             held,
                             baseline: baseline.take(),
                         };
-                        sent = svc.send_next(&id, link, tx, chat, task, out)?;
+                        went = Went {
+                            answered: went.answered,
+                            ..svc.send_next(&id, link, tx, chat, task, out)?
+                        };
                     }
                     Ok(std::mem::take(&mut link.changes))
                 })?;
@@ -365,20 +398,21 @@ impl Actor {
                 } else if sends {
                     // Nothing could write it: what would have to go out now is not taken,
                     // unless the tool is off and opened again for it.
-                    let (off, next) = decide(tx, chat, task, held).internal("read instructions")?;
-                    if next.is_some() {
-                        return Err(AgentsError::ChatOff {}.into());
+                    match decide(tx, chat, task, held).internal("read instructions")? {
+                        Decided::Send(_) => return Err(AgentsError::ChatOff {}.into()),
+                        Decided::Open => went.open = true,
+                        // It waits for the change that comes before it.
+                        Decided::Nothing | Decided::Set | Decided::Reopen => {}
                     }
-                    open = off;
                 }
                 let answer = answer
                     .map(|answer| answer(tx, chat))
                     .transpose()
                     .internal("read the answer")?;
-                Ok((link, Ok(answer), sent, answered, open))
+                Ok((link, Ok(answer), Some(went)))
             })
             .await;
-        let (link, answer, sent, answered, open) = match stored {
+        let (link, answer, went) = match stored {
             Ok(ChatWrite::Done(done)) => done,
             Ok(ChatWrite::Panicked) => {
                 self.link = None;
@@ -412,13 +446,18 @@ impl Actor {
             self.link = link;
         }
         let answer = answer?;
-        self.open_wanted |= open;
+        let went = went.unwrap_or_default();
+        self.open_wanted |= went.open;
+        self.reopen_wanted = went.reopen;
         self.stored().await;
-        if sent {
+        if went.sent {
             self.svc.reached(Fault::SendStored);
         }
-        if answered {
+        if went.answered {
             self.svc.reached(Fault::AnswerStored);
+        }
+        if went.set {
+            self.svc.reached(Fault::SetStored);
         }
         self.tell_host(send).await;
         Ok(answer)

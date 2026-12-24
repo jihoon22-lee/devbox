@@ -17,6 +17,7 @@ fn standing(process: ChatProcess) -> Standing {
         sending_since: None,
         unknown: false,
         stopping: None,
+        asked_since: None,
     }
 }
 
@@ -161,4 +162,17 @@ fn a_tool_that_does_not_answer_is_opened_again_after_a_while() {
     assert_eq!(user(awaiting(false, 30_000)), running);
     assert_eq!(user(awaiting(false, 30_001)), "ok");
     assert_eq!(user(awaiting(true, 30_001)), running);
+    // So does a setting without an answer. Until then it hides whether anything arrived.
+    let open = name(AgentsError::ChatOpen {});
+    for unknown in [false, true] {
+        let asked = |turn, ago| Standing {
+            turn,
+            unknown,
+            asked_since: Some(NOW - ago),
+            ..standing(ChatProcess::On)
+        };
+        assert_eq!(user(asked(false, 30_000)), open);
+        assert_eq!(user(asked(false, 30_001)), "ok");
+        assert_eq!(user(asked(true, 30_001)), running);
+    }
 }

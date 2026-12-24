@@ -1,15 +1,16 @@
 //! What an adapter's event does to the store.
 
 use super::{Applying, TurnOver, chats, item};
-use crate::chat::{model::*, queue};
+use crate::chat::{conversation::features_of, model::*, queue, settings};
 use crate::{model::Tokens, state::AgentState};
 use devbox_harness::{
     adapter::{ChatCommand, Conversation, Event, ItemUpdate, TurnBy, TurnEnd},
     model::{ChatItemBody, ItemStatus, NoticeCode, NoticeLevel, ReportedSettings, RequestState},
 };
 
-/// The list is written with every change of the record, so it is bounded.
+/// The lists are written with every change of the record, so they are bounded.
 const MAX_COMMANDS: usize = 500;
+const MAX_MODELS: usize = 500;
 const MAX_DESCRIPTION: usize = 200;
 const MAX_COMMAND_NAME: usize = 256;
 const MAX_WORK: usize = 200;
@@ -28,7 +29,7 @@ impl Applying<'_, '_> {
                     self.fail(at_ms, ChatFailure::Open { why });
                 }
             }
-            Event::Reported(said) => self.reported(said),
+            Event::Reported(said) => self.reported(at_ms, said),
             Event::Tokens(tokens) => {
                 self.chat.record.tokens = Some(tokens);
                 self.task.tokens = Some(Tokens {
@@ -72,14 +73,26 @@ impl Applying<'_, '_> {
                     work
                 });
             }
-            // `Append` comes as `Change::Text`. The others are stored by later tasks.
-            Event::Append { .. }
-            | Event::SettingRefused { .. }
-            | Event::CompactFailed { .. }
-            | Event::Chose { .. }
-            | Event::Context { .. }
-            | Event::Features(_)
-            | Event::Models(_) => {}
+            Event::SettingRefused { key, message } => {
+                let message = item::bounded(&message);
+                settings::refused(&mut self.chat.record, key, message, at_ms);
+            }
+            Event::Chose { key, value } => settings::chose(&mut self.chat.record, key, value),
+            Event::Context { used, size } => {
+                let context = self.chat.record.context.get_or_insert_default();
+                context.used = used;
+                context.size = size.or(context.size);
+            }
+            Event::Features(features) => {
+                self.chat.record.features = Some(features);
+                self.lists_work();
+            }
+            Event::Models(mut models) => {
+                models.truncate(MAX_MODELS);
+                self.chat.record.models = Some(models);
+            }
+            // `Append` comes as `Change::Text`. The other is stored by a later task.
+            Event::Append { .. } | Event::CompactFailed { .. } => {}
         }
         Ok(())
     }
@@ -108,6 +121,8 @@ impl Applying<'_, '_> {
         record.conversation = Some(Conversation { id, used });
         record.version = version;
         record.process = ChatProcess::On;
+        settings::opened(record, at_ms);
+        self.lists_work();
         if replaced {
             queue::pause(self.tx, self.chat, PauseReason::Replaced)?;
             let code = NoticeCode::NewConversation;
@@ -116,7 +131,16 @@ impl Applying<'_, '_> {
         Ok(())
     }
 
-    fn reported(&mut self, said: ReportedSettings) {
+    /// The list of an open tool that tells of its background work starts empty.
+    fn lists_work(&mut self) {
+        let record = &mut self.chat.record;
+        if record.process == ChatProcess::On && features_of(record).work {
+            record.work.get_or_insert_default();
+        }
+    }
+
+    fn reported(&mut self, at_ms: i64, said: ReportedSettings) {
+        settings::reported(&mut self.chat.record, &said, at_ms);
         let reported = &mut self.chat.record.reported;
         reported.model = said.model.or(reported.model.take());
         reported.effort = said.effort.or(reported.effort.take());
@@ -286,6 +310,13 @@ impl Applying<'_, '_> {
         };
         if let Some(conversation) = &mut self.chat.record.conversation {
             conversation.used = true;
+        }
+        // One of an earlier generation says nothing about the tool that is open now.
+        if let Some(stored) = &stored
+            && let Some((generation, carried)) = &stored.sent_with
+            && *generation == self.chat.generation
+        {
+            self.chat.record.carried = Some(carried.clone());
         }
         let turn = self.open_turn();
         let comes = match before {

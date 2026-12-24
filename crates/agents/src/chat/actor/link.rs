@@ -15,7 +15,6 @@ use devbox_core::log::place_only;
 use devbox_harness::{
     adapter::{Adapter, Event, Input, Open, ProcessStep, Step, Tool, Write},
     client::HostClient,
-    model::{ChosenSettings, SettingKey},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -148,22 +147,6 @@ pub(super) fn process_of(pid: u32) -> Option<(i32, u64)> {
     Some((i32::try_from(pid).ok()?, started.parse().ok()?))
 }
 
-/// What is sent along with an instruction: all that has to hold for it, without what the tool was
-/// already told on its own.
-pub(super) fn settings_of(tool: &dyn Tool, open: &Open) -> ChosenSettings {
-    let mut settings = open.settings.clone();
-    for (key, value) in [
-        (SettingKey::Model, &mut settings.model),
-        (SettingKey::Effort, &mut settings.effort),
-        (SettingKey::Permission, &mut settings.permission),
-    ] {
-        if tool.applies(key, value.as_deref()) == devbox_harness::model::Applies::ByItself {
-            *value = None;
-        }
-    }
-    settings
-}
-
 pub(super) fn add_unsent(link: &mut Link, key: String, more: String) {
     match link.unsent.iter_mut().find(|(of, _)| *of == key) {
         Some((_, text)) => text.push_str(&more),
@@ -183,6 +166,7 @@ impl AgentsService {
         let Some(adapter) = &mut link.adapter else {
             return Ok(());
         };
+        let unwritten = matches!(input, Input::NotWritten(_));
         let (step, wake): (Step, Option<Duration>) = {
             let _place = place_only();
             catch_unwind(AssertUnwindSafe(|| {
@@ -198,7 +182,6 @@ impl AgentsService {
                 add_unsent(link, key, text);
                 continue;
             }
-            let lists_work = matches!(event, Event::Opened { .. }) && link.tool.features().work;
             match &event {
                 Event::Opened { .. } => link.open_until = None,
                 Event::OpenFailed(_) => {
@@ -210,10 +193,11 @@ impl AgentsService {
             // Text added before this event is written before it, or a whole body would get it
             // a second time.
             self.seal(id, link, false);
-            link.changes.push(Change::Event { at_ms, event });
-            if lists_work {
-                link.changes.push(Change::ListsWork);
-            }
+            link.changes.push(match event {
+                // The adapter says the same for one the tool turned down.
+                Event::SettingRefused { key, .. } if unwritten => Change::NotSet { at_ms, key },
+                event => Change::Event { at_ms, event },
+            });
             link.urgent = true;
         }
         if !step.writes.is_empty() {

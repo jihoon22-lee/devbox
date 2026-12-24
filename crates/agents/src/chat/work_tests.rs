@@ -208,6 +208,7 @@ async fn closing_takes_back_what_waits() {
                         reason: None,
                         at_ms: 1,
                         in_tool: false,
+                        sent_with: None,
                     }),
                 };
                 chats::put_instruction(tx, chat, &row)?;

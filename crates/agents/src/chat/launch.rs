@@ -199,6 +199,9 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.reported.permission = None;
     record.work = None;
     record.baseline = None;
+    record.features = None;
+    record.models = None;
+    record.context = None;
     record.clear_stop();
 }
 

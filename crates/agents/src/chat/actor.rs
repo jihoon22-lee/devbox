@@ -10,6 +10,7 @@ mod records;
 mod reopen;
 #[cfg(test)]
 mod retry_tests;
+mod setting;
 mod trust;
 mod watch;
 
@@ -19,11 +20,13 @@ pub(super) use records::{Ask, Sends};
 
 use super::{
     apply::{Change, apply},
+    conversation::features_of,
     launch::{LaunchError, TAKE_OVER},
     model::*,
     reopen::ReopenFor,
     restore::Found,
     store::{self as chats, ChatRow, ReadChat},
+    wire::ConfigureChat,
 };
 use crate::{
     model::{AgentTask, AgentsError},
@@ -95,6 +98,13 @@ pub(crate) enum ActorMessage {
         request: InterruptChat,
         reply: oneshot::Sender<Result<()>>,
     },
+    /// Answers whether the tool has to be opened again for it first. `held`: asked by whoever
+    /// holds the conversation to do that.
+    Configure {
+        request: ConfigureChat,
+        held: bool,
+        reply: oneshot::Sender<Result<bool>>,
+    },
 }
 
 /// Answers a message that nothing is done for.
@@ -115,6 +125,9 @@ fn refuse(message: ActorMessage, error: Fail<AgentsError>) {
             let _ = reply.send(Err(error));
         }
         ActorMessage::Queue { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Configure { reply, .. } => {
             let _ = reply.send(Err(error));
         }
     }
@@ -167,6 +180,8 @@ pub(super) struct Actor {
     watch: Option<Watch>,
     /// An ask of this actor stored an instruction that a tool which is off has to get.
     open_wanted: bool,
+    /// The last write found a setting that needs the tool opened again.
+    reopen_wanted: bool,
     /// What waits is not stopped yet after a restart: nothing is done before it is.
     unstopped: bool,
 }
@@ -184,6 +199,7 @@ impl Actor {
             link: None,
             watch: None,
             open_wanted: false,
+            reopen_wanted: false,
             unstopped: false,
         }
     }
@@ -200,6 +216,9 @@ impl Actor {
             let wanted = self.link.as_ref().is_some_and(|link| link.open_failed);
             if wanted && let Err(error) = self.end_tool().await {
                 self.log_failure(&error);
+            }
+            if std::mem::take(&mut self.reopen_wanted) && !stop.is_cancelled() {
+                self.open_for_setting().await;
             }
             let Some(link) = &mut self.link else {
                 let at = self.watch.as_ref().map(|watch| match watch {
@@ -237,19 +256,8 @@ impl Actor {
         }
     }
 
-    /// What the tool of this task's profile can do, as known before it is asked.
     async fn features(&mut self) -> Result<ChatFeatures> {
-        let task = self.svc.get(&self.id).await?;
-        let family = crate::profile::resolve(&self.svc.profiles, &task.profile)
-            .and_then(|profile| crate::profile::chat_family(&profile));
-        // Without its profile nothing is taken for harmless.
-        Ok(family.map_or(
-            ChatFeatures {
-                slash_text: true,
-                ..Default::default()
-            },
-            |family| adapter::tool(family).features(),
-        ))
+        Ok(features_of(&self.row().await?.0.record))
     }
 
     /// A task that closed while its conversation was held takes nothing any more. While a process
@@ -275,7 +283,9 @@ impl Actor {
             message @ (ActorMessage::Reopen { .. }
             | ActorMessage::Hold { .. }
             | ActorMessage::Stop { .. }
-            | ActorMessage::ReopenHeld { .. }) => Some(message),
+            | ActorMessage::ReopenHeld { .. }
+            // It looks at the generation first.
+            | ActorMessage::Configure { .. }) => Some(message),
             // What only changes the store.
             ActorMessage::Queue { ref request, .. }
                 if !matches!(request.change, QueueChange::Resume) =>
@@ -338,6 +348,13 @@ impl Actor {
             }
             ActorMessage::Interrupt { request, reply } => {
                 let _ = reply.send(self.asked(Ask::interrupt(request)).await);
+            }
+            ActorMessage::Configure {
+                request,
+                held,
+                reply,
+            } => {
+                let _ = reply.send(self.configure(request, held).await);
             }
         }
     }

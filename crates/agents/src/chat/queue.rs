@@ -6,6 +6,7 @@ use super::{
     apply::user,
     model::*,
     next::{Next, Snapshot, next_step},
+    settings,
     store::{self as chats, ChatRow, InstructionRow},
     submit::{Refusal, check_content, check_room},
 };
@@ -106,34 +107,51 @@ pub(super) fn chat_queue(tx: &Transaction<'_>, chat: &ChatRow) -> rusqlite::Resu
     let unknown = items
         .iter()
         .any(|row| row.state == InstructionState::Unknown);
+    let stored = chat.record.paused;
     Ok(ChatQueue {
-        paused: if unknown {
+        paused: if settings::held(&chat.record) {
+            // The folder's question comes before the change that waits for it.
+            stored
+                .filter(|reason| *reason == PauseReason::Trust)
+                .or(Some(PauseReason::Setting))
+        } else if unknown {
             Some(PauseReason::Unknown)
         } else {
-            chat.record.paused
+            stored
         },
         direct: chat.record.direct.clone(),
         items,
     })
 }
 
-/// What [`next_step`] says of the stored conversation: the answer, with the instruction to send.
-/// `held`: the task is being ended.
+/// [`Next`], with the instruction to send.
+#[derive(Debug)]
+pub(super) enum Decided {
+    Nothing,
+    Open,
+    Set,
+    Reopen,
+    Send(Box<InstructionRow>),
+}
+
+/// What [`next_step`] says of the stored conversation. `held`: the task is being ended.
 pub(super) fn decide(
     tx: &Transaction<'_>,
     chat: &ChatRow,
     task: &AgentTask,
     held: bool,
-) -> rusqlite::Result<(bool, Option<InstructionRow>)> {
+) -> rusqlite::Result<Decided> {
     let record = &chat.record;
-    // What needs no body first: most writes end here while an answer streams.
-    let stopped = record.paused.is_some() && record.direct.is_none();
+    let setting = settings::setting(record);
+    // What needs no body first: most writes end here while an answer streams. A changed setting
+    // does not wait for reservations that are stopped.
+    let stopped = record.paused.is_some() && record.direct.is_none() && setting.is_none();
     if record.turn.is_some() || record.awaiting_turn.is_some() || stopped {
-        return Ok((false, None));
+        return Ok(Decided::Nothing);
     }
     let sending = chats::sending(tx, &chat.id)?;
     if sending {
-        return Ok((false, None));
+        return Ok(Decided::Nothing);
     }
     let rows = chats::unfinished(tx, &chat.id)?;
     let unknown = rows
@@ -156,13 +174,17 @@ pub(super) fn decide(
         unknown,
         queue: &queue,
         direct,
-        setting: None,
+        setting,
     });
     Ok(match next {
-        Next::Send(id) => (false, rows.into_iter().find(|row| row.id == id)),
-        // Changing settings comes with a later task.
-        Next::Open => (true, None),
-        Next::Wait | Next::Set | Next::Reopen => (false, None),
+        Next::Send(id) => {
+            let row = rows.into_iter().find(|row| row.id == id);
+            row.map_or(Decided::Nothing, |row| Decided::Send(Box::new(row)))
+        }
+        Next::Open => Decided::Open,
+        Next::Set => Decided::Set,
+        Next::Reopen => Decided::Reopen,
+        Next::Wait => Decided::Nothing,
     })
 }
 
@@ -226,6 +248,7 @@ pub(super) fn change(
                 reason: None,
                 at_ms: now_ms(),
                 in_tool: false,
+                sent_with: None,
             });
             chats::put_instruction(tx, chat, &row)?;
         }

@@ -2,7 +2,7 @@
 
 use super::apply_fixture::*;
 use super::model::*;
-use super::queue::{change, chat_queue, decide, mark_sending, pause};
+use super::queue::{Decided, change, chat_queue, decide, mark_sending, pause};
 use super::store::{self as chats, InstructionRow};
 use super::submit::{Refusal, submit};
 use super::test_fixture::Fixture;
@@ -41,7 +41,7 @@ async fn asked(f: &Fixture, id: &str, request: &str, how: SubmitHow) {
 /// What the actor does after a write: `next_step`, and the instruction it names is marked.
 async fn send_next(f: &Fixture, id: &str) -> Option<String> {
     f.write(id, |tx, chat, task| {
-        let Some(mut row) = decide(tx, chat, task, false)?.1 else {
+        let Decided::Send(mut row) = decide(tx, chat, task, false)? else {
             return Ok(None);
         };
         mark_sending(tx, chat, &mut row)?;
@@ -358,6 +358,7 @@ async fn a_delivery_the_user_confirms_becomes_an_item() {
             reason: None,
             at_ms: 1,
             in_tool: false,
+            sent_with: None,
         }),
     };
     f.write("a", move |tx, chat, _| {

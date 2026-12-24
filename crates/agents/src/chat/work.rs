@@ -2,10 +2,12 @@
 
 use super::{
     actor::{ActorMessage, runs},
+    conversation::features_of,
     model::{ChatProcess, ChatRecord},
     procs::{self, Named, Own, Proc, host_generation, line, of_scopes, of_task},
     reopen::ReopenFor,
     store::{self as chats, ReadChat},
+    wire::ConfigureChat,
 };
 use crate::{
     model::{AgentMode, AgentTask, AgentsError},
@@ -95,6 +97,13 @@ pub(crate) struct StillRunning {
     pub total: u32,
     /// Everything could be read. What is not known counts as running.
     pub known: bool,
+}
+
+impl StillRunning {
+    /// Nothing ends that the user would have to be asked about.
+    pub(super) fn none(&self) -> bool {
+        !self.turn && self.total == 0 && self.known
+    }
 }
 
 /// The processes of a task.
@@ -227,8 +236,7 @@ impl AgentsService {
             .map(adapter::tool);
         let processes = self.processes(&task.id, generation).await;
         let on = record.process == ChatProcess::On;
-        // Without its profile nobody knows whether the tool tells of its work.
-        let told = tool.is_some_and(|tool| !tool.features().work) || record.work.is_some();
+        let told = !features_of(&record).work || record.work.is_some();
         let known = readable
             && processes.as_ref().is_ok_and(|found| !found.hidden)
             && record.process != ChatProcess::Unknown
@@ -311,16 +319,17 @@ impl AgentsService {
         if held.asked {
             return Ok(());
         }
+        let left = self.still_running(task).await;
+        if left.none() {
+            return Ok(());
+        }
         let StillRunning {
             state,
             turn,
             items,
             total,
             known,
-        } = self.still_running(task).await;
-        if !turn && total == 0 && known {
-            return Ok(());
-        }
+        } = left;
         // How many alone: a command line can hold a secret.
         tracing::info!(agent = %task.id, turn, total, known, "what still runs is named first");
         Err(AgentsError::WorkRunning {
@@ -388,6 +397,22 @@ struct Held {
 }
 
 impl HeldChat {
+    /// Stores a change that has the tool opened again. Whether that is still to be done: a turn
+    /// that began meanwhile comes first.
+    pub(super) async fn configure(&self, request: ConfigureChat) -> Result<bool> {
+        let Some(held) = &self.held else {
+            return Err(AgentsError::NotChat {}.into());
+        };
+        held.service
+            .chats
+            .ask(&held.id, |reply| ActorMessage::Configure {
+                request,
+                held: true,
+                reply,
+            })
+            .await
+    }
+
     /// Ends the tool and opens the conversation again. It answers, and lets go, once the new
     /// generation is stored. What the user confirmed is ended before that.
     pub(crate) async fn reopen(self, why: ReopenFor) -> Result<()> {

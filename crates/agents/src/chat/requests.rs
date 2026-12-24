@@ -36,7 +36,10 @@ fn redacted(ask: &ChatAsk, answer: &ChatAnswer) -> ChatAnswer {
     kept
 }
 
-fn same_generation(chat: &ChatRow, generation: u32) -> std::result::Result<(), AgentsError> {
+pub(super) fn same_generation(
+    chat: &ChatRow,
+    generation: u32,
+) -> std::result::Result<(), AgentsError> {
     if generation == chat.generation {
         Ok(())
     } else {

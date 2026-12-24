@@ -156,11 +156,7 @@ fn chat_admit(profile: &ToolProfile, settings: &ChosenSettings, prompt: &str) ->
     if slash && crate::chat::reads_as_command(prompt) {
         return Err(AgentsError::TextMayBeCommand {}.into());
     }
-    let plain = |value: &Option<String>| {
-        value
-            .as_ref()
-            .is_none_or(|value| value.len() <= 200 && !value.chars().any(char::is_control))
-    };
+    let plain = |value: &Option<String>| crate::chat::settings::plain(value.as_deref());
     if plain(&settings.model) && plain(&settings.effort) {
         Ok(())
     } else {

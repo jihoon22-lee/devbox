@@ -1,0 +1,443 @@
+//! The chosen settings of a conversation and how a change reaches its tool: with the next
+//! instruction, by a `Set` of its own, or by opening the tool again. What the tool does not have
+//! yet has a row in `ChatRecord.pending`, and no instruction goes out over one.
+
+use super::{
+    actor::{ActorMessage, Ask, Sends},
+    model::*,
+    next::PendingSetting,
+    reopen::ReopenFor,
+    requests::same_generation,
+    store::{self as chats, ChatRow},
+    submit::Refusal,
+    wire::{ChatConversation, ChatPending, ConfigureChat, PendingState, SettingChange},
+};
+use crate::{
+    model::{AgentsError, GetAgent},
+    reserve::named_tool,
+    service::{AgentsService, Result, now_ms},
+};
+use devbox_harness::{
+    adapter::{Command, Tool},
+    model::{Applies, ChosenSettings, PermissionChoice, ReportedSettings, SettingKey},
+};
+use rusqlite::{Connection, Transaction};
+use serde::{Deserialize, Serialize};
+
+const KEYS: [SettingKey; 3] = [
+    SettingKey::Model,
+    SettingKey::Effort,
+    SettingKey::Permission,
+];
+
+/// A changed setting that has not reached the tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingRow {
+    #[serde(flatten)]
+    pub shown: ChatPending,
+    /// The chosen value the tool has now. `None` is its own setting.
+    #[serde(default)]
+    pub before: Option<String>,
+}
+
+/// The `Set` whose answer is waited for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskedSetting {
+    pub key: SettingKey,
+    pub value: Option<String>,
+    pub at_ms: i64,
+}
+
+fn chosen(settings: &ChosenSettings, key: SettingKey) -> &Option<String> {
+    match key {
+        SettingKey::Model => &settings.model,
+        SettingKey::Effort => &settings.effort,
+        SettingKey::Permission => &settings.permission,
+    }
+}
+
+fn choose(settings: &mut ChosenSettings, key: SettingKey, value: Option<String>) {
+    match key {
+        SettingKey::Model => settings.model = value,
+        SettingKey::Effort => settings.effort = value,
+        SettingKey::Permission => settings.permission = value,
+    }
+}
+
+/// `None` for a tool this version does not know.
+fn applies(record: &ChatRecord, key: SettingKey, value: Option<&str>) -> Option<Applies> {
+    named_tool(&record.tool).map(|tool| tool.applies(key, value))
+}
+
+/// Whether `row` waits to be sent in the way `how`.
+fn waits(record: &ChatRecord, row: &PendingRow, how: Applies) -> bool {
+    let row = &row.shown;
+    row.state == PendingState::Waiting
+        && applies(record, row.key, row.value.as_deref()) == Some(how)
+}
+
+/// What is chosen but not in use yet, for `next_step`.
+pub(super) fn setting(record: &ChatRecord) -> Option<PendingSetting> {
+    let rows = &record.pending;
+    let any = |how| rows.iter().any(|row| waits(record, row, how));
+    if held(record) {
+        Some(PendingSetting::Held)
+    } else if record.asked.is_some() {
+        Some(PendingSetting::Asked)
+    } else if any(Applies::Reopen) {
+        // The folder's question is still open.
+        let trust = record.paused == Some(PauseReason::Trust);
+        Some(if trust {
+            PendingSetting::Held
+        } else {
+            PendingSetting::Reopen
+        })
+    } else if any(Applies::ByItself) {
+        Some(PendingSetting::ByItself)
+    } else {
+        // One that nobody can say how to send holds the rest.
+        (!rows.is_empty()).then_some(PendingSetting::Held)
+    }
+}
+
+/// Whether a change waits for the user.
+pub(super) fn held(record: &ChatRecord) -> bool {
+    use PendingState::{Confirm, Refused};
+    let mut rows = record.pending.iter();
+    rows.any(|row| matches!(row.shown.state, Refused | Confirm))
+}
+
+/// Takes out the rows with nothing left to send.
+fn tidy(record: &mut ChatRecord) {
+    let out = record.asked.as_ref().map(|asked| asked.key);
+    let mut rows = std::mem::take(&mut record.pending);
+    rows.retain(|PendingRow { shown, before }| {
+        let how = applies(record, shown.key, shown.value.as_deref());
+        shown.state == PendingState::Refused
+            || out == Some(shown.key)
+            || (shown.value != *before && how != Some(Applies::WithInstruction))
+    });
+    record.pending = rows;
+}
+
+fn wait(row: &mut PendingRow, at_ms: i64) {
+    row.shown.state = PendingState::Waiting;
+    row.shown.at_ms = at_ms;
+}
+
+/// Chooses `value`. A tool that is off gets it when it is opened, so nothing waits then.
+pub(super) fn change(record: &mut ChatRecord, key: SettingKey, value: Option<String>, at_ms: i64) {
+    let earlier = record.pending.iter().position(|row| row.shown.key == key);
+    let earlier = earlier.map(|at| record.pending.remove(at).before);
+    let before = earlier.unwrap_or_else(|| chosen(&record.chosen, key).clone());
+    choose(&mut record.chosen, key, value.clone());
+    record.settings_version += 1;
+    if matches!(record.process, ChatProcess::Off | ChatProcess::Unknown) {
+        return;
+    }
+    let out = record.asked.as_ref();
+    let out = out.filter(|asked| asked.key == key && asked.value == value);
+    let (state, at_ms) = out.map_or((PendingState::Waiting, at_ms), |asked| {
+        (PendingState::Asked, asked.at_ms)
+    });
+    record.pending.push(PendingRow {
+        shown: ChatPending {
+            key,
+            value,
+            state,
+            message: None,
+            at_ms,
+        },
+        before,
+    });
+    tidy(record);
+}
+
+/// Stores the next `Set` as on its way.
+pub(super) fn ask(record: &mut ChatRecord, at_ms: i64) -> Option<Command> {
+    let mut rows = record.pending.iter();
+    let at = rows.position(|row| waits(record, row, Applies::ByItself))?;
+    let row = &mut record.pending[at].shown;
+    (row.state, row.at_ms) = (PendingState::Asked, at_ms);
+    let (key, value) = (row.key, row.value.clone());
+    record.asked = Some(AskedSetting {
+        key,
+        value: value.clone(),
+        at_ms,
+    });
+    Some(Command::Set { key, value })
+}
+
+/// What the tool says it uses ends the `Set` that asked for it. Any other value refuses nothing.
+pub(super) fn reported(record: &mut ChatRecord, said: &ReportedSettings, at_ms: i64) {
+    let settled = |asked: &mut AskedSetting| said.settles(asked.key, asked.value.as_deref());
+    let Some(asked) = record.asked.take_if(settled) else {
+        return;
+    };
+    if let Some(row) = row_of(record, asked.key) {
+        wait(row, at_ms);
+        row.before = asked.value;
+    }
+    tidy(record);
+}
+
+fn row_of(record: &mut ChatRecord, key: SettingKey) -> Option<&mut PendingRow> {
+    record.pending.iter_mut().find(|row| row.shown.key == key)
+}
+
+/// The `Set` of `key` certainly did not reach the tool, so it goes out again.
+pub(super) fn not_set(record: &mut ChatRecord, key: SettingKey, at_ms: i64) {
+    if record.asked.take_if(|asked| asked.key == key).is_none() {
+        return;
+    }
+    if let Some(row) = row_of(record, key) {
+        wait(row, at_ms);
+    }
+    tidy(record);
+}
+
+/// The tool does not take the value. Kept as chosen, the next opening would be refused too.
+pub(super) fn refused(record: &mut ChatRecord, key: SettingKey, message: String, at_ms: i64) {
+    let Some(asked) = record.asked.take_if(|asked| asked.key == key) else {
+        return;
+    };
+    // One that was changed meanwhile is sent instead.
+    let still = |row: &&mut PendingRow| row.shown.value == asked.value;
+    if let Some(row) = row_of(record, key).filter(still) {
+        row.shown.state = PendingState::Refused;
+        row.shown.message = Some(message).filter(|message| !message.is_empty());
+        row.shown.at_ms = at_ms;
+        let before = row.before.clone();
+        choose(&mut record.chosen, key, before);
+        record.settings_version += 1;
+    }
+    tidy(record);
+}
+
+/// The user's answer to a request changed the setting in the tool. A value that still waits was
+/// chosen later and stays.
+pub(super) fn chose(record: &mut ChatRecord, key: SettingKey, value: Option<String>) {
+    let mut waits = false;
+    if let Some(row) = row_of(record, key) {
+        waits = row.shown.state != PendingState::Refused;
+        row.before = value.clone();
+    }
+    if !waits {
+        choose(&mut record.chosen, key, value);
+    }
+    record.settings_version += 1;
+    tidy(record);
+}
+
+/// The tool was opened with `opening`: what was chosen since still has to reach it.
+pub(super) fn opened(record: &mut ChatRecord, at_ms: i64) {
+    record.carried = Some(record.opening.clone());
+    for key in KEYS {
+        let value = chosen(&record.chosen, key).clone();
+        let before = chosen(&record.opening, key).clone();
+        if value == before {
+            continue;
+        }
+        if let Some(row) = row_of(record, key).filter(|row| row.shown.value == value) {
+            row.before = before;
+            continue;
+        }
+        record.pending.retain(|row| row.shown.key != key);
+        let shown = ChatPending {
+            key,
+            value,
+            state: PendingState::Waiting,
+            message: None,
+            at_ms,
+        };
+        record.pending.push(PendingRow { shown, before });
+    }
+    tidy(record);
+}
+
+/// The process has ended, and the next one is opened with all of `chosen`.
+pub(super) fn over(record: &mut ChatRecord) {
+    record.asked = None;
+    let refused = |row: &PendingRow| row.shown.state == PendingState::Refused;
+    record.pending.retain(refused);
+}
+
+/// The tool is not opened again before the user has said yes to it.
+pub(super) fn put_off(record: &mut ChatRecord, at_ms: i64) {
+    let mut rows = std::mem::take(&mut record.pending);
+    for row in &mut rows {
+        if waits(record, row, Applies::Reopen) {
+            (row.shown.state, row.shown.at_ms) = (PendingState::Confirm, at_ms);
+        }
+    }
+    record.pending = rows;
+}
+
+/// What goes along with an instruction: all that has to hold for it, without what the tool was
+/// told on its own. `open` is what the tool was opened with, as `Tool::recall` corrected it.
+pub(super) fn carried_by(
+    record: &ChatRecord,
+    tool: &dyn Tool,
+    open: &ChosenSettings,
+) -> ChosenSettings {
+    let mut settings = open.clone();
+    for key in KEYS {
+        let value = chosen(&record.chosen, key);
+        if value != chosen(&record.opening, key) {
+            choose(&mut settings, key, value.clone());
+        }
+        if tool.applies(key, chosen(&settings, key).as_deref()) == Applies::ByItself {
+            choose(&mut settings, key, None);
+        }
+    }
+    settings
+}
+
+/// Whether `to` allows more than `present`. The choices stand narrowest first; one whose place is
+/// not known counts as wider.
+pub(super) fn widens(
+    offered: &[PermissionChoice],
+    present: Option<&str>,
+    to: Option<&str>,
+) -> bool {
+    let place = |value: Option<&str>| offered.iter().position(|of| Some(&*of.value) == value);
+    match (place(present), place(to)) {
+        (Some(present), Some(to)) => to > present,
+        _ => true,
+    }
+}
+
+/// Whether a model or an effort can be passed on; only the tool knows which there are.
+pub(crate) fn plain(value: Option<&str>) -> bool {
+    value.is_none_or(|value| value.len() <= 200 && !value.chars().any(char::is_control))
+}
+
+/// The tool is open and does nothing, and nothing is on its way to it.
+pub(super) fn idle(c: &Connection, chat: &ChatRow) -> rusqlite::Result<bool> {
+    let record = &chat.record;
+    let free = record.process == ChatProcess::On
+        && record.failure.is_none()
+        && record.turn.is_none()
+        && record.awaiting_turn.is_none()
+        && record.asked.is_none();
+    Ok(free && !chats::sending(c, &chat.id)? && chats::open_requests(c, &chat.id)?.is_empty())
+}
+
+/// Whether a change of `key` would have the idle tool opened again now.
+fn reopens(c: &Connection, chat: &ChatRow, key: SettingKey) -> rusqlite::Result<bool> {
+    let record = &chat.record;
+    let mut rows = record.pending.iter();
+    let waiting = rows.any(|row| row.shown.key == key && waits(record, row, Applies::Reopen));
+    Ok(waiting && idle(c, chat)?)
+}
+
+/// Every check comes before the write. A change that would have the tool opened again at once is
+/// stored only for whoever holds the conversation (`held`); for others the version stays.
+pub(super) fn configure(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    p: &ConfigureChat,
+    offered: &[PermissionChoice],
+    held: bool,
+) -> std::result::Result<(), Refusal> {
+    same_generation(chat, p.generation)?;
+    let record = &mut chat.record;
+    if record.process == ChatProcess::Unknown {
+        return Err(AgentsError::OldProcess {}.into());
+    }
+    if p.version != record.settings_version {
+        let version = record.settings_version;
+        return Err(AgentsError::SettingsChanged { version }.into());
+    }
+    let (key, value) = match &p.change {
+        SettingChange::Set { key, value } => (*key, value.clone()),
+        SettingChange::Cancel { key } => {
+            let row = row_of(record, *key);
+            match row.filter(|row| row.shown.state != PendingState::Refused) {
+                Some(row) => (*key, row.before.clone()),
+                // A refused value is not chosen any more: only its row goes.
+                None => {
+                    record.pending.retain(|row| row.shown.key != *key);
+                    record.settings_version += 1;
+                    return Ok(());
+                }
+            }
+        }
+    };
+    if key == SettingKey::Permission {
+        let known = |value| offered.iter().any(|choice| choice.value == value);
+        if !value.as_deref().is_none_or(known) {
+            return Err(AgentsError::SettingUnknown { key }.into());
+        }
+        let present = match &record.reported.permission {
+            Some(told) => told.value.as_deref(),
+            None => record.chosen.permission.as_deref(),
+        };
+        if !p.widen && widens(offered, present, value.as_deref()) {
+            return Err(AgentsError::SettingWidens {}.into());
+        }
+    } else if !plain(value.as_deref()) {
+        return Err(AgentsError::InvalidInput.into());
+    }
+    let before = chat.record.clone();
+    change(&mut chat.record, key, value, now_ms());
+    if !held && reopens(tx, chat, key)? {
+        chat.record = before;
+    }
+    Ok(())
+}
+
+impl Ask<bool> {
+    /// Answers whether the tool has to be opened again now for the change, by whoever holds the
+    /// conversation.
+    pub(super) fn configure(p: ConfigureChat, offered: Vec<PermissionChoice>, held: bool) -> Self {
+        let version = p.version;
+        let (SettingChange::Set { key, .. } | SettingChange::Cancel { key }) = p.change;
+        Ask {
+            sends: Sends::Nothing,
+            generation: p.generation,
+            trust: None,
+            act: Box::new(move |tx, chat, _, _| {
+                configure(tx, chat, &p, &offered, held).map(|()| None)
+            }),
+            answer: Box::new(move |tx, chat| {
+                if held {
+                    reopens(tx, chat, key)
+                } else {
+                    Ok(chat.record.settings_version == version)
+                }
+            }),
+        }
+    }
+}
+
+impl AgentsService {
+    pub async fn configure(&self, p: ConfigureChat) -> Result<ChatConversation> {
+        let id = p.id.clone();
+        let request = p.clone();
+        let reopens = self
+            .chats
+            .ask(&id, |reply| ActorMessage::Configure {
+                request,
+                held: false,
+                reply,
+            })
+            .await?;
+        if reopens {
+            // Named first is what ends with it. Refused here, nothing is chosen.
+            let held = self
+                .hold_chat(
+                    &self.get(&id).await?,
+                    p.stop_running,
+                    p.confirmed.as_deref(),
+                )
+                .await?;
+            if held.configure(p).await? {
+                held.reopen(ReopenFor::Setting).await?;
+            }
+        }
+        self.conversation(GetAgent { id }).await
+    }
+}

@@ -8,6 +8,7 @@
 pub(crate) mod actor;
 mod apart;
 pub mod apply;
+mod conversation;
 pub mod fault;
 pub(crate) mod launch;
 pub mod live;
@@ -21,6 +22,7 @@ mod queue;
 pub mod reopen;
 mod requests;
 pub(crate) mod restore;
+pub(crate) mod settings;
 pub mod state;
 pub mod store;
 mod submit;
@@ -215,6 +217,8 @@ mod requests_stop_tests;
 mod requests_tests;
 #[cfg(test)]
 mod restore_tests;
+#[cfg(test)]
+mod settings_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]

@@ -3,7 +3,7 @@
 use super::apply::Change;
 use super::apply_fixture::*;
 use super::model::*;
-use super::queue::{decide, mark_sending};
+use super::queue::{Decided, decide, mark_sending};
 use super::requests_tests::*;
 use super::test_fixture::Fixture;
 use crate::model::AgentsError;
@@ -56,7 +56,7 @@ async fn a_reservation_made_during_a_stop_waits() {
         assert_eq!(paused, Some(PauseReason::Interrupted), "{id}");
         let next = f
             .write(id, |tx, chat, task| {
-                let Some(mut row) = decide(tx, chat, task, false)?.1 else {
+                let Decided::Send(mut row) = decide(tx, chat, task, false)? else {
                     return Ok(None);
                 };
                 mark_sending(tx, chat, &mut row)?;

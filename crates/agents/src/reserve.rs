@@ -13,7 +13,10 @@ use crate::{
     store,
     tracker::Binding,
 };
-use devbox_harness::{adapter::Family, model::ChosenSettings};
+use devbox_harness::{
+    adapter::{self, Family, Tool},
+    model::ChosenSettings,
+};
 use devbox_projects::{Project, trust::SetupSnapshot};
 use devbox_protocol::{Fail, Internal};
 use std::{
@@ -58,6 +61,14 @@ pub(crate) fn tool_name(family: Family) -> String {
         Family::Codex => "codex".into(),
         Family::Synthetic => "synthetic".into(),
     }
+}
+
+/// The tool that a stored [`tool_name`] stands for.
+pub(crate) fn named_tool(name: &str) -> Option<&'static dyn Tool> {
+    // Every family there is.
+    let families = [Family::Codex, Family::Synthetic];
+    let family = families.into_iter().find(|of| tool_name(*of) == name)?;
+    Some(adapter::tool(family))
 }
 
 fn allocate_port(tasks: &[AgentTask]) -> std::result::Result<u16, AgentsError> {

@@ -184,6 +184,7 @@ pub(super) fn submit(
             reason: None,
             at_ms: now_ms(),
             in_tool: false,
+            sent_with: None,
         }),
     };
     if let SubmitHow::Steer { turn } = &p.how {

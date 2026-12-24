@@ -1,12 +1,15 @@
 //! The types of a conversation: what the app is sent and what is stored.
 
-use super::wire::TrustAnswer;
+use super::{
+    settings::{AskedSetting, PendingRow},
+    wire::{ContextUse, TrustAnswer},
+};
 use devbox_harness::{
     adapter::{
-        ChatCommand, ChatContent, ChatWork, Conversation, FolderSettings, Open, OpenFailure,
-        TokenCount, TurnBy,
+        ChatCommand, ChatContent, ChatFeatures, ChatWork, Conversation, FolderSettings, Open,
+        OpenFailure, TokenCount, TurnBy,
     },
-    model::{ChatAnswer, ChatItemBody, ChosenSettings, ReportedSettings},
+    model::{ChatAnswer, ChatItemBody, ChatModel, ChosenSettings, ReportedSettings},
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -227,7 +230,7 @@ pub enum QueueChange {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatQueue {
     pub paused: Option<PauseReason>,
@@ -315,6 +318,18 @@ pub struct ChatRecord {
     /// What ran in this generation, `(pid, start time)`, right before its first instruction went
     /// out: the tool's own servers. `None` before that; empty when it could not be read.
     pub baseline: Option<Vec<(i32, u64)>>,
+    /// Grows with every change of `chosen`.
+    pub settings_version: u32,
+    /// The changes that have not reached the tool, one for each setting.
+    pub pending: Vec<PendingRow>,
+    /// The only `Set` that is out.
+    pub asked: Option<AskedSetting>,
+    /// `chosen` as the last accepted instruction carried it, or `opening` in a newly opened tool.
+    pub carried: Option<ChosenSettings>,
+    pub context: Option<ContextUse>,
+    /// What the tool told in this generation.
+    pub features: Option<ChatFeatures>,
+    pub models: Option<Vec<ChatModel>>,
 }
 
 impl ChatRecord {
@@ -404,4 +419,7 @@ pub struct StoredInstruction {
     /// The tool took it and holds it in its own line.
     #[serde(default)]
     pub in_tool: bool,
+    /// The generation an instruction of its own was sent in, and the chosen values it carried.
+    #[serde(default)]
+    pub sent_with: Option<(u32, ChosenSettings)>,
 }

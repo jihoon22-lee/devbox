@@ -82,7 +82,7 @@ impl Actor {
     }
 
     /// (2) to (4): the host of the raised generation and the connection to it.
-    async fn host(&mut self, chat: ChatRow, task: AgentTask) {
+    pub(super) async fn host(&mut self, chat: ChatRow, task: AgentTask) {
         match self.svc.launch(&chat, &task).await {
             // A stopping daemon leaves the host for the next one.
             Ok(_) if self.svc.stop.is_cancelled() => {}
@@ -176,7 +176,7 @@ impl Actor {
 
     /// `stop_running`: the user was shown what the task still runs and confirmed that it ends.
     /// Nobody was asked otherwise, and what earlier generations left goes on.
-    async fn reopen_as(
+    pub(super) async fn reopen_as(
         &mut self,
         why: ReopenFor,
         stop_running: bool,
@@ -258,6 +258,7 @@ impl Actor {
                 .iter()
                 .any(|row| row.state == InstructionState::Unknown),
             stopping: record.stopping,
+            asked_since: record.asked.as_ref().map(|asked| asked.at_ms),
         })
     }
 
