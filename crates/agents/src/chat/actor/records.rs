@@ -43,8 +43,20 @@ type Answered<T> = dyn FnOnce(&Transaction<'_>, &ChatRow) -> rusqlite::Result<T>
 pub(crate) struct Ask<T> {
     pub act: Box<Act>,
     pub answer: Box<Answered<T>>,
-    /// It is meant to make an instruction go out.
-    pub sends: bool,
+    pub sends: Sends,
+}
+
+/// How what is asked is meant to make an instruction go out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sends {
+    /// It is not.
+    Nothing,
+    /// At once, ahead of the reservations.
+    Now,
+    /// As a new reservation.
+    Reserved,
+    /// What waits.
+    Waiting,
 }
 
 impl AgentsService {
@@ -260,7 +272,7 @@ impl Actor {
                         }
                         Err(Refusal::Sql(error)) => return Err(error).internal("store an ask"),
                     }
-                    sends = ask.sends;
+                    sends = ask.sends != Sends::Nothing;
                     answer = Some(ask.answer);
                 }
                 let changes = link

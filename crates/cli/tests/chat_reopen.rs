@@ -3,6 +3,7 @@
 mod support;
 
 use serde_json::{Value, json};
+use std::os::unix::process::ExitStatusExt;
 use support::chat::*;
 
 async fn reopen(client: &devbox_cli::client::Client, id: &str, generation: u32) -> Value {
@@ -318,7 +319,7 @@ async fn reopening_asks_what_the_tool_kept() {
     let cases = [
         (Some(r#"{"unsettled":[]}"#), json!([])),
         (None, json!(["X"])),
-        (Some("{"), json!(["X"])),
+        (Some("{PRIVATE-content"), json!(["X"])),
     ];
     for (number, (recall, unsettled)) in (1..).zip(cases) {
         match recall {
@@ -332,17 +333,23 @@ async fn reopening_asks_what_the_tool_kept() {
         assert_eq!(starts(&chat)[at]["settings"], "kept-value");
         assert_eq!(chat.rows().await, ["X:unknown"]);
     }
-    assert!(chat.log().contains("InvalidData"));
+    let log = chat.log();
+    assert!(log.contains("InvalidData"));
+    let folder = chat.folder.to_str().expect("path");
+    for private in ["PRIVATE-content", "recall.json", folder] {
+        assert!(!log.contains(private), "{private}: {log}");
+    }
 }
 
+/// The tool answers the opening with another conversation than the one asked for.
 async fn another_one_after_an_instruction() {
     let chat = Chat::launched();
     chat.write_script(answers_and_leaves());
     let client = chat.daemon.client().await;
     let id = chat.start(&client, "go").await;
     closed(&client, &id).await;
-    let said = json!({"type":"otherConversation"});
-    chat.write_script(on("open", vec![event("openFailed", said)]));
+    let said = json!({"conversation":"other","version":"1.0.0","replaced":false});
+    chat.write_script(on("open", vec![event("opened", said)]));
     send(&client, &id, "B", 1).await;
     let task = state(&client, &id, "failed").await;
     assert_eq!(task["reason"], "open_failed");
@@ -351,6 +358,7 @@ async fn another_one_after_an_instruction() {
     assert_eq!(chat.record().await["paused"], "ended");
     closed(&client, &id).await;
     assert_eq!(chat.told(), ["go"]);
+    assert_ne!(chat.record().await["conversation"]["id"], "other");
 }
 
 async fn another_one_before_any_instruction() {
@@ -410,6 +418,15 @@ async fn what_cannot_be_opened_says_so() {
     let params = submission(&gone, "lost", text("lost"), "send");
     let (code, _) = refused(&client, "agents.submit", params).await;
     assert_eq!(code, "agents.folder_invalid");
+    // What only waits opens nothing, so a folder that is gone does not matter to it.
+    let params = json!({"id":gone,"generation":1,"change":{"type":"pause"}});
+    call(&client, "agents.queue", params).await;
+    chat.execute(&format!(
+        "UPDATE agents_chats SET body=json_set(body,'$.paused','user') WHERE id='{gone}'"
+    ))
+    .await;
+    let params = submission(&gone, "later", text("later"), "queue");
+    call(&client, "agents.submit", params).await;
     chat.execute(&format!(
         "UPDATE agents_chats SET body='{{' WHERE id='{gone}'"
     ))
@@ -423,4 +440,133 @@ async fn what_cannot_be_opened_says_so() {
         .query("SELECT id FROM agents_instructions WHERE id='lost'")
         .await;
     assert!(rows.is_empty(), "nothing was stored");
+}
+
+/// Binds the socket of generation 1 in a process of its own that only refuses the protocol, with
+/// the command line of a host of this task and generation.
+const FOREIGN_HOST: &str = r#"
+import json, socket, struct, sys
+server = socket.socket(socket.AF_UNIX)
+server.bind(sys.argv[1])
+server.listen()
+header = json.dumps({"type": "refused", "protocol": 99, "reason": "protocol"}).encode()
+while True:
+    peer, _ = server.accept()
+    # Who only looks whether somebody listens leaves at once.
+    try:
+        if peer.recv(65536):
+            peer.sendall(struct.pack("<II", len(header), 0) + header)
+    except OSError:
+        pass
+    peer.close()
+"#;
+
+/// An opened conversation whose host is gone, with the daemon stopped and nothing on its socket.
+async fn without_its_host(chat: &mut Chat) -> (String, std::path::PathBuf) {
+    let client = chat.daemon.client().await;
+    let id = chat.opened(&client).await;
+    drop(client);
+    chat.daemon.stop();
+    support::hosts::end_hosts(&chat.daemon.instance);
+    until("the host is gone", || chat.hosts().is_empty()).await;
+    let socket = chat.daemon.paths.agent_socket(&id, 1);
+    let _ = std::fs::remove_file(&socket);
+    (id, socket)
+}
+
+async fn unknown(client: &devbox_cli::client::Client, id: &str) {
+    task_when(client, id, |task| task["chat"]["process"] == "unknown").await;
+}
+
+/// A host of another protocol is told to end by the signal alone.
+async fn a_host_of_another_protocol() {
+    let mut chat = Chat::launched();
+    let (id, socket) = without_its_host(&mut chat).await;
+    let mut host = std::process::Command::new("python3")
+        .args(["-I", "-c", FOREIGN_HOST])
+        .arg(&socket)
+        .args(["--instance", &chat.daemon.instance, "agent-host"])
+        .args(["--task", &id, "--generation", "1"])
+        .env("DEVBOX_INSTANCE", &chat.daemon.instance)
+        .spawn()
+        .map(support::ChildGuard)
+        .expect("host");
+    until("the host listens", || socket.exists()).await;
+    chat.relaunch();
+    let client = chat.daemon.client().await;
+    unknown(&client, &id).await;
+    reopen(&client, &id, 1).await;
+    opened_as(&client, &id, 2).await;
+    let patience = std::time::Instant::now() + PATIENCE;
+    let ended = loop {
+        if let Some(ended) = host.0.try_wait().expect("host") {
+            break ended;
+        }
+        assert!(std::time::Instant::now() < patience, "the host has ended");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    assert_eq!(ended.signal(), Some(15), "it was told to end");
+}
+
+/// A host of this version that cannot be taken up, because what is stored of the adapter is of
+/// another one.
+async fn a_host_that_cannot_be_taken_up() {
+    let mut chat = Chat::launched();
+    let client = chat.daemon.client().await;
+    let id = chat.opened(&client).await;
+    drop(client);
+    chat.terminate(PATIENCE).await;
+    chat.execute(r#"UPDATE agents_chats SET adapter='{"version":99,"state":""}'"#)
+        .await;
+    chat.relaunch();
+    let client = chat.daemon.client().await;
+    unknown(&client, &id).await;
+    reopen(&client, &id, 1).await;
+    opened_as(&client, &id, 2).await;
+}
+
+/// Greets as generation 1 and then does nothing, whatever it is told. Its pid is nobody's.
+async fn greets_and_stays(listener: tokio::net::UnixListener, task: String) {
+    use devbox_harness::wire::{FromHost, PROTOCOL, ToHost, read_frame, write_frame};
+    let mut held = Vec::new();
+    while let Ok((mut stream, _)) = listener.accept().await {
+        if let Ok(Some(_)) = read_frame::<ToHost>(&mut stream).await {
+            let answer = FromHost::Hello {
+                protocol: PROTOCOL,
+                task: task.clone(),
+                generation: 1,
+                host_pid: 0,
+                first_seq: 1,
+                next_seq: 1000,
+                last_write: 0,
+            };
+            let _ = write_frame(&mut stream, &answer, &[]).await;
+        }
+        held.push(stream);
+    }
+}
+
+async fn a_host_that_never_leaves() {
+    let mut chat = Chat::launched();
+    let (id, socket) = without_its_host(&mut chat).await;
+    chat.execute(r#"UPDATE agents_chats SET adapter='{"version":99,"state":""}'"#)
+        .await;
+    let listener = tokio::net::UnixListener::bind(&socket).expect("fake host");
+    let fake = tokio::spawn(greets_and_stays(listener, id.clone()));
+    chat.relaunch();
+    let client = chat.daemon.client().await;
+    unknown(&client, &id).await;
+    assert_eq!(refusal(&client, &id, 1).await, "agents.old_process");
+    fake.abort();
+    let _ = fake.await;
+    let _ = std::fs::remove_file(&socket);
+    reopen(&client, &id, 1).await;
+    opened_as(&client, &id, 2).await;
+}
+
+#[tokio::test]
+async fn a_conversation_with_a_process_of_before_can_be_opened_again() {
+    a_host_of_another_protocol().await;
+    a_host_that_cannot_be_taken_up().await;
+    a_host_that_never_leaves().await;
 }

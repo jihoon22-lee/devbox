@@ -46,6 +46,8 @@ pub(super) struct Replay {
 pub(super) struct Link {
     pub(super) client: HostClient,
     pub(super) host_pid: u32,
+    /// The host's pid with its start time, as read when the connection was taken up.
+    pub(super) host: Option<(i32, u64)>,
     pub(super) generation: u32,
     pub(super) tool: &'static dyn Tool,
     pub(super) open: Open,
@@ -109,6 +111,7 @@ impl Link {
         Self {
             client,
             host_pid: hello.host_pid,
+            host: process_of(hello.host_pid),
             generation,
             tool,
             open,

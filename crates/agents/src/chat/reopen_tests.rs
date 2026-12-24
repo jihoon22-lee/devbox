@@ -13,7 +13,7 @@ fn standing(process: ChatProcess) -> Standing {
         failed: false,
         turn: false,
         requests: false,
-        awaiting_turn: false,
+        awaiting_since: None,
         sending_since: None,
         unknown: false,
         stopping: None,
@@ -103,7 +103,7 @@ fn an_open_conversation_opens_only_to_look_for_a_delivery() {
         }
     }
     let waiting = Standing {
-        awaiting_turn: true,
+        awaiting_since: Some(NOW - 1),
         unknown: true,
         ..standing(ChatProcess::On)
     };
@@ -129,4 +129,14 @@ fn a_tool_that_does_not_answer_is_opened_again_after_a_while() {
     assert_eq!(user(sending(false, 30_001)), "ok");
     // A steering instruction in a turn that runs says nothing about the tool.
     assert_eq!(user(sending(true, 30_001)), running);
+    // A confirmed instruction that never got a turn ages like one that is being sent.
+    let awaiting = |turn, ago| Standing {
+        turn,
+        awaiting_since: Some(NOW - ago),
+        ..standing(ChatProcess::On)
+    };
+    let running = name(AgentsError::TurnRunning {});
+    assert_eq!(user(awaiting(false, 30_000)), running);
+    assert_eq!(user(awaiting(false, 30_001)), "ok");
+    assert_eq!(user(awaiting(true, 30_001)), running);
 }

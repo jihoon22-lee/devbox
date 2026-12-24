@@ -2,7 +2,7 @@
 //! which one goes out.
 
 use super::{
-    actor::{ActorMessage, Ask},
+    actor::{ActorMessage, Ask, Sends},
     apply::user,
     model::*,
     next::{Next, Snapshot, next_step},
@@ -285,7 +285,10 @@ impl AgentsService {
 impl Ask<ChatQueue> {
     pub(super) fn change(p: ChangeQueue, features: ChatFeatures) -> Self {
         Ask {
-            sends: matches!(p.change, QueueChange::Resume),
+            sends: match p.change {
+                QueueChange::Resume => Sends::Waiting,
+                _ => Sends::Nothing,
+            },
             act: Box::new(move |tx, chat, task, _| {
                 change(tx, chat, task, &p, features).map(|()| None)
             }),

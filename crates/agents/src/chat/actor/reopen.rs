@@ -2,7 +2,7 @@
 //! is opened again is in `chat/reopen.rs`.
 
 use super::{
-    Actor, Ask, END, Watch,
+    Actor, Ask, END, Sends, Watch,
     attach::runs,
     end_host::{Ended, gone},
 };
@@ -12,7 +12,8 @@ use crate::{
         fault::Fault,
         launch::raise_generation,
         model::*,
-        queue::pause,
+        next::{Next, Snapshot, next_step},
+        queue::{pause, view},
         reopen::{ReopenFor, Standing, may_open},
         restore::Scopes,
         store::{self as chats, ChatRow, ReadChat},
@@ -22,9 +23,10 @@ use crate::{
     service::{Result, now_ms},
     state::AgentState,
 };
+use devbox_harness::adapter::ChatContent;
 use devbox_protocol::{Fail, Internal};
 use std::collections::BTreeSet;
-use tokio::sync::oneshot;
+use tokio::{sync::oneshot, time::Duration};
 
 async fn work_folder(task: &AgentTask) -> Result<String> {
     tokio::fs::canonicalize(&task.workdir)
@@ -89,6 +91,11 @@ impl Actor {
 
     /// Answers once the generation is stored; what fails later shows as the task's state.
     pub(super) async fn start(&mut self, reply: oneshot::Sender<Result<()>>) {
+        // What was found of this conversation is taken up first.
+        if let Err(error) = self.arrived().await {
+            let _ = reply.send(Err(error));
+            return;
+        }
         // A host that is still looked for would be a second one.
         if self.link.is_some() || self.watch.is_some() {
             let _ = reply.send(Ok(()));
@@ -142,16 +149,27 @@ impl Actor {
         }
         let standing = self.standing(&chat, &task).await?;
         may_open(ReopenFor::User, &standing, now_ms())?;
-        self.clear_way().await?;
+        self.clear_way(ReopenFor::User).await?;
         self.raise(Some(ReopenFor::User)).await
     }
 
     async fn standing(&mut self, chat: &ChatRow, task: &AgentTask) -> Result<Standing> {
         let id = self.id.clone();
-        let (rows, requests) = self
+        let awaiting = chat.record.awaiting_turn.clone();
+        let (rows, requests, awaited) = self
             .svc
             .db
-            .read(move |tx| Ok((chats::unfinished(tx, &id)?, chats::open_requests(tx, &id)?)))
+            .read(move |tx| {
+                let awaited = match &awaiting {
+                    Some(instruction) => Some(chats::instruction(tx, instruction)?),
+                    None => None,
+                };
+                Ok((
+                    chats::unfinished(tx, &id)?,
+                    chats::open_requests(tx, &id)?,
+                    awaited,
+                ))
+            })
             .await
             .internal("read instructions")?;
         let record = &chat.record;
@@ -161,7 +179,10 @@ impl Actor {
             failed: task.state == AgentState::Failed,
             turn: record.turn.is_some(),
             requests: !requests.is_empty(),
-            awaiting_turn: record.awaiting_turn.is_some(),
+            // One whose time is not known has waited long.
+            awaiting_since: awaited.map(|found| {
+                found.map_or(0, |(_, row)| row.stored.map_or(0, |stored| stored.at_ms))
+            }),
             sending_since: rows
                 .iter()
                 .filter(|row| row.state == InstructionState::Sending)
@@ -176,56 +197,81 @@ impl Actor {
 
     /// The work folder is there, and the tool and the host of before are not. What else an
     /// earlier generation left running is the user's and is not looked at.
-    async fn clear_way(&mut self) -> Result<()> {
+    pub(super) async fn clear_way(&mut self, why: ReopenFor) -> Result<()> {
         let (_, task) = self.row().await?;
         work_folder(&task).await?;
-        // A connection that is only lost is taken up first, so that what its host still holds
-        // is stored.
-        if self.link.is_none() && matches!(self.watch, Some(Watch::Again(_))) {
-            self.attach(&Scopes::NotAsked).await;
+        // What was not read, or lost its connection, is taken up first, so that what its host
+        // still holds is stored.
+        if self.link.is_none() {
+            self.arrived().await?;
+            if matches!(self.watch, Some(Watch::Again(_))) {
+                self.attach(&Scopes::NotAsked).await;
+            }
         }
         if let Err(error) = self.end_tool().await {
             self.log_failure(&error);
             return Err(AgentsError::OldProcess {}.into());
         }
-        let watched = match self.watch.take() {
+        // The watch stays until what it waits for is settled.
+        let watched = match self.watch {
             Some(Watch::Gone {
-                generation, scope, ..
-            }) => Some((generation, scope)),
+                generation,
+                scope,
+                then,
+                ..
+            }) => Some((generation, scope, then)),
             _ => None,
         };
         let stored = self.row().await?.0.generation;
         // A start that was not taken back may have no socket yet.
-        if let Some((of, true)) = watched
+        if let Some((of, true, _)) = watched
             && (self.svc.withdraw_start(&self.id, of).await.is_err() || self.scope(of).await)
         {
-            self.watch_start(of);
             return Err(AgentsError::OldProcess {}.into());
         }
+        let waited = watched.map(|(of, ..)| of);
         let mut generations: BTreeSet<u32> = self.svc.sockets_of(&self.id).into_iter().collect();
         generations.insert(stored);
-        generations.extend(watched.map(|(of, _)| of));
+        generations.extend(waited);
         let mut newer = None;
         for of in generations {
             let ended = self.end_host(of, None).await;
             if matches!(ended, Ended::Unspeakable | Ended::NotYet) {
-                // Its scope is all there is to reach a host that cannot be spoken to.
-                if self.svc.stop_scope(&self.id, of).await.is_err() {
-                    tracing::warn!(agent = %self.id, generation = of, "a scope was not stopped");
+                // Only the user's own reopening signals a process that takes no request.
+                let signalled = ended == Ended::Unspeakable && why == ReopenFor::User;
+                if signalled {
+                    self.signal_host(of).await;
                 }
-                if !gone(&self.target(of).socket, END).await {
+                let within = if signalled { END } else { Duration::ZERO };
+                if !gone(&self.target(of).socket, within).await {
                     self.unspeakable(stored).await;
-                    self.watch_gone(of);
+                    if waited != Some(of) {
+                        self.watch_gone(of);
+                    }
                     return Err(AgentsError::OldProcess {}.into());
                 }
             }
-            let was_there = ended != Ended::Nobody || watched.is_some_and(|(seen, _)| seen == of);
+            let was_there = ended != Ended::Nobody || waited == Some(of);
             if of > stored && was_there {
                 newer = Some(of);
             }
         }
         if let Some(newer) = newer {
-            self.stale(stored, newer).await;
+            self.stale(stored, newer).await?;
+        }
+        let kept = self.watch.take();
+        if let Some((of, _, then)) = watched
+            && newer.is_none()
+            && of == stored
+        {
+            if let Err(error) = self.settle(stored, then).await {
+                self.watch = kept;
+                return Err(error);
+            }
+            // It was not stored either, and is looked at again.
+            if self.watch.is_some() {
+                return Err(Fail::Internal("an end was not stored".into()));
+            }
         }
         // A tool whose host is gone.
         let left = self.row().await?.0.record.tool_process;
@@ -236,6 +282,58 @@ impl Actor {
             }
         }
         Ok(())
+    }
+
+    /// Whether `next_step` would have the tool opened once this ask is stored.
+    async fn opens(&mut self, sends: Sends) -> bool {
+        let Ok((chat, _)) = self.row().await else {
+            return false;
+        };
+        let id = self.id.clone();
+        let read = self.svc.db.read(move |tx| chats::unfinished(tx, &id)).await;
+        let Ok(rows) = read else {
+            return false;
+        };
+        let unknown = rows
+            .iter()
+            .any(|row| row.state == InstructionState::Unknown);
+        let readable = rows.into_iter().filter(|row| row.stored.is_some());
+        let mut queue: Vec<_> = readable.map(view).collect();
+        let record = &chat.record;
+        let mut direct = record
+            .direct
+            .as_deref()
+            .filter(|id| queue.iter().any(|row| row.id == *id))
+            .map(str::to_owned);
+        let mut paused = record.paused;
+        match sends {
+            Sends::Nothing => return false,
+            Sends::Now => direct = Some(String::new()),
+            Sends::Reserved => queue.push(QueuedInstruction {
+                id: String::new(),
+                state: InstructionState::Queued,
+                version: 1,
+                content: ChatContent::Text {
+                    text: String::new(),
+                },
+                reason: None,
+                at_ms: 0,
+            }),
+            Sends::Waiting => paused = None,
+        }
+        let next = next_step(&Snapshot {
+            process: ChatProcess::Off,
+            held: record.failure.is_some(),
+            turn: false,
+            requests: 0,
+            sending: false,
+            paused,
+            unknown,
+            queue: &queue,
+            direct: direct.as_deref(),
+            setting: None,
+        });
+        next == Next::Open
     }
 
     /// Whether the tool is off and an instruction would have it opened again.
@@ -255,9 +353,10 @@ impl Actor {
         ask: Ask<T>,
         reply: oneshot::Sender<Result<T>>,
     ) {
-        if ask.sends
+        if ask.sends != Sends::Nothing
             && self.off().await
-            && let Err(error) = self.clear_way().await
+            && self.opens(ask.sends).await
+            && let Err(error) = self.clear_way(ReopenFor::Instruction).await
         {
             let _ = reply.send(Err(error));
             return;

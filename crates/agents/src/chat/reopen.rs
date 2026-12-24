@@ -32,8 +32,8 @@ pub(crate) struct Standing {
     pub failed: bool,
     pub turn: bool,
     pub requests: bool,
-    /// An accepted instruction waits for its turn.
-    pub awaiting_turn: bool,
+    /// When the accepted instruction that waits for its turn went out.
+    pub awaiting_since: Option<i64>,
     /// When the oldest instruction that is being sent went out.
     pub sending_since: Option<i64>,
     /// The delivery of an instruction is not confirmed.
@@ -55,17 +55,18 @@ pub(crate) fn may_open(
     }
     let longer = |since: Option<i64>, limit| since.is_some_and(|at| now_ms - at > limit);
     let gone = matches!(s.process, ChatProcess::Off | ChatProcess::Unknown) || s.failed;
-    let stuck = longer(s.stopping, STOP_MS) || (!s.turn && longer(s.sending_since, SENDING_MS));
+    let unanswered = longer(s.sending_since, SENDING_MS) || longer(s.awaiting_since, SENDING_MS);
+    let stuck = longer(s.stopping, STOP_MS) || (!s.turn && unanswered);
     // Only the tool's own record can tell whether an unconfirmed instruction arrived.
     let idle = s.process == ChatProcess::On
         && !s.turn
         && !s.requests
-        && !s.awaiting_turn
+        && s.awaiting_since.is_none()
         && s.sending_since.is_none();
     if why != ReopenFor::User || gone || stuck || (idle && s.unknown) {
         Ok(())
     } else if s.process == ChatProcess::On && !idle {
-        // What `agents.submit` would call busy too.
+        // What `agents.submit` would call busy too, but for a `direct` that is not sent yet.
         Err(AgentsError::TurnRunning {})
     } else {
         Err(AgentsError::ChatOpen {})

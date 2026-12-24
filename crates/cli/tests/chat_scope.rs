@@ -250,6 +250,42 @@ async fn a_failed_opening_ends_only_its_own_scope() {
     assert!(alive(server), "what the tool left stays");
 }
 
+#[tokio::test]
+#[ignore = "needs systemd user"]
+async fn a_tool_that_does_not_close_is_ended_without_what_it_left() {
+    let mut chat = Chat::new();
+    let _units = with_scopes(&mut chat.daemon);
+    chat.daemon.launch();
+    let mut actions = leaves_a_sleep().to_vec();
+    actions.push(json!({"hang":true}));
+    chat.write_script(json!([
+        {"on":"instruct","do":actions},
+        {"on":"interrupt","do":[]},
+    ]));
+    let client = chat.daemon.client().await;
+    let id = chat.start(&client, "go").await;
+    turn_open(&chat).await;
+    until("the tool left a server", || {
+        chat.received()
+            .iter()
+            .any(|line| line.get("spawned").is_some())
+    })
+    .await;
+    let server = spawned(&chat);
+    let turn = chat.record().await["turn"]["id"].clone();
+    let params = json!({"id":id,"generation":1,"what":{"type":"turn","turn":turn}});
+    call(&client, "agents.interrupt", params).await;
+    // As if ten seconds had passed.
+    chat.execute("UPDATE agents_chats SET body=json_set(body,'$.stopping',0)")
+        .await;
+    chat.write_script(json!([]));
+    call(&client, "agents.reopen", json!({"id":id,"generation":1})).await;
+    task_when(&client, &id, |task| task["chat"]["process"] == "on").await;
+    assert!(alive(server), "what the tool left stays");
+    let second = AgentScope::unit(&chat.daemon.instance, &id, 2);
+    assert!(units(&chat.daemon.instance).contains(&second));
+}
+
 /// A host of `generation` in its numbered scope, as a daemon of before left it. Its tool leaves a
 /// server apart in that scope; `deaf` also makes it ignore SIGTERM.
 async fn old_host(chat: &Chat, id: &str, generation: u32, deaf: bool) -> (ChildGuard, i32) {

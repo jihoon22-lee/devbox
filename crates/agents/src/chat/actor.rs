@@ -9,12 +9,13 @@ mod records;
 mod reopen;
 #[cfg(test)]
 mod retry_tests;
+mod watch;
 
-pub(super) use records::Ask;
+pub(super) use records::{Ask, Sends};
 
 use super::{
     apply::{Change, apply},
-    launch::{LaunchError, TAKE_OVER, end_process},
+    launch::{LaunchError, TAKE_OVER},
     model::*,
     restore::Found,
     store::{self as chats, ChatRow, ReadChat},
@@ -461,80 +462,5 @@ impl Actor {
             self.log_failure(&error);
         }
         self.watch_gone(generation);
-    }
-
-    /// Ends the tool: a failed start, and later a reopening, an ending and an idle tool.
-    pub(super) async fn end_tool(&mut self) -> Result<()> {
-        let Some(link) = &mut self.link else {
-            return Ok(());
-        };
-        link.open_failed = false;
-        link.open_until = None;
-        if link.ending || link.over {
-            return Ok(());
-        }
-        link.ending = true;
-        let (generation, host_pid) = (link.generation, link.host_pid);
-        if self
-            .svc
-            .step(&self.id, link, Input::Close, now_ms())
-            .is_err()
-        {
-            self.panicked().await;
-            return Ok(());
-        }
-        self.commit(true).await;
-        let stop = self.svc.stop.clone();
-        let deadline = Instant::now() + END;
-        while let Some(link) = &mut self.link {
-            let due = link.deadline();
-            tokio::select! {
-                biased;
-                _ = stop.cancelled() => {
-                    self.release().await;
-                    return Ok(());
-                }
-                _ = sleep_until(deadline) => break,
-                () = async {
-                    match due {
-                        Some(at) => sleep_until(at).await,
-                        None => std::future::pending().await,
-                    }
-                } => self.due().await,
-                entry = link.client.next() => match entry {
-                    Some(entry) => self.records(Some(entry)).await,
-                    None => break,
-                },
-            }
-        }
-        // The host may still be starting. Scopes of earlier generations stay: they can hold the
-        // user's servers.
-        let Some(mut link) = self.link.take() else {
-            return Ok(());
-        };
-        if let Err(error) = self.svc.withdraw_start(&self.id, generation).await {
-            // What was taken in is stored; the generation is not over.
-            self.link = Some(link);
-            self.release().await;
-            let failure = ChatFailure::Start {
-                text: String::new(),
-            };
-            self.not_taken_back(generation, failure).await;
-            return Err(error);
-        }
-        if !self.svc.use_scope
-            && let Ok(pid) = i32::try_from(host_pid)
-        {
-            end_process(pid);
-        }
-        link.changes.push(Change::Over {
-            at_ms: now_ms(),
-            asked: true,
-        });
-        link.over = true;
-        self.link = Some(link);
-        self.commit(false).await;
-        self.link = None;
-        Ok(())
     }
 }

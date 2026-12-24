@@ -283,7 +283,18 @@ impl SyntheticAdapter {
 
     fn line(&mut self, step: &mut Step, bytes: &[u8]) {
         match serde_json::from_slice(bytes) {
-            Ok(FromTool::Event(event)) => {
+            Ok(FromTool::Event(mut event)) => {
+                // As Codex: another conversation than the one asked for is never continued.
+                if let Event::Opened {
+                    conversation,
+                    replaced: false,
+                    ..
+                } = &*event
+                    && let Some(asked) = &self.0.open.conversation
+                    && asked.id != *conversation
+                {
+                    *event = Event::OpenFailed(OpenFailure::OtherConversation);
+                }
                 if matches!(*event, Event::Opened { .. } | Event::OpenFailed(_)) {
                     self.0.answered = true;
                     self.0.stderr = String::new();

@@ -1,7 +1,7 @@
 //! `agents.respond` and `agents.interrupt`: what the user answers and stops.
 
 use super::{
-    actor::{ActorMessage, Ask},
+    actor::{ActorMessage, Ask, Sends},
     model::*,
     queue::pause,
     store::{self as chats, ChatRow},
@@ -178,7 +178,7 @@ impl AgentsService {
 impl Ask<()> {
     pub(super) fn respond(p: RespondRequest) -> Self {
         Ask {
-            sends: false,
+            sends: Sends::Nothing,
             act: Box::new(move |tx, chat, _, linked| respond(tx, chat, &p, linked)),
             answer: Box::new(|_, _| Ok(())),
         }
@@ -186,7 +186,7 @@ impl Ask<()> {
 
     pub(super) fn interrupt(p: InterruptChat) -> Self {
         Ask {
-            sends: false,
+            sends: Sends::Nothing,
             act: Box::new(move |tx, chat, _, linked| interrupt(tx, chat, &p, linked)),
             answer: Box::new(|_, _| Ok(())),
         }

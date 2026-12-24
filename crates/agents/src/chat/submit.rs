@@ -1,7 +1,7 @@
 //! `agents.submit`: an instruction of the app, stored once under its request number.
 
 use super::{
-    actor::{ActorMessage, Ask},
+    actor::{ActorMessage, Ask, Sends},
     model::*,
     queue::{mark_sending, view},
     store::{self as chats, ChatRow, InstructionRow, content_hash},
@@ -231,7 +231,11 @@ impl Ask<QueuedInstruction> {
     pub(super) fn submit(p: SubmitInstruction, features: ChatFeatures) -> Self {
         let request = p.request_id.clone();
         Ask {
-            sends: !matches!(p.how, SubmitHow::Steer { .. }),
+            sends: match p.how {
+                SubmitHow::Send => Sends::Now,
+                SubmitHow::Queue => Sends::Reserved,
+                SubmitHow::Steer { .. } => Sends::Nothing,
+            },
             act: Box::new(move |tx, chat, task, linked| {
                 submit(tx, chat, task, &p, features, linked)
             }),
