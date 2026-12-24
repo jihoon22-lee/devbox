@@ -377,3 +377,25 @@ async fn hosts_of_before_end_without_what_their_tools_left() {
         gone(server.as_raw()).await;
     }
 }
+
+#[tokio::test]
+#[ignore = "needs systemd user"]
+async fn a_tool_that_asks_to_be_killed_keeps_its_scope() {
+    let mut chat = Chat::new();
+    let _units = with_scopes(&mut chat.daemon);
+    chat.daemon.launch();
+    let mut actions = leaves_a_sleep().to_vec();
+    actions.extend([
+        json!({"hang":true}),
+        turn_ended(),
+        json!({"raw":"{\"process\":\"kill\"}"}),
+    ]);
+    chat.write_script(on("instruct", actions));
+    let client = chat.daemon.client().await;
+    let id = chat.start(&client, "go").await;
+    task_when(&client, &id, |task| task["chat"]["process"] == "off").await;
+    assert!(chat.tools().is_empty());
+    assert!(alive(spawned(&chat)), "what the tool left stays");
+    let first = AgentScope::unit(&chat.daemon.instance, &id, 1);
+    assert!(units(&chat.daemon.instance).contains(&first));
+}

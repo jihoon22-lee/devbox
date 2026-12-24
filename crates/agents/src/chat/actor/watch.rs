@@ -6,14 +6,33 @@ use crate::{
         apply::{Change, apply},
         model::*,
         restore::Scopes,
-        store::ReadChat,
+        store::{ChatRow, ReadChat},
         write::ChatWrite,
     },
+    model::AgentTask,
     service::{Result, now_ms},
 };
 use devbox_harness::{client::Received, wire::Entry};
 use devbox_protocol::Fail;
+use rusqlite::Transaction;
 use tokio::time::{Duration, Instant};
+
+/// [`apply`] for the end of a process that nobody saw end.
+fn apply_loss(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    task: &mut AgentTask,
+    changes: Vec<Change>,
+    alert: bool,
+) -> Result<()> {
+    let seq = |task: &AgentTask| task.attention.as_ref().map(|told| told.seq);
+    let before = seq(task);
+    apply(tx, chat, task, changes)?;
+    if !alert && seq(task) != before {
+        task.attention = None;
+    }
+    Ok(())
+}
 
 impl Actor {
     /// The connection is to be made again.
@@ -47,7 +66,8 @@ impl Actor {
         }
     }
 
-    pub(super) async fn over(&mut self, generation: u32, asked: bool) {
+    /// `alert`: what was lost is told as an alert too, not only in the conversation.
+    pub(super) async fn over(&mut self, generation: u32, asked: bool, alert: bool) {
         let over = Change::Over {
             at_ms: now_ms(),
             asked,
@@ -55,7 +75,7 @@ impl Actor {
         let stored = self
             .svc
             .chat_write(&self.id, generation, move |tx, chat, task| {
-                apply(tx, chat, task, vec![over])
+                apply_loss(tx, chat, task, vec![over], alert)
             })
             .await;
         if let Err(error) = stored {
@@ -67,7 +87,7 @@ impl Actor {
     /// The database is older than a host: instructions or answers it does not know have gone
     /// out. The conversation does not go on, and says that something is missing. The numbers of
     /// `generation` and the later ones up to `used` are not used again.
-    pub(super) async fn stale(&mut self, generation: u32, used: u32) -> Result<()> {
+    pub(super) async fn stale(&mut self, generation: u32, used: u32, alert: bool) -> Result<()> {
         tracing::warn!(agent = %self.id, generation, used, "a host knows more than the database");
         let at_ms = now_ms();
         let lost = Received {
@@ -86,15 +106,14 @@ impl Actor {
         let stored = self
             .svc
             .chat_write(&self.id, generation, move |tx, chat, task| {
-                apply(tx, chat, task, changes)?;
+                apply_loss(tx, chat, task, changes, alert)?;
                 chat.generation = used;
                 Ok(())
             })
             .await?;
         match stored {
-            ChatWrite::Panicked | ChatWrite::Unreadable => {
-                Err(Fail::Internal("a lost output was not stored".into()))
-            }
+            ChatWrite::Panicked => Err(Fail::Internal("a lost output was not stored".into())),
+            // Nothing can be told in one that cannot be read, now or later.
             _ => Ok(()),
         }
     }
@@ -158,7 +177,7 @@ impl Actor {
                 // The host that was waited for can be of another generation than the stored one.
                 let lost = match stored {
                     ReadChat::Found(chat) if chat.generation < generation => {
-                        let lost = self.stale(chat.generation, generation).await;
+                        let lost = self.stale(chat.generation, generation, true).await;
                         // The stored generation may have a host of its own.
                         if lost.is_ok() {
                             self.arrive(None).await;
@@ -169,7 +188,7 @@ impl Actor {
                         self.attach(&Scopes::NotAsked).await;
                         Ok(())
                     }
-                    _ => self.settle(generation, then).await,
+                    _ => self.settle(generation, then, true).await,
                 };
                 // What was lost is said before anything else: waited on until it is stored.
                 if let Err(error) = lost {
@@ -193,11 +212,11 @@ impl Actor {
     }
 
     /// What `then` says, once the host of the stored generation is gone.
-    pub(super) async fn settle(&mut self, generation: u32, then: After) -> Result<()> {
+    pub(super) async fn settle(&mut self, generation: u32, then: After, alert: bool) -> Result<()> {
         match then {
-            After::End => self.sudden_end(generation).await,
-            After::Stale => return self.stale(generation, generation).await,
-            After::Quiet => self.over(generation, true).await,
+            After::End => self.sudden_end(generation, alert).await,
+            After::Stale => return self.stale(generation, generation, alert).await,
+            After::Quiet => self.over(generation, true, alert).await,
         }
         Ok(())
     }

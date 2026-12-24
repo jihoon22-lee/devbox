@@ -3,7 +3,7 @@
 
 use super::{
     Actor, After, OPEN, Watch,
-    end_host::Ended,
+    end_host::{Connection, Ended},
     link::{Link, Replay, process_of},
 };
 use crate::{
@@ -152,7 +152,7 @@ impl Actor {
             }
         }
         if let Some(newer) = newer {
-            if let Err(error) = self.stale(generation, newer).await {
+            if let Err(error) = self.stale(generation, newer, true).await {
                 self.log_failure(&error);
                 return self.watch_gone_then(newer, After::Stale);
             }
@@ -223,7 +223,8 @@ impl Actor {
             Then::GoOn => {
                 if let (Ok((client, hello)), Some(tool), Some(adapter)) = (connected, tool, loaded)
                 {
-                    self.go_on(client, &hello, chat, &task, tool, adapter).await;
+                    self.go_on((client, process), &hello, chat, &task, tool, adapter)
+                        .await;
                 }
             }
             Then::Confirm => {
@@ -244,13 +245,13 @@ impl Actor {
                     self.unspeakable(generation).await;
                     return self.watch_gone_then(generation, After::Stale);
                 }
-                if let Err(error) = self.stale(generation, generation).await {
+                if let Err(error) = self.stale(generation, generation, true).await {
                     self.log_failure(&error);
                     self.watch_gone_then(generation, After::Stale);
                 }
             }
             Then::AwaitStart => self.await_start(&chat, &target, scopes).await,
-            Then::SuddenEnd => self.sudden_end(generation).await,
+            Then::SuddenEnd => self.sudden_end(generation, true).await,
             Then::Unknown => {
                 self.unspeakable(generation).await;
                 self.watch_gone(generation);
@@ -263,7 +264,7 @@ impl Actor {
     /// Takes the connection up where the store stands.
     pub(super) async fn go_on(
         &mut self,
-        client: HostClient,
+        connected: Connection,
         hello: &Hello,
         chat: ChatRow,
         task: &AgentTask,
@@ -305,7 +306,7 @@ impl Actor {
         }
         // What an earlier connection held would win over the replayed pieces.
         self.svc.live.clear(&self.id);
-        let mut link = Link::new(client, hello, &chat, generation, tool, open);
+        let mut link = Link::new(connected, &chat, generation, tool, open);
         link.wake_at = adapter
             .as_ref()
             .and_then(|adapter| adapter.wake())
@@ -423,7 +424,7 @@ impl Actor {
     }
 
     /// The host is gone without saying how it ended.
-    pub(super) async fn sudden_end(&mut self, generation: u32) {
+    pub(super) async fn sudden_end(&mut self, generation: u32, alert: bool) {
         match self.stored_chat().await {
             Ok((ReadChat::Found(chat), _)) => {
                 self.end_left_tool(chat.record.tool_process).await;
@@ -435,6 +436,6 @@ impl Actor {
                 return self.again();
             }
         }
-        self.over(generation, false).await;
+        self.over(generation, false, alert).await;
     }
 }

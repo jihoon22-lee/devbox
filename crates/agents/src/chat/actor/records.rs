@@ -2,6 +2,7 @@
 
 use super::{
     Actor, BATCH, BATCH_BYTES, OPEN, Panicked, SAVE,
+    end_host::tell,
     link::{Link, add_unsent, process_of, settings_of},
 };
 use crate::{
@@ -400,17 +401,7 @@ impl Actor {
                     ProcessStep::Terminate => {
                         let _ = link.client.send(ToHost::Terminate, Vec::new());
                     }
-                    ProcessStep::StopScope => {
-                        // The error can hold a path.
-                        if self
-                            .svc
-                            .stop_scope(&self.id, link.generation)
-                            .await
-                            .is_err()
-                        {
-                            tracing::warn!(agent = %self.id, "a scope was not stopped");
-                        }
-                    }
+                    ProcessStep::Kill => tell(link.host),
                 }
             }
         }

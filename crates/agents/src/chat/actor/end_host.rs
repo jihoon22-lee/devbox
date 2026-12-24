@@ -33,7 +33,7 @@ impl Actor {
         link.open_failed = false;
         link.open_until = None;
         link.ending = true;
-        let (generation, host_pid, host) = (link.generation, link.host_pid, link.host);
+        let (generation, host) = (link.generation, link.host);
         if self
             .svc
             .step(&self.id, link, Input::Close, now_ms())
@@ -107,10 +107,8 @@ impl Actor {
                 self.not_taken_back(generation, failure).await;
                 return Err(error);
             }
-            if !self.svc.use_scope
-                && let Ok(pid) = i32::try_from(host_pid)
-            {
-                end_process(pid);
+            if !self.svc.use_scope {
+                tell(host);
             }
         }
         link.changes.push(Change::Over {
@@ -130,8 +128,8 @@ impl Actor {
 
     /// Whether the tool of this generation has been open: all but one that was still starting
     /// before the end was asked and has not opened since. What cannot be read counts as open.
-    async fn was_open(&mut self, before: Option<ChatProcess>) -> bool {
-        before != Some(ChatProcess::Starting) || self.process().await == Some(ChatProcess::On)
+    pub(super) async fn was_open(&mut self, before: Option<ChatProcess>) -> bool {
+        before != Some(ChatProcess::Starting) || self.process().await != Some(ChatProcess::Starting)
     }
 
     /// A host of another protocol takes no request. Its own process, the one behind a connection
@@ -242,7 +240,7 @@ impl Actor {
 
 /// SIGTERM to a host's own process, while the pid still names it: it ends its tool's group, and
 /// what the tool started apart stays.
-fn tell(process: Option<(i32, u64)>) {
+pub(super) fn tell(process: Option<(i32, u64)>) {
     if let Some((pid, _)) = process.filter(|process| runs(*process)) {
         end_process(pid);
     }

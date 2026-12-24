@@ -1,11 +1,16 @@
 //! What an actor does when the store does not answer, and with what it still waits for.
 
 use super::{
-    super::{model::ChatRecord, test_fixture::Fixture},
-    Actor, ActorMessage, After, Watch,
+    super::{
+        model::{ChatProcess, ChatRecord, OpenTurn},
+        test_fixture::Fixture,
+    },
+    Actor, ActorMessage, After, Sends, Watch,
 };
 use crate::chat::reopen::ReopenFor;
 use crate::{state::AgentState, store};
+use devbox_harness::adapter::TurnBy;
+use futures::FutureExt;
 use tokio::{sync::oneshot, time::Instant};
 
 async fn sql(f: &Fixture, sql: &'static str) {
@@ -109,8 +114,57 @@ async fn a_reopening_does_not_go_past_a_loss_that_is_not_stored() {
     let mut actor = waits_for(&f, 1, After::Stale);
     assert!(actor.clear_way(ReopenFor::User).await.is_err());
     assert!(matches!(actor.watch, Some(Watch::Gone { .. })));
-    assert_eq!(
-        record(&f).await.process,
-        super::super::model::ChatProcess::On
-    );
+    assert_eq!(record(&f).await.process, ChatProcess::On);
+}
+
+#[tokio::test]
+async fn what_cannot_be_read_counts_as_open_and_as_going_out() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Running).await;
+    let mut actor = Actor::new(f.svc.clone(), "a".into());
+    sql(&f, "ALTER TABLE agents_instructions RENAME TO kept").await;
+    assert!(actor.opens(Sends::Now).await, "the instructions");
+    sql(&f, HOLD).await;
+    assert!(actor.opens(Sends::Now).await, "the conversation");
+    assert!(actor.was_open(Some(ChatProcess::Starting)).await);
+}
+
+#[tokio::test]
+async fn a_loss_of_a_conversation_that_is_not_read_is_settled() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Idle).await;
+    sql(&f, "UPDATE agents_chats SET body='{'").await;
+    let mut actor = waits_for(&f, 1, After::Stale);
+    actor.look().await;
+    assert!(actor.watch.is_none());
+}
+
+#[tokio::test]
+async fn a_loss_the_user_looks_at_raises_no_alert() {
+    for then in [After::End, After::Stale] {
+        let f = Fixture::new();
+        let _folder = conversation(&f).await;
+        f.write("a", |_, chat, task| {
+            chat.record.process = ChatProcess::Unknown;
+            chat.record.started = true;
+            chat.record.turn = Some(OpenTurn {
+                id: "t".into(),
+                by: TurnBy::User,
+                quiet: false,
+                started_ms: 1,
+            });
+            task.state = AgentState::Running;
+            Ok(())
+        })
+        .await;
+        let mut alerts = f.svc.hub.subscribe("agents.attention");
+        let mut actor = waits_for(&f, 1, then);
+        actor.clear_way(ReopenFor::User).await.expect("clear");
+        let ended = f.dump("a").await;
+        let ended = ended.iter().filter(|row| row.contains("toolEnded"));
+        assert_eq!(ended.count(), 1, "the notice stays");
+        assert!(alerts.recv().now_or_never().is_none(), "no alert");
+        let task = f.svc.get("a").await.expect("task");
+        assert_eq!(task.attention, None);
+    }
 }

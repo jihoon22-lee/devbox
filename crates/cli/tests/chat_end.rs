@@ -2,9 +2,14 @@
 
 mod support;
 
+use nix::{
+    sys::signal::{Signal, kill},
+    unistd::Pid,
+};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use support::chat::*;
+use support::hosts::alive;
 
 /// A tool that says it cannot open and then stays, whatever it is told.
 fn refuses_and_stays() -> Value {
@@ -107,4 +112,43 @@ async fn a_tool_that_cannot_be_taken_back_is_unknown() {
     assert_unknown(&chat, &client, &id).await;
     assert_eq!(chat.record().await["failure"]["type"], "open");
     assert!(!chat.tools().is_empty(), "it was not ended");
+}
+
+/// The process the tool of `synth` started apart.
+fn spawned(chat: &Chat) -> Option<i32> {
+    let received = chat.received();
+    let pid = received.iter().find_map(|line| line["spawned"].as_i64())?;
+    i32::try_from(pid).ok()
+}
+
+/// Ends a process of this test.
+struct Ends(i32);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        let _ = kill(Pid::from_raw(self.0), Signal::SIGKILL);
+    }
+}
+
+#[tokio::test]
+async fn a_tool_that_asks_to_be_killed_leaves_what_it_started_apart() {
+    let chat = Chat::launched();
+    chat.write_script(on(
+        "instruct",
+        vec![
+            accepted(),
+            turn_started(),
+            json!({"spawn":["sleep","300"]}),
+            json!({"hang":true}),
+            turn_ended(),
+            json!({"raw":"{\"process\":\"kill\"}"}),
+        ],
+    ));
+    let client = chat.daemon.client().await;
+    let id = chat.start(&client, "go").await;
+    let task = task_when(&client, &id, |task| task["chat"]["process"] == "off").await;
+    assert_eq!(task["state"], "idle", "{task}");
+    nothing_runs(&chat).await;
+    let server = Ends(spawned(&chat).expect("spawned"));
+    assert!(alive(server.0), "what the tool left stays");
 }

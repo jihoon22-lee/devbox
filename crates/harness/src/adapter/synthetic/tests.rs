@@ -462,7 +462,7 @@ fn process_and_wake_lines_are_followed_and_others_ignored() {
     for (line, process) in [
         (r#"{"process":"closeInput"}"#, ProcessStep::CloseInput),
         (r#"{"process":"terminate"}"#, ProcessStep::Terminate),
-        (r#"{"process":"stopScope"}"#, ProcessStep::StopScope),
+        (r#"{"process":"kill"}"#, ProcessStep::Kill),
     ] {
         assert_eq!(adapter.step(out(line.as_bytes())).process, Some(process));
     }

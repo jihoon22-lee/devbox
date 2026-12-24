@@ -1,6 +1,6 @@
 //! What the actor holds for one connection to a host, and what goes into its next write.
 
-use super::{NOTICE_BYTES, PUBLISH, Panicked, SAVE};
+use super::{NOTICE_BYTES, PUBLISH, Panicked, SAVE, end_host::Connection};
 use crate::{
     AgentsTimelineChangedTopic,
     chat::{
@@ -14,7 +14,7 @@ use crate::{
 use devbox_core::log::place_only;
 use devbox_harness::{
     adapter::{Adapter, Event, Input, Open, ProcessStep, Step, Tool, Write},
-    client::{Hello, HostClient},
+    client::HostClient,
     model::{ChosenSettings, SettingKey},
 };
 use std::{
@@ -45,8 +45,7 @@ pub(super) struct Replay {
 
 pub(super) struct Link {
     pub(super) client: HostClient,
-    pub(super) host_pid: u32,
-    /// The host's pid with its start time, as read when the connection was taken up.
+    /// The host's pid with its start time, as read right after its `hello`.
     pub(super) host: Option<(i32, u64)>,
     pub(super) generation: u32,
     pub(super) tool: &'static dyn Tool,
@@ -100,8 +99,7 @@ impl Link {
     }
     /// A connection that has taken nothing yet; `chat` is as stored.
     pub(super) fn new(
-        client: HostClient,
-        hello: &Hello,
+        (client, host): Connection,
         chat: &ChatRow,
         generation: u32,
         tool: &'static dyn Tool,
@@ -110,8 +108,7 @@ impl Link {
         let now = Instant::now();
         Self {
             client,
-            host_pid: hello.host_pid,
-            host: process_of(hello.host_pid),
+            host,
             generation,
             tool,
             open,

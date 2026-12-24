@@ -212,6 +212,8 @@ impl Actor {
             self.log_failure(&error);
             return Err(AgentsError::OldProcess {}.into());
         }
+        // The user looks at the conversation that is opened again: its notice says enough.
+        let alert = why != ReopenFor::User;
         // The watch stays until what it waits for is settled.
         let watched = match self.watch {
             Some(Watch::Gone {
@@ -257,14 +259,14 @@ impl Actor {
             }
         }
         if let Some(newer) = newer {
-            self.stale(stored, newer).await?;
+            self.stale(stored, newer, alert).await?;
         }
         let kept = self.watch.take();
         if let Some((of, _, then)) = watched
             && newer.is_none()
             && of == stored
         {
-            if let Err(error) = self.settle(stored, then).await {
+            if let Err(error) = self.settle(stored, then, alert).await {
                 self.watch = kept;
                 return Err(error);
             }
@@ -284,15 +286,16 @@ impl Actor {
         Ok(())
     }
 
-    /// Whether `next_step` would have the tool opened once this ask is stored.
-    async fn opens(&mut self, sends: Sends) -> bool {
+    /// Whether `next_step` would have the tool opened once this ask is stored. What cannot be read
+    /// counts as opened: then the way is cleared first, or the ask refused.
+    pub(super) async fn opens(&mut self, sends: Sends) -> bool {
         let Ok((chat, _)) = self.row().await else {
-            return false;
+            return true;
         };
         let id = self.id.clone();
         let read = self.svc.db.read(move |tx| chats::unfinished(tx, &id)).await;
         let Ok(rows) = read else {
-            return false;
+            return true;
         };
         let unknown = rows
             .iter()

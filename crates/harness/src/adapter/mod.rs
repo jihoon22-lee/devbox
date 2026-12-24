@@ -294,11 +294,11 @@ pub struct Step {
     pub events: Vec<Event>,
     pub writes: Vec<Write>,
     /// May be asked for without `Close` too, when the process behind the tool died or only ending
-    /// it stops it. The same step then closes every open turn, request and item, and settles
-    /// every instruction it can (`Returned` for one the tool only had in its queue): a turn or an
-    /// instruction left open the daemon takes for a sudden end, marks the task failed and alerts
-    /// the user. Only `Close` is followed by a stop of the scope after 10 seconds, so ask for
-    /// `StopScope` on `Wake` if the tool does not end.
+    /// it stops it. The same step then closes every open turn, request and item: one left open the
+    /// daemon takes for a sudden end, marks the task failed and alerts the user. An accepted
+    /// instruction is never `Returned` then, also not one the tool only had in its queue: it may
+    /// still run it, and a returned one is sent again. Only after `Close` does the daemon end a
+    /// tool that stays, after 10 seconds, so ask for `Kill` on `Wake` if the tool does not end.
     pub process: Option<ProcessStep>,
 }
 
@@ -314,7 +314,9 @@ pub struct Write {
 pub enum ProcessStep {
     CloseInput,
     Terminate,
-    StopScope,
+    /// Ends the host's own process, and with it the tool's process group. What the tool started
+    /// apart is the user's and keeps running.
+    Kill,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -29,7 +29,7 @@ use devbox_harness::{
     client::{HostClient, HostTarget},
 };
 use devbox_protocol::{Fail, Internal};
-use link::Link;
+use link::{Link, process_of};
 use std::{path::PathBuf, sync::Arc};
 use tokio::{
     sync::{mpsc, oneshot},
@@ -371,14 +371,18 @@ impl Actor {
                 return;
             }
             match timeout_at(deadline, HostClient::connect(&target, 0)).await {
-                Ok(Ok(connected)) => break Some(connected),
+                Ok(Ok((client, hello))) => {
+                    // Read at once: a pid read later may be another process's.
+                    let host = process_of(hello.host_pid);
+                    break Some(((client, host), hello));
+                }
                 Ok(Err(_)) if Instant::now() < deadline => {
                     sleep(Duration::from_millis(100)).await;
                 }
                 _ => break None,
             }
         };
-        let Some((client, hello)) = connected else {
+        let Some((connected, hello)) = connected else {
             return self
                 .start_failed(target.generation, LaunchError::NoAnswer)
                 .await;
@@ -396,7 +400,7 @@ impl Actor {
                 .await;
         };
         let tool = adapter::tool(family);
-        self.go_on(client, &hello, chat, &task, tool, None).await;
+        self.go_on(connected, &hello, chat, &task, tool, None).await;
     }
 
     /// What a timer is due for.
