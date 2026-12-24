@@ -342,7 +342,7 @@ fn a_setting_changed_by_the_tool_is_told_once() {
         "session_id": ID});
     assert_eq!(drive.line(&status).events, [permission("plan")]);
     assert_eq!(drive.line(&status), Step::default());
-    let quiet = json!({"type": "system", "subtype": "status", "status": "requesting"});
+    let quiet = json!({"type": "system", "subtype": "status", "status": null});
     assert_eq!(drive.line(&quiet), Step::default());
 
     let commands = json!({"type": "system", "subtype": "commands_changed",

@@ -28,7 +28,8 @@ impl Pending {
             | Self::Settings
             | Self::Asks
             | Self::Model
-            | Self::Mode(_) => None,
+            | Self::Mode(_)
+            | Self::Context => None,
         }
     }
 }
@@ -188,7 +189,8 @@ impl Session {
             | Pending::Settings
             | Pending::Asks
             | Pending::Model
-            | Pending::Mode(_) => {}
+            | Pending::Mode(_)
+            | Pending::Context => {}
         }
     }
 

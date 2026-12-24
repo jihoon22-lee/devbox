@@ -4,6 +4,7 @@ mod open;
 pub mod past;
 mod settings;
 pub mod trust;
+mod turn;
 mod wire;
 
 #[cfg(test)]
@@ -16,11 +17,13 @@ mod replay;
 mod settings_tests;
 #[cfg(test)]
 mod trust_tests;
+#[cfg(test)]
+mod turn_tests;
 
 use super::{
     Adapter, ChatCommand, ChatFeatures, ChatWork, Command, Event, FolderSettings, Input, Open,
-    OpenFailure, Place, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles,
-    WriteKind, Writes,
+    OpenFailure, Place, ProcessStep, Saved, Step, Stream, Support, SupportItem, TokenCount, Tool,
+    TrustFiles, WriteKind, Writes,
 };
 use crate::model::text::{clean, cut_end};
 use crate::model::{Applies, ChatItemBody, NoticeCode, NoticeLevel, PermissionChoice, SettingKey};
@@ -179,6 +182,8 @@ enum Pending {
     LookPermission(String),
     AsksThen(String),
     SetMode(String),
+    /// How full the context is, asked after a turn.
+    Context,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -213,6 +218,21 @@ struct State {
     local_settings: bool,
     /// This process was told to ask in plan mode too.
     asked_plan: bool,
+    given: Vec<turn::Given>,
+    turn: Option<turn::Turn>,
+    /// The number of the last turn.
+    last_turn: u64,
+    /// Accepted commands that have no turn yet.
+    held: Vec<String>,
+    /// Why a hook blocked the instruction of this turn.
+    blocked: Option<String>,
+    /// The `error` of the last failed answer of the model in this turn.
+    api_error: Option<String>,
+    /// The total of the conversation, once something was added to `Open::tokens`.
+    tokens: Option<TokenCount>,
+    /// `Close` was given.
+    closing: bool,
+    left: Option<turn::Left>,
 }
 
 /// A tool's text for a message.
@@ -248,13 +268,9 @@ impl Session {
             return;
         }
         self.0.last_notice += 1;
-        let key = format!("g{}/n{}", self.0.open.generation, self.0.last_notice);
-        step.events.push(Event::Item(super::ItemUpdate {
-            key,
-            turn: None,
-            open: false,
-            body: ChatItemBody::Notice { level, code, text },
-        }));
+        let name = format!("n{}", self.0.last_notice);
+        step.events
+            .push(self.in_turn(&name, ChatItemBody::Notice { level, code, text }));
     }
 
     /// Ours: the stored conversation, or the id made for a new one.
@@ -264,7 +280,7 @@ impl Session {
     }
 
     fn line(&mut self, step: &mut Step, bytes: &[u8]) {
-        if self.0.phase == Phase::Failed {
+        if self.0.phase == Phase::Failed || self.0.left.is_some() {
             return;
         }
         let Some(line) = wire::parse(bytes) else {
@@ -286,13 +302,39 @@ impl Session {
             {
                 return self.fail(step, OpenFailure::OtherConversation);
             }
+        } else if self.is_open() {
+            // The tool says it left before the first line of the other conversation.
+            if line.kind.as_deref() != Some("conversation_reset")
+                && line
+                    .session_id
+                    .as_deref()
+                    .is_some_and(|id| id != self.conversation())
+            {
+                return self.leave_conversation(step);
+            }
+            for id in line.uuids() {
+                self.entered(step, id);
+            }
         }
         match (line.kind.as_deref(), line.subtype.as_deref()) {
             (Some("control_response"), _) => self.response(step, &line),
             (Some("system"), Some("commands_changed")) => self.commands_changed(step, &line),
-            (Some("system"), Some("init" | "status")) if self.is_open() => {
+            (Some("system"), Some("init")) if self.is_open() => self.changed(step, &line),
+            (Some("system"), Some("status")) if self.is_open() => {
+                if line.status.as_deref() == Some("requesting") && line.parent_tool_use_id.is_none()
+                {
+                    self.working(step, line.uuids());
+                }
                 self.changed(step, &line);
             }
+            (Some("command_lifecycle"), _) if self.is_open() => self.lifecycle(step, &line),
+            (Some("stream_event"), _) if self.is_open() => self.streamed(step, &line),
+            (Some("assistant"), _) if self.is_open() => self.assistant(step, &line),
+            (Some("result"), _) if self.is_open() => self.result(step, &line),
+            (
+                Some("system"),
+                Some("api_retry" | "model_fallback" | "informational" | "notification"),
+            ) if self.is_open() => self.told(step, &line),
             _ => {}
         }
     }
@@ -314,6 +356,7 @@ impl Session {
         };
         let pending = number.and_then(|number: u64| self.0.pending.remove(&number));
         match pending {
+            Some(Pending::Context) => self.context(step, reply),
             Some(pending) if pending.sets().is_some() => self.setting(step, pending, reply),
             Some(pending) => self.opening(step, pending, reply),
             None => {}
@@ -335,13 +378,16 @@ impl Session {
         if !self.is_open() {
             return;
         }
+        if self.0.left.is_some() {
+            return self.turned_away(step, command);
+        }
         match command {
-            // Task 7.3.
-            Command::Instruct { id, .. } | Command::Steer { id, .. } => {
-                step.events.push(Event::Returned { instruction: id });
-            }
+            // A value that applies by itself is already set.
+            Command::Instruct { id, content, .. } => self.instruct(step, id, content, "later"),
+            // A turn that has just ended gets it as the next one, so `turn` is not looked at.
+            Command::Steer { id, content, .. } => self.instruct(step, id, content, "next"),
             Command::Set { key, value } => self.set(step, key, value),
-            // Tasks 7.3 to 7.6.
+            // Tasks 7.4 to 7.6.
             Command::Answer { .. }
             | Command::Interrupt { .. }
             | Command::Compact
@@ -358,10 +404,14 @@ impl Session {
         let before = step.events.len();
         self.0.writes.not_written(id, step);
         for event in &step.events[before..] {
-            if let Event::SettingRefused { key, .. } = event {
-                self.0
-                    .pending
-                    .retain(|_, pending| pending.sets() != Some(*key));
+            match event {
+                Event::SettingRefused { key, .. } => {
+                    self.0
+                        .pending
+                        .retain(|_, pending| pending.sets() != Some(*key));
+                }
+                Event::Returned { instruction } => self.forget(instruction),
+                _ => {}
             }
         }
     }
@@ -397,19 +447,27 @@ impl Adapter for Session {
             }
             Input::NotWritten(id) => self.not_written(&mut step, id),
             Input::Do(command) => self.command(&mut step, command),
-            Input::Close => step.process = Some(ProcessStep::CloseInput),
+            Input::Close => {
+                self.0.closing = true;
+                // A tool that left was already asked to end.
+                if self.0.left.is_none() {
+                    step.process = Some(ProcessStep::CloseInput);
+                }
+            }
             Input::Ended { .. } => {
+                self.0.left = self.0.left.map(|_| turn::Left::Stopped);
                 let message = message(self.0.stderr.trim_end());
                 self.fail(&mut step, OpenFailure::Tool { message });
             }
+            Input::Wake => self.waited(&mut step),
             // Task 7.5 asks again for what was lost.
-            Input::TooLong { .. } | Input::Lost | Input::Wake => {}
+            Input::TooLong { .. } | Input::Lost => {}
         }
         step
     }
 
     fn wake(&self) -> Option<Duration> {
-        None
+        self.leaving()
     }
 
     fn save(&self) -> Saved {

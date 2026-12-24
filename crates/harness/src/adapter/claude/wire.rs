@@ -6,6 +6,20 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+/// An instruction; `uuid` is how the tool names it from then on.
+pub(super) fn user_message(uuid: &str, text: &str, priority: &str) -> String {
+    json!({
+        "type": "user",
+        "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+        "parent_tool_use_id": null,
+        "session_id": "",
+        "uuid": uuid,
+        "priority": priority,
+    })
+    .to_string()
+}
 
 pub(super) fn request(id: &str, request: &Value) -> String {
     json!({"type": "control_request", "request_id": id, "request": request}).to_string()
@@ -40,11 +54,23 @@ pub(super) struct Line<'a> {
     pub subtype: Option<String>,
     #[serde(default, deserialize_with = "loose")]
     pub session_id: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub status: Option<String>,
+    /// Set on a line of a subagent.
+    #[serde(default, deserialize_with = "loose")]
+    pub parent_tool_use_id: Option<String>,
+    #[serde(default, deserialize_with = "each")]
+    user_message_uuids: Option<Vec<String>>,
     #[serde(skip)]
     bytes: &'a [u8],
 }
 
 impl Line<'_> {
+    /// The instructions the line says it answers.
+    pub fn uuids(&self) -> &[String] {
+        self.user_message_uuids.as_deref().unwrap_or_default()
+    }
+
     pub fn read<T: DeserializeOwned>(&self) -> Option<T> {
         serde_json::from_slice(self.bytes).ok()
     }
@@ -85,6 +111,129 @@ pub(super) struct Response {
 pub(super) struct TurnResult {
     #[serde(default, deserialize_with = "loose")]
     pub startup_failure_reason: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub terminal_reason: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub is_error: Option<bool>,
+    #[serde(default, deserialize_with = "loose")]
+    pub result: Option<String>,
+    #[serde(default, deserialize_with = "each")]
+    pub errors: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "loose")]
+    pub prompt_ending: Option<Outcome>,
+    #[serde(default, deserialize_with = "loose")]
+    pub api_error_status: Option<u16>,
+    #[serde(default, deserialize_with = "loose")]
+    pub api_error: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub model_usage_since_last_result: Option<BTreeMap<String, Usage>>,
+}
+
+/// `prompt_ending` of a result and `prompt_submit_outcome` of an `informational` line.
+#[derive(Deserialize)]
+pub(super) struct Outcome {
+    #[serde(default, deserialize_with = "loose")]
+    pub kind: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Usage {
+    #[serde(default, deserialize_with = "loose")]
+    pub input_tokens: Option<u64>,
+    #[serde(default, deserialize_with = "loose")]
+    pub output_tokens: Option<u64>,
+    #[serde(default, deserialize_with = "loose")]
+    pub cache_read_input_tokens: Option<u64>,
+    #[serde(default, deserialize_with = "loose")]
+    pub cache_creation_input_tokens: Option<u64>,
+}
+
+/// The answer to `get_context_usage`.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ContextUsage {
+    #[serde(default, deserialize_with = "loose")]
+    pub total_tokens: Option<u64>,
+    #[serde(default, deserialize_with = "loose")]
+    pub max_tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Lifecycle {
+    #[serde(default, deserialize_with = "loose")]
+    pub command_uuid: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub state: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct StreamEvent {
+    #[serde(default, deserialize_with = "loose")]
+    pub event: Option<Event>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Event {
+    #[serde(default, deserialize_with = "loose")]
+    pub delta: Option<Delta>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Delta {
+    #[serde(default, deserialize_with = "loose")]
+    pub text: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Assistant {
+    #[serde(default, deserialize_with = "loose")]
+    pub message: Option<Message>,
+    #[serde(default, deserialize_with = "loose")]
+    pub is_api_error_message: Option<bool>,
+    #[serde(default, deserialize_with = "loose")]
+    pub error: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub local_command_source: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+pub(super) struct Message {
+    #[serde(default, deserialize_with = "loose")]
+    pub model: Option<String>,
+    #[serde(default, deserialize_with = "each")]
+    pub content: Option<Vec<Block>>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Block {
+    #[serde(rename = "type", default, deserialize_with = "loose")]
+    pub kind: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub text: Option<String>,
+}
+
+/// The `system` lines that become notices.
+#[derive(Deserialize)]
+pub(super) struct Told {
+    #[serde(default, deserialize_with = "loose")]
+    pub prompt_submit_outcome: Option<Outcome>,
+    #[serde(default, deserialize_with = "loose")]
+    pub content: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub text: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub level: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub error: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub error_status: Option<u16>,
+    #[serde(default, deserialize_with = "loose")]
+    pub attempt: Option<u32>,
+    #[serde(default, deserialize_with = "loose")]
+    pub max_retries: Option<u32>,
 }
 
 /// The answer to `initialize`.

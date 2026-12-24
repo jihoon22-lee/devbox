@@ -82,6 +82,7 @@ fn check_shape(line: &Value) {
             let fields: &[&str] = match request["subtype"].as_str() {
                 Some("initialize") => &["hooks", "subtype"],
                 Some("get_settings") => &["subtype"],
+                Some("get_context_usage") => &["detail", "subtype"],
                 Some("apply_flag_settings") => &["settings", "subtype"],
                 Some("set_model") => &["model", "subtype"],
                 Some("set_permission_mode") => &["mode", "subtype"],
@@ -243,6 +244,7 @@ impl Run {
         let (body, at) = match subtype {
             "initialize" => (self.initialize(), 0),
             "get_settings" => (self.settings(), 0),
+            "get_context_usage" => (json!({"totalTokens": 1000, "maxTokens": 400000}), 0),
             _ => (json!({}), line),
         };
         let answer = json!({"type": "control_response",
