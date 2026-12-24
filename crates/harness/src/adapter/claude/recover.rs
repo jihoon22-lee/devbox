@@ -2,7 +2,7 @@
 //! what it says is settled; a tool that still works is stopped before its input is closed.
 
 use super::turn::{GivenKind, GivenState};
-use super::{Pending, Session, wire};
+use super::{Pending, Session, wire, work};
 use crate::adapter::{Event, ProcessStep, Step, TurnBy, TurnEnd, WriteKind};
 use serde_json::json;
 
@@ -20,7 +20,12 @@ impl Session {
 
     fn question(&mut self, step: &mut Step) {
         // Their answers may have been in the gap, and then they would never be asked again.
-        (self.0.pending).retain(|_, p| !matches!(p, Pending::Context(_) | Pending::Gap { .. }));
+        (self.0.pending).retain(|_, p| {
+            !matches!(
+                p,
+                Pending::Context(_) | Pending::Work(_) | Pending::Gap { .. }
+            )
+        });
         let request = json!({"subtype": "initialize", "hooks": null});
         let pending = Pending::Gap { closed: Vec::new() };
         let kind = WriteKind::Protocol {
@@ -83,6 +88,7 @@ impl Session {
         waiting: &[wire::ToolRequest<'_>],
     ) {
         self.reconcile(step, waiting);
+        self.0.crons = work::crons(answer.work_in_flight.as_ref());
         if answer.session_state.as_deref() == Some("idle") {
             return self.settle_idle(step);
         }
@@ -161,7 +167,7 @@ impl Session {
         if !self.is_open() {
             self.0.closing = true;
             self.0.asked_to_end = true;
-            step.process = Some(ProcessStep::CloseInput);
+            step.process = Some(self.ending());
             return;
         }
         if std::mem::replace(&mut self.0.closing, true) || !self.busy() {
@@ -178,6 +184,16 @@ impl Session {
         self.ask(step, Pending::Stop, kind, request);
     }
 
+    /// Only closing its input, a tool with something in the background waits for it and calls the
+    /// model once more.
+    fn ending(&self) -> ProcessStep {
+        if self.background() {
+            ProcessStep::Terminate
+        } else {
+            ProcessStep::CloseInput
+        }
+    }
+
     /// Closes the input once, at the first step after `Close` with nothing left to wait for.
     pub(super) fn end_input(&mut self, step: &mut Step) {
         let stop = (self.0.pending.values()).any(|p| matches!(p, Pending::Stop));
@@ -189,7 +205,7 @@ impl Session {
             && !self.busy()
         {
             self.0.asked_to_end = true;
-            step.process = Some(ProcessStep::CloseInput);
+            step.process = Some(self.ending());
         }
     }
 }

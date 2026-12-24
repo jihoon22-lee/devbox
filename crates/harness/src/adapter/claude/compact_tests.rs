@@ -227,7 +227,10 @@ fn a_stop_with_an_open_card_writes_only_the_stop() {
     let written: Vec<&Value> = (played.writes.iter())
         .filter(|(line, _)| (17..=24).contains(line))
         .map(|(_, sent)| &sent["request"])
-        .filter(|request| request["subtype"] != "get_context_usage")
+        // The questions after the turn are not of the stop.
+        .filter(|request| {
+            request["subtype"] != "get_context_usage" && request["subtype"] != "initialize"
+        })
         .collect();
     assert_eq!(
         written,

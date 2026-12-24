@@ -2,6 +2,7 @@
 
 use super::{Run, answers, directs};
 use crate::adapter::{ChatContent, Command, Input};
+use crate::model::text::short_id;
 use crate::model::{ChosenSettings, SettingKey};
 use serde_json::Value;
 
@@ -65,6 +66,10 @@ impl Run {
             }
             return;
         }
+        if request["subtype"] == "stop_task" {
+            let work = self.work_of(request["task_id"].as_str().expect("a task"));
+            return self.step(Input::Do(Command::EndWork { work }), at);
+        }
         if !directs(request) || self.set.is_some() {
             return;
         }
@@ -83,6 +88,17 @@ impl Run {
         };
         self.set = Some((key, value.clone()));
         self.step(Input::Do(Command::Set { key, value }), at);
+    }
+
+    /// The work the trace's `stop_task` is of: a schedule when the trace lists it as one.
+    fn work_of(&self, id: &str) -> String {
+        let cron = self.lines.iter().any(|(_, line)| {
+            let work = &line["msg"]["response"]["response"]["work_in_flight"];
+            let crons = work["session_cron_list"].as_array();
+            crons.is_some_and(|crons| crons.iter().any(|cron| cron["id"] == id))
+        });
+        let id = short_id(id);
+        if cron { format!("cron:{id}") } else { id }
     }
 
     /// Our compaction has another id than the trace's; its later lines say ours.

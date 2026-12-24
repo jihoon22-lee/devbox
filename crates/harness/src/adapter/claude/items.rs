@@ -31,6 +31,10 @@ pub(super) struct OpenItem {
     pub(super) key: String,
     pub(super) turn: Option<String>,
     pub(super) held: Held,
+    /// The call that launched the subagent whose call this is.
+    pub(super) under: Option<String>,
+    /// It goes on after the turn: its result line is not its end.
+    pub(super) background: bool,
 }
 
 /// What is kept of an open item. Never a text that is still coming.
@@ -90,7 +94,7 @@ fn unknown() -> Box<ChatItemBody> {
 }
 
 impl OpenItem {
-    fn is_call(&self, id: &str) -> bool {
+    pub(super) fn is_call(&self, id: &str) -> bool {
         matches!(&self.held, Held::Call { tool_use, .. } if tool_use == id)
     }
 }
@@ -167,15 +171,26 @@ pub(super) fn body(tool: &str, input: &Value) -> Option<ChatItemBody> {
     })
 }
 
+/// Where a new call belongs.
+struct Call {
+    turn: Option<String>,
+    /// The turn its key is named after.
+    named: Option<String>,
+    under: Option<String>,
+}
+
 /// Of the input as one text, whatever the order of its fields and the spaces were.
 fn hash(input: &Value) -> String {
     sha256_hex(input.to_string().as_bytes())
 }
 
-/// The stored copy of a call's item: no diff, and no longer than an item may be.
-fn kept(body: &ChatItemBody) -> ChatItemBody {
+/// The stored copy of a call's item: no longer than an item may be, and without a diff unless the
+/// item may have to be told again.
+fn kept(body: &ChatItemBody, diffs: bool) -> ChatItemBody {
     let mut kept = body.clone();
-    if let ChatItemBody::Files { files, .. } = &mut kept {
+    if let ChatItemBody::Files { files, .. } = &mut kept
+        && !diffs
+    {
         for file in files {
             file.diff = String::new();
         }
@@ -307,6 +322,8 @@ impl Session {
             key: key.clone(),
             turn: turn.clone(),
             held,
+            under: None,
+            background: false,
         };
         match at {
             Some(at) => self.0.items[at] = item,
@@ -360,11 +377,23 @@ impl Session {
                 return;
             }
             // The turn of the call that started the subagent, while that is open.
-            let launched = self.0.items.iter().rev().find(|item| item.is_call(parent));
+            let under = short_id(parent);
+            let launched = self.0.items.iter().rev().find(|item| item.is_call(&under));
             let turn = launched.and_then(|item| item.turn.clone());
+            // The key still names the open turn of a call that left it.
+            let named = self.turn_id().filter(|open| {
+                let of_it = |item: &OpenItem| item.key.starts_with(&format!("{open}/"));
+                launched.is_some_and(of_it)
+            });
+            let named = turn.clone().or(named);
             for block in blocks {
                 if block.kind.as_deref() == Some("tool_use") {
-                    self.tool_call(step, turn.clone(), block);
+                    let at = Call {
+                        turn: turn.clone(),
+                        named: named.clone(),
+                        under: Some(under.clone()),
+                    };
+                    self.tool_call(step, at, block);
                 }
             }
             return;
@@ -398,8 +427,12 @@ impl Session {
             Some("redacted_thinking") => {}
             Some("tool_use") => {
                 self.said(true);
-                let turn = self.turn_id();
-                self.tool_call(step, turn, block);
+                let at = Call {
+                    turn: self.turn_id(),
+                    named: self.turn_id(),
+                    under: None,
+                };
+                self.tool_call(step, at, block);
             }
             kind => {
                 let key = self.block_key(number);
@@ -434,7 +467,8 @@ impl Session {
         }));
     }
 
-    fn tool_call(&mut self, step: &mut Step, turn: Option<String>, block: wire::Block) {
+    fn tool_call(&mut self, step: &mut Step, at: Call, block: wire::Block) {
+        let Call { turn, named, under } = at;
         let Some(id) = block.id else {
             return;
         };
@@ -443,8 +477,7 @@ impl Session {
         let input: Value = raw
             .and_then(|raw| serde_json::from_str(raw.get()).ok())
             .unwrap_or_else(|| json!({}));
-        let before = turn.clone();
-        let before = before.unwrap_or_else(|| format!("g{}", self.0.open.generation));
+        let before = named.unwrap_or_else(|| format!("g{}", self.0.open.generation));
         let key = format!("{before}/{}", short_id(&id));
         if name == "ExitPlanMode" {
             return self.plan_item(step, turn, &short_id(&id), key, &input);
@@ -458,10 +491,12 @@ impl Session {
             turn: turn.clone(),
             held: Held::Call {
                 tool_use: short_id(&id),
-                body: Box::new(kept(&body)),
+                body: Box::new(kept(&body, under.is_some() && turn.is_some())),
                 input: hash(&input),
                 shown: false,
             },
+            under,
+            background: false,
         });
         step.events.push(Event::Item(ItemUpdate {
             key,
@@ -487,6 +522,7 @@ impl Session {
             .rev()
             .find(|item| item.is_call(id))?;
         let (key, turn) = (item.key.clone(), item.turn.clone());
+        let again = item.under.is_some() && turn.is_some();
         let Held::Call {
             body: stored,
             input,
@@ -501,7 +537,7 @@ impl Session {
             if *input != hash(asked)
                 && let Some(body) = body(tool, asked)
             {
-                **stored = kept(&body);
+                **stored = kept(&body, again);
                 *input = hash(asked);
                 step.events.push(Event::Item(ItemUpdate {
                     key: key.clone(),

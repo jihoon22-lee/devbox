@@ -2,9 +2,9 @@
 //! folder's settings, the model and the rights are looked at, and the chosen values hold.
 
 use super::wire::{self, Settings};
-use super::{CLAUDE_MIN_VERSION, MAX_MESSAGE, Pending, Phase, Session, guard, message};
+use super::{CLAUDE_MIN_VERSION, Pending, Phase, Session, guard, message, work};
 use crate::adapter::{
-    ChatCommand, ChatWork, Event, FolderSettings, Open, OpenFailure, Step, WriteKind, older,
+    ChatCommand, Event, FolderSettings, Open, OpenFailure, Step, WriteKind, older,
 };
 use crate::model::text::{clean, cut_end, short_id, visible};
 use crate::model::{ChatModel, NoticeCode, NoticeLevel, ReportedPermission, ReportedSettings};
@@ -181,29 +181,6 @@ pub(super) fn commands(listed: &[wire::Command]) -> Vec<ChatCommand> {
         .collect()
 }
 
-/// The schedules of this process. `None` when the tool did not say.
-fn crons(work: Option<wire::WorkInFlight>) -> Option<Vec<ChatWork>> {
-    let listed = work?.session_cron_list?;
-    let work = listed.into_iter().map(|cron| {
-        let once = if cron.recurring == Some(false) {
-            "한 번 · "
-        } else {
-            ""
-        };
-        let schedule = cron.schedule.unwrap_or_default();
-        let prompt = cron.prompt.unwrap_or_default();
-        let mut command = visible(&format!("{once}{schedule} · {prompt}"));
-        cut_end(&mut command, MAX_MESSAGE);
-        ChatWork {
-            id: format!("cron:{}", short_id(&cron.id.unwrap_or_default())),
-            command,
-            turn: None,
-            process: false,
-        }
-    });
-    Some(work.collect())
-}
-
 /// What the user reads when the chosen effort does not hold; `now` is `None` for a model that has
 /// none.
 pub(super) fn effort_text(chosen: &str, now: Option<&str>) -> String {
@@ -324,7 +301,7 @@ impl Session {
                 self.remember(&answer);
                 self.0.mode = answer.current_permission_mode;
                 self.heard_mode();
-                self.0.work = crons(answer.work_in_flight);
+                self.0.crons = work::crons(answer.work_in_flight.as_ref());
             }
             Pending::Settings => {
                 self.0.folder_digest = Some(wire::folder_digest(body));
@@ -528,7 +505,7 @@ impl Session {
             let text = effort_text(chosen, effort.as_deref());
             self.notice(step, NoticeLevel::Info, NoticeCode::Tool, &text);
         }
-        step.events.push(Event::Work(self.0.work.take()));
+        step.events.push(Event::Work(self.work()));
         for instruction in std::mem::take(&mut self.0.open.unsettled) {
             step.events.push(Event::Accepted { instruction });
         }

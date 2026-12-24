@@ -18,6 +18,7 @@ mod tool;
 pub mod trust;
 mod turn;
 mod wire;
+mod work;
 
 #[cfg(test)]
 mod compact_tests;
@@ -45,11 +46,13 @@ mod trust_tests;
 mod trust_text_tests;
 #[cfg(test)]
 mod turn_tests;
+#[cfg(test)]
+mod work_tests;
 
 use config::config_folder;
 
 use super::{
-    Adapter, ChatCommand, ChatWork, Command, Event, Input, Open, OpenFailure, Saved, Step, Stream,
+    Adapter, ChatCommand, Command, Event, Input, Open, OpenFailure, Saved, Step, Stream,
     TokenCount, WriteKind, Writes,
 };
 use crate::model::text::{clean, cut_end, mend_surrogates};
@@ -131,6 +134,10 @@ enum Pending {
     /// How full the context is, asked after a turn.
     /// With the number of its write, to ask again when that did not arrive.
     Context(u64),
+    /// The schedules, asked after a turn. With the number of its write.
+    Work(u64),
+    /// `stop_task`, with the number of its write.
+    EndWork(u64),
     /// `initialize` again, after lines were missing.
     Gap {
         /// The requests closed since this was written.
@@ -158,8 +165,10 @@ struct State {
     commands: Vec<ChatCommand>,
     /// The answer to `get_settings`, kept until the tool is open.
     settings: Option<wire::Settings>,
-    /// The schedules, until they are told with `Opened`.
-    work: Option<Vec<ChatWork>>,
+    /// What runs beside the turn, or did until its call closes.
+    tasks: Vec<work::Task>,
+    /// `None` when the tool did not say.
+    crons: Option<Vec<work::Cron>>,
     /// The first look at all answers was taken.
     checked: bool,
     /// The permission mode, in the tool's words.
@@ -331,7 +340,13 @@ impl Session {
             (Some("system"), Some("compact_boundary")) if self.is_open() => {
                 self.compact_boundary(step, &line);
             }
-            (Some("system"), Some("task_notification")) => self.ask_if_unsure(step),
+            // Also while opening: what runs is told with `Opened`.
+            (Some("system"), Some("background_tasks_changed")) => self.listed(step, &line),
+            (Some("system"), Some("task_started")) => self.linked(step, &line),
+            (Some("system"), Some("task_notification")) => {
+                self.task_over(step, &line);
+                self.ask_if_unsure(step);
+            }
             (Some("command_lifecycle"), _) if self.is_open() => self.lifecycle(step, &line),
             (Some("stream_event"), _) if self.is_open() => self.streamed(step, &line),
             (Some("assistant"), _) if self.is_open() => self.assistant(step, &line),
@@ -363,6 +378,12 @@ impl Session {
         let pending = number.and_then(|number: u64| self.0.pending.remove(&number));
         match pending {
             Some(Pending::Context(_)) => self.context(step, reply),
+            Some(Pending::Work(_)) => self.schedules_answered(reply),
+            Some(Pending::EndWork(_)) => {
+                if let Err(error) = reply {
+                    self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, &error);
+                }
+            }
             Some(Pending::Interrupt { turn, wire, .. }) => {
                 self.interrupted(step, turn, wire, reply);
                 self.ask_if_unsure(step);
@@ -413,8 +434,7 @@ impl Session {
             Command::Answer { request, answer } => self.answer(step, &request, &answer),
             Command::Interrupt { turn } => self.stop(step, turn),
             Command::Compact => self.compact(step),
-            // Task 7.6.
-            Command::EndWork { .. } => {}
+            Command::EndWork { work } => self.end_work(step, &work),
         }
     }
 
@@ -426,7 +446,10 @@ impl Session {
     fn not_written(&mut self, step: &mut Step, id: u64) {
         let before = step.events.len();
         self.0.writes.not_written(id, step);
-        (self.0.pending).retain(|_, p| !matches!(p, Pending::Context(write) if *write == id));
+        (self.0.pending).retain(|_, p| {
+            !matches!(p, Pending::Context(write) | Pending::Work(write) | Pending::EndWork(write)
+                if *write == id)
+        });
         self.stop_lost(&step.events[before..]);
         self.answer_lost(step);
         let mut refused = None;
@@ -458,6 +481,15 @@ impl Session {
 impl Adapter for Session {
     fn step(&mut self, input: Input<'_>) -> Step {
         let mut step = Step::default();
+        // What runs is told when a line changed it.
+        let line = matches!(
+            input,
+            Input::Line {
+                stream: Stream::Out,
+                ..
+            }
+        );
+        let before = (line && self.is_open()).then(|| self.work());
         match input {
             Input::Started => self.start(&mut step),
             Input::Line {
@@ -492,6 +524,13 @@ impl Adapter for Session {
             } => {}
         }
         self.end_input(&mut step);
+        self.forget_tasks();
+        if let Some(before) = before {
+            let now = self.work();
+            if now != before {
+                step.events.push(Event::Work(now));
+            }
+        }
         step
     }
 

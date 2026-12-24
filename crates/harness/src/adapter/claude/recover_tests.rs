@@ -101,11 +101,29 @@ fn every_gap_gives_these_events() {
     assert_eq!(told(&played, 16), [ended("g1-t1", TurnEnd::Completed)]);
 
     let second = "00000002-0000-4000-8000-000000000002";
+    let work = vec![
+        ChatWork {
+            id: "bc8v47gjc".into(),
+            command: "sleep 6; echo bg".into(),
+            turn: Some("g1-t1".into()),
+            process: true,
+        },
+        ChatWork {
+            id: "cron:ec45631d".into(),
+            command: "0 5 * * * · do it".into(),
+            turn: None,
+            process: false,
+        },
+    ];
     check(
         "e16_work",
         &losing(&[36]),
         &[
-            (39, vec![ended("g1-t1", TurnEnd::Quiet)]),
+            // The schedules are in the answer to the question of the gap too.
+            (
+                39,
+                vec![ended("g1-t1", TurnEnd::Quiet), Event::Work(Some(work))],
+            ),
             (43, vec![accepted(second), started("g1-t2", TurnBy::User)]),
         ],
     );
@@ -115,12 +133,19 @@ fn every_gap_gives_these_events() {
         &losing(&[29]),
         &[
             (32, vec![]),
-            (45, vec![ended("g1-t1", TurnEnd::Quiet)]),
+            (
+                45,
+                vec![
+                    closed("g1-t1/toolu_1_0", ItemStatus::Done),
+                    ended("g1-t1", TurnEnd::Quiet),
+                ],
+            ),
             (48, vec![started("g1-t2", TurnBy::Tool)]),
         ],
     );
     assert_eq!(wrote(&played, 29), ["initialize"]);
-    assert_eq!(wrote(&played, 45), ["initialize"]);
+    // The gap is asked about again, and once settled the schedules.
+    assert_eq!(wrote(&played, 45), ["initialize", "initialize"]);
 
     let queued = "00000001-0000-4000-8000-000000000001";
     let played = check(
@@ -423,7 +448,7 @@ fn the_questions_after_a_turn_are_asked_again() {
     drive.input(Input::Lost);
     drive.line(&requesting(&[]));
     let step = drive.line(&result());
-    assert_eq!(subtypes(&step), ["get_context_usage"]);
+    assert_eq!(subtypes(&step), ["get_context_usage", "initialize"]);
     let late = json!({"type": "control_response", "response": {"subtype": "success",
         "request_id": first, "response": {"totalTokens": 1, "maxTokens": 2}}});
     assert_eq!(drive.line(&late).events, []);

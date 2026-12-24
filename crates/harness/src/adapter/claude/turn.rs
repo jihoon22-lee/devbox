@@ -511,16 +511,19 @@ impl Session {
 
     /// How full the context is; the question calls no model.
     pub(super) fn ask_context(&mut self, step: &mut Step) {
-        let waiting = (self.0.pending.values()).any(|p| matches!(p, Pending::Context(_)));
-        if waiting || self.0.closing {
+        if self.0.closing {
             return;
         }
-        let request = json!({"subtype": "get_context_usage", "detail": "summary"});
-        self.ask(step, Pending::Context(0), WriteKind::Other, request);
-        if let Some(write) = step.writes.last() {
-            let number = self.0.last_request;
-            self.0.pending.insert(number, Pending::Context(write.id));
+        let waiting = (self.0.pending.values()).any(|p| matches!(p, Pending::Context(_)));
+        if !waiting {
+            let request = json!({"subtype": "get_context_usage", "detail": "summary"});
+            self.ask(step, Pending::Context(0), WriteKind::Other, request);
+            if let Some(write) = step.writes.last() {
+                let number = self.0.last_request;
+                self.0.pending.insert(number, Pending::Context(write.id));
+            }
         }
+        self.ask_schedules(step);
     }
 
     pub(super) fn context(&mut self, step: &mut Step, reply: Result<Option<&str>, String>) {

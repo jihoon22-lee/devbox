@@ -11,11 +11,13 @@ use std::collections::BTreeMap;
 mod asks;
 mod initialize;
 mod settings;
+mod tasks;
 pub(super) use asks::{CanUseTool, ControlRequest, HookCallback, HookInput, ToolRequest};
 pub(super) use initialize::{Command, CommandsChanged, Initialized, Model, WorkInFlight};
 pub(super) use settings::{
     Applied, Changed, ModeSet, ModelSet, Settings, SourceSettings, folder_digest,
 };
+pub(super) use tasks::{OverTask, StartedTask, TasksChanged};
 
 /// An instruction; `uuid` is how the tool names it from then on.
 pub(super) fn user_message(uuid: &str, text: &str, priority: &str) -> String {
@@ -355,6 +357,9 @@ pub(super) struct Decision {
 /// (`originalFile`, `updated_file`) are left out on purpose.
 #[derive(Default, Deserialize)]
 pub(super) struct Done {
+    /// Set when the call went on in the background.
+    #[serde(default, rename = "backgroundTaskId", deserialize_with = "loose")]
+    pub background_task_id: Option<String>,
     /// The size of the whole output, when the tool kept it in a file.
     #[serde(default, rename = "persistedOutputSize", deserialize_with = "loose")]
     pub persisted_output_size: Option<u64>,

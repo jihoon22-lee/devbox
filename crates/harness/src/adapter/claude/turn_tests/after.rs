@@ -68,9 +68,13 @@ fn a_question_waits_for_its_answer() {
     turn(&mut drive);
     turn(&mut drive);
     assert_eq!(asked(&drive), 1);
+    let sent = drive.requests();
     assert_eq!(
-        drive.sent.last().expect("a line")["request"],
-        json!({"subtype": "get_context_usage", "detail": "summary"})
+        sent[sent.len() - 2..],
+        [
+            json!({"subtype": "get_context_usage", "detail": "summary"}),
+            json!({"subtype": "initialize", "hooks": null}),
+        ]
     );
     let step = drive.reply(
         "get_context_usage",

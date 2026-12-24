@@ -28,6 +28,8 @@ pub(super) struct Asked {
     answered: bool,
     /// The key of the call whose input the card showed.
     call: Option<String>,
+    /// The card, while its call may still leave the turn: to tell it again without one.
+    card: Option<ChatRequest>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -237,6 +239,9 @@ impl Session {
         card.about = about;
         card.state = RequestState::Open;
         what.settle(fits(&card));
+        // Only a subagent's call runs on while it is asked about.
+        let leaves = turn.is_some() && ask.agent_id.is_some();
+        let kept = leaves.then(|| bounded(card.clone()));
         self.0.asked.push(Asked {
             key: key.clone(),
             wire: request.request_id.to_owned(),
@@ -244,6 +249,7 @@ impl Session {
             what,
             answered: false,
             call: shown,
+            card: kept,
         });
         step.events.push(Event::Item(ItemUpdate {
             key,
@@ -251,6 +257,30 @@ impl Session {
             open: true,
             body: ChatItemBody::Request(card),
         }));
+    }
+
+    /// What waits for an answer about these calls goes on without a turn.
+    pub(super) fn tell_requests_again(&mut self, step: &mut Step, calls: &[String]) {
+        for asked in &mut self.0.asked {
+            let about =
+                |card: &mut ChatRequest| card.about.as_ref().is_some_and(|key| calls.contains(key));
+            if asked.answered || asked.turn.is_none() {
+                continue;
+            }
+            let Some(mut card) = asked.card.take_if(about) else {
+                continue;
+            };
+            card::stops_only_that(&mut card);
+            let card = bounded(card);
+            asked.what.settle(card.complete);
+            asked.turn = None;
+            step.events.push(Event::Item(ItemUpdate {
+                key: asked.key.clone(),
+                turn: None,
+                open: true,
+                body: ChatItemBody::Request(card),
+            }));
+        }
     }
 
     /// Once: `RequestClosed`, then nothing more is known about it.
@@ -484,9 +514,17 @@ impl Session {
     }
 }
 
+/// The card within the limits of an item.
+fn bounded(card: ChatRequest) -> ChatRequest {
+    let mut body = ChatItemBody::Request(card);
+    body.bound();
+    match body {
+        ChatItemBody::Request(card) => card,
+        _ => ChatRequest::default(),
+    }
+}
+
 /// Whether the card is still all of it once it is within the limits of an item.
 fn fits(card: &ChatRequest) -> bool {
-    let mut body = ChatItemBody::Request(card.clone());
-    body.bound();
-    matches!(body, ChatItemBody::Request(card) if card.complete)
+    bounded(card.clone()).complete
 }

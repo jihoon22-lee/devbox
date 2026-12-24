@@ -149,7 +149,19 @@ impl Session {
             let Some(at) = open else {
                 continue;
             };
-            let item = self.0.items.remove(at);
+            // Also when the lines that said so were lost.
+            let started = done.as_ref().is_some_and(|done| {
+                done.background_task_id.is_some()
+                    || done.status.as_deref() == Some("async_launched")
+            });
+            if started {
+                self.leave(step, &id);
+            }
+            let item = if self.0.items[at].background {
+                self.0.items[at].clone()
+            } else {
+                self.0.items.remove(at)
+            };
             let metas = returned.tool_result_meta.iter().flatten();
             let meta = { metas }.find(|meta| meta.id.as_deref().map(short_id) == Some(id.clone()));
             let error = result.is_error == Some(true);
@@ -158,6 +170,16 @@ impl Session {
                 let decided = meta.permission_decision.as_ref();
                 let hook = decided.is_some_and(|d| d.source.as_deref() == Some("hook"));
                 self.changed_unseen(step, &item, hook);
+            }
+            // The rest of its text is said to the model, and its end is the task's.
+            if item.background {
+                let stdout = done.as_ref().and_then(|done| done.stdout.as_deref());
+                let text = clean(stdout.unwrap_or_default());
+                if !text.is_empty() {
+                    let key = item.key;
+                    step.events.push(Event::Append { key, text });
+                }
+                continue;
             }
             close(
                 step,
@@ -198,7 +220,9 @@ fn close(
     content: Option<&RawValue>,
 ) {
     let (status, told) = ending(meta, error);
-    let OpenItem { key, turn, held } = item;
+    let OpenItem {
+        key, turn, held, ..
+    } = item;
     let Held::Call { body, .. } = held else {
         return;
     };
@@ -259,16 +283,11 @@ fn close(
             );
         }
         ChatItemBody::Tool { name, .. } if told => {
-            let launched = done.and_then(|done| done.status.as_deref()) == Some("async_launched");
             // The result of a subagent mixes in what is said to the model; its report does not.
             let report = done.filter(|done| name == "Agent" && done.content.is_some());
-            let text = if launched {
-                String::new()
-            } else {
-                match report {
-                    Some(done) => texts(done.content.as_deref()),
-                    None => said(content, meta),
-                }
+            let text = match report {
+                Some(done) => texts(done.content.as_deref()),
+                None => said(content, meta),
             };
             let text = clean(&text);
             if !text.is_empty() {

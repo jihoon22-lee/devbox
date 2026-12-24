@@ -90,6 +90,7 @@ fn check_shape(line: &Value) {
                 Some("apply_flag_settings") => &["settings", "subtype"],
                 Some("set_model") => &["model", "subtype"],
                 Some("set_permission_mode") => &["mode", "subtype"],
+                Some("stop_task") => &["subtype", "task_id"],
                 other => panic!("no shape for {other:?}"),
             };
             assert_eq!(keys(request), fields, "{line}");
@@ -115,6 +116,8 @@ pub(super) struct Replay {
     pub events: BTreeMap<usize, Vec<Event>>,
     /// By the line that made the adapter write.
     pub writes: Vec<(usize, Value)>,
+    /// What was asked of the process, by the line that made the adapter ask.
+    pub process: Vec<(usize, ProcessStep)>,
     pub saved: Saved,
 }
 
@@ -148,6 +151,7 @@ struct Run {
     /// The last `initialize` answer the trace gave.
     initialized: Option<Value>,
     last_model: Option<String>,
+    work_in_flight: Option<Value>,
     effort: Option<String>,
     failed: bool,
     opened: bool,
@@ -157,8 +161,10 @@ struct Run {
     turn: Option<String>,
     /// Ids of the trace and what the adapter made for them: a compaction has an id of its own.
     renamed: Vec<(String, String)>,
-    /// The adapter asked for `Terminate`.
+    /// The adapter left the conversation and asked for `Terminate`.
     leaving: bool,
+    /// `Close` was given.
+    closed: bool,
     /// Instructions not done yet, and whether each was accepted.
     unfinished: Vec<(String, bool)>,
     /// The requests that belong to no turn.
@@ -195,8 +201,10 @@ impl Run {
         for event in &step.events {
             self.note(event);
         }
+        self.closed |= matches!(input, Input::Close);
+        self.replay.process.extend(step.process.map(|p| (line, p)));
         // Only a tool that left and was asked to end is waited for.
-        self.leaving |= step.process == Some(ProcessStep::Terminate);
+        self.leaving |= !self.closed && step.process == Some(ProcessStep::Terminate);
         self.leaving &= !matches!(input, Input::Wake | Input::Ended { .. });
         let wake = self.leaving.then(|| std::time::Duration::from_secs(10));
         assert_eq!(self.adapter.wake(), wake, "line {line}");
@@ -339,7 +347,9 @@ impl Run {
             })
         });
         body["session_state"] = json!("idle");
-        body["work_in_flight"] = json!({"session_cron_list": []});
+        // The schedules the trace told of last.
+        let work = self.work_in_flight.clone();
+        body["work_in_flight"] = work.unwrap_or_else(|| json!({"session_cron_list": []}));
         body
     }
 
@@ -366,6 +376,9 @@ impl Run {
             let body = &msg["response"]["response"];
             if body.get("claude_code_version").is_some() {
                 self.initialized = Some(body.clone());
+            }
+            if let Some(work) = body.get("work_in_flight") {
+                self.work_in_flight = Some(work.clone());
             }
             if let Some(model) = body["model"].as_str() {
                 self.last_model = Some(model.into());
@@ -458,6 +471,7 @@ pub(super) fn replay(name: &str, run: Option<&str>, play: &Play<'_>) -> Replay {
         replay: Replay {
             events: BTreeMap::new(),
             writes: Vec::new(),
+            process: Vec::new(),
             saved,
         },
         lines,
@@ -466,6 +480,7 @@ pub(super) fn replay(name: &str, run: Option<&str>, play: &Play<'_>) -> Replay {
         session,
         initialized: None,
         last_model: None,
+        work_in_flight: None,
         effort: None,
         failed: false,
         opened: false,
@@ -473,6 +488,7 @@ pub(super) fn replay(name: &str, run: Option<&str>, play: &Play<'_>) -> Replay {
         turn: None,
         renamed: Vec::new(),
         leaving: false,
+        closed: false,
         unfinished: Vec::new(),
         turnless: Vec::new(),
     };

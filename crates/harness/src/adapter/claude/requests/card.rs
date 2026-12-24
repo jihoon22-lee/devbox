@@ -218,6 +218,17 @@ fn others(kind: Kind, fields: &Map<String, Value>, said: &mut Vec<String>) {
     }
 }
 
+/// Of a subagent's card whose request has no turn any more.
+pub(super) fn stops_only_that(card: &mut ChatRequest) {
+    if let ChatAsk::Permission {
+        reason: Some(reason),
+        ..
+    } = &mut card.ask
+    {
+        *reason = reason.replacen(SUBAGENT, &format!("{SUBAGENT}{ONLY_THAT}"), 1);
+    }
+}
+
 /// The card without its id, what it is about and its state, and the rule of "always". `after`
 /// is what a plan's card says comes after it.
 pub(super) fn of(
