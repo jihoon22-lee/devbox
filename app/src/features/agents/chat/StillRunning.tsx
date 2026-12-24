@@ -34,6 +34,15 @@ function Work({ feed, work: { id, command } }: { feed: Feed; work: ChatWork }) {
     const timer = setTimeout(redraw, left);
     return () => clearTimeout(timer);
   }, [ending, left]);
+  const item = useRef<HTMLLIElement>(null);
+  useLayoutEffect(() => {
+    const el = item.current;
+    // Of several this one has ended. After the last one the list has given the focus away before.
+    return () => {
+      if (el?.contains(document.activeElement))
+        el.closest("section")?.querySelector<HTMLElement>("[aria-expanded]")?.focus();
+    };
+  }, []);
   const off = ending || state !== "ready" || generation === undefined;
   const end = () => {
     if (off) return;
@@ -44,7 +53,7 @@ function Work({ feed, work: { id, command } }: { feed: Feed; work: ChatWork }) {
       .catch((error) => setPressed({ at, failure: asRpcError(error) }));
   };
   return (
-    <li>
+    <li ref={item}>
       <div className={s.line}>
         <span className={s.running} title={command}>
           {firstLine(commandLine(command))}

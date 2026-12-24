@@ -80,11 +80,11 @@ const answer = (text: string) => row(1, { kind: "answer", text, questions: [] })
 /** Each test has its own task: what was opened is remembered for the window. */
 let tasks = 0;
 
-/** `contents`: the files of the folder. */
+/** `contents`: the files of the folder, which answers when `held` is over. */
 async function detail(
   over: Partial<AgentTask>,
   rows: TimelineItem[],
-  { popout = false, inPane = true, contents = {} as Record<string, string> } = {},
+  { popout = false, inPane = true, contents = {} as Record<string, string>, held = Promise.resolve() } = {},
 ) {
   const task: AgentTask = { ...chatTask(`files${++tasks}`), workdir: WORK, ...over };
   const { id } = task;
@@ -120,7 +120,7 @@ async function detail(
     if (method !== "folders.read") return;
     const text = contents[params.path];
     const reply = text === undefined ? { error: { code: "folders.entry_not_found" } } : { result: file(text) };
-    queueMicrotask(() => wire.deliver({ type: "response", id: request, ...reply }));
+    void held.then(() => wire.deliver({ type: "response", id: request, ...reply }));
   };
   function Detail() {
     return <AgentDetail id={id} data={useAgentsData()} popout={popout} />;
@@ -258,6 +258,27 @@ test("a path as written comes before the one without its fragment", async () => 
   expect(await shown("c#.md#x")).toBeInTheDocument();
 });
 
+test("a reader who has gone elsewhere is not pulled to a file that was looked for", async () => {
+  for (const place of [{ location: "worktree" }, { location: "project", projectId: "a" }] as const) {
+    let answer = () => {};
+    const held = new Promise<void>((done) => {
+      answer = done;
+    });
+    const rows = [row(1, { kind: "answer", text: "[하나](a.md#usage)", questions: [] })];
+    const wire = await detail(place, rows, { contents: { "a.md": "가" }, held });
+    await press("하나");
+    await waitFor(() => expect(reads(wire)).toEqual(["a.md#usage"]));
+    await go("커밋");
+    await act(async () => {
+      answer();
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    expect(tab()).toBe("커밋");
+    expect(openFile).not.toHaveBeenCalled();
+    cleanup();
+  }
+});
+
 test("what is outside the work folder is copied and not opened", async () => {
   const rows = [answer("[밖](../x%0Arm) [공유](\\\\\\\\evil/share.md)")];
   const wire = await detail({ location: "worktree" }, rows);
@@ -292,6 +313,7 @@ test("a change is shown in [변경] when the task has a base branch", async () =
       behind: 0,
       headOid: "h",
       baseOid: "b",
+      prefix: "",
       files: ["other.ts", "src/a.ts"].map((path) => ({
         path,
         oldPath: null,

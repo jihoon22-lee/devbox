@@ -57,8 +57,14 @@ test("toolSubject finds one thing the tool works on, as it is written", () => {
   expect(toolSubject('{"file_path":"","query":"q"}')).toBe("q");
   expect(toolSubject('{"n":1}')).toBeUndefined();
   expect(toolSubject('["a"]')).toBeUndefined();
-  expect(toolSubject("plain")).toBeUndefined();
   expect(toolSubject("")).toBeUndefined();
+  expect(toolSubject(" \n")).toBeUndefined();
+});
+
+test("an input that is no JSON is the subject itself", () => {
+  // Codex gives a search, the prompt of a picture and that of another agent as they are.
+  for (const text of ["rust", '"exact words" rust', "[rust] lifetimes", "{a} b", "rust \\u{202e}x"])
+    expect(toolSubject(text)).toBe(text);
 });
 
 test("toolSubject believes nothing that stands after a cut", () => {

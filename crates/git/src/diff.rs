@@ -34,6 +34,14 @@ pub struct Commit {
     pub time_ms: i64,
 }
 
+/// Where `dir` lies in its repository, without the last `/`; "" at the root. The paths of the
+/// queries here are relative to that root, not to `dir`.
+pub async fn folder_prefix(dir: &Path) -> Result<String, GitError> {
+    let prefix = git(dir, &["rev-parse", "--show-prefix"]).await?;
+    let prefix = prefix.strip_suffix('\n').ok_or(GitError::InvalidOutput)?;
+    Ok(prefix.strip_suffix('/').unwrap_or(prefix).into())
+}
+
 pub async fn changed_files(dir: &Path, base: &str) -> Result<Vec<FileChange>, GitError> {
     changed_files_between(dir, base, None).await
 }

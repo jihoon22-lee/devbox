@@ -12,7 +12,7 @@ import { AgentActions } from "./AgentActions";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../../terminal/popout", () => ({ openPopout: vi.fn().mockResolvedValue(undefined) }));
-const changes = { base: "main", ahead: 1, behind: 0, headOid: "h1", baseOid: "b1", files: [] };
+const changes = { base: "main", ahead: 1, behind: 0, headOid: "h1", baseOid: "b1", prefix: "", files: [] };
 const CLOSES =
   "확인하면 먼저 에이전트 도구를 멈춥니다. 성공하면 작업을 닫고, 자동 정리가 켜져 있으면 로컬 브랜치와 작업 폴더(Git이 무시하는 파일 포함)를 지웁니다. 필요한 파일은 미리 폴더 밖에 보관하세요. 닫힌 작업에는 이어서 지시할 수 없습니다.";
 const REBASE = "에이전트 도구를 멈추고 브랜치를 기준 위로 옮깁니다. 옮긴 뒤 이어서 지시하려면 [재개]를 누르세요.";

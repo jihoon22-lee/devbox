@@ -250,7 +250,15 @@ test("detail uses live terminal status despite missing CLI session metadata; exp
   expect(box).toHaveValue("초안 유지");
   await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
   await act(async () =>
-    wire.reply("agents.changes", { base: "main", ahead: 0, behind: 1, headOid: "h", baseOid: "b", files: [] }),
+    wire.reply("agents.changes", {
+      base: "main",
+      ahead: 0,
+      behind: 1,
+      headOid: "h",
+      baseOid: "b",
+      prefix: "",
+      files: [],
+    }),
   );
   expect(screen.getByRole("tab", { name: "변경" })).toHaveFocus();
   expect(box).not.toHaveFocus();

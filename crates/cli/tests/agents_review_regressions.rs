@@ -148,6 +148,54 @@ async fn closed_review_keeps_both_oids_and_commits_after_cleanup_and_base_moves(
 }
 
 #[tokio::test]
+async fn changes_say_where_the_work_folder_lies_also_after_the_task_is_closed() {
+    let mut d = fixture(Some(true));
+    let repo = d.git_repo("projects/app");
+    let project = Path::new(&repo).join("packages/app");
+    std::fs::create_dir_all(&project).expect("project below the root");
+    for folder in [Path::new(&repo), &project] {
+        std::fs::write(folder.join("package.json"), "{}\n").expect("file");
+    }
+    d.git(Path::new(&repo), &["add", "."]);
+    d.git(Path::new(&repo), &["commit", "-qm", "packages"]);
+    d.launch();
+    let client = d.client().await;
+    let id = d
+        .add_project(&client, project.to_str().expect("path"))
+        .await;
+    // Closing the second one freezes its review from the project's folder, not from its own.
+    for (worktree, prefix) in [(false, "packages/app"), (true, "")] {
+        let task = d.create_agent(&client, &id, "fixture", worktree).await;
+        d.wait_for_terminal(&client, &task, "idle", Duration::from_secs(10))
+            .await;
+        if !worktree {
+            for folder in [Path::new(&repo), &project] {
+                std::fs::write(folder.join("package.json"), "{\"a\":1}\n").expect("file");
+            }
+        }
+        let changes = call(&client, "agents.changes", json!({"id":task})).await;
+        assert_eq!(changes["prefix"], prefix, "worktree: {worktree}");
+        if !worktree {
+            let files = changes["files"].as_array().expect("files");
+            let paths: Vec<_> = files
+                .iter()
+                .filter_map(|file| file["path"].as_str())
+                .collect();
+            assert_eq!(paths, ["package.json", "packages/app/package.json"]);
+        }
+        let check = call(&client, "agents.discard_check", json!({"id":task})).await;
+        call(
+            &client,
+            "agents.discard",
+            json!({"id":task,"expect":discard_expect(&check)}),
+        )
+        .await;
+        let closed = call(&client, "agents.changes", json!({"id":task})).await;
+        assert_eq!(closed["prefix"], prefix, "closed, worktree: {worktree}");
+    }
+}
+
+#[tokio::test]
 async fn discard_refuses_same_head_dirty_content_and_ignored_changes() {
     let mut d = fixture(Some(false));
     let (_, client, _, id, idle) = start(&mut d).await;

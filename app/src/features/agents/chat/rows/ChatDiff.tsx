@@ -1,10 +1,10 @@
 import { type CSSProperties, type ReactNode, useMemo } from "react";
 import type { ChatFile } from "../../../../rpc/gen/rpc";
-import { Button, DiffView } from "../../../../ui";
+import { DiffView } from "../../../../ui";
 import { type DiffFile, groupsOf, parseUnifiedDiff } from "../../../../ui/diff";
 import s from "../Chat.module.css";
 import { useOpened } from "../opened";
-import { LeftOut } from "./Output";
+import { LeftOut, More } from "./Output";
 
 const SHOWN = 40;
 
@@ -13,14 +13,17 @@ const linesOf = (diff: string) => (diff ? diff.replace(/\n$/, "").split("\n") : 
 const isContent = (line: string) => !line.startsWith("@@") && !line.startsWith("\\");
 const count = (file: DiffFile) => file.hunks.reduce((sum, { lines }) => sum + lines.length, 0);
 
-/** The parsed change. `undefined` when the parser lost a line: without a word, so its lines are counted. */
+/**
+ * The parsed change. `undefined` when there is no line in it, or when the parser lost one: without a word, so
+ * they are counted.
+ */
 function parsed({ diff, leftOut }: ChatFile): DiffFile | undefined {
   // Behind a cut the numbers are wrong.
   if (leftOut > 0) return undefined;
   const [file] = parseUnifiedDiff(`diff --git a/x b/x\n${diff}`);
   if (!file || file.binary) return undefined;
   const lines = file.hunks.flatMap((hunk) => hunk.lines).filter((line) => line.kind !== "meta");
-  return lines.length === linesOf(diff).filter(isContent).length ? file : undefined;
+  return lines.length > 0 && lines.length === linesOf(diff).filter(isContent).length ? file : undefined;
 }
 
 /** The first lines only, so that the view does not speak of the ones that [모두 보기] shows. */
@@ -94,9 +97,7 @@ export function ChatDiff({
       )}
       {total > limit &&
         (lines === undefined ? (
-          <Button size="sm" data-more onClick={() => setAll(true)}>
-            모두 보기 ({total}줄)
-          </Button>
+          <More lines={total} onClick={() => setAll(true)} />
         ) : (
           <p className={s.note}>변경 내용이 길어 {lines.toLocaleString("ko")}줄까지만 표시합니다.</p>
         ))}

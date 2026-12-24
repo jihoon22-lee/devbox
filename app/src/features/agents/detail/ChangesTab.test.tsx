@@ -15,6 +15,7 @@ const changes = {
   behind: 2,
   headOid: "h",
   baseOid: "b",
+  prefix: "",
   files: [
     { path: "new.txt", oldPath: "old.txt", status: "renamed", added: 1, removed: 1 },
     { path: "next.txt", oldPath: null, status: "modified", added: 1, removed: 0 },
@@ -137,6 +138,54 @@ test("a file that was asked for is looked for in the list as it is now", async (
   await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(2));
   await act(async () => wire.reply("agents.changes", changes));
   expect(await screen.findByRole("button", { name: /R old.txt/ })).toHaveAttribute("aria-current", "true");
+});
+
+test("in a work folder below the repository's root the file of that folder is opened", async () => {
+  const files = ["package.json", "packages/app/package.json"].map((path) => ({
+    path,
+    oldPath: null,
+    status: "modified",
+    added: 1,
+    removed: 1,
+  }));
+  const ask = (path: string, version: number) => ({ path, version });
+  const wire = new ProjectWire();
+  const tab = (open: ReturnType<typeof ask>) => (
+    <RpcProvider client={wire.client}>
+      <ChangesTab agentId="below" open={open} />
+    </RpcProvider>
+  );
+  const view = render(tab(ask("package.json", 101)));
+  await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
+  await act(async () => wire.reply("agents.changes", { ...changes, prefix: "packages/app", files }));
+  const chosen = () => screen.queryByRole("button", { current: true });
+  await waitFor(() => expect(chosen()).toHaveAccessibleName(/packages\/app\/package\.json/));
+  await waitFor(() => expect(wire.requests("agents.patch").length).toBeGreaterThan(0));
+  for (const { params } of wire.requests("agents.patch"))
+    expect(params).toMatchObject({ path: "packages/app/package.json" });
+  // The list itself names files from the root.
+  fireEvent.click(screen.getByRole("button", { name: /M package\.json/ }));
+  expect(chosen()).toHaveAccessibleName(/M package\.json/);
+  view.rerender(tab(ask("src/a.ts", 102)));
+  expect(await screen.findByText("이 파일은 지금 변경 목록에 없습니다.")).toBeInTheDocument();
+});
+
+test("a list that could not be read again does not say that a file is not in it", async () => {
+  const wire = new ProjectWire();
+  const tree = (tab: ReactNode) => <RpcProvider client={wire.client}>{tab}</RpcProvider>;
+  const view = render(tree(<ChangesTab agentId="failed" />));
+  await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
+  await act(async () => wire.reply("agents.changes", { ...changes, files: [changes.files[1]] }));
+  await screen.findByRole("button", { name: /M next.txt/ });
+  view.rerender(tree(null));
+  view.rerender(tree(<ChangesTab agentId="failed" open={{ path: "new.txt", version: 201 }} />));
+  await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(2));
+  await act(async () => wire.fail("agents.changes"));
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  expect(screen.queryByText("이 파일은 지금 변경 목록에 없습니다.")).not.toBeInTheDocument();
+  // Nor that it is still being read.
+  expect(screen.queryByText("변경 내용을 불러오는 중…")).not.toBeInTheDocument();
+  expect(wire.requests("agents.changes")).toHaveLength(2);
 });
 
 test("a_file_not_in_the_list_is_said", async () => {

@@ -23,7 +23,7 @@ const inPlace: AgentTask = {
   branch: null,
   worktreePath: null,
 };
-const changes = { base: "main", ahead: 1, behind: 0, headOid: "h1", baseOid: "b1", files: [] };
+const changes = { base: "main", ahead: 1, behind: 0, headOid: "h1", baseOid: "b1", prefix: "", files: [] };
 const busy = { state: "s1", turn: false, items: ["sleep 300"], total: 1, known: true };
 
 async function show(item: AgentTask, owned: { files: string[] } | null = null) {

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { ChatOutput } from "../../../../rpc/gen/rpc";
 import { Button } from "../../../../ui";
+import { useLeavingButton } from "../CardButton";
 import s from "../Chat.module.css";
 import { openTail } from "../chatText";
 import { Copy } from "../markdown/CodeBlock";
@@ -18,6 +19,17 @@ export function TextHead({ label, copy }: { label: string; copy?: string }): Rea
       <span>{label}</span>
       {copy && <Copy text={copy} />}
     </div>
+  );
+}
+
+/** Shows the lines that were left out, and goes away. */
+export function More({ lines, onClick }: { lines: number; onClick(): void }): ReactNode {
+  // The list keeps the place of what is read.
+  const button = useLeavingButton(true);
+  return (
+    <Button ref={button} size="sm" data-more onClick={onClick}>
+      모두 보기 ({lines}줄)
+    </Button>
   );
 }
 
@@ -42,11 +54,7 @@ export function Output({
       <TextHead label={label} copy={text} />
       <LeftOut bytes={leftOut} />
       {!text && !leftOut && <p className={s.note}>출력이 없습니다</p>}
-      {end.cut && !all && (
-        <Button size="sm" data-more onClick={() => setAll(true)}>
-          모두 보기 ({end.lines}줄)
-        </Button>
-      )}
+      {end.cut && !all && <More lines={end.lines} onClick={() => setAll(true)} />}
       {all && whole.cut && <p className={s.note}>앞부분은 끝난 뒤에 보입니다</p>}
       {text && <div className={s.code}>{all ? whole.text : end.shown}</div>}
     </>

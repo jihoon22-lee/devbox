@@ -444,6 +444,12 @@ pub struct AgentChanges {
     pub behind: u32,
     pub head_oid: String,
     pub base_oid: String,
+    /// Where the task's work folder lies in its repository, without the last `/`; "" at the root.
+    /// The paths of `files` are relative to the repository's root. A path relative to the work
+    /// folder, as a conversation has it, is found among them behind this one.
+    // A review that was frozen before this field has none.
+    #[serde(default)]
+    pub prefix: String,
     pub files: Vec<devbox_git::FileChange>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

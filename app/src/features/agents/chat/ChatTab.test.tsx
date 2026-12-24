@@ -253,6 +253,7 @@ test("a_request_for_the_focus_is_used_once", async () => {
       behind: 0,
       headOid: "h",
       baseOid: "b",
+      prefix: "",
       files: [{ path: "a.txt", oldPath: null, status: "modified", added: 1, removed: 1 }],
     }),
   );

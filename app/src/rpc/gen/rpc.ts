@@ -16,7 +16,13 @@ pending: number,
 dropped: number, lastError: StorageProblem | null, };
 export type AddProject = { path: string, };
 export type Advisory = { id: string, url: string, };
-export type AgentChanges = { base: string, ahead: number, behind: number, headOid: string, baseOid: string, files: Array<FileChange>, };
+export type AgentChanges = { base: string, ahead: number, behind: number, headOid: string, baseOid: string, 
+/**
+ * Where the task's work folder lies in its repository, without the last `/`; "" at the root.
+ * The paths of `files` are relative to the repository's root. A path relative to the work
+ * folder, as a conversation has it, is found among them behind this one.
+ */
+prefix: string, files: Array<FileChange>, };
 export type AgentCommits = { items: Array<Commit>, };
 export type AgentConfig = { copy: Array<string>, setup: Array<string>, teardown: Array<string>, test: string | null, };
 export type AgentEventParams = { agentId: string, launchId?: string, source: HookSource, payload: string, code: number | null, };

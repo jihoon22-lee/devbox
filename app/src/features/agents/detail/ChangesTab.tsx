@@ -38,7 +38,7 @@ export function ChangesTab({
   agentId: string;
   closed?: boolean;
   worktreePath?: string | null;
-  /** A file to show. Each version is handled once. */
+  /** A file to show, as seen from the work folder. Each version is handled once. */
   open?: OpenRequest;
   onQuote?: () => void;
 }) {
@@ -46,10 +46,7 @@ export function ChangesTab({
   const [selected, setSelected] = useKept<string | undefined>("changes.file", undefined);
   /** The file that was asked for from elsewhere: another one must not be read as its change. */
   const [asked, setAsked] = useKept<string | undefined>("changes.asked", undefined);
-  const opening = useOpenRequest(`changes:${agentId}`, open, ({ path }) => {
-    setSelected(path);
-    setAsked(path);
-  });
+  const opening = useOpenRequest(`changes:${agentId}`, open, ({ path }) => setAsked(path));
   const select = (path: string) => {
     setSelected(path);
     setAsked(undefined);
@@ -66,11 +63,14 @@ export function ChangesTab({
   const [readVersion, setReadVersion] = useState(0);
   const [selection, setSelection] = useState<{ path: string; patch: string; range: DiffRange }>();
   const files = changes.data?.files ?? [];
-  const chosen = files.find((file) => file.path === selected);
-  const absent = opening || (!chosen && asked !== undefined && asked === selected);
+  // The list has its files as seen from the root of the repository, which may lie above the work folder.
+  const prefix = changes.data?.prefix;
+  const wanted = asked === undefined ? selected : prefix ? `${prefix}/${asked}` : asked;
+  const chosen = files.find((file) => file.path === wanted);
+  const absent = opening || (!chosen && asked !== undefined);
   const current = absent ? undefined : (chosen ?? files[0]);
   // The list may be older than the change.
-  const looked = changes.isFetchedAfterMount && !changes.isFetching;
+  const looking = !changes.isFetchedAfterMount || changes.isFetching;
   useEffect(() => {
     if (absent && changes.data && !changes.isFetchedAfterMount && !changes.isFetching) void changes.refetch();
   });
@@ -162,8 +162,9 @@ export function ChangesTab({
       {changes.data === undefined && !changes.error && <p role="status">변경 내용을 불러오는 중…</p>}
       {/* `null`: the task has no base branch, so there is nothing to compare. */}
       {changes.data !== undefined && !files.length && <EmptyState title="변경한 파일이 없습니다" />}
-      {absent && !!changes.data && (
-        <p role="status">{looked ? "이 파일은 지금 변경 목록에 없습니다." : "변경 내용을 불러오는 중…"}</p>
+      {/* An old list whose new reading failed cannot tell. */}
+      {absent && !!changes.data && (looking || !changes.error) && (
+        <p role="status">{looking ? "변경 내용을 불러오는 중…" : "이 파일은 지금 변경 목록에 없습니다."}</p>
       )}
       {!!files.length && (
         <div className={s.changes}>

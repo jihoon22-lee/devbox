@@ -264,6 +264,39 @@ async fn symlink_diff_never_reads_target_and_invalid_utf8_is_rejected() {
     ));
 }
 #[tokio::test]
+async fn a_folder_says_where_it_lies_in_its_repository() {
+    let d = repo();
+    let below = d.path().join("packages/내 앱\n");
+    std::fs::create_dir_all(&below).expect("owned fixture");
+    for (folder, prefix) in [(d.path(), ""), (below.as_path(), "packages/내 앱\n")] {
+        let found = git::diff::folder_prefix(folder).await;
+        assert_eq!(found.expect("owned fixture"), prefix);
+    }
+    // The folder of a worktree is a root of its own, also when it was made from below.
+    let worktree = d.path().join("tree");
+    let path = worktree.to_str().expect("owned fixture");
+    sh(&below, &["worktree", "add", "-q", "-b", "side", path]);
+    let found = git::diff::folder_prefix(&worktree).await;
+    assert_eq!(found.expect("owned fixture"), "");
+}
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_whose_name_is_no_text_is_an_error() {
+    use std::os::unix::ffi::OsStringExt;
+    let d = repo();
+    let folder = d.path().join(std::ffi::OsString::from_vec(vec![b'x', 255]));
+    std::fs::create_dir(&folder).expect("owned fixture");
+    assert!(matches!(
+        git::diff::folder_prefix(&folder).await,
+        Err(git::GitError::InvalidEncoding)
+    ));
+    let outside = tempfile::tempdir().expect("owned fixture");
+    assert!(matches!(
+        git::diff::folder_prefix(outside.path()).await,
+        Err(git::GitError::NotRepo)
+    ));
+}
+#[tokio::test]
 async fn branch_divergence_and_subdirectory_queries_are_consistent() {
     let d = repo();
     sh(d.path(), &["checkout", "-qb", "agent"]);

@@ -119,6 +119,9 @@ impl AgentsService {
         let files = devbox_git::changed_files(&dir, &base_oid)
             .await
             .map_err(git_failure)?;
+        let prefix = devbox_git::diff::folder_prefix(&dir)
+            .await
+            .map_err(git_failure)?;
         let (ahead, behind) = devbox_git::ahead_behind(&dir, &base_oid, &head_oid)
             .await
             .map_err(git_failure)?;
@@ -129,6 +132,7 @@ impl AgentsService {
             behind,
             head_oid,
             base_oid,
+            prefix,
             files,
         }))
     }

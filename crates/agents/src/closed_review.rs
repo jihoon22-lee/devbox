@@ -35,6 +35,10 @@ impl AgentsService {
         let files = devbox_git::diff::changed_files_at(dir, base, head)
             .await
             .map_err(git_failure)?;
+        // `dir` is the project's folder, also for a task with a worktree of its own.
+        let prefix = devbox_git::diff::folder_prefix(Path::new(&task.workdir))
+            .await
+            .map_err(git_failure)?;
         let commits = devbox_git::diff::log_range_at(dir, base, head)
             .await
             .map_err(git_failure)?;
@@ -48,6 +52,7 @@ impl AgentsService {
                 behind,
                 head_oid: head.into(),
                 base_oid: base.into(),
+                prefix,
                 files,
             },
             commits,

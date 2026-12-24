@@ -4,6 +4,7 @@ import { Button } from "../../../../ui";
 import s from "../Chat.module.css";
 import { changeText } from "../chatText";
 import { Copy } from "../markdown/CodeBlock";
+import { useOpened } from "../opened";
 import { copied, useTaskFiles } from "../taskFiles";
 import { ChatDiff } from "./ChatDiff";
 import { Fold, ShortPath, Status } from "./Fold";
@@ -86,11 +87,14 @@ export function FilesRow({
   body: Extract<ChatItemBody, { kind: "files" }>;
 }): ReactNode {
   const keep = `${item.position}:files`;
+  // The tool may name another file while it works: what is being read stays open under the line of all.
+  const [reading] = useOpened(`${keep}:0`, false);
   const [first] = files;
-  if (first && files.length + more === 1) return <FileFold file={first} status={status} keep={keep} />;
+  if (first && files.length + more === 1) return <FileFold file={first} status={status} keep={`${keep}:0`} />;
   return (
     <Fold
       keep={keep}
+      first={reading}
       head={
         <>
           <span className={s.main}>파일 {files.length + more}개</span> {first && <ShortPath path={first.path} />}{" "}

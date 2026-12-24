@@ -1,6 +1,6 @@
 // Which file a path of a conversation leads to, and where it is opened. The paths come from a tool and are not
 // trusted: what does not lie in the work folder is never opened, only copied.
-import { createContext, type ReactNode, useContext, useMemo, useRef } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef } from "react";
 import { RpcError } from "../../../rpc/client";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { mainWindow } from "../../../shell/mainWindow";
@@ -78,6 +78,13 @@ export function TaskFilesProvider({
   const client = useRpc();
   const latest = useRef(show);
   latest.current = show;
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const { id, workdir, location, projectId, baseBranch } = task;
   // The same one while the task goes on, or every row would be drawn again.
   const ways = useMemo((): Ways => {
@@ -107,7 +114,9 @@ export function TaskFilesProvider({
       const first = whole ?? bare;
       if (first === undefined) return copyPath(path);
       // `a.md#usage` is a file of that name or a place in `a.md`: only the folder knows.
-      open(bare !== undefined && bare !== first && (await missing(first)) ? bare : first, line);
+      const found = bare !== undefined && bare !== first && (await missing(first)) ? bare : first;
+      // Whoever has left the conversation in the meantime is not taken along.
+      if (shown.current) open(found, line);
     };
     return {
       inside: within,

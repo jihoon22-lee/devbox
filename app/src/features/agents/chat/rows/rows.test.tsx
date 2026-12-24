@@ -83,8 +83,10 @@ describe("the folded line", () => {
     ["a tool of a server", tool({ server: "devbox", name: "logs", input: '{"runId":"r1"}' }), "devbox · logs r1 ✓완료"],
     ["a tool without a subject", tool({ status: "stopped" }), "Read 중단됨"],
     ["a search", tool({ name: "Grep", input: '{"path":"/w/app","pattern":"foo"}' }), "Grep foo ✓완료"],
-    ["a search in the web", tool({ name: "webSearch", input: '{"query":"q"}' }), "웹 검색 q ✓완료"],
-    ["a picture", tool({ name: "imageGeneration", input: "" }), "이미지 만들기 ✓완료"],
+    ["a search in the web", tool({ name: "webSearch", input: "rust" }), "웹 검색 rust ✓완료"],
+    ["one that has not said what it looks for", tool({ name: "webSearch", input: "" }), "웹 검색 ✓완료"],
+    ["a picture", tool({ name: "imageGeneration", input: "고양이\n둘째" }), "이미지 만들기 고양이 … ✓완료"],
+    ["another agent", tool({ name: "spawnAgent", input: "테스트를 고쳐 줘" }), "spawnAgent 테스트를 고쳐 줘 ✓완료"],
     ["another server's tool of that name", tool({ server: "x", name: "webSearch" }), "x · webSearch ✓완료"],
     ["a change", changes([file("/w/app/src/a.ts", "@@ -1 +1,2 @@\n-a\n+b\n+c\n")]), "수정 src/a.ts +2 −1 ✓완료"],
     [
@@ -268,6 +270,39 @@ describe("what is under the line", () => {
     expect(view.text()).not.toContain("alpha");
   });
 
+  test("a file that is read stays open when the tool changes another one", () => {
+    const view = draw(changes([file("a.ts", "+alpha")], "running"), files(), { open: true });
+    press();
+    view.again(changes([file("a.ts", "+alpha"), file("b.ts", "+beta")], "running"), { open: true });
+    expect(heads().map((each) => each.getAttribute("aria-expanded"))).toEqual(["true", "true", "false"]);
+    expect(view.text()).toContain("alpha");
+    press();
+    expect(heads()).toHaveLength(1);
+    cleanup();
+    opened.clear();
+    const folded = draw(changes([file("a.ts", "+alpha")], "running"), files(), { open: true });
+    folded.again(changes([file("a.ts", "+alpha"), file("b.ts", "+beta")], "running"), { open: true });
+    expect(head()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("[모두 보기] leaves its focus to the row", () => {
+    for (const body of [command({ output: out(lines(41)) }), changes([file("a.ts", lines(41, "+"))])]) {
+      opened.clear();
+      render(
+        <article data-row="1" tabIndex={-1}>
+          {tree(body, files(), {})}
+        </article>,
+      );
+      press();
+      const more = screen.getByRole("button", { name: "모두 보기 (41줄)" });
+      more.focus();
+      fireEvent.click(more);
+      expect(more).not.toBeInTheDocument();
+      expect(screen.getByRole("article")).toHaveFocus();
+      cleanup();
+    }
+  });
+
   test("a row that is taken off and drawn again is still open", () => {
     const view = draw(changes([file("a.ts", "+a"), file("b.ts", "+b")]));
     press();
@@ -337,6 +372,14 @@ describe("ChatDiff", () => {
       expect(drawn(view)).toHaveLength(6000);
       expect(view.container.querySelectorAll("[data-group]")).toHaveLength(120);
       expect(view.container).not.toHaveTextContent("줄까지만");
+      view.unmount();
+    }
+  });
+
+  test("a change without a line of the file is shown as it is written", () => {
+    for (const diff of ["@@ -1 +1 @@", "\\ No newline at end of file"]) {
+      const view = change(`${diff}\n`);
+      expect(view.container).toHaveTextContent(diff);
       view.unmount();
     }
   });

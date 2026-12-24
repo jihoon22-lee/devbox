@@ -94,6 +94,16 @@ test("[끝내기] asks once and waits until the work is gone", async () => {
   expect(screen.getByLabelText("에이전트에게 보낼 지시")).toHaveFocus();
 });
 
+test("when one of several has ended, its focus goes to the line above them", async () => {
+  const { put } = await mount({ work: [work("a"), work("b")] });
+  screen.getAllByRole("button", { name: "끝내기" })[0]!.focus();
+  await put({ work: [work("b")] });
+  expect(line()).toHaveFocus();
+  end()!.focus();
+  await put({ work: [work("b"), work("c")] });
+  expect(screen.getAllByRole("button", { name: "끝내기" })[0]).toHaveFocus();
+});
+
 test("the focus stays where the user has it when the work ends", async () => {
   const { put } = await mount({ work: [work("a")] });
   const log = screen.getByRole("log");

@@ -48,7 +48,23 @@ export const toolName = ({ name, server }: Extract<ChatItemBody, { kind: "tool" 
 
 const SUBJECTS = ["file_path", "pattern", "query", "path", "url", "command", "description", "prompt"];
 
-/** The thing a tool works on, and its name in the input. Only \" \\ and \/ are undone. */
+/** What a search looks for, or the prompt of a picture: not every tool is given JSON. */
+function isPlain(input: string): boolean {
+  if (!/^\s*[{[]/.test(input)) return true;
+  // The daemon cut this one, which was JSON.
+  if (input.includes("\n…\n")) return false;
+  try {
+    JSON.parse(input);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The thing a tool works on, and its name in the input. Only \" \\ and \/ are undone. An input that is no
+ * JSON is the thing itself, without a name.
+ */
 export function subjectOf(input: string): { name: string; text: string } | undefined {
   // The input may have been cut in the middle, so it is read until something is no JSON.
   const token = /\s*(?:"([^"\\]*(?:\\[^][^"\\]*)*)"?|([{}[\],:])|[-+.\w]+)/y;
@@ -69,7 +85,8 @@ export function subjectOf(input: string): { name: string; text: string } | undef
     if (depth === 0 || text?.includes("\n")) break;
   }
   const best = SUBJECTS.find((each) => found.has(each)) ?? found.keys().next().value;
-  return best === undefined ? undefined : { name: best, text: found.get(best)!.replace(/\\(["\\/])/g, "$1") };
+  if (best !== undefined) return { name: best, text: found.get(best)!.replace(/\\(["\\/])/g, "$1") };
+  return input.trim() && isPlain(input) ? { name: "", text: input } : undefined;
 }
 
 export function toolSubject(input: string): string | undefined {
