@@ -371,6 +371,10 @@
   flex-direction: column;
   gap: var(--space-3);
 }
+/* Only for its `disabled`: the fields stay rows of the form. */
+.lock {
+  display: contents;
+}
 .problem {
   color: var(--fg-muted);
   font-size: var(--text-xs);

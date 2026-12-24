@@ -117,6 +117,57 @@ test("a failure that arrives after the dialog was left is still told", async () 
   expect(closed).not.toHaveBeenCalled();
 });
 
+const pending = () => {
+  const request = { answer: (_value: unknown) => {}, refuse: (_error: unknown) => {} };
+  wire.handlers["notes.create"] = () =>
+    new Promise((done, refuse) => {
+      request.answer = done;
+      request.refuse = refuse;
+    });
+  return request;
+};
+
+test("the fields are locked while the request runs, and a refusal gives the title back its focus", async () => {
+  const request = pending();
+  const { dialog, title, create } = await show();
+  await dialog.findByRole("radio", { name: "daily" });
+  await userEvent.type(title(), "제목");
+  await userEvent.click(create());
+  expect(title()).toBeDisabled();
+  expect(dialog.getByRole("combobox", { name: "폴더" })).toBeDisabled();
+  expect(dialog.getByRole("radio", { name: "회의록" })).toBeDisabled();
+  expect(dialog.getByRole("button", { name: "취소" })).toBeEnabled();
+  await act(async () => request.refuse(new RpcError("notes.busy")));
+  await waitFor(() => expect(title()).toHaveFocus());
+  expect(title()).toBeEnabled();
+  // The failure was about the former input.
+  expect(dialog.getByRole("alert")).toHaveTextContent("노트 링크를 고치는 중입니다.");
+  await userEvent.type(title(), "2");
+  expect(dialog.queryByRole("alert")).toBeNull();
+});
+
+test("a note of a cancelled dialog opens behind, and a later dialog is left alone", async () => {
+  const request = pending();
+  const opened = vi.spyOn(open, "openTarget");
+  const dialogFor = (folder: string | null) => (
+    <RpcProvider client={wire.client}>
+      <CreateFromTemplate folder={folder} onClose={closed} />
+    </RpcProvider>
+  );
+  const view = render(dialogFor("운영"));
+  await screen.findByRole("radio", { name: "daily" });
+  await userEvent.type(screen.getByRole("textbox", { name: "제목" }), "제목");
+  await userEvent.click(screen.getByRole("button", { name: "만들기" }));
+  view.rerender(dialogFor(null));
+  view.rerender(dialogFor(""));
+  await screen.findByRole("radio", { name: "daily" });
+  await act(async () => request.answer({ path: "운영/제목.md" }));
+  await waitFor(() => expect(opened).toHaveBeenCalledWith(noteTarget("운영/제목.md"), { show: "behind" }));
+  expect(closed).not.toHaveBeenCalled();
+  expect(screen.getByRole("textbox", { name: "제목" })).toHaveValue("");
+  expect(screen.getByRole("textbox", { name: "제목" })).toBeEnabled();
+});
+
 test("without a template it says so and makes nothing", async () => {
   wire.handlers["notes.templates"] = () => ({ items: [] });
   const { dialog, title, create } = await show();

@@ -29,6 +29,11 @@ export function CreateFromTemplate({ folder, onClose }: { folder: string | null;
   const sent = useRef<number>(undefined);
   // The note opened in front while the dialog, which holds the focus, was still there.
   const made = useRef<string>(undefined);
+  const form = useRef<HTMLFormElement>(null);
+  // The locked title lost the focus: after a refusal it is where the user goes on.
+  useEffect(() => {
+    if (failure && !busy) form.current?.querySelector("input")?.focus();
+  }, [failure, busy]);
   useEffect(() => {
     if (folder === null) return;
     return () => {
@@ -46,11 +51,17 @@ export function CreateFromTemplate({ folder, onClose }: { folder: string | null;
     setBusy(true);
     setFailure(undefined);
     let failed = false;
-    const path = await createNote(client, value.folder, { title: value.title.trim(), template }, (error) => {
-      failed = true;
-      if (opening.current === asked) setFailure(errorText(error));
-      else showError(error);
-    });
+    const path = await createNote(
+      client,
+      value.folder,
+      { title: value.title.trim(), template },
+      (error) => {
+        failed = true;
+        if (opening.current === asked) setFailure(errorText(error));
+        else showError(error);
+      },
+      () => opening.current === asked,
+    );
     if (opening.current !== asked) return;
     sent.current = undefined;
     setBusy(false);
@@ -81,13 +92,22 @@ export function CreateFromTemplate({ folder, onClose }: { folder: string | null;
       }
     >
       <form
+        ref={form}
         className={s.newNote}
         onSubmit={(event) => {
           event.preventDefault();
           void submit();
         }}
       >
-        <NewNoteFields value={{ ...value, template }} onChange={setValue} />
+        <fieldset className={s.lock} disabled={busy}>
+          <NewNoteFields
+            value={{ ...value, template }}
+            onChange={(next) => {
+              setValue(next);
+              setFailure(undefined);
+            }}
+          />
+        </fieldset>
         {failure && <p role="alert">{failure}</p>}
       </form>
     </Dialog>

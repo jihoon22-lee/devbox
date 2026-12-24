@@ -8,6 +8,8 @@ pub const MAX_NOTES: usize = 20_000;
 pub const TRASH: &str = ".trash";
 pub const MAX_TITLE_BYTES: usize = 256;
 const MAX_NAME_CHARS: usize = 120;
+/// What a file name may take on disk (255 bytes) less the longest suffix, ` 100.md`.
+const MAX_STEM_BYTES: usize = 255 - " 100.md".len();
 
 /// True when a component is hidden (`.git`, `.trash`, `.devbox-tmp-*`, dotfiles)
 /// or internal to devbox (CV-F06).
@@ -41,13 +43,18 @@ pub fn file_stem(path: &str) -> String {
 }
 
 /// A file name for `title`: characters Windows or links cannot carry are dropped,
-/// leading/trailing spaces and dots trimmed. `None` when nothing is left.
+/// leading/trailing spaces and dots trimmed, and cut to what the disk takes. `None` when nothing is left.
 pub fn note_file_name(title: &str) -> Option<String> {
-    let cleaned: String = title
+    let mut cleaned: String = title
         .chars()
         .filter(|c| !c.is_control() && !"/\\:*?\"<>|#[]^".contains(*c))
         .take(MAX_NAME_CHARS)
         .collect();
+    let mut end = cleaned.len().min(MAX_STEM_BYTES);
+    while !cleaned.is_char_boundary(end) {
+        end -= 1;
+    }
+    cleaned.truncate(end);
     let cleaned = cleaned.trim_matches(|c: char| c.is_whitespace() || c == '.');
     (!cleaned.is_empty()).then(|| format!("{cleaned}.md"))
 }

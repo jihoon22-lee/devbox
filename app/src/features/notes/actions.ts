@@ -39,18 +39,20 @@ function show(path: string, stayed: () => boolean): boolean {
 
 /**
  * `notes.create`, with the default body unless a template is named; the daemon picks a free name
- * (`새 노트 2`, …). `failed` takes the error where it is not to be a toast.
+ * (`새 노트 2`, …). `failed` takes the error where it is not to be a toast; `wanted` answers false when
+ * what asked for the note was left, which then opens behind.
  */
 export async function createNote(
   client: RpcClient,
   folder = newNoteFolder(),
   { title = "새 노트", template = null }: { title?: string; template?: string | null } = {},
   failed: (error: unknown) => void = showError,
+  wanted: () => boolean = () => true,
 ): Promise<string | undefined> {
   const stayed = startedHere();
   try {
     const { path } = await client.call("notes.create", { folder, title, template });
-    return show(path, stayed) ? path : undefined;
+    return show(path, () => stayed() && wanted()) ? path : undefined;
   } catch (error) {
     failed(error);
     return undefined;
