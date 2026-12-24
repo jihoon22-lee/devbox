@@ -1,5 +1,5 @@
-//! Follows a quote or a bracket that a line leaves open. It does not read YAML:
-//! it only says where one surely ends.
+//! Follows a quote or a bracket over lines. It does not read YAML: it only says
+//! where one surely ends.
 
 /// What is still open at the end of a line.
 pub(super) struct Open {
@@ -14,7 +14,7 @@ pub(super) struct Open {
 }
 
 impl Open {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Open {
             quote: None,
             depth: 0,
@@ -22,6 +22,10 @@ impl Open {
             closed: false,
             lost: false,
         }
+    }
+
+    pub(super) fn in_quote(&self) -> bool {
+        self.quote.is_some()
     }
 
     /// Reads on through one line. `Some` is how far it took to close everything.
@@ -79,7 +83,8 @@ impl Open {
                     self.closed = false;
                 }
                 '?' if self.node_start && spaced => {}
-                '?' => {
+                // Elsewhere PyYAML refuses a `?`, so it can hide nothing.
+                '?' if self.node_start => {
                     self.lost = true;
                     return None;
                 }

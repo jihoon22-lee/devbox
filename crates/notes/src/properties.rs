@@ -3,6 +3,7 @@
 //! `Unsupported` and only its text is kept. Never a guess.
 
 mod open;
+mod shape;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -10,7 +11,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use self::open::{Open, leaves_open};
+use self::shape::{aside, key_is_certain, loose_is_certain};
 
 /// A value as it travels between the screen and the daemon. No value is null.
 /// No type is decided here.
@@ -132,41 +133,22 @@ struct Draft {
 }
 
 fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
+    let contents: Vec<&str> = lines
+        .iter()
+        .map(|line| &text[line.start..line.end])
+        .collect();
     let mut drafts: Vec<Draft> = Vec::new();
-    // A quote or a bracket that its own indented lines may still close.
-    let mut pending: Option<Open> = None;
-    // Once one may run over unindented lines, nothing after it is certain.
+    // Once something may run over unindented lines, nothing after it is certain.
     let mut swallowed = false;
     // Some reader breaks a line where we do not, so any key may hide there.
     let mut hidden_break = false;
-    // The least indent of a line of the last key that a deeper line may go on,
-    // as a plain or block scalar. What opens there may be only its text.
-    let mut scalar_indent: Option<usize> = None;
-    for (index, line) in lines.iter().enumerate() {
-        let content = &text[line.start..line.end];
+    // The first line of the key or the stray line that the lines below go with.
+    let mut head = 0;
+    let mut head_is_key = false;
+    for (index, &content) in contents.iter().enumerate() {
         let broken = content.contains(BREAKS);
         hidden_break |= broken && may_hide(content);
-        let unindented = content.trim_start_matches(' ');
-        let aside = unindented.is_empty() || unindented.starts_with('#');
-        if let Some(mut open) = pending.take() {
-            if aside || content.starts_with([' ', '\t']) {
-                match open.feed(content) {
-                    None => pending = Some(open),
-                    Some(length) => {
-                        let rest = content[length..].trim_start_matches([' ', '\t']);
-                        swallowed |= !(rest.is_empty() || rest.starts_with('#'));
-                    }
-                }
-                if let Some(draft) = drafts.last_mut() {
-                    draft.bad = true;
-                    draft.last = index;
-                }
-                swallowed |= broken && pending.take().is_some();
-                continue;
-            }
-            swallowed = true;
-        }
-        if aside {
+        if aside(content) {
             // What follows the break may be an item of the key above.
             if let Some(draft) = drafts.last_mut() {
                 draft.bad |= broken;
@@ -174,44 +156,31 @@ fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
             continue;
         }
         if content.starts_with([' ', '\t']) || content == "-" || content.starts_with("- ") {
-            let Some(draft) = drafts.last_mut() else {
-                swallowed |= leaves_open(content).is_some();
-                continue;
-            };
-            draft.dependents.push(index);
-            draft.last = index;
-            let indent = content.len() - content.trim_start_matches([' ', '\t']).len();
-            // The text of a `|` or `>` scalar cannot reach an unindented line.
-            if !text[draft.value.clone()].starts_with(['|', '>']) {
-                pending = leaves_open(content);
-                if scalar_indent.is_some_and(|least| least < indent) {
-                    swallowed |= pending.take().is_some();
-                }
+            if let Some(draft) = drafts.last_mut() {
+                draft.dependents.push(index);
+                draft.last = index;
             }
-            let end = content.trim_end_matches([' ', '\t']);
-            if !(end.ends_with(':') || end.trim_start_matches([' ', '\t']) == "-") {
-                scalar_indent = Some(scalar_indent.map_or(indent, |least| least.min(indent)));
-            }
-        } else if let Some((key, after)) = key_line(content) {
+            continue;
+        }
+        swallowed |= !certain(&contents[head..index], head_is_key);
+        head = index;
+        let key = key_line(content);
+        head_is_key = key.is_some();
+        if let Some((key, after)) = key {
             let value = content[after..].trim_start_matches(' ');
+            let end = lines[index].end;
             drafts.push(Draft {
                 key,
                 line: index,
-                value: line.end - value.len()..line.end,
+                value: end - value.len()..end,
                 dependents: Vec::new(),
                 last: index,
                 bad: swallowed || has_bad_char(content) || content[..after].contains('\t'),
             });
-            scalar_indent = (!value.is_empty() && !value.starts_with('#')).then_some(0);
-            pending = leaves_open(content);
-        } else {
-            if let Some(draft) = drafts.last_mut() {
-                draft.bad = true;
-                draft.last = index;
-            }
-            swallowed |= leaves_open(content).is_some();
+        } else if let Some(draft) = drafts.last_mut() {
+            draft.bad = true;
+            draft.last = index;
         }
-        swallowed |= broken && pending.take().is_some();
     }
 
     let mut entries = Vec::with_capacity(drafts.len());
@@ -259,15 +228,26 @@ fn raw_text(source: &str) -> String {
     head.replace("\r\n", "\n").chars().take(MAX_RAW).collect()
 }
 
+/// Whether the keys after these lines, a key or a stray line with what goes
+/// with it, can be read.
+fn certain(lines: &[&str], is_key: bool) -> bool {
+    match lines.split_first() {
+        Some((&first, body)) if is_key => key_line(first).is_some_and(|(_, after)| {
+            key_is_certain(first, first[after..].trim_start_matches([' ', '\t']), body)
+        }),
+        _ => loose_is_certain(lines),
+    }
+}
+
 /// Where PyYAML ends a line besides LF.
 const BREAKS: [char; 4] = ['\r', '\u{85}', '\u{2028}', '\u{2029}'];
 
-/// Whether the text after such a break could be a key, a fence or the opener of
-/// a quote or a bracket.
+/// Whether the text after such a break could be a key, a fence, a comment or the
+/// opener of a quote or a bracket.
 fn may_hide(line: &str) -> bool {
     line.split(BREAKS).skip(1).any(|part| {
         let part = part.trim_start_matches([' ', '\t']);
-        part.contains([':', '"', '\'', '[', '{'])
+        part.contains([':', '"', '\'', '[', '{', '#'])
             || ["---", "...", "?"]
                 .iter()
                 .any(|start| part.starts_with(start))

@@ -106,6 +106,31 @@ fn other_lines_do_not_leak_into_a_value() {
         // `\"bar` goes on the plain `foo`: the quote that seems to close opens one.
         &["a:", "  p: foo", "    \"bar", "  q: [x, \"", "b: y\"]"],
         &["a: foo", "  \"bar", "  \"", "b: y\""],
+        // `foo` goes on over every line deeper than `p`, not only deeper than itself.
+        &[
+            "a:",
+            "  p:",
+            "      foo",
+            "    \"bar",
+            "  q: [x, \"",
+            "b: y\"]",
+        ],
+        &[
+            "a:",
+            "  p:",
+            "      foo",
+            "    - \"bar",
+            "  q: [x, \"",
+            "b: y\"]",
+        ],
+        // The colon ends a comment, not a name.
+        &[
+            "a:",
+            "  p: | # note:",
+            "    \"bar",
+            "  q: [x, \"",
+            "b: y\"]",
+        ],
     ] {
         assert!(unreadable(open, "b"), "{open:?}");
     }
@@ -117,14 +142,45 @@ fn other_lines_do_not_leak_into_a_value() {
         &["tags:", "  [", "    aaa,", "    bbb,", "  ]"],
         &["refs:", "  - \"a", "    b\""],
         &["refs:", "- 'a", "", "  # b'", "- c"],
-        &["map:", "  k: 1", "  long: 'a", "", "    b'"],
         &["tags: [a, # ]", "  b] # c"],
+        &["tags:", "  {a: 1,", "# c", "  b: 2}"],
+        &["refs:", "  - a b", "  - [x, y] # c", "  -", "  - 'z'"],
     ] {
         let lines = [folded, &["status: todo", "due: 2026-12-30"]].concat();
         let key = folded[0].split(':').next().expect("name");
         assert_eq!(value_of(&lines, "status"), text("todo"), "{folded:?}");
         assert_eq!(value_of(&lines, "due"), text("2026-12-30"), "{folded:?}");
         assert!(unreadable(&lines, key), "{folded:?}");
+    }
+    // Other shapes that are certain: the keys after them are read.
+    for certain in [
+        &["m: |-", "  \"open", "  [x: y"][..],
+        &["m: >2 # note:", "  text:"],
+        &["m: first", "  second ? line", "", "  - third"],
+        &["m:", "  first", "  second"],
+        &["m:", "- a long", "  text", "- b"],
+        &["tags: [왜?, 할일]"],
+        &["refs: [https://a.b/c?d=1]"],
+        &["m: {u: https://a.b/c?d=1}"],
+    ] {
+        let lines = [certain, &["status: todo"]].concat();
+        assert_eq!(value_of(&lines, "status"), text("todo"), "{certain:?}");
+    }
+    // Everything else leaves the later keys unread, a nested mapping too.
+    for uncertain in [
+        &["m:", "  k: 1"][..],
+        &["people:", "  - name: x"],
+        &["m: first", "  # c", "  second #"],
+        &["m: first", "- second"],
+        &["m: \"x\"", "  y"],
+        &["m: &n |", "  x"],
+        &["m:", "  - a", "   \"b"],
+        &["m:", "  -", "   b"],
+        &["m:", "  - \"a", "  b\""],
+        &["m: [a,", "b]"],
+    ] {
+        let lines = [uncertain, &["status: todo"]].concat();
+        assert!(unreadable(&lines, "status"), "{uncertain:?}");
     }
     // PyYAML breaks a line at these, so a comment can hide a key.
     for hidden in ['\r', '\u{85}', '\u{2028}', '\u{2029}'] {
@@ -144,6 +200,9 @@ fn other_lines_do_not_leak_into_a_value() {
             let line = format!("m: 1{hidden}{dangerous}");
             assert!(unreadable(&["a: 1", &line], "a"), "{hidden:?} {dangerous}");
         }
+        // A comment after the break hides the bracket that seems to close.
+        let line = format!("a: [x,{hidden}#y]");
+        assert!(unreadable(&[&line, "b: z]"], "b"), "{hidden:?}");
     }
     // A tab before the colon is not part of the name.
     assert!(unreadable(&["status\t: x"], "status"));
@@ -169,15 +228,19 @@ fn line_numbers_and_borders_match_todays_reader() {
         let block = closed(source);
         let found: Vec<_> = block
             .entries()
-            .map(|e| (e.key.as_str(), e.line, e.raw.as_str()))
+            .map(|e| {
+                let answer = (form_name(&e.form), e.value.clone());
+                (e.key.as_str(), e.line, e.raw.as_str(), answer)
+            })
             .collect();
+        let list = Some(CellValue::List(vec!["x".into()]));
         assert_eq!(
             found,
             [
-                ("a", 3, "1"),
-                ("b", 5, "  - x"),
-                ("a", 7, "\"2\""),
-                ("b", 8, "3")
+                ("a", 3, "1", ("plain", text("1"))),
+                ("b", 5, "  - x", ("block_list", list)),
+                ("a", 7, "\"2\"", ("double", text("2"))),
+                ("b", 8, "3", ("plain", text("3"))),
             ]
         );
         assert_eq!(block.get("a").map(|e| e.line), Some(3));
