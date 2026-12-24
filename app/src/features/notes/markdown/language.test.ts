@@ -82,6 +82,58 @@ test("a Markdown link that is written out wins over a wiki link, as the daemon r
   expect(wikiLinks("[보통 [[안쪽]] 링크](x.md)")).toEqual([]);
 });
 
+test("the target behind a wiki link is read by the rules of the daemon's parser", () => {
+  const link = (tail: string) => nodes(`[[1]]${tail}`, /^(WikiLink|URL)$/);
+  // At most one line end between the parts; parentheses in balance; an escaped one does not count.
+  expect(link("( \n https://a.b\t'제목' )")).toEqual(["URL https://a.b"]);
+  expect(link("(https://a.b/((c)d) (제목))")).toEqual(["URL https://a.b/((c)d)"]);
+  expect(link("(https://a.b/\\)c)")).toEqual(["URL https://a.b/\\)c"]);
+  // Only ASCII blanks end it.
+  expect(link("(https://a.b/가\u3000나)")).toEqual(["URL https://a.b/가\u3000나"]);
+  for (const tail of [
+    "(https://a.b/(c)",
+    "(<https://a.b)",
+    '(https://a.b "제목)',
+    "(https://a.b (제(목))",
+    "(https://a.b 말)",
+  ])
+    expect(wikiLinks(`[[1]]${tail}`), tail).toEqual(["[[1]]"]);
+  // Longer than any address: no link.
+  expect(wikiLinks(`[[1]](https://a.b/${"c".repeat(5000)})`)).toEqual(["[[1]]"]);
+});
+
+test("a line breaks at two blanks or more, or at a backslash", () => {
+  const breaks = (text: string) => nodes(text, /^HardBreak$/);
+  expect(breaks("가  \n나   \n다\\\n라")).toEqual(["HardBreak   \n", "HardBreak    \n", "HardBreak \\\n"]);
+  expect(breaks("가 \n나  다\n**라**  \n마  ")).toEqual(["HardBreak   \n"]);
+});
+
+test.each<[string, (size: number) => string]>([
+  ["100,000 blanks", (size) => `[[a]](${" ".repeat(25_000 * size)}x`],
+  ["blanks behind the target", (size) => `[[a]](b${" ".repeat(25_000 * size)}x`],
+  ["many of them with blanks", (size) => "[[a]](  ".repeat(1250 * size)],
+  ["many of them with line ends", (size) => "[[a]](\n".repeat(1250 * size)],
+  ["many titles that never end", (size) => "[[a]](b 'c \"d (e ".repeat(1250 * size)],
+  ["many parentheses", (size) => `[[a]]${"(".repeat(25_000 * size)}`],
+  ["many escapes", (size) => `[[a]](<${"\\!".repeat(12_500 * size)}`],
+  ["a name that never ends", (size) => `[[${"a|#/ ".repeat(5000 * size)}`],
+])("a paragraph with %s is read in time that grows with its length", (_, make) => {
+  const took = (size: number) => {
+    const text = make(size);
+    const times = Array.from({ length: 3 }, () => {
+      const start = performance.now();
+      noteParser.parse(text);
+      return performance.now() - start;
+    });
+    return Math.min(...times);
+  };
+  took(1);
+  const [small, large] = [took(1), took(4)];
+  expect(large).toBeLessThan(2000);
+  // Four times the text: sixteen times as long would be quadratic.
+  expect(large).toBeLessThan(Math.max(60, small * 10));
+});
+
 test("the wiki links of links.md are those the daemon draws, and the one with a definition", () => {
   // `wiki_links_follow_the_index` in reading_tests.rs.
   const drawn = [
