@@ -32,6 +32,7 @@ mod overview;
 mod overview_model;
 mod overview_read;
 mod overview_rows;
+mod owner;
 mod owner_schema;
 #[cfg(test)]
 mod owner_schema_tests;
@@ -60,6 +61,7 @@ pub use execution::{
 pub use graph::PreparedGraph;
 pub use model::*;
 pub use overview_model::*;
+pub use owner::RunOwner;
 pub use run_model::*;
 pub use schedule_model::*;
 pub use service::RuntimeService;
@@ -196,5 +198,7 @@ mod overview_read_tests;
 #[cfg(test)]
 mod overview_tests;
 
+#[cfg(test)]
+mod owner_tests;
 #[cfg(test)]
 mod schema5_records_tests;

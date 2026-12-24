@@ -45,7 +45,7 @@ export function RunDetailHeader({
         </div>
       )}
       {/* Outside the run's blocks: it stays mounted while a picked run loads, so the select keeps focus. */}
-      {defId && runId && (
+      {defId && runId && projectId && (
         <PastRunPicker
           projectId={projectId}
           defId={defId}

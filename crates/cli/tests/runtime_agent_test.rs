@@ -112,7 +112,8 @@ async fn agent_test_does_not_shadow_or_restart_a_same_named_task() {
     .await;
     let list = c
         .call::<RuntimeList>(&ListRuns {
-            project_id: p.clone(),
+            owner: None,
+            project_id: Some(p.clone()),
             cursor: None,
         })
         .await

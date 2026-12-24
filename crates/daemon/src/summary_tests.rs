@@ -462,7 +462,7 @@ fn only_a_task_with_a_work_folder_is_called_discarded() {
 fn run(project: &str, def: &str, id: &str, state: RunState, ended: Option<&str>) -> Run {
     Run {
         id: id.into(),
-        project_id: project.into(),
+        project_id: Some(project.into()),
         def_id: def.into(),
         kind: RunKind::Task,
         state,

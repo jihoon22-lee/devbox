@@ -271,7 +271,7 @@ mod tests {
     fn start_limit_notification_names_the_definition() {
         let run = Run {
             id: "r1".into(),
-            project_id: "p".into(),
+            project_id: Some("p".into()),
             def_id: "api".into(),
             kind: RunKind::Service,
             state: RunState::Failed,
@@ -290,7 +290,7 @@ mod tests {
         let n = start_limit_notification(&run);
         assert_eq!(n.task.as_deref(), Some("api"));
         assert_eq!(n.id, "run-r1-start-limit-42");
-        assert_eq!(n.project_id, "p");
+        assert_eq!(n.project_id.as_deref(), Some("p"));
         assert_eq!(n.run_id.as_deref(), Some("r1"));
         assert!(matches!(n.reason, NotificationReason::StartLimit));
     }

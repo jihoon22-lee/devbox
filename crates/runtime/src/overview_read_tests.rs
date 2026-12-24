@@ -72,7 +72,9 @@ fn unavailable(overview: &Overview) -> BTreeMap<String, UnavailableReason> {
         .unavailable
         .iter()
         .map(|entry| {
-            let RunOwner::Project { id } = &entry.owner;
+            let RunOwner::Project { id } = &entry.owner else {
+                panic!("a project's entry");
+            };
             (id.clone(), entry.reason.clone())
         })
         .collect()
@@ -246,7 +248,7 @@ async fn a_project_that_does_not_answer_is_cut_off_after_two_seconds() {
     let gate = Gate::install(&f, Duration::ZERO);
     gate.hold(std::slice::from_ref(&silent));
     // Saving and listing hold this lock while they read the folder.
-    let _lock = f.runs.project_lock(&silent).await;
+    let _lock = f.runs.owner_lock(&owner(&silent)).await;
 
     let started = Instant::now();
     let overview = ask(&f, all()).await;

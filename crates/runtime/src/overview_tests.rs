@@ -52,7 +52,7 @@ pub(crate) async fn define(f: &Fixture, project: &str, defs: Vec<RunDef>) {
     let project = project.to_owned();
     f.db.write(move |tx| {
         for def in &defs {
-            crate::store::define(tx, &crate::owner_schema::project_owner(&project), def)?;
+            crate::store::define(tx, &crate::RunOwner::of(Some(&project)), def)?;
         }
         Ok(())
     })
@@ -74,7 +74,7 @@ pub(crate) fn stored(
         windows: None,
         run: Run {
             id: id.into(),
-            project_id: project.into(),
+            project_id: Some(project.into()),
             def_id: definition.into(),
             kind,
             state,
@@ -426,7 +426,9 @@ async fn rows_sort_by_owner_definition_and_run() {
         .rows
         .iter()
         .map(|row| {
-            let RunOwner::Project { id } = &row.owner;
+            let RunOwner::Project { id } = &row.owner else {
+                panic!("a project's row");
+            };
             let run = row.run.as_ref().map(|entry| entry.run.id.as_str());
             (row.group, id.as_str(), row.id.as_str(), run)
         })

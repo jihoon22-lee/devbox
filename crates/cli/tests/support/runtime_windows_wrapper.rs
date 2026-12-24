@@ -23,7 +23,7 @@ async fn insert(f: &RuntimeFixture, project: &str, id: &str, def: &RunDef) -> Ru
     .expect("fixture result");
     let run = Run {
         id: id.into(),
-        project_id: project.into(),
+        project_id: Some(project.into()),
         def_id: def.id().into(),
         kind: RunKind::Service,
         state: RunState::Starting,

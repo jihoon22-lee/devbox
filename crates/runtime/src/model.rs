@@ -1,4 +1,4 @@
-use crate::RunDef;
+use crate::{RunDef, RunOwner};
 use devbox_projects::TrustPreviewStatus;
 use devbox_protocol::domain_error;
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,12 @@ pub enum SaveTo {
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListRuns {
-    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub owner: Option<RunOwner>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project_id: Option<String>,
     #[serde(default)]
     pub cursor: Option<DefinitionCursor>,
 }
@@ -52,7 +57,12 @@ pub struct DefinitionList {
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DefineRun {
-    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub owner: Option<RunOwner>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project_id: Option<String>,
     pub def: RunDef,
     pub save_to: SaveTo,
     // Older RPC callers that omit this keep their upsert semantics.
@@ -77,7 +87,12 @@ pub struct DefineResult {
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UndefineRun {
-    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub owner: Option<RunOwner>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project_id: Option<String>,
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -88,7 +103,7 @@ pub struct UndefineRun {
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeChange {
     pub rev: String,
-    pub project_id: String,
+    pub project_id: Option<String>,
 }
 
 domain_error! {
@@ -109,6 +124,7 @@ domain_error! {
         DetectIo { file: String, message: String } = "runtime.detect_io",
         InvalidCursor = "runtime.invalid_cursor",
         OwnerRequired = "runtime.owner_required",
+        OwnerConflict = "runtime.owner_conflict",
         WindowsCopyBusy = "runtime.windows_copy_busy",
         WindowsCopyUnavailable = "runtime.windows_copy_unavailable",
         SecretsLocked = "secrets_locked",

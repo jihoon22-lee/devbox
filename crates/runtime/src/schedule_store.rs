@@ -1,8 +1,4 @@
-use crate::{
-    ScheduleOutcome,
-    owner_schema::{project_of, project_owner},
-    schedule_model::ScheduleClaim,
-};
+use crate::{RunOwner, ScheduleOutcome, schedule_model::ScheduleClaim};
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::collections::BTreeMap;
 
@@ -44,7 +40,7 @@ CREATE INDEX runtime_schedule_pending ON runtime_schedule_state(project_id,id)
 pub(crate) fn pending_projects(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
     tx.prepare(
         "SELECT DISTINCT project_id FROM runtime_schedule_state
-         WHERE trust_notice_at_ms IS NOT NULL ORDER BY project_id",
+         WHERE trust_notice_at_ms IS NOT NULL AND project_id IS NOT NULL ORDER BY project_id",
     )?
     .query_map([], |r| r.get(0))?
     .collect()
@@ -57,7 +53,7 @@ pub(crate) struct Pending {
 
 pub(crate) fn pending(
     tx: &Transaction<'_>,
-    owner: &str,
+    owner: &RunOwner,
     stamp: &str,
     approved_ms: Option<i64>,
 ) -> rusqlite::Result<BTreeMap<String, Pending>> {
@@ -75,7 +71,7 @@ pub(crate) fn pending(
            FROM runtime_schedule_state s
            WHERE s.owner=?1 AND s.approval_stamp=?2 AND s.trust_notice_at_ms IS NOT NULL"#,
     )?
-    .query_map(params![owner, stamp, approved_ms], |r| {
+    .query_map(params![owner.key(), stamp, approved_ms], |r| {
         Ok((
             r.get(0)?,
             Pending {
@@ -95,13 +91,13 @@ pub(crate) struct State {
 }
 pub(crate) fn state(
     tx: &Transaction<'_>,
-    owner: &str,
+    owner: &RunOwner,
     id: &str,
 ) -> rusqlite::Result<Option<State>> {
     tx.query_row(
         "SELECT definition,cursor_ms,trust_notice_at_ms IS NOT NULL,approval_stamp
          FROM runtime_schedule_state WHERE owner=?1 AND id=?2",
-        params![owner, id],
+        params![owner.key(), id],
         |r| {
             Ok(State {
                 definition: r.get(0)?,
@@ -115,7 +111,7 @@ pub(crate) fn state(
 }
 pub(crate) fn establish(
     tx: &Transaction<'_>,
-    owner: &str,
+    owner: &RunOwner,
     id: &str,
     definition: &str,
     now: i64,
@@ -130,13 +126,13 @@ pub(crate) fn establish(
            legacy_notice_until_ms=CASE WHEN ?6 THEN runtime_schedule_state.legacy_notice_until_ms END,
            approval_stamp=excluded.approval_stamp",
         params![
-            owner,
+            owner.key(),
             id,
             definition,
             now,
             approval_stamp,
             keep_notice,
-            project_of(owner)
+            owner.project_id()
         ],
     )?;
     Ok(())
@@ -149,22 +145,22 @@ pub(crate) fn claim(
     through: i64,
     outcome: ScheduleOutcome,
 ) -> rusqlite::Result<bool> {
-    let owner = project_owner(&claim.project_id);
-    let changed=tx.execute("UPDATE runtime_schedule_state SET cursor_ms=?1 WHERE owner=?2 AND id=?3 AND definition=?4 AND cursor_ms=?5", params![through,owner,claim.schedule_id,definition,cursor])?;
+    let owner = RunOwner::of(claim.project_id.as_deref());
+    let changed=tx.execute("UPDATE runtime_schedule_state SET cursor_ms=?1 WHERE owner=?2 AND id=?3 AND definition=?4 AND cursor_ms=?5", params![through,owner.key(),claim.schedule_id,definition,cursor])?;
     if changed == 0 {
         return Ok(false);
     }
-    tx.execute("INSERT OR IGNORE INTO runtime_schedule_claims(owner,project_id,schedule_id,at_ms,task,result) VALUES(?1,?2,?3,?4,?5,?6)",params![owner,project_of(&owner),claim.schedule_id,claim.at,claim.task,encode(outcome)]) .map(|n| n != 0)
+    tx.execute("INSERT OR IGNORE INTO runtime_schedule_claims(owner,project_id,schedule_id,at_ms,task,result) VALUES(?1,?2,?3,?4,?5,?6)",params![owner.key(),owner.project_id(),claim.schedule_id,claim.at,claim.task,encode(outcome)]) .map(|n| n != 0)
 }
 fn encode(outcome: ScheduleOutcome) -> String {
     serde_json::to_string(&outcome).expect("schedule result")
 }
 pub(crate) fn last(
     tx: &Transaction<'_>,
-    owner: &str,
+    owner: &RunOwner,
     id: &str,
 ) -> rusqlite::Result<Option<(i64, ScheduleOutcome, Option<String>)>> {
-    tx.query_row("SELECT at_ms,result,run_id FROM runtime_schedule_claims WHERE owner=?1 AND schedule_id=?2 ORDER BY at_ms DESC LIMIT 1",params![owner,id],|r| {
+    tx.query_row("SELECT at_ms,result,run_id FROM runtime_schedule_claims WHERE owner=?1 AND schedule_id=?2 ORDER BY at_ms DESC LIMIT 1",params![owner.key(),id],|r| {
         let text:String=r.get(1)?;
         let outcome=serde_json::from_str(&text).map_err(|e| rusqlite::Error::FromSqlConversionFailure(1,rusqlite::types::Type::Text,Box::new(e)))?;
         Ok((r.get(0)?,outcome,r.get(2)?))
@@ -178,13 +174,13 @@ pub(crate) fn finish(
     outcome: ScheduleOutcome,
     run: Option<&str>,
 ) -> rusqlite::Result<(bool, bool)> {
-    let owner = project_owner(&claim.project_id);
-    let changed=tx.execute("UPDATE runtime_schedule_claims SET result=?1,run_id=COALESCE(?2,run_id) WHERE owner=?3 AND schedule_id=?4 AND at_ms=?5 AND result IN ('\"claimed\"','\"running\"')",params![encode(outcome),run,owner,claim.schedule_id,claim.at])?;
+    let owner = RunOwner::of(claim.project_id.as_deref());
+    let changed=tx.execute("UPDATE runtime_schedule_claims SET result=?1,run_id=COALESCE(?2,run_id) WHERE owner=?3 AND schedule_id=?4 AND at_ms=?5 AND result IN ('\"claimed\"','\"running\"')",params![encode(outcome),run,owner.key(),claim.schedule_id,claim.at])?;
     if changed == 0 {
         return Ok((false, false));
     }
     if outcome == ScheduleOutcome::Failed {
-        return tx.execute("UPDATE runtime_schedule_claims SET notified=1 WHERE owner=?1 AND schedule_id=?2 AND at_ms=?3 AND notified=0",params![owner,claim.schedule_id,claim.at]).map(|n|(true,n!=0));
+        return tx.execute("UPDATE runtime_schedule_claims SET notified=1 WHERE owner=?1 AND schedule_id=?2 AND at_ms=?3 AND notified=0",params![owner.key(),claim.schedule_id,claim.at]).map(|n|(true,n!=0));
     }
     Ok((true, false))
 }
@@ -202,7 +198,7 @@ pub(crate) fn mark_trust_notice(
             legacy_notice_until_ms=NULL
          WHERE owner=?1 AND id=?2 AND (trust_notice_at_ms IS NULL OR approval_stamp<>?4)",
         params![
-            project_owner(&claim.project_id),
+            RunOwner::of(claim.project_id.as_deref()).key(),
             claim.schedule_id,
             claim.at,
             stamp
@@ -213,26 +209,26 @@ pub(crate) fn mark_trust_notice(
 
 pub(crate) fn clear_notice(
     tx: &Transaction<'_>,
-    owner: &str,
+    owner: &RunOwner,
     id: &str,
     approval_stamp: &str,
 ) -> rusqlite::Result<()> {
     tx.execute(
         "UPDATE runtime_schedule_state SET trust_notice_at_ms=NULL,legacy_notice_until_ms=NULL,approval_stamp=?3 WHERE owner=?1 AND id=?2",
-        params![owner, id, approval_stamp],
+        params![owner.key(), id, approval_stamp],
     )?;
     Ok(())
 }
 
-pub(crate) fn remove(tx: &Transaction<'_>, owner: &str, id: &str) -> rusqlite::Result<()> {
+pub(crate) fn remove(tx: &Transaction<'_>, owner: &RunOwner, id: &str) -> rusqlite::Result<()> {
     tx.execute(
         "DELETE FROM runtime_schedule_state WHERE owner=?1 AND id=?2",
-        params![owner, id],
+        params![owner.key(), id],
     )?;
     Ok(())
 }
-pub(crate) fn ids(tx: &Transaction<'_>, owner: &str) -> rusqlite::Result<Vec<String>> {
+pub(crate) fn ids(tx: &Transaction<'_>, owner: &RunOwner) -> rusqlite::Result<Vec<String>> {
     tx.prepare("SELECT id FROM runtime_schedule_state WHERE owner=?1")?
-        .query_map([owner], |r| r.get(0))?
+        .query_map([owner.key()], |r| r.get(0))?
         .collect()
 }

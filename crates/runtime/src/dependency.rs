@@ -1,11 +1,11 @@
 //! A dependency service that is already running is reused, not launched again.
-use crate::{owner_schema::project_owner, run_store::StoredRun, *};
+use crate::{run_store::StoredRun, *};
 use devbox_protocol::Internal;
 use std::time::Duration;
 use tokio::sync::OwnedMutexGuard;
 
 impl RuntimeService {
-    /// Serializes service starts of one definition identity (project, worktree,
+    /// Serializes service starts of one definition identity (owner, worktree,
     /// definition id), so a concurrent graph finds the started run live.
     pub(crate) async fn service_start_lock(
         &self,
@@ -15,7 +15,7 @@ impl RuntimeService {
         let RunDef::Service(_) = def else {
             return None;
         };
-        let identity = (&prepared.project_id, &prepared.worktree, def.id());
+        let identity = (prepared.owner.key(), &prepared.worktree, def.id());
         Some(self.run_lock(&format!("service:{identity:?}")).await)
     }
 
@@ -29,7 +29,7 @@ impl RuntimeService {
         let RunDef::Service(_) = def else {
             return Ok(Vec::new());
         };
-        let owner = project_owner(&prepared.project_id);
+        let owner = prepared.owner.clone();
         let worktree = prepared.worktree.clone();
         let id = def.id().to_owned();
         self.db
@@ -37,7 +37,7 @@ impl RuntimeService {
                 // This exact identity may already be working. An unreadable
                 // candidate is safe to omit only in a display query.
                 let mut query = tx.prepare(run_index::LIVE_SERVICES)?;
-                let mut rows = query.query(rusqlite::params![owner, id, worktree])?;
+                let mut rows = query.query(rusqlite::params![owner.key(), id, worktree])?;
                 let mut candidates = Vec::new();
                 while let Some(row) = rows.next()? {
                     let Some(run) = run_store::readable(row)? else {

@@ -19,7 +19,8 @@ async fn expect_stale(f: &Fixture, expected: &Definition) {
 async fn effective(f: &Fixture) -> Definition {
     f.runs
         .list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: None,
         })
         .await

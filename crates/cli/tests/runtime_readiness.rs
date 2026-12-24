@@ -34,7 +34,8 @@ async fn direct(
 }
 async fn define(runs: &RuntimeService, project: &str, def: RunDef) {
     runs.define(DefineRun {
-        project_id: project.into(),
+        owner: None,
+        project_id: Some(project.into()),
         def,
         expect: None,
         save_to: SaveTo::ThisPc,
@@ -94,7 +95,8 @@ async fn dependent_service_waits_for_readiness_then_times_out() {
     let before = Instant::now();
     let run = runs
         .start(StartRun {
-            project_id: project.clone(),
+            owner: None,
+            project_id: Some(project.clone()),
             id: "dependent".into(),
             worktree: None,
         })
@@ -134,7 +136,7 @@ async fn dependent_service_waits_for_readiness_then_times_out() {
     define(&runs, &project, final_task).await;
     let before = Instant::now();
     assert!(
-        matches!(runs.start(StartRun { project_id: project.clone(), id: "after-timeout".into(), worktree: None }).await, Err(Fail::Domain(RuntimeError::NotReady { id })) if id == "unready")
+        matches!(runs.start(StartRun { owner: None, project_id: Some(project.clone()), id: "after-timeout".into(), worktree: None }).await, Err(Fail::Domain(RuntimeError::NotReady { id })) if id == "unready")
     );
     assert!(
         before.elapsed() >= Duration::from_secs(2) && before.elapsed() < Duration::from_secs(4)
@@ -143,6 +145,7 @@ async fn dependent_service_waits_for_readiness_then_times_out() {
     assert!(
         !runs
             .runs(RunsQuery {
+                owner: None,
                 project_id: Some(project),
                 agent_id: None,
                 limit: 100,
@@ -185,7 +188,8 @@ async fn stalled_readiness_checker_obeys_the_same_deadline() {
     let before = Instant::now();
     assert!(matches!(
         runs.start(StartRun {
-            project_id: project,
+            owner: None,
+            project_id: Some(project),
             id: "stalled".into(),
             worktree: None
         })
@@ -243,7 +247,8 @@ async fn stopped_service_cannot_be_marked_ready_by_an_inflight_checker() {
         let project = project.clone();
         async move {
             runs.start(StartRun {
-                project_id: project,
+                owner: None,
+                project_id: Some(project),
                 id: "dependent".into(),
                 worktree: None,
             })
@@ -255,6 +260,7 @@ async fn stopped_service_cannot_be_marked_ready_by_an_inflight_checker() {
         .expect("checker pending");
     let upstream = runs
         .runs(RunsQuery {
+            owner: None,
             project_id: Some(project.clone()),
             agent_id: None,
             limit: 100,
@@ -283,6 +289,7 @@ async fn stopped_service_cannot_be_marked_ready_by_an_inflight_checker() {
     assert!(!marker.exists());
     let items = runs
         .runs(RunsQuery {
+            owner: None,
             project_id: Some(project),
             agent_id: None,
             limit: 100,
@@ -323,7 +330,8 @@ async fn readiness_poll_is_once_per_second_and_stops_at_timeout() {
     .await;
     assert!(matches!(
         runs.start(StartRun {
-            project_id: project,
+            owner: None,
+            project_id: Some(project),
             id: "poll-cadence".into(),
             worktree: None,
         })
@@ -390,7 +398,8 @@ async fn readiness_poll_clamps_sleep_and_never_checks_after_deadline() {
     .await;
     assert!(matches!(
         runs.start(StartRun {
-            project_id: project,
+            owner: None,
+            project_id: Some(project),
             id: "poll-deadline".into(),
             worktree: None,
         })

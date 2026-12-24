@@ -1,6 +1,5 @@
 //! Event-driven scheduling. Each due occurrence is durably claimed before launching a worker.
 use crate::{
-    owner_schema::project_owner,
     schedule_model::ScheduleClaim,
     schedule_service::{ScheduleFailure, next},
     service::project_error,
@@ -26,7 +25,7 @@ type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 enum Wake {
     Startup,
     All,
-    Project(String),
+    Owner(RunOwner),
     Due,
 }
 
@@ -67,7 +66,7 @@ impl Pending {
 
 #[derive(Default)]
 struct Timers {
-    projects: HashMap<String, Pending>,
+    owners: HashMap<RunOwner, Pending>,
     discovery: Option<Retry>,
 }
 
@@ -75,7 +74,7 @@ impl Timers {
     async fn wait(&self, now: i64) -> Wake {
         let instant = Instant::now();
         let deadline = self
-            .projects
+            .owners
             .values()
             .map(|item| match item {
                 Pending::Occurrence(at) => {
@@ -154,7 +153,7 @@ impl Scheduler {
         self.scan(&mut timers, if startup { Wake::Startup } else { Wake::All })
             .await?;
         Ok(timers
-            .projects
+            .owners
             .values()
             .filter_map(|timer| match timer {
                 Pending::Occurrence(at) => Some(*at),
@@ -169,7 +168,7 @@ impl Scheduler {
         let now = (self.clock)();
         let instant = Instant::now();
         let mut startup = matches!(wake, Wake::Startup).then_some(now);
-        let ids = match wake {
+        let owners = match wake {
             Wake::Startup | Wake::All => {
                 if let Some(retry) = timers.discovery {
                     if retry.at > instant {
@@ -185,14 +184,15 @@ impl Scheduler {
                     }
                 };
                 timers.discovery = None;
-                let ids: HashSet<_> = projects.iter().map(|project| &project.id).collect();
-                timers.projects.retain(|id, _| ids.contains(id));
-                projects
+                let owners: Vec<_> = projects
                     .into_iter()
-                    .map(|project| project.id)
-                    .collect::<Vec<_>>()
+                    .map(|project| RunOwner::Project { id: project.id })
+                    .collect();
+                let listed: HashSet<_> = owners.iter().collect();
+                timers.owners.retain(|owner, _| listed.contains(owner));
+                owners
             }
-            Wake::Project(id) => {
+            Wake::Owner(owner) => {
                 // The first full scan establishes the missed-policy boundary.
                 if timers
                     .discovery
@@ -200,32 +200,32 @@ impl Scheduler {
                 {
                     return Ok(());
                 }
-                vec![id]
+                vec![owner]
             }
             Wake::Due => timers
-                .projects
+                .owners
                 .iter()
                 .filter(|(_, timer)| timer.ready(now, instant))
-                .map(|(id, _)| id.clone())
+                .map(|(owner, _)| owner.clone())
                 .collect(),
         };
         let mut failure = None;
         let mut writer_busy = false;
-        for id in ids {
-            let previous = match timers.projects.get(&id) {
+        for owner in owners {
+            let previous = match timers.owners.get(&owner) {
                 Some(Pending::Retry(retry)) if retry.at > instant => continue,
                 Some(Pending::Retry(retry)) => Some(*retry),
                 _ => None,
             };
             let cutoff = previous.and_then(|retry| retry.startup).or(startup);
             if !writer_busy {
-                match self.tick_project(&id, now, cutoff).await {
+                match self.tick_owner(&owner, now, cutoff).await {
                     Ok(Some(at)) => {
-                        timers.projects.insert(id, Pending::Occurrence(at));
+                        timers.owners.insert(owner, Pending::Occurrence(at));
                         continue;
                     }
                     Ok(None) => {
-                        timers.projects.remove(&id);
+                        timers.owners.remove(&owner);
                         continue;
                     }
                     Err(error) => {
@@ -237,33 +237,37 @@ impl Scheduler {
             // A locked SQLite writer is shared by the rest of the batch.
             // Preserve each deadline's startup policy without waiting N times.
             timers
-                .projects
-                .insert(id, Pending::Retry(Retry::after(previous, cutoff)));
+                .owners
+                .insert(owner, Pending::Retry(Retry::after(previous, cutoff)));
         }
         failure.map_or(Ok(()), Err)
     }
-    async fn tick_project(
+    async fn tick_owner(
         &self,
-        project_id: &str,
+        owner: &RunOwner,
         now: i64,
         startup: Option<i64>,
     ) -> Result<Option<i64>, ScheduleFailure> {
+        // Personal schedules are not read yet.
+        let Some(project_id) = owner.project_id() else {
+            return Ok(None);
+        };
         let mut earliest = None;
         let state = match self.service.projects.run_config_status(project_id).await {
             Ok(state) => state,
             Err(Fail::Domain(_)) => return Ok(None), // Never authorize cached definitions.
             Err(error) => return Err(project_error(error).into()),
         };
-        let (local, _) = self.service.local(project_id).await?;
+        let (local, _) = self.service.local(owner).await?;
         let merged = match merge(state.config.definitions(), local) {
             Ok(merged) => merged,
             Err(_) => return Ok(None),
         };
-        let owner = project_owner(project_id);
+        let stored = owner.clone();
         let known = self
             .service
             .db
-            .read(move |tx| schedule_store::ids(tx, &owner))
+            .read(move |tx| schedule_store::ids(tx, &stored))
             .await
             .internal("read schedule identities")?;
         for id in known {
@@ -272,7 +276,7 @@ impl Scheduler {
                 .iter()
                 .any(|d| matches!(&d.def,RunDef::Schedule(s) if s.id==id))
             {
-                self.service.remove_schedule_state(project_id, &id).await?;
+                self.service.remove_schedule_state(owner, &id).await?;
             }
         }
         for definition in &merged.defs {
@@ -281,12 +285,12 @@ impl Scheduler {
             };
             let encoded =
                 serde_json::to_string(definition).internal("encode schedule definition")?;
-            let owner = project_owner(project_id);
+            let stored = owner.clone();
             let id = def.id.clone();
             let previous = self
                 .service
                 .db
-                .read(move |tx| schedule_store::state(tx, &owner, &id))
+                .read(move |tx| schedule_store::state(tx, &stored, &id))
                 .await
                 .internal("read schedule cursor")?;
             let approval_stamp = state.approval_stamp.clone().unwrap_or_default();
@@ -301,13 +305,13 @@ impl Scheduler {
                     if previous.approval_stamp != approval_stamp
                         || previous.has_notice && !keep_notice
                     {
-                        let owner = project_owner(project_id);
+                        let stored = owner.clone();
                         let id = def.id.clone();
                         let approval_stamp = approval_stamp.clone();
                         self.service
                             .db
                             .write(move |tx| {
-                                schedule_store::clear_notice(tx, &owner, &id, &approval_stamp)
+                                schedule_store::clear_notice(tx, &stored, &id, &approval_stamp)
                             })
                             .await
                             .map_err(|e| {
@@ -317,7 +321,7 @@ impl Scheduler {
                     previous.cursor
                 }
                 _ => {
-                    let owner = project_owner(project_id);
+                    let stored = owner.clone();
                     let id = def.id.clone();
                     let encoded = encoded.clone();
                     self.service
@@ -325,7 +329,7 @@ impl Scheduler {
                         .write(move |tx| {
                             schedule_store::establish(
                                 tx,
-                                &owner,
+                                &stored,
                                 &id,
                                 &encoded,
                                 now,
@@ -350,7 +354,7 @@ impl Scheduler {
                     ScheduleOutcome::Claimed
                 };
                 let claim = ScheduleClaim {
-                    project_id: project_id.to_owned(),
+                    project_id: Some(project_id.to_owned()),
                     schedule_id: def.id.clone(),
                     task: def.task.clone(),
                     at,
@@ -365,15 +369,11 @@ impl Scheduler {
                     .await
                     .map_err(|e| ScheduleFailure::Write("claim schedule occurrence", e))?;
                 if claimed {
-                    self.service.changed(project_id, rev);
+                    self.service.changed(owner, rev);
                     if outcome == ScheduleOutcome::Claimed {
                         // Authorization is repeated for both normal and missed occurrences, and
                         // its immutable graph is the only input handed to the runner.
-                        match self
-                            .service
-                            .authorize_schedule(project_id, definition)
-                            .await
-                        {
+                        match self.service.authorize_schedule(owner, definition).await {
                             Ok(mut graph) => {
                                 graph.schedule = Some(claim.clone());
                                 let service = self.service.clone();
@@ -443,7 +443,9 @@ impl Scheduler {
                         None => break,
                         Some(HubMessage::Event { payload, .. }) => {
                             match serde_json::from_str::<RuntimeChange>(payload.as_ref()) {
-                                Ok(change) => Wake::Project(change.project_id),
+                                Ok(change) => {
+                                    Wake::Owner(RunOwner::of(change.project_id.as_deref()))
+                                }
                                 Err(_) => Wake::All,
                             }
                         }

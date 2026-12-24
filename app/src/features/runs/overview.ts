@@ -1,9 +1,10 @@
 import type { OverviewRow, PortInfo, Run, RunOwner, UnavailableOwner, UnavailableReason } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
 import { shortFolder } from "../../shell/homePath";
+import { projectOf } from "./owner";
 import { clockText, dayText, liveRun, resultLabel, runStateLabel, scheduleResultLabel } from "./runPresentation";
 
-export const ownerKey = (owner: RunOwner): string => `project:${owner.id}`;
+export const ownerKey = (owner: RunOwner): string => (owner.kind === "project" ? `project:${owner.id}` : owner.kind);
 
 /** A row of a definition is that definition; without one it is its run. */
 export const rowKey = (row: OverviewRow): string =>
@@ -65,11 +66,11 @@ export function rowNames(
   for (const same of byId.values())
     for (const row of same) {
       let label = row.id;
-      const project = byOwner.get(row.owner.id);
-      const name = project ? projectLabel(project, projects, home) : row.owner.id;
-      if (same.some((other) => other.owner.id !== row.owner.id) || (project && name !== project.name))
+      const project = byOwner.get(projectOf(row.owner) ?? "");
+      const name = project ? projectLabel(project, projects, home) : (projectOf(row.owner) ?? "개인");
+      if (same.some((other) => ownerKey(other.owner) !== ownerKey(row.owner)) || (project && name !== project.name))
         label += ` · ${name}`;
-      if (row.run && same.filter((other) => other.owner.id === row.owner.id).length > 1)
+      if (row.run && same.filter((other) => ownerKey(other.owner) === ownerKey(row.owner)).length > 1)
         label += ` ${processLabel(row.run.run)}`;
       names.set(rowKey(row), { label, repeated: same.length > 1 });
     }
@@ -162,5 +163,5 @@ function reasonText(reason: UnavailableReason): string {
 
 export function unreadText({ owner, reason, lastReadMs }: UnavailableOwner, name?: string): string {
   const shown = lastReadMs === undefined ? "실행 중인 것만 보입니다." : `${clockText(lastReadMs)}에 읽은 목록입니다.`;
-  return `${name ?? owner.id}: ${reasonText(reason)} ${shown}`;
+  return `${name ?? projectOf(owner) ?? "개인"}: ${reasonText(reason)} ${shown}`;
 }

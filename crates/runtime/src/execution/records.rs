@@ -22,7 +22,7 @@ impl RuntimeService {
     }
     pub(crate) async fn save_run(&self, value: &StoredRun) -> R<u64> {
         let value = value.clone();
-        let project = value.run.project_id.clone();
+        let owner = RunOwner::of(value.run.project_id.as_deref());
         let hub = self.hub.clone();
         let area = self.area_rev.clone();
         let notification = value
@@ -52,7 +52,7 @@ impl RuntimeService {
                             Some(run.id),
                         );
                     }
-                    crate::service::publish_changed(&hub, &area, &project, rev);
+                    crate::service::publish_changed(&hub, &area, &owner, rev);
                 },
             )
             .await
@@ -110,12 +110,13 @@ impl RuntimeService {
         })
     }
     pub async fn runs(&self, p: RunsQuery) -> R<RunsResult> {
-        if p.def_id.is_some() && p.project_id.is_none() {
+        let owner = crate::owner::requested(p.owner, p.project_id)?;
+        if p.def_id.is_some() && owner.is_none() {
             return Err(RuntimeError::OwnerRequired.into());
         }
         let limit = p.limit.clamp(1, 256);
         let filter = run_index::Filters {
-            project: p.project_id.as_deref(),
+            owner: owner.as_ref(),
             agent: p.agent_id.as_deref(),
             definition: p.def_id.as_deref(),
         }
@@ -138,7 +139,7 @@ impl RuntimeService {
             .db
             .read(move |tx| {
                 let filters = run_index::Filters {
-                    project: p.project_id.as_deref(),
+                    owner: owner.as_ref(),
                     agent: p.agent_id.as_deref(),
                     definition: p.def_id.as_deref(),
                 };

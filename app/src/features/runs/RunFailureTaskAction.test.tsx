@@ -11,6 +11,7 @@ import { useStartDraft } from "../agents/start/startDraft";
 import { profiles, task } from "../agents/test-fixtures";
 import { type AgentDraft, useAgentsUi } from "../agents/ui";
 import { useCurrentProject } from "../projects/store";
+import { RunFailureTaskAction } from "./RunFailureTaskAction";
 import { RunsRoute } from "./RunsRoute";
 import { RunWire, runFixture, serviceDefinition } from "./test-wire";
 
@@ -62,6 +63,14 @@ afterEach(() => {
   useAgentsUi.getState().setCreating(false);
   useStartDraft.getState().clear();
   useCurrentProject.getState().set(undefined);
+});
+
+test("a failed personal run offers no agent task", () => {
+  const wire = new RunWire();
+  renderSection(<RunFailureTaskAction run={{ ...failed("run-a", 2_000, 1), projectId: null }} />, {
+    client: wire.client,
+  });
+  expect(screen.queryByRole("button", { name: "에이전트로 고치기" })).toBeNull();
 });
 
 test("failed_run_handoff_drops_late_logs_after_target_change", async () => {

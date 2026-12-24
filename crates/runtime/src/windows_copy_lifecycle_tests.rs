@@ -443,8 +443,8 @@ async fn first_windows_copy_captures_inputs_created_after_graph_preparation_by_w
         }),
     ] {
         svc.define(DefineRun {
-            project_id: o.f.project.clone(),
-            expect: None,
+            owner: None, expect: None,
+            project_id: Some(o.f.project.clone()),
             save_to: SaveTo::ThisPc,
             def,
         })
@@ -453,7 +453,8 @@ async fn first_windows_copy_captures_inputs_created_after_graph_preparation_by_w
     }
     let mut graph = svc
         .authorize_run_graph(&StartRun {
-            project_id: o.f.project.clone(),
+            owner: None,
+            project_id: Some(o.f.project.clone()),
             id: "win".into(),
             worktree: None,
         })

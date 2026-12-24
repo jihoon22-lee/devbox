@@ -1,4 +1,4 @@
-use crate::exit_record::ExitRecord;
+use crate::{RunOwner, exit_record::ExitRecord};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -38,7 +38,7 @@ pub struct WindowsRun {
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     pub id: String,
-    pub project_id: String,
+    pub project_id: Option<String>,
     pub def_id: String,
     pub kind: RunKind,
     pub state: RunState,
@@ -62,7 +62,12 @@ pub struct Run {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StartRun {
-    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub owner: Option<RunOwner>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project_id: Option<String>,
     pub id: String,
     #[serde(default)]
     pub worktree: Option<String>,
@@ -75,6 +80,9 @@ pub struct RunId {
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunsQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub owner: Option<RunOwner>,
     #[serde(default)]
     pub project_id: Option<String>,
     #[serde(default)]
@@ -82,7 +90,7 @@ pub struct RunsQuery {
     pub agent_id: Option<String>,
     #[serde(default = "default_limit")]
     pub limit: u32,
-    /// Runs of one definition; its ID is unique only within `project_id`.
+    /// Runs of one definition; its ID is unique only within one owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub def_id: Option<String>,
@@ -94,6 +102,7 @@ pub struct RunsQuery {
 impl Default for RunsQuery {
     fn default() -> Self {
         Self {
+            owner: None,
             project_id: None,
             agent_id: None,
             limit: default_limit(),

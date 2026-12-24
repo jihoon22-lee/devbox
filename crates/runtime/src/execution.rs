@@ -228,7 +228,7 @@ impl RuntimeService {
                 schedule: prepared.schedule.clone().filter(|_| final_node),
                 run: Run {
                     id: id.clone(),
-                    project_id: prepared.project_id.clone(),
+                    project_id: prepared.owner.project_id().map(str::to_owned),
                     def_id: def.id().into(),
                     kind,
                     state: RunState::Starting,
@@ -434,8 +434,8 @@ impl RuntimeService {
             .into());
         }
         let mut prepared = self
-            .authorize_run_graph(&StartRun {
-                project_id: value.run.project_id.clone(),
+            .authorize_target(&crate::graph::StartTarget {
+                owner: RunOwner::of(value.run.project_id.as_deref()),
                 id: value.run.def_id.clone(),
                 worktree: value.worktree.clone(),
             })

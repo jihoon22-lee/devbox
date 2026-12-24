@@ -17,7 +17,7 @@ async fn live_unit_lookup_keeps_runs_older_than_the_history_page() {
                     windows: None,
                     run: Run {
                         id: format!("run-{i}"),
-                        project_id: project.clone(),
+                        project_id: Some(project.clone()),
                         def_id: "task".into(),
                         kind: RunKind::Task,
                         state: if i == 0 {
@@ -52,6 +52,6 @@ async fn live_unit_lookup_keeps_runs_older_than_the_history_page() {
     let rows = f.runs.live_unit_runs().await.expect("fixture result");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].run_id, "run-0");
-    assert_eq!(rows[0].project_id, f.project);
+    assert_eq!(rows[0].project_id, Some(f.project.clone()));
     assert_eq!(rows[0].def_id, "task");
 }

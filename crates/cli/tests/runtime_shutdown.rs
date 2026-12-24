@@ -45,7 +45,8 @@ impl Fixture {
             ("dependent", vec!["prerequisite".into()]),
         ] {
             bounded(client.call::<RuntimeDefine>(&DefineRun {
-                project_id: project.clone(),
+                owner: None,
+                project_id: Some(project.clone()),
                 def: RunDef::Task(TaskDef {
                     id: id.into(),
                     command: "sleep 600".into(),
@@ -62,6 +63,7 @@ impl Fixture {
     }
     async fn runs(&self, client: &Client) -> Vec<Run> {
         bounded(client.call::<RuntimeRuns>(&RunsQuery {
+            owner: None,
             project_id: Some(self.project.clone()),
             agent_id: None,
             limit: 100,
@@ -124,7 +126,8 @@ async fn shutdown_pending(refresh: bool, service: bool) {
     if service {
         let client = fixture.daemon.client().await;
         bounded(client.call::<RuntimeDefine>(&DefineRun {
-            project_id: fixture.project.clone(),
+            owner: None,
+            project_id: Some(fixture.project.clone()),
             def: RunDef::Service(ServiceDef {
                 id: "prerequisite".into(),
                 command: "sleep 600".into(),

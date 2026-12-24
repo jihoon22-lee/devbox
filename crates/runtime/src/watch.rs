@@ -1,4 +1,4 @@
-use crate::{R, RuntimeService, service::project_error};
+use crate::{R, RunOwner, RuntimeService, service::project_error};
 use devbox_projects::{ListProjects, TrustPreviewStatus};
 use devbox_protocol::Fail;
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
@@ -370,7 +370,10 @@ impl RuntimeService {
         let mut writer_failed = false;
         let mut pending = false;
         for project in projects {
-            let _guard = self.project_lock(&project.id).await;
+            let owner = RunOwner::Project {
+                id: project.id.clone(),
+            };
+            let _guard = self.owner_lock(&owner).await;
             let fingerprint = match self.projects.run_config_status(&project.id).await {
                 Ok(state) => fingerprint(&state.digest, &state.trust),
                 Err(Fail::Internal(_)) => {
@@ -395,7 +398,7 @@ impl RuntimeService {
                     writer_failed = true;
                     continue;
                 };
-                self.changed(&project.id, rev);
+                self.changed(&owner, rev);
             }
             // List/define share this project lock. Keep the previous observation
             // on errors so the next scan can publish the same edit after repair.

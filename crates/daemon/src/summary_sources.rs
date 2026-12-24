@@ -75,9 +75,10 @@ pub(super) fn records_of(runs: Vec<Run>, name: impl Fn(&str) -> String) -> Recor
         let Some(at) = ended.and_then(|ms| i64::try_from(ms).ok()) else {
             continue;
         };
+        let Some(project_id) = run.project_id else { continue; };
         match run.state {
             RunState::Failed => out.failures.push(Failure {
-                project: name(&run.project_id),
+                project: name(&project_id),
                 what: Failed::Run {
                     kind: run.kind,
                     id: run.def_id,
@@ -87,8 +88,8 @@ pub(super) fn records_of(runs: Vec<Run>, name: impl Fn(&str) -> String) -> Recor
             }),
             // `Exited` is exit code 0.
             RunState::Exited | RunState::Stopped => out.ended.push(EndedRun {
-                project: name(&run.project_id),
-                project_id: run.project_id,
+                project: name(&project_id),
+                project_id,
                 kind: run.kind,
                 def_id: run.def_id,
                 run_id: run.id,
@@ -230,6 +231,7 @@ impl SummarySources for Live {
             .s
             .runs
             .runs(devbox_runtime::RunsQuery {
+                owner: None,
                 project_id: None,
                 agent_id: None,
                 limit: RUNS_READ as u32,
@@ -240,7 +242,8 @@ impl SummarySources for Live {
         let mut out = records_of(runs.items, name);
         for project in &projects {
             let query = devbox_runtime::SchedulesQuery {
-                project_id: project.id.clone(),
+                owner: None,
+                project_id: Some(project.id.clone()),
             };
             // No `devbox.toml`, untrusted or invalid: nothing to report here.
             let Ok(schedules) = self.s.runs.schedules(query).await else {

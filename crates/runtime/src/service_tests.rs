@@ -62,7 +62,8 @@ impl Fixture {
     pub(crate) async fn define(&self, id: &str, command: &str, save_to: SaveTo) -> DefineResult {
         self.runs
             .define(DefineRun {
-                project_id: self.project.clone(),
+                owner: None,
+                project_id: Some(self.project.clone()),
                 def: task(id, command),
                 expect: None,
                 save_to,
@@ -73,7 +74,8 @@ impl Fixture {
     async fn list(&self) -> DefinitionList {
         self.runs
             .list(ListRuns {
-                project_id: self.project.clone(),
+                owner: None,
+                project_id: Some(self.project.clone()),
                 cursor: None,
             })
             .await
@@ -128,7 +130,8 @@ async fn local_storage_never_approves_repository_commands_and_survives_restart()
     let restarted = RuntimeService::new(f.db.clone(), f.hub.clone(), f.projects.clone());
     let list = restarted
         .list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: None,
         })
         .await
@@ -145,7 +148,8 @@ async fn undefine_removes_effective_source_then_reveals_shadowed_local_definitio
     f.runs
         .undefine(UndefineRun {
             expected: None,
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             id: "a".into(),
         })
         .await
@@ -154,7 +158,8 @@ async fn undefine_removes_effective_source_then_reveals_shadowed_local_definitio
     f.runs
         .undefine(UndefineRun {
             expected: None,
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             id: "a".into(),
         })
         .await
@@ -163,7 +168,8 @@ async fn undefine_removes_effective_source_then_reveals_shadowed_local_definitio
     f.runs
         .undefine(UndefineRun {
             expected: None,
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             id: "a".into(),
         })
         .await
@@ -178,7 +184,8 @@ async fn invalid_definition_has_no_database_or_file_side_effects() {
         assert!(
             f.runs
                 .define(DefineRun {
-                    project_id: f.project.clone(),
+                    owner: None,
+                    project_id: Some(f.project.clone()),
                     def: task("bad", ""),
                     expect: None,
                     save_to
@@ -296,7 +303,7 @@ async fn lists_paginate_by_rows_and_json_bytes_without_omitting_shadowed_rows() 
                 value.env.insert("DATA".into(), payload.clone());
                 store::define(
                     tx,
-                    &crate::owner_schema::project_owner(&project),
+                    &crate::RunOwner::of(Some(&project)),
                     &RunDef::Task(value),
                 )?;
             }
@@ -313,7 +320,8 @@ async fn lists_paginate_by_rows_and_json_bytes_without_omitting_shadowed_rows() 
             let page = f
                 .runs
                 .list(ListRuns {
-                    project_id: f.project.clone(),
+                    owner: None,
+                    project_id: Some(f.project.clone()),
                     cursor,
                 })
                 .await
@@ -345,7 +353,8 @@ async fn lists_paginate_by_rows_and_json_bytes_without_omitting_shadowed_rows() 
 async fn concurrent_project_defines_are_serialized_and_same_id_is_updated_once() {
     let f = Fixture::new().await;
     let define = |id: &str, command: &str| DefineRun {
-        project_id: f.project.clone(),
+        owner: None,
+        project_id: Some(f.project.clone()),
         def: task(id, command),
         expect: None,
         save_to: SaveTo::Project,
@@ -419,7 +428,8 @@ async fn prepared_graph_requires_current_project_trust_but_local_only_does_not()
     f.define("local", "true", SaveTo::ThisPc).await;
     f.write("[[task]]\nid='repo'\ncommand='true'\n");
     let p = |id: &str| StartRun {
-        project_id: f.project.clone(),
+        owner: None,
+        project_id: Some(f.project.clone()),
         id: id.into(),
         worktree: None,
     };
@@ -438,6 +448,7 @@ async fn prepared_graph_requires_current_project_trust_but_local_only_does_not()
     assert!(
         f.runs
             .runs(RunsQuery {
+                owner: None,
                 project_id: Some(f.project.clone()),
                 agent_id: None,
                 limit: 100,
@@ -456,8 +467,8 @@ async fn prepared_graph_preflights_every_dependency_before_execution() {
     f.define("first", "true", SaveTo::ThisPc).await;
     f.runs
         .define(DefineRun {
-            project_id: f.project.clone(),
-            expect: None,
+            owner: None, expect: None,
+            project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
                 id: "last".into(),
@@ -472,7 +483,8 @@ async fn prepared_graph_preflights_every_dependency_before_execution() {
     assert!(matches!(
         f.runs
             .authorize_run_graph(&StartRun {
-                project_id: f.project.clone(),
+                owner: None,
+                project_id: Some(f.project.clone()),
                 id: "last".into(),
                 worktree: None
             })
@@ -484,6 +496,7 @@ async fn prepared_graph_preflights_every_dependency_before_execution() {
     assert!(
         f.runs
             .runs(RunsQuery {
+                owner: None,
                 project_id: None,
                 agent_id: None,
                 limit: 100,

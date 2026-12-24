@@ -466,7 +466,8 @@ async fn missing_secret_blocks_the_run_with_names() {
     let before = f.units();
     let result = client
         .call::<RuntimeStart>(&StartRun {
-            project_id: project.clone(),
+            owner: None,
+            project_id: Some(project.clone()),
             id: "missing".into(),
             worktree: None,
         })

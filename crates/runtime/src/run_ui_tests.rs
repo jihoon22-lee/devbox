@@ -14,7 +14,7 @@ fn recorded(project: &str, index: u64, def: &str, state: RunState) -> StoredRun 
         schedule: None,
         run: Run {
             id: format!("run-{index}"),
-            project_id: project.into(),
+            project_id: Some(project.into()),
             def_id: def.into(),
             kind: RunKind::Service,
             state,
@@ -66,7 +66,8 @@ async fn ui_definition_page_keeps_old_live_service_and_latest_result() {
     let page = f
         .runs
         .list(ListRuns {
-            project_id: f.project,
+            owner: None,
+            project_id: Some(f.project),
             cursor: None,
         })
         .await
@@ -161,7 +162,7 @@ async fn ui_definition_pages_are_bounded_and_include_later_definitions() {
             let id = format!("task-{i:03}");
             crate::store::define(
                 tx,
-                &crate::owner_schema::project_owner(&project),
+                &crate::RunOwner::of(Some(&project)),
                 &RunDef::Task(TaskDef {
                     id: id.clone(),
                     command: "true".into(),
@@ -177,7 +178,8 @@ async fn ui_definition_pages_are_bounded_and_include_later_definitions() {
     let first = f
         .runs
         .list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: None,
         })
         .await
@@ -190,7 +192,8 @@ async fn ui_definition_pages_are_bounded_and_include_later_definitions() {
     let next = f
         .runs
         .list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: first.next_cursor,
         })
         .await
@@ -285,7 +288,8 @@ async fn published_start_has_a_readable_log_before_the_wrapper_and_restart_prese
 async fn orphaned_api(f: &Fixture) -> StoredRun {
     f.runs
         .define(DefineRun {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             def: RunDef::Service(ServiceDef {
                 id: "api".into(),
                 command: "true".into(),
@@ -305,7 +309,8 @@ async fn orphaned_api(f: &Fixture) -> StoredRun {
     f.runs
         .undefine(UndefineRun {
             expected: None,
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             id: "api".into(),
         })
         .await
@@ -325,7 +330,7 @@ async fn list_includes_live_service_runs_whose_definition_was_removed() {
             let id = format!("task-{i:03}");
             crate::store::define(
                 tx,
-                &crate::owner_schema::project_owner(&project),
+                &crate::RunOwner::of(Some(&project)),
                 &RunDef::Task(TaskDef {
                     id,
                     command: "true".into(),
@@ -335,7 +340,7 @@ async fn list_includes_live_service_runs_whose_definition_was_removed() {
         }
         crate::store::define(
             tx,
-            &crate::owner_schema::project_owner(&project),
+            &crate::RunOwner::of(Some(&project)),
             &RunDef::Service(ServiceDef {
                 id: "web".into(),
                 command: "true".into(),
@@ -361,7 +366,8 @@ async fn list_includes_live_service_runs_whose_definition_was_removed() {
     let first = f
         .runs
         .list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: None,
         })
         .await
@@ -372,7 +378,8 @@ async fn list_includes_live_service_runs_whose_definition_was_removed() {
     let next = f
         .runs
         .list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: first.next_cursor,
         })
         .await
@@ -413,7 +420,8 @@ async fn a_full_first_page_keeps_the_orphan_and_moves_a_definition_to_the_next()
     let orphan = orphaned_api(&f).await;
     let list = |cursor| {
         f.runs.list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor,
         })
     };
@@ -431,8 +439,8 @@ async fn a_full_first_page_keeps_the_orphan_and_moves_a_definition_to_the_next()
     let second = padded("big-b", rest);
     let project = f.project.clone();
     f.db.write(move |tx| {
-        crate::store::define(tx, &crate::owner_schema::project_owner(&project), &first)?;
-        crate::store::define(tx, &crate::owner_schema::project_owner(&project), &second)
+        crate::store::define(tx, &crate::RunOwner::of(Some(&project)), &first)?;
+        crate::store::define(tx, &crate::RunOwner::of(Some(&project)), &second)
     })
     .await
     .expect("fixture definitions");
@@ -471,7 +479,8 @@ async fn stopping_an_orphan_service_by_run_id_clears_live_services() {
     );
     let list = || {
         f.runs.list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: None,
         })
     };
@@ -489,10 +498,9 @@ async fn stopping_an_orphan_service_by_run_id_clears_live_services() {
         .expect("stop by run id");
     assert_eq!(stopped.state, RunState::Stopped);
     let project = f.project.clone();
-    let live =
-        f.db.read(move |tx| {
-            run_store::live_services(tx, &crate::owner_schema::project_owner(&project), None)
-        })
+    let live = f
+        .db
+        .read(move |tx| run_store::live_services(tx, &crate::RunOwner::of(Some(&project)), None))
         .await
         .expect("live services");
     assert!(live.is_empty(), "{live:?}");

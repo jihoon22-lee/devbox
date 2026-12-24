@@ -2,7 +2,6 @@
 //! transaction.
 use crate::{
     overview_rows::{rows, state},
-    owner_schema::project_owner,
     run_store::StoredRun,
     schedule_store, *,
 };
@@ -350,7 +349,7 @@ impl RuntimeService {
         }
     }
 
-    /// Without `project_lock`: saving holds it while it reads and writes the
+    /// Without `owner_lock`: saving holds it while it reads and writes the
     /// folder, and one slow folder must not stop the list.
     async fn read_project(&self, id: &str) -> Read {
         let unavailable = |reason: UnavailableReason, kind: &str| {
@@ -370,7 +369,8 @@ impl RuntimeService {
             Err(_) => return unavailable(UnavailableReason::Failed, "status"),
         };
         self.observe_list(id, &state.digest, &state.trust).await;
-        let Ok((local, _)) = self.local(id).await else {
+        let owner = RunOwner::Project { id: id.into() };
+        let Ok((local, _)) = self.local(&owner).await else {
             return unavailable(UnavailableReason::Failed, "local definitions");
         };
         let merged = match merge(state.config.definitions(), local) {
@@ -425,14 +425,16 @@ impl RuntimeService {
                     live: crate::run_store::live_runs(tx)?,
                     ..Default::default()
                 };
-                let live: std::collections::HashSet<(&str, &str)> = stored
+                let live: std::collections::HashSet<(Option<&str>, &str)> = stored
                     .live
                     .iter()
                     .filter(|s| s.run.kind != RunKind::AgentTest)
-                    .map(|s| (s.run.project_id.as_str(), s.run.def_id.as_str()))
+                    .map(|s| (s.run.project_id.as_deref(), s.run.def_id.as_str()))
                     .collect();
                 for (project, defs) in &wanted {
-                    let owner = project_owner(project);
+                    let owner = RunOwner::Project {
+                        id: project.clone(),
+                    };
                     for def in defs.iter() {
                         let key = || (project.clone(), def.id.clone());
                         if def.schedule.is_some() {
@@ -441,7 +443,7 @@ impl RuntimeService {
                                 schedule_store::last(tx, &owner, &def.id)?,
                             );
                             stored.schedules.insert(key(), record);
-                        } else if !live.contains(&(project.as_str(), def.id.as_str()))
+                        } else if !live.contains(&(Some(project.as_str()), def.id.as_str()))
                             && let Some(run) = crate::run_store::newest(tx, &owner, &def.id)?
                         {
                             stored.newest.insert(key(), run);

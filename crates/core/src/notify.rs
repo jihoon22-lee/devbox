@@ -8,7 +8,7 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase")]
 pub struct Notification {
     pub id: String,
-    pub project_id: String,
+    pub project_id: Option<String>,
     pub run_id: Option<String>,
     pub task: Option<String>,
     pub reason: NotificationReason,

@@ -16,7 +16,7 @@ fn stored(id: &str, project: &str, definition: &str, started_ms: u64) -> StoredR
         windows: None,
         run: Run {
             id: id.into(),
-            project_id: project.into(),
+            project_id: Some(project.into()),
             def_id: definition.into(),
             kind: RunKind::Task,
             state: RunState::Exited,

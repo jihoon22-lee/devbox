@@ -86,9 +86,11 @@ impl ProcessSampler {
             } else {
                 delta as f64 * 100_000.0 / proc.ticks_per_second as f64 / elapsed as f64
             };
-            let project_id = run
-                .map(|r| r.project_id.clone())
-                .or_else(|| project_for(cwd.as_deref(), projects).map(str::to_owned));
+            let project_id = match run {
+                // A run says who owns it: a personal one is not guessed from its folder.
+                Some(run) => run.project_id.clone(),
+                None => project_for(cwd.as_deref(), projects).map(str::to_owned),
+            };
             next.insert(pid, (stat.start_ticks, stat.cpu_ticks));
             result.push(ProcessInfo {
                 pid,

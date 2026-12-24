@@ -17,6 +17,7 @@ import { Banner, ConfirmDialog, useToasts } from "../../ui";
 import { isProjectTrustError, useProjectTrust } from "../projects/useProjectTrust";
 import { DefineDialog } from "./DefineDialog";
 import { containerStateLabel } from "./dockerText";
+import { ownerOf, projectOf } from "./owner";
 import { requestRunStopUndo } from "./RunStopUndo";
 import { liveRun } from "./runPresentation";
 
@@ -25,7 +26,7 @@ const READ_MS = 5_000;
 
 /** A definition read at the press, with what a delete has to say about it. */
 interface Picked {
-  owner: RunOwner;
+  projectId: string;
   label: string;
   definition: Definition;
   list: DefinitionList;
@@ -73,18 +74,18 @@ export function useRunActions(
   const reload = () => {
     for (const pacer of pacersOf(qc, ["runtime.overview"])) pacer.now();
   };
-  const refresh = (projectId: string, runId?: string) => {
+  const refresh = (projectId: string | undefined, runId?: string) => {
     reload();
     return Promise.all([
-      qc.invalidateQueries({ queryKey: ["runtime.list", { projectId, cursor: null }] }),
+      projectId !== undefined && qc.invalidateQueries({ queryKey: ["runtime.list", { projectId, cursor: null }] }),
       qc.invalidateQueries({ queryKey: runId ? ["runtime.get", { runId }] : ["runtime.get"] }),
     ]);
   };
-  const withTrust = async (projectId: string, operation: () => Promise<Run>) => {
+  const withTrust = async (projectId: string | undefined, operation: () => Promise<Run>) => {
     try {
       return await operation();
     } catch (error) {
-      if (!(error instanceof RpcError) || !isProjectTrustError(error)) throw error;
+      if (!(error instanceof RpcError) || !isProjectTrustError(error) || projectId === undefined) throw error;
       if (!(await trust.ensure({ id: projectId, operation: "run", worktrees: [], agentId: null, worktree: null })))
         return undefined;
       // Exactly one retry after this approval. A second stale result is visible.
@@ -110,7 +111,9 @@ export function useRunActions(
   // Reads the definition for a dialog. The buttons stay enabled, so the focus stays on the row.
   const pick = async (owner: RunOwner, id: string, open: (picked: Picked) => void) => {
     reading.current?.abort();
-    const label = ownerLabel(owner.id);
+    const projectId = projectOf(owner);
+    if (projectId === undefined) return;
+    const label = ownerLabel(projectId);
     setError(undefined);
     setNotice(undefined);
     // Only the most recent choice may open a dialog or report an error.
@@ -118,10 +121,10 @@ export function useRunActions(
     reading.current = abort;
     const limit = setTimeout(() => abort.abort(), READ_MS);
     try {
-      const list = await readRuntimeList(client, { projectId: owner.id, cursor: null }, abort.signal);
+      const list = await readRuntimeList(client, { projectId, cursor: null }, abort.signal);
       if (reading.current !== abort) return;
       const definition = list.defs.find((row) => row.def.id === id);
-      if (definition) open({ owner, label, definition, list });
+      if (definition) open({ projectId, label, definition, list });
       else {
         setNotice("그사이 없어진 정의입니다. 목록을 다시 읽었습니다.");
         reload();
@@ -137,10 +140,11 @@ export function useRunActions(
   };
   const restartRun = (run: Run) =>
     perform(async () => {
-      const result = await withTrust(run.projectId, () => restart.mutateAsync({ runId: run.id }));
+      const projectId = projectOf(ownerOf(run));
+      const result = await withTrust(projectId, () => restart.mutateAsync({ runId: run.id }));
       if (result) {
         onRun(result, run.id);
-        await refresh(run.projectId, result.id);
+        await refresh(projectId, result.id);
       }
     });
   const stopRun = (run: Run, undoable: boolean) =>
@@ -153,22 +157,22 @@ export function useRunActions(
           ? { undo: () => requestRunStopUndo({ run: result, client, generation }) }
           : {}),
       });
-      await refresh(run.projectId, result.id);
+      await refresh(projectOf(ownerOf(run)), result.id);
     });
-  const deleteDefinition = ({ owner, definition }: Picked) =>
+  const deleteDefinition = ({ projectId, definition }: Picked) =>
     perform(async () => {
       try {
-        await undefine.mutateAsync({ projectId: owner.id, id: definition.def.id, expected: definition });
+        await undefine.mutateAsync({ projectId, id: definition.def.id, expected: definition });
       } catch (error) {
         if (
           error instanceof RpcError &&
           (error.code === "runtime.definition_changed" || error.code === "projects.trust_preview_stale")
         ) {
-          await refresh(owner.id);
+          await refresh(projectId);
         }
         throw error;
       }
-      await refresh(owner.id);
+      await refresh(projectId);
       useToasts.getState().push({ tone: "info", title: `${definition.def.id} 정의 삭제됨` });
     });
   const deleteBody = ({ label, definition, list }: Picked) => {
@@ -225,10 +229,12 @@ export function useRunActions(
   return {
     start: (owner, id, previousId) =>
       void perform(async () => {
-        const result = await withTrust(owner.id, () => start.mutateAsync({ projectId: owner.id, id, worktree: null }));
+        const projectId = projectOf(owner);
+        if (projectId === undefined) return;
+        const result = await withTrust(projectId, () => start.mutateAsync({ projectId, id, worktree: null }));
         if (result) {
           onRun(result, previousId);
-          await refresh(owner.id, result.id);
+          await refresh(projectId, result.id);
         }
       }),
     stop: (run, undoable = true) => {
@@ -273,8 +279,8 @@ export function useRunActions(
         )}
         {editing && (
           <DefineDialog
-            key={`${editing.owner.id}/${editing.definition.def.id}`}
-            projectId={editing.owner.id}
+            key={`${editing.projectId}/${editing.definition.def.id}`}
+            projectId={editing.projectId}
             projectLabel={editing.label}
             definition={editing.definition}
             onClose={() => setEditing(undefined)}

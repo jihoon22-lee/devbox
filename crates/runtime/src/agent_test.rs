@@ -12,7 +12,10 @@ pub struct AgentTestRequest {
 }
 impl RuntimeService {
     pub async fn start_agent_test(&self, request: AgentTestRequest) -> R<Run> {
-        let _guard = self.project_lock(&request.project_id).await;
+        let owner = RunOwner::Project {
+            id: request.project_id.clone(),
+        };
+        let _guard = self.owner_lock(&owner).await;
         if request.snapshot.project_id() != request.project_id
             || request.snapshot.config().agent.test.as_deref() != Some(&request.command)
         {
@@ -34,8 +37,8 @@ impl RuntimeService {
         let id = def.id().to_owned();
         let mut prepared = crate::graph::prepare(
             self,
-            &StartRun {
-                project_id: request.project_id,
+            &crate::graph::StartTarget {
+                owner,
                 id: id.clone(),
                 worktree: None,
             },

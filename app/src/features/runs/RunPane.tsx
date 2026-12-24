@@ -17,6 +17,7 @@ import { scopeOf, useCurrentProject } from "../projects/store";
 import { openFile } from "../source/openFile";
 import { LogView } from "./LogView";
 import { type LogEditorTarget, useLogLocationOpener } from "./openLogLocation";
+import { ownerOf, projectOf } from "./owner";
 import { type PinOwner, scopeOwner, usePinnedLogSources } from "./pinnedSources";
 import { RunDetailHeader } from "./RunDetailHeader";
 import s from "./RunsPage.module.css";
@@ -58,9 +59,10 @@ export function RunPane({ id }: { id: string }) {
   const missing = detail.error?.code === "runtime.run_not_found";
   const run = !missing && detail.data?.run.id === id ? detail.data.run : undefined;
   // A retarget keeps the pane's head while the other run of the same definition loads.
-  const [origin, setOrigin] = useState<{ projectId: string; defId: string }>();
-  if (run && (origin?.projectId !== run.projectId || origin.defId !== run.defId))
-    setOrigin({ projectId: run.projectId, defId: run.defId });
+  const [origin, setOrigin] = useState<{ projectId?: string; defId: string }>();
+  const owned = run && projectOf(ownerOf(run));
+  if (run && (!origin || origin.projectId !== owned || origin.defId !== run.defId))
+    setOrigin({ projectId: owned, defId: run.defId });
   const projectId = origin?.projectId;
   useTopicInvalidation("runtime.changed", [["runtime.get", { runId: id }]]);
   const log = useLogActions(projectId === undefined ? undefined : `project:${projectId}`);
@@ -103,7 +105,7 @@ export function RunPane({ id }: { id: string }) {
         <LogView
           key={run.id}
           sources={[{ kind: "run", runId: run.id }]}
-          projectId={run.projectId}
+          projectId={owned}
           onSourcesChange={setShown}
           onPinSources={log.pin}
           onOpenLocation={log.openLocation}

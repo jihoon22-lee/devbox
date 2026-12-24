@@ -6,8 +6,8 @@ async fn graph_port_selection_preserves_explicit_hints_and_allocates_distinct_de
     f.define("first", "true", SaveTo::ThisPc).await;
     f.runs
         .define(DefineRun {
-            project_id: f.project.clone(),
-            expect: None,
+            owner: None, expect: None,
+            project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Service(ServiceDef {
                 id: "second".into(),
@@ -19,7 +19,8 @@ async fn graph_port_selection_preserves_explicit_hints_and_allocates_distinct_de
         .await
         .expect("define");
     let p = StartRun {
-        project_id: f.project.clone(),
+        owner: None,
+        project_id: Some(f.project.clone()),
         id: "second".into(),
         worktree: Some("main".into()),
     };
@@ -43,8 +44,8 @@ async fn graph_port_selection_preserves_explicit_hints_and_allocates_distinct_de
     assert_ne!(ports[0], ports[1]);
     f.runs
         .define(DefineRun {
-            project_id: f.project.clone(),
-            expect: None,
+            owner: None, expect: None,
+            project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Service(ServiceDef {
                 id: "second".into(),
@@ -95,8 +96,8 @@ async fn graph_rejects_windows_command_templates_reserved_env_and_locked_secrets
         let locked = !def.secrets.is_empty();
         f.runs
             .define(DefineRun {
-                project_id: f.project.clone(),
-                expect: None,
+                owner: None, expect: None,
+                project_id: Some(f.project.clone()),
                 save_to: SaveTo::ThisPc,
                 def: RunDef::Task(def),
             })
@@ -105,7 +106,8 @@ async fn graph_rejects_windows_command_templates_reserved_env_and_locked_secrets
         let result = f
             .runs
             .authorize_run_graph(&StartRun {
-                project_id: f.project.clone(),
+                owner: None,
+                project_id: Some(f.project.clone()),
                 id: "bad".into(),
                 worktree: None,
             })
@@ -126,8 +128,8 @@ async fn graph_rejects_windows_command_templates_reserved_env_and_locked_secrets
     }
     f.runs
         .define(DefineRun {
-            project_id: f.project.clone(),
-            expect: None,
+            owner: None, expect: None,
+            project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
                 id: "win".into(),
@@ -141,7 +143,8 @@ async fn graph_rejects_windows_command_templates_reserved_env_and_locked_secrets
     let Err(devbox_protocol::Fail::Domain(RuntimeError::DefInvalid { reason, .. })) = f
         .runs
         .authorize_run_graph(&StartRun {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             id: "win".into(),
             worktree: None,
         })
@@ -153,6 +156,7 @@ async fn graph_rejects_windows_command_templates_reserved_env_and_locked_secrets
     assert!(
         f.runs
             .runs(RunsQuery {
+                owner: None,
                 project_id: None,
                 agent_id: None,
                 limit: 100,
@@ -178,8 +182,8 @@ async fn graph_preflights_the_complete_child_argv_before_any_dependency() {
     ] {
         f.runs
             .define(DefineRun {
-                project_id: f.project.clone(),
-                expect: None,
+                owner: None, expect: None,
+                project_id: Some(f.project.clone()),
                 save_to: SaveTo::ThisPc,
                 def: RunDef::Task(TaskDef {
                     id: "last".into(),
@@ -194,7 +198,8 @@ async fn graph_preflights_the_complete_child_argv_before_any_dependency() {
         assert!(matches!(
             f.runs
                 .authorize_run_graph(&StartRun {
-                    project_id: f.project.clone(),
+                    owner: None,
+                    project_id: Some(f.project.clone()),
                     id: "last".into(),
                     worktree: None
                 })
@@ -206,6 +211,7 @@ async fn graph_preflights_the_complete_child_argv_before_any_dependency() {
         assert!(
             f.runs
                 .runs(RunsQuery {
+                    owner: None,
                     project_id: None,
                     agent_id: None,
                     limit: 100,
@@ -254,8 +260,8 @@ async fn graph_uses_the_agent_resolver_directory_and_port() {
     let runs =
         RuntimeService::new(f.db.clone(), f.hub.clone(), f.projects.clone()).with_execution(config);
     runs.define(DefineRun {
-        project_id: f.project.clone(),
-        expect: None,
+        owner: None, expect: None,
+        project_id: Some(f.project.clone()),
         save_to: SaveTo::ThisPc,
         def: RunDef::Task(TaskDef {
             id: "agent-task".into(),
@@ -268,7 +274,8 @@ async fn graph_uses_the_agent_resolver_directory_and_port() {
     .expect("define");
     let prepared = runs
         .authorize_run_graph(&StartRun {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             id: "agent-task".into(),
             worktree: None,
         })
@@ -301,8 +308,8 @@ async fn windows_runs_refuse_to_start_while_windows_config_is_invalid() {
     )
     .with_execution(config);
     runs.define(DefineRun {
-        project_id: owned.f.project.clone(),
-        expect: None,
+        owner: None, expect: None,
+        project_id: Some(owned.f.project.clone()),
         save_to: SaveTo::ThisPc,
         def: RunDef::Task(TaskDef {
             id: "win".into(),
@@ -315,7 +322,8 @@ async fn windows_runs_refuse_to_start_while_windows_config_is_invalid() {
     .expect("define");
     let Err(devbox_protocol::Fail::Domain(RuntimeError::WindowsConfigInvalid { message })) = runs
         .authorize_run_graph(&StartRun {
-            project_id: owned.f.project.clone(),
+            owner: None,
+            project_id: Some(owned.f.project.clone()),
             id: "win".into(),
             worktree: None,
         })
@@ -338,8 +346,8 @@ async fn windows_service_preflights_the_distinct_listener_set() {
     ] {
         f.runs
             .define(DefineRun {
-                project_id: f.project.clone(),
-                expect: None,
+                owner: None, expect: None,
+                project_id: Some(f.project.clone()),
                 save_to: SaveTo::ThisPc,
                 def: RunDef::Service(ServiceDef {
                     id: "server".into(),
@@ -354,7 +362,8 @@ async fn windows_service_preflights_the_distinct_listener_set() {
         let response = f
             .runs
             .authorize_run_graph(&StartRun {
-                project_id: f.project.clone(),
+                owner: None,
+                project_id: Some(f.project.clone()),
                 id: "server".into(),
                 worktree: None,
             })

@@ -270,7 +270,8 @@ async fn detect_service_filters_all_merged_definitions_beyond_first_page() {
     let list = f
         .runs
         .list(ListRuns {
-            project_id: f.project.clone(),
+            owner: None,
+            project_id: Some(f.project.clone()),
             cursor: None,
         })
         .await

@@ -151,6 +151,6 @@ pub use devbox_core::project_root::ProjectRoot;
 pub struct UnitRun {
     pub unit: String,
     pub run_id: String,
-    pub project_id: String,
+    pub project_id: Option<String>,
     pub def_id: String,
 }

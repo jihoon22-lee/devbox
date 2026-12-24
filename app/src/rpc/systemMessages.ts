@@ -140,8 +140,12 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
   },
   "runtime.invalid_cursor": { title: "실행 목록 위치가 올바르지 않습니다.", action: "목록을 새로고침해 주세요." },
   "runtime.owner_required": {
-    title: "어느 프로젝트의 작업인지 정해야 합니다.",
-    action: "프로젝트를 선택한 뒤 다시 시도해 주세요.",
+    title: "누구의 작업인지 정해야 합니다.",
+    action: "개인이나 프로젝트를 고른 뒤 다시 시도해 주세요.",
+  },
+  "runtime.owner_conflict": {
+    title: "요청에 적힌 프로젝트가 서로 다릅니다.",
+    action: "창을 새로 고친 뒤 다시 시도해 주세요.",
   },
   "system.env_refresh_failed": {
     title: "셸 환경을 다시 읽지 못했습니다.",

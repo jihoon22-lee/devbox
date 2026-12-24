@@ -82,7 +82,7 @@ async fn case(phase: Phase, listeners: impl FnOnce(&Calls) -> WindowsListeners) 
         }),
         run: Run {
             id: id.run_id.clone(),
-            project_id: o.f.project.clone(),
+            project_id: Some(o.f.project.clone()),
             def_id: "web".into(),
             kind: RunKind::Service,
             state: RunState::Running,

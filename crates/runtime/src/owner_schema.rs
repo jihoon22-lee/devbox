@@ -1,16 +1,6 @@
 //! Schema 7: every run table row has an owner, a project or this PC.
 use crate::run_index::{def_id_column, live_column};
 
-/// The `owner` column of a project's rows.
-pub(crate) fn project_owner(project: &str) -> String {
-    format!("project:{project}")
-}
-
-/// The `project_id` column of an owner's rows; this PC has none.
-pub(crate) fn project_of(owner: &str) -> Option<&str> {
-    owner.strip_prefix("project:")
-}
-
 macro_rules! owner_columns {
     () => {
         "owner TEXT NOT NULL, project_id TEXT REFERENCES projects_projects(id) ON DELETE CASCADE"

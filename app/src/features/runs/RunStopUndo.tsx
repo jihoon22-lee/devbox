@@ -8,6 +8,7 @@ import { useRpcMutation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, useToasts } from "../../ui";
 import { isProjectTrustError, useProjectTrust } from "../projects/useProjectTrust";
+import { ownerOf, projectOf } from "./owner";
 
 interface UndoRequest {
   run: Run;
@@ -48,10 +49,11 @@ export function RunStopUndo() {
         try {
           await attempt();
         } catch (error) {
-          if (!(error instanceof RpcError) || !isProjectTrustError(error)) throw error;
+          const projectId = projectOf(ownerOf(current.run));
+          if (!(error instanceof RpcError) || !isProjectTrustError(error) || projectId === undefined) throw error;
           if (
             !(await latest.current.trust.ensure({
-              id: current.run.projectId,
+              id: projectId,
               operation: "run",
               worktrees: [],
               agentId: null,
@@ -62,7 +64,9 @@ export function RunStopUndo() {
           await attempt();
         }
         await Promise.all([
-          qc.invalidateQueries({ queryKey: ["runtime.list", { projectId: current.run.projectId, cursor: null }] }),
+          qc.invalidateQueries({
+            queryKey: ["runtime.list", { projectId: projectOf(ownerOf(current.run)), cursor: null }],
+          }),
           qc.invalidateQueries({ queryKey: ["runtime.get", { runId: current.run.id }] }),
         ]);
         useToasts.getState().push({ tone: "ok", title: `${current.run.defId} 다시 시작됨` });

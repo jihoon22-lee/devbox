@@ -160,6 +160,30 @@ test("a run that ended while the window is hidden is still announced", async () 
   expect(mocks.attention).toHaveBeenCalledTimes(1);
   expect(useNotifications.getState().items).toHaveLength(1);
 });
+test("a notice of a personal run is shown without a link", async () => {
+  mocks.attention.mockReset();
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentDataProvider>
+        <AttentionBridge />
+      </AgentDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
+  const sub = wire.sent.find((message) => message.topic === "notify.raised")!;
+  await act(async () =>
+    wire.deliver({
+      type: "event",
+      subId: sub.id,
+      rev: "1",
+      payload: { id: "personal-1", projectId: null, runId: "run-1", task: "backup", reason: "startLimit" },
+    }),
+  );
+  expect(useNotifications.getState().items[0]).toMatchObject({ id: "personal-1", body: "backup" });
+  expect(useNotifications.getState().items[0]?.target).toBeUndefined();
+  expect(mocks.attention.mock.lastCall?.[0].target).toBeUndefined();
+});
 test("preflight and trust failures retain the exact project and task without inventing a run", async () => {
   mocks.attention.mockReset();
   const wire = new ProjectWire();

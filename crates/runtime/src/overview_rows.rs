@@ -22,9 +22,10 @@ pub(crate) fn rows(
 ) -> R<Vec<(usize, OverviewRow)>> {
     let mut live: HashMap<String, Vec<StoredRun>> = HashMap::new();
     for run in std::mem::take(&mut stored.live) {
-        live.entry(run.run.project_id.clone())
-            .or_default()
-            .push(run);
+        // Personal runs belong to no project's rows.
+        if let Some(project) = run.run.project_id.clone() {
+            live.entry(project).or_default().push(run);
+        }
     }
     let mut rows = Vec::new();
     for (index, known) in known.into_iter().enumerate() {

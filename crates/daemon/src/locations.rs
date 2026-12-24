@@ -26,7 +26,12 @@ pub(super) async fn resolve(s: Arc<Services>, p: ResolveFileLocation) -> R<FileL
                 .map_err(|_| ObserveError::RunNotFound)?;
             let project = s
                 .projects
-                .get(&context.project_id)
+                .get(
+                    context
+                        .project_id
+                        .as_deref()
+                        .ok_or(ObserveError::ProjectNotFound)?,
+                )
                 .await
                 .map_err(|error| Fail::Internal(format!("resolve location project: {error:?}")))?
                 .ok_or(ObserveError::ProjectNotFound)?;
@@ -241,7 +246,7 @@ mod integration_tests {
         let original = repo.join("old").display().to_string();
         services.db.write(move |tx| {
             let run = devbox_runtime::Run {
-                id: "old-run".into(), project_id: project_id.clone(), def_id: "task".into(),
+                id: "old-run".into(), project_id: Some(project_id.clone()), def_id: "task".into(),
                 kind: devbox_runtime::RunKind::Task, state: devbox_runtime::RunState::Exited,
                 exit: None, started_ms: 1, ended_ms: Some(2), restarts: 0, unit: "owned-fixture.service".into(),
                 ready: false, pid: None, port: None, attempt_id: None,
@@ -254,8 +259,8 @@ mod integration_tests {
         services
             .runs
             .define(devbox_runtime::DefineRun {
-                project_id: project.id,
-                expect: None,
+                owner: None, expect: None,
+                project_id: Some(project.id),
                 save_to: devbox_runtime::SaveTo::ThisPc,
                 def: devbox_runtime::RunDef::Task(devbox_runtime::TaskDef {
                     id: "task".into(),

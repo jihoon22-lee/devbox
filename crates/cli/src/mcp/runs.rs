@@ -83,6 +83,7 @@ impl Server {
                     .unwrap_or_default();
                 match self
                     .rpc::<RuntimeRuns>(&RunsQuery {
+                        owner: None,
                         project_id: args.project_id,
                         agent_id: None,
                         limit: 100,
@@ -117,7 +118,8 @@ impl Server {
                 }
                 match self
                     .rpc::<RuntimeStart>(&StartRun {
-                        project_id: args.project_id,
+                        owner: None,
+                        project_id: Some(args.project_id),
                         id: args.id,
                         worktree: args.worktree,
                     })

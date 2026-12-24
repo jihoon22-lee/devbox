@@ -47,7 +47,8 @@ impl Harness {
         self.f
             .runs
             .schedules(SchedulesQuery {
-                project_id: self.f.project.clone(),
+                owner: None,
+                project_id: Some(self.f.project.clone()),
             })
             .await
             .expect("fixture result")
@@ -77,7 +78,7 @@ fn make_scheduler(
 fn fake_run(graph: &PreparedGraph, state: RunState) -> Run {
     Run {
         id: uuid::Uuid::new_v4().simple().to_string(),
-        project_id: graph.project_id.clone(),
+        project_id: graph.owner.project_id().map(str::to_owned),
         def_id: graph.nodes.last().expect("fixture value").id().into(),
         kind: RunKind::Scheduled,
         state,
@@ -97,8 +98,8 @@ fn fake_run(graph: &PreparedGraph, state: RunState) -> Run {
 async fn define_schedule(f: &Fixture, cron: &str, missed: MissedPolicy) {
     f.runs
         .define(DefineRun {
-            project_id: f.project.clone(),
-            expect: None,
+            owner: None, expect: None,
+            project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Schedule(ScheduleDef {
                 id: "daily".into(),
@@ -281,7 +282,7 @@ async fn scheduler_authorized_graph_keeps_exact_bytes_when_file_changes() {
     };
     let graph =
         h.f.runs
-            .authorize_schedule(&h.f.project, &definition)
+            .authorize_schedule(&RunOwner::of(Some(&h.f.project)), &definition)
             .await
             .expect("fixture result");
     h.f.write("[[task]]\nid='task'\ncommand='echo replaced'\n");
@@ -295,7 +296,7 @@ async fn scheduler_terminal_result_survives_late_running_worker_and_notifies_onc
     h.scheduler.tick(false).await.expect("fixture result");
     h.scheduler.drain().await;
     let claim = crate::schedule_model::ScheduleClaim {
-        project_id: h.f.project.clone(),
+        project_id: Some(h.f.project.clone()),
         schedule_id: "daily".into(),
         task: "task".into(),
         at: BASE + 60000,
@@ -359,7 +360,8 @@ async fn scheduler_readded_definition_gets_new_baseline() {
     h.f.runs
         .undefine(UndefineRun {
             expected: None,
-            project_id: h.f.project.clone(),
+            owner: None,
+            project_id: Some(h.f.project.clone()),
             id: "daily".into(),
         })
         .await
@@ -384,8 +386,8 @@ async fn scheduler_slow_graph_does_not_block_other_schedule_or_shutdown() {
     let h = Harness::new(MissedPolicy::Skip).await;
     h.f.runs
         .define(DefineRun {
-            project_id: h.f.project.clone(),
-            expect: None,
+            owner: None, expect: None,
+            project_id: Some(h.f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Schedule(ScheduleDef {
                 id: "second".into(),
@@ -484,7 +486,7 @@ async fn scheduler_stopped_worker_result_is_terminal_without_failure_alert() {
     scheduler.drain().await;
     assert_eq!(h.outcome().await, Some(ScheduleOutcome::Stopped));
     let claim = crate::schedule_model::ScheduleClaim {
-        project_id: h.f.project.clone(),
+        project_id: Some(h.f.project.clone()),
         schedule_id: "daily".into(),
         task: "task".into(),
         at: BASE + 60000,
@@ -526,7 +528,8 @@ async fn scheduler_cron_edit_preserves_trust_alert_until_approval_or_new_identit
     h.f.runs
         .undefine(UndefineRun {
             expected: None,
-            project_id: h.f.project.clone(),
+            owner: None,
+            project_id: Some(h.f.project.clone()),
             id: "daily".into(),
         })
         .await

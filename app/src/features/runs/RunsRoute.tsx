@@ -20,7 +20,8 @@ import { ContainerSection, containerView, useContainers } from "./ContainerSecti
 import { DefineDialog } from "./DefineDialog";
 import type { RowHandlers } from "./DefinitionRow";
 import { OverviewSections } from "./OverviewSections";
-import { type ActiveRow, projectLabel, rowKey } from "./overview";
+import { type ActiveRow, ownerKey, projectLabel, rowKey } from "./overview";
+import { projectOf } from "./owner";
 import { RunFilters } from "./RunFilters";
 import { RunSuggestions } from "./RunSuggestions";
 import s from "./RunsPage.module.css";
@@ -93,7 +94,7 @@ function useRevealed(scope: Scope, data: Overview | undefined, fetching: boolean
     // These kinds have no rows of the overview, so there is nothing to wait for.
     if (kind === "container" || kind === "unit") return clear();
     if (!data || fetching) return;
-    const row = data.rows.find((row) => row.owner.id === reveal.projectId && row.id === reveal.task);
+    const row = data.rows.find((row) => projectOf(row.owner) === reveal.projectId && row.id === reveal.task);
     if (!row && filtered) return clear();
     useRunReveal.setState({ target: undefined });
     setRevealed(row && rowKey(row));
@@ -155,8 +156,8 @@ export function RunsRoute() {
         // A schedule starts its task, whose row has the runs.
         const task = row.schedule?.task;
         const previous = task
-          ? (latest.current.rows?.find((other) => other.owner.id === row.owner.id && other.id === task)?.run?.run.id ??
-            row.schedule?.last?.runId)
+          ? (latest.current.rows?.find((other) => ownerKey(other.owner) === ownerKey(row.owner) && other.id === task)
+              ?.run?.run.id ?? row.schedule?.last?.runId)
           : row.run?.run.id;
         latest.current.actions.start(row.owner, task ?? row.id, previous);
       },
@@ -305,7 +306,8 @@ export function RunsRoute() {
           home={home}
           onPick={(owner) => {
             setChoosing(false);
-            setAdding({ projectId: owner.id });
+            const projectId = projectOf(owner);
+            if (projectId !== undefined) setAdding({ projectId });
           }}
           onClose={() => setChoosing(false)}
         />

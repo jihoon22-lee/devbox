@@ -6,7 +6,7 @@ use devbox_protocol::Internal;
 pub struct LiveUnitRun {
     pub unit: String,
     pub run_id: String,
-    pub project_id: String,
+    pub project_id: Option<String>,
     pub def_id: String,
 }
 impl RuntimeService {

@@ -16,7 +16,8 @@ fn task(id: &str, command: &str) -> RunDef {
 async fn list(client: &Client, id: &str) -> DefinitionList {
     client
         .call::<RuntimeList>(&ListRuns {
-            project_id: id.into(),
+            owner: None,
+            project_id: Some(id.into()),
             cursor: None,
         })
         .await
@@ -39,7 +40,8 @@ async fn runtime_definitions_round_trip_shadow_delete_and_restart() {
     ] {
         let result = client
             .call::<RuntimeDefine>(&DefineRun {
-                project_id: project.clone(),
+                owner: None,
+                project_id: Some(project.clone()),
                 def: task("build", command),
                 expect: None,
                 save_to,
@@ -65,7 +67,8 @@ async fn runtime_definitions_round_trip_shadow_delete_and_restart() {
     client
         .call::<RuntimeUndefine>(&UndefineRun {
             expected: None,
-            project_id: project.clone(),
+            owner: None,
+            project_id: Some(project.clone()),
             id: "build".into(),
         })
         .await
@@ -77,7 +80,8 @@ async fn runtime_definitions_round_trip_shadow_delete_and_restart() {
     client
         .call::<RuntimeUndefine>(&UndefineRun {
             expected: None,
-            project_id: project.clone(),
+            owner: None,
+            project_id: Some(project.clone()),
             id: "build".into(),
         })
         .await
@@ -109,7 +113,8 @@ async fn run_trust_preview_needs_no_agent_and_lists_approved_snapshot_inputs() {
     assert!(json.contains("echo repository") && json.contains("TOKEN") && json.contains("MODE"));
     client
         .call::<RuntimeDefine>(&DefineRun {
-            project_id: project.clone(),
+            owner: None,
+            project_id: Some(project.clone()),
             def: task("local", "true"),
             expect: None,
             save_to: SaveTo::ThisPc,
@@ -130,7 +135,8 @@ async fn external_edit_emits_runtime_changed_and_stales_trust() {
     let project = daemon.add_project(&client, &repo).await;
     client
         .call::<RuntimeDefine>(&DefineRun {
-            project_id: project.clone(),
+            owner: None,
+            project_id: Some(project.clone()),
             def: task("build", "echo approved"),
             expect: None,
             save_to: SaveTo::Project,
@@ -169,7 +175,8 @@ async fn invalid_definitions_fail_without_files_and_rpc_retries_keep_the_same_id
     let project = daemon.add_project(&client, &repo).await;
     let error = client
         .call::<RuntimeDefine>(&DefineRun {
-            project_id: project.clone(),
+            owner: None,
+            project_id: Some(project.clone()),
             def: task("bad", ""),
             expect: None,
             save_to: SaveTo::Project,

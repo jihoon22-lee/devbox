@@ -64,8 +64,8 @@ async fn separate_same_named_projects_must_not_overwrite_one_windows_copy() {
     for project in [&first.id, &second.id] {
         service
             .define(DefineRun {
-                project_id: project.clone(),
-                expect: None,
+                owner: None, expect: None,
+                project_id: Some(project.clone()),
                 save_to: SaveTo::ThisPc,
                 def: RunDef::Task(TaskDef {
                     id: "win".into(),
@@ -79,7 +79,8 @@ async fn separate_same_named_projects_must_not_overwrite_one_windows_copy() {
     }
     let ga = service
         .authorize_run_graph(&StartRun {
-            project_id: first.id,
+            owner: None,
+            project_id: Some(first.id),
             id: "win".into(),
             worktree: None,
         })
@@ -87,7 +88,8 @@ async fn separate_same_named_projects_must_not_overwrite_one_windows_copy() {
         .expect("prepare A");
     let gb = service
         .authorize_run_graph(&StartRun {
-            project_id: second.id,
+            owner: None,
+            project_id: Some(second.id),
             id: "win".into(),
             worktree: None,
         })

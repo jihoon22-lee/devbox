@@ -79,7 +79,7 @@ impl Fixture {
             rev,
             &devbox_runtime::RuntimeChange {
                 rev: rev.to_string(),
-                project_id: self.project.clone(),
+                project_id: Some(self.project.clone()),
             },
         );
         store
@@ -299,7 +299,7 @@ async fn problems_metadata_keeps_live_history_and_manual_starting_has_no_previou
     assert_eq!(meta.attempt_id, None);
     let run = ProblemRun {
         run_id: meta.run_id,
-        project_id: meta.project_id,
+        project_id: meta.project_id.expect("project run"),
         root: root.clone(),
         source_cwd: Some(root.clone()),
         windows_directory: None,

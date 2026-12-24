@@ -146,7 +146,8 @@ async fn scheduler_approval_retry_recovers_100_projects_without_stalling_a_healt
         h.f.runs.clone(),
         Arc::new(move || clock.load(Ordering::SeqCst)),
         Arc::new(move |graph| {
-            tx.send(graph.project_id.clone()).expect("record launch");
+            tx.send(graph.owner.project_id().expect("project").to_owned())
+                .expect("record launch");
             Box::pin(async move { Ok(fake_run(&graph, RunState::Running)) })
         }),
     );
@@ -289,7 +290,8 @@ async fn scheduler_approval_retry_rechecks_trust_after_an_event_scan_fails() {
     let handle = scheduler.start().await.expect("scheduler");
     break_approvals(&h.f).await;
     h.advance(1);
-    h.f.runs.changed(&h.f.project, h.f.db.rev());
+    h.f.runs
+        .changed(&RunOwner::of(Some(&h.f.project)), h.f.db.rev());
     tokio::time::timeout(Duration::from_secs(3), async {
         while calls.load(Ordering::SeqCst) < 4 {
             tokio::task::yield_now().await;

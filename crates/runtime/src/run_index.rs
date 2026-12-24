@@ -1,5 +1,5 @@
 //! Schema 6 and the run queries that depend on its indexes.
-use crate::{owner_schema::project_owner, run_store};
+use crate::{RunOwner, run_store};
 use rusqlite::{ToSql, Transaction};
 use sha2::{Digest, Sha256};
 
@@ -50,7 +50,7 @@ pub(crate) const SUMMARY: &str = "SELECT count(*),count(CASE WHEN json_extract(C
 
 #[derive(Clone, Copy)]
 pub(crate) struct Filters<'a> {
-    pub project: Option<&'a str>,
+    pub owner: Option<&'a RunOwner>,
     pub agent: Option<&'a str>,
     pub definition: Option<&'a str>,
 }
@@ -58,7 +58,9 @@ pub(crate) struct Filters<'a> {
 impl Filters<'_> {
     /// What a cursor carries so that it cannot continue another list.
     pub(crate) fn key(&self) -> String {
-        let values = serde_json::json!([self.project, self.agent, self.definition]).to_string();
+        let values =
+            serde_json::json!([self.owner.map(RunOwner::key), self.agent, self.definition])
+                .to_string();
         let mut key = format!("{:x}", Sha256::digest(values.as_bytes()));
         key.truncate(16);
         key
@@ -105,12 +107,12 @@ pub(crate) fn page(
 ) -> rusqlite::Result<Option<Page>> {
     const BATCH: u32 = 64;
     let read = BATCH + 1;
-    let owner = filters.project.map(project_owner);
+    let owner = filters.owner.map(RunOwner::key);
     let mut items = Vec::new();
     for _ in 0..(1024 / BATCH) {
         let after = position.as_ref().map(|(at, id)| (*at, id.as_str()));
         let query = list_sql(
-            filters.project.is_some(),
+            filters.owner.is_some(),
             filters.definition.is_some(),
             after.is_some(),
         );

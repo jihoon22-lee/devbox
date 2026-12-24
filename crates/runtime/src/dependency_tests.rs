@@ -12,7 +12,7 @@ fn recorded(project: &str, id: &str, def: &str, state: RunState, started_ms: u64
         schedule: None,
         run: Run {
             id: id.into(),
-            project_id: project.into(),
+            project_id: Some(project.into()),
             def_id: def.into(),
             kind: RunKind::Service,
             state,
@@ -54,7 +54,7 @@ fn task(id: &str) -> RunDef {
 fn graph(f: &Fixture, worktree: Option<&str>, def: &RunDef) -> PreparedGraph {
     PreparedGraph {
         agent_test: false,
-        project_id: f.project.clone(),
+        owner: RunOwner::of(Some(&f.project)),
         schedule: None,
         worktree: worktree.map(Into::into),
         nodes: vec![def.clone()],

@@ -75,6 +75,7 @@ async fn agent_test_rejects_stale_or_reapproved_changed_snapshot_and_command_sub
         assert!(
             f.runs
                 .runs(RunsQuery {
+                    owner: None,
                     project_id: None,
                     agent_id: None,
                     limit: 100,
@@ -99,7 +100,7 @@ async fn runs_query_filters_agent_tests_by_agent_id_and_backfills_legacy_worktre
             schedule: None,
             run: Run {
                 id: id.into(),
-                project_id: f.project.clone(),
+                project_id: Some(f.project.clone()),
                 def_id: "[agent] test".into(),
                 kind,
                 state: RunState::Exited,
@@ -155,6 +156,7 @@ async fn runs_query_filters_agent_tests_by_agent_id_and_backfills_legacy_worktre
     let latest = f
         .runs
         .runs(RunsQuery {
+            owner: None,
             project_id: Some(f.project.clone()),
             agent_id: Some("agent-1".into()),
             limit: 1,
@@ -166,6 +168,7 @@ async fn runs_query_filters_agent_tests_by_agent_id_and_backfills_legacy_worktre
     let filtered = f
         .runs
         .runs(RunsQuery {
+            owner: None,
             project_id: Some(f.project.clone()),
             agent_id: Some("agent-1".into()),
             limit: 100,

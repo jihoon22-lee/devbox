@@ -1,12 +1,12 @@
 //! Resolve source, consent and every input before creating the first execution resource.
-use crate::{service::project_error, *};
+use crate::{owner::required, service::project_error, *};
 use devbox_projects::trust::LaunchSnapshot;
 use devbox_protocol::{Fail, Internal};
 use std::path::{Path, PathBuf};
 
 pub struct PreparedGraph {
     pub(crate) agent_test: bool,
-    pub(crate) project_id: String,
+    pub(crate) owner: RunOwner,
     pub(crate) schedule: Option<crate::schedule_model::ScheduleClaim>,
     pub(crate) worktree: Option<String>,
     pub(crate) nodes: Vec<RunDef>,
@@ -16,6 +16,26 @@ pub struct PreparedGraph {
 impl PreparedGraph {
     pub fn ids(&self) -> Vec<&str> {
         self.nodes.iter().map(RunDef::id).collect()
+    }
+}
+/// What a start asks for once its owner is known. `StartRun` stays on the wire.
+pub(crate) struct StartTarget {
+    pub owner: RunOwner,
+    pub id: String,
+    pub worktree: Option<String>,
+}
+impl StartTarget {
+    fn requested(p: &StartRun) -> Result<Self, RuntimeError> {
+        Ok(Self {
+            owner: required(p.owner.clone(), p.project_id.clone())?,
+            id: p.id.clone(),
+            worktree: p.worktree.clone(),
+        })
+    }
+
+    /// Only a project's definitions can be prepared so far.
+    fn project_id(&self) -> Result<&str, RuntimeError> {
+        self.owner.project_id().ok_or(RuntimeError::OwnerRequired)
     }
 }
 #[derive(Debug)]
@@ -38,11 +58,16 @@ impl From<RuntimeError> for GraphFailure {
 
 impl RuntimeService {
     pub async fn authorize_run_graph(&self, p: &StartRun) -> R<PreparedGraph> {
+        self.authorize_target(&StartTarget::requested(p)?).await
+    }
+
+    pub(crate) async fn authorize_target(&self, p: &StartTarget) -> R<PreparedGraph> {
+        let project_id = p.project_id()?;
         self.authorize_graph(p, None)
             .await
             .map_err(|error| match error {
                 GraphFailure::ApprovalRequired(_) => RuntimeError::ProjectTrustRequired {
-                    id: p.project_id.clone(),
+                    id: project_id.into(),
                 }
                 .into(),
                 GraphFailure::Other(error) => error,
@@ -51,15 +76,15 @@ impl RuntimeService {
 
     pub(crate) async fn authorize_schedule(
         &self,
-        project: &str,
+        owner: &RunOwner,
         expected: &Definition,
     ) -> Result<PreparedGraph, GraphFailure> {
         let RunDef::Schedule(schedule) = &expected.def else {
             unreachable!()
         };
         self.authorize_graph(
-            &StartRun {
-                project_id: project.into(),
+            &StartTarget {
+                owner: owner.clone(),
                 id: schedule.task.clone(),
                 worktree: None,
             },
@@ -70,24 +95,25 @@ impl RuntimeService {
 
     async fn authorize_graph(
         &self,
-        p: &StartRun,
+        p: &StartTarget,
         schedule: Option<&Definition>,
     ) -> Result<PreparedGraph, GraphFailure> {
-        let _guard = self.project_lock(&p.project_id).await;
+        let project_id = p.project_id()?;
+        let _guard = self.owner_lock(&p.owner).await;
         let project = self
             .projects
-            .get(&p.project_id)
+            .get(project_id)
             .await
             .map_err(project_error)?
             .ok_or_else(|| RuntimeError::ProjectNotFound {
-                id: p.project_id.clone(),
+                id: project_id.into(),
             })?;
         let state = self
             .projects
-            .run_config_status(&p.project_id)
+            .run_config_status(project_id)
             .await
             .map_err(project_error)?;
-        let (local, _) = self.local(&p.project_id).await?;
+        let (local, _) = self.local(&p.owner).await?;
         let mut merged = merge(state.config.definitions(), local.clone())?;
         let order = order(&merged, &p.id)?;
         if let Some(expected) = schedule
@@ -102,7 +128,7 @@ impl RuntimeService {
         {
             let check = self
                 .projects
-                .check_run_snapshot(&p.project_id)
+                .check_run_snapshot(project_id)
                 .await
                 .map_err(project_error)?;
             let Some(snapshot) = check.authorized else {
@@ -133,18 +159,20 @@ impl RuntimeService {
         p: &StartRun,
         snapshot: &LaunchSnapshot,
     ) -> R<PreparedGraph> {
-        if snapshot.preparation().project_id() != p.project_id {
+        let p = StartTarget::requested(p)?;
+        let project_id = p.project_id()?;
+        if snapshot.preparation().project_id() != project_id {
             return Err(RuntimeError::ProjectTrustRequired {
-                id: p.project_id.clone(),
+                id: project_id.into(),
             }
             .into());
         }
-        let _guard = self.project_lock(&p.project_id).await;
-        let (local, _) = self.local(&p.project_id).await?;
+        let _guard = self.owner_lock(&p.owner).await;
+        let (local, _) = self.local(&p.owner).await?;
         let merged = merge(snapshot.run_config().definitions(), local)?;
         prepare(
             self,
-            p,
+            &p,
             snapshot.preparation().canonical_path(),
             merged,
             std::slice::from_ref(&p.id),
@@ -160,9 +188,11 @@ impl RuntimeService {
         let Some(id) = roots.last() else {
             return Ok(None);
         };
-        let project_id = snapshot.preparation().project_id().to_owned();
-        let _guard = self.project_lock(&project_id).await;
-        let (local, _) = self.local(&project_id).await?;
+        let owner = RunOwner::Project {
+            id: snapshot.preparation().project_id().to_owned(),
+        };
+        let _guard = self.owner_lock(&owner).await;
+        let (local, _) = self.local(&owner).await?;
         let merged = merge(snapshot.run_config().definitions(), local)?;
         for id in roots {
             if !merged
@@ -173,8 +203,8 @@ impl RuntimeService {
                 return Err(invalid(id, "launch service definition not found").into());
             }
         }
-        let p = StartRun {
-            project_id,
+        let p = StartTarget {
+            owner,
             id: id.clone(),
             worktree: None,
         };
@@ -220,11 +250,12 @@ async fn canonical_directory(id: &str, path: &Path) -> R<PathBuf> {
 }
 pub(crate) async fn prepare(
     service: &RuntimeService,
-    p: &StartRun,
+    p: &StartTarget,
     project: &str,
     merged: MergedDefinitions,
     roots: &[String],
 ) -> R<PreparedGraph> {
+    let project_id = p.project_id()?;
     if let Some(execution) = &service.execution {
         if !execution.paths.instance_config_dir.join("env").is_file() {
             return Err(
@@ -347,7 +378,7 @@ pub(crate) async fn prepare(
                 .worktree
                 .as_ref()
                 .ok_or_else(|| invalid(&id, "agent worktree resolution is unavailable"))?;
-            let resolved = resolver(p.project_id.clone(), worktree.clone()).await?;
+            let resolved = resolver(project_id.to_owned(), worktree.clone()).await?;
             agent_port = Some(resolved.port);
             canonical_directory(&id, Path::new(&resolved.path)).await?
         } else {
@@ -379,7 +410,7 @@ pub(crate) async fn prepare(
                 .unwrap_or("main");
             let identity = crate::windows_copy::CopyIdentity::new(
                 service.execution()?,
-                &p.project_id,
+                project_id,
                 effective,
                 &base,
             )
@@ -465,7 +496,7 @@ pub(crate) async fn prepare(
     Ok(PreparedGraph {
         agent_test: false,
         schedule: None,
-        project_id: p.project_id.clone(),
+        owner: p.owner.clone(),
         worktree: p.worktree.clone(),
         nodes,
         windows,

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunLogMetadata {
     pub run_id: String,
-    pub project_id: String,
+    pub project_id: Option<String>,
     pub attempt_id: Option<String>,
     pub started_ms: u64,
     pub path: PathBuf,
@@ -20,7 +20,9 @@ pub struct RunLogPage {
 impl RuntimeService {
     /// Bounded observation history; no SQL or runtime storage layout escapes to observe.
     pub async fn problem_runs(&self, project_id: &str) -> R<RunLogPage> {
-        let owner = crate::owner_schema::project_owner(project_id);
+        let owner = RunOwner::Project {
+            id: project_id.to_owned(),
+        };
         let mut runs = self
             .db
             .read(move |tx| crate::run_store::problem_history(tx, &owner))
@@ -30,7 +32,10 @@ impl RuntimeService {
         runs.truncate(128);
         // Live invocations never disappear behind the completed-history page.
         let live = self.live_unit_runs().await?;
-        for row in live.into_iter().filter(|r| r.project_id == project_id) {
+        for row in live
+            .into_iter()
+            .filter(|r| r.project_id.as_deref() == Some(project_id))
+        {
             if !runs.iter().any(|r| r.run.id == row.run_id) {
                 runs.push(self.stored(&row.run_id).await?);
             }
@@ -76,7 +81,7 @@ impl RuntimeService {
 
 /// Original resolved working directory, retained across definition edits.
 pub struct RunLocationContext {
-    pub project_id: String,
+    pub project_id: Option<String>,
     pub cwd: Option<String>,
     pub windows: Option<WindowsRun>,
 }

@@ -35,7 +35,7 @@ const KILL_DIR: &str = "DEVBOX_UPGRADE_DIR";
 
 type Rows = Vec<Vec<Sql>>;
 
-fn migrations(runtime: &[Migration]) -> Vec<Migration> {
+pub(crate) fn migrations(runtime: &[Migration]) -> Vec<Migration> {
     [devbox_projects::MIGRATIONS, runtime].concat()
 }
 
@@ -50,7 +50,7 @@ fn with_seven(sql: String) -> Vec<Migration> {
     all
 }
 
-fn open(dir: &Path, migrations: &[Migration]) -> Result<Db, devbox_core::CoreError> {
+pub(crate) fn open(dir: &Path, migrations: &[Migration]) -> Result<Db, devbox_core::CoreError> {
     Db::open(&dir.join("db"), &dir.join("backups"), "1.1.0", migrations)
 }
 
@@ -80,14 +80,14 @@ fn insert(tx: &Transaction<'_>, table: &str, row: &Map<String, Value>) -> rusqli
 }
 
 /// The records of 1.0.5 in a schema 5 database of their own, and the folders they name.
-struct Records {
-    dir: tempfile::TempDir,
+pub(crate) struct Records {
+    pub(crate) dir: tempfile::TempDir,
     root: String,
-    records: Value,
+    pub(crate) records: Value,
 }
 
 impl Records {
-    async fn load() -> Self {
+    pub(crate) async fn load() -> Self {
         let dir = tempfile::tempdir().expect("owned fixture");
         let root = std::fs::canonicalize(dir.path())
             .expect("owned root")
@@ -421,8 +421,9 @@ async fn removing_a_project_leaves_personal_rows() {
     let def: RunDef = serde_json::from_value(json!({"kind":"task","id":"build","command":"true"}))
         .expect("definition");
     f.db.write(move |tx| {
-        for (owner, project) in [("personal".to_owned(), None), (format!("project:{id}"), Some(id))] {
+        for owner in [RunOwner::Personal, RunOwner::Project { id: id.clone() }] {
             store::define(tx, &owner, &def)?;
+            let (owner, project) = (owner.key(), owner.project_id());
             tx.execute(
                 "INSERT INTO runtime_schedule_state(owner,project_id,id,definition,cursor_ms,approval_stamp) VALUES(?1,?2,'nightly','{}',0,'')",
                 (&owner, &project),
@@ -452,7 +453,7 @@ async fn removing_a_project_leaves_personal_rows() {
     };
     // Its own definitions still hold a project, as before.
     assert!(matches!(remove().await, Err(Fail::Domain(_))));
-    let owner = format!("project:{}", f.project);
+    let owner = RunOwner::of(Some(&f.project));
     f.db.write(move |tx| store::undefine(tx, &owner, "build"))
         .await
         .expect("undefine");

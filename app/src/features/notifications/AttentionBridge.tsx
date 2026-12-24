@@ -9,6 +9,7 @@ import { targetKey } from "../../workbench/target";
 import { useActivityHealth } from "../activity/useActivityStatus";
 import { useAgentData } from "../agents/AgentData";
 import { STATE_LABEL, taskFolder, toolLabel } from "../agents/model";
+import { ownerOf, projectOf } from "../runs/owner";
 import { missedChats } from "./missedChats";
 import { nativeAttention, nativeBadge, type RunNavigation } from "./native";
 import { NOTICE_LIMIT, type Notice, type NoticeInput, PENDING_SCHEDULE_LIMIT, useNotifications } from "./store";
@@ -33,14 +34,19 @@ function deliverRunEvents(seen: Map<string, number>, events: Notification[], atS
     // A manual restart or a later approval episode can reuse the run or task ID.
     const key = `run:${event.id}`;
     if (!rememberRun(seen, key, store.clearGeneration)) continue;
-    const target: RunNavigation = {
-      to: "/runs",
-      search: {
-        projectId: event.projectId,
-        ...(event.runId ? { runId: event.runId } : {}),
-        ...(event.task ? { task: event.task } : {}),
-      },
-    };
+    // A personal run has no address yet, so its notice carries no link.
+    const projectId = projectOf(ownerOf(event));
+    const target: RunNavigation | undefined =
+      projectId === undefined
+        ? undefined
+        : {
+            to: "/runs",
+            search: {
+              projectId,
+              ...(event.runId ? { runId: event.runId } : {}),
+              ...(event.task ? { task: event.task } : {}),
+            },
+          };
     const title = runReason[event.reason];
     const body = event.task ?? event.runId ?? "실행 설정을 확인하세요.";
     const scheduleApproval = event.reason === "schedule_trust_required";

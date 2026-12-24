@@ -211,13 +211,13 @@ fn selected_project_keeps_unit_owned_processes_even_inside_another_project() {
                 UnitRun {
                     unit: "devbox-run-selected.service".into(),
                     run_id: "selected-run".into(),
-                    project_id: "selected".into(),
+                    project_id: Some("selected".into()),
                     def_id: "web".into(),
                 },
                 UnitRun {
                     unit: "devbox-run-other.service".into(),
                     run_id: "other-run".into(),
-                    project_id: "other".into(),
+                    project_id: Some("other".into()),
                     def_id: "api".into(),
                 },
             ],

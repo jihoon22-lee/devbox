@@ -1,3 +1,4 @@
+use crate::RunOwner;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -13,7 +14,12 @@ pub struct PendingScheduleNotices {
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SchedulesQuery {
-    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub owner: Option<RunOwner>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project_id: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize, TS)]
 pub struct SchedulesResult {
@@ -59,7 +65,7 @@ impl ScheduleOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ScheduleClaim {
-    pub project_id: String,
+    pub project_id: Option<String>,
     pub schedule_id: String,
     pub task: String,
     pub at: i64,
