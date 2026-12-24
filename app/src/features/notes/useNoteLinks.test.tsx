@@ -4,8 +4,8 @@ import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, useToasts } from "../../ui";
 import { watchInput } from "../../workbench/input";
-import { emptyLayout, findPane } from "../../workbench/layout";
-import { openTarget } from "../../workbench/open";
+import { emptyLayout, findPane, LIMITS } from "../../workbench/layout";
+import { closeTargets, openTarget } from "../../workbench/open";
 import { PaneContext } from "../../workbench/pane";
 import { useWorkbench } from "../../workbench/store";
 import { targetKey } from "../../workbench/target";
@@ -17,13 +17,18 @@ import { holdNote, NotesWire } from "./test-wire";
 let wire: NotesWire;
 let answers: ((value: unknown) => void)[];
 const opened: unknown[][] = [];
-const onOpen = (...args: unknown[]) => void opened.push(args);
+let opens: (path: string) => void;
+const onOpen = (path: string, ...rest: unknown[]) => {
+  opened.push([path, ...rest]);
+  opens(path);
+};
 const HTML =
-  '<a data-wiki="b">가</a> <a data-wiki="c">나</a> <a data-wiki="#여기">이 노트</a>' +
+  '<a data-wiki="b">가</a> <a data-wiki="c">나</a> <a data-wiki="#여기">이 노트</a> <a data-wiki="a#여기">자기</a> <a data-wiki="b#h">제목</a>' +
   '<sup class="footnote-reference"><a href="#1">1</a></sup>';
 
 beforeEach(() => {
   opened.length = 0;
+  opens = () => {};
   answers = [];
   wire = new NotesWire();
   wire.handlers["notes.render"] = () => ({ html: HTML, mermaid: [] });
@@ -145,5 +150,54 @@ test("a footnote number asks nothing and says nothing", async () => {
   press("1");
   expect(answers).toHaveLength(0);
   expect(useToasts.getState().items).toEqual([]);
+  expect(usePlaces.getState().places).toEqual({});
+});
+
+/** The user types in another note while the daemon is still answering. */
+function typeElsewhere() {
+  act(() => void openTarget(noteTarget("other.md")));
+  const field = document.body.appendChild(document.createElement("textarea"));
+  fireEvent.input(field);
+  field.remove();
+}
+
+test("a refused opening leaves no waiting place", async () => {
+  await show();
+  act(() => {
+    openTarget(noteTarget("a.md"));
+    for (let n = 1; n < LIMITS.tabs; n += 1) openTarget({ kind: "empty", id: `e${n}` });
+    // Back on the note: an empty pane on screen would take the next one.
+    openTarget(noteTarget("a.md"), { fill: false });
+  });
+  opens = (path) => void openTarget(noteTarget(path), { place: "preview" });
+  press("제목");
+  await asked(1);
+  await answer(0, one("b.md"));
+  expect(findPane(useWorkbench.getState().layout, key("b.md"))).toBeUndefined();
+  expect(usePlaces.getState().places).toEqual({});
+});
+
+test("a note opened behind and closed unseen drops its place", async () => {
+  await show();
+  opens = (path) => void openTarget(noteTarget(path), { show: "behind" });
+  const stop = watchInput(window);
+  press("제목");
+  await asked(1);
+  typeElsewhere();
+  stop();
+  await answer(0, one("b.md"));
+  expect(usePlaces.getState().places).toEqual({ "b.md": { heading: "h" } });
+  await act(async () => void (await closeTargets([key("b.md")])));
+  expect(usePlaces.getState().places).toEqual({});
+});
+
+test("a heading of this note is skipped after the user moved on", async () => {
+  await show();
+  const stop = watchInput(window);
+  press("자기");
+  await asked(1);
+  typeElsewhere();
+  stop();
+  await answer(0, one("a.md"));
   expect(usePlaces.getState().places).toEqual({});
 });

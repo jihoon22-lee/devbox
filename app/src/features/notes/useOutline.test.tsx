@@ -38,7 +38,7 @@ afterEach(() => {
 test("100 keys compute nothing, and 300ms of rest computes once", () => {
   vi.useFakeTimers();
   holdNote("a.md", "# 첫째\n");
-  const read = vi.spyOn(outline, "headings");
+  const read = vi.spyOn(outline, "headingsWithin");
   const view = renderHook(() => useOutline("a.md", true));
   expect(view.result.current?.map((h) => h.text)).toEqual(["첫째"]);
   read.mockClear();

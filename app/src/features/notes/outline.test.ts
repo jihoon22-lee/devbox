@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
 import { expect, test } from "vitest";
-import { findHeading, headings } from "./outline";
+import { bodyOf, findHeading, headings, headingsWithin } from "./outline";
 
 const awkward = (name: string) =>
   readFileSync(resolve(__dirname, "../../../../crates/notes/tests/fixtures/awkward", name), "utf8");
@@ -55,4 +55,13 @@ test("equal headings have their own places and GitHub names", () => {
   expect(findHeading(found, "hello, world!")).toBe(found[4]);
   expect(findHeading(found, "hello-world")).toBe(found[4]);
   expect(findHeading(found, "없음")).toBe(undefined);
+});
+
+test.each(["```", "<!--"])("a block left open in the front matter swallows no heading: %s", (open) => {
+  const text = `---\n${open}\n---\n\n# 본문\n\n## **둘**\n`;
+  const state = EditorState.create({ doc: text });
+  expect(headingsWithin(bodyOf(state), 1000)).toEqual([
+    { level: 1, text: "본문", at: text.indexOf("# 본문") },
+    { level: 2, text: "둘", at: text.indexOf("## **둘**") },
+  ]);
 });

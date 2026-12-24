@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { useRpcQuery } from "../../rpc/query";
 import { folderSource, useStartSource } from "../../shell/startSource";
 import { EmptyState, useToasts } from "../../ui";
+import { watchInput } from "../../workbench/input";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { usePopoutTitle } from "../terminal/usePopoutTitle";
@@ -23,6 +24,9 @@ export function PopoutNote() {
   const vault = useRpcQuery("system.info", {}, { enabled: !!path, staleTime: Number.POSITIVE_INFINITY });
   useStartSource("page", folderSource(vault.data?.notesVault, path));
   const closing = useDocuments((state) => state.windowClosing);
+  // The shell watches input only in the main window: without it a late link answer cannot tell
+  // that the user went on to type here.
+  useEffect(() => watchInput(window), []);
   useEffect(() => (path ? listenNoteHandoff(path) : undefined), [path]);
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;

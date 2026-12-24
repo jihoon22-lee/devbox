@@ -4,7 +4,7 @@ import { messageText } from "../../rpc/messages";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Dialog, useToasts } from "../../ui";
 import { startedHere } from "../../workbench/input";
-import { findPane } from "../../workbench/layout";
+import { findPane, openPane } from "../../workbench/layout";
 import { usePane } from "../../workbench/pane";
 import { useWorkbench } from "../../workbench/store";
 import { targetKey } from "../../workbench/target";
@@ -57,12 +57,23 @@ export function useNoteLinks(
   const [candidates, setCandidates] = useState<Candidates>();
   useEffect(() => setCandidates((now) => (now?.from === path ? now : undefined)), [path]);
 
+  // Whether the note has a screen, now or when its pane can be made, that would go to a place.
+  const taken = (to: string, show?: "behind") => {
+    // A popout shows one note and takes no other behind it.
+    if (id === undefined) return !show;
+    const { layout } = useWorkbench.getState();
+    const target = noteTarget(to);
+    if (findPane(layout, targetKey(target))) return true;
+    // At the tab limit the opening can wait for the preview tab to close; otherwise it was refused.
+    return typeof openPane(layout, target, { place: "preview", show: !show }) !== "string";
+  };
   const open = (to: string, heading: string | undefined, show?: "behind") => {
-    if (heading) requestPlace(to, { heading });
+    if (to !== path) {
+      if (show) onOpen(to, show);
+      else onOpen(to);
+    }
+    if (heading && (to === path || taken(to, show))) requestPlace(to, { heading });
     else forgetPlace(to);
-    if (to === path) return;
-    if (show) onOpen(to, show);
-    else onOpen(to);
   };
 
   const follow = (link: NoteLink) => {
@@ -80,7 +91,11 @@ export function useNoteLinks(
       (result) => {
         if (!current()) return;
         if (result.kind === "none") warn("링크가 가리키는 노트를 찾지 못했습니다.");
-        else if (result.kind === "note") open(result.path, result.heading, stayed() ? undefined : "behind");
+        else if (result.kind === "note") {
+          const here = stayed();
+          // A heading of this note must not scroll away from what the user went on to.
+          if (here || result.path !== path) open(result.path, result.heading, here ? undefined : "behind");
+        }
         // A dialog must not come up over what the user went on to.
         else if (stayed()) setCandidates({ from: path, paths: result.paths, heading: result.heading });
       },

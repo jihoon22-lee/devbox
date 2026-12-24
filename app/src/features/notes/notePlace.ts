@@ -1,5 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { create } from "zustand";
+import { findPane } from "../../workbench/layout";
+import { useWorkbench } from "../../workbench/store";
+import { targetKey } from "../../workbench/target";
+import { noteTarget } from "./notePaths";
 
 /** "This place of this note": a heading by name, or a position in the note's text. */
 export type Place = { heading: string } | { at: number };
@@ -24,6 +28,15 @@ export function requestPlace(path: string, place: Place): void {
 export function forgetPlace(path: string): void {
   if (usePlaces.getState().places[path]) put(path, undefined);
 }
+
+// A pane closed or replaced before its note showed takes the waiting place with it.
+useWorkbench.subscribe(({ layout }, before) => {
+  if (layout === before.layout) return;
+  for (const path of Object.keys(usePlaces.getState().places)) {
+    const key = targetKey(noteTarget(path));
+    if (findPane(before.layout, key) && !findPane(layout, key)) forgetPlace(path);
+  }
+});
 
 export function usePlace(path: string, ready: boolean, go: (place: Place) => void): void {
   const place = usePlaces((state) => state.places[path]);

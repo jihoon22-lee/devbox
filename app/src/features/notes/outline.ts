@@ -1,5 +1,6 @@
-import type { syntaxTree } from "@codemirror/language";
-import type { EditorState } from "@codemirror/state";
+import { markdownLanguage } from "@codemirror/lang-markdown";
+import { ensureSyntaxTree, language, type syntaxTree } from "@codemirror/language";
+import { EditorState } from "@codemirror/state";
 import { frontEnd } from "./markdown/front";
 
 /** `@lezer/common` is not a package of the app: the tree is named through the one that gives it. */
@@ -19,7 +20,8 @@ const MARKS = new Set(["HeaderMark", "EmphasisMark", "CodeMark", "StrikethroughM
 const WIKI = /\[\[([^[\]\n]+)\]\]/g;
 
 /** The heading as it reads: its source without the formatting marks. */
-function plain(state: EditorState, heading: Node): string {
+function plain(state: EditorState, heading: Node, offset: number): string {
+  const read = (from: number, to: number) => state.sliceDoc(offset + from, offset + to);
   const hidden: [number, number][] = [];
   const code: [number, number][] = [];
   const walk = (node: Node) => {
@@ -37,7 +39,7 @@ function plain(state: EditorState, heading: Node): string {
     for (let child = node.firstChild; child; child = child.nextSibling) walk(child);
   };
   walk(heading);
-  const source = state.sliceDoc(heading.from, heading.to);
+  const source = read(heading.from, heading.to);
   // The daemon's wiki links show the name after `|`, or the note.
   for (const match of source.matchAll(WIKI)) {
     const from = heading.from + match.index;
@@ -54,23 +56,54 @@ function plain(state: EditorState, heading: Node): string {
   let text = "";
   let at = heading.from;
   for (const [from, to] of hidden) {
-    if (from > at) text += state.sliceDoc(at, from);
+    if (from > at) text += read(at, from);
     at = Math.max(at, to);
   }
-  text += state.sliceDoc(at, heading.to);
+  text += read(at, heading.to);
   return text.replace(/\s+/g, " ").trim();
 }
 
-/** The top-level headings in order; none inside the front matter. */
-export function headings(state: EditorState, tree: Tree): Heading[] {
+/**
+ * The top-level headings in order; none inside the front matter. `offset` is where in the note the
+ * parsed text of `tree` starts.
+ */
+export function headings(state: EditorState, tree: Tree, offset = 0): Heading[] {
   const body = frontEnd(state.doc);
   const found: Heading[] = [];
   for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
     const level = HEADING.exec(node.name)?.[1];
-    if (level && node.from >= body)
-      found.push({ level: Number(level) as Heading["level"], text: plain(state, node), at: node.from });
+    const at = offset + node.from;
+    if (level && at >= body)
+      found.push({ level: Number(level) as Heading["level"], text: plain(state, node, offset), at });
   }
   return found;
+}
+
+/** A note and what is parsed of it for the outline, from the place `from`. */
+export interface Body {
+  note: EditorState;
+  parsed: EditorState;
+  from: number;
+}
+
+/**
+ * The body is parsed alone, as the daemon renders it: a fence or comment left open in the front
+ * matter must not take the headings below with it. Without front matter an editor's own state
+ * serves, which has parsed a part already.
+ */
+export function bodyOf(note: EditorState): Body {
+  const from = frontEnd(note.doc);
+  const parsed =
+    !from && note.facet(language)
+      ? note
+      : EditorState.create({ doc: note.doc.slice(from), extensions: markdownLanguage });
+  return { note, parsed, from };
+}
+
+/** The headings of the note, or nothing when `limit` milliseconds do not reach the end; call again then. */
+export function headingsWithin({ note, parsed, from }: Body, limit: number): Heading[] | undefined {
+  const tree = ensureSyntaxTree(parsed, parsed.doc.length, limit);
+  return tree ? headings(note, tree, from) : undefined;
 }
 
 const same = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();

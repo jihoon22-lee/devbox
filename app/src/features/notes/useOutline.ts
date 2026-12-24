@@ -1,12 +1,11 @@
-import { markdownLanguage } from "@codemirror/lang-markdown";
-import { ensureSyntaxTree, language, syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { useEffect, useState } from "react";
 import { activeEditors } from "../documents/editorStates";
 import type { Doc } from "../documents/machine";
 import { useDocuments } from "../documents/store";
 import { noteKey } from "./notePaths";
-import { type Heading, headings } from "./outline";
+import { bodyOf, type Heading, headings, headingsWithin } from "./outline";
 
 const QUIET_MS = 300;
 /** How long one piece of parsing may hold the window. */
@@ -21,23 +20,20 @@ function textOf(path: string): string | undefined {
   return textArrived(doc) ? doc?.text : undefined;
 }
 
-/** The state to parse `text` in: the editor's, which has parsed a part already, or one of its own. */
-function parsing(path: string, text: string): EditorState {
+/** The state to read `text` from: the editor's, which has parsed a part already, or one of its own. */
+function stateOf(path: string, text: string): EditorState {
   const id = useDocuments.getState().find(noteKey(path))?.id;
   const shown = id ? activeEditors.get(id)?.state : undefined;
-  // The editor loads its language a moment after the text.
-  return shown?.facet(language) && shown.doc.toString() === text
-    ? shown
-    : EditorState.create({ doc: text, extensions: markdownLanguage });
+  return shown?.doc.toString() === text ? shown : EditorState.create({ doc: text });
 }
 
 /** Where the entry `index` of `list` is now: the list can be older than the text. */
 export function headingNow(state: EditorState, list: readonly Heading[], index: number): Heading | undefined {
   const wanted = list[index];
   if (!wanted) return undefined;
-  const parsed = state.facet(language) ? state : EditorState.create({ doc: state.doc, extensions: markdownLanguage });
+  const { parsed, from } = bodyOf(state);
   const tree = ensureSyntaxTree(parsed, parsed.doc.length, 1000) ?? syntaxTree(parsed);
-  const now = headings(parsed, tree);
+  const now = headings(state, tree, from);
   const same = (heading: Heading) => heading.text === wanted.text;
   return (
     now.find((heading) => heading.at === wanted.at && same(heading)) ??
@@ -57,10 +53,10 @@ export function useOutline(path: string, enabled: boolean): Heading[] | undefine
     let read = textOf(path);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const update = (text: string) => {
-      const state = parsing(path, text);
+      const body = bodyOf(stateOf(path, text));
       const step = () => {
-        const tree = ensureSyntaxTree(state, state.doc.length, SLICE_MS);
-        if (tree) setResult({ path, list: headings(state, tree) });
+        const list = headingsWithin(body, SLICE_MS);
+        if (list) setResult({ path, list });
         else timer = setTimeout(step, 0);
       };
       step();
