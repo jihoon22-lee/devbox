@@ -157,7 +157,7 @@ export function TableBlock({
       {asText && <div className={s.text}>{asText}</div>}
       {remaining > 0 && (
         <div className={s.head}>
-          <span>
+          <span data-selectable>
             처음 {count(rows.length + shown)}줄만 보입니다 · 나머지 {count(remaining)}줄
           </span>
           {open ? (

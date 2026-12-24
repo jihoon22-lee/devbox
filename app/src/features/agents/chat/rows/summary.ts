@@ -40,6 +40,12 @@ export function commandLine(command: string): string {
   return inner || command;
 }
 
+/** Tools without a server whose names say little. */
+const NAMES: Record<string, string> = { webSearch: "웹 검색", imageGeneration: "이미지 만들기" };
+
+export const toolName = ({ name, server }: Extract<ChatItemBody, { kind: "tool" }>): string =>
+  server ? `${server} · ${name}` : (NAMES[name] ?? name);
+
 const SUBJECTS = ["file_path", "pattern", "query", "path", "url", "command", "description", "prompt"];
 
 /** The thing a tool works on, and its name in the input. Only \" \\ and \/ are undone. */

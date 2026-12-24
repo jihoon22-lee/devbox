@@ -42,7 +42,7 @@ function Ways({ file: { path, change } }: { file: ChatFile }) {
       {within === undefined || change.type === "delete" ? (
         <span>{now}</span>
       ) : (
-        <button type="button" className={s.way} onClick={() => files.open(within)}>
+        <button type="button" className={s.way} data-selectable onClick={() => files.open(within)}>
           {now}
         </button>
       )}

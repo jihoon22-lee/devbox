@@ -15,6 +15,7 @@ import { openedOf } from "./opened";
 import { readPlace, savePlace } from "./places";
 import { positionOf } from "./rowPlace";
 import { useEdges, useFeedStatus, useOpenRows, usePositions } from "./useFeed";
+import { endsDrag, selectsRow, useCopiedRows, useSelectedRows } from "./useSelectedRows";
 
 export { type ListHandle, useList } from "./listHandle";
 
@@ -42,6 +43,9 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
   const visible = usePageVisible();
   const profiles = useRpcQuery("agents.profiles", {}).data?.items;
   const [, redraw] = useReducer((count: number) => count + 1, 0);
+  const box = useRef<HTMLDivElement>(null);
+  const selected = useSelectedRows(box);
+  useCopiedRows(box, feed, openedOf(task.id));
   const [scroll] = useState(
     () =>
       new ListScroll(
@@ -50,10 +54,10 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
         openedOf(task.id).get("left") as Left | undefined,
         redraw,
         () => client.state === "ready",
+        selected,
       ),
   );
   scroll.feed = feed;
-  const box = useRef<HTMLDivElement>(null);
   const [sizes] = useState(() => ({ kept: openedOf(task.id).get("sizes") as Sizes | undefined }));
 
   const virtual = useVirtualizer<HTMLDivElement, HTMLDivElement>({
@@ -142,8 +146,14 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
         }}
         onWheel={scroll.wheel}
         onPointerDown={scroll.takeOver}
-        onKeyDown={scroll.key}
-        onClickCapture={scroll.pressed}
+        onKeyDown={(event) => {
+          const first = () => virtual.getVirtualItems().find(({ size, end }) => size && end > box.current!.scrollTop);
+          if (!selectsRow(event, box.current!, () => first()?.key as number | undefined)) scroll.key(event);
+        }}
+        onClickCapture={(event) => {
+          if (endsDrag(event)) event.stopPropagation();
+          else scroll.pressed(event);
+        }}
         onInput={scroll.typed}
         onPointerOver={(event) => scroll.use("pointed", positionOf(event.target))}
         onPointerLeave={() => scroll.use("pointed", undefined)}

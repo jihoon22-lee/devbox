@@ -38,7 +38,7 @@ const SETTLE_MS = 500;
 const READ_AGAIN_MS = 500;
 const READ_AGAIN_MOST_MS = 5000;
 
-const TITLE: Record<PermissionAction, string> = {
+export const TITLE: Record<PermissionAction, string> = {
   command: "명령을 실행하려고 합니다",
   files: "파일을 바꾸려고 합니다",
   access: "권한을 더 요청합니다",
@@ -53,7 +53,7 @@ const DONE: Record<ChatChoice, string> = {
 };
 const refuses = (choice: ChatChoice) => choice === "refuse" || choice === "refuseAndStop";
 
-function stateLine(state: RequestState) {
+export function stateLine(state: RequestState) {
   switch (state.type) {
     case "open":
       return "답을 기다립니다";

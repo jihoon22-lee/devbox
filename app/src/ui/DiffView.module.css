@@ -40,6 +40,11 @@
   border: 0;
   background: transparent;
   font: inherit;
+  user-select: none;
+}
+/* While a conversation copies a selection: a flex box would give a line for each part of a line. */
+[data-copying] .line {
+  display: block;
 }
 button.number {
   cursor: pointer;

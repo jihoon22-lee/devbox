@@ -79,7 +79,9 @@
   border-radius: var(--radius-sm);
   background: var(--bg-2);
 }
+/* Not text of the answer. That a table is cut can be selected: a copy of it must say so. */
 .head {
+  user-select: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

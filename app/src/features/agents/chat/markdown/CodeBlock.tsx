@@ -86,23 +86,36 @@ const Group = memo(function Group({ segments }: { segments: Segment[] }) {
   );
 });
 
-export function Copy({ text, label = "복사" }: { text: string; label?: string }) {
+export function Copy({
+  text,
+  label = "복사",
+  className,
+  onFail,
+}: {
+  /** A function: made only when it is asked for. */
+  text: string | (() => string);
+  label?: string;
+  className?: string;
+  /** Says that it failed, in place of the button. */
+  onFail?(): void;
+}) {
   const [said, setSaid] = useState<string>();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = async () => {
-    let now = "복사했습니다";
+    let now: string | undefined = "복사했습니다";
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(typeof text === "string" ? text : text());
     } catch {
-      now = "복사하지 못했습니다";
+      onFail?.();
+      now = onFail ? undefined : "복사하지 못했습니다";
     }
     setSaid(now);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setSaid(undefined), SAID);
   };
   return (
-    <Button size="sm" onClick={() => void copy()}>
+    <Button size="sm" className={className} onClick={() => void copy()}>
       {said ?? label}
     </Button>
   );

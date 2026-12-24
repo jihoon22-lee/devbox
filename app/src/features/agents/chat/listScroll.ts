@@ -9,6 +9,7 @@ import type { ListHandle } from "./listHandle";
 import type { Place } from "./places";
 import { ReadingLine } from "./readingLine";
 import { insideOf, positionOf, rowAt } from "./rowPlace";
+import type { SelectedRows } from "./useSelectedRows";
 
 type Virtual = Virtualizer<HTMLDivElement, HTMLDivElement>;
 
@@ -108,6 +109,7 @@ export class ListScroll implements ListHandle {
     /** Draws the list. In an effect it is drawn before the browser paints. */
     private readonly redraw: () => void,
     private readonly connected: () => boolean,
+    private readonly selected: SelectedRows,
   ) {
     this.following = !place;
     if (place) this.left = left?.last === place.last ? left : { last: place.last };
@@ -152,6 +154,7 @@ export class ListScroll implements ListHandle {
       return grows(item) || (waits(item) && this.secrets.includes(position));
     });
     if (this.focusRow !== undefined) kept.push(this.focusRow);
+    kept.push(...this.selected.ends.current);
     const indexes = kept.map((position) => positions.indexOf(position)).filter((index) => index >= 0);
     return [...new Set([...defaultRangeExtractor(range), ...indexes])].sort((a, b) => a - b);
   };
@@ -221,7 +224,7 @@ export class ListScroll implements ListHandle {
     let changed = feed.edges().newer && this.follow(false);
     if (this.aim) this.takeAim();
     const card = this.following ? this.card() : undefined;
-    const used = this.following && this.inUse();
+    const used = this.following && (this.inUse() || this.selected.dragging.current);
     if (this.following && !this.aim && !used) this.move(endTop(scrollOf(box), card));
     // Otherwise the reader scrolled, and the event is still to come: it goes by what was before.
     if (this.following || Math.abs((virtual.scrollOffset ?? 0) - box.scrollTop) < 1) {
@@ -512,7 +515,9 @@ export class ListScroll implements ListHandle {
     const positions = feed.positions();
     const item = this.aim || this.reading ? undefined : this.virtual?.getVirtualItemForOffset(seen.top);
     if (!item || !positions.length) return false;
-    feed.place(this.following && atEnd(seen) ? "end" : (item.key as number));
+    // At the end fewer rows are held: not all of a long selection.
+    const selects = this.selected.ends.current.length > 0;
+    feed.place(this.following && atEnd(seen) && !selects ? "end" : (item.key as number));
     if (feed.status().error) return false;
     const { older, newer } = feed.edges();
     const last = this.virtual!.getVirtualItemForOffset(seen.top + seen.view)!;

@@ -14,7 +14,7 @@ import { firstLine, startsOpen } from "./rows/summary";
 import { ToolRow } from "./rows/ToolRow";
 import { usePressPath } from "./taskFiles";
 
-const COMPACTION: Record<ItemStatus, string> = {
+export const COMPACTION: Record<ItemStatus, string> = {
   running: "문맥을 압축하는 중…",
   done: "문맥을 압축했습니다",
   failed: "문맥을 압축하지 못했습니다",
@@ -75,7 +75,7 @@ export function ItemView({
     case "user":
       return (
         <>
-          <strong>나</strong>
+          <strong className={s.who}>나</strong>
           <Text text={body.text} open={open} />
         </>
       );
@@ -103,7 +103,7 @@ export function ItemView({
     case "plan":
       return (
         <>
-          <strong>계획</strong>
+          <strong className={s.who}>계획</strong>
           <Markdown text={body.text} open={open} keep={keep} height={height} softBreaks onPath={onPath} />
         </>
       );

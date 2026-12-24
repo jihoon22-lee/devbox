@@ -100,9 +100,11 @@ const button = (name: string) => screen.getByRole("button", { name });
 const expectOff = (element: HTMLElement) => expect(element).toHaveAttribute("aria-disabled", "true");
 const expectOn = (element: HTMLElement) => expect(element).not.toHaveAttribute("aria-disabled");
 const allow = () => button("이번만 허용");
+/** Those of the cards, without the one that copies the row. */
 const buttons = () =>
   within(screen.getByRole("log"))
     .queryAllByRole("button")
+    .filter((each) => each.closest("[data-row-text]"))
     .map((each) => each.textContent);
 const box = (position: number) => screen.getByRole("log").querySelector(`[data-row="${position}"]`);
 /** Enter on the focused button as a browser does it: the press clicks unless it is cancelled. */

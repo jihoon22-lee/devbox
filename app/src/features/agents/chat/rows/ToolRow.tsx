@@ -8,12 +8,9 @@ import { Markdown } from "../markdown/Markdown";
 import { usePressPath } from "../taskFiles";
 import { Fold, ShortPath, Status } from "./Fold";
 import { LeftOut, Output, TextHead } from "./Output";
-import { firstLine, indented, runOf, startsOpen, subjectOf } from "./summary";
+import { firstLine, indented, runOf, startsOpen, subjectOf, toolName } from "./summary";
 
 type Tool = Extract<ChatItemBody, { kind: "tool" }>;
-
-/** Tools without a server whose names say little. */
-const NAMES: Record<string, string> = { webSearch: "웹 검색", imageGeneration: "이미지 만들기" };
 
 function Subject({ input }: { input: string }) {
   const subject = subjectOf(input);
@@ -36,7 +33,7 @@ function Said({ item: { position, open }, output }: { item: TimelineItem; output
 }
 
 export function ToolRow({ item, body }: { item: TimelineItem; body: Tool }): ReactNode {
-  const { name, server, input, output, status } = body;
+  const { name, input, output, status } = body;
   const run = runOf(body);
   return (
     <Fold
@@ -44,8 +41,7 @@ export function ToolRow({ item, body }: { item: TimelineItem; body: Tool }): Rea
       first={startsOpen(body)}
       head={
         <>
-          <span className={s.main}>{server ? `${server} · ${name}` : (NAMES[name] ?? name)}</span>{" "}
-          <Subject input={input} /> <Status status={status} />
+          <span className={s.main}>{toolName(body)}</span> <Subject input={input} /> <Status status={status} />
         </>
       }
       beside={

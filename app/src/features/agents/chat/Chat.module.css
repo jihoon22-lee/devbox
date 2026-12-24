@@ -16,17 +16,50 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+.log > .note {
   padding: 0 var(--space-3);
 }
-/* Each row is put at its place. A space between two rows must be inside one of them, or it is not measured. */
+/*
+ * Each row is put at its place. A space between two rows must be inside one of them, or it is not measured.
+ * No part of the list is without a row: with the pointer there a selection would jump to the first one.
+ */
 .rows {
   position: relative;
+  min-height: 100%;
+  overflow-y: clip;
 }
 .rows > div {
   position: absolute;
   top: 0;
   left: 0;
   width: 100%;
+  padding: 0 var(--space-3);
+}
+.rows > div:last-child::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  height: 100vh;
+}
+/* What is not text of a row is not selected with it. `data-selectable`: text that can also be pressed. */
+.log button,
+.log .who,
+.state,
+.textHead {
+  user-select: none;
+}
+.log [data-selectable] {
+  user-select: text;
+}
+/* While a selection is copied: what stands side by side in a flex box would be copied as a line each. */
+.log[data-copying] .head {
+  display: block;
+}
+.log[data-copying] .path {
+  display: inline;
 }
 .over {
   position: absolute;
@@ -46,8 +79,31 @@
   box-shadow: var(--shadow-1);
 }
 .row {
+  position: relative;
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--border);
+}
+/* On the line above the row, so that it covers no button and hardly any text. */
+.copy {
+  position: absolute;
+  top: calc(var(--control-sm) / -2);
+  right: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.rows > [data-index="0"] .copy {
+  top: 0;
+}
+.row:hover > .copy,
+.row:focus-within > .copy {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .row > .copy {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 /* The user's own words. No Markdown of an answer can draw this, so an answer cannot pass for them. */
 .row[data-user] {

@@ -28,7 +28,7 @@ export function Fold({
   return (
     <>
       <div className={s.line}>
-        <button type="button" className={s.head} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button type="button" className={s.head} data-selectable aria-expanded={open} onClick={() => setOpen(!open)}>
           <Chevron size={14} aria-hidden="true" />
           {head}
         </button>

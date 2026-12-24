@@ -1,9 +1,12 @@
 import { createContext, memo, type ReactNode, useContext } from "react";
-import type { TimelineItem } from "../../../rpc/gen/rpc";
+import type { ChatItemBody, TimelineItem } from "../../../rpc/gen/rpc";
+import { useToasts } from "../../../ui";
 import s from "./Chat.module.css";
 import { rowName } from "./chatText";
+import { rowText } from "./copy";
 import type { Feed } from "./feed";
 import { ItemView, isBlank } from "./ItemView";
+import { Copy } from "./markdown/CodeBlock";
 import { RefuseOnly } from "./RequestCard";
 import { RowBoundary } from "./RowBoundary";
 import { useIsLastAnswer, useRow } from "./useFeed";
@@ -15,6 +18,10 @@ function below(item: TimelineItem): ReactNode {
   const { body } = item;
   return body.kind === "request" && body.state.type === "open" && <RefuseOnly item={item} body={body} />;
 }
+
+/** Our own words: nobody needs a copy of them. */
+const OURS: ReadonlySet<ChatItemBody["kind"]> = new Set(["compaction", "hidden", "notice"]);
+const copyFailed = () => useToasts.getState().push({ tone: "warn", title: "클립보드에 복사하지 못했습니다" });
 
 /**
  * One row of the list. It reads its own row only and is drawn again only when that changes.
@@ -37,9 +44,15 @@ export const ChatRow = memo(
         aria-label={rowName(item.body, tool)}
         tabIndex={-1}
       >
-        <RowBoundary body={item.body} below={below(item)}>
-          <ItemView item={item} workdir={workdir} asks={asks} height={height} />
-        </RowBoundary>
+        {/* What a selection takes from the row. */}
+        <div data-row-text>
+          <RowBoundary body={item.body} below={below(item)}>
+            <ItemView item={item} workdir={workdir} asks={asks} height={height} />
+          </RowBoundary>
+        </div>
+        {!OURS.has(item.body.kind) && (
+          <Copy className={s.copy} text={() => rowText(item.body, true)} onFail={copyFailed} />
+        )}
       </article>
     );
   },

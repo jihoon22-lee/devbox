@@ -98,6 +98,7 @@ function reference(url: string, label: ReactNode, literal: string | undefined, d
       // No href: a window that went to it would leave the app.
       <a
         role="link"
+        data-selectable
         tabIndex={0}
         className={s.link}
         title={cut.whole === undefined ? to.href : `${to.href}\n${cut.whole}`}
@@ -140,7 +141,7 @@ function reference(url: string, label: ReactNode, literal: string | undefined, d
   const { onPath } = draw;
   if (!onPath) return <span title={title}>{content}</span>;
   return (
-    <button type="button" className={s.path} title={title} onClick={() => onPath(to.path, to.line)}>
+    <button type="button" className={s.path} data-selectable title={title} onClick={() => onPath(to.path, to.line)}>
       {content}
     </button>
   );
@@ -202,7 +203,7 @@ function element(node: SyntaxNode, draw: Draw, depth: number, typed: boolean): R
       const found = !draw.inLink && onPath ? wholePath(code) : undefined;
       if (!found || !onPath) return drawn;
       return (
-        <button type="button" className={s.path} onClick={() => onPath(found.path, found.line)}>
+        <button type="button" className={s.path} data-selectable onClick={() => onPath(found.path, found.line)}>
           {drawn}
         </button>
       );
