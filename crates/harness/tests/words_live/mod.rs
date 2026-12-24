@@ -62,7 +62,7 @@ impl Place {
     pub fn record(&self) -> Vec<Value> {
         let name = match self.family {
             Family::Synthetic => "script.json.received.jsonl",
-            Family::Codex | Family::Claude => "fake-received.jsonl",
+            _ => "fake-received.jsonl",
         };
         std::fs::read_to_string(self.home.path().join(name))
             .expect("record")
@@ -135,6 +135,7 @@ impl Live {
                 .arg(fixtures().join("claude/fake-claude.py"))
                 .args(adapter_of.arguments(&open))
                 .env("CLAUDE_CONFIG_DIR", place.home.path()),
+            family => unreachable!("{family:?} has no words yet"),
         };
         let mut child = process
             .current_dir(place.folder())

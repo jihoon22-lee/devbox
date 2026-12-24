@@ -160,6 +160,7 @@ fn transcript(family: Family) -> Vec<(&'static str, Vec<String>)> {
                     Family::Codex => &[false, false],
                     // Every question has to be answered and has something to pick.
                     Family::Claude => &[true],
+                    family => unreachable!("{family:?} has no words yet"),
                 };
                 assert_eq!(required(&before), wanted, "{family:?}");
             }
@@ -376,6 +377,7 @@ fn the_settings_in_use_are_told() {
             Family::Synthetic => ("small", "large"),
             Family::Codex => ("fake-model", "fake-other"),
             Family::Claude => unreachable!("an instruction names no model"),
+            family => unreachable!("{family:?} has no words yet"),
         };
         if family == Family::Codex {
             let model = |name: &str, is_default: bool| {
