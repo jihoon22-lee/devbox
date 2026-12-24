@@ -8,6 +8,7 @@
 //! `SettingRefused` only while a `Set` waits. After `Close` it may also end with the tool, and what
 //! was chosen stays chosen.
 
+pub mod antigravity;
 mod checkout;
 #[cfg(test)]
 mod checkout_tests;
@@ -15,6 +16,8 @@ pub mod claude;
 pub mod codex;
 mod diff;
 mod features;
+mod found;
+pub mod opencode;
 mod probe;
 pub mod synthetic;
 #[cfg(test)]
