@@ -65,7 +65,7 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
         if (git.unsure || git.proc) && is_file(&file)? {
             search.found.insert(file);
         }
-        let (mut mains, mut others) = (BTreeSet::new(), BTreeSet::new());
+        let (mut mains, mut others) = (git.mains, BTreeSet::new());
         for common in git.commons {
             if common.file_name() == Some(OsStr::new(".git")) {
                 mains.extend(common.parent().map(Path::to_owned));
@@ -124,6 +124,8 @@ struct GitWays {
     unsure: bool,
     /// A way passes through `/proc`.
     proc: bool,
+    /// Folders whose `.git` points at the common folder beside it.
+    mains: BTreeSet<PathBuf>,
 }
 
 impl GitWays {
@@ -146,17 +148,21 @@ impl GitWays {
             }
         }
         // The `.git` beside a common folder says whether that is the main checkout.
-        let markers: Vec<PathBuf> = git
-            .commons
-            .iter()
-            .filter_map(|common| Some(common.parent()?.join(".git")))
-            .collect();
-        for marker in markers {
-            if !git.passes_proc(&marker)?
-                && let Some(folder) = marker.parent()
-                && let Some(target) = pointed(folder)?
-            {
-                git.passes_proc(&target)?;
+        for common in git.commons.clone() {
+            let Some(folder) = common.parent() else {
+                continue;
+            };
+            if git.passes_proc(&folder.join(".git"))? {
+                continue;
+            }
+            let Some(target) = pointed(folder)? else {
+                continue;
+            };
+            let real = present(fs::canonicalize(&common))?;
+            for way in git.ways(&target)? {
+                if real.is_some() && present(fs::canonicalize(way))? == real {
+                    git.mains.insert(folder.to_owned());
+                }
             }
         }
         Ok(git)

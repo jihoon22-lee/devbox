@@ -500,6 +500,17 @@ fn a_checkout_beside_the_common_folder_through_proc_is_asked_about() {
         found(&root, "wt"),
         below(&[("store/repo.git", &[SKILL]), ("wt", &[".git"])])
     );
+
+    // A target that only a program which cleans the path first can follow.
+    fs::remove_file(root.join("store/.git")).expect("removed");
+    write(&root, "store/.git", "gitdir: missing/../repo.git\n");
+    write(&root, &format!("store/{LOCAL}"), "{}");
+    let expected: [(&str, &[&str]); 3] = [
+        ("store", &[LOCAL]),
+        ("store/repo.git", &[SKILL]),
+        ("wt", &[".git"]),
+    ];
+    assert_eq!(found(&root, "wt"), below(&expected));
 }
 
 #[test]
