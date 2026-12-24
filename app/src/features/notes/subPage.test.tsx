@@ -233,6 +233,26 @@ test("a parent behind another tab still gets the link, once", async () => {
   expect(view().state.doc.toString()).toBe("앞부모 글");
 });
 
+test.each([
+  ["stays on screen", false],
+  ["leaves the screen", true],
+])("a link waits for a composition in a parent that %s, and goes in once", async (_, leaves) => {
+  wire.docs.write(noteKey("다른.md"), "다른 글");
+  await ask();
+  typeBeforeCursor();
+  const { contentDOM } = view();
+  contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  await answered();
+  expect(parentDoc()?.text).toBe("앞부모 글");
+  expect(childTab()).toBeUndefined();
+  expect(screen.queryByRole("button", { name: "링크 다시 넣기" })).toBeNull();
+  if (leaves) act(() => void openTarget(noteTarget("다른.md")));
+  else act(() => void contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })));
+  await waitFor(() => expect(childTab()).toBeDefined());
+  expect(parentDoc()?.text).toBe(typed);
+  expect(screen.queryByRole("button", { name: "링크 다시 넣기" })).toBeNull();
+});
+
 test("a parent renamed while the note is made gets the link from its new place", async () => {
   await ask();
   const from = noteKey(parent);

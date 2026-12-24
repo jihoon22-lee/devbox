@@ -1,6 +1,6 @@
 import type { EditorState, StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { replaceText } from "./editorExtensions";
+import { takeOutside } from "./outsideText";
 import { useDocuments } from "./store";
 
 /** Window/document-session lifetime, independent of section or split-pane mounts. */
@@ -31,7 +31,7 @@ useDocuments.subscribe(({ docs }, previous) => {
     // Only the changed buffer needs a CodeMirror transaction. Serializing every
     // inactive document here would make each keystroke scale with all open text.
     if (activeEditors.has(id) || doc.text === previous.docs[id]?.text) continue;
-    const spec = replaceText(state, doc.text);
+    const spec = takeOutside(state, doc.text);
     if (!spec) continue;
     const change = state.update(spec);
     editorStates.set(id, change.state);

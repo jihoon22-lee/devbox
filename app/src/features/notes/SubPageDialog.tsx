@@ -6,7 +6,9 @@ import { startedHere } from "../../workbench/input";
 import { useKept } from "../../workbench/kept";
 import { openTarget, requestFocus } from "../../workbench/open";
 import { targetKey } from "../../workbench/target";
+import { whenQuiet } from "../documents/composition";
 import { activeEditors, editorStates } from "../documents/editorStates";
+import { fullText } from "../documents/outsideText";
 import { useDocuments } from "../documents/store";
 import { errorText } from "./actions";
 import { noteKey, noteTarget, titleProblem } from "./notePaths";
@@ -26,7 +28,7 @@ interface Lost {
  * Puts the link to `child` at the cursor the parent `id` has now, as one step of its own for the
  * undo. Nothing when that document is gone or cannot be changed.
  */
-function insertLink(id: string, child: string, title: string): boolean {
+function putLink(id: string, child: string, title: string): boolean {
   const store = useDocuments.getState();
   const parent = store.docs[id];
   if (!parent || whyLocked(parent.key.path)) return false;
@@ -41,9 +43,18 @@ function insertLink(id: string, child: string, title: string): boolean {
     // store's subscription finds the text already there.
     const next = state.update(spec).state;
     editorStates.set(id, next);
-    store.dispatch(id, { type: "edit", text: next.doc.toString() });
+    store.dispatch(id, { type: "edit", text: fullText(next) });
   }
   return true;
+}
+
+/** `putLink`, after a composition in the parent. `done` is told once whether the link went in, mostly right away. */
+function insertLink(id: string, child: string, title: string, done: (linked: boolean) => void) {
+  const put = () => done(putLink(id, child, title));
+  const view = activeEditors.get(id);
+  // A parent that left the screen meanwhile still takes the link.
+  if (view) whenQuiet(view, put, put);
+  else put();
 }
 
 function SubPageDialog({
@@ -155,6 +166,9 @@ export function useSubPage(path: string, popout: boolean, onOpen: (path: string)
     else openTarget(noteTarget(child), here ? {} : { show: "behind" });
   };
 
+  const keep = (entry: Lost) => setLost((list) => [...list, entry]);
+  const forget = (entry: Lost) => setLost((list) => list.filter((other) => other !== entry));
+
   const create = async (title: string) => {
     const reason = whyLocked(path);
     const parent = useDocuments.getState().find(noteKey(path));
@@ -166,18 +180,19 @@ export function useSubPage(path: string, popout: boolean, onOpen: (path: string)
       template: null,
     });
     setAsking(false);
-    if (insertLink(parent.id, child, title)) {
-      const here = stayed();
-      if (here && !popout) made.current = child;
-      openChild(child, here);
-    } else {
-      // The path the parent has by now, in case it was renamed meanwhile.
-      const parentPath = useDocuments.getState().docs[parent.id]?.key.path ?? parent.key.path;
-      setLost((list) => [...list, { parentId: parent.id, parentPath, child, title }]);
-    }
+    insertLink(parent.id, child, title, (linked) => {
+      if (linked) {
+        const here = stayed();
+        if (here && !popout) made.current = child;
+        openChild(child, here);
+      } else {
+        // The path the parent has by now, in case it was renamed meanwhile.
+        const parentPath = useDocuments.getState().docs[parent.id]?.key.path ?? parent.key.path;
+        keep({ parentId: parent.id, parentPath, child, title });
+      }
+    });
   };
 
-  const forget = (entry: Lost) => setLost((list) => list.filter((other) => other !== entry));
   const banner: ReactNode = lost
     .filter((entry) => entry.parentId === docId || entry.parentPath === path)
     .map((entry) => (
@@ -194,7 +209,10 @@ export function useSubPage(path: string, popout: boolean, onOpen: (path: string)
               disabled={!!locked}
               title={locked}
               onClick={() => {
-                if (docId && insertLink(docId, entry.child, entry.title)) forget(entry);
+                if (!docId) return;
+                // Away before the link goes in, so that a second press cannot put it in twice.
+                forget(entry);
+                insertLink(docId, entry.child, entry.title, (linked) => !linked && keep(entry));
               }}
             >
               링크 다시 넣기

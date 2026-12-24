@@ -7,6 +7,7 @@ import "../../src/ui/global.css";
 import { createRoot } from "react-dom/client";
 import { EditorHost } from "../../src/features/documents/EditorHost";
 import { layerSlot } from "../../src/features/documents/editorLayer";
+import { activeEditors } from "../../src/features/documents/editorStates";
 import { keyId, memoryJournal } from "../../src/features/documents/offlineJournal";
 import { useDocuments } from "../../src/features/documents/store";
 import { FakeDocumentsDaemon } from "../../src/features/documents/test-daemon";
@@ -112,45 +113,105 @@ const layers: Record<string, Extension> = {
 for (const name of Object.keys(layers)) if (name !== "note") layers[name] = [guard, layers[name] ?? [], codeColors];
 
 const key = { root: "vault", path: "note.md" };
+const other = { root: "vault", path: "other.md" };
 const daemon = new FakeDocumentsDaemon();
 const counts = { starts: 0, ends: 0, failed: 0 };
 document.addEventListener("compositionstart", () => counts.starts++);
 document.addEventListener("compositionend", () => counts.ends++);
 
-function editor(): EditorView {
+function shownEditor(): EditorView | null {
   const content = document.querySelector<HTMLElement>(".cm-content");
-  const view = content && EditorView.findFromDOM(content);
+  return content && EditorView.findFromDOM(content);
+}
+function editor(): EditorView {
+  const view = shownEditor();
   if (!view) throw new Error("No editor");
   return view;
 }
 
+interface Options {
+  layer?: string;
+  readOnly?: boolean;
+  zoom?: number;
+}
+const root = createRoot(document.getElementById("root") as HTMLElement);
+let shownWith: Options = {};
+const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+/** Shows this note, or nothing at all, and waits until the editor has it. */
+async function show(note: typeof key | undefined) {
+  const { layer: name = "note", readOnly } = shownWith;
+  const layer = layers[name];
+  if (!layer) throw new Error(`Unknown layer ${name}`);
+  root.render(
+    note && <EditorHost docKey={note} layer={layer} readOnly={readOnly} onLayerFailed={() => counts.failed++} />,
+  );
+  const id = note && useDocuments.getState().find(note)?.id;
+  const drawn = () =>
+    id
+      ? activeEditors.has(id) && !!document.querySelector(`.cm-content[aria-readonly="${!!readOnly}"]`)
+      : !shownEditor();
+  do await frame();
+  while (!drawn());
+}
+
 const noteEditor = {
-  async open(text: string, options: { layer?: string; readOnly?: boolean; zoom?: number } = {}) {
-    const layer = layers[options.layer ?? "note"];
-    if (!layer) throw new Error(`Unknown layer ${options.layer}`);
+  async open(text: string, options: Options = {}) {
+    shownWith = options;
     if (options.zoom) document.documentElement.style.zoom = String(options.zoom);
     daemon.write(key, text);
+    daemon.write(other, "다른 노트");
     useDocuments.getState().connect(daemon, { journal: memoryJournal(), windowId: "main" });
     useDocuments.getState().open(key, { kind: "note" });
+    useDocuments.getState().open(other, { kind: "note" });
     await useDocuments.getState().settled();
-    createRoot(document.getElementById("root") as HTMLElement).render(
-      <EditorHost docKey={key} layer={layer} readOnly={options.readOnly} onLayerFailed={() => counts.failed++} />,
-    );
-    while (!document.querySelector(`.cm-content[aria-readonly="${!!options.readOnly}"]`))
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+    await show(key);
   },
+  showNote: () => show(key),
+  showOther: () => show(other),
+  closePane: () => show(undefined),
   read() {
-    const view = editor();
+    // After `closePane` only the store and the disk are left.
+    const view = shownEditor();
     return {
-      text: view.state.doc.toString(),
-      shown: [...view.contentDOM.querySelectorAll(".cm-line")].map((line) => line.textContent).join("\n"),
+      text: view?.state.doc.toString() ?? "",
+      shown: [...(view?.contentDOM.querySelectorAll(".cm-line") ?? [])].map((line) => line.textContent).join("\n"),
+      stored: useDocuments.getState().find(key)?.text ?? "",
       saved: daemon.files.get(keyId(key))?.text ?? "",
+      state: useDocuments.getState().find(key)?.state,
       ...counts,
     };
   },
   emptied: () => layerSlot.get(editor().state) === codeColors,
   outside(text: string) {
     daemon.emit("documents.changed", { key, rev: daemon.write(key, text) });
+  },
+  /**
+   * What a rewrite of the daemon does (`handleRewrite`): the text of the store changes and is saved at once.
+   * A pair is what is found and what stands there then; nothing to find is the end of the note.
+   */
+  rewrite(pairs: readonly (readonly [string, string])[]) {
+    const store = useDocuments.getState();
+    let text = store.find(key)?.text ?? "";
+    for (const [found, put] of pairs) {
+      if (!text.includes(found)) throw new Error(`Not in the note: ${found}`);
+      text = found ? text.replace(found, put) : text + put;
+    }
+    store.replace(key, text);
+    store.save(key);
+  },
+  /** Another window takes the right to edit. */
+  async take() {
+    const leaseId = useDocuments.getState().find(key)?.leaseId;
+    if (!leaseId) throw new Error("No lease");
+    await daemon.call("documents.take", { key, windowId: "other" });
+    daemon.emit("documents.lease_lost", { key, leaseId });
+    while (!document.querySelector('.cm-content[aria-readonly="true"]')) await frame();
+  },
+  undoOnce() {
+    const view = editor();
+    undo(view);
+    return view.state.doc.toString();
   },
   undoAll() {
     const view = editor();

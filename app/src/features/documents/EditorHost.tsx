@@ -11,7 +11,6 @@ import {
   languageFor,
   languageSlot,
   placeholderState,
-  replaceText,
 } from "./editorExtensions";
 import { layerFailed, layerSlot, setStateSafely, updateSafely, withLayer } from "./editorLayer";
 import {
@@ -25,6 +24,7 @@ import {
 } from "./editorStates";
 import type { DocState } from "./machine";
 import { keyId } from "./offlineJournal";
+import { bringIn, flushOutside, fullText, heldChanges, settled } from "./outsideText";
 import { useDocuments } from "./store";
 
 export interface EditorHostProps {
@@ -104,7 +104,11 @@ export function EditorHost({
   // must not be read: a remount (StrictMode) or a quick tab switch would keep that instead.
   const restoring = useRef(false);
   const keepScroll = useCallback((id: string, editor: EditorView) => {
-    if (!restoring.current) cacheScroll(id, editor.scrollSnapshot());
+    if (restoring.current) return;
+    const scroll = editor.scrollSnapshot();
+    const held = heldChanges(editor.state);
+    // What is held goes into the kept state, so the place moves with it.
+    cacheScroll(id, (held && scroll.map(held)) || scroll);
   }, []);
 
   useLayoutEffect(() => {
@@ -119,24 +123,20 @@ export function EditorHost({
           for (const effect of tr.effects) if (effect.is(layerFailed)) reportFailure(effect.value);
         // A rebuilt editor ran no update listener, so what the user typed goes to the store from here.
         if (result === "rebuilt" && shown && transactions.some((tr) => tr.docChanged && !tr.annotation(fromStore)))
-          useDocuments.getState().dispatch(shown, { type: "edit", text: editor.state.doc.toString() });
+          useDocuments.getState().dispatch(shown, { type: "edit", text: fullText(editor.state) });
         if (active.current) cacheEditor(active.current, editor.state);
       },
     });
     view.current = created;
     const off = useDocuments.getState().registerEditor((target, text) => {
-      if (target === active.current) {
-        const spec = replaceText(created.state, text);
-        if (spec) created.dispatch(spec);
-        return;
-      }
       // Inactive states track store text through the session-level state pool.
+      if (target === active.current) bringIn(created, text);
     });
     return () => {
       off();
       // Keep the active document's state (and history) for a remount (StrictMode runs effects twice).
       if (active.current) {
-        cacheEditor(active.current, created.state);
+        cacheEditor(active.current, settled(created.state));
         // While the editor is still in the page: the scroll is read from it.
         keepScroll(active.current, created);
         if (activeEditors.get(active.current) === created) activeEditors.delete(active.current);
@@ -152,7 +152,7 @@ export function EditorHost({
     const current = view.current;
     if (!current) return;
     if (active.current) {
-      cacheEditor(active.current, current.state);
+      cacheEditor(active.current, settled(current.state));
       keepScroll(active.current, current);
       if (activeEditors.get(active.current) === current) activeEditors.delete(active.current);
     }
@@ -219,6 +219,8 @@ export function EditorHost({
   useLayoutEffect(() => {
     const current = view.current;
     if (!current || !loaded || !id || active.current !== id) return;
+    // The lock breaks off a composition, so what waits for its end goes in first.
+    if (locked) flushOutside(current);
     current.dispatch({ effects: editingSlot.reconfigure(editing(locked, ariaLabel)) });
   }, [id, loaded, locked, ariaLabel]);
 

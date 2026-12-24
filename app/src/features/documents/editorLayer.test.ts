@@ -7,9 +7,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import type { DocPolicy } from "../../rpc/gen/rpc";
 import { codeColors, codeLook, codeTheme } from "../../ui/code/theme";
 import { EditorHost } from "./EditorHost";
-import { documentExtensions, editing, editingSlot, fromStore, replaceText } from "./editorExtensions";
+import { documentExtensions, editing, editingSlot, fromStore } from "./editorExtensions";
 import { layerSlot, setStateSafely, updateSafely, withLayer } from "./editorLayer";
 import { memoryJournal } from "./offlineJournal";
+import { bringIn } from "./outsideText";
 import { useDocuments } from "./store";
 import { FakeDocumentsDaemon } from "./test-daemon";
 
@@ -235,10 +236,7 @@ describe("EditorHost", () => {
     ["the rebuilt editor", inDrawing],
   ])("does not take a change from outside for the user's: %s", (_, layer) => {
     const { view, edits } = shown(layer, () => {});
-    act(() => {
-      const spec = replaceText(view.state, "alpha !");
-      if (spec) view.dispatch(spec);
-    });
+    act(() => bringIn(view, "alpha !"));
     expect(view.state.doc.toString()).toBe("alpha !");
     expect(edits()).toBe(0);
     expect(layerSlot.get(view.state)).toBe(codeColors);

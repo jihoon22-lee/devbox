@@ -1,6 +1,7 @@
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
+import { watchComposition } from "../documents/composition";
 import { MAX_IMAGE_BYTES, pasteImage } from "./pasteImage";
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
@@ -83,4 +84,67 @@ test("the CodeMirror read-only flag blocks a pending paste even without a store 
   });
   expect(v.state.doc.toString()).toBe("before");
   expect(onError).toHaveBeenCalledWith(expect.stringMatching(/저장.*링크를 넣지 않았습니다/));
+});
+
+const picture = "![shot](attachments/abc-shot.png)";
+const attached = { path: "attachments/abc-shot.png", markdown: picture };
+const png = () => new File([new Uint8Array(PNG)], "shot.png", { type: "image/png" });
+
+/** `¦` marks the cursor, two of them a selection. */
+async function pasteAt(marked: string) {
+  const [head = "", middle = "", tail] = marked.split("¦");
+  const v = editor(head + middle + (tail ?? ""), head.length);
+  if (tail !== undefined) v.dispatch({ selection: { anchor: head.length, head: head.length + middle.length } });
+  await pasteImage(v, png(), { notePath: "a.md", attach: async () => attached, onError: vi.fn() });
+  const { main } = v.state.selection;
+  expect(main.empty).toBe(true);
+  const text = v.state.doc.toString();
+  return `${text.slice(0, main.head)}¦${text.slice(main.head)}`;
+}
+
+test.each([
+  ["below a fence the cursor is in", "```\nco¦de\n```\n뒤", `\`\`\`\nco¦de\n\`\`\`\n\n${picture}\n\n뒤`],
+  ["below a table the cursor is in", "| a |\n| - |\n| ¦1 |\n", `| a |\n| - |\n| ¦1 |\n\n${picture}\n`],
+  [
+    "below a table from before its first character, where a cell in focus leaves the cursor",
+    "글\n\n¦| a |\n| - |\n| 1 |\n",
+    `글\n\n¦| a |\n| - |\n| 1 |\n\n${picture}\n`,
+  ],
+  ["behind the selected text, which stays", "앞 ¦고른 글¦ 뒤", `앞 고른 글${picture}¦ 뒤`],
+])("a picture goes %s", async (_, before, after) => {
+  expect(await pasteAt(before)).toBe(after);
+});
+
+test("a picture waits for the end of a composition, and says so when the note is gone by then", async () => {
+  const state = () => EditorState.create({ doc: "글", selection: { anchor: 1 }, extensions: [watchComposition] });
+  const v = new EditorView({ parent: document.body, state: state() });
+  view = v;
+  const compose = (type: "compositionstart" | "compositionend") =>
+    v.contentDOM.dispatchEvent(new CompositionEvent(type, { bubbles: true }));
+  let editable = true;
+  const onError = vi.fn();
+  const deps = { notePath: "a.md", attach: async () => attached, onError, stillCurrent: () => editable };
+  const refused = `이미지는 ${attached.path}에 저장했지만 원래 노트에 링크를 넣지 않았습니다.`;
+
+  compose("compositionstart");
+  await pasteImage(v, png(), deps);
+  expect(v.state.doc.toString()).toBe("글");
+  compose("compositionend");
+  await vi.waitFor(() => expect(v.state.doc.toString()).toBe(`글${picture}`));
+  expect(onError).not.toHaveBeenCalled();
+
+  compose("compositionstart");
+  await pasteImage(v, png(), deps);
+  editable = false;
+  compose("compositionend");
+  await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(refused));
+  expect(v.state.doc.toString()).toBe(`글${picture}`);
+
+  editable = true;
+  compose("compositionstart");
+  await pasteImage(v, png(), deps);
+  v.setState(state());
+  await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(2));
+  expect(onError).toHaveBeenLastCalledWith(refused);
+  expect(v.state.doc.toString()).toBe("글");
 });
