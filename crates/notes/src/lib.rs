@@ -21,6 +21,9 @@ mod model;
 mod nesting;
 mod ops;
 mod pace;
+// Nothing calls the reader yet: the writer and the database views do.
+#[allow(dead_code)]
+mod properties;
 mod reading;
 mod rename;
 mod rename_edits;
@@ -42,6 +45,7 @@ pub use insert_model::*;
 pub use insert_text::{DevboxLink, compose, devbox_link, masked_label};
 pub use model::*;
 pub use ops::InsertCandidate;
+pub use properties::CellValue;
 pub use rename::StopAt;
 pub use service::{Clock, NotesConfig, NotesService, PcName, Today};
 pub use settings::{NotesSettings, SettingsError};
@@ -138,6 +142,9 @@ mod response_append_dirty_tests;
 
 #[cfg(test)]
 mod insert_tests;
+
+#[cfg(test)]
+mod properties_tests;
 
 #[cfg(test)]
 mod reading_tests;
