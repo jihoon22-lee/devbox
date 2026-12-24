@@ -354,14 +354,19 @@ class Model:
             ran = {"command": "compact", "args": text[len("/compact ") :]}
             self.synthetic(turn, words, local_command_source=words, local_command_run=ran)
         else:
-            self.system("status", status="compacting")
-            self.system("status", status=None, compact_result="success")
-            self.init(turn)
-            sizes = {"trigger": "manual", "pre_tokens": 17000, "post_tokens": 3000}
-            self.system("compact_boundary", compact_metadata=sizes)
-            self.say_user("This session is being continued.", isReplay=False, isSynthetic=True)
+            self.shrink(turn, "manual")
             turn.output = 40
         self.result(turn, "success", result=words, local_command="compact")
+
+    def shrink(self, turn, trigger, seconds=0):
+        self.system("status", status="compacting")
+        with self.changed:
+            self.changed.wait_for(lambda: turn.stopped, seconds)
+        self.system("status", status=None, compact_result="success")
+        self.init(turn)
+        sizes = {"trigger": trigger, "pre_tokens": 17000, "post_tokens": 3000}
+        self.system("compact_boundary", compact_metadata=sizes)
+        self.say_user("This session is being continued.", isReplay=False, isSynthetic=True)
 
     # Work in the background
 
@@ -400,12 +405,15 @@ class Model:
         call = self.call(turn, "Bash", given)
         by = self.allowed(turn, call, given)
         if by:
-            process, task = self.start(command, subprocess.DEVNULL), new_id("b")
-            self.begin_task(task, "local_bash", "test command", call, process)
-            told = {"stdout": "", "stderr": "", "interrupted": False, "backgroundTaskId": task}
-            self.done(call, f"Command running in background with ID: {task}.", told, permission_decision=by)
-            threading.Thread(target=self.watch, args=(task, process), daemon=True).start()
+            self.detach(call, self.start(command, subprocess.DEVNULL), by)
         self.message(turn, {"type": "text"}, ["done" if by else "not done"])
+
+    def detach(self, call, process, by):
+        task = new_id("b")
+        self.begin_task(task, "local_bash", "test command", call, process)
+        told = {"stdout": "", "stderr": "", "interrupted": False, "backgroundTaskId": task}
+        self.done(call, f"Command running in background with ID: {task}.", told, permission_decision=by)
+        threading.Thread(target=self.watch, args=(task, process), daemon=True).start()
 
     def watch(self, task, process):
         code = process.wait()

@@ -7,6 +7,7 @@
 $CLAUDE_CONFIG_DIR (or ~/.claude) holds fake.json, read at the start, which changes what happens, and
 fake-received.jsonl, which gets how the fake was started and every line it received.
 The text of an instruction says what the "model" does (see WORDS); any other text is answered with itself.
+With `"words": true` in fake.json the words are those of the screen tests (see fake_words.py).
 """
 
 import json
@@ -18,7 +19,9 @@ import threading
 import time
 
 sys.dont_write_bytecode = True  # the folder is a part of the repository
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # also under `-I`
 from fake_model import BY_USER, Model, Turn, kill, new_id, now  # noqa: E402
+from fake_words import Words  # noqa: E402
 
 VERSION = "2.1.357"
 MODES = ("acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan")
@@ -163,9 +166,9 @@ class Fake(Model):
         return {"response": answer, "pending_permission_requests": waiting, "pending_user_dialog_requests": []}
 
     def on_get_settings(self, _):
-        effective = {} if self.model == "default" else {"model": self.model}
         applied = {"model": self.resolved(), "effort": self.effort}
-        return {"response": {"effective": effective, "sources": self.script.get("sources", []), "applied": applied}}
+        # `effective` is what the files say, not what was set since (`e49_tool_default`).
+        return {"response": {"effective": {}, "sources": self.script.get("sources", []), "applied": applied}}
 
     def on_apply_flag_settings(self, asked):
         self.effort = asked["settings"].get("effortLevel", self.effort) or "medium"
@@ -280,9 +283,13 @@ class Fake(Model):
             worker.join(0.05)
 
 
+class Scripted(Words, Fake):
+    """With the words of the screen tests, when fake.json says so."""
+
+
 def run():
     given = options(sys.argv[1:])
-    fake = Fake(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), given)
+    fake = Scripted(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), given)
     if "--version" in given:
         print(f"{fake.version} (Claude Code)", flush=True)
         return 0

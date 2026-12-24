@@ -7,7 +7,7 @@ use devbox_harness::model::*;
 use serde_json::json;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use words_live::{BOTH, Live, PATIENCE, Place};
+use words_live::{ALL, BOTH, Live, PATIENCE, Place};
 
 mod words_live;
 
@@ -154,8 +154,13 @@ fn transcript(family: Family) -> Vec<(&'static str, Vec<String>)> {
         if let Some(answer) = answer {
             let (before, request) = live.card();
             if word == "ask" {
-                // Codex's protocol cannot say that a field is required.
-                let wanted = [family == Family::Synthetic, false];
+                let wanted: &[bool] = match family {
+                    Family::Synthetic => &[true, false],
+                    // Its protocol cannot say that a field is required.
+                    Family::Codex => &[false, false],
+                    // Every question has to be answered and has something to pick.
+                    Family::Claude => &[true],
+                };
                 assert_eq!(required(&before), wanted, "{family:?}");
             }
             events.extend(before);
@@ -210,9 +215,26 @@ fn both_tools_do_the_same_for_a_word() {
     );
 }
 
+/// But for what Claude Code cannot do: it cuts the line feeds at the end of an output, and asks
+/// nothing that need not be answered.
+#[test]
+fn claude_code_does_the_same_for_a_word() {
+    let [synthetic, claude] = [Family::Synthetic, Family::Claude].map(transcript);
+    for ((word, one), (_, other)) in synthetic.iter().zip(&claude) {
+        let mut wanted: Vec<String> = one.iter().map(|line| line.trim_end().into()).collect();
+        if *word == "ask" {
+            let both = wanted[0].find(r#", ("q2""#).expect("the second question");
+            let end = wanted[0].rfind("] allowOnce").expect("the end");
+            wanted[0].replace_range(both..end, "");
+        }
+        let other: Vec<&str> = other.iter().map(|line| line.trim_end()).collect();
+        assert_eq!(other, wanted, "{word}");
+    }
+}
+
 #[test]
 fn a_word_listens_while_it_works() {
-    for family in BOTH {
+    for family in ALL {
         let place = Place::new(family);
         let say = json!({"head": "머리", "tail": vec!["꼬리"; 100], "every": 100});
         std::fs::write(place.folder().join("say.json"), say.to_string()).expect("say");
@@ -244,6 +266,10 @@ fn a_word_listens_while_it_works() {
                 ),
                 "{family:?} {word}: {ended:?}"
             );
+        }
+        // Claude Code answers in a turn of its own: see its own tests.
+        if family == Family::Claude {
+            continue;
         }
         // And it goes on with the next one.
         live.say("slow: 1");
@@ -349,6 +375,7 @@ fn the_settings_in_use_are_told() {
         let (usual, other) = match family {
             Family::Synthetic => ("small", "large"),
             Family::Codex => ("fake-model", "fake-other"),
+            Family::Claude => unreachable!("an instruction names no model"),
         };
         if family == Family::Codex {
             let model = |name: &str, is_default: bool| {
@@ -427,9 +454,18 @@ fn running(pid: u64) -> bool {
         .is_some_and(|(_, rest)| !rest.starts_with(['Z', 'X']))
 }
 
+/// Claude Code tells of its work in the turn, the others after it.
+fn work_after(live: &mut Live, turn: &[Event]) -> Vec<ChatWork> {
+    let told = turn.iter().rev().find_map(|event| match event {
+        Event::Work(work) => work.clone().filter(|work| !work.is_empty()),
+        _ => None,
+    });
+    told.unwrap_or_else(|| live.work())
+}
+
 #[test]
 fn a_command_that_stays_is_one_piece_of_work_until_it_is_ended() {
-    for family in BOTH {
+    for family in ALL {
         let place = Place::new(family);
         let mut live = Live::open(&place, "f-1", None);
         live.opened();
@@ -439,7 +475,7 @@ fn a_command_that_stays_is_one_piece_of_work_until_it_is_ended() {
             common(&events).contains(&"answer echo: stay: 60".to_owned()),
             "{family:?}: {events:?}"
         );
-        let work = live.work();
+        let work = work_after(&mut live, &events);
         assert_eq!(work.len(), 1, "{family:?}: {work:?}");
         let pid = place
             .record()
@@ -459,8 +495,8 @@ fn a_command_that_stays_is_one_piece_of_work_until_it_is_ended() {
 
         // One that still runs ends with the tool.
         live.say("stay: 60");
-        live.turn();
-        assert_eq!(live.work().len(), 1, "{family:?}");
+        let events = live.turn();
+        assert_eq!(work_after(&mut live, &events).len(), 1, "{family:?}");
         let pid = place
             .record()
             .iter()
