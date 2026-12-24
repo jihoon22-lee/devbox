@@ -1,4 +1,12 @@
-import { type HTMLAttributes, useMemo, useRef, useState } from "react";
+import {
+  type HTMLAttributes,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { RpcClient } from "../../rpc/client";
 import type { LogLine, LogSource, QuoteTitle } from "../../rpc/gen/rpc";
 import { shownText } from "./LogBody";
@@ -16,7 +24,8 @@ const TITLE_WAIT_MS = 2000;
 /** A pointer that moves less than this on one row is a click, not a drag. */
 const DRAG_PX = 3;
 
-const linesOf = (rows: readonly LogRow[]) => rows.filter((row): row is LogLine => !("gap" in row));
+const isLine = (row: LogRow): row is LogLine => !("gap" in row);
+const linesOf = (rows: readonly LogRow[]) => rows.filter(isLine);
 
 export function capLines(lines: LogLine[]): PickedLog {
   const encoder = new TextEncoder();
@@ -42,15 +51,93 @@ function pickedRange(rows: readonly LogRow[], pick: Pick | null): LogLine[] {
   return linesOf(rows.slice(Math.max(0, first), last < 0 ? rows.length : last + 1));
 }
 
+/** How a row's element says which line it shows. */
+const ids = new WeakMap<LogLine, number>();
+let lastId = 0;
+const lineId = (line: LogLine) => {
+  let id = ids.get(line);
+  if (id === undefined) ids.set(line, (id = ++lastId));
+  return id;
+};
+
+/** The line at the height `y`, held to the first and last row the list shows. */
+function lineAt(list: Element, y: number): number | undefined {
+  const view = list.getBoundingClientRect();
+  let found: HTMLElement | undefined;
+  for (const element of list.querySelectorAll<HTMLElement>("[data-line]")) {
+    const { top, bottom } = element.getBoundingClientRect();
+    if (bottom <= view.top || top >= view.bottom) continue;
+    if (found && top > y) break;
+    found = element;
+  }
+  return found && Number(found.dataset.line);
+}
+
 /** The lines picked in a log list, remembered as line objects: rows that left the screen stay picked. */
 export function useLogSelection(rows: readonly LogRow[]) {
   const [pick, setPick] = useState<Pick | null>(null);
-  const press = useRef<{ anchor: LogLine; x: number; y: number } | null>(null);
+  /** Ends the drag in progress. */
+  const release = useRef<() => void>(undefined);
+  // The drag's listeners outlive the render that started it.
+  const latest = useRef(rows);
+  latest.current = rows;
   const range = useMemo(() => pickedRange(rows, pick), [rows, pick]);
   const marked = useMemo(() => new Set<LogRow>(range), [range]);
+  useEffect(() => () => release.current?.(), []);
+  // A trimmed buffer keeps one of its end lines. Rows with neither were replaced, so the pick's lines are no more.
+  const previous = useRef(rows);
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = rows;
+    if (before === rows) return;
+    const ends = [before.find(isLine), before.findLast(isLine)];
+    if (ends.some((line) => line && rows.includes(line))) return;
+    release.current?.();
+    setPick(null);
+  }, [rows]);
   const extend = (anchor: LogLine, end: LogLine) => {
-    const up = rows.indexOf(end) < rows.indexOf(anchor);
-    setPick({ anchor, first: up ? end : anchor, last: up ? anchor : end });
+    const up = latest.current.indexOf(end) < latest.current.indexOf(anchor);
+    const first = up ? end : anchor;
+    const last = up ? anchor : end;
+    setPick((old) => (old?.first === first && old.last === last ? old : { anchor, first, last }));
+  };
+  /** Follows the pointer itself until the button is up: rows that move under it start nothing. */
+  const drag = (anchor: LogLine, down: ReactPointerEvent) => {
+    release.current?.();
+    const list = down.currentTarget.closest('[role="log"]');
+    let y = down.clientY;
+    let dragging = false;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const id = list ? lineAt(list, y) : undefined;
+      // Without a row under it, a line never drawn has no ID either and would match.
+      if (id === undefined) return;
+      const line = latest.current.find((row): row is LogLine => isLine(row) && ids.get(row) === id);
+      if (line) extend(anchor, line);
+    };
+    const move = (event: PointerEvent) => {
+      if (!(event.buttons & 1)) return stop();
+      y = event.clientY;
+      dragging ||= Math.hypot(event.clientX - down.clientX, y - down.clientY) > DRAG_PX;
+      if (dragging) update();
+    };
+    // The rows of the new place are drawn by the next frame.
+    const scroll = () => {
+      if (dragging) frame ||= requestAnimationFrame(update);
+    };
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      list?.removeEventListener("scroll", scroll);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+    list?.addEventListener("scroll", scroll);
+    release.current = stop;
   };
   return {
     /** Every picked line, past the limits of a quote. */
@@ -58,38 +145,21 @@ export function useLogSelection(rows: readonly LogRow[]) {
     picked: (): PickedLog | null => (range.length ? capLines(range) : null),
     isPicked: (row: LogRow) => marked.has(row),
     clear: () => {
-      press.current = null;
+      release.current?.();
       setPick(null);
     },
-    handlers: (row: LogLine): HTMLAttributes<HTMLDivElement> => {
-      const drag: NonNullable<HTMLAttributes<HTMLDivElement>["onPointerMove"]> = (event) => {
-        const from = press.current;
-        if (!from || !(event.buttons & 1)) return;
-        const moved = Math.hypot(event.clientX - from.x, event.clientY - from.y) > DRAG_PX;
-        if (row !== from.anchor || moved) extend(from.anchor, row);
-      };
-      return {
-        onPointerDown: (event) => {
-          // The other buttons open menus on what is picked.
-          if (event.button !== 0) return;
-          const anchor = event.shiftKey ? (pick?.anchor ?? row) : row;
-          press.current = { anchor, x: event.clientX, y: event.clientY };
-          // A release anywhere ends the drag: a later press elsewhere must not extend the pick.
-          const release = () => {
-            press.current = null;
-            window.removeEventListener("pointerup", release);
-            window.removeEventListener("pointercancel", release);
-          };
-          window.addEventListener("pointerup", release);
-          window.addEventListener("pointercancel", release);
-          if (event.shiftKey) extend(anchor, row);
-          else setPick({ anchor: row, first: row });
-        },
-        onPointerMove: drag,
-        onPointerEnter: drag,
-        onDoubleClick: () => extend(row, row),
-      };
-    },
+    handlers: (row: LogLine): HTMLAttributes<HTMLDivElement> & { "data-line": number } => ({
+      "data-line": lineId(row),
+      onPointerDown: (event) => {
+        // The other buttons open menus on what is picked.
+        if (event.button !== 0) return;
+        const anchor = event.shiftKey ? (pick?.anchor ?? row) : row;
+        if (event.shiftKey) extend(anchor, row);
+        else setPick({ anchor: row, first: row });
+        drag(anchor, event);
+      },
+      onDoubleClick: () => extend(row, row),
+    }),
   };
 }
 
@@ -101,30 +171,43 @@ function within<T>(read: Promise<T>): Promise<T> {
   });
 }
 
-async function sourceTitle(client: RpcClient, source: LogSource): Promise<string> {
-  if (source.kind === "file") return source.path;
+async function describe(client: RpcClient, source: LogSource): Promise<{ title: string; projectId?: string }> {
+  if (source.kind === "file") return { title: source.path };
   try {
     if (source.kind === "run") {
       const { run } = await within(client.call("runtime.get", { runId: source.runId }));
-      return `${run.defId} 실행`;
+      return { title: `${run.defId} 실행`, projectId: run.projectId };
     }
     const { items } = await within(client.call("runtime.containers", {}));
     const found = items.find((item) => item.id === source.id);
-    if (found) return `컨테이너 ${found.name}`;
+    if (found) return { title: `컨테이너 ${found.name}`, projectId: found.projectId };
   } catch {
     // The ID still tells the sources apart.
   }
-  return source.kind === "run" ? `실행 ${source.runId.slice(0, 8)}` : `컨테이너 ${source.id.slice(0, 8)}`;
+  const id = source.kind === "run" ? `실행 ${source.runId.slice(0, 8)}` : `컨테이너 ${source.id.slice(0, 8)}`;
+  return { title: id };
+}
+
+/**
+ * A readable name for each source of the lines, in the order they first appear, and the project
+ * they all belong to, if there is one.
+ */
+export async function describeSources(
+  client: RpcClient,
+  lines: LogLine[],
+): Promise<{ titles: QuoteTitle[]; projectId?: string }> {
+  const sources = new Map(lines.map((line) => [sourceKey(line.src), line.src]));
+  const found = await Promise.all(
+    [...sources.values()].map(async (source) => ({ source, ...(await describe(client, source)) })),
+  );
+  const projectId = found[0]?.projectId;
+  return {
+    // The daemon takes no control characters, and a file's path may hold some.
+    titles: found.map(({ source, title }) => ({ source, title: title.replace(/\p{Cc}/gu, "\uFFFD") })),
+    projectId: found.every((one) => one.projectId === projectId) ? projectId : undefined,
+  };
 }
 
 /** A readable name for each source of the lines, in the order they first appear. */
-export function sourceTitles(client: RpcClient, lines: LogLine[]): Promise<QuoteTitle[]> {
-  const sources = new Map(lines.map((line) => [sourceKey(line.src), line.src]));
-  return Promise.all(
-    [...sources.values()].map(async (source) => ({
-      source,
-      // The daemon takes no control characters, and a file's path may hold some.
-      title: (await sourceTitle(client, source)).replace(/\p{Cc}/gu, "\uFFFD"),
-    })),
-  );
-}
+export const sourceTitles = async (client: RpcClient, lines: LogLine[]): Promise<QuoteTitle[]> =>
+  (await describeSources(client, lines)).titles;

@@ -6,7 +6,7 @@ import type { LogLine } from "../../rpc/gen/rpc";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { useToasts } from "../../ui";
 import { useDrafts } from "../agents/detail/drafts";
-import { ProjectWire } from "../projects/test-wire";
+import { ProjectWire, projects } from "../projects/test-wire";
 import { sourceTitles } from "./logSelection";
 import { QuoteDialog } from "./QuoteDialog";
 
@@ -110,6 +110,41 @@ describe("the quote dialog", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "에이전트 작업" }), "task-two-id");
     await user.click(paste());
     expect(useDrafts.getState().text["task-two-id"]).toBe(answer.text);
+  });
+
+  it("cannot paste while the task list is unread again", async () => {
+    const { wire, rerender } = setup();
+    await answered(wire);
+    agents.value = { list: { data: undefined, error: null }, tasks: [] };
+    rerender();
+    expect(paste()).toBeDisabled();
+  });
+
+  it("puts the tasks of the picked run's project first and names the project of equal titles", async () => {
+    agents.value = listed([task("aaaaaa-1", "같은 이름"), task("bbbbbb-2", "같은 이름", { projectId: "b" })]);
+    const run = { ...line("x"), src: { kind: "run" as const, runId: "r1" } };
+    const wire = new ProjectWire();
+    const ui = (shown: boolean) => (
+      <RpcProvider client={wire.client}>
+        {shown && <QuoteDialog picked={{ lines: [run], skipped: 0 }} onClose={vi.fn()} />}
+      </RpcProvider>
+    );
+    // The dialog opens on a connected app.
+    const view = render(ui(false));
+    await waitFor(() => expect(wire.client.state).toBe("ready"));
+    view.rerender(ui(true));
+    await waitFor(() => expect(wire.requests("runtime.get")).toHaveLength(1));
+    await act(async () => wire.reply("runtime.get", { run: { defId: "web", projectId: "b" } }));
+    await answered(wire);
+    await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
+    const select = screen.getByRole("combobox", { name: "에이전트 작업" });
+    await waitFor(() =>
+      expect([...select.querySelectorAll("option")].map((option) => option.textContent)).toEqual([
+        "같은 이름 · family",
+        "같은 이름 · devbox",
+      ]),
+    );
+    expect(select).toHaveValue("bbbbbb-2");
   });
 
   it("does not let a draft grow past 64 KiB", async () => {

@@ -134,4 +134,26 @@ test("minimum log panel keeps search results and live lines inside their list", 
   const dialog = page.getByRole("dialog", { name: "대화에 인용" });
   await expect(dialog.getByText("줄 2개 · 가린 곳 0개")).toBeVisible();
   await expect(dialog.getByTestId("quote-text")).toContainText("출처: " + path);
+  await dialog.getByRole("button", { name: "닫기", exact: true }).click();
+
+  // One jump past the last row, without an event on the rows between.
+  await list.focus();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("End");
+  const third = (await rows.nth(-3).boundingBox())!;
+  const bounds = (await list.boundingBox())!;
+  await page.mouse.move(third.x + 200, third.y + third.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(third.x + 220, bounds.y + bounds.height + 30);
+  await page.mouse.up();
+  await expect(list.locator("[data-picked]")).toHaveCount(3);
+
+  // A press that does not move picks nothing while the followed log goes on.
+  const still = (await rows.nth(-3).boundingBox())!;
+  await page.mouse.move(still.x + 200, still.y + still.height / 2);
+  await page.mouse.down();
+  appendFileSync(path, "later line\n".repeat(3));
+  await expect(tab.getByText("따라가는 중 · 304줄")).toBeVisible();
+  await page.mouse.up();
+  await expect(list.locator("[data-picked]")).toHaveCount(0);
 });

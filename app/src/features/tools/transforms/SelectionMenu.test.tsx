@@ -74,3 +74,29 @@ it("scales menu coordinates and viewport bounds by root UI zoom", () => {
     Object.defineProperty(window, "innerHeight", { configurable: true, value: prevHeight });
   }
 });
+it("moves through several items with the arrows and keeps them inside the window", async () => {
+  const chosen = vi.fn();
+  render(
+    <SelectionMenu
+      label="선택 영역"
+      getSelection={() => "selected"}
+      items={["첫째", "둘째", "셋째"].map((label) => ({ label, onSelect: () => chosen(label) }))}
+    >
+      <span>content</span>
+    </SelectionMenu>,
+  );
+  fireEvent.contextMenu(screen.getByRole("group"), { clientX: 10, clientY: 5000 });
+  expect(screen.getByRole("menu").style.top).toBe(`${window.innerHeight - 8 - 3 * 40}px`);
+  const item = (name: string) => screen.getByRole("menuitem", { name });
+  expect(item("첫째")).toHaveFocus();
+  await userEvent.keyboard("{ArrowUp}");
+  expect(item("셋째")).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}");
+  expect(item("첫째")).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}");
+  expect(item("둘째")).toHaveFocus();
+  await userEvent.keyboard("{End}");
+  expect(item("셋째")).toHaveFocus();
+  await userEvent.keyboard("{Home}{ArrowDown}{Enter}");
+  expect(chosen).toHaveBeenCalledWith("둘째");
+});

@@ -26,8 +26,8 @@ export function useLogQuote(rows: readonly LogRow[], projectId?: string) {
     visible,
     getSelection: (element: HTMLElement) => {
       const lines = selection.all();
-      // A browser selection loses the rows the virtual list removed.
-      if (lines.length <= element.querySelectorAll("[data-picked]").length) {
+      // Over several lines a browser selection goes wrong: the virtual list removes rows and reuses them.
+      if (lines.length <= 1 && lines.length <= element.querySelectorAll("[data-picked]").length) {
         const browser = window.getSelection();
         if (browser && element.contains(browser.anchorNode) && element.contains(browser.focusNode)) {
           const text = browser.toString();

@@ -8,10 +8,11 @@ import { openTarget } from "../../workbench/open";
 import { useAgentSummary } from "../agents/AgentData";
 import { QueryError } from "../agents/detail/QueryError";
 import { addQuote } from "../agents/detail/quotes";
-import { ownerProject } from "../agents/model";
+import { type AgentTask, ownerProject, taskPlace } from "../agents/model";
+import { useProjectList } from "../projects/ProjectData";
 import { shownText, shownTime } from "./LogBody";
 import s from "./LogView.module.css";
-import { type PickedLog, sourceTitles } from "./logSelection";
+import { describeSources, type PickedLog } from "./logSelection";
 
 const REFUSED = {
   closed: "그사이 닫힌 에이전트 작업입니다. 다른 에이전트 작업을 선택해 주세요.",
@@ -25,14 +26,17 @@ function useQuote(picked: PickedLog) {
   const [frozen] = useState(picked);
   const [attempt, setAttempt] = useState(0);
   const [answer, setAnswer] = useState<{ quote?: LogQuote; error?: unknown }>({});
+  /** Set with the titles: the project all the sources belong to, if there is one. */
+  const [source, setSource] = useState<{ projectId?: string }>({});
   useEffect(() => {
     void attempt;
     const controller = new AbortController();
     setAnswer({});
     void (async () => {
       try {
-        const titles = await sourceTitles(client, frozen.lines);
+        const { titles, projectId } = await describeSources(client, frozen.lines);
         if (controller.signal.aborted) return;
+        setSource({ projectId });
         const lines = frozen.lines.map((line) => {
           const time = shownTime(line.ts);
           return {
@@ -54,7 +58,29 @@ function useQuote(picked: PickedLog) {
     })();
     return () => controller.abort();
   }, [client, frozen, attempt]);
-  return { ...answer, retry: () => setAttempt((n) => n + 1) };
+  return { ...answer, projectId: source.projectId, retry: () => setAttempt((n) => n + 1) };
+}
+
+/** The tasks to paste into, the log's project's first, and how the box names them. */
+function useTargets(projectId: string | undefined, chosen: string | undefined) {
+  const tasks = useAgentSummary()?.tasks ?? [];
+  const projects = useProjectList().data?.items;
+  const own = (task: AgentTask) => Number(!!projectId && ownerProject(task) === projectId);
+  const open = tasks.filter((task) => task.state !== "closed").sort((a, b) => own(b) - own(a));
+  const target = tasks.find((task) => task.id === chosen);
+  // A task that closed stays in the box until another one is chosen.
+  const options = target?.state === "closed" ? [target, ...open] : open;
+  const name = (task: AgentTask) => {
+    const same = options.filter((other) => other.title === task.title);
+    if (same.length < 2) return task.title;
+    // Until the projects are read, no place can name them.
+    if (!projects) return `${task.title} · ${task.id.slice(0, 6)}`;
+    const place = taskPlace(task, projects);
+    const places = same.map((other) => taskPlace(other, projects));
+    const title = places.some((other) => other !== place) ? `${task.title} · ${place}` : task.title;
+    return places.filter((other) => other === place).length > 1 ? `${title} · ${task.id.slice(0, 6)}` : title;
+  };
+  return { open, target, options, name };
 }
 
 export function QuoteDialog({
@@ -66,22 +92,14 @@ export function QuoteDialog({
   projectId?: string;
   onClose: () => void;
 }) {
-  const { quote, error, retry } = useQuote(picked);
+  const { quote, error, retry, projectId: sourceProject } = useQuote(picked);
   const agents = useAgentSummary();
   const [chosen, setChosen] = useState<string>();
   const [refused, setRefused] = useState<keyof typeof REFUSED>();
-  const tasks = agents?.tasks ?? [];
-  const own = (task: (typeof tasks)[number]) => Number(!!projectId && ownerProject(task) === projectId);
-  const open = tasks.filter((task) => task.state !== "closed").sort((a, b) => own(b) - own(a));
-  // The first choice holds: a list that changes must not move the paste to another task.
-  if (chosen === undefined && open[0]) setChosen(open[0].id);
-  const target = tasks.find((task) => task.id === chosen);
-  // A task that closed stays in the box until another one is chosen.
-  const options = target?.state === "closed" ? [target, ...open] : open;
-  const name = (task: (typeof tasks)[number]) =>
-    tasks.some((other) => other.id !== task.id && other.state !== "closed" && other.title === task.title)
-      ? `${task.title} · ${task.id.slice(0, 6)}`
-      : task.title;
+  const { open, target, options, name } = useTargets(sourceProject ?? projectId, chosen);
+  // Made once the sources are read, which the quote waits for. A list that changes later must not
+  // move the paste to another task.
+  if (quote && chosen === undefined && open[0]) setChosen(open[0].id);
   const paste = () => {
     if (!quote || !chosen) return;
     const result = !target || target.state === "closed" ? "closed" : addQuote(chosen, quote.text);
@@ -105,7 +123,7 @@ export function QuoteDialog({
         <>
           <Button onClick={onClose}>닫기</Button>
           {quote && (
-            <Button variant="primary" disabled={!chosen} onClick={paste}>
+            <Button variant="primary" disabled={!chosen || !agents?.list.data} onClick={paste}>
               초안에 붙이기
             </Button>
           )}

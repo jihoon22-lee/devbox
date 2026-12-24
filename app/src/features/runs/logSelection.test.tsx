@@ -24,7 +24,17 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(320);
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(900);
   Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: vi.fn() });
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const virtual = this.hasAttribute("data-source") ? (this.parentElement as HTMLElement) : null;
+    const list = this.closest('[role="log"]');
+    const top =
+      virtual && list ? Number(/translateY\((\d+)px\)/.exec(virtual.style.transform)?.[1]) - list.scrollTop : 0;
+    const height = virtual ? 24 : this === list ? 320 : 0;
+    return { top, bottom: top + height, left: 0, right: 900, width: 900, height, x: 0, y: top } as DOMRect;
+  });
 });
+/** The middle of the nth row from the top of the list. */
+const at = (n: number) => ({ x: 100, y: n * 24 + 12 });
 
 type Fed = { src?: LogSource; text: string };
 function deliver(wire: ProjectWire, lines: Fed[]) {
@@ -97,8 +107,8 @@ describe("picking lines of a log", () => {
   it("takes whole lines for a drag over two and a double click on one", async () => {
     const { wire, user } = await setup(numbered(20));
     await user.pointer([
-      { keys: "[MouseLeft>]", target: row(3), offset: 2 },
-      { target: row(4), offset: 3 },
+      { keys: "[MouseLeft>]", target: row(3), coords: at(2), offset: 2 },
+      { target: row(4), coords: at(3), offset: 3 },
       "[/MouseLeft]",
     ]);
     expect(pickedRows()).toHaveLength(2);
@@ -157,8 +167,8 @@ describe("picking lines of a log", () => {
   it("sends only the text selected inside one line", async () => {
     const { user } = await setup(numbered(20));
     await user.pointer([
-      { keys: "[MouseLeft>]", target: row(3), coords: { x: 0 }, offset: 0 },
-      { coords: { x: 40 }, offset: 4 },
+      { keys: "[MouseLeft>]", target: row(3), coords: at(2), offset: 0 },
+      { coords: { ...at(2), x: 140 }, offset: 4 },
       "[/MouseLeft]",
     ]);
     expect(pickedRows()).toHaveLength(1);
@@ -234,6 +244,89 @@ describe("picking lines of a log", () => {
   });
 });
 
+describe("dragging over a log", () => {
+  it("takes every row up to the last visible one in one jump past the list", async () => {
+    const { user } = await setup(numbered(8));
+    await user.pointer([
+      { keys: "[MouseLeft>]", target: row(2), coords: at(1) },
+      { target: document.body, coords: { x: -50, y: 900 } },
+      "[/MouseLeft]",
+    ]);
+    expect(pickedRows()).toHaveLength(7);
+  });
+
+  it("follows the list that scrolls below a pointer held at the edge", async () => {
+    const { user } = await setup(numbered(100));
+    await user.pointer([
+      { keys: "[MouseLeft>]", target: row(2), coords: at(1) },
+      { target: document.body, coords: { x: 100, y: 900 } },
+    ]);
+    scrollTo(30);
+    await waitFor(() => expect(row(44).closest("[data-picked]")).not.toBeNull());
+    await user.pointer("[/MouseLeft]");
+  });
+
+  it("picks nothing for a press while other rows move under the pointer", async () => {
+    const { wire, user } = await setup(numbered(8));
+    await user.pointer({ keys: "[MouseLeft>]", target: row(2), coords: at(1) });
+    deliver(wire, numbered(3, 9));
+    scrollTo(3);
+    await user.pointer([{ target: row(5), coords: at(1) }, "[/MouseLeft]"]);
+    expect(pickedRows()).toHaveLength(0);
+  });
+
+  it("sends the picked lines, not a browser selection that grew past them", async () => {
+    const { user } = await setup(numbered(20));
+    await pick(user, 3, 5);
+    scrollTo(0);
+    const range = document.createRange();
+    range.setStart(row(1).firstChild!, 0);
+    range.setEnd(row(5).firstChild!, 6);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    fireEvent.contextMenu(row(4));
+    await user.click(screen.getByRole("menuitem", { name: "변환 도구로 보내기" }));
+    expect(useTransformHandoff.getState().pending!.text).toBe("line 3\nline 4\nline 5");
+  });
+});
+
+it("drops the pick when the rows are replaced, not when the front is trimmed", () => {
+  const made = (text: string): LogLine => ({ src: source, ts: "2026-12-24T00:00:00Z", stream: "stdout", text });
+  const [a, b, c] = [made("a"), made("b"), made("c")];
+  const { result, rerender } = renderHook((rows: LogRow[]) => useLogSelection(rows), { initialProps: [a, b, c] });
+  const press = (line: LogLine, shiftKey: boolean) =>
+    act(() => {
+      const event = { button: 0, shiftKey, clientX: 0, clientY: 0, currentTarget: document.body };
+      result.current.handlers(line).onPointerDown!(event as never);
+      window.dispatchEvent(new Event("pointerup"));
+    });
+  press(b, false);
+  rerender([b, c]);
+  press(c, true);
+  expect(result.current.picked()!.lines).toEqual([b, c]);
+  press(b, false);
+  const next = [made("a"), made("b"), made("c")];
+  rerender(next);
+  press(next[2]!, true);
+  expect(result.current.picked()!.lines).toEqual([next[2]]);
+});
+
+it("picks nothing while the list shows no row under a drag", () => {
+  const [a, b] = ["a", "b"].map(
+    (text): LogLine => ({ src: source, ts: "2026-12-24T00:00:00Z", stream: "stdout", text }),
+  ) as [LogLine, LogLine];
+  const { result } = renderHook((rows: LogRow[]) => useLogSelection(rows), { initialProps: [b, a] });
+  act(() => {
+    const event = { button: 0, shiftKey: false, clientX: 0, clientY: 0, currentTarget: document.body };
+    result.current.handlers(a).onPointerDown!(event as never);
+  });
+  act(() => {
+    window.dispatchEvent(new MouseEvent("pointermove", { buttons: 1, clientY: 900 }));
+    window.dispatchEvent(new Event("pointerup"));
+  });
+  expect(result.current.picked()).toBeNull();
+});
+
 it("leaves gap rows out and follows a buffer that drops lines in front", () => {
   const [a, b, c, d] = ["a", "b", "c", "d"].map(
     (text): LogLine => ({ src: source, ts: "2026-12-24T00:00:00Z", stream: "stdout", text }),
@@ -244,7 +337,7 @@ it("leaves gap rows out and follows a buffer that drops lines in front", () => {
   });
   const press = (row: LogLine, shiftKey: boolean) =>
     act(() => {
-      const event = { button: 0, shiftKey, clientX: 0, clientY: 0 };
+      const event = { button: 0, shiftKey, clientX: 0, clientY: 0, currentTarget: document.body };
       result.current.handlers(row).onPointerDown!(event as never);
       window.dispatchEvent(new Event("pointerup"));
     });
