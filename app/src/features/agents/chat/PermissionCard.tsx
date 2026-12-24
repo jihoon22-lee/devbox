@@ -1,6 +1,7 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useContext, useState } from "react";
 import type { ChatFile } from "../../../rpc/gen/rpc";
 import { Answers } from "./Answers";
+import { AskedContext } from "./CardButton";
 import s from "./Chat.module.css";
 import { cardTitle, drawnLines, lineCount } from "./cardRules";
 import { changeText, cutText, folderText } from "./chatText";
@@ -28,6 +29,7 @@ export function PermissionCard({ feed, position }: { feed: Feed; position: numbe
   const item = useRow(feed, position);
   const before = useRow(feed, position - 1);
   const [all, setAll] = useState(false);
+  const id = useContext(AskedContext);
   if (item?.body.kind !== "request" || item.body.ask.type !== "permission") return null;
   const { body } = item;
   const { subject, folder, reason, files } = item.body.ask;
@@ -36,8 +38,17 @@ export function PermissionCard({ feed, position }: { feed: Feed; position: numbe
   const more = total(drawn) < lines;
   return (
     <>
-      <h3>{cardTitle(body, before?.body)}</h3>
-      {subject && <div className={s.code}>{subject}</div>}
+      <h3 id={`${id}title`}>{cardTitle(body, before?.body)}</h3>
+      {subject ? (
+        <div id={`${id}what`} className={s.code}>
+          {subject}
+        </div>
+      ) : (
+        // The names without the changes, for `aria-describedby`.
+        <p id={`${id}what`} hidden>
+          {files.map((file) => `${changeText(file.change)} ${file.path}`).join(", ")}
+        </p>
+      )}
       {files.length > 0 && (
         <ul className={s.files}>
           {files.map((file, index) => (

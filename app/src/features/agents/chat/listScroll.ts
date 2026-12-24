@@ -457,7 +457,11 @@ export class ListScroll implements ListHandle {
     if (aim.from !== undefined) {
       const { activeElement } = document;
       // The button that asked may be gone.
-      if (activeElement === aim.from || activeElement === document.body) row.focus({ preventScroll: true });
+      if (activeElement === aim.from || activeElement === document.body) {
+        row.focus({ preventScroll: true });
+        // A low pane may have scrolled the list itself away.
+        this.box!.scrollIntoView?.({ block: "nearest" });
+      }
       aim.from = undefined;
     }
     return true;

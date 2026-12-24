@@ -5,6 +5,22 @@
   flex-direction: column;
   container-type: inline-size;
 }
+/* The parts of a conversation also go by the height of the pane. What is too much for it scrolls as a whole. */
+.conversation {
+  container-type: size;
+  overflow: hidden auto;
+}
+.about {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+}
+.about > * {
+  flex: none;
+}
+.detail .unfold {
+  display: none;
+}
 .header {
   padding: 12px;
   border-bottom: 1px solid var(--border);
@@ -245,6 +261,28 @@
   }
   .patch {
     min-height: 0;
+  }
+}
+/* A low pane, such as the smallest window at 150%. */
+@container (height <= 540px) {
+  .detail .unfold {
+    display: inline-flex;
+  }
+  .about {
+    max-height: 50cqh;
+    overflow: auto;
+  }
+  /* What went wrong stays, also what could not be cleaned up. */
+  .about:not([data-open]) > .header:not(:has(> .cleanup)),
+  .about:not([data-open]) > .header > :not(.cleanup),
+  .about:not([data-open]) > .actions {
+    display: none;
+  }
+  /* As high as its parts have to be, so that nothing is cut off inside. */
+  .talk {
+    flex: 1 0 auto;
+    min-height: auto;
+    overflow: visible;
   }
 }
 @media (forced-colors: active) {

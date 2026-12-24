@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { createContext, useContext, useLayoutEffect, useRef } from "react";
 import { Button, type ButtonProps } from "../../../ui/Button";
 
 /** For a button that may go away: its focus goes to its row. `stay`: without scrolling there. */
@@ -13,6 +13,11 @@ export function useLeavingButton(stay = false) {
   }, [stay]);
   return button;
 }
+
+/** What the ids of a card's title and of what it is about begin with. */
+export const AskedContext = createContext<string | undefined>(undefined);
+/** Of the row and of each button: two open cards have the same buttons. */
+export const askedBy = (id: string) => `${id}title ${id}what`;
 
 /**
  * A button of a request's card. It is keyed by what the card shows, so that a key being held or a
@@ -31,10 +36,12 @@ export function CardButton({
   onClick(): void;
 }) {
   const button = useLeavingButton();
+  const asked = useContext(AskedContext);
   return (
     <Button
       {...props}
       ref={button}
+      aria-describedby={asked && askedBy(asked)}
       size="sm"
       aria-disabled={off || waits || undefined}
       onClick={() => {

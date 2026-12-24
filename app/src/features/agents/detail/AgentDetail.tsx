@@ -1,9 +1,9 @@
 import { useParams } from "@tanstack/react-router";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { useStartSource } from "../../../shell/startSource";
 import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
-import { useKeptScroll } from "../../../workbench/kept";
+import { useKept, useKeptScroll } from "../../../workbench/kept";
 import { closeTargets } from "../../../workbench/open";
 import { usePane } from "../../../workbench/pane";
 import { targetKey } from "../../../workbench/target";
@@ -95,6 +95,9 @@ export function AgentDetail({
     setFocus(undefined);
   }, [requested, chat]);
   const contentScroll = useKeptScroll(`detail:${tab}`);
+  // In a low pane a conversation folds away what is known of its task.
+  const [unfolded, setUnfolded] = useKept("detail.top", false);
+  const top = useId();
   usePopoutTitle(task ? `${task.title} · ${stateLabel(task.state, task.firstInstruction)}` : "에이전트 작업", popout);
   // Merging or discarding removes a work folder, so a closed one is no place to start from. A tidied
   // task keeps its files.
@@ -169,8 +172,8 @@ export function AgentDetail({
       />
     </div>
   );
-  return (
-    <article className={s.detail} aria-label="에이전트 작업 상세">
+  const about = (
+    <>
       <AgentHeader
         task={task}
         place={taskPlace(task, projects.data?.items, home)}
@@ -196,27 +199,51 @@ export function AgentDetail({
           setTab("run");
         }}
       />
+    </>
+  );
+  return (
+    <article className={chat ? `${s.detail} ${s.conversation}` : s.detail} aria-label="에이전트 작업 상세">
+      {chat ? (
+        <div id={top} className={s.about} data-open={unfolded || undefined}>
+          {about}
+        </div>
+      ) : (
+        about
+      )}
       <Tabs
         items={tabs}
         active={tab}
         onSelect={selectTab}
         actions={
-          <Button
-            size="sm"
-            onClick={() =>
-              void openPopout("agent", id).catch(() =>
-                useToasts.getState().push({ tone: "danger", title: "새 창을 열지 못했습니다" }),
-              )
-            }
-          >
-            새 창으로
-          </Button>
+          <>
+            {chat && (
+              <Button
+                size="sm"
+                className={s.unfold}
+                aria-expanded={unfolded}
+                aria-controls={top}
+                onClick={() => setUnfolded(!unfolded)}
+              >
+                작업 정보
+              </Button>
+            )}
+            <Button
+              size="sm"
+              onClick={() =>
+                void openPopout("agent", id).catch(() =>
+                  useToasts.getState().push({ tone: "danger", title: "새 창을 열지 못했습니다" }),
+                )
+              }
+            >
+              새 창으로
+            </Button>
+          </>
         }
       />
       <div
         // The conversation scrolls itself and keeps its own place.
         ref={tab === "chat" ? undefined : contentScroll}
-        className={s.content}
+        className={tab === "chat" ? `${s.content} ${s.talk}` : s.content}
         role="tabpanel"
         aria-label={tabs.find((item) => item.id === tab)?.label}
       >

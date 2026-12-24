@@ -1,6 +1,7 @@
-import { createContext, memo, type ReactNode, useContext } from "react";
+import { createContext, memo, type ReactNode, useContext, useId } from "react";
 import type { ChatItemBody, TimelineItem } from "../../../rpc/gen/rpc";
 import { useToasts } from "../../../ui";
+import { AskedContext, askedBy } from "./CardButton";
 import s from "./Chat.module.css";
 import { rowName } from "./chatText";
 import { rowText } from "./copy";
@@ -32,6 +33,7 @@ export const ChatRow = memo(
     const item = useRow(feed, position);
     const asks = useIsLastAnswer(feed, position);
     const { workdir, tool } = useContext(RowsContext);
+    const id = useId();
     if (!item) return null;
     return (
       // Takes the focus of a button that goes away, and of a jump to the row.
@@ -42,17 +44,20 @@ export const ChatRow = memo(
         data-row={position}
         data-user={item.body.kind === "user" || undefined}
         aria-label={rowName(item.body, tool)}
+        aria-describedby={item.body.kind === "request" ? askedBy(id) : undefined}
         tabIndex={-1}
       >
         {/* What a selection takes from the row. */}
         <div data-row-text>
-          <RowBoundary body={item.body} below={below(item)}>
-            {item.body.kind === "request" ? (
-              <RequestCard feed={feed} item={item} body={item.body} />
-            ) : (
-              <ItemView item={item} workdir={workdir} asks={asks} height={height} />
-            )}
-          </RowBoundary>
+          <AskedContext.Provider value={id}>
+            <RowBoundary body={item.body} below={below(item)}>
+              {item.body.kind === "request" ? (
+                <RequestCard feed={feed} item={item} body={item.body} />
+              ) : (
+                <ItemView item={item} workdir={workdir} asks={asks} height={height} />
+              )}
+            </RowBoundary>
+          </AskedContext.Provider>
         </div>
         {!OURS.has(item.body.kind) && (
           <Copy

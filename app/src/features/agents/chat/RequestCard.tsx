@@ -6,6 +6,7 @@ import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { useKept } from "../../../workbench/kept";
 import { Answers, type CardAnswering, CardContext, type Request } from "./Answers";
+import { AskedContext } from "./CardButton";
 import s from "./Chat.module.css";
 import { cardTitle } from "./cardRules";
 import { askerText } from "./chatText";
@@ -161,13 +162,18 @@ function Card({ item, body, children }: { item: TimelineItem; body: Request; chi
 }
 
 function QuestionCard({ item, body }: { item: TimelineItem; body: Request }) {
+  const id = useContext(AskedContext);
   if (body.ask.type !== "question") return null;
   const { asker, text } = body.ask;
   return (
     <>
-      <h3>{cardTitle(body, undefined)}</h3>
+      <h3 id={`${id}title`}>{cardTitle(body, undefined)}</h3>
       {asker && <p className={s.note}>{askerText(asker)}</p>}
-      {text && <div className={s.text}>{text}</div>}
+      {text && (
+        <div id={`${id}what`} className={s.text}>
+          {text}
+        </div>
+      )}
       <Answers item={item} body={body} />
     </>
   );

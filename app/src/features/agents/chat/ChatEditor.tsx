@@ -159,7 +159,11 @@ function openEditor(
       // The click ends a press that began before the text now in the box was there to be seen.
       if (pressed === undefined || pressed === taking) keys.submit();
     },
-    focus: () => view.focus(),
+    focus() {
+      view.focus();
+      // CodeMirror leaves the page where it is, and a low pane may scroll as a whole.
+      (parent.closest("form") ?? parent).scrollIntoView?.({ block: "nearest" });
+    },
     settings: (...settings) => view.dispatch(newSettings(...settings)),
     asText() {
       // The next Enter would complete it to a command again.

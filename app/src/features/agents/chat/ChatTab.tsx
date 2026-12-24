@@ -2,6 +2,7 @@ import { type KeyboardEvent, type ReactNode, useCallback, useMemo, useState } fr
 import { useRpcQuery } from "../../../rpc/query";
 import { putLast } from "../detail/drafts";
 import { type AgentTask, toolLabel } from "../model";
+import { Announcer } from "./Announcer";
 import s from "./Chat.module.css";
 import { ChatHeader } from "./ChatHeader";
 import { ChatList } from "./ChatList";
@@ -61,14 +62,23 @@ export function ChatTab({
           <AnsweringContext.Provider value={answering}>
             <ChatList key={task.id} feed={feed} task={task} popout={popout} />
           </AnsweringContext.Provider>
-          {!closed && <StillRunning feed={feed} tool={toolLabel(profiles, task.profile)} />}
         </OpenedContext.Provider>
         <ToComposerContext.Provider value={toComposer}>
-          <StatusLine task={task} feed={feed} popout={popout} />
-          {/* A closed task answers anything with `bad_state`. */}
+          {/* A low pane scrolls these together: the outer box gives way, the inner one is as high as may be. */}
+          <div className={s.between}>
+            <div>
+              {/* A closed task answers anything with `bad_state`. */}
+              {!closed && (
+                <OpenedContext.Provider value={openedOf(task.id)}>
+                  <StillRunning feed={feed} tool={toolLabel(profiles, task.profile)} />
+                </OpenedContext.Provider>
+              )}
+              <StatusLine task={task} feed={feed} popout={popout} />
+              {!closed && <QueueList task={task} feed={feed} />}
+            </div>
+          </div>
           {!closed && (
             <>
-              <QueueList task={task} feed={feed} />
               <RequestLine task={task} feed={feed} />
               <Composer
                 task={task}
@@ -80,6 +90,7 @@ export function ChatTab({
           )}
         </ToComposerContext.Provider>
       </ListProvider>
+      <Announcer feed={feed} title={task.title} />
     </div>
   );
 }

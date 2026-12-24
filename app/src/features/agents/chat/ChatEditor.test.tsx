@@ -334,8 +334,13 @@ test("a request for the focus is taken each time it rises", () => {
   act(() => box().blur());
   show([], 1);
   expect(box()).not.toHaveFocus();
+  // A low pane scrolls as a whole: the box may be out of sight.
+  const seen = vi.fn();
+  Object.assign(Element.prototype, { scrollIntoView: seen });
   show([], 2);
   expect(box()).toHaveFocus();
+  expect(seen.mock.contexts[0]).toContainElement(box());
+  Reflect.deleteProperty(Element.prototype, "scrollIntoView");
 });
 
 test("writing_draws_only_the_buttons", async () => {

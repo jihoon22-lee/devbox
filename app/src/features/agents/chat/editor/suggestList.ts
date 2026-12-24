@@ -184,8 +184,19 @@ const look = EditorView.theme({
   [SELECTED]: { backgroundColor: "var(--selection)", color: "var(--fg)" },
   ".cm-tooltip-autocomplete-disabled": { opacity: "0.6" },
   ".cm-completionLabel, .cm-tooltip .cm-completionDetail": { overflow: "hidden", textOverflow: "ellipsis" },
-  ".cm-completionLabel": { flex: "none", maxWidth: "60%" },
-  ".cm-tooltip .cm-completionDetail": { margin: "0", color: "var(--fg-muted)", fontStyle: "normal" },
+  // The folder of a file, or what a command does, gives way before the name.
+  ".cm-completionLabel": { flex: "0 1 auto" },
+  ".cm-tooltip .cm-completionDetail": {
+    flex: "0 9999 auto",
+    margin: "0",
+    color: "var(--fg-muted)",
+    fontStyle: "normal",
+  },
+  "@media (forced-colors: active)": {
+    // No Canvas backplate, which would hide HighlightText (`CommandPalette.module.css`).
+    [SELECTED]: { forcedColorAdjust: "none", backgroundColor: "Highlight", color: "HighlightText" },
+    [`${SELECTED} .cm-completionDetail`]: { color: "HighlightText" },
+  },
 });
 
 /**

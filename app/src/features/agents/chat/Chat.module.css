@@ -7,9 +7,11 @@
 .chat {
   height: 100%;
 }
+/* The basis is a length: in a low pane the height of all rows would count as the least there has to be. */
 .items {
   position: relative;
-  flex: 1;
+  flex: 1 1 0px;
+  min-height: 64px;
 }
 /* `overflow-anchor` stays on: the browser keeps the line when a part of the row on screen gets its height. */
 .log {
@@ -82,6 +84,13 @@
   position: relative;
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--border);
+}
+/* Which box a jump or a press led to has to be seen. The list cuts off what is outside. */
+.row:focus,
+.queue li:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: none;
 }
 /* On the line above the row, so that it covers no button and hardly any text. */
 .copy {
@@ -377,8 +386,10 @@
 .setting > svg {
   flex: none;
 }
-/* The buttons of a dialog, as its footer lays them out. */
-.buttons {
+/* The buttons of a dialog, as its footer lays them out, and boxes that only a low pane has. */
+.buttons,
+.between,
+.between > div {
   display: contents;
 }
 .queue {
@@ -517,9 +528,69 @@
   outline-offset: 1px;
 }
 .editor[data-as-text] :global(.cm-command) {
-  color: inherit;
+  all: unset;
 }
 .suggest {
   color: var(--fg-muted);
   font-size: var(--text-xs);
+}
+/* The containers of `detail/Detail.module.css`. */
+@container (width <= 560px) {
+  .write {
+    flex-basis: 100%;
+  }
+}
+@container (height <= 540px) {
+  /* One line, which is pushed sideways. */
+  .top,
+  .settings,
+  .headPart,
+  .headLine {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+  .top {
+    overflow-x: auto;
+    scrollbar-width: thin;
+    white-space: nowrap;
+  }
+  .top > *,
+  .settings > * {
+    flex: none;
+    max-width: none;
+  }
+  .settings > .note {
+    order: 0;
+    width: auto;
+  }
+  /* Beside the button that was refused, also where that is the last thing in sight. */
+  .said:not(:empty) {
+    position: sticky;
+    right: 0;
+    background: var(--bg-0);
+  }
+  /* These scroll as one. The outer box grows from one line to what is in it: it gives way before the pane scrolls. */
+  .between {
+    display: flex;
+    flex: 1000 0 33px;
+    flex-direction: column;
+    min-height: 0;
+    max-height: max-content;
+  }
+  .between > div {
+    display: block;
+    max-height: 25cqh;
+    overflow: auto;
+  }
+  .process {
+    padding-block: var(--space-1);
+  }
+  .queue {
+    max-height: none;
+  }
+  /* Three lines. */
+  .write .editor :global(.cm-scroller) {
+    max-height: 72px;
+  }
 }

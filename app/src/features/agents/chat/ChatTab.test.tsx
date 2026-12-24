@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ChatConversation, ChatFailure, ChatTimeline } from "../../../rpc/gen/rpc";
+import type { ChatConversation, ChatFailure, ChatTimeline, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { TooltipProvider } from "../../../ui";
 import { openTarget } from "../../../workbench/open";
@@ -9,15 +9,18 @@ import { ProjectDataProvider } from "../../projects/ProjectData";
 import { ProjectWire } from "../../projects/test-wire";
 import { AgentDataProvider } from "../AgentData";
 import { AgentDetail } from "../detail/AgentDetail";
+import detailStyles from "../detail/Detail.module.css";
 import { useDrafts, useSending } from "../detail/drafts";
 import { useAgentsData } from "../hooks";
 import type { AgentTask } from "../model";
-import { chatTask, conversation } from "../test-fixtures";
+import { chatTask, task as cliTask, conversation } from "../test-fixtures";
 import { renderAgents, settle } from "../test-panes";
 import { useAgentsUi } from "../ui";
 import { openedOf } from "./opened";
 import { askForRequest } from "./requested";
 import { forgetWindow } from "./submission";
+import { row as instruction } from "./test-composer";
+import { fakeLayout } from "./test-layout";
 import { history, line, long, mountTab as mount, said } from "./test-tab";
 import { boxText, requestRow, sizedList, typeText } from "./testing";
 
@@ -191,7 +194,7 @@ function Detail() {
   const data = useAgentsData();
   return <AgentDetail id="c" data={data} />;
 }
-async function detail(task: AgentTask) {
+async function detail(task: AgentTask, first = "대화") {
   const wire = new ProjectWire({ trustNotRequired: true });
   render(
     <RpcProvider client={wire.client}>
@@ -206,7 +209,7 @@ async function detail(task: AgentTask) {
   );
   await waitFor(() => expect(wire.requests("agents.get")).toHaveLength(1));
   await act(async () => wire.reply("agents.get", task));
-  await screen.findByRole("tab", { name: "대화" });
+  await screen.findByRole("tab", { name: first });
   return wire;
 }
 const tabs = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
@@ -434,4 +437,153 @@ test("what was opened in an answer is kept for its task", async () => {
   cleanup();
   await mount({}, chatTask("kept"), rows);
   expect(screen.queryByRole("button", { name: /모두 보기/ })).not.toBeInTheDocument();
+});
+
+/** A conversation in the detail of its task, once it was read. */
+async function talk(state: Partial<ChatConversation>, items = history.items) {
+  const wire = await detail(chatTask("c"));
+  await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(1));
+  await act(async () => {
+    wire.reply("agents.timeline", { ...history, items });
+    wire.reply("agents.conversation", conversation("c", state));
+  });
+  return wire;
+}
+const running = { id: "t", by: "user" as const, startedMs: Date.now() };
+
+test("every_part_has_its_name", async () => {
+  fakeLayout();
+  const wire = await talk(
+    {
+      turn: running,
+      requests: [2],
+      queue: { paused: null, direct: null, items: ["i1", "i2"].map((id) => instruction(id, { state: "queued" })) },
+      work: [{ id: "w", command: "sleep 60", process: true }],
+      context: { used: 10, size: 100 },
+      commands: [{ name: "review", description: "" }],
+      permissions,
+    },
+    [...history.items, requestRow(2)],
+  );
+  const part = within(await screen.findByRole("tabpanel", { name: "대화" }));
+  const head = within(part.getByRole("group", { name: "대화 설정" }));
+  expect(part.getByRole("meter", { name: "문맥" })).toBeInTheDocument();
+  const list = part.getByRole("log", { name: "대화" });
+  expect(list).toHaveAttribute("aria-live", "off");
+  const rows = within(list).getAllByRole("article");
+  expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["나", "승인 요청"]);
+  expect(part.getByRole("button", { name: "도구가 띄운 작업 1개" })).toHaveAttribute("aria-expanded");
+  expect(said().map((status) => status.textContent)).toEqual(
+    expect.arrayContaining(["답을 기다리는 중", "답을 기다리는 요청 1개"]),
+  );
+  expect(within(part.getByRole("list", { name: "전송 예약" })).getAllByRole("listitem")).toHaveLength(2);
+  expect(part.getByRole("textbox", { name: "에이전트에게 보낼 지시" })).toBeInTheDocument();
+
+  typeText("/");
+  const candidates = await screen.findByRole("listbox", { name: "후보" });
+  expect(within(candidates).getByRole("option", { name: "/review" })).toBeInTheDocument();
+  for (const name of ["모델", "추론", "권한"]) {
+    fireEvent.keyDown(head.getByRole("button", { name: new RegExp(`^${name}: `) }), { key: "Enter" });
+    const menu = screen.getByRole("menu", { name });
+    if (name === "권한") expect(within(menu).getAllByRole("menuitemradio").length).toBeGreaterThan(1);
+    fireEvent.keyDown(menu, { key: "Escape" });
+  }
+  fireEvent.click(part.getByRole("button", { name: "예약 멈추기" }));
+  await waitFor(() => expect(wire.requests("agents.queue")).toHaveLength(1));
+  await act(async () => wire.fail("agents.queue"));
+  expect(part.getByRole("alert")).not.toBeEmptyDOMElement();
+});
+
+test("the_boxes_that_speak_are_there_first", async () => {
+  const wire = await mount();
+  const boxes = screen.getAllByRole("status").filter((box) => !box.closest("[role='group'], header"));
+  const told = document.querySelector("[data-chat]")!.lastElementChild;
+  expect(told).toHaveAttribute("aria-live", "polite");
+  expect(told).toBeEmptyDOMElement();
+  for (const box of boxes) expect(box).toBeEmptyDOMElement();
+  await wire.become({ turn: running, requests: [1] });
+  await waitFor(() => expect(said()).toHaveLength(2));
+  // Not new ones, which some screen readers do not read.
+  for (const box of said()) expect(boxes).toContain(box);
+});
+
+test("a_card_tells_what_it_asks", async () => {
+  fakeLayout();
+  const files = {
+    ...requestRow(3),
+    body: {
+      ...requestRow(3).body,
+      ask: {
+        type: "permission",
+        action: "files",
+        subject: "",
+        files: ["a.ts", "b.ts"].map((path) => ({ path, change: { type: "delete" }, diff: "", leftOut: 0 })),
+      },
+    },
+  } as unknown as TimelineItem;
+  const question = {
+    ...requestRow(4),
+    body: {
+      ...requestRow(4).body,
+      ask: { type: "question", text: "어느 쪽으로 할까요?", fields: [] },
+      answers: ["accept"],
+    },
+  } as unknown as TimelineItem;
+  await mount({ turn: running, requests: [2, 3, 4] }, undefined, {
+    ...history,
+    items: [...history.items, requestRow(2), files, question],
+  });
+  const [command, change, asked] = [2, 3, 4].map((at) => document.querySelector<HTMLElement>(`[data-row='${at}']`)!);
+  const buttons = (row: HTMLElement) => within(row).getAllByRole("button", { name: /^(이번만 허용|거절|확인)$/ });
+  for (const each of [command!, ...buttons(command!)]) {
+    expect(each).toHaveAccessibleDescription("명령을 실행하려고 합니다 rm -rf build");
+  }
+  for (const each of [change!, ...buttons(change!)])
+    expect(each).toHaveAccessibleDescription("파일을 바꾸려고 합니다 삭제 a.ts, 삭제 b.ts");
+  for (const each of [asked!, ...buttons(asked!)])
+    expect(each).toHaveAccessibleDescription("질문에 답해 주세요 어느 쪽으로 할까요?");
+  expect(document.querySelector("[data-row='1']")).not.toHaveAttribute("aria-describedby");
+});
+
+test("a_conflict_is_seen_in_a_low_pane", async () => {
+  const wire = await detail(chatTask("c"));
+  await waitFor(() => expect(wire.requests("agents.rebase_status")).toHaveLength(1));
+  await act(async () => wire.reply("agents.rebase_status", { owned: true, files: ["a.txt"], uncommitted: 0 }));
+  const shut = [detailStyles.header, detailStyles.actions].map((name) => document.querySelector(`.${name}`)!);
+  const box = document.getElementById(
+    screen.getByRole("button", { name: "작업 정보" }).getAttribute("aria-controls")!,
+  )!;
+  // What a low pane does not draw is these two, side by side with what has to be seen.
+  for (const each of shut) expect(each.parentElement).toBe(box);
+  const conflict = await screen.findByText(/a\.txt/);
+  fireEvent.keyDown(screen.getByRole("button", { name: /더 보기/ }), { key: "Enter" });
+  fireEvent.click(screen.getByRole("menuitem", { name: "검토 시작" }));
+  await waitFor(() => expect(wire.requests("agents.review")).toHaveLength(1));
+  await act(async () => wire.fail("agents.review"));
+  const failure = await within(box).findByRole("alert");
+  for (const each of shut) for (const seen of [conflict, failure]) expect(each).not.toContainElement(seen);
+});
+
+test("what a low pane folds away is unfolded for this pane, also after a look at another tab", async () => {
+  await talk({});
+  const fold = () => screen.getByRole("button", { name: "작업 정보" });
+  const box = document.getElementById(fold().getAttribute("aria-controls")!)!;
+  expect(fold()).toHaveAttribute("aria-expanded", "false");
+  expect(box).not.toHaveAttribute("data-open");
+  fold().focus();
+  fireEvent.click(fold());
+  expect(fold()).toHaveAttribute("aria-expanded", "true");
+  expect(fold()).toHaveFocus();
+  expect(box).toHaveAttribute("data-open");
+  fireEvent.click(screen.getByRole("tab", { name: "파일" }));
+  fireEvent.click(screen.getByRole("tab", { name: "대화" }));
+  expect(fold()).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(fold());
+  expect(fold()).toHaveAttribute("aria-expanded", "false");
+});
+
+test("a terminal task has nothing to fold", async () => {
+  await detail(cliTask("c"), "터미널");
+  expect(screen.queryByRole("button", { name: "작업 정보" })).not.toBeInTheDocument();
+  expect(document.querySelector(`.${detailStyles.header}`)!.parentElement!.tagName).toBe("ARTICLE");
 });

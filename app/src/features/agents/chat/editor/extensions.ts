@@ -47,15 +47,27 @@ const pathMarks = ViewPlugin.fromClass(
   { decorations: (plugin) => plugin.decorations },
 );
 
-/** As the app's text boxes look: one line to ten, then it scrolls. */
+/** As the app's text boxes look: one line to ten, then it scrolls. In a low pane three (`Chat.module.css`). */
 const look = EditorView.theme({
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "inherit", lineHeight: "20px", maxHeight: "212px", overflowY: "auto" },
-  ".cm-content": { padding: "6px 0", caretColor: "var(--fg)" },
+  // Not as wide as the line of an empty box would like to be.
+  ".cm-content": { minWidth: "0", padding: "6px 0", caretColor: "var(--fg)" },
   ".cm-line": { padding: "0 var(--space-2)" },
-  ".cm-placeholder": { color: "var(--fg-muted)" },
-  ".cm-command": { color: "var(--accent)" },
-  // Over the red that CodeMirror has for this class.
+  // One line: an empty box is no higher for it. All of it is in `aria-placeholder`.
+  ".cm-placeholder": {
+    maxWidth: "100%",
+    overflow: "hidden",
+    color: "var(--fg-muted)",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  ".cm-command": { color: "var(--accent)", textDecoration: "underline" },
+  "@media (forced-colors: active)": {
+    // No Canvas backplate, which would hide HighlightText (`CommandPalette.module.css`).
+    ".cm-command": { forcedColorAdjust: "none", backgroundColor: "Highlight", color: "HighlightText" },
+  },
+  // Over the red of CodeMirror's own theme.
   ".cm-line .cm-specialChar": { color: "var(--warn)" },
   ".cm-path": { backgroundColor: "var(--selection)", borderRadius: "var(--radius-sm)" },
 });

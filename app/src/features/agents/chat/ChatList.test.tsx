@@ -527,6 +527,8 @@ test("a row that is not there leaves the reader at the end", async () => {
 });
 
 test("a_jump_does_not_take_the_focus_back", async () => {
+  const seen = vi.fn();
+  Object.assign(Element.prototype, { scrollIntoView: seen });
   const chat = await mountList(page(answerRows(901, 1000), 1, true));
   await act(async () => void chat.list().jump(3, "box"));
   await act(async () => screen.getByLabelText("작성칸").focus());
@@ -534,9 +536,13 @@ test("a_jump_does_not_take_the_focus_back", async () => {
   await frames(4);
   expect(chat.top()).toEqual({ position: 3, inside: 0 });
   expect(screen.getByLabelText("작성칸")).toHaveFocus();
+  expect(seen).not.toHaveBeenCalled();
   await act(async () => void chat.list().jump(5, "box"));
   await frames(4);
   expect(article(chat, 5)).toHaveFocus();
+  // A low pane scrolls as a whole: the list itself may be out of sight.
+  expect(seen.mock.contexts).toEqual([chat.log()]);
+  Reflect.deleteProperty(Element.prototype, "scrollIntoView");
 });
 
 test("the_end_key_reads_the_last_page", async () => {
