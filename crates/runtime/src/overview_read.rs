@@ -78,11 +78,18 @@ pub(crate) struct Reads {
     projects: Mutex<HashMap<String, Slot>>,
     #[cfg(test)]
     hook: Mutex<Option<ReadHook>>,
+    /// Calls that have a read to wait for.
+    #[cfg(test)]
+    waiting: std::sync::atomic::AtomicUsize,
 }
 
 impl Reads {
     fn slots(&self) -> std::sync::MutexGuard<'_, HashMap<String, Slot>> {
         self.projects.lock().expect("overview reads")
+    }
+    #[cfg(test)]
+    pub(crate) fn waiting(&self) -> usize {
+        self.waiting.load(std::sync::atomic::Ordering::SeqCst)
     }
     /// Forget removed projects. A slot with a read under way stays: the list of this call can
     /// be older than the project.
@@ -323,6 +330,10 @@ impl RuntimeService {
         slots: Arc<Semaphore>,
         call: Call,
     ) -> Read {
+        #[cfg(test)]
+        self.reads
+            .waiting
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         loop {
             let read = match wait(&mut flight, call).await {
                 Ok(read) => read,

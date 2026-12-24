@@ -159,7 +159,8 @@ test("a long run is filtered, searched and quoted while its lines pour in", asyn
 // A stored secret cannot be made here: its key is sealed by Windows alone. That a stored value is masked
 // in a quote: `a_value_a_program_escaped_is_masked_in_lines_and_titles` in crates/daemon/src/quote_tests.rs.
 test.describe("quoting a file log", () => {
-  // Nothing is run here, and a conversation's host starts without the fixture's units.
+  // A conversation's host would start in a scope, which the fixture's private XDG_RUNTIME_DIR cannot reach
+  // the user manager for. Nothing is run here.
   test.use({ runtimeEnabled: false });
 
   test("a token written in two colours is masked in the quote, and nothing is sent", async ({ page, stack }) => {

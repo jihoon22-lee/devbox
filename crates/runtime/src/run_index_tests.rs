@@ -286,7 +286,7 @@ async fn an_unreadable_row_is_skipped_and_the_older_pages_still_come() {
     })
     .await
     .expect("rows");
-    // Pages of one row: the unreadable one is a page of its own, with nothing in it.
+    // Pages of one row: the unreadable one does not take the place of the one after it.
     let mut page = call(&f.runs, json!({"cursor": {"at": "newest"}, "limit": 1}))
         .await
         .expect("first page");
@@ -301,6 +301,37 @@ async fn an_unreadable_row_is_skipped_and_the_older_pages_still_come() {
         seen.extend(ids(&page));
     }
     assert_eq!(seen, ["run-4", "run-2", "run-1"]);
+}
+
+/// As the bottom log asks: the latest run alone, when the newest record cannot be read.
+#[tokio::test]
+async fn a_page_of_one_finds_the_latest_run_past_an_unreadable_one() {
+    let f = Fixture::new().await;
+    let project = f.project.clone();
+    f.db.write(move |tx| {
+        let run = json!({"id": "older", "projectId": project, "defId": "task", "kind": "task",
+            "state": "exited", "exit": null, "startedMs": 1, "endedMs": 1, "restarts": 0,
+            "unit": "fixture.service", "ready": false, "pid": null, "port": null});
+        let body = json!({"run": run, "restart": "no", "start_limit": null,
+            "worktree": null, "start_limit_notified": false});
+        for (id, started, body) in [("older", 1, body.to_string()), ("broken", 2, "{".into())] {
+            tx.execute(
+                "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",
+                rusqlite::params![id, project, started, body],
+            )?;
+        }
+        Ok(())
+    })
+    .await
+    .expect("rows");
+    for params in [
+        json!({"limit": 1}),
+        json!({"limit": 1, "cursor": {"at": "newest"}}),
+    ] {
+        let page = call(&f.runs, params).await.expect("page");
+        assert_eq!(ids(&page), ["older"]);
+        assert!(page["nextCursor"].is_null(), "nothing older");
+    }
 }
 
 #[tokio::test]

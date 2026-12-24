@@ -134,8 +134,9 @@ impl RuntimeService {
                 Some((started_ms, id))
             }
         };
-        // One row past the page tells whether another page exists.
-        let read = limit + u32::from(paged);
+        // Rows that cannot be read are passed over, at most a page of them. One row more tells whether
+        // another page exists.
+        let read = 2 * limit + u32::from(paged);
         let (mut rows, rev) = self
             .db
             .read(move |tx| {
@@ -152,27 +153,32 @@ impl RuntimeService {
             })
             .await
             .internal("list executions")?;
-        let more = rows.len() > limit as usize;
-        rows.truncate(limit as usize);
+        let page = limit as usize;
+        let mut items = Vec::new();
+        let mut looked = 0;
+        for row in rows.iter_mut().take(2 * page) {
+            if items.len() == page {
+                break;
+            }
+            looked += 1;
+            items.extend(row.run.take().map(|row| row.run));
+        }
         // From the sorted columns, so an unreadable row can end a page too.
-        let next_cursor = match rows.last() {
-            Some(last) if more => Some(RunsCursor::After {
+        let next_cursor = (paged && looked < rows.len()).then(|| {
+            let last = &rows[looked - 1];
+            RunsCursor::After {
                 started_ms: last.started_ms,
                 id: last.id.clone(),
                 filter,
-            }),
-            _ => None,
-        };
-        let unreadable = rows.iter().filter(|row| row.run.is_none()).count();
+            }
+        });
+        let unreadable = looked - items.len();
         if unreadable > 0 {
             tracing::warn!(unreadable, "runs with an unreadable record are not listed");
         }
         Ok(RunsResult {
             rev: rev.to_string(),
-            items: rows
-                .into_iter()
-                .filter_map(|row| Some(row.run?.run))
-                .collect(),
+            items,
             next_cursor,
         })
     }

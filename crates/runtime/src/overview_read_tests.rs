@@ -343,7 +343,10 @@ async fn a_call_with_an_older_list_does_not_forget_a_read_under_way() {
     // A call that listed the projects before this one was added.
     f.runs.reads.keep(&[]);
     let second = call();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    while f.runs.reads.waiting() < 2 {
+        assert!(Instant::now() < deadline, "the second call joins");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     gate.release();
     first.await.expect("first");
     second.await.expect("second");

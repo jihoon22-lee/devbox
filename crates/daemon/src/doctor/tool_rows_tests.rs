@@ -309,7 +309,7 @@ fn the_two_docker_commands_share_one_deadline() {
     fixture.tool(
         "a",
         "docker",
-        "if [ \"$1\" = --version ]; then /bin/sleep 1; echo 'Docker version 29.0.1, build x'; else /bin/sleep 1.5; fi",
+        "if [ \"$1\" = --version ]; then /bin/sleep 0.3; echo 'Docker version 29.0.1, build x'; else /bin/sleep 1.8; fi",
     );
     let all = checks(&fixture.rows(Arc::default()));
     assert_eq!(tool(&all, "tool.docker").version.as_deref(), Some("29.0.1"));
