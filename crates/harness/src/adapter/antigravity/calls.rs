@@ -144,3 +144,19 @@ pub(super) fn output(text: String) -> String {
     out.push_str(tail);
     out
 }
+
+/// A call of `schedule` goes on after its turn.
+pub(super) fn lasting(name: &str, input: &Map<String, Value>) -> Option<String> {
+    if name != "schedule" {
+        return None;
+    }
+    let text = |field: &str| {
+        input.get(field).map(|value| match value.as_str() {
+            Some(text) => text.to_owned(),
+            None => value.to_string(),
+        })
+    };
+    let when = text("CronExpression").or_else(|| text("DurationSeconds"));
+    let prompt = text("Prompt").unwrap_or_default();
+    Some(format!("schedule: {} {prompt}", when.unwrap_or_default()))
+}

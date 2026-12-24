@@ -1,9 +1,11 @@
 //! The tools of OpenCode that have a form of their own.
 
-use crate::adapter::acp::{Call, Change, Holds, Remark, StepState};
+use crate::adapter::acp::{Call, Change, Child, Holds, News, Remark, StepState};
 use crate::adapter::diff::{Sides, fragment, hunk};
 use crate::model::ChatFileChange;
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 /// `None` without a field it needs, so that the whole input is shown.
 pub(super) fn shape(name: &str, input: &Map<String, Value>) -> Option<Call> {
@@ -71,4 +73,41 @@ pub(super) fn remark(name: &str, field: &str, value: &Value) -> Remark {
         }
         _ => Remark::Listed,
     }
+}
+
+/// `opencode/session/child_update`: what a subagent does, for the conversation at its root.
+pub(super) fn child(method: &str, params: &RawValue) -> Option<Child> {
+    if method != "opencode/session/child_update" {
+        return None;
+    }
+    let mut fields: BTreeMap<String, Box<RawValue>> = serde_json::from_str(params.get()).ok()?;
+    let update = fields.remove("update");
+    let text = |name: &str| {
+        let raw = fields.get(name)?;
+        serde_json::from_str::<String>(raw.get()).ok()
+    };
+    let news = match text("type")?.as_str() {
+        // A word that is not known does not end it.
+        "status" => match text("status")?.as_str() {
+            "created" | "running" => News::Runs {
+                title: text("title").unwrap_or_default(),
+            },
+            "completed" | "interrupted" | "failed" => News::Over,
+            _ => return None,
+        },
+        "update" => News::Update(update?),
+        _ => return None,
+    };
+    Some(Child {
+        of: text("rootSessionId")?,
+        id: text("childSessionId")?,
+        news,
+    })
+}
+
+/// The subagent the `_meta` of a `toolCall` names.
+pub(super) fn child_of(meta: Option<&RawValue>) -> Option<String> {
+    let meta: Value = serde_json::from_str(meta?.get()).ok()?;
+    let id = meta.get("opencode/child-session")?.get("id")?;
+    id.as_str().map(str::to_owned)
 }

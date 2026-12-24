@@ -49,6 +49,11 @@ pub(super) enum Message {
         /// The id is longer than what is kept.
         long: bool,
     },
+    /// Any other notification: it may be one of the tool's own.
+    Notification {
+        method: String,
+        params: Box<RawValue>,
+    },
     /// `$/cancel_request`: the tool takes back a request of its own.
     Cancel { id: Box<RawValue> },
     /// To the request of ours with this number.
@@ -160,6 +165,11 @@ pub(in crate::adapter) struct AvailableCommand {
     pub description: String,
 }
 
+/// An `update` of a `session/update` that came by another way.
+pub(super) fn update_of(raw: &RawValue) -> Option<Update> {
+    update(read(raw)?)
+}
+
 fn update(mut fields: Fields) -> Option<Update> {
     let kind: String = field(&fields, "sessionUpdate")?;
     let chunk = |voice| {
@@ -243,7 +253,8 @@ pub(super) fn parse(line: &[u8]) -> Option<Message> {
                 return Some(Message::Cancel { id });
             }
             if method != "session/update" {
-                return None;
+                let params = fields.remove("params")?;
+                return Some(Message::Notification { method, params });
             }
             let params = object(&fields, "params");
             let session = field(&params, "sessionId");
@@ -292,6 +303,8 @@ pub(super) struct PermissionRequest {
     pub unreadable: bool,
     /// The texts of its `content`.
     pub texts: Vec<String>,
+    /// The `_meta` of its `toolCall`.
+    pub meta: Option<Box<RawValue>>,
     /// The `optionId` of each option that allows once. `None`: one that cannot be sent back.
     pub allow: Vec<Option<String>>,
     pub reject: Option<String>,
@@ -370,6 +383,7 @@ pub(super) fn permission(params: Option<&RawValue>) -> PermissionRequest {
         call,
         unreadable,
         texts,
+        meta: tool.get("_meta").cloned(),
     }
 }
 

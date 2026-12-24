@@ -3,6 +3,7 @@
 use super::Session;
 use super::part::{Call, Change, StepState};
 use super::wire::{ToolCall, ToolDiff};
+use super::work;
 use crate::adapter::diff::{Sides, alike, fragment, hunk};
 use crate::adapter::{Event, ItemUpdate, Step, TurnEnd};
 use crate::model::text::{clean, cut_end, patch, short_id, visible};
@@ -22,7 +23,12 @@ pub(super) struct Held {
     /// The tool's, shortened.
     id: String,
     key: String,
+    /// Empty for a call of a subagent.
     turn: String,
+    /// The subagent whose call this is, its id shortened.
+    child: Option<String>,
+    /// Its line in the list of work, when it goes on after its turn.
+    lasting: Option<String>,
     name: Option<String>,
     title: Option<String>,
     /// What was last shown, within the limits of an item and without output.
@@ -32,10 +38,21 @@ pub(super) struct Held {
 impl Session {
     pub(super) fn call(&mut self, step: &mut Step, call: ToolCall) {
         let id = short_id(&call.id);
-        let at = self.state.turns.calls.iter().position(|held| held.id == id);
+        let calls = &self.state.turns.calls;
+        let at = calls
+            .iter()
+            .position(|held| held.id == id && held.child.is_none());
+        let over = matches!(call.status.as_deref(), Some("completed" | "failed"));
+        if at.is_none() && over && self.timer_over(step, &id) {
+            return;
+        }
         let held = match at {
             Some(at) => {
-                self.close_shown_text(step);
+                // The end of a command an earlier turn left is not of the open one.
+                let turn = self.state.turns.turn.as_deref();
+                if turn == Some(self.state.turns.calls[at].turn.as_str()) {
+                    self.close_shown_text(step);
+                }
                 self.state.turns.calls.remove(at)
             }
             // What is not known is only new when the tool says so.
@@ -52,9 +69,34 @@ impl Session {
                     id,
                     key,
                     turn: turn.unwrap_or_default(),
-                    name: None,
-                    title: None,
-                    body: None,
+                    ..Held::default()
+                }
+            }
+        };
+        let place = at.unwrap_or(self.state.turns.calls.len());
+        if let Some(held) = self.tell_call(step, held, call) {
+            self.state.turns.calls.insert(place, held);
+        }
+    }
+
+    /// A call of the subagent `child`: it is of no turn and touches none.
+    pub(super) fn child_call(&mut self, step: &mut Step, child: &str, call: ToolCall) {
+        let id = short_id(&call.id);
+        let mut calls = self.state.turns.calls.iter();
+        let at = calls.position(|held| held.id == id && held.child.as_deref() == Some(child));
+        let held = match at {
+            Some(at) => self.state.turns.calls.remove(at),
+            None => {
+                if !call.new || self.state.turns.calls.len() >= MAX_CALLS {
+                    return;
+                }
+                self.state.last_item += 1;
+                let generation = self.state.open.generation;
+                Held {
+                    id,
+                    key: format!("g{generation}-x{}", self.state.last_item),
+                    child: Some(child.to_owned()),
+                    ..Held::default()
                 }
             }
         };
@@ -73,6 +115,13 @@ impl Session {
         };
         held.name = call.name.as_ref().map(cut).or(held.name);
         held.title = call.title.as_ref().map(cut).or(held.title);
+        if held.child.is_none()
+            && let Some(name) = &held.name
+            && let Some(input) = &call.input
+            && let Some(lasting) = self.part.lasting(name, input)
+        {
+            held.lasting = Some(work::line(&lasting));
+        }
         let status = call.status.as_deref().unwrap_or("in_progress");
         let completed = status == "completed";
         let over = completed || status == "failed";
@@ -113,13 +162,17 @@ impl Session {
             self.state.quiet.hid |= output.is_some_and(|output| self.part.hides(output));
         }
         if over && !completed {
+            let ours = held.child.is_none();
             if self.call_refused(&held.id) {
                 status = ItemStatus::Refused;
-            } else if self.stopping()
+            } else if ours && self.stopping()
                 || self.turn_refused() && self.state.turns.turn.as_deref() == Some(&held.turn)
             {
                 status = ItemStatus::Stopped;
             }
+        }
+        if over {
+            self.forget_refusal(&held.id);
         }
         let plan = matches!(body, ChatItemBody::Plan { .. });
         body.end(status);
@@ -127,7 +180,7 @@ impl Session {
             body.bound();
             step.events.push(Event::Item(ItemUpdate {
                 key: held.key.clone(),
-                turn: Some(held.turn.clone()),
+                turn: held.child.is_none().then(|| held.turn.clone()),
                 open: !over && !plan,
                 body,
             }));
@@ -141,9 +194,31 @@ impl Session {
         })
     }
 
-    /// A call of this turn is not over.
+    /// A call of this turn is not over, and does not go on after it.
     pub(super) fn calls_in(&self, turn: &str) -> bool {
-        self.state.turns.calls.iter().any(|held| held.turn == turn)
+        let mut calls = self.state.turns.calls.iter();
+        calls.any(|held| held.turn == turn && held.lasting.is_none())
+    }
+
+    pub(super) fn has_command(&self) -> bool {
+        let mut calls = self.state.turns.calls.iter();
+        calls.any(|held| matches!(held.body, Some(ChatItemBody::Command { .. })))
+    }
+
+    /// Closes the calls of a subagent that is over.
+    pub(super) fn close_child_calls(&mut self, step: &mut Step, child: &str) {
+        self.state.turns.calls.retain(|held| {
+            if held.child.as_deref() != Some(child) {
+                return true;
+            }
+            if !matches!(held.body, None | Some(ChatItemBody::Plan { .. })) {
+                step.events.push(Event::Closed {
+                    key: held.key.clone(),
+                    status: ItemStatus::Stopped,
+                });
+            }
+            false
+        });
     }
 
     /// Forgets every call, and returns the keys of those whose item is open.
@@ -350,7 +425,21 @@ impl Session {
     pub(super) fn end_calls(&mut self, step: &mut Step, end: &TurnEnd) {
         // Only a cancel stops a command: it runs on after an answer and after a failure.
         let stops = *end == TurnEnd::Interrupted;
+        // Only after an answer does a call go on in the list of work.
+        let lasts = matches!(end, TurnEnd::Completed | TurnEnd::Quiet);
+        let mut timers = Vec::new();
         self.state.turns.calls.retain(|held| {
+            if held.child.is_some() {
+                return true;
+            }
+            if lasts && let Some(line) = &held.lasting {
+                step.events.push(Event::Closed {
+                    key: held.key.clone(),
+                    status: ItemStatus::Done,
+                });
+                timers.push((held.id.clone(), line.clone(), held.turn.clone()));
+                return false;
+            }
             let command = matches!(held.body, Some(ChatItemBody::Command { .. }));
             if command && !stops {
                 return true;
@@ -364,6 +453,7 @@ impl Session {
             }
             false
         });
+        self.keep_timers(step, timers);
     }
 }
 

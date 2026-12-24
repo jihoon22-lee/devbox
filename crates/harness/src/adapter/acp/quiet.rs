@@ -16,6 +16,7 @@ const STOP_AFTER: Duration = Duration::from_secs(10);
 const LOST_END: Duration = Duration::from_secs(60);
 /// How long nothing has to come after a turn of the tool was cancelled or refused.
 const CANCELLED: Duration = Duration::from_secs(2);
+const STOPPED_TOO: &str = "이 답을 멈추면서 하위 작업도 끝냈습니다.";
 const CANNOT: &str =
     "이 답만 따로 멈출 수 없어 도구를 끝냈습니다. 도구의 배경 작업도 함께 끝났습니다.";
 
@@ -39,6 +40,8 @@ struct Reopen {
     write: u64,
     resuming: bool,
     turn: String,
+    /// Subagents were closed with it.
+    subagents: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -243,6 +246,8 @@ impl Session {
             self.cannot_stop(step);
             return;
         }
+        // Closing the conversation alone would leave them running unseen.
+        let subagents = self.close_subagents(step);
         self.state.last_request += 1;
         let request = self.state.last_request;
         let params = json!({"sessionId": self.state.conversation});
@@ -256,8 +261,14 @@ impl Session {
             write,
             resuming: false,
             turn,
+            subagents,
         });
-        self.cancel_requests(step);
+        self.cancel_all_requests(step);
+    }
+
+    /// The conversation is being closed to stop the tool's turn.
+    pub(super) fn reopening(&self) -> bool {
+        self.state.quiet.reopen.is_some()
     }
 
     /// The `session/close` written as `write` did not arrive.
@@ -303,7 +314,14 @@ impl Session {
                 if let Some(options) = SessionReply::read(result).config_options {
                     self.options_changed(step, options);
                 }
-                if self.state.turns.turn.as_ref() == Some(&reopen.turn) {
+                self.subagents_over(step);
+                let same = self.state.turns.turn.as_ref() == Some(&reopen.turn);
+                if reopen.subagents && same {
+                    self.tool_notice(step, STOPPED_TOO);
+                } else if reopen.subagents {
+                    self.notice(step, NoticeCode::Tool, STOPPED_TOO.into());
+                }
+                if same {
                     self.end_turn(step, TurnEnd::Interrupted);
                 }
             }
@@ -314,16 +332,21 @@ impl Session {
     fn cannot_stop(&mut self, step: &mut Step) {
         self.close_text(step);
         if self.state.turns.turn.is_some() {
-            let body = ChatItemBody::Notice {
-                level: NoticeLevel::Info,
-                code: NoticeCode::Tool,
-                text: CANNOT.into(),
-            };
-            self.item(step, false, body);
+            self.tool_notice(step, CANNOT);
         } else {
             self.notice(step, NoticeCode::Tool, CANNOT.into());
         }
         self.end_process(step, TurnEnd::Interrupted);
+    }
+
+    /// A notice of the open turn.
+    fn tool_notice(&mut self, step: &mut Step, text: &str) {
+        let body = ChatItemBody::Notice {
+            level: NoticeLevel::Info,
+            code: NoticeCode::Tool,
+            text: text.into(),
+        };
+        self.item(step, false, body);
     }
 
     /// Asks for the process to end and closes all that is open, in this step. An instruction
@@ -337,7 +360,8 @@ impl Session {
             let end = if closing { TurnEnd::Interrupted } else { end };
             self.end_turn(step, end);
         }
-        self.end_requests(step);
+        self.end_all_requests(step);
+        self.drop_work(step);
         self.abandon_change(step);
         if self.compacting() {
             self.end_compaction();
@@ -400,6 +424,7 @@ fn refusal(command: &Command) -> Option<Event> {
             key: *key,
             message: String::new(),
         },
-        Command::EndWork { .. } => return None,
+        // All of it went with the process.
+        Command::EndWork { .. } => Event::Work(Some(Vec::new())),
     })
 }

@@ -107,6 +107,8 @@ struct Run<'a> {
     turn: Option<String>,
     /// The tool started it: an instruction is then not steered into it.
     by_tool: bool,
+    /// The last list of background work.
+    work: Vec<ChatWork>,
 }
 
 impl<'a> Run<'a> {
@@ -164,6 +166,7 @@ impl<'a> Run<'a> {
                     self.by_tool = *by == TurnBy::Tool;
                 }
                 Event::TurnEnded { .. } => self.turn = None,
+                Event::Work(Some(work)) => self.work = work.clone(),
                 _ => {}
             }
         }
@@ -291,13 +294,29 @@ pub(super) fn replay_from(traced: &Traced, name: &str, opening: usize) -> Replay
     follow(traced, name, Some(opening - 1), |_| {})
 }
 
+/// [`replay_from`] of the first `last` lines.
+pub(super) fn replay_to(traced: &Traced, name: &str, opening: usize, last: usize) -> Replay {
+    let mut lines = traced.lines(name);
+    lines.truncate(last);
+    follow_lines(name, traced.part, lines, Some(opening - 1), |_| {})
+}
+
 fn follow(
     traced: &Traced,
     name: &str,
     opening: Option<usize>,
     change: impl FnOnce(&mut Open),
 ) -> Replay {
-    let lines = traced.lines(name);
+    follow_lines(name, traced.part, traced.lines(name), opening, change)
+}
+
+fn follow_lines(
+    name: &str,
+    part: &'static dyn Part,
+    lines: Vec<Value>,
+    opening: Option<usize>,
+    change: impl FnOnce(&mut Open),
+) -> Replay {
     // The trace's own requests: the line and method of each, by id.
     let requests: BTreeMap<String, (usize, &str)> = lines
         .iter()
@@ -336,8 +355,8 @@ fn follow(
     let methods: Vec<&str> = requests.values().map(|(_, method)| *method).collect();
     let mut run = Run {
         lines: &lines,
-        part: traced.part,
-        session: Session::new(traced.part, open),
+        part,
+        session: Session::new(part, open),
         contract: Contract::default(),
         replay: Replay::default(),
         lists: requests
@@ -349,6 +368,7 @@ fn follow(
         prompts: BTreeMap::new(),
         turn: None,
         by_tool: false,
+        work: Vec::new(),
     };
     run.feed(Input::Started, 0, &methods);
     let followed_id = &followed.map(|at| lines[at]["msg"]["id"].clone());
@@ -417,9 +437,21 @@ fn follow(
                     turn: run.turn.clone().unwrap_or_default(),
                     content: content(),
                 }),
-                Some("session/cancel" | "session/close") if ours => {
+                // A close of a listed subagent ends it.
+                Some("session/close") if !ours => {
+                    let id = msg["params"]["sessionId"].as_str();
+                    let listed = run.work.iter().find(|work| Some(work.id.as_str()) == id);
+                    listed.map(|work| Command::EndWork {
+                        work: work.id.clone(),
+                    })
+                }
+                Some("session/cancel" | "session/close") if ours && run.turn.is_some() => {
                     run.turn.clone().map(|turn| Command::Interrupt { turn })
                 }
+                // At rest it ends what outlives the turns.
+                Some("session/cancel") if ours => run.work.first().map(|first| Command::EndWork {
+                    work: first.id.clone(),
+                }),
                 _ => None,
             };
             if let Some(command) = command {

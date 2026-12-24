@@ -104,6 +104,23 @@ pub(in crate::adapter) enum Steering {
     Request(&'static str),
 }
 
+/// What a notification of the tool's own says about a subagent.
+pub(in crate::adapter) struct Child {
+    /// The conversation the subagent belongs to.
+    pub of: String,
+    pub id: String,
+    pub news: News,
+}
+
+pub(in crate::adapter) enum News {
+    Runs {
+        title: String,
+    },
+    Over,
+    /// The same as the `update` of a `session/update`.
+    Update(Box<RawValue>),
+}
+
 pub(in crate::adapter) trait Part: Tool {
     /// The lowest version that is opened.
     fn needs(&self) -> Option<&'static str> {
@@ -142,6 +159,19 @@ pub(in crate::adapter) trait Part: Tool {
     /// errors.
     fn dead(&self, _error: &ErrorReply) -> bool {
         false
+    }
+    /// What a notification of the tool's own says about a subagent.
+    fn child(&self, _method: &str, _params: &RawValue) -> Option<Child> {
+        None
+    }
+    /// The subagent a request belongs to, by the `_meta` of its `toolCall`.
+    fn child_of(&self, _meta: Option<&RawValue>) -> Option<String> {
+        None
+    }
+    /// An open call that goes on after its turn: its line in the list of work. `session/cancel`
+    /// at rest ends all of them.
+    fn lasting(&self, _name: &str, _input: &Map<String, Value>) -> Option<String> {
+        None
     }
     /// The tool tells which background work it has.
     fn works(&self, _told: &Initialized) -> bool {

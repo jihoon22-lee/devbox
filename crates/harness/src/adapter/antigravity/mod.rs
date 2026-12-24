@@ -222,6 +222,10 @@ impl Part for Antigravity {
         error.code == -32002 || error.message.contains("exited unexpectedly")
     }
 
+    fn lasting(&self, name: &str, input: &Map<String, Value>) -> Option<String> {
+        calls::lasting(name, input)
+    }
+
     fn works(&self, _told: &Initialized) -> bool {
         true
     }

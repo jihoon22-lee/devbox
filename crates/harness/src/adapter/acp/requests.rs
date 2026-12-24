@@ -39,6 +39,8 @@ struct Card {
     turn: String,
     /// The tool's id of the call, shortened.
     call: String,
+    /// The subagent that asks, its id shortened.
+    child: Option<String>,
     ask: Kind,
     answer: Option<Written>,
 }
@@ -95,6 +97,8 @@ pub(super) struct Requests {
     refused: bool,
     /// The calls of the turn whose request was refused.
     refused_calls: Vec<String>,
+    /// The same of subagents, until the call is over.
+    refused_child_calls: Vec<String>,
 }
 
 impl Session {
@@ -120,15 +124,27 @@ impl Session {
             UserRequest::Question(_) => Asked::Question,
         };
         let number = id.get();
-        if self.turn_refused() || self.stopping() {
+        let child = match &request {
+            UserRequest::Approval(permission) => self.part.child_of(permission.meta.as_deref()),
+            UserRequest::Question(_) => None,
+        };
+        let child = child.map(|child| short_id(&child));
+        // What a subagent asks is not stopped with our turn, but with closing the conversation.
+        let stopped = match child {
+            None => self.turn_refused() || self.stopping(),
+            Some(_) => self.reopening(),
+        };
+        if stopped {
             self.cancel(step, number, asked);
             return;
         }
-        if !self.content(step) {
-            self.refuse(step, id, method);
-            return;
+        if child.is_none() {
+            if !self.content(step) {
+                self.refuse(step, id, method);
+                return;
+            }
+            self.close_text(step);
         }
-        self.close_text(step);
         let call = match &request {
             UserRequest::Approval(permission) => short_id(&permission.call.id),
             UserRequest::Question(form) => short_id(&form.call),
@@ -137,14 +153,17 @@ impl Session {
         if let UserRequest::Approval(permission) = &request
             && !call.is_empty()
         {
-            self.call(step, permission.call.clone());
+            match &child {
+                Some(child) => self.child_call(step, child, permission.call.clone()),
+                None => self.call(step, permission.call.clone()),
+            }
         }
         if self.state.requests.open.len() >= MAX_REQUESTS {
             self.cancel(step, number, asked);
             self.notice(step, NoticeCode::UnknownRequest, message(method));
             return;
         }
-        let refusal = if self.part.refusal_ends(asked) {
+        let refusal = if child.is_none() && self.part.refusal_ends(asked) {
             ChatChoice::RefuseAndStop
         } else {
             ChatChoice::Refuse
@@ -180,12 +199,13 @@ impl Session {
                 fields: fields.filter(|_| kept),
             },
         };
-        let turn = self.state.turns.turn.clone();
+        let turn = self.state.turns.turn.clone().filter(|_| child.is_none());
         self.state.requests.open.push(Card {
             id: request.clone(),
             number: number.to_owned(),
             turn: turn.clone().unwrap_or_default(),
             call,
+            child,
             ask: kind,
             answer: None,
         });
@@ -216,6 +236,7 @@ impl Session {
             texts,
             allow,
             reject,
+            ..
         } = permission;
         let (ask, shown) = self.approval(&call, &texts);
         let allow = match allow.as_slice() {
@@ -272,24 +293,54 @@ impl Session {
             return;
         };
         let card = self.close_card(step, at);
-        if !card.refused() || !self.part.refusal_ends(card.asked()) {
+        if !card.refused() || card.child.is_some() || !self.part.refusal_ends(card.asked()) {
             return;
         }
         // The tool drops the others of the turn without a word.
         let cards = |requests: &Requests| {
             let mut others = requests.open.iter();
-            others.position(|other| other.turn == card.turn)
+            others.position(|other| other.child.is_none() && other.turn == card.turn)
         };
         while let Some(at) = cards(&self.state.requests) {
             self.drop_card(step, at);
         }
     }
 
-    /// A stop closes every card and allows nothing.
+    /// A stop closes every card of the turn and allows nothing.
     pub(super) fn cancel_requests(&mut self, step: &mut Step) {
+        let own = |requests: &Requests| {
+            let mut cards = requests.open.iter();
+            cards.position(|card| card.child.is_none())
+        };
+        while let Some(at) = own(&self.state.requests) {
+            self.drop_card(step, at);
+        }
+    }
+
+    /// Closing the conversation stops what its subagents ask too.
+    pub(super) fn cancel_all_requests(&mut self, step: &mut Step) {
         while !self.state.requests.open.is_empty() {
             self.drop_card(step, 0);
         }
+    }
+
+    /// Closes the cards and calls of a subagent that is over.
+    pub(super) fn close_child(&mut self, step: &mut Step, child: &str) {
+        let of_child = |requests: &Requests| {
+            let mut cards = requests.open.iter();
+            cards.position(|card| card.child.as_deref() == Some(child))
+        };
+        while let Some(at) = of_child(&self.state.requests) {
+            let card = self.close_card(step, at);
+            self.forget_refusal(&card.call);
+        }
+        self.close_child_calls(step, child);
+    }
+
+    /// The call of a subagent is over.
+    pub(super) fn forget_refusal(&mut self, call: &str) {
+        let refused = &mut self.state.requests.refused_child_calls;
+        refused.retain(|refused| refused != call);
     }
 
     /// Closes a card, with `cancelled` as its reply unless one was written.
@@ -300,6 +351,13 @@ impl Session {
             self.cancel(step, &number, asked);
         }
         self.close_card(step, at);
+    }
+
+    /// The process ends: no request is left.
+    pub(super) fn end_all_requests(&mut self, step: &mut Step) {
+        for card in std::mem::take(&mut self.state.requests.open) {
+            step.events.push(Event::RequestClosed { request: card.id });
+        }
     }
 
     /// A card of this turn is open.
@@ -344,7 +402,10 @@ impl Session {
     fn close_card(&mut self, step: &mut Step, at: usize) -> Card {
         let card = self.state.requests.open.remove(at);
         // A written refusal counts, also before it is known to have arrived.
-        if card.refused() {
+        if card.refused() && card.child.is_some() {
+            let refused = &mut self.state.requests.refused_child_calls;
+            refused.push(card.call.clone());
+        } else if card.refused() {
             if card.asked() == Asked::Permission {
                 self.state.requests.refused_calls.push(card.call.clone());
             }
@@ -367,7 +428,8 @@ impl Session {
     /// The open turn has a refusal that ends it.
     pub(super) fn turn_refused(&self) -> bool {
         let requests = &self.state.requests;
-        let mut written = requests.open.iter().filter(|card| card.refused());
+        let own = requests.open.iter().filter(|card| card.child.is_none());
+        let mut written = own.filter(|card| card.refused());
         self.state.turns.turn.is_some()
             && (requests.refused || written.any(|card| self.part.refusal_ends(card.asked())))
     }
@@ -378,14 +440,22 @@ impl Session {
         let mut written = requests.open.iter().filter(|card| card.refused());
         !call.is_empty()
             && (requests.refused_calls.iter().any(|refused| refused == call)
+                || requests
+                    .refused_child_calls
+                    .iter()
+                    .any(|refused| refused == call)
                 || written.any(|card| card.call == call && card.asked() == Asked::Permission))
     }
 
-    /// The end of a turn leaves no request, and nothing is written for it.
+    /// The end of a turn leaves none of its requests, and nothing is written for it.
     pub(super) fn end_requests(&mut self, step: &mut Step) {
-        for card in std::mem::take(&mut self.state.requests.open) {
-            step.events.push(Event::RequestClosed { request: card.id });
-        }
+        self.state.requests.open.retain(|card| {
+            if card.child.is_none() {
+                let request = card.id.clone();
+                step.events.push(Event::RequestClosed { request });
+            }
+            card.child.is_some()
+        });
         self.state.requests.refused = false;
         self.state.requests.refused_calls.clear();
     }

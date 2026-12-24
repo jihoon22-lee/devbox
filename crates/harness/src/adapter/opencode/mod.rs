@@ -17,8 +17,8 @@ pub use environment::environment;
 pub use trust::files as trust_files;
 
 use crate::adapter::acp::{
-    self, Asked, AvailableCommand, Call, ErrorReply, Holds, Initialized, NotTaken, Part, Remark,
-    Retry, SIGN_IN, Session, Steering,
+    self, Asked, AvailableCommand, Call, Child, ErrorReply, Holds, Initialized, NotTaken, Part,
+    Remark, Retry, SIGN_IN, Session, Steering,
 };
 use crate::adapter::checkout::{Seen, seen};
 use crate::adapter::{
@@ -324,6 +324,14 @@ impl Part for OpenCode {
         output.get("metadata").is_some_and(|metadata| {
             metadata["status"] == "running" && metadata.get("shellID").is_some()
         })
+    }
+
+    fn child(&self, method: &str, params: &RawValue) -> Option<Child> {
+        calls::child(method, params)
+    }
+
+    fn child_of(&self, meta: Option<&RawValue>) -> Option<String> {
+        calls::child_of(meta)
     }
 
     fn works(&self, told: &Initialized) -> bool {

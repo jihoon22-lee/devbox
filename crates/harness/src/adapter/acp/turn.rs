@@ -131,7 +131,7 @@ impl Session {
     }
 
     /// An instruction of the turns that are not closed waits for its reply.
-    fn waiting(&self) -> bool {
+    pub(super) fn waiting(&self) -> bool {
         self.state.turns.sent.iter().any(|sent| !sent.orphan)
     }
 

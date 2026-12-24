@@ -13,6 +13,7 @@ mod requests;
 mod settings;
 mod turn;
 mod wire;
+mod work;
 
 #[cfg(test)]
 mod compact_tests;
@@ -35,11 +36,15 @@ mod requests_tests;
 #[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
+mod traces_tests;
+#[cfg(test)]
 mod turn_tests;
+#[cfg(test)]
+mod work_tests;
 
 pub(in crate::adapter) use open::recall;
 pub(in crate::adapter) use part::{
-    Asked, Call, Change, Holds, NotTaken, Part, Remark, Retry, Steering, StepState,
+    Asked, Call, Change, Child, Holds, News, NotTaken, Part, Remark, Retry, Steering, StepState,
 };
 pub(in crate::adapter) use wire::{
     AvailableCommand, ErrorReply, Initialized, SIGN_IN, SessionReply,
@@ -144,6 +149,8 @@ struct State {
     compaction: compact::Compaction,
     #[serde(default)]
     quiet: quiet::Quiet,
+    #[serde(default)]
+    work: work::Work,
     /// Whether the last list of commands had `compact`. `None`: no list came.
     #[serde(default)]
     compact: Option<bool>,
@@ -189,6 +196,7 @@ impl Session {
             control: control::Control::default(),
             compaction: compact::Compaction::default(),
             quiet: quiet::Quiet::default(),
+            work: work::Work::default(),
             compact: None,
         };
         Self { part, state }
@@ -248,6 +256,9 @@ impl Session {
             {
                 self.update(step, update);
             }
+            Some(Message::Notification { method, params }) => {
+                self.child_news(step, &method, &params);
+            }
             // Of another conversation, or a line nothing is done about.
             Some(Message::Update { .. }) | None => {}
         }
@@ -258,6 +269,7 @@ impl Session {
             && !self.steered(step, id, &result)
             && !self.compacted(step, id, &result)
             && !self.reopened(step, id, &result)
+            && !self.work_answered(step, id, &result)
             && let Some(pending) = self.state.pending.remove(&id)
         {
             match pending {
@@ -364,8 +376,7 @@ impl Adapter for Session {
             Input::Do(Command::Interrupt { turn }) => self.interrupt(&mut step, turn),
             Input::Do(Command::Set { key, value }) => self.set(&mut step, key, value),
             Input::Do(Command::Compact) => self.compact(&mut step),
-            // Not taken yet.
-            Input::Do(Command::EndWork { .. }) => {}
+            Input::Do(Command::EndWork { work }) => self.end_work(&mut step, work),
             Input::Close => {
                 self.state.turns.closing = true;
                 step.process = Some(ProcessStep::CloseInput);
