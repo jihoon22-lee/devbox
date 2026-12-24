@@ -385,6 +385,8 @@ async fn ended_launch(f: &Fixture, log: &Path, link: Option<String>) -> AgentTas
     let task = f
         .svc
         .start(StartAgentTask {
+            mode: Default::default(),
+            settings: None,
             request_id: "req-1".into(),
             target: StartTarget::Managed { project_id: link },
             title: Some("owned".into()),

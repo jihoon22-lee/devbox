@@ -135,7 +135,7 @@ fn the_key_is_read_from_the_settings_file_in_either_spelling_and_checked() {
             crate::profile::configured(&config).is_err(),
             "{value} {hooks}"
         );
-        let (profiles, problems) = crate::profile::configured_lenient(&config);
+        let (profiles, problems) = crate::profile::configured_lenient(&config, false);
         assert!(profiles.is_empty(), "{value} {hooks}");
         assert_eq!(problems.len(), 1, "{value} {hooks}: {problems:?}");
     }

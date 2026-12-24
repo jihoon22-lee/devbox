@@ -119,6 +119,18 @@ async fn text_between_two_saves_is_joined_to_the_row() {
     assert_eq!(read_joined(&f).await, ("abcdef".into(), 3));
 }
 
+/// A connection that replays numbers its pieces again from the stored row.
+#[tokio::test]
+async fn a_replay_wins_over_the_pieces_held_before_it() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Running).await;
+    save(&f, "ab", 1).await;
+    f.svc.live.push("a", 1, 2, "old");
+    f.svc.live.clear("a");
+    f.svc.live.push("a", 1, 2, "new");
+    assert_eq!(read_joined(&f).await, ("abnew".into(), 2));
+}
+
 #[tokio::test]
 async fn text_already_saved_is_not_joined_twice() {
     let f = Fixture::new();

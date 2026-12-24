@@ -14,6 +14,7 @@ impl AgentsService {
         let hashed = self.hash_for_discard(&p).await;
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
+        crate::actions::cli_only(&task)?;
         let base_branch = task.base()?;
         open(&task)?;
         if task.worktree_path.is_none() && task.branch.is_none() {

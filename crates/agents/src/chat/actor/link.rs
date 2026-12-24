@@ -1,0 +1,253 @@
+//! What the actor holds for one connection to a host, and what goes into its next write.
+
+use super::{NOTICE_BYTES, PUBLISH, Panicked, SAVE};
+use crate::{
+    AgentsTimelineChangedTopic,
+    chat::{
+        apply::{Change, Reached},
+        fault::Fault,
+        model::*,
+        store::ChatRow,
+    },
+    service::AgentsService,
+};
+use devbox_core::log::place_only;
+use devbox_harness::{
+    adapter::{Adapter, Event, Input, Open, ProcessStep, Step, Tool, Write},
+    client::{Hello, HostClient},
+    model::{ChosenSettings, SettingKey},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    panic::{AssertUnwindSafe, catch_unwind},
+};
+use tokio::time::{Duration, Instant};
+
+/// The item that added text goes to.
+#[derive(Default)]
+pub(super) struct TextOf {
+    /// Unknown until the item is stored.
+    pub(super) position: Option<u64>,
+    pub(super) part: u32,
+}
+
+pub(super) struct Link {
+    pub(super) client: HostClient,
+    pub(super) host_pid: u32,
+    pub(super) generation: u32,
+    pub(super) tool: &'static dyn Tool,
+    pub(super) open: Open,
+    pub(super) adapter: Option<Box<dyn Adapter>>,
+    pub(super) reached: Reached,
+    /// What the next write stores, sends and does.
+    pub(super) changes: Vec<Change>,
+    pub(super) writes: Vec<Write>,
+    pub(super) steps: Vec<ProcessStep>,
+    /// The next write must not wait.
+    pub(super) urgent: bool,
+    pub(super) save_at: Option<Instant>,
+    pub(super) wake_at: Option<Instant>,
+    pub(super) open_until: Option<Instant>,
+    /// `Opened` came and the first instruction was not given yet.
+    pub(super) opened: bool,
+    /// The tool could not open.
+    pub(super) open_failed: bool,
+    /// We told the tool to end.
+    pub(super) ending: bool,
+    /// The end of the process is among the changes.
+    pub(super) over: bool,
+    /// This generation's preparation has its item.
+    pub(super) preparing: bool,
+    /// The writes that carry an instruction, and whether one was just confirmed.
+    pub(super) instructions: HashSet<u64>,
+    pub(super) instruction_written: bool,
+    /// Added text that has no number yet, by item.
+    pub(super) unsent: Vec<(String, String)>,
+    pub(super) texts: HashMap<String, TextOf>,
+    /// Numbered pieces that `LiveTexts` holds until the next write.
+    pub(super) held: Vec<(u64, u32)>,
+    pub(super) published: Instant,
+    /// The conversation's numbers as last stored, for the notices of added text.
+    pub(super) change: u64,
+    pub(super) head: u64,
+}
+
+impl Link {
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        let publish = (!self.unsent.is_empty()).then(|| self.published + PUBLISH);
+        [self.save_at, self.wake_at, self.open_until, publish]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+    /// A connection that has taken nothing yet; `chat` is as stored.
+    pub(super) fn new(
+        client: HostClient,
+        hello: &Hello,
+        chat: &ChatRow,
+        generation: u32,
+        tool: &'static dyn Tool,
+        open: Open,
+    ) -> Self {
+        let now = Instant::now();
+        Self {
+            client,
+            host_pid: hello.host_pid,
+            generation,
+            tool,
+            open,
+            adapter: None,
+            reached: Reached::of(chat),
+            changes: Vec::new(),
+            writes: Vec::new(),
+            steps: Vec::new(),
+            urgent: false,
+            save_at: None,
+            wake_at: None,
+            open_until: None,
+            opened: false,
+            open_failed: false,
+            ending: false,
+            over: false,
+            preparing: false,
+            instructions: HashSet::new(),
+            instruction_written: false,
+            unsent: Vec::new(),
+            texts: HashMap::new(),
+            held: Vec::new(),
+            published: now.checked_sub(PUBLISH).unwrap_or(now),
+            change: chat.change,
+            head: chat.record.head,
+        }
+    }
+}
+
+/// The pid and the start time of `/proc/<pid>/stat`, which tells the process from a later one.
+pub(super) fn process_of(pid: u32) -> Option<(i32, u64)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let started = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?;
+    Some((i32::try_from(pid).ok()?, started.parse().ok()?))
+}
+
+/// What is sent along with an instruction: all that has to hold for it, without what the tool was
+/// already told on its own.
+pub(super) fn settings_of(tool: &dyn Tool, open: &Open) -> ChosenSettings {
+    let mut settings = open.settings.clone();
+    for (key, value) in [
+        (SettingKey::Model, &mut settings.model),
+        (SettingKey::Effort, &mut settings.effort),
+        (SettingKey::Permission, &mut settings.permission),
+    ] {
+        if tool.applies(key, value.as_deref()) == devbox_harness::model::Applies::ByItself {
+            *value = None;
+        }
+    }
+    settings
+}
+
+pub(super) fn add_unsent(link: &mut Link, key: String, more: String) {
+    match link.unsent.iter_mut().find(|(of, _)| *of == key) {
+        Some((_, text)) => text.push_str(&more),
+        None => link.unsent.push((key, more)),
+    }
+}
+
+impl AgentsService {
+    /// Gives the adapter one input and sorts what it answers into the next write.
+    pub(super) fn step(
+        &self,
+        id: &str,
+        link: &mut Link,
+        input: Input<'_>,
+        at_ms: i64,
+    ) -> std::result::Result<(), Panicked> {
+        let Some(adapter) = &mut link.adapter else {
+            return Ok(());
+        };
+        let (step, wake): (Step, Option<Duration>) = {
+            let _place = place_only();
+            catch_unwind(AssertUnwindSafe(|| {
+                self.reached(Fault::StepPanic);
+                let step = adapter.step(input);
+                (step, adapter.wake())
+            }))
+            .map_err(|_| Panicked)?
+        };
+        link.wake_at = wake.map(|wake| Instant::now() + wake);
+        for event in step.events {
+            if let Event::Append { key, text } = event {
+                add_unsent(link, key, text);
+                continue;
+            }
+            match &event {
+                Event::Opened { .. } => {
+                    link.opened = true;
+                    link.open_until = None;
+                }
+                Event::OpenFailed(_) => {
+                    link.open_failed = true;
+                    link.open_until = None;
+                }
+                _ => {}
+            }
+            // Text added before this event is written before it, or a whole body would get it
+            // a second time.
+            self.seal(id, link, false);
+            link.changes.push(Change::Event { at_ms, event });
+            link.urgent = true;
+        }
+        if !step.writes.is_empty() {
+            link.writes.extend(step.writes);
+            link.urgent = true;
+        }
+        if let Some(process) = step.process {
+            link.steps.push(process);
+            link.urgent = true;
+        }
+        Ok(())
+    }
+
+    /// Numbers the added text, holds it for readers and puts it into the next write. With
+    /// `announce`, the pieces that fit into one notice.
+    pub(super) fn seal(&self, id: &str, link: &mut Link, announce: bool) -> Vec<LiveText> {
+        let mut notice = Vec::new();
+        let mut bytes = 0;
+        for (key, text) in std::mem::take(&mut link.unsent) {
+            let of = link.texts.entry(key.clone()).or_default();
+            of.part += 1;
+            let part = of.part;
+            if let Some(position) = of.position {
+                self.live.push(id, position, part, &text);
+                link.held.push((position, part));
+                // One left out leaves a gap in the numbers: the window reads the row again.
+                if announce && bytes + text.len() <= NOTICE_BYTES {
+                    bytes += text.len();
+                    notice.push(LiveText {
+                        position,
+                        part,
+                        text: text.clone(),
+                    });
+                }
+            }
+            link.changes.push(Change::Text { key, part, text });
+        }
+        notice
+    }
+
+    pub(super) fn publish(&self, id: &str, link: &mut Link) {
+        let live = self.seal(id, link, true);
+        link.published = Instant::now();
+        // The pieces wait in the next write like all added text.
+        link.save_at.get_or_insert_with(|| Instant::now() + SAVE);
+        if !live.is_empty() {
+            let changed = TimelineChanged {
+                id: id.to_owned(),
+                change: link.change,
+                head: link.head,
+                live,
+            };
+            self.hub
+                .publish::<AgentsTimelineChangedTopic>(self.db.rev(), &changed);
+        }
+    }
+}

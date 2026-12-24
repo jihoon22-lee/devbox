@@ -1,5 +1,6 @@
 // crates/agents/src/profile.rs
 use crate::{family_patterns::family_patterns, watch::WaitingPatterns};
+use devbox_harness::adapter::Family;
 use devbox_protocol::system::{SectionEffect, StartupProblem};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -14,6 +15,13 @@ pub enum Hooks {
     /// The Antigravity CLI (`agy`): hooks from a folder devbox adds to the run (see `antigravity`).
     Antigravity,
     None,
+    /// The scripted tool of the tests, only for `test-*` instances and `accept`.
+    Synthetic,
+}
+
+/// The adapter family of a profile that can be started as a conversation.
+pub(crate) fn chat_family(profile: &ToolProfile) -> Option<Family> {
+    (profile.hooks == Hooks::Synthetic).then_some(Family::Synthetic)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -79,6 +87,7 @@ pub fn configured(
 /// and reported instead of failing the whole list. Builtin profiles stay available.
 pub fn configured_lenient(
     config: &devbox_core::config::AgentsConfig,
+    test_tools: bool,
 ) -> (Vec<ToolProfile>, Vec<StartupProblem>) {
     let file = config
         .profiles_file
@@ -92,7 +101,13 @@ pub fn configured_lenient(
         // The first entry with an id owns it, even when that entry is invalid.
         let checked = match id {
             Some(id) if !ids.insert(id) => Err("duplicate id".to_owned()),
-            _ => entry(value),
+            _ => entry(value).and_then(|profile| {
+                if profile.hooks == Hooks::Synthetic && !test_tools {
+                    Err("hooks \"synthetic\" is for test instances only".to_owned())
+                } else {
+                    Ok(profile)
+                }
+            }),
         };
         match checked {
             Ok(profile) => profiles.push(profile),
@@ -201,7 +216,7 @@ mod tests {
         let config = config(
             "[[agents.profiles]]\nid='x'\nlabel='X'\ncommand='x'\nhooks='none'\nwaiting_patterns=['ready']\n",
         );
-        let (profiles, problems) = configured_lenient(&config);
+        let (profiles, problems) = configured_lenient(&config, false);
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(profiles[0].waiting_patterns, ["ready"]);
         assert_eq!(
@@ -223,7 +238,7 @@ mod tests {
             "x".into(),
             "none".into(),
         ]));
-        let (profiles, problems) = configured_lenient(&config);
+        let (profiles, problems) = configured_lenient(&config, false);
         assert_eq!(
             profiles.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
             ["mine"]
@@ -257,7 +272,7 @@ mod tests {
             "[[agents.profiles]]\nid='custom'\nlabel='First'\ncommand='first'\nhooks='none'\n",
             "[[agents.profiles]]\nid='custom'\nlabel='Second'\ncommand='second'\nhooks='none'\n",
         ));
-        let (profiles, problems) = configured_lenient(&both);
+        let (profiles, problems) = configured_lenient(&both, false);
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].label, "First");
         let problems = reported(&problems);
@@ -268,7 +283,7 @@ mod tests {
             "[[agents.profiles]]\nid='custom'\nlabel='First'\ncommand='first'\nhooks='bad'\n",
             "[[agents.profiles]]\nid='custom'\nlabel='Second'\ncommand='second'\nhooks='none'\n",
         ));
-        let (profiles, problems) = configured_lenient(&first_invalid);
+        let (profiles, problems) = configured_lenient(&first_invalid, false);
         assert!(profiles.is_empty());
         let problems = reported(&problems);
         assert_eq!(problems[1].1, "entry 2 (id \"custom\"): duplicate id");
@@ -320,7 +335,7 @@ mod tests {
             let config = config(&format!(
                 "[[agents.profiles]]\nid='x'\nlabel='X'\ncommand='x'\nhooks='{value}'\n"
             ));
-            let (profiles, problems) = configured_lenient(&config);
+            let (profiles, problems) = configured_lenient(&config, false);
             assert!(problems.is_empty(), "{value}: {problems:?}");
             assert_eq!(profiles[0].hooks, hooks, "{value}");
             assert_eq!(configured(&config).expect("strict")[0].hooks, hooks);

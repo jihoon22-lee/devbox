@@ -10,6 +10,8 @@ fn start(request_id: &str, target: StartTarget) -> StartAgentTask {
         title: Some("owned".into()),
         profile: "claude".into(),
         prompt: String::new(),
+        mode: Default::default(),
+        settings: None,
     }
 }
 
@@ -380,6 +382,7 @@ async fn one_request_to_two_services_leaves_one_task_and_one_folder() {
 async fn a_task_too_large_to_store_takes_its_folder_away() {
     let f = Fixture::new().await;
     let large = crate::start_task::Start {
+        chat: None,
         title: Some("large".into()),
         prompt: "x".repeat(crate::limits::TASK_BYTES),
         profile_id: "claude".into(),
@@ -397,4 +400,32 @@ async fn a_task_too_large_to_store_takes_its_folder_away() {
     assert_eq!(counts(&f).await.0, 0);
     let folders = fs::read_dir(&f.svc.paths.work_dir).expect("the root stays");
     assert_eq!(folders.count(), 0);
+}
+
+/// A request without a mode and settings is the same request as one an earlier version made.
+#[test]
+fn a_request_without_a_mode_hashes_as_before() {
+    let request = start("r", StartTarget::Managed { project_id: None });
+    let before = serde_json::to_vec(&(
+        &request.target,
+        &request.title,
+        &request.profile,
+        &request.prompt,
+    ))
+    .expect("encode");
+    assert_eq!(
+        crate::start_task::content_hash(&request).expect("hash"),
+        format!(
+            "{:x}",
+            sha2::Digest::finalize(<sha2::Sha256 as sha2::Digest>::new_with_prefix(before))
+        )
+    );
+    let chat = StartAgentTask {
+        mode: AgentMode::Chat,
+        ..request.clone()
+    };
+    assert_ne!(
+        crate::start_task::content_hash(&chat).expect("hash"),
+        crate::start_task::content_hash(&request).expect("hash")
+    );
 }

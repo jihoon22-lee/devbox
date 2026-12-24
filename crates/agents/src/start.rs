@@ -104,7 +104,7 @@ pub fn render_start_script(p: &StartPlan) -> String {
                 tool.push_str(&format!(" --add-dir {}", sh_quote(dir)));
             }
         }
-        Hooks::Opencode | Hooks::None => {}
+        Hooks::Opencode | Hooks::None | Hooks::Synthetic => {}
     }
     match (&p.resume_session, p.hooks) {
         (Some(id), Hooks::Claude) => tool.push_str(&format!(" --resume {}", sh_quote(id))),
@@ -120,7 +120,7 @@ pub fn render_start_script(p: &StartPlan) -> String {
         // stays for the conversation's later turns. devbox sends the prompt itself once agy shows
         // its prompt box (`first_instruction`).
         (None, Hooks::Antigravity) => {}
-        (None, Hooks::None) => {
+        (None, Hooks::None | Hooks::Synthetic) => {
             if let (Some(flag), Some(f)) = (&p.prompt_arg, &p.prompt_file) {
                 tool.push_str(&crate::prompt_arg::rendered(flag, f));
             }
@@ -146,7 +146,7 @@ pub fn render_start_script(p: &StartPlan) -> String {
                 tool.push_str(&format!(" -- \"$(cat {})\"", sh_quote(f)));
             }
         }
-        (Some(_), Hooks::None) => {}
+        (Some(_), Hooks::None | Hooks::Synthetic) => {}
     }
     if p.use_scope {
         let unit = AgentScope::unit(&p.instance, &p.agent_id, p.generation);

@@ -65,7 +65,7 @@ pub(crate) fn family_patterns(hooks: Hooks) -> FamilyPatterns {
             tail: ANTIGRAVITY,
             screen: Vec::new(),
         },
-        Hooks::None => FamilyPatterns::default(),
+        Hooks::None | Hooks::Synthetic => FamilyPatterns::default(),
     }
 }
 

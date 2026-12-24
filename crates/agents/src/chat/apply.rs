@@ -103,6 +103,9 @@ pub enum Change {
         part: u32,
         text: String,
     },
+    /// The conversation cannot go on as it is, for a reason the records do not carry. The first
+    /// reason stays.
+    Failed { at_ms: i64, failure: ChatFailure },
     /// The process has ended. `asked`: we told it to.
     Over { at_ms: i64, asked: bool },
 }
@@ -214,6 +217,11 @@ impl<'a, 't> Applying<'a, 't> {
                     self.chat.record.tool_process = process;
                 }
                 Change::Event { at_ms, event } => self.event(at_ms, event)?,
+                Change::Failed { at_ms, failure } => {
+                    if self.chat.record.failure.is_none() {
+                        self.fail(at_ms, failure);
+                    }
+                }
                 Change::Over { at_ms, asked } => self.over(at_ms, asked)?,
                 Change::Text { .. } => {}
             }

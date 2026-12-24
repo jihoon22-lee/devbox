@@ -45,6 +45,7 @@ impl AgentsService {
         };
         let _guard = self.actions.lock().await;
         let task = self.get(id).await?;
+        crate::actions::cli_only(&task)?;
         crate::actions::open(&task)?;
         // A folder task works outside its project's rules, linked or not, so no project is read.
         // Archiving only clears the list; any other launch needs the project's rights.

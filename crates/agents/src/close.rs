@@ -52,6 +52,7 @@ impl AgentsService {
     pub async fn close(&self, p: CloseAgent) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
+        crate::actions::cli_only(&task)?;
         open(&task)?;
         if !ends_here(&task).await {
             return Err(AgentsError::CloseUnavailable.into());

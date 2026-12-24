@@ -1,7 +1,7 @@
 //! The types of a conversation: what the app is sent and what is stored.
 
 use devbox_harness::{
-    adapter::{ChatContent, Conversation, OpenFailure, TokenCount, TurnBy},
+    adapter::{ChatContent, Conversation, Open, OpenFailure, TokenCount, TurnBy},
     model::{ChatItemBody, ChosenSettings, ReportedSettings},
 };
 use serde::{Deserialize, Serialize};
@@ -137,6 +137,9 @@ pub struct ChatRecord {
     pub started: bool,
     /// An accepted instruction whose turn is not open yet. It counts as being sent.
     pub awaiting_turn: Option<String>,
+    /// What this generation is opened with, corrected by `Tool::recall`. The tool's arguments,
+    /// variables and `Tool::open` all use this one.
+    pub open: Option<Open>,
 }
 
 /// Why a conversation cannot go on as it is.

@@ -91,8 +91,9 @@ fn build_services_with_runtime(
         .unwrap_or_else(devbox_activity::ActivitySettings::unreadable);
     let local = paths.config_dir.join("config.local.toml");
     let activity_rules = startup::activity_rules(&load, &activity, &local);
+    let test_tools = paths.instance.is_test() || paths.instance.as_str() == "accept";
     let (profiles, invalid_profiles) =
-        devbox_agents::profile::configured_lenient(&load.config.agents);
+        devbox_agents::profile::configured_lenient(&load.config.agents, test_tools);
     load.problems.extend(invalid_profiles);
     let windows_invalid = load
         .disabled

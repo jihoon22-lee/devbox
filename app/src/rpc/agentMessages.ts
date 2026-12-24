@@ -1,4 +1,5 @@
 import {
+  chatUnsupported,
   cloneMessage,
   field,
   files,
@@ -181,6 +182,8 @@ export const AGENT_MESSAGES: Messages<Domain> = {
             title: "삭제할 파일의 상태를 확인하지 못했습니다.",
             action: "파일을 읽을 수 있는지와 크기를 확인한 뒤 다시 검토하세요.",
           },
+  "agents.chat_task": { title: "대화로 실행하는 작업입니다", action: "[대화]에서 이어 가세요." },
+  "agents.chat_unsupported": chatUnsupported,
   "agents.not_chat": { title: "대화로 시작한 작업이 아닙니다", action: "터미널에서 이어 가세요." },
   "agents.not_in_project": { title: "프로젝트에서 시작한 작업이 아니라 이 동작을 쓸 수 없습니다." },
   "agents.no_base_branch": { title: "기준 브랜치가 없는 작업이라 이 동작을 쓸 수 없습니다." },

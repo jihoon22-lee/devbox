@@ -1,7 +1,8 @@
 mod resources;
 use crate::{
+    chat::actor::ActorMessage,
     command_path::ResolvedCommand,
-    model::{AgentTask, AgentsError},
+    model::{AgentMode, AgentTask, AgentsError},
     profile::{Hooks, ToolProfile},
     service::{AgentsService, Result, apply_event, changed, now_ms},
     state::AgentEvent,
@@ -127,7 +128,7 @@ impl AgentsService {
                 "ts",
                 crate::plugin_event::PI_EXTENSION.to_owned(),
             ),
-            Hooks::Codex | Hooks::Antigravity | Hooks::None => return Ok(None),
+            Hooks::Codex | Hooks::Antigravity | Hooks::None | Hooks::Synthetic => return Ok(None),
         };
         let _hook_files = self.hook_files.lock().await;
         let dir = self.paths.data_dir.join("agent-hooks");
@@ -223,6 +224,13 @@ impl AgentsService {
         // create_dir is the task's ownership reservation. Never accept an existing foreign directory.
         std::fs::create_dir(&data).map_err(|e| internal("reserve agent data", e))?;
         private_dir(&data).map_err(|e| internal("agent data permissions", e))?;
+        if task.mode == AgentMode::Chat {
+            // The actor takes over: it starts the host, which runs the preparation commands.
+            self.chats
+                .ask(&task.id, |reply| ActorMessage::Launch { reply })
+                .await?;
+            return Ok(());
+        }
         let prompt = data.join("prompt.md");
         let script = data.join("start.sh");
         private_file(&prompt, &prompt_text(profile.hooks, &task.prompt), false)
@@ -451,6 +459,9 @@ impl AgentsService {
                     }
                     if !updated {
                         return Ok(Err(()));
+                    }
+                    if task.mode == AgentMode::Chat {
+                        crate::chat::launch::never_started(tx, &mut task)?;
                     }
                     crate::store::put(tx, &task)?;
                     Ok(Ok((task, previous, queued)))

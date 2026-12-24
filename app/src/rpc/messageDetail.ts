@@ -48,6 +48,11 @@ export const workFolderRequired = (d: unknown) => ({
   title: `${toolLabel(d)}${toolLabel(d) === "이 도구" ? "의" : ""} 작업에는 작업 폴더가 필요합니다.`,
   action: "위치를 [작업 폴더]로 바꾸고 다시 시작하세요.",
 });
+/** A conversation asked of a tool that only runs in a terminal. */
+export const chatUnsupported = (d: unknown) => ({
+  title: `${toolLabel(d)}는 대화로 시작할 수 없습니다`,
+  action: "터미널로 시작하세요.",
+});
 /** A first instruction devbox would paste into the tool, which the tool would run as a command. */
 export const firstInstructionCommand = (d: unknown) => ({
   title: `\`!\`나 \`/\`로 시작하는 줄은 ${toolLabel(d)}가 셸 명령이나 도구 명령으로 실행할 수 있어 첫 지시로 보내지 않습니다.`,

@@ -11,6 +11,13 @@ use std::path::Path;
 mod test;
 pub use test::AgentTestSpec;
 
+/// Refuses what only a command-line task can do.
+pub(crate) fn cli_only(task: &AgentTask) -> Result<()> {
+    if task.mode == AgentMode::Chat {
+        return Err(AgentsError::ChatTask {}.into());
+    }
+    Ok(())
+}
 pub(crate) fn open(task: &AgentTask) -> Result<()> {
     if matches!(task.state, AgentState::Closed | AgentState::Preparing) {
         return Err(AgentsError::BadState {
@@ -138,6 +145,7 @@ impl AgentsService {
     pub async fn rebase(&self, id: &str) -> Result<AgentRebase> {
         let _guard = self.actions.lock().await;
         let task = self.get(id).await?;
+        cli_only(&task)?;
         let base_branch = task.base()?;
         open(&task)?;
         let (project, wt, branch) = self.owned_worktree(&task).await?;
@@ -232,6 +240,7 @@ impl AgentsService {
     pub async fn rebase_abort(&self, id: &str) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(id).await?;
+        cli_only(&task)?;
         task.base()?;
         open(&task)?;
         let (_, wt, branch) = self.owned_worktree(&task).await?;
@@ -273,6 +282,7 @@ impl AgentsService {
     pub async fn merge(&self, p: MergeAgent) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
+        cli_only(&task)?;
         let base_branch = task.base()?;
         open(&task)?;
         let message = p
@@ -360,6 +370,7 @@ impl AgentsService {
     pub async fn pr(&self, p: PrAgent) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
+        cli_only(&task)?;
         let base_branch = task.base()?;
         open(&task)?;
         crate::limits::pr_title(p.title.as_deref().unwrap_or(&task.title))?;

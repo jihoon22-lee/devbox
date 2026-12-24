@@ -93,7 +93,8 @@ fn daemon_config(file: &str, body: &str) -> Result<(), String> {
         "activity",
         devbox_activity::ActivitySettings::try_from_table,
     );
-    let (profiles, invalid) = devbox_agents::profile::configured_lenient(&load.config.agents);
+    let (profiles, invalid) =
+        devbox_agents::profile::configured_lenient(&load.config.agents, false);
     let problems: Vec<String> = load
         .problems
         .iter()

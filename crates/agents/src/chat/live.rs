@@ -36,6 +36,12 @@ impl LiveTexts {
             .push((part, text.to_owned()));
     }
 
+    /// Drops every piece of a conversation, before a connection replays it: the replayed records
+    /// are numbered again, and a held piece with the same number would win over them.
+    pub fn clear(&self, id: &str) {
+        self.chats().remove(id);
+    }
+
     /// Drops the pieces of a row up to `part`, once a commit holds them.
     pub fn saved(&self, id: &str, position: u64, part: u32) {
         let mut chats = self.chats();

@@ -1,5 +1,6 @@
 //! `chat_write`, the one way a conversation is written.
 
+use super::fault::Fault;
 use super::model::*;
 use super::store::{self as chats, ChatRow, ReadChat};
 use crate::{
@@ -160,11 +161,17 @@ impl AgentsService {
     ) -> Result<ChatWrite<T>> {
         let id = id.to_owned();
         let hub = self.hub.clone();
+        let stops = self.stops_at(Fault::ApplyStored);
         let result = self
             .db
             .write_checked_with_commit(
                 move |tx| write(tx, &id, generation, f),
-                move |written: &Written<T>, rev| written.announce(&hub, rev),
+                move |written: &Written<T>, rev| {
+                    if stops && written.attention {
+                        std::process::abort();
+                    }
+                    written.announce(&hub, rev)
+                },
             )
             .await
             .internal("write conversation")?;

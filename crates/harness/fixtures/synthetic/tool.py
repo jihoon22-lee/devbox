@@ -5,7 +5,8 @@
 
 The script is [{"on": <line>, "do": [<action>, ...]}]. Each line received takes the first entry
 left with the same "on" (open, instruct, steer, answer, interrupt, set, compact, endWork, close);
-without one, the default happens. What was received is appended to <script.json>.received.jsonl,
+without one, the default happens. An action {"flood": bytes, "piece": bytes} appends text in pieces
+(16 KiB without "piece"), and {"waitFor": path} goes on once that file is there. What was received is appended to <script.json>.received.jsonl,
 and what has to survive a restart is kept in <script.json>.state.json.
 """
 
@@ -33,6 +34,7 @@ class Tool:
         self.turn = None  # the open one
         self.items = {}  # open ones, oldest first: key -> (turn, kind)
         self.values = {}
+        self.floods = {}  # how many a turn has had
         self.hanging = False
         try:
             with open(self.state_path, encoding="utf-8") as file:
@@ -103,18 +105,21 @@ class Tool:
             return {key: self.substitute(item) for key, item in value.items()}
         return value
 
-    def flood(self, size):
+    def flood(self, size, piece):
         """Appends to the newest open item that takes text, or opens one."""
         key = next((k for k, (_, kind) in reversed(self.items.items()) if kind in TEXT_KINDS), None)
         if key is None:
             body = {"kind": "answer", "text": "", "questions": []}
-            key = f"{self.turn or f'g{self.generation}'}-flood"
+            of = self.turn or f"g{self.generation}"
+            self.floods[of] = count = self.floods.get(of, 0) + 1
+            # A second one must not replace the closed item of the first.
+            key = f"{of}-flood" if count == 1 else f"{of}-flood{count}"
             item = {"key": key, "open": True, "body": body}
             if self.turn:
                 item["turn"] = self.turn
             self.emit("item", item)
         while size > 0:
-            chunk = min(size, FLOOD_CHUNK)
+            chunk = min(size, piece)
             self.emit("append", {"key": key, "text": "x" * chunk})
             size -= chunk
 
@@ -125,7 +130,10 @@ class Tool:
         elif "sleep" in action:
             time.sleep(action["sleep"] / 1000)
         elif "flood" in action:
-            self.flood(action["flood"])
+            self.flood(action["flood"], action.get("piece", FLOOD_CHUNK))
+        elif "waitFor" in action:
+            while not os.path.exists(action["waitFor"]):
+                time.sleep(0.02)
         elif "stderr" in action:
             print(action["stderr"], file=sys.stderr, flush=True)
         elif "raw" in action:

@@ -64,6 +64,8 @@ pub struct AgentsService {
     pub(crate) token_refreshes: crate::metrics::TokenRefreshes,
     /// Text of conversations that is not stored yet.
     pub(crate) live: crate::chat::live::LiveTexts,
+    /// The actors of the conversations.
+    pub(crate) chats: crate::chat::Chats,
     /// Tasks whose first instruction was queued when this daemon started, until the watcher's
     /// first sight of their pane (see `first_instruction`).
     pub(crate) unobserved: std::sync::Mutex<std::collections::HashSet<String>>,
@@ -128,6 +130,7 @@ impl AgentsService {
             started_ms: now_ms(),
             token_refreshes: Default::default(),
             live: Default::default(),
+            chats: Default::default(),
             unobserved: Default::default(),
             created: Default::default(),
         }
@@ -263,6 +266,12 @@ impl AgentsService {
             None
         };
         let task = self.get(&p.agent_id).await?;
+        // Only its actor changes the state of a conversation.
+        if task.mode == AgentMode::Chat {
+            return Ok(Done {
+                rev: self.db.rev().to_string(),
+            });
+        }
         let binding = if lifecycle {
             Some(self.launch_binding(&task.id).await?)
         } else {
