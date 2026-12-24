@@ -14,6 +14,18 @@ use std::path::Path;
 const MAX_INPUT: usize = 256 * 1024;
 /// How a mark ends where omp left out a part of a text to fit a line.
 pub const ELIDED: &str = "chars elided for RPC frame]";
+/// How the last text of a list ends that omp shortened.
+pub const ELIDED_ITEMS: &str = "items elided for RPC frame]";
+/// The key omp puts into an object that it took others out of.
+pub const ELIDED_KEYS: &str = "rpcFrameElidedKeys";
+
+/// Whether omp left out a part of these arguments.
+fn shortened(args: &str) -> bool {
+    [ELIDED, ELIDED_ITEMS]
+        .iter()
+        .any(|mark| args.contains(mark))
+        || args.contains(&format!("\"{ELIDED_KEYS}\":"))
+}
 
 /// `tool_execution_start`, `_update` and `_end`.
 #[derive(Debug, Default, Deserialize)]
@@ -120,7 +132,7 @@ impl Call {
         let mut body = drawn.unwrap_or_else(|| body(&line.tool_name, args, folder));
         body.bound();
         let mut input = args.unwrap_or_default().to_owned();
-        let cut = line.mended || input.len() > MAX_INPUT || input.contains(ELIDED);
+        let cut = line.mended || input.len() > MAX_INPUT || shortened(&input);
         input.truncate(input.floor_char_boundary(MAX_INPUT));
         let call = Self {
             key,

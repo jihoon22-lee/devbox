@@ -135,7 +135,7 @@ impl Session {
         let Some(line) = Line::parse(bytes) else {
             // It may have been an answer, or a change that nobody saw.
             if bytes.iter().any(|byte| !byte.is_ascii_whitespace()) {
-                self.unread(step);
+                self.unread(step, bytes);
             }
             return;
         };

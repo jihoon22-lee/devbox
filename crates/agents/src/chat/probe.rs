@@ -1,5 +1,6 @@
-//! Asks one installed tool what it can do. Nothing the tool writes is logged, and nothing that
-//! was started for it is left.
+//! Asks one installed tool what it can do. Nothing the tool writes is logged, and nothing of its
+//! process group is left. What it started in a session of its own ends by itself: the daemon of
+//! omp about three seconds later, apart from the one of the user's conversations.
 
 use super::launch::ToolLine;
 use crate::bounded::{self, Group};

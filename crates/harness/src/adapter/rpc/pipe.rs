@@ -208,6 +208,16 @@ impl Pipe {
             > 1
     }
 
+    /// A line that nobody can read came. Where it holds the answer to a question about lost lines,
+    /// that answer is lost too, and one more question may be asked.
+    pub fn broken(&mut self, line: &[u8]) {
+        let lost = Why::State { after: After::Lost };
+        self.asked.retain(|number, asked| {
+            let id = format!("\"id\":\"d{number}\"");
+            asked.why != lost || !line.windows(id.len()).any(|part| part == id.as_bytes())
+        });
+    }
+
     /// Whether a command with a number below `number` waits.
     pub fn waits_before(&self, number: u64, what: impl Fn(&Why) -> bool) -> bool {
         self.asked

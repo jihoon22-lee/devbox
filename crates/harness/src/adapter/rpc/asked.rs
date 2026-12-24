@@ -1,5 +1,6 @@
 //! What a tool or an extension asks, as its line says it.
 
+use super::items::{ELIDED_ITEMS, ELIDED_KEYS};
 use super::wire::Line;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -29,7 +30,7 @@ pub struct Asked {
     pub secret: bool,
     /// Of a `form` of omp.
     pub html: String,
-    /// A part of the question is there in a shape that cannot be read.
+    /// A part of the question was left out, or is there in a shape that cannot be read.
     pub unread: bool,
 }
 
@@ -50,7 +51,7 @@ pub struct OptionDetail {
 /// A field that is not there or is null is not one that could not be read.
 impl From<Map<String, Value>> for Asked {
     fn from(mut line: Map<String, Value>) -> Self {
-        let mut unread = false;
+        let mut unread = line.contains_key(ELIDED_KEYS);
         let mut text = |line: &mut Map<String, Value>, name: &str| match line.remove(name) {
             Some(Value::String(text)) => Some(text),
             Some(Value::Null) | None => None,
@@ -81,6 +82,8 @@ impl From<Map<String, Value>> for Asked {
         };
         let options = list(&mut line, "options");
         let details = list(&mut line, "optionDetails");
+        let last = options.last().and_then(Value::as_str);
+        unread |= last.is_some_and(|last| last.ends_with(ELIDED_ITEMS));
         let mut flag = |line: &mut Map<String, Value>, name: &str| match line.remove(name) {
             Some(Value::Bool(flag)) => flag,
             Some(Value::Null) | None => false,

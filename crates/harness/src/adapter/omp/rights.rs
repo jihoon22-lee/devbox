@@ -5,7 +5,7 @@ use super::items::{opened, unwrapped};
 use crate::adapter::Step;
 use crate::adapter::rpc::asked::Asked;
 use crate::adapter::rpc::dialogs::Reply;
-use crate::adapter::rpc::items::{Call, ELIDED, Tier, ToolLine, ToolResult};
+use crate::adapter::rpc::items::{Call, ELIDED, ELIDED_KEYS, Tier, ToolLine, ToolResult};
 use crate::adapter::rpc::talk::Talk;
 use crate::model::text::short_id;
 use crate::model::{ChatAnswer, ChatChoice, NoticeCode, NoticeLevel};
@@ -56,6 +56,13 @@ impl Tier {
     /// An edit counts as the most of its paths.
     fn of_edit(args: &Map<String, Value>) -> Self {
         let mut to: Vec<Self> = args.get("path").into_iter().map(Self::named).collect();
+        // What omp left out to fit a line may have been a path.
+        let edits = args.get("edits").and_then(Value::as_array);
+        let mut parts = edits.into_iter().flatten().map(Value::as_object);
+        let whole = |part: &Map<String, Value>| !part.contains_key(ELIDED_KEYS);
+        if !whole(args) || !parts.all(|part| part.is_some_and(whole)) {
+            to.push(Self::Unplaced);
+        }
         match args.get("edits") {
             None => {}
             Some(Value::Array(edits)) => {
@@ -196,8 +203,13 @@ impl Rights {
         let asks = match call.name.as_str() {
             "bash" => !called_tools(result),
             "eval" | "task" => true,
-            // `always-ask-cached` does not ask again for what the user remembered in omp.
-            _ => mode == "always-ask" && tier.is_some_and(|tier| tier != Tier::Unasked),
+            _ => match mode {
+                "always-ask" => tier.is_some_and(|tier| tier != Tier::Unasked),
+                // Asks about commands alone, which omp takes such a write for.
+                "write" => tier == Some(Tier::Beyond),
+                // `always-ask-cached` does not ask again for what the user remembered in omp.
+                _ => false,
+            },
         };
         let kept = || self.allowed.contains(&allowance(&call.name, tier));
         if self.told || call.asked || !asks || kept() {

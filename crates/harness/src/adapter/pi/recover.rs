@@ -73,7 +73,8 @@ impl Session {
     }
 
     /// A line that could not be read. A program that Pi runs may write many of them.
-    pub(super) fn unread(&mut self, step: &mut Step) {
+    pub(super) fn unread(&mut self, step: &mut Step, line: &[u8]) {
+        self.0.pipe.broken(line);
         if self.0.pipe.asks_enough() {
             self.0.talk.handed.lost();
         } else {

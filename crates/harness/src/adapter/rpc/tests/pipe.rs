@@ -156,6 +156,38 @@ fn an_answered_state_ends_the_wait_for_the_earlier_ones() {
 }
 
 #[test]
+fn a_broken_answer_is_not_waited_for() {
+    let lost = || Why::State { after: After::Lost };
+    let mut pipe = Pipe::default();
+    let mut step = Step::default();
+    for why in [Why::Stats, lost(), lost()] {
+        pipe.ask(&mut step, why, "x", json!({}));
+    }
+    assert!(pipe.asks_enough());
+    for line in [
+        // Not the whole number, not a waiting question, and a text about one.
+        r#"x{"id":"d21","type":"response"}"#,
+        r#"x{"id":"d1","type":"response"}"#,
+        r#"x{"text":"\"id\":\"d2\""}"#,
+        r#"x{"id":"d2"#,
+    ] {
+        pipe.broken(line.as_bytes());
+        assert!(pipe.asks_enough(), "{line}");
+    }
+    pipe.broken(br#"x{"id":"d2","type":"response"}"#);
+    assert!(!pipe.asks_enough());
+    assert_eq!(pipe.answered("d2"), None);
+    assert!(pipe.answered("d1").is_some());
+    assert!(pipe.answered("d3").is_some());
+
+    // Nothing asks again while the tool opens.
+    let after = After::Open;
+    pipe.ask(&mut step, Why::State { after }, "x", json!({}));
+    pipe.broken(br#"x{"id":"d4","type":"response"}"#);
+    assert!(pipe.answered("d4").is_some());
+}
+
+#[test]
 fn the_oldest_command_of_a_kind_is_found() {
     let mut pipe = Pipe::default();
     let mut step = Step::default();

@@ -3,6 +3,7 @@
 mod kept;
 mod paths;
 mod said;
+mod shortened;
 
 use super::{KEEP_ANY, KEEP_BEYOND, KEEP_COMMAND, KEEP_FILES, KEEP_TOOL};
 use crate::adapter::omp::open_tests::{Drive, FRESH, open, state, written};

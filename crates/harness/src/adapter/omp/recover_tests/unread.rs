@@ -79,6 +79,23 @@ fn many_such_lines_ask_twice_at_most_until_an_answer_comes() {
     assert_said(&said, &["end Quiet"]);
 }
 
+/// A program wrote without a line end, so the answers of the tool stuck to its text.
+#[test]
+fn a_broken_answer_lets_one_more_question_go() {
+    let mut run = Recorded::new("turn");
+    run.play(3..=64);
+    let first = noise(&mut run.drive);
+    let second = noise(&mut run.drive);
+    assert_eq!(noise(&mut run.drive), Step::default());
+    for asked in [first, second] {
+        let id = written(&asked)[0]["id"].clone();
+        let answer = json!({"id": id, "type": "response", "command": "get_state"});
+        let step = run.drive.line(Stream::Out, format!("50%{answer}"));
+        assert_eq!(types(&step), ["get_state"], "{id}");
+        assert_eq!(noise(&mut run.drive), Step::default(), "{id}");
+    }
+}
+
 #[test]
 fn what_a_wrapper_says_first_leaves_a_changed_steer_ours() {
     for first in [

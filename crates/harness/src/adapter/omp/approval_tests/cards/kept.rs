@@ -37,6 +37,30 @@ fn a_cached_mode_is_not_always_ask() {
     }
 }
 
+/// omp asks about these in the mode `write` too, and about no write to files.
+#[test]
+fn an_unasked_write_beyond_this_computer_is_said_in_the_mode_write() {
+    let move_to = |to: &str| json!({"path": "b", "edits": [{"op": "update", "rename": to}]});
+    let write = |to: &str| json!({"path": to, "content": "x"});
+    for (tool, args, said) in [
+        ("write", write("proc://dev"), true),
+        ("write", write("[SSH://host/x#1A2B]"), true),
+        ("edit", move_to("ssh://host/x"), true),
+        ("write", write("a"), false),
+        ("write", write("app.db:users:1"), false),
+        ("edit", move_to("c"), false),
+        // Whether omp would have asked is not known.
+        ("write", write("unknown://x"), false),
+        ("write", json!({"content": "x"}), false),
+    ] {
+        let mut drive = opened(Some("write"));
+        let expected: &[String] = if said { &[unasked(tool)] } else { &[] };
+        assert_eq!(ran(&mut drive, tool, args.clone()), expected, "{args}");
+        let mut drive = opened(Some("yolo"));
+        assert!(ran(&mut drive, tool, args.clone()).is_empty(), "{args}");
+    }
+}
+
 #[test]
 fn a_cut_card_says_why_it_cannot_be_allowed() {
     let long = "x".repeat(100 * 1024);
@@ -107,7 +131,7 @@ fn the_input_in_a_title_is_not_said_as_omps_description() {
 }
 
 /// One finished call with these arguments and no question.
-fn ran(drive: &mut Drive, tool: &str, args: Value) -> Vec<String> {
+pub(super) fn ran(drive: &mut Drive, tool: &str, args: Value) -> Vec<String> {
     let steps = [
         begin(drive, "c", tool, args),
         end(drive, "c", false, json!({})),
@@ -152,7 +176,7 @@ fn an_unasked_edit_is_said_unless_omp_never_asks_about_its_files() {
 }
 
 /// A call that was asked and allowed for the conversation.
-fn allowed_call(tool: &str, args: Value) -> Drive {
+pub(super) fn allowed_call(tool: &str, args: Value) -> Drive {
     let mut drive = opened(Some("always-ask"));
     begin(&mut drive, "first", tool, args);
     let title = format!("Allow tool: {tool}");
