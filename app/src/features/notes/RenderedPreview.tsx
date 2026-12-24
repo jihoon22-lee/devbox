@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type MouseEvent, type Ref, useLayoutEffect, useRef } from "react";
 import type { RenderedNote } from "../../rpc/gen/rpc";
 import { openExternal } from "../../shell/external";
+import type { NoteLink } from "./linkTarget";
 import { NETWORK_BLOCKED, networkFreeDiagram } from "./mermaidPolicy";
 import s from "./notes.module.css";
 import { sanitizePreview } from "./safeHtml";
@@ -46,11 +47,15 @@ export function RenderedPreview({
   result,
   error,
   onLink,
+  onNoteLink,
   scrollRef,
 }: {
   result?: RenderedNote;
   error?: string;
-  onLink(href: string): void;
+  /** A link that is not to the web. */
+  onLink?(href: string): void;
+  /** A note's own links: given instead of `onLink`, it takes wiki links too. */
+  onNoteLink?(link: NoteLink): void;
   scrollRef?: Ref<HTMLElement>;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -69,12 +74,19 @@ export function RenderedPreview({
     };
   }, [result]);
   const follow = (link: Element) => {
+    const target = link.getAttribute("data-wiki");
+    if (target !== null) {
+      onNoteLink?.({ kind: "wiki", target });
+      return;
+    }
     const href = link.getAttribute("data-href") ?? "";
     if (/^https?:\/\//i.test(href)) {
       void openExternal(href);
       return;
     }
-    onLink(href);
+    if (!onNoteLink) onLink?.(href);
+    // A footnote number is `href="#1"`, which would read as a heading.
+    else if (!link.closest(".footnote-reference")) onNoteLink({ kind: "md", href });
   };
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
     const link = (event.target as Element).closest?.("a");
@@ -83,7 +95,7 @@ export function RenderedPreview({
     follow(link);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const link = (event.target as Element).closest?.("a[data-href]");
+    const link = (event.target as Element).closest?.("a[data-href], a[data-wiki]");
     if (!link || event.key !== "Enter") return;
     event.preventDefault();
     follow(link);

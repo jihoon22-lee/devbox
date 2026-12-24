@@ -80,18 +80,21 @@ export function NoteRow({
   snippet,
   gone,
   onForget,
+  onChoose,
   ...drag
 }: {
   path: string;
   title: string;
   folder: string;
-  menuLabel: string;
-  menu: MenuItem[];
+  menuLabel?: string;
+  menu?: MenuItem[];
   /** A second line under the title. */
   snippet?: string;
   /** The file is not there: nothing opens, and no other note stands in for it. */
   gone?: boolean;
   onForget?: () => void;
+  /** The row is a choice: pressing it calls this instead of opening the note, and it has no menu. */
+  onChoose?: () => void;
 } & Pick<DOMAttributes<HTMLDivElement>, "onDragEnter" | "onDragOver" | "onDrop">) {
   const lost = useId();
   const second = useId();
@@ -105,8 +108,8 @@ export function NoteRow({
         aria-disabled={gone || undefined}
         aria-describedby={gone ? lost : snippet ? second : undefined}
         title={path}
-        data-note={gone ? undefined : path}
-        {...(gone ? {} : rowOpener(noteTarget(path)))}
+        data-note={gone || onChoose ? undefined : path}
+        {...(gone ? {} : onChoose ? { onClick: onChoose } : rowOpener(noteTarget(path)))}
       >
         <FileText size={14} aria-hidden="true" />
         <span className={s.treeLabel}>{title}</span>
@@ -127,7 +130,7 @@ export function NoteRow({
           목록에서 빼기
         </Button>
       ) : (
-        <RowMenu label={menuLabel} items={menu} />
+        menu && <RowMenu label={menuLabel ?? title} items={menu} />
       )}
     </div>
   );

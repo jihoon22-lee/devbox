@@ -5,7 +5,8 @@
  * only `data:image/*` images stay, active and embedding elements go, and every event
  * handler, inline style and URL-bearing attribute is removed. Links lose `href` too (kept as
  * `data-href`), so no click, middle click, drag or context menu can navigate the app window;
- * the preview decides what a link does.
+ * the preview decides what a link does. A wiki link is its `data-wiki`, never its `href`.
+ * Only the renderer's own classes stay: any other could borrow the app's CSS.
  * Parsing happens in an inert `<template>`, so nothing loads before this runs.
  */
 const DROP = new Set([
@@ -47,6 +48,9 @@ const URL_ATTRS = new Set([
   "xlink:href",
   "lowsrc",
 ]);
+/** The classes the renderer writes, as in the daemon's `own_class`. Add another renderer's names here. */
+export const OWN_CLASSES: readonly RegExp[] = [/^language-/, /^mermaid-block$/, /^md-image-missing$/, /^footnote-/];
+const MAX_WIKI_BYTES = 512;
 const INLINE_IMAGE = /^data:image\/(png|jpeg|gif|webp|bmp|avif);base64,[a-z0-9+/=\s]*$/i;
 
 function blocked(img: Element): HTMLElement {
@@ -79,11 +83,20 @@ export function sanitizePreview(html: string): DocumentFragment {
       const keep = name === "src" ? tag === "img" : !(name.startsWith("on") || name === "style" || URL_ATTRS.has(name));
       if (!keep) element.removeAttribute(attr.name);
     }
+    const classes = element.getAttribute("class");
+    if (classes !== null) {
+      const own = classes.split(/\s+/).filter((name) => OWN_CLASSES.some((mine) => mine.test(name)));
+      if (own.length) element.setAttribute("class", own.join(" "));
+      else element.removeAttribute("class");
+    }
     if (tag === "a") {
       const href = element.getAttribute("href");
+      const wiki = element.getAttribute("data-wiki");
       for (const name of ["href", "target", "download", "data-href", "role", "tabindex"]) element.removeAttribute(name);
-      if (href) {
-        element.setAttribute("data-href", href);
+      const named = !!wiki && new TextEncoder().encode(wiki).length <= MAX_WIKI_BYTES;
+      if (!named) element.removeAttribute("data-wiki");
+      if (wiki === null && href) element.setAttribute("data-href", href);
+      if (named || element.hasAttribute("data-href")) {
         element.setAttribute("role", "link");
         element.setAttribute("tabindex", "0");
       }

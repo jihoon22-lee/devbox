@@ -75,7 +75,10 @@ export function PopoutNote() {
         <NoteView
           path={path}
           popout
-          onOpen={(target) => void navigate({ to: "/popout/note/$key", params: { key: target } })}
+          // The window shows one note: it stays when the user went on to type in it.
+          onOpen={(target, show) => {
+            if (!show) void navigate({ to: "/popout/note/$key", params: { key: target } });
+          }}
         />
       ) : (
         <EmptyState title="노트를 찾을 수 없습니다" />

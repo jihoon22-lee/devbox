@@ -24,6 +24,7 @@ const HOSTILE = [
   '<a href="//evil.example/x.md">sneaky note</a>',
   '<a href="https://example.invalid/page" target="_blank">web</a>',
   '<a href="sub/b.md#top">note b</a>',
+  '<div class="_overlay_133ad_1"></div><div class="_content_133ad_8"><h2>비밀 저장소가 잠겼습니다</h2><a href="https://example.invalid/again">다시 열기</a></div>',
   '<div class="mermaid-block" data-idx="0"></div>',
   '<div class="mermaid-block" data-idx="1" data-reason="budget"></div>',
 ].join("");
@@ -67,6 +68,22 @@ test("remote images never reach the page; inline data images stay; scripts and h
   expect(host.innerHTML).not.toContain("example.invalid/x.png");
   expect(host.innerHTML).not.toContain("onclick");
   expect((window as { __owned?: number }).__owned).toBeUndefined();
+});
+
+test("a note cannot borrow the app's classes to draw over the window", async () => {
+  const host = await shown();
+  const heading = screen.getByRole("heading", { name: "비밀 저장소가 잠겼습니다" });
+  expect(heading.parentElement).not.toHaveAttribute("class");
+  expect(host.querySelector('[class*="_overlay"]')).toBeNull();
+  expect(host.querySelectorAll(".mermaid-block")).toHaveLength(2);
+});
+
+test("a link with several candidates asks which note", async () => {
+  wire.handlers["notes.resolve"] = () => ({ paths: ["x/b.md", "y/b.md"], ambiguous: true });
+  await shown();
+  fireEvent.click(screen.getByRole("link", { name: "note b" }));
+  expect(await screen.findByRole("dialog", { name: "어느 노트를 열까요?" })).toBeInTheDocument();
+  expect(opened).not.toHaveBeenCalled();
 });
 
 test("mermaid renders in strict mode, skips budget placeholders and replaces only its own block", async () => {

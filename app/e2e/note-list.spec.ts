@@ -95,3 +95,30 @@ test("a note made from a template in a folder is in that folder and opens as a n
   await expect(page.getByRole("tab", { name: /주간 회의/ })).toBeVisible();
   await expect(page.getByRole("tab", { name: /점검/ })).toBeVisible();
 });
+
+test("a link in the preview opens the note it names at its heading", async ({ page, stack }) => {
+  const vault = join(stack.home, "notes");
+  mkdirSync(vault, { recursive: true });
+  const lines = (word: string) => Array.from({ length: 80 }, (_, i) => `${word} ${i}`).join("\n\n");
+  writeFileSync(join(vault, "시작.md"), "[둘째로](성능%2030%25%20개선.md#둘째)\n");
+  writeFileSync(join(vault, "성능 30% 개선.md"), `## 첫째\n\n${lines("앞")}\n\n## 둘째\n\n${lines("뒤")}\n`);
+  await stack.stopDaemon();
+  await stack.startDaemon();
+  await page.goto(`/notes?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
+  const list = page.getByRole("log", { name: "노트 목록" });
+  await list.locator('button[title="시작.md"]:not([aria-label])').click({ timeout: 15_000 });
+  await page.getByRole("button", { name: "미리보기 분할" }).click();
+  await page.getByRole("region", { name: "미리보기" }).getByRole("link", { name: "둘째로" }).click();
+
+  const editor = page.locator("[data-pane-target*='성능 30% 개선.md']").getByRole("textbox", { name: "노트 편집기" });
+  const heading = editor.locator(".cm-line", { hasText: "## 둘째" });
+  // How far the heading is from the top of what the editor shows.
+  const below = async () => {
+    const [line, scroller] = await Promise.all([
+      heading.boundingBox(),
+      editor.locator("xpath=ancestor::*[contains(@class,'cm-scroller')]").boundingBox(),
+    ]);
+    return line && scroller ? Math.abs(line.y - scroller.y) : Number.POSITIVE_INFINITY;
+  };
+  await expect.poll(below, { timeout: 15_000 }).toBeLessThan(30);
+});

@@ -1,5 +1,5 @@
 import type { Extension } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { useToasts } from "../../ui";
@@ -8,7 +8,10 @@ import { EDITABLE, EditorHost } from "../documents/EditorHost";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { noteKey } from "./notePaths";
+import { type Place, usePlace, usePlaces } from "./notePlace";
+import { findHeading } from "./outline";
 import { imagePaste } from "./pasteImage";
+import { textArrived, useOutline } from "./useOutline";
 import { type WikiCandidate, wikiCompletion } from "./wikiComplete";
 
 /**
@@ -30,6 +33,22 @@ export function NoteEditor({ path, candidates }: { path: string; candidates: Wik
   useEffect(() => {
     if (view && focusRequest !== undefined && holdsFocus()) view.focus();
   }, [view, focusRequest, holdsFocus]);
+  const place = usePlaces((state) => state.places[path]);
+  const named = !!place && "heading" in place;
+  const outline = useOutline(path, named);
+  const arrived = useDocuments((state) => textArrived(state.find(key)));
+  // After the view shows this note, and so after the scroll a pane puts back.
+  const go = (to: Place) => {
+    let at: number | undefined;
+    if ("at" in to) at = Math.min(to.at, view?.state.doc.length ?? 0);
+    else {
+      at = findHeading(outline ?? [], to.heading)?.at;
+      if (at === undefined)
+        useToasts.getState().push({ tone: "warn", title: `‘${to.heading}’ 제목을 찾지 못했습니다.` });
+    }
+    if (at !== undefined) view?.dispatch({ effects: EditorView.scrollIntoView(at, { y: "start" }) });
+  };
+  usePlace(path, !!view && arrived && (!named || !!outline), go);
   const extensions = useMemo<Extension>(
     () => [
       wikiCompletion(
