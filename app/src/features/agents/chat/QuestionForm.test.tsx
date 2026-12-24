@@ -103,7 +103,9 @@ test("every kind of field is answered, with a required one first", async () => {
       field("d", { kind: "date", label: "날" }),
     ]),
   ]);
-  expect(send()).toBeDisabled();
+  expect(send()).toHaveAttribute("aria-disabled", "true");
+  await act(async () => fireEvent.click(send()));
+  expect(chat.sent()).toHaveLength(0);
   expect(screen.getByText("하나 칸을 채우세요.")).toBeInTheDocument();
   fireEvent.click(screen.getAllByRole("radio", { name: "빨강" })[0]!);
   type("하나 직접 입력", "연두");
@@ -146,7 +148,7 @@ test("a refused answer marks its field and keeps what was typed", async () => {
       more: false,
     }),
   );
-  await waitFor(() => expect(send()).toBeEnabled());
+  await waitFor(() => expect(send()).not.toHaveAttribute("aria-disabled"));
   expect(screen.getByLabelText("나")).toHaveAttribute("aria-invalid", "true");
   expect(screen.getByLabelText("가")).not.toHaveAttribute("aria-invalid", "true");
   expect(screen.getByLabelText("나")).toHaveValue("x");
@@ -182,4 +184,15 @@ test("the_words_on_screen_go_into_the_draft", async () => {
   expect(chat.sent()).toHaveLength(0);
   expect(chat.wire.requests("agents.submit")).toHaveLength(0);
   expect(screen.getByRole("textbox", { name: "에이전트에게 보낼 지시" })).toHaveFocus();
+});
+
+test("a number field sends what is on screen", async () => {
+  const chat = await mount([question([field("n", { kind: "number", label: "수" })])]);
+  const input = screen.getByLabelText("수");
+  // A number input turns "12e" into nothing and changes under the wheel.
+  expect(input).toHaveAttribute("type", "text");
+  expect(input).toHaveAttribute("inputmode", "decimal");
+  type("수", "12e");
+  await act(async () => fireEvent.click(send()));
+  expect(chat.sent()[0]).toMatchObject({ params: { answer: { fields: [{ name: "n", values: ["12e"] }] } } });
 });

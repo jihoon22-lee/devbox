@@ -113,7 +113,9 @@ export function QuestionForm({
               <label>
                 {label}
                 <input
-                  type={field.secret ? "password" : field.kind}
+                  // A number input drops what it cannot read and changes under the wheel.
+                  type={field.secret ? "password" : field.kind === "number" ? "text" : field.kind}
+                  inputMode={field.kind === "number" ? "decimal" : undefined}
                   autoComplete="off"
                   aria-invalid={wrong}
                   value={picked(field)[0] ?? ""}
@@ -127,7 +129,13 @@ export function QuestionForm({
       })}
       {lacking && <p className={s.note}>{lacking.label || lacking.name} 칸을 채우세요.</p>}
       <div className={s.answers}>
-        <CardButton key={buttonKey} variant="primary" disabled={disabled || !!lacking} onClick={() => onSend(values)}>
+        <CardButton
+          key={buttonKey}
+          variant="primary"
+          off={disabled || !!lacking}
+          data-allow="send"
+          onClick={() => onSend(values)}
+        >
           답 보내기
         </CardButton>
         {children}

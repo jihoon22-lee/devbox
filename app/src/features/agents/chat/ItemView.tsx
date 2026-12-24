@@ -2,7 +2,6 @@ import { memo, type ReactNode, useContext } from "react";
 import type { ChatField, ChatFile, ChatOutput, ItemStatus, TimelineItem } from "../../../rpc/gen/rpc";
 import { toDraft } from "./answer";
 import s from "./Chat.module.css";
-import type { ListPlace } from "./ChatItems";
 import { changeText, noticeText, openTail } from "./chatText";
 import { QuestionForm } from "./QuestionForm";
 import { AnsweringContext, RequestCard } from "./RequestCard";
@@ -95,7 +94,7 @@ function Questions({ fields, position, asks }: { fields: ChatField[]; position: 
   ));
 }
 
-function body(item: TimelineItem, workdir: string, place: ListPlace, asks: boolean): ReactNode {
+function body(item: TimelineItem, workdir: string, asks: boolean): ReactNode {
   const { body, open } = item;
   switch (body.kind) {
     case "user":
@@ -158,7 +157,7 @@ function body(item: TimelineItem, workdir: string, place: ListPlace, asks: boole
         </>
       );
     case "request":
-      return <RequestCard item={item} body={body} place={place} />;
+      return <RequestCard item={item} body={body} />;
     case "compaction":
       return <p className={s.note}>{COMPACTION[body.status]}</p>;
     case "preparation":
@@ -187,15 +186,12 @@ function body(item: TimelineItem, workdir: string, place: ListPlace, asks: boole
 export const ItemView = memo(function ItemView({
   item,
   workdir,
-  place,
   asks,
 }: {
   item: TimelineItem;
   workdir: string;
-  /** For a card that moves the list. */
-  place: ListPlace;
   /** This is the last answer: its questions can be answered. */
   asks: boolean;
 }) {
-  return <>{body(item, workdir, place, asks)}</>;
+  return <>{body(item, workdir, asks)}</>;
 });

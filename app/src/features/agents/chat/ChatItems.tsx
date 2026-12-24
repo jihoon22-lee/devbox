@@ -7,11 +7,6 @@ import { ItemView } from "./ItemView";
 import { type Answering, AnsweringContext } from "./RequestCard";
 import { type ChatView, useChat } from "./useChat";
 
-/** What a row gets from the list. */
-export interface ListPlace {
-  readonly movedAt: { readonly current: number };
-}
-
 /** The reader is at the end within this. */
 const END = 24;
 
@@ -67,21 +62,14 @@ export function ChatItems({
   const anchor = useRef<{ position: string; offset: number }>(undefined);
   /** Where the list put itself, so that its own scroll is not taken for the reader's. */
   const own = useRef<number>(undefined);
-  const movedAt = useRef(0);
   /** The reader pressed the heading of a fold, whose height has yet to change. */
   const folding = useRef(false);
-  /** Where each card stands below the top of the list. */
-  const cards = useRef(new Map<string, number>());
   /** The last `wanted` the list went to. */
   const went = useRef<object>(undefined);
-  const [place] = useState<ListPlace>(() => ({ movedAt }));
 
   const rows = () => [...(box.current?.querySelectorAll<HTMLElement>("[data-position]") ?? [])];
   const below = (el: HTMLElement) => el.scrollHeight - el.clientHeight - el.scrollTop;
-  const places = (el: HTMLElement) =>
-    new Map(rows().flatMap((row) => (row.dataset.card ? [[row.dataset.position!, row.offsetTop - el.scrollTop]] : [])));
   const remember = (el: HTMLElement) => {
-    cards.current = places(el);
     const first = rows().find((row) => row.offsetTop + row.offsetHeight > el.scrollTop);
     anchor.current = first && { position: first.dataset.position!, offset: first.offsetTop - el.scrollTop };
     atEnd.current = following.current && below(el) <= END;
@@ -90,7 +78,6 @@ export function ChatItems({
     if (Math.abs(el.scrollTop - top) < 1) return;
     el.scrollTop = top;
     own.current = el.scrollTop;
-    movedAt.current = performance.now();
   };
 
   // Every render: rows came, went or grew, or what stands around the list took some of its height.
@@ -114,9 +101,6 @@ export function ChatItems({
       move(el, target.offsetTop);
       following.current = below(el) <= END;
     }
-    // A card may also move without a scroll, as when the one above it is answered.
-    for (const [position, top] of places(el))
-      if (Math.abs(top - (cards.current.get(position) ?? top)) >= 1) movedAt.current = performance.now();
     remember(el);
   });
 
@@ -171,7 +155,7 @@ export function ChatItems({
               // Takes the focus of a button that goes away.
               tabIndex={item.body.kind === "request" ? -1 : undefined}
             >
-              <ItemView item={item} workdir={workdir} place={place} asks={item.position === lastAnswer} />
+              <ItemView item={item} workdir={workdir} asks={item.position === lastAnswer} />
             </div>
           ))}
         </AnsweringContext.Provider>
