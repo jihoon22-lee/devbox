@@ -9,6 +9,66 @@
   min-height: 0;
   overflow: hidden;
 }
+.find {
+  padding: var(--space-2) var(--space-2) 0;
+}
+.find input {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--control-md);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.scroll {
+  height: 100%;
+  overflow: auto;
+}
+.results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.results .treeRow {
+  min-height: var(--row-md);
+  padding-left: var(--space-2);
+}
+/* Icon, title and folder; a snippet takes the line under them. */
+.results .treeButton {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) fit-content(50%);
+  align-content: center;
+  min-height: var(--row-md);
+}
+.results .where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.snippet {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tagHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--space-2);
+}
+.tagHead h3 {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .route {
   display: flex;
   flex-direction: column;

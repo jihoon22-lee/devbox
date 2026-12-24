@@ -1,12 +1,16 @@
 import { Ellipsis, FileText } from "lucide-react";
-import { type DOMAttributes, useId } from "react";
+import { type DOMAttributes, useId, useState } from "react";
 import type { RpcClient } from "../../rpc/client";
+import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button, Menu, type MenuItem } from "../../ui";
 import { openItems, rowOpener } from "../../workbench/menus";
 import { setFavorite } from "./actions";
+import { useVaultNotes } from "./noteMemory";
 import { noteTarget } from "./notePaths";
 import s from "./notes.module.css";
 import { openNotePopout } from "./openNoteWindow";
+import { RenameDialog } from "./RenameDialog";
+import { renameNote } from "./renameStatus";
 import { moveToTrash } from "./trash";
 
 /** The menu of a note in any list of notes. */
@@ -36,6 +40,26 @@ export function noteMenu({
   ];
 }
 
+/** {@link noteMenu} for the rows of a list, with the dialog its renaming opens. */
+export function useRowMenus() {
+  const { client } = useRpcSession();
+  const { vault, favorites } = useVaultNotes();
+  const [renaming, setRenaming] = useState<string | null>(null);
+  return {
+    menuOf: (path: string) =>
+      noteMenu({ client, path, vault, favorite: favorites.includes(path), rename: setRenaming }),
+    dialog: (
+      <RenameDialog
+        path={renaming}
+        onClose={() => setRenaming(null)}
+        onRename={(from, to) => {
+          if (to !== from) void renameNote(client, from, to);
+        }}
+      />
+    ),
+  };
+}
+
 export function RowMenu({ label, items }: { label: string; items: MenuItem[] }) {
   return (
     <Menu
@@ -56,6 +80,7 @@ export function NoteRow({
   folder,
   menuLabel,
   menu,
+  snippet,
   gone,
   onForget,
   ...drag
@@ -65,11 +90,14 @@ export function NoteRow({
   folder: string;
   menuLabel: string;
   menu: MenuItem[];
+  /** A second line under the title. */
+  snippet?: string;
   /** The file is not there: nothing opens, and no other note stands in for it. */
   gone?: boolean;
   onForget?: () => void;
 } & Pick<DOMAttributes<HTMLDivElement>, "onDragEnter" | "onDragOver" | "onDrop">) {
   const lost = useId();
+  const second = useId();
   const where = folder || "보관함";
   return (
     <div className={s.treeRow} data-gone={gone || undefined} {...drag}>
@@ -78,7 +106,7 @@ export function NoteRow({
         className={s.treeButton}
         aria-label={`${title} ${where}`}
         aria-disabled={gone || undefined}
-        aria-describedby={gone ? lost : undefined}
+        aria-describedby={gone ? lost : snippet ? second : undefined}
         title={path}
         data-note={gone ? undefined : path}
         {...(gone ? {} : rowOpener(noteTarget(path)))}
@@ -91,6 +119,11 @@ export function NoteRow({
           </span>
         )}
         <span className={s.where}>{where}</span>
+        {snippet && (
+          <span id={second} className={s.snippet}>
+            {snippet}
+          </span>
+        )}
       </button>
       {gone ? (
         <Button size="sm" variant="ghost" onClick={onForget}>

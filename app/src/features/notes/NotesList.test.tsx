@@ -5,6 +5,7 @@ import * as open from "../../workbench/open";
 import { resetWorkbench } from "../../workbench/store";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
+import { noteTarget } from "./notePaths";
 import { showNotes } from "./test-pane";
 import { NotesWire } from "./test-wire";
 import { newNoteFolder, useNoteList } from "./useNoteList";
@@ -33,6 +34,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -128,4 +130,143 @@ test("the star of the note head and the row menu keep and drop a favourite", asy
   await press("즐겨찾기 Plan 메뉴");
   await userEvent.click(await screen.findByRole("menuitem", { name: "즐겨찾기에서 빼기" }));
   expect(stored().favorites).toEqual([]);
+});
+
+const finding = () => screen.findByRole("searchbox", { name: "노트 찾기" });
+const type = (box: HTMLElement, value: string) => fireEvent.change(box, { target: { value } });
+const hit = (path: string, title: string) => ({ path, title, snippet: `${title} 둘째 줄`, rangesUtf16: [] });
+const hits = (items: ReturnType<typeof hit>[], truncated = false) => ({ rev: "1", items, truncated });
+
+test("the find box asks once the typing rests, not for every step of a composition", async () => {
+  wire.handlers["search.notes"] = () => hits([hit("a/plan.md", "Plan")]);
+  showNotes(wire);
+  const box = await finding();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  fireEvent.compositionStart(box);
+  for (const text of ["ㄱ", "가", "간"]) {
+    type(box, text);
+    await act(() => vi.advanceTimersByTimeAsync(150));
+  }
+  expect(wire.requests("search.notes")).toHaveLength(0);
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(wire.requests("search.notes")).toEqual([{ text: "간", limit: 50 }]);
+  // The answer is handed to the screen by a timer too.
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  vi.useRealTimers();
+  expect(await screen.findByRole("button", { name: "Plan a" })).toHaveAccessibleDescription("Plan 둘째 줄");
+});
+
+test("a late answer to earlier text does not cover the newer one, and earlier rows stay while asking", async () => {
+  const answer: Record<string, (value: unknown) => void> = {};
+  wire.handlers["search.notes"] = ({ text }) => new Promise((done) => (answer[text as string] = done));
+  showNotes(wire);
+  const box = await finding();
+  type(box, "a");
+  await waitFor(() => expect(answer.a).toBeDefined());
+  type(box, "ab");
+  await waitFor(() => expect(answer.ab).toBeDefined());
+  await act(async () => answer.ab?.(hits([hit("new.md", "New")], true)));
+  await screen.findByRole("button", { name: "New 보관함" });
+  expect(screen.getByText("앞의 50개만 보입니다. 낱말을 더 넣어 주세요.")).toBeVisible();
+  await act(async () => answer.a?.(hits([hit("old.md", "Old")])));
+  expect(screen.queryByRole("button", { name: "Old 보관함" })).toBeNull();
+  type(box, "abc");
+  await waitFor(() => expect(answer.abc).toBeDefined());
+  expect(screen.getByRole("button", { name: "New 보관함" })).toBeVisible();
+  await act(async () => answer.abc?.(hits([])));
+  expect(await screen.findByText("‘abc’이 들어 있는 노트가 없습니다.")).toBeVisible();
+  // The empty answer says nothing about longer text.
+  type(box, "abcd");
+  expect(screen.queryByText(/들어 있는 노트가 없습니다/)).toBeNull();
+});
+
+test("nothing found over a vault that is not all read says so", async () => {
+  wire.handlers["search.notes"] = () => hits([]);
+  wire.handlers["notes.tree"] = () => ({ rev: "1", items: [], truncated: false, nextCursor: null, incomplete: true });
+  showNotes(wire);
+  type(await finding(), "zz");
+  await screen.findByText("‘zz’이 들어 있는 노트가 없습니다.");
+  expect(await screen.findByText("노트를 읽는 중이거나 읽지 못한 폴더가 있습니다.")).toBeVisible();
+});
+
+test("search.changed reads the results again", async () => {
+  wire.handlers["search.notes"] = () => hits([hit("a/plan.md", "Plan")]);
+  showNotes(wire);
+  type(await finding(), "pl");
+  await screen.findByRole("button", { name: "Plan a" });
+  act(() => wire.emit("search.changed", { rev: "2" }, "2"));
+  await waitFor(() => expect(wire.requests("search.notes")).toHaveLength(2));
+});
+
+test("Down goes to the first result and Escape clears, neither while composing", async () => {
+  wire.handlers["search.notes"] = () => hits([hit("a/plan.md", "Plan"), hit("b.md", "B")]);
+  showNotes(wire);
+  const box = await finding();
+  type(box, "pl");
+  const first = await screen.findByRole("button", { name: "Plan a" });
+  box.focus();
+  for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+    fireEvent.keyDown(box, { key: "Escape", ...composing });
+    fireEvent.keyDown(box, { key: "Enter", ...composing });
+    expect(box).toHaveValue("pl");
+  }
+  fireEvent.keyDown(box, { key: "ArrowDown" });
+  expect(first).toHaveFocus();
+  fireEvent.keyDown(box, { key: "Escape" });
+  expect(box).toHaveValue("");
+  expect(screen.queryByRole("button", { name: "Plan a" })).toBeNull();
+  expect(screen.getByRole("log", { name: "노트 목록" })).toBeInTheDocument();
+  // New text after clearing does not bring the old rows back.
+  wire.handlers["search.notes"] = () => new Promise(() => {});
+  type(box, "z");
+  await waitFor(() => expect(wire.requests("search.notes")).toHaveLength(2));
+  expect(screen.queryByRole("button", { name: "Plan a" })).toBeNull();
+  // Spaces alone are no search.
+  type(box, "  ");
+  expect(screen.getByRole("log", { name: "노트 목록" })).toBeInTheDocument();
+});
+
+test("a result row opens a preview tab as the other lists do", async () => {
+  wire.handlers["search.notes"] = () => hits([hit("a/plan.md", "Plan")]);
+  const opened = vi.spyOn(open, "openTarget");
+  showNotes(wire);
+  type(await finding(), "pl");
+  await press("Plan a");
+  expect(opened).toHaveBeenCalledWith(noteTarget("a/plan.md"), { place: "preview", show: "visible" });
+});
+
+test("a tag lists its notes, the next 256 follow, and [태그 목록] goes back", async () => {
+  const note = (n: number) => ({ path: `t/${n}.md`, title: `N${n}` });
+  wire.handlers["notes.tags"] = () => ({ rev: "1", items: [{ tag: "업무", count: 257 }], truncated: false });
+  wire.handlers["notes.with_tag"] = ({ cursor }) =>
+    cursor
+      ? { rev: "1", items: [note(256)], nextCursor: null }
+      : { rev: "1", items: Array.from({ length: 256 }, (_, n) => note(n)), nextCursor: "t/255.md" };
+  const opened = vi.spyOn(open, "openTarget");
+  useNoteList.setState({ tab: "tags" });
+  showNotes(wire);
+  await press("#업무 257");
+  expect(await screen.findByRole("heading", { name: "#업무" })).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "N0 t" }));
+  expect(opened).toHaveBeenCalledWith(noteTarget("t/0.md"), { place: "preview", show: "visible" });
+  await press("더 보기");
+  await screen.findByRole("button", { name: "N256 t" });
+  expect(wire.requests("notes.with_tag")).toEqual([
+    { tag: "업무", cursor: null },
+    { tag: "업무", cursor: "t/255.md" },
+  ]);
+  expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
+  act(() => wire.emit("notes.changed", { rev: "2", paths: [] }, "2"));
+  await waitFor(() => expect(wire.requests("notes.with_tag").length).toBeGreaterThan(2));
+  await press("태그 목록");
+  expect(await screen.findByRole("list", { name: "태그" })).toBeVisible();
+}, 30_000);
+
+test("a tag nothing carries says so", async () => {
+  wire.handlers["notes.with_tag"] = () => ({ rev: "1", items: [], nextCursor: null });
+  wire.handlers["notes.tree"] = () => ({ rev: "1", items: [], truncated: false, nextCursor: null, incomplete: true });
+  useNoteList.setState({ tab: "tags", tag: "없음" });
+  showNotes(wire);
+  expect(await screen.findByText("이 태그가 붙은 노트가 없습니다.")).toBeVisible();
+  expect(await screen.findByText("노트를 읽는 중이거나 읽지 못한 폴더가 있습니다.")).toBeVisible();
 });

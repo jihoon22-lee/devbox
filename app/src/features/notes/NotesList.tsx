@@ -1,9 +1,10 @@
 import { CalendarDays, FilePlus } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { IconButton, Tabs } from "../../ui";
 import { ActivityView } from "../activity/ActivityView";
 import { createNote, openDaily } from "./actions";
+import { NoteResults, NoteSearch } from "./NoteSearch";
 import { NoteTree } from "./NoteTree";
 import s from "./notes.module.css";
 import { TagList } from "./TagList";
@@ -15,13 +16,16 @@ const TABS = [
   { id: "activity", label: "활동" },
 ];
 
-/** The notes section list: folder tree, tags and the activity tab (filled by the activity views). */
+/** The notes section list: the find box, then the folder tree, tags and activity tabs, or what was found. */
 export function NotesList() {
   const { client } = useRpcSession();
   const tab = useNoteList((state) => state.tab);
+  const finding = useNoteList((state) => !!state.query.trim());
+  const body = useRef<HTMLDivElement>(null);
   useEffect(listShown, []);
   return (
     <div className={s.list}>
+      <NoteSearch onDown={() => body.current?.querySelector<HTMLElement>("[data-note]")?.focus()} />
       <Tabs
         items={TABS}
         active={tab}
@@ -44,10 +48,16 @@ export function NotesList() {
           </>
         }
       />
-      <div className={s.listBody} role="tabpanel" aria-label={TABS.find((t) => t.id === tab)?.label}>
-        {tab === "folders" && <NoteTree />}
-        {tab === "tags" && <TagList />}
-        {tab === "activity" && <ActivityView />}
+      <div ref={body} className={s.listBody} role="tabpanel" aria-label={TABS.find((t) => t.id === tab)?.label}>
+        {finding ? (
+          <NoteResults />
+        ) : (
+          <>
+            {tab === "folders" && <NoteTree />}
+            {tab === "tags" && <TagList />}
+            {tab === "activity" && <ActivityView />}
+          </>
+        )}
       </div>
     </div>
   );
