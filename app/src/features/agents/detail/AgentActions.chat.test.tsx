@@ -3,12 +3,17 @@ import userEvent from "@testing-library/user-event";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { TooltipProvider } from "../../../ui";
 import { ProjectWire } from "../../projects/test-wire";
+import { fakeClock } from "../chat/test-layout";
 import type { AgentTask } from "../model";
 import { chatTask, task } from "../test-fixtures";
 import { AgentActions } from "./AgentActions";
 import { useDrafts } from "./drafts";
 
-beforeEach(() => useDrafts.setState({ text: {}, revisions: {} }));
+let later: ReturnType<typeof fakeClock>["later"];
+beforeEach(() => {
+  useDrafts.setState({ text: {}, revisions: {} });
+  ({ later } = fakeClock());
+});
 afterEach(cleanup);
 
 const worktree = (process: "on" | "off" = "on"): AgentTask => ({
@@ -80,6 +85,7 @@ test("a discard asks what still runs and repeats the reviewed request", async ()
   await refuse(wire, "agents.discard", "agents.work_running", busy);
   const asking = await screen.findByRole("dialog", { name: "아직 실행 중인 작업이 있습니다" });
   expect(within(asking).getByText("sleep 300")).toBeInTheDocument();
+  await later();
   await userEvent.click(within(asking).getByRole("button", { name: "모두 끝내고 폐기" }));
   expect(await sent(wire, "agents.discard", 2)).toEqual({ ...expected, stopRunning: true, confirmed: "s1" });
   await act(async () => wire.reply("agents.discard", { ...worktree("off"), state: "closed" }));
@@ -109,6 +115,7 @@ test("ending a conversation sends no confirmation first", async () => {
   expect(await sent(wire, "agents.close", 1)).toEqual({ id: "a1", stopRunning: false });
   await refuse(wire, "agents.close", "agents.work_running", busy);
   const asking = await screen.findByRole("dialog", { name: "아직 실행 중인 작업이 있습니다" });
+  await later();
   await userEvent.click(within(asking).getByRole("button", { name: "모두 끝내고 세션 끝내기" }));
   expect(await sent(wire, "agents.close", 2)).toEqual({ id: "a1", stopRunning: true, confirmed: "s1" });
 });
@@ -165,7 +172,9 @@ test("a discard that must be reviewed again closes the question about running wo
   await review(wire);
   await sent(wire, "agents.discard", 1);
   await refuse(wire, "agents.discard", "agents.work_running", busy);
-  await userEvent.click(await screen.findByRole("button", { name: "모두 끝내고 폐기" }));
+  const yes = await screen.findByRole("button", { name: "모두 끝내고 폐기" });
+  await later();
+  await userEvent.click(yes);
   await sent(wire, "agents.discard", 2);
   await refuse(wire, "agents.discard", "agents.state_changed", { head: "h2", base: "b", unmerged: 0 });
   await waitFor(() => expect(screen.queryByRole("button", { name: "모두 끝내고 폐기" })).toBeNull());
@@ -229,6 +238,8 @@ test.each([
   const first = (await sent(wire, method, 1)) as object;
   expect(first).not.toHaveProperty("stopRunning");
   await refuse(wire, method, "agents.work_running", busy);
-  await userEvent.click(await screen.findByRole("button", { name: `모두 끝내고 ${verb}` }));
+  const yes = await screen.findByRole("button", { name: `모두 끝내고 ${verb}` });
+  await later();
+  await userEvent.click(yes);
   expect(await sent(wire, method, 2)).toEqual({ ...first, stopRunning: true, confirmed: "s1" });
 });

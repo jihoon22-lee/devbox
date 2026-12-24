@@ -89,7 +89,7 @@ export function useConfigure(
         send(
           from,
           { type: "cancel", key },
-          // The daemon compares also what it goes back to, and does not tell what that is.
+          // Asked about only where the tool may allow less by now. What it goes back to is not told.
           key === "permission"
             ? {
                 ...widening(from, null, toolText(from.tool)),

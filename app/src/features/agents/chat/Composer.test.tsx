@@ -5,6 +5,7 @@ import { draftOf, useDrafts, useSending } from "../detail/drafts";
 import { chatTask } from "../test-fixtures";
 import { forgetWindow, intoDraft, returns } from "./submission";
 import { button, commandLine, mount, names, type Props, row, turn } from "./test-composer";
+import { fakeClock } from "./test-layout";
 import { boxText, chatEditor, composeText, pasteText, pressKey, typeText } from "./testing";
 
 beforeEach(() => {
@@ -323,6 +324,7 @@ const untrusted = {
 };
 
 test("a stopped conversation asks about the folder and sends the same instruction again", async () => {
+  const { later } = fakeClock();
   const chat = await mount({ state: { process: "off" } });
   const ask = () =>
     act(async () =>
@@ -333,6 +335,7 @@ test("a stopped conversation asks about the folder and sends the same instructio
   await chat.sent(1);
   await ask();
   expect(screen.getByText("이 작업의 작업 폴더: /fixture/worktree")).toBeInTheDocument();
+  await later();
   fireEvent.click(screen.getByRole("button", { name: "설정 없이 보내기" }));
   await chat.sent(2);
   expect(chat.params()).toEqual({ ...chat.params(0), trust: { digest: "d", answer: "without" } });

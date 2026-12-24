@@ -19,6 +19,7 @@ import { QueueList } from "./QueueList";
 import { forgetCheck } from "./recordCheck";
 import { forgetWindow } from "./submission";
 import { mountTab } from "./test-tab";
+import { fakeClock } from "./test-layout";
 import { sizedList } from "./testing";
 import { ToComposerContext } from "./toComposer";
 import { toolText } from "./toolText";
@@ -298,6 +299,7 @@ test("a second press that is too late does not lose the text of the first", asyn
 });
 
 test("a queue stopped for the folder's files asks before it goes on", async () => {
+  const { later } = fakeClock();
   const chat = await list(queue([row("q")], "trust"));
   press("계속");
   await chat.asked({ type: "resume" });
@@ -314,6 +316,7 @@ test("a queue stopped for the folder's files asks before it goes on", async () =
   expect(screen.getByText("이 작업의 작업 폴더: /fixture/worktree")).toBeInTheDocument();
   // The question stays also if the list goes away meanwhile.
   chat.show(queue([]));
+  await later();
   fireEvent.click(screen.getByRole("button", { name: "이 폴더의 설정을 쓰고 계속" }));
   await waitFor(() => expect(chat.wire.requests("agents.queue")).toHaveLength(2));
   expect(chat.wire.request("agents.queue", -1).params).toEqual({

@@ -1,6 +1,5 @@
-import { useEffect, useRef } from "react";
 import type { AgentsError, TrustChoice } from "../../../rpc/gen/rpc";
-import { Button, Dialog } from "../../../ui";
+import { AskDialog } from "./AskDialog";
 import s from "./Chat.module.css";
 import type { AskedWorktree } from "./useAskFirst";
 
@@ -25,39 +24,19 @@ export function TrustDialog({
   onAnswer: (choice: TrustChoice) => void;
   onCancel: () => void;
 }) {
-  const cancel = useRef<HTMLButtonElement>(null);
-  const focusCancel = () => cancel.current?.focus({ preventScroll: true });
-  // A new list in the same dialog is a new question.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `round` is what asks again.
-  useEffect(focusCancel, [round]);
   const files = detail.files.slice(0, SHOWN);
   const more = detail.more + detail.files.length - files.length;
-  // The request is already sent: its answer would be hidden by closing now.
-  const leave = () => !busy && onCancel();
+  const without = { key: "without", label: `설정 없이 ${verb}`, press: () => onAnswer("without") };
   return (
-    <Dialog
-      open
+    <AskDialog
       title="이 폴더의 도구 설정을 쓸까요?"
-      onOpenChange={(open) => !open && leave()}
-      onOpenAutoFocus={(event) => {
-        event.preventDefault();
-        focusCancel();
-      }}
-      footer={
-        <>
-          <Button ref={cancel} aria-disabled={busy || undefined} onClick={leave}>
-            취소
-          </Button>
-          {detail.without && (
-            <Button disabled={busy} onClick={() => onAnswer("without")}>
-              설정 없이 {verb}
-            </Button>
-          )}
-          <Button variant="primary" disabled={busy} onClick={() => onAnswer("use")}>
-            이 폴더의 설정을 쓰고 {verb}
-          </Button>
-        </>
-      }
+      yes={[
+        ...(detail.without ? [without] : []),
+        { key: "use", label: `이 폴더의 설정을 쓰고 ${verb}`, variant: "primary", press: () => onAnswer("use") },
+      ]}
+      round={round}
+      busy={busy}
+      onCancel={onCancel}
     >
       {/* Always the project's folder, also for a task that runs in a work folder. */}
       <p className={s.text}>{detail.folder}</p>
@@ -74,6 +53,6 @@ export function TrustDialog({
       {worktree && (
         <p>이 프로젝트에서 만드는 작업 폴더에도 같은 답을 씁니다. 다른 브랜치의 파일은 내용이 다를 수 있습니다.</p>
       )}
-    </Dialog>
+    </AskDialog>
   );
 }

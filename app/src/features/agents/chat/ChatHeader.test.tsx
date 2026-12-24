@@ -7,7 +7,7 @@ import { chatTask, conversation } from "../test-fixtures";
 import { ChatHeader } from "./ChatHeader";
 import { feedOf } from "./feed";
 import * as views from "./settingView";
-import { fakeLayout } from "./test-layout";
+import { fakeClock } from "./test-layout";
 import { nextFrame, openRow, timelinePage, wired } from "./testing";
 
 vi.mock("./settingView", async (original) => {
@@ -15,21 +15,11 @@ vi.mock("./settingView", async (original) => {
   return { ...actual, settingView: vi.fn(actual.settingView) };
 });
 
-let now = 1000;
-/** `ms` after the frame that shows what has just been drawn: the dialog counts from there. */
-const later = async (ms: number) => {
-  await act(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done, 1))));
-  now += ms;
-};
+let later: ReturnType<typeof fakeClock>["later"];
 beforeEach(() => {
-  now = 1000;
-  vi.spyOn(performance, "now").mockImplementation(() => now);
-  fakeLayout();
+  ({ later } = fakeClock());
 });
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
+afterEach(cleanup);
 
 const MODELS = [
   { value: "a", label: "A", efforts: ["low", "high"], isDefault: true },
@@ -111,7 +101,7 @@ test("a_wider_permission_is_asked_about", async () => {
   expect(chat.sent()[0]).toEqual(chat.set("permission", "all"));
   await chat.refuse("agents.setting_widens");
   expect(dialog("권한을 넓힐까요?")).toHaveTextContent(
-    "지금: 실행 전에 묻기바꾼 뒤: 모두 허용묻지 않고 씁니다이 대화에만 적용합니다.",
+    "지금: 실행 전에 묻기 바꾼 뒤: 모두 허용 묻지 않고 씁니다 이 대화에만 적용합니다.",
   );
   expect(screen.getByRole("button", { name: "취소" })).toHaveFocus();
   await press("취소");
@@ -125,7 +115,7 @@ test("a_wider_permission_is_asked_about", async () => {
   await chat.asked(2);
   expect(chat.sent()[1]).toEqual(chat.set("permission", "all"));
   await chat.refuse("agents.setting_widens");
-  await later(600);
+  await later();
   await press("권한 넓히기");
   await chat.asked(3);
   expect(chat.sent()[2]).toEqual({ ...chat.set("permission", "all"), widen: true });
@@ -143,7 +133,7 @@ test("the tool's own setting may be wider, and an open request keeps its own ans
   expect(chat.sent()[0]).toEqual(chat.set("permission", null));
   await chat.refuse("agents.setting_widens");
   expect(dialog("권한을 넓힐까요?")).toHaveTextContent(
-    "바꾼 뒤: 도구 설정대로도구 설정에 적힌 권한을 씁니다. 지금보다 넓을 수 있습니다.이 대화에만 적용합니다.지금 떠 있는 요청에는 따로 답해야 합니다.",
+    "바꾼 뒤: 도구 설정대로 도구 설정에 적힌 권한을 씁니다. 지금보다 넓을 수 있습니다. 이 대화에만 적용합니다. 지금 떠 있는 요청에는 따로 답해야 합니다.",
   );
 });
 
@@ -153,7 +143,7 @@ test("another_window_changed_it_while_asking", async () => {
   await chat.asked(1);
   await chat.refuse("agents.setting_widens");
   chat.become({ reported: uses("ask"), chosen: { permission: "ask" }, settingsVersion: 4 });
-  await later(600);
+  await later();
   await press("권한 넓히기");
   await chat.asked(2);
   expect(chat.sent()[1]).toEqual({ ...chat.set("permission", "all", 3), widen: true });
@@ -176,7 +166,7 @@ test("an_unknown_permission_is_not_called_wider", async () => {
   await chat.asked(1);
   await chat.refuse("agents.setting_widens");
   expect(dialog("권한을 바꿀까요?")).toHaveTextContent(
-    "지금: 도구 설정대로지금 권한을 목록과 견줄 수 없어 확인합니다.바꾼 뒤: 실행 전에 묻기",
+    "지금: 도구 설정대로 지금 권한을 목록과 견줄 수 없어 확인합니다. 바꾼 뒤: 실행 전에 묻기",
   );
   expect(screen.getByRole("button", { name: "권한 바꾸기" })).toBeInTheDocument();
   await press("취소");
@@ -190,6 +180,37 @@ test("an_unknown_permission_is_not_called_wider", async () => {
   await chat.asked(2);
   await chat.refuse("agents.setting_widens");
   expect(dialog("권한을 넓힐까요?")).toBeInTheDocument();
+});
+
+// The daemon compares with what was chosen then, not with what the ended tool used.
+test.each<[string, Partial<ChatConversation>, string, string, string]>([
+  [
+    "nothing chosen",
+    { reported: uses("ask") },
+    "모두 허용",
+    "권한을 바꿀까요?",
+    "지금: 도구 설정대로 지금 권한을 목록과 견줄 수 없어 확인합니다. 바꾼 뒤: 모두 허용",
+  ],
+  [
+    "nothing chosen, and narrower than what the tool used",
+    { reported: uses("all") },
+    "실행 전에 묻기",
+    "권한을 바꿀까요?",
+    "지금: 도구 설정대로 지금 권한을 목록과 견줄 수 없어 확인합니다. 바꾼 뒤: 실행 전에 묻기",
+  ],
+  [
+    "a chosen one that the tool did not use yet",
+    { reported: uses("all"), chosen: { permission: "ask" }, carried: { permission: "all" } },
+    "모두 허용",
+    "권한을 넓힐까요?",
+    "지금: 모두 허용 · 다음 지시부터 실행 전에 묻기 바꾼 뒤: 모두 허용",
+  ],
+])("a tool that is off is asked about by what is compared: %s", async (_name, state, name, title, words) => {
+  const chat = await mount({ ...state, process: "off" });
+  await pick("권한", name);
+  await chat.asked(1);
+  await chat.refuse("agents.setting_widens");
+  expect(dialog(title)).toHaveTextContent(words);
 });
 
 test("a_refused_value_is_never_the_present_one", async () => {

@@ -9,6 +9,7 @@ import { useAgentsUi } from "../ui";
 import { feedOf } from "./feed";
 import { StatusLine } from "./StatusLine";
 import { canStop, stopHere } from "./stop";
+import { fakeClock } from "./test-layout";
 import { rpcWrapper } from "./testing";
 import { ToComposerContext } from "./toComposer";
 import { useChatStatus } from "./useChatStatus";
@@ -85,6 +86,7 @@ test("a conversation this version cannot operate, and a failed one without a rea
 });
 
 test("opening again asks first and reads the state again", async () => {
+  const { later } = fakeClock();
   const wire = await mount({ process: "unknown" });
   fireEvent.click(button("재연결")!);
   await waitFor(() => expect(wire.requests("agents.reopen")).toHaveLength(1));
@@ -95,6 +97,7 @@ test("opening again asks first and reads the state again", async () => {
       error: { code: "agents.work_running", detail: { state: "s", turn: false, items: ["x"], total: 1, known: true } },
     }),
   );
+  await later();
   fireEvent.click(await screen.findByRole("button", { name: "모두 끝내고 재연결" }));
   await waitFor(() => expect(wire.requests("agents.reopen")).toHaveLength(2));
   expect(wire.request("agents.reopen", -1).params).toEqual({
@@ -374,6 +377,7 @@ test("a setting that was not taken is given up from the line", async () => {
 });
 
 test("a setting that ends running work is asked about first", async () => {
+  const { later } = fakeClock();
   const pending = [change({ state: "confirm" })];
   const wire = await mount({ settingsVersion: 4, pending });
   expect(button("변경 취소")).toBeInTheDocument();
@@ -393,6 +397,7 @@ test("a setting that ends running work is asked about first", async () => {
       error: { code: "agents.work_running", detail: { state: "s", turn: false, items: ["x"], total: 1, known: true } },
     }),
   );
+  await later();
   fireEvent.click(await screen.findByRole("button", { name: "모두 끝내고 적용" }));
   await waitFor(() => expect(wire.requests("agents.configure")).toHaveLength(2));
   expect(wire.request("agents.configure", -1).params).toEqual({ ...first!, stopRunning: true, confirmed: "s" });
@@ -425,11 +430,11 @@ test("a permission that waits is asked about again before it is sent", async () 
   });
   await widens(wire);
   const asked = screen.getByRole("dialog", { name: "권한을 넓힐까요?" });
-  expect(asked).toHaveTextContent("지금: 실행 전에 묻기바꾼 뒤: 모두 허용묻지 않고 씁니다");
+  expect(asked).toHaveTextContent("지금: 실행 전에 묻기 바꾼 뒤: 모두 허용 묻지 않고 씁니다");
   fireEvent.click(button("취소")!);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-  // The daemon compares what it goes back to as well: without a question it could not be given up.
+  // The daemon asks about that too where the tool may allow less by now.
   fireEvent.click(button("변경 취소")!);
   await waitFor(() => expect(wire.requests("agents.configure")).toHaveLength(2));
   await widens(wire);

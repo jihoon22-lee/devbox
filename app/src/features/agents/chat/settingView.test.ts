@@ -71,6 +71,18 @@ describe("what is shown", () => {
     expect(effort("minimal")).toBe("지금 도구 설정대로 · 최소로 바꾸는 중…");
   });
 
+  test.each([
+    ["high", "높음으로"],
+    ["low", "낮음으로"],
+    ["off", "끔으로"],
+    ["", "없음으로"],
+  ])("the particle after the name of the effort %j: %s", (value, toward) => {
+    const state = { reported: { effort: "minimal" }, chosen: { effort: value } };
+    expect(said("effort", { ...state, pending: [row("effort", value, "asked")] })).toBe(
+      `지금 최소 · ${toward} 바꾸는 중…`,
+    );
+  });
+
   test("a value that goes with an instruction waits for the next one that is taken", () => {
     const old = { chosen: { model: "b" }, reported: { model: "a" }, carried: { model: "a" } };
     expect(said("model", { ...old, turn })).toBe("지금 A · 다음 지시부터 B");
@@ -278,6 +290,31 @@ describe("what a wider permission is asked with", () => {
   ])("whether it can be compared: %s", (_name, state, known) => {
     expect(ask(state, "all").known).toBe(known);
     expect(ask(state, null).known).toBe(true);
+  });
+
+  // The daemon compares with the chosen one then, so what the tool used is not said to be compared.
+  test.each<[string, State, string, string, boolean]>([
+    ["nothing chosen", uses("ask"), "all", SET, false],
+    ["nothing chosen and narrower than what it used", uses("all"), "ask", SET, false],
+    [
+      "another one chosen",
+      { ...uses("all"), chosen: { permission: "ask" } },
+      "all",
+      "모두 허용 · 다음 지시부터 실행 전에 묻기",
+      true,
+    ],
+    [
+      "another one chosen that went along before",
+      { ...uses("all"), chosen: { permission: "ask" }, carried: { permission: "ask" } },
+      "all",
+      "모두 허용 · 다음 지시부터 실행 전에 묻기",
+      true,
+    ],
+    ["the same one chosen", { ...uses("ask"), chosen: { permission: "ask" } }, "all", "실행 전에 묻기", true],
+    ["nothing told", { chosen: { permission: "ask" } }, "all", "확인 전 · 다음 지시부터 실행 전에 묻기", true],
+  ])("with the tool off: %s", (_name, state, value, now, known) => {
+    for (const process of ["off", "starting"] as const)
+      expect(ask({ ...state, process }, value)).toMatchObject({ now, known });
   });
 });
 

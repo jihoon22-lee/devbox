@@ -52,7 +52,7 @@ function ending(name: string): number {
   return code >= 0 && code < 11172 ? code % 28 : 0;
 }
 const object = (name: string) => `${name}${ending(name) ? "을" : "를"}`;
-const toward = (name: string) => (name === AS_SET ? name : `${name}${ending(name) % 8 ? "으로" : "로"}`);
+const toward = (name: string) => (name === AS_SET ? name : `${name}${[0, 8].includes(ending(name)) ? "로" : "으로"}`);
 
 const modelOf = (chat: ChatConversation, value: string | undefined) =>
   chat.models?.find((model) => model.value === value);
@@ -185,16 +185,26 @@ export function settingText({ now, next }: SettingView): string {
   return `${from} · ${toward(next.label)} ${next.how === "changing" ? "바꾸는 중…" : "바꾸려면 확인이 필요합니다"}`;
 }
 
+/** The permission that the daemon compares a new one with. */
+function compared(chat: ChatConversation, text: ToolText): { name: string; value?: string } {
+  const { now } = settingView(chat, "permission", text);
+  const told = chat.reported.permission;
+  const chosen = chat.chosen.permission;
+  if (chat.process === "on") return { name: now, value: told ? told.value : chosen };
+  // What an ended tool used allows nothing: the next opening goes by what is chosen.
+  const name = nameOf(chat, "permission", chosen ?? null);
+  const same = chosen === undefined || chosen === told?.value;
+  return { name: same ? name : `${now} · 다음 지시부터 ${name}`, value: chosen };
+}
+
 /** What the user is asked with when the daemon says that the permission `value` allows more. */
 export function widening(chat: ChatConversation, value: string | null, text: ToolText): Widening {
-  // What the daemon compares with: what an ended tool used allows nothing.
-  const told = chat.process === "on" ? chat.reported.permission : undefined;
-  const present = told ? told.value : chat.chosen.permission;
+  const present = compared(chat, text);
   return {
-    now: settingView(chat, "permission", text).now,
+    now: present.name,
     next: nameOf(chat, "permission", value),
     note: value === null ? `${ownNote(chat, text)} 지금보다 넓을 수 있습니다.` : permissionOf(chat, value)?.note,
-    known: value === null || !!permissionOf(chat, present),
+    known: value === null || !!permissionOf(chat, present.value),
     requests: chat.requests.length > 0,
   };
 }
