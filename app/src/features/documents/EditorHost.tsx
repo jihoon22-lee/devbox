@@ -11,7 +11,7 @@ import {
   placeholderState,
   replaceText,
 } from "./editorExtensions";
-import { activeEditors, cacheEditor, editorSaves, editorStates } from "./editorStates";
+import { activeEditors, cacheEditor, editorSaves, editorScrolls, editorStates } from "./editorStates";
 import type { DocState } from "./machine";
 import { keyId } from "./offlineJournal";
 import { useDocuments } from "./store";
@@ -92,6 +92,8 @@ export function EditorHost({
       // Keep the active document's state (and history) for a remount (StrictMode runs effects twice).
       if (active.current) {
         cacheEditor(active.current, created.state);
+        // While the editor is still in the page: the scroll is read from it.
+        editorScrolls.set(active.current, created.scrollSnapshot());
         if (activeEditors.get(active.current) === created) activeEditors.delete(active.current);
       }
       active.current = undefined;
@@ -106,6 +108,7 @@ export function EditorHost({
     if (!current) return;
     if (active.current) {
       cacheEditor(active.current, current.state);
+      editorScrolls.set(active.current, current.scrollSnapshot());
       if (activeEditors.get(active.current) === current) activeEditors.delete(active.current);
     }
     const docs = useDocuments.getState().docs;
@@ -127,6 +130,8 @@ export function EditorHost({
       save.current ? save.current() : useDocuments.getState().dispatch(doc.id, { type: "save" }),
     );
     current.setState(next);
+    const scroll = editorScrolls.get(doc.id);
+    if (scroll) current.dispatch({ effects: scroll });
   }, [id, loaded, ariaLabel]);
 
   useLayoutEffect(() => {

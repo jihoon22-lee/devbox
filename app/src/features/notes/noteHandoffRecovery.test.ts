@@ -83,7 +83,7 @@ async function windowSetup(reuse = true) {
   vi.spyOn(window, "focus").mockImplementation(() => {});
   if (reuse) await (await import("../terminal/popout")).openPopout("note", key.path);
   const { openNotePopout } = await import("./openNoteWindow");
-  const selection = (await import("./selection")).useNoteSelection;
+  const selection = { getState: (await import("./test-selection")).noteSelection };
   selection.getState().select(key.path);
   return { open: () => openNotePopout(key.path), selection };
 }

@@ -1,3 +1,4 @@
+import { useRenameReport } from "../features/notes/renameReportStore";
 import { type Scope, useCurrentProject } from "../features/projects/store";
 import { revealRun } from "../features/runs/runReveal";
 import { sourceLink } from "../features/source/sourceLink";
@@ -13,6 +14,8 @@ export interface Link {
   /** Only on an address that names a project and no target. */
   scope?: Scope;
   target?: Target;
+  /** A look at the target: the next one may replace its tab. */
+  place?: "preview";
   /** Puts a view, a tab or a line number into the screen's store before it opens. */
   prepare?: () => void;
 }
@@ -25,6 +28,7 @@ export const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
  */
 export function readLink(pathname: string, search: Record<string, unknown>): Link | undefined {
   if (!MOVED.has(pathname)) return;
+  if (pathname === "/notes") return noteLink(search);
   let target: Target | undefined;
   if (pathname === "/runs") {
     target = parseTarget({ kind: "run", id: search.runId });
@@ -40,6 +44,17 @@ export function readLink(pathname: string, search: Record<string, unknown>): Lin
   )
     target = { kind: "agent", id: search.id };
   return target && { section: pathname, target };
+}
+
+function noteLink({ path, rename }: Record<string, unknown>): Link | undefined {
+  const target = parseTarget({ kind: "document", root: "vault", path });
+  const opId = typeof rename === "string" && /^[0-9a-f]{1,64}$/.test(rename) ? rename : undefined;
+  if (!target && !opId) return;
+  return {
+    section: "/notes",
+    ...(target && { target, place: "preview" as const }),
+    ...(opId && { prepare: () => useRenameReport.getState().show(opId) }),
+  };
 }
 
 const named = (value: unknown): value is string => typeof value === "string" && !!value.trim() && value.length <= 256;
@@ -72,5 +87,6 @@ export function applyLink(link: Link, { outside = false }: { outside?: boolean }
     else if (link.section && !link.target) useLayout.getState().showList();
   }
   if (!link.target) return !behind;
-  return outside ? openFromOutside(link.target) : openTarget(link.target);
+  if (outside) return openFromOutside(link.target, link.place);
+  return link.place ? openTarget(link.target, { place: link.place }) : openTarget(link.target);
 }

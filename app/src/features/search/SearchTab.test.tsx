@@ -31,7 +31,7 @@ test("keeps_results_and_selection_while_refreshing", async () => {
   });
   render(
     <RpcProvider client={wire.client}>
-      <SearchPage onOpenNote={() => {}} />
+      <SearchPage />
     </RpcProvider>,
   );
   await userEvent.type(screen.getByRole("textbox", { name: "검색어" }), "owned");
@@ -61,7 +61,7 @@ async function searchFailing(code: ConstructorParameters<typeof RpcError>[0]) {
   vi.spyOn(wire.client, "openStream").mockRejectedValue(new RpcError(code));
   render(
     <RpcProvider client={wire.client}>
-      <SearchPage onOpenNote={() => {}} />
+      <SearchPage />
     </RpcProvider>,
   );
   await userEvent.type(screen.getByRole("textbox", { name: "검색어" }), "owned");
@@ -112,7 +112,7 @@ async function scoped(current: string | undefined) {
   });
   render(
     <RpcProvider client={wire.client}>
-      <SearchPage onOpenNote={() => {}} />
+      <SearchPage />
     </RpcProvider>,
   );
   await userEvent.type(screen.getByRole("textbox", { name: "검색어" }), "owned");

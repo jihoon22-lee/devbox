@@ -1,12 +1,16 @@
 import { getAllWindows } from "@tauri-apps/api/window";
 import { useToasts } from "../../ui";
+import { askedFor } from "../../workbench/documents";
+import { activePane, findPane } from "../../workbench/layout";
+import { dropPanes } from "../../workbench/open";
+import { useWorkbench } from "../../workbench/store";
+import { targetKey } from "../../workbench/target";
 import { noteHandoffTimeout } from "../documents/effects";
 import { useDocuments } from "../documents/store";
+import { runDocumentTransition } from "../documents/transition";
 import { openPopout } from "../terminal/popout";
 import { requestNoteHandoff } from "./noteHandoff";
-import { noteKey } from "./notePaths";
-import { runNoteTransition } from "./noteTransition";
-import { useNoteSelection } from "./selection";
+import { noteKey, noteTarget } from "./notePaths";
 
 // A display check and the original handoff's recovery both need the same
 // editor's close lock. A recovery waits for a display, but takes priority
@@ -26,9 +30,38 @@ function warn(title: string) {
   return false;
 }
 
-/** The source stays selected and locked through save, release and native window creation. */
+/**
+ * Whether the pane of the note may still close: not after the user left it and came back, asked for the
+ * note again, or got it in a new pane meanwhile.
+ */
+function watchPane(path: string): { canClose(): boolean; stop(): void } {
+  const key = targetKey(noteTarget(path));
+  const paneOf = () => findPane(useWorkbench.getState().layout, key)?.id;
+  const inIt = () => {
+    const active = activePane(useWorkbench.getState().layout);
+    return !!active && targetKey(active) === key;
+  };
+  const pane = paneOf();
+  const asked = askedFor(noteKey(path));
+  let was = inIt();
+  let returned = false;
+  const stop = useWorkbench.subscribe(() => {
+    const is = inIt();
+    if (is && !was) returned = true;
+    was = is;
+  });
+  return {
+    canClose: () => {
+      const now = paneOf();
+      return now === undefined || (now === pane && !returned && askedFor(noteKey(path)) === asked);
+    },
+    stop,
+  };
+}
+
+/** The source's pane stays, locked, through save, release and native window creation; then it closes. */
 export async function openNotePopout(path: string): Promise<void> {
-  await runNoteTransition(path, async () => {
+  await runDocumentTransition(noteKey(path), async () => {
     const docs = useDocuments.getState();
     if (docs.windowClosing) return false;
     const key = noteKey(path);
@@ -42,11 +75,8 @@ export async function openNotePopout(path: string): Promise<void> {
     if (doc?.state === "ReadOnly" && doc.editSeq > doc.savedSeq)
       return warn("편집권을 가져와 변경 내용을 저장한 뒤 새 창으로 여세요");
 
-    const selection = useNoteSelection.getState();
-    const canClose = () => {
-      const latest = useNoteSelection.getState();
-      return latest === selection || latest.path !== path;
-    };
+    const watched = watchPane(path);
+    const { canClose } = watched;
     const transferring = !!doc?.leaseId && doc.state !== "ReadOnly";
     const needsEditor = doc?.state === "ReadOnly" && doc.readOnly?.reason === "leased_elsewhere";
     if (needsEditor && checking.has(doc.id)) return warn("편집권을 다시 확인하고 있습니다");
@@ -98,12 +128,14 @@ export async function openNotePopout(path: string): Promise<void> {
             ? "저장 상태와 편집권을 확인한 뒤 다시 시도해 주세요"
             : "분리 창에서 이 노트가 열려 있는지 확인해 주세요",
         );
-      if (selection.path === path && useNoteSelection.getState() === selection && !docs.find(key))
-        selection.select(undefined);
+      // Before the mark is lifted: a pane left here would claim the note back.
+      if (canClose() && !docs.find(key)) dropPanes([targetKey(noteTarget(path))]);
       return true;
     } catch {
       useToasts.getState().push({ tone: "danger", title: "새 창을 열지 못했습니다" });
       return false;
+    } finally {
+      watched.stop();
     }
   });
 }

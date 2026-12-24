@@ -22,8 +22,10 @@ import { SourceSession } from "../features/source/session";
 import { useShellPanes } from "../features/terminal/shellPanes";
 import { TerminalCommands } from "../features/terminal/TerminalCommands";
 import { ToolsCommands } from "../features/tools/ToolsCommands";
+import { useRpcSession } from "../rpc/RpcProvider";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ToastHost } from "../ui/Toast";
+import { followDocuments } from "../workbench/documents";
 import { goSection } from "../workbench/history";
 import { watchInput } from "../workbench/input";
 import { applyLink, readLink } from "../workbench/links";
@@ -61,6 +63,10 @@ export function Shell() {
   useLayoutEffect(() => {
     if (ownsAttention) return watchInput(window);
   }, [ownsAttention]);
+  const { client } = useRpcSession();
+  useLayoutEffect(() => {
+    if (ownsAttention) return followDocuments(client);
+  }, [ownsAttention, client]);
   const [paletteTrace, setPaletteTrace] = useState<PaletteTrace>();
   const [projects, setProjects] = useState(false);
   const forward = ownsAttention ? undefined : openMain;
@@ -158,7 +164,7 @@ export function Shell() {
               : undefined;
           }}
         />
-        <NotesCommands navigate={() => void router.navigate({ to: "/notes" })} />
+        <NotesCommands navigate={() => goSection("/notes")} />
         <SourceSession restore={ownsAttention} />
         <SourceCommands forward={forward} navigate={() => goSection("/source")} />
         <RunStopUndo />

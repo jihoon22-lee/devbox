@@ -3,13 +3,22 @@ import { useRpcSession } from "../../rpc/RpcProvider";
 import { useCommands } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
 import { mainWindow } from "../../shell/mainWindow";
+import { activePane } from "../../workbench/layout";
+import { useWorkbench } from "../../workbench/store";
 import { createNote, openDaily } from "./actions";
 import { NotesSession } from "./session";
 
+/** The user is in a note, or in no pane at all with the notes listed. */
+function aboutNotes(): boolean {
+  const active = activePane(useWorkbench.getState().layout);
+  if (active?.kind === "document" && active.root === "vault") return true;
+  return !document.activeElement?.closest("[data-pane-target]") && window.location.pathname === "/notes";
+}
+
 /**
  * Notes shortcuts and palette commands, plus this window's document session (`NotesSession`).
- * Ctrl+Alt+D opens today's daily note from anywhere in the main window; Ctrl+N makes a note in
- * the notes section, outside the editor (the keymap does not pass Ctrl+letter into editors).
+ * Ctrl+Alt+D opens today's daily note from anywhere in the main window; Ctrl+N makes a note from
+ * a note's pane or beside the notes list, outside the editor (the keymap does not pass Ctrl+letter into editors).
  * Ctrl+S is the editor's own CodeMirror keymap.
  */
 export function NotesCommands({ navigate }: { navigate: () => void }) {
@@ -53,7 +62,7 @@ export function NotesCommands({ navigate }: { navigate: () => void }) {
         ctrl: true,
         scope: "section",
         label: "새 노트",
-        enabled: () => mainWindow() && window.location.pathname === "/notes",
+        enabled: () => mainWindow() && aboutNotes(),
         run: () => void actions.create(),
       },
     ],

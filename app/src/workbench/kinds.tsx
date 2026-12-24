@@ -1,5 +1,6 @@
-import { Activity, Box, FolderGit2, Play, SquareDashed, SquareTerminal } from "lucide-react";
+import { Activity, Box, FileText, FolderGit2, Play, SquareDashed, SquareTerminal } from "lucide-react";
 import type { ReactNode } from "react";
+import { NotePane } from "../features/notes/NotePane";
 import { ContainerPane } from "../features/runs/ContainerPane";
 import { RunPane } from "../features/runs/RunPane";
 import { SystemPane } from "../features/runs/SystemPane";
@@ -53,6 +54,17 @@ export const KINDS: PaneKinds = {
     popout: (target) => openPopout("terminal", target.id),
     // A new shell in the folder of this one.
     split: (target, place) => void openNewTerminal({ place, beside: targetKey(target) }),
+  },
+  // Source files move here with their section.
+  document: {
+    icon: <FileText size={14} />,
+    ownsFocus: true,
+    render: (target) =>
+      target.root === "vault" ? (
+        <NotePane path={target.path} />
+      ) : (
+        <CannotOpen onClose={() => void closeTargets([targetKey(target)])} />
+      ),
   },
   run: { icon: <Play size={14} />, render: (target) => <RunPane id={target.id} /> },
   container: { icon: <Box size={14} />, render: (target) => <ContainerPane id={target.id} /> },

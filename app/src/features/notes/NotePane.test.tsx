@@ -2,45 +2,32 @@ import { EditorView } from "@codemirror/view";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
 import { activeSource } from "../../shell/startSource";
 import { TooltipProvider, useToasts } from "../../ui";
+import { resetWorkbench } from "../../workbench/store";
 import { useAgentsUi } from "../agents/ui";
 import { keyId, memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { openPopout } from "../terminal/popout";
-import { NotesPage } from "./NotesPage";
 import { PopoutNote } from "./PopoutNote";
-import { useNoteSelection } from "./selection";
 import { NotesSession } from "./session";
+import { showNotes } from "./test-pane";
+import { noteSelection } from "./test-selection";
 import { NotesWire } from "./test-wire";
 
 const a = { root: "vault", path: "a.md" };
 const b = { root: "vault", path: "b.md" };
 let wire: NotesWire;
 
-const geometry = ["getClientRects", "getBoundingClientRect"] as const;
-const saved = geometry.map((name) => Object.getOwnPropertyDescriptor(Range.prototype, name));
-beforeAll(() => {
-  Object.defineProperties(Range.prototype, {
-    getClientRects: { configurable: true, value: () => [] },
-    getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
-  });
-});
-afterAll(() => {
-  geometry.forEach((name, i) => {
-    const original = saved[i];
-    if (original) Object.defineProperty(Range.prototype, name, original);
-    else Reflect.deleteProperty(Range.prototype, name);
-  });
-});
 beforeEach(() => {
   // jsdom has no layout: give the virtual tree a viewport.
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(260);
-  useNoteSelection.setState({ path: undefined });
+  resetWorkbench();
+  localStorage.clear();
   wire = new NotesWire();
   wire.docs.write(a, "alpha body");
   wire.docs.write(b, "beta body");
@@ -51,16 +38,7 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-function show() {
-  return render(
-    <TooltipProvider>
-      <RpcProvider client={wire.client}>
-        <NotesSession journal={memoryJournal()} windowId="main" />
-        <NotesPage />
-      </RpcProvider>
-    </TooltipProvider>,
-  );
-}
+const show = () => showNotes(wire);
 const editor = () => screen.getByRole("textbox", { name: "노트 편집기" });
 
 test("selecting a note in the tree opens it in the editor", async () => {
@@ -132,7 +110,7 @@ test("a rename elsewhere re-keys the open note and the selection follows without
   const to = { root: "vault", path: "z/a.md" };
   wire.docs.move(a, to);
   wire.emit("documents.moved", { from: a, to });
-  await waitFor(() => expect(useNoteSelection.getState().path).toBe("z/a.md"));
+  await waitFor(() => expect(noteSelection().path).toBe("z/a.md"));
   expect(editor()).toHaveTextContent("alpha body");
   expect(wire.docs.count("documents.claim")).toBe(1);
 });
@@ -356,7 +334,9 @@ test.each(["creating", "failed", "retried", "other", "replaced"])(
     }
     const previous = useToasts.getState().items.at(-1)?.id ?? 0;
     await act(async () => finish());
-    const inserted = view.state.doc.toString();
+    // Another note has a pane and an editor of its own.
+    const shown = stage === "other" ? EditorView.findFromDOM(editor())! : view;
+    const inserted = shown.state.doc.toString();
     const notice = useToasts.getState().items.find((item) => item.id > previous);
     if (rejectNative)
       await act(async () => {
@@ -441,8 +421,8 @@ test("the folder of the selected note inside the vault is where a new shell star
   wire.handlers["system.info"] = () => ({ notesVault: "/owned/vault" });
   show();
   expect(activeSource()).toBeUndefined();
-  act(() => useNoteSelection.getState().select("회의 기록/2026/a.md"));
+  act(() => noteSelection().select("회의 기록/2026/a.md"));
   await waitFor(() => expect(activeSource()).toEqual({ kind: "folder", path: "/owned/vault/회의 기록/2026" }));
-  act(() => useNoteSelection.getState().select("a.md"));
+  act(() => noteSelection().select("a.md"));
   await waitFor(() => expect(activeSource()).toEqual({ kind: "folder", path: "/owned/vault" }));
 });

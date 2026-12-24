@@ -6,7 +6,7 @@ import { FakeDocumentsDaemon } from "../documents/test-daemon";
 import { openPopout } from "../terminal/popout";
 import { noteKey } from "./notePaths";
 import { openNotePopout } from "./openNoteWindow";
-import { useNoteSelection } from "./selection";
+import { noteSelection as selection } from "./test-selection";
 
 vi.mock("../terminal/popout", () => ({ openPopout: vi.fn() }));
 
@@ -14,7 +14,6 @@ const path = "work/a.md";
 const key = noteKey(path);
 const docs = () => useDocuments.getState();
 const doc = () => docs().find(key);
-const selection = () => useNoteSelection.getState();
 const popout = vi.mocked(openPopout);
 let daemon: FakeDocumentsDaemon;
 let stop: () => void;

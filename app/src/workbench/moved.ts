@@ -1,7 +1,7 @@
 // Temporary: which sections draw their list beside the one body. It goes away with the last move.
 import type { Target } from "./target";
 
-export const MOVED: ReadonlySet<string> = new Set<string>(["/runs", "/source", "/terminal"]);
+export const MOVED: ReadonlySet<string> = new Set<string>(["/runs", "/notes", "/source", "/terminal"]);
 
 const PAGE_HOMES = {
   "agents-grid": "/agents",

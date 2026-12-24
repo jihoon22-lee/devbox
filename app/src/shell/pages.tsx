@@ -2,7 +2,7 @@ import { PopoutAgentGrid } from "../features/agents/AgentGrid";
 import { AgentsPage, agentsSearch } from "../features/agents/AgentsPage";
 import { PopoutAgent } from "../features/agents/detail/AgentDetail";
 import { CaptureWindow } from "../features/capture/CaptureWindow";
-import { NotesRoute, notesSearch } from "../features/notes/NotesPage";
+import { NotesRoute, notesSearch } from "../features/notes/NotesRoute";
 import { PopoutNote } from "../features/notes/PopoutNote";
 import { RunsRoute } from "../features/runs/RunsRoute";
 import { runsSearch } from "../features/runs/search";

@@ -1,8 +1,10 @@
 import { ExternalLink, Link2, SquareSplitHorizontal } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
-import { IconButton, SplitPane } from "../../ui";
+import { useMemo, useRef } from "react";
+import { Button, EmptyState, IconButton, SplitPane } from "../../ui";
+import { useKept } from "../../workbench/kept";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
+import { useOpenDocument } from "../documents/useOpenDocument";
 import { Backlinks } from "./Backlinks";
 import { CompareView } from "./CompareView";
 import { InsertSummary } from "./InsertSummary";
@@ -17,6 +19,20 @@ import { RecoveryView } from "./RecoveryView";
 import { SaveStatus } from "./SaveStatus";
 import { useNoteTree } from "./useNoteTree";
 
+/** What the user chose last: a new pane starts with it, so a preview stays on while going through notes. */
+const last = { preview: false, ratio: 0.5, backlinks: true };
+const NOTE = { kind: "note" } as const;
+
+/** A value of this pane that the next new pane starts with. A popout starts with `alone` every time. */
+function useChoice<K extends keyof typeof last>(name: K, popout: boolean, alone: (typeof last)[K]) {
+  const [value, set] = useKept<(typeof last)[K]>(name, () => (popout ? alone : last[name]));
+  const choose = (next: (typeof last)[K]) => {
+    if (!popout) last[name] = next;
+    set(next);
+  };
+  return [value, choose] as const;
+}
+
 /**
  * One open note: header with the save state, the read-only / conflict / recovery panels, and the
  * editor with an optional preview split and the backlinks panel. The editor stays mounted while
@@ -26,10 +42,13 @@ export function NoteView({
   path,
   popout = false,
   onOpen,
+  onClose,
 }: {
   path: string;
   popout?: boolean;
-  onOpen(path: string): void;
+  onOpen(path: string, show?: "behind"): void;
+  /** Closes the pane. A popout has none. */
+  onClose?: () => void;
 }) {
   const host = useRef<HTMLElement>(null);
   const key = useMemo(() => noteKey(path), [path]);
@@ -37,9 +56,22 @@ export function NoteView({
   const candidates = useMemo(() => (tree.data?.items ?? []).filter((item) => !item.dir), [tree.data]);
   const title = candidates.find((item) => item.path === path)?.title.trim() || stem(path);
   const text = useDocuments((st) => Object.values(st.docs).find((d) => keyId(d.key) === keyId(key))?.text);
-  const [preview, setPreview] = useState(false);
-  const [ratio, setRatio] = useState(0.5);
-  const [backlinks, setBacklinks] = useState(!popout);
+  const [preview, setPreview] = useChoice("preview", popout, false);
+  const [ratio, setRatio] = useChoice("ratio", popout, 0.5);
+  const [backlinks, setBacklinks] = useChoice("backlinks", popout, false);
+  const { missing, check } = useOpenDocument(key, NOTE);
+  if (missing)
+    return (
+      <EmptyState
+        title="노트를 찾을 수 없습니다"
+        action={
+          <>
+            <Button onClick={check}>다시 확인</Button>
+            {onClose && <Button onClick={onClose}>닫기</Button>}
+          </>
+        }
+      />
+    );
   return (
     <article ref={host} className={s.note} aria-label={`노트 ${title}`}>
       <header className={s.noteHeader}>
@@ -52,13 +84,13 @@ export function NoteView({
           label="미리보기 분할"
           pressed={preview}
           icon={<SquareSplitHorizontal size={16} />}
-          onClick={() => setPreview((on) => !on)}
+          onClick={() => setPreview(!preview)}
         />
         <IconButton
           label="백링크"
           pressed={backlinks}
           icon={<Link2 size={16} />}
-          onClick={() => setBacklinks((on) => !on)}
+          onClick={() => setBacklinks(!backlinks)}
         />
         {!popout && (
           <IconButton
@@ -68,7 +100,7 @@ export function NoteView({
           />
         )}
       </header>
-      <OpenError docKey={key} />
+      <OpenError docKey={key} onClose={onClose} />
       <ReadOnlyBar docKey={key} />
       <SaveError docKey={key} />
       <CompareView docKey={key} />

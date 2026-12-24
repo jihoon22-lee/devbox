@@ -1,5 +1,6 @@
 import { createBrowserHistory, RouterProvider } from "@tanstack/react-router";
 import { act, render, screen, waitFor } from "@testing-library/react";
+import { useRenameReport } from "../features/notes/renameReportStore";
 import { useCurrentProject } from "../features/projects/store";
 import { useLayout } from "../shell/layout";
 import { buildRouter } from "../shell/router";
@@ -28,18 +29,19 @@ const go = async (step: -1 | 1, expected: () => void) => {
 };
 
 let view: ReturnType<typeof render>;
+const Body = () => (
+  <Wired>
+    <TooltipProvider>
+      <Area kinds={fakeKinds} />
+    </TooltipProvider>
+  </Wired>
+);
 /** A main window that starts on the runs section, with the layout as it is. */
 async function start() {
   window.history.replaceState({}, "", "/runs");
   const router = buildRouter(
     {
-      frame: () => (
-        <Wired>
-          <TooltipProvider>
-            <Area kinds={fakeKinds} />
-          </TooltipProvider>
-        </Wired>
-      ),
+      frame: () => <Body />,
       pages: {},
       settings: () => null,
       popouts: [],
@@ -219,4 +221,18 @@ test("starting on an address that only names a source root adds no entry, cleans
   await go(-1, () => expect(path()).toBe("/source"));
   expect(useCurrentProject.getState().id).toBe("q");
   useCurrentProject.setState({ id: undefined, unlinked: false });
+});
+
+test("an address with only a rename is cleaned without an entry, and Back does not apply it again", async () => {
+  moved.add("/notes");
+  view.unmount();
+  const router = await start();
+  await user(() => router.navigate({ to: "/notes", search: { rename: "0a1f" } }));
+  await waitFor(() => expect(path()).toBe("/notes"));
+  expect(window.location.search).toBe("");
+  expect(useRenameReport.getState().opId).toBe("0a1f");
+  act(() => useRenameReport.getState().dismiss());
+  await go(-1, () => expect(path()).toBe("/runs"));
+  await go(1, () => expect(path()).toBe("/notes"));
+  expect(useRenameReport.getState().opId).toBeUndefined();
 });

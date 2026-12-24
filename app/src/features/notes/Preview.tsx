@@ -3,6 +3,8 @@ import { RpcError } from "../../rpc/client";
 import type { RenderedNote } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { startedHere } from "../../workbench/input";
+import { useKeptScroll } from "../../workbench/kept";
 
 import { RenderedPreview } from "./RenderedPreview";
 
@@ -19,10 +21,19 @@ const decode = (value: string) => {
  * images resolve from its folder). Latest request wins and results are not cached: a render
  * can be several MiB. Links never navigate the app window.
  */
-export function Preview({ path, text, onOpenNote }: { path: string; text: string; onOpenNote(path: string): void }) {
+export function Preview({
+  path,
+  text,
+  onOpenNote,
+}: {
+  path: string;
+  text: string;
+  onOpenNote(path: string, show?: "behind"): void;
+}) {
   const { client, state } = useRpcSession();
   const [result, setResult] = useState<RenderedNote>();
   const [error, setError] = useState<string>();
+  const scroll = useKeptScroll("preview");
   useEffect(() => {
     if (state !== "ready") return;
     let live = true;
@@ -50,12 +61,15 @@ export function Preview({ path, text, onOpenNote }: { path: string; text: string
   const follow = (href: string) => {
     const target = decode(href.split("#")[0] ?? "");
     if (!target || /^[a-z][a-z0-9+.-]*:|^[/\\]/i.test(target) || !/\.md$/i.test(target)) return;
+    const stayed = startedHere();
     void client.call("notes.resolve", { target, kind: "md", from: path }).then(
       ({ paths, ambiguous }) => {
-        if (!ambiguous && paths[0]) onOpenNote(paths[0]);
+        if (ambiguous || !paths[0]) return;
+        if (stayed()) onOpenNote(paths[0]);
+        else onOpenNote(paths[0], "behind");
       },
       () => {},
     );
   };
-  return <RenderedPreview result={result} error={error} onLink={follow} />;
+  return <RenderedPreview result={result} error={error} onLink={follow} scrollRef={scroll} />;
 }

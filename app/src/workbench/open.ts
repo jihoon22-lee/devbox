@@ -1,8 +1,11 @@
+import { useDocuments } from "../features/documents/store";
+import { recheckDocument } from "../features/documents/useOpenDocument";
 import { popupOpen } from "../shell/keymap";
 import { useLayout } from "../shell/layout";
 import { mainWindow } from "../shell/mainWindow";
 import { pageVisible } from "../shell/visibility";
 import { useToasts } from "../ui";
+import { closeDocuments, keptForReplace, noteAsked } from "./documents";
 import { currentSection, quietly, recordPane, showSection } from "./history";
 import { composing } from "./input";
 import { activePane, closePane, findPane, openPane, type Refusal } from "./layout";
@@ -41,12 +44,14 @@ interface Options {
 }
 
 function open(target: Target, options: Options): boolean {
-  if (!mainWindow()) return false;
+  if (!mainWindow() || useDocuments.getState().windowClosing) return false;
   const { beside, show = "focus" } = options;
   let { place = "tab" } = options;
   // A shell or a page is not something the next click should replace.
   if (place === "preview" && (target.kind === "terminal" || target.kind === "page")) place = "tab";
   const seen = show !== "behind";
+  // With no tab to spare, the document of the preview tab closes first and the target opens after it.
+  if (keptForReplace(target, place, seen, () => void open(target, options))) return true;
   // A section without the body would hide what was opened.
   const section = currentSection();
   if (seen && section && !MOVED.has(section)) showSection(homeOf(target));
@@ -59,6 +64,10 @@ function open(target: Target, options: Options): boolean {
   )
     return false;
   if (seen) recordPane();
+  if (target.kind === "document") {
+    recheckDocument(target);
+    noteAsked(target);
+  }
   if (show === "focus") requestFocus(targetKey(target));
   return true;
 }
@@ -75,9 +84,9 @@ export function openTarget(target: Target, options: Options = {}): boolean {
 export const interrupted = (): boolean => popupOpen() || composing();
 
 /** A target that came unasked. During a popup or a composition the tab the user looks at stays: `false`. */
-export function openFromOutside(target: Target): boolean {
-  if (!interrupted()) return open(target, {});
-  open(target, { show: "behind" });
+export function openFromOutside(target: Target, place?: Options["place"]): boolean {
+  if (!interrupted()) return open(target, { place });
+  open(target, { place, show: "behind" });
   return false;
 }
 
@@ -88,15 +97,38 @@ export function newTab(): void {
   else openTarget({ kind: "empty", id: crypto.randomUUID() });
 }
 
-/** Closes panes; `false` when one stays. A pane that had the focus passes it on. */
-export function closeTargets(keys: string[]): Promise<boolean> {
+/** Takes panes out of the layout. A pane that had the focus passes it on. */
+export function dropPanes(keys: string[]): void {
   const held = document.activeElement?.closest("[data-pane-target]")?.getAttribute("data-pane-target");
   const layout = keys.reduce(closePane, useWorkbench.getState().layout);
   const active = activePane(layout);
   const passed = held && keys.includes(held) && active;
   useWorkbench.setState(passed ? { layout, focus: request(targetKey(active)) } : { layout });
-  return Promise.resolve(keys.every((key) => !findPane(layout, key)));
 }
+
+/** Closes panes; `false` when one stays. Documents go through the choice of saving first. */
+export function closeTargets(keys: string[]): Promise<boolean> {
+  if (useDocuments.getState().windowClosing) return Promise.resolve(false);
+  const gone = () => keys.every((key) => !findPane(useWorkbench.getState().layout, key));
+  const documents = keys.flatMap((key) => {
+    const target = findPane(useWorkbench.getState().layout, key)?.target;
+    return target?.kind === "document" ? [target] : [];
+  });
+  const others = keys.filter((key) => !documents.some((target) => targetKey(target) === key));
+  // At once without a document: the caller may look at the layout on its next line.
+  if (!documents.length) {
+    dropPanes(others);
+    return Promise.resolve(gone());
+  }
+  return closeDocuments(documents).then((closed) => {
+    // Cancelled: nothing closes.
+    if (closed !== CANCELLED) dropPanes(others);
+    return gone();
+  });
+}
+
+/** What `closeDocuments` answers when the user cancelled the choice. */
+export const CANCELLED: Set<string> = new Set();
 
 let bodies = 0;
 /** The body says it is drawn; the result takes that back. */

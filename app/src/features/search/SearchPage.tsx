@@ -4,6 +4,8 @@ import type { Scope, SearchHit, SearchQuery } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcQuery } from "../../rpc/query";
 import { Button } from "../../ui";
+import { openTarget } from "../../workbench/open";
+import { noteTarget } from "../notes/notePaths";
 import { useCurrentProject } from "../projects/store";
 import { CodePreview } from "./CodePreview";
 import { ProjectScope } from "./ProjectScope";
@@ -21,13 +23,7 @@ const initial: SearchQuery = {
   caseSensitive: false,
   limit: 100,
 };
-export function SearchPage({
-  onOpenNote,
-  onOpenCode,
-}: {
-  onOpenNote(path: string): void;
-  onOpenCode?: (hit: SearchHit) => void;
-}) {
+export function SearchPage({ onOpenCode }: { onOpenCode?: (hit: SearchHit) => void }) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
   const currentId = useCurrentProject((state) => state.id);
@@ -151,7 +147,7 @@ export function SearchPage({
         />
         <div className={s.preview}>
           {selected?.root === "vault" ? (
-            <Button onClick={() => onOpenNote(selected.path)}>노트 열기</Button>
+            <Button onClick={() => void openTarget(noteTarget(selected.path), { place: "preview" })}>노트 열기</Button>
           ) : (
             selected && (
               <CodePreview
@@ -172,7 +168,6 @@ export function SearchRoute() {
   const navigate = useNavigate();
   return (
     <SearchPage
-      onOpenNote={(path) => void navigate({ to: "/notes", search: { path } })}
       onOpenCode={(hit) =>
         void navigate({ to: "/source", search: { root: hit.root, path: hit.path, line: hit.line ?? 1, column: 1 } })
       }

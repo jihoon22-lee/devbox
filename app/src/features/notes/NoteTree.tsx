@@ -3,14 +3,15 @@ import { type DragEvent, useMemo, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button, EmptyState, Menu } from "../../ui";
 import { VirtualList } from "../../ui/VirtualList";
-import { useDocuments } from "../documents/store";
+import { activePane } from "../../workbench/layout";
+import { openItems, rowOpener } from "../../workbench/menus";
+import { useWorkbench } from "../../workbench/store";
 import { NotesErrorState } from "./NotesErrorState";
-import { fileName, folderOf, joinPath, noteKey } from "./notePaths";
+import { fileName, folderOf, joinPath, noteTarget } from "./notePaths";
 import s from "./notes.module.css";
 import { openNotePopout } from "./openNoteWindow";
 import { RenameDialog } from "./RenameDialog";
 import { renameNote } from "./renameStatus";
-import { useNoteSelection } from "./selection";
 import { moveToTrash } from "./trash";
 import { type TreeRow, treeRows } from "./treeRows";
 import { useNoteTree } from "./useNoteTree";
@@ -21,22 +22,18 @@ const DRAG_TYPE = "application/x-devbox-note";
 export function NoteTree() {
   const { client } = useRpcSession();
   const tree = useNoteTree();
-  const selected = useNoteSelection((st) => st.path);
-  const select = useNoteSelection((st) => st.select);
+  const selected = useWorkbench((state) => {
+    const active = activePane(state.layout);
+    return active?.kind === "document" && active.root === "vault" ? active.path : undefined;
+  });
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [renaming, setRenaming] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const rows = useMemo(() => treeRows(tree.data?.items ?? [], collapsed), [tree.data, collapsed]);
 
-  // The selection follows only after the daemon moved the note (and `documents.moved` re-keyed it),
-  // so the editor never claims the new path while the old document is still open.
+  // The panes follow once the daemon moved the note (`documents.moved`).
   const relocate = (from: string, to: string) => {
-    if (to === from) return;
-    void renameNote(client, from, to).then((outcome) => {
-      if (useNoteSelection.getState().path !== from) return;
-      const moved = outcome === "moved" || (outcome === "unknown" && !!useDocuments.getState().find(noteKey(to)));
-      if (moved) select(to);
-    });
+    if (to !== from) void renameNote(client, from, to);
   };
   const move = (from: string, folder: string) => relocate(from, joinPath(folder, fileName(from)));
   const dropOn = (folder: string) => ({
@@ -83,7 +80,7 @@ export function NoteTree() {
         aria-current={row.path === selected ? "page" : undefined}
         aria-expanded={row.dir ? !collapsed.has(row.path) : undefined}
         title={row.path}
-        onClick={() => (row.dir ? toggle(row.path) : select(row.path))}
+        {...(row.dir ? { onClick: () => toggle(row.path) } : rowOpener(noteTarget(row.path)))}
       >
         {row.dir ? (
           collapsed.has(row.path) ? (
@@ -103,21 +100,18 @@ export function NoteTree() {
             </Button>
           }
           items={[
+            ...openItems(noteTarget(row.path)),
             { label: "이름 바꾸기", onSelect: () => setRenaming(row.path), afterClose: true },
             {
               label: "새 창으로 열기",
               onSelect: () => void openNotePopout(row.path),
             },
-            { label: "휴지통으로 옮기기", danger: true, onSelect: () => void trash(row.path) },
+            { label: "휴지통으로 옮기기", danger: true, onSelect: () => void moveToTrash(client, row.path) },
           ]}
         />
       )}
     </div>
   );
-  const trash = async (path: string) => {
-    if ((await moveToTrash(client, path)) && useNoteSelection.getState().path === path) select(undefined);
-  };
-
   if (tree.error) return <NotesErrorState error={tree.error} retry={() => void tree.refetch()} />;
   if (tree.data && !rows.length)
     return <EmptyState title="노트가 없습니다" body="새 노트를 만들거나 일일 기록을 열어 시작하세요." />;

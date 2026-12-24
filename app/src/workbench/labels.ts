@@ -1,4 +1,5 @@
 import { queryOptions, useQueries } from "@tanstack/react-query";
+import { folderOf, stem } from "../features/notes/notePaths";
 import { useOptionalProjectData, useProjectList } from "../features/projects/ProjectData";
 import { useBells } from "../features/terminal/focus";
 import { linkName } from "../features/terminal/linkName";
@@ -51,7 +52,10 @@ function labelOf(target: Target): Label {
     case "page":
       return { title: PAGES[target.name] };
     case "document":
-      return { title: target.root === "vault" ? "노트" : "파일" };
+      // From the path alone: reading the whole note tree for a name is not worth it.
+      return target.root === "vault"
+        ? { title: stem(target.path), folder: folderOf(target.path) || undefined }
+        : { title: "파일" };
     case "source":
       return { title: "Git 도구" };
     default:

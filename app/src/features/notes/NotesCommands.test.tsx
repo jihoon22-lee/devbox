@@ -1,13 +1,14 @@
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { resetWorkbench } from "../../workbench/store";
 import { NotesCommands } from "./NotesCommands";
-import { useNoteSelection } from "./selection";
+import { noteSelection } from "./test-selection";
 import { NotesWire } from "./test-wire";
 
 let wire: NotesWire;
 beforeEach(() => {
-  useNoteSelection.setState({ path: undefined });
+  resetWorkbench();
   window.history.replaceState(null, "", "/notes");
   wire = new NotesWire();
   wire.handlers["notes.daily"] = () => ({ path: "daily/2026-10-24.md", created: true });
@@ -33,7 +34,7 @@ test("Ctrl+Alt+D opens today's daily note in the main window", async () => {
   const navigate = show();
   await ready();
   fireEvent.keyDown(window, { code: "KeyD", ctrlKey: true, altKey: true });
-  await waitFor(() => expect(useNoteSelection.getState().path).toBe("daily/2026-10-24.md"));
+  await waitFor(() => expect(noteSelection().path).toBe("daily/2026-10-24.md"));
   expect(wire.requests("notes.daily")).toEqual([{ date: null }]);
   expect(navigate).toHaveBeenCalledTimes(1);
 });
@@ -60,6 +61,6 @@ test("Ctrl+N makes a new note only in the notes section", async () => {
   expect(wire.requests("notes.create")).toEqual([]);
   window.history.replaceState(null, "", "/notes");
   fireEvent.keyDown(window, { code: "KeyN", ctrlKey: true });
-  await waitFor(() => expect(useNoteSelection.getState().path).toBe("새 노트.md"));
+  await waitFor(() => expect(noteSelection().path).toBe("새 노트.md"));
   expect(wire.requests("notes.create")).toEqual([{ folder: "", title: "새 노트", template: null }]);
 });

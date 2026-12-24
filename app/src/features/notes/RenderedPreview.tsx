@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type MouseEvent, useLayoutEffect, useRef } from "react";
+import { type KeyboardEvent, type MouseEvent, type Ref, useLayoutEffect, useRef } from "react";
 import type { RenderedNote } from "../../rpc/gen/rpc";
 import { openExternal } from "../../shell/external";
 import { NETWORK_BLOCKED, networkFreeDiagram } from "./mermaidPolicy";
@@ -46,10 +46,12 @@ export function RenderedPreview({
   result,
   error,
   onLink,
+  scrollRef,
 }: {
   result?: RenderedNote;
   error?: string;
   onLink(href: string): void;
+  scrollRef?: Ref<HTMLElement>;
 }) {
   const host = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -87,7 +89,7 @@ export function RenderedPreview({
     follow(link);
   };
   return (
-    <section className={s.preview} aria-label="미리보기">
+    <section ref={scrollRef} className={s.preview} aria-label="미리보기">
       {error && (
         <p role="alert" className={s.previewError}>
           {error}

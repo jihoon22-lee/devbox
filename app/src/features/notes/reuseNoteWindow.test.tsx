@@ -183,7 +183,7 @@ for (const platform of ["browser", "native"] as const) {
 
   test.each(["transfer", "view", "dirty", "tree"])(platform + " keeps a visible backlink (%s)", async (stage) => {
     await firstWindow(platform);
-    const selection = (await import("./selection")).useNoteSelection;
+    const selection = { getState: (await import("./test-selection")).noteSelection };
     const toasts = (await import("../../ui")).useToasts;
     selection.getState().select(key.path);
     if (stage === "transfer") await bringBack();

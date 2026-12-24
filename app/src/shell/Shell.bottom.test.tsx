@@ -46,7 +46,7 @@ test("shell registers terminal logs and problems; changing tabs and folding clea
 });
 
 test("status navigation renders port and system details and returns to runs with transport search intact", async () => {
-  window.history.replaceState({}, "", "/notes?gateway=ws%3A%2F%2Ffixture&renderer=dom");
+  window.history.replaceState({}, "", "/agents?gateway=ws%3A%2F%2Ffixture&renderer=dom");
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   useCurrentProject.setState({ id: undefined });
   useLayout.setState({ bottomOpen: false });

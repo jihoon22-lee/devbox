@@ -1,10 +1,12 @@
 import type { RpcClient } from "../../rpc/client";
 import { confirmPolicy } from "../../rpc/query";
 import { useToasts } from "../../ui";
+import { dropPanes } from "../../workbench/open";
+import { targetKey } from "../../workbench/target";
 import { useDocuments } from "../documents/store";
+import { runDocumentTransition } from "../documents/transition";
 import { showError } from "./actions";
-import { VAULT } from "./notePaths";
-import { runNoteTransition } from "./noteTransition";
+import { noteKey, noteTarget } from "./notePaths";
 
 /**
  * Moves a note to the vault trash. `notes.delete` is reversible, so there is no confirmation;
@@ -12,11 +14,16 @@ import { runNoteTransition } from "./noteTransition";
  * so the undo survives navigation. An open note with unsaved edits is left alone.
  */
 export async function moveToTrash(client: RpcClient, path: string): Promise<boolean> {
-  return runNoteTransition(path, () => trash(client, path));
+  return runDocumentTransition(noteKey(path), async () => {
+    if (!(await trash(client, path))) return false;
+    // Before the mark is lifted, and behind tabs too: a pane left here would claim the note again.
+    dropPanes([targetKey(noteTarget(path))]);
+    return true;
+  });
 }
 
 async function trash(client: RpcClient, path: string): Promise<boolean> {
-  const key = { root: VAULT, path };
+  const key = noteKey(path);
   const docs = useDocuments.getState();
   const open = docs.find(key);
   if (open && docs.closingDocs[open.id]) return false;
