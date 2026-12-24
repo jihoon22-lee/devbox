@@ -24,6 +24,8 @@ const KEY = "devbox.chatSubmits";
  * in the shared store, while the draft of this window still has to be emptied.
  */
 const mine = new Map<string, Sent>();
+/** The instructions this window asked to take back: only it puts their text into a draft by itself. */
+const asked = new Set<string>();
 /** What the storage did not take: this window goes on from it. */
 let unsaved: string | null = null;
 
@@ -49,7 +51,10 @@ function write(book: Book) {
 }
 
 /** What a window that is opened anew starts without. For tests, which share one module. */
-export const forgetWindow = () => mine.clear();
+export const forgetWindow = () => {
+  mine.clear();
+  asked.clear();
+};
 
 /** Tells texts apart without keeping them: two FNV-1a runs and the length. */
 export function textHash(text: string): string {
@@ -79,6 +84,9 @@ export const asRpcError = (error: unknown) => (error instanceof RpcError ? error
 /** Whether a request that failed this way may still have been taken: its number is kept then. */
 export const unanswered = (error: RpcError) => error.code === "connection_lost" || error.code === "internal";
 
+/** Whether this window still waits to learn what became of a number it asked with. */
+export const pending = (requestId: string) => mine.has(requestId);
+
 /** The daemon answered this number. */
 export function settled(requestId: string): void {
   mine.delete(requestId);
@@ -105,13 +113,17 @@ export function returning(task: string, instruction: string, text: string): void
   const book = read();
   const back = book.back.filter((entry) => entry.task !== task || entry.instruction !== instruction);
   write({ ...book, back: [...back, { task, instruction, text }] });
+  asked.add(instruction);
 }
+
+export const askedHere = (instruction: string) => asked.has(instruction);
 
 /** Takes the text out. */
 export function returned(task: string, instruction: string): string | undefined {
   const book = read();
   const found = book.back.find((entry) => entry.task === task && entry.instruction === instruction);
   if (found) write({ ...book, back: book.back.filter((entry) => entry !== found) });
+  asked.delete(instruction);
   return found?.text;
 }
 

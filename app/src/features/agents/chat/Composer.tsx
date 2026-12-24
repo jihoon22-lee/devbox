@@ -9,7 +9,7 @@ import { useKept } from "../../../workbench/kept";
 import { ComposeBox } from "../detail/ComposeBox";
 import { markSending, useDrafts, useSending } from "../detail/drafts";
 import type { AgentTask } from "../model";
-import { asRpcError, known, settled, submission, textHash, unanswered } from "./submission";
+import { asRpcError, known, pending, settled, submission, textHash, unanswered } from "./submission";
 
 /** Why the last press did not send. `requestId`: of a request that may still have arrived. */
 type Notice = { error: RpcError; requestId: string } | "withdrawn";
@@ -100,6 +100,8 @@ export function Composer({
       } catch (failed) {
         const error = asRpcError(failed);
         if (!unanswered(error)) settled(requestId);
+        // Seen to have arrived already: nothing is left to confirm.
+        else if (!pending(requestId)) return;
         setNotice({ error, requestId });
       } finally {
         markSending(id, false);

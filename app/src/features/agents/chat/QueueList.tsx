@@ -10,7 +10,7 @@ import { appendLast, useDrafts } from "../detail/drafts";
 import type { AgentTask } from "../model";
 import s from "./Chat.module.css";
 import { pausedText } from "./chatText";
-import { asRpcError, returned, returning, returns, unanswered } from "./submission";
+import { askedHere, asRpcError, returned, returning, returns, unanswered } from "./submission";
 import type { ChatView } from "./useChat";
 
 /** Instructions whose taking back this window still waits for: their answer settles them. */
@@ -53,14 +53,18 @@ export function QueueList({
   // A row that left the list after a lost answer: what became of it decides where its text goes.
   useEffect(() => {
     for (const { instruction, fate } of away) {
-      if (fate === "notSent") restore(id, instruction);
+      if (fate === "notSent" && askedHere(instruction)) restore(id, instruction);
       else if (fate === "sent") returned(id, instruction);
       else continue;
       // What was said about the lost answer no longer holds.
       setFailure(undefined);
     }
   });
-  const lost = away.filter(({ fate }) => fate === "unsure");
+  // Offered instead: what this window cannot tell, and what another window asked for, whose draft the text
+  // is meant for. That window may be closed by now.
+  const lost = away.filter(
+    ({ instruction, fate }) => fate === "unsure" || (fate === "notSent" && !askedHere(instruction)),
+  );
 
   const apply = (next: QueueChange) => {
     setFailure(undefined);
@@ -73,6 +77,8 @@ export function QueueList({
     void run(next);
   };
   const takeBack = async (row: QueuedInstruction) => {
+    // An earlier try whose answer was lost may be what took the row away.
+    const triedBefore = returns(id).some((entry) => entry.instruction === row.id);
     // Kept first: once the daemon withdraws it, the text is nowhere else.
     returning(id, row.id, contentText(row.content));
     waiting.add(row.id);
@@ -85,7 +91,7 @@ export function QueueList({
       restore(id, row.id);
     } catch (failed) {
       const error = asRpcError(failed);
-      if (!unanswered(error)) returned(id, row.id);
+      if (!unanswered(error) && !(triedBefore && error.code === "agents.instruction_changed")) returned(id, row.id);
       setFailure(error);
     } finally {
       waiting.delete(row.id);

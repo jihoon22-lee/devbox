@@ -353,3 +353,14 @@ test("another_windows_success_keeps_this_number", async () => {
   await mine.sent(2);
   expect(mine.params().requestId).toBe(first);
 });
+
+test("an answer lost after the instruction was seen to arrive says nothing", async () => {
+  const chat = await mount();
+  chat.type("글");
+  chat.press();
+  await chat.sent(1);
+  chat.show({ state: { queue: { paused: null, direct: null, items: [row(chat.params().requestId)] } } });
+  await waitFor(() => expect(chat.box()).toHaveValue(""));
+  await chat.lose();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});

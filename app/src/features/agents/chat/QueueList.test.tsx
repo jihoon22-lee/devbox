@@ -224,3 +224,40 @@ test.each(["초안으로 옮기기", "닫기"])("a window drawn anew only offers
   expect(screen.queryByText(LOST)).not.toBeInTheDocument();
   expect(useDrafts.getState().text.c).toBe(name === "닫기" ? "초안" : "초안\n\nu의 글");
 });
+
+test("a window that did not ask only offers a returned text", async () => {
+  const chat = await lost();
+  // The same storage, seen by a window that pressed nothing.
+  forgetWindow();
+  await chat.dropped();
+  await chat.read([]);
+  await screen.findByText(LOST);
+  expect(useDrafts.getState().text.c).toBe("초안");
+  fireEvent.click(screen.getByRole("button", { name: "초안으로 옮기기" }));
+  expect(useDrafts.getState().text.c).toBe("초안\n\nu의 글");
+});
+
+test("a second press that is too late does not lose the text of the first", async () => {
+  const chat = await lost();
+  // Another tab and back, and pressed before the list is read again.
+  chat.view.unmount();
+  await chat.open([row("u", { state: "unknown" })]);
+  fireEvent.click(await screen.findByRole("button", { name: "초안으로 되돌리기" }));
+  await waitFor(() => expect(chat.wire.requests("agents.queue")).toHaveLength(2));
+  await act(async () =>
+    chat.wire.deliver({
+      type: "response",
+      id: chat.wire.request("agents.queue", -1).id,
+      error: { code: "agents.instruction_changed" },
+    }),
+  );
+  const sub = chat.wire.sent.filter((m) => m.topic === "agents.changed").at(-1)!;
+  const states = chat.wire.requests("agents.conversation").length;
+  const pages = chat.wire.requests("agents.timeline").length;
+  await act(async () => chat.wire.deliver({ type: "event", subId: sub.id, rev: "20", payload: { id: "c" } }));
+  await waitFor(() => expect(chat.wire.requests("agents.conversation").length).toBeGreaterThan(states));
+  await act(async () => chat.wire.reply("agents.conversation", conversation("c", { queue: queue([]) })));
+  await waitFor(() => expect(chat.wire.requests("agents.timeline").length).toBeGreaterThan(pages));
+  await chat.read([]);
+  await waitFor(() => expect(useDrafts.getState().text.c).toBe("초안\n\nu의 글"));
+});
