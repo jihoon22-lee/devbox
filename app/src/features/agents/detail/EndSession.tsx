@@ -4,7 +4,7 @@ import { messageText } from "../../../rpc/messages";
 import { useRpcMutation } from "../../../rpc/query";
 import { ConfirmDialog } from "../../../ui";
 import { useAskFirst } from "../chat/useAskFirst";
-import { type AgentTask, isChat } from "../model";
+import { type AgentTask, isChat, reservedNote } from "../model";
 import { useAgentResult } from "./data";
 
 /** The tasks `agents.close` takes: no work folder to remove. Any other is closed by a discard or a merge. */
@@ -41,10 +41,9 @@ export function EndSession({ task, running, onClose }: { task: AgentTask; runnin
       } else setError(messageText(failure.code, failure.detail, failure.diagnosticId));
     }
   };
-  const reserved = (isChat(task) && task.chat?.waiting) || 0;
   // A conversation has no terminal, and whether its tool runs or not the daemon may ask once more.
   const ends = isChat(task)
-    ? `이 대화를 끝냅니다. 답변 중이거나 도구가 실행해 둔 프로그램이 남아 있으면 먼저 보여 주고 다시 묻습니다. 끝낸 뒤에는 이 대화에 지시할 수 없습니다.${reserved ? ` 예약한 지시 ${reserved}개는 보내지 않습니다.` : ""}`
+    ? `이 대화를 끝냅니다. 답변 중이거나 도구가 실행해 둔 프로그램이 남아 있으면 먼저 보여 주고 다시 묻습니다. 끝낸 뒤에는 이 대화에 지시할 수 없습니다.${reservedNote(task)}`
     : `${stopRunning ? "실행 중인 도구를 끝냅니다. " : ""}작업의 터미널과 그 안에서 실행 중인 프로그램도 함께 끝납니다.`;
   return (
     <>

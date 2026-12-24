@@ -543,11 +543,11 @@ describe("checking_ends_with_an_answer", () => {
     await waitFor(() => expect(wire.requests("agents.queue")).toHaveLength(1));
   });
 
-  test("the conversation fails: nothing is said about a record that was not read", async () => {
+  test.each([{ type: "start", text: "x" } as const, null])("the tool goes off again: %o", async (failure) => {
     const { wire, unknown } = await checking();
-    await wire.become({ generation: 2, process: "off", queue: unknown, failure: { type: "start", text: "x" } });
-    expect(screen.queryByText(LOOKING)).not.toBeInTheDocument();
-    expect(screen.queryByText(NOT_FOUND)).not.toBeInTheDocument();
+    await wire.become({ generation: 2, process: "off", queue: unknown, failure });
+    // Not that it was not found: the record was not read.
+    expect(item("u의 글").getByRole("status").textContent).toBe("기록을 확인하지 못했습니다. 다시 확인하세요.");
     sentNothing(wire);
     press("전달됨으로 표시", "u의 글");
     await waitFor(() => expect(wire.requests("agents.queue")).toHaveLength(1));

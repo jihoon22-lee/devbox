@@ -195,6 +195,30 @@ const rebase = async () => {
   await userEvent.click(within(confirm).getByRole("button", { name: "기준 반영" }));
 };
 
+const reviewed = async (wire: ProjectWire) => {
+  await fromMenu("폐기");
+  await waitFor(() => expect(wire.requests("agents.discard_check")).toHaveLength(1));
+  const clean = { headOid: "h1", unmergedCommits: 0, dirtyFiles: 0, fingerprint: "f" };
+  await act(async () => wire.reply("agents.discard_check", clean));
+};
+test.each([
+  ["폐기", "작업 폴더와 브랜치 삭제", reviewed, /브랜치를 지웁니다\.(.*) HEAD h1$/],
+  ["병합", "main에 병합 · 커밋 기록 유지", merge, /지시할 수 없습니다\.(.*)$/],
+  ["PR 만들기", "PR 만들기", pullRequest, /지시할 수 없습니다\.(.*)$/],
+])("[%s] tells of the reserved instructions that will not go out", async (_name, title, open, place) => {
+  for (const [waiting, said] of [
+    [2, " 예약한 지시 2개는 보내지 않습니다."],
+    [0, ""],
+  ] as const) {
+    const { wire } = await show({ ...worktree(), chat: { ...worktree().chat!, waiting } });
+    await open(wire);
+    const dialog = await screen.findByRole("dialog", { name: `${title} · 작업 a1` });
+    const words = document.getElementById(dialog.getAttribute("aria-describedby")!)!.textContent!;
+    expect(words.match(place)?.[1]).toBe(said);
+    cleanup();
+  }
+});
+
 test.each([
   ["agents.merge", "병합", merge],
   ["agents.pr", "PR 만들기", pullRequest],

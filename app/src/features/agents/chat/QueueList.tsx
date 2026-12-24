@@ -177,7 +177,9 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
     some.map((item) => <QueueItem key={item.id} feed={feed} task={task} item={item} />);
   const reserved = items.filter((item) => item.state === "queued" && item.id !== direct).length;
   const listed = !!items.length || !!lost.length || edited !== undefined;
-  const shown = !!paused || listed || !!failure || (!!check && check.state !== "notFound");
+  // The rows themselves say what else became of a check.
+  const checks = check?.state === "reading" || check?.state === "left";
+  const shown = !!paused || listed || !!failure || checks;
   // The question stays drawn when the list empties meanwhile.
   return (
     <>

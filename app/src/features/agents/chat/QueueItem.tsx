@@ -124,6 +124,7 @@ export function QueueItem({ feed, task, item }: { feed: Feed; task: AgentTask; i
         <div role="status" className={s.note}>
           {found === "reading" && "도구의 기록을 확인하는 중…"}
           {found === "notFound" && "도구의 기록에서 찾지 못했습니다. 대화와 작업 폴더를 보고 직접 정하세요."}
+          {found === "unread" && "기록을 확인하지 못했습니다. 다시 확인하세요."}
         </div>
       )}
     </QueueRow>

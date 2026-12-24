@@ -9,6 +9,8 @@ export type RecordCheck = { instruction: string } & (
   | { state: "reading" }
   /** The user has to settle it. That it was not found does not mean that it did not arrive. */
   | { state: "notFound" }
+  /** The tool went off again before its record could be read. */
+  | { state: "unread" }
   /** It left the queue. */
   | { state: "left"; fate: "sent" | "notSent" | "unsure" }
 );
@@ -21,7 +23,7 @@ const put = (task: string, check?: RecordCheck) =>
 export const useRecordCheck = (task: string) => useChecks(({ byTask }) => byTask[task]);
 export const forgetCheck = (task: string) => put(task);
 
-/** `undefined`: nothing can be told, because no record was read or the instruction was settled another way. */
+/** `undefined`: nothing is to be told, because the instruction was settled another way. */
 function outcome(feed: Feed, instruction: string, generation: number): Promise<RecordCheck | undefined> {
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -34,9 +36,10 @@ function outcome(feed: Feed, instruction: string, generation: number): Promise<R
         if (fate !== "reading") end({ instruction, state: "left", fate });
         return;
       }
-      if (row.state !== "unknown" || now.failure) return end();
+      if (row.state !== "unknown") return end();
+      if (now.failure) return end({ instruction, state: "unread" });
       if (now.generation <= generation || now.process === "starting") return;
-      if (now.process !== "on") return end();
+      if (now.process !== "on") return end({ instruction, state: "unread" });
       timer ??= setTimeout(() => end({ instruction, state: "notFound" }), WAIT_MS);
     };
     const leaves = [feed.subscribe("conversation", look), feed.subscribe("delivered", look)];
