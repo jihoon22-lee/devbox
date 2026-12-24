@@ -878,7 +878,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 
 - 목록의 "입력 대기" 그룹은 `waiting`과 `idle`이다. 행에 어느 쪽인지 표시한다. 세션이 없고 `closed`가 아니면 [재개]를 보인다.
 - **위치와 연결:** 작업이 도는 곳(`location`: `managed`·`directory`·`project`·`worktree`)과 목록에서 묶는 프로젝트(`projectId`, 없을 수 있음)는 따로다. 신뢰·복사·준비·정리 명령·테스트·병합·PR·정리는 `project`·`worktree`에만 적용한다. 앞의 둘은 연결한 프로젝트가 있어도 그 규칙이 없고, 시작할 때 Git을 보지 않는다.
-- **끝내기:** 작업 폴더가 없고 기준 브랜치도 없는 작업(`managed`·`directory`, Git 없는 `project`)은 `agents.close`로 도구를 멈추고 `ended`로 닫는다. 폴더는 보지도 지우지도 않는다. 나머지는 병합·PR·폐기로 닫는다.
+- **끝내기:** 작업 폴더가 없고 기준 브랜치도 없는 작업(`managed`·`directory`, Git 없는 `project`)과 기준 브랜치가 없어진 `project` 작업은 `agents.close`로 도구를 멈추고 `ended`로 닫는다. 폴더는 보지도 지우지도 않는다. 나머지는 병합·PR·폐기로 닫는다.
 - **재개의 폴더:** `managed`·`directory`는 저장한 `workdir`가 지금도 링크 없이 같은 폴더를 가리킬 때만 재개한다(`agents.folder_invalid`).
 - **전이 규칙:**
   - 도구 프로세스 종료는 scope unit 종료로 안다. 종료 코드가 128+신호이면 `failed(reason=killed:<신호>)`로 둔다. 다른 도구(이 PC의 wsl-resource-guard는 사용자 scope 프로세스를 화면에서 끝낼 수 있다)나 커널 OOM이 끝낸 경우다. 화면은 "외부에서 종료됨"과 [재개]를 보인다.

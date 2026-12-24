@@ -198,6 +198,6 @@ test("[파일] of a closed task whose work folder is gone says so and offers no 
       error: { code: "folders.gone", detail: { path: "/fixture/worktree" } },
     }),
   );
-  expect(await screen.findByText("작업을 닫을 때 폴더를 지웠습니다.")).toBeVisible();
+  expect(await screen.findByText("작업 폴더가 없거나 열 수 없습니다.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "다시 열기" })).not.toBeInTheDocument();
 });

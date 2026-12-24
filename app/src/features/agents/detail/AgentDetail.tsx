@@ -88,7 +88,7 @@ export function AgentDetail({
         only={only}
         canRegister={canRegister}
         // Closing may remove a work folder; one that was kept opens as usual.
-        goneText={folderGone ? "작업을 닫을 때 폴더를 지웠습니다." : undefined}
+        goneText={folderGone ? "작업 폴더가 없거나 열 수 없습니다." : undefined}
       />
     </div>
   );

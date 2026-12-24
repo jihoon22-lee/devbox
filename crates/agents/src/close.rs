@@ -63,6 +63,8 @@ impl AgentsService {
         let usage = self.closure_usage(&task.id).await;
         self.close_task(&task.id, CloseHow::Ended, usage, |_, task| {
             task.terminal_id = None;
+            // Only a deleted base is left here: no review was stored to compare with it.
+            task.base_branch = None;
             Ok(())
         })
         .await?;

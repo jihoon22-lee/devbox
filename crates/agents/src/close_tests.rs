@@ -333,8 +333,14 @@ async fn a_project_task_whose_base_branch_was_deleted_ends() {
         matches!(&asked, Err(Fail::Domain(AgentsError::NoBaseBranch))),
         "{asked:?}"
     );
-    assert_ended(&end(&f, &task.id, false).await.expect("end"));
+    let ended = end(&f, &task.id, false).await.expect("end");
+    assert_ended(&ended);
     assert!(f.repo.join(".git").is_dir());
+    // It has no review record, so both answer as for a task that never had a base.
+    let changes = f.svc.changes(&task.id).await;
+    assert!(matches!(changes, Ok(None)), "{changes:?}");
+    let commits = f.svc.commits(&task.id).await.expect("commits");
+    assert!(commits.items.is_empty());
 }
 
 /// An owned `claude` that writes down where and how it started, then fails.
