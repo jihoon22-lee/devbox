@@ -9,6 +9,7 @@ mod items;
 mod notices;
 mod open;
 pub mod past;
+mod probe;
 mod questions;
 mod recover;
 mod requests;
@@ -34,6 +35,8 @@ mod items_tests;
 mod open_tests;
 #[cfg(test)]
 mod past_tests;
+#[cfg(test)]
+mod probe_tests;
 #[cfg(test)]
 mod questions_tests;
 #[cfg(test)]

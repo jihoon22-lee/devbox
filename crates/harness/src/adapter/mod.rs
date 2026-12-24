@@ -132,7 +132,7 @@ pub trait Tool: Sync {
         Duration::from_secs(10)
     }
     /// Options of the profile's command a conversation does not use, each name once. `words` are
-    /// those after the program.
+    /// those after the program, or from the first option on when the program is not the tool.
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption>;
 }
 

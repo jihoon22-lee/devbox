@@ -136,7 +136,6 @@ fn choosable(value: &str) -> bool {
 }
 
 /// The models to choose from, as `Event::Models` tells them.
-#[expect(dead_code, reason = "Task 7.8 looks at the tool with it")]
 pub(super) fn models(answer: &wire::Initialized) -> Vec<ChatModel> {
     listed(answer.models.as_deref().unwrap_or_default())
 }

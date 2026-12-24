@@ -10,7 +10,7 @@ use crate::{
     service::{AgentsService, Result},
 };
 use devbox_harness::adapter::{
-    self, ChatFeatures, Family, FolderSettings, Probed, Support, SupportItem, Tool,
+    self, ChatFeatures, Family, FolderSettings, IgnoredOption, Probed, Support, SupportItem, Tool,
 };
 use devbox_protocol::{Fail, Internal};
 use std::{
@@ -122,6 +122,18 @@ fn starts_the_tool(family: Family, command: &str) -> bool {
     }
 }
 
+/// What a conversation drops of the profile's command. `None` when it cannot be read as words.
+fn ignored(family: Family, command: &str) -> Option<Vec<IgnoredOption>> {
+    let words = plain_words(command)?;
+    let (program, mut rest) = words.split_first()?;
+    // Behind a wrapper such as `npx` the words before the first option name the tool.
+    if !starts_the_tool(family, program) {
+        let option = rest.iter().position(|word| word.starts_with('-'));
+        rest = &rest[option.unwrap_or(rest.len())..];
+    }
+    Some(adapter::tool(family).ignored(rest))
+}
+
 async fn key_of(profile: &ToolProfile, family: Family, found: Option<ResolvedCommand>) -> Key {
     let program = match found.filter(|_| starts_the_tool(family, &profile.command)) {
         Some(found) => {
@@ -196,8 +208,7 @@ impl AgentsService {
             permissions: tool.permissions(FolderSettings::NotAsked, &[], &profile.command),
             features: features_with(tool, &support),
             support,
-            ignored: plain_words(&profile.command)
-                .map(|words| tool.ignored(words.get(1..).unwrap_or_default())),
+            ignored: ignored(family, &profile.command),
         })
     }
 
@@ -229,14 +240,25 @@ impl AgentsService {
         let stop = self.stop.cancelled();
         let mut probed = probe::run_until(&line, &arguments, &folder, asking, limit, stop).await;
         let mut told_version = None;
-        if let (Probed::Ready { version: said, .. }, Some(program)) = (&mut probed, &key.program)
-            && said.is_none()
-        {
-            told_version = tokio::select! {
-                read = read_version(&program.found) => read,
-                () = self.stop.cancelled() => None,
+        if let Some(program) = &key.program {
+            let read = async {
+                tokio::select! {
+                    read = read_version(&program.found) => read,
+                    () = self.stop.cancelled() => None,
+                }
             };
-            said.clone_from(&told_version);
+            match &mut probed {
+                Probed::Ready { version, .. } if version.is_none() => {
+                    told_version = read.await;
+                    version.clone_from(&told_version);
+                }
+                // One that is not too old would contradict what the tool did.
+                Probed::Old { version, needs } if version.is_empty() => {
+                    let lower = |read: &String| adapter::older(read, needs) == Some(true);
+                    *version = read.await.filter(lower).unwrap_or_default();
+                }
+                _ => {}
+            }
         }
         // What a stopping daemon gave up is not an answer of the tool.
         if self.stop.is_cancelled() {
@@ -354,6 +376,41 @@ async fn read_version(program: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_of_a_wrapper_is_not_an_instruction() {
+        const PROMPTS: &str = "--permission-prompt-tool";
+        let cases: [(Family, &str, Option<&[&str]>); 12] = [
+            (Family::Claude, "claude hi", Some(&["hi"])),
+            (
+                Family::Claude,
+                "/opt/claude 'fix it' --verbose",
+                Some(&["fix it"]),
+            ),
+            (Family::Claude, "env A=1 claude hi", Some(&["hi"])),
+            (Family::Claude, "claude", Some(&[])),
+            (Family::Claude, "npx claude", Some(&[])),
+            (Family::Claude, "npx @anthropic-ai/claude-code", Some(&[])),
+            (Family::Claude, "npx -y claude hi", Some(&[])),
+            (Family::Claude, "nice claude hi", Some(&[])),
+            (
+                Family::Claude,
+                "npx claude --permission-prompt-tool x",
+                Some(&[PROMPTS]),
+            ),
+            (Family::Claude, "claude hi && true", None),
+            (Family::Codex, "codex --sandbox x", Some(&["--sandbox"])),
+            (Family::Codex, "npx codex --sandbox x", Some(&["--sandbox"])),
+        ];
+        for (family, command, expected) in cases {
+            let found = ignored(family, command);
+            let names = found.as_ref().map(|found| {
+                let names = found.iter().map(|option| option.name.as_str());
+                names.collect::<Vec<_>>()
+            });
+            assert_eq!(names.as_deref(), expected, "{command}");
+        }
+    }
 
     #[tokio::test]
     async fn only_the_tools_own_program_is_told() {

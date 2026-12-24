@@ -6,6 +6,7 @@ use devbox_cli::client::Client;
 use serde_json::{Value, json};
 use std::process::Stdio;
 use support::chat::*;
+use support::claude::Claude;
 use support::codex::*;
 
 async fn ask(client: &Client, profile: &str) -> Value {
@@ -99,6 +100,76 @@ async fn a_tool_that_cannot_open_is_asked_again() {
     let id = start(&client, codex.request("hi")).await;
     state(&client, &id, "failed").await;
     assert_eq!(ask(&client, "codex").await, json!({"state":"signIn"}));
+}
+
+#[tokio::test]
+async fn claude_is_asked_without_a_conversation() {
+    let claude = Claude::launched(json!({}));
+    let client = claude.chat.daemon.client().await;
+    let ready = ask(&client, "claude").await;
+    assert_eq!(ready["state"], "ready", "{ready}");
+    assert_eq!(ready["version"], "2.1.357");
+    let values = |list: &str| {
+        let list = ready[list].as_array().expect("a list");
+        let values = list.iter().map(|one| one["value"].clone());
+        values.collect::<Value>()
+    };
+    assert_eq!(values("models"), json!(["claude-opus-5-6", "sonnet"]));
+    assert_eq!(
+        values("permissions"),
+        json!(["plan", "default", "acceptEdits", "bypassPermissions"])
+    );
+    assert_eq!(ready["support"].as_array().expect("support").len(), 11);
+    assert_eq!(ready["ignored"], json!([]));
+
+    let folder = claude.chat.daemon.paths.data_dir.join("agent-probe");
+    let received = claude.received();
+    assert_eq!(received.len(), 3, "{received:?}");
+    assert_eq!(received[0]["start"]["cwd"], json!(folder));
+    assert_eq!(claude.arguments("--safe-mode"), [["--safe-mode"]]);
+    assert_eq!(received[1]["line"]["request"]["subtype"], "initialize");
+    assert_eq!(received[2]["end"], "eof");
+    assert_eq!(std::fs::read_dir(&folder).expect("folder").count(), 0);
+    assert!(!claude.config.join("projects").exists());
+    assert_eq!(claude.tools(), Vec::<i32>::new());
+}
+
+#[tokio::test]
+async fn an_old_signed_out_or_broken_claude_says_so() {
+    let mut claude = Claude::new();
+    let wrapped = a_profile("wrapped", "env claude", "claude");
+    claude.chat.daemon.write_config(&wrapped);
+    claude.chat.daemon.launch();
+    let client = claude.chat.daemon.client().await;
+    let old = |version: &str| json!({"state":"old","version":version,"needs":"2.1.357"});
+    let unknown = "error: unknown option '--safe-mode'";
+    let gone = "Error: Settings file not found: /x";
+    let broken = json!({"state":"failed","message":gone});
+    let before = json!({"version":"2.1.200","startError":unknown});
+    let cases = [
+        ("claude", json!({"version":"2.1.356"}), old("2.1.356")),
+        (
+            "claude",
+            json!({"signedIn":false}),
+            json!({"state":"signIn"}),
+        ),
+        ("claude", json!({"startError":gone}), broken),
+        // It ended without its version, which its program tells.
+        ("claude", before.clone(), old("2.1.200")),
+        // What another program tells, or what is not too old, would be a wrong reason.
+        ("wrapped", before, old("")),
+        ("claude", json!({"startError":unknown}), old("")),
+    ];
+    for (profile, setup, expected) in cases {
+        claude.set_up(setup.clone());
+        assert_eq!(ask_again(&client, profile).await, expected, "{setup}");
+    }
+    let log = claude.chat.log();
+    assert!(log.contains("asked a tool what it can do"), "{log}");
+    assert!(
+        !log.contains("not found: /x") && !log.contains("--safe-mode"),
+        "{log}"
+    );
 }
 
 fn two_models() -> Value {

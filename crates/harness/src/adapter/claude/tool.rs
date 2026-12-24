@@ -1,13 +1,14 @@
 //! What is said of Claude Code before and without a conversation, and how one is opened or loaded.
 
-use super::{Claude, Session, State, VERSION, open, past, trust};
+use super::{Claude, Session, State, VERSION, open, past, probe, trust};
 use crate::adapter::{
-    Adapter, ChatFeatures, FolderSettings, IgnoredOption, Open, Place, Probe, ProbeInput,
-    ProbeStep, Probed, Saved, Support, SupportItem, Tool, TrustFiles,
+    Adapter, ChatFeatures, FolderSettings, IgnoredOption, Open, Place, Probe, Saved, Support,
+    SupportItem, Tool, TrustFiles,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use std::io;
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// Each `Yes` was seen in a recorded trace of `CLAUDE_MIN_VERSION`.
 const SUPPORT: [(SupportItem, Support); 11] = {
@@ -28,23 +29,18 @@ const SUPPORT: [(SupportItem, Support); 11] = {
     ]
 };
 
-/// Stands in for the check of the tool, which is not written yet.
-struct Unasked;
-
-impl Probe for Unasked {
-    fn step(&mut self, _input: ProbeInput<'_>) -> ProbeStep {
-        let message = String::new();
-        ProbeStep::Done(Probed::Failed { message })
-    }
-}
-
 impl Tool for Claude {
     fn probe(&self, _client: &str) -> (Vec<String>, Box<dyn Probe>) {
-        (Vec::new(), Box::new(Unasked))
+        (probe::arguments(), Box::new(probe::Probing))
     }
 
-    fn ignored(&self, _words: &[String]) -> Vec<IgnoredOption> {
-        Vec::new()
+    /// The answer takes 0.3 seconds, and now and then up to 7.
+    fn probe_limit(&self) -> Duration {
+        Duration::from_secs(20)
+    }
+
+    fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
+        probe::ignored(words)
     }
 
     fn support(&self) -> &'static [(SupportItem, Support)] {
