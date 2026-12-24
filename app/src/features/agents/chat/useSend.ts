@@ -29,7 +29,7 @@ function useArrived(
       if (written(draftOf(task)).some((content) => textHash(contentKey(content)) === hash))
         useDrafts.getState().set(task, "");
       // What was said about the lost answer no longer holds.
-      setNotice((now) => (now && now !== "withdrawn" && now.requestId === requestId ? undefined : now));
+      setNotice((now) => (typeof now === "object" && now.requestId === requestId ? undefined : now));
       forgetMessage(task, requestId);
     }
   }, [task, queue, delivered, setNotice]);

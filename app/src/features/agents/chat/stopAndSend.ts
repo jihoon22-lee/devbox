@@ -74,7 +74,7 @@ export async function stopAndSend(client: RpcClient, feed: Feed, turn: string): 
       );
       if (done && "notice" in done) {
         const { notice } = done;
-        const requestId = notice === "withdrawn" ? undefined : notice.requestId;
+        const requestId = typeof notice === "object" ? notice.requestId : undefined;
         last = { running: false, message: unsentText(notice), requestId };
       } else last = { running: false, sent: done?.how !== "queue" };
     }

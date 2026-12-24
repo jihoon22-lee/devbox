@@ -29,6 +29,8 @@ const KEY = "devbox.chatSubmits";
  * in the shared store, while the draft of this window still has to be emptied.
  */
 const mine = new Map<string, Sent>();
+/** The version of the draft each of them first went out from. */
+const firstSent = new Map<string, number>();
 /** The instructions this window asked to take back: only it puts their text into a draft by itself. */
 const asked = new Set<string>();
 /** What the storage did not take: this window goes on from it. */
@@ -58,6 +60,7 @@ function write(book: Book) {
 /** What a window that is opened anew starts without. For tests, which share one module. */
 export const forgetWindow = () => {
   mine.clear();
+  firstSent.clear();
   asked.clear();
 };
 
@@ -104,6 +107,7 @@ export const pending = (requestId: string) => mine.has(requestId);
 /** The daemon answered this number. */
 export function settled(requestId: string): void {
   mine.delete(requestId);
+  firstSent.delete(requestId);
   const book = read();
   const sent = book.sent.filter((entry) => entry.requestId !== requestId);
   if (sent.length !== book.sent.length) write({ ...book, sent });
@@ -118,7 +122,10 @@ export function known(task: string, ids: string[]): { requestId: string; hash: s
     if (entry.task === task && seen.has(entry.requestId)) found.set(entry.requestId, entry);
   const sent = book.sent.filter((entry) => !found.has(entry.requestId));
   if (sent.length !== book.sent.length) write({ ...book, sent });
-  for (const requestId of found.keys()) mine.delete(requestId);
+  for (const requestId of found.keys()) {
+    mine.delete(requestId);
+    firstSent.delete(requestId);
+  }
   return [...found.values()].map(({ requestId, hash }) => ({ requestId, hash }));
 }
 
@@ -152,9 +159,10 @@ export function returns(task: string): { instruction: string; text: string }[] {
  * Why the last press did not send. `requestId`: of a request that may still have arrived. `listed`: so may its text,
  * which is not in the draft any more.
  */
-export type Notice = { error: RpcError; requestId: string; listed?: boolean } | "withdrawn";
+export type Notice = { error: RpcError; requestId: string; listed?: boolean } | "withdrawn" | "repeated";
 export function unsentText(notice: Notice): string {
   if (notice === "withdrawn") return "앞서 되돌린 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다.";
+  if (notice === "repeated") return "이미 보낸 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다.";
   if (notice.listed) return "앞의 지시를 보냈는지 확인하지 못했습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.";
   return messageText(notice.error.code, notice.error.detail, notice.error.diagnosticId);
 }
@@ -217,6 +225,9 @@ export async function post(
   const before = outAs(task, contentKey(content));
   const sent = submission(task, contentKey(content), how);
   const { requestId } = sent;
+  if (before === undefined) firstSent.set(requestId, version);
+  // The same words written again, or found by another window, may be meant as a second instruction.
+  const anew = before !== undefined && firstSent.get(requestId) !== version;
   const way: SubmitInstruction["how"] =
     typeof sent.how === "string" ? { type: sent.how } : { type: "steer", turn: sent.how.steer };
   try {
@@ -227,9 +238,10 @@ export async function post(
       return undefined;
     }
     settled(requestId);
-    if (row.state === "withdrawn") {
+    const notice = row.state === "withdrawn" ? "withdrawn" : anew && row.state === "accepted" ? "repeated" : undefined;
+    if (notice) {
       keep(task, text);
-      return { notice: "withdrawn" };
+      return { notice };
     }
     if (draftOf(task).version === version) useDrafts.getState().set(task, "");
     return { how: sent.how };

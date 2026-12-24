@@ -233,6 +233,55 @@ test("a_withdrawn_instruction_is_not_taken_for_sent", async () => {
   expect(chat.params().requestId).not.toBe(first);
 });
 
+const SENT_BEFORE = "이미 보낸 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다.";
+
+test("a repeat of the press whose answer was lost empties the box once the instruction is there", async () => {
+  const chat = await mount();
+  chat.type("계속");
+  chat.press();
+  await chat.sent(1);
+  const first = chat.params().requestId;
+  await chat.lose();
+  chat.press();
+  await chat.sent(2);
+  expect(chat.params().requestId).toBe(first);
+  await chat.answer({ state: "accepted" });
+  expect(boxText()).toBe("");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test.each(["the same window", "a window opened anew"])(
+  "an_instruction_that_was_sent_long_ago_is_not_taken_for_sent_now, in %s",
+  async (where) => {
+    let chat = await mount();
+    chat.type("계속");
+    chat.press();
+    await chat.sent(1);
+    const first = chat.params().requestId;
+    await chat.lose();
+    if (where === "the same window") {
+      chat.type("다른 일");
+      chat.type("계속");
+    } else {
+      chat.view.unmount();
+      forgetWindow();
+      chat = await mount();
+    }
+    chat.press();
+    await chat.sent(where === "the same window" ? 2 : 1);
+    expect(chat.params().requestId).toBe(first);
+    await chat.answer({ state: "accepted" });
+    expect(boxText()).toBe("계속");
+    expect(screen.getByRole("alert")).toHaveTextContent(SENT_BEFORE);
+    chat.press();
+    await chat.sent(where === "the same window" ? 3 : 2);
+    expect(chat.params().requestId).not.toBe(first);
+    await chat.answer();
+    expect(boxText()).toBe("");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  },
+);
+
 test("another_windows_success_keeps_this_number", async () => {
   const mine = await mount();
   mine.type("글");
