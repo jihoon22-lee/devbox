@@ -307,6 +307,40 @@ fn backup_at(
     }
     result
 }
+/// While it lives a commit waits for the disk. A panic in the transaction drops it as well.
+struct FullSync<'a>(&'a mut Connection);
+impl<'a> FullSync<'a> {
+    fn new(conn: &'a mut Connection) -> rusqlite::Result<Self> {
+        conn.execute_batch("PRAGMA synchronous=FULL;")?;
+        Ok(Self(conn))
+    }
+}
+impl Drop for FullSync<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.execute_batch("PRAGMA synchronous=NORMAL;");
+    }
+}
+fn commit<T, E>(
+    conn: &mut Connection,
+    rev: &AtomicU64,
+    f: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<Result<T, E>>,
+    committed: impl FnOnce(&T, u64),
+) -> rusqlite::Result<Result<(T, u64), E>> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let out = match f(&tx)? {
+        Ok(out) => out,
+        Err(rejected) => {
+            tx.rollback()?;
+            return Ok(Err(rejected));
+        }
+    };
+    tx.execute("UPDATE core_meta SET value=value+1 WHERE key='rev'", [])?;
+    let next = current_rev(&tx)?;
+    tx.commit()?;
+    rev.store(next, Ordering::Release);
+    committed(&out, next);
+    Ok(Ok((out, next)))
+}
 impl Db {
     pub fn open(
         path: &Path,
@@ -384,6 +418,25 @@ impl Db {
             Err(never) => match never {},
         }
     }
+    /// Like `write`, but answers only once the commit is on the disk: 10 ms and more. A power
+    /// cut can take back an ordinary commit until the next checkpoint.
+    pub async fn write_durable<T, F>(&self, f: F) -> Result<(T, u64), CoreError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> rusqlite::Result<T> + Send + 'static,
+    {
+        let committed = self
+            .send_write::<T, std::convert::Infallible, _, _>(
+                true,
+                move |tx| f(tx).map(Ok),
+                |_, _| {},
+            )
+            .await?;
+        match committed {
+            Ok(committed) => Ok(committed),
+            Err(never) => match never {},
+        }
+    }
     /// Roll back typed domain rejections without advancing the database revision.
     /// The outer result reports database errors; the inner result reports rejection.
     pub async fn write_checked<T, E, F>(&self, f: F) -> Result<Result<(T, u64), E>, CoreError>
@@ -408,27 +461,30 @@ impl Db {
         F: FnOnce(&Transaction<'_>) -> rusqlite::Result<Result<T, E>> + Send + 'static,
         C: FnOnce(&T, u64) + Send + 'static,
     {
+        self.send_write(false, f, committed).await
+    }
+    async fn send_write<T, E, F, C>(
+        &self,
+        durable: bool,
+        f: F,
+        committed: C,
+    ) -> Result<Result<(T, u64), E>, CoreError>
+    where
+        T: Send + 'static,
+        E: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> rusqlite::Result<Result<T, E>> + Send + 'static,
+        C: FnOnce(&T, u64) + Send + 'static,
+    {
         let (reply, wait) = oneshot::channel();
         let rev = self.rev.clone();
         self.connections
             .writer
             .send(Box::new(move |conn| {
-                let result = (|| {
-                    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                    let out = match f(&tx)? {
-                        Ok(out) => out,
-                        Err(rejected) => {
-                            tx.rollback()?;
-                            return Ok(Err(rejected));
-                        }
-                    };
-                    tx.execute("UPDATE core_meta SET value=value+1 WHERE key='rev'", [])?;
-                    let next = current_rev(&tx)?;
-                    tx.commit()?;
-                    rev.store(next, Ordering::Release);
-                    committed(&out, next);
-                    Ok(Ok((out, next)))
-                })();
+                let result = if durable {
+                    FullSync::new(conn).and_then(|full| commit(full.0, &rev, f, committed))
+                } else {
+                    commit(conn, &rev, f, committed)
+                };
                 let _ = reply.send(result.map_err(CoreError::Db));
             }))
             .map_err(|_| CoreError::DbClosed)?;
@@ -516,5 +572,7 @@ impl DbConnections {
 }
 #[cfg(test)]
 mod backup_resume_tests;
+#[cfg(test)]
+mod durable_tests;
 #[cfg(test)]
 mod tests;

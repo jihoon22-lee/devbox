@@ -22,6 +22,8 @@ mod windows_probe_cadence;
 mod windows_ready;
 pub use agent_test::AgentTestRequest;
 pub mod exit_record;
+#[cfg(test)]
+mod fake_manager_test_support;
 mod graph;
 pub mod launch;
 #[cfg(test)]

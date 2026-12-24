@@ -21,6 +21,11 @@ impl RuntimeService {
             .ok_or_else(|| RuntimeError::RunNotFound { id: missing }.into())
     }
     pub(crate) async fn save_run(&self, value: &StoredRun) -> R<u64> {
+        let outcome = ScheduleOutcome::from_run_state(value.run.state);
+        self.save_run_as(value, outcome).await
+    }
+    /// `outcome` is what a scheduled run's claim becomes.
+    pub(crate) async fn save_run_as(&self, value: &StoredRun, outcome: ScheduleOutcome) -> R<u64> {
         let value = value.clone();
         let owner = RunOwner::of(value.run.project_id.as_deref());
         let hub = self.hub.clone();
@@ -35,7 +40,6 @@ impl RuntimeService {
                 move |tx| {
                     run_store::put(tx, &value)?;
                     let alert = if let Some(claim) = &value.schedule {
-                        let outcome = ScheduleOutcome::from_run_state(value.run.state);
                         schedule_store::finish(tx, claim, outcome, Some(&value.run.id))?.1
                     } else {
                         false

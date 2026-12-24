@@ -38,6 +38,12 @@ impl RuntimeService {
     }
 
     pub(crate) async fn reconcile_one(&self, id: &str) -> R<Run> {
+        self.reconcile(id, false).await
+    }
+
+    /// `starting` is the daemon's first look at a run: what happened to it meanwhile, the PC
+    /// going off included, left no more than its files.
+    async fn reconcile(&self, id: &str, starting: bool) -> R<Run> {
         let _guard = self.run_lock(id).await;
         let mut value = self.stored(id).await?;
         let before = value.clone();
@@ -71,6 +77,7 @@ impl RuntimeService {
         if new_attempt {
             value.run.ready = false;
         }
+        let mut unknown = false;
         let hit_limit = start_limit_hit(
             &unit,
             value.restart,
@@ -113,6 +120,11 @@ impl RuntimeService {
             } else {
                 value.run.state = RunState::Failed;
                 value.run.ended_ms.get_or_insert_with(exit_record::now_ms);
+                // The attempt is on the disk before the command starts. Without one the
+                // command never ran; with one and neither its unit nor its exit nobody knows
+                // how far it got.
+                unknown =
+                    starting && unit.load_state == "not-found" && value.run.attempt_id.is_some();
             }
             value.run.exit = record;
         }
@@ -125,7 +137,12 @@ impl RuntimeService {
             value.start_limit_notified = true;
         }
         if value != before {
-            let rev = self.save_run(&value).await?;
+            let outcome = if unknown {
+                ScheduleOutcome::Unknown
+            } else {
+                ScheduleOutcome::from_run_state(value.run.state)
+            };
+            let rev = self.save_run_as(&value, outcome).await?;
             if alert {
                 raise(&self.hub, rev, &start_limit_notification(&value.run));
             }
@@ -156,9 +173,10 @@ impl RuntimeService {
                 .await
                 .internal("read reconcile candidate executions")?;
             for id in ids {
-                self.reconcile_one(&id).await?;
+                self.reconcile(&id, true).await?;
             }
         }
+        self.settle_open_claims().await;
         let mut watcher_slot = self.run_watcher.lock().await;
         let cancel = CancellationToken::new();
         let stopped = cancel.clone();

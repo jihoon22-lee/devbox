@@ -129,7 +129,13 @@ export const shownNext = (row: OverviewRow, reason?: UnavailableReason["kind"]) 
 /** The second line of a schedule; `reason` is why its project could not be read. */
 export function scheduleLine(row: OverviewRow, owner?: string, reason?: UnavailableReason["kind"]): string {
   const schedule = row.schedule!;
-  const last = schedule.last ? `최근 ${scheduleResultLabel[schedule.last.result]}` : "최근 없음";
+  const result = schedule.last?.result;
+  const last = [
+    result ? `최근 ${scheduleResultLabel[result]}` : "최근 없음",
+    result === "unknown" && "저절로 다시 실행하지 않습니다.",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const head = [owner, sourceText(row), `작업 ${schedule.task}`];
   const next = shownNext(row, reason);
   // The scheduler has no deadline on the folder: a slow one still runs when it answers.

@@ -1,4 +1,5 @@
-//! Event-driven scheduling. Each due occurrence is durably claimed before launching a worker.
+//! Event-driven scheduling. A due occurrence is claimed on the disk before anything starts, and
+//! a claim is started once: one whose start was cut short is settled, never started again.
 use crate::{
     schedule_model::ScheduleClaim,
     schedule_service::{ScheduleFailure, next},
@@ -18,6 +19,32 @@ type Runner =
     Arc<dyn Fn(PreparedGraph) -> Pin<Box<dyn Future<Output = R<Run>> + Send>> + Send + Sync>;
 type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
+/// Starts the steps of a claimed occurrence for real.
+pub(crate) fn start_runner(runs: Arc<RuntimeService>) -> Runner {
+    Arc::new(move |graph| {
+        let runs = runs.clone();
+        Box::pin(async move {
+            let claim = graph.schedule.clone();
+            let mut started = Vec::new();
+            let result = runs
+                .start_prepared_graph_reporting(graph, &mut started)
+                .await;
+            if result.is_err()
+                && !runs.stopping.is_cancelled()
+                && let Some(claim) = claim
+            {
+                runs.finish_schedule(
+                    claim,
+                    ScheduleOutcome::Failed,
+                    started.last().map(|run| run.id.clone()),
+                )
+                .await?;
+            }
+            result
+        })
+    })
+}
+
 pub struct Scheduler {
     service: Arc<RuntimeService>,
     clock: Clock,
@@ -27,32 +54,8 @@ pub struct Scheduler {
 }
 impl Scheduler {
     pub fn new(service: Arc<RuntimeService>) -> Self {
-        let runs = service.clone();
-        Self::with_boundaries(
-            service,
-            Arc::new(|| Utc::now().timestamp_millis()),
-            Arc::new(move |graph| {
-                let runs = runs.clone();
-                Box::pin(async move {
-                    let claim = graph.schedule.clone();
-                    let mut started = Vec::new();
-                    let result = runs
-                        .start_prepared_graph_reporting(graph, &mut started)
-                        .await;
-                    if result.is_err()
-                        && let Some(claim) = claim
-                    {
-                        runs.finish_schedule(
-                            claim,
-                            ScheduleOutcome::Failed,
-                            started.last().map(|run| run.id.clone()),
-                        )
-                        .await?;
-                    }
-                    result
-                })
-            }),
-        )
+        let runner = start_runner(service.clone());
+        Self::with_boundaries(service, Arc::new(|| Utc::now().timestamp_millis()), runner)
     }
     fn with_boundaries(service: Arc<RuntimeService>, clock: Clock, runner: Runner) -> Self {
         Self {
@@ -84,6 +87,11 @@ impl Scheduler {
         while self.workers.lock().await.try_join_next().is_some() {}
         let now = (self.clock)();
         let instant = Instant::now();
+        let wake = if timers.jumped(now, instant) {
+            Wake::Startup
+        } else {
+            wake
+        };
         let mut startup = matches!(wake, Wake::Startup).then_some(now);
         let owners = match wake {
             Wake::Startup | Wake::All => {
@@ -101,9 +109,12 @@ impl Scheduler {
                     }
                 };
                 timers.discovery = None;
-                let owners: Vec<_> = projects
-                    .into_iter()
-                    .map(|project| RunOwner::Project { id: project.id })
+                let owners: Vec<_> = std::iter::once(RunOwner::Personal)
+                    .chain(
+                        projects
+                            .into_iter()
+                            .map(|project| RunOwner::Project { id: project.id }),
+                    )
                     .collect();
                 let listed: HashSet<_> = owners.iter().collect();
                 timers.owners.retain(|owner, _| listed.contains(owner));
@@ -165,18 +176,26 @@ impl Scheduler {
         now: i64,
         startup: Option<i64>,
     ) -> Result<Option<i64>, ScheduleFailure> {
-        // Personal schedules are not read yet.
-        let Some(project_id) = owner.project_id() else {
+        // What comes due while the daemon stops is missed at its next start, not lost.
+        if self.service.stopping.is_cancelled() {
             return Ok(None);
-        };
+        }
         let mut earliest = None;
-        let state = match self.service.projects.run_config_status(project_id).await {
-            Ok(state) => state,
-            Err(Fail::Domain(_)) => return Ok(None), // Never authorize cached definitions.
-            Err(error) => return Err(project_error(error).into()),
+        // Personal work has no project file to read or to trust.
+        let (file, trust, approval_stamp) = match owner.project_id() {
+            Some(id) => match self.service.projects.run_config_status(id).await {
+                Ok(state) => (
+                    state.config.definitions(),
+                    state.trust,
+                    state.approval_stamp.unwrap_or_default(),
+                ),
+                Err(Fail::Domain(_)) => return Ok(None), // Never authorize cached definitions.
+                Err(error) => return Err(project_error(error).into()),
+            },
+            None => (Vec::new(), TrustPreviewStatus::NotRequired, String::new()),
         };
         let (local, _) = self.service.local(owner).await?;
-        let merged = match merge(state.config.definitions(), local) {
+        let merged = match merge(file, local) {
             Ok(merged) => merged,
             Err(_) => return Ok(None),
         };
@@ -210,11 +229,11 @@ impl Scheduler {
                 .read(move |tx| schedule_store::state(tx, &stored, &id))
                 .await
                 .internal("read schedule cursor")?;
-            let approval_stamp = state.approval_stamp.clone().unwrap_or_default();
+            let approval_stamp = approval_stamp.clone();
             let keep_notice = previous.as_ref().is_some_and(|prior| {
                 prior.has_notice
                     && prior.approval_stamp == approval_stamp
-                    && matches!(state.trust, TrustPreviewStatus::ApprovalRequired)
+                    && matches!(trust, TrustPreviewStatus::ApprovalRequired)
                     && merged.matches_schedule_notice(&prior.definition, definition.source, def)
             });
             let cursor = match previous {
@@ -271,7 +290,7 @@ impl Scheduler {
                     ScheduleOutcome::Claimed
                 };
                 let claim = ScheduleClaim {
-                    project_id: Some(project_id.to_owned()),
+                    project_id: owner.project_id().map(str::to_owned),
                     schedule_id: def.id.clone(),
                     task: def.task.clone(),
                     at,
@@ -280,7 +299,7 @@ impl Scheduler {
                 let (claimed, rev) = self
                     .service
                     .db
-                    .write(move |tx| {
+                    .write_durable(move |tx| {
                         schedule_store::claim(tx, &stored, &encoded, cursor, through, outcome)
                     })
                     .await
@@ -297,6 +316,11 @@ impl Scheduler {
                                 let runner = self.runner.clone();
                                 self.workers.lock().await.spawn(async move {
                                     let result = runner(graph).await;
+                                    // Told to end, it says nothing about the run. A claim
+                                    // that has one follows it; the next start settles the rest.
+                                    if result.is_err() && service.stopping.is_cancelled() {
+                                        return;
+                                    }
                                     let (outcome, run) = match result {
                                         Ok(run) => (
                                             ScheduleOutcome::from_run_state(run.state),

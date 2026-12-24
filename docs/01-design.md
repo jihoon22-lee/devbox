@@ -257,7 +257,7 @@ Windows 11                                        WSL2 (배포판 하나, system
 - `XDG_RUNTIME_DIR`이 없으면 bridge·CLI는 `/run/user/$(id -u)`로 계산한다.
 - **기동 시점:** enable로 데몬은 WSL user manager가 시작될 때 함께 뜬다. socket activation은 데몬이 죽었을 때의 보조 경로다.
   - WSL은 Windows 앱(로그인 자동 시작)이 브리지를 열 때 켜진다. 사용자가 터미널에서 WSL을 열어도 켜진다.
-- **예약:** 데몬이 실행 중일 때만 동작한다. 놓친 예약은 예약마다 설정한 대로 "1회 보충" 또는 "건너뜀"(기본)으로 처리한다.
+- **예약:** 데몬이 실행 중일 때만 동작한다. PC가 절전이던 동안을 포함해 놓친 예약은 예약마다 설정한 대로 "1회 보충" 또는 "건너뜀"(기본)으로 처리한다.
 - `devbox@.service`: `Type=notify`(sd_notify READY), `Restart=on-failure`, `KillMode=mixed`. 데몬 자신만 종료되고, 실행·tmux는 별도 unit이라 유지된다.
 - **WSL 유휴 종료 대응(PL-1):**
   - 배포판은 연결된 `wsl.exe` 클라이언트가 없으면 `instanceIdleTimeout`(기본 15초) 뒤, VM은 `vmIdleTimeout`(기본 60초) 뒤 멈춘다. systemd 서비스는 "사용 중"으로 치지 않는다.

@@ -35,6 +35,7 @@ export const scheduleResultLabel: Record<ScheduleOutcome, string> = {
   stopped: "중지됨",
   skippedMissed: "지난 예약 건너뜀",
   skippedTrust: "승인 필요로 건너뜀",
+  unknown: "실행 여부를 알 수 없음",
 };
 /** The folder a run started in, in words. Undefined when it is not known. */
 export function runPlace(

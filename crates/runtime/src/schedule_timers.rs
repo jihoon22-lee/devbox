@@ -3,6 +3,11 @@ use crate::RunOwner;
 use std::{collections::HashMap, time::Duration};
 use tokio::time::Instant;
 
+/// The wall clock is read again at least this often.
+const LONGEST_SLEEP: Duration = Duration::from_secs(60);
+/// How much further than the monotonic clock the wall clock may go without an outage.
+const CLOCK_JUMP_MS: i64 = 5 * 60_000;
+
 pub(crate) enum Wake {
     Startup,
     All,
@@ -12,6 +17,8 @@ pub(crate) enum Wake {
 
 /// Calendar occurrences use wall time. An outage must expire independently of
 /// wall-clock corrections, and must not turn a late live tick into a missed one.
+/// Only a wall clock that ran more than five minutes ahead of the monotonic one does:
+/// Devbox stood still in between, as while the PC sleeps, and what it slept through is missed.
 #[derive(Clone, Copy)]
 pub(crate) struct Retry {
     pub at: Instant,
@@ -21,7 +28,7 @@ pub(crate) struct Retry {
 
 impl Retry {
     pub fn after(previous: Option<Self>, startup: Option<i64>) -> Self {
-        let seconds = previous.map_or(1, |retry| (retry.seconds * 2).min(30));
+        let seconds = previous.map_or(1, |retry| (retry.seconds * 2).clamp(1, 30));
         Self {
             at: Instant::now() + Duration::from_secs(seconds),
             seconds,
@@ -49,9 +56,40 @@ impl Pending {
 pub(crate) struct Timers {
     pub owners: HashMap<RunOwner, Pending>,
     pub discovery: Option<Retry>,
+    /// The wall and the monotonic clock as the last scan read them.
+    clock: Option<(i64, Instant)>,
 }
 
 impl Timers {
+    /// Whether Devbox stood still since the last scan. Then `now` is the startup boundary of
+    /// everything that waits, so that a failed read cannot make a missed occurrence a live one.
+    pub fn jumped(&mut self, now: i64, instant: Instant) -> bool {
+        let Some((wall, monotonic)) = self.clock.replace((now, instant)) else {
+            return false;
+        };
+        let slept = instant.duration_since(monotonic).as_millis() as i64;
+        if now.saturating_sub(wall) - slept <= CLOCK_JUMP_MS {
+            return false;
+        }
+        for timer in self.owners.values_mut() {
+            *timer = Pending::Retry(match *timer {
+                Pending::Occurrence(_) => Retry {
+                    at: instant,
+                    seconds: 0,
+                    startup: Some(now),
+                },
+                Pending::Retry(retry) => Retry {
+                    startup: Some(now),
+                    ..retry
+                },
+            });
+        }
+        if let Some(retry) = &mut self.discovery {
+            retry.startup = Some(now);
+        }
+        true
+    }
+
     pub async fn wait(&self, now: i64) -> Wake {
         let instant = Instant::now();
         let deadline = self
@@ -69,7 +107,7 @@ impl Timers {
             return std::future::pending().await;
         };
         if at > instant {
-            tokio::time::sleep_until(at).await;
+            tokio::time::sleep_until(at.min(instant + LONGEST_SLEEP)).await;
         }
         if self
             .discovery

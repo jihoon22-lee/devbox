@@ -1,6 +1,6 @@
 use crate::{RunOwner, ScheduleOutcome, schedule_model::ScheduleClaim};
 use rusqlite::{OptionalExtension, Transaction, params};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 pub const MIGRATION_3: &str = "
 CREATE TABLE runtime_schedule_state (
@@ -167,7 +167,7 @@ pub(crate) fn last(
     }).optional()
 }
 /// Returns (changed, notify). The marker and result commit together.
-/// Only claimed/running are mutable; success, failure, stopped and skips are terminal.
+/// Only claimed/running are mutable; success, failure, stopped, unknown and skips are terminal.
 pub(crate) fn finish(
     tx: &Transaction<'_>,
     claim: &ScheduleClaim,
@@ -183,6 +183,25 @@ pub(crate) fn finish(
         return tx.execute("UPDATE runtime_schedule_claims SET notified=1 WHERE owner=?1 AND schedule_id=?2 AND at_ms=?3 AND notified=0",params![owner.key(),claim.schedule_id,claim.at]).map(|n|(true,n!=0));
     }
     Ok((true, false))
+}
+
+/// Ends the claims that nothing will end any more, and names their owners: none of their
+/// steps got as far as the scheduled run, that run is gone or over, or the user started it
+/// again without its schedule. Only right before the first scan of a daemon: later a claim
+/// whose earlier steps still run looks the same.
+pub(crate) fn settle_open(tx: &Transaction<'_>) -> rusqlite::Result<HashSet<RunOwner>> {
+    tx.prepare(
+        r#"UPDATE runtime_schedule_claims SET result=?1
+           WHERE result IN ('"claimed"','"running"') AND NOT EXISTS (
+             SELECT 1 FROM runtime_runs r WHERE r.id=runtime_schedule_claims.run_id
+               AND r.live=1 AND json_extract(r.body,'$.schedule') IS NOT NULL)
+           RETURNING project_id"#,
+    )?
+    .query_map([encode(ScheduleOutcome::Unknown)], |row| {
+        let project: Option<String> = row.get(0)?;
+        Ok(RunOwner::of(project.as_deref()))
+    })?
+    .collect()
 }
 
 /// The scan might predate a reapproval and subsequent edit. Publish once

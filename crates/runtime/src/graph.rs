@@ -85,15 +85,15 @@ impl RuntimeService {
         let RunDef::Schedule(schedule) = &expected.def else {
             unreachable!()
         };
-        self.authorize_graph(
-            &StartTarget {
-                owner: owner.clone(),
-                id: schedule.task.clone(),
-                worktree: None,
-            },
-            Some(expected),
-        )
-        .await
+        let target = StartTarget {
+            owner: owner.clone(),
+            id: schedule.task.clone(),
+            worktree: None,
+        };
+        if target.owner == RunOwner::Personal {
+            return Ok(self.authorize_personal(&target).await?);
+        }
+        self.authorize_graph(&target, Some(expected)).await
     }
 
     async fn authorize_graph(

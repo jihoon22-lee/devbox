@@ -9,6 +9,8 @@ use devbox_core::{
 };
 #[path = "scheduler_notice_tests.rs"]
 mod notices;
+#[path = "schedule_restart_tests.rs"]
+mod restart;
 #[path = "scheduler_retry_tests.rs"]
 mod retry;
 use std::sync::{

@@ -48,6 +48,8 @@ pub enum ScheduleOutcome {
     Stopped,
     SkippedMissed,
     SkippedTrust,
+    /// Claimed, and Devbox stopped before it could learn how it ended. It is not started again.
+    Unknown,
 }
 
 impl ScheduleOutcome {

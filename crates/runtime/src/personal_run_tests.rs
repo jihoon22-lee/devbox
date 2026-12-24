@@ -15,7 +15,7 @@ impl Env for Home {
 }
 
 /// A fixture that could launch: it has the instance's captured environment.
-async fn fixture() -> Fixture {
+pub(crate) async fn fixture() -> Fixture {
     let mut f = Fixture::new().await;
     let paths = Paths::resolve(
         Instance::parse("test-personal").expect("instance"),
@@ -31,7 +31,7 @@ async fn fixture() -> Fixture {
     f
 }
 
-fn folder(f: &Fixture, name: &str) -> String {
+pub(crate) fn folder(f: &Fixture, name: &str) -> String {
     let path = f.root.path().join(name);
     std::fs::create_dir_all(&path).expect("owned folder");
     path.canonicalize()
@@ -40,7 +40,7 @@ fn folder(f: &Fixture, name: &str) -> String {
         .to_string()
 }
 
-async fn save(f: &Fixture, id: &str, cwd: &str, dependencies: &[&str]) {
+pub(crate) async fn save(f: &Fixture, id: &str, cwd: &str, dependencies: &[&str]) {
     f.runs
         .define(DefineRun {
             owner: Some(RunOwner::Personal),

@@ -333,9 +333,16 @@ const schedule: Definition = {
 };
 
 test.each([
-  ["never fired", null, "이 PC · 작업 build · 다음 1월 2일 12:00 · 최근 없음"],
-  ["fired", { at: "2026-01-01T03:00:00Z", result: "succeeded" }, "이 PC · 작업 build · 다음 1월 2일 12:00 · 최근 성공"],
-] as const)("the row of a schedule that %s says when and what it runs", async (_, last, line) => {
+  ["never fired", null, "최근 없음", "미실행", "아직 실행하지 않았습니다"],
+  ["fired", { at: "2026-01-01T03:00:00Z", result: "succeeded" }, "최근 성공", "성공", "아직 실행하지 않았습니다"],
+  [
+    "was cut short",
+    { at: "2026-01-01T03:00:00Z", result: "unknown" },
+    "최근 실행 여부를 알 수 없음 · 저절로 다시 실행하지 않습니다.",
+    "실행 여부를 알 수 없음",
+    "실행 여부를 알 수 없음",
+  ],
+] as const)("the row of a schedule that %s says when and what it runs", async (_, last, end, dot, title) => {
   const wire = new RunWire();
   wire.defs = [schedule];
   wire.runs = [];
@@ -343,9 +350,11 @@ test.each([
   wire.schedules = [{ id: "nightly", cron: "0 3 * * *", next: next.toISOString(), last }];
   await show(wire);
   const rows = within(await list().findByRole("region", { name: "예약" }));
-  expect(await rows.findByText(line)).toHaveAttribute("title", `다음 1월 2일 12:00 = ${next.toISOString()} (UTC)`);
+  const line = await rows.findByText(`이 PC · 작업 build · 다음 1월 2일 12:00 · ${end}`);
+  expect(line).toHaveAttribute("title", `다음 1월 2일 12:00 = ${next.toISOString()} (UTC)`);
   // Without the run of its last start there is nothing to open.
-  expect(rows.getByTitle("아직 실행하지 않았습니다")).toHaveTextContent("nightly");
+  expect(within(rows.getByTitle(title)).getByRole("img", { name: dot })).toBeVisible();
+  expect(rows.getByTitle(title)).toHaveTextContent("nightly");
 });
 
 test.each(["a dialog is open", "text is being composed"])(

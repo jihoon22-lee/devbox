@@ -101,6 +101,27 @@ impl RuntimeService {
         Ok(())
     }
 
+    /// Once per start: every execution unit was looked at, and nothing is claimed yet.
+    pub(crate) async fn settle_open_claims(&self) {
+        let settled = self
+            .db
+            .write_checked(|tx| {
+                let owners = schedule_store::settle_open(tx)?;
+                Ok(if owners.is_empty() {
+                    Err(())
+                } else {
+                    Ok(owners)
+                })
+            })
+            .await;
+        match settled {
+            Ok(Ok((owners, rev))) => owners.iter().for_each(|owner| self.changed(owner, rev)),
+            Ok(Err(())) => {}
+            // An open claim starts nothing, so schedules go on without it.
+            Err(_) => tracing::warn!("open schedule claims are not settled"),
+        }
+    }
+
     /// A read-only view of unresolved skips. No timers, authorization, launch
     /// preparation or event publication are involved in recovering a notice.
     pub async fn pending_schedule_notices(&self) -> R<PendingScheduleNotices> {

@@ -67,6 +67,8 @@ export const DefinitionName = memo(function DefinitionName({
   const dot = row.schedule
     ? scheduleTone(row)
     : { tone: runTone(run), label: run ? runStateLabel[run.state] : "미실행" };
+  // A daemon that ended during the start leaves no run, and nobody knows what had started.
+  const unstarted = row.schedule?.last?.result === "unknown" ? dot.label : "아직 실행하지 않았습니다";
   const name = (
     <>
       <StatusDot tone={dot.tone} label={dot.label} />
@@ -89,11 +91,7 @@ export const DefinitionName = memo(function DefinitionName({
           {name}
         </Button>
       ) : (
-        <span
-          className={s.unstarted}
-          title={label === row.id ? "아직 실행하지 않았습니다" : `${label} · 아직 실행하지 않았습니다`}
-          {...mark}
-        >
+        <span className={s.unstarted} title={label === row.id ? unstarted : `${label} · ${unstarted}`} {...mark}>
           {name}
         </span>
       )}
@@ -180,7 +178,7 @@ export const DefinitionActions = memo(function DefinitionActions({
       <Button
         size="sm"
         disabled={busy}
-        key={JSON.stringify([primary, row.owner.id, live ? run?.id : (row.schedule?.task ?? row.id)])}
+        key={JSON.stringify([primary, row.owner, live ? run?.id : (row.schedule?.task ?? row.id)])}
         aria-label={`${label} ${primary}`}
         onClick={() => (live && run ? handlers.stop(run, true) : handlers.start(row))}
       >
