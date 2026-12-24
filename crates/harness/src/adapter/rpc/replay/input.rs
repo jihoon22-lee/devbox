@@ -2,6 +2,8 @@
 //! we wrote while recording, and the time that passed.
 
 use super::{Run, text};
+use crate::adapter::rpc::talk::Talk;
+use crate::adapter::rpc::wire::Line;
 use crate::adapter::*;
 use crate::model::{ChatItemBody, ChosenSettings, SettingKey};
 use serde_json::Value;
@@ -24,6 +26,14 @@ impl Run<'_> {
             }
             _ => {}
         }
+    }
+
+    /// Whether the adapter takes this line to be of a turn whose start never came, asked before it
+    /// gets the line.
+    pub(super) fn headless(&self, bytes: &[u8]) -> bool {
+        let state: Value = serde_json::from_str(&self.adapter.save().state).expect("a state");
+        let talk: Talk = serde_json::from_value(state["talk"].clone()).expect("the talk");
+        Line::parse(bytes).is_some_and(|line| talk.headless(&line))
     }
 
     /// Gives `Wake` when the gap before this line is as long as the adapter asked for. Gives the

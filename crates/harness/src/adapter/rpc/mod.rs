@@ -6,6 +6,7 @@ pub mod folder;
 pub mod grown;
 pub mod handed;
 pub mod items;
+pub mod left;
 pub mod lists;
 pub mod pipe;
 pub mod settings;

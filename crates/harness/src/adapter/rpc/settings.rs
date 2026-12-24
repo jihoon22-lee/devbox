@@ -34,6 +34,8 @@ pub struct ToolState {
     #[serde(deserialize_with = "odd")]
     pub is_streaming: bool,
     #[serde(deserialize_with = "odd")]
+    pub is_compacting: bool,
+    #[serde(deserialize_with = "odd")]
     model: Option<Named>,
     /// What was set, such as `auto`; only Oh My Pi says it.
     #[serde(deserialize_with = "odd")]

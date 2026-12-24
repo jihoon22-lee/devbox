@@ -2,13 +2,18 @@
 
 mod items;
 mod open;
+mod recover;
 pub mod trust;
 mod turn;
 
 #[cfg(test)]
 mod item_tests;
 #[cfg(test)]
+mod left_tests;
+#[cfg(test)]
 mod open_tests;
+#[cfg(test)]
+mod recover_tests;
 #[cfg(test)]
 mod steer_tests;
 #[cfg(test)]
@@ -23,7 +28,8 @@ pub(in crate::adapter) use open::efforts;
 
 use super::rpc::Complaint;
 use super::rpc::dialogs::Dialogs;
-use super::rpc::pipe::Pipe;
+use super::rpc::left::Left;
+use super::rpc::pipe::{Pipe, Why};
 use super::rpc::settings::Settings;
 use super::rpc::talk::Talk;
 use super::{
@@ -163,6 +169,14 @@ struct State {
     talk: Talk,
     #[serde(default)]
     dialogs: Dialogs,
+    /// The id of the conversation that was opened.
+    #[serde(default)]
+    session: String,
+    /// Instructions without a turn that the next state finishes.
+    #[serde(default)]
+    unfinished: Vec<String>,
+    #[serde(default)]
+    left: Option<Left>,
     /// The input of the tool is being closed.
     #[serde(default)]
     closed: bool,
@@ -182,6 +196,9 @@ impl State {
             standing: None,
             talk,
             dialogs: Dialogs::default(),
+            session: String::new(),
+            unfinished: Vec::new(),
+            left: None,
             closed: false,
         }
     }
@@ -192,6 +209,10 @@ pub(super) struct Session(State);
 impl Adapter for Session {
     fn step(&mut self, input: Input<'_>) -> Step {
         let mut step = Step::default();
+        if self.0.left.is_some() {
+            self.after_leaving(&mut step, input);
+            return step;
+        }
         let turn = self.turn_id();
         match input {
             Input::Started => self.start(&mut step),
@@ -249,16 +270,27 @@ impl Adapter for Session {
             }
             Input::Ended { .. } => self.ended(&mut step),
             Input::Wake => self.0.dialogs.woke(&mut step),
-            Input::TooLong { .. } | Input::Lost => {}
+            Input::Lost
+            | Input::TooLong {
+                stream: Stream::Out,
+            } => self.lost(&mut step),
+            Input::TooLong {
+                stream: Stream::Err,
+            } => {}
         }
         if let Some(turn) = turn.filter(|turn| self.turn_id().as_ref() != Some(turn)) {
             self.0.dialogs.over(&turn);
+            // Its answer must not end a later turn.
+            self.0.pipe.give_up(|why| *why == Why::LastText);
         }
         step
     }
 
     fn wake(&self) -> Option<Duration> {
-        self.0.dialogs.wait()
+        match self.0.left {
+            Some(left) => left.wait(),
+            None => self.0.dialogs.wait(),
+        }
     }
 
     fn save(&self) -> Saved {
@@ -274,6 +306,26 @@ impl Adapter for Session {
 impl Session {
     fn turn_id(&self) -> Option<String> {
         self.0.talk.turn.as_ref().map(|turn| turn.id.clone())
+    }
+
+    /// No line is read or written any more.
+    fn after_leaving(&mut self, step: &mut Step, input: Input<'_>) {
+        match input {
+            Input::Do(command) => Left::refuse(step, command),
+            // What did not arrive is still said, and nothing is written again.
+            Input::NotWritten(id) => {
+                let mut unsent = Step::default();
+                self.0.pipe.not_written(id, &mut unsent);
+                step.events = unsent.events;
+            }
+            Input::Wake => {
+                if let Some(left) = &mut self.0.left {
+                    left.woke(step);
+                }
+            }
+            Input::Ended { .. } => self.0.left = Some(Left::Stopped),
+            _ => {}
+        }
     }
 
     /// Only the first outcome of the opening counts.

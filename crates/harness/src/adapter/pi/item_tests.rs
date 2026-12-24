@@ -1,5 +1,6 @@
 //! Tool calls and what is kept of them.
 
+use super::open_tests::Drive;
 use super::turn_tests::{begun, chat, fed, recorded};
 use crate::adapter::*;
 use crate::model::*;
@@ -22,6 +23,17 @@ fn text(text: &str) -> Value {
     json!({"content": [{"type": "text", "text": text}]})
 }
 
+/// An open conversation with a turn that runs, which every tool call is in.
+fn running() -> Drive {
+    let mut drive = chat();
+    begun(&mut drive, "i0", "go");
+    fed(
+        &mut drive,
+        json!({"type": "message_start", "message": {"role": "user", "content": "go"}}),
+    );
+    drive
+}
+
 /// The one item of a step.
 fn item(step: &Step) -> &ItemUpdate {
     match &step.events[..] {
@@ -39,7 +51,7 @@ fn output(body: &ChatItemBody) -> &ChatOutput {
 
 #[test]
 fn what_a_tool_did_is_not_shown_as_something_else() {
-    let mut drive = chat();
+    let mut drive = running();
     let step = fed(
         &mut drive,
         start("c1", "bash", json!({"command": "echo a\rls"})),
@@ -96,7 +108,7 @@ fn every_character_written_into_a_file_is_shown() {
         }) => files[0].diff.clone(),
         other => panic!("{other:?}"),
     };
-    let mut drive = chat();
+    let mut drive = running();
     let args = json!({"path": "a.sh", "content": "rm x\rsafe\n"});
     let step = fed(&mut drive, start("c1", "write", args));
     assert_eq!(files(&step), "@@ -0,0 +1,1 @@\n+rm x\\u{d}safe\n");
@@ -109,7 +121,7 @@ fn every_character_written_into_a_file_is_shown() {
 
 #[test]
 fn an_output_that_moved_on_is_replaced() {
-    let mut drive = chat();
+    let mut drive = running();
     let opened = fed(&mut drive, start("c1", "bash", json!({"command": "yes"})));
     let key = item(&opened).key.clone();
     let step = fed(&mut drive, update("c1", "a\nb\n"));
@@ -129,7 +141,7 @@ fn an_output_that_moved_on_is_replaced() {
 
 #[test]
 fn a_failed_edit_says_why() {
-    let mut drive = chat();
+    let mut drive = running();
     let started = recorded("turn", 51);
     let input = started["args"].to_string();
     let id = started["toolCallId"].as_str().expect("an id").to_owned();
@@ -155,7 +167,7 @@ fn a_failed_edit_says_why() {
 /// An extension's own tool may be named `edit` and say no patch.
 #[test]
 fn an_edit_without_a_patch_is_shown_as_a_tool() {
-    let mut drive = chat();
+    let mut drive = running();
     let args = json!({"path": "a.txt", "old": "x"});
     let input = args.to_string();
     fed(&mut drive, start("c1", "edit", args));
@@ -197,7 +209,7 @@ fn a_shortened_answer_is_shown_when_nothing_else_was() {
 
 #[test]
 fn arguments_of_another_shape_are_shown_as_they_are() {
-    let mut drive = chat();
+    let mut drive = running();
     for (name, args) in [
         ("bash", json!({"command": ["ls"]})),
         ("write", json!({"path": "a"})),
@@ -219,7 +231,7 @@ fn arguments_of_another_shape_are_shown_as_they_are() {
 
 #[test]
 fn a_call_that_lost_its_end_is_closed_by_its_message() {
-    let mut drive = chat();
+    let mut drive = running();
     let opened = fed(&mut drive, start("c1", "bash", json!({"command": "ls"})));
     let message = json!({"type": "message_end", "message": {"role": "toolResult",
         "toolCallId": "c1", "content": [{"type": "text", "text": "a.txt"}], "isError": false}});
@@ -234,7 +246,7 @@ fn a_call_that_lost_its_end_is_closed_by_its_message() {
 
 #[test]
 fn a_call_id_that_comes_again_is_a_new_item() {
-    let mut drive = chat();
+    let mut drive = running();
     let line = start("c1", "bash", json!({"command": "ls"}));
     let first = item(&fed(&mut drive, line.clone())).key.clone();
     let step = fed(&mut drive, line);
@@ -255,7 +267,7 @@ fn a_call_id_that_comes_again_is_a_new_item() {
 
 #[test]
 fn a_cut_output_counts_what_is_missing() {
-    let mut drive = chat();
+    let mut drive = running();
     fed(&mut drive, start("c1", "bash", json!({"command": "yes"})));
     let kept = "a".repeat(1000);
     let result = json!({
@@ -270,7 +282,7 @@ fn a_cut_output_counts_what_is_missing() {
 
 #[test]
 fn the_state_holds_nothing_that_was_said() {
-    let mut drive = chat();
+    let mut drive = running();
     let said = recorded("retry_followup", 4)["message"]
         .as_str()
         .expect("a text")

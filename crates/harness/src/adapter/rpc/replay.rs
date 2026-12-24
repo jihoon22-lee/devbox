@@ -35,6 +35,8 @@ pub(in crate::adapter) struct Replay {
     pub writes: Vec<(usize, Value)>,
     pub args: Vec<String>,
     pub saved: Saved,
+    /// The lines of the tool that the adapter took to be of a turn whose start never came.
+    pub headless: Vec<usize>,
 }
 
 impl Replay {
@@ -404,6 +406,7 @@ pub(in crate::adapter) fn replay(family: Family, name: &str, play: &Play<'_>) ->
             writes: Vec::new(),
             args,
             saved,
+            headless: Vec::new(),
         },
         opening: opening(&lines).map(|(at, _)| at),
         lines,
@@ -445,7 +448,11 @@ pub(in crate::adapter) fn replay(family: Family, name: &str, play: &Play<'_>) ->
                 };
                 if let Some(msg) = msg {
                     run.waiting.retain(|sent| sent["id"] != msg["id"]);
-                    run.step(out(msg.to_string().as_bytes()), at);
+                    let bytes = msg.to_string().into_bytes();
+                    if run.opened && run.headless(&bytes) {
+                        run.replay.headless.push(at);
+                    }
+                    run.step(out(&bytes), at);
                 }
             }
             // A tool that is not open is given no command.

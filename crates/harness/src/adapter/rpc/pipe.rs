@@ -158,6 +158,12 @@ impl Pipe {
         Some((number, why))
     }
 
+    /// Stops waiting for the oldest command of this kind. Its response will say nothing.
+    pub fn give_up(&mut self, what: impl Fn(&Why) -> bool) -> Option<Why> {
+        let number = *self.asked.iter().find(|(_, asked)| what(&asked.why))?.0;
+        self.asked.remove(&number).map(|asked| asked.why)
+    }
+
     /// The number of the command answered last, so that of the response being read.
     pub fn heard(&self) -> u64 {
         self.heard

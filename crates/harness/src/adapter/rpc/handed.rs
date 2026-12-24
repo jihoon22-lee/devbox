@@ -119,6 +119,20 @@ impl Handed {
         })
     }
 
+    /// Takes everything that stood in the tool's queue: nothing stands there any more.
+    pub fn rest(&mut self) -> Vec<String> {
+        self.queue.clear();
+        let mut rest = Vec::new();
+        self.steers.retain(|steer| {
+            let stood = steer.queued.is_some();
+            if stood {
+                rest.push(steer.instruction.clone());
+            }
+            !stood
+        });
+        rest
+    }
+
     /// An instruction was queued and has not been taken out.
     pub fn any(&self) -> bool {
         self.steers.iter().any(|steer| steer.queued.is_some())

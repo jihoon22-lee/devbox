@@ -12,6 +12,8 @@ use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+mod recover;
+
 /// How a text ends that the tool cut to fit a line.
 const ELIDED: &str = " chars elided for RPC frame]";
 
@@ -36,6 +38,8 @@ struct Streaming {
     /// `None` until there is something to show.
     key: Option<String>,
     cleaner: Cleaner,
+    /// Not a thinking.
+    answer: bool,
 }
 
 /// Why the last answer failed.
@@ -70,6 +74,10 @@ pub struct Talk {
     retry: Option<String>,
     /// The key and the turn of the open compaction.
     compacting: Option<(String, Option<String>)>,
+    /// The SHA-256 of the last answer that was shown whole.
+    answered: Option<String>,
+    /// The message that streams has shown an answer.
+    showing: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -408,6 +416,9 @@ impl Talk {
     fn message_ended(&mut self, step: &mut Step, message: Message, fill: Fill) {
         match message.role.as_str() {
             "assistant" => {
+                if std::mem::take(&mut self.showing) {
+                    self.showed(&message.content);
+                }
                 let how = message.stop_reason.as_str();
                 let status = match how {
                     "error" | "aborted" => ItemStatus::Stopped,
@@ -446,7 +457,9 @@ impl Talk {
             _ => return,
         };
         if piece.kind.ends_with("_delta") {
+            let answer = piece.kind == "text_delta";
             let streaming = self.texts.entry(index).or_default();
+            streaming.answer = answer;
             let text = streaming.cleaner.push(&piece.delta);
             if text.is_empty() {
                 return;
@@ -456,6 +469,7 @@ impl Talk {
                 return;
             }
             self.accept_first(step);
+            self.showing |= answer;
             let (key, turn) = self.next_key();
             self.texts.entry(index).or_default().key = Some(key.clone());
             tell(step, key, turn, true, body(text));
@@ -485,6 +499,10 @@ impl Talk {
             Some(key) => (key, self.turn_id()),
             None => self.next_key(),
         };
+        if piece.kind == "text_end" {
+            self.showing = true;
+            self.showed(&text);
+        }
         tell(step, key, turn, false, body(text));
     }
 

@@ -130,8 +130,7 @@ impl Session {
             step.events.push(Event::Accepted {
                 instruction: instruction.clone(),
             });
-            step.events.push(Event::Finished { instruction });
-            self.0.dialogs.handled(step);
+            self.handled(step, instruction);
         }
     }
 
@@ -185,7 +184,7 @@ impl Session {
                         instruction: instruction.clone(),
                     });
                     if self.0.talk.turn.is_none() {
-                        step.events.push(Event::Finished { instruction });
+                        self.handled(step, instruction);
                     }
                 }
             }
@@ -208,6 +207,15 @@ impl Session {
         for texts in [given.steering, given.follow_up] {
             for instruction in self.0.talk.handed.given_back(&texts) {
                 step.events.push(Event::Returned { instruction });
+            }
+        }
+        // What stood in the queue and was not given back cannot be told apart from what ran.
+        if self.0.talk.turn.is_none() {
+            for instruction in self.0.talk.handed.rest() {
+                step.events.push(Event::Accepted {
+                    instruction: instruction.clone(),
+                });
+                step.events.push(Event::Finished { instruction });
             }
         }
     }
@@ -290,6 +298,9 @@ impl Session {
 
     /// A line that is about turns and what is in them.
     pub(super) fn talked(&mut self, step: &mut Step, line: &Line<'_>, opening: bool) {
+        if !opening && self.0.talk.headless(line) {
+            self.begun_unseen(step);
+        }
         let talk = &mut self.0.talk;
         if opening {
             // Only what is there to be seen: Pi has no turn of ours yet.

@@ -2,7 +2,7 @@
 
 use super::{Drive, FRESH, STORED, failed, open, state, stored};
 use crate::adapter::pi::Pi;
-use crate::adapter::pi::turn_tests::{begun, chat, fed};
+use crate::adapter::pi::turn_tests::{begun, chat, fed, response};
 use crate::adapter::rpc::Record;
 use crate::adapter::rpc::replay::{Play, replay, runs};
 use crate::adapter::*;
@@ -87,7 +87,13 @@ fn a_saved_state_without_a_later_field_still_loads() {
         &mut talking,
         json!({"type": "queue_update", "steering": ["look here", "look here"], "followUp": []}),
     );
-    for drive in [before, after, waiting, talking] {
+    // Left for another conversation.
+    let mut left = chat();
+    let lost = left.step(Input::Lost);
+    let mut answer = state("c1111111-2222-4333-8444-555555555555", "/w/o.jsonl", 0);
+    answer = response(&lost, answer);
+    fed(&mut left, answer);
+    for drive in [before, after, waiting, talking, left] {
         let saved = drive.adapter.save();
         let fields: serde_json::Map<String, Value> =
             serde_json::from_str(&saved.state).expect("an object");

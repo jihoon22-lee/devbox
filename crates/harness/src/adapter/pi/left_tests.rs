@@ -1,0 +1,226 @@
+//! An extension may take Pi to another conversation, and no line says so.
+
+use super::open_tests::{Drive, FRESH, state};
+use super::turn_tests::{begun, chat, command, fed, instruct, response, sent};
+use crate::adapter::*;
+use crate::model::*;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+const OTHER: &str = "c1111111-2222-4333-8444-555555555555";
+const MOVED: &str = "도구가 다른 대화로 넘어가서 멈췄습니다.";
+
+fn elsewhere() -> Value {
+    state(OTHER, "/w/other.jsonl", 0)
+}
+
+fn handled(drive: &mut Drive, id: &str) -> Step {
+    let step = instruct(drive, id, "/new");
+    fed(drive, response(&step, json!({"disposition": "handled"})))
+}
+
+fn accepted(id: &str) -> Event {
+    Event::Accepted {
+        instruction: id.into(),
+    }
+}
+
+fn returned(id: &str) -> Event {
+    Event::Returned {
+        instruction: id.into(),
+    }
+}
+
+/// The step ends the conversation: its turn failed and Pi is asked to end.
+fn moved(step: &Step) {
+    let failed = |event: &Event| {
+        matches!(event, Event::TurnEnded { end: TurnEnd::Failed { reason, message }, .. }
+            if *reason == FailReason::Other && message == MOVED)
+    };
+    assert!(step.events.iter().any(failed), "{step:?}");
+    assert_eq!(step.process, Some(ProcessStep::Terminate));
+    assert_eq!(step.writes, []);
+}
+
+#[test]
+fn another_conversation_is_left_at_once() {
+    let mut drive = chat();
+    let step = handled(&mut drive, "i1");
+    assert_eq!(step.events, [accepted("i1")]);
+    let step = fed(&mut drive, response(&step, elsewhere()));
+    let [
+        Event::TurnStarted {
+            turn,
+            by: TurnBy::Tool,
+            quiet: false,
+        },
+        Event::TurnEnded { .. },
+    ] = &step.events[..]
+    else {
+        panic!("{step:?}");
+    };
+    let turn = turn.clone();
+    moved(&step);
+
+    let content = || ChatContent::Text { text: "x".into() };
+    let id = |id: &str| id.to_owned();
+    let cases = [
+        (
+            Command::Instruct {
+                id: id("i2"),
+                content: content(),
+                settings: ChosenSettings::default(),
+            },
+            vec![returned("i2")],
+        ),
+        (
+            Command::Steer {
+                id: id("s1"),
+                turn: turn.clone(),
+                content: content(),
+            },
+            vec![returned("s1")],
+        ),
+        (
+            Command::Set {
+                key: SettingKey::Model,
+                value: Some("mock/mock-b".into()),
+            },
+            vec![Event::SettingRefused {
+                key: SettingKey::Model,
+                message: String::new(),
+            }],
+        ),
+        (
+            Command::Compact,
+            vec![Event::CompactFailed {
+                message: String::new(),
+            }],
+        ),
+        (
+            Command::Interrupt { turn: turn.clone() },
+            vec![Event::InterruptFailed { turn: turn.clone() }],
+        ),
+        (
+            Command::Answer {
+                request: id("g1-u1"),
+                answer: ChatAnswer::Choice {
+                    choice: ChatChoice::Refuse,
+                },
+            },
+            vec![],
+        ),
+        (Command::EndWork { work: id("w") }, vec![]),
+    ];
+    for (given, expected) in cases {
+        let step = command(&mut drive, given);
+        assert_eq!(step.events, expected);
+        assert_eq!(step.writes, []);
+    }
+    // No line is read, and Close asks nothing more.
+    for input in [Input::Lost, Input::Close] {
+        assert_eq!(drive.step(input), Step::default());
+    }
+    assert_eq!(
+        fed(&mut drive, json!({"type": "agent_start"})),
+        Step::default()
+    );
+    assert_eq!(drive.adapter.wake(), Some(Duration::from_secs(10)));
+    let step = drive.step(Input::Wake);
+    assert_eq!(step.process, Some(ProcessStep::StopScope));
+    assert_eq!(drive.adapter.wake(), None);
+    assert_eq!(drive.step(Input::Wake), Step::default());
+    drive.end();
+}
+
+#[test]
+fn what_is_open_is_closed_when_the_conversation_is_left() {
+    let mut drive = chat();
+    begun(&mut drive, "i1", "go");
+    for line in [
+        json!({"type": "tool_execution_start", "toolCallId": "c1", "toolName": "bash",
+            "args": {"command": "ls"}}),
+        json!({"type": "extension_ui_request", "id": "u1", "method": "confirm", "title": "t"}),
+    ] {
+        fed(&mut drive, line);
+    }
+    let steer = command(
+        &mut drive,
+        Command::Steer {
+            id: "s1".into(),
+            turn: String::new(),
+            content: ChatContent::Text {
+                text: "also".into(),
+            },
+        },
+    );
+    fed(
+        &mut drive,
+        json!({"type": "queue_update", "steering": ["also"], "followUp": []}),
+    );
+    fed(
+        &mut drive,
+        response(&steer, json!({"disposition": "queued"})),
+    );
+    let lost = drive.step(Input::Lost);
+    let step = fed(&mut drive, response(&lost, elsewhere()));
+    let [
+        Event::RequestClosed { .. },
+        Event::Closed {
+            status: ItemStatus::Stopped,
+            ..
+        },
+        Event::TurnEnded { .. },
+        steered,
+    ] = &step.events[..]
+    else {
+        panic!("{step:?}");
+    };
+    assert_eq!(*steered, returned("s1"));
+    moved(&step);
+    drive.end();
+}
+
+#[test]
+fn a_handled_instruction_ends_with_the_state() {
+    let mut drive = chat();
+    let asked = handled(&mut drive, "i1");
+    assert_eq!(asked.events, [accepted("i1")]);
+    assert_eq!(sent(&asked)[0]["type"], "get_state");
+    let step = fed(&mut drive, response(&asked, state(FRESH, "/w/s.jsonl", 0)));
+    let instruction = "i1".into();
+    assert_eq!(step.events, [Event::Finished { instruction }]);
+
+    // An error says nothing: the next state does.
+    let asked = handled(&mut drive, "i2");
+    let mut failed = response(&asked, Value::Null);
+    failed["success"] = false.into();
+    assert_eq!(fed(&mut drive, failed).events, []);
+    let lost = drive.step(Input::Lost);
+    let step = fed(&mut drive, response(&lost, state(FRESH, "/w/s.jsonl", 0)));
+    let instruction = "i2".into();
+    assert_eq!(step.events, [Event::Finished { instruction }]);
+}
+
+#[test]
+fn a_run_that_ended_elsewhere_is_noticed() {
+    let mut drive = chat();
+    begun(&mut drive, "i1", "go");
+    let step = fed(
+        &mut drive,
+        json!({"type": "agent_settled", "aborted": false}),
+    );
+    assert_eq!(sent(&step)[0]["type"], "get_session_stats");
+    let step = fed(&mut drive, response(&step, json!({"sessionId": OTHER})));
+    assert!(
+        matches!(
+            step.events.first(),
+            Some(Event::TurnStarted {
+                by: TurnBy::Tool,
+                ..
+            })
+        ),
+        "{step:?}"
+    );
+    moved(&step);
+}

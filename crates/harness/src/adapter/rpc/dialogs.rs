@@ -248,13 +248,22 @@ impl Dialogs {
         });
     }
 
+    /// Closes the dialogs of this turn without an answer.
+    pub fn close(&mut self, step: &mut Step, turn: &str) {
+        self.close_where(step, |dialog| dialog.turn.as_deref() == Some(turn));
+    }
+
+    pub fn close_all(&mut self, step: &mut Step) {
+        self.close_where(step, |_| true);
+    }
+
     /// Cancels every dialog of this turn.
     pub fn cancel(&mut self, step: &mut Step, pipe: &mut Pipe, turn: &str) {
         let of_turn = |dialog: &Dialog| dialog.turn.as_deref() == Some(turn);
         for dialog in self.open.values().filter(|dialog| of_turn(dialog)) {
             cancelled(step, pipe, &dialog.to);
         }
-        self.close_where(step, of_turn);
+        self.close(step, turn);
     }
 
     /// The turn has ended: its dialogs are forgotten without a word.

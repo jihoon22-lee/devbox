@@ -182,6 +182,11 @@ impl Session {
             return;
         };
         let error = (!head.success).then_some(head.error.as_str());
+        let of_the_conversation = matches!(why, Why::Stats)
+            || matches!(why, Why::State { after } if after != After::Open);
+        if of_the_conversation && head.success && self.moved(step, line) {
+            return;
+        }
         match why {
             Why::State { after } => {
                 let state = head.success.then(|| data::<ToolState>(line));
@@ -190,6 +195,12 @@ impl Session {
                 } else {
                     let (settings, pipe) = (&mut self.0.settings, &mut self.0.pipe);
                     settings.told(step, pipe, after, state.as_ref());
+                    if let Some(state) = state {
+                        self.still_ours(step);
+                        if after == After::Lost {
+                            self.found(step, &state);
+                        }
+                    }
                 }
             }
             Why::Model { .. } | Why::Effort { .. } => {
@@ -210,6 +221,7 @@ impl Session {
             Why::Queue if head.success => self.given_back(step, line),
             Why::Compact => self.compacted(step, error),
             Why::Stop { turn } => self.stopped(step, turn, error),
+            Why::LastText => self.last_said(step, line, head.success),
             _ => {}
         }
     }
@@ -225,6 +237,7 @@ impl Session {
         };
         self.0.phase = Phase::Opened;
         self.0.complaint = Default::default();
+        self.0.session = state.session_id.clone();
         step.events.push(Event::Opened {
             conversation,
             version: None,
