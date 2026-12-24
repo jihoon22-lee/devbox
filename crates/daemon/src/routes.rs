@@ -252,6 +252,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_agents::AgentsConfigure, _, _>(|s, _, p| async move {
             s.agents.configure(p).await
         })
+        .register::<devbox_agents::AgentsCompact, _, _>(|s, _, p| async move {
+            s.agents.compact(p).await
+        })
         .register::<devbox_agents::AgentsSend, _, _>(
             |s, _, p| async move { s.agents.send(p).await },
         )
@@ -393,7 +396,6 @@ mod tests {
         // Declared for the app's types; the daemon does not answer them yet.
         const NOT_ROUTED: &[&str] = &[
             "agents.capabilities", // Task 5.15
-            "agents.compact",      // Task 5.14
         ];
         let mut want = declared.methods.clone();
         want.retain(|method| !NOT_ROUTED.contains(method));

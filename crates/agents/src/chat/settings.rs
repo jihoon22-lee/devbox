@@ -321,6 +321,7 @@ pub(super) fn idle(c: &Connection, chat: &ChatRow) -> rusqlite::Result<bool> {
         && record.failure.is_none()
         && record.turn.is_none()
         && record.awaiting_turn.is_none()
+        && record.compacting.is_none()
         && record.asked.is_none();
     Ok(free && !chats::sending(c, &chat.id)? && chats::open_requests(c, &chat.id)?.is_empty())
 }

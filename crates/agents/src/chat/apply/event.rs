@@ -91,8 +91,15 @@ impl Applying<'_, '_> {
                 models.truncate(MAX_MODELS);
                 self.chat.record.models = Some(models);
             }
-            // `Append` comes as `Change::Text`. The other is stored by a later task.
-            Event::Append { .. } | Event::CompactFailed { .. } => {}
+            Event::CompactFailed { message } => {
+                if self.chat.record.compacting.take().is_some() {
+                    let turn = self.open_turn();
+                    let code = NoticeCode::CompactFailed;
+                    self.notice(at_ms, turn, NoticeLevel::Error, code, &message)?;
+                }
+            }
+            // It comes as `Change::Text`.
+            Event::Append { .. } => {}
         }
         Ok(())
     }
@@ -159,12 +166,15 @@ impl Applying<'_, '_> {
         }
         // A stop asked for an earlier turn: that one is over without a sign.
         self.stop_over()?;
-        self.chat.record.turn = Some(OpenTurn {
+        let turn = OpenTurn {
             id: id.clone(),
             by,
             quiet,
             started_ms: at_ms,
-        });
+        };
+        if let Some(before) = self.chat.record.turn.replace(turn) {
+            self.compacted(&before);
+        }
         // A quiet turn never takes away what a turn of the user left.
         if !quiet {
             self.task.attention = None;
@@ -197,6 +207,7 @@ impl Applying<'_, '_> {
         let Some(open) = self.chat.record.turn.take_if(|open| open.id == id) else {
             return Ok(());
         };
+        self.compacted(&open);
         for row in chats::open_requests(self.tx, &self.chat.id)? {
             if row.stored.turn.as_ref() == Some(&id) {
                 item::close(self.tx, self.chat, row, ItemStatus::Stopped, true)?;
@@ -247,6 +258,14 @@ impl Applying<'_, '_> {
             });
         }
         Ok(())
+    }
+
+    /// The compaction that was asked for is over with its turn. One the tool makes by itself is
+    /// not a turn of the user.
+    fn compacted(&mut self, over: &OpenTurn) {
+        if over.quiet && over.by == TurnBy::User {
+            self.chat.record.compacting = None;
+        }
     }
 
     /// The turn that a stop was sent for is over. What was reserved meanwhile waits.

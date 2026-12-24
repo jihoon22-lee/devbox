@@ -26,7 +26,7 @@ use super::{
     reopen::ReopenFor,
     restore::Found,
     store::{self as chats, ChatRow, ReadChat},
-    wire::ConfigureChat,
+    wire::{CompactChat, ConfigureChat},
 };
 use crate::{
     model::{AgentTask, AgentsError},
@@ -105,6 +105,10 @@ pub(crate) enum ActorMessage {
         held: bool,
         reply: oneshot::Sender<Result<bool>>,
     },
+    Compact {
+        request: CompactChat,
+        reply: oneshot::Sender<Result<()>>,
+    },
 }
 
 /// Answers a message that nothing is done for.
@@ -128,6 +132,9 @@ fn refuse(message: ActorMessage, error: Fail<AgentsError>) {
             let _ = reply.send(Err(error));
         }
         ActorMessage::Configure { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Compact { reply, .. } => {
             let _ = reply.send(Err(error));
         }
     }
@@ -355,6 +362,9 @@ impl Actor {
                 reply,
             } => {
                 let _ = reply.send(self.configure(request, held).await);
+            }
+            ActorMessage::Compact { request, reply } => {
+                let _ = reply.send(self.asked(Ask::compact(request)).await);
             }
         }
     }

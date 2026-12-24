@@ -171,7 +171,7 @@ impl AgentsService {
         Ok(self.done())
     }
 
-    fn done(&self) -> Done {
+    pub(super) fn done(&self) -> Done {
         Done {
             rev: self.db.rev().to_string(),
         }

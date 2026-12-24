@@ -8,6 +8,7 @@
 pub(crate) mod actor;
 mod apart;
 pub mod apply;
+mod compact;
 mod conversation;
 pub mod fault;
 pub(crate) mod launch;
@@ -199,6 +200,8 @@ mod apply_fixture;
 mod apply_rule_tests;
 #[cfg(test)]
 mod apply_tests;
+#[cfg(test)]
+mod compact_tests;
 #[cfg(test)]
 mod launch_tests;
 #[cfg(test)]

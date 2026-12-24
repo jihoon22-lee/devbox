@@ -210,6 +210,8 @@ async fn what_the_tool_tells_while_it_opens_counts() {
     let id = chat.opened(&client).await;
     submit(&client, &id, "go", "send").await;
     turn_open(&chat).await;
+    // Nothing else hinders a compaction of this one.
+    let idle = chat.opened(&client).await;
     drop(client);
     for again in [false, true] {
         if again {
@@ -224,6 +226,10 @@ async fn what_the_tool_tells_while_it_opens_counts() {
         let params = submission(&id, "S", text("S"), &format!("steer:{turn}"));
         let (code, _) = refused(&client, "agents.submit", params).await;
         assert_eq!(code, "agents.steer_unavailable");
+        on_in(&client, &idle, 1).await;
+        let params = json!({"id":idle,"generation":1});
+        let (code, _) = refused(&client, "agents.compact", params).await;
+        assert_eq!(code, "agents.compact_unavailable");
     }
 }
 
@@ -346,7 +352,31 @@ async fn stops_at_set_stored() {
     assert_eq!(sets(&chat), ["high"]);
 }
 
+async fn stops_at_compact_stored() {
+    let mut chat = Chat::faulted("compact.stored");
+    let client = chat.daemon.client().await;
+    let id = chat.opened(&client).await;
+    let params = json!({"id":id,"generation":1});
+    let _ = client
+        .raw_call("agents.compact", params.clone(), None)
+        .await;
+    drop(client);
+    chat.dies().await;
+    assert!(chat.record().await["compacting"].is_i64());
+    chat.relaunch();
+    let client = chat.daemon.client().await;
+    let over = |read: &Value| read["process"] == "on" && read["compacting"].is_null();
+    conversation_when(&client, &id, over).await;
+    let items = items(&client, &id).await;
+    assert_eq!(notices(&items, "compactFailed").len(), 1, "{items:?}");
+    assert_eq!(given(&chat), Vec::<String>::new());
+    call(&client, "agents.compact", params).await;
+    conversation_when(&client, &id, over).await;
+    assert_eq!(given(&chat), ["compact"]);
+}
+
 #[tokio::test]
 async fn every_stop_point_of_a_setting_ends_well() {
     stops_at_set_stored().await;
+    stops_at_compact_stored().await;
 }

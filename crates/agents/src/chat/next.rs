@@ -9,7 +9,7 @@ pub(crate) struct Snapshot<'a> {
     pub held: bool,
     pub turn: bool,
     pub requests: usize,
-    /// An instruction is being sent, or an accepted one waits for its turn.
+    /// An instruction is being sent, an accepted one waits for its turn, or the tool compacts.
     pub sending: bool,
     pub paused: Option<PauseReason>,
     /// The delivery of an instruction is not confirmed.

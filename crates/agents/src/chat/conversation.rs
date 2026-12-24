@@ -91,7 +91,7 @@ fn view(chat: ChatRow, around: Around) -> ChatConversation {
         sending: around.sending,
         stopping: record.stopping,
         interrupting: record.interrupting,
-        compacting: None,
+        compacting: record.compacting,
         requests: around.requests,
         queue: around.queue,
         settings_version: record.settings_version,

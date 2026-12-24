@@ -91,10 +91,11 @@ pub(crate) enum Sends {
 /// What a write decided besides what it stored.
 #[derive(Default)]
 struct Went {
-    /// An instruction, the answer to a request or a setting is on its way.
+    /// An instruction, the answer to a request, a setting or a compaction is on its way.
     sent: bool,
     answered: bool,
     set: bool,
+    compact: bool,
     /// The tool is off, and an instruction needs it.
     open: bool,
     /// A setting needs the tool opened again.
@@ -366,10 +367,12 @@ impl Actor {
                         return Ok(Vec::new());
                     };
                     if send && link.takes_instructions() {
-                        // An answer or a stop is no instruction: nothing follows its write.
+                        // An answer, a stop or a compaction is no instruction: nothing follows
+                        // its write.
                         let other = command.take_if(|c| !matches!(c, Command::Steer { .. }));
                         if let Some(other) = other {
                             went.answered = matches!(other, Command::Answer { .. });
+                            went.compact = matches!(other, Command::Compact);
                             svc.give(&id, link, other);
                         }
                         let out = Out {
@@ -379,6 +382,7 @@ impl Actor {
                         };
                         went = Went {
                             answered: went.answered,
+                            compact: went.compact,
                             ..svc.send_next(&id, link, tx, chat, task, out)?
                         };
                     }
@@ -458,6 +462,9 @@ impl Actor {
         }
         if went.set {
             self.svc.reached(Fault::SetStored);
+        }
+        if went.compact {
+            self.svc.reached(Fault::CompactStored);
         }
         self.tell_host(send).await;
         Ok(answer)

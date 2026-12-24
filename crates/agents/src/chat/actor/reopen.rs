@@ -258,7 +258,12 @@ impl Actor {
                 .iter()
                 .any(|row| row.state == InstructionState::Unknown),
             stopping: record.stopping,
-            asked_since: record.asked.as_ref().map(|asked| asked.at_ms),
+            // Neither is sent while the other is out.
+            asked_since: record
+                .asked
+                .as_ref()
+                .map(|asked| asked.at_ms)
+                .or(record.compacting),
         })
     }
 

@@ -149,7 +149,7 @@ pub(super) fn decide(
     if record.turn.is_some() || record.awaiting_turn.is_some() || stopped {
         return Ok(Decided::Nothing);
     }
-    let sending = chats::sending(tx, &chat.id)?;
+    let sending = record.compacting.is_some() || chats::sending(tx, &chat.id)?;
     if sending {
         return Ok(Decided::Nothing);
     }

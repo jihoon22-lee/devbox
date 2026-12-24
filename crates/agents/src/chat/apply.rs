@@ -175,6 +175,11 @@ pub fn process_over(
         item::close(tx, chat, row, ItemStatus::Stopped, false)?;
     }
     left.sending |= item::unconfirm_sending(tx, chat, at_ms, true)?;
+    if chat.record.compacting.take().is_some() {
+        let turn = chat.record.turn.as_ref().map(|turn| turn.id.clone());
+        let (level, code) = (NoticeLevel::Error, NoticeCode::CompactFailed);
+        item::notice(tx, chat, at_ms, turn, level, code, "")?;
+    }
     chat.record.turn = None;
     chat.record.awaiting_turn = None;
     chat.record.tool_process = None;

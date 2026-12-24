@@ -327,6 +327,8 @@ pub struct ChatRecord {
     /// `chosen` as the last accepted instruction carried it, or `opening` in a newly opened tool.
     pub carried: Option<ChosenSettings>,
     pub context: Option<ContextUse>,
+    /// When the compaction that is not over was sent. Its turn is quiet and counts as the user's.
+    pub compacting: Option<i64>,
     /// What the tool told in this generation.
     pub features: Option<ChatFeatures>,
     pub models: Option<Vec<ChatModel>>,

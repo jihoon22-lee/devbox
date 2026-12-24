@@ -50,7 +50,7 @@ pub(crate) struct Standing {
     pub unknown: bool,
     /// When the stop of the open turn was sent.
     pub stopping: Option<i64>,
-    /// When the `Set` that is waited for went out.
+    /// When the `Set` or the compaction that is waited for went out.
     pub asked_since: Option<i64>,
 }
 
