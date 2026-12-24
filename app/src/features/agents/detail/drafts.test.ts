@@ -1,4 +1,10 @@
-import { appendLast, composingDrafts, useDrafts } from "./drafts";
+import { act, cleanup, render } from "@testing-library/react";
+import { createElement } from "react";
+import { ChatEditor } from "../chat/ChatEditor";
+import { boxText, typeText } from "../chat/testing";
+import { appendLast, composingDrafts, draftOf, type Mark, useDrafts } from "./drafts";
+
+afterEach(cleanup);
 
 test("a returned text goes after the draft unless the draft already ends with it", () => {
   expect(appendLast("", "계속")).toBe("계속");
@@ -7,16 +13,18 @@ test("a returned text goes after the draft unless the draft already ends with it
   expect(appendLast("먼저\n\n계속", "계속")).toBe("먼저\n\n계속");
 });
 
-const stored = (text: Record<string, string>) => JSON.stringify({ state: { text }, version: 0 });
-const storedText = () => JSON.parse(localStorage.getItem("devbox.agentDrafts")!).state.text;
+const stored = (text: Record<string, string>, marks?: Record<string, Mark>) =>
+  JSON.stringify({ state: { text, marks }, version: 0 });
+const storedState = () => JSON.parse(localStorage.getItem("devbox.agentDrafts")!).state;
+const storedText = () => storedState().text;
 /** Another window wrote the drafts. */
-function written(before: Record<string, string>, after: Record<string, string>) {
-  localStorage.setItem("devbox.agentDrafts", stored(after));
+function written(before: Record<string, string>, after: Record<string, string>, marks?: Record<string, Mark>) {
+  localStorage.setItem("devbox.agentDrafts", stored(after, marks));
   window.dispatchEvent(
     new StorageEvent("storage", {
       key: "devbox.agentDrafts",
       oldValue: stored(before),
-      newValue: stored(after),
+      newValue: stored(after, marks),
       storageArea: localStorage,
     }),
   );
@@ -52,4 +60,130 @@ test("a draft being composed here is not replaced", () => {
   composingDrafts.delete("a");
   written({ a: "지시 ㄱ" }, { a: "" });
   expect(useDrafts.getState().text.a).toBe("");
+});
+
+/** The store of another window on the same storage. */
+async function otherWindow() {
+  vi.resetModules();
+  return (await import("./drafts")).useDrafts;
+}
+const fresh = () => {
+  localStorage.clear();
+  useDrafts.setState({ text: {}, marks: {}, revisions: {} });
+};
+
+test("drafts stored before commands were marked are read", async () => {
+  localStorage.setItem("devbox.agentDrafts", stored({ a: "/usage 12%", b: "글" }));
+  await useDrafts.persist.rehydrate();
+  expect(draftOf("a")).toMatchObject({ text: "/usage 12%", command: undefined, origin: "outside" });
+  expect(draftOf("b")).toMatchObject({ text: "글", command: undefined, origin: "typed" });
+  expect(draftOf("none")).toMatchObject({ text: "", origin: "typed" });
+});
+
+test("a mark that was not stored as one is left out", async () => {
+  const marks = {
+    a: { origin: "typed", name: "review" },
+    b: { origin: "else" },
+    c: null,
+    d: { origin: "typed", name: 5 },
+  };
+  const text = { a: "/review a", b: "/b", c: "/c", d: "/d", e: "/e" };
+  localStorage.setItem("devbox.agentDrafts", JSON.stringify({ state: { text, marks }, version: 0 }));
+  await useDrafts.persist.rehydrate();
+  expect(["a", "b", "c", "d", "e"].map((id) => [draftOf(id).command, draftOf(id).origin])).toEqual([
+    ["review", "typed"],
+    [undefined, "outside"],
+    [undefined, "outside"],
+    [undefined, "typed"],
+    [undefined, "outside"],
+  ]);
+});
+
+test("a mark stays while the first word does", () => {
+  fresh();
+  const { set, append, appendOnce, write } = useDrafts.getState();
+  const now = () => [draftOf("a").command, draftOf("a").origin];
+  write("a", "/review a", { name: "review", origin: "typed" });
+  append("a", "인용");
+  appendOnce("a", "로그");
+  set("a", appendLast(draftOf("a").text, "되돌린 글"));
+  expect(draftOf("a").text).toBe("/review a\n인용\n로그\n\n되돌린 글");
+  expect(now()).toEqual(["review", "typed"]);
+  set("a", "/reviewer a");
+  expect(now()).toEqual([undefined, "outside"]);
+  set("a", "");
+  expect(now()).toEqual([undefined, "typed"]);
+  set("a", appendLast("", "/review a"));
+  expect(now()).toEqual([undefined, "outside"]);
+});
+
+test("each change is another version of its own draft", () => {
+  fresh();
+  const { set, write } = useDrafts.getState();
+  expect(draftOf("a").version).toBe(0);
+  set("a", "글");
+  write("a", "글", { origin: "typed" });
+  expect([draftOf("a").version, draftOf("b").version]).toEqual([2, 0]);
+});
+
+test("a text is read with the line breaks a text box has", () => {
+  fresh();
+  useDrafts.getState().set("a", "로그\r\n50%\r100%");
+  expect(draftOf("a").text).toBe("로그\n50%\n100%");
+});
+
+test("a_popout_keeps_other_drafts", async () => {
+  fresh();
+  useDrafts.getState().set("a", "옛 글");
+  const popout = await otherWindow();
+  expect(popout.getState().text).toEqual({ a: "옛 글" });
+  // The `storage` event is still on its way.
+  useDrafts.getState().write("a", "/review 새 글", { name: "review", origin: "typed" });
+  popout.getState().set("b", "여기서 쓴 지시");
+  expect(storedState()).toEqual({
+    text: { a: "/review 새 글", b: "여기서 쓴 지시" },
+    marks: { a: { name: "review", origin: "typed" } },
+  });
+});
+
+test("a storage that was emptied gets back all that this window holds", () => {
+  fresh();
+  useDrafts.getState().set("a", "첫째");
+  localStorage.clear();
+  useDrafts.getState().set("b", "둘째");
+  expect(storedText()).toEqual({ a: "첫째", b: "둘째" });
+});
+
+const editorOf = (task: string) =>
+  render(createElement(ChatEditor, { task, placeholder: "", commands: [], onSubmit: () => {} }));
+
+test("another_window_keeps_the_mark", () => {
+  fresh();
+  const review: Mark = { name: "review", origin: "typed" };
+  editorOf("a");
+  act(() => typeText("/re"));
+  act(() => written({ a: "/re" }, { a: "/review " }, { a: review }));
+  expect(boxText()).toBe("/review ");
+  expect(draftOf("a")).toMatchObject({ text: "/review ", command: "review" });
+  // The same text with another mark comes too.
+  act(() => written({ a: "/review " }, { a: "/review " }, { a: { origin: "outside" } }));
+  expect(draftOf("a")).toMatchObject({ command: undefined, origin: "outside" });
+  act(() => written({ a: "/review " }, { a: "/review " }, { a: review }));
+  // Nothing of it is written back.
+  expect(storedState().marks).toEqual({ a: review });
+  act(() => typeText("a"));
+  expect(storedState()).toEqual({ text: { a: "/review a" }, marks: { a: review } });
+});
+
+test("a_text_sent_in_another_window_goes_away", () => {
+  fresh();
+  editorOf("a");
+  act(() => typeText("보낼 글"));
+  act(() => written({ a: "보낼 글" }, { a: "" }));
+  expect(boxText()).toBe("");
+  act(() => typeText("보낼 글"));
+  act(() => typeText(" 고침"));
+  act(() => written({ a: "보낼 글" }, { a: "" }));
+  expect(boxText()).toBe("보낼 글 고침");
+  expect(draftOf("a").text).toBe("보낼 글 고침");
 });

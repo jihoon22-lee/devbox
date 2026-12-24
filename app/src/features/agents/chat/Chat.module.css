@@ -281,3 +281,36 @@
   margin: var(--space-1) 0;
   overflow-wrap: anywhere;
 }
+.compose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+.compose p {
+  margin: 0;
+}
+.compose > p {
+  width: 100%;
+}
+.write {
+  flex: 1;
+  min-width: 200px;
+}
+.write p {
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
+}
+/* As `ui/TextArea`. What is inside is dressed in `editor/extensions.ts`. */
+.editor {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  color: var(--fg);
+}
+.editor:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

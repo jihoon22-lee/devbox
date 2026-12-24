@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useMemo, useRef } from "react";
 import type { RpcError } from "../../../rpc/client";
 import type { ChatQueue } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
@@ -6,12 +6,15 @@ import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, Kbd } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
+import { usePane } from "../../../workbench/pane";
 import { usePreferences } from "../../settings/preferences";
-import { ComposeBox } from "../detail/ComposeBox";
 import { keysText } from "../detail/composeKey";
-import { markSending, useDrafts, useSending } from "../detail/drafts";
+import { draftOf, markSending, useDrafts, useSending } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
+import s from "./Chat.module.css";
+import { ChatEditor, type ChatEditorHandle } from "./ChatEditor";
 import { useList } from "./ChatList";
+import { contentKey, contentOf } from "./content";
 import type { Feed } from "./feed";
 import { asRpcError, known, pending, settled, submission, textHash, unanswered } from "./submission";
 import { useAskFirst } from "./useAskFirst";
@@ -30,12 +33,26 @@ function useArrived(
   useEffect(() => {
     const ids = [...(queue?.items.map((item) => item.id) ?? []), ...delivered];
     for (const { requestId, hash } of known(task, ids)) {
-      const drafts = useDrafts.getState();
-      if (textHash((drafts.text[task] ?? "").trim()) === hash) drafts.set(task, "");
+      if (textHash(contentKey(contentOf(draftOf(task)))) === hash) useDrafts.getState().set(task, "");
       // What was said about the lost answer no longer holds.
       setNotice((now) => (now && now !== "withdrawn" && now.requestId === requestId ? undefined : now));
     }
   }, [task, queue, delivered, setNotice]);
+}
+
+const NONE: readonly string[] = [];
+
+/**
+ * The names of the tool's commands. A list that comes while a text is on its way waits: the mark it puts on
+ * that text would make it look edited, and it would stay in the box after it was sent.
+ */
+function useCommands(feed: Feed, sending: boolean): readonly string[] {
+  // As one text, which stays the same while the conversation is read again and again.
+  const told = useConversation(feed, (now) => now.commands?.map((command) => command.name).join("\n"));
+  const names = useMemo(() => (told ? told.split("\n") : NONE), [told]);
+  const shown = useRef<{ feed?: Feed; names: readonly string[] }>({ names: NONE });
+  if (!sending) shown.current = { feed, names };
+  return shown.current.feed === feed ? shown.current.names : NONE;
 }
 
 /**
@@ -64,7 +81,7 @@ export function Composer({
   const queue = useConversation(feed, (now) => now.queue);
   const list = useList();
   const delivered = useDelivered(feed);
-  const text = useDrafts((state) => state.text[id] ?? "");
+  const written = useDrafts((state) => !!state.text[id]?.trim());
   const submit = useRpcMutation("agents.submit");
   const interrupt = useRpcMutation("agents.interrupt");
   const ask = useAskFirst();
@@ -79,6 +96,13 @@ export function Composer({
   // Outside this screen: after a look at another tab the same text is not offered again.
   const sending = useSending((state) => !!state.keys[id]);
   useArrived(id, queue, delivered, setNotice);
+  const commands = useCommands(feed, sending);
+  const editor = useRef<ChatEditorHandle>(null);
+  const { focusRequest: opened, holdsFocus } = usePane();
+  // A conversation that was opened can be written in at once, as a shell can.
+  useEffect(() => {
+    if (opened !== undefined && holdsFocus()) editor.current?.focus();
+  }, [opened, holdsFocus]);
 
   const busy = !!turn || !!held;
   // The process line says why.
@@ -88,14 +112,13 @@ export function Composer({
     process === "unknown" ||
     process === "starting" ||
     state !== "ready";
-  const send = (value: string) => {
-    const content = value.trim();
-    if (generation === undefined || blocked || !content || useSending.getState().keys[id]) return;
-    const drafts = useDrafts.getState();
-    if ((drafts.text[id] ?? "") !== value) drafts.set(id, value);
-    const revision = useDrafts.getState().revisions[id];
-    const { requestId, how } = submission(id, content, busy ? "queue" : "send");
-    markSending(id, true);
+  const send = () => {
+    // What happens after the answer goes by this alone: the screen may show another task by then.
+    const sent = { task: id, ...draftOf(id) };
+    if (generation === undefined || blocked || !sent.text.trim() || useSending.getState().keys[id]) return;
+    const content = contentOf(sent);
+    const { requestId, how } = submission(sent.task, contentKey(content), busy ? "queue" : "send");
+    markSending(sent.task, true);
     setNotice(undefined);
     setUnstopped(undefined);
     // Awaited: callbacks given to `mutate` are not called once the tab is hidden.
@@ -105,10 +128,10 @@ export function Composer({
           "보내기",
           (answers) =>
             submit.mutateAsync({
-              id,
+              id: sent.task,
               requestId,
               generation,
-              content: { type: "text", text: content },
+              content,
               how: { type: how },
               ...answers,
             }),
@@ -118,7 +141,7 @@ export function Composer({
         if (!row) return;
         settled(requestId);
         if (row.state === "withdrawn") return setNotice("withdrawn");
-        if (useDrafts.getState().revisions[id] === revision) useDrafts.getState().set(id, "");
+        if (draftOf(sent.task).version === sent.version) useDrafts.getState().set(sent.task, "");
         // Its row is at the end. One that waits in the queue has none yet.
         if (how === "send") list.toEnd();
       } catch (failed) {
@@ -128,7 +151,7 @@ export function Composer({
         else if (!pending(requestId)) return;
         setNotice({ error, requestId });
       } finally {
-        markSending(id, false);
+        markSending(sent.task, false);
       }
     })();
   };
@@ -146,13 +169,23 @@ export function Composer({
     (interrupt.isPending && asked?.id === id && asked.what.type === "turn" && asked.what.turn === turn?.id);
   return (
     <>
-      <ComposeBox
-        draftId={id}
-        placeholder={`다음 지시를 쓰세요. ${keysText(enterSends, "보내기")}`}
-        focusRequest={focusRequest}
-        onSubmit={send}
+      <form
+        className={s.compose}
+        onSubmit={(event) => {
+          event.preventDefault();
+          editor.current?.submit();
+        }}
       >
-        <Button type="submit" variant="primary" disabled={blocked || !text.trim() || sending}>
+        <ChatEditor
+          key={id}
+          ref={editor}
+          task={id}
+          placeholder={`다음 지시를 쓰세요. ${keysText(enterSends, "보내기")}`}
+          commands={commands}
+          focusRequest={focusRequest}
+          onSubmit={send}
+        />
+        <Button type="submit" variant="primary" disabled={blocked || !written || sending}>
           {busy ? "전송 예약" : "보내기"} <Kbd keys={enterSends ? ["Enter"] : ["Ctrl", "Enter"]} />
         </Button>
         {turn && generation !== undefined && (
@@ -163,7 +196,7 @@ export function Composer({
         {notice && <p role="alert">{noticeLine(notice)}</p>}
         {/* Not said over another answer. */}
         {unstopped && (!turn || turn.id === unstopped.turn) && <p role="alert">{stopLine(unstopped.error)}</p>}
-      </ComposeBox>
+      </form>
       {/* Outside the form: a key pressed in a dialog is not one pressed in the box. */}
       {ask.dialogs}
     </>

@@ -12,84 +12,163 @@ export function appendLast(draft: string, text: string): string {
   return before ? `${before}\n\n${text}` : text;
 }
 
+/** What is known of a draft's first word: the command it is marked as, and where the word came from. */
+export interface Mark {
+  name?: string;
+  origin: "typed" | "outside";
+}
+export interface Draft {
+  text: string;
+  /** The name it is marked with. */
+  command?: string;
+  origin: Mark["origin"];
+  /** Another one after each change, wherever it came from. */
+  version: number;
+}
+
 const NAME = "devbox.agentDrafts";
-/** The drafts this window is composing (Korean input) right now. */
+/** The drafts this window is composing (Korean input) in a text box right now. */
 export const composingDrafts = new Set<string>();
-/** While another window's drafts are taken over: they are stored already. */
-let following = false;
+
+interface Drafts {
+  text: Record<string, string>;
+  marks: Record<string, Mark>;
+}
+const firstWord = (text: string) => /^\S*/.exec(text)?.[0] ?? "";
+export const sameMark = (a?: Mark, b?: Mark) => a?.name === b?.name && a?.origin === b?.origin;
+
+/** The mark that holds for `text`. A first word like a command that nothing is known of was not typed here. */
+function markOf(text: string, stored: Mark | undefined): Mark {
+  if (!text.startsWith("/")) return { origin: "typed" };
+  const { name, origin } = stored ?? { origin: "outside" };
+  return name !== undefined && firstWord(text) === `/${name}` ? { name, origin } : { origin };
+}
+
+function withMark(marks: Record<string, Mark>, id: string, mark: Mark | undefined) {
+  const { [id]: _, ...others } = marks;
+  return mark ? { ...others, [id]: mark } : others;
+}
+
+function markMap(value: unknown): Record<string, Mark> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const marks: Record<string, Mark> = {};
+  for (const [id, mark] of Object.entries(value as Record<string, Partial<Mark> | null>)) {
+    if (mark?.origin !== "typed" && mark?.origin !== "outside") continue;
+    marks[id] = { origin: mark.origin, ...(typeof mark.name === "string" && { name: mark.name }) };
+  }
+  return marks;
+}
+/** Drafts stored before commands were marked have no `marks`. */
+function draftsIn(state: unknown): Drafts {
+  const { text, marks } = (state ?? {}) as { text?: unknown; marks?: unknown };
+  return { text: stringMap(text), marks: markMap(marks) };
+}
+function parsed(raw: string | null): Drafts | undefined {
+  try {
+    return raw === null ? undefined : draftsIn((JSON.parse(raw) as { state?: unknown } | null)?.state);
+  } catch {
+    return undefined;
+  }
+}
+
 // `safeStorage` always exists: its getter does not throw.
 const kept = safeStorage!;
-const storage: typeof kept = {
-  ...kept,
-  setItem: (name, value) => (following ? undefined : kept.setItem(name, value)),
-};
 
-export const useDrafts = create<{
-  text: Record<string, string>;
-  revisions: Record<string, number>;
-  set: (id: string, text: string) => void;
-  append: (id: string, text: string) => void;
-  /** `append`, unless the draft already holds `text`: asking again adds no second copy. */
-  appendOnce: (id: string, text: string) => void;
-}>()(
+export const useDrafts = create<
+  Drafts & {
+    revisions: Record<string, number>;
+    /** The mark stays while the first word does. */
+    set: (id: string, text: string) => void;
+    /** Of an editor, which knows the mark. */
+    write: (id: string, text: string, mark: Mark) => void;
+    append: (id: string, text: string) => void;
+    /** `append`, unless the draft already holds `text`: asking again adds no second copy. */
+    appendOnce: (id: string, text: string) => void;
+  }
+>()(
   persist(
-    (set, get) => ({
-      text: {},
-      revisions: {},
-      set: (id, text) =>
+    (set, get) => {
+      const put = (id: string, text: string, mark: Mark | undefined) => {
         set({
           text: { ...get().text, [id]: text },
+          marks: withMark(get().marks, id, mark),
           revisions: { ...get().revisions, [id]: (get().revisions[id] ?? 0) + 1 },
-        }),
-      append: (id, text) => {
-        const previous = get().text[id] ?? "";
-        get().set(id, `${previous}${previous && !previous.endsWith("\n") ? "\n" : ""}${text}`);
-      },
-      appendOnce: (id, text) => {
-        if (!(get().text[id] ?? "").includes(text)) get().append(id, text);
-      },
-    }),
+        });
+        store(id, get());
+      };
+      return {
+        text: {},
+        marks: {},
+        revisions: {},
+        set: (id, text) => {
+          const same = firstWord(text) === firstWord(get().text[id] ?? "");
+          put(id, text, same ? get().marks[id] : undefined);
+        },
+        write: put,
+        append: (id, text) => {
+          const previous = get().text[id] ?? "";
+          get().set(id, `${previous}${previous && !previous.endsWith("\n") ? "\n" : ""}${text}`);
+        },
+        appendOnce: (id, text) => {
+          if (!(get().text[id] ?? "").includes(text)) get().append(id, text);
+        },
+      };
+    },
     {
       name: NAME,
-      storage,
-      partialize: (state) => ({ text: state.text }),
-      merge: (saved, current) => ({ ...current, text: stringMap((saved as { text?: unknown } | null)?.text) }),
+      // Only `store` writes: all that this window holds would put back old texts of the other tasks.
+      storage: { ...kept, setItem: () => {} },
+      merge: (saved, current) => ({ ...current, ...draftsIn(saved) }),
     },
   ),
 );
 
-function storedDrafts(raw: string | null) {
+/** Changes what is stored of one draft and leaves the others as another window may have written them. */
+function store(id: string, { text, marks }: Drafts) {
+  let raw: string | null = null;
   try {
-    return stringMap((JSON.parse(raw ?? "{}") as { state?: { text?: unknown } } | null)?.state?.text);
+    raw = localStorage.getItem(NAME);
   } catch {
-    return {};
+    /* Storage may be unavailable. */
   }
+  const stored = parsed(raw) ?? { text, marks };
+  const state: Drafts = {
+    text: { ...stored.text, [id]: text[id] ?? "" },
+    marks: withMark(stored.marks, id, marks[id]),
+  };
+  void kept.setItem(NAME, { state, version: 0 });
+}
+
+/** The draft as an editor or a text box holds it. */
+export function draftOf(task: string): Draft {
+  const { text, marks, revisions } = useDrafts.getState();
+  const own = (text[task] ?? "").replace(/\r\n?/g, "\n");
+  const { name, origin } = markOf(own, marks[task]);
+  return { text: own, command: name, origin, version: revisions[task] ?? 0 };
 }
 
 // Every window shows the same drafts, so that a text sent in one is not sent again from another. A box
 // takes over a change only while it holds what was stored before: what was written here wins.
 window.addEventListener("storage", (event) => {
   if (event.key !== NAME) return;
-  const before = storedDrafts(event.oldValue);
-  const after = storedDrafts(event.newValue);
-  const { text, revisions } = useDrafts.getState();
-  const next = { text: { ...text }, revisions: { ...revisions } };
+  const before = parsed(event.oldValue) ?? { text: {}, marks: {} };
+  const after = parsed(event.newValue) ?? { text: {}, marks: {} };
+  const { text, marks, revisions } = useDrafts.getState();
+  const next = { text: { ...text }, marks, revisions: { ...revisions } };
   let changed = false;
-  for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    const value = after[id] ?? "";
+  for (const id of new Set([...Object.keys(before.text), ...Object.keys(after.text)])) {
+    const was = before.text[id] ?? "";
+    const value = after.text[id] ?? "";
+    const mark = after.marks[id];
+    if (was === value && sameMark(before.marks[id], mark)) continue;
     const held = text[id] ?? "";
-    if (held === value || held !== (before[id] ?? "") || composingDrafts.has(id)) continue;
+    if (held !== was || composingDrafts.has(id) || (held === value && sameMark(marks[id], mark))) continue;
     next.text[id] = value;
+    next.marks = withMark(next.marks, id, mark);
     next.revisions[id] = (revisions[id] ?? 0) + 1;
     changed = true;
   }
-  if (!changed) return;
-  following = true;
-  try {
-    useDrafts.setState(next);
-  } finally {
-    following = false;
-  }
+  if (changed) useDrafts.setState(next);
 });
 
 /**

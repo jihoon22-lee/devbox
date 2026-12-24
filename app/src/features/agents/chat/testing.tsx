@@ -1,8 +1,10 @@
+import { EditorView } from "@codemirror/view";
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import type { ChatConversation, ChatItemBody, ChatTimeline, RequestState, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
+import type { PressedKey } from "../detail/composeKey";
 import { chatTask, conversation as resting } from "../test-fixtures";
 import { ChatList, type ListHandle, useList } from "./ChatList";
 import type { Feed } from "./feed";
@@ -272,3 +274,42 @@ export const frames = (count: number) =>
   act(async () => {
     for (let i = 0; i < count; i++) await new Promise<void>((done) => requestAnimationFrame(() => done()));
   });
+
+/** The conversation's editor that has the focus, or the only one on screen. */
+export function chatEditor(): EditorView {
+  const focused = document.activeElement?.closest<HTMLElement>(".cm-editor");
+  return EditorView.findFromDOM(focused ?? screen.getByRole("textbox", { name: "에이전트에게 보낼 지시" }))!;
+}
+/** The text in it. Its DOM also holds what is written in an empty one. */
+export const boxText = () => chatEditor().state.doc.toString();
+
+const putIn = (text: string, userEvent: string) =>
+  act(() => {
+    const view = chatEditor();
+    view.dispatch(view.state.replaceSelection(text), { userEvent });
+  });
+/** Writes `text` at the cursor as if typed. */
+export function typeText(text: string): void {
+  putIn(text, "input.type");
+}
+export function pasteText(text: string): void {
+  putIn(text, "input.paste");
+}
+/** A step of a composition: `text` in place of the `over` letters before the cursor. */
+export function composeText(text: string, over = 0): void {
+  act(() => {
+    const view = chatEditor();
+    const { head } = view.state.selection.main;
+    const spec = {
+      changes: { from: head - over, to: head, insert: text },
+      selection: { anchor: head - over + text.length },
+    };
+    view.dispatch(spec, { userEvent: "input.type.compose" });
+  });
+}
+/** Presses and releases a key in the editor. */
+export function pressKey(init: PressedKey): void {
+  const { contentDOM } = chatEditor();
+  fireEvent.keyDown(contentDOM, init);
+  fireEvent.keyUp(contentDOM, init);
+}

@@ -2,17 +2,21 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ChatConversation, ChatFailure, ChatTimeline } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { TooltipProvider } from "../../../ui";
+import { openTarget } from "../../../workbench/open";
+import { resetWorkbench } from "../../../workbench/store";
 import { ProjectDataProvider } from "../../projects/ProjectData";
 import { ProjectWire } from "../../projects/test-wire";
 import { AgentDataProvider } from "../AgentData";
 import { AgentDetail } from "../detail/AgentDetail";
+import { useDrafts } from "../detail/drafts";
 import { useAgentsData } from "../hooks";
 import type { AgentTask } from "../model";
 import { chatTask, conversation, profiles } from "../test-fixtures";
+import { renderAgents, settle } from "../test-panes";
 import { useAgentsUi } from "../ui";
 import { ChatTab } from "./ChatTab";
 import { openedOf } from "./opened";
-import { sizedList } from "./testing";
+import { boxText, sizedList, typeText } from "./testing";
 
 // A conversation shows no terminal; xterm would only complain about jsdom.
 vi.mock("../../terminal/TerminalView", () => ({ TerminalView: () => null }));
@@ -270,6 +274,57 @@ test("a_request_for_the_focus_is_used_once", async () => {
   fireEvent.click(tab);
   expect(box()).not.toHaveFocus();
   expect(tab).toHaveFocus();
+});
+
+describe("an_opened_conversation_can_be_written_in_at_once", () => {
+  const box = () => screen.findByRole("textbox", { name: "에이전트에게 보낼 지시" });
+  const pane = () => document.querySelector("[data-pane-target='agent:c']");
+  async function open(task: AgentTask) {
+    resetWorkbench();
+    localStorage.clear();
+    useDrafts.setState({ text: {}, marks: {}, revisions: {} });
+    const { wire } = await renderAgents([task]);
+    wire.handlers["agents.timeline"] = () => history;
+    wire.handlers["agents.conversation"] = () => conversation("c");
+    const opens = () => act(async () => void openTarget({ kind: "agent", id: "c" }));
+    await opens();
+    await screen.findByRole("tab", { name: "대화" });
+    await settle();
+    return { wire, opens };
+  }
+
+  test("the pane's request goes to the box, where a held Enter does nothing", async () => {
+    const { wire, opens } = await open(chatTask("c"));
+    expect(await box()).toHaveFocus();
+    fireEvent.keyDown(await box(), { key: "Enter", repeat: true });
+    fireEvent.keyDown(await box(), { key: "Enter", repeat: true });
+    fireEvent.keyUp(await box(), { key: "Enter" });
+    expect(boxText()).toBe("");
+    act(() => typeText("글"));
+    expect(boxText()).toBe("글");
+    // Opened again from the list, or gone to with F6.
+    screen.getByRole("tab", { name: "대화" }).focus();
+    await opens();
+    expect(await box()).toHaveFocus();
+    expect(wire.requests("agents.submit")).toHaveLength(0);
+  });
+
+  test("on another tab the pane itself keeps it", async () => {
+    useAgentsUi.setState({ detailTabs: { c: "files" } });
+    await open(chatTask("c"));
+    expect(pane()).toHaveFocus();
+    // Going to the conversation by hand asks for nothing.
+    const tab = screen.getByRole("tab", { name: "대화" });
+    tab.focus();
+    fireEvent.click(tab);
+    expect(await box()).toBeInTheDocument();
+    expect(tab).toHaveFocus();
+  });
+
+  test("in a closed task there is no box to go to", async () => {
+    await open(chatTask("c", "closed"));
+    expect(pane()).toHaveFocus();
+  });
 });
 
 test("a_closed_conversation_only_reads", async () => {

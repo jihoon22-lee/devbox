@@ -1,0 +1,301 @@
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createRef } from "react";
+import { RpcProvider } from "../../../rpc/RpcProvider";
+import { ProjectWire } from "../../projects/test-wire";
+import { setEnterSends } from "../../settings/preferences";
+import { appendLast, draftOf, useDrafts } from "../detail/drafts";
+import { chatTask } from "../test-fixtures";
+import { ChatEditor, type ChatEditorHandle } from "./ChatEditor";
+import { ChatTab } from "./ChatTab";
+import { boxText, chatEditor, composeText, openFeed, pasteText, pressKey, sizedList, typeText } from "./testing";
+
+const drawn = vi.hoisted(() => ({ list: 0 }));
+vi.mock("./ChatList", async (original) => {
+  const actual = await original<typeof import("./ChatList")>();
+  return {
+    ...actual,
+    ChatList(props: Parameters<typeof actual.ChatList>[0]) {
+      drawn.list += 1;
+      return actual.ChatList(props);
+    },
+  };
+});
+
+beforeEach(() => {
+  localStorage.clear();
+  useDrafts.setState({ text: {}, marks: {}, revisions: {} });
+});
+afterEach(() => {
+  cleanup();
+  setEnterSends(false);
+});
+
+function mount(commands: string[] = [], focusRequest?: number) {
+  const onSubmit = vi.fn();
+  const handle = createRef<ChatEditorHandle>();
+  const node = (commands: string[], focusRequest?: number) => (
+    <ChatEditor
+      ref={handle}
+      key="a"
+      task="a"
+      placeholder="다음 지시를 쓰세요."
+      commands={commands}
+      focusRequest={focusRequest}
+      onSubmit={onSubmit}
+    />
+  );
+  const view = render(node(commands, focusRequest));
+  return {
+    onSubmit,
+    view,
+    handle,
+    box: () => chatEditor().contentDOM,
+    show: (commands: string[], focusRequest?: number) => view.rerender(node(commands, focusRequest)),
+  };
+}
+/** As a returned instruction, a quote or a failure log comes in. */
+const append = (text: string) =>
+  act(() => useDrafts.getState().set("a", appendLast(useDrafts.getState().text.a ?? "", text)));
+const settled = () => act(() => new Promise<void>((done) => setTimeout(done, 20)));
+const cursor = () => chatEditor().state.selection.main.head;
+const count = (text: string, part: string) => text.split(part).length - 1;
+
+test("it is a text box with a name", () => {
+  const { box } = mount();
+  expect(screen.getByRole("textbox", { name: "에이전트에게 보낼 지시" })).toBe(box());
+  expect(box()).toHaveAttribute("aria-multiline", "true");
+  expect(box()).toHaveAttribute("aria-placeholder", "다음 지시를 쓰세요.");
+  // The app's keys are heard as in a text box.
+  expect(box().closest("[data-keyscope]")).toBeNull();
+});
+
+test("Enter breaks the line and Ctrl+Enter sends once", () => {
+  const { onSubmit, handle } = mount();
+  typeText("하나");
+  pressKey({ key: "Enter" });
+  typeText("  둘");
+  pressKey({ key: "Enter", shiftKey: true });
+  expect(boxText()).toBe("하나\n  둘\n");
+  expect(onSubmit).not.toHaveBeenCalled();
+  pressKey({ key: "Enter", ctrlKey: true });
+  expect(onSubmit).toHaveBeenCalledTimes(1);
+  expect(boxText()).toBe("하나\n  둘\n");
+  act(() => handle.current!.submit());
+  expect(onSubmit).toHaveBeenCalledTimes(2);
+});
+
+test("with the setting on Enter sends, and one that was held before does nothing", () => {
+  setEnterSends(true);
+  const { onSubmit, box } = mount();
+  typeText("하나");
+  fireEvent.keyDown(box(), { key: "Enter", repeat: true });
+  expect(onSubmit).not.toHaveBeenCalled();
+  fireEvent.keyUp(box(), { key: "Enter" });
+  pressKey({ key: "Enter" });
+  expect(onSubmit).toHaveBeenCalledTimes(1);
+  expect(boxText()).toBe("하나");
+});
+
+test("every change is in the draft at once, with its version", () => {
+  mount(["review"]);
+  typeText("/review a");
+  expect(draftOf("a")).toEqual({ text: "/review a", command: "review", origin: "typed", version: 1 });
+  pressKey({ key: "z", ctrlKey: true });
+  expect(draftOf("a")).toEqual({ text: "", command: undefined, origin: "typed", version: 2 });
+  pressKey({ key: "y", ctrlKey: true });
+  expect(draftOf("a")).toEqual({ text: "/review a", command: "review", origin: "typed", version: 3 });
+});
+
+test("an_outside_text_comes_in", () => {
+  mount();
+  typeText("먼저 쓴 글");
+  act(() => chatEditor().dispatch({ selection: { anchor: 0 } }));
+  append("되돌린 글");
+  expect(boxText()).toBe("먼저 쓴 글\n\n되돌린 글");
+  expect(cursor()).toBe(boxText().length);
+  // The editor writes back nothing of it.
+  expect(draftOf("a").version).toBe(2);
+  pressKey({ key: "z", ctrlKey: true });
+  expect(boxText()).toBe("먼저 쓴 글");
+  expect(draftOf("a").text).toBe("먼저 쓴 글");
+});
+
+test("a text from outside with line breaks of Windows comes in as well", () => {
+  mount();
+  append("로그\r\n50%\r100%");
+  expect(boxText()).toBe("로그\n50%\n100%");
+  expect(cursor()).toBe(boxText().length);
+});
+
+test("an editor opens with the draft and its mark, the cursor at the end", () => {
+  act(() => useDrafts.getState().write("a", "/review a", { name: "review", origin: "typed" }));
+  mount();
+  expect(boxText()).toBe("/review a");
+  expect(cursor()).toBe(9);
+  // Also before the tool has told of its commands.
+  expect(screen.getByRole("status")).toHaveTextContent("명령으로 보냅니다: /review");
+  expect(screen.getByText("/review", { selector: ".cm-command" })).toBeInTheDocument();
+  expect(draftOf("a").version).toBe(1);
+});
+
+test("a list that comes late marks the name that was typed before", () => {
+  const { show } = mount();
+  typeText("/review ");
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  show(["review"]);
+  expect(screen.getByRole("status")).toHaveTextContent("명령으로 보냅니다: /review");
+  expect(draftOf("a").command).toBe("review");
+});
+
+test("paths are marked wherever they are, addresses are not", () => {
+  mount();
+  pasteText('@src/main.rs a@b.com\n읽어 줘 (@docs/a.md @"내 메모.md" 뒤');
+  const marked = [...document.querySelectorAll(".cm-path")].map((path) => path.textContent);
+  expect(marked).toEqual(["@src/main.rs", "@docs/a.md", '@"내 메모.md"']);
+});
+
+describe("a_text_that_comes_in_during_a_composition_is_kept", () => {
+  test.each<[string, string, () => void]>([
+    ["behind the text", "먼저 ", () => composeText("하")],
+    ["with nothing composed yet in an empty draft", "", () => {}],
+    ["in an empty draft", "", () => composeText("하")],
+    ["behind line breaks", "먼저\n\n\n", () => {}],
+    ["with only line breaks written", "\n\n", () => {}],
+  ])("%s", async (_name, before, compose) => {
+    const { onSubmit, box } = mount();
+    if (before) typeText(before);
+    fireEvent.compositionStart(box());
+    compose();
+    const over = boxText().length - before.length;
+    append("되돌린 글");
+    append("또 하나");
+    // Not into the composition.
+    expect(boxText()).not.toContain("되돌린 글");
+    composeText("한", over);
+    fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true, isComposing: true });
+    const kept = draftOf("a").text;
+    fireEvent.compositionEnd(box());
+    await settled();
+    expect(boxText()).toBe(draftOf("a").text);
+    for (const text of [kept, boxText()])
+      expect([text.startsWith(`${before}한\n`), count(text, "되돌린 글"), count(text, "또 하나")]).toEqual([
+        true,
+        1,
+        1,
+      ]);
+    // The user has not seen those texts when the key was pressed.
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyUp(box(), { key: "Enter", ctrlKey: true });
+    pressKey({ key: "Enter", ctrlKey: true });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  test("also when the editor goes away in between", async () => {
+    const { box, view } = mount();
+    fireEvent.compositionStart(box());
+    composeText("하");
+    append("되돌린 글");
+    composeText("한", 1);
+    view.unmount();
+    await settled();
+    expect(draftOf("a").text).toBe("한\n\n되돌린 글");
+  });
+
+  test("the next syllable waits for it no more than the first", async () => {
+    const { box } = mount();
+    fireEvent.compositionStart(box());
+    composeText("하");
+    append("되돌린 글");
+    fireEvent.compositionEnd(box());
+    fireEvent.compositionStart(box());
+    composeText("ㄴ");
+    await settled();
+    expect(boxText()).toBe("하ㄴ");
+    expect(draftOf("a").text).toBe("하ㄴ\n\n되돌린 글");
+    composeText("나", 1);
+    fireEvent.compositionEnd(box());
+    await settled();
+    expect(boxText()).toBe("하나\n\n되돌린 글");
+    // The user writes on where they were.
+    expect(cursor()).toBe(2);
+  });
+
+  test("a command that comes behind a cancelled composition is no command of the user's", async () => {
+    const { box } = mount(["usage"]);
+    fireEvent.compositionStart(box());
+    composeText("ㅎ");
+    append("/usage 12%");
+    composeText("", 1);
+    fireEvent.compositionEnd(box());
+    await settled();
+    expect(boxText().trim()).toBe("/usage 12%");
+    expect(draftOf("a").command).toBeUndefined();
+  });
+});
+
+test("a draft that became another text during a composition gives way to what is written", async () => {
+  const { box } = mount();
+  typeText("지시 ");
+  fireEvent.compositionStart(box());
+  composeText("하");
+  act(() => useDrafts.getState().set("a", ""));
+  expect(draftOf("a").text).toBe("지시 하");
+  fireEvent.compositionEnd(box());
+  await settled();
+  expect([boxText(), draftOf("a").text]).toEqual(["지시 하", "지시 하"]);
+});
+
+test("an answer that is there at once empties the box of a send that waited", async () => {
+  const { box, onSubmit } = mount();
+  onSubmit.mockImplementation(() => useDrafts.getState().set("a", ""));
+  fireEvent.compositionStart(box());
+  composeText("한");
+  fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true, isComposing: true });
+  fireEvent.compositionEnd(box());
+  await settled();
+  expect(onSubmit).toHaveBeenCalledTimes(1);
+  expect([boxText(), draftOf("a").text]).toEqual(["", ""]);
+});
+
+test("a_dropped_file_is_not_typed_in", async () => {
+  const { box } = mount();
+  const read = vi.spyOn(FileReader.prototype, "readAsText");
+  const files = [new File(["파일의 내용"], "a.txt", { type: "text/plain" })];
+  const drop = createEvent.drop(box(), { dataTransfer: { files, types: ["Files"], getData: () => "" } });
+  fireEvent(box(), drop);
+  expect(drop.defaultPrevented).toBe(true);
+  expect(read).not.toHaveBeenCalled();
+  await settled();
+  expect(boxText()).toBe("");
+});
+
+test("a request for the focus is taken each time it rises", () => {
+  const { show, box } = mount();
+  expect(box()).not.toHaveFocus();
+  show([], 1);
+  expect(box()).toHaveFocus();
+  act(() => box().blur());
+  show([], 1);
+  expect(box()).not.toHaveFocus();
+  show([], 2);
+  expect(box()).toHaveFocus();
+});
+
+test("writing_draws_only_the_buttons", async () => {
+  sizedList({ width: 800, height: 600, row: 100 });
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <ChatTab task={chatTask("a")} />
+    </RpcProvider>,
+  );
+  await openFeed(wire, "a", []);
+  const send = screen.getByRole("button", { name: /^보내기/ });
+  expect(send).toBeDisabled();
+  await settled();
+  drawn.list = 0;
+  for (const letter of "글자를 열 번 쓴다") typeText(letter);
+  expect(boxText()).toBe("글자를 열 번 쓴다");
+  await waitFor(() => expect(send).toBeEnabled());
+  expect(drawn.list).toBe(0);
+});

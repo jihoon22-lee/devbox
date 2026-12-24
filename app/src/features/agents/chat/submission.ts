@@ -67,10 +67,13 @@ export function textHash(text: string): string {
   return `${text.length}.${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
 }
 
-/** The number and way to send `text` with: those of the unanswered request for it, if there is one. */
-export function submission(task: string, text: string, how: Submission["how"]): Submission {
+/**
+ * The number and way to send a content with: those of the unanswered request for it, if there is one.
+ * `key` is its `contentKey`: a text and a command that read the same are two requests.
+ */
+export function submission(task: string, key: string, how: Submission["how"]): Submission {
   const book = read();
-  const hash = textHash(text);
+  const hash = textHash(key);
   const same = (sent: Sent) => sent.task === task && sent.hash === hash;
   const held = book.sent.find(same) ?? [...mine.values()].find(same);
   const next: Sent = held ?? { task, hash, how, requestId: crypto.randomUUID() };
