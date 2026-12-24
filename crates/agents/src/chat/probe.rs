@@ -51,8 +51,15 @@ pub(super) async fn run_until(
     limit: Duration,
     stop: impl Future<Output = ()>,
 ) -> Probed {
+    let mut stop = std::pin::pin!(stop);
     let deadline = Instant::now() + limit;
     let shell = Shell { line, folder };
+    // A stop that came already starts nothing.
+    tokio::select! {
+        biased;
+        () = &mut stop => return failed(String::new()),
+        () = std::future::ready(()) => {}
+    }
     let tool = prepare(folder)
         .ok()
         .and_then(|()| Running::start(shell.command(arguments)));
@@ -61,7 +68,7 @@ pub(super) async fn run_until(
     };
     let probed = tokio::select! {
         probed = tool.converse(&shell, probe.as_mut(), deadline) => probed,
-        () = stop => failed(String::new()),
+        () = &mut stop => failed(String::new()),
     };
     tool.end().await;
     probed

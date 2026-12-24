@@ -48,6 +48,8 @@ pub(super) struct Link {
     pub(super) host: Option<(i32, u64)>,
     pub(super) generation: u32,
     pub(super) tool: &'static dyn Tool,
+    /// The tool's name in the record.
+    pub(super) named: String,
     pub(super) open: Open,
     pub(super) adapter: Option<Box<dyn Adapter>>,
     pub(super) reached: Reached,
@@ -112,6 +114,7 @@ impl Link {
             host,
             generation,
             tool,
+            named: chat.record.tool.clone(),
             open,
             adapter: None,
             reached: Reached::of(chat),
@@ -194,7 +197,7 @@ impl AgentsService {
                         why,
                         OpenFailure::SignIn | OpenFailure::TooOld { .. } | OpenFailure::Tool { .. }
                     ) {
-                        self.forget_tool(id);
+                        self.forget_tool(&link.named);
                     }
                     link.open_failed = true;
                     link.open_until = None;

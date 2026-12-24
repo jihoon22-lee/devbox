@@ -499,6 +499,7 @@ impl Actor {
         }
         if link.open_until.is_some_and(|at| now >= at) {
             link.open_until = None;
+            self.svc.forget_tool(&link.named);
             link.changes.push(Change::Failed {
                 at_ms: now_ms(),
                 failure: ChatFailure::Open {

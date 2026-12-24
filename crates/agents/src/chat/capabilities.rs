@@ -1,7 +1,7 @@
 //! `agents.capabilities`, and what the daemon remembers of the tools it asked. A tool is asked
 //! without a conversation; one question runs at a time for one command and program file.
 
-use super::{probe, store as chats, wire::*};
+use super::{launch::tool_line, probe, store as chats, wire::*};
 use crate::{
     command_path::{ResolvedCommand, plain_words, program_of, version},
     model::AgentsError,
@@ -16,7 +16,7 @@ use devbox_protocol::{Fail, Internal};
 use std::{
     collections::HashMap,
     os::unix::fs::MetadataExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -110,8 +110,19 @@ fn features_with(tool: &dyn Tool, support: &[(SupportItem, Support)]) -> ChatFea
     }
 }
 
+/// Whether the word that starts the command is the tool itself. What runs behind a wrapper such
+/// as `env` or `npx` can change without the wrapper's file doing so.
+fn starts_the_tool(family: Family, command: &str) -> bool {
+    let name = program_of(command).and_then(|word| Path::new(word).file_name());
+    match family {
+        Family::Codex => name.is_some_and(|name| name == "codex"),
+        // The scripted tool is run by an interpreter.
+        Family::Synthetic => name.is_some_and(|name| name != "env"),
+    }
+}
+
 async fn key_of(profile: &ToolProfile, family: Family, found: Option<ResolvedCommand>) -> Key {
-    let program = match found {
+    let program = match found.filter(|_| starts_the_tool(family, &profile.command)) {
         Some(found) => {
             let real = tokio::fs::canonicalize(&found.program).await.ok();
             let meta = tokio::fs::metadata(&found.program).await.ok();
@@ -154,12 +165,13 @@ impl AgentsService {
             }
             Err(error) => return Err(error),
         };
-        let key = key_of(&profile, family, found).await;
+        let key = key_of(&profile, family, found.clone()).await;
         let (service, asked_of, fresh) = (self.clone(), profile.clone(), p.fresh);
         // A window that closes does not end a question another one may wait for.
-        let asked = self
-            .background
-            .spawn(async move { service.ask_tool(&asked_of, family, key, fresh).await });
+        let asked = self.background.spawn(async move {
+            let asked = service.ask_tool(&asked_of, found, family, key, fresh);
+            asked.await
+        });
         // What a panic said could quote the tool, so it is not logged.
         let gone = |_| Fail::Internal("ask a tool: the question was not answered".into());
         let probed = asked.await.map_err(gone)??;
@@ -191,6 +203,7 @@ impl AgentsService {
     async fn ask_tool(
         &self,
         profile: &ToolProfile,
+        found: Option<ResolvedCommand>,
         family: Family,
         key: Key,
         fresh: bool,
@@ -198,12 +211,16 @@ impl AgentsService {
         let slot = self.chats.probes.slot(&key);
         let since = super::locked(&slot.told).count;
         let _asking = slot.asking.lock().await;
+        // Those who waited do not each start it while the daemon stops.
+        if self.stop.is_cancelled() {
+            return Err(stopping());
+        }
         if let Some(probed) = slot.answer(&key, since, fresh) {
             return Ok(probed);
         }
         super::locked(&slot.told).answer = None;
         let started = Instant::now();
-        let line = self.tool_line(profile, &[]).await?;
+        let line = tool_line(profile, found, &[]);
         let tool = adapter::tool(family);
         let (arguments, asking) = tool.probe(env!("CARGO_PKG_VERSION"));
         let folder = self.paths.data_dir.join("agent-probe");
@@ -222,7 +239,7 @@ impl AgentsService {
         }
         // What a stopping daemon gave up is not an answer of the tool.
         if self.stop.is_cancelled() {
-            return Err(Fail::Internal("ask a tool: the daemon is stopping".into()));
+            return Err(stopping());
         }
         let state = match &probed {
             Probed::Ready { .. } => "ready",
@@ -240,14 +257,14 @@ impl AgentsService {
     }
 
     /// What is remembered of the tool that is about to start a conversation: its features, and
-    /// the version of one that does not say it. Nothing is asked and nothing waited for.
+    /// the version of one that does not say it. The tool is not asked.
     pub(super) async fn starting_tool(
         &self,
         task: &str,
         profile: &ToolProfile,
+        found: Option<ResolvedCommand>,
         family: Family,
     ) -> (Option<ChatFeatures>, Option<String>) {
-        let found = self.resolve_tool(profile).await.ok().flatten();
         let key = key_of(profile, family, found).await;
         let (features, version) = {
             let slot = super::locked(&self.chats.probes.slots).get(&key).cloned();
@@ -320,16 +337,47 @@ impl AgentsService {
     }
 
     /// After a tool could not open for a reason its remembered answer may not show.
-    pub(super) fn forget_tool(&self, task: &str) {
-        let launched = super::locked(&self.chats.probes.launched)
-            .get(task)
-            .cloned();
-        if let Some(launched) = launched {
-            self.chats.probes.forget(&launched.key.family);
-        }
+    pub(super) fn forget_tool(&self, name: &str) {
+        self.chats.probes.forget(name);
     }
 }
 
-async fn read_version(program: &std::path::Path) -> Option<String> {
+fn stopping() -> Fail<AgentsError> {
+    Fail::Internal("ask a tool: the daemon is stopping".into())
+}
+
+async fn read_version(program: &Path) -> Option<String> {
     version(program, &std::env::var_os("PATH").unwrap_or_default()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_the_tools_own_program_is_told() {
+        let cases = [
+            (Family::Codex, "codex --enable x", true),
+            (Family::Codex, "/usr/bin/codex", true),
+            (Family::Codex, "env codex", false),
+            (Family::Codex, "env FOO=1 codex", false),
+            (Family::Codex, "/usr/bin/env codex", false),
+            (Family::Codex, "npx codex", false),
+            (Family::Synthetic, "python3 tool.py", true),
+            (Family::Synthetic, "env python3 tool.py", false),
+        ];
+        for (family, command, told) in cases {
+            let profile: ToolProfile = serde_json::from_value(serde_json::json!({
+                "id":"p","label":"p","command":command,"hooks":"codex"
+            }))
+            .expect("profile");
+            let found = ResolvedCommand {
+                program: "/bin/sh".into(),
+                source: crate::command_path::CommandSource::ServicePath,
+                version: None,
+            };
+            let key = key_of(&profile, family, Some(found)).await;
+            assert_eq!(key.program.is_some(), told, "{command}");
+        }
+    }
 }

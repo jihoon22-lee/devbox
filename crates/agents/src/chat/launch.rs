@@ -9,7 +9,7 @@ use super::{
     write::ChatWrite,
 };
 use crate::{
-    command_path::{program_of, tool_path},
+    command_path::{ResolvedCommand, program_of, tool_path},
     model::{AgentTask, AgentsError},
     profile::ToolProfile,
     service::{AgentsService, Result, now_ms},
@@ -85,6 +85,27 @@ pub(super) fn place<'a>(folder: &'a Path, home: &'a Path, command: &'a str) -> P
 pub(super) struct ToolLine {
     pub tool: String,
     pub path: Option<String>,
+}
+
+/// `found` is the program the lookup gave for the profile's command.
+pub(super) fn tool_line(
+    profile: &ToolProfile,
+    found: Option<ResolvedCommand>,
+    arguments: &[String],
+) -> ToolLine {
+    let mut tool = profile.command.clone();
+    for argument in arguments {
+        tool.push(' ');
+        tool.push_str(&crate::plan::sh_quote(argument));
+    }
+    // A command whose program cannot be told keeps the inherited `PATH`.
+    let path = found
+        .filter(|_| program_of(&profile.command).is_some())
+        .and_then(|found| {
+            let service = std::env::var_os("PATH").unwrap_or_default();
+            tool_path(&found.program, &service).into_string().ok()
+        });
+    ToolLine { tool, path }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,27 +275,6 @@ impl AgentsService {
         Ok((profile, family))
     }
 
-    pub(super) async fn tool_line(
-        &self,
-        profile: &ToolProfile,
-        arguments: &[String],
-    ) -> Result<ToolLine> {
-        let found = self.resolve_tool(profile).await?;
-        let mut tool = profile.command.clone();
-        for argument in arguments {
-            tool.push(' ');
-            tool.push_str(&crate::plan::sh_quote(argument));
-        }
-        // A command whose program cannot be told keeps the inherited `PATH`.
-        let path = found
-            .filter(|_| program_of(&profile.command).is_some())
-            .and_then(|found| {
-                let service = std::env::var_os("PATH").unwrap_or_default();
-                tool_path(&found.program, &service).into_string().ok()
-            });
-        Ok(ToolLine { tool, path })
-    }
-
     /// Works out the values of the opening, writes the start file and starts the host.
     pub(super) async fn launch(
         &self,
@@ -365,7 +365,10 @@ impl AgentsService {
             tracing::warn!(agent = %id, generation, kind, "the tool's record was not read");
         }
         let kept = open.clone();
-        let (features, version) = self.starting_tool(id, &profile, family).await;
+        // Looked up once: a login shell that gives no answer is not asked twice.
+        let found = self.resolve_tool(&profile).await;
+        let seen = found.as_ref().ok().cloned().flatten();
+        let (features, version) = self.starting_tool(id, &profile, seen, family).await;
         let stored = self
             .chat_write(id, generation, move |_, chat, _| {
                 chat.record.open = Some(kept);
@@ -398,10 +401,8 @@ impl AgentsService {
                 text: "도구에 줄 환경 변수를 만들지 못했습니다.".to_owned(),
             }
         })?;
-        let mut line = self
-            .tool_line(&profile, &arguments)
-            .await
-            .map_err(|_| LaunchError::refused())?;
+        let found = found.map_err(|_| LaunchError::refused())?;
+        let mut line = tool_line(&profile, found, &arguments);
         // Right before the start file is written.
         if apart {
             let empty =

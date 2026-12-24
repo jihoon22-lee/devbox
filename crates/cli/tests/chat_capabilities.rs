@@ -311,3 +311,133 @@ async fn a_tool_that_hides_its_version_is_asked_with_an_option() {
     let second = chat.opened(&client).await;
     assert_eq!(version_of(&chat, &second).await, expected);
 }
+
+fn times_opened(codex: &Codex) -> usize {
+    codex.sent("initialize").len()
+}
+
+#[tokio::test]
+async fn an_opening_that_takes_too_long_is_forgotten() {
+    let mut codex = Codex::new();
+    let limit = ("DEVBOX_TEST_OPEN_MS".into(), "1000".into());
+    codex.chat.daemon.extra_env.push(limit);
+    codex.chat.daemon.launch();
+    let client = codex.chat.daemon.client().await;
+    assert_eq!(ask(&client, "codex").await["state"], "ready");
+    ask(&client, "codex").await;
+    assert_eq!(times_opened(&codex), 1);
+    codex.set_up(json!({"delay":{"initialize":30}}));
+    let id = start(&client, codex.request("hi")).await;
+    state(&client, &id, "failed").await;
+    codex.set_up(json!({}));
+    let before = times_opened(&codex);
+    ask(&client, "codex").await;
+    assert_eq!(times_opened(&codex), before + 1);
+}
+
+#[tokio::test]
+async fn an_opening_of_an_earlier_daemon_is_forgotten_too() {
+    let mut codex = Codex::launched(json!({
+        "delay":{"thread/start":12}, "error":{"thread/start":"cannot open this"}
+    }));
+    let client = codex.chat.daemon.client().await;
+    let id = start(&client, codex.request("hi")).await;
+    until("the opening waits", || {
+        !codex.sent("thread/start").is_empty()
+    })
+    .await;
+    drop(client);
+    codex.chat.terminate(PATIENCE).await;
+    codex.set_up(json!({}));
+    codex.chat.relaunch();
+    let client = codex.chat.daemon.client().await;
+    assert_eq!(ask(&client, "codex").await["state"], "ready");
+    let asked = times_opened(&codex);
+    let task = get(&client, &id).await;
+    assert_ne!(task["state"], "failed", "it failed before the question");
+    state(&client, &id, "failed").await;
+    ask(&client, "codex").await;
+    assert_eq!(times_opened(&codex), asked + 1);
+}
+
+/// How often the synthetic tool of `synth` was started.
+fn runs(chat: &Chat) -> usize {
+    let received = chat.received();
+    received
+        .iter()
+        .filter(|line| line.get("argv").is_some())
+        .count()
+}
+
+#[tokio::test]
+async fn a_stopping_daemon_starts_no_further_check() {
+    let mut chat = Chat::launched();
+    // It never answers and does not end with its input.
+    chat.write_script(on("probe", vec![json!({"hang":true})]));
+    let mut windows = tokio::task::JoinSet::new();
+    for _ in 0..3 {
+        let client = chat.daemon.client().await;
+        windows.spawn(async move {
+            let params = json!({"profile":"synth"});
+            let _ = client.raw_call("agents.capabilities", params, None).await;
+        });
+    }
+    until("the tool is asked", || {
+        chat.received()
+            .iter()
+            .any(|line| line.get("probe").is_some())
+    })
+    .await;
+    // For the two other questions to be waiting.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let stopped = std::time::Instant::now();
+    chat.terminate(PATIENCE).await;
+    let took = stopped.elapsed();
+    assert_eq!(runs(&chat), 1, "after {took:?}");
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}
+
+#[tokio::test]
+async fn a_closed_window_leaves_the_question_to_the_others() {
+    let codex = Codex::launched(json!({"delay":{"initialize":1}}));
+    let one = codex.chat.daemon.client().await;
+    let two = codex.chat.daemon.client().await;
+    let first = tokio::spawn(async move { ask(&one, "codex").await });
+    until("the tool is asked", || times_opened(&codex) == 1).await;
+    let second = tokio::spawn(async move { ask(&two, "codex").await });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    first.abort();
+    assert_eq!(second.await.expect("second window")["state"], "ready");
+    assert_eq!(times_opened(&codex), 1);
+}
+
+#[tokio::test]
+async fn a_version_of_a_wrapper_is_not_the_tools() {
+    let mut chat = Chat::new();
+    let script = chat.daemon.home.path().join("synth.json");
+    let line = profile("synth", &script).replace("command=\"", "command=\"env A=1 ");
+    chat.daemon.write_config(&line);
+    chat.daemon.launch();
+    let probed = json!({"probed":{"type":"ready","support":[]}});
+    chat.write_script(json!([{"on":"probe","do":[{"raw":probed.to_string()}]}]));
+    let client = chat.daemon.client().await;
+    let ready = ask(&client, "synth").await;
+    assert_eq!(ready["state"], "ready", "{ready}");
+    assert_eq!(ready["version"], Value::Null, "{ready}");
+}
+
+#[tokio::test]
+async fn a_start_asks_a_silent_login_shell_once_for_its_opening() {
+    let codex = Codex::launched(json!({}));
+    let user = codex.chat.daemon.home.path();
+    let profile = user.join(".profile");
+    let body = std::fs::read_to_string(&profile).expect("profile");
+    let silent = "if [ \"$0\" = devbox-probe ]; then echo \"$1\" >> \"$HOME/asked\"; exit 0; fi\n";
+    std::fs::write(&profile, format!("{silent}{body}")).expect("profile");
+    let asked = || std::fs::read_to_string(user.join("asked")).unwrap_or_default();
+    let client = codex.chat.daemon.client().await;
+    let id = start(&client, codex.request("hi")).await;
+    state(&client, &id, "idle").await;
+    // Once before anything is created, and once for the opening.
+    assert_eq!(asked(), "codex\ncodex\n");
+}

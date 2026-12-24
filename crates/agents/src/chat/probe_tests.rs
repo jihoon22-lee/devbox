@@ -1,7 +1,7 @@
 //! The runner against owned scripts and the two scripted tools.
 
 use super::launch::ToolLine;
-use super::probe::{Shell, run};
+use super::probe::{Shell, run, run_until};
 use crate::plan::sh_quote;
 use devbox_harness::adapter::{self, *};
 use std::{
@@ -509,4 +509,14 @@ async fn the_synthetic_tool_answers_as_its_script_says() {
 
     let script = r#"[{"on":"probe","do":[{"raw":"{\"probed\":{\"type\":\"signIn\"}}"}]}]"#;
     assert_eq!(synthetic(script).await, Probed::SignIn);
+}
+
+#[tokio::test]
+async fn a_probe_that_is_given_up_before_it_starts_starts_nothing() {
+    let owned = Owned::script("touch \"$here/started\"\ncat");
+    let folder = owned.folder();
+    let probe = Box::new(Scripted(|_: ProbeInput<'_>| wait()));
+    let given_up = std::future::ready(());
+    run_until(&owned.line, &[], &folder, probe, PLENTY, given_up).await;
+    assert!(!owned.dir.path().join("started").exists());
 }
