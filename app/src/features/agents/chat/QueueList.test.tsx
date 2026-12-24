@@ -6,6 +6,7 @@ import { useDrafts, useSending } from "../detail/drafts";
 import type { AgentTask } from "../model";
 import { chatTask, conversation, profiles } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
+import { feedOf } from "./feed";
 import { QueueList } from "./QueueList";
 import { forgetWindow } from "./submission";
 
@@ -34,18 +35,20 @@ const queue = (items: QueuedInstruction[], paused: PauseReason | null = null): C
 
 async function list(state: ChatQueue, task: AgentTask = chatTask("c")) {
   const wire = new ProjectWire();
-  const node = (next: ChatQueue) => (
+  const feed = feedOf(wire.client, "c");
+  const put = (next: ChatQueue) => act(() => feed.accept(conversation("c", { queue: next })));
+  put(state);
+  const view = render(
     <RpcProvider client={wire.client}>
-      <QueueList task={task} conversation={conversation("c", { queue: next })} gone={() => "unsure"} />
-    </RpcProvider>
+      <QueueList task={task} feed={feed} />
+    </RpcProvider>,
   );
-  const view = render(node(state));
   await waitFor(() => expect(wire.client.state).toBe("ready"));
   const asked = async (change: unknown, count = 1) => {
     await waitFor(() => expect(wire.requests("agents.queue")).toHaveLength(count));
     expect(wire.request("agents.queue", -1).params).toEqual({ id: "c", generation: 1, change });
   };
-  return { wire, view, asked, show: (next: ChatQueue) => view.rerender(node(next)) };
+  return { wire, view, asked, show: put };
 }
 const item = (text: string) => within(screen.getByText(text).closest("li")!);
 const names = (text: string) =>
@@ -152,7 +155,7 @@ const LOST = "이 지시가 목록에 없습니다. 이미 보냈을 수 있으�
 
 /** The tab, with an instruction that waits to be delivered or not, taken back with the answer lost. */
 async function lost() {
-  const wire = new ProjectWire();
+  let wire = new ProjectWire();
   const tab = () => (
     <RpcProvider client={wire.client}>
       <ChatTab task={chatTask("c")} />
@@ -182,6 +185,10 @@ async function lost() {
     wire,
     view,
     open,
+    /** Another window: it shares the storage and holds nothing of the conversation. */
+    anew() {
+      wire = new ProjectWire();
+    },
     /** The list read again, without the row, then the read of changes that was started for it. */
     async dropped() {
       await waitFor(() => expect(reads()).toHaveLength(2));
@@ -216,6 +223,7 @@ test("a returned text that turns out to have been delivered stays out of the dra
 test.each(["초안으로 옮기기", "닫기"])("a window drawn anew only offers the returned text: %s", async (name) => {
   const chat = await lost();
   chat.view.unmount();
+  chat.anew();
   await chat.open([]);
   await screen.findByText(LOST);
   expect(screen.getByText("u의 글")).toBeInTheDocument();
@@ -251,10 +259,11 @@ test("a second press that is too late does not lose the text of the first", asyn
       error: { code: "agents.instruction_changed" },
     }),
   );
-  const sub = chat.wire.sent.filter((m) => m.topic === "agents.changed").at(-1)!;
+  const sub = chat.wire.sent.filter((m) => m.topic === "agents.timeline_changed").at(-1)!;
   const states = chat.wire.requests("agents.conversation").length;
   const pages = chat.wire.requests("agents.timeline").length;
-  await act(async () => chat.wire.deliver({ type: "event", subId: sub.id, rev: "20", payload: { id: "c" } }));
+  const payload = { id: "c", change: 1, head: 2, live: [] };
+  await act(async () => chat.wire.deliver({ type: "event", subId: sub.id, rev: "20", payload }));
   await waitFor(() => expect(chat.wire.requests("agents.conversation").length).toBeGreaterThan(states));
   await act(async () => chat.wire.reply("agents.conversation", conversation("c", { queue: queue([]) })));
   await waitFor(() => expect(chat.wire.requests("agents.timeline").length).toBeGreaterThan(pages));

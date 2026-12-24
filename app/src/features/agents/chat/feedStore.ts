@@ -5,8 +5,8 @@ import { empty, type Timeline } from "./timeline";
 
 /** A row that is to be read again, and what waits for its answer. */
 export interface Waiting {
-  done: Promise<void>;
-  resolve(): void;
+  done: Promise<boolean>;
+  resolve(read: boolean): void;
   /** A read for it was sent. */
   out: boolean;
 }
@@ -20,6 +20,8 @@ export interface Store {
   at: number | "end";
   /** Why the rows, and the state around them, could not be read. */
   readError: RpcError | null;
+  /** The error of the last read of one row for a card: its next good read takes it back. */
+  unread?: RpcError;
   stateError: RpcError | null;
   conversation?: ChatConversation;
   /** Instructions seen as a row, also rows let go since. Replaced, never changed. */

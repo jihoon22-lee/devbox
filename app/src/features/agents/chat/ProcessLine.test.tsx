@@ -6,6 +6,7 @@ import { ProjectWire } from "../../projects/test-wire";
 import type { AgentTask } from "../model";
 import { chatTask, conversation } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
+import { feedOf } from "./feed";
 import { ProcessLine } from "./ProcessLine";
 
 vi.mock("../../../shell/openMain", () => ({ openMain: vi.fn() }));
@@ -19,15 +20,17 @@ afterEach(() => {
 
 async function mount(state: Partial<ChatConversation>, task: AgentTask = chatTask("c"), popout = false) {
   const wire = new ProjectWire();
-  const node = (next: Partial<ChatConversation>) => (
+  const feed = feedOf(wire.client, task.id);
+  const put = (next: Partial<ChatConversation>) => act(() => feed.accept(conversation(task.id, next)));
+  put(state);
+  render(
     <RpcProvider client={wire.client}>
-      <ProcessLine task={task} conversation={conversation(task.id, next)} preparing={false} popout={popout} />
-    </RpcProvider>
+      <ProcessLine task={task} feed={feed} popout={popout} />
+    </RpcProvider>,
   );
-  const view = render(node(state));
   await act(async () => {});
   expect(wire.client.state).toBe("ready");
-  return Object.assign(wire, { show: (next: Partial<ChatConversation>) => view.rerender(node(next)) });
+  return Object.assign(wire, { show: put });
 }
 const button = (name: string) => screen.queryByRole("button", { name });
 const turn = { id: "t", by: "user" as const, startedMs: 0 };

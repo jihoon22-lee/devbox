@@ -36,3 +36,22 @@ export function useConversation<T>(feed: Feed, pick?: (now: ChatConversation) =>
 export const useEdges = (feed: Feed) => usePart(feed, "rows", () => feed.edges());
 
 export const useFeedStatus = (feed: Feed) => usePart(feed, "status", () => feed.status());
+
+export const useLastAnswer = (feed: Feed) => usePart(feed, "rows", () => feed.lastAnswer());
+
+export const useDelivered = (feed: Feed) => usePart(feed, "delivered", () => feed.delivered());
+
+/** What `gone` says of each of `instructions`. */
+export function useFates(feed: Feed, instructions: string[]) {
+  const fates = usePart(feed, "delivered", () => instructions.map(feed.gone).join());
+  return fates.split(",") as ReturnType<Feed["gone"]>[];
+}
+
+/** A preparation command is running. */
+export function usePreparing(feed: Feed): boolean {
+  const at = usePart(feed, "rows", () =>
+    feed.positions().findLast((position) => feed.row(position)?.body.kind === "preparation"),
+  );
+  // Positions start at 1.
+  return useRow(feed, at ?? 0)?.open ?? false;
+}

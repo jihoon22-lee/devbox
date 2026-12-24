@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect } from "react";
 import type { RpcError } from "../../../rpc/client";
-import type { ChatConversation, TimelineItem } from "../../../rpc/gen/rpc";
+import type { ChatConversation } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
 import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
@@ -9,8 +9,10 @@ import { useKept } from "../../../workbench/kept";
 import { ComposeBox } from "../detail/ComposeBox";
 import { markSending, useDrafts, useSending } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
+import type { Feed } from "./feed";
 import { asRpcError, known, pending, settled, submission, textHash, unanswered } from "./submission";
 import { useAskFirst } from "./useAskFirst";
+import { useConversation, useDelivered } from "./useFeed";
 
 /** Why the last press did not send. `requestId`: of a request that may still have arrived. */
 type Notice = { error: RpcError; requestId: string } | "withdrawn";
@@ -19,19 +21,18 @@ type Notice = { error: RpcError; requestId: string } | "withdrawn";
 function useArrived(
   task: string,
   conversation: ChatConversation | undefined,
-  items: TimelineItem[],
+  delivered: ReadonlySet<string>,
   setNotice: (next: (now: Notice | undefined) => Notice | undefined) => void,
 ) {
   useEffect(() => {
-    const ids = conversation?.queue.items.map((item) => item.id) ?? [];
-    for (const { body } of items) if (body.kind === "user" && body.instruction) ids.push(body.instruction);
+    const ids = [...(conversation?.queue.items.map((item) => item.id) ?? []), ...delivered];
     for (const { requestId, hash } of known(task, ids)) {
       const drafts = useDrafts.getState();
       if (textHash((drafts.text[task] ?? "").trim()) === hash) drafts.set(task, "");
       // What was said about the lost answer no longer holds.
       setNotice((now) => (now && now !== "withdrawn" && now.requestId === requestId ? undefined : now));
     }
-  }, [task, conversation, items, setNotice]);
+  }, [task, conversation, delivered, setNotice]);
 }
 
 /**
@@ -40,16 +41,16 @@ function useArrived(
  */
 export function Composer({
   task,
-  conversation,
-  items,
+  feed,
   focusRequest,
 }: {
   task: AgentTask;
-  conversation?: ChatConversation;
-  items: TimelineItem[];
+  feed: Feed;
   focusRequest?: number;
 }): ReactNode {
   const { id } = task;
+  const conversation = useConversation(feed);
+  const delivered = useDelivered(feed);
   const text = useDrafts((state) => state.text[id] ?? "");
   const submit = useRpcMutation("agents.submit");
   const interrupt = useRpcMutation("agents.interrupt");
@@ -63,7 +64,7 @@ export function Composer({
   );
   // Outside this screen: after a look at another tab the same text is not offered again.
   const sending = useSending((state) => !!state.keys[id]);
-  useArrived(id, conversation, items, setNotice);
+  useArrived(id, conversation, delivered, setNotice);
 
   const turn = conversation?.turn;
   const busy =

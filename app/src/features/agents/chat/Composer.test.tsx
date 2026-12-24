@@ -6,6 +6,7 @@ import { ProjectWire } from "../../projects/test-wire";
 import { useDrafts, useSending } from "../detail/drafts";
 import { chatTask, conversation } from "../test-fixtures";
 import { Composer } from "./Composer";
+import { feedOf } from "./feed";
 import { forgetWindow } from "./submission";
 
 beforeEach(() => {
@@ -16,7 +17,10 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-type Props = Partial<ComponentProps<typeof Composer>> & { state?: Partial<ChatConversation> };
+type Props = Partial<ComponentProps<typeof Composer>> & {
+  state?: Partial<ChatConversation>;
+  items?: TimelineItem[];
+};
 const turn = { id: "t1", by: "user" as const, startedMs: 1 };
 const row = (id: string, over: Partial<QueuedInstruction> = {}): QueuedInstruction => ({
   id,
@@ -29,16 +33,14 @@ const row = (id: string, over: Partial<QueuedInstruction> = {}): QueuedInstructi
 });
 
 async function mount(first: Props = {}, wire = new ProjectWire()) {
-  const node = ({ state, ...props }: Props) => (
+  const feed = (props: Props) => feedOf(wire.client, props.task?.id ?? "c");
+  const put = (props: Props) => act(() => feed(props).accept(conversation(props.task?.id ?? "c", props.state)));
+  const node = ({ state, items, ...props }: Props) => (
     <RpcProvider client={wire.client}>
-      <Composer
-        task={chatTask(props.task?.id ?? "c")}
-        conversation={conversation(props.task?.id ?? "c", state)}
-        items={[]}
-        {...props}
-      />
+      <Composer task={chatTask(props.task?.id ?? "c")} feed={feed(props)} {...props} />
     </RpcProvider>
   );
+  put(first);
   const view = render(node(first));
   await waitFor(() => expect(wire.client.state).toBe("ready"));
   const box = () => screen.getByLabelText("에이전트에게 보낼 지시");
@@ -70,7 +72,16 @@ async function mount(first: Props = {}, wire = new ProjectWire()) {
     answer,
     refuse,
     lose,
-    show: (props: Props) => view.rerender(node(props)),
+    show: (props: Props) => {
+      put(props);
+      view.rerender(node(props));
+    },
+    /** The rows of the conversation are read. */
+    async read(items: TimelineItem[]) {
+      act(() => void feed({}).retain());
+      await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(1));
+      await act(async () => wire.reply("agents.timeline", { items, change: 1, more: false }));
+    },
   };
 }
 const button = (name: RegExp) => screen.getByRole("button", { name });
@@ -298,11 +309,8 @@ test("a_number_the_daemon_knows_is_not_used_again", async () => {
     await chat.sent(1);
     const first = chat.params().requestId;
     await chat.lose();
-    chat.show(
-      told === "queue"
-        ? { state: { queue: { paused: null, direct: null, items: [row(first)] } } }
-        : { items: [sentRow(first)] },
-    );
+    if (told === "queue") chat.show({ state: { queue: { paused: null, direct: null, items: [row(first)] } } });
+    else await chat.read([sentRow(first)]);
     await waitFor(() => expect(chat.box()).toHaveValue(""));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     chat.show({});

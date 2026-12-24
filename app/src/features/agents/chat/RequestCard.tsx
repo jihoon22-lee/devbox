@@ -4,7 +4,6 @@ import type {
   ChatAnswer,
   ChatAsk,
   ChatChoice,
-  ChatConversation,
   ChatItemBody,
   PermissionAction,
   RequestState,
@@ -18,16 +17,16 @@ import { toAnswer } from "./answer";
 import { CardButton } from "./CardButton";
 import s from "./Chat.module.css";
 import { changeText, choiceLabel } from "./chatText";
+import type { Feed } from "./feed";
 import { QuestionForm } from "./QuestionForm";
 import { asRpcError } from "./submission";
+import { useConversation } from "./useFeed";
 import { useStillness } from "./useStillness";
 
 /** What the cards of an open task answer with. Without it a conversation is only read. */
 export interface Answering {
   task: string;
-  conversation?: ChatConversation;
-  /** False: the row was not read. */
-  reread(position: number): Promise<boolean>;
+  feed: Feed;
   /** Puts a text at the end of the draft and goes to the composer. */
   compose(text: string): void;
 }
@@ -132,7 +131,8 @@ function Answers({
   const wake = useRef<() => void>(undefined);
   const still = useStillness(box);
   const { shown } = item;
-  const { conversation, reread } = chat;
+  const conversation = useConversation(chat.feed);
+  const { reread } = chat.feed;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Counted again when what is shown changes.
   useLayoutEffect(() => still.again(), [still, shown]);

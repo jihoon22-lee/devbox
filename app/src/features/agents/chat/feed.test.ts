@@ -455,3 +455,43 @@ test("the hooks give what is held and follow it", async () => {
     status: { loading: false, error: null },
   });
 });
+
+test("a read of one row says whether it was read, and takes back its own error", async () => {
+  const chat = await mountFeed();
+  await chat.reply(timelinePage(answerRows(1, 3), 7));
+  const reread = async (answer: () => Promise<unknown>) => {
+    const count = chat.reads().length;
+    let read: Promise<boolean> | undefined;
+    await act(async () => {
+      read = chat.feed().reread(2);
+    });
+    await chat.asked(count + 1);
+    await answer();
+    return read;
+  };
+  expect(await reread(() => act(async () => chat.wire.fail("agents.timeline")))).toBe(false);
+  expect(chat.feed().status().error?.code).toBe("internal");
+  expect(await reread(() => chat.reply(timelinePage([answerRow(2)], 7, true)))).toBe(true);
+  expect(chat.feed().status().error).toBeNull();
+  // The error of another read stays.
+  await act(async () => chat.notice(8));
+  await chat.asked(4);
+  await act(async () => chat.wire.fail("agents.timeline"));
+  await reread(() => chat.reply(timelinePage([answerRow(2)], 7, true)));
+  expect(chat.feed().status().error?.code).toBe("internal");
+});
+
+test("a row that did not change keeps its body object", async () => {
+  const chat = await mountFeed();
+  await chat.reply(timelinePage([answerRow(1), openRow(2, "a", 1)], 7));
+  const { body } = chat.feed().row(1)!;
+  await act(async () => chat.notice(8, [{ position: 2, part: 2, text: "b" }]));
+  await chat.asked(2);
+  await chat.reply(timelinePage([answerRow(1), openRow(2, "ab", 2)], 8));
+  await chat.reconnect();
+  await chat.asked(3);
+  await chat.reply(timelinePage([], 3));
+  await chat.asked(4);
+  await chat.reply(timelinePage([answerRow(1), answerRow(2)], 3));
+  expect(chat.feed().row(1)?.body).toBe(body);
+});

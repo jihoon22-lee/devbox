@@ -10,9 +10,10 @@ import { appendLast, useDrafts } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
 import s from "./Chat.module.css";
 import { pausedText } from "./chatText";
+import type { Feed } from "./feed";
 import { askedHere, asRpcError, returned, returning, returns, unanswered } from "./submission";
 import { useAskFirst } from "./useAskFirst";
-import type { ChatView } from "./useChat";
+import { useConversation, useFates } from "./useFeed";
 
 /** Instructions whose taking back this window still waits for: their answer settles them. */
 const waiting = new Set<string>();
@@ -29,15 +30,12 @@ function restore(task: string, instruction: string) {
 }
 
 /** The instructions that are not finished, in their order, and why they do not go on. */
-export function QueueList({
-  task,
-  conversation,
-  gone,
-}: {
-  task: AgentTask;
-  conversation: ChatConversation;
-  gone: ChatView["gone"];
-}): ReactNode {
+export function QueueList({ task, feed }: { task: AgentTask; feed: Feed }): ReactNode {
+  const conversation = useConversation(feed);
+  return conversation ? <Queue task={task} feed={feed} conversation={conversation} /> : null;
+}
+
+function Queue({ task, feed, conversation }: { task: AgentTask; feed: Feed; conversation: ChatConversation }) {
   const { id } = task;
   const { paused, items } = conversation.queue;
   const change = useRpcMutation("agents.queue");
@@ -49,9 +47,12 @@ export function QueueList({
   const redraw = () => setDrawn((drawn) => drawn + 1);
 
   const listed = new Set(items.map((item) => item.id));
-  const away = returns(id)
-    .filter(({ instruction }) => !listed.has(instruction) && !waiting.has(instruction))
-    .map((entry) => ({ ...entry, fate: gone(entry.instruction) }));
+  const left = returns(id).filter(({ instruction }) => !listed.has(instruction) && !waiting.has(instruction));
+  const fates = useFates(
+    feed,
+    left.map(({ instruction }) => instruction),
+  );
+  const away = left.map((entry, index) => ({ ...entry, fate: fates[index]! }));
   // A row that left the list after a lost answer: what became of it decides where its text goes.
   useEffect(() => {
     for (const { instruction, fate } of away) {

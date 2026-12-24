@@ -1,10 +1,12 @@
-import { memo, type ReactNode, useContext } from "react";
+import { memo, type ReactNode, useContext, useLayoutEffect } from "react";
 import type { ChatField, ChatFile, ChatOutput, ItemStatus, TimelineItem } from "../../../rpc/gen/rpc";
 import { toDraft } from "./answer";
 import s from "./Chat.module.css";
 import { changeText, noticeText, openTail } from "./chatText";
+import type { Feed } from "./feed";
 import { QuestionForm } from "./QuestionForm";
 import { AnsweringContext, RequestCard } from "./RequestCard";
+import { useRow } from "./useFeed";
 
 const STATUS: Record<ItemStatus, string> = {
   running: "실행 중",
@@ -182,16 +184,40 @@ function body(item: TimelineItem, workdir: string, asks: boolean): ReactNode {
   }
 }
 
-/** One row. Drawn again only when its row changes: a row that did not is the same object. */
+/** A request that wants an answer, or whose answer is on its way. */
+function waits({ body }: TimelineItem) {
+  return body.kind === "request" && (body.state.type === "open" || body.state.type === "answering");
+}
+
+/** One row of the list. Drawn again only when its own row changes. */
 export const ItemView = memo(function ItemView({
-  item,
+  feed,
+  position,
   workdir,
   asks,
+  drawn,
 }: {
-  item: TimelineItem;
+  feed: Feed;
+  position: number;
   workdir: string;
   /** This is the last answer: its questions can be answered. */
   asks: boolean;
+  /** Tells the list that the row may have another height now. */
+  drawn: () => void;
 }) {
-  return <>{body(item, workdir, asks)}</>;
+  const item = useRow(feed, position);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Told again when what is drawn changes.
+  useLayoutEffect(() => drawn(), [item, asks, drawn]);
+  if (!item) return null;
+  return (
+    <div
+      className={s.row}
+      data-position={item.position}
+      data-card={waits(item) || undefined}
+      // Takes the focus of a button that goes away.
+      tabIndex={item.body.kind === "request" ? -1 : undefined}
+    >
+      {body(item, workdir, asks)}
+    </div>
+  );
 });

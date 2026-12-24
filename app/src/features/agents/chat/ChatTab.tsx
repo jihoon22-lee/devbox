@@ -1,20 +1,43 @@
 import { type ReactNode, useCallback, useMemo, useState } from "react";
-import type { ChatConversation } from "../../../rpc/gen/rpc";
 import { Button } from "../../../ui";
 import { appendLast, useDrafts } from "../detail/drafts";
 import type { AgentTask } from "../model";
 import s from "./Chat.module.css";
 import { ChatItems, useListedChat } from "./ChatItems";
 import { Composer } from "./Composer";
+import type { Feed } from "./feed";
 import { ProcessLine } from "./ProcessLine";
 import { QueueList } from "./QueueList";
+import { useConversation, useFeed } from "./useFeed";
 
 /** The permission the tool says it works with. */
-function permissionLine(conversation: ChatConversation | undefined) {
-  const reported = conversation?.reported.permission;
-  if (!reported) return undefined;
-  const name = conversation.permissions.find((choice) => choice.value === reported.value)?.label;
-  return name ? `권한: ${name} · ${reported.detail}` : `권한: ${reported.detail}`;
+function PermissionLine({ feed }: { feed: Feed }) {
+  const reported = useConversation(feed, (now) => now.reported);
+  const choices = useConversation(feed, (now) => now.permissions);
+  const permission = reported?.permission;
+  if (!permission) return null;
+  const name = choices?.find((choice) => choice.value === permission.value)?.label;
+  return <p className={s.permission}>{name ? `권한: ${name} · ${permission.detail}` : `권한: ${permission.detail}`}</p>;
+}
+
+/** How many requests wait, with the way to the oldest one. */
+/**
+ * Announced apart from what the tool is doing. The region is there before the first request, or its coming
+ * would not be read out.
+ */
+function RequestLine({ feed, onShow }: { feed: Feed; onShow: (position: number) => Promise<void> }) {
+  const waiting = useConversation(feed, (now) => now.requests) ?? [];
+  const [first] = waiting;
+  return (
+    <div className={first !== undefined ? s.waiting : undefined}>
+      <span role="status">{first !== undefined && `답을 기다리는 요청 ${waiting.length}개`}</span>
+      {first !== undefined && (
+        <Button size="sm" onClick={() => void onShow(first)}>
+          요청 보기
+        </Button>
+      )}
+    </div>
+  );
 }
 
 export function ChatTab({
@@ -26,11 +49,10 @@ export function ChatTab({
   focusRequest?: number;
   popout?: boolean;
 }): ReactNode {
-  const chat = useListedChat(task.id);
-  const { view } = chat;
-  const permission = permissionLine(view.conversation);
+  // Read by the parts themselves: nothing of the conversation draws this whole tab again.
+  const feed = useFeed(task.id);
+  const chat = useListedChat(feed);
   const closed = task.state === "closed";
-  const waiting = view.conversation?.requests ?? [];
   /** Texts put into the draft: each one takes the reader to the composer. */
   const [composed, setComposed] = useState(0);
   const compose = useCallback(
@@ -41,39 +63,23 @@ export function ChatTab({
     },
     [task.id],
   );
-  const { conversation, reread } = view;
   const answering = useMemo(
-    () => (closed ? undefined : { task: task.id, conversation, reread, compose }),
-    [closed, task.id, conversation, reread, compose],
+    () => (closed ? undefined : { task: task.id, feed, compose }),
+    [closed, task.id, feed, compose],
   );
   return (
     <div className={s.chat}>
-      {permission && <p className={s.permission}>{permission}</p>}
+      <PermissionLine feed={feed} />
       <ChatItems chat={chat} workdir={task.workdir} answering={answering} />
-      <ProcessLine
-        task={task}
-        conversation={view.conversation}
-        preparing={view.items.some((item) => item.open && item.body.kind === "preparation")}
-        popout={popout}
-      />
+      <ProcessLine task={task} feed={feed} popout={popout} />
       {/* A closed task answers anything with `bad_state`. */}
       {!closed && (
         <>
-          {view.conversation && <QueueList task={task} conversation={view.conversation} gone={view.gone} />}
-          {/* Announced apart from what the tool is doing. The region is there before the first request, or
-              its coming would not be read out. */}
-          <div className={waiting.length > 0 ? s.waiting : undefined}>
-            <span role="status">{waiting.length > 0 && `답을 기다리는 요청 ${waiting.length}개`}</span>
-            {waiting.length > 0 && (
-              <Button size="sm" onClick={() => void chat.show(waiting[0]!)}>
-                요청 보기
-              </Button>
-            )}
-          </div>
+          <QueueList task={task} feed={feed} />
+          <RequestLine feed={feed} onShow={chat.show} />
           <Composer
             task={task}
-            conversation={view.conversation}
-            items={view.items}
+            feed={feed}
             focusRequest={focusRequest === undefined && !composed ? undefined : (focusRequest ?? 0) + composed}
           />
         </>

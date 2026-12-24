@@ -202,20 +202,25 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
       };
       try {
         if (holds(position)) await again(position);
-        settle();
       } catch (error) {
-        if (!lost(asError(error))) settle();
-        throw error;
+        const failed = asError(error);
+        if (!lost(failed)) {
+          settle();
+          store.unread = failed;
+        }
+        throw failed;
       }
+      settle();
+      if (store.unread && store.readError === store.unread) store.readError = null;
       // Resolved after the job has published what it read.
-    }).then(() => answered?.resolve());
+    }).then((read) => answered?.resolve(read));
   };
-  const reread = (position: number): Promise<void> => {
+  const reread = (position: number): Promise<boolean> => {
     let wait = store.rereads.get(position);
     // A read that is out may answer with what was there before this was asked.
     if (!wait || wait.out) {
-      let resolve = () => {};
-      const done = new Promise<void>((settle) => {
+      let resolve: Waiting["resolve"] = () => {};
+      const done = new Promise<boolean>((settle) => {
         resolve = settle;
       });
       if (wait) void done.then(wait.resolve);

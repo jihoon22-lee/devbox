@@ -38,8 +38,11 @@ export interface Feed {
   toEnd(): Promise<void>;
   /** Reads until the row at `position` is held. False: there is no such row, or the task changed. */
   show(position: number): Promise<boolean>;
-  /** Reads that one row again, if it is held. Ends once the answer is taken. */
-  reread(position: number): Promise<void>;
+  /**
+   * Reads that one row again, if it is held. True once the answer is taken, false: not read. Without
+   * a connection it waits for the next one.
+   */
+  reread(position: number): Promise<boolean>;
   /** The answer of `agents.configure`. */
   accept(next: ChatConversation): void;
   /** Where the reader is: it decides which rows are let go, and where to start again. */
@@ -139,7 +142,7 @@ class Held implements Feed {
     }
     return this.reader?.show(position) ?? Promise.resolve(false);
   };
-  reread = (position: number) => this.reader?.reread(position) ?? Promise.resolve();
+  reread = (position: number) => this.reader?.reread(position) ?? Promise.resolve(false);
   accept = (next: ChatConversation) => {
     if (this.reader) return this.reader.accept(next);
     takeState(this.store, next, ++this.store.asks);

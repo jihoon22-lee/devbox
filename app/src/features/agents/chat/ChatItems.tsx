@@ -1,31 +1,28 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import type { TimelineItem } from "../../../rpc/gen/rpc";
+import { useCallback, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { Button } from "../../../ui";
 import { QueryError } from "../detail/QueryError";
 import s from "./Chat.module.css";
+import type { Feed } from "./feed";
 import { ItemView } from "./ItemView";
 import { type Answering, AnsweringContext } from "./RequestCard";
-import { type ChatView, useChat } from "./useChat";
+import { useConversation, useEdges, useFeedStatus, useLastAnswer, usePositions } from "./useFeed";
 
 /** The reader is at the end within this. */
 const END = 24;
 
 /**
- * A conversation with what its list keeps. `load` takes the reader to an older row, so it lets go
- * of the end: the rows it reads are not trimmed away again.
+ * A conversation with what its list keeps. `load` takes the reader to a row that may be far, so it
+ * lets go of the end: the rows it reads are not trimmed away again.
  */
-export function useListedChat(id: string) {
-  const atEnd = useRef(true);
+export function useListedChat(feed: Feed) {
   const following = useRef(true);
-  const view = useChat(id, atEnd);
-  const read = view.load;
   const load = useCallback(
     (position: number) => {
       following.current = false;
-      atEnd.current = false;
-      return read(position);
+      feed.place(position);
+      return feed.show(position);
     },
-    [read],
+    [feed],
   );
   /** The row the list is to go to. A new object for each press. */
   const [wanted, setWanted] = useState<{ position: number }>();
@@ -35,12 +32,7 @@ export function useListedChat(id: string) {
     },
     [load],
   );
-  return { view: { ...view, load } satisfies ChatView, atEnd, following, wanted, show };
-}
-
-/** A request that wants an answer, or whose answer is on its way. */
-function waits({ body }: TimelineItem) {
-  return body.kind === "request" && (body.state.type === "open" || body.state.type === "answering");
+  return { feed, following, wanted, load, show };
 }
 
 /**
@@ -48,7 +40,7 @@ function waits({ body }: TimelineItem) {
  * line being read where it is, and waits at a request that wants an answer.
  */
 export function ChatItems({
-  chat: { view, atEnd, following, wanted },
+  chat: { feed, following, wanted },
   workdir,
   answering,
 }: {
@@ -67,12 +59,22 @@ export function ChatItems({
   /** The last `wanted` the list went to. */
   const went = useRef<object>(undefined);
 
+  const positions = usePositions(feed);
+  const { older, newer } = useEdges(feed);
+  const { loading, error } = useFeedStatus(feed);
+  const lastAnswer = useLastAnswer(feed);
+  // What stands around the list changes with the conversation and takes of its height.
+  useConversation(feed);
+  /** A row that was drawn again by itself: the list keeps its place then as well. */
+  const [, drawn] = useReducer((count: number) => count + 1, 0);
+
   const rows = () => [...(box.current?.querySelectorAll<HTMLElement>("[data-position]") ?? [])];
   const below = (el: HTMLElement) => el.scrollHeight - el.clientHeight - el.scrollTop;
   const remember = (el: HTMLElement) => {
     const first = rows().find((row) => row.offsetTop + row.offsetHeight > el.scrollTop);
     anchor.current = first && { position: first.dataset.position!, offset: first.offsetTop - el.scrollTop };
-    atEnd.current = following.current && below(el) <= END;
+    if (following.current && below(el) <= END) feed.place("end");
+    else if (anchor.current) feed.place(Number(anchor.current.position));
   };
   const move = (el: HTMLElement, top: number) => {
     if (Math.abs(el.scrollTop - top) < 1) return;
@@ -84,6 +86,8 @@ export function ChatItems({
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
+    // The end is followed only while it is held.
+    if (feed.edges().newer) following.current = false;
     const held = anchor.current;
     const row = held && rows().find((candidate) => candidate.dataset.position === held.position);
     if (row) move(el, row.offsetTop - held.offset);
@@ -104,11 +108,9 @@ export function ChatItems({
     remember(el);
   });
 
-  const { items, error, loading } = view;
-  const lastAnswer = items.findLast((item) => item.body.kind === "answer")?.position;
   return (
     <div className={s.items}>
-      <QueryError query={{ error, refetch: async () => view.retry() }} />
+      <QueryError query={{ error, refetch: async () => feed.retry() }} />
       <div
         ref={box}
         className={s.log}
@@ -117,7 +119,7 @@ export function ChatItems({
         aria-live="off"
         onScroll={(event) => {
           const el = event.currentTarget;
-          if (el.scrollTop !== own.current) following.current = below(el) <= END;
+          if (el.scrollTop !== own.current) following.current = below(el) <= END && !feed.edges().newer;
           own.current = undefined;
           remember(el);
         }}
@@ -132,33 +134,38 @@ export function ChatItems({
           // A fold that is open from the start toggles as well, by nobody's act.
           if (!folding.current) return;
           folding.current = false;
-          following.current = below(event.currentTarget) <= END;
+          following.current = below(event.currentTarget) <= END && !feed.edges().newer;
           remember(event.currentTarget);
         }}
       >
-        {view.hasOlder && (
+        {older && (
           <div>
-            <Button size="sm" onClick={view.loadOlder}>
+            <Button size="sm" onClick={feed.loadOlder}>
               앞 내용 더 보기
             </Button>
           </div>
         )}
         {loading && <p className={s.note}>대화를 불러오는 중…</p>}
-        {!loading && !error && items.length === 0 && <p className={s.note}>아직 주고받은 내용이 없습니다</p>}
+        {!loading && !error && positions.length === 0 && <p className={s.note}>아직 주고받은 내용이 없습니다</p>}
         <AnsweringContext.Provider value={answering}>
-          {items.map((item) => (
-            <div
-              key={item.position}
-              className={s.row}
-              data-position={item.position}
-              data-card={waits(item) || undefined}
-              // Takes the focus of a button that goes away.
-              tabIndex={item.body.kind === "request" ? -1 : undefined}
-            >
-              <ItemView item={item} workdir={workdir} asks={item.position === lastAnswer} />
-            </div>
+          {positions.map((position) => (
+            <ItemView
+              key={position}
+              feed={feed}
+              position={position}
+              workdir={workdir}
+              asks={position === lastAnswer}
+              drawn={drawn}
+            />
           ))}
         </AnsweringContext.Provider>
+        {newer && (
+          <div>
+            <Button size="sm" onClick={feed.loadNewer}>
+              뒤 내용 더 보기
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

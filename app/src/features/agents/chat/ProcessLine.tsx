@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import type { RpcError } from "../../../rpc/client";
 import type { ChatConversation } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
@@ -13,8 +12,10 @@ import { type AgentTask, elapsed, failureLabel, ownWorktree, toolLabel } from ".
 import { repeatDraft, useAgentsUi } from "../ui";
 import s from "./Chat.module.css";
 import { failureText, startAgain } from "./chatText";
+import type { Feed } from "./feed";
 import { asRpcError } from "./submission";
 import { useAskFirst } from "./useAskFirst";
+import { useConversation, usePreparing } from "./useFeed";
 
 /** How long a tool may give no sign before the line says so. */
 const QUIET_MS = 30_000;
@@ -35,12 +36,13 @@ type Props = {
  * What the tool of an open conversation is doing, or why it cannot go on. Nothing while it rests.
  * [재연결] is offered when it failed or has given no sign for too long.
  */
-export function ProcessLine({ task, conversation, preparing, popout }: Props) {
+export function ProcessLine({ task, feed, popout }: { task: AgentTask; feed: Feed; popout?: boolean }) {
   const { id } = task;
+  const conversation = useConversation(feed);
+  const preparing = usePreparing(feed);
   const reopen = useRpcMutation("agents.reopen");
   const ask = useAskFirst();
   const apply = useAgentResult();
-  const qc = useQueryClient();
   const { state } = useRpcSession();
   const profiles = useRpcQuery("agents.profiles", {});
   // With its generation: a refusal says nothing about a later opening of the conversation.
@@ -59,7 +61,7 @@ export function ProcessLine({ task, conversation, preparing, popout }: Props) {
       );
       if (!reopened) return;
       apply(reopened);
-      void qc.invalidateQueries({ queryKey: ["agents.conversation", { id }] }).catch(() => {});
+      feed.retry();
     } catch (failed) {
       setRefusal({ generation, error: asRpcError(failed) });
     }
