@@ -124,6 +124,7 @@ pub(super) struct Run {
     pub fresh: String,
     /// What the fake was started with.
     pub args: Vec<String>,
+    generation: u32,
     instructions: u32,
 }
 
@@ -207,6 +208,7 @@ impl Run {
             process: Vec::new(),
             fresh,
             args,
+            generation,
             instructions: 0,
         };
         run.give(Input::Started);
@@ -340,8 +342,7 @@ impl Run {
         self.instructions += 1;
         format!(
             "22222222-2222-4333-8444-{:04}{:08}",
-            self.fresh.len(),
-            self.instructions
+            self.generation, self.instructions
         )
     }
 
@@ -352,6 +353,17 @@ impl Run {
             id: id.clone(),
             content: ChatContent::Text { text: text.into() },
             settings: ChosenSettings::default(),
+        }));
+        id
+    }
+
+    /// Sends into the running turn.
+    pub fn steer(&mut self, turn: &str, text: &str) -> String {
+        let id = self.next_id();
+        self.give(Input::Do(Command::Steer {
+            id: id.clone(),
+            turn: turn.into(),
+            content: ChatContent::Text { text: text.into() },
         }));
         id
     }
@@ -367,6 +379,15 @@ impl Run {
 
     pub fn interrupt(&mut self, turn: &str) {
         self.give(Input::Do(Command::Interrupt { turn: turn.into() }));
+    }
+
+    /// Waits for a command of the fake to have written `name` in its folder.
+    pub fn wait_for_file(&self, folders: &Folders, name: &str) {
+        let limit = Instant::now() + PATIENCE;
+        while folders.marker(name).is_none() {
+            assert!(Instant::now() < limit, "no {name}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Both outputs gone and the process too.

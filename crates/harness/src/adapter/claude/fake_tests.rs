@@ -1,6 +1,8 @@
 //! `fake-claude.py` run as a process: that it speaks like the recorded tool, and the adapter
 //! against it.
 
+mod answers;
+mod ends;
 mod fields;
 mod run;
 
@@ -9,6 +11,48 @@ use crate::model::*;
 use run::{Folders, Launch, Run};
 use serde_json::json;
 use std::time::Duration;
+
+/// The status an item closed with, whichever way it was told.
+fn closed(event: &Event) -> Option<(&str, ItemStatus)> {
+    match event {
+        Event::Closed { key, status } => Some((key, *status)),
+        Event::Item(ItemUpdate {
+            key,
+            open: false,
+            body: ChatItemBody::Command { status, .. } | ChatItemBody::Tool { status, .. },
+            ..
+        }) => Some((key, *status)),
+        _ => None,
+    }
+}
+
+/// Every closed command: its status, its exit code and what it printed.
+fn commands(events: &[Event]) -> Vec<(ItemStatus, Option<i32>, &str)> {
+    let closed = events.iter().filter_map(|event| match event {
+        Event::Item(ItemUpdate {
+            open: false,
+            body:
+                ChatItemBody::Command {
+                    status,
+                    exit_code,
+                    output,
+                    ..
+                },
+            ..
+        }) => Some((*status, *exit_code, output.text.as_str())),
+        _ => None,
+    });
+    closed.collect()
+}
+
+/// That events accepted by `wanted` come in this order, with whatever between them.
+#[track_caller]
+fn in_order(events: &[Event], wanted: &[&dyn Fn(&Event) -> bool]) {
+    let mut rest = events.iter();
+    for (at, fits) in wanted.iter().enumerate() {
+        assert!(rest.any(fits), "nothing fits {at} in {events:#?}");
+    }
+}
 
 #[test]
 fn a_conversation_is_stopped_and_opened_again() {
