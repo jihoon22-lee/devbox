@@ -13,6 +13,7 @@ use crate::{
         queue::{decide, mark_sending},
         store::{self as chats, ChatRow, ReadChat},
         submit::Refusal,
+        wire::TrustAnswer,
         write::ChatWrite,
     },
     model::{AgentTask, AgentsError},
@@ -35,7 +36,7 @@ use tokio::time::{Duration, Instant, timeout};
 type Act = dyn FnOnce(
         &Transaction<'_>,
         &mut ChatRow,
-        &AgentTask,
+        &mut AgentTask,
         bool,
     ) -> std::result::Result<Option<Command>, Refusal>
     + Send;
@@ -46,6 +47,26 @@ pub(crate) struct Ask<T> {
     pub act: Box<Act>,
     pub answer: Box<Answered<T>>,
     pub sends: Sends,
+    /// The answer about the folder's settings files that came along.
+    pub trust: Option<TrustAnswer>,
+}
+
+impl<T> Ask<T> {
+    /// Stores `then` too, unless the ask is refused.
+    pub(super) fn and(
+        mut self,
+        then: impl FnOnce(&Transaction<'_>, &mut ChatRow, &mut AgentTask) -> rusqlite::Result<()>
+        + Send
+        + 'static,
+    ) -> Self {
+        let act = self.act;
+        self.act = Box::new(move |tx, chat, task, linked| {
+            let command = act(tx, chat, task, linked)?;
+            then(tx, chat, task)?;
+            Ok(command)
+        });
+        self
+    }
 }
 
 /// How what is asked is meant to make an instruction go out.
@@ -59,6 +80,8 @@ pub(crate) enum Sends {
     Reserved,
     /// What waits.
     Waiting,
+    /// What waits behind an instruction the user decides about. Nobody asks for it to be sent.
+    Settled,
 }
 
 /// What may go out with a write.

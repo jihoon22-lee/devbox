@@ -228,7 +228,7 @@ impl AgentsService {
 }
 
 impl Ask<QueuedInstruction> {
-    pub(super) fn submit(p: SubmitInstruction, features: ChatFeatures) -> Self {
+    pub(super) fn submit(mut p: SubmitInstruction, features: ChatFeatures) -> Self {
         let request = p.request_id.clone();
         Ask {
             sends: match p.how {
@@ -236,6 +236,7 @@ impl Ask<QueuedInstruction> {
                 SubmitHow::Queue => Sends::Reserved,
                 SubmitHow::Steer { .. } => Sends::Nothing,
             },
+            trust: p.trust.take(),
             act: Box::new(move |tx, chat, task, linked| {
                 submit(tx, chat, task, &p, features, linked)
             }),

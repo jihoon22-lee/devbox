@@ -1,6 +1,6 @@
 use super::apply::{Change, apply};
 use super::apply_fixture::event;
-use super::launch::{CallError, call_tool, raise_generation, recalled};
+use super::launch::{CallError, call_tool, open_of, raise_generation, recalled};
 use super::model::*;
 use super::test_fixture::Fixture;
 use super::write::ChatWrite;
@@ -204,4 +204,23 @@ fn the_code_of_a_failed_preparation_names_no_folder() {
         launch_id: None,
     };
     assert_eq!(failure.code(), "agents.folder_invalid");
+}
+
+/// How the generation before was opened says nothing about the files that are there now.
+#[tokio::test]
+async fn a_new_generation_forgets_how_the_last_one_was_opened() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Idle).await;
+    let opened = f
+        .write("a", |_, chat, _| {
+            chat.record.trust = Some(UsedTrust {
+                settings: FolderSettings::Use,
+                shown: vec!["/owned/work/.codex/config.toml".into()],
+            });
+            let before = open_of(chat, vec![]);
+            raise_generation(chat, "/owned/work".into(), "f-2".into());
+            Ok((before.trust, before.shown.len(), chat.record.trust.clone()))
+        })
+        .await;
+    assert_eq!(opened, (FolderSettings::Use, 1, None));
 }

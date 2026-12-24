@@ -178,6 +178,8 @@ pub struct TrustFiles {
     pub files: Vec<PathBuf>,
     /// The tool can be opened without them.
     pub without: bool,
+    /// One sentence the tool adds to the question. A text of ours, never one from the folder.
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

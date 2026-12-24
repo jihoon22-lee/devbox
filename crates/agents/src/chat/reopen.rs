@@ -17,10 +17,20 @@ const SENDING_MS: i64 = 30_000;
 pub enum ReopenFor {
     /// `agents.reopen`: nothing that waits goes out.
     User,
+    /// The same to change the answer about the folder's settings: a tool that is open and idle
+    /// is ended for it.
+    Trust,
     /// An instruction was to go out and the tool is off.
     Instruction,
     /// A chosen setting needs the tool to be opened again.
     Setting,
+}
+
+impl ReopenFor {
+    /// The user asked for it and looks at the conversation.
+    pub(crate) fn by_user(self) -> bool {
+        matches!(self, ReopenFor::User | ReopenFor::Trust)
+    }
 }
 
 /// What the answer to `agents.reopen` rests on.
@@ -63,7 +73,7 @@ pub(crate) fn may_open(
         && !s.requests
         && s.awaiting_since.is_none()
         && s.sending_since.is_none();
-    if why != ReopenFor::User || gone || stuck || (idle && s.unknown) {
+    if !why.by_user() || gone || stuck || (idle && (s.unknown || why == ReopenFor::Trust)) {
         Ok(())
     } else if s.process == ChatProcess::On && !idle {
         // What `agents.submit` would call busy too, but for a `direct` that is not sent yet.
@@ -73,10 +83,21 @@ pub(crate) fn may_open(
     }
 }
 
+impl ReopenChat {
+    pub(super) fn why(&self) -> ReopenFor {
+        if self.ask_again {
+            ReopenFor::Trust
+        } else {
+            ReopenFor::User
+        }
+    }
+}
+
 impl AgentsService {
     /// Answers once the new generation is stored; what fails later shows as the task's state.
     pub async fn reopen(&self, p: ReopenChat) -> Result<AgentTask> {
         let (id, generation, stop_running) = (p.id.clone(), p.generation, p.stop_running);
+        let why = p.why();
         let opened = self
             .chats
             .ask(&id, |reply| ActorMessage::Reopen { request: p, reply })
@@ -93,7 +114,7 @@ impl AgentsService {
             }
             .into());
         }
-        held.reopen(ReopenFor::User).await?;
+        held.reopen(why).await?;
         self.get(&id).await
     }
 }

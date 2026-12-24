@@ -28,7 +28,7 @@ use devbox_protocol::{Fail, Internal};
 use std::collections::BTreeSet;
 use tokio::{sync::oneshot, time::Duration};
 
-async fn work_folder(task: &AgentTask) -> Result<String> {
+pub(super) async fn work_folder(task: &AgentTask) -> Result<String> {
     tokio::fs::canonicalize(&task.workdir)
         .await
         .ok()
@@ -59,8 +59,10 @@ impl Actor {
                     apply(tx, chat, task, vec![over])?;
                 }
                 raise_generation(chat, folder, fresh);
+                // Nothing is opened before that question is answered.
+                chat.record.paused.take_if(|why| *why == PauseReason::Trust);
                 // What the user opens again sends nothing by itself.
-                if why == Some(ReopenFor::User) {
+                if why.is_some_and(ReopenFor::by_user) {
                     pause(tx, chat, PauseReason::Ended).internal("pause instructions")?;
                 }
                 // The task is preparing again.
@@ -119,15 +121,21 @@ impl Actor {
         request: ReopenChat,
         reply: oneshot::Sender<Result<Option<AgentTask>>>,
     ) {
-        let raised = match self
-            .may_reopen(Some(request.generation), ReopenFor::User)
-            .await
-        {
+        let why = request.why();
+        let checked = match self.may_reopen(Some(request.generation), why).await {
+            // Before anything is ended.
+            Ok(there) => {
+                let trusted = self.trusted(request.trust, request.ask_again).await;
+                trusted.map(|()| there)
+            }
+            Err(error) => Err(error),
+        };
+        let raised = match checked {
             Ok(true) => {
                 let _ = reply.send(Ok(None));
                 return;
             }
-            Ok(false) => self.reopen_as(ReopenFor::User, false).await,
+            Ok(false) => self.reopen_as(why, false).await,
             Err(error) => Err(error),
         };
         match raised {
@@ -262,7 +270,7 @@ impl Actor {
             return Err(AgentsError::OldProcess {}.into());
         }
         // The user looks at the conversation that is opened again: its notice says enough.
-        let alert = why != ReopenFor::User;
+        let alert = !why.by_user();
         // The watch stays until what it waits for is settled.
         let watched = match self.watch {
             Some(Watch::Gone {
@@ -289,7 +297,7 @@ impl Actor {
             let ended = self.end_host(of, None).await;
             if matches!(ended, Ended::Unspeakable | Ended::NotYet) {
                 // Only the user's own reopening signals a process that takes no request.
-                let signalled = ended == Ended::Unspeakable && why == ReopenFor::User;
+                let signalled = ended == Ended::Unspeakable && why.by_user();
                 if signalled {
                     self.signal_host(of).await;
                 }
@@ -346,9 +354,11 @@ impl Actor {
         let Ok(rows) = read else {
             return true;
         };
-        let unknown = rows
+        let unconfirmed = rows
             .iter()
-            .any(|row| row.state == InstructionState::Unknown);
+            .filter(|row| row.state == InstructionState::Unknown);
+        // The user is deciding about one of them.
+        let unknown = unconfirmed.count() > usize::from(sends == Sends::Settled);
         let readable = rows.into_iter().filter(|row| row.stored.is_some());
         let mut queue: Vec<_> = readable.map(view).collect();
         let record = &chat.record;
@@ -372,6 +382,7 @@ impl Actor {
                 at_ms: 0,
             }),
             Sends::Waiting => paused = None,
+            Sends::Settled => {}
         }
         let next = next_step(&Snapshot {
             process: ChatProcess::Off,
@@ -389,7 +400,7 @@ impl Actor {
     }
 
     /// Whether the tool is off and an instruction would have it opened again.
-    async fn off(&mut self) -> bool {
+    pub(super) async fn off(&mut self) -> bool {
         let Ok((ReadChat::Found(chat), task)) = self.stored_chat().await else {
             return false;
         };
@@ -398,20 +409,20 @@ impl Actor {
             && task.state != AgentState::Failed
     }
 
-    /// An ask that may make an instruction go out. With the tool off it is opened again for it,
-    /// and what stands in the way is told before anything is stored.
+    /// An ask that may make an instruction go out. With the tool off it is opened again for it.
     pub(super) async fn ask_to_send<T: Send + 'static>(
         &mut self,
-        ask: Ask<T>,
+        mut ask: Ask<T>,
         reply: oneshot::Sender<Result<T>>,
     ) {
-        if ask.sends != Sends::Nothing
-            && self.off().await
-            && self.opens(ask.sends).await
-            && let Err(error) = self.clear_way(ReopenFor::Instruction).await
-        {
-            let _ = reply.send(Err(error));
-            return;
+        if ask.sends != Sends::Nothing {
+            ask = match self.way_for(ask).await {
+                Ok(ask) => ask,
+                Err(error) => {
+                    let _ = reply.send(Err(error));
+                    return;
+                }
+            };
         }
         let answer = self.asked(ask).await;
         if !std::mem::take(&mut self.open_wanted) {

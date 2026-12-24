@@ -31,6 +31,7 @@ fn found(root: &Path, folder: &str, codex_home: Option<&Path>) -> Vec<String> {
     };
     let trust = Codex.trust_files(&place).expect("readable");
     assert!(trust.without);
+    assert_eq!(trust.note, None);
     let sorted: Vec<PathBuf> = {
         let mut files = trust.files.clone();
         files.sort();

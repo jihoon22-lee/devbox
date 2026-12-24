@@ -383,6 +383,7 @@ async fn one_request_to_two_services_leaves_one_task_and_one_folder() {
 async fn a_task_too_large_to_store_takes_its_folder_away() {
     let f = Fixture::new().await;
     let large = crate::start_task::Start {
+        trust: None,
         chat: None,
         title: Some("large".into()),
         prompt: "x".repeat(crate::limits::TASK_BYTES),

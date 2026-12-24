@@ -62,7 +62,12 @@ fn a_task_that_never_started_cannot_be_opened() {
         failed: true,
         ..standing(ChatProcess::Off)
     };
-    for why in [ReopenFor::User, ReopenFor::Instruction, ReopenFor::Setting] {
+    for why in [
+        ReopenFor::User,
+        ReopenFor::Trust,
+        ReopenFor::Instruction,
+        ReopenFor::Setting,
+    ] {
         let answer = asked(why, never);
         assert_eq!(answer, name(AgentsError::ResumeUnavailable), "{why:?}");
     }
@@ -108,6 +113,23 @@ fn an_open_conversation_opens_only_to_look_for_a_delivery() {
         ..standing(ChatProcess::On)
     };
     assert_eq!(user(waiting), running);
+}
+
+#[test]
+fn a_changed_answer_about_the_folder_opens_an_idle_conversation() {
+    use ChatProcess::{Off, On, Starting};
+    let changed = |standing| asked(ReopenFor::Trust, standing);
+    assert_eq!(changed(standing(Off)), "ok");
+    assert_eq!(changed(standing(On)), "ok");
+    assert_eq!(changed(standing(Starting)), name(AgentsError::ChatOpen {}));
+    let running = name(AgentsError::TurnRunning {});
+    let busy = |turn, requests| Standing {
+        turn,
+        requests,
+        ..standing(On)
+    };
+    assert_eq!(changed(busy(true, false)), running);
+    assert_eq!(changed(busy(false, true)), running);
 }
 
 #[test]

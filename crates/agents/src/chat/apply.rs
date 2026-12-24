@@ -9,6 +9,7 @@ mod item;
 mod note;
 
 pub(super) use item::user;
+pub(super) use note::alert;
 
 use super::model::*;
 use super::queue;

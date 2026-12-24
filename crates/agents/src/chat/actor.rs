@@ -10,6 +10,7 @@ mod records;
 mod reopen;
 #[cfg(test)]
 mod retry_tests;
+mod trust;
 mod watch;
 
 pub(super) use attach::runs;

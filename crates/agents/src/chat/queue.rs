@@ -282,12 +282,14 @@ impl AgentsService {
 }
 
 impl Ask<ChatQueue> {
-    pub(super) fn change(p: ChangeQueue, features: ChatFeatures) -> Self {
+    pub(super) fn change(mut p: ChangeQueue, features: ChatFeatures) -> Self {
         Ask {
             sends: match p.change {
                 QueueChange::Resume => Sends::Waiting,
+                QueueChange::Settle { .. } => Sends::Settled,
                 _ => Sends::Nothing,
             },
+            trust: p.trust.take(),
             act: Box::new(move |tx, chat, task, _| {
                 change(tx, chat, task, &p, features).map(|()| None)
             }),

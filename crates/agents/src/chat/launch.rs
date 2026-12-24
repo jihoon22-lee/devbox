@@ -16,7 +16,7 @@ use crate::{
 };
 use devbox_core::{agent_scope::AgentScope, log::place_only};
 use devbox_harness::{
-    adapter::{self, FolderSettings, Open, Place, Tool},
+    adapter::{self, Family, Open, OpenFailure, Place, Tool},
     client::HostTarget,
     host::start::{self, StartFile},
     model::text::clean,
@@ -49,6 +49,8 @@ const SAID: usize = 4 * 1024;
 /// this generation opened with.
 pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>) -> Open {
     let record = &chat.record;
+    // Without a look nothing of the folder's settings is used.
+    let trust = record.trust.clone().unwrap_or_default();
     Open {
         generation: chat.generation,
         folder: PathBuf::from(&record.folder),
@@ -57,8 +59,8 @@ pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>) -> Open {
         settings: record.opening.clone(),
         reported: record.reported.clone(),
         tokens: record.tokens,
-        trust: FolderSettings::NotAsked,
-        shown: Vec::new(),
+        trust: trust.settings,
+        shown: trust.shown,
         unsettled,
         client: env!("CARGO_PKG_VERSION").to_owned(),
     }
@@ -151,10 +153,14 @@ pub(super) enum LaunchError {
         output: String,
     },
     NoAnswer,
+    /// The tool was not started: opened, it would not do what the user agreed to.
+    Open {
+        why: OpenFailure,
+    },
 }
 
 impl LaunchError {
-    fn refused() -> Self {
+    pub(super) fn refused() -> Self {
         Self::Refused {
             text: String::new(),
         }
@@ -165,6 +171,7 @@ impl LaunchError {
             Self::Refused { text } => text,
             Self::Failed { output } => output,
             Self::SocketTooLong | Self::NoAnswer => String::new(),
+            Self::Open { why } => return ChatFailure::Open { why },
         };
         ChatFailure::Start { text }
     }
@@ -185,6 +192,7 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.process = ChatProcess::Starting;
     record.failure = None;
     record.open = None;
+    record.trust = None;
     record.awaiting_turn = None;
     record.tool_process = None;
     record.started = false;
@@ -229,7 +237,7 @@ pub(super) fn take_back(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::R
 }
 
 impl AgentsService {
-    fn chat_profile(&self, task: &AgentTask) -> Result<(ToolProfile, &'static dyn Tool)> {
+    pub(super) fn chat_profile(&self, task: &AgentTask) -> Result<(ToolProfile, Family)> {
         let profile = crate::profile::resolve(&self.profiles, &task.profile).ok_or_else(|| {
             AgentsError::ProfileNotFound {
                 id: task.profile.clone(),
@@ -239,7 +247,7 @@ impl AgentsService {
             crate::profile::chat_family(&profile).ok_or_else(|| AgentsError::ChatUnsupported {
                 tool: profile.label.clone(),
             })?;
-        Ok((profile, adapter::tool(family)))
+        Ok((profile, family))
     }
 
     pub(super) async fn tool_line(
@@ -321,9 +329,13 @@ impl AgentsService {
         target: &HostTarget,
     ) -> std::result::Result<StartFile, LaunchError> {
         let (id, generation) = (task.id.as_str(), chat.generation);
-        let (profile, tool) = self
+        let (profile, family) = self
             .chat_profile(task)
             .map_err(|_| LaunchError::refused())?;
+        let tool = adapter::tool(family);
+        // Nothing looks again after the preparation commands of a new work folder: they run with
+        // all the rights of the user, so a settings file they write can do nothing more.
+        let chat = &self.last_look(chat, task).await?;
         let folder = PathBuf::from(&chat.record.folder);
         let home = self.paths.home.clone();
         let command = profile.command.clone();

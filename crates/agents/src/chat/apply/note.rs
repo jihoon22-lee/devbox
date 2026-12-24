@@ -5,7 +5,11 @@ use crate::chat::{
     model::*,
     state::{ChatFacts, task_state},
 };
-use crate::{limits::attention_message, model::Attention, state::AgentState};
+use crate::{
+    limits::attention_message,
+    model::{AgentTask, Attention},
+    state::AgentState,
+};
 use devbox_harness::{
     adapter::{FailReason, TurnEnd},
     model::{ChatAsk, ChatItemBody, ChatRequest, PermissionAction},
@@ -27,6 +31,24 @@ impl Note {
             request: None,
         }
     }
+}
+
+/// A new alert of the task, told after the write.
+fn tell(task: &mut AgentTask, note: Note) {
+    task.activity_seq = task.activity_seq.wrapping_add(1);
+    task.attention = Some(Attention {
+        kind: note.kind.into(),
+        message: attention_message(&note.message),
+        at_ms: note.at_ms,
+        seq: Some(task.activity_seq),
+        previous_idle: None,
+        request: note.request,
+    });
+}
+
+/// An alert that no record of the host gives rise to.
+pub(in crate::chat) fn alert(task: &mut AgentTask, kind: &'static str, message: &str, at_ms: i64) {
+    tell(task, Note::new(kind, message, at_ms));
 }
 
 impl Applying<'_, '_> {
@@ -88,15 +110,7 @@ impl Applying<'_, '_> {
         self.task.state = state;
         self.task.reason = reason;
         if let Some(note) = note {
-            self.task.activity_seq = self.task.activity_seq.wrapping_add(1);
-            self.task.attention = Some(Attention {
-                kind: note.kind.into(),
-                message: attention_message(&note.message),
-                at_ms: note.at_ms,
-                seq: Some(self.task.activity_seq),
-                previous_idle: None,
-                request: note.request,
-            });
+            tell(self.task, note);
         } else if changed && !self.kept_over_a_quiet_turn() {
             // An old notice must not stay beside another state.
             self.task.attention = None;

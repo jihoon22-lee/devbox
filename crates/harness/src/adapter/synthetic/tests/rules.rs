@@ -176,16 +176,21 @@ fn the_tool_says_how_it_is_run_and_set() {
         tool.trust_files(&place).expect("look"),
         TrustFiles {
             files: vec![],
-            without: true
+            without: true,
+            note: None
         }
     );
     let config = dir.path().join(".synthetic/config.json");
     std::fs::create_dir(dir.path().join(".synthetic")).expect("folder");
     std::fs::write(&config, "{}").expect("write");
-    let found = TrustFiles {
+    let mut found = TrustFiles {
         files: vec![config],
         without: true,
+        note: None,
     };
+    assert_eq!(tool.trust_files(&place).expect("look"), found);
+    std::fs::write(dir.path().join(".synthetic/note.txt"), "한 문장").expect("write");
+    found.note = Some("한 문장".into());
     assert_eq!(tool.trust_files(&place).expect("look"), found);
 }
 

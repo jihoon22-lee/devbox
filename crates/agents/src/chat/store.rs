@@ -1,6 +1,7 @@
 //! The rows of conversations. Writing goes through `AgentsService::chat_write`.
 
 use super::model::*;
+use super::wire::TrustChoice;
 use crate::{model::AgentTask, service::now_ms};
 use devbox_harness::{
     adapter::{ChatContent, Saved},
@@ -9,6 +10,7 @@ use devbox_harness::{
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, types::Type};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatRow {
@@ -395,5 +397,74 @@ pub(crate) fn withdraw(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::
         )?;
         chat.waiting = 0;
     }
+    Ok(())
+}
+
+/// What the user answered about the settings files of a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct FolderAnswer {
+    /// Which folder was at the path then (`FolderId`).
+    pub inode: String,
+    pub answer: TrustChoice,
+    pub files: BTreeSet<String>,
+}
+
+/// An answer this version cannot read is none: the user is asked.
+pub(super) fn folder_answer(
+    c: &Connection,
+    tool: &str,
+    path: &str,
+) -> rusqlite::Result<Option<FolderAnswer>> {
+    let row = c
+        .query_row(
+            "SELECT inode,answer,files FROM agents_folder_trust WHERE tool=?1 AND path=?2",
+            [tool, path],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    Ok(row.and_then(|(inode, answer, files)| {
+        let answer = match answer.as_str() {
+            "use" => TrustChoice::Use,
+            "without" => TrustChoice::Without,
+            _ => return None,
+        };
+        let files = serde_json::from_str(&files).ok()?;
+        Some(FolderAnswer {
+            inode,
+            answer,
+            files,
+        })
+    }))
+}
+
+/// Not a write of a conversation: at a start there is none yet, and the answer is for every task
+/// in the folder. Files that were allowed before stay allowed: a project's folder and its work
+/// folders would ask in turns otherwise.
+pub(super) fn put_folder_answer(
+    tx: &Transaction<'_>,
+    tool: &str,
+    path: &str,
+    mut now: FolderAnswer,
+) -> rusqlite::Result<()> {
+    if let Some(before) = folder_answer(tx, tool, path)?
+        && (&before.inode, before.answer, now.answer)
+            == (&now.inode, TrustChoice::Use, TrustChoice::Use)
+    {
+        now.files.extend(before.files);
+    }
+    let answer = match now.answer {
+        TrustChoice::Use => "use",
+        TrustChoice::Without => "without",
+    };
+    tx.execute(
+        "INSERT OR REPLACE INTO agents_folder_trust(tool,path,inode,answer,files,answered_ms) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![tool, path, now.inode, answer, encode(&now.files)?, now_ms()],
+    )?;
     Ok(())
 }

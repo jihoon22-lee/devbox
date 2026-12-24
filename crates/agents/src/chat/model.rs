@@ -3,11 +3,13 @@
 use super::wire::TrustAnswer;
 use devbox_harness::{
     adapter::{
-        ChatCommand, ChatContent, ChatWork, Conversation, Open, OpenFailure, TokenCount, TurnBy,
+        ChatCommand, ChatContent, ChatWork, Conversation, FolderSettings, Open, OpenFailure,
+        TokenCount, TurnBy,
     },
     model::{ChatAnswer, ChatItemBody, ChosenSettings, ReportedSettings},
 };
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use ts_rs::TS;
 
 /// What a task list shows of a conversation. It carries no text.
@@ -272,6 +274,9 @@ pub struct ChatRecord {
     pub prepare: Vec<String>,
     /// The real path this generation opened.
     pub folder: String,
+    /// How this generation was opened with the settings files of its folder. `None` before the
+    /// last look at them.
+    pub trust: Option<UsedTrust>,
     /// This generation's new UUID (`Open.fresh`).
     pub fresh: String,
     /// The tool's pid and the start time of `/proc/<pid>/stat`.
@@ -322,6 +327,15 @@ impl ChatRecord {
             self.stopping = None;
         }
     }
+}
+
+/// What the tool was told about the settings files of its folder.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UsedTrust {
+    pub settings: FolderSettings,
+    /// The absolute paths of those that were found, which the user has answered about.
+    pub shown: Vec<PathBuf>,
 }
 
 /// Why a conversation cannot go on as it is.

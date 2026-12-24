@@ -45,8 +45,8 @@ impl AgentsService {
         Ok(folder)
     }
 
-    /// Makes the folder of the `managed` task `id` under `work_dir`.
-    pub(crate) async fn task_folder(&self, title: &str, id: &str) -> Result<PathBuf> {
+    /// Where the folders of the `managed` tasks are made, itself made when it is not there yet.
+    pub(crate) async fn work_root(&self) -> Result<PathBuf> {
         let root = &self.paths.work_dir;
         let shown = root.to_string_lossy();
         // One that is there keeps its mode.
@@ -55,7 +55,12 @@ impl AgentsService {
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
             Err(error) => return Err(not_made(&shown, &error)),
         }
-        let root = self.checked_folder(&shown).await?;
+        self.checked_folder(&shown).await
+    }
+
+    /// Makes the folder of the `managed` task `id` under `work_dir`.
+    pub(crate) async fn task_folder(&self, title: &str, id: &str) -> Result<PathBuf> {
+        let root = self.work_root().await?;
         let slug = crate::plan::ascii_slug(title);
         let slug = if slug.is_empty() { "task" } else { &slug };
         // `new_id` puts one `a` before the hex digits, which may start with `a` too.

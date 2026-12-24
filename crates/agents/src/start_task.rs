@@ -1,8 +1,8 @@
 //! `agents.start`: the app's start. The app names each request and keeps the name with its draft,
 //! so pressing start again after a lost answer, a reload or a daemon restart answers the task the
 //! request already made.
-use crate::chat::wire::TrustAnswer;
 use crate::{
+    chat::{trust::ToOpen, wire::TrustAnswer},
     create::{base_branch, new_id},
     model::*,
     profile::ToolProfile,
@@ -101,6 +101,7 @@ impl AgentsService {
         };
         let start = Start {
             chat,
+            trust: p.trust,
             title: given_title,
             prompt: p.prompt,
             profile_id: p.profile,
@@ -176,6 +177,7 @@ impl AgentsService {
         } else {
             (checked_out(repo).await?, None)
         };
+        self.start_trust(&start, &profile, repo).await?;
         let title = start.title(&profile);
         self.reserve(NewTask {
             id: new_id(),
@@ -232,6 +234,15 @@ impl AgentsService {
             Some(path) => Some(self.checked_folder(path).await?),
             None => None,
         };
+        match &chosen {
+            Some(folder) => self.start_trust(&start, &profile, folder).await?,
+            // The one folder that may exist before a refusal, empty: its answer is stored for it.
+            None if start.chat.is_some() => {
+                let root = self.work_root().await?;
+                self.start_trust(&start, &profile, &root).await?;
+            }
+            None => {}
+        }
         let id = new_id();
         let title = start.title(&profile);
         let location = if chosen.is_some() {
@@ -275,6 +286,26 @@ impl AgentsService {
         stored
     }
 
+    /// Refuses a conversation whose tool may not be opened with the settings files in `folder`,
+    /// which stands for the task's own one while that does not exist. A command-line tool asks
+    /// by itself.
+    async fn start_trust(&self, start: &Start, profile: &ToolProfile, folder: &Path) -> Result<()> {
+        let (Some(chosen), Some(family)) = (&start.chat, crate::profile::chat_family(profile))
+        else {
+            return Ok(());
+        };
+        let open = ToOpen {
+            family,
+            work: folder,
+            owner: folder,
+            command: &profile.command,
+            permission: chosen.permission.as_deref(),
+        };
+        let trust = self.folder_trust(open, start.trust.clone(), false).await?;
+        trust.used()?;
+        Ok(())
+    }
+
     /// The task `request_id` already made, as it is now.
     async fn requested(&self, request_id: &str, hash: &str) -> Result<Option<AgentTask>> {
         let id = request_id.to_owned();
@@ -297,6 +328,7 @@ pub(crate) struct Start {
     pub profile_id: String,
     /// The chosen values of a conversation. `None` for a command-line task.
     pub chat: Option<ChosenSettings>,
+    pub trust: Option<TrustAnswer>,
     /// The request ID and the hash of what it asked for.
     pub request: (String, String),
 }

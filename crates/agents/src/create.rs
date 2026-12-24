@@ -5,10 +5,7 @@ use crate::{
     reserve::{NewBranch, NewTask},
     service::{AgentsService, Result},
 };
-use devbox_harness::{
-    adapter::{self, FolderSettings},
-    model::ChosenSettings,
-};
+use devbox_harness::{adapter, model::ChosenSettings};
 use devbox_projects::{Project, trust::SetupSnapshot};
 use devbox_protocol::Fail;
 use std::{collections::HashSet, path::Path, sync::Arc};
@@ -159,18 +156,12 @@ fn chat_admit(profile: &ToolProfile, settings: &ChosenSettings, prompt: &str) ->
     if slash && crate::chat::reads_as_command(prompt) {
         return Err(AgentsError::TextMayBeCommand {}.into());
     }
-    let offered =
-        adapter::tool(family).permissions(FolderSettings::NotAsked, &[], &profile.command);
-    let permission_offered = settings
-        .permission
-        .as_ref()
-        .is_none_or(|chosen| offered.iter().any(|choice| choice.value == *chosen));
     let plain = |value: &Option<String>| {
         value
             .as_ref()
             .is_none_or(|value| value.len() <= 200 && !value.chars().any(char::is_control))
     };
-    if permission_offered && plain(&settings.model) && plain(&settings.effort) {
+    if plain(&settings.model) && plain(&settings.effort) {
         Ok(())
     } else {
         Err(AgentsError::InvalidInput.into())

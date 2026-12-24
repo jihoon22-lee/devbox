@@ -52,7 +52,8 @@ pub(crate) struct NewBranch {
     pub taken: HashSet<String>,
 }
 
-fn tool_name(family: Family) -> String {
+/// How a tool is named in the store.
+pub(crate) fn tool_name(family: Family) -> String {
     match family {
         Family::Codex => "codex".into(),
         Family::Synthetic => "synthetic".into(),
