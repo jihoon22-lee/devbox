@@ -84,6 +84,17 @@ export class Ime {
     await this.frame();
   }
 
+  /** An arrow while composing: the input method ends the composition and lets the key pass, as with an Enter that `passes`. */
+  async arrow(key: "ArrowUp" | "ArrowDown"): Promise<void> {
+    if (!this.composing) throw new Error("Nothing is being composed");
+    const arrow = { code: key, key, windowsVirtualKeyCode: key === "ArrowUp" ? 38 : 40 };
+    await this.down({ ...arrow, key: "Process", windowsVirtualKeyCode: PROCESS });
+    await this.insert(this.composing);
+    await this.down(arrow);
+    await this.up(arrow);
+    await this.frame();
+  }
+
   /** A key the input method takes: what the page is told happens between its press and release. */
   private async held(key: Key, between: () => Promise<unknown>) {
     await this.down({ ...key, key: "Process", windowsVirtualKeyCode: PROCESS });

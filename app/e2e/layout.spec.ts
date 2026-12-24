@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Locator, Page } from "@playwright/test";
+import type { Locator } from "@playwright/test";
 import { startChat, useWords } from "./measure";
 import { near, pixelsOf, type Rgba } from "./pixels";
-import { expect, test } from "./support";
+import { expect, showScale, test } from "./support";
 
 type Box = { x: number; y: number; width: number; height: number };
 // The smallest main window (tauri.conf.json minWidth/minHeight); 150% leaves 640×400 CSS px.
@@ -14,15 +14,6 @@ test.use({ viewport: WINDOW });
 
 const at = (path: string, gateway: string) =>
   `${path}${path.includes("?") ? "&" : "?"}gateway=${encodeURIComponent(gateway)}`;
-/** Loads `url` at the UI scale the settings page stores (`setUiScale`: root zoom and `--ui-zoom`). */
-async function showScale(page: Page, url: string, scale: number) {
-  if (page.url() === "about:blank") await page.goto(url);
-  await page.evaluate((value) => localStorage.setItem("devbox.uiScale", String(value)), scale);
-  await page.goto(url);
-  await expect.poll(() => page.evaluate(() => document.documentElement.style.zoom)).toBe(String(scale));
-  await expect(page.getByText("데몬 연결됨")).toBeVisible();
-  await page.mouse.move(0, 0);
-}
 async function box(locator: Locator): Promise<Box> {
   const found = await locator.boundingBox();
   if (!found) throw new Error("no box");

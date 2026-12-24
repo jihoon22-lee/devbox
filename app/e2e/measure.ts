@@ -86,10 +86,10 @@ export const outputShown = (page: Page, session: string, text: string) =>
 export const useWords = (stack: Stack) => writeFileSync(stack.chatScript, JSON.stringify([{ on: "words" }]));
 
 /** A conversation in a folder of its own, without a project. */
-export async function startChat(stack: Stack, folder: string, title: string, prompt: string) {
+export async function startChat(stack: Stack, folder: string, title: string, prompt: string, profile = "chat") {
   mkdirSync(folder, { recursive: true });
   const target = { kind: "directory" as const, path: folder, projectId: null };
-  const params = { requestId: randomUUID(), target, title, profile: "chat", prompt, mode: "chat" as const };
+  const params = { requestId: randomUUID(), target, title, profile, prompt, mode: "chat" as const };
   return (await stack.rpc("agents.start", params)).id;
 }
 

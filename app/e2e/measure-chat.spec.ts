@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { attachJson, isSample, RUNS, sampleSets, startChat, summarize, useWords, WAIT_MS, WARMUP } from "./measure";
 import { expect, type Stack, test } from "./support";
 
@@ -231,8 +231,8 @@ const openedAfterClick = (page: Page, id: string, text: string) =>
         const check = () => {
           if (found || !window.chatPressedAt) return;
           const root = document.querySelector(`${pane} [role="log"]`);
-          const input = document.querySelector<HTMLTextAreaElement>(`${pane} ${box}`);
-          if (!root || !input || input.disabled || !root.textContent?.includes(text)) return;
+          const input = document.querySelector<HTMLElement>(`${pane} ${box}`);
+          if (!root || !input?.isContentEditable || !root.textContent?.includes(text)) return;
           const leaf = [...root.querySelectorAll("*")].findLast(
             (element) => !element.children.length && element.textContent === text,
           );
@@ -383,6 +383,13 @@ const listenForPress = (page: Page, box: string) =>
     { box, wait: WAIT_MS },
   );
 
+/** The composer is a text box without a value: only an empty one shows what can be written. */
+async function clear(input: Locator) {
+  await input.press("Control+A");
+  await input.press("Backspace");
+  await expect(input.locator(".cm-placeholder")).toBeVisible();
+}
+
 async function typed(page: Page, box: string, press: () => Promise<unknown>) {
   await listenForPress(page, box);
   await press();
@@ -397,7 +404,8 @@ test("typing while four answers stream", async ({ page, stack }, info) => {
   for (const name of names) ids.push(await startChat(stack, join(stack.home, name), name, "hello"));
   // Has to outlast a set, 20 s for each sample of a busy PC; it is interrupted after one.
   const tail = Array.from({ length: Math.max(6000, (WARMUP + RUNS) * 400) }, (_, n) => `다음 글 ${n} `);
-  const head = SHAPES.mixed?.head(100 * 1024);
+  const mixed = SHAPES.mixed!;
+  const head = mixed.head(100 * 1024);
   for (const id of ids) await idle(stack, id);
   await open(page, stack);
   const [first, second, third, fourth] = ids as [string, string, string, string];
@@ -419,20 +427,15 @@ test("typing while four answers stream", async ({ page, stack }, info) => {
   const ime = await page.context().newCDPSession(page);
   const compose = (text: string) =>
     ime.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
-  const clear = async () => {
-    await input.press("Control+A");
-    await input.press("Backspace");
-    await expect(input).toHaveValue("");
-  };
   const measure = async () => {
     await input.focus();
     const latin = await typed(page, box, () => page.keyboard.press("a"));
-    await clear();
+    await clear(input);
     // One step of a composition: from "하" to "한". No input method of the system takes part.
     await compose("하");
     const hangul = await typed(page, box, () => compose("한"));
     await ime.send("Input.insertText", { text: "한" });
-    await clear();
+    await clear(input);
     return { latin, hangul };
   };
   const turns = () => Promise.all(ids.map(async (id) => (await stack.rpc("agents.conversation", { id })).turn?.id));
@@ -441,7 +444,8 @@ test("typing while four answers stream", async ({ page, stack }, info) => {
   for (let set = 0; set < SETS; set++) {
     // Only this set says it, and only once its head has all arrived.
     const begun = `묶음 ${set} 시작 `;
-    const script = JSON.stringify({ head, tail: [begun, ...tail], every: 50 });
+    // In a paragraph of its own: the head ends within a table, and a line of a table is not shown before its end.
+    const script = JSON.stringify({ head, tail: [mixed.piece(begun), ...tail], every: 50 });
     for (const name of names) writeFileSync(join(stack.home, name, "say.json"), script);
     for (const id of ids) await submit(stack, id, "say: say.json");
     for (const id of ids) await expect(log(page, id)).toContainText(begun, { timeout: WAIT_MS });
@@ -470,4 +474,59 @@ test("typing while four answers stream", async ({ page, stack }, info) => {
     ...summary,
   });
   for (const [name, part] of Object.entries(summary)) measured(`type-while-4-stream ${name}`, part);
+});
+
+/**
+ * Listens for the next `/`: `window.chatTyped` is the time from it to the first screen update after a candidate
+ * stands at its place. Before that the list is laid out far above the screen.
+ */
+const listenForList = (page: Page) =>
+  page.evaluate((wait) => {
+    window.chatTyped = new Promise((resolve) => {
+      let pressed = 0;
+      let found = false;
+      const press = (event: KeyboardEvent) => {
+        if (event.key === "/") pressed ||= event.timeStamp;
+      };
+      const done = (value: number | null) => {
+        observer.disconnect();
+        clearTimeout(timer);
+        removeEventListener("keydown", press, true);
+        resolve(value);
+      };
+      const check = () => {
+        const list = document.querySelector(".cm-tooltip");
+        if (found || !pressed || !list?.querySelector('[role="option"]')) return;
+        if (list.getBoundingClientRect().top <= 0) return;
+        found = true;
+        requestAnimationFrame(() => done(performance.now() - pressed));
+      };
+      const observer = new MutationObserver(check);
+      const timer = setTimeout(() => done(null), wait);
+      observer.observe(document, { childList: true, attributes: true, subtree: true });
+      addEventListener("keydown", press, true);
+    });
+  }, WAIT_MS);
+
+test("the commands of a tool are listed", async ({ page, stack }, info) => {
+  test.setTimeout(30 * 60_000);
+  const commands = Array.from({ length: 500 }, (_, n) => ({ name: `command-${n}`, description: `What ${n} does` }));
+  writeFileSync(stack.chatScript, JSON.stringify([{ on: "words", commands }]));
+  const id = await startChat(stack, join(stack.home, "commands"), "commands", "hello");
+  await idle(stack, id);
+  await open(page, stack);
+  await show(page, id, "commands", "echo: hello");
+  const input = composer(page, id);
+  await input.focus();
+  const sets = await sampleSets(async () => {
+    await listenForList(page);
+    await page.keyboard.press("/");
+    const time = await page.evaluate(() => window.chatTyped);
+    await clear(input);
+    await expect(page.locator(".cm-tooltip")).toHaveCount(0);
+    return time;
+  }, SETS);
+  const summary = summarize(sets);
+  await attachJson(info, "suggest-commands", { runsPerSet: RUNS, warmup: WARMUP, ...summary });
+  measured("suggest-commands", summary);
 });

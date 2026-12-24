@@ -6,7 +6,7 @@ above 0.180.0 loses the methods listed in `missing`, and `schemaFails` makes
 `app-server generate-json-schema` exit with 1.
 
 `fake-codex.py app-server` reads $CODEX_HOME/fake.json and writes down what it was given in
-$CODEX_HOME/fake-received.jsonl. Threads are kept in $CODEX_HOME/fake-threads/. The first word of an
+$CODEX_HOME/fake-received.jsonl, each line with its work folder. Threads are kept in $CODEX_HOME/fake-threads/. The first word of an
 instruction picks what a turn does, the same words the synthetic tool knows: `run: <command>`,
 `patch: <file>`, `ask`, `slow: <seconds>`, `fail: <code>`, `compact`, `many: <n>`,
 `stay: <seconds>`, `say: <file>`, and `hold: <file>` (goes on once the file is there); anything
@@ -429,7 +429,7 @@ class Server(Words):
         self.record({"args": sys.argv[1:], "cwd": os.getcwd(), "env": sorted(os.environ)})
         for line in sys.stdin:
             message = json.loads(line)
-            self.record({"line": message})
+            self.record({"line": message, "folder": os.getcwd()})
             method = message.get("method")
             if method is None:
                 reply = self.waiting.get(message.get("id"))

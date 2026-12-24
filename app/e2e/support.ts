@@ -5,7 +5,7 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 import packageJson from "../package.json" with { type: "json" };
 import { decodeFrame, jsonFrame } from "../src/rpc/frame";
 import type { Methods } from "../src/rpc/gen/rpc";
@@ -58,6 +58,8 @@ export class Stack {
   readonly token = randomBytes(24).toString("hex");
   /** What the tool of the profile "Chat Fake" does; each start of it reads this file. */
   readonly chatScript = join(this.home, "chat.json");
+  /** `CODEX_HOME`, for the tool of the profile "Codex Fake": the user's own is never read. */
+  readonly codexHome = join(this.home, "codex");
   private readonly web: ReturnType<typeof endpoints>;
   private readonly workerCache?: ViteCache;
   private ownCache?: ViteCache;
@@ -107,6 +109,8 @@ export class Stack {
         { mode: 0o700 },
       );
       this.env.PATH = `${fakeBin}:${this.env.PATH ?? "/usr/bin:/bin"}`;
+      this.env.CODEX_HOME = this.codexHome;
+      mkdirSync(this.codexHome);
       mkdirSync(join(this.home, "projects/alpha/.git"), { recursive: true });
       mkdirSync(join(this.home, "projects/beta"), { recursive: true });
       writeFileSync(
@@ -134,10 +138,12 @@ export class Stack {
       const command = `bash ${quoted(tool)}`;
       writeFileSync(this.chatScript, "[]");
       const chat = `python3 ${quoted(resolve("../crates/harness/fixtures/synthetic/tool.py"))} ${quoted(this.chatScript)}`;
+      const codex = `python3 -I ${quoted(resolve("../crates/harness/fixtures/codex/fake-codex.py"))}`;
       writeFileSync(
         join(config, "config.toml"),
         `[[agents.profiles]]\nid="fake"\nlabel="Fake"\ncommand=${JSON.stringify(command)}\nhooks="claude"\n` +
-          `[[agents.profiles]]\nid="chat"\nlabel="Chat Fake"\ncommand=${JSON.stringify(chat)}\nhooks="synthetic"\n`,
+          `[[agents.profiles]]\nid="chat"\nlabel="Chat Fake"\ncommand=${JSON.stringify(chat)}\nhooks="synthetic"\n` +
+          `[[agents.profiles]]\nid="codex-fake"\nlabel="Codex Fake"\ncommand=${JSON.stringify(codex)}\nhooks="codex"\n`,
       );
       if (options.runtime) this.runtime = new RuntimeResources(this.instance, this.env);
     } catch (error) {
@@ -388,3 +394,45 @@ export const test = base.extend<{ stack: Stack; runtimeEnabled: boolean }, { vit
   },
 });
 export { expect };
+
+/** Loads `url` at the UI scale the settings page stores (`setUiScale`: root zoom and `--ui-zoom`). */
+export async function showScale(page: Page, url: string, scale: number) {
+  if (page.url() === "about:blank") await page.goto(url);
+  await page.evaluate((value) => localStorage.setItem("devbox.uiScale", String(value)), scale);
+  await page.goto(url);
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.zoom)).toBe(String(scale));
+  await expect(page.getByText("데몬 연결됨")).toBeVisible();
+  await page.mouse.move(0, 0);
+}
+
+/** What is written in the composer of the conversation on screen. */
+export const composerText = (page: Page) =>
+  page.getByRole("textbox", { name: "에이전트에게 보낼 지시" }).evaluate((box) =>
+    [...box.querySelectorAll(".cm-line")]
+      // An empty one holds the placeholder.
+      .map((line) => (line.querySelector(".cm-placeholder") ? "" : line.textContent))
+      .join("\n"),
+  );
+
+/**
+ * Presses Ctrl+C and gives the text of the clipboard. The context needs the clipboard permissions. It is the
+ * clipboard of the headless browser, not that of the user.
+ */
+export async function copied(page: Page): Promise<string> {
+  await page.evaluate(() =>
+    // After the handlers of the app, which listen on the document.
+    window.addEventListener(
+      "copy",
+      ({ clipboardData }) => Object.assign(window, { copiedText: clipboardData?.getData("text/plain") }),
+      { once: true },
+    ),
+  );
+  await page.keyboard.press("Control+C");
+  const [own, text] = await page.evaluate(async () => [
+    (window as { copiedText?: string }).copiedText,
+    await navigator.clipboard.readText(),
+  ]);
+  // Nothing: no handler gave a text, and the browser copied by itself.
+  if (own) expect(text).toBe(own);
+  return text ?? "";
+}

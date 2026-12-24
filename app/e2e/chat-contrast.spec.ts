@@ -1,8 +1,74 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator } from "@playwright/test";
+import { answered, begin, chatUrl, log, writeSaid } from "./chatScreen";
+import { CHAT_TOOLS } from "./chatTools";
 import { startChat } from "./measure";
 import { expect, test } from "./support";
+import { expectReadable, look, showTheme, THEMES } from "./themes";
+
+/** Every colour an answer can have. `emphasis` and `strong` have none of their own, `invalid` that of `tag`. */
+const COLOURS = "comment keyword string number function type property tag heading link inserted deleted".split(" ");
+const ANSWER = `# 제목
+
+본문 글과 \`한 낱말\`, [문서](https://example.com/a), src/main.rs:3
+
+> 인용한 글
+
+\`\`\`ts
+// 설명
+export class First { size = 3; }
+const name: string = call("글");
+\`\`\`
+
+\`\`\`html
+<p class="a">글</p>
+\`\`\`
+
+\`\`\`md
+# 큰 글
+[글](https://example.com)
+\`\`\`
+
+\`\`\`diff
++새 줄
+-옛 줄
+\`\`\`
+
+\`\`\`
+색 없는 줄
+\`\`\`
+`;
+
+test("every colour of an answer can be read", async ({ page, stack }) => {
+  const tool = CHAT_TOOLS.find(({ name }) => name === "synthetic")!;
+  const folder = join(stack.home, "one");
+  tool.prepare(stack);
+  writeSaid(folder, "colours.json", { head: ANSWER });
+  const id = await begin(stack, tool, folder, "one", "say: colours.json");
+  const list = log(page);
+  for (const theme of THEMES.slice(0, 2))
+    await test.step(theme.name, async () => {
+      await showTheme(page, chatUrl(stack, id), theme);
+      await answered(page, "say: colours.json");
+      // The parsers of the languages come later than the text.
+      for (const name of COLOURS) await list.locator(`.tok-${name}`).first().waitFor();
+      const parts = {
+        text: list.getByText(/^본문 글과/),
+        heading: list.getByRole("heading", { name: "제목" }),
+        quote: list.getByText("인용한 글", { exact: true }),
+        "a word of code": list.getByText("한 낱말", { exact: true }),
+        link: list.getByRole("link").first(),
+        "the host of a link": list.getByRole("link").first().getByText("(example.com)"),
+        path: list.getByRole("button", { name: "src/main.rs:3", exact: true }),
+        "the name of a language": list.getByText("diff", { exact: true }),
+        "code without colour": list.getByText("색 없는 줄", { exact: true }),
+      };
+      for (const [name, part] of Object.entries(parts)) expectReadable(await look(part), `${theme.name}: ${name}`);
+      for (const part of await list.locator("[class*=tok-]").all())
+        expectReadable(await look(part), `${theme.name}: ${await part.getAttribute("class")}`);
+    });
+});
 
 /** The colours of `node`, beside the ones the user's high contrast theme has for what is chosen. */
 const colours = (node: Locator) =>
