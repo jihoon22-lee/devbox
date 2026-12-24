@@ -197,17 +197,7 @@ pub(crate) fn never_started(tx: &Transaction<'_>, task: &mut AgentTask) -> rusql
     let ReadChat::Found(mut chat) = chats::read(tx, &task.id)? else {
         return Ok(());
     };
-    for mut row in chats::unfinished(tx, &task.id)? {
-        if row.state == InstructionState::Queued {
-            row.state = InstructionState::Withdrawn;
-            if let Some(stored) = &mut row.stored {
-                stored.at_ms = now_ms();
-            }
-            chats::put_instruction(tx, &mut chat, &row)?;
-        }
-    }
-    chat.record.process = ChatProcess::Off;
-    chat.record.direct = None;
+    take_back(tx, &mut chat)?;
     chats::update(tx, &chat)?;
     let (waiting, unknown) = chats::waiting(tx, &task.id)?;
     task.chat = Some(ChatSummary {
@@ -216,6 +206,22 @@ pub(crate) fn never_started(tx: &Transaction<'_>, task: &mut AgentTask) -> rusql
         waiting,
         unknown,
     });
+    Ok(())
+}
+
+/// What waits to be sent is taken back, and nothing runs.
+pub(super) fn take_back(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
+    for mut row in chats::unfinished(tx, &chat.id)? {
+        if row.state == InstructionState::Queued {
+            row.state = InstructionState::Withdrawn;
+            if let Some(stored) = &mut row.stored {
+                stored.at_ms = now_ms();
+            }
+            chats::put_instruction(tx, chat, &row)?;
+        }
+    }
+    chat.record.process = ChatProcess::Off;
+    chat.record.direct = None;
     Ok(())
 }
 

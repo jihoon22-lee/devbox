@@ -107,6 +107,10 @@ pub(super) fn activity_rules(
 /// daemon still starts: the problem is reported and [`retry_agents`] takes over with the
 /// tasks as they are now, which is all a late reconcile may touch.
 pub(super) async fn initialize_agents(services: &Services) -> Option<KnownTasks> {
+    // Before initialization: conversations go on also while tmux cannot list sessions.
+    if services.agents.restore_chats().await.is_err() {
+        tracing::warn!("conversations are not restored; each is when it is first used");
+    }
     let error = services.agents.initialize().await.err()?;
     services.startup.agents(Some(&error));
     tracing::warn!(

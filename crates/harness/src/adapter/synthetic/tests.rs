@@ -441,6 +441,21 @@ fn work_without_the_later_field_is_inside_the_tool() {
 }
 
 #[test]
+fn a_wake_ends_an_open_quiet_turn_also_after_a_load() {
+    let mut adapter = adapter();
+    let started =
+        br#"{"event":{"type":"turnStarted","value":{"turn":"t","by":"tool","quiet":true}}}"#;
+    adapter.step(out(started));
+    let mut loaded = super::Synthetic.load(&adapter.save()).expect("loaded");
+    let ended = Event::TurnEnded {
+        turn: "t".into(),
+        end: TurnEnd::Quiet,
+    };
+    assert_eq!(loaded.step(Input::Wake).events, vec![ended]);
+    assert_eq!(loaded.step(Input::Wake), Step::default());
+}
+
+#[test]
 fn process_and_wake_lines_are_followed_and_others_ignored() {
     let mut adapter = adapter();
     assert_eq!(adapter.wake(), None);

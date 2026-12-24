@@ -31,6 +31,18 @@ pub(super) struct TextOf {
     pub(super) part: u32,
 }
 
+/// The records of before this connection are still coming.
+pub(super) struct Replay {
+    /// The first number the host had not given when it greeted.
+    pub(super) next_seq: u64,
+    /// The last write the host had then.
+    pub(super) last_write: u64,
+    /// The last write stored as to be sent when the connection was made.
+    pub(super) sent: u64,
+    /// Writes made meanwhile: stored, and sent after those that did not arrive are told.
+    pub(super) held: Vec<Write>,
+}
+
 pub(super) struct Link {
     pub(super) client: HostClient,
     pub(super) host_pid: u32,
@@ -39,6 +51,7 @@ pub(super) struct Link {
     pub(super) open: Open,
     pub(super) adapter: Option<Box<dyn Adapter>>,
     pub(super) reached: Reached,
+    pub(super) replay: Option<Replay>,
     /// What the next write stores, sends and does.
     pub(super) changes: Vec<Change>,
     pub(super) writes: Vec<Write>,
@@ -101,6 +114,7 @@ impl Link {
             open,
             adapter: None,
             reached: Reached::of(chat),
+            replay: None,
             changes: Vec::new(),
             writes: Vec::new(),
             steps: Vec::new(),

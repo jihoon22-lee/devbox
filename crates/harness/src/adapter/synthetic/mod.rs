@@ -4,7 +4,7 @@
 use super::{
     Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, Helper, Input, Open,
     OpenFailure, Place, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles,
-    WriteKind, Writes,
+    TurnEnd, WriteKind, Writes,
 };
 use crate::model::text::clean;
 use crate::model::{Applies, ChosenSettings, PermissionChoice, SettingKey};
@@ -201,6 +201,7 @@ impl Tool for Synthetic {
             answered: false,
             closing: false,
             wake_ms: 0,
+            quiet: None,
             stderr: String::new(),
         }))
     }
@@ -222,6 +223,9 @@ struct State {
     answered: bool,
     closing: bool,
     wake_ms: u64,
+    /// The open quiet turn, which a wake ends.
+    #[serde(default)]
+    quiet: Option<String>,
     /// The end of the standard error, kept only until the tool is open.
     stderr: String,
 }
@@ -284,6 +288,15 @@ impl SyntheticAdapter {
                     self.0.answered = true;
                     self.0.stderr = String::new();
                 }
+                match &*event {
+                    Event::TurnStarted {
+                        turn, quiet: true, ..
+                    } => self.0.quiet = Some(turn.clone()),
+                    Event::TurnEnded { turn, .. } => {
+                        self.0.quiet.take_if(|quiet| quiet == turn);
+                    }
+                    _ => {}
+                }
                 if let Event::RequestClosed { request } = &*event {
                     self.0.writes.closed(request);
                 }
@@ -341,8 +354,14 @@ impl Adapter for SyntheticAdapter {
                         .push(Event::OpenFailed(OpenFailure::Tool { message }));
                 }
             }
-            // The actor notes lost output; the tool says for itself what a wake is for.
-            Input::TooLong { .. } | Input::Lost | Input::Wake => {}
+            Input::Wake => {
+                if let Some(turn) = self.0.quiet.take() {
+                    let end = TurnEnd::Quiet;
+                    step.events.push(Event::TurnEnded { turn, end });
+                }
+            }
+            // The actor notes lost output.
+            Input::TooLong { .. } | Input::Lost => {}
         }
         step
     }

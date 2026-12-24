@@ -24,6 +24,8 @@ domain_error! {
         ChatChanged { generation: u32 } = "agents.chat_changed",
         // The tool ended and is not connected.
         ChatOff {} = "agents.chat_off",
+        // A process of before is still there and cannot be spoken to.
+        OldProcess {} = "agents.old_process",
         // A send while the tool is answering or about to.
         TurnRunning {} = "agents.turn_running",
         // The answer to steer is over.

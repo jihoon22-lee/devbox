@@ -99,8 +99,16 @@ impl Chat {
 }
 
 impl Chat {
-    /// Every text value of `sql` in this daemon's database.
-    pub async fn query(&self, sql: &str) -> Vec<String> {
+    /// Changes this daemon's database.
+    pub async fn execute(&self, sql: &str) {
+        let sql = sql.to_owned();
+        self.database()
+            .write(move |tx| tx.execute_batch(&sql))
+            .await
+            .expect("owned write");
+    }
+
+    fn database(&self) -> devbox_core::Db {
         let migrations: Vec<_> = devbox_projects::MIGRATIONS
             .iter()
             .chain(devbox_terminal::MIGRATIONS)
@@ -113,20 +121,25 @@ impl Chat {
             .chain(devbox_activity::MIGRATIONS)
             .copied()
             .collect();
-        let db = devbox_core::Db::open(
+        devbox_core::Db::open(
             &self.daemon.paths.db_path,
             &self.daemon.paths.backups_dir,
             env!("CARGO_PKG_VERSION"),
             &migrations,
         )
-        .expect("owned DB");
+        .expect("owned DB")
+    }
+
+    /// Every text value of `sql` in this daemon's database.
+    pub async fn query(&self, sql: &str) -> Vec<String> {
         let sql = sql.to_owned();
-        db.read(move |connection| {
-            let mut statement = connection.prepare(&sql)?;
-            statement.query_map([], |row| row.get(0))?.collect()
-        })
-        .await
-        .expect("owned query")
+        self.database()
+            .read(move |connection| {
+                let mut statement = connection.prepare(&sql)?;
+                statement.query_map([], |row| row.get(0))?.collect()
+            })
+            .await
+            .expect("owned query")
     }
 
     /// The stored body of the only conversation.
@@ -432,4 +445,63 @@ pub async fn change(client: &Client, id: &str, change: Value) -> Value {
 /// The events that make a turn of the instruction and keep it open until `gate` is there.
 pub fn held_turn(gate: &Path) -> Vec<Value> {
     vec![accepted(), turn_started(), json!({"waitFor":gate})]
+}
+
+impl Chat {
+    /// A daemon that ends itself at `point`, launched.
+    pub fn faulted(point: &str) -> Self {
+        let mut chat = Self::new();
+        chat.daemon
+            .extra_env
+            .push(("DEVBOX_TEST_FAULT".into(), point.into()));
+        chat.daemon.launch();
+        chat
+    }
+
+    /// Waits until the daemon has ended by itself.
+    pub async fn dies(&mut self) {
+        let mut child = self.daemon.child.take().expect("daemon");
+        let deadline = Instant::now() + PATIENCE;
+        while child.0.try_wait().expect("daemon").is_none() {
+            assert!(Instant::now() < deadline, "the daemon stops");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Launches again, without a fault.
+    pub fn relaunch(&mut self) {
+        self.daemon
+            .extra_env
+            .retain(|(key, _)| key != "DEVBOX_TEST_FAULT");
+        self.daemon.launch();
+    }
+}
+
+/// Accepts, opens a turn and holds it until `gate` is there, then answers and ends it `ends`
+/// times.
+pub fn held(gate: &Path, ends: usize) -> Value {
+    let answer = json!({"key":"$turn-answer","turn":"$turn","open":false,
+        "body":{"kind":"answer","text":"done","questions":[]}});
+    let mut actions = held_turn(gate);
+    actions.push(event("item", answer));
+    actions.extend(std::iter::repeat_n(turn_ended(), ends));
+    let done = gate.with_extension("done");
+    actions.push(json!({"spawn":["touch", done]}));
+    on("instruct", actions)
+}
+
+/// Until the record has an open turn.
+pub async fn turn_open(chat: &Chat) {
+    let deadline = Instant::now() + PATIENCE;
+    while chat.record().await["turn"].is_null() {
+        assert!(Instant::now() < deadline, "no turn in time");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+pub fn notices<'a>(items: &'a [Value], code: &str) -> Vec<&'a Value> {
+    of_kind(items, "notice")
+        .into_iter()
+        .filter(|body| body["code"] == code)
+        .collect()
 }

@@ -101,7 +101,8 @@ impl Actor {
         }
         let Some(first) = first else {
             // The host and the tool stay.
-            return self.release().await;
+            self.release().await;
+            return self.again();
         };
         let (mut bytes, mut count, mut next) = (0, 0, Some(first));
         while let Some(entry) = next {
@@ -125,6 +126,7 @@ impl Actor {
         } else if link.save_at.is_none() {
             link.save_at = Some(Instant::now() + SAVE);
         }
+        self.caught_up().await;
     }
 
     /// One record of the host, into the adapter and into the next write.
@@ -327,6 +329,7 @@ impl Actor {
             Err(error) => {
                 if linked {
                     self.link = None;
+                    self.again();
                 }
                 return Err(error);
             }
@@ -355,10 +358,15 @@ impl Actor {
         let steps = std::mem::take(&mut link.steps);
         if send {
             // A connection that is gone shows at the next read; the records come again.
-            for write in writes {
-                let _ = link
-                    .client
-                    .send(ToHost::Write { id: write.id }, write.bytes);
+            match &mut link.replay {
+                Some(replay) => replay.held.extend(writes),
+                None => {
+                    for write in writes {
+                        let _ = link
+                            .client
+                            .send(ToHost::Write { id: write.id }, write.bytes);
+                    }
+                }
             }
             let seq = link.reached.seq;
             if seq > 0 {
@@ -373,8 +381,14 @@ impl Actor {
                         let _ = link.client.send(ToHost::Terminate, Vec::new());
                     }
                     ProcessStep::StopScope => {
-                        if let Err(error) = self.svc.stop_scope(&self.id, link.generation).await {
-                            tracing::warn!(agent = %self.id, ?error, "a scope was not stopped");
+                        // The error can hold a path.
+                        if self
+                            .svc
+                            .stop_scope(&self.id, link.generation)
+                            .await
+                            .is_err()
+                        {
+                            tracing::warn!(agent = %self.id, "a scope was not stopped");
                         }
                     }
                 }
@@ -389,7 +403,7 @@ impl Actor {
     }
 
     /// After a write: the numbers for later notices, and the held pieces it now holds.
-    async fn stored(&mut self) {
+    pub(super) async fn stored(&mut self) {
         let id = self.id.clone();
         let read = self
             .svc

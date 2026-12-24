@@ -15,6 +15,7 @@ pub mod model;
 pub mod next;
 mod queue;
 mod requests;
+pub(crate) mod restore;
 pub mod state;
 pub mod store;
 mod submit;
@@ -31,9 +32,13 @@ use crate::{
 };
 use actor::{Actor, ActorMessage};
 use devbox_protocol::Fail;
+use restore::Found;
 use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, Weak},
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -55,6 +60,10 @@ pub(crate) struct Chats {
     service: OnceLock<Weak<AgentsService>>,
     actors: Mutex<HashMap<String, mpsc::UnboundedSender<ActorMessage>>>,
     hosts: Hosts,
+    /// The daemon's start has stopped what waited in every conversation.
+    restored: AtomicBool,
+    /// The conversations that have had an actor.
+    seen: Mutex<HashSet<String>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -101,14 +110,41 @@ impl Chats {
                 None => Some(message),
             };
             if let Some(message) = unsent {
-                let (sender, receiver) = mpsc::unbounded_channel();
+                let sender = self.spawn(&mut actors, &service, id, None);
                 let _ = sender.send(message);
-                actors.insert(id.to_owned(), sender);
-                let actor = Actor::new(service.clone(), id.to_owned());
-                service.background.spawn(actor.run(receiver));
             }
         }
         answered.await.map_err(|_| gone("left without an answer"))?
+    }
+
+    fn spawn<'a>(
+        &self,
+        actors: &'a mut HashMap<String, mpsc::UnboundedSender<ActorMessage>>,
+        service: &Arc<AgentsService>,
+        id: &str,
+        found: Option<Found>,
+    ) -> &'a mpsc::UnboundedSender<ActorMessage> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        // Without the start's own pass, the first actor of a conversation stops what waits.
+        let first = locked(&self.seen).insert(id.to_owned());
+        let stop_waiting = first && !self.restored.load(Ordering::SeqCst);
+        let actor = Actor::new(service.clone(), id.to_owned());
+        service
+            .background
+            .spawn(actor.run(receiver, found, stop_waiting));
+        actors.entry(id.to_owned()).insert_entry(sender).into_mut()
+    }
+
+    fn restored(&self) {
+        self.restored.store(true, Ordering::SeqCst);
+    }
+
+    /// An actor for a conversation found at the daemon's start.
+    fn restore(&self, service: &Arc<AgentsService>, id: &str, found: Found) {
+        let mut actors = locked(&self.actors);
+        if !actors.contains_key(id) {
+            self.spawn(&mut actors, service, id, Some(found));
+        }
     }
 
     fn started(&self, id: &str, generation: u32, pid: i32) {
@@ -165,6 +201,8 @@ mod next_tests;
 mod queue_tests;
 #[cfg(test)]
 mod requests_tests;
+#[cfg(test)]
+mod restore_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]

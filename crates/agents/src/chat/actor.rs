@@ -2,6 +2,8 @@
 //! connection to the host. Each step that sends something is stored with its number first, so that
 //! after a crash the numbers tell what happened.
 
+mod attach;
+mod end_host;
 mod link;
 mod records;
 
@@ -12,6 +14,7 @@ use super::{
     fault::Fault,
     launch::{LaunchError, TAKE_OVER, end_process, raise_generation},
     model::*,
+    restore::Found,
     store::{self as chats, ChatRow, ReadChat},
     write::ChatWrite,
 };
@@ -25,7 +28,7 @@ use devbox_harness::{
 };
 use devbox_protocol::{Fail, Internal};
 use link::Link;
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 use tokio::{
     sync::{mpsc, oneshot},
     time::{Duration, Instant, sleep, sleep_until, timeout_at},
@@ -70,10 +73,26 @@ pub(crate) enum ActorMessage {
 /// A step of the adapter, or a write of what it said, panicked.
 struct Panicked;
 
+/// What a conversation without a connection waits for.
+enum Watch {
+    /// The host is looked for again.
+    Again(Instant),
+    /// A host that nothing may be written to is waited for until it is gone. Until then nothing
+    /// starts a second process for the conversation.
+    Gone {
+        at: Instant,
+        socket: PathBuf,
+        generation: u32,
+        /// Also until no scope of the generation runs.
+        scope: bool,
+    },
+}
+
 pub(super) struct Actor {
     svc: Arc<AgentsService>,
     id: String,
     link: Option<Box<Link>>,
+    watch: Option<Watch>,
 }
 
 impl Actor {
@@ -82,17 +101,41 @@ impl Actor {
             svc,
             id,
             link: None,
+            watch: None,
         }
     }
 
-    pub(super) async fn run(mut self, mut messages: mpsc::UnboundedReceiver<ActorMessage>) {
+    /// `found`: what the daemon's start saw of this task's hosts. `stop_waiting`: that start
+    /// did not stop what waits here.
+    pub(super) async fn run(
+        mut self,
+        mut messages: mpsc::UnboundedReceiver<ActorMessage>,
+        found: Option<Found>,
+        stop_waiting: bool,
+    ) {
         let stop = self.svc.stop.clone();
+        if stop_waiting {
+            self.stop_waiting().await;
+        }
+        self.arrive(found).await;
         loop {
             let wanted = self.link.as_ref().is_some_and(|link| link.open_failed);
             if wanted && let Err(error) = self.end_tool().await {
                 self.log_failure(&error);
             }
             let Some(link) = &mut self.link else {
+                if let Some(watch) = &self.watch {
+                    let at = match watch {
+                        Watch::Again(at) | Watch::Gone { at, .. } => *at,
+                    };
+                    tokio::select! {
+                        biased;
+                        _ = stop.cancelled() => self.watch = None,
+                        Some(message) = messages.recv() => self.handle(message).await,
+                        _ = sleep_until(at) => self.look().await,
+                    }
+                    continue;
+                }
                 match self.svc.chats.leave(&self.id, &mut messages) {
                     Some(message) => {
                         self.handle(message).await;
@@ -143,7 +186,38 @@ impl Actor {
         self.asked(Ask::change(request, features)).await
     }
 
+    /// While a process of before is out of reach nothing is opened, sent or set.
+    async fn refuse_old(&mut self, message: ActorMessage) -> Option<ActorMessage> {
+        let task = self.svc.get(&self.id).await;
+        let unknown = task.is_ok_and(|task| {
+            task.chat
+                .is_some_and(|chat| chat.process == ChatProcess::Unknown)
+        });
+        if !unknown {
+            return Some(message);
+        }
+        fn old<T>(reply: oneshot::Sender<Result<T>>) -> Option<ActorMessage> {
+            let _ = reply.send(Err(AgentsError::OldProcess {}.into()));
+            None
+        }
+        match message {
+            ActorMessage::Launch { reply } => old(reply),
+            ActorMessage::Submit { reply, .. } => old(reply),
+            ActorMessage::Respond { reply, .. } | ActorMessage::Interrupt { reply, .. } => {
+                old(reply)
+            }
+            ActorMessage::Queue { request, reply } => match request.change {
+                QueueChange::Resume => old(reply),
+                // What only changes the store.
+                _ => Some(ActorMessage::Queue { request, reply }),
+            },
+        }
+    }
+
     async fn handle(&mut self, message: ActorMessage) {
+        let Some(message) = self.refuse_old(message).await else {
+            return;
+        };
         match message {
             ActorMessage::Launch { reply } => self.start(reply).await,
             ActorMessage::Submit { request, reply } => {
@@ -217,7 +291,8 @@ impl Actor {
 
     /// Answers once the generation is stored; what fails later shows as the task's state.
     async fn start(&mut self, reply: oneshot::Sender<Result<()>>) {
-        if self.link.is_some() {
+        // A host that is still looked for would be a second one.
+        if self.link.is_some() || self.watch.is_some() {
             let _ = reply.send(Ok(()));
             return;
         }
@@ -276,6 +351,7 @@ impl Actor {
         if let Err(error) = stored {
             self.log_failure(&error);
         }
+        self.watch_start(generation);
     }
 
     /// (4): until the host listens.
@@ -304,23 +380,14 @@ impl Actor {
         };
         let family = crate::profile::resolve(&self.svc.profiles, &task.profile)
             .and_then(|profile| crate::profile::chat_family(&profile));
-        let (Some(family), Some(open)) = (family, chat.record.open.clone()) else {
+        let (Some(family), Some(_)) = (family, &chat.record.open) else {
             // Nothing could speak to this host, so the start is taken back.
             return self
                 .start_failed(target.generation, LaunchError::NoAnswer)
                 .await;
         };
-        // What an earlier connection held would win over the replayed pieces.
-        self.svc.live.clear(&self.id);
         let tool = adapter::tool(family);
-        self.link = Some(Box::new(Link::new(
-            client,
-            &hello,
-            &chat,
-            target.generation,
-            tool,
-            open,
-        )));
+        self.go_on(client, &hello, chat, &task, tool, None).await;
     }
 
     /// What a timer is due for.
@@ -385,6 +452,7 @@ impl Actor {
         if let Err(error) = stored {
             self.log_failure(&error);
         }
+        self.watch_gone(generation);
     }
 
     /// Ends the tool: a failed start, and later a reopening, an ending and an idle tool.
