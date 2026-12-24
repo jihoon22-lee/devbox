@@ -1,0 +1,268 @@
+//! Opening and reopening a conversation, and what Pi answers to the questions we ask.
+
+use super::{Phase, Session, UNASKED};
+use crate::adapter::rpc::lists::{self, Listed, Model};
+use crate::adapter::rpc::pipe::{After, Why};
+use crate::adapter::rpc::settings::{ToolState, flags, wanted};
+use crate::adapter::rpc::wire::{Line, odd};
+use crate::adapter::rpc::{Record, message};
+use crate::adapter::{Conversation, Event, FolderSettings, Open, OpenFailure, Step};
+use crate::model::ReportedPermission;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+
+const NOT_KEPT: &str =
+    "Pi가 대화를 저장하지 않아 다시 열 수 없습니다. 프로필 명령에서 --no-session을 빼세요.";
+const TOO_LONG: &str =
+    "대화 파일의 경로가 너무 길어 다시 열 수 없습니다. 경로가 더 짧은 폴더에서 시작하세요.";
+const ASKED: &str = "확장이 시작하면서 질문을 해 Pi가 끝났습니다. 그 확장을 끄고 다시 여세요.";
+/// Said for every new conversation we name, so it is never why Pi did not open.
+const OURS: &[u8] = b"Warning: No project session found with id";
+/// `Conversation.id` holds at most this much.
+const MAX_RECORD: usize = 1024;
+
+pub(super) fn arguments(open: &Open) -> Vec<String> {
+    // Always said: a saved answer or a global default would load a folder nobody was asked about.
+    let approve = match open.trust {
+        FolderSettings::Use => "--approve",
+        FolderSettings::Without | FolderSettings::NotAsked => "--no-approve",
+    };
+    let mut arguments: Vec<String> = ["--mode", "rpc", approve].map(Into::into).into();
+    let used = open.conversation.as_ref().is_some_and(|c| c.used);
+    let (flag, value) = match Record::of(open) {
+        Ok(Some(record)) if used => ("--session", record.file.to_string_lossy().into_owned()),
+        Ok(Some(record)) => ("--session-id", record.id),
+        // Also for one that is not opened: without it `--continue` of the profile would load
+        // another conversation.
+        Ok(None) | Err(_) => ("--session-id", open.fresh.clone()),
+    };
+    arguments.extend([flag.to_owned(), value]);
+    arguments.extend(flags(open));
+    arguments
+}
+
+/// Pi's reasoning levels of a model.
+pub(in crate::adapter) fn efforts(model: &Model) -> Vec<String> {
+    if !model.reasoning {
+        return vec!["off".into()];
+    }
+    if let Some(levels) = &model.thinking_levels {
+        return levels.clone();
+    }
+    let map = &model.thinking_level_map;
+    let usual = ["off", "minimal", "low", "medium", "high"];
+    let hidden = |level: &&str| map.get(*level).is_some_and(Option::is_none);
+    let given = |level: &&str| map.get(*level).is_some_and(Option::is_some);
+    usual
+        .into_iter()
+        .filter(|level| !hidden(level))
+        .chain(["xhigh", "max"].into_iter().filter(given))
+        .map(Into::into)
+        .collect()
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Head {
+    #[serde(deserialize_with = "odd")]
+    id: String,
+    #[serde(deserialize_with = "odd")]
+    success: bool,
+    #[serde(deserialize_with = "odd")]
+    error: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, bound = "T: DeserializeOwned + Default")]
+struct Data<T> {
+    #[serde(deserialize_with = "odd")]
+    data: T,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Models {
+    #[serde(deserialize_with = "odd")]
+    models: Vec<Model>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Commands {
+    #[serde(deserialize_with = "odd")]
+    commands: Vec<Listed>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Asking {
+    #[serde(deserialize_with = "odd")]
+    method: String,
+}
+
+fn data<T: DeserializeOwned + Default>(line: &Line<'_>) -> T {
+    line.read::<Data<T>>().data
+}
+
+impl Session {
+    pub(super) fn start(&mut self, step: &mut Step) {
+        if let Err(failure) = Record::of(&self.0.open) {
+            return self.fail(step, failure);
+        }
+        let after = After::Open;
+        self.0
+            .pipe
+            .ask(step, Why::State { after }, "get_state", json!({}));
+    }
+
+    pub(super) fn complained(&mut self, line: &[u8]) {
+        if self.0.phase == Phase::Opening && !line.starts_with(OURS) {
+            self.0.complaint.push(line);
+        }
+    }
+
+    pub(super) fn ended(&mut self, step: &mut Step) {
+        let mut text = self.0.complaint.text();
+        if text.is_empty() && self.0.asked_while_opening {
+            text = ASKED.into();
+        }
+        self.fail(step, OpenFailure::Tool { message: text });
+    }
+
+    pub(super) fn line(&mut self, step: &mut Step, bytes: &[u8]) {
+        if self.0.phase == Phase::Failed {
+            return;
+        }
+        let Some(line) = Line::parse(bytes) else {
+            return;
+        };
+        let opening = self.0.phase == Phase::Opening;
+        match line.kind.as_str() {
+            "response" => self.response(step, &line),
+            // No answer is written: Pi does not hear one while it opens.
+            "extension_ui_request" if opening => {
+                let method = line.read::<Asking>().method;
+                self.0.asked_while_opening |=
+                    matches!(method.as_str(), "select" | "confirm" | "input" | "editor");
+            }
+            "thinking_level_changed" if !opening => {
+                self.0.settings.changed(step, &mut self.0.pipe);
+            }
+            _ => {}
+        }
+    }
+
+    fn response(&mut self, step: &mut Step, line: &Line<'_>) {
+        let head: Head = line.read();
+        let Some((_, why)) = self.0.pipe.answered(&head.id) else {
+            return;
+        };
+        let error = (!head.success).then_some(head.error.as_str());
+        match why {
+            Why::State { after } => {
+                let state = head.success.then(|| data::<ToolState>(line));
+                if after == After::Open {
+                    self.opened(step, state.ok_or(head.error));
+                } else {
+                    let (settings, pipe) = (&mut self.0.settings, &mut self.0.pipe);
+                    settings.told(step, pipe, after, state.as_ref());
+                }
+            }
+            Why::Model { .. } | Why::Effort { .. } => {
+                self.0
+                    .settings
+                    .answered(step, &mut self.0.pipe, &why, error);
+            }
+            Why::Models if head.success => {
+                let listed = data::<Models>(line).models;
+                lists::models(step, &listed, self.0.standing.as_deref(), efforts);
+            }
+            Why::Commands if head.success => {
+                lists::commands(step, data::<Commands>(line).commands);
+            }
+            Why::Stats if head.success => lists::totals(step, line),
+            _ => {}
+        }
+    }
+
+    /// The first `get_state` was answered: the conversation is the one we asked for, or none.
+    fn opened(&mut self, step: &mut Step, state: Result<ToolState, String>) {
+        if self.0.phase != Phase::Opening {
+            return;
+        }
+        let (conversation, state) = match self.check(state) {
+            Ok(checked) => checked,
+            Err(failure) => return self.fail(step, failure),
+        };
+        self.0.phase = Phase::Opened;
+        self.0.complaint = Default::default();
+        step.events.push(Event::Opened {
+            conversation,
+            version: None,
+            replaced: false,
+        });
+        let mut reported = self.0.settings.begin(&state);
+        reported.permission = Some(ReportedPermission {
+            value: Some(UNASKED.into()),
+            detail: "Pi에 승인 기능 없음".into(),
+        });
+        step.events.push(Event::Reported(reported));
+        if wanted(&self.0.open).0.is_none() {
+            self.0.standing = state.model();
+        }
+        for (why, name) in [
+            (Why::Models, "get_available_models"),
+            (Why::Commands, "get_commands"),
+            (Why::Stats, "get_session_stats"),
+        ] {
+            self.0.pipe.ask(step, why, name, json!({}));
+        }
+    }
+
+    fn check(&self, state: Result<ToolState, String>) -> Result<(String, ToolState), OpenFailure> {
+        let tool = |text: &str| OpenFailure::Tool {
+            message: message(text),
+        };
+        let open = &self.0.open;
+        let state = state.map_err(|error| tool(&error))?;
+        let Some(file) = state.session_file.as_deref().filter(|f| !f.is_empty()) else {
+            return Err(tool(NOT_KEPT));
+        };
+        let stored: Option<&Conversation> = open.conversation.as_ref();
+        let used = stored.is_some_and(|conversation| conversation.used);
+        // Pi makes an empty conversation where the file is gone, and says nothing.
+        if used && state.message_count == 0 {
+            return Err(OpenFailure::Gone);
+        }
+        let asked = match Record::of(open)? {
+            Some(record) => record.id,
+            None => open.fresh.clone(),
+        };
+        if state.session_id != asked {
+            return Err(OpenFailure::OtherConversation);
+        }
+        let Some(model) = state.model() else {
+            return Err(OpenFailure::SignIn);
+        };
+        // A name without a provider is left to Pi to resolve.
+        let other = |wanted: &str| wanted.contains('/') && wanted != model;
+        if wanted(open).0.is_some_and(other) {
+            return Err(OpenFailure::OtherSettings);
+        }
+        // Kept letter for letter: another text reads as a conversation that was never used.
+        if let Some(conversation) = stored.filter(|conversation| conversation.used) {
+            return Ok((conversation.id.clone(), state));
+        }
+        let record = Record {
+            id: state.session_id.clone(),
+            file: open.folder.join(file),
+            folder: open.folder.clone(),
+        };
+        serde_json::to_string(&record)
+            .ok()
+            .filter(|text| text.len() <= MAX_RECORD)
+            .map(|text| (text, state))
+            .ok_or_else(|| tool(TOO_LONG))
+    }
+}

@@ -1,6 +1,6 @@
 use crate::adapter::rpc::pipe::{After, Pipe, Why};
-use crate::adapter::rpc::settings::{Settings, ToolState};
-use crate::adapter::{Event, Step};
+use crate::adapter::rpc::settings::{Settings, ToolState, flags, wanted};
+use crate::adapter::{Event, Open, Step};
 use crate::model::{ReportedSettings, SettingKey};
 use serde_json::{Value, json};
 
@@ -320,4 +320,36 @@ fn a_change_that_did_not_arrive_waits_for_nothing() {
         .told(&mut step, &mut drive.pipe, After::Set, Some(&off));
     assert_eq!(step.events, [reported(Some(MODEL), Some("off"))]);
     assert!(step.writes.is_empty());
+}
+
+#[test]
+fn what_was_chosen_goes_before_what_was_said() {
+    let cases = [
+        (Some("p/chosen"), Some("p/told"), Some("p/chosen")),
+        (None, Some("p/told"), Some("p/told")),
+        (None, None, None),
+        (Some("-x"), None, None),
+        (None, Some("-x"), None),
+        (Some("-x"), Some("p/told"), None),
+    ];
+    for (chosen, told, expected) in cases {
+        let owned = |value: Option<&str>| value.map(str::to_owned);
+        let mut open = Open::default();
+        open.settings.model = owned(chosen);
+        open.reported.model = owned(told);
+        assert_eq!(wanted(&open), (expected, None), "model {chosen:?} {told:?}");
+        let mut open = Open::default();
+        open.settings.effort = owned(chosen);
+        open.reported.effort = owned(told);
+        assert_eq!(
+            wanted(&open),
+            (None, expected),
+            "effort {chosen:?} {told:?}"
+        );
+    }
+    let mut open = Open::default();
+    assert!(flags(&open).is_empty());
+    open.settings.model = Some("p/m".into());
+    open.reported.effort = Some("low".into());
+    assert_eq!(flags(&open), ["--model", "p/m", "--thinking", "low"]);
 }

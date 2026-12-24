@@ -1,6 +1,6 @@
 //! The tools Devbox holds a conversation with.
 
-use super::{Tool, antigravity, claude, codex, opencode, synthetic};
+use super::{Tool, antigravity, claude, codex, opencode, pi, synthetic};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -11,6 +11,7 @@ pub enum Family {
     Synthetic,
     Antigravity,
     OpenCode,
+    Pi,
 }
 
 pub fn tool(family: Family) -> &'static dyn Tool {
@@ -20,5 +21,6 @@ pub fn tool(family: Family) -> &'static dyn Tool {
         Family::Synthetic => &synthetic::Synthetic,
         Family::Antigravity => &antigravity::Antigravity,
         Family::OpenCode => &opencode::OpenCode,
+        Family::Pi => &pi::Pi,
     }
 }

@@ -4,7 +4,7 @@
 use super::message;
 use super::pipe::{After, Pipe, Why};
 use super::wire::odd;
-use crate::adapter::{Event, Step};
+use crate::adapter::{Event, Open, Step};
 use crate::model::{ReportedSettings, SettingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -63,6 +63,29 @@ impl ToolState {
             permission: None,
         }
     }
+}
+
+/// The model and the reasoning to open with: what was chosen, else what the tool last said. A
+/// value that starts with "-" is left out.
+pub fn wanted(open: &Open) -> (Option<&str>, Option<&str>) {
+    fn pick<'a>(chosen: &'a Option<String>, told: &'a Option<String>) -> Option<&'a str> {
+        let value = chosen.as_deref().or(told.as_deref());
+        value.filter(|value| !value.starts_with('-'))
+    }
+    (
+        pick(&open.settings.model, &open.reported.model),
+        pick(&open.settings.effort, &open.reported.effort),
+    )
+}
+
+/// `--model` and `--thinking` for these.
+pub fn flags(open: &Open) -> Vec<String> {
+    let (model, effort) = wanted(open);
+    [("--model", model), ("--thinking", effort)]
+        .into_iter()
+        .filter_map(|(flag, value)| Some([flag.to_owned(), value?.to_owned()]))
+        .flatten()
+        .collect()
 }
 
 /// Model and reasoning: what the tool last said, and the change the user waits for.

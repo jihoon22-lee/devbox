@@ -1,6 +1,230 @@
 //! `pi --mode rpc`: JSON lines over pipes, one conversation per process.
 
+mod open;
 pub mod trust;
 
 #[cfg(test)]
+mod open_tests;
+#[cfg(test)]
 mod trust_tests;
+
+#[cfg(test)]
+pub(in crate::adapter) use open::efforts;
+
+use super::rpc::Complaint;
+use super::rpc::pipe::Pipe;
+use super::rpc::settings::Settings;
+use super::{
+    Adapter, ChatFeatures, Command, Event, FolderSettings, Input, Open, Place, ProcessStep, Saved,
+    Step, Stream, Support, SupportItem, Tool, TrustFiles,
+};
+use crate::model::{Applies, PermissionChoice, SettingKey};
+use serde::{Deserialize, Serialize};
+use std::io;
+use std::path::PathBuf;
+use std::time::Duration;
+
+const VERSION: u32 = 1;
+pub const PI_MIN_VERSION: &str = "1.10.0";
+/// The only value of the permission: Pi asks before nothing.
+const UNASKED: &str = "unasked";
+/// What Pi was seen to do with `PI_MIN_VERSION`.
+const SUPPORT: [(SupportItem, Support); 11] = {
+    use Support::{No, Unknown, Yes};
+    use SupportItem::*;
+    [
+        (Approval, No),
+        (Question, Yes),
+        (Interrupt, Yes),
+        (Steer, Yes),
+        (Resume, Yes),
+        (History, No),
+        (Commands, Yes),
+        (Context, Yes),
+        (Compact, Yes),
+        (Work, No),
+        (Delegation, Unknown),
+    ]
+};
+
+pub struct Pi;
+
+impl Tool for Pi {
+    fn support(&self) -> &'static [(SupportItem, Support)] {
+        &SUPPORT
+    }
+
+    fn features(&self) -> ChatFeatures {
+        ChatFeatures {
+            steer: true,
+            compact: true,
+            slash_text: true,
+            work: false,
+        }
+    }
+
+    /// Pi's record has no id of our instructions, so none can be found, and what is left here
+    /// would be taken as found.
+    fn recall(&self, open: &mut Open, _place: &Place<'_>) -> io::Result<()> {
+        open.unsettled.clear();
+        Ok(())
+    }
+
+    fn arguments(&self, open: &Open) -> Vec<String> {
+        open::arguments(open)
+    }
+
+    fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {
+        trust::files(place)
+    }
+
+    fn permissions(
+        &self,
+        _trust: FolderSettings,
+        _shown: &[PathBuf],
+        _command: &str,
+    ) -> Vec<PermissionChoice> {
+        vec![PermissionChoice {
+            value: UNASKED.into(),
+            label: "묻지 않고 실행".into(),
+            note:
+                "Pi에는 실행 전에 묻는 방식이 없습니다. 이 PC의 파일과 네트워크를 묻지 않고 씁니다."
+                    .into(),
+        }]
+    }
+
+    fn applies(&self, key: SettingKey, _value: Option<&str>) -> Applies {
+        match key {
+            SettingKey::Model | SettingKey::Effort => Applies::ByItself,
+            SettingKey::Permission => Applies::Reopen,
+        }
+    }
+
+    fn resume_proven(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn open(&self, open: Open) -> Box<dyn Adapter> {
+        Box::new(Session(State::new(open)))
+    }
+
+    fn load(&self, saved: &Saved) -> Option<Box<dyn Adapter>> {
+        if saved.version != VERSION {
+            return None;
+        }
+        let state = serde_json::from_str(&saved.state).ok()?;
+        Some(Box::new(Session(state)))
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Phase {
+    #[default]
+    Opening,
+    Opened,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct State {
+    // No default: a state without it is not loaded.
+    open: Open,
+    #[serde(default)]
+    pipe: Pipe,
+    #[serde(default)]
+    settings: Settings,
+    #[serde(default)]
+    phase: Phase,
+    /// The end of the standard error, kept only until the tool is open.
+    #[serde(default)]
+    complaint: Complaint,
+    /// An extension asked something while Pi was opening. Pi hears no answer then.
+    #[serde(default)]
+    asked_while_opening: bool,
+    /// The model Pi said it chose by itself.
+    #[serde(default)]
+    standing: Option<String>,
+}
+
+impl State {
+    fn new(open: Open) -> Self {
+        Self {
+            open,
+            pipe: Pipe::default(),
+            settings: Settings::default(),
+            phase: Phase::default(),
+            complaint: Complaint::default(),
+            asked_while_opening: false,
+            standing: None,
+        }
+    }
+}
+
+pub(super) struct Session(State);
+
+impl Adapter for Session {
+    fn step(&mut self, input: Input<'_>) -> Step {
+        let mut step = Step::default();
+        match input {
+            Input::Started => self.start(&mut step),
+            Input::Line {
+                stream: Stream::Out,
+                bytes,
+            } => self.line(&mut step, bytes),
+            Input::Line {
+                stream: Stream::Err,
+                bytes,
+            } => self.complained(bytes),
+            Input::Wrote(id) => {
+                self.0.pipe.wrote(id);
+            }
+            Input::NotWritten(id) => self.not_written(&mut step, id),
+            // Tasks 9.3 and 9.4 add the other commands.
+            Input::Do(Command::Set { key, value }) => {
+                if self.0.phase == Phase::Opened {
+                    self.0.settings.set(&mut step, &mut self.0.pipe, key, value);
+                }
+            }
+            Input::Do(_) => {}
+            Input::Close => step.process = Some(ProcessStep::CloseInput),
+            Input::Ended { .. } => self.ended(&mut step),
+            Input::TooLong { .. } | Input::Lost | Input::Wake => {}
+        }
+        step
+    }
+
+    fn wake(&self) -> Option<Duration> {
+        None
+    }
+
+    fn save(&self) -> Saved {
+        // Strings, numbers, UTF-8 paths and maps with such keys always serialize.
+        let state = serde_json::to_string(&self.0).unwrap_or_default();
+        Saved {
+            version: VERSION,
+            state,
+        }
+    }
+}
+
+impl Session {
+    /// Only the first outcome of the opening counts.
+    fn fail(&mut self, step: &mut Step, failure: super::OpenFailure) {
+        if self.0.phase == Phase::Opening {
+            self.0.phase = Phase::Failed;
+            self.0.complaint = Complaint::default();
+            step.events.push(Event::OpenFailed(failure));
+        }
+    }
+
+    fn not_written(&mut self, step: &mut Step, id: u64) {
+        let before = step.events.len();
+        self.0.pipe.not_written(id, step);
+        let refused = |event: &Event| matches!(event, Event::SettingRefused { .. });
+        if step.events[before..].iter().any(refused) {
+            self.0.settings.forget();
+        }
+    }
+}
