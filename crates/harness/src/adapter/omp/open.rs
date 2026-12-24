@@ -1,22 +1,19 @@
 //! Opening and reopening a conversation, and what omp says until it is open.
 
-use super::own;
-use super::trust::SETTINGS;
+use super::launch::{overridden, reopened};
 use super::{Phase, Session, State};
-use crate::adapter::checkout::{Seen, seen};
 use crate::adapter::rpc::dialogs::Asked;
 use crate::adapter::rpc::lists::{self, Listed, Model};
 use crate::adapter::rpc::pipe::{After, Why};
-use crate::adapter::rpc::settings::{ToolState, flags, wanted};
+use crate::adapter::rpc::settings::{ToolState, wanted};
 use crate::adapter::rpc::wire::{Line, odd, said};
 use crate::adapter::rpc::{Record, message};
-use crate::adapter::{Event, FolderSettings, Open, OpenFailure, Place, Step, TurnBy};
+use crate::adapter::{Event, FolderSettings, Open, OpenFailure, Step, TurnBy};
 use crate::model::text::visible;
-use crate::model::{NoticeCode, NoticeLevel, PermissionChoice, ReportedPermission};
+use crate::model::{NoticeCode, NoticeLevel, ReportedPermission};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
-use std::path::PathBuf;
 
 const NOT_KEPT: &str =
     "omp가 대화를 저장하지 않아 다시 열 수 없습니다. 프로필 명령에서 --no-session을 빼세요.";
@@ -42,112 +39,6 @@ const BUILTIN: [&str; 7] = [
     "dirs",
     "changelog",
 ];
-
-/// The record whose file the conversation is reopened from. `None` where it is made anew.
-fn reopened(open: &Open) -> Option<Record> {
-    open.conversation.as_ref().filter(|c| c.used)?;
-    Record::of(open).ok().flatten()
-}
-
-pub(super) fn arguments(open: &Open) -> Vec<String> {
-    let cwd = format!("--cwd={}", open.folder.to_string_lossy());
-    let mut arguments: Vec<String> = ["--mode", "rpc-ui", "--allow-home", &cwd]
-        .map(Into::into)
-        .into();
-    let mut add = |words: &[&str]| arguments.extend(words.iter().map(|&w| w.to_owned()));
-    // Else it starts the language servers that lie in the folder, asking nobody.
-    if open.trust != FolderSettings::Use {
-        add(&["--no-lsp"]);
-    }
-    if open.trust == FolderSettings::Without {
-        // Only a server nobody has is left, so none is started.
-        add(&[
-            "--no-extensions",
-            "--no-skills",
-            "--no-rules",
-            "--only-mcp=devbox-none",
-        ]);
-    }
-    match reopened(open) {
-        // Never by the id: omp would open the folder the record names and run its files.
-        Some(record) => add(&["--resume", &record.file.to_string_lossy()]),
-        None => add(&["--session-id", &open.fresh]),
-    }
-    let mode = open.settings.permission.as_deref();
-    let mode = mode.filter(|mode| !mode.is_empty());
-    add(&["--approval-mode", mode.unwrap_or("always-ask")]);
-    arguments.extend(flags(open));
-    arguments
-}
-
-/// The folder's settings win over the mode we ask for.
-fn overridden(trust: FolderSettings, shown: &[PathBuf]) -> bool {
-    let wins =
-        |path: &PathBuf| SETTINGS.iter().any(|name| path.ends_with(name)) || path.ends_with(".env");
-    trust == FolderSettings::Use && shown.iter().any(wins)
-}
-
-pub(super) fn permissions(
-    trust: FolderSettings,
-    shown: &[PathBuf],
-    command: &str,
-) -> Vec<PermissionChoice> {
-    let choice = |value: &str, label: &str, note: &str| PermissionChoice {
-        value: value.into(),
-        label: label.into(),
-        note: note.into(),
-    };
-    let mut choices = vec![
-        choice(
-            "always-ask",
-            "실행 전에 묻기",
-            "파일 수정과 명령 실행을 먼저 묻습니다. 파일과 웹을 읽고 찾는 것, omp 설정에서 허용한 도구, 허용한 하위 작업이 하는 일은 묻지 않습니다.",
-        ),
-        choice(
-            "write",
-            "명령만 묻기",
-            "명령 실행을 먼저 묻습니다. 파일 수정과 MCP 도구는 묻지 않습니다. omp가 이 폴더의 omp 설정을 고치면 명령도 묻지 않게 될 수 있습니다.",
-        ),
-        choice(
-            "yolo",
-            "묻지 않고 실행",
-            "모든 일을 묻지 않고 합니다. 이 PC의 파일과 네트워크를 묻지 않고 씁니다.",
-        ),
-    ];
-    if own::unasked(command) || overridden(trust, shown) {
-        choices.retain(|choice| choice.value == "yolo");
-    }
-    choices
-}
-
-/// See `Tool::recall`. What cannot be read leaves the narrower side.
-pub(super) fn recall(open: &mut Open, place: &Place<'_>) {
-    open.unsettled.clear();
-    open.program = own::program(place.command);
-    // A conversation without an instruction has no file, so one that may be there was used.
-    if open.conversation.as_ref().is_some_and(|c| !c.used)
-        && let Ok(Some(record)) = Record::of(open)
-        && !matches!(seen(&record.file), Ok(Seen::Absent))
-        && let Some(conversation) = &mut open.conversation
-    {
-        conversation.used = true;
-    }
-    open.unsure = own::rewritten(place.command);
-    // A word of the command that ends approvals wins over whatever is chosen. Among rewritten
-    // words it may only be text, and a real one wins in omp anyway.
-    let mode = if !open.unsure && own::unasked(place.command) {
-        "yolo".to_owned()
-    } else {
-        let chosen = open.settings.permission.take();
-        chosen.filter(|mode| !mode.is_empty()).unwrap_or_else(|| {
-            let said = || own::said(place.command).or_else(|| own::written(place));
-            let kept = (!open.unsure).then(said).flatten();
-            let kept = kept.or_else(|| own::narrowest(place));
-            kept.unwrap_or("always-ask").to_owned()
-        })
-    };
-    open.settings.permission = Some(mode);
-}
 
 /// What omp's reasoning levels of a model are.
 fn efforts(model: &Model) -> Vec<String> {
@@ -378,6 +269,8 @@ impl Session {
                 let text = format!("{ASKED}: {}", visible(&asked.title));
                 talk.notice(step, NoticeLevel::Warning, NoticeCode::Tool, &text);
             }
+            // Nothing is open that it could take back.
+            "cancel" => {}
             // A notice, a place of a terminal, or a method we do not know.
             _ => dialogs.asked(step, pipe, talk, asked, |_, _| None),
         }

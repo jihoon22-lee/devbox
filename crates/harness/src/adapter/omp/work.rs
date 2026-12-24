@@ -85,6 +85,8 @@ pub(super) struct Job {
     left: Vec<String>,
     /// Every id this call has started.
     all: Vec<String>,
+    /// `short_id(toolCallId)`.
+    id: String,
     call: Call,
 }
 
@@ -123,8 +125,20 @@ impl Jobs {
         }
     }
 
+    /// The kept call with this `short_id(toolCallId)`.
+    pub fn call(&self, id: &str) -> Option<&Call> {
+        let job = self.0.iter().rfind(|job| job.id == id)?;
+        Some(&job.call)
+    }
+
     /// Keeps a call whose result says that it goes on. Gives it back when it does not.
-    pub fn keep(&mut self, step: &mut Step, call: Call, result: &ToolResult) -> Option<Call> {
+    pub fn keep(
+        &mut self,
+        step: &mut Step,
+        id: &str,
+        call: Call,
+        result: &ToolResult,
+    ) -> Option<Call> {
         let details = Details::of(result);
         let left = details.running();
         if details.work.state != "running" || left.is_empty() {
@@ -134,6 +148,7 @@ impl Jobs {
         let job = Job {
             left,
             all: details.ids(),
+            id: id.to_owned(),
             call,
         };
         // A command stays open. What the result says here is said to the model.
@@ -279,12 +294,26 @@ impl Session {
     /// `tool_execution_end`, or the message of a call whose end line was lost.
     pub(super) fn called(&mut self, step: &mut Step, id: &str, result: &ToolResult, failed: bool) {
         let key = short_id(id);
-        if let Some(call) = self.0.talk.calls.remove(&key)
-            && let Some(call) = self.0.jobs.keep(step, call, result)
-        {
-            self.0.talk.calls.insert(key, call);
+        let mut goes_on = false;
+        if let Some(call) = self.0.talk.calls.remove(&key) {
+            match self.0.jobs.keep(step, &key, call, result) {
+                Some(call) => {
+                    self.0.talk.calls.insert(key.clone(), call);
+                }
+                None => goes_on = true,
+            }
         }
-        self.0.talk.done(step, id, result, failed, items::fill);
+        let done = self.0.talk.done(step, id, result, failed, items::fill);
+        let ran = if goes_on {
+            self.0.jobs.call(&key)
+        } else {
+            done.as_ref().filter(|_| !failed)
+        };
+        if let Some(call) = ran {
+            let permission = self.0.open.settings.permission.as_deref();
+            let (rights, talk) = (&mut self.0.rights, &mut self.0.talk);
+            rights.ran(step, talk, permission, call, result);
+        }
     }
 
     /// A message that says the end of a call or of background work. True when nothing else is

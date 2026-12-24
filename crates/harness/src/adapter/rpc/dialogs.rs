@@ -32,8 +32,24 @@ pub struct Asked {
     pub options: Vec<Value>,
     pub timeout: Option<u64>,
     pub notify_type: String,
+    /// Said by omp of an approval; an extension may say it too.
+    pub approval: bool,
+    pub tool_call_id: String,
+    /// Of a tool that a command or code called.
+    pub parent_tool_call_id: String,
+    pub plan_file_path: String,
+    /// The dialog a `cancel` takes back.
+    pub target_id: String,
+    pub option_details: Vec<OptionDetail>,
+    pub secret: bool,
     /// A part of the question is there in a shape that cannot be read.
     pub unread: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct OptionDetail {
+    pub description: String,
 }
 
 /// A field that is not there or is null is not one that could not be read.
@@ -55,14 +71,39 @@ impl From<Map<String, Value>> for Asked {
         let placeholder = text(&mut line, "placeholder");
         let prefill = text(&mut line, "prefill");
         let notify_type = text(&mut line, "notifyType");
-        let options = match line.remove("options") {
-            Some(Value::Array(options)) => options,
+        let tool_call_id = text(&mut line, "toolCallId");
+        let parent_tool_call_id = text(&mut line, "parentToolCallId");
+        let plan_file_path = text(&mut line, "planFilePath");
+        let target_id = text(&mut line, "targetId");
+        let mut list = |line: &mut Map<String, Value>, name: &str| match line.remove(name) {
+            Some(Value::Array(list)) => list,
             Some(Value::Null) | None => Vec::new(),
             Some(_) => {
                 unread = true;
                 Vec::new()
             }
         };
+        let options = list(&mut line, "options");
+        let details = list(&mut line, "optionDetails");
+        let mut flag = |line: &mut Map<String, Value>, name: &str| match line.remove(name) {
+            Some(Value::Bool(flag)) => flag,
+            Some(Value::Null) | None => false,
+            Some(_) => {
+                unread = true;
+                false
+            }
+        };
+        let approval = flag(&mut line, "approval");
+        let secret = flag(&mut line, "secret");
+        let option_details = details
+            .into_iter()
+            .map(|detail| {
+                serde_json::from_value(detail).unwrap_or_else(|_| {
+                    unread = true;
+                    OptionDetail::default()
+                })
+            })
+            .collect();
         Self {
             id: id.unwrap_or_default(),
             method: method.unwrap_or_default(),
@@ -73,6 +114,13 @@ impl From<Map<String, Value>> for Asked {
             options,
             timeout: line.get("timeout").and_then(Value::as_u64),
             notify_type: notify_type.unwrap_or_default(),
+            approval,
+            tool_call_id: tool_call_id.unwrap_or_default(),
+            parent_tool_call_id: parent_tool_call_id.unwrap_or_default(),
+            plan_file_path: plan_file_path.unwrap_or_default(),
+            target_id: target_id.unwrap_or_default(),
+            option_details,
+            secret,
             unread,
         }
     }
@@ -85,6 +133,46 @@ pub enum Reply {
     #[default]
     Value,
     Confirm,
+    /// An approval of omp. Each holds the option that says the answer; an answer without one is
+    /// not offered.
+    Approval {
+        /// `short_id(toolCallId)`. Empty for a call made inside another or not known.
+        call: String,
+        tool: String,
+        once: Option<String>,
+        chat: Option<String>,
+        refuse: Option<String>,
+    },
+}
+
+impl Reply {
+    /// What an answer to an approval comes to: what is not offered refuses.
+    pub fn picks(&self, answer: &ChatAnswer) -> ChatChoice {
+        let Reply::Approval { once, chat, .. } = self else {
+            return ChatChoice::Refuse;
+        };
+        match answer {
+            ChatAnswer::Choice {
+                choice: ChatChoice::AllowOnce,
+            } if once.is_some() => ChatChoice::AllowOnce,
+            ChatAnswer::Choice {
+                choice: ChatChoice::AllowChat,
+            } if chat.is_some() => ChatChoice::AllowChat,
+            _ => ChatChoice::Refuse,
+        }
+    }
+
+    /// Takes away what a card that lost something on its way can no longer allow.
+    fn narrow(&mut self, answers: &[ChatChoice]) {
+        if let Reply::Approval { once, chat, .. } = self {
+            if !answers.contains(&ChatChoice::AllowOnce) {
+                *once = None;
+            }
+            if !answers.contains(&ChatChoice::AllowChat) {
+                *chat = None;
+            }
+        }
+    }
 }
 
 pub struct Card {
@@ -92,6 +180,10 @@ pub struct Card {
     pub answers: Vec<ChatChoice>,
     pub complete: bool,
     pub reply: Reply,
+    /// The key of the item it is about.
+    pub about: Option<String>,
+    /// It may stay open longer than the turn: its item has none.
+    pub loose: bool,
 }
 
 /// The card of a method both tools have. `None` for any other.
@@ -112,14 +204,21 @@ pub fn card(asked: &Asked) -> Option<Card> {
     let mut reply = Reply::Value;
     let (mut text, fields) = match asked.method.as_str() {
         "select" => {
+            let described = |at: usize| {
+                let detail = asked.option_details.get(at)?;
+                Some(visible(&detail.description)).filter(|said| !said.is_empty())
+            };
             let options: Vec<FieldOption> = asked
                 .options
                 .iter()
-                .filter_map(Value::as_str)
-                .map(|value| FieldOption {
-                    value: value.into(),
-                    label: visible(value),
-                    description: None,
+                .enumerate()
+                .filter_map(|(at, value)| {
+                    let value = value.as_str()?;
+                    Some(FieldOption {
+                        value: value.into(),
+                        label: visible(value),
+                        description: described(at),
+                    })
                 })
                 .collect();
             complete &= options.len() == asked.options.len();
@@ -155,6 +254,14 @@ pub fn card(asked: &Asked) -> Option<Card> {
         }
         _ => return None,
     };
+    let mut fields = fields;
+    for field in &mut fields {
+        field.secret = asked.secret;
+    }
+    if !asked.plan_file_path.is_empty() {
+        let file = visible(&asked.plan_file_path);
+        text = format!("{text}\n계획 파일: {file}");
+    }
     // Only refusing is left, and the card says why.
     if !complete {
         text = [text.as_str(), UNREAD].join("\n").trim_start().to_owned();
@@ -164,6 +271,8 @@ pub fn card(asked: &Asked) -> Option<Card> {
         answers,
         complete,
         reply,
+        about: None,
+        loose: false,
     })
 }
 
@@ -241,16 +350,21 @@ impl Dialogs {
             return cancelled(step, pipe, &asked.id);
         }
         let request = talk.request_id(&asked.id);
-        let turn = talk.turn.as_ref().map(|turn| turn.id.clone());
+        let open_turn = talk.turn.as_ref().filter(|_| !card.loose);
+        let turn = open_turn.map(|turn| turn.id.clone());
+        let mut reply = card.reply;
         let mut body = ChatItemBody::Request(ChatRequest {
             id: request.clone(),
-            about: None,
+            about: card.about,
             ask: card.ask,
             answers: card.answers,
             complete: card.complete,
             state: RequestState::Open,
         });
         body.bound();
+        if let ChatItemBody::Request(request) = &body {
+            reply.narrow(&request.answers);
+        }
         step.events.push(Event::Item(ItemUpdate {
             key: request.clone(),
             turn: turn.clone(),
@@ -263,7 +377,7 @@ impl Dialogs {
             found: None,
             answer: None,
             timeout: asked.timeout,
-            reply: card.reply,
+            reply,
         };
         self.open.insert(request, dialog);
     }
@@ -288,6 +402,22 @@ impl Dialogs {
                 json!({"value": value.map_or("", String::as_str)})
             }
             (Reply::Value, ChatAnswer::Choice { .. }) => json!({"cancelled": true}),
+            (
+                reply @ Reply::Approval {
+                    once, chat, refuse, ..
+                },
+                answer,
+            ) => {
+                let value = match reply.picks(answer) {
+                    ChatChoice::AllowOnce => once,
+                    ChatChoice::AllowChat => chat,
+                    _ => refuse,
+                };
+                match value {
+                    Some(value) => json!({"value": value}),
+                    None => json!({"cancelled": true}),
+                }
+            }
         };
         pipe.reply(step, Some(request), &dialog.to, fields);
         dialog.answer = step.writes.last().map(|write| write.id);
@@ -301,6 +431,16 @@ impl Dialogs {
 
     pub fn is_open(&self, request: &str) -> bool {
         self.open.contains_key(request)
+    }
+
+    /// How the answer of this open request is written.
+    pub fn reply(&self, request: &str) -> Option<&Reply> {
+        Some(&self.open.get(request)?.reply)
+    }
+
+    /// The tool has taken back one of its dialogs (`cancel`). Nothing when it is not open.
+    pub fn withdrawn(&mut self, step: &mut Step, target: &str) {
+        self.close_where(step, |dialog| dialog.to == target);
     }
 
     /// The start of `turn` was found late: the dialogs without a turn may be its own.

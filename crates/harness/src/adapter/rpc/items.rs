@@ -12,6 +12,8 @@ use std::path::Path;
 
 /// How much of the arguments of a running call is kept.
 const MAX_INPUT: usize = 256 * 1024;
+/// How a mark ends where omp left out a part of a text to fit a line.
+pub const ELIDED: &str = "chars elided for RPC frame]";
 
 /// `tool_execution_start`, `_update` and `_end`.
 #[derive(Debug, Default, Deserialize)]
@@ -62,6 +64,12 @@ pub struct Call {
     pub body: Option<ChatItemBody>,
     /// The JSON of the arguments as it came, at most 256 KiB. Shown only through `visible`.
     pub input: String,
+    /// `input` is not all of it: over its limit, or cut by omp already.
+    pub cut: bool,
+    /// The user was asked about this call or one made inside it.
+    pub asked: bool,
+    /// The user refused it.
+    pub denied: bool,
     grown: Grown,
     cleaner: Cleaner,
 }
@@ -81,6 +89,7 @@ impl Call {
         let mut body = drawn.unwrap_or_else(|| body(&line.tool_name, args, folder));
         body.bound();
         let mut input = args.unwrap_or_default().to_owned();
+        let cut = input.len() > MAX_INPUT || input.contains(ELIDED);
         input.truncate(input.floor_char_boundary(MAX_INPUT));
         let call = Self {
             key,
@@ -88,6 +97,7 @@ impl Call {
             name: line.tool_name.clone(),
             body: Some(body.clone()),
             input,
+            cut,
             ..Self::default()
         };
         call.tell(step, true, body);
@@ -138,6 +148,15 @@ impl Call {
                     self.tell(step, true, body);
                 }
             }
+        }
+    }
+
+    /// The closed item of a call the user refused, as it was started: the text of its result is
+    /// said to the model.
+    pub fn refuse(&self, step: &mut Step) {
+        if let Some(mut body) = self.body.clone() {
+            body.end(ItemStatus::Refused);
+            self.tell(step, false, body);
         }
     }
 

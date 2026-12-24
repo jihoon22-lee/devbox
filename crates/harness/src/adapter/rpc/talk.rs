@@ -5,17 +5,17 @@ use super::items::{Call, Draw, Fill, ToolLine, ToolResult};
 use super::wire::{Line, odd, said};
 use super::{fail, message};
 use crate::adapter::{Event, ItemUpdate, Open, Step, TurnBy, TurnEnd};
-use crate::model::text::{Cleaner, clean, short_id};
+use crate::model::text::{clean, short_id};
 use crate::model::{ChatItemBody, ItemStatus, NoticeCode, NoticeLevel};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 mod recover;
+mod stream;
 
-/// How a text ends that the tool cut to fit a line.
-const ELIDED: &str = " chars elided for RPC frame]";
+use stream::{Streaming, Updated};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -33,17 +33,6 @@ pub struct Turn {
     pub first: Option<String>,
     /// The number of its latest item.
     items: u64,
-}
-
-/// An answer or a thinking that is still streaming. Its text is not kept.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Streaming {
-    /// `None` until there is something to show.
-    key: Option<String>,
-    cleaner: Cleaner,
-    /// Not a thinking.
-    answer: bool,
 }
 
 /// Why the last answer failed.
@@ -122,26 +111,6 @@ struct Queued {
     steering: Vec<String>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Updated {
-    #[serde(deserialize_with = "odd")]
-    assistant_message_event: Piece,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Piece {
-    #[serde(rename = "type", deserialize_with = "odd")]
-    kind: String,
-    #[serde(deserialize_with = "odd")]
-    content_index: u64,
-    #[serde(deserialize_with = "odd")]
-    delta: String,
-    #[serde(deserialize_with = "odd")]
-    content: Option<String>,
-}
-
 /// `auto_retry_start`, `extension_error` and `compaction_end`.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -152,13 +121,6 @@ struct Trouble {
     error: String,
     #[serde(deserialize_with = "odd")]
     aborted: bool,
-}
-
-fn elided(text: &str) -> bool {
-    let count = text
-        .strip_suffix(ELIDED)
-        .and_then(|rest| rest.rsplit_once("\n…["));
-    count.is_some_and(|(_, count)| count.parse::<u64>().is_ok())
 }
 
 fn tell(step: &mut Step, key: String, turn: Option<String>, open: bool, mut body: ChatItemBody) {
@@ -177,6 +139,10 @@ impl Talk {
     pub fn place(&mut self, open: &Open) {
         self.generation = open.generation;
         self.folder = open.folder.clone();
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     /// Opens a turn. One whose end never came is ended first (`Interrupted`).
@@ -295,7 +261,7 @@ impl Talk {
         }
     }
 
-    /// `tool_execution_end`.
+    /// `tool_execution_end`. Gives the finished call back.
     pub fn done(
         &mut self,
         step: &mut Step,
@@ -303,10 +269,8 @@ impl Talk {
         result: &ToolResult,
         failed: bool,
         fill: Fill,
-    ) {
-        let Some(call) = self.calls.remove(&short_id(call)) else {
-            return;
-        };
+    ) -> Option<Call> {
+        let call = self.calls.remove(&short_id(call))?;
         let stopping = self
             .turn
             .as_ref()
@@ -316,7 +280,13 @@ impl Talk {
             (true, true) => ItemStatus::Stopped,
             (true, false) => ItemStatus::Failed,
         };
-        call.finish(step, result, status, fill);
+        // Before the stop: the user's own answer says why it did not run.
+        if failed && call.denied {
+            call.refuse(step);
+        } else {
+            call.finish(step, result, status, fill);
+        }
+        Some(call)
     }
 
     /// `compaction_start` and `_end`.
@@ -454,76 +424,6 @@ impl Talk {
                 self.done(step, id, &result, message.is_error, fill);
             }
             _ => {}
-        }
-    }
-
-    /// A `text_*` or `thinking_*` of the answer that streams.
-    fn piece(&mut self, step: &mut Step, piece: Piece) {
-        let index = piece.content_index;
-        let body: fn(String) -> ChatItemBody = match piece.kind.as_str() {
-            "text_delta" | "text_end" => |text| ChatItemBody::Answer {
-                text,
-                questions: Vec::new(),
-            },
-            "thinking_delta" | "thinking_end" => |text| ChatItemBody::Thinking { text },
-            _ => return,
-        };
-        if piece.kind.ends_with("_delta") {
-            let answer = piece.kind == "text_delta";
-            let streaming = self.texts.entry(index).or_default();
-            streaming.answer = answer;
-            let text = streaming.cleaner.push(&piece.delta);
-            if text.is_empty() {
-                return;
-            }
-            if let Some(key) = streaming.key.clone() {
-                step.events.push(Event::Append { key, text });
-                return;
-            }
-            self.accept_first(step);
-            self.showing |= answer;
-            let (key, turn) = self.next_key();
-            self.texts.entry(index).or_default().key = Some(key.clone());
-            tell(step, key, turn, true, body(text));
-            return;
-        }
-        let shown = self
-            .texts
-            .remove(&index)
-            .and_then(|streaming| streaming.key);
-        // What was shown is more than a text that was cut to fit the line.
-        let fits = |content: &String| shown.is_none() || !elided(content);
-        let Some(whole) = piece.content.filter(fits) else {
-            if let Some(key) = shown {
-                step.events.push(Event::Closed {
-                    key,
-                    status: ItemStatus::Done,
-                });
-            }
-            return;
-        };
-        let text = clean(&whole);
-        if shown.is_none() && text.is_empty() {
-            return;
-        }
-        self.accept_first(step);
-        let (key, turn) = match shown {
-            Some(key) => (key, self.turn_id()),
-            None => self.next_key(),
-        };
-        if piece.kind == "text_end" {
-            self.showing = true;
-            self.showed(&text);
-        }
-        tell(step, key, turn, false, body(text));
-    }
-
-    fn close_texts(&mut self, step: &mut Step, status: ItemStatus) {
-        for key in std::mem::take(&mut self.texts)
-            .into_values()
-            .filter_map(|streaming| streaming.key)
-        {
-            step.events.push(Event::Closed { key, status });
         }
     }
 

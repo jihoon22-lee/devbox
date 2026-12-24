@@ -5,7 +5,7 @@ use crate::adapter::omp::Omp;
 use crate::adapter::omp::turn_tests::read::{fed, instruct, response};
 use crate::adapter::rpc::replay::{Play, replay, runs};
 use crate::adapter::*;
-use crate::model::SettingKey;
+use crate::model::{ChatAnswer, ChatChoice, SettingKey};
 use serde_json::{Value, json};
 
 #[test]
@@ -88,7 +88,37 @@ fn a_saved_state_without_a_later_field_still_loads() {
     ] {
         fed(&mut working, line);
     }
-    for drive in [before, after, failing, taken, steered, working] {
+    let asking = || {
+        let mut drive = Drive::ready(open());
+        drive.told(state(FRESH));
+        for line in [
+            json!({"type": "tool_execution_start", "toolCallId": "c", "toolName": "bash",
+                "args": {"command": "ls"}}),
+            json!({"type": "extension_ui_request", "id": "u", "method": "select",
+                "title": "Allow tool: bash", "options": ["Approve", "Deny"], "approval": true,
+                "toolCallId": "c"}),
+        ] {
+            fed(&mut drive, line);
+        }
+        drive
+    };
+    let mut denied = asking();
+    denied.step(Input::Do(Command::Answer {
+        request: "g1-u".into(),
+        answer: ChatAnswer::Choice {
+            choice: ChatChoice::Refuse,
+        },
+    }));
+    for drive in [
+        before,
+        after,
+        failing,
+        taken,
+        steered,
+        working,
+        asking(),
+        denied,
+    ] {
         let saved = drive.adapter.save();
         let fields: serde_json::Map<String, Value> =
             serde_json::from_str(&saved.state).expect("an object");

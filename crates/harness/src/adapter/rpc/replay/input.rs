@@ -2,6 +2,7 @@
 //! we wrote while recording, and the time that passed.
 
 use super::{Run, text};
+use crate::adapter::rpc::dialogs::{Dialogs, Reply};
 use crate::adapter::rpc::talk::Talk;
 use crate::adapter::rpc::wire::Line;
 use crate::adapter::*;
@@ -66,8 +67,8 @@ impl Run<'_> {
             "prompt" if msg["streamingBehavior"] == "steer" => return Some(steer()),
             "steer" => return Some(steer()),
             "compact" => return Some(Command::Compact),
-            // omp's adapter does not stop or answer yet.
-            "abort" | "abort_and_restore_queue" | "extension_ui_response" if omp => return None,
+            // omp's adapter does not stop yet.
+            "abort" | "abort_and_restore_queue" if omp => return None,
             // Emptying the queue and then stopping is one press of the user.
             "abort" if self.wrote_last == "clear_queue" => return None,
             "abort" | "clear_queue" => {
@@ -108,13 +109,29 @@ impl Run<'_> {
             .and_then(|(line, _)| self.converted.get(line))
     }
 
+    /// How the adapter writes the answer of this open request.
+    fn reply(&self, request: &str) -> Option<Reply> {
+        let state: Value = serde_json::from_str(&self.adapter.save().state).expect("a state");
+        let dialogs: Dialogs = serde_json::from_value(state["dialogs"].clone()).expect("dialogs");
+        dialogs.reply(request).cloned()
+    }
+
     /// The answer of a dialog that is still open for the adapter.
     fn answer(&self, msg: &Value) -> Option<Command> {
         let request = format!("g{}-{}", self.generation, text(&msg["id"]));
         if !self.requests.contains(&request) {
             return None;
         }
-        let answer = if let Some(value) = msg["value"].as_str() {
+        let answer = if let Some(Reply::Approval { tool, .. }) = self.reply(&request) {
+            let value = text(&msg["value"]);
+            let kept = format!("Approve {tool} for this session");
+            let choice = match value.as_str() {
+                "Approve" | "Approve Once" => ChatChoice::AllowOnce,
+                _ if value == kept => ChatChoice::AllowChat,
+                _ => ChatChoice::Refuse,
+            };
+            ChatAnswer::Choice { choice }
+        } else if let Some(value) = msg["value"].as_str() {
             ChatAnswer::Fields {
                 fields: vec![FieldAnswer {
                     name: "value".into(),

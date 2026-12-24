@@ -362,3 +362,44 @@ fn the_state_holds_no_answer() {
     assert!(state.contains("u1"), "{state}");
     assert!(!state.contains("secret"), "{state}");
 }
+
+fn fields_of(line: Value) -> (String, Vec<ChatField>) {
+    let step = Chat::new().asked(line);
+    let ChatAsk::Question { text, fields } = request(&step).ask.clone() else {
+        panic!("not a question");
+    };
+    (text, fields)
+}
+
+#[test]
+fn options_keep_their_descriptions() {
+    let (_, fields) = fields_of(json!({"type": "extension_ui_request", "id": "u1",
+        "method": "select", "title": "t", "options": ["A", "B", "C"],
+        "optionDetails": [{"description": "first\u{202e}"}, {}]}));
+    let said: Vec<Option<&str>> = fields[0]
+        .options
+        .iter()
+        .map(|option| option.description.as_deref())
+        .collect();
+    assert_eq!(said, [Some("first\\u{202e}"), None, None]);
+}
+
+#[test]
+fn a_secret_field_is_secret() {
+    for method in ["input", "editor"] {
+        let line = json!({"type": "extension_ui_request", "id": "u1", "method": method,
+            "title": "Key", "secret": true});
+        assert!(fields_of(line).1[0].secret, "{method}");
+    }
+    let line = json!({"type": "extension_ui_request", "id": "u1", "method": "input",
+        "title": "Name"});
+    assert!(!fields_of(line).1[0].secret);
+}
+
+#[test]
+fn a_plan_names_its_file() {
+    let (text, _) = fields_of(json!({"type": "extension_ui_request", "id": "u1",
+        "method": "select", "title": "Approve the plan?", "options": ["Yes", "No"],
+        "planFilePath": "/w/plan\u{1b}.md"}));
+    assert_eq!(text, "Approve the plan?\n계획 파일: /w/plan\\u{1b}.md");
+}

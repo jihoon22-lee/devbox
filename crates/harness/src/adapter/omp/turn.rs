@@ -435,6 +435,7 @@ impl Session {
                 }
             }
             "prompt_result" => self.resulted(step, line.read()),
+            "extension_ui_request" => self.asked(step, &line.read()),
             "command_output" => self.printed(step, &line.read::<Printed>().text),
             "tool_execution_start" => {
                 let call: ToolLine = line.read();

@@ -1,12 +1,16 @@
 //! `omp --mode rpc-ui`: JSON lines over pipes, one conversation per process.
 
+mod approval;
 mod items;
+mod launch;
 mod open;
 mod own;
 pub mod trust;
 mod turn;
 mod work;
 
+#[cfg(test)]
+mod approval_tests;
 #[cfg(test)]
 mod item_tests;
 #[cfg(test)]
@@ -29,7 +33,7 @@ use super::rpc::settings::Settings;
 use super::rpc::talk::Talk;
 use super::{
     Adapter, ChatFeatures, Command, Event, FolderSettings, Helper, Input, Open, Place, ProcessStep,
-    Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles,
+    Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use serde::{Deserialize, Serialize};
@@ -75,7 +79,7 @@ impl Tool for Omp {
     }
 
     fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {
-        open::recall(open, place);
+        launch::recall(open, place);
         Ok(())
     }
 
@@ -93,7 +97,7 @@ impl Tool for Omp {
     }
 
     fn arguments(&self, open: &Open) -> Vec<String> {
-        open::arguments(open)
+        launch::arguments(open)
     }
 
     fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {
@@ -106,7 +110,7 @@ impl Tool for Omp {
         shown: &[PathBuf],
         command: &str,
     ) -> Vec<PermissionChoice> {
-        open::permissions(trust, shown, command)
+        launch::permissions(trust, shown, command)
     }
 
     fn applies(&self, key: SettingKey, _value: Option<&str>) -> Applies {
@@ -184,6 +188,8 @@ struct State {
     #[serde(default)]
     dialogs: Dialogs,
     #[serde(default)]
+    rights: approval::Rights,
+    #[serde(default)]
     runs: turn::Runs,
     /// The input of the tool is being closed.
     #[serde(default)]
@@ -210,6 +216,7 @@ impl State {
             jobs: work::Jobs::default(),
             talk,
             dialogs: Dialogs::default(),
+            rights: approval::Rights::default(),
             runs: turn::Runs::default(),
             closed: false,
         }
@@ -221,6 +228,7 @@ pub(super) struct Session(State);
 impl Adapter for Session {
     fn step(&mut self, input: Input<'_>) -> Step {
         let mut step = Step::default();
+        let turn = self.turn_id();
         match input {
             Input::Started => self.start(&mut step),
             Input::Line {
@@ -232,7 +240,12 @@ impl Adapter for Session {
                 bytes,
             } => self.complained(bytes),
             Input::Wrote(id) => {
-                self.0.pipe.wrote(id);
+                // One that omp took back in the meantime is closed already.
+                if let Some(WriteKind::Answer(request)) = self.0.pipe.wrote(id)
+                    && self.0.dialogs.is_open(&request)
+                {
+                    self.0.dialogs.wrote(&mut step, &request);
+                }
             }
             Input::NotWritten(id) => self.not_written(&mut step, id),
             Input::Do(Command::Set { key, value }) => {
@@ -261,6 +274,11 @@ impl Adapter for Session {
                     self.end_work(&mut step, work);
                 }
             }
+            Input::Do(Command::Answer { request, answer }) => {
+                if self.0.phase == Phase::Opened {
+                    self.answer(&mut step, &request, &answer);
+                }
+            }
             // The other actions are not read yet.
             Input::Do(_) => {}
             Input::Close => {
@@ -269,6 +287,9 @@ impl Adapter for Session {
             }
             Input::Ended { .. } => self.ended(&mut step),
             Input::Lost | Input::TooLong { .. } | Input::Wake => {}
+        }
+        if let Some(turn) = turn.filter(|turn| self.turn_id().as_ref() != Some(turn)) {
+            self.0.dialogs.over(&mut step, &self.0.pipe, &turn);
         }
         step
     }
@@ -288,8 +309,18 @@ impl Adapter for Session {
 }
 
 impl Session {
+    fn turn_id(&self) -> Option<String> {
+        self.0.talk.turn.as_ref().map(|turn| turn.id.clone())
+    }
+
     fn not_written(&mut self, step: &mut Step, id: u64) {
         self.0.pipe.not_written(id, step);
+        // The answer of a request that is closed must not open it again.
+        let dialogs = &self.0.dialogs;
+        step.events.retain(|event| match event {
+            Event::AnswerFailed { request, .. } => dialogs.is_open(request),
+            _ => true,
+        });
         for event in &step.events {
             match event {
                 Event::SettingRefused { .. } => self.0.settings.forget(),
