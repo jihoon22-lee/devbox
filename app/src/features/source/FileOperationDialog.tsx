@@ -4,8 +4,10 @@ import type { DocKey } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Banner, Button, ConfirmDialog, Dialog } from "../../ui";
+import { startedHere } from "../../workbench/input";
 import { useDocuments } from "../documents/store";
 import { validCodeKey } from "./editor/location";
+import { openGitTools } from "./gitTools";
 import { invalidateProjectTrees, projectIdFromRoot } from "./session";
 import s from "./source.module.css";
 import { useSource } from "./store";
@@ -74,15 +76,21 @@ function NameDialog({ operation, onClose }: { operation: FileOperation; onClose(
     if (!valid || busy) return;
     setBusy(true);
     try {
+      const projectId = projectIdFromRoot(operation.key.root);
       if (operation.kind === "create") {
+        // An answer that comes after the user went elsewhere opens behind.
+        const here = startedHere();
         const file = await create.mutateAsync({ key });
-        await useSource.getState().open(file.key, { pinned: true });
+        // Closed first: the pane cannot take the focus from under a dialog.
+        onClose();
+        if (openGitTools(projectId, { panel: "editor" }, { show: here() ? "focus" : "behind" }))
+          await useSource.getState().open(file.key, { pinned: true });
       } else {
         const doc = useDocuments.getState().find(operation.key);
         await rename.mutateAsync({ key: operation.key, to: key, leaseId: doc?.leaseId ?? null });
+        onClose();
       }
-      void invalidateProjectTrees(cache, [projectIdFromRoot(operation.key.root)]);
-      onClose();
+      void invalidateProjectTrees(cache, [projectId]);
     } catch {
       /* The mutation retains its typed error and idempotent retry identity. */
     } finally {

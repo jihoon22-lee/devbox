@@ -160,7 +160,7 @@ export function Shell() {
         />
         <NotesCommands navigate={() => void router.navigate({ to: "/notes" })} />
         <SourceSession restore={ownsAttention} />
-        <SourceCommands forward={forward} navigate={() => void router.navigate({ to: "/source" })} />
+        <SourceCommands forward={forward} navigate={() => goSection("/source")} />
         <RunStopUndo />
         <ToastHost />
         {ownsAttention && (

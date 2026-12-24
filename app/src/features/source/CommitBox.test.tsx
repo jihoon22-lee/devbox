@@ -67,7 +67,7 @@ function hold(wire: NotesWire) {
   return () => answer();
 }
 
-test("the message and both choices stay with their target across sections, projects and work folders", () => {
+test("the message and both choices stay with their project across sections and projects", () => {
   const target = { projectId: "kept" };
   const view = show(target);
   write("written");
@@ -77,8 +77,6 @@ test("the message and both choices stay with their target across sections, proje
   view.open(target);
   expectBox("written", true, true);
   view.open({ projectId: "kept-other" });
-  expectBox("", false, false);
-  view.open({ projectId: "kept", worktreeId: "w" });
   expectBox("", false, false);
   view.open(target);
   expectBox("written", true, true);

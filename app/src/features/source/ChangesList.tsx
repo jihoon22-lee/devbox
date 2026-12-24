@@ -8,7 +8,8 @@ type SourceChangesProps = {
   mode?: "source";
   target: SourceTarget;
   selected?: SourceSelection;
-  onSelect: (selection: SourceSelection) => void;
+  /** `twice`: a double press, which keeps what it opens. */
+  onSelect: (selection: SourceSelection, twice: boolean) => void;
 };
 type ReviewChangesProps = {
   mode: "review";
@@ -75,6 +76,8 @@ function SourceChanges({ target, selected, onSelect }: SourceChangesProps) {
       files: files.filter((file) => !file.conflicted && file.worktreeStatus !== "." && file.worktreeStatus !== " "),
     },
   ];
+  const select = (file: SourceFile, staged: boolean, twice: boolean) =>
+    onSelect({ path: file.path, staged, conflicted: file.conflicted }, twice);
   return (
     <section aria-label="변경 목록">
       <Button onClick={() => void status.refetch()}>변경 목록 새로고침</Button>
@@ -89,9 +92,11 @@ function SourceChanges({ target, selected, onSelect }: SourceChangesProps) {
             {group.files.map((file) => (
               <li key={file.path}>
                 <Button
-                  disabled={!!status.error || status.isFetching}
+                  // Not while reading again: Chromium takes the focus from a disabled button for good.
+                  disabled={!!status.error}
                   aria-pressed={selected?.path === file.path && selected.staged === group.staged}
-                  onClick={() => onSelect({ path: file.path, staged: group.staged, conflicted: file.conflicted })}
+                  onClick={() => select(file, group.staged, false)}
+                  onDoubleClick={() => select(file, group.staged, true)}
                 >
                   {file.path}
                   {file.oldPath ? ` ← ${file.oldPath}` : ""}

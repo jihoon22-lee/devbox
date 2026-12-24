@@ -4,13 +4,16 @@ import { useRpcQuery } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { Banner, Button } from "../../ui";
 import { gitError, requestGit, runGit, sourceTargetKey, useSourceGit } from "./gitState";
+import { useGitTools } from "./gitTools";
 import { StashPanel } from "./StashPanel";
 export function BranchList({ target }: { target: SourceTarget }) {
   const client = useRpc();
   const branches = useRpcQuery("git.branches", { target }, { staleTime: 0 });
   const status = useRpcQuery("git.status", { target }, { staleTime: 0 });
   const trees = useRpcQuery("git.worktrees", { target });
-  const [name, setName] = useState("");
+  // In the store: a list that is left is gone, and `useKept` holds only in a pane.
+  const name = useGitTools((state) => state.byProject[target.projectId]?.branchName) ?? "";
+  const update = useGitTools((state) => state.update);
   const [force, setForce] = useState(false);
   const busy = useSourceGit(
     (state) => state.entries[sourceTargetKey(target)]?.busy || !!state.entries[sourceTargetKey(target)]?.uncertain,
@@ -37,7 +40,11 @@ export function BranchList({ target }: { target: SourceTarget }) {
       )}
       <label>
         새 브랜치 이름
-        <input aria-label="새 브랜치 이름" value={name} onChange={(event) => setName(event.target.value)} />
+        <input
+          aria-label="새 브랜치 이름"
+          value={name}
+          onChange={(event) => update(target.projectId, { branchName: event.target.value })}
+        />
       </label>
       <Button disabled={disabled || !name.trim()} onClick={() => checkout(name, true)}>
         만들고 전환

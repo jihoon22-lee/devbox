@@ -38,6 +38,8 @@ test("project split, cursor and viewport return after reload without starting a 
     id,
   );
   await page.goto(`/source?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
+  // A kept tab: the preview one that a single press on a file opens is not restored after a reload.
+  await page.getByRole("button", { name: "Git 도구", exact: true }).click();
   await page.getByRole("button", { name: "initial.txt", exact: true }).click();
   await page.getByRole("button", { name: "탭 고정" }).click();
   await page.getByRole("button", { name: "workspace.txt", exact: true }).click();
@@ -93,6 +95,10 @@ test("code preserves undo, saves, stages one hunk and commits the selected chang
     execFileSync("git", ["-C", folder, ...args], { env: stack.env, encoding: "utf8", timeout: 5000 });
   git("add", "owned-a.ts", "owned-b.ts");
   git("commit", "-qm", "seed source files");
+  await page.addInitScript(
+    (id) => localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id }, version: 0 })),
+    projectId,
+  );
   await page.goto(
     `/source?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom&root=${encodeURIComponent(`project:${projectId}`)}&path=owned-a.ts`,
   );
@@ -154,6 +160,10 @@ test("owned fake LSP diagnostics appear in the editor and Problems without savin
   const projectId = await stack.gammaProjectId();
   const file = join(stack.home, "projects/gamma/lsp-owned.ts");
   writeFileSync(file, "const a = 1;\n");
+  await page.addInitScript(
+    (id) => localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id }, version: 0 })),
+    projectId,
+  );
   await page.goto(
     `/source?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom&root=${encodeURIComponent(`project:${projectId}`)}&path=lsp-owned.ts`,
   );
@@ -198,6 +208,10 @@ test("conflict rejects a stale preview, preserves the draft and commits a freshl
     timeout: 5000,
   });
   expect(merge.status).toBe(1);
+  await page.addInitScript(
+    (id) => localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id }, version: 0 })),
+    projectId,
+  );
   await page.goto(
     `/source?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom&root=${encodeURIComponent(`project:${projectId}`)}&path=initial.txt`,
   );
@@ -234,6 +248,10 @@ test("source creates a local branch and switches back to main", async ({ page, s
       encoding: "utf8",
       timeout: 5000,
     }).trim();
+  await page.addInitScript(
+    (id) => localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id }, version: 0 })),
+    projectId,
+  );
   await page.goto(
     `/source?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom&root=${encodeURIComponent(`project:${projectId}`)}&path=initial.txt`,
   );

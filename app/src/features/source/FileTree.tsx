@@ -13,7 +13,8 @@ interface Props {
   projectId: string;
   showHidden: boolean;
   onAction(action: FileAction, entry: FileEntry): void;
-  onOpen?(): void;
+  /** Before a file opens; `false` keeps it closed. `twice`: a double press. */
+  onOpen?(twice: boolean): boolean | undefined;
 }
 export function FileTree(props: Props) {
   return <Folder {...props} dir="" />;
@@ -70,7 +71,7 @@ function Row({ entry, ...props }: Props & { entry: FileEntry }) {
   const open = (pinned = false) => {
     if (directory) setExpanded((value) => !value);
     else {
-      props.onOpen?.();
+      if (props.onOpen?.(pinned) === false) return;
       void useSource.getState().open(entry.key, { pinned });
     }
   };

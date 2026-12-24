@@ -52,6 +52,8 @@ function labelOf(target: Target): Label {
       return { title: PAGES[target.name] };
     case "document":
       return { title: target.root === "vault" ? "노트" : "파일" };
+    case "source":
+      return { title: "Git 도구" };
     default:
       return {
         title: {
@@ -60,7 +62,6 @@ function labelOf(target: Target): Label {
           run: "실행",
           container: "컨테이너",
           folder: "폴더",
-          source: "Git 도구",
           empty: "첫 화면",
           unknown: "열 수 없는 탭",
         }[target.kind],
@@ -91,12 +92,14 @@ export function useLabels(targets: Target[]): Map<string, Label> {
   const shells = targets.some((target) => target.kind === "terminal");
   const sessions = useSessions({ enabled: shells, poll: false });
   const shared = useOptionalProjectData();
-  const own = useProjectList(shells && !shared);
+  const tools = targets.some((target) => target.kind === "source");
+  const own = useProjectList((shells || tools) && !shared);
   const bells = useBells((state) => state.bells);
   return new Map(
     targets.map((target) => {
       const session = target.kind === "terminal" && sessions.items.find((item) => item.id === target.id);
-      const label = session ? shellLabel(session, shared ?? own, !!bells[session.id]) : labelOf(target);
+      let label = session ? shellLabel(session, shared ?? own, !!bells[session.id]) : labelOf(target);
+      if (target.kind === "source") label = { ...label, project: linkName(shared ?? own, target.projectId) };
       const title = titles.get(targetKey(target));
       return [targetKey(target), title ? { ...label, title } : label];
     }),

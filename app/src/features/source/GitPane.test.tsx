@@ -1,13 +1,11 @@
-import { isolateHistory } from "@codemirror/commands";
 import { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { createMemoryHistory, Outlet, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
-import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
-import { DocumentCloseDialog } from "../documents/DocumentCloseDialog";
+import { activeSource } from "../../shell/startSource";
 import { memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { NotesSession } from "../notes/session";
@@ -15,84 +13,17 @@ import { NotesWire } from "../notes/test-wire";
 import { ProjectDataProvider } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
 import { sourceSearch } from "./editor/location";
-import { useSourceGit } from "./gitState";
-import { SourceCommands } from "./SourceCommands";
-import { SourceRoute } from "./SourcePage";
-import { SourceSession } from "./session";
+import { GitPane } from "./GitPane";
+import { SourceRoute } from "./SourceRoute";
 import { useSource } from "./store";
+import { a, b, measureText, resetSource, show, type } from "./test-source";
 
-beforeAll(() => {
-  Object.defineProperties(Range.prototype, {
-    getClientRects: { configurable: true, value: () => [] },
-    getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
-  });
-});
+beforeAll(measureText);
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  localStorage.clear();
-  useSourceGit.setState({ entries: {}, confirmation: undefined });
+  resetSource();
 });
-const a = { root: "project:p", path: "a.ts" },
-  b = { root: "project:p", path: "b.ts" };
-function show(restore = false, initial = "/source", textA = "alpha") {
-  const wire = new NotesWire();
-  wire.handlers["git.log"] = () => [];
-  wire.handlers["git.blame"] = () => [];
-  wire.docs.write(a, textA);
-  wire.docs.write(b, "beta");
-  wire.handlers["files.stat"] = ({ key }) => {
-    const file = key as typeof a;
-    if (file.path === "gone.ts") throw new RpcError("files.not_found");
-    return { key: file, kind: file.path === "link.ts" ? "symlink" : "file", readOnly: null, rev: { size: 5 } };
-  };
-  wire.docs.write({ root: "project:q", path: "q.ts" }, "other project");
-  wire.handlers["projects.list"] = () => ({
-    rev: "1",
-    items: [
-      { id: "p", name: "owned", path: "/owned/project", favorite: false, addedMs: 0 },
-      { id: "q", name: "other", path: "/owned/q", favorite: false, addedMs: 0 },
-    ],
-  });
-  wire.handlers["files.tree"] = (params) => ({
-    entries: (params.projectId === "q" ? [{ root: "project:q", path: "q.ts" }] : [a, b]).map((key) => ({
-      key,
-      name: key.path,
-      kind: "file",
-    })),
-    nextCursor: null,
-  });
-  useCurrentProject.setState({ id: "p" });
-  useSource.setState({ layouts: new Map(), recent: [], locations: {}, quickOpen: false, reveal: undefined });
-  const router = buildRouter(
-    {
-      frame: () => <Outlet />,
-      pages: { "/source": { component: SourceRoute, validateSearch: sourceSearch } },
-      settings: () => <p>설정</p>,
-      popouts: [],
-    },
-    createMemoryHistory({ initialEntries: [initial] }),
-  );
-  const journal = memoryJournal();
-  render(
-    <RpcProvider client={wire.client}>
-      <ProjectDataProvider>
-        <NotesSession journal={journal} />
-        <SourceSession restore={restore} />
-        <SourceCommands navigate={() => void router.navigate({ to: "/source" })} />
-        <DocumentCloseDialog />
-        <RouterProvider router={router} />
-      </ProjectDataProvider>
-    </RpcProvider>,
-  );
-  return { wire, router, journal };
-}
-function type(input: HTMLElement, text: string) {
-  const view = EditorView.findFromDOM(input)!;
-  act(() =>
-    view.dispatch({ changes: { from: view.state.doc.length, insert: text }, annotations: isolateHistory.of("full") }),
-  );
-}
 
 test("restore the active split, checking files lazily without automatically starting language tools", async () => {
   const tabs = [
@@ -101,7 +32,7 @@ test("restore the active split, checking files lazily without automatically star
     { path: "b.ts", group: 1, pinned: true, active: true },
   ];
   localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs, group: 1 } }));
-  const { wire } = show(true);
+  const { wire } = show({ restore: true });
   await screen.findByRole("article", { name: "파일 a.ts" });
   await screen.findByRole("article", { name: "파일 b.ts" });
   await waitFor(() => expect(wire.requests("documents.claim")).toHaveLength(2));
@@ -130,7 +61,10 @@ test.each([
     "devbox.workspace.v1.files.p",
     JSON.stringify({ at: 10, data: { tabs: [{ path, group: 0, pinned: true, active: true }], group: 0 } }),
   );
-  const { wire } = show(true, linked ? `/source?root=project%3Ap&path=${path}&line=2` : "/source");
+  const { wire } = show({
+    restore: true,
+    initial: linked ? `/source?root=project%3Ap&path=${path}&line=2` : "/source",
+  });
   await screen.findByText("저장된 파일을 다시 열 수 없습니다");
   expect(wire.requests("documents.claim")).toHaveLength(0);
   expect(wire.requests("files.create")).toHaveLength(0);
@@ -142,7 +76,11 @@ test.each([
 test.each([false, true])("a restored or linked caret cannot split an emoji (linked %s)", async (linked) => {
   const tabs = [{ path: "a.ts", group: 0, pinned: true, active: true, view: { head: 1, top: 0, left: 0 } }];
   localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs, group: 0 } }));
-  show(true, linked ? "/source?root=project%3Ap&path=a.ts&line=1&column=2" : "/source", "😀b");
+  show({
+    restore: true,
+    initial: linked ? "/source?root=project%3Ap&path=a.ts&line=1&column=2" : "/source",
+    textA: "😀b",
+  });
   const input = await screen.findByRole("textbox", { name: "코드 편집기" });
   await waitFor(() => expect(input).toHaveTextContent("😀b"));
   const view = EditorView.findFromDOM(input)!;
@@ -154,7 +92,7 @@ test.each(["file", "symlink"])("explicitly opening a recreated %s rechecks a vis
   const key = { ...a, path: "gone.ts" };
   const tabs = [{ path: key.path, group: 0, pinned: true, active: true }];
   localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs, group: 0 } }));
-  const { wire } = show(true);
+  const { wire } = show({ restore: true });
   await screen.findByText("저장된 파일을 다시 열 수 없습니다");
   expect(wire.requests("documents.claim")).toHaveLength(0);
   wire.docs.write(key, "new file");
@@ -179,7 +117,7 @@ test("renaming into a missing restored split keeps exactly one editor, all edits
     { path: a.path, group: 0, pinned: true, active: true },
   ];
   localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs, group: 1 } }));
-  const { wire } = show(true);
+  const { wire } = show({ restore: true });
   await screen.findByText("저장된 파일을 다시 열 수 없습니다");
   const source = await screen.findByRole("textbox", { name: "코드 편집기" });
   await waitFor(() => expect(source).toHaveTextContent("alpha"));
@@ -200,7 +138,7 @@ test("renaming into a missing restored split keeps exactly one editor, all edits
 });
 
 test("window close cancellation restores the cursor for the new document instance", async () => {
-  show(true);
+  show({ restore: true });
   fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
   const input = await screen.findByRole("textbox", { name: "코드 편집기" });
   await waitFor(() => expect(input).toHaveTextContent("alpha"));
@@ -217,7 +155,7 @@ test("window close cancellation restores the cursor for the new document instanc
 });
 
 test("remounting the same open document preserves multiple selections", async () => {
-  show(true);
+  show({ restore: true });
   fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
   const input = await screen.findByRole("textbox", { name: "코드 편집기" });
   await waitFor(() => expect(input).toHaveTextContent("alpha"));
@@ -236,7 +174,7 @@ test("remounting the same open document preserves multiple selections", async ()
 });
 
 test("a burst of cursor and scroll events persists just the final position on page hide", async () => {
-  show(true);
+  show({ restore: true });
   fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
   const input = await screen.findByRole("textbox", { name: "코드 편집기" });
   await waitFor(() => expect(input).toHaveTextContent("alpha"));
@@ -263,7 +201,7 @@ test("a burst of cursor and scroll events persists just the final position on pa
 test("restored cursor is clamped to changed text, with independent horizontal and vertical scroll", async () => {
   const tabs = [{ path: "a.ts", group: 0, pinned: true, active: true, view: { head: 900, top: 105, left: 26 } }];
   localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs, group: 0 } }));
-  const { wire } = show(true);
+  const { wire } = show({ restore: true });
   const input = await screen.findByRole("textbox", { name: "코드 편집기" });
   await waitFor(() => expect(input).toHaveTextContent("alpha"));
   const view = EditorView.findFromDOM(input)!;
@@ -276,7 +214,7 @@ test("restored cursor is clamped to changed text, with independent horizontal an
 test("a deep link overrides restoration exactly once, keeping later manual cursor movement", async () => {
   const tabs = [{ path: "a.ts", group: 0, pinned: true, active: true, view: { head: 4, top: 90, left: 27 } }];
   localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs, group: 0 } }));
-  show(true, "/source?root=project%3Ap&path=a.ts&line=1&column=2");
+  show({ restore: true, initial: "/source?root=project%3Ap&path=a.ts&line=1&column=2" });
   const read = () => EditorView.findFromDOM(screen.getByRole("textbox", { name: "코드 편집기" }))!;
   await waitFor(() => expect(read().state.selection.main.head).toBe(1));
   act(() => read().dispatch({ selection: { anchor: 3 } }));
@@ -335,66 +273,6 @@ test("the tab close dialog keeps the buffer until the explicit durable draft cho
   expect(wire.docs.count("documents.save")).toBe(0);
 });
 
-test("source navigation exposes keyboard-selectable files changes and branches without losing dirty tabs", async () => {
-  show();
-  fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
-  await waitFor(() => expect(screen.getByRole("textbox", { name: "코드 편집기" })).toHaveTextContent("alpha"));
-  type(screen.getByRole("textbox", { name: "코드 편집기" }), " retained");
-  const files = screen.getByRole("tab", { name: "파일" });
-  expect(files).toHaveAttribute("aria-selected", "true");
-  fireEvent.keyDown(files, { key: "ArrowRight" });
-  expect(screen.getByRole("tab", { name: "변경" })).toHaveAttribute("aria-selected", "true");
-  fireEvent.keyDown(screen.getByRole("tab", { name: "변경" }), { key: "End" });
-  expect(screen.getByRole("tab", { name: "브랜치" })).toHaveAttribute("aria-selected", "true");
-  fireEvent.click(files);
-  expect(useDocuments.getState().find(a)?.text).toBe("alpha retained");
-  expect(screen.getByRole("tab", { name: "a.ts" })).toBeVisible();
-});
-
-test("project switching keeps each dirty editor and ignores a late previous project's Git list", async () => {
-  const { wire } = show();
-  fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
-  await waitFor(() => expect(screen.getByRole("textbox", { name: "코드 편집기" })).toHaveTextContent("alpha"));
-  type(screen.getByRole("textbox", { name: "코드 편집기" }), " dirty p");
-  let finish!: (value: unknown) => void;
-  wire.handlers["git.status"] = () =>
-    new Promise((resolve) => {
-      finish = resolve;
-    });
-  fireEvent.click(screen.getByRole("tab", { name: "변경" }));
-  await waitFor(() => expect(finish).toBeTypeOf("function"));
-  act(() => useCurrentProject.getState().set("q"));
-  fireEvent.click(await screen.findByRole("button", { name: "q.ts" }));
-  await waitFor(() => expect(screen.getByRole("textbox", { name: "코드 편집기" })).toHaveTextContent("other project"));
-  await act(async () =>
-    finish({
-      files: [{ path: "late-p.ts", indexStatus: "M", worktreeStatus: ".", oldPath: null, conflicted: false }],
-      warnings: [],
-    }),
-  );
-  expect(screen.queryByText("late-p.ts")).toBeNull();
-  expect(screen.queryByRole("tab", { name: "a.ts" })).toBeNull();
-  expect(useDocuments.getState().find(a)?.text).toBe("alpha dirty p");
-  act(() => useCurrentProject.getState().set("p"));
-  await screen.findByRole("tab", { name: "a.ts" });
-  expect(screen.getByRole("textbox", { name: "코드 편집기" })).toHaveTextContent("alpha dirty p");
-});
-test("file actions toggle hidden entries and always confirm deletion using the displayed revision", async () => {
-  const { wire } = show();
-  const rev = { hash: "hash", size: 5, mtimeNs: "1", ino: "2" };
-  wire.handlers["files.stat"] = () => ({ key: a, kind: "file", rev });
-  wire.handlers["files.delete"] = () => ({});
-  await screen.findByRole("button", { name: "a.ts" });
-  fireEvent.click(screen.getByRole("checkbox", { name: "숨김 파일" }));
-  await waitFor(() => expect(wire.requests("files.tree").at(-1)).toMatchObject({ projectId: "p", showHidden: true }));
-  fireEvent.contextMenu(await screen.findByRole("button", { name: "a.ts" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "삭제" }));
-  const dialog = await screen.findByRole("dialog", { name: "파일 삭제" });
-  await within(dialog).findByText("확인한 크기: 5 바이트");
-  expect(wire.requests("files.delete")).toHaveLength(0);
-  fireEvent.click(within(dialog).getByRole("button", { name: "삭제" }));
-  await waitFor(() => expect(wire.requests("files.delete")).toEqual([{ key: a, expect: rev }]));
-});
 test("opening a location while viewing a diff reveals the editor even for the already active file", async () => {
   const { wire, router } = show();
   wire.handlers["git.status"] = () => ({
@@ -433,7 +311,7 @@ test("opening a location while viewing a diff reveals the editor even for the al
   expect(screen.getByRole("button", { name: "선택한 변경 · a.ts" })).toHaveAttribute("aria-pressed", "false");
 });
 test("quick open reveals a new search hit and the same dirty recent tab without moving its selection or scroll", async () => {
-  const { wire } = show(true);
+  const { wire } = show({ restore: true });
   const stream = vi.spyOn(wire.client, "openStream");
   stream.mockResolvedValueOnce({ streamId: 1, result: { streamId: 1 }, write() {}, end() {} });
   fireEvent.click(await screen.findByRole("button", { name: "커밋 기록" }));
@@ -469,7 +347,7 @@ test("quick open reveals a new search hit and the same dirty recent tab without 
   expect(wire.requests("documents.save")).toHaveLength(0);
 });
 test("quick open cancellation, a failed claim and background updates leave the current panel alone", async () => {
-  const { wire } = show(true);
+  const { wire } = show({ restore: true });
   wire.docs.failing.set("documents.claim", "files.not_found");
   const log = await screen.findByRole("button", { name: "커밋 기록" });
   fireEvent.click(log);
@@ -500,7 +378,7 @@ test.each(["gone.ts", "link.ts"])("reconnect ignores a rejected quick open of %s
   const key = { root: a.root, path };
   const tabs = [a, key].map((file) => ({ path: file.path, group: 0, pinned: true, active: file === a }));
   localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs, group: 0 } }));
-  const { wire } = show(true);
+  const { wire } = show({ restore: true });
   await waitFor(() => expect(useDocuments.getState().find(a)?.text).toBe("alpha"));
   const log = screen.getByRole("button", { name: "커밋 기록" });
   fireEvent.click(log);
@@ -514,7 +392,7 @@ test.each(["gone.ts", "link.ts"])("reconnect ignores a rejected quick open of %s
   expect(log).toHaveAttribute("aria-pressed", "true");
 });
 test.each([false, true])("커밋 기록 단추만 눌림 상태를 유지한다 (빠른 열기 대기 %s)", async (queued) => {
-  show(queued);
+  show({ restore: queued });
   const log = await screen.findByRole("button", { name: "커밋 기록" });
   if (queued) {
     fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
@@ -558,13 +436,6 @@ test("history blame cleanup dependencies and conflict tools are reachable for th
   await screen.findByRole("dialog", { name: "충돌 해결" });
   await screen.findByText("현재 충돌 파일이 없습니다.");
 });
-test("renders as a named section landmark instead of nesting a second main landmark", async () => {
-  show();
-  await screen.findByRole("button", { name: "a.ts" });
-  expect(screen.queryByRole("main")).toBeNull();
-  expect(screen.getByRole("region", { name: "소스 파일" }).tagName).toBe("SECTION");
-});
-
 test.each(["tab", "delete"])("the %s close decision cannot discard a successor's recovery", async (action) => {
   const { wire } = show();
   const id = JSON.stringify([a.root, a.path]);
@@ -597,4 +468,47 @@ test.each(["tab", "delete"])("the %s close decision cannot discard a successor's
   expect(wire.docs.journals.get(id)?.text).toBe("new draft");
   expect(screen.getByRole("tab", { name: "a.ts" })).toBeVisible();
   expect(screen.queryByRole("dialog", { name: "파일 삭제" })).toBeNull();
+});
+test("the folder of the file in the active editor tab is where a new shell starts", async () => {
+  const key = { root: "project:p", path: "src/deep/c.ts" };
+  const wire = new NotesWire();
+  wire.docs.write(key, "gamma");
+  wire.handlers["files.stat"] = () => ({ key, kind: "file", readOnly: null, rev: { size: 5 } });
+  wire.handlers["files.tree"] = () => ({ entries: [], nextCursor: null });
+  wire.handlers["projects.list"] = () => ({
+    rev: "1",
+    items: [{ id: "p", name: "owned", path: "/owned/project", favorite: false, addedMs: 0 }],
+  });
+  useCurrentProject.setState({ id: "p" });
+  const router = buildRouter(
+    {
+      frame: () => <Outlet />,
+      pages: {
+        "/source": {
+          component: () => (
+            <>
+              <SourceRoute />
+              <GitPane projectId="p" />
+            </>
+          ),
+          validateSearch: sourceSearch,
+        },
+      },
+      settings: () => null,
+      popouts: [],
+    },
+    createMemoryHistory({ initialEntries: ["/source?root=project%3Ap&path=src%2Fdeep%2Fc.ts"] }),
+  );
+  render(
+    <RpcProvider client={wire.client}>
+      <ProjectDataProvider>
+        <NotesSession journal={memoryJournal()} />
+        <RouterProvider router={router} />
+      </ProjectDataProvider>
+    </RpcProvider>,
+  );
+  await screen.findByRole("article", { name: "파일 src/deep/c.ts" });
+  await waitFor(() => expect(activeSource()).toEqual({ kind: "folder", path: "/owned/project/src/deep" }));
+  fireEvent.click(screen.getByRole("button", { name: "src/deep/c.ts 닫기" }));
+  await waitFor(() => expect(activeSource()).toBeUndefined());
 });

@@ -387,6 +387,8 @@ test("forced-colors-keep-highlight-on-pressed-selected-and-highlighted-items", a
         const unselected = await look(tabs.getByRole("tab", { name, exact: true }));
         expect(unselected.underline, `unselected [${name}] has no forced underline`).toBe(canvas);
       }
+      // The panel buttons are in the Git tools pane.
+      await page.getByRole("button", { name: "Git 도구", exact: true }).click();
       const editor = page.getByRole("button", { name: "편집기", exact: true });
       await expect(editor).toHaveAttribute("aria-pressed", "true");
       expect((await look(editor)).border, "pressed source toggle border").toBe(highlight);

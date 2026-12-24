@@ -46,6 +46,25 @@ test("an address of a moved section gives its target", () => {
   });
 });
 
+test("a source address names a file of a project, or only the project for the list", () => {
+  moved.add("/source");
+  expect(readLink("/source", { root: "project:p" })).toEqual({
+    section: "/source",
+    scope: { kind: "project", id: "p" },
+  });
+  const link = readLink("/source", { root: "project:p", path: "src/a.ts", line: 2 })!;
+  expect(link).toMatchObject({ section: "/source", target: { kind: "source", projectId: "p" } });
+  expect(link.scope).toBeUndefined();
+  for (const search of [
+    {},
+    { root: "vault" },
+    { root: "project:p", path: "../x" },
+    { root: "project:p", path: null },
+    { path: "a.ts" },
+  ])
+    expect(readLink("/source", search), JSON.stringify(search)).toBeUndefined();
+});
+
 test("anything else gives nothing: an unmoved section, no target, or a value today's parsers refuse", () => {
   for (const [path, search] of [
     ["/notes", { runId: "r1" }],

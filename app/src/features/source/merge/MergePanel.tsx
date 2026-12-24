@@ -5,6 +5,7 @@ import { messageFor } from "../../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpc, useRpcSession } from "../../../rpc/RpcProvider";
 import { Banner, Button } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
 import { MergeView } from "./MergeView";
 import s from "./merge.module.css";
 import { choose, mergeKey, useMergeDrafts } from "./model";
@@ -19,11 +20,12 @@ export function MergePanel({ target, initialPath }: { target: SourceTarget; init
 }
 function TargetMergePanel({ target, initialPath }: { target: SourceTarget; initialPath?: string }) {
   const files = useRpcQuery("git.conflicts", { target });
-  const [selected, setSelected] = useState(initialPath);
+  // Under the change it was opened for, so another one chosen in the list shows that file.
+  const [selected, setSelected] = useKept(`merge:${mergeKey(target, initialPath ?? "")}`, initialPath);
   const path = selected ?? files.data?.[0]?.path;
   useEffect(() => {
     if (!selected && files.data?.[0]) setSelected(files.data[0].path);
-  }, [selected, files.data]);
+  }, [selected, files.data, setSelected]);
   return (
     <section className={s.panel} aria-label="충돌 해결">
       <div className={s.toolbar}>

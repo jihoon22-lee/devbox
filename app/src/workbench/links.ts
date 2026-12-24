@@ -1,5 +1,6 @@
 import { type Scope, useCurrentProject } from "../features/projects/store";
 import { revealRun } from "../features/runs/runReveal";
+import { sourceLink } from "../features/source/sourceLink";
 import { useLayout } from "../shell/layout";
 import { currentSection, goSection, showSection } from "./history";
 import { MOVED } from "./moved";
@@ -29,7 +30,7 @@ export function readLink(pathname: string, search: Record<string, unknown>): Lin
     target = parseTarget({ kind: "run", id: search.runId });
     // Without a run the address names a project, and perhaps a definition in its list.
     if (!target) return projectLink(search);
-  }
+  } else if (pathname === "/source") return sourceLink(search);
   // The grid view names no task of its own.
   else if (
     pathname === "/agents" &&

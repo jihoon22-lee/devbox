@@ -10,7 +10,7 @@ import { SearchRoute } from "../features/search/SearchPage";
 import { SettingsRoute } from "../features/settings/SettingsPage";
 import { sourceSearch } from "../features/source/editor/location";
 import { PopoutCode } from "../features/source/PopoutCode";
-import { SourceRoute } from "../features/source/SourcePage";
+import { SourceRoute } from "../features/source/SourceRoute";
 import { PopoutTerminal } from "../features/terminal/PopoutTerminal";
 import { TerminalRoute } from "../features/terminal/TerminalRoute";
 import { toolsSearch } from "../features/tools/search";

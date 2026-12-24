@@ -226,3 +226,23 @@ test("a link with only a scope to the section already shown adds no entry and sh
   expect(useLayout.getState().listCollapsed).toBe(false);
   useCurrentProject.setState({ id: undefined, unlinked: false });
 });
+
+test("starting on an address that only names a source root adds no entry, cleans it, and back keeps the scope", async () => {
+  view.unmount();
+  moved.add("/source");
+  window.history.replaceState({}, "", "/source?root=project%3Ap");
+  const entries = length();
+  const router = buildRouter(
+    { frame: () => <Body />, pages: {}, settings: () => null, popouts: [] },
+    createBrowserHistory(),
+  );
+  view = render(<RouterProvider router={router} />);
+  await waitFor(() => expect(useCurrentProject.getState().id).toBe("p"));
+  expect(length()).toBe(entries);
+  expect(window.location.search).not.toContain("root=");
+  await user(() => goSection("/agents"));
+  act(() => useCurrentProject.getState().set("q"));
+  await go(-1, () => expect(path()).toBe("/source"));
+  expect(useCurrentProject.getState().id).toBe("q");
+  useCurrentProject.setState({ id: undefined, unlinked: false });
+});
