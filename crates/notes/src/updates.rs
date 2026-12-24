@@ -70,6 +70,7 @@ impl NotesService {
         let mut told = Told::default();
         let result = self.scan_vault(partial, batch, &mut told).await;
         // The flags first: whoever hears the notice reads them.
+        self.s.scan_error.store(result.is_err(), Ordering::SeqCst);
         let failed = result.is_err() || told.incomplete;
         told.databases |= self.s.scan_failed.swap(failed, Ordering::SeqCst) != failed;
         told.databases |= !self.s.first_scan_ended.swap(true, Ordering::SeqCst);

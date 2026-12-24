@@ -285,6 +285,8 @@ async fn a_repeated_create_makes_one_row() -> T {
     mode(&n, "닫힌 글.md", 0o000);
     rescan(&n).await;
     refresh(&n, &["닫힌 글.md"]).await.expect("refresh");
+    let scan_error = n.svc.s.scan_error.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(!scan_error, "nor do they have every request scan again");
     let row = new_row(&n, &ops, "e", "그래도").await;
     let page = database(&n, "", "그래도 표", "still").await;
     let attached = attach::attach(&n, &ops, "메모.md", "f", &[]).await;
@@ -293,5 +295,38 @@ async fn a_repeated_create_makes_one_row() -> T {
     assert_eq!(row.expect("a row"), made("그래도.md", "e"));
     assert_eq!(page.expect("a database").path, "그래도 표.md");
     assert_eq!(attached.expect("a row"), made("메모.md", "f"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeated_create_scans_again_when_the_last_scan_failed() -> T {
+    let mut n = fixture(&[("db.md", &ops()), ("메모.md", "메모\n")]).await;
+    let ops = shown(&n, "db.md").await;
+    for (id, fails_again) in [("a", false), ("b", true)] {
+        // The file is written and the index is not, nor is it by the first scan after a
+        // restart, which has forgotten what the index lacks.
+        trouble(&n, FAIL_ROWS).await?;
+        internal(new_row(&n, &ops, id, id).await);
+        n.restart();
+        internal(n.svc.rescan().await);
+        let there = files(&n);
+        if fails_again {
+            // Nobody knows which IDs are used.
+            let row = domain(new_row(&n, &ops, id, id).await);
+            let page = domain(database(&n, "", "자산", "assets").await);
+            let attached = domain(attach::attach(&n, &ops, "메모.md", id, &[]).await);
+            assert_eq!(
+                [row, page, attached],
+                [(); 3].map(|()| NotesError::Scanning)
+            );
+            assert_eq!(files(&n), there);
+            assert_eq!(n.read("메모.md"), "메모\n");
+        }
+        trouble(&n, "DROP TRIGGER owned_row_failure").await?;
+        let refused = domain(new_row(&n, &ops, id, id).await);
+        assert_eq!(refused, taken(&format!("{id}.md"), &format!("{id}-2")));
+        assert_eq!(files(&n), there);
+    }
+    assert_eq!(view(&n, "db.md", None).await.total, 2);
     Ok(())
 }

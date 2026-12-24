@@ -91,12 +91,17 @@ impl NotesService {
     }
 
     /// Nobody else takes an ID until the guard is gone, and the index has every file an
-    /// earlier request wrote. A note that cannot be read stops nobody.
+    /// earlier request wrote, also one before a restart. A note that cannot be read stops
+    /// nobody.
     async fn choosing(&self) -> R<MutexGuard<'_, ()>> {
         if !self.s.first_scan_ended.load(Ordering::SeqCst) {
             return Err(NotesError::Scanning.into());
         }
         let ids = self.s.ids.lock().await;
+        if self.s.scan_error.load(Ordering::SeqCst) && self.rescan().await.is_err() {
+            tracing::warn!("note index scan failed");
+            return Err(NotesError::Scanning.into());
+        }
         self.catch_up().await?;
         Ok(ids)
     }

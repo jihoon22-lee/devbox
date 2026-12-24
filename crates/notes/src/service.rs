@@ -94,6 +94,9 @@ pub(crate) struct Inner {
     pub first_scan_ended: AtomicBool,
     /// The last scan failed, was cut short, or could not read a folder or a note.
     pub scan_failed: AtomicBool,
+    /// The last scan ended in an error: the index may lack notes that can be read, and
+    /// `behind` does not name them.
+    pub scan_error: AtomicBool,
     pub tree: Mutex<crate::tree::Snapshots>,
     /// Paths a refresh could not read or index, until one does.
     pub behind: Mutex<BTreeSet<String>>,
@@ -157,6 +160,7 @@ impl NotesService {
                 databases_rev: AtomicU64::new(0),
                 first_scan_ended: AtomicBool::new(false),
                 scan_failed: AtomicBool::new(false),
+                scan_error: AtomicBool::new(false),
                 tree: Mutex::default(),
                 behind: Mutex::default(),
                 pages: Mutex::default(),

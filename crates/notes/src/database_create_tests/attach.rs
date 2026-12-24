@@ -1,7 +1,7 @@
 //! A note that is there becomes a row by one line, after its values were shown.
 use super::*;
-use crate::row_ops_tests::saved;
 use crate::row_ops_tests::window::{edited, next, reply};
+use crate::row_ops_tests::{after_read, saved};
 
 fn request(database: &ShownDatabase, path: &str, id: &str, seen: &[SeenValue]) -> AttachRow {
     AttachRow {
@@ -202,13 +202,22 @@ async fn attaching_shows_what_is_there_first() -> T {
 
 #[tokio::test]
 async fn a_note_that_was_attached_by_half_is_a_row_when_asked_again() -> T {
-    let mut n = fixture(&[("db.md", &ops()), ("r.md", "본문\n")]).await;
+    let notes = [
+        ("db.md", &*ops()),
+        ("r.md", "본문\n"),
+        ("b.md", "다른 글\n"),
+    ];
+    let mut n = fixture(&notes).await;
     let ops = shown(&n, "db.md").await;
     trouble(&n, FAIL_ROWS).await?;
     internal(attach(&n, &ops, "r.md", "r", &[]).await);
     let (file, written) = (n.read("r.md"), n.identity("r.md"));
     assert_eq!(file, "---\ndevbox-row: ops/r\n---\n본문\n");
     trouble(&n, "DROP TRIGGER owned_row_failure").await?;
+    // The ID is used, though the index did not take it.
+    let refused = domain(attach(&n, &ops, "b.md", "r", &[]).await);
+    assert_eq!(refused, taken("r.md", "r-2"));
+    assert_eq!(n.read("b.md"), "다른 글\n");
     let answer = attach(&n, &ops, "r.md", "r", &[]).await;
     assert_eq!(answer.expect("a row"), made("r.md", "r"));
     assert_eq!((n.read("r.md"), n.identity("r.md")), (file, written));
@@ -217,6 +226,28 @@ async fn a_note_that_was_attached_by_half_is_a_row_when_asked_again() -> T {
     n.restart();
     let refused = domain(attach(&n, &ops, "r.md", "r", &[]).await);
     assert_eq!(refused, NotesError::Scanning);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_notes_attached_at_once_do_not_get_one_id() -> T {
+    let n = fixture(&[("db.md", &ops()), ("a.md", "글\n"), ("b.md", "글\n")]).await;
+    let ops = shown(&n, "db.md").await;
+    // Long enough between the look into the index and the write for the other one to look.
+    after_read(&n, || std::thread::sleep(Duration::from_millis(200)));
+    let n = std::sync::Arc::new(n);
+    let [a, b] = ["a.md", "b.md"].map(|path| {
+        let (n, ops) = (n.clone(), ops.clone());
+        tokio::spawn(async move { attach(&n, &ops, path, "r", &[]).await })
+    });
+    let (won, lost) = match (a.await?, b.await?) {
+        (Ok(won), Err(lost)) | (Err(lost), Ok(won)) => (won, lost),
+        both => panic!("{both:?}"),
+    };
+    assert_eq!(domain::<()>(Err(lost)), taken(&won.path, "r-2"));
+    let other = if won.path == "a.md" { "b.md" } else { "a.md" };
+    assert_eq!(n.read(&won.path), "---\ndevbox-row: ops/r\n---\n글\n");
+    assert_eq!(n.read(other), "글\n");
     Ok(())
 }
 
