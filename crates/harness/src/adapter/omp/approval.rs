@@ -171,10 +171,11 @@ const GENERIC_TITLE: [&str; 20] = [
     "yield",
 ];
 
-/// The schemes whose `write` changes no file: a service, and a message to another agent, which
-/// omp never asks about. omp's other handlers do change something (`ssh://`, `cfg://`,
-/// `conflict://`); `local://`, `vault://`, `file://` and unknown schemes reach a disk.
-const UNASKED_SCHEMES: [&str; 2] = ["agent", "proc"];
+/// The schemes omp 19.8.0 never asks about under `always-ask`: its `write` takes the tier of the
+/// handler of the scheme (`writeTier` in `internal-urls/router.ts`), and that mode allows only
+/// the tier `read` unasked (`tools/approval.ts`), which these two have. `proc://` is `exec`, and
+/// a path with no handler, `file://` among them, is `write`.
+const UNASKED_SCHEMES: [&str; 2] = ["agent", "local"];
 
 /// Whether the title of a call made inside another says all of its input. It has no other source.
 fn told_whole(tool: &str, title: &str) -> bool {
@@ -390,24 +391,38 @@ fn changes_a_file(call: &Call) -> bool {
     if call.name == "edit" {
         return path.is_some() || args.get("input").is_some_and(Value::is_string);
     }
-    path.is_some_and(|path| !changes_nothing(path))
+    path.is_some_and(|path| !never_asked(path))
 }
 
 /// Whether omp takes a `write` of this path to one of [`UNASKED_SCHEMES`]. It takes brackets
-/// around a whole path off first, with the tag of a file after `#`.
-fn changes_nothing(path: &str) -> bool {
+/// around a whole path off first, with the tag of a file after `#`. It also reads `local:/x`, and
+/// `local://x` after the slash of another path, as `local://x`.
+fn never_asked(path: &str) -> bool {
     let tagged = |inner: &&str| match inner.split_once('#') {
         Some((_, tag)) => tag.len() == 4 && tag.bytes().all(|byte| byte.is_ascii_hexdigit()),
         None => true,
     };
     let inner = path.trim_end().strip_prefix('[');
     let inner = inner.and_then(|rest| rest.strip_suffix(']')).filter(tagged);
-    let scheme = inner.unwrap_or(path).split_once("://");
-    scheme.is_some_and(|(scheme, _)| {
-        UNASKED_SCHEMES
-            .iter()
-            .any(|unasked| scheme.eq_ignore_ascii_case(unasked))
-    })
+    let path = inner.unwrap_or(path).to_ascii_lowercase();
+    let [agent, local] = UNASKED_SCHEMES;
+    if path.starts_with(&format!("{agent}://")) || path.starts_with(&format!("{local}:/")) {
+        return true;
+    }
+    // A path that starts with a scheme, which a drive letter is not, is read as it is.
+    let scheme = path.split_once(':').is_some_and(|(name, rest)| {
+        let drive = name.len() == 1 && rest.starts_with(['/', '\\']);
+        let of_a_scheme = |byte: u8| byte.is_ascii_alphanumeric() || b"+.-".contains(&byte);
+        name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name.bytes().all(of_a_scheme)
+            && !drive
+    });
+    let after = format!("{local}://");
+    !scheme
+        && path.match_indices(&after).any(|(at, _)| {
+            path[..at].ends_with(['/', '\\'])
+                && !matches!(path[at + after.len()..].chars().next(), None | Some('/'))
+        })
 }
 
 /// Whether the result of a command says that it called tools, which are asked about one by one.

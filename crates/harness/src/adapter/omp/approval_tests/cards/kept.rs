@@ -47,7 +47,7 @@ fn a_cut_card_says_why_it_cannot_be_allowed() {
 }
 
 #[test]
-fn an_unasked_write_is_said_unless_no_file_is_changed() {
+fn an_unasked_write_is_said_unless_omp_never_asks_about_it() {
     let long = "x".repeat(300 * 1024);
     let cases = [
         ("@/abs/at.txt", "x", true),
@@ -57,24 +57,29 @@ fn an_unasked_write_is_said_unless_no_file_is_changed() {
         (r"C:\omp97\win.txt", "x", true),
         // Its arguments are too long to be read again.
         ("a", &long, true),
-        ("[proc://dev/kill]", "", false),
-        ("proc://dev/kill", "", false),
-        ("PROC://dev/kill", "", false),
-        ("[proc://dev#1A2B]", "", false),
-        // A message to another agent, which omp never asks about.
+        // omp asks before a write into a service.
+        ("[proc://dev/kill]", "", true),
+        ("proc://dev/kill", "", true),
+        ("proc://dev", "x", true),
+        // These it never asks about: its tier is `read`.
         ("agent://One", "hi", false),
-        // omp turns these into a file, or changes something through them.
+        ("AGENT://One", "hi", false),
+        ("local://plan.md", "x", false),
+        ("[local://plan.md#1A2B]", "x", false),
+        ("local:/plan.md", "x", false),
+        ("/w/local://plan.md", "x", false),
+        // Not read as one of them.
+        ("agent:/One", "x", true),
+        ("[local://plan.md", "x", true),
+        ("[local://plan.md#no]", "x", true),
+        ("xy://a/local://plan.md", "x", true),
         ("file:///abs/x", "x", true),
         ("[file:///abs/x]", "x", true),
         ("unknown://x", "x", true),
-        ("local://plan.md", "x", true),
         ("vault://v/a.md", "x", true),
         ("ssh://host/etc/hosts", "x", true),
         ("cfg://tools", "x", true),
         ("conflict://1", "x", true),
-        // Not the brackets that omp takes off.
-        ("[proc://dev/kill", "x", true),
-        ("[proc://dev#no]", "x", true),
     ];
     for (path, content, said) in cases {
         let mut drive = opened(Some("always-ask"));
