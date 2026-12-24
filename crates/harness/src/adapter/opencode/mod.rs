@@ -14,8 +14,16 @@ mod trust_tests;
 pub use environment::environment;
 pub use trust::files as trust_files;
 
-use crate::adapter::FolderSettings;
-use crate::model::PermissionChoice;
+use crate::adapter::acp::{self, ErrorReply, Initialized, Part, Session};
+use crate::adapter::{
+    Adapter, ChatFeatures, FolderSettings, Helper, Open, Place, Saved, Support, SupportItem, Tool,
+    TrustFiles,
+};
+use crate::model::{Applies, PermissionChoice, SettingKey};
+use serde_json::{Map, Value, json};
+use std::io;
+use std::path::PathBuf;
+use std::time::Duration;
 
 pub const OPENCODE_MIN_VERSION: &str = "2.6.3";
 /// The one permission Devbox can hold OpenCode to: everything but reading and searching inside the
@@ -45,4 +53,156 @@ pub fn permissions(trust: FolderSettings, command: &str) -> Vec<PermissionChoice
                build 에이전트로 바뀝니다."
             .into(),
     }]
+}
+
+/// Each `Yes` was seen in a recorded trace of `OPENCODE_MIN_VERSION`. `History` is `No`: the
+/// replay of `session/load` looks like new answers, so it is not used.
+const SUPPORT: [(SupportItem, Support); 11] = {
+    use Support::{No, Unknown, Yes};
+    use SupportItem::*;
+    [
+        (Approval, Yes),
+        (Question, Yes),
+        (Interrupt, Yes),
+        (Steer, Yes),
+        (Resume, Yes),
+        (History, No),
+        (Commands, Yes),
+        (Context, Yes),
+        (Compact, Yes),
+        (Work, Yes),
+        (Delegation, Unknown),
+    ]
+};
+
+/// What `opencode models` needs to leave no server behind, for the probe.
+pub const MODELS_ARGUMENTS: [&str; 2] = ["models", "--standalone"];
+
+/// The first start in an empty data folder took 4 to 14 seconds.
+pub fn probe_limit() -> Duration {
+    Duration::from_secs(30)
+}
+
+/// Options of the profile's command that a conversation does not use, each with whether it is
+/// about rights. There are none: an option `acp` does not know ends the tool with its name.
+pub fn ignored(_words: &[String]) -> Vec<(String, bool)> {
+    Vec::new()
+}
+
+pub struct OpenCode;
+
+impl Tool for OpenCode {
+    fn features(&self) -> ChatFeatures {
+        ChatFeatures {
+            steer: true,
+            compact: true,
+            slash_text: true,
+            work: true,
+        }
+    }
+
+    fn recall(&self, open: &mut Open, _place: &Place<'_>) -> io::Result<()> {
+        acp::recall(open);
+        Ok(())
+    }
+
+    fn environment(
+        &self,
+        place: &Place<'_>,
+        open: &Open,
+    ) -> io::Result<Vec<(&'static str, String)>> {
+        environment(place, open)
+    }
+
+    fn helpers(&self) -> &'static [Helper] {
+        &[Helper {
+            name: "opencode-pty",
+            children: false,
+            work: None,
+        }]
+    }
+
+    /// Asking and leaving the folder out set a variable that keeps the files from being read.
+    fn reads_folder_again(&self, open: &Open) -> bool {
+        let asks = open.settings.permission.as_deref() == Some(ASK);
+        !asks && open.trust != FolderSettings::Without
+    }
+
+    fn arguments(&self, _open: &Open) -> Vec<String> {
+        vec!["acp".into()]
+    }
+
+    fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {
+        trust_files(place)
+    }
+
+    fn permissions(
+        &self,
+        trust: FolderSettings,
+        _shown: &[PathBuf],
+        command: &str,
+    ) -> Vec<PermissionChoice> {
+        permissions(trust, command)
+    }
+
+    fn applies(&self, key: SettingKey, _value: Option<&str>) -> Applies {
+        match key {
+            SettingKey::Model | SettingKey::Effort => Applies::ByItself,
+            SettingKey::Permission => Applies::Reopen,
+        }
+    }
+
+    fn resume_proven(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn open(&self, open: Open) -> Box<dyn Adapter> {
+        Box::new(Session::new(&OpenCode, open))
+    }
+
+    fn load(&self, saved: &Saved) -> Option<Box<dyn Adapter>> {
+        Some(Box::new(Session::load(&OpenCode, saved)?))
+    }
+
+    fn support(&self) -> &'static [(SupportItem, Support)] {
+        &SUPPORT
+    }
+}
+
+/// Whether the JSON at `pointer` inside a `_meta` is true.
+fn said(meta: Option<&serde_json::value::RawValue>, pointer: &str) -> bool {
+    let meta: Option<Value> = meta.and_then(|meta| serde_json::from_str(meta.get()).ok());
+    meta.is_some_and(|meta| meta.pointer(pointer) == Some(&Value::Bool(true)))
+}
+
+impl Part for OpenCode {
+    fn needs(&self) -> Option<&'static str> {
+        Some(OPENCODE_MIN_VERSION)
+    }
+
+    fn announce(&self) -> Map<String, Value> {
+        Map::from_iter([
+            ("session".into(), json!({"compaction": {}})),
+            (
+                "_meta".into(),
+                json!({"opencode/child-session-updates": true}),
+            ),
+        ])
+    }
+
+    fn steers(&self, told: &Initialized) -> bool {
+        said(told.meta.as_deref(), "/steering/supported")
+    }
+
+    fn works(&self, told: &Initialized) -> bool {
+        // `~1` is how a JSON pointer writes the `/` inside a name.
+        said(
+            told.agent_meta.as_deref(),
+            "/opencode~1child-session-updates",
+        )
+    }
+
+    fn gone(&self, error: &ErrorReply) -> bool {
+        error.code == -32602 && error.message.contains("session not found")
+    }
 }

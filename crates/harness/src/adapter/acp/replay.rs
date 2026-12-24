@@ -1,0 +1,228 @@
+//! Runs a recorded trace through the common part. Line numbers are those of the file, from 1;
+//! line 0 stands for the replies made up for requests the trace does not have.
+
+use super::{Part, Session};
+use crate::adapter::antigravity::Antigravity;
+use crate::adapter::opencode::OpenCode;
+use crate::adapter::tests::Contract;
+use crate::adapter::*;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+
+pub(super) struct Traced {
+    pub part: &'static dyn Part,
+    folder: &'static str,
+}
+
+pub(super) const OPENCODE: Traced = Traced {
+    part: &OpenCode,
+    folder: "opencode/2.6.3",
+};
+pub(super) const ANTIGRAVITY: Traced = Traced {
+    part: &Antigravity,
+    folder: "antigravity/1.6.3",
+};
+
+impl Traced {
+    fn path(&self) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures")
+            .join(self.folder)
+    }
+
+    /// The names of all its traces.
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.path())
+            .expect("fixtures")
+            .filter_map(|entry| {
+                let name = entry.expect("an entry").file_name().into_string().ok()?;
+                name.strip_suffix(".jsonl").map(str::to_owned)
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    pub fn lines(&self, name: &str) -> Vec<Value> {
+        std::fs::read_to_string(self.path().join(format!("{name}.jsonl")))
+            .expect("a fixture")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("a trace line"))
+            .collect()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Replay {
+    pub events: BTreeMap<usize, Vec<Event>>,
+    pub writes: Vec<Value>,
+}
+
+/// The lines the adapter wrote.
+pub(super) fn written(step: &Step) -> Vec<Value> {
+    step.writes
+        .iter()
+        .map(|write| {
+            let line = write.bytes.strip_suffix(b"\n").expect("a line feed");
+            assert!(!line.contains(&b'\n'), "one line");
+            let line: Value = serde_json::from_slice(line).expect("JSON");
+            assert_eq!(line["jsonrpc"], "2.0", "{line}");
+            line
+        })
+        .collect()
+}
+
+fn opens(method: &Value) -> bool {
+    method == "session/new" || method == "session/resume"
+}
+
+struct Run<'a> {
+    part: &'static dyn Part,
+    session: Session,
+    contract: Contract,
+    replay: Replay,
+    /// Whether the trace lists the conversations before it opens one.
+    lists: bool,
+    /// Requests of the adapter the trace has yet to reply to.
+    unmatched: BTreeMap<&'a str, VecDeque<u64>>,
+}
+
+impl<'a> Run<'a> {
+    /// One line of the trace, and the `Wrote` of everything it made the adapter write.
+    fn feed(&mut self, input: Input<'_>, line: usize, methods: &[&'a str]) {
+        let mut next: VecDeque<(Result<u64, Vec<u8>>, usize)> = VecDeque::new();
+        let step = self.session.step(input.clone());
+        self.settle(&input, step, line, &mut next, methods);
+        while let Some((queued, line)) = next.pop_front() {
+            let input = match &queued {
+                Ok(id) => Input::Wrote(*id),
+                Err(bytes) => Input::Line {
+                    stream: Stream::Out,
+                    bytes,
+                },
+            };
+            let step = self.session.step(input.clone());
+            self.settle(&input, step, line, &mut next, methods);
+        }
+    }
+
+    fn settle(
+        &mut self,
+        input: &Input<'_>,
+        step: Step,
+        line: usize,
+        next: &mut VecDeque<(Result<u64, Vec<u8>>, usize)>,
+        methods: &[&'a str],
+    ) {
+        if let Err(broken) = self.contract.see(input, &step) {
+            panic!("line {line}: {broken:?}");
+        }
+        for (write, sent) in step.writes.iter().zip(written(&step)) {
+            next.push_back((Ok(write.id), line));
+            if let (Some(method), Some(id)) = (sent["method"].as_str(), sent["id"].as_u64()) {
+                if method == "session/list" && !self.lists {
+                    let reply = json!({"id": id, "result": {"sessions": []}});
+                    next.push_back((Err(reply.to_string().into_bytes()), 0));
+                } else if let Some(method) = methods.iter().find(|known| **known == method) {
+                    self.unmatched.entry(method).or_default().push_back(id);
+                }
+            }
+            self.replay.writes.push(sent);
+        }
+        if !step.events.is_empty() {
+            self.replay
+                .events
+                .entry(line)
+                .or_default()
+                .extend(step.events);
+        }
+        let saved = self.session.save();
+        self.session = Session::load(self.part, &saved).expect("loads");
+    }
+}
+
+/// Follows the first `session/new` or `session/resume` that was answered well, else the first.
+pub(super) fn replay(traced: &Traced, name: &str) -> Replay {
+    let lines = traced.lines(name);
+    // The trace's own requests: the line and method of each, by id.
+    let requests: BTreeMap<String, (usize, &str)> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line["dir"] == "out")
+        .filter_map(|(at, line)| {
+            let method = line["msg"]["method"].as_str()?;
+            let id = line["msg"].get("id")?;
+            Some((id.to_string(), (at, method)))
+        })
+        .collect();
+    let answered = |at: usize| {
+        lines.iter().any(|line| {
+            line["dir"] == "in"
+                && line["msg"]["id"] == lines[at]["msg"]["id"]
+                && line["msg"]["result"].is_object()
+        })
+    };
+    let openings = || (0..lines.len()).filter(|&at| opens(&lines[at]["msg"]["method"]));
+    let followed = openings()
+        .find(|&at| answered(at))
+        .or_else(|| openings().next());
+    let params = followed.map_or(Value::Null, |at| lines[at]["msg"]["params"].clone());
+    let open = Open {
+        generation: 1,
+        folder: PathBuf::from(params["cwd"].as_str().unwrap_or("/fixture/1/work")),
+        conversation: params["sessionId"].as_str().map(|id| Conversation {
+            id: id.into(),
+            used: true,
+        }),
+        client: "0.0.0".into(),
+        trust: FolderSettings::NotAsked,
+        ..Open::default()
+    };
+    let methods: Vec<&str> = requests.values().map(|(_, method)| *method).collect();
+    let mut run = Run {
+        part: traced.part,
+        session: Session::new(traced.part, open),
+        contract: Contract::default(),
+        replay: Replay::default(),
+        lists: requests
+            .values()
+            .any(|(at, method)| *method == "session/list" && Some(*at) < followed),
+        unmatched: BTreeMap::new(),
+    };
+    run.feed(Input::Started, 0, &methods);
+    for (at, line) in lines.iter().enumerate() {
+        if line["dir"] != "in" {
+            continue;
+        }
+        let mut msg = line["msg"].clone();
+        if msg == "<stdout closed>" {
+            let ended = Input::Ended {
+                code: Some(0),
+                signal: None,
+            };
+            run.feed(ended, at + 1, &methods);
+            continue;
+        }
+        if msg["method"].is_null() {
+            let Some(&(asked, method)) = requests.get(&msg["id"].to_string()) else {
+                continue;
+            };
+            if opens(&lines[asked]["msg"]["method"]) && Some(asked) != followed {
+                continue;
+            }
+            let queue = run.unmatched.get_mut(method);
+            let Some(id) = queue.and_then(VecDeque::pop_front) else {
+                continue;
+            };
+            msg["id"] = json!(id);
+        }
+        let bytes = msg.to_string().into_bytes();
+        let input = Input::Line {
+            stream: Stream::Out,
+            bytes: &bytes,
+        };
+        run.feed(input, at + 1, &methods);
+    }
+    run.replay
+}

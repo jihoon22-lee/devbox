@@ -1,0 +1,272 @@
+//! The Agent Client Protocol: JSON-RPC lines over pipes, one process per conversation. What a
+//! tool does differently is its [`Part`].
+
+mod open;
+mod part;
+mod wire;
+
+#[cfg(test)]
+mod open_tests;
+#[cfg(test)]
+mod plain;
+#[cfg(test)]
+mod replay;
+
+pub(in crate::adapter) use open::recall;
+pub(in crate::adapter) use part::Part;
+pub(in crate::adapter) use wire::{ErrorReply, Initialized};
+
+use super::{
+    Adapter, ChatFeatures, Command, Event, Input, ItemUpdate, Open, OpenFailure, ProcessStep,
+    Saved, Step, Stream, WriteKind, Writes,
+};
+use crate::model::text::{clean, cut_end};
+use crate::model::{ChatItemBody, NoticeCode, NoticeLevel};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use serde_json::value::RawValue;
+use std::collections::BTreeMap;
+use std::time::Duration;
+use wire::Message;
+
+const VERSION: u32 = 1;
+/// How much of its standard error explains why the tool could not open.
+const MAX_STDERR: usize = 4 * 1024;
+/// For a text of the tool in an event.
+const MAX_MESSAGE: usize = 4 * 1024;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Phase {
+    #[default]
+    Opening,
+    Opened,
+    Failed,
+}
+
+/// A request of ours that has no reply yet.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum Pending {
+    Initialize,
+    List,
+    Resume,
+    New,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct State {
+    open: Open,
+    #[serde(default)]
+    writes: Writes,
+    #[serde(default)]
+    last_request: u64,
+    #[serde(default)]
+    pending: BTreeMap<u64, Pending>,
+    #[serde(default)]
+    phase: Phase,
+    /// The end of the standard error, kept only until the tool is open.
+    #[serde(default)]
+    stderr: String,
+    #[serde(default)]
+    version: Option<String>,
+    /// What `initialize` said of the tool.
+    #[serde(default)]
+    steers: bool,
+    #[serde(default)]
+    works: bool,
+    /// The whole list of conversations did not have the one to resume.
+    #[serde(default)]
+    unlisted: bool,
+    /// The conversation to resume was not there and, never used, is made anew.
+    #[serde(default)]
+    replaced: bool,
+    /// The last `Features` told. `None`: what was known before the tool ran.
+    #[serde(default)]
+    features: Option<ChatFeatures>,
+    /// Numbers the items that belong to no turn.
+    #[serde(default)]
+    last_item: u64,
+}
+
+/// A tool's text for a message.
+fn message(text: &str) -> String {
+    let mut text = clean(text).trim_matches('\n').to_owned();
+    cut_end(&mut text, MAX_MESSAGE);
+    text
+}
+
+pub(in crate::adapter) struct Session {
+    part: &'static dyn Part,
+    state: State,
+}
+
+impl Session {
+    pub fn new(part: &'static dyn Part, open: Open) -> Self {
+        let state = State {
+            open,
+            writes: Writes::default(),
+            last_request: 0,
+            pending: BTreeMap::new(),
+            phase: Phase::Opening,
+            stderr: String::new(),
+            version: None,
+            steers: false,
+            works: false,
+            unlisted: false,
+            replaced: false,
+            features: None,
+            last_item: 0,
+        };
+        Self { part, state }
+    }
+
+    /// `None` for another version or a state that cannot be read.
+    pub fn load(part: &'static dyn Part, saved: &Saved) -> Option<Self> {
+        if saved.version != VERSION {
+            return None;
+        }
+        let state = serde_json::from_str(&saved.state).ok()?;
+        Some(Self { part, state })
+    }
+
+    fn request(&mut self, step: &mut Step, pending: Pending, method: &str, params: Value) {
+        self.state.last_request += 1;
+        let id = self.state.last_request;
+        self.state.pending.insert(id, pending);
+        self.tell(step, wire::request(id, method, &params));
+    }
+
+    /// A line of the protocol, written once more if it does not arrive.
+    fn tell(&mut self, step: &mut Step, line: String) {
+        let again = line.clone();
+        self.state
+            .writes
+            .push(step, WriteKind::Protocol { again }, line);
+    }
+
+    fn line(&mut self, step: &mut Step, bytes: &[u8]) {
+        if self.state.phase == Phase::Failed {
+            return;
+        }
+        match wire::parse(bytes) {
+            // No request of the tool is answered yet. Its ids are its own and may equal ours.
+            Some(Message::Request { id, method }) => self.refuse(step, &id, &method),
+            Some(Message::Reply { id, result }) => {
+                if let Some(pending) = self.state.pending.remove(&id) {
+                    self.opening(step, pending, result);
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn refuse(&mut self, step: &mut Step, id: &RawValue, method: &str) {
+        self.tell(step, wire::not_supported(id));
+        self.state.last_item += 1;
+        let key = format!("g{}-x{}", self.state.open.generation, self.state.last_item);
+        step.events.push(Event::Item(ItemUpdate {
+            key,
+            turn: None,
+            open: false,
+            body: ChatItemBody::Notice {
+                level: NoticeLevel::Info,
+                code: NoticeCode::UnknownRequest,
+                text: message(method),
+            },
+        }));
+    }
+
+    /// Only the first outcome of the opening counts.
+    fn fail(&mut self, step: &mut Step, failure: OpenFailure) {
+        if self.state.phase == Phase::Opening {
+            self.state.phase = Phase::Failed;
+            self.state.stderr = String::new();
+            step.events.push(Event::OpenFailed(failure));
+        }
+    }
+
+    fn complaint(&mut self, bytes: &[u8]) {
+        let stderr = &mut self.state.stderr;
+        stderr.push_str(&String::from_utf8_lossy(bytes));
+        stderr.push('\n');
+        let over = stderr.len().saturating_sub(MAX_STDERR);
+        stderr.drain(..stderr.ceil_char_boundary(over));
+    }
+
+    /// Tells what the open tool can do when that is no longer what was last told.
+    fn tell_features(&mut self, step: &mut Step) {
+        if self.state.phase != Phase::Opened {
+            return;
+        }
+        let known = self.part.features();
+        let now = ChatFeatures {
+            steer: self.state.steers,
+            compact: known.compact,
+            slash_text: true,
+            work: self.state.works,
+        };
+        if now != self.state.features.unwrap_or(known) {
+            self.state.features = Some(now);
+            step.events.push(Event::Features(now));
+        }
+    }
+}
+
+impl Adapter for Session {
+    fn step(&mut self, input: Input<'_>) -> Step {
+        let mut step = Step::default();
+        match input {
+            Input::Started => self.initialize(&mut step),
+            Input::Line {
+                stream: Stream::Out,
+                bytes,
+            } => self.line(&mut step, bytes),
+            Input::Line {
+                stream: Stream::Err,
+                bytes,
+            } => {
+                if self.state.phase == Phase::Opening {
+                    self.complaint(bytes);
+                }
+            }
+            Input::Wrote(id) => {
+                self.state.writes.wrote(id);
+            }
+            Input::NotWritten(id) => self.state.writes.not_written(id, &mut step),
+            // Instructions and what goes with them are not taken yet.
+            Input::Do(
+                Command::Instruct { .. }
+                | Command::Steer { .. }
+                | Command::Answer { .. }
+                | Command::Interrupt { .. }
+                | Command::Set { .. }
+                | Command::Compact
+                | Command::EndWork { .. },
+            ) => {}
+            Input::Close => step.process = Some(ProcessStep::CloseInput),
+            Input::Ended { .. } => {
+                let message = message(&self.state.stderr);
+                self.fail(&mut step, OpenFailure::Tool { message });
+            }
+            Input::TooLong { .. } | Input::Lost | Input::Wake => {}
+        }
+        self.tell_features(&mut step);
+        step
+    }
+
+    fn wake(&self) -> Option<Duration> {
+        None
+    }
+
+    fn save(&self) -> Saved {
+        // Strings, numbers and maps with number keys always serialize: the paths were found to
+        // be text before anything was done.
+        let state = serde_json::to_string(&self.state).unwrap_or_default();
+        Saved {
+            version: VERSION,
+            state,
+        }
+    }
+}

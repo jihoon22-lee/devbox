@@ -8,6 +8,7 @@
 //! `SettingRefused` only while a `Set` waits. After `Close` it may also end with the tool, and what
 //! was chosen stays chosen.
 
+mod acp;
 pub mod antigravity;
 mod checkout;
 #[cfg(test)]
@@ -43,6 +44,8 @@ pub enum Family {
     Codex,
     Claude,
     Synthetic,
+    Antigravity,
+    OpenCode,
 }
 
 pub fn tool(family: Family) -> &'static dyn Tool {
@@ -50,6 +53,8 @@ pub fn tool(family: Family) -> &'static dyn Tool {
         Family::Codex => &codex::Codex,
         Family::Claude => &claude::Claude,
         Family::Synthetic => &synthetic::Synthetic,
+        Family::Antigravity => &antigravity::Antigravity,
+        Family::OpenCode => &opencode::OpenCode,
     }
 }
 
@@ -95,6 +100,12 @@ pub trait Tool: Sync {
     /// The tool would read files of the folder it is started in although it should not. It is
     /// started in an empty folder of Devbox instead, and `arguments` names the work folder.
     fn start_apart(&self, _trust: FolderSettings) -> bool {
+        false
+    }
+    /// While it runs, this tool reads the files of [`Tool::trust_files`] again and does what they
+    /// say. The daemon looks at them once more before everything it writes that makes the tool
+    /// work.
+    fn reads_folder_again(&self, _open: &Open) -> bool {
         false
     }
     /// Processes the tool keeps for itself: they are not named to the user before a conversation

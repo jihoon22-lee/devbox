@@ -1,0 +1,327 @@
+//! Opening, against the recorded traces and made-up lines.
+
+mod failures;
+mod lines;
+mod tools;
+
+use super::plain::Plain;
+use super::replay::{ANTIGRAVITY, OPENCODE, Traced, replay, written};
+use super::{Part, Session};
+use crate::adapter::antigravity::Antigravity;
+use crate::adapter::opencode::OpenCode;
+use crate::adapter::tests::Contract;
+use crate::adapter::*;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+const WORK: &str = "/w";
+const TOOLS: [&dyn Part; 2] = [&OpenCode, &Antigravity];
+
+fn opening() -> Open {
+    Open {
+        generation: 1,
+        folder: WORK.into(),
+        client: "1.2.3".into(),
+        ..Open::default()
+    }
+}
+
+/// An `Open` that resumes the conversation `c1`.
+fn resuming(used: bool) -> Open {
+    Open {
+        conversation: Some(Conversation {
+            id: "c1".into(),
+            used,
+        }),
+        ..opening()
+    }
+}
+
+/// A conversation with a made-up tool: every write arrives, and the state goes through `save` and
+/// `load` after every step.
+struct Talk {
+    part: &'static dyn Part,
+    session: Session,
+    contract: Contract,
+    written: Vec<Value>,
+    events: Vec<Event>,
+}
+
+impl Talk {
+    fn start(part: &'static dyn Part, open: Open) -> Self {
+        let mut talk = Self {
+            part,
+            session: Session::new(part, open),
+            contract: Contract::default(),
+            written: Vec::new(),
+            events: Vec::new(),
+        };
+        talk.feed(Input::Started);
+        talk
+    }
+
+    fn feed(&mut self, input: Input<'_>) -> Step {
+        let step = self.session.step(input.clone());
+        self.contract.see(&input, &step).expect("the contract");
+        self.written.extend(written(&step));
+        self.events.extend(step.events.clone());
+        for write in &step.writes {
+            let wrote = Input::Wrote(write.id);
+            let after = self.session.step(wrote.clone());
+            self.contract.see(&wrote, &after).expect("the contract");
+            assert_eq!(after, Step::default());
+        }
+        let saved = self.session.save();
+        self.session = Session::load(self.part, &saved).expect("loads");
+        step
+    }
+
+    fn raw(&mut self, line: &[u8]) -> Step {
+        self.feed(Input::Line {
+            stream: Stream::Out,
+            bytes: line,
+        })
+    }
+
+    fn line(&mut self, line: &Value) -> Step {
+        self.raw(line.to_string().as_bytes())
+    }
+
+    /// The method of the latest request.
+    fn asked(&self) -> &str {
+        let request = self.request();
+        request["method"].as_str().unwrap_or_default()
+    }
+
+    fn request(&self) -> &Value {
+        let request = self.written.iter().rev().find(|line| !line["id"].is_null());
+        request.expect("a request")
+    }
+
+    /// The reply to the latest request.
+    fn reply(&mut self, result: Value) -> Step {
+        let id = self.request()["id"].clone();
+        self.line(&json!({"id": id, "result": result}))
+    }
+
+    fn error(&mut self, code: i64, message: &str) -> Step {
+        let id = self.request()["id"].clone();
+        self.line(&json!({"id": id, "error": {"code": code, "message": message}}))
+    }
+
+    fn methods(&self) -> Vec<&str> {
+        let lines = self.written.iter();
+        lines.filter_map(|line| line["method"].as_str()).collect()
+    }
+
+    fn failure(&self) -> &OpenFailure {
+        match self.events.as_slice() {
+            [Event::OpenFailed(failure)] => failure,
+            events => panic!("one OpenFailed: {events:?}"),
+        }
+    }
+}
+
+/// What a current tool of either kind says, so that no `Features` follows.
+fn initialized(version: Value) -> Value {
+    json!({
+        "protocolVersion": 1,
+        "agentInfo": {"version": version},
+        "agentCapabilities": {"_meta": {"opencode/child-session-updates": true}},
+        "_meta": {"steering": {"supported": true}},
+    })
+}
+
+/// A tool that answered `initialize`.
+fn answered(part: &'static dyn Part, open: Open) -> Talk {
+    let mut talk = Talk::start(part, open);
+    talk.reply(initialized(json!("9.0.0")));
+    talk
+}
+
+fn opened(conversation: &str, version: &str) -> Event {
+    Event::Opened {
+        conversation: conversation.into(),
+        version: Some(version.into()),
+        replaced: false,
+    }
+}
+
+#[test]
+fn every_recorded_opening_gives_its_events() {
+    let failed = |failure| Event::OpenFailed(failure);
+    let ended = || {
+        failed(OpenFailure::Tool {
+            message: String::new(),
+        })
+    };
+    let rows: [(&Traced, &str, usize, Event); 10] = [
+        (
+            &OPENCODE,
+            "01-start",
+            4,
+            opened("ses_d5d4174d1ffe7qH0Q18e72ZS52", "2.6.3"),
+        ),
+        (
+            &OPENCODE,
+            "07-resume",
+            4,
+            opened("ses_d5d39fc97ffeBdQ9DnQNB45RFS", "2.6.3"),
+        ),
+        (
+            &OPENCODE,
+            "08-restore-resume",
+            4,
+            opened("ses_d5d374fadffeLi7xq1Lhd69Eeh", "2.6.3"),
+        ),
+        (&OPENCODE, "07-bad-ids", 10, failed(OpenFailure::Gone)),
+        (&OPENCODE, "11-concurrent-fresh-2", 3, ended()),
+        (&ANTIGRAVITY, "01-start", 4, failed(OpenFailure::SignIn)),
+        (
+            &ANTIGRAVITY,
+            "03-first-turn",
+            4,
+            opened("e71f7212-8e30-4988-8af5-abc178633ee8", "1.6.3"),
+        ),
+        (
+            &ANTIGRAVITY,
+            "07-resume",
+            5,
+            opened("33960447-ece1-458e-87bb-b3f2ddc0cd1b", "1.6.3"),
+        ),
+        (
+            &ANTIGRAVITY,
+            "08-restore-resume",
+            4,
+            opened("5d1c6edd-01f8-4188-8c0e-ef76d2f8b58e", "1.6.3"),
+        ),
+        (&ANTIGRAVITY, "07-bad-ids", 6, failed(OpenFailure::Gone)),
+    ];
+    for (traced, name, line, expected) in rows {
+        let replay = replay(traced, name);
+        let outcomes: Vec<(usize, &Event)> = replay
+            .events
+            .iter()
+            .flat_map(|(line, events)| events.iter().map(move |event| (*line, event)))
+            .filter(|(_, event)| {
+                matches!(
+                    event,
+                    Event::Opened { .. } | Event::OpenFailed(_) | Event::Features(_)
+                )
+            })
+            .collect();
+        assert_eq!(outcomes, [(line, &expected)], "{name}");
+    }
+}
+
+#[test]
+fn every_trace_keeps_the_contract() {
+    for traced in [&OPENCODE, &ANTIGRAVITY] {
+        for name in traced.names() {
+            // The replay panics on the first step that breaks it.
+            let replay = replay(traced, &name);
+            assert!(!replay.writes.is_empty(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn the_first_line_says_what_devbox_can_do() {
+    let elicitation = json!({"form": {}});
+    let parts: [(&'static dyn Part, Value); 3] = [
+        (&Plain, json!({"elicitation": elicitation})),
+        (&Antigravity, json!({"elicitation": elicitation})),
+        (
+            &OpenCode,
+            json!({
+                "elicitation": elicitation,
+                "session": {"compaction": {}},
+                "_meta": {"opencode/child-session-updates": true},
+            }),
+        ),
+    ];
+    for (part, capabilities) in parts {
+        let talk = Talk::start(part, opening());
+        let first = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": 1,
+                "clientCapabilities": capabilities,
+                "clientInfo": {"name": "devbox", "title": "Devbox", "version": "1.2.3"},
+            },
+        });
+        assert_eq!(talk.written, [first]);
+    }
+}
+
+#[test]
+fn only_known_fields_are_written() {
+    fn fields(line: &Value) -> Option<(String, BTreeSet<String>)> {
+        let method = line["method"].as_str()?.to_owned();
+        let params = line["params"].as_object()?;
+        Some((method, params.keys().cloned().collect()))
+    }
+    for (traced, part) in [(&OPENCODE, TOOLS[0]), (&ANTIGRAVITY, TOOLS[1])] {
+        let mut known: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for name in traced.names() {
+            let lines = traced.lines(&name);
+            let out = lines.iter().filter(|line| line["dir"] == "out");
+            for (method, names) in out.filter_map(|line| fields(&line["msg"])) {
+                known.entry(method).or_default().extend(names);
+            }
+        }
+        let fresh = answered(part, opening());
+        let mut resumed = answered(part, resuming(true));
+        if resumed.asked() == "session/list" {
+            resumed.reply(json!({"sessions": []}));
+        }
+        let lines = fresh.written.iter().chain(&resumed.written);
+        let mut seen = BTreeSet::new();
+        for (method, names) in lines.filter_map(fields) {
+            let known = known.get(&method);
+            assert!(
+                known.is_some_and(|known| names.is_subset(known)),
+                "{method} {names:?}"
+            );
+            seen.insert(method);
+        }
+        let listed = usize::from(part.lists_first());
+        assert_eq!(seen.len(), 3 + listed, "{seen:?}");
+    }
+}
+
+#[test]
+fn a_third_tool_opens_without_a_change() {
+    let less = Event::Features(ChatFeatures {
+        steer: false,
+        compact: true,
+        slash_text: true,
+        work: false,
+    });
+    for (open, method, conversation) in [
+        (opening(), "session/new", "n1"),
+        (resuming(true), "session/resume", "c1"),
+    ] {
+        let mut talk = Talk::start(&Plain, open);
+        // Features are not told before the tool is open.
+        assert_eq!(
+            talk.reply(initialized(json!("0.0.1"))).events,
+            [] as [Event; 0]
+        );
+        assert_eq!(talk.asked(), method);
+        let step = talk.reply(json!({"sessionId": "n1"}));
+        assert_eq!(step.events, [opened(conversation, "0.0.1"), less.clone()]);
+        // Nothing more is told, and no instruction is taken yet.
+        let instruct = Command::Instruct {
+            id: "i".into(),
+            content: ChatContent::Text { text: "hi".into() },
+            settings: Default::default(),
+        };
+        assert_eq!(talk.feed(Input::Do(instruct)), Step::default());
+        let close = talk.feed(Input::Close);
+        assert_eq!(close.process, Some(ProcessStep::CloseInput));
+        assert_eq!(close.events, [] as [Event; 0]);
+    }
+}

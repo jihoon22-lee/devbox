@@ -7,9 +7,14 @@ mod trust_tests;
 
 pub use trust::{NOTE as TRUST_NOTE, files as trust_files};
 
-use crate::adapter::{FolderSettings, Open, Place};
-use crate::model::PermissionChoice;
+use crate::adapter::acp::{self, Initialized, Part, Session};
+use crate::adapter::{
+    Adapter, ChatFeatures, FolderSettings, Open, Place, Saved, Support, SupportItem, Tool,
+    TrustFiles,
+};
+use crate::model::{Applies, PermissionChoice, SettingKey};
 use std::ffi::OsStr;
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub const ANTIGRAVITY_MIN_VERSION: &str = "1.6.3";
@@ -71,5 +76,133 @@ fn servers_only(file: &Path) -> bool {
 pub fn recall(open: &mut Open, place: &Place<'_>) {
     if place.command.contains(SKIP) {
         open.settings.permission = Some(SKIP.into());
+    }
+}
+
+/// Each `Yes` was seen in a recorded trace of `ANTIGRAVITY_MIN_VERSION`. `History` is `No`: the
+/// replay of `session/load` looks like new answers, so it is not used.
+const SUPPORT: [(SupportItem, Support); 11] = {
+    use Support::{No, Unknown, Yes};
+    use SupportItem::*;
+    [
+        (Approval, Yes),
+        (Question, Yes),
+        (Interrupt, Yes),
+        (Steer, Yes),
+        (Resume, Yes),
+        (History, No),
+        (Commands, Yes),
+        (Context, Yes),
+        (Compact, Yes),
+        (Work, Yes),
+        (Delegation, Unknown),
+    ]
+};
+
+/// What lists the models, for the probe.
+pub const MODELS_ARGUMENTS: [&str; 1] = ["models"];
+
+/// The options `agy acp` documents.
+const ACP_OPTIONS: [&str; 9] = [
+    "--add-dir",
+    "--agent",
+    "--sandbox",
+    SKIP,
+    "--process-per-session",
+    "--ide-mcp-port",
+    "--login",
+    "--log-file",
+    "--disable-telemetry",
+];
+
+/// Options of the profile's command that a conversation does not use, each once, with whether it
+/// is about rights. `agy` says nothing about them: `--model`, `--effort` and `--mode` are dropped
+/// without a word.
+pub fn ignored(words: &[String]) -> Vec<(String, bool)> {
+    let mut ignored: Vec<(String, bool)> = Vec::new();
+    for word in words.iter().filter(|word| word.starts_with('-')) {
+        let name = word.split('=').next().unwrap_or(word);
+        if !ACP_OPTIONS.contains(&name) && ignored.iter().all(|(known, _)| known != name) {
+            ignored.push((name.into(), name == "--mode"));
+        }
+    }
+    ignored
+}
+
+pub struct Antigravity;
+
+impl Tool for Antigravity {
+    fn features(&self) -> ChatFeatures {
+        ChatFeatures {
+            steer: true,
+            compact: true,
+            slash_text: true,
+            work: true,
+        }
+    }
+
+    fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {
+        acp::recall(open);
+        recall(open, place);
+        Ok(())
+    }
+
+    fn reads_folder_again(&self, _open: &Open) -> bool {
+        true
+    }
+
+    fn arguments(&self, _open: &Open) -> Vec<String> {
+        vec!["acp".into(), "--process-per-session".into()]
+    }
+
+    fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {
+        trust_files(place)
+    }
+
+    fn permissions(
+        &self,
+        trust: FolderSettings,
+        shown: &[PathBuf],
+        command: &str,
+    ) -> Vec<PermissionChoice> {
+        permissions(trust, shown, command)
+    }
+
+    fn applies(&self, _key: SettingKey, _value: Option<&str>) -> Applies {
+        Applies::ByItself
+    }
+
+    fn resume_proven(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn open(&self, open: Open) -> Box<dyn Adapter> {
+        Box::new(Session::new(&Antigravity, open))
+    }
+
+    fn load(&self, saved: &Saved) -> Option<Box<dyn Adapter>> {
+        Some(Box::new(Session::load(&Antigravity, saved)?))
+    }
+
+    fn support(&self) -> &'static [(SupportItem, Support)] {
+        &SUPPORT
+    }
+}
+
+impl Part for Antigravity {
+    fn needs(&self) -> Option<&'static str> {
+        Some(ANTIGRAVITY_MIN_VERSION)
+    }
+
+    fn steers(&self, _told: &Initialized) -> bool {
+        true
+    }
+
+    fn works(&self, _told: &Initialized) -> bool {
+        true
+    }
+
+    fn lists_first(&self) -> bool {
+        true
     }
 }
