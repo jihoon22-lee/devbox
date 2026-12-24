@@ -14,7 +14,9 @@ pub mod frontmatter;
 mod index;
 pub mod links;
 mod model;
+mod nesting;
 mod ops;
+mod reading;
 mod rename;
 mod rename_edits;
 mod rename_journal;
@@ -115,3 +117,6 @@ mod response_append_recovery_tests;
 
 #[cfg(test)]
 mod response_append_dirty_tests;
+
+#[cfg(test)]
+mod reading_tests;

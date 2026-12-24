@@ -1,0 +1,34 @@
+{
+  "blocks": {
+    "text": "글",
+    "heading": "## 제목",
+    "rule": "---",
+    "bullets": "- 가\n- 나",
+    "numbers": "1. 가\n2. 나",
+    "fromTwo": "2. 가\n3. 나",
+    "task": "- [ ] 가",
+    "quote": "> 인용",
+    "callout": "> [!NOTE] 제목\n> 본문",
+    "code": "```\n코드\n```",
+    "indented": "    코드",
+    "table": "| 가 | 나 |\n| --- | --- |\n| 1 | 2 |",
+    "html": "<div>\n글\n</div>",
+    "footnote": "[^1]: 설명\n\n    둘째 문단"
+  },
+  "joined": {
+    "text": ["text", "rule", "fromTwo", "indented"],
+    "heading": [],
+    "rule": [],
+    "bullets": ["text", "bullets", "task", "indented", "table"],
+    "numbers": ["text", "numbers", "fromTwo", "indented", "table"],
+    "fromTwo": ["text", "numbers", "fromTwo", "indented", "table"],
+    "task": ["text", "bullets", "task", "indented", "table"],
+    "quote": ["text", "quote", "callout", "indented", "table"],
+    "callout": ["text", "quote", "callout", "indented", "table"],
+    "code": [],
+    "indented": ["indented"],
+    "table": ["text", "indented", "table"],
+    "html": ["text", "heading", "rule", "bullets", "numbers", "fromTwo", "task", "quote", "callout", "code", "indented", "table", "html", "footnote"],
+    "footnote": ["text", "indented", "table"]
+  }
+}

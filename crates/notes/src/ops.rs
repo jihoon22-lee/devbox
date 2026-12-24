@@ -4,13 +4,14 @@ use crate::R;
 use crate::attachments::{self, AssetError, MAX_ASSET_BYTES};
 use crate::links::{join_relative, percent_decode};
 use crate::model::*;
-use crate::render::{Budget, ImageResult, RESPONSE_BUDGET, render_bounded};
+use crate::reading::render_reading;
+use crate::render::{Budget, ImageResult, OPTIONS, RESPONSE_BUDGET};
 use crate::service::{NotesService, VAULT, docs_fail, invalid};
 use crate::templates::{self, TemplateInput};
 use crate::vault::{self, MAX_TITLE_BYTES, hidden};
 use data_encoding::BASE64;
 use devbox_documents::{DocKind, DocumentsError, Expect, NOTE_LIMIT};
-use devbox_protocol::{Done, Fail};
+use devbox_protocol::{Done, Fail, Internal};
 use std::collections::HashMap;
 
 const MAX_TRIES: usize = 100;
@@ -34,12 +35,8 @@ pub(crate) fn template_problem(problem: TemplateProblem) -> Fail<NotesError> {
 
 /// Image `src` values in document order (remote ones are blocked by the renderer).
 fn image_sources(body: &str) -> Vec<String> {
-    use pulldown_cmark::{Event, Options, Parser, Tag};
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_FOOTNOTES;
-    Parser::new_ext(body, options)
+    use pulldown_cmark::{Event, Parser, Tag};
+    Parser::new_ext(body, OPTIONS)
         .filter_map(|e| match e {
             Event::Start(Tag::Image { dest_url, .. }) => Some(dest_url.to_string()),
             _ => None,
@@ -228,11 +225,16 @@ impl NotesService {
         };
         let (_, body) = crate::frontmatter::parse(&text);
         let images = self.load_images(p.path.as_deref(), body).await;
-        let loader = |src: &str| images.get(src).cloned().unwrap_or(ImageResult::NotFound);
-        let (html, mermaid) =
-            render_bounded(body, &loader, Budget::default()).map_err(|_| NotesError::TooLarge {
-                limit: RESPONSE_BUDGET as u64,
-            })?;
+        // Parsing and sanitizing 2 MiB is too much work for an async worker.
+        let rendered = tokio::task::spawn_blocking(move || {
+            let loader = |src: &str| images.get(src).cloned().unwrap_or(ImageResult::NotFound);
+            render_reading(&text, &loader, Budget::default())
+        })
+        .await
+        .internal("join note render")?;
+        let (html, mermaid) = rendered.map_err(|_| NotesError::TooLarge {
+            limit: RESPONSE_BUDGET as u64,
+        })?;
         Ok(RenderedNote { html, mermaid })
     }
     /// Loads local images in document order until the inline budget is spent or
