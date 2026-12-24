@@ -8,6 +8,7 @@ import { useToasts } from "../../../ui";
 import { validCodeKey } from "../../source/editor/location";
 import { openFile } from "../../source/openFile";
 import type { AgentTask } from "../model";
+import { UNSEEN_CLASS } from "./unseen";
 
 export interface TaskFiles {
   /** The path as seen from the work folder. `undefined`: outside of it, or a name that cannot be opened. */
@@ -22,8 +23,7 @@ interface Ways extends TaskFiles {
   press?(path: string, line?: number): void;
 }
 
-/** Characters that are not seen, or that change what is seen around them. */
-const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+const UNSEEN = new RegExp(`[${UNSEEN_CLASS}]`, "gu");
 /** Another folder than this one, whatever follows: a home, a share, a drive, an address. */
 const ELSEWHERE = /^(?:~|\\|[a-z]:|[a-z][a-z0-9+.-]*:\/\/)/i;
 

@@ -164,6 +164,47 @@ test("a character that is not seen is written out, and goes as it is", () => {
   expect(draftOf("a").text).toBe("a\u202eb\u202a\tc\nd");
 });
 
+const marks = () => [...document.querySelectorAll(".cm-specialChar")].map((mark) => mark.textContent);
+const marked = (code: string) => `\\u{${code}}`;
+
+test.each<[string, string, string[]]>([
+  ["a tag character", "a\u{e0041}b", ["e0041"]],
+  ["a tag that has no character", "a\u{e0002}b", ["e0002"]],
+  ["joiners of words", "a\u2060b\u2063c\u180ed", ["2060", "2063", "180e"]],
+  ["joiners between Latin letters", "a\u200db\u200cc", ["200d", "200c"]],
+  ["joiners in a row", "👨\u200d\u200d👩", ["200d", "200d"]],
+  ["a joiner at an end", "👨\u200d", ["200d"]],
+  ["selectors with nothing to select", "a\ufe0f \u{e0100}❤\ufe0f\ufe0f", ["fe0f", "e0100", "fe0f"]],
+  ["a flag of tags", "🏴\u{e0067}\u{e007f}", ["e0067", "e007f"]],
+  ["a family", "👨\u200d👩\u200d👧", []],
+  ["pictures with a selector or a tone", "🏳\ufe0f\u200d🌈 👩🏽\u200d💻 1\ufe0f\u20e3 葛\u{e0100}", []],
+  ["letters that join", "می\u200cخواهم क्\u200dष", []],
+  ["a line feed and a tab", "a\n\tb", []],
+])("not seen: %s", (_name, text, codes) => {
+  mount();
+  pasteText(text);
+  expect(marks()).toEqual(codes.map(marked));
+  expect(boxText()).toBe(text);
+});
+
+test("a joiner that loses its neighbour is marked then, and not while it has both", () => {
+  mount();
+  pasteText("👨\u200d");
+  expect(marks()).toEqual([marked("200d")]);
+  typeText("👩");
+  expect(marks()).toEqual([]);
+  act(() => chatEditor().dispatch({ changes: { from: 3, to: 5 }, userEvent: "delete.forward" }));
+  expect(marks()).toEqual([marked("200d")]);
+});
+
+test("a long run of characters that are not seen leaves the box writable", () => {
+  mount();
+  pasteText("\u{e0041}".repeat(2000));
+  expect(marks().length).toBeGreaterThan(0);
+  typeText("끝");
+  expect(boxText().endsWith("끝")).toBe(true);
+});
+
 describe("a_text_that_comes_in_during_a_composition_is_kept", () => {
   test.each<[string, string, () => void]>([
     ["behind the text", "먼저 ", () => composeText("하")],
