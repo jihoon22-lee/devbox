@@ -147,6 +147,8 @@ test("a merge confirmation prepared for one task does not open over another", as
   await userEvent.click(await screen.findByRole("button", { name: /^더 보기/ }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "폐기" }));
   await waitFor(() => expect(wire.requests("agents.discard_check")).toHaveLength(1));
+  // Over its own task it is up while the check runs.
+  expect(await screen.findByRole("dialog")).toBeVisible();
   await open("b2", { place: "preview" });
   await act(async () => wire.fail("agents.discard_check"));
   await settle();

@@ -507,7 +507,7 @@ test.each(["new task dialog", "Korean composition"])(
 
 test("typing Korean in the new-task dialog while a task starts to wait, and a popout's requests, move nothing", async () => {
   useNotifications.getState().clear();
-  window.history.replaceState({}, "", "/agents");
+  window.history.replaceState({}, "", "/notes");
   const listeners = trackListeners();
   const { wire, view } = await setup();
   await waitFor(() => expect(listeners.count("devbox://open-main")).toBe(1));
@@ -533,11 +533,14 @@ test("typing Korean in the new-task dialog while a task starts to wait, and a po
   expect(document.activeElement).toBe(field);
 
   await act(async () => listeners.emit("devbox://open-main", "agents.new"));
+  // Dropped under the dialog: run, it would bring the agents list.
+  await act(async () => listeners.emit("devbox://open-main", { newAgent: null }));
   await act(async () => listeners.emit("devbox://open-main", { agent: "a1" }));
   const { layout } = useWorkbench.getState();
   expect(layout.tabs).toHaveLength(2);
   expect(activePane(layout)).toEqual({ kind: "run", id: "seen" });
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(window.location.pathname).toBe("/notes");
   expect(document.activeElement).toBe(field);
   expect(field).toHaveValue("쓰던 글");
   act(() => useAgentsUi.getState().setCreating(false));
