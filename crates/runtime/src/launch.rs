@@ -148,7 +148,7 @@ pub const SAVED_FOLDER_ENV: &str = "DEVBOX_RUN_FOLDER";
 /// The wrapper's exit code when it starts nothing elsewhere; systemd does not retry it.
 pub const FOLDER_CHANGED_EXIT: i32 = 79;
 /// systemd's own exit code when it cannot enter the working folder (`EXIT_CHDIR`).
-const NO_FOLDER_EXIT: i32 = 200;
+pub(crate) const NO_FOLDER_EXIT: i32 = 200;
 /// How a personal run's unit ends when its folder kept the command from starting.
 pub const FOLDER_EXITS: [i32; 2] = [FOLDER_CHANGED_EXIT, NO_FOLDER_EXIT];
 

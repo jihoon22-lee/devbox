@@ -257,7 +257,7 @@ async fn a_service_restarted_by_systemd_stays_out_of_a_replaced_folder() {
 #[tokio::test]
 #[ignore = "needs systemd user"]
 async fn a_service_whose_folder_is_gone_is_not_restarted_over_and_over() {
-    let f = RuntimeFixture::new();
+    let mut f = RuntimeFixture::new();
     let c = f.daemon.client().await;
     let server = folder(&f, "server");
     let home = f.daemon.home.path().canonicalize().expect("fixture home");
@@ -286,6 +286,22 @@ async fn a_service_whose_folder_is_gone_is_not_restarted_over_and_over() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(value("NRestarts").as_deref(), Some("1"));
     assert_eq!(value("ActiveState").as_deref(), Some("failed"));
+
+    // The daemon learns of it by its look every ten seconds.
+    let ended = wait(&c, &run.id, RunState::Failed).await;
+    let exit = ended.exit.expect("an end of its own");
+    assert_eq!(exit.code, Some(200), "the command before it ended with 1");
+    assert_eq!(ended.attempt_id.as_deref(), Some(&*exit.attempt_id));
+    assert_eq!(ended.attempt_id, value("InvocationID"));
+    refusal(&f, &run.id).await;
+
+    // The next daemon finds the same unit and has nothing to add.
+    f.daemon.restart();
+    let again = find(&f.daemon.client().await, &run.id).await;
+    assert_eq!((again.state, again.exit), (RunState::Failed, Some(exit)));
+    let log = f.daemon.paths.data_dir.join(format!("runs/{}.log", run.id));
+    let log = std::fs::read_to_string(log).expect("log");
+    assert_eq!(log.matches("저장한 폴더가").count(), 1, "{log}");
 }
 
 #[tokio::test]

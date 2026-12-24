@@ -518,6 +518,31 @@ async fn scheduler_notice_uses_the_approval_at_rejection_even_if_the_initial_sca
     assert_eq!(h.count(), 0);
 }
 
+/// As a newer version might have left it.
+#[tokio::test]
+async fn an_unreadable_personal_definition_hides_no_projects_notice() {
+    let h = Harness::new(MissedPolicy::RunOnce).await;
+    h.f.write(TASKS);
+    h.scheduler.tick(true).await.expect("baseline");
+    h.advance(1);
+    h.scheduler.tick(false).await.expect("skip");
+    let told = pending(&h.f.runs).await;
+    assert_eq!(told.len(), 1);
+    h.f.db
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO runtime_definitions(owner,project_id,id,body)
+                 VALUES('personal',NULL,'newer','{\"kind\":\"later\"}')",
+                [],
+            )
+        })
+        .await
+        .expect("damaged row");
+    let still = pending(&h.f.runs).await;
+    assert_eq!(still.len(), 1);
+    assert_eq!(still[0].id, told[0].id);
+}
+
 #[test]
 fn scheduler_runtime_schema_can_be_created_without_project_tables() {
     let root = tempfile::tempdir().expect("owned fixture");

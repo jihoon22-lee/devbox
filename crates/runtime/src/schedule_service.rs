@@ -136,7 +136,7 @@ impl RuntimeService {
             .read(schedule_store::pending_projects)
             .await
             .internal("read projects with pending schedule notices")?;
-        let mut items = self.personal_schedule_notices().await?;
+        let mut items = self.personal_schedule_notices().await;
         for project in projects {
             let owner = RunOwner::Project {
                 id: project.clone(),

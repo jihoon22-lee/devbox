@@ -238,11 +238,16 @@ impl RuntimeService {
     }
 
     /// The skips of changed schedules that the user was told of and has not answered.
-    pub(crate) async fn personal_schedule_notices(&self) -> R<Vec<Notification>> {
+    /// Empty when they cannot be read: that must not hide what the projects have to say.
+    pub(crate) async fn personal_schedule_notices(&self) -> Vec<Notification> {
         let stored = match self.stored_schedules().await {
             Ok(stored) => stored,
-            Err(Fail::Domain(_)) => return Ok(Vec::new()),
-            Err(error) => return Err(error),
+            Err(error) => {
+                if matches!(error, Fail::Internal(_)) {
+                    tracing::warn!("personal schedules are unreadable, so are their notices");
+                }
+                return Vec::new();
+            }
         };
         let told = stored.schedules().filter_map(|found| {
             let state = found.state?;
@@ -263,6 +268,6 @@ impl RuntimeService {
                 None,
             ))
         });
-        Ok(told.collect())
+        told.collect()
     }
 }

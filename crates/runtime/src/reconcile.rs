@@ -1,5 +1,5 @@
 use crate::{
-    exit_record::{ExitStore, Exited},
+    exit_record::{ExitSource, ExitStore, Exited},
     *,
 };
 use devbox_core::{
@@ -54,7 +54,27 @@ impl RuntimeService {
             .show(&value.run.unit)
             .await
             .internal("inspect execution unit")?;
-        let current = store.current_attempt().internal("read execution attempt")?;
+        let mut current = store.current_attempt().internal("read execution attempt")?;
+        // No wrapper ran where systemd could not enter the folder, so what is on the disk is
+        // of the attempt before.
+        let no_folder = value.run.project_id.is_none()
+            && unit.active_state == "failed"
+            && unit.main_status == Some(launch::NO_FOLDER_EXIT);
+        if no_folder
+            && unit.invocation_id != current
+            && let Some(attempt) = unit.invocation_id.clone()
+        {
+            let store = store.clone();
+            let recorded = tokio::task::spawn_blocking(move || {
+                store.keep_out(&attempt, launch::NO_FOLDER_EXIT, ExitSource::Systemd)?;
+                store.current_attempt()
+            });
+            match recorded.await {
+                Ok(Ok(attempt)) => current = attempt,
+                // The run ends all the same, only without its reason.
+                _ => tracing::warn!("the end of a run without its folder is not recorded"),
+            }
+        }
         let record = store.read().internal("read execution exit")?.filter(|r| {
             Some(&r.attempt_id) == current.as_ref() && r.ended_ms >= value.run.started_ms
         });
@@ -62,7 +82,7 @@ impl RuntimeService {
             unit.active_state.as_str(),
             "active" | "activating" | "deactivating"
         );
-        let attempt = if active {
+        let attempt = if active || no_folder {
             unit.invocation_id.clone().or(current)
         } else {
             current

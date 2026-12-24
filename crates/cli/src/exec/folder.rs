@@ -2,14 +2,10 @@
 //! follows a link put in the folder's place, also when it restarts a service by itself.
 use devbox_runtime::{
     FolderCheck,
-    exit_record::{ExitRecord, ExitSource, ExitStore, Exited, now_ms},
+    exit_record::{ExitSource, ExitStore, Exited},
     launch::{FOLDER_CHANGED_EXIT, FOLDER_EXITS, SAVED_FOLDER_ENV},
-    logfile::{Stream, Writer},
 };
 use std::{os::unix::process::ExitStatusExt, path::Path, process::ExitStatus};
-
-const REFUSED: &str = "저장한 폴더가 없거나 다른 곳을 가리켜 명령을 시작하지 않았습니다. \
-                       [수정]에서 폴더를 다시 골라 주세요.";
 
 /// Records the attempt as failed, with its reason in the log, when this process does not stand
 /// in the folder its unit names. `None`: go on. A project's unit names none.
@@ -24,20 +20,7 @@ pub(crate) async fn refusal(run: &str, attempt: &str) -> anyhow::Result<Option<E
     }
     let paths = crate::paths()?;
     let store = ExitStore::new(&paths.data_dir.join("runs"), run)?;
-    let _execution = store.execution_guard()?;
-    store.begin(attempt)?;
-    let mut writer = Writer::open(&store.log_path())?;
-    writer.begin_attempt(attempt)?;
-    writer.write_line(Stream::System, REFUSED.as_bytes())?;
-    let record = ExitRecord {
-        attempt_id: attempt.into(),
-        code: Some(FOLDER_CHANGED_EXIT),
-        signal: None,
-        ended_ms: now_ms(),
-        by: ExitSource::Wrapper,
-        service_result: None,
-    };
-    if store.finish(&record)? {
+    if store.keep_out(attempt, FOLDER_CHANGED_EXIT, ExitSource::Wrapper)? {
         let event = Exited {
             run_id: run.into(),
             attempt_id: attempt.into(),
