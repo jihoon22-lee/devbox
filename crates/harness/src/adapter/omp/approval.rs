@@ -203,11 +203,11 @@ fn agent<'a>(title: &'a str, args: &Map<String, Value>) -> Option<&'a str> {
         }
         None => ("Agent: ", named(args)),
     };
-    // A line like it in a text of the input is the model's.
+    // A line like it in a text of the input is the model's, and so is one that omp cut there.
     let input = json(args);
     let of_the_input = |line: &str| input.contains(json(&line).trim_matches('"'));
-    let mut lines = title.lines().filter(|line| line.starts_with(head));
-    lines.find(|line| !told && !of_the_input(line))
+    let mut lines = title.lines().rev().filter(|line| line.starts_with(head));
+    lines.find(|line| !told && !elided(line) && !of_the_input(line))
 }
 
 /// A name or a value as it is written on the line of an argument.

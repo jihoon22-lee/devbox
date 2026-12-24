@@ -1,7 +1,9 @@
 //! Finding out what became of a turn after lines were lost.
 
+mod unread;
+
 use super::open_tests::{Drive, FRESH, open, state};
-use super::turn_tests::{chat, command, fed, instruct, response, sent};
+use super::turn_tests::{begun, chat, command, fed, instruct, response, sent};
 use crate::adapter::rpc::replay::{Play, replay, runs};
 use crate::adapter::*;
 use crate::model::*;

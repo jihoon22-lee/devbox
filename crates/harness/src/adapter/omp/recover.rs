@@ -196,18 +196,32 @@ impl Session {
         self.0.dialogs.handled(step);
     }
 
-    /// Lines are missing here, or one could not be read.
+    /// Lines are missing here.
     pub(super) fn distrust(&mut self, step: &mut Step) {
-        self.0.talk.handed.lost();
+        if self.doubt() {
+            self.ask_state(step, After::Lost);
+        }
+    }
+
+    /// A line that could not be read. A program that omp runs may write many of them.
+    pub(super) fn unread(&mut self, step: &mut Step) {
+        if self.doubt() && !self.0.pipe.asks_enough() {
+            self.ask_state(step, After::Lost);
+        }
+    }
+
+    /// Whether what is known of omp is now in doubt.
+    fn doubt(&mut self) -> bool {
         // Nothing was given to omp before it was open, and its first state says what runs.
         if self.0.phase != Phase::Opened {
-            return;
+            return false;
         }
+        self.0.talk.handed.lost();
         // What was running before the loss says nothing of what runs now.
         self.0.runs.running = false;
         self.0.runs.lossy = true;
         self.0.runs.doubt = true;
-        self.ask_state(step, After::Lost);
+        true
     }
 
     /// `session_settled` while something of ours is still open: lines were lost. It ends

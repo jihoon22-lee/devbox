@@ -63,11 +63,21 @@ impl Session {
         self.0.dialogs.handled(step);
     }
 
-    /// Lines are missing here, or one could not be read.
+    /// Lines are missing here.
     pub(super) fn distrust(&mut self, step: &mut Step) {
-        self.0.talk.handed.lost();
+        // Nothing was given to Pi before it was open, and its first state says what runs.
         if self.0.phase == Phase::Opened {
+            self.0.talk.handed.lost();
             self.ask_state(step, After::Lost);
+        }
+    }
+
+    /// A line that could not be read. A program that Pi runs may write many of them.
+    pub(super) fn unread(&mut self, step: &mut Step) {
+        if self.0.pipe.asks_enough() {
+            self.0.talk.handed.lost();
+        } else {
+            self.distrust(step);
         }
     }
 

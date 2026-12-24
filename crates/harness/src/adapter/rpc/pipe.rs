@@ -197,6 +197,17 @@ impl Pipe {
             .map(|(number, _)| *number)
     }
 
+    /// Whether one more question because of a lost line would be needless: one is on its way and
+    /// one behind it, whose answer comes after whatever was lost by now.
+    pub fn asks_enough(&self) -> bool {
+        let lost = Why::State { after: After::Lost };
+        self.asked
+            .values()
+            .filter(|asked| asked.why == lost)
+            .count()
+            > 1
+    }
+
     /// Whether a command with a number below `number` waits.
     pub fn waits_before(&self, number: u64, what: impl Fn(&Why) -> bool) -> bool {
         self.asked

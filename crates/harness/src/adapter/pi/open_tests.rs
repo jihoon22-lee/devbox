@@ -39,7 +39,7 @@ fn stored(open: &mut Open, file: &str, folder: &str, used: bool) -> String {
 /// An adapter fed by hand, its trace checked when asked.
 pub(super) struct Drive {
     pub(super) adapter: Box<dyn Adapter>,
-    trace: Vec<(Input<'static>, Step)>,
+    pub(super) trace: Vec<(Input<'static>, Step)>,
 }
 
 impl Drive {

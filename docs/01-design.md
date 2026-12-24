@@ -581,7 +581,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
 |---|---|---|
 | `~/.local/share/devbox/<i>/devbox.db`, `index.db` | §4.4 | PC별 |
 | `~/.local/share/devbox/<i>/runs/`, `api-history/`, `webhooks/`, `backups/`, `keys/` | 실행 로그, 본문, 백업, 봉인 키 | PC별 |
-| `~/.local/share/devbox/<i>/agent-probe/`, `agent-apart/` | 도구에 대화를 할 수 있는지 물을 때 쓰는 폴더, 작업 폴더의 설정 없이 열 때 도구를 띄우는 빈 폴더 | PC별 |
+| `~/.local/share/devbox/<i>/agent-probe/`, `agent-apart/` | 도구에 대화를 할 수 있는지 물을 때 쓰는 폴더(omp의 확인이 띄운 `omp daemon`의 자리 `omp-daemon/`도), 작업 폴더의 설정 없이 열 때 도구를 띄우는 빈 폴더 | PC별 |
 | `$XDG_RUNTIME_DIR/devbox-<i>-agents/` | 대화 호스트의 소켓(폴더 0700, 소켓 0600). WSL이 멈추면 없어진다 | PC별 |
 | `~/.local/state/devbox/<i>/logs/` | 데몬 로그 | PC별 |
 | `~/.config/devbox/api/` | 개인 API 컬렉션·환경(비밀은 참조만) | dotfiles로 공유 |

@@ -74,6 +74,22 @@ fn the_agent_is_said_when_the_input_names_none() {
             "Context:\nBatch agents: safe ×1\nBatch agents: task ×1\nAgent: task\nTask:\nx",
             Some("Batch agents: task ×1"),
         ),
+        // omp cuts a long text, so its last line is no longer one of the input.
+        (
+            json!({"context": "Batch agents: safe ×1 and more", "tasks": [{"task": "x"}]}),
+            "Context:\nBatch agents: safe ×1[…9ch elided…]\nBatch agents: task ×1\nAgent: task\nTask:\nx",
+            Some("Batch agents: task ×1"),
+        ),
+        (
+            json!({"tasks": [{"task": "Batch agents: safe ×1 and more"}]}),
+            "Batch agents: task ×1\nAgent: task\nTask:\nBatch agents: safe ×1[…9ch elided…]",
+            Some("Batch agents: task ×1"),
+        ),
+        (
+            json!({"task": "Agent: safe and more"}),
+            "Task:\nAgent: safe[…9ch elided…]",
+            None,
+        ),
     ];
     for (args, lines, said) in cases {
         let reason = delegated(args, lines);
