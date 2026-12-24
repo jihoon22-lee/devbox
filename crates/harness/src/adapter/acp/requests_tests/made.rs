@@ -257,7 +257,9 @@ fn a_plain_tool_goes_on_after_a_refusal() {
 
 #[test]
 fn a_request_without_a_turn_or_of_another_conversation_is_unknown() {
+    // One that is being ended starts no turn of the tool.
     let mut idle = super::super::turn_tests::opened(&OpenCode);
+    idle.feed(Input::Close);
     let step = ask(&mut idle, 0, shell("c", "ls"));
     assert_eq!(sent(&step)[0]["error"]["code"], -32601);
     let mut talk = asked(&OpenCode);

@@ -482,11 +482,12 @@ fn a_relative_path_gets_its_folder() {
     );
 }
 
-/// Between turns nothing new is shown.
+/// A conversation that is being ended starts no turn of the tool.
 #[test]
-fn a_call_without_an_instruction_is_left_out() {
+fn a_call_after_close_without_an_instruction_is_left_out() {
     let mut talk = asked(&Plain);
     talk.reply(json!({"stopReason": "end_turn"}));
+    talk.feed(Input::Close);
     assert_eq!(update(&mut talk, call("1", "x", json!({"a": 1}))), []);
     assert_eq!(update(&mut talk, answer("a", "late")), []);
 }

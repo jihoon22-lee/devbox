@@ -8,6 +8,7 @@ mod form;
 mod items;
 mod open;
 mod part;
+mod quiet;
 mod requests;
 mod settings;
 mod turn;
@@ -25,6 +26,8 @@ mod items_tests;
 mod open_tests;
 #[cfg(test)]
 mod plain;
+#[cfg(test)]
+mod quiet_tests;
 #[cfg(test)]
 mod replay;
 #[cfg(test)]
@@ -139,6 +142,8 @@ struct State {
     control: control::Control,
     #[serde(default)]
     compaction: compact::Compaction,
+    #[serde(default)]
+    quiet: quiet::Quiet,
     /// Whether the last list of commands had `compact`. `None`: no list came.
     #[serde(default)]
     compact: Option<bool>,
@@ -183,6 +188,7 @@ impl Session {
             requests: requests::Requests::default(),
             control: control::Control::default(),
             compaction: compact::Compaction::default(),
+            quiet: quiet::Quiet::default(),
             compact: None,
         };
         Self { part, state }
@@ -251,6 +257,7 @@ impl Session {
         if !self.answered(step, id, &result)
             && !self.steered(step, id, &result)
             && !self.compacted(step, id, &result)
+            && !self.reopened(step, id, &result)
             && let Some(pending) = self.state.pending.remove(&id)
         {
             match pending {
@@ -308,7 +315,8 @@ impl Session {
             // A second prompt is turned down while the tool waits for an answer.
             // Nor does anything go into a compaction.
             steer: self.state.steers
-                && !(self.part.steering() == Steering::Prompt && self.asking())
+                && !(self.part.steering() == Steering::Prompt
+                    && (self.asking() || self.tool_turn()))
                 && !(self.compacting() && self.state.turns.turn.is_some()),
             compact: self.state.compact.unwrap_or(known.compact),
             slash_text: true,
@@ -324,6 +332,10 @@ impl Session {
 impl Adapter for Session {
     fn step(&mut self, input: Input<'_>) -> Step {
         let mut step = Step::default();
+        if self.ended_itself() {
+            self.after_end(&mut step, &input);
+            return step;
+        }
         match input {
             Input::Started => self.initialize(&mut step),
             Input::Line {
@@ -361,8 +373,14 @@ impl Adapter for Session {
             Input::Ended { .. } => {
                 let message = message(&self.state.stderr);
                 self.fail(&mut step, OpenFailure::Tool { message });
+                self.state.quiet.over = true;
             }
-            Input::TooLong { .. } | Input::Lost | Input::Wake => {}
+            Input::Lost
+            | Input::TooLong {
+                stream: Stream::Out,
+            } => self.lose(),
+            Input::TooLong { .. } => {}
+            Input::Wake => self.woke(&mut step),
         }
         let accepted = |event: &Event| matches!(event, Event::Accepted { .. });
         self.state.compaction.accepted |= step.events.iter().any(accepted);
@@ -371,7 +389,7 @@ impl Adapter for Session {
     }
 
     fn wake(&self) -> Option<Duration> {
-        None
+        self.wake_after()
     }
 
     fn save(&self) -> Saved {

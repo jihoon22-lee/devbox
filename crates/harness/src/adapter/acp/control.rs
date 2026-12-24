@@ -89,6 +89,7 @@ impl Session {
             instruction: id,
             accepted: false,
             steer,
+            orphan: false,
         });
     }
 
@@ -177,15 +178,24 @@ impl Session {
             step.events.push(Event::InterruptFailed { turn });
             return;
         }
+        if self.tool_turn() && self.part.reopens_to_stop() {
+            self.close_to_stop(step, turn);
+            return;
+        }
         let params = json!({"sessionId": self.state.conversation});
         let line = wire::notification("session/cancel", &params);
         self.state
             .writes
             .push(step, WriteKind::Interrupt(turn), line);
-        let write = step.writes.last().map(|write| write.id);
-        self.state.control.stop = self.state.control.stop.or(write);
+        let write = step.writes.last().map_or(0, |write| write.id);
+        self.stop_written(write);
         // Neither tool can be waited for to say that its requests are over.
         self.cancel_requests(step);
+    }
+
+    /// `write` stops the open turn.
+    pub(super) fn stop_written(&mut self, write: u64) {
+        self.state.control.stop = self.state.control.stop.or(Some(write));
     }
 
     pub(super) fn stopping(&self) -> bool {
@@ -197,6 +207,19 @@ impl Session {
         if self.state.control.stop == Some(write) {
             self.state.control.stop = None;
         }
+        self.close_lost(write);
+    }
+
+    /// The numbers of the steering requests that wait.
+    pub(super) fn steering_requests(&self) -> Vec<u64> {
+        let steered = self.state.control.steered.iter();
+        steered.map(|steered| steered.request).collect()
+    }
+
+    /// One of these steering requests still waits.
+    pub(super) fn steering_left(&self, requests: &[u64]) -> bool {
+        let mut steered = self.state.control.steered.iter();
+        steered.any(|steered| requests.contains(&steered.request))
     }
 
     /// The tool took a steering instruction into the open turn.

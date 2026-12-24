@@ -3,7 +3,7 @@
 use super::turn::stopped;
 use super::wire::{self, ErrorReply};
 use super::{Phase, Session, message};
-use crate::adapter::{Event, Step, TurnEnd, WriteKind};
+use crate::adapter::{Event, ItemUpdate, Step, TurnBy, TurnEnd, WriteKind};
 use crate::model::{ChatItemBody, ItemStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -65,6 +65,46 @@ impl Session {
         self.state.compaction.running = Some(Running { request, write });
     }
 
+    /// The item of a `compaction_update`, in any turn.
+    pub(super) fn compaction(
+        &mut self,
+        step: &mut Step,
+        status: Option<&str>,
+        error: Option<&str>,
+    ) {
+        let status = match status {
+            Some("in_progress") => ItemStatus::Running,
+            Some("completed") => ItemStatus::Done,
+            Some("failed") => ItemStatus::Failed,
+            _ => ItemStatus::Stopped,
+        };
+        let body = ChatItemBody::Compaction { status };
+        let open = self.state.turns.compaction.take();
+        if status == ItemStatus::Running {
+            let key = open.unwrap_or_else(|| self.item(step, true, body));
+            self.state.turns.compaction = Some(key);
+        } else if let Some(key) = open {
+            let turn = self.state.turns.turn.clone();
+            step.events.push(Event::Item(ItemUpdate {
+                key,
+                turn,
+                open: false,
+                body,
+            }));
+        } else {
+            self.item(step, false, body);
+        }
+        if status == ItemStatus::Done {
+            step.events.push(Event::Context {
+                used: None,
+                size: None,
+            });
+        }
+        if let Some(error) = error {
+            self.warn(step, error);
+        }
+    }
+
     pub(super) fn compacting(&self) -> bool {
         self.state.compaction.running.is_some()
     }
@@ -74,7 +114,7 @@ impl Session {
         if self.state.turns.turn.is_some() {
             return;
         }
-        self.begin_as(step, true);
+        self.begin_as(step, TurnBy::User, true);
         let status = ItemStatus::Running;
         let key = self.item(step, true, ChatItemBody::Compaction { status });
         self.state.turns.compaction = Some(key);
@@ -91,6 +131,7 @@ impl Session {
         if running.is_none_or(|running| running.request != request) {
             return false;
         }
+        self.yield_turn(step);
         self.begin_compaction(step);
         let end = match reply {
             Ok(result) => {
@@ -120,7 +161,7 @@ impl Session {
         self.state.compaction.running = None;
         self.state.writes.not_written(write, step);
         // What the tool has shown to have started cannot be said not to have.
-        if self.state.turns.turn.is_some() {
+        if self.state.turns.turn.is_some() && !self.tool_turn() {
             step.events
                 .retain(|event| !matches!(event, Event::CompactFailed { .. }));
             self.end_turn(step, super::turn::not_sent());

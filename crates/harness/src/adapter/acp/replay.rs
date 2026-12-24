@@ -63,6 +63,10 @@ pub(super) struct Replay {
     pub writes: Vec<Value>,
     /// The same, by the line that made the adapter write them.
     pub sent: BTreeMap<usize, Vec<Value>>,
+    /// What it asked to do with the process.
+    pub processes: BTreeMap<usize, ProcessStep>,
+    /// What `wake()` was after the last step of a line.
+    pub wakes: BTreeMap<usize, Option<Duration>>,
 }
 
 /// The lines the adapter wrote.
@@ -101,6 +105,8 @@ struct Run<'a> {
     prompts: BTreeMap<String, u64>,
     /// The key of the open turn.
     turn: Option<String>,
+    /// The tool started it: an instruction is then not steered into it.
+    by_tool: bool,
 }
 
 impl<'a> Run<'a> {
@@ -153,10 +159,16 @@ impl<'a> Run<'a> {
         }
         for event in &step.events {
             match event {
-                Event::TurnStarted { turn, .. } => self.turn = Some(turn.clone()),
+                Event::TurnStarted { turn, by, .. } => {
+                    self.turn = Some(turn.clone());
+                    self.by_tool = *by == TurnBy::Tool;
+                }
                 Event::TurnEnded { .. } => self.turn = None,
                 _ => {}
             }
+        }
+        if let Some(process) = step.process {
+            self.replay.processes.insert(line, process);
         }
         if !step.events.is_empty() {
             self.replay
@@ -166,7 +178,10 @@ impl<'a> Run<'a> {
                 .extend(step.events);
         }
         let saved = self.session.save();
-        self.session = Session::load(self.part, &saved).expect("loads");
+        let loaded = Session::load(self.part, &saved).expect("loads");
+        assert_eq!(loaded.wake(), self.session.wake(), "line {line}");
+        self.session = loaded;
+        self.replay.wakes.insert(line, self.session.wake());
     }
 
     /// Whether the set it wrote is the one of that line, whose reply the trace then has.
@@ -333,6 +348,7 @@ fn follow(
         prompted: None,
         prompts: BTreeMap::new(),
         turn: None,
+        by_tool: false,
     };
     run.feed(Input::Started, 0, &methods);
     let followed_id = &followed.map(|at| lines[at]["msg"]["id"].clone());
@@ -388,18 +404,20 @@ fn follow(
                 {
                     Some(Command::Compact)
                 }
-                Some("session/prompt") if ours && run.turn.is_none() => Some(Command::Instruct {
-                    id,
-                    content: content(),
-                    settings: Default::default(),
-                }),
+                Some("session/prompt") if ours && (run.turn.is_none() || run.by_tool) => {
+                    Some(Command::Instruct {
+                        id,
+                        content: content(),
+                        settings: Default::default(),
+                    })
+                }
                 // One after the end of the turn names no turn that is open.
                 Some("session/prompt" | "_session/steering") if ours => Some(Command::Steer {
                     id,
                     turn: run.turn.clone().unwrap_or_default(),
                     content: content(),
                 }),
-                Some("session/cancel") if ours => {
+                Some("session/cancel" | "session/close") if ours => {
                     run.turn.clone().map(|turn| Command::Interrupt { turn })
                 }
                 _ => None,
@@ -425,7 +443,15 @@ fn follow(
             let Some(&(asked, method)) = requests.get(&msg["id"].to_string()) else {
                 continue;
             };
-            if opens(&lines[asked]["msg"]["method"]) && Some(asked) != followed {
+            // A conversation that was closed to stop it is opened again.
+            let reopens = followed.is_some_and(|from| {
+                let between = lines.get(from..asked).unwrap_or_default();
+                between.iter().any(|line| {
+                    line["msg"]["method"] == "session/close"
+                        && line["msg"]["params"]["sessionId"].as_str() == conversation
+                })
+            });
+            if opens(&lines[asked]["msg"]["method"]) && Some(asked) != followed && !reopens {
                 continue;
             }
             let id = if method == "session/prompt" {

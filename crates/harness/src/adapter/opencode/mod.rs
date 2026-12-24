@@ -315,6 +315,17 @@ impl Part for OpenCode {
         Steering::Request("_session/steering")
     }
 
+    /// `session/cancel` is not heard in a turn it started itself.
+    fn reopens_to_stop(&self) -> bool {
+        true
+    }
+
+    fn hides(&self, output: &Map<String, Value>) -> bool {
+        output.get("metadata").is_some_and(|metadata| {
+            metadata["status"] == "running" && metadata.get("shellID").is_some()
+        })
+    }
+
     fn works(&self, told: &Initialized) -> bool {
         // `~1` is how a JSON pointer writes the `/` inside a name.
         said(

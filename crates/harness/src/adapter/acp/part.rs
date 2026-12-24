@@ -5,6 +5,7 @@ use crate::adapter::{FailReason, Open, Tool};
 use crate::model::{ChatFileChange, ReportedPermission};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
+use std::time::Duration;
 
 /// What became of an instruction that is not part of the conversation.
 pub(in crate::adapter) enum NotTaken {
@@ -118,6 +119,29 @@ pub(in crate::adapter) trait Part: Tool {
     }
     fn steering(&self) -> Steering {
         Steering::Prompt
+    }
+    /// `session/cancel` does not reach a turn the tool started itself: the conversation is
+    /// closed and opened again.
+    fn reopens_to_stop(&self) -> bool {
+        false
+    }
+    /// The command of this finished call goes on in the background and its end will not be told.
+    fn hides(&self, _output: &Map<String, Value>) -> bool {
+        false
+    }
+    /// How long nothing has to come before a turn the tool started itself is over. `signed`: its
+    /// end sign came.
+    fn quiet(&self, _signed: bool) -> Duration {
+        Duration::from_secs(20)
+    }
+    /// The `_meta` of a `usage_update` that ends a turn the tool started itself.
+    fn end_sign(&self, _meta: Option<&RawValue>) -> bool {
+        false
+    }
+    /// The process behind the conversation is gone, and the one we talk to only answers with
+    /// errors.
+    fn dead(&self, _error: &ErrorReply) -> bool {
+        false
     }
     /// The tool tells which background work it has.
     fn works(&self, _told: &Initialized) -> bool {

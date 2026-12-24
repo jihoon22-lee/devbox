@@ -212,7 +212,7 @@ fn a_second_instruction_turned_down_does_not_end_the_turn() {
     let mut talk = asked(&Antigravity);
     let first = talk.request()["id"].clone();
     talk.feed(instruct("i2", say("more")));
-    let step = talk.error(-32002, "gone");
+    let step = talk.error(-32603, "Can't add this prompt");
     let returned = Event::Returned {
         instruction: "i2".into(),
     };

@@ -83,6 +83,7 @@ pub(super) enum Update {
     Usage {
         used: u64,
         size: Option<u64>,
+        meta: Option<Box<RawValue>>,
     },
     Commands(Vec<AvailableCommand>),
     /// `config_option_update`: all the options.
@@ -200,6 +201,7 @@ fn update(mut fields: Fields) -> Option<Update> {
         "usage_update" => Some(Update::Usage {
             used: field(&fields, "used")?,
             size: field(&fields, "size"),
+            meta: fields.remove("_meta"),
         }),
         "available_commands_update" => {
             let commands: Vec<Box<RawValue>> = field(&fields, "availableCommands")?;

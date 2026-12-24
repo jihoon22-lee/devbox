@@ -17,10 +17,12 @@ use crate::adapter::{
     Tool, TrustFiles,
 };
 use crate::model::{Applies, PermissionChoice, ReportedPermission, SettingKey};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const ANTIGRAVITY_MIN_VERSION: &str = "1.6.3";
 /// In the profile's command it turns every question off. `recall` stores it as the chosen
@@ -204,6 +206,20 @@ impl Part for Antigravity {
 
     fn steers(&self, _told: &Initialized) -> bool {
         true
+    }
+
+    fn quiet(&self, signed: bool) -> Duration {
+        Duration::from_secs(if signed { 2 } else { 20 })
+    }
+
+    /// Only the usage of a turn that answers us says what the turn used.
+    fn end_sign(&self, meta: Option<&RawValue>) -> bool {
+        let meta: Option<Value> = meta.and_then(|meta| serde_json::from_str(meta.get()).ok());
+        meta.is_none_or(|meta| meta.get("antigravity").is_none())
+    }
+
+    fn dead(&self, error: &ErrorReply) -> bool {
+        error.code == -32002 || error.message.contains("exited unexpectedly")
     }
 
     fn works(&self, _told: &Initialized) -> bool {

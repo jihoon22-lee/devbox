@@ -27,6 +27,8 @@ pub(super) struct Sent {
     pub accepted: bool,
     /// Given into a turn that was going on.
     pub steer: bool,
+    /// Its turn was closed over missing lines.
+    pub orphan: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -73,11 +75,18 @@ pub(super) struct Turns {
 impl Session {
     pub(super) fn wrote(&mut self, step: &mut Step, id: u64) {
         let kind = self.state.writes.wrote(id);
-        let waits = self.state.turns.sent.iter().any(|sent| sent.write == id);
+        let mut sent = self.state.turns.sent.iter();
+        let waits = sent.any(|sent| sent.write == id && !sent.orphan);
         match kind {
-            Some(WriteKind::Instruction(_)) if waits => self.begin(step),
+            Some(WriteKind::Instruction(_)) if waits => {
+                self.yield_turn(step);
+                self.begin(step);
+            }
             Some(WriteKind::Answer(_)) => self.answer_wrote(step, id),
-            Some(WriteKind::Compact) if self.compacting() => self.begin_compaction(step),
+            Some(WriteKind::Compact) if self.compacting() => {
+                self.yield_turn(step);
+                self.begin_compaction(step);
+            }
             _ => {}
         }
     }
@@ -99,9 +108,11 @@ impl Session {
         }
         // Its reply, if one comes all the same, is to a request nobody knows.
         let lost = at.map(|at| self.state.turns.sent.remove(at));
+        // A turn of the tool waits for none of ours.
+        let waited = !self.waiting() && !self.tool_turn();
         if lost.as_ref().is_some_and(|sent| !sent.accepted) {
             // The turn waited for this one only.
-            if self.state.turns.sent.is_empty() && self.state.turns.turn.is_some() {
+            if waited && self.state.turns.turn.is_some() {
                 let earlier = self.state.control.earlier.clone();
                 self.end_turn(step, earlier.unwrap_or_else(not_sent));
             }
@@ -109,17 +120,22 @@ impl Session {
         }
         step.events
             .retain(|event| !matches!(event, Event::Returned { .. }));
-        if lost.is_some() && self.state.turns.sent.is_empty() {
+        if lost.is_some() && waited {
             self.end_turn(step, not_sent());
         }
     }
 
     /// Opens a turn unless one is open.
     fn begin(&mut self, step: &mut Step) {
-        self.begin_as(step, false);
+        self.begin_as(step, TurnBy::User, false);
     }
 
-    pub(super) fn begin_as(&mut self, step: &mut Step, quiet: bool) {
+    /// An instruction of the turns that are not closed waits for its reply.
+    fn waiting(&self) -> bool {
+        self.state.turns.sent.iter().any(|sent| !sent.orphan)
+    }
+
+    pub(super) fn begin_as(&mut self, step: &mut Step, by: TurnBy, quiet: bool) {
         if self.state.turns.turn.is_some() {
             return;
         }
@@ -128,25 +144,28 @@ impl Session {
         let turn = format!("g{generation}-t{}", self.state.turns.last_turn);
         self.state.turns.turn = Some(turn.clone());
         self.state.turns.last_item = 0;
-        step.events.push(Event::TurnStarted {
-            turn,
-            by: TurnBy::User,
-            quiet,
-        });
+        self.begun(by);
+        step.events.push(Event::TurnStarted { turn, by, quiet });
     }
 
-    /// Content of a turn has come. `false` without an instruction: it is left out.
+    /// Content of a turn has come. `false`: it belongs to none and is left out.
     pub(super) fn content(&mut self, step: &mut Step) -> bool {
+        // What comes while the tool's turn is open is of that turn.
+        if self.tool_turn() {
+            self.unsigned();
+            return true;
+        }
         if self.compacting() {
             self.begin_compaction(step);
             return true;
         }
-        if self.state.turns.sent.is_empty() {
-            return false;
-        }
+        let mut sent = self.state.turns.sent.iter();
+        let Some(at) = sent.position(|sent| !sent.orphan) else {
+            return self.unasked(step);
+        };
         self.begin(step);
         // Only the oldest: what comes says nothing of one given into the running turn.
-        if let Some(first) = self.state.turns.sent.first_mut()
+        if let Some(first) = self.state.turns.sent.get_mut(at)
             && !first.accepted
         {
             first.accepted = true;
@@ -238,11 +257,12 @@ impl Session {
             }
             Update::Info { meta } => self.info(step, meta.as_deref()),
             // A compaction turn's says the size from before once more.
-            Update::Usage { .. } if self.compacting() => {}
-            Update::Usage { used, size } => step.events.push(Event::Context {
-                used: Some(used),
-                size,
-            }),
+            Update::Usage { .. } if self.compacting() && !self.tool_turn() => {}
+            Update::Usage { used, size, meta } => {
+                self.sign(meta.as_deref());
+                let used = Some(used);
+                step.events.push(Event::Context { used, size });
+            }
             Update::Options(options) => self.options_changed(step, options),
             Update::Mode(mode) => self.mode_changed(step, mode),
             Update::Commands(commands) => {
@@ -320,40 +340,6 @@ impl Session {
         self.state.turns.text = Some(text);
     }
 
-    fn compaction(&mut self, step: &mut Step, status: Option<&str>, error: Option<&str>) {
-        let status = match status {
-            Some("in_progress") => ItemStatus::Running,
-            Some("completed") => ItemStatus::Done,
-            Some("failed") => ItemStatus::Failed,
-            _ => ItemStatus::Stopped,
-        };
-        let body = ChatItemBody::Compaction { status };
-        let open = self.state.turns.compaction.take();
-        if status == ItemStatus::Running {
-            let key = open.unwrap_or_else(|| self.item(step, true, body));
-            self.state.turns.compaction = Some(key);
-        } else if let Some(key) = open {
-            let turn = self.state.turns.turn.clone();
-            step.events.push(Event::Item(ItemUpdate {
-                key,
-                turn,
-                open: false,
-                body,
-            }));
-        } else {
-            self.item(step, false, body);
-        }
-        if status == ItemStatus::Done {
-            step.events.push(Event::Context {
-                used: None,
-                size: None,
-            });
-        }
-        if let Some(error) = error {
-            self.warn(step, error);
-        }
-    }
-
     fn info(&mut self, step: &mut Step, meta: Option<&RawValue>) {
         match self.part.retry(meta) {
             Retry::Same => {}
@@ -403,6 +389,11 @@ impl Session {
         let Some(at) = sent.iter().position(|sent| sent.request == request) else {
             return false;
         };
+        if sent[at].orphan {
+            self.late(step, at, reply);
+            return true;
+        }
+        self.yield_turn(step);
         self.begin(step);
         let Sent {
             instruction,
@@ -412,42 +403,34 @@ impl Session {
         } = self.state.turns.sent.remove(at);
         // The instruction is not of this turn, whose end it then does not name.
         let mut untaken = false;
-        let end = match reply {
-            Ok(result) => {
-                let reply = wire::PromptReply::read(result);
-                if let Some(usage) = reply.usage {
-                    self.count(step, &usage);
-                }
-                if !accepted {
-                    step.events.push(Event::Accepted { instruction });
-                    if steer {
-                        self.taken();
-                    }
-                }
-                stopped(reply.stop_reason.as_deref())
-            }
-            Err(error) => {
-                let said = message(&error.message);
-                if !accepted {
-                    let not_taken = self.part.not_taken(error);
-                    untaken = not_taken.is_some();
-                    step.events.push(match not_taken {
-                        None => Event::Accepted { instruction },
-                        Some(NotTaken::Refused) => Event::Refused {
-                            instruction,
-                            message: said.clone(),
-                        },
-                        Some(NotTaken::Returned) => Event::Returned { instruction },
-                    });
-                }
-                TurnEnd::Failed {
-                    reason: self.part.reason(error),
-                    message: said,
+        let end = self.reply_end(step, reply);
+        match reply {
+            Ok(_) if !accepted => {
+                step.events.push(Event::Accepted { instruction });
+                if steer {
+                    self.taken();
                 }
             }
-        };
-        // The turn goes on while another of its instructions waits.
-        if self.state.turns.sent.is_empty() {
+            Err(error) if !accepted => {
+                let not_taken = self.part.not_taken(error);
+                untaken = not_taken.is_some();
+                step.events.push(match not_taken {
+                    None => Event::Accepted { instruction },
+                    Some(NotTaken::Refused) => Event::Refused {
+                        instruction,
+                        message: message(&error.message),
+                    },
+                    Some(NotTaken::Returned) => Event::Returned { instruction },
+                });
+            }
+            _ => {}
+        }
+        if let Err(error) = reply
+            && self.part.dead(error)
+        {
+            self.end_process(step, end);
+        } else if !self.waiting() {
+            // The turn goes on while another of its instructions waits.
             let earlier = self.state.control.earlier.clone();
             let end = earlier.filter(|_| untaken).unwrap_or(end);
             let closing = self.state.turns.closing;
@@ -457,6 +440,27 @@ impl Session {
             self.ended_earlier(step, end);
         }
         true
+    }
+
+    /// How the reply to an instruction says the turn ended, with what it counted.
+    pub(super) fn reply_end(
+        &mut self,
+        step: &mut Step,
+        reply: &Result<Box<RawValue>, ErrorReply>,
+    ) -> TurnEnd {
+        match reply {
+            Ok(result) => {
+                let reply = wire::PromptReply::read(result);
+                if let Some(usage) = reply.usage {
+                    self.count(step, &usage);
+                }
+                stopped(reply.stop_reason.as_deref())
+            }
+            Err(error) => TurnEnd::Failed {
+                reason: self.part.reason(error),
+                message: message(&error.message),
+            },
+        }
     }
 
     /// The total of the conversation, with what this reply counted.
@@ -497,7 +501,7 @@ impl Session {
                 message: message(&said),
             };
         }
-        let unread = self.unread(&end);
+        let unread = !self.state.quiet.lost && self.unread(&end);
         self.close_text(step);
         self.tell_earlier(step, &end);
         if let Some(key) = self.state.turns.compaction.take() {
@@ -523,7 +527,10 @@ impl Session {
             self.tell_unread(step);
         }
         self.end_control();
-        self.end_compaction();
+        // A `/compact` of ours that waits is not of a turn of the tool.
+        if !self.tool_turn() {
+            self.end_compaction();
+        }
         if let Some(turn) = self.state.turns.turn.take() {
             step.events.push(Event::TurnEnded { turn, end });
         }

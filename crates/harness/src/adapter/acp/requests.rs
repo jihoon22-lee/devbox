@@ -302,6 +302,12 @@ impl Session {
         self.close_card(step, at);
     }
 
+    /// A card of this turn is open.
+    pub(super) fn asks_in(&self, turn: &str) -> bool {
+        let mut cards = self.state.requests.open.iter();
+        cards.any(|card| card.turn == turn)
+    }
+
     /// A card of the open turn waits for its answer to arrive.
     pub(super) fn asking(&self) -> bool {
         !self.state.requests.open.is_empty()

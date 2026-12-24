@@ -280,13 +280,15 @@ fn texts_follow_each_other() {
     assert_eq!(update(&mut talk, call), [closed("g1-t1/7")]);
 }
 
-/// Another conversation's lines, and content that nobody asked for.
+/// Another conversation's lines, and content of a conversation that is being ended.
 #[test]
-fn content_without_an_instruction_is_left_out() {
+fn content_of_another_or_of_an_ended_conversation_is_left_out() {
     let mut talk = opened(&Plain);
-    assert_eq!(update(&mut talk, answer("a", "early")), []);
     talk.feed(instruct("i1", say("hi")));
     let params = json!({"sessionId": "other", "update": answer("a", "theirs")});
     let line = json!({"method": "session/update", "params": params});
     assert_eq!(talk.line(&line), Step::default());
+    let mut talk = opened(&Plain);
+    talk.feed(Input::Close);
+    assert_eq!(update(&mut talk, answer("a", "late")), []);
 }

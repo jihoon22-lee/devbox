@@ -109,6 +109,8 @@ impl Session {
         }
         if over {
             status = self.finish(&mut body, &call, status);
+            let output = call.output.as_ref().and_then(Value::as_object);
+            self.state.quiet.hid |= output.is_some_and(|output| self.part.hides(output));
         }
         if over && !completed {
             if self.call_refused(&held.id) {
@@ -137,6 +139,20 @@ impl Session {
             }
             held
         })
+    }
+
+    /// A call of this turn is not over.
+    pub(super) fn calls_in(&self, turn: &str) -> bool {
+        self.state.turns.calls.iter().any(|held| held.turn == turn)
+    }
+
+    /// Forgets every call, and returns the keys of those whose item is open.
+    pub(super) fn drain_calls(&mut self) -> Vec<String> {
+        let calls = std::mem::take(&mut self.state.turns.calls).into_iter();
+        // A plan is never open, and what was not shown has nothing to close.
+        let open =
+            calls.filter(|held| !matches!(held.body, None | Some(ChatItemBody::Plan { .. })));
+        open.map(|held| held.key).collect()
     }
 
     /// The key of the item of the call `id`, when it has one.

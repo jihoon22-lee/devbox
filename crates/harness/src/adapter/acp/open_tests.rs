@@ -87,8 +87,14 @@ impl Talk {
         self.written.extend(written(&step));
         self.events.extend(step.events.clone());
         let saved = self.session.save();
-        self.session = Session::load(self.part, &saved).expect("loads");
+        let loaded = Session::load(self.part, &saved).expect("loads");
+        assert_eq!(loaded.wake(), self.session.wake());
+        self.session = loaded;
         step
+    }
+
+    pub(super) fn wake(&self) -> Option<std::time::Duration> {
+        self.session.wake()
     }
 
     pub(super) fn raw(&mut self, line: &[u8]) -> Step {

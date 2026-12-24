@@ -88,6 +88,17 @@ impl Session {
         }
     }
 
+    /// The `Set` that waits gets no reply any more.
+    pub(in crate::adapter::acp) fn abandon_change(&mut self, step: &mut Step) {
+        if let Some(change) = self.state.kept.change.take() {
+            self.state.pending.remove(&change.request);
+            step.events.push(Event::SettingRefused {
+                key: change.key,
+                message: String::new(),
+            });
+        }
+    }
+
     fn send_change(&mut self, step: &mut Step, mut change: Change, id: &str) {
         let params = json!({
             "sessionId": self.state.conversation,
