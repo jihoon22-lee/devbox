@@ -250,6 +250,9 @@ fn count(db: &Connection, sql: &str) -> i64 {
     db.query_row(sql, [], |row| row.get(0)).expect("count")
 }
 
+#[path = "schema_six_tests.rs"]
+mod six;
+
 const AGENTS_VERSION: &str = "SELECT version FROM schema_versions WHERE domain='agents'";
 
 #[test]
@@ -258,7 +261,7 @@ fn schema_four_keeps_every_task_runtime_and_closed_review() {
     let owned = OwnedDb::schema_three(&records);
     let db = owned.upgrade();
     assert_eq!(dump(&db), upgraded(&records));
-    assert_eq!(count(&db, AGENTS_VERSION), 5);
+    assert_eq!(count(&db, AGENTS_VERSION), 6);
     assert_eq!(
         count(
             &db,
@@ -446,7 +449,7 @@ fn schema_five_keeps_the_tasks_and_reads_them_as_command_line_ones() {
     let owned = OwnedDb::schema_three(&records);
     let mut db = owned.upgrade();
     assert_eq!(dump(&db), upgraded(&records));
-    assert_eq!(count(&db, AGENTS_VERSION), 5);
+    assert_eq!(count(&db, AGENTS_VERSION), 6);
     assert_eq!(
         count(&db, "SELECT count(*) FROM pragma_foreign_key_check"),
         0

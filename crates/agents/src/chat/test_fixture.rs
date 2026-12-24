@@ -31,7 +31,7 @@ impl Env for TestEnv {
     }
 }
 
-pub(super) struct Fixture {
+pub(crate) struct Fixture {
     pub svc: Arc<AgentsService>,
     _root: tempfile::TempDir,
 }

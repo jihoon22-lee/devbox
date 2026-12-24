@@ -56,6 +56,25 @@ CREATE TABLE agents_folder_trust (
   answered_ms INTEGER NOT NULL, PRIMARY KEY (tool, path)) WITHOUT ROWID;
 CREATE TABLE agents_tool_worked (tool TEXT PRIMARY KEY, version TEXT NOT NULL, at_ms INTEGER NOT NULL) WITHOUT ROWID;";
 
+/// Every table of start profiles and past conversations at once. No row of before is written.
+/// The `CASE` keeps a broken item body from stopping the index.
+pub const MIGRATION_6: &str = "
+ALTER TABLE agents_items ADD COLUMN turn TEXT GENERATED ALWAYS AS
+  (CASE WHEN json_valid(body) THEN json_extract(body,'$.turn') END) VIRTUAL;
+CREATE INDEX agents_items_turn ON agents_items(chat, turn, position) WHERE kind IN ('files','command');
+CREATE TABLE agents_presets (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, version INTEGER NOT NULL, body TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE agents_deleted (
+  id TEXT PRIMARY KEY, request_id TEXT UNIQUE, project_id TEXT, branch TEXT, worktree_path TEXT,
+  deleted_ms INTEGER NOT NULL) WITHOUT ROWID;
+CREATE INDEX agents_deleted_project ON agents_deleted(project_id) WHERE project_id IS NOT NULL;
+CREATE TABLE agents_images (
+  id TEXT PRIMARY KEY, chat TEXT NOT NULL REFERENCES agents_tasks(id), name TEXT NOT NULL, mime TEXT,
+  size INTEGER NOT NULL, sha256 TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0,
+  at_ms INTEGER NOT NULL) WITHOUT ROWID;
+CREATE INDEX agents_images_chat ON agents_images(chat);
+CREATE TABLE agents_keep (one INTEGER PRIMARY KEY CHECK (one = 1), days INTEGER, ran_ms INTEGER NOT NULL);";
+
 pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
     let body = serde_json::to_string(task)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;

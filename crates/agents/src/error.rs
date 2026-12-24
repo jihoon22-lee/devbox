@@ -3,6 +3,11 @@ use devbox_protocol::domain_error;
 
 domain_error! {
     pub enum AgentsError {
+        // Another start profile has the name, without regard to case.
+        PresetNameTaken {} = "agents.preset_name_taken",
+        // The start profile was changed or removed since the window read it.
+        PresetChanged {} = "agents.preset_changed",
+        PresetLimit { limit: u32 } = "agents.preset_limit",
         TitleInvalid = "agents.title_invalid",
         // A rename started from another title. `title` is the current one.
         TitleChanged { title: String } = "agents.title_changed",

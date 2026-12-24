@@ -253,6 +253,12 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "지금은 문맥을 압축할 수 없습니다",
     action: "답변과 요청이 끝난 뒤 다시 시도하세요.",
   },
+  "agents.preset_name_taken": { title: "같은 이름의 시작 프로필이 있습니다", action: "다른 이름을 쓰세요." },
+  "agents.preset_changed": { title: "다른 창에서 이 시작 프로필을 바꿨습니다", action: "다시 열어 확인하세요." },
+  "agents.preset_limit": {
+    title: "시작 프로필은 50개까지 저장할 수 있습니다",
+    action: "쓰지 않는 것을 지우세요.",
+  },
   "agents.chat_unsupported": chatUnsupported,
   "agents.chat_settings_path": { title: "OpenCode 설정 경로를 확인할 수 없어 터미널에서만 시작할 수 있습니다." },
   "agents.chat_tool_changed": (d) => ({

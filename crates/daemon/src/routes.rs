@@ -219,6 +219,15 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
             s.folders.patch(p).await
         });
     let router = router
+        .register::<devbox_agents::AgentsPresets, _, _>(|s, _, p| async move {
+            s.agents.presets(p).await
+        })
+        .register::<devbox_agents::AgentsPresetSave, _, _>(|s, _, p| async move {
+            s.agents.preset_save(p).await
+        })
+        .register::<devbox_agents::AgentsPresetDelete, _, _>(|s, _, p| async move {
+            s.agents.preset_delete(p).await
+        })
         .register::<devbox_agents::AgentsCreate, _, _>(
             |s, _, p| async move { s.agents.create(p).await },
         )

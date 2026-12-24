@@ -6,6 +6,7 @@ pub mod hooks;
 pub mod model;
 pub mod plan;
 pub mod plugin_event;
+mod presets;
 pub mod profile;
 pub mod service;
 pub mod shell_lookup;
@@ -26,6 +27,7 @@ pub use in_use::{FolderUser, FolderUserKind, UsedFolder};
 pub use lifecycle::KnownTasks;
 pub use limits::{contains_command_line, input as validate_input};
 pub use model::*;
+pub use presets::{AgentPreset, AgentPresets, DeletePreset, NoParams, SavePreset};
 pub use service::{AgentRuntime, AgentsService};
 pub use start_task::{StartAgentTask, StartTarget};
 pub use title::{SetAgentTitle, TitleExpect};
@@ -55,7 +57,15 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 5,
         sql: store::MIGRATION_5,
     },
+    Migration {
+        domain: "agents",
+        version: 6,
+        sql: store::MIGRATION_6,
+    },
 ];
+method!(pub AgentsPresets = "agents.presets", query, NoParams => AgentPresets, AgentsError);
+method!(pub AgentsPresetSave = "agents.preset_save", mutation, SavePreset => AgentPreset, AgentsError);
+method!(pub AgentsPresetDelete = "agents.preset_delete", mutation(reversible), DeletePreset => devbox_protocol::Done, AgentsError);
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);
 method!(pub AgentsStart = "agents.start", mutation, StartAgentTask => AgentTask, AgentsError);
 method!(pub AgentsListMethod = "agents.list", query, ListAgents => AgentsList, AgentsError);
@@ -98,6 +108,9 @@ topic!(pub AgentsTimelineChangedTopic = "agents.timeline_changed", TimelineChang
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
+    e.method::<AgentsPresets>();
+    e.method::<AgentsPresetSave>();
+    e.method::<AgentsPresetDelete>();
     e.method::<AgentsCreate>();
     e.method::<AgentsStart>();
     e.method::<AgentsListMethod>();

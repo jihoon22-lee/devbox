@@ -258,7 +258,7 @@ mod state_tests;
 #[cfg(test)]
 mod store_tests;
 #[cfg(test)]
-mod test_fixture;
+pub(crate) mod test_fixture;
 #[cfg(test)]
 mod timeline_tests;
 #[cfg(test)]
