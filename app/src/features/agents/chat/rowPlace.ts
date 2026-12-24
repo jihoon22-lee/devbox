@@ -18,10 +18,21 @@ export function topIn(el: HTMLElement) {
 
 const chunksOf = (row: HTMLElement) => [...row.querySelectorAll<HTMLElement>("[data-chunk]")];
 
-/** The piece of the text at a distance from the top of the row. */
+/**
+ * The piece of the text at a distance from the top of the row. It is asked for at every drawing of the list and a
+ * long answer has thousands of pieces, one below the other: only a few of them are measured.
+ */
 export function chunkAt(row: HTMLElement, inside: number): HTMLElement | undefined {
   const chunks = chunksOf(row);
-  return chunks.find((each) => topIn(each) + each.offsetHeight > inside) ?? chunks.at(-1);
+  let from = 0;
+  let to = chunks.length - 1;
+  while (from < to) {
+    const middle = (from + to) >> 1;
+    const chunk = chunks[middle]!;
+    if (topIn(chunk) + chunk.offsetHeight > inside) to = middle;
+    else from = middle + 1;
+  }
+  return chunks[from];
 }
 
 /**
