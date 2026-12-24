@@ -18,7 +18,7 @@ use tokio::{
 };
 
 impl Actor {
-    /// Ends the tool: a failed start, and later a reopening, an ending and an idle tool.
+    /// Ends the tool: a failed start, a reopening, an ending and one that nobody uses.
     pub(super) async fn end_tool(&mut self) -> Result<()> {
         let Some(link) = &self.link else {
             return Ok(());
@@ -57,6 +57,9 @@ impl Actor {
                 _ = stop.cancelled() => {
                     self.release().await;
                     return Ok(());
+                }
+                Some(taken) = self.inbox.next(), if link.rests => {
+                    self.asked_meanwhile(taken).await;
                 }
                 _ = sleep_until(deadline) => {
                     if told || !self.was_open(before).await {

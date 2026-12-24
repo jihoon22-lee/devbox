@@ -12,6 +12,7 @@ mod capabilities;
 mod compact;
 mod conversation;
 pub mod fault;
+pub mod idle;
 pub(crate) mod launch;
 pub mod live;
 pub mod model;
@@ -71,6 +72,8 @@ pub(crate) struct Chats {
     /// The conversations in which what waits was stopped, or had nothing to stop, since the
     /// daemon started.
     stopped: Mutex<HashSet<String>>,
+    /// The tools that could not go on after a rest: none of their conversations is given one.
+    restless: Mutex<HashSet<String>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -150,6 +153,19 @@ impl Chats {
         locked(&self.stopped).insert(id.to_owned());
     }
 
+    fn never_rest(&self, tool: &str) {
+        if locked(&self.restless).insert(tool.to_owned()) {
+            tracing::warn!(
+                tool,
+                "idle conversations of this tool are not ended any more"
+            );
+        }
+    }
+
+    fn rests(&self, tool: &str) -> bool {
+        !locked(&self.restless).contains(tool)
+    }
+
     /// An actor for a conversation found at the daemon's start.
     fn restore(&self, service: &Arc<AgentsService>, id: &str, found: Found) {
         let mut actors = locked(&self.actors);
@@ -202,6 +218,8 @@ mod apply_rule_tests;
 mod apply_tests;
 #[cfg(test)]
 mod compact_tests;
+#[cfg(test)]
+mod idle_tests;
 #[cfg(test)]
 mod launch_tests;
 #[cfg(test)]

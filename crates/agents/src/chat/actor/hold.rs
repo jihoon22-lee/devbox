@@ -75,6 +75,13 @@ impl Inbox {
         }
     }
 
+    /// They come before everything that nobody has looked at yet.
+    pub(super) fn put_back(&mut self, messages: Vec<ActorMessage>) {
+        for message in messages.into_iter().rev() {
+            self.waiting.push_front(message);
+        }
+    }
+
     /// What is there already.
     pub(in crate::chat) fn take(&mut self) -> Option<ActorMessage> {
         self.waiting

@@ -307,6 +307,7 @@ async fn live_task() -> LiveTask {
             cleanup_after_close: false,
             shell,
             lookups: Arc::new(crate::command_path::LookupCache::stopped()),
+            conversations: Default::default(),
         },
     );
     let task: AgentTask = serde_json::from_str(r#"{"id":"a0123456789abcdef0123456789abcdef","projectId":"p","title":"inline","profile":"codex","baseBranch":"main","branch":null,"worktreePath":null,"location":"project","workdir":"/owned","sessionId":null,"terminalId":"owned-term","state":"running","reason":null,"attention":null,"port":20000,"prompt":"","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null}"#).expect("owned fixture");

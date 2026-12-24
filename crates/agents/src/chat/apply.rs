@@ -11,6 +11,7 @@ mod note;
 pub(super) use item::user;
 pub(super) use note::alert;
 
+use super::idle::rest_failed;
 use super::model::*;
 use super::queue;
 use super::settings;
@@ -271,6 +272,10 @@ impl<'a, 't> Applying<'a, 't> {
         self.take_in(changes)?;
         let more = then(self.tx, self.chat, self.task)?;
         self.take_in(more)?;
+        if !self.failed_before && rest_failed(&self.chat.record) {
+            let (level, code) = (NoticeLevel::Warning, NoticeCode::IdleStopOff);
+            self.notice(self.failed_ms, None, level, code, "")?;
+        }
         self.settle()
     }
 

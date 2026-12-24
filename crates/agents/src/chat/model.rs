@@ -338,6 +338,8 @@ pub struct ChatRecord {
     /// What the tool told in this generation.
     pub features: Option<ChatFeatures>,
     pub models: Option<Vec<ChatModel>>,
+    /// The tool was ended because nobody used it. The next `Opened` clears it.
+    pub idle_stopped: bool,
 }
 
 impl ChatRecord {

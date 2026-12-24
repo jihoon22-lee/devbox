@@ -84,6 +84,7 @@ impl Fixture {
                 cleanup_after_close: false,
                 shell,
                 lookups: Arc::new(crate::command_path::LookupCache::stopped()),
+                conversations: Default::default(),
             },
         ))
     }

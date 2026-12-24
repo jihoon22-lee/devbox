@@ -45,6 +45,7 @@ fn restarted(f: &Fixture, profiles: Vec<ToolProfile>) -> Arc<AgentsService> {
             cleanup_after_close: false,
             shell: f.svc.shell.clone(),
             lookups: Arc::new(crate::command_path::LookupCache::stopped()),
+            conversations: Default::default(),
         },
     ))
 }

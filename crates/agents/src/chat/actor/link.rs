@@ -67,6 +67,8 @@ pub(super) struct Link {
     pub(super) open_failed: bool,
     /// We told the tool to end.
     pub(super) ending: bool,
+    /// We do that because nobody uses the conversation.
+    pub(super) rests: bool,
     /// The end of the process is among the changes.
     pub(super) over: bool,
     /// This generation's preparation has its item.
@@ -128,6 +130,7 @@ impl Link {
             open_until: None,
             open_failed: false,
             ending: false,
+            rests: false,
             over: false,
             preparing: false,
             instructed: chat.record.baseline.is_some(),

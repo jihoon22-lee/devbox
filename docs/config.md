@@ -23,7 +23,7 @@ devbox 설정은 아래 네 파일에 있다. 경로는 prod 채널 기준이다
 
 1. `config.toml`을 먼저 읽고 `config.local.toml`을 그 위에 합친다. 표(`[영역]`)는 키별로 합치고, 그 밖의 값과 배열은 `config.local.toml`의 값이 통째로 바꾼다. 예를 들어 `config.local.toml`에 `[[agents.profiles]]`가 하나라도 있으면 `config.toml`의 프로필 목록은 쓰지 않는다.
 2. 어느 파일이든 읽을 수 없거나 TOML 문법이 틀리면 모든 영역을 아래 실패 정책으로 처리한다.
-3. 파일마다 영역을 따로 확인한다. 어느 파일에서든 망가진 영역은 실패 정책을 따르고, 다른 파일에 있는 같은 영역으로 대신하지 않는다. `[notes]`·`[search]`·`[activity]`도 같다. 예를 들어 `config.toml`의 `[notes] vault`가 잘못됐으면 `config.local.toml`에 올바른 `vault`가 있어도 노트를 끈다. rc.1은 두 파일을 합친 값만 확인해서 이 경우에도 노트를 썼다.
+3. 파일마다 영역을 따로 확인한다. 어느 파일에서든 망가진 영역은 실패 정책을 따르고, 다른 파일에 있는 같은 영역으로 대신하지 않는다. `[notes]`·`[search]`·`[activity]`·`[conversations]`도 같다. 예를 들어 `config.toml`의 `[notes] vault`가 잘못됐으면 `config.local.toml`에 올바른 `vault`가 있어도 노트를 끈다. rc.1은 두 파일을 합친 값만 확인해서 이 경우에도 노트를 썼다.
 4. 모르는 영역과 `config.toml`의 `[windows]`는 문제로 알리고 무시한다.
 5. `[[agents.profiles]]`는 항목마다 확인한다. 잘못된 항목과 앞 항목과 `id`가 겹치는 항목만 건너뛴다. 같은 `id`는 처음 나온 항목이 가지며, 그 항목이 잘못됐어도 마찬가지다. 기본 도구 5종은 그대로 쓸 수 있다.
 
@@ -41,11 +41,12 @@ devbox 설정은 아래 네 파일에 있다. 경로는 prod 채널 기준이다
 | `[[agents.profiles]]` | 잘못된 항목·중복 id만 건너뛴다 |
 | `[mcp]` | `write = false` |
 | `[activity]` | 활동을 기록하지 않는다. 아래 "활동 기록" |
+| `[conversations]` | 쉬는 대화의 도구를 끝내지 않는다(`idle_stop_minutes = 0`과 같다) |
 | 그 밖의 영역 | 기본값 |
 
 ## config.toml
 
-모든 영역은 정해진 키만 받는다. 모르는 키가 있으면 그 영역을 읽지 못한 것으로 본다. `[notes]`와 `[search]`는 값이 아래 규칙에 맞지 않을 때도 그렇다.
+모든 영역은 정해진 키만 받는다. 모르는 키가 있으면 그 영역을 읽지 못한 것으로 본다. `[notes]`, `[search]`, `[conversations]`는 값이 아래 규칙에 맞지 않을 때도 그렇다.
 
 | 영역 | 키 | 기본값 | 뜻 |
 |---|---|---|---|
@@ -60,6 +61,7 @@ devbox 설정은 아래 네 파일에 있다. 경로는 prod 채널 기준이다
 | `[notes]` | `daily_folder`·`inbox`·`templates_folder` | `"daily"`·`"inbox.md"`·`"templates"` | vault 안의 상대 경로. `/`로 나누며 `\`·`:`·빈 부분·`.`·`..`·`.`으로 시작하는 부분은 쓸 수 없다. `inbox`는 `.md`로 끝나야 한다 |
 | `[search]` | `exclude` | 없음 | 코드·파일 이름 검색에서 뺄 gitignore 형식 glob. 64개까지, 하나에 1–256바이트 |
 | `[activity]` | 아래 "활동 기록" | | |
+| `[conversations]` | `idle_stop_minutes` | `60` | 이 시간(분) 동안 쓰지 않은 대화의 도구를 끝낸다. 0–10080의 정수이고 0이면 끝내지 않는다. 다음 지시를 보내면 같은 대화를 다시 연다. 답변·승인·예약·설정 변경이 남았거나 도구가 시작한 명령이 돌고 있으면 끝내지 않는다. 같은 대화를 다시 여는 것이 확인된 도구에만 적용한다. Codex는 아직 확인하지 않아 끝내지 않는다 |
 
 **자동 정리와 설정 → 에이전트 → 정리 후보**
 
@@ -92,6 +94,9 @@ templates_folder = "templates"
 
 [search]
 exclude = ["**/dist/**", "**/node_modules/**"]
+
+[conversations]
+idle_stop_minutes = 60
 ```
 
 ### 에이전트 도구 프로필

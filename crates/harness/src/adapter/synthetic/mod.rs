@@ -200,7 +200,7 @@ impl Tool for Synthetic {
     }
 
     fn resume_proven(&self) -> Option<&'static str> {
-        None
+        Some("1.0.0")
     }
 
     fn open(&self, open: Open) -> Box<dyn Adapter> {

@@ -169,6 +169,69 @@ fn a_section_failing_without_any_copy_names_the_absolute_shared_file() {
     );
 }
 
+/// Reads `[conversations]` with the rules of `devbox_agents::ConversationSettings`, which
+/// this crate cannot use.
+fn idle_stop_minutes(table: &toml::Table) -> Result<i64, String> {
+    if let Some(key) = table.keys().find(|key| *key != "idle_stop_minutes") {
+        return Err(format!("unknown field `{key}`"));
+    }
+    let minutes = table.get("idle_stop_minutes").map_or(Some(60), |value| {
+        value
+            .as_integer()
+            .filter(|minutes| (0..=10_080).contains(minutes))
+    });
+    minutes.ok_or_else(|| "idle_stop_minutes must be 0..=10080".into())
+}
+
+#[test]
+fn a_broken_conversations_section_is_one_problem_and_touches_nothing_else() {
+    for broken in [
+        "idle_stop_minutes = 'x'",
+        "idle_stop_minutes = -1",
+        "idle_stop_minutes = 10081",
+        "idle_stop = 5",
+    ] {
+        let temp = tempfile::tempdir().expect("owned config");
+        let paths = paths_in(temp.path());
+        let others = "[mcp]\nwrite = true\n[notes]\nvault = '~/n'\n";
+        let text = format!("{others}[conversations]\n{broken}\n");
+        write(&paths, "config.toml", &text);
+        // The other file's copy does not take its place.
+        let valid = "[conversations]\nidle_stop_minutes = 5\n";
+        write(&paths, "config.local.toml", valid);
+        let mut load = load_lenient(&paths);
+        assert_eq!(load.problems, [], "{broken}");
+        assert_eq!(load.section("conversations", idle_stop_minutes), None);
+        let named = [("config.toml".into(), "conversations".into())];
+        assert_eq!(sections(&load), named, "{broken}");
+        assert!(load.config.mcp.write);
+        assert_eq!(load.disabled, Disabled::default());
+        let vault = load.section("notes", |table| {
+            Ok::<_, String>(table.contains_key("vault"))
+        });
+        assert_eq!(vault, Some(true));
+    }
+}
+
+#[test]
+fn the_local_file_decides_how_long_a_conversation_may_rest() {
+    let temp = tempfile::tempdir().expect("owned config");
+    let paths = paths_in(temp.path());
+    let minutes = |paths: &Paths| {
+        let mut load = load_lenient(paths);
+        let minutes = load.section("conversations", idle_stop_minutes);
+        assert_eq!(load.problems, []);
+        minutes
+    };
+    assert_eq!(minutes(&paths), Some(60), "without the section");
+    let shared = "[conversations]\nidle_stop_minutes = 10080\n";
+    write(&paths, "config.toml", shared);
+    assert_eq!(minutes(&paths), Some(10_080));
+    let local = "[conversations]\nidle_stop_minutes = 0\n";
+    write(&paths, "config.local.toml", local);
+    assert_eq!(minutes(&paths), Some(0));
+}
+
 #[test]
 fn unknown_and_misplaced_sections_are_reported_and_ignored() {
     let temp = tempfile::tempdir().expect("owned config");

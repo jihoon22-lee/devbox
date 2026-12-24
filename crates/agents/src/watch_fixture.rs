@@ -63,6 +63,7 @@ impl Watched {
             cleanup_after_close: false,
             shell,
             lookups: Arc::new(crate::command_path::LookupCache::stopped()),
+            conversations: Default::default(),
         };
         let svc = Arc::new(AgentsService::new(
             db,

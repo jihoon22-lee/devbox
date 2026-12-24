@@ -28,9 +28,18 @@ pub struct ConfigLoad {
 }
 
 /// Top-level sections. Core checks the first seven; the domains check the rest.
-const SECTIONS: [&str; 10] = [
-    "projects", "pc", "windows", "terminal", "agents", "mcp", "secrets", "notes", "search",
+const SECTIONS: [&str; 11] = [
+    "projects",
+    "pc",
+    "windows",
+    "terminal",
+    "agents",
+    "mcp",
+    "secrets",
+    "notes",
+    "search",
     "activity",
+    "conversations",
 ];
 /// Checked entry by entry in `devbox_agents::profile::configured_lenient`.
 const PROFILES: &str = "agents.profiles";
@@ -133,8 +142,9 @@ fn assemble(paths: &Paths) -> ConfigLoad {
 }
 
 impl ConfigLoad {
-    /// Reads a section its domain owns (`notes`, `search`, `activity`). `read` checks each
-    /// file's copy first, so a problem names the file it is in, then reads the merged copy.
+    /// Reads a section its domain owns (`notes`, `search`, `activity`, `conversations`). `read`
+    /// checks each file's copy first, so a problem names the file it is in, then reads the merged
+    /// copy.
     /// `None` means the section is on its failure policy: notes and search are disabled,
     /// the caller handles the rest. A section that already failed is not reported again.
     pub fn section<T, E: std::fmt::Display>(

@@ -9,6 +9,7 @@ use crate::{
     chat::{
         apply::{Change, apply_then},
         fault::Fault,
+        idle::rest_failed,
         model::{ChatProcess, InstructionState},
         procs::since_tool,
         queue::{Decided, decide, mark_sending},
@@ -105,6 +106,8 @@ struct Went {
     open: bool,
     /// A setting needs the tool opened again.
     reopen: bool,
+    /// The tool could not go on after a rest.
+    unrested: bool,
 }
 
 /// What may go out with a write.
@@ -197,6 +200,7 @@ impl Actor {
             self.release().await;
             return self.again();
         };
+        self.rest.used = Instant::now();
         let (mut bytes, mut count, mut next) = (0, 0, Some(first));
         while let Some(entry) = next {
             bytes += entry.body.len();
@@ -401,6 +405,10 @@ impl Actor {
                     chat.applied_seq = link.reached.seq;
                     chat.record.written = link.reached.written;
                     chat.record.sent_write = link.reached.sent;
+                    // With the write that says it is off: a daemon that ends here knows why.
+                    let off = chat.record.process == ChatProcess::Off;
+                    chat.record.idle_stopped |= link.rests && off;
+                    went.unrested = rest_failed(&chat.record);
                     if let Some(adapter) = &link.adapter {
                         chat.adapter = Some(adapter.save());
                     }
@@ -456,6 +464,9 @@ impl Actor {
         }
         let answer = answer?;
         let went = went.unwrap_or_default();
+        if let Some(link) = self.link.as_ref().filter(|_| went.unrested) {
+            self.svc.chats.never_rest(&link.named);
+        }
         self.open_wanted |= went.open;
         self.reopen_wanted = went.reopen;
         self.stored().await;

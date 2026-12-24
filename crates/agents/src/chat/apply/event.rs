@@ -130,6 +130,7 @@ impl Applying<'_, '_> {
         record.conversation = Some(Conversation { id, used });
         record.version = version;
         record.process = ChatProcess::On;
+        record.idle_stopped = false;
         settings::opened(record, at_ms);
         self.lists_work();
         if replaced {

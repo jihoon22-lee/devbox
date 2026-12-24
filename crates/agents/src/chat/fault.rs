@@ -23,6 +23,7 @@ pub enum Fault {
     CompactStored,
     ReopenStored,
     CloseStopped,
+    IdleStopping,
     StepPanic,
     StorePanic,
 }
@@ -40,6 +41,7 @@ impl Fault {
             Self::CompactStored => "compact.stored",
             Self::ReopenStored => "reopen.stored",
             Self::CloseStopped => "close.stopped",
+            Self::IdleStopping => "idle.stopping",
             Self::StepPanic => "step.panic",
             Self::StorePanic => "store.panic",
         }
@@ -82,6 +84,16 @@ impl AgentsService {
         if let (Some(limit), Some(until)) = (limit, until) {
             *until = (*until).min(Instant::now() + Duration::from_millis(limit));
         }
+    }
+
+    /// How long a conversation may rest before its tool is ended, zero for ever. A test may
+    /// shorten a limit that is there.
+    pub(super) fn idle_limit(&self) -> Duration {
+        let minutes = u64::from(self.conversations.idle_stop_minutes);
+        let shortened = (self.test_only() && minutes > 0)
+            .then(|| std::env::var("DEVBOX_TEST_IDLE_MS").ok()?.parse().ok())
+            .flatten();
+        shortened.map_or(Duration::from_secs(minutes * 60), Duration::from_millis)
     }
 
     /// The limit on the opening values; a test may shorten it.

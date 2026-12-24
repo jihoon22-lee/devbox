@@ -136,7 +136,7 @@ fn the_tool_says_how_it_is_run_and_set() {
     );
     let features = tool.features();
     assert!(features.steer && features.compact && features.slash_text && features.work);
-    assert_eq!(tool.resume_proven(), None);
+    assert_eq!(tool.resume_proven(), Some("1.0.0"));
     assert_eq!(
         tool.applies(SettingKey::Model, None),
         Applies::WithInstruction

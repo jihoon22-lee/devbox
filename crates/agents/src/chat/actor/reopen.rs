@@ -475,7 +475,10 @@ impl Actor {
 
     /// What was stored for a tool that could not be opened waits with the reservations. Answers
     /// `read` as it is then, unless that cannot be stored.
-    async fn hold_back<T: Send + 'static>(&mut self, read: Arc<Answered<T>>) -> Option<T> {
+    pub(super) async fn hold_back<T: Send + 'static>(
+        &mut self,
+        read: Arc<Answered<T>>,
+    ) -> Option<T> {
         let (chat, _) = self.row().await.ok()?;
         let stored = self
             .svc

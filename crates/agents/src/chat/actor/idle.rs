@@ -1,0 +1,179 @@
+//! Ending the tool of a conversation that nobody has used for a while, and opening it again for
+//! what comes meanwhile. When that may be is in `chat/idle.rs`.
+
+use super::{Actor, ActorMessage, Ask, Sends, hold::Taken};
+use crate::{
+    chat::{
+        fault::Fault,
+        idle::{IdleFacts, may_stop},
+        model::ChatProcess,
+        store::{self as chats, ReadChat},
+        work::StillRunning,
+    },
+    service::Result,
+};
+use devbox_protocol::Internal;
+use std::sync::Arc;
+use tokio::{
+    sync::oneshot,
+    time::{Duration, Instant},
+};
+
+/// The longest time between two looks at a tool that may not end yet.
+const LOOK: Duration = Duration::from_secs(10 * 60);
+
+/// How long the conversation has been left alone.
+pub(super) struct Rest {
+    /// The last record of the tool or request of the app. A new daemon counts from its start.
+    pub(super) used: Instant,
+    /// The tool is not looked at again before this.
+    again: Instant,
+    /// What was asked while the tool ended, and waits until it has.
+    later: Vec<ActorMessage>,
+}
+
+impl Rest {
+    pub(super) fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            used: now,
+            again: now,
+            later: Vec::new(),
+        }
+    }
+}
+
+impl Actor {
+    /// When to look whether the tool may be ended. `None` as long as it may not be anyway.
+    pub(super) fn rests_at(&self) -> Option<Instant> {
+        let link = self.link.as_ref()?;
+        let limit = self.svc.idle_limit();
+        let may = !limit.is_zero()
+            && link.takes_instructions()
+            && link.replay.is_none()
+            && !self.inbox.held()
+            && link.tool.resume_proven().is_some()
+            && self.svc.chats.rests(&link.named);
+        may.then(|| (self.rest.used + limit).max(self.rest.again))
+    }
+
+    /// Ends the tool if nothing is lost by it. What comes while the processes are read is a use
+    /// of the conversation: it goes to the present tool at once, and nothing is ended.
+    pub(super) async fn rest(&mut self) {
+        let limit = self.svc.idle_limit();
+        self.rest.again = Instant::now() + limit.min(LOOK);
+        let svc = self.svc.clone();
+        let task = match svc.get(&self.id).await {
+            Ok(task) => task,
+            Err(error) => return self.log_failure(&error),
+        };
+        let Some(link) = &mut self.link else {
+            return;
+        };
+        let running = tokio::select! {
+            biased;
+            _ = svc.stop.cancelled() => return,
+            Some(taken) = self.inbox.next() => return self.take_up(taken).await,
+            entry = link.client.next() => return self.records(entry).await,
+            running = svc.still_running(&task) => running,
+        };
+        match self.may_rest(&running, limit).await {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => return self.log_failure(&error),
+        }
+        tracing::info!(agent = %self.id, "ending the tool of a conversation that nobody uses");
+        if let Some(link) = &mut self.link {
+            link.rests = true;
+        }
+        let ended = self.end_tool().await;
+        let later = std::mem::take(&mut self.rest.later);
+        self.inbox.put_back(later);
+        if let Err(error) = ended {
+            self.log_failure(&error);
+            // It may still run, so nothing is opened for what came meanwhile.
+            self.hold_back(Arc::new(|_, _| Ok(()))).await;
+        } else if !svc.stop.is_cancelled() {
+            svc.reached(Fault::IdleStopping);
+            self.open_for_waiting().await;
+        }
+    }
+
+    async fn may_rest(&mut self, running: &StillRunning, limit: Duration) -> Result<bool> {
+        let (ReadChat::Found(chat), _) = self.stored_chat().await? else {
+            return Ok(false);
+        };
+        if chat.record.process != ChatProcess::On || chat.record.failure.is_some() {
+            return Ok(false);
+        }
+        let id = self.id.clone();
+        let (rows, requests) = self
+            .svc
+            .db
+            .read(move |tx| Ok((chats::unfinished(tx, &id)?, chats::open_requests(tx, &id)?)))
+            .await
+            .internal("read instructions")?;
+        let proven = self
+            .link
+            .as_ref()
+            .and_then(|link| link.tool.resume_proven());
+        let quiet = self.rest.used.elapsed();
+        let facts = IdleFacts::of(&chat.record, &rows, requests.len(), running, quiet, proven);
+        Ok(may_stop(&facts, limit))
+    }
+
+    /// While the tool ends an instruction is stored and answered, and goes to the tool that is
+    /// opened next. Anything else waits for the end, and so does all that comes after it.
+    pub(super) async fn asked_meanwhile(&mut self, taken: Taken) {
+        let Taken::Message(message) = taken else {
+            return;
+        };
+        match message {
+            // One with an answer about the folder is for the opening itself.
+            ActorMessage::Submit { request, reply }
+                if self.rest.later.is_empty() && request.trust.is_none() =>
+            {
+                let ask = self.features().await;
+                let ask = ask.map(|features| Ask::submit(request, features));
+                let _ = reply.send(self.only_stored(ask).await);
+            }
+            ActorMessage::Queue { request, reply }
+                if self.rest.later.is_empty() && request.trust.is_none() =>
+            {
+                let ask = self.features().await;
+                let ask = ask.map(|features| Ask::change(request, features));
+                let _ = reply.send(self.only_stored(ask).await);
+            }
+            message => self.rest.later.push(message),
+        }
+    }
+
+    async fn only_stored<T: Send + 'static>(&mut self, ask: Result<Ask<T>>) -> Result<T> {
+        let mut ask = ask?;
+        ask.sends = Sends::Nothing;
+        self.asked(ask).await
+    }
+
+    /// The tool is off. An instruction that came while it ended has it opened again.
+    async fn open_for_waiting(&mut self) {
+        if !self.opens(Sends::Settled).await {
+            return;
+        }
+        let Ok((chat, _)) = self.row().await else {
+            return;
+        };
+        let ask = Ask {
+            act: Box::new(|_, _, _, _| Ok(None)),
+            answer: Arc::new(|_, _| Ok(())),
+            // It was answered: nobody is there to ask.
+            sends: Sends::Settled,
+            generation: chat.generation,
+            trust: None,
+        };
+        let (reply, answered) = oneshot::channel();
+        self.ask_to_send(ask, reply).await;
+        if let Ok(Err(error)) = answered.await {
+            self.log_failure(&error);
+        }
+    }
+}

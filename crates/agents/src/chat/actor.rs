@@ -5,6 +5,9 @@
 mod attach;
 mod end_host;
 mod hold;
+mod idle;
+#[cfg(test)]
+mod idle_tests;
 mod link;
 mod records;
 mod reopen;
@@ -38,6 +41,7 @@ use devbox_harness::{
     client::{HostClient, HostTarget},
 };
 use devbox_protocol::{Fail, Internal};
+use idle::Rest;
 use link::{Link, process_of};
 use std::{convert::Infallible, path::PathBuf, sync::Arc};
 use tokio::{
@@ -191,6 +195,7 @@ pub(super) struct Actor {
     reopen_wanted: bool,
     /// What waits is not stopped yet after a restart: nothing is done before it is.
     unstopped: bool,
+    rest: Rest,
 }
 
 impl Actor {
@@ -208,6 +213,7 @@ impl Actor {
             open_wanted: false,
             reopen_wanted: false,
             unstopped: false,
+            rest: Rest::new(),
         }
     }
 
@@ -227,6 +233,7 @@ impl Actor {
             if std::mem::take(&mut self.reopen_wanted) && !stop.is_cancelled() {
                 self.open_for_setting().await;
             }
+            let rests_at = self.rests_at();
             let Some(link) = &mut self.link else {
                 let at = self.watch.as_ref().map(|watch| match watch {
                     Watch::Again(at) | Watch::Arrive(at, _) | Watch::Gone { at, .. } => *at,
@@ -259,6 +266,7 @@ impl Actor {
                 Some(taken) = self.inbox.next() => self.take_up(taken).await,
                 () = until(deadline) => self.due().await,
                 entry = link.client.next() => self.records(entry).await,
+                () = until(rests_at) => self.rest().await,
             }
         }
     }
@@ -307,6 +315,7 @@ impl Actor {
     }
 
     async fn handle(&mut self, message: ActorMessage) {
+        self.rest.used = Instant::now();
         if self.unstopped {
             let found = match self.watch.take() {
                 Some(Watch::Arrive(_, found)) => found,

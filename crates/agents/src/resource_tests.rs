@@ -246,6 +246,7 @@ impl Fixture {
                 shell,
                 // Its own lookups: no other test's CLI or clock reaches this fixture.
                 lookups: Arc::new(crate::command_path::LookupCache::stopped()),
+                conversations: Default::default(),
             },
         ));
         let repo = root.path().join("project");
