@@ -4,7 +4,8 @@
     tool.py <script.json> (--session-id <id> | --resume <id>) [--folder <work folder>]
 
 The script is [{"on": <line>, "do": [<action>, ...]}]. Each line received takes the first entry
-left with the same "on" (open, instruct, steer, answer, interrupt, set, compact, endWork, close);
+left with the same "on" (probe, open, instruct, steer, answer, interrupt, set, compact, endWork,
+close);
 without one, the default happens. An action {"flood": bytes, "piece": bytes} appends text in pieces
 (16 KiB without "piece"), and {"waitFor": path} goes on once that file is there. What was received is appended to <script.json>.received.jsonl,
 and what has to survive a restart is kept in <script.json>.state.json.
@@ -20,6 +21,21 @@ import time
 FLOOD_CHUNK = 16 * 1024
 # The items an `append` can add to.
 TEXT_KINDS = ("answer", "thinking", "plan", "command", "tool")
+# What `{"probe":true}` is answered with when the script says nothing.
+PROBED = {
+    "type": "ready",
+    "version": "1.0.0",
+    "models": [
+        {"value": "small", "label": "small", "efforts": ["low", "high"], "isDefault": True},
+        {"value": "large", "label": "large", "efforts": [], "isDefault": False},
+    ],
+    "support": [
+        *([item, "yes"] for item in (
+            "approval", "question", "interrupt", "steer", "resume", "history", "commands",
+            "context", "compact", "work")),
+        ["delegation", "unknown"],
+    ],
+}
 
 
 class Tool:
@@ -163,7 +179,10 @@ class Tool:
         return False
 
     def handle(self, message):
-        if "open" in message:
+        if "probe" in message:
+            if not self.scripted("probe"):
+                self.write(json.dumps({"probed": PROBED}))
+        elif "open" in message:
             self.open(message["open"])
         elif "close" in message:
             if not self.scripted("close") and not self.hanging:

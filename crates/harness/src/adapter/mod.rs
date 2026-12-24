@@ -8,12 +8,14 @@
 //! `SettingRefused` only while a `Set` waits.
 
 pub mod codex;
+mod probe;
 pub mod synthetic;
 #[cfg(test)]
 pub(crate) mod tests;
 mod writes;
 
 pub use crate::wire::Stream;
+pub use probe::*;
 pub use writes::*;
 
 use crate::model::*;
@@ -113,6 +115,16 @@ pub trait Tool: Sync {
     fn load(&self, saved: &Saved) -> Option<Box<dyn Adapter>>;
     /// What was seen to work with this tool: every item once, in the order of `SupportItem`.
     fn support(&self) -> &'static [(SupportItem, Support)];
+    /// Asks the tool without making a conversation: the arguments to append to the profile's
+    /// command, and what talks to it. `client` is Devbox's version.
+    fn probe(&self, client: &str) -> (Vec<String>, Box<dyn Probe>);
+    /// The limit of one probe. Raised only for a tool that takes long to come up.
+    fn probe_limit(&self) -> Duration {
+        Duration::from_secs(10)
+    }
+    /// Options of the profile's command a conversation does not use, each name once. `words` are
+    /// those after the program.
+    fn ignored(&self, words: &[String]) -> Vec<IgnoredOption>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -46,10 +46,10 @@ pub(crate) async fn run(
 }
 
 /// The process group of a child started by [`detach`] (its id is the child's).
-struct Group(Option<u32>);
+pub(crate) struct Group(pub(crate) Option<u32>);
 
 impl Group {
-    fn kill(&self) {
+    pub(crate) fn kill(&self) {
         #[cfg(unix)]
         if let Some(id) = self.0.and_then(|id| i32::try_from(id).ok()) {
             let _ = nix::sys::signal::killpg(
@@ -68,7 +68,7 @@ impl Drop for Group {
 
 #[cfg(unix)]
 #[allow(unsafe_code)]
-fn detach(command: &mut Command) {
+pub(crate) fn detach(command: &mut Command) {
     // SAFETY: setsid is async-signal-safe and touches no memory of this process. Without a
     // controlling terminal an interactive bash cannot stop itself on SIGTTIN or take over the
     // daemon's terminal, and everything it starts stays in a group that can be killed.
@@ -82,4 +82,4 @@ fn detach(command: &mut Command) {
 }
 
 #[cfg(not(unix))]
-fn detach(_: &mut Command) {}
+pub(crate) fn detach(_: &mut Command) {}

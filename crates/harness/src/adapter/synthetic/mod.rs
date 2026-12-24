@@ -2,9 +2,9 @@
 //! types over the pipes as they are, one JSON line each.
 
 use super::{
-    Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, Helper, Input, Open,
-    OpenFailure, Place, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles,
-    TurnEnd, WriteKind, Writes,
+    Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, Helper, IgnoredOption,
+    Input, Open, OpenFailure, Place, Probe, ProbeInput, ProbeStep, Probed, ProcessStep, Saved,
+    Step, Stream, Support, SupportItem, Tool, TrustFiles, TurnEnd, WriteKind, Writes,
 };
 use crate::model::text::clean;
 use crate::model::{Applies, ChosenSettings, PermissionChoice, SettingKey};
@@ -90,6 +90,14 @@ impl Tool for Synthetic {
             slash_text: true,
             work: true,
         }
+    }
+
+    fn probe(&self, _client: &str) -> (Vec<String>, Box<dyn Probe>) {
+        (Vec::new(), Box::new(Probing))
+    }
+
+    fn ignored(&self, _words: &[String]) -> Vec<IgnoredOption> {
+        Vec::new()
     }
 
     fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {
@@ -212,6 +220,29 @@ impl Tool for Synthetic {
         }
         let state = serde_json::from_str(&saved.state).ok()?;
         Some(Box::new(SyntheticAdapter(state)))
+    }
+}
+
+/// The tool decides the answer.
+struct Probing;
+
+impl Probe for Probing {
+    fn step(&mut self, input: ProbeInput<'_>) -> ProbeStep {
+        #[derive(Deserialize)]
+        struct Reply {
+            probed: Probed,
+        }
+        match input {
+            ProbeInput::Started => ProbeStep::Write(vec![r#"{"probe":true}"#.into()]),
+            ProbeInput::Line(line) => match serde_json::from_slice::<Reply>(line) {
+                Ok(reply) => ProbeStep::Done(reply.probed),
+                Err(_) => ProbeStep::Write(Vec::new()),
+            },
+            ProbeInput::Ended { stderr } => ProbeStep::Done(Probed::Failed {
+                message: clean(stderr),
+            }),
+            ProbeInput::Files(_) | ProbeInput::Ran { .. } => ProbeStep::Write(Vec::new()),
+        }
     }
 }
 

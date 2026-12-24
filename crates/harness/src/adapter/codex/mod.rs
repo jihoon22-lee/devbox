@@ -4,6 +4,7 @@ mod config;
 mod incoming;
 mod items;
 mod open;
+mod probe;
 mod recover;
 mod requests;
 mod settings;
@@ -14,6 +15,8 @@ mod work;
 
 #[cfg(test)]
 mod open_tests;
+#[cfg(test)]
+mod probe_tests;
 #[cfg(test)]
 mod recover_tests;
 #[cfg(test)]
@@ -26,8 +29,9 @@ mod trust_tests;
 mod turn_tests;
 
 use super::{
-    Adapter, ChatFeatures, Command, Event, FolderSettings, Input, Open, OpenFailure, Place,
-    ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind, Writes,
+    Adapter, ChatFeatures, Command, Event, FolderSettings, IgnoredOption, Input, Open, OpenFailure,
+    Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles,
+    WriteKind, Writes,
 };
 use crate::model::text::{Cleaner, clean, cut_end};
 use crate::model::{Applies, PermissionChoice, SettingKey};
@@ -77,6 +81,15 @@ pub struct Codex;
 impl Tool for Codex {
     fn support(&self) -> &'static [(SupportItem, Support)] {
         &SUPPORT
+    }
+
+    fn probe(&self, client: &str) -> (Vec<String>, Box<dyn Probe>) {
+        let probing = probe::Probing::new(client);
+        (vec!["app-server".into()], Box::new(probing))
+    }
+
+    fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
+        probe::ignored(words)
     }
 
     fn features(&self) -> ChatFeatures {

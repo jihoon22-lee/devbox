@@ -13,6 +13,9 @@ pub(crate) mod launch;
 pub mod live;
 pub mod model;
 pub mod next;
+// Its caller is the method that says what a tool can do.
+#[cfg_attr(not(test), expect(dead_code))]
+mod probe;
 pub(crate) mod procs;
 mod queue;
 pub mod reopen;
@@ -197,6 +200,8 @@ mod apply_tests;
 mod launch_tests;
 #[cfg(test)]
 mod next_tests;
+#[cfg(test)]
+mod probe_tests;
 #[cfg(test)]
 mod procs_tests;
 #[cfg(test)]

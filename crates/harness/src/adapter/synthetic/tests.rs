@@ -502,3 +502,28 @@ fn an_answer_to_a_request_the_tool_closed_is_not_reopened() {
     ));
     assert_eq!(adapter.step(Input::NotWritten(id)), Step::default());
 }
+
+#[test]
+fn the_probe_is_one_line_and_takes_the_answer_as_it_is() {
+    let synthetic = tool(Family::Synthetic);
+    let (arguments, mut probe) = synthetic.probe("0.0.0");
+    assert!(arguments.is_empty());
+    let line = r#"{"probe":true}"#.to_owned();
+    assert_eq!(
+        probe.step(ProbeInput::Started),
+        ProbeStep::Write(vec![line])
+    );
+    let noise = probe.step(ProbeInput::Line(b"noise"));
+    assert_eq!(noise, ProbeStep::Write(Vec::new()));
+    let reply = br#"{"probed":{"type":"old","version":"1","needs":"2"}}"#;
+    let old = Probed::Old {
+        version: "1".into(),
+        needs: "2".into(),
+    };
+    assert_eq!(probe.step(ProbeInput::Line(reply)), ProbeStep::Done(old));
+    let ended = probe.step(ProbeInput::Ended { stderr: "gone" });
+    let message = "gone".into();
+    assert_eq!(ended, ProbeStep::Done(Probed::Failed { message }));
+    assert_eq!(synthetic.ignored(&["--any".into()]), []);
+    assert_eq!(synthetic.probe_limit(), Duration::from_secs(10));
+}

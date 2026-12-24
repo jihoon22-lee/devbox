@@ -9,8 +9,8 @@ use crate::model::text::{clean, cut_end};
 use crate::model::{
     ChatItemBody, ChatModel, NoticeCode, NoticeLevel, ReportedPermission, ReportedSettings,
 };
-use serde_json::json;
 use serde_json::value::RawValue;
+use serde_json::{Value, json};
 
 pub(super) struct Choice {
     pub value: &'static str,
@@ -66,7 +66,7 @@ fn choosable(value: &str) -> bool {
 
 /// The models the app may offer, in Codex's words. What cannot be read or chosen is left out, as
 /// is what goes over the limits.
-fn offered(listed: &[Box<RawValue>]) -> Vec<ChatModel> {
+pub(super) fn offered(listed: &[Box<RawValue>]) -> Vec<ChatModel> {
     listed
         .iter()
         .filter_map(|entry| wire::read::<ListedModel>(entry))
@@ -92,6 +92,13 @@ fn offered(listed: &[Box<RawValue>]) -> Vec<ChatModel> {
         .collect()
 }
 
+pub(super) fn initialize_params(client: &str) -> Value {
+    json!({
+        "clientInfo": {"name": "devbox", "title": "Devbox", "version": client},
+        "capabilities": {"experimentalApi": true, "requestAttestation": false},
+    })
+}
+
 pub(super) fn default_effort(models: &[Model], model: &str) -> Option<String> {
     let found = models.iter().find(|known| known.model == model)?;
     found.default_reasoning_effort.clone()
@@ -99,11 +106,7 @@ pub(super) fn default_effort(models: &[Model], model: &str) -> Option<String> {
 
 impl Session {
     pub(super) fn initialize(&mut self, step: &mut Step) {
-        let version = &self.0.open.client;
-        let params = json!({
-            "clientInfo": {"name": "devbox", "title": "Devbox", "version": version},
-            "capabilities": {"experimentalApi": true, "requestAttestation": false},
-        });
+        let params = initialize_params(&self.0.open.client);
         self.request(step, Pending::Initialize, "initialize", params);
     }
 

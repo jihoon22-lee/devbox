@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """A stand-in for `codex app-server` 0.180.0 that answers in the shape of the recorded traces.
 
+Options before `app-server` are ignored, as Codex ignores most of them. A version in fake.json
+above 0.180.0 loses the methods listed in `missing`, and `schemaFails` makes
+`app-server generate-json-schema` exit with 1.
+
 `fake-codex.py app-server` reads $CODEX_HOME/fake.json and writes down what it was given in
 $CODEX_HOME/fake-received.jsonl. Threads are kept in $CODEX_HOME/fake-threads/. The text of an
 instruction picks what a turn does: `run: <command>`, `patch: <file>`, `ask`, `slow: <seconds>`,
@@ -24,6 +28,20 @@ MODELS = [{
 }]
 SANDBOXES = {"read-only": "readOnly", "workspace-write": "workspaceWrite",
              "danger-full-access": "dangerFullAccess"}
+
+
+# What `generate-json-schema` names, by file.
+METHODS = {
+    "ClientRequest.json": [
+        "initialize", "account/read", "model/list", "config/read", "skills/list",
+        "thread/start", "thread/resume", "thread/read", "thread/turns/list", "thread/items/list",
+        "thread/compact/start", "thread/backgroundTerminals/list",
+        "thread/backgroundTerminals/terminate", "turn/start", "turn/steer", "turn/interrupt"],
+    "ServerRequest.json": [
+        "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
+        "item/permissions/requestApproval", "item/tool/requestUserInput",
+        "mcpServer/elicitation/request"],
+}
 
 
 class Rpc(Exception):
@@ -515,10 +533,29 @@ class Command:
             pass
 
 
+def write_schema(folder):
+    """Only the names of the methods, which is all Devbox reads."""
+    setup = settings()
+    if setup.get("schemaFails"):
+        sys.exit(1)
+    version = tuple(int(part) for part in setup.get("version", VERSION).split("."))
+    newer = version > tuple(int(part) for part in VERSION.split("."))
+    missing = setup.get("missing", []) if newer else []
+    for name, methods in METHODS.items():
+        one_of = [{"properties": {"method": {"enum": [method]}}}
+                  for method in methods if method not in missing]
+        with open(os.path.join(folder, name), "w") as file:
+            json.dump({"oneOf": one_of}, file)
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--version"]:
+    words = sys.argv[1:]
+    after = words[words.index("app-server") + 1:] if "app-server" in words else None
+    if words == ["--version"]:
         print(f"codex-cli {settings().get('version', VERSION)}")
-    elif sys.argv[1:] == ["app-server"]:
+    elif after == []:
         Server().serve()
+    elif after and after[0] == "generate-json-schema" and "--out" in after[:-1]:
+        write_schema(after[after.index("--out") + 1])
     else:
         sys.exit("usage: fake-codex.py app-server | --version")

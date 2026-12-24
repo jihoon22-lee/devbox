@@ -61,6 +61,12 @@ impl Tool for Panicking {
     fn support(&self) -> &'static [(SupportItem, Support)] {
         synthetic().support()
     }
+    fn probe(&self, client: &str) -> (Vec<String>, Box<dyn Probe>) {
+        synthetic().probe(client)
+    }
+    fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
+        synthetic().ignored(words)
+    }
 }
 
 fn soon() -> Instant {
