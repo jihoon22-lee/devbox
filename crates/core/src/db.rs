@@ -386,7 +386,7 @@ impl Db {
         // metadata, creating a backup, or applying any other domain's migration.
         validate_schema_versions(&conn, &versions)?;
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA cache_size=-1024;")?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA cache_size=-1024; PRAGMA secure_delete=FAST;")?;
         conn.execute_batch(BASE)?;
         let mut todo = Vec::new();
         for m in migrations {

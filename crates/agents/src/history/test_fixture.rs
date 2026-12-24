@@ -6,7 +6,7 @@ use crate::{
     chat::{
         model::{ChatRecord, StoredItem},
         store::{self as chats, ChatRow},
-        test_fixture::{item, task},
+        test_fixture::{Fixture, item, task},
     },
     state::AgentState,
     store,
@@ -96,7 +96,7 @@ impl Past {
     /// The daemon starts. Its index has not run yet when this returns.
     pub fn start(&mut self) -> Hold {
         let index = IndexDb::open(&self.file("index.db")).expect("index");
-        let index = HistoryIndex::start(self.db.clone(), index, &self.hub).expect("start");
+        let index = HistoryIndex::start(self.db.clone(), index, &self.hub, false).expect("start");
         self.index.insert(index).hold.clone()
     }
 
@@ -182,6 +182,15 @@ pub(super) fn open(root: &tempfile::TempDir, migrations: &[devbox_core::Migratio
         migrations,
     )
     .expect("db")
+}
+
+/// A whole service with its index.
+pub(super) async fn service() -> Fixture {
+    let f = Fixture::new();
+    let index = IndexDb::open(&f.svc.paths.index_db_path).expect("index");
+    f.svc.start_history(index).expect("start");
+    filled(f.svc.history.get().expect("index")).await;
+    f
 }
 
 pub(super) async fn filled(index: &HistoryIndex) {

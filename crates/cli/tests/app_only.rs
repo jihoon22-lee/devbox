@@ -93,18 +93,25 @@ async fn a_shell_client_cannot_rename_a_task() {
 }
 
 #[tokio::test]
-async fn only_the_app_searches_past_tasks() {
+async fn only_the_app_searches_and_deletes_past_tasks() {
     let d = fixture();
     let words = json!({"text":"past"});
+    let ids = json!({"ids":["past"]});
     for kind in [ClientKind::Cli, ClientKind::Mcp] {
         let other = bounded(Client::connect(&d.socket, kind, &d.instance))
             .await
             .expect("fixture client");
-        let result = bounded(other.raw_call("agents.history", words.clone(), None)).await;
-        assert!(
-            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
-            "{kind:?}: {result:?}"
-        );
+        for (method, params) in [
+            ("agents.history", &words),
+            ("agents.history_delete", &ids),
+            ("agents.deleted", &ids),
+        ] {
+            let result = bounded(other.raw_call(method, params, None)).await;
+            assert!(
+                matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
+                "{kind:?} {method}: {result:?}"
+            );
+        }
     }
     // A daemon that has not opened its index answers with an error.
     let reply = renderer(&d, "agents.history", words).await;
@@ -116,6 +123,17 @@ async fn only_the_app_searches_past_tasks() {
     };
     let page: Value = serde_json::from_str(page.get()).expect("page");
     assert_eq!(page["items"], json!([]));
+    let reply = renderer(&d, "agents.history_delete", ids).await;
+    let ServerMessage::Response {
+        result: Some(answer),
+        ..
+    } = &reply
+    else {
+        panic!("{reply:?}");
+    };
+    let answer: Value = serde_json::from_str(answer.get()).expect("answer");
+    let kept = json!([{"id":"past","reason":"missing"}]);
+    assert_eq!(answer, json!({"deleted":[],"kept":kept}));
 }
 
 /// One Hello and one subscription on `channel`.
@@ -150,27 +168,29 @@ async fn subscribe(d: &TestDaemon, client: ClientKind, channel: u32, topic: &str
     parse_json::<ServerMessage>(&frame).expect("reply")
 }
 
+/// Nor is anybody else told which past tasks were deleted.
 #[tokio::test]
 async fn the_text_of_answers_goes_only_to_the_app() {
     let d = fixture();
-    let topic = "agents.timeline_changed";
-    for (client, channel) in [
-        (ClientKind::Cli, 0),
-        (ClientKind::Mcp, 0),
-        (ClientKind::App, 0),
-    ] {
-        let reply = subscribe(&d, client, channel, topic).await;
+    for topic in ["agents.timeline_changed", "agents.history_deleted"] {
+        for (client, channel) in [
+            (ClientKind::Cli, 0),
+            (ClientKind::Mcp, 0),
+            (ClientKind::App, 0),
+        ] {
+            let reply = subscribe(&d, client, channel, topic).await;
+            assert!(
+                matches!(&reply, ServerMessage::Response { error: Some(error), .. }
+                    if error.code == "method_not_found"),
+                "{client:?} {channel} {topic}: {reply:?}"
+            );
+        }
+        let reply = subscribe(&d, ClientKind::App, 1, topic).await;
         assert!(
-            matches!(&reply, ServerMessage::Response { error: Some(error), .. }
-                if error.code == "method_not_found"),
-            "{client:?} {channel}: {reply:?}"
+            matches!(&reply, ServerMessage::Subscribed { .. }),
+            "{topic}: {reply:?}"
         );
     }
-    let reply = subscribe(&d, ClientKind::App, 1, topic).await;
-    assert!(
-        matches!(&reply, ServerMessage::Subscribed { .. }),
-        "{reply:?}"
-    );
     for (client, channel) in [
         (ClientKind::Cli, 0),
         (ClientKind::Mcp, 0),

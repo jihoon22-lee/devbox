@@ -11,15 +11,6 @@ use devbox_protocol::Fail;
 use serde_json::json;
 use std::time::{Duration, Instant};
 
-/// A whole service with its index.
-async fn service() -> Fixture {
-    let f = Fixture::new();
-    let index = IndexDb::open(&f.svc.paths.index_db_path).expect("index");
-    f.svc.start_history(index).expect("start");
-    filled(f.svc.history.get().expect("index")).await;
-    f
-}
-
 async fn find(f: &Fixture, text: &str) -> HistoryPage {
     f.svc.history(words(text)).await.expect("history")
 }

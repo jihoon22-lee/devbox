@@ -29,6 +29,10 @@ pub enum Fault {
     IdleStopping,
     StepPanic,
     StorePanic,
+    /// The second task of a request to delete is deleted, but not its folder and its words.
+    DeleteSecond,
+    /// The same of the first, while the index has only its first batch of the task.
+    DeleteHalfIndexed,
 }
 
 impl Fault {
@@ -47,6 +51,8 @@ impl Fault {
             Self::IdleStopping => "idle.stopping",
             Self::StepPanic => "step.panic",
             Self::StorePanic => "store.panic",
+            Self::DeleteSecond => "delete.second",
+            Self::DeleteHalfIndexed => "delete.half_indexed",
         }
     }
 }
@@ -82,6 +88,13 @@ impl AgentsService {
     fn test_limit(&self, name: &str) -> Option<Duration> {
         let set = self.test_only().then(|| std::env::var(name).ok());
         set.flatten()?.parse().ok().map(Duration::from_millis)
+    }
+
+    /// Whether the daemon ends right after the commit of the deletion that is about to be written.
+    pub(crate) fn stops_at_deletion(&self) -> bool {
+        static BEFORE: AtomicBool = AtomicBool::new(false);
+        self.stops_at(Fault::DeleteHalfIndexed)
+            || (self.stops_at(Fault::DeleteSecond) && BEFORE.swap(true, Ordering::SeqCst))
     }
 
     /// Brings the limit for a tool to open closer when a test asks for it.

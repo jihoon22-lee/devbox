@@ -189,11 +189,13 @@ impl AgentsService {
             .write_checked_with_commit(
                 move |tx| {
                     // Once more, with the write itself: one request, one task.
-                    if let Some((request_id, hash)) = &request
-                        && let Some(found) = store::requested(tx, request_id)?
-                    {
-                        return Ok(crate::start_task::same_request(found, hash)
-                            .map(|task| Reserved::Earlier(Box::new(task))));
+                    if let Some((request_id, hash)) = &request {
+                        let found = store::requested(tx, request_id)?;
+                        match crate::start_task::same_request(found, hash) {
+                            Ok(None) => {}
+                            Ok(Some(task)) => return Ok(Ok(Reserved::Earlier(Box::new(task)))),
+                            Err(e) => return Ok(Err(e)),
+                        }
                     }
                     if let Some(id) = &link {
                         let project_exists: bool = tx.query_row(
@@ -208,11 +210,17 @@ impl AgentsService {
                     let existing = store::list(tx, i64::MIN)?;
                     let (branch, worktree) = match branch.as_mut().zip(branched.as_ref()) {
                         Some((NewBranch { given, taken }, project)) => {
-                            for task in &existing {
-                                if task.owner_project().ok() == Some(project.id.as_str())
-                                    && let Some(branch) = &task.branch
-                                    && let Some(slug) = branch.strip_prefix("agent/")
-                                {
+                            // A name of a deleted task stays taken: its work folder had a path
+                            // that a tool may still trust.
+                            let deleted = store::deleted_branches(tx, &project.id)?;
+                            let stored = existing
+                                .iter()
+                                .filter(|task| {
+                                    task.owner_project().ok() == Some(project.id.as_str())
+                                })
+                                .filter_map(|task| task.branch.as_ref());
+                            for branch in stored.chain(&deleted) {
+                                if let Some(slug) = branch.strip_prefix("agent/") {
                                     taken.insert(slug.into());
                                 }
                             }

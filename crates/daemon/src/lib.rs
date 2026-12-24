@@ -307,6 +307,7 @@ pub async fn run(paths: Paths, foreground: bool) -> anyhow::Result<()> {
     if let Err(error) = services.agents.start_history(services.index.clone()) {
         tracing::warn!(?error, "past tasks cannot be searched");
     }
+    services.agents.start_upkeep();
     // A tmux server that outlived an update never re-reads tmux.conf, so Shift+Enter would stay
     // Enter in its sessions. Give it the key options once, off the startup path: no server is
     // fine, and nothing here may delay or fail the start.

@@ -13,6 +13,8 @@ domain_error! {
         TitleChanged { title: String } = "agents.title_changed",
         // The request ID already made a task from other content. `title` is that task's now.
         RequestReused { title: String } = "agents.request_reused",
+        // The record of the task that the request ID made was deleted.
+        TaskDeleted {} = "agents.task_deleted",
         SlugExhausted = "agents.slug_exhausted",
         // The folder cannot be opened and entered. `path` is as it was given.
         FolderInvalid { path: String } = "agents.folder_invalid",

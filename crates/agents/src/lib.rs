@@ -24,7 +24,10 @@ pub use chat::wire::*;
 pub use close::CloseAgent;
 use devbox_core::Migration;
 use devbox_protocol::{Exporter, method, topic};
-pub use history::{GetHistory, HistoryEntry, HistoryFound, HistoryPage, HistoryPart, HistoryPlace};
+pub use history::{
+    DeleteHistory, DeletedHistory, DeletedIds, GetDeleted, GetHistory, HistoryEntry, HistoryFound,
+    HistoryPage, HistoryPart, HistoryPlace, KeptHistory, KeptReason,
+};
 pub use in_use::{FolderUser, FolderUserKind, UsedFolder};
 pub use lifecycle::KnownTasks;
 pub use limits::{contains_command_line, input as validate_input};
@@ -69,6 +72,8 @@ method!(pub AgentsPresets = "agents.presets", query, NoParams => AgentPresets, A
 method!(pub AgentsPresetSave = "agents.preset_save", mutation, SavePreset => AgentPreset, AgentsError);
 method!(pub AgentsPresetDelete = "agents.preset_delete", mutation(reversible), DeletePreset => devbox_protocol::Done, AgentsError);
 method!(pub AgentsHistory = "agents.history", query, GetHistory => HistoryPage, AgentsError);
+method!(pub AgentsHistoryDelete = "agents.history_delete", mutation(always), DeleteHistory => DeletedHistory, AgentsError);
+method!(pub AgentsDeleted = "agents.deleted", query, GetDeleted => DeletedIds, AgentsError);
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);
 method!(pub AgentsStart = "agents.start", mutation, StartAgentTask => AgentTask, AgentsError);
 method!(pub AgentsListMethod = "agents.list", query, ListAgents => AgentsList, AgentsError);
@@ -108,6 +113,7 @@ method!(pub AgentsConfigure = "agents.configure", mutation, ConfigureChat => Cha
 method!(pub AgentsCompact = "agents.compact", mutation, CompactChat => devbox_protocol::Done, AgentsError);
 method!(pub AgentsCapabilities = "agents.capabilities", query, GetCapabilities => ChatSupport, AgentsError);
 topic!(pub AgentsTimelineChangedTopic = "agents.timeline_changed", TimelineChanged);
+topic!(pub AgentsHistoryDeletedTopic = "agents.history_deleted", DeletedIds);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
@@ -115,6 +121,8 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsPresetSave>();
     e.method::<AgentsPresetDelete>();
     e.method::<AgentsHistory>();
+    e.method::<AgentsHistoryDelete>();
+    e.method::<AgentsDeleted>();
     e.method::<AgentsCreate>();
     e.method::<AgentsStart>();
     e.method::<AgentsListMethod>();
@@ -156,6 +164,7 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.topic::<AgentsChangedTopic>();
     e.topic::<AgentsAttentionTopic>();
     e.topic::<AgentsTimelineChangedTopic>();
+    e.topic::<AgentsHistoryDeletedTopic>();
 }
 
 mod antigravity;

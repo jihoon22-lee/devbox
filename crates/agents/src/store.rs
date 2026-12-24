@@ -91,17 +91,87 @@ pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// The task an `agents.start` request made, with the hash of what it asked for.
-pub(crate) fn requested(
-    tx: &Transaction<'_>,
-    request_id: &str,
-) -> rusqlite::Result<Option<(AgentTask, String)>> {
-    tx.query_row(
-        "SELECT body,request_hash,id FROM agents_tasks WHERE request_id=?1",
+/// What an `agents.start` request made before.
+#[derive(Debug)]
+pub enum Requested {
+    No,
+    /// Its task, with the hash of what it asked for.
+    Task(Box<AgentTask>, String),
+    /// A task whose record was deleted.
+    Deleted,
+}
+
+pub(crate) fn requested(tx: &Transaction<'_>, request_id: &str) -> rusqlite::Result<Requested> {
+    let found = tx
+        .query_row(
+            "SELECT body,request_hash,id FROM agents_tasks WHERE request_id=?1",
+            [request_id],
+            |row| Ok(Requested::Task(Box::new(decode(row)?), row.get(1)?)),
+        )
+        .optional()?;
+    if let Some(found) = found {
+        return Ok(found);
+    }
+    let deleted: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agents_deleted WHERE request_id=?1)",
         [request_id],
-        |row| Ok((decode(row)?, row.get(1)?)),
-    )
-    .optional()
+        |row| row.get(0),
+    )?;
+    Ok(if deleted {
+        Requested::Deleted
+    } else {
+        Requested::No
+    })
+}
+
+/// Takes every row of `task`, which is stored as `id`, out, those that refer to others first, and
+/// leaves the one that says so. It has no title and no text.
+pub(crate) fn delete(
+    tx: &Transaction<'_>,
+    id: &str,
+    task: &AgentTask,
+    now: i64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO agents_deleted(id,request_id,project_id,branch,worktree_path,deleted_ms)
+  SELECT id,request_id,project_id,?2,?3,?4 FROM agents_tasks WHERE id=?1",
+        params![id, task.branch, task.worktree_path, now],
+    )?;
+    for rows in [
+        "agents_items WHERE chat=?1",
+        "agents_instructions WHERE chat=?1",
+        "agents_images WHERE chat=?1",
+        "agents_closed_reviews WHERE id=?1",
+        "agents_runtime WHERE id=?1",
+        "agents_chats WHERE id=?1",
+        "agents_tasks WHERE id=?1",
+    ] {
+        tx.execute(&format!("DELETE FROM {rows}"), [id])?;
+    }
+    Ok(())
+}
+
+/// Whether the record of the task was deleted.
+pub(crate) fn is_deleted(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
+    tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM agents_deleted WHERE id=?1)")?
+        .query_row([id], |row| row.get(0))
+}
+
+/// Every task whose record was deleted.
+pub(crate) fn deleted_ids(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
+    tx.prepare("SELECT id FROM agents_deleted")?
+        .query_map([], |row| row.get(0))?
+        .collect()
+}
+
+/// The branches of the project's tasks whose records were deleted.
+pub(crate) fn deleted_branches(
+    tx: &Transaction<'_>,
+    project: &str,
+) -> rusqlite::Result<Vec<String>> {
+    tx.prepare("SELECT branch FROM agents_deleted WHERE project_id=?1 AND branch IS NOT NULL")?
+        .query_map([project], |row| row.get(0))?
+        .collect()
 }
 
 /// Whether another task, closed ones too, was started in `folder` as a `directory` task. The

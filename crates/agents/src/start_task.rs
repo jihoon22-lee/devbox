@@ -8,7 +8,7 @@ use crate::{
     profile::ToolProfile,
     reserve::{NewBranch, NewTask},
     service::{AgentsService, Result},
-    store,
+    store::{self, Requested},
 };
 use devbox_harness::model::ChosenSettings;
 use devbox_protocol::{Fail, Internal};
@@ -324,9 +324,7 @@ impl AgentsService {
             .read(move |tx| store::requested(tx, &id))
             .await
             .internal("read start request")?;
-        found
-            .map(|found| same_request(found, hash).map_err(Fail::Domain))
-            .transpose()
+        same_request(found, hash).map_err(Fail::Domain)
     }
 }
 
@@ -356,15 +354,17 @@ impl Start {
     }
 }
 
-/// The task of an earlier request, unless that one asked for something else.
+/// The task of an earlier request, unless that one asked for something else. A request whose task
+/// was deleted makes no other one, whatever it asks for.
 pub(crate) fn same_request(
-    (task, stored): (AgentTask, String),
+    found: Requested,
     hash: &str,
-) -> std::result::Result<AgentTask, AgentsError> {
-    if stored == hash {
-        Ok(task)
-    } else {
-        Err(AgentsError::RequestReused { title: task.title })
+) -> std::result::Result<Option<AgentTask>, AgentsError> {
+    match found {
+        Requested::No => Ok(None),
+        Requested::Task(task, stored) if stored == hash => Ok(Some(*task)),
+        Requested::Task(task, _) => Err(AgentsError::RequestReused { title: task.title }),
+        Requested::Deleted => Err(AgentsError::TaskDeleted {}),
     }
 }
 

@@ -1,0 +1,254 @@
+//! Deleting past tasks for good. What goes is what Devbox itself keeps of a task: its rows, its
+//! folder in the data folder and its words in the index. Its work folder, its branch, its runs and
+//! the tool's own conversation stay.
+//!
+//! The write to `devbox.db` is the deletion. The folder and the index come after it, and what the
+//! end of the daemon leaves of them goes at the next start, because `agents_deleted` names it.
+
+use crate::{
+    AgentsHistoryDeletedTopic,
+    chat::model::ChatProcess,
+    model::{AgentTask, AgentsError},
+    prepare::no_symlink_ancestors,
+    service::{AgentsService, Result, now_ms},
+    state::AgentState,
+    store,
+};
+use devbox_protocol::Internal;
+use rusqlite::Transaction;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
+use ts_rs::TS;
+
+/// Tasks of one request to delete, and of one question.
+const DELETED_AT_ONCE: usize = 200;
+const ASKED_AT_ONCE: usize = 500;
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteHistory {
+    /// 1 to 200 tasks. One that is named twice counts once.
+    pub ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedHistory {
+    /// Also those that were deleted before.
+    pub deleted: Vec<String>,
+    pub kept: Vec<KeptHistory>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptHistory {
+    pub id: String,
+    pub reason: KeptReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum KeptReason {
+    /// The task is not closed.
+    Open,
+    /// Its tool is still being ended.
+    Ending,
+    /// Its work folder is there because cleaning it up failed.
+    Cleaning,
+    /// There is no such task.
+    Missing,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetDeleted {
+    /// 1 to 500 tasks.
+    pub ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedIds {
+    pub ids: Vec<String>,
+}
+
+/// Why a task's record stays. The only place that knows a reason. [`AgentsService::delete_one`]
+/// asks in the write that deletes, so nothing comes between.
+pub(crate) fn blocked(
+    _tx: &Transaction<'_>,
+    task: &AgentTask,
+    folder_left: bool,
+) -> rusqlite::Result<Option<KeptReason>> {
+    let tool = task.chat.as_ref().map(|chat| chat.process);
+    Ok(if task.state != AgentState::Closed {
+        Some(KeptReason::Open)
+    } else if tool.is_some_and(|process| process != ChatProcess::Off) {
+        Some(KeptReason::Ending)
+    } else if folder_left && task.cleanup_error.is_some() {
+        Some(KeptReason::Cleaning)
+    } else {
+        None
+    })
+}
+
+/// Each ID once, in the order asked.
+fn distinct(ids: Vec<String>, most: usize) -> Result<Vec<String>> {
+    let mut seen = HashSet::new();
+    let ids: Vec<String> = ids
+        .into_iter()
+        .filter(|id| seen.insert(id.clone()))
+        .collect();
+    if ids.is_empty() || ids.len() > most {
+        return Err(AgentsError::InvalidInput.into());
+    }
+    Ok(ids)
+}
+
+/// What Devbox keeps of the task in a folder: scripts, instructions and images. `None` for an ID
+/// that `new_id` does not make, so that no row leads elsewhere.
+fn own_folder(data: &Path, id: &str) -> Option<PathBuf> {
+    let made = id.strip_prefix('a').is_some_and(|rest| {
+        rest.len() == 32
+            && rest
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    });
+    made.then(|| data.join("agents").join(id))
+}
+
+/// Removes the task's own folder if it is there. A link in its place goes, what it leads to stays.
+fn remove_own_folder(data: &Path, id: &str) {
+    let Some(folder) = own_folder(data, id) else {
+        return;
+    };
+    let removed =
+        no_symlink_ancestors(&data.join("agents")).and_then(|()| std::fs::remove_dir_all(&folder));
+    if let Err(error) = removed
+        && error.kind() != ErrorKind::NotFound
+    {
+        // The path names the user's home: the kind alone.
+        tracing::warn!(agent = %id, kind = ?error.kind(), "folder of a deleted task was not removed");
+    }
+}
+
+impl AgentsService {
+    /// Deletes one task after the other, each in a write of its own: the answers of open
+    /// conversations wait for the same writer.
+    pub async fn delete_history(&self, p: DeleteHistory) -> Result<DeletedHistory> {
+        let mut answer = DeletedHistory {
+            deleted: vec![],
+            kept: vec![],
+        };
+        let mut failure = None;
+        for id in distinct(p.ids, DELETED_AT_ONCE)? {
+            match self.delete_one(&id).await {
+                Ok(Ok(())) => answer.deleted.push(id),
+                Ok(Err(reason)) => answer.kept.push(KeptHistory { id, reason }),
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            }
+        }
+        // Before a failure too: these are gone.
+        self.tell_deleted(&answer.deleted);
+        failure.map_or(Ok(answer), Err)
+    }
+
+    /// Tells every window which records are gone.
+    pub(crate) fn tell_deleted(&self, ids: &[String]) {
+        if !ids.is_empty() {
+            let ids = ids.to_vec();
+            self.hub
+                .publish::<AgentsHistoryDeletedTopic>(self.db.rev(), &DeletedIds { ids });
+        }
+    }
+
+    /// Which of these tasks were deleted.
+    pub async fn deleted(&self, p: GetDeleted) -> Result<DeletedIds> {
+        let ids = distinct(p.ids, ASKED_AT_ONCE)?;
+        let deleted = self.db.read(move |tx| {
+            let mut found = vec![];
+            for id in ids {
+                if store::is_deleted(tx, &id)? {
+                    found.push(id);
+                }
+            }
+            Ok(found)
+        });
+        let ids = deleted.await.internal("read deleted tasks")?;
+        Ok(DeletedIds { ids })
+    }
+
+    /// Deletes the record of one closed task, or says why it stays. One that was deleted before
+    /// is deleted. The caller tells the windows.
+    pub(crate) async fn delete_one(&self, id: &str) -> Result<std::result::Result<(), KeptReason>> {
+        // Not while its folder is cleaned up, it is reviewed or closed.
+        let _guard = self.actions.lock().await;
+        let asked = id.to_owned();
+        let task = self
+            .db
+            .read(move |tx| store::get(tx, &asked))
+            .await
+            .internal("read past task")?;
+        let folder_left = match task.and_then(|task| task.worktree_path) {
+            // What cannot be looked at may be there.
+            Some(path) => !matches!(
+                tokio::fs::symlink_metadata(path).await,
+                Err(error) if error.kind() == ErrorKind::NotFound
+            ),
+            None => false,
+        };
+        let (asked, now, stops) = (id.to_owned(), now_ms(), self.stops_at_deletion());
+        let written = self
+            .db
+            .write_checked_with_commit(
+                move |tx| {
+                    let Some(task) = store::get(tx, &asked)? else {
+                        let before = store::is_deleted(tx, &asked)?;
+                        return Ok(Err((!before).then_some(KeptReason::Missing)));
+                    };
+                    if let Some(reason) = blocked(tx, &task, folder_left)? {
+                        return Ok(Err(Some(reason)));
+                    }
+                    store::delete(tx, &asked, &task, now).map(Ok)
+                },
+                move |(), _| {
+                    if stops {
+                        std::process::abort();
+                    }
+                },
+            )
+            .await
+            .internal("delete past task")?;
+        if let Err(Some(reason)) = written {
+            return Ok(Err(reason));
+        }
+        // It is deleted. What fails from here on is done at the next start.
+        let own = vec![id.to_owned()];
+        self.remove_own_folders(own.clone()).await;
+        if let Some(index) = self.history.get()
+            && index.look_again(&own).await.is_err()
+        {
+            tracing::warn!(agent = %id, "a deleted task is still in the index");
+        }
+        Ok(Ok(()))
+    }
+
+    /// `ids` are in `agents_deleted`: no other folder may go.
+    pub(super) async fn remove_own_folders(&self, ids: Vec<String>) {
+        let data = self.paths.data_dir.clone();
+        let removed = tokio::task::spawn_blocking(move || {
+            for id in ids {
+                remove_own_folder(&data, &id);
+            }
+        });
+        if removed.await.is_err() {
+            tracing::warn!("folders of deleted tasks were not removed");
+        }
+    }
+}

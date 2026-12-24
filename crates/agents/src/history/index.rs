@@ -56,7 +56,8 @@ pub(crate) struct HistoryIndex {
 
 impl HistoryIndex {
     /// Returns before anything is compared or put in.
-    pub(crate) fn start(db: Db, index: IndexDb, hub: &Hub) -> Result<Self> {
+    /// With `halts`, for a test, it stands still for ever after a batch that is not a task's last.
+    pub(crate) fn start(db: Db, index: IndexDb, hub: &Hub, halts: bool) -> Result<Self> {
         index
             .ensure_domain("history", VERSION, SCHEMA)
             .internal("open the index of past tasks")?;
@@ -78,6 +79,7 @@ impl HistoryIndex {
             waiters: vec![],
             failures: 0,
             retry_at: None,
+            halts,
             #[cfg(test)]
             hold: hold.clone(),
         };
@@ -92,10 +94,6 @@ impl HistoryIndex {
     }
 
     /// Looks at these tasks again, for a change that nobody is told of.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Task 10.3.1 calls it after it deletes")
-    )]
     pub(crate) async fn look_again(&self, ids: &[String]) -> Result<()> {
         let (reply, answered) = oneshot::channel();
         let _ = self.asks.send(Ask::Look(ids.to_vec(), reply));
@@ -149,6 +147,7 @@ struct Worker {
     waiters: Vec<oneshot::Sender<()>>,
     failures: usize,
     retry_at: Option<Instant>,
+    halts: bool,
     #[cfg(test)]
     hold: Hold,
 }
@@ -260,6 +259,9 @@ impl Worker {
             Ok(false) => {
                 self.went();
                 self.current = Some(fill);
+                if self.halts {
+                    std::future::pending::<()>().await;
+                }
             }
             Err(_) => {
                 self.failed(Some(&fill.id));
@@ -421,8 +423,8 @@ impl Worker {
     }
 }
 
-/// Deletes up to a batch of the task's rows. Whether none is left.
-fn clear(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
+/// Deletes up to a batch of the task's rows. How many there were: less than a batch are the last.
+fn clear(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<usize> {
     let rows: Vec<i64> = tx
         .prepare_cached("SELECT id FROM history_rows WHERE task=?1 LIMIT ?2")?
         .query_map(params![id, BATCH_ROWS as i64], |row| row.get(0))?
@@ -433,12 +435,20 @@ fn clear(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
         tx.prepare_cached("DELETE FROM history_rows WHERE id=?1")?
             .execute([row])?;
     }
-    Ok(rows.len() < BATCH_ROWS)
+    Ok(rows.len())
 }
 
-/// Whether nothing of the task is left.
+/// Whether nothing of the task is left. Its words are not found anymore but still stand in the
+/// search table until [`HistoryIndex::tidy`], so the same write says that this is due.
 fn take_out(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
-    let cleared = clear(tx, id)?;
+    let rows = clear(tx, id)?;
+    if rows > 0 {
+        tx.execute(
+            "INSERT INTO history_upkeep(one,due,ran_ms) VALUES(1,1,0) ON CONFLICT(one) DO UPDATE SET due=1",
+            [],
+        )?;
+    }
+    let cleared = rows < BATCH_ROWS;
     if cleared {
         tx.execute("DELETE FROM history_tasks WHERE task=?1", [id])?;
     }
@@ -459,7 +469,7 @@ fn put(
             "INSERT INTO history_tasks(task,stamp,closed_ms,profile,project) VALUES(?1,'',?2,?3,?4) ON CONFLICT(task) DO UPDATE SET stamp='',closed_ms=excluded.closed_ms,profile=excluded.profile,project=excluded.project",
             params![id, page.closed_ms, page.profile, page.project],
         )?;
-        if !clear(tx, id)? {
+        if clear(tx, id)? == BATCH_ROWS {
             return Ok(false);
         }
     }

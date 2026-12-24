@@ -582,3 +582,15 @@ async fn reader_pool_caps_idle_connections_and_limits_cache_size() {
         .0;
     assert_eq!(writer_cache, -1024);
 }
+
+#[tokio::test]
+async fn the_writer_overwrites_what_it_deletes() {
+    let d = tempfile::tempdir().expect("create fixture directory");
+    let db = open(&d, "1", &[V1]).expect("open fixture database");
+    let secure = db
+        .write(|tx| tx.query_row("PRAGMA secure_delete", [], |r| r.get::<_, i64>(0)))
+        .await
+        .expect("writer secure_delete")
+        .0;
+    assert_eq!(secure, 2, "2 is FAST");
+}

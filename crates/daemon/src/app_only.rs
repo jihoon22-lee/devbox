@@ -8,7 +8,9 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "agents.compact",
     "agents.configure",
     "agents.conversation",
+    "agents.deleted",
     "agents.history",
+    "agents.history_delete",
     "agents.interrupt",
     "agents.preset_delete",
     "agents.preset_save",
@@ -39,8 +41,8 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "runtime.schedule_use",
 ];
 
-/// Topics whose events carry the text of a conversation.
-pub(crate) const APP_ONLY_TOPICS: &[&str] = &["agents.timeline_changed"];
+/// Topics whose events carry the text of a conversation or say which past tasks were deleted.
+pub(crate) const APP_ONLY_TOPICS: &[&str] = &["agents.history_deleted", "agents.timeline_changed"];
 
 /// Every method outside `APP_ONLY` is true. A listed one needs the app: its renderer (channel 0 is
 /// the native side), the browser development screen, or a test client.
