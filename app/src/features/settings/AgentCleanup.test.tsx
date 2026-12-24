@@ -2,6 +2,7 @@ import { hashKey } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RpcProvider, useRpcSession } from "../../rpc/RpcProvider";
+import { PaneContext } from "../../workbench/pane";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire } from "../projects/test-wire";
 import { AgentCleanup } from "./AgentCleanup";
@@ -470,4 +471,30 @@ test("a list that could not be read says why in words, not by its code", async (
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("작업 폴더를 쓰는 곳이 있는지 확인하지 못해 지우지 않았습니다.");
   expect(alert).not.toHaveTextContent("agents.folder_use_unknown");
+});
+
+test("what was ticked leaves with its tab and is stored nowhere", async () => {
+  const wire = new ProjectWire({ trustNotRequired: true });
+  useCurrentProject.getState().set("owned");
+  const pane = { id: 9101, key: "page:settings", active: true, holdsFocus: () => true };
+  const page = (shown: boolean) => (
+    <RpcProvider client={wire.client}>
+      {shown && (
+        <PaneContext.Provider value={pane}>
+          <AgentCleanup projectId="owned" />
+        </PaneContext.Provider>
+      )}
+    </RpcProvider>
+  );
+  const view = render(page(true));
+  await waitFor(() => expect(wire.requests("agents.cleanup_candidates")).toHaveLength(1));
+  await act(async () => wire.reply("agents.cleanup_candidates", { worktrees: [WORKTREE], branches: [BRANCH] }));
+  const box = () => screen.findByRole("checkbox", { name: WORKTREE });
+  await userEvent.click(await box());
+  expect(await box()).toBeChecked();
+  view.rerender(page(false));
+  view.rerender(page(true));
+  expect(await box()).not.toBeChecked();
+  const stored = Object.keys(localStorage).map((key) => localStorage.getItem(key));
+  expect(stored.join()).not.toContain(WORKTREE);
 });

@@ -7,6 +7,7 @@ import { BranchList } from "./BranchList";
 import { CleanupPanel } from "./CleanupPanel";
 import { CommitBox } from "./CommitBox";
 import { useSourceGit } from "./gitState";
+import { useGitTools } from "./gitTools";
 import { SourceGitSession } from "./SourceGitSession";
 
 const target = { projectId: "p" };
@@ -24,6 +25,7 @@ const status = {
 afterEach(() => {
   cleanup();
   useSourceGit.setState({ entries: {}, confirmation: undefined });
+  useGitTools.setState({ byProject: {} });
 });
 function show(panel: "branches" | "cleanup" | "commit") {
   const wire = new NotesWire();

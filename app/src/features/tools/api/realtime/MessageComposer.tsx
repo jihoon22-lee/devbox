@@ -1,10 +1,11 @@
 /**
- * WebSocket 보내기: 텍스트·JSON·이진(Base64), 닫기(코드·이유), 저장한 메시지(이 화면 안에서만, 파일 저장은 후속).
+ * WebSocket 보내기: 텍스트·JSON·이진(Base64), 닫기(코드·이유), 저장한 메시지(이 칸 안에서만, 파일 저장은 후속).
  * 입력 검사는 데몬과 같다(4 MiB, RFC 6455 닫기 코드).
  */
 import { useState } from "react";
 import type { WsInput } from "../../../../rpc/gen/rpc";
 import { Button } from "../../../../ui";
+import { useKept } from "../../../../workbench/kept";
 import s from "../Api.module.css";
 import { type ComposeMode, closeInput, compose } from "./messages";
 
@@ -15,12 +16,12 @@ const MODES: { id: ComposeMode; label: string }[] = [
 ];
 
 export function MessageComposer({ disabled, onSend }: { disabled: boolean; onSend: (input: WsInput) => void }) {
-  const [mode, setMode] = useState<ComposeMode>("text");
-  const [text, setText] = useState("");
-  const [code, setCode] = useState("");
-  const [reason, setReason] = useState("");
+  const [mode, setMode] = useKept<ComposeMode>("ws.mode", "text");
+  const [text, setText] = useKept("ws.text", "");
+  const [code, setCode] = useKept("ws.code", "");
+  const [reason, setReason] = useKept("ws.reason", "");
   const [error, setError] = useState<string>();
-  const [saved, setSaved] = useState<{ mode: ComposeMode; text: string }[]>([]);
+  const [saved, setSaved] = useKept<{ mode: ComposeMode; text: string }[]>("ws.saved", []);
   const run = (result: { input: WsInput } | { error: string }) => {
     if ("error" in result) return setError(result.error);
     setError(undefined);

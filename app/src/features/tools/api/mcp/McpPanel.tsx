@@ -8,11 +8,12 @@ import { useState } from "react";
 import type { CollectionRoot, McpConnect, TlsOptions } from "../../../../rpc/gen/rpc";
 import { openExternal } from "../../../../shell/external";
 import { Banner, Button, ConfirmDialog } from "../../../../ui";
+import { useKept } from "../../../../workbench/kept";
 import s from "../Api.module.css";
 import { type Row, row } from "../model/draft";
 import { ParamTable } from "../ParamTable";
 import { ProfileFiles, type RootChoice, useProfileFile } from "../profileFile";
-import { failureText } from "../realtime/messages";
+import { failureText, LEFT_CONNECTION } from "../realtime/messages";
 import { toolEnv } from "../toolEnv";
 import { McpCatalog } from "./McpCatalog";
 import {
@@ -49,16 +50,16 @@ function variables(t: FileTransport) {
 }
 
 export function McpPanel({ roots }: { roots: RootChoice[] }) {
-  const profile = useProfileFile();
+  const profile = useProfileFile("mcp");
   const mcp = useMcpSession();
-  const [kind, setKind] = useState<"stdio" | "http">("stdio");
-  const [command, setCommand] = useState("");
-  const [argsText, setArgsText] = useState("");
-  const [cwd, setCwd] = useState("");
-  const [env, setEnv] = useState<Row[]>([]);
-  const [url, setUrl] = useState("");
-  const [headers, setHeaders] = useState<Row[]>([]);
-  const [verify, setVerify] = useState(true);
+  const [kind, setKind] = useKept<"stdio" | "http">("mcp.kind", "stdio");
+  const [command, setCommand] = useKept("mcp.command", "");
+  const [argsText, setArgsText] = useKept("mcp.argsText", "");
+  const [cwd, setCwd] = useKept("mcp.cwd", "");
+  const [env, setEnv] = useKept<Row[]>("mcp.env", []);
+  const [url, setUrl] = useKept("mcp.url", "");
+  const [headers, setHeaders] = useKept<Row[]>("mcp.headers", []);
+  const [verify, setVerify] = useKept("mcp.verify", true);
   const [notice, setNotice] = useState<string>();
   const [confirm, setConfirm] = useState<{ params: McpConnect; cwd: string } | null>(null);
 
@@ -106,7 +107,7 @@ export function McpPanel({ roots }: { roots: RootChoice[] }) {
   const state = mcp.state;
   const shownNotice = notice ?? profile.notice ?? (fromFile && "error" in fromFile ? fromFile.error : undefined);
   return (
-    <section className={s.pane} aria-label="MCP">
+    <section className={s.pane} aria-label="MCP" data-live={live || undefined}>
       <p>외부 MCP 서버에 연결해 도구·리소스·프롬프트를 시험합니다.</p>
       <ProfileFiles roots={roots} suffix={MCP_FILE_SUFFIX} label="MCP 파일" onOpen={(r, p) => void open(r, p)} />
       {file && transport && (
@@ -154,6 +155,7 @@ export function McpPanel({ roots }: { roots: RootChoice[] }) {
         </Button>
         {live && <Button onClick={mcp.close}>연결 닫기</Button>}
       </div>
+      {mcp.left && <Banner tone="info">{LEFT_CONNECTION}</Banner>}
       {shownNotice && <Banner tone="warn">{shownNotice}</Banner>}
       {state?.authorizeUrl && (
         <Banner
@@ -182,7 +184,8 @@ export function McpPanel({ roots }: { roots: RootChoice[] }) {
         </p>
       )}
       {state?.failure && <Banner tone="danger">{failureText(state.failure)}</Banner>}
-      {state?.status === "ready" && <McpCatalog state={state} send={mcp.send} />}
+      {/* Once ready, what was listed and answered stays readable after the connection ends. */}
+      {state?.server && <McpCatalog key={mcp.connection} scope={mcp.connection} state={state} send={mcp.send} />}
       <ConfirmDialog
         open={confirm !== null}
         title="MCP 서버 실행"

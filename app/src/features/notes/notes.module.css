@@ -9,6 +9,15 @@
   min-height: 0;
   overflow: hidden;
 }
+.route {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.route > .list {
+  flex: 1;
+}
 .tree {
   display: flex;
   flex-direction: column;
@@ -94,6 +103,7 @@
   font-size: var(--text-sm);
 }
 .note {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -101,6 +111,8 @@
 }
 .noteHeader {
   display: flex;
+  /* A narrow pane: the buttons take a second line instead of pushing the title and each other out. */
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-height: var(--row-lg);
@@ -109,6 +121,8 @@
   background: var(--bg-1);
 }
 .noteHeader h2 {
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
   overflow: hidden;
   font-size: var(--text-md);
@@ -192,6 +206,21 @@
   overflow: auto;
   border-left: 1px solid var(--border);
   background: var(--bg-1);
+}
+/* In a narrow pane the backlinks go under the editor. */
+@container (max-width: 639px) {
+  .workspace {
+    flex-direction: column;
+  }
+  .workspace > :first-child {
+    min-height: 0;
+  }
+  .backlinks {
+    width: auto;
+    max-height: 30%;
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
 }
 .panelTitle {
   margin: var(--space-2) var(--space-3) 0;

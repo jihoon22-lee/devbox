@@ -47,7 +47,6 @@ test("a code popout's native X waits for the user's acknowledged draft choice", 
     {
       frame: () => <Outlet />,
       pages: {},
-      settings: () => null,
       popouts: [{ path: "/popout/code/$key", component: PopoutCode }],
     },
     createMemoryHistory({ initialEntries: [`/popout/code/${encodeURIComponent(keyId(key))}`] }),
@@ -93,7 +92,6 @@ test("a code popout offers the folder of its file", async () => {
     {
       frame: () => <Outlet />,
       pages: {},
-      settings: () => null,
       popouts: [{ path: "/popout/code/$key", component: PopoutCode }],
     },
     createMemoryHistory({ initialEntries: [`/popout/code/${encodeURIComponent(keyId(key))}`] }),

@@ -1,9 +1,10 @@
 import { getIndentUnit, indentUnit } from "@codemirror/language";
 import type { LSPClient } from "@codemirror/lsp-client";
 import { type EditorView, keymap, showDialog } from "@codemirror/view";
+import { startedHere } from "../../../workbench/input";
 import { keyId } from "../../documents/offlineJournal";
 import { useDocuments } from "../../documents/store";
-import { useSource } from "../store";
+import { openFile } from "../openFile";
 import type { WorkspaceProof } from "./lspProof";
 import { applyWorkspaceEdit, type EditContext } from "./lspWorkspace";
 
@@ -72,6 +73,8 @@ export function lspCommands(client: LSPClient, uri: string, context: EditContext
     if (!context.current()) return false;
     client.sync();
     const before = useDocuments.getState().find(context.uris.key(uri));
+    // An answer that comes after the user went to another pane opens behind.
+    const here = startedHere();
     void client
       .request("textDocument/definition", { textDocument: { uri }, position: position(view) })
       .then(async (value) => {
@@ -95,9 +98,9 @@ export function lspCommands(client: LSPClient, uri: string, context: EditContext
           start.character < 0
         )
           throw new Error();
-        await useSource.getState().open(context.uris.key(target), {
-          pinned: true,
+        openFile(context.uris.key(target), {
           location: { line: start.line + 1, column: start.character + 1 },
+          show: here() ? "focus" : "behind",
         });
       })
       .catch(fail);

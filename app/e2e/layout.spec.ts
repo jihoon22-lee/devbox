@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { near, pixelsOf, type Rgba } from "./pixels";
@@ -237,8 +237,14 @@ test("status-bar-keeps-the-daemon-version-whole-at-640-css-px", async ({ page, s
 test("실행 화면을 바꿔도 첫 버튼의 위치와 콘텐츠 모서리 여백이 유지된다", async ({ page, stack }) => {
   await page.goto(at("/runs", stack.gatewayUrl));
   await expect(page.getByText("데몬 연결됨")).toBeVisible();
-  const nav = page.getByRole("navigation", { name: "실행 관찰 화면" });
-  const first = nav.getByRole("button", { name: "실행 목록" });
+  // This window is too narrow for a list beside the body until it is asked for.
+  const openSystemPane = async () => {
+    await page.getByRole("button", { name: "목록 펼치기" }).click();
+    await page.getByRole("button", { name: "시스템 상태", exact: true }).click();
+  };
+  await openSystemPane();
+  const nav = page.getByRole("navigation", { name: "시스템 상태" });
+  const first = nav.getByRole("button", { name: "포트 목록" });
   await expect(first).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const start = await box(first);
@@ -251,8 +257,9 @@ test("실행 화면을 바꿔도 첫 버튼의 위치와 콘텐츠 모서리 여
     if (selected) {
       await page.goto(at(`/runs?projectId=${projectId}`, stack.gatewayUrl));
       await expect(page.getByRole("button", { name: "프로젝트 전환" })).toHaveText(/gamma/);
+      await openSystemPane();
     }
-    for (const name of ["포트 목록", "실행 목록"]) {
+    for (const name of ["WSL 리소스", "포트 목록"]) {
       await nav.getByRole("button", { name }).click();
       await expect(nav.getByRole("button", { name })).toHaveAttribute("aria-current", "page");
       const current = await box(first);
@@ -294,7 +301,7 @@ test("목록은 메뉴와 대화상자가 열려도 보이고, 닫히면 초점�
   await page.goto(at("/terminal?renderer=dom", stack.gatewayUrl));
   await expect(page.getByText("데몬 연결됨")).toBeVisible();
   await page.getByRole("button", { name: "새 터미널", exact: true }).click();
-  await expect(page.locator("[data-terminal-page] .xterm-rows")).toBeVisible();
+  await expect(page.locator("[data-workbench] .xterm-rows")).toBeVisible();
   // An open popup hides the list from role queries.
   const row = page.locator("[data-terminal-list-session]");
   const more = row.getByRole("button", { name: / 메뉴$/ });
@@ -314,4 +321,133 @@ test("목록은 메뉴와 대화상자가 열려도 보이고, 닫히면 초점�
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(more).toBeFocused();
+});
+
+test("a narrow agent pane puts the changed files above the diff", async ({ page, stack }) => {
+  const id = await stack.waitingAgent("Narrow one");
+  writeFileSync(join((await stack.rpc("agents.get", { id })).worktreePath as string, "narrow.txt"), "one line\n");
+  await page.setViewportSize({ width: 470, height: 800 });
+  await page.goto(at(`/agents?id=${id}&renderer=dom`, stack.gatewayUrl));
+  const detail = page.getByRole("article", { name: "에이전트 작업 상세" });
+  await detail.getByRole("tab", { name: "변경", exact: true }).click();
+  const files = detail.locator('[class*="_files_"]');
+  await expect(files).toContainText("narrow.txt");
+  const pane = await box(page.locator(`[data-pane-target="agent:${id}"]`));
+  expect(pane.width, "pane width").toBeLessThan(560);
+  const [list, patch] = [await box(files), await box(detail.locator('[class*="_patch_"]'))];
+  expect(list.y + list.height, "files end above the diff").toBeLessThanOrEqual(patch.y + 0.5);
+  expect(Math.abs(patch.width - list.width), "the diff takes the whole width").toBeLessThanOrEqual(1);
+  expect(Math.abs(pane.width - patch.width), "the diff is as wide as the pane").toBeLessThanOrEqual(40);
+});
+
+test("split panes keep their controls inside at each UI scale", async ({ page, stack }) => {
+  test.slow();
+  const taskId = await stack.waitingAgent();
+  mkdirSync(join(stack.home, "notes"), { recursive: true });
+  const names = Array.from({ length: 6 }, (_, index) => `a-note-with-a-long-enough-title-${index}`);
+  for (const name of names) writeFileSync(join(stack.home, "notes", `${name}.md`), `${name}\n`);
+  const agent = page.locator(`[data-workbench] [data-pane-target="agent:${taskId}"]`);
+  const note = page.locator('[data-workbench] [data-pane-target^="document:"]');
+  const list = page.getByRole("complementary", { name: "목록" });
+  const activity = (name: string) =>
+    page.getByRole("navigation", { name: "섹션" }).getByRole("button", { name, exact: true });
+  const tabs = page.getByRole("tablist", { name: "열린 탭" });
+  const fold = () => expect(list).not.toBeInViewport();
+  const inside = async (content: Locator, frame: Locator, label: string) => {
+    const [a, b] = [await box(content), await box(frame)];
+    expect(a.x, `${label}: left`).toBeGreaterThanOrEqual(b.x - 0.5);
+    expect(a.x + a.width, `${label}: right`).toBeLessThanOrEqual(b.x + b.width + 0.5);
+    expect(a.y, `${label}: top`).toBeGreaterThanOrEqual(b.y - 0.5);
+    expect(a.y + a.height, `${label}: bottom`).toBeLessThanOrEqual(b.y + b.height + 0.5);
+  };
+
+  await showScale(page, at(`/agents?id=${taskId}&renderer=dom`, stack.gatewayUrl), 1);
+  await expect(agent).toBeVisible();
+  // The list is collapsed at this width: its activity bar button unfolds it.
+  await fold();
+  await activity("노트").click();
+  await expect(list).toBeInViewport();
+  await list.getByRole("button", { name: `${names[0]} 메뉴`, exact: true }).click();
+  await page.getByRole("menuitem", { name: "현재 칸 오른쪽으로" }).click();
+  await expect(note.getByRole("textbox", { name: "노트 편집기" })).toBeVisible();
+
+  for (const scale of [1, 1.5]) {
+    await test.step(`UI scale ${scale * 100}%`, async () => {
+      await showScale(page, at("/agents?renderer=dom", stack.gatewayUrl), scale);
+      await expect(agent).toBeVisible();
+      await expect(note).toBeVisible();
+      expectInside(await box(page.getByRole("button", { name: "새 탭", exact: true })), "[새 탭]");
+      const send = agent.getByRole("button", { name: /^보내기/ });
+      await send.scrollIntoViewIfNeeded();
+      await inside(send, agent, "[보내기]");
+      for (const shown of [agent, note]) {
+        const more = shown.getByRole("button", { name: /칸 메뉴$/ });
+        await inside(more, shown, "칸 메뉴 단추");
+        await more.click();
+        const menu = page.getByRole("menu");
+        await expect(menu).toBeVisible();
+        expectInside(await box(menu), "칸 메뉴");
+        await page.keyboard.press("Escape");
+        await expect(menu).toBeHidden();
+      }
+      // Opening an item folds the list again and goes into its pane.
+      await activity("에이전트").click();
+      await expect(list).toBeInViewport();
+      await list
+        .getByRole("button")
+        .filter({ has: page.getByText("Waiting one", { exact: true }) })
+        .first()
+        .dblclick();
+      await fold();
+      await expect.poll(() => agent.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+    });
+  }
+
+  // 640×400 CSS px from here: what only a browser can show about the tabs and panes.
+  const frame = (shown: Locator) =>
+    shown.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return { width: style.borderTopWidth, color: style.borderTopColor };
+    });
+  const [current, other] = [await frame(agent), await frame(note)];
+  expect(current.width).toBe("2px");
+  expect(current.color).not.toBe(other.color);
+  await page.emulateMedia({ forcedColors: "active" });
+  const system = (name: string) =>
+    page.evaluate((name) => {
+      const probe = document.createElement("span");
+      probe.style.color = name;
+      document.body.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    }, name);
+  expect((await frame(agent)).color, "current pane, forced colours").toBe(await system("Highlight"));
+  expect((await frame(note)).color, "other pane, forced colours").toBe(await system("Canvas"));
+  await page.emulateMedia({ forcedColors: "none" });
+
+  // More tabs than the row holds. The last one is only previewed.
+  await activity("노트").click();
+  for (const name of names.slice(1, -1)) {
+    await list.getByRole("button", { name: `${name} 메뉴`, exact: true }).click();
+    await page.getByRole("menuitem", { name: "새 탭에서 열기" }).click();
+    await activity("노트").click();
+    await expect(list).toBeInViewport();
+  }
+  await list.locator(`button[title="${names.at(-1)}.md"]`).click();
+  const preview = tabs.getByRole("tab", { name: names.at(-1) });
+  await expect(preview).toHaveAttribute("aria-selected", "true");
+  await expect(preview.getByText(names.at(-1) as string)).toHaveCSS("font-style", "italic");
+  await expect(tabs.getByRole("tab").first().locator("span").nth(1)).toHaveCSS("font-style", "normal");
+  // Pressing a section never folds its list: the row is measured beside it.
+  await activity("노트").click();
+  const scrolled = () => tabs.evaluate((node) => ({ at: node.scrollLeft, more: node.scrollWidth - node.clientWidth }));
+  expect((await scrolled()).more).toBeGreaterThan(0);
+  await tabs.evaluate((node) => {
+    node.scrollLeft = 0;
+  });
+  await tabs.hover();
+  await page.mouse.wheel(0, 200);
+  await expect.poll(async () => (await scrolled()).at).toBeGreaterThan(0);
+  expectInside(await box(page.getByRole("button", { name: "새 탭", exact: true })), "[새 탭] beside a full row");
 });

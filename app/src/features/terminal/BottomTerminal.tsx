@@ -1,18 +1,64 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { compareRev } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { useLayout } from "../../shell/layout";
 import { useNativeRuntime } from "../../shell/nativeRuntime";
 import { useStartSource } from "../../shell/startSource";
 import { Button, EmptyState, ErrorState } from "../../ui";
+import { startedHere } from "../../workbench/input";
+import { interrupted } from "../../workbench/open";
 import { useCurrentProject } from "../projects/store";
-import { ensureBottomSession, readBottomSession, rememberBottomSession } from "./bottomSession";
-import { projectKey } from "./store";
+import { ensureBottomSession, projectKey, readBottomSession, rememberBottomSession } from "./bottomSession";
+import { ShellElsewhere } from "./ShellElsewhere";
+import { useShellPlace } from "./shown";
+import { demoteBottom } from "./shownPlaces";
 import { TerminalView } from "./TerminalView";
 import { useCreateSession, useSessions } from "./useSessions";
 
 /** Everything and unlinked share the one shell that belongs to no project. */
 const bottomKey = (projectId: string | null) => (projectId ? projectKey(projectId) : "none");
+
+/** The last press of the bottom terminal's shortcut that was acted on. A panel drawn again does not repeat it. */
+let pressed = 0;
+/** Where the user was at the newest press: its shell may be ready long after. */
+let seen: { press: number; stayed(): boolean } | undefined;
+/** For tests. */
+export const forgetBottomPress = () => {
+  pressed = 0;
+  seen = undefined;
+};
+const hold = (press: number) => {
+  seen = { press, stayed: startedHere() };
+};
+const mayFocus = () => !interrupted() && (seen?.stayed() ?? true);
+
+/**
+ * The focus the bottom shell asks for: only for a new press of the shortcut, or [여기서 보기]. A press
+ * while a pane shows the shell takes it here. Attaching again by itself asks for none. A press that
+ * found the panel in error or ended is over: only while the shell is being prepared does it wait.
+ */
+function useBottomFocus(shown: string | undefined, failed: boolean, place: ReturnType<typeof useShellPlace>) {
+  const bottomFocus = useNativeRuntime((state) => state.bottomFocus);
+  const [asked, setAsked] = useState<number>();
+  const wasHere = useRef(false);
+  useLayoutEffect(() => {
+    const here = !!shown && place.here;
+    if (bottomFocus !== pressed && bottomFocus !== seen?.press) hold(bottomFocus);
+    if ((shown || failed) && bottomFocus !== pressed) {
+      pressed = bottomFocus;
+      if (!shown) return;
+      place.take();
+      setAsked(bottomFocus);
+    } else if (wasHere.current && !here) setAsked(undefined);
+    wasHere.current = here;
+  });
+  const takeHere = () => {
+    hold(bottomFocus);
+    place.take();
+    setAsked(bottomFocus);
+  };
+  return { asked, takeHere };
+}
 
 export function BottomTerminal() {
   const projectId = useCurrentProject((state) => state.id) ?? null;
@@ -23,7 +69,6 @@ export function BottomTerminal() {
   );
 }
 function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
-  const focusRequest = useNativeRuntime((state) => state.bottomFocus);
   const client = useRpc();
   const project = bottomKey(projectId);
   const list = useSessions();
@@ -104,6 +149,12 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
   };
   const shown = prepared && !ended && !error && !list.isError ? id : undefined;
   useStartSource("bottom", shown ? { kind: "terminal", id: shown } : undefined);
+  const place = useShellPlace(shown, "bottom", attachOnly);
+  const { asked, takeHere } = useBottomFocus(shown, list.isError || error || ended, place);
+  // A panel in error holds no place, and takes nothing back by recovering.
+  useLayoutEffect(() => {
+    if (list.isError) demoteBottom();
+  }, [list.isError]);
   if (list.isError)
     return (
       <ErrorState
@@ -118,10 +169,12 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
         action={<Button onClick={retryCreate}>다시 시도</Button>}
       />
     );
+  if (id && prepared && place.elsewhere) return <ShellElsewhere at={place.elsewhere} from="bottom" onTake={takeHere} />;
   if (id && prepared)
-    return (
+    return !place.here ? null : (
       <TerminalView
-        focusRequest={focusRequest || undefined}
+        focusRequest={asked}
+        mayFocus={mayFocus}
         id={id}
         onClose={() => {
           rememberBottomSession(client, project);

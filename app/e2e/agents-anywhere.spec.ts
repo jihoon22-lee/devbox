@@ -30,7 +30,11 @@ const detail = (page: Page) => page.getByRole("article", { name: "에이전트 �
 const tasks = async (stack: Stack) => (await stack.rpc("agents.list", { includeClosedHours: 24 })).items;
 const task = (stack: Stack, id: string) => stack.rpc("agents.get", { id });
 const projects = async (stack: Stack) => (await stack.rpc("projects.list", {})).items;
-const selected = (page: Page) => new URL(page.url()).searchParams.get("id") as string;
+/** The task of the pane in front. */
+const selected = async (page: Page) => {
+  const pane = page.locator('[data-pane-target^="agent:"][data-active]');
+  return (await pane.getAttribute("data-pane-target"))?.slice("agent:".length) as string;
+};
 
 async function openStart(page: Page) {
   await page.keyboard.press("Control+Shift+N");
@@ -65,7 +69,7 @@ async function shellIn(page: Page, stack: Stack, folder: string) {
   // By its id: a task's shell may already be on the screen, and typing there would answer its tool.
   let fresh: string | undefined;
   await expect.poll(async () => (fresh = (await sessions()).find((id) => !before.includes(id)))).toBeDefined();
-  const shown = page.locator(`[data-terminal-page] [data-terminal-session="${fresh}"]`);
+  const shown = page.locator(`[data-workbench] [data-terminal-session="${fresh}"]`);
   // Drawn first: before that there is no status to wait out, and keys typed while attaching are dropped.
   await expect(shown.locator(".xterm-rows")).toBeVisible();
   await expect(shown.getByRole("status")).toHaveCount(0);
@@ -112,14 +116,19 @@ test("a task starts in a plain folder without a project", async ({ page, stack }
   await page.keyboard.type("Tidy the memo\nKeep its headings");
   await page.keyboard.press("Control+Enter");
   await expect(detail(page)).toContainText("Tidy the memo");
-  const id = selected(page);
+  const id = await selected(page);
   expect(await task(stack, id)).toMatchObject({
     title: "Tidy the memo",
     location: "directory",
     projectId: null,
     workdir: realpathSync(folder),
   });
-  const row = page.getByRole("button").filter({ has: page.getByText("Tidy the memo", { exact: true }) });
+  // Starting a task changes no section: the list of agents is asked for.
+  await page.keyboard.press("Control+1");
+  const row = page
+    .getByRole("complementary", { name: "목록" })
+    .getByRole("button")
+    .filter({ has: page.getByText("Tidy the memo", { exact: true }) });
   await expect(row).toContainText("~/plain");
   await expect.poll(async () => (await task(stack, id)).state).toBe("waiting");
   expect(await projects(stack)).toEqual([]);
@@ -184,7 +193,7 @@ test("a lost answer opens the same task", async ({ page, stack }) => {
   await again.getByRole("button", { name: "시작", exact: true }).click();
   await expect(again).toBeHidden();
   await expect(detail(page)).toContainText("Count the lost answers");
-  expect(selected(page)).toBe(first?.id);
+  expect(await selected(page)).toBe(first?.id);
   expect((await tasks(stack)).map((one) => one.id)).toEqual([first?.id]);
 });
 
@@ -257,7 +266,7 @@ test("failures keep the draft and the files", async ({ page, stack }) => {
   await chooseFolder(page, folder);
   await dialog.getByRole("button", { name: "시작", exact: true }).click();
   await expect(detail(page)).toContainText("Keep this draft");
-  const id = selected(page);
+  const id = await selected(page);
   const pidFile = join(stack.home, `pid-${id}`);
   await expect.poll(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n")).toBe(true);
   const pid = Number(readFileSync(pidFile, "utf8"));
@@ -309,7 +318,7 @@ test("failures keep the draft and the files", async ({ page, stack }) => {
   await dialog.getByLabel("지시문", { exact: true }).fill("Talk again");
   await dialog.getByRole("button", { name: "시작", exact: true }).click();
   await expect(detail(page)).toContainText("Talk again");
-  const talk = selected(page);
+  const talk = await selected(page);
   await expect.poll(async () => (await task(stack, talk)).state).toBe("failed");
   await detail(page).getByRole("button", { name: "재개", exact: true }).click();
   await expect(detail(page).getByRole("button", { name: "새 대화로 시작" })).toBeVisible();

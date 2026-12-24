@@ -6,7 +6,9 @@ import "@xterm/xterm/css/xterm.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { refuseFileDrops } from "./shell/fileDrop";
 
+refuseFileDrops(window);
 createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>
     <App />

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { TooltipProvider, useToasts } from "../../ui";
+import { AgentDataProvider } from "../agents/AgentData";
 import { useCurrentProject } from "../projects/store";
 import { FolderView } from "./FolderView";
 import { FolderWire, file, page, toastTitles, view } from "./test-wire";
@@ -26,7 +27,9 @@ function show(props: More = {}) {
   const element = ({ closed, ...more }: More) => (
     <TooltipProvider>
       <RpcProvider client={wire.client}>
-        {!closed && <FolderView target={{ session: "s1" }} {...props} {...more} />}
+        <AgentDataProvider>
+          {!closed && <FolderView target={{ session: "s1" }} {...props} {...more} />}
+        </AgentDataProvider>
       </RpcProvider>
     </TooltipProvider>
   );
@@ -47,6 +50,32 @@ test("the path is shortened and [새로고침] reads the view again without open
   expect((await wire.sends("folders.tree", 2)).params).toMatchObject({ view: "v1", dir: "" });
   expect(wire.requests("folders.open")).toHaveLength(1);
   expect(screen.queryByRole("button", { name: /저장|이름 바꾸기|삭제/ })).not.toBeInTheDocument();
+});
+
+const refresh = () => userEvent.click(screen.getByRole("button", { name: "새로고침" }));
+
+test("[새로고침] of a task's folder without Git asks again, and finds the repository", async () => {
+  const { wire } = show({ target: { task: "t1" } });
+  await opened(wire, "/home/u/notes", false);
+  await wire.answer("folders.tree", page(["a.txt", "file"]));
+  await refresh();
+  expect((await wire.sends("folders.open", 2)).params).toEqual({ task: "t1" });
+  await wire.answer("folders.open", view("v1"), 2);
+  expect(await screen.findByRole("tab", { name: "변경" })).toBeVisible();
+});
+
+test("[새로고침] asks again for a shell only while the shell is still in this folder", async () => {
+  const { wire, rerender } = show({ currentPath: "/home/u/other" });
+  await opened(wire, "/home/u/notes", false);
+  await wire.answer("folders.tree", page(["a.txt", "file"]));
+  await refresh();
+  // Elsewhere, or not known: the view must not follow unasked.
+  rerender({ currentPath: undefined });
+  await refresh();
+  expect(wire.requests("folders.open")).toHaveLength(1);
+  rerender({ currentPath: "/home/u/notes" });
+  await refresh();
+  await wire.sends("folders.open", 2);
 });
 
 test("a reconnect reads the same view again and does not open the folder again", async () => {
@@ -387,6 +416,7 @@ test("only files shows no tabs and asks for no changes", async () => {
   expect(wire.requests("folders.changes")).toHaveLength(0);
 });
 
+const noTasks = (wire: FolderWire) => wire.answer("agents.list", { items: [], rev: "1" });
 const OFFER = "보기만 할 수 있습니다. 고치려면 프로젝트로 등록하세요.";
 const registered = {
   items: [{ id: "a", name: "A", path: "/home/u/A", favorite: false, addedMs: 1 }],
@@ -401,6 +431,7 @@ test.each([
   const { wire } = show();
   await opened(wire, path);
   await screen.findByRole("button", { name: "새로고침" });
+  await noTasks(wire);
   // Unknown list: nothing is offered yet.
   expect(screen.queryByText(OFFER)).not.toBeInTheDocument();
   await wire.answer("projects.list", registered);
@@ -411,6 +442,7 @@ test("[프로젝트로 등록] adds this folder and leaves the list scope alone"
   useCurrentProject.getState().set("a");
   const { wire } = show();
   await opened(wire, "/home/u/A-2");
+  await noTasks(wire);
   await wire.answer("projects.list", registered);
   await userEvent.click(await screen.findByRole("button", { name: "프로젝트로 등록" }));
   expect((await wire.sends("projects.add")).params).toEqual({ path: "/home/u/A-2" });
@@ -428,6 +460,7 @@ test("[프로젝트로 등록] adds this folder and leaves the list scope alone"
 test("a refused registration is told and can be tried again; canRegister false offers nothing", async () => {
   const { wire, rerender } = show();
   await opened(wire);
+  await noTasks(wire);
   await wire.answer("projects.list", registered);
   await userEvent.click(await screen.findByRole("button", { name: "프로젝트로 등록" }));
   await wire.sends("projects.add");

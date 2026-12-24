@@ -1,0 +1,312 @@
+.area {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-0);
+}
+.bar {
+  display: flex;
+  flex: none;
+  min-width: 0;
+  height: var(--row-lg);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-1);
+}
+.list {
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.tab {
+  display: flex;
+  user-select: none;
+  flex-shrink: 0;
+  align-items: center;
+  border-right: 1px solid var(--border);
+}
+.tab[data-active] {
+  background: var(--bg-0);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.tab button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  padding: 0 var(--space-3);
+  cursor: pointer;
+}
+.tab[data-active] button {
+  color: var(--fg);
+}
+.tab[data-preview] .title {
+  font-style: italic;
+}
+.tab .title {
+  max-width: 240px;
+}
+.tab .close {
+  padding: 0 var(--space-1);
+  height: var(--control-sm);
+  margin-right: var(--space-1);
+}
+.tab button:hover {
+  background: var(--bg-3);
+}
+.tab button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.icon {
+  display: flex;
+  flex: none;
+}
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mark {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 0 var(--space-1);
+}
+.actions span {
+  display: flex;
+}
+.panel {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.pane {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 2px solid transparent;
+}
+.pane[data-active] {
+  border-color: var(--accent);
+}
+.pane:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -4px;
+  box-shadow: none;
+}
+.header {
+  display: flex;
+  user-select: none;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--row-md);
+  padding: 0 var(--space-1) 0 var(--space-2);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-1);
+  color: var(--fg-muted);
+}
+.header .title {
+  min-width: 0;
+}
+.pane[data-active] .header {
+  color: var(--fg);
+}
+.pane[data-active] .header .title {
+  font-weight: 700;
+}
+.project {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+.header .menu,
+.header .close {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.header .menu {
+  margin-left: auto;
+}
+.header .menu:hover,
+.header .close:hover {
+  background: var(--bg-3);
+}
+.content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.handle {
+  position: absolute;
+  background: var(--border);
+  touch-action: none;
+}
+.handle[data-dir="row"] {
+  width: 4px;
+  cursor: col-resize;
+}
+.handle[data-dir="column"] {
+  height: 4px;
+  cursor: row-resize;
+}
+.handle:hover,
+.handle:focus-visible {
+  background: var(--accent);
+}
+.handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+/* What a screen raises stays under the drop mark. Only during a drag: at other times an editor's
+   popups must reach over the bottom panel. */
+.area:has(> .overlay) > .panel {
+  isolation: isolate;
+}
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  cursor: grabbing;
+  touch-action: none;
+}
+.drop {
+  position: absolute;
+  background: var(--selection);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  opacity: 0.7;
+}
+.first {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  height: 100%;
+  overflow: auto;
+  padding: var(--space-4) var(--space-3);
+}
+.first > * {
+  flex: none;
+}
+.starts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.group h2 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+.group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: var(--row-lg);
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  text-align: left;
+  cursor: pointer;
+}
+.row:hover {
+  background: var(--bg-3);
+}
+/* In a narrow pane the project and the state are cut long before the title; the age stays whole. */
+.row > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 100 auto;
+}
+.row > .icon,
+.row > span:last-child {
+  flex: none;
+}
+.row > .title {
+  flex: 1 1 auto;
+  min-width: 4em;
+  color: var(--fg);
+}
+.hint {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+.field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+@media (forced-colors: active) {
+  .drop {
+    outline-color: Highlight;
+  }
+  /* A transparent border is drawn in this mode: only the current pane may show one. */
+  .pane {
+    border-color: Canvas;
+  }
+  .pane[data-active] {
+    border-color: Highlight;
+  }
+  .pane:focus-visible,
+  .row:focus-visible,
+  .tab button:focus-visible {
+    outline-color: Highlight;
+  }
+  .tab[data-active] {
+    border-bottom: 2px solid Highlight;
+  }
+  .mark {
+    background: CanvasText;
+  }
+  .handle {
+    background: ButtonBorder;
+  }
+  .handle:hover,
+  .handle:focus-visible {
+    background: Highlight;
+    outline-color: Highlight;
+  }
+}

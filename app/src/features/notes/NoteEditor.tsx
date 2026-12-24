@@ -1,7 +1,9 @@
 import type { Extension } from "@codemirror/state";
-import { useEffect, useMemo, useRef } from "react";
+import type { EditorView } from "@codemirror/view";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { useToasts } from "../../ui";
+import { usePane } from "../../workbench/pane";
 import { EDITABLE, EditorHost } from "../documents/EditorHost";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
@@ -11,8 +13,8 @@ import { type WikiCandidate, wikiCompletion } from "./wikiComplete";
 
 /**
  * The note editor: the shared `EditorHost` (one view, one state per note) with Markdown,
- * `[[` completion from the vault list and image paste (`notes.attach`). Opening claims the
- * note; it stays open (with its undo history) while this window lives.
+ * `[[` completion from the vault list and image paste (`notes.attach`). `NoteView` opens the
+ * note; its undo history lives as long as its session.
  */
 export function NoteEditor({ path, candidates }: { path: string; candidates: WikiCandidate[] }) {
   const { client } = useRpcSession();
@@ -23,9 +25,11 @@ export function NoteEditor({ path, candidates }: { path: string; candidates: Wik
     current.current = path;
     items.current = candidates;
   });
+  const { focusRequest, holdsFocus } = usePane();
+  const [view, setView] = useState<EditorView | null>(null);
   useEffect(() => {
-    useDocuments.getState().open(key, { kind: "note" });
-  }, [key]);
+    if (view && focusRequest !== undefined && holdsFocus()) view.focus();
+  }, [view, focusRequest, holdsFocus]);
   const extensions = useMemo<Extension>(
     () => [
       wikiCompletion(
@@ -61,5 +65,5 @@ export function NoteEditor({ path, candidates }: { path: string; candidates: Wik
     ],
     [client],
   );
-  return <EditorHost docKey={key} ariaLabel="노트 편집기" extensions={extensions} />;
+  return <EditorHost docKey={key} ariaLabel="노트 편집기" extensions={extensions} onView={setView} />;
 }

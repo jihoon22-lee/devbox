@@ -4,11 +4,17 @@ import type { DocKey } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Banner, Button, ConfirmDialog, Dialog } from "../../ui";
+import { startedHere } from "../../workbench/input";
+import { findPane } from "../../workbench/layout";
+import { closeTargets } from "../../workbench/open";
+import { useWorkbench } from "../../workbench/store";
+import { documentTarget, targetKey } from "../../workbench/target";
 import { useDocuments } from "../documents/store";
 import { validCodeKey } from "./editor/location";
+import { openFile } from "./openFile";
+import { forgetPosition } from "./positions";
 import { invalidateProjectTrees, projectIdFromRoot } from "./session";
 import s from "./source.module.css";
-import { useSource } from "./store";
 export type FileOperation = { kind: "create" | "rename" | "delete"; key: DocKey };
 export function FileOperationDialog({ operation, onClose }: { operation: FileOperation; onClose(): void }) {
   return operation.kind === "delete" ? (
@@ -37,6 +43,7 @@ function DeleteDialog({ docKey, onClose }: { docKey: DocKey; onClose(): void }) 
           { key: query.data.key, expect: query.data.rev },
           {
             onSuccess: () => {
+              forget(docKey);
               void invalidateProjectTrees(cache, [projectIdFromRoot(docKey.root)]);
               onClose();
             },
@@ -61,6 +68,14 @@ function DeleteDialog({ docKey, onClose }: { docKey: DocKey; onClose(): void }) 
     </ConfirmDialog>
   );
 }
+/** A restored pane nobody has looked at has no document that would show its file as deleted. */
+function forget(key: DocKey) {
+  // An open document keeps its pane, where its text can still be read.
+  if (useDocuments.getState().find(key)) return;
+  const pane = targetKey(documentTarget(key));
+  if (findPane(useWorkbench.getState().layout, pane)) void closeTargets([pane]);
+  forgetPosition(key);
+}
 function NameDialog({ operation, onClose }: { operation: FileOperation; onClose(): void }) {
   const [name, setName] = useState(operation.key.path);
   const [busy, setBusy] = useState(false);
@@ -74,15 +89,20 @@ function NameDialog({ operation, onClose }: { operation: FileOperation; onClose(
     if (!valid || busy) return;
     setBusy(true);
     try {
+      const projectId = projectIdFromRoot(operation.key.root);
       if (operation.kind === "create") {
+        // An answer that comes after the user went elsewhere opens behind.
+        const here = startedHere();
         const file = await create.mutateAsync({ key });
-        await useSource.getState().open(file.key, { pinned: true });
+        // Closed first: the pane cannot take the focus from under a dialog.
+        onClose();
+        openFile(file.key, { show: here() ? "focus" : "behind" });
       } else {
         const doc = useDocuments.getState().find(operation.key);
         await rename.mutateAsync({ key: operation.key, to: key, leaseId: doc?.leaseId ?? null });
+        onClose();
       }
-      void invalidateProjectTrees(cache, [projectIdFromRoot(operation.key.root)]);
-      onClose();
+      void invalidateProjectTrees(cache, [projectId]);
     } catch {
       /* The mutation retains its typed error and idempotent retry identity. */
     } finally {

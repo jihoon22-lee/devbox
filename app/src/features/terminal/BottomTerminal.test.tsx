@@ -5,16 +5,31 @@ import { StrictMode } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { useLayout } from "../../shell/layout";
+import { watchInput } from "../../workbench/input";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire } from "../projects/test-wire";
-import { BottomTerminal } from "./BottomTerminal";
+import { BottomTerminal, forgetBottomPress } from "./BottomTerminal";
 import type { Session } from "./useSessions";
 
-vi.mock("./TerminalView", () => ({
-  TerminalView: ({ id, focusRequest }: { id: string; focusRequest?: number }) => (
-    <p data-focus-request={focusRequest}>terminal {id}</p>
-  ),
-}));
+vi.mock("./TerminalView", async () => {
+  const { useEffect, useRef } = await import("react");
+  return {
+    // Takes the keyboard as the real view does: at a request, and only while it may.
+    TerminalView: ({ id, focusRequest, mayFocus }: { id: string; focusRequest?: number; mayFocus?(): boolean }) => {
+      const view = useRef<HTMLParagraphElement>(null);
+      const may = useRef(mayFocus);
+      may.current = mayFocus;
+      useEffect(() => {
+        if (focusRequest !== undefined && (may.current?.() ?? true)) view.current?.focus();
+      }, [focusRequest]);
+      return (
+        <p ref={view} tabIndex={-1} data-focus-request={focusRequest}>
+          terminal {id}
+        </p>
+      );
+    },
+  };
+});
 const session = (id: string, projectId: string | null = null): Session => ({
   id,
   projectId,
@@ -192,6 +207,32 @@ test("global focus reaches the retained bottom terminal without creating another
   act(() => useNativeRuntime.setState({ bottomFocus: 7 }));
   expect(terminal).toHaveAttribute("data-focus-request", "7");
   expect(wire.requests("terminal.create")).toHaveLength(0);
+});
+
+test.each([true, false])("the shortcut's late bottom shell and a press into a pane meanwhile: %s", async (moved) => {
+  const { useNativeRuntime } = await import("../../shell/nativeRuntime");
+  forgetBottomPress();
+  useNativeRuntime.setState({ bottomFocus: 0 });
+  const unwatch = watchInput(window);
+  const pane = document.body.appendChild(document.createElement("div"));
+  pane.setAttribute("data-pane-target", "terminal:other");
+  const field = pane.appendChild(document.createElement("textarea"));
+  try {
+    const wire = mount();
+    await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
+    act(() => useNativeRuntime.setState({ bottomFocus: 3 }));
+    await act(async () => wire.reply("terminal.list", { rev: "1", items: [] }));
+    await waitFor(() => expect(wire.requests("terminal.create")).toHaveLength(1));
+    if (moved) await userEvent.click(field);
+    await act(async () => wire.reply("terminal.create", session("late")));
+    await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(2));
+    await act(async () => wire.reply("terminal.list", { rev: "2", items: [session("late")] }));
+    const terminal = await screen.findByText("terminal late");
+    expect(moved ? field : terminal).toHaveFocus();
+  } finally {
+    unwatch();
+    pane.remove();
+  }
 });
 
 test("a live bottom shell is attached again from everything, unlinked and a project alike", async () => {

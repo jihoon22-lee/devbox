@@ -1,21 +1,26 @@
 /**
  * MCP 연결 하나(화면 메모리). 연결하면 준비(`ready`) 뒤 도구 목록을 한 번 묻고, 요청마다 번호를 붙여 응답을
  * 그 요청에 묶는다. 새 연결·[연결 끊기]·화면 떠남은 이전 연결을 닫고 늦게 온 이벤트를 버린다.
+ * 받은 목록과 결과는 화면을 떠나도 남는다.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { McpConnect, McpInput } from "../../../../rpc/gen/rpc";
+import { useKept, useKeptRef } from "../../../../workbench/kept";
 import { type McpSession, SendFailure, useApiBackend } from "../backend";
-import { applyMcp, initialMcp, type McpState, type Pending } from "./session";
+import { applyMcp, initialMcp, leaveMcp, type McpState, type Pending } from "./session";
 
 type Without<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 export type McpRequest = Without<McpInput, "id">;
 
 export function useMcpSession() {
   const backend = useApiBackend();
-  const [state, setState] = useState<McpState | null>(null);
+  const [state, setState] = useKept<McpState | null>("mcp.state", null);
+  const [left, setLeft] = useKept("mcp.left", false);
+  // What was chosen in the catalog belongs to one connection.
+  const [connection, setConnection] = useKept("mcp.connection", 0);
   const session = useRef<McpSession | null>(null);
   const generation = useRef(0);
-  const seq = useRef(0);
+  const seq = useKeptRef("mcp.seq", 0);
   const listed = useRef(false);
 
   useEffect(
@@ -23,8 +28,15 @@ export function useMcpSession() {
       generation.current += 1;
       session.current?.close();
       session.current = null;
+      let cut = false;
+      setState((st) => {
+        const after = st && leaveMcp(st);
+        cut = after !== st;
+        return after;
+      });
+      if (cut) setLeft(true);
     },
-    [],
+    [setState, setLeft],
   );
 
   function send(input: McpRequest, pending: Pending) {
@@ -47,6 +59,7 @@ export function useMcpSession() {
     generation.current += 1;
     session.current?.close();
     session.current = null;
+    setLeft(false);
     setState((st) => (st && st.status !== "failed" ? { ...st, status: "closed" } : st));
   }
 
@@ -54,6 +67,7 @@ export function useMcpSession() {
     close();
     const gen = generation.current;
     listed.current = false;
+    setConnection((n) => n + 1);
     setState(initialMcp());
     try {
       const opened = await backend.openMcp(params, {
@@ -74,5 +88,5 @@ export function useMcpSession() {
     }
   }
 
-  return { state, connect, send, close };
+  return { state, left, connection, connect, send, close };
 }

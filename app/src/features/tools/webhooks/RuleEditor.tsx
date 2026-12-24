@@ -1,6 +1,7 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { ResponseRule } from "../../../rpc/gen/rpc";
 import { Button } from "../../../ui";
+import { useKept, useKeptRef } from "../../../workbench/kept";
 
 const empty = (): ResponseRule => ({
   id: "",
@@ -14,23 +15,34 @@ const empty = (): ResponseRule => ({
   sequence: [],
 });
 export function RuleEditor({
+  scope = "",
   initialRule,
   items,
   onSave,
   onDelete,
 }: {
+  /** The listener or fixture the draft belongs to. Another one starts a new draft. */
+  scope?: string;
   initialRule?: ResponseRule;
   items: ResponseRule[];
   onSave: (rule: ResponseRule) => Promise<ResponseRule>;
   onDelete: (id: string) => void;
 }) {
-  const [rule, setRule] = useState<ResponseRule>(initialRule ?? empty);
-  const [headerText, setHeaders] = useState("[]");
-  const [sequenceText, setSequence] = useState("[]");
+  const fresh = () => ({ scope, rule: initialRule ?? empty(), headers: "[]", sequence: "[]" });
+  const [kept, setKept] = useKept("hook.rule", fresh);
+  const draft = kept.scope === scope ? kept : fresh();
+  const { rule, headers: headerText, sequence: sequenceText } = draft;
+  const change = (part: Partial<typeof draft>) =>
+    setKept((now) => ({ ...(now.scope === scope ? now : fresh()), ...part }));
+  const setRule = (next: ResponseRule) => change({ rule: next });
+  const setHeaders = (headers: string) => change({ headers });
+  const setSequence = (sequence: string) => change({ sequence });
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const pending = useRef(false);
-  const selection = useRef(0);
+  // Kept: the rule that is on its way is not sent again after the screen left and came back.
+  const pending = useKeptRef(`hook.saving:${scope}`, false);
+  // Kept: an answer that comes after the screen left must still tell whether another rule was chosen.
+  const selection = useKeptRef("hook.selection", 0);
   function edit(next: ResponseRule) {
     selection.current += 1;
     setRule(next);
@@ -64,12 +76,15 @@ export function RuleEditor({
           }
           const selected = selection.current;
           pending.current = true;
+          // The shown draft is now the kept one, so that the answer's identity finds it.
+          setKept(draft);
           setSaving(true);
           setError("");
           try {
             const saved = await onSave(snapshot);
             // The daemon allocates new IDs. Only adopt identity; edits made while awaiting it stay intact.
-            if (selection.current === selected) setRule((current) => ({ ...current, id: saved.id }));
+            if (selection.current === selected)
+              setKept((now) => (now.scope === scope ? { ...now, rule: { ...now.rule, id: saved.id } } : now));
           } catch {
             if (selection.current === selected) setError("규칙을 저장하지 못했습니다. 다시 시도해 주세요.");
           } finally {

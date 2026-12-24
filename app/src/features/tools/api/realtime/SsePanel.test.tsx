@@ -50,6 +50,7 @@ it("sse_panel_shows_events_reconnects_and_closes", async () => {
     session.emit({ type: "reconnecting", attempt: 1, lastEventId: "7" });
   });
   expect(status()).toHaveTextContent("다시 연결 중");
+  expect(document.querySelector("[data-live]")).not.toBeNull();
   const list = screen.getByRole("log", { name: "SSE 이벤트" });
   expect(within(list).getByText(/tick #7 a/)).toBeInTheDocument();
   expect(within(list).getByText(/다시 연결하는 중 \(1\/5\)/)).toBeInTheDocument();
@@ -57,6 +58,7 @@ it("sse_panel_shows_events_reconnects_and_closes", async () => {
   await user.click(screen.getByRole("button", { name: "연결 닫기" }));
   expect(session.closed).toBe(true);
   expect(status()).toHaveTextContent("닫힘");
+  expect(document.querySelector("[data-live]")).toBeNull();
   unmount();
 });
 

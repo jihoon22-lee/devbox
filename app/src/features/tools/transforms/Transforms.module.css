@@ -1,4 +1,5 @@
 .page {
+  container-type: inline-size;
   padding: var(--space-4, 16px);
   overflow: auto;
   min-height: 0;
@@ -135,7 +136,8 @@
   background: color-mix(in srgb, var(--accent, #ebc) 40%, transparent);
   color: inherit;
 }
-@media (max-width: 800px) {
+/* The pane, not the window: a half-width pane puts input above output. */
+@container (max-width: 720px) {
   .page :global(.io-grid) {
     grid-template-columns: 1fr;
   }

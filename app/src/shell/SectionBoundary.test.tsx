@@ -46,6 +46,7 @@ test("real frame activity navigation survives a throwing section", async () => {
   );
   const { Frame } = await import("./Frame");
   const { TooltipProvider } = await import("../ui");
+  const { AgentDataProvider } = await import("../features/agents/AgentData");
   function Broken() {
     throw Error("owned render failure");
     return null;
@@ -61,13 +62,31 @@ test("real frame activity navigation survives a throwing section", async () => {
   });
   render(
     <RpcProvider client={new ProjectWire().client}>
-      <TooltipProvider>
-        <RouterProvider router={router} />
-      </TooltipProvider>
+      <AgentDataProvider>
+        <TooltipProvider>
+          <RouterProvider router={router} />
+        </TooltipProvider>
+      </AgentDataProvider>
     </RpcProvider>,
   );
   await screen.findByText("화면을 표시하지 못했습니다");
   fireEvent.click(screen.getByRole("button", { name: "터미널" }));
   await screen.findByText("터미널 본문");
   expect(screen.getByRole("navigation", { name: "섹션" })).toBeVisible();
+});
+
+test("inside a pane the failure offers to close instead of another section", () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const close = vi.fn();
+  function Child(): never {
+    throw Error("broken");
+  }
+  render(
+    <SectionBoundary resetKey="one" onClose={close}>
+      <Child />
+    </SectionBoundary>,
+  );
+  expect(screen.queryByRole("button", { name: "다른 섹션으로" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+  expect(close).toHaveBeenCalledOnce();
 });

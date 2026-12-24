@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import type { InvalidRule, PrivacyRules, RuleField, RuleProblem } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button } from "../../ui";
+import { useKept } from "../../workbench/kept";
 
 const FIELDS: { key: RuleField; label: string }[] = [
   { key: "excludedProcesses", label: "제외할 앱 이름" },
@@ -21,25 +22,22 @@ export function RulesEditor() {
   const { state } = useRpcSession();
   const query = useRpcQuery("activity.rules", {});
   const save = useRpcMutation("activity.set_rules");
-  const [rules, setRules] = useState<PrivacyRules>();
-  const [idle, setIdle] = useState("5");
+  // Made by the first edit; until then what was read is shown.
+  const [draft, setDraft] = useKept<{ rules: PrivacyRules; idle: string } | undefined>("rules.draft", undefined);
   const [validation, setValidation] = useState<string>();
-  const dirty = useRef(false);
-  useEffect(() => {
-    if (query.data && !dirty.current) {
-      setRules(query.data.rules);
-      setIdle(String(query.data.idleThresholdMs / 60000));
-    }
-  }, [query.data]);
+  const read = query.data && { rules: query.data.rules, idle: String(query.data.idleThresholdMs / 60000) };
+  const shown = draft ?? read;
+  const rules = shown?.rules;
+  const idle = shown?.idle ?? "";
   const edit = (next: PrivacyRules) => {
-    dirty.current = true;
-    setRules(next);
+    setDraft({ rules: next, idle });
     save.reset();
   };
   const detail = save.error?.detail as { problems?: InvalidRule[] } | undefined;
   const problems =
     save.error?.code === "activity.invalid_rules" && Array.isArray(detail?.problems) ? detail.problems : [];
-  const submit = () => {
+  // After the await, not a callback of `mutate`: that one is not called once the tab is hidden.
+  const submit = async () => {
     if (!rules) return;
     const minutes = Number(idle);
     if (!Number.isFinite(minutes) || minutes < 1 || minutes > 1440) {
@@ -47,15 +45,14 @@ export function RulesEditor() {
       return;
     }
     setValidation(undefined);
-    save.mutate(
-      { rules, idleThresholdMs: Math.round(minutes * 60000) },
-      {
-        onSuccess: () => {
-          dirty.current = false;
-          void query.refetch();
-        },
-      },
-    );
+    const sent = draft;
+    try {
+      await save.mutateAsync({ rules, idleThresholdMs: Math.round(minutes * 60000) });
+    } catch {
+      return;
+    }
+    // Read first, so that the old rules do not show in between.
+    if (!(await query.refetch()).isError) setDraft((now) => (now === sent ? undefined : now));
   };
   const error = save.error ?? query.error;
   // The rules shown are not the user's, so a save would overwrite what the file holds.
@@ -136,12 +133,11 @@ export function RulesEditor() {
               value={idle}
               disabled={save.isPending}
               onChange={(event) => {
-                dirty.current = true;
-                setIdle(event.target.value);
+                if (rules) setDraft({ rules, idle: event.target.value });
               }}
             />
           </label>
-          <Button disabled={save.isPending || state !== "ready" || unreadable} onClick={submit}>
+          <Button disabled={save.isPending || state !== "ready" || unreadable} onClick={() => void submit()}>
             {save.isPending ? "저장 중…" : "개인정보 규칙 저장"}
           </Button>
           {save.isSuccess && <p role="status">개인정보 규칙을 저장했습니다.</p>}

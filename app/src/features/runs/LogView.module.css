@@ -5,6 +5,7 @@
   height: 100%;
   min-width: 0;
   gap: var(--space-2);
+  container-type: inline-size;
 }
 .toolbar,
 .sources,
@@ -48,6 +49,18 @@
   color: var(--fg-muted);
   width: 25ch;
   flex-shrink: 0;
+}
+.gap {
+  color: var(--fg-muted);
+  user-select: none;
+}
+@container (max-width: 559px) {
+  .date {
+    display: none;
+  }
+  .time {
+    width: 8ch;
+  }
 }
 .stream {
   color: var(--fg-muted);

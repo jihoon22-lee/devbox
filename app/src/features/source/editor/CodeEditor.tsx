@@ -1,24 +1,30 @@
 import { EditorView } from "@codemirror/view";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocKey } from "../../../rpc/gen/rpc";
+import { useKept } from "../../../workbench/kept";
+import { usePane } from "../../../workbench/pane";
 import { EditorHost } from "../../documents/EditorHost";
 import { keyId } from "../../documents/offlineJournal";
 import { useDocuments } from "../../documents/store";
+import { useOpenDocument } from "../../documents/useOpenDocument";
 import { CompareView } from "../../notes/CompareView";
 import { OpenError, ReadOnlyBar, SaveError } from "../../notes/ReadOnlyBar";
 import { RecoveryView } from "../../notes/RecoveryView";
 import { SaveStatus } from "../../notes/SaveStatus";
 import { sendToTransforms } from "../../tools/transforms/handoff";
 import { Preview } from "../Preview";
+import { recordPosition, savedPosition } from "../positions";
 import { canPreview } from "../previewHelpers";
 import s from "../source.module.css";
-import { consumedLocation, editorPosition, recordPosition } from "../store";
+import { consumedLocation } from "../store";
 import { codeExtensions } from "./extensions";
 import { LspStatus } from "./LspStatus";
 import { detectIndent, detectLanguage } from "./languages";
 import { type CodeLocation, offsetAt } from "./location";
 import { useEditorLsp } from "./lsp";
 import { caretOffset } from "./position";
+
+const CODE = { kind: "code" } as const;
 
 function scrollPosition(view: EditorView) {
   return { top: Math.max(0, view.scrollDOM.scrollTop), left: Math.max(0, view.scrollDOM.scrollLeft) };
@@ -33,7 +39,7 @@ export function CodeEditor({
   location?: CodeLocation & { request?: number };
   restored?: boolean;
 }) {
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useKept("preview", false);
   const viewRef = useRef<EditorView | null>(null);
   const [hasSelection, setHasSelection] = useState(false);
   const id = keyId(docKey);
@@ -55,9 +61,12 @@ export function CodeEditor({
     [key],
   );
   const doc = useDocuments((state) => Object.values(state.docs).find((item) => keyId(item.key) === id));
+  useOpenDocument(key, CODE);
+  const { focusRequest, holdsFocus } = usePane();
+  const [view, setView] = useState<EditorView | null>(null);
   useEffect(() => {
-    if (!useDocuments.getState().windowClosing) useDocuments.getState().open(key, { kind: "code" });
-  }, [key]);
+    if (view && focusRequest !== undefined && holdsFocus()) view.focus();
+  }, [view, focusRequest, holdsFocus]);
   // Restoring a tab must not spawn a language server without user interaction.
   const [engaged, setEngaged] = useState(false);
   const lsp = useEditorLsp(key, !restored || engaged);
@@ -72,20 +81,22 @@ export function CodeEditor({
   const onView = useCallback(
     (view: EditorView | null) => {
       viewRef.current = view;
+      setView(view);
       setHasSelection(view?.state.selection.ranges.some((range) => !range.empty) ?? false);
       if (!view || !instance) return;
       const first =
         displayed.current?.view !== view || displayed.current?.id !== id || displayed.current?.instance !== instance;
       displayed.current = { view, id, instance };
-      const saved = first ? editorPosition(key, instance) : undefined;
+      const saved = first ? savedPosition(key, instance) : undefined;
       if (!location) {
-        if (!saved) return;
-        if (saved.initial && saved.value) {
+        // Without a saved value what the editor kept of itself stays.
+        if (!saved?.value) return;
+        if (saved.initial) {
           const anchor = caretOffset(view.state, saved.value.head);
           view.dispatch({ selection: { anchor } });
         }
-        view.scrollDOM.scrollTop = saved.value?.top ?? 0;
-        view.scrollDOM.scrollLeft = saved.value?.left ?? 0;
+        view.scrollDOM.scrollTop = saved.value.top;
+        view.scrollDOM.scrollLeft = saved.value.left;
         recordPosition(key, { head: view.state.selection.main.head });
         return;
       }
@@ -94,12 +105,13 @@ export function CodeEditor({
       lastLocation.current = request;
       const anchor = caretOffset(view.state, offsetAt(view.state, location));
       view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "center" }) });
-      view.focus();
+      // The answer may come after the user went to another pane.
+      if (holdsFocus()) view.focus();
       // A link already in view never emits a scroll event to replace the old offsets.
       recordPosition(key, { head: view.state.selection.main.head, ...scrollPosition(view) });
       if (location.request !== undefined) consumedLocation(id, location.request);
     },
-    [id, instance, key, location],
+    [id, instance, key, location, holdsFocus],
   );
   return (
     <article className={s.editor} aria-label={`파일 ${key.path}`}>

@@ -4,11 +4,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import type { StreamHandlers } from "../../../rpc/client-streams";
 import type { Methods } from "../../../rpc/gen/rpc";
+import { watchInput } from "../../../workbench/input";
+import { activePane, targetsIn } from "../../../workbench/layout";
+import { openTarget } from "../../../workbench/open";
+import { resetWorkbench, useWorkbench } from "../../../workbench/store";
 import { EditorHost } from "../../documents/EditorHost";
 import { memoryJournal } from "../../documents/offlineJournal";
 import { useDocuments } from "../../documents/store";
 import { FakeDocumentsDaemon } from "../../documents/test-daemon";
-import { projectTabs, useSource } from "../store";
 import { useEditorLsp } from "./lsp";
 import { capturedContext } from "./lspProof.fixture";
 import { connectLsp, type EditorLspSession } from "./lspSession";
@@ -26,7 +29,9 @@ beforeAll(() =>
     getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
   }),
 );
+const opened = () => useWorkbench.getState().layout.tabs.flatMap((tab) => targetsIn(tab.root));
 afterEach(() => {
+  resetWorkbench();
   cleanup();
   session?.close();
   session = undefined;
@@ -247,9 +252,7 @@ test("F12 opens the returned project file and a late formatting reply cannot edi
     range: { start: { line: 0, character: 6 }, end: { line: 0, character: 12 } },
   });
   fireEvent.keyDown(input, { key: "F12", code: "F12" });
-  await waitFor(() =>
-    expect(projectTabs(useSource.getState(), key.root).tabs.some((t) => t.key.path === "other.ts")).toBe(true),
-  );
+  await waitFor(() => expect(opened()).toContainEqual({ kind: "document", ...target }));
   daemon.deferred.add("textDocument/formatting");
   fireEvent.keyDown(input, { key: "F", keyCode: 70, code: "KeyF", shiftKey: true, altKey: true });
   await waitFor(() => expect(daemon.messages().some((m) => m.method === "textDocument/formatting")).toBe(true));
@@ -260,6 +263,51 @@ test("F12 opens the returned project file and a late formatting reply cannot edi
     result: [{ range: { start: { line: 0, character: 2 }, end: { line: 0, character: 3 } }, newText: "stale" }],
   });
   expect(useDocuments.getState().find(key)?.text.startsWith("😀a")).toBe(true);
+});
+test("an F12 answer that comes after the user went to another pane opens behind it", async () => {
+  const { daemon, input } = await setup();
+  const target = { ...key, path: "other.ts" };
+  daemon.write(target, "const target = 1");
+  daemon.deferred.add("textDocument/definition");
+  openTarget({ kind: "terminal", id: "s" });
+  const unwatch = watchInput(window);
+  const neighbour = document.body.appendChild(document.createElement("div"));
+  neighbour.dataset.paneTarget = "terminal:s2";
+  const shell = neighbour.appendChild(document.createElement("textarea"));
+  try {
+    fireEvent.keyDown(input, { key: "F12", code: "F12" });
+    await waitFor(() => expect(daemon.messages().some((m) => m.method === "textDocument/definition")).toBe(true));
+    act(() => shell.focus());
+    const request = daemon.messages().find((m) => m.method === "textDocument/definition")!;
+    daemon.reply(0, {
+      id: request.id,
+      result: { uri: uris.uri(target), range: { start: { line: 0, character: 6 }, end: { line: 0, character: 12 } } },
+    });
+    await waitFor(() => expect(opened()).toContainEqual({ kind: "document", ...target }));
+    expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "terminal", id: "s" });
+    expect(shell).toHaveFocus();
+  } finally {
+    unwatch();
+    neighbour.remove();
+  }
+});
+test("an F12 answer that comes after the editor left its tab opens nothing", async () => {
+  const { daemon, input } = await setup();
+  const target = { ...key, path: "other.ts" };
+  daemon.write(target, "const target = 1");
+  daemon.deferred.add("textDocument/definition");
+  fireEvent.keyDown(input, { key: "F12", code: "F12" });
+  await waitFor(() => expect(daemon.messages().some((m) => m.method === "textDocument/definition")).toBe(true));
+  const request = daemon.messages().find((m) => m.method === "textDocument/definition")!;
+  // Leaving the tab takes the editor down, which closes its session.
+  act(() => session!.close());
+  await act(async () =>
+    daemon.reply(0, {
+      id: request.id,
+      result: { uri: uris.uri(target), range: { start: { line: 0, character: 6 }, end: { line: 0, character: 12 } } },
+    }),
+  );
+  expect(opened()).toEqual([]);
 });
 test("the actual hook automatically creates a fresh client after stream termination", async () => {
   const daemon = new LspDaemon();

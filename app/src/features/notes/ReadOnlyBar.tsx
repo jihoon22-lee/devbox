@@ -62,7 +62,7 @@ export function ReadOnlyBar({ docKey }: { docKey: DocKey }) {
 }
 
 /** A claim that failed (outside the vault, missing scope, …) leaves the note loading; say why and offer a retry. */
-export function OpenError({ docKey }: { docKey: DocKey }) {
+export function OpenError({ docKey, onClose }: { docKey: DocKey; onClose?: () => void }) {
   const doc = useDocuments((st) => Object.values(st.docs).find((d) => keyId(d.key) === keyId(docKey)));
   if (!doc || doc.state !== "Loading" || !doc.error) return null;
   const message = messageText(doc.error);
@@ -75,9 +75,16 @@ export function OpenError({ docKey }: { docKey: DocKey }) {
     <Banner
       tone="danger"
       actions={
-        <Button size="sm" onClick={retry}>
-          다시 시도
-        </Button>
+        <>
+          <Button size="sm" onClick={retry}>
+            다시 시도
+          </Button>
+          {onClose && (
+            <Button size="sm" variant="ghost" onClick={onClose}>
+              닫기
+            </Button>
+          )}
+        </>
       }
     >
       {message}

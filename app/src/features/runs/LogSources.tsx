@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { ContainerInfo, ContainersResult, LogSource, Run, RunsResult } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { Button } from "../../ui";
+import { useKept } from "../../workbench/kept";
 import s from "./LogView.module.css";
 import { sourceKey } from "./model";
 import { runStateLabel } from "./runPresentation";
@@ -26,13 +27,18 @@ export function LogSources({
   const [kind, setKind] = useState<LogSource["kind"]>("run");
   const [value, setValue] = useState("");
   const [picked, setPicked] = useState<{ id: string; projectId?: string }>();
-  const [labels, setLabels] = useState<Record<string, string>>({});
+  // Kept with the added sources: without them their IDs would show instead of their names.
+  const [labels, setLabels] = useKept<Record<string, string>>("log-source-labels", {});
   const qc = useQueryClient();
   const runKey = ["runtime.runs", { projectId: projectId ?? null, limit: 30 }] as const;
   const containerKey = ["runtime.containers", {}] as const;
   const runs = useRpcQuery(...runKey, { enabled: adding && kind === "run" });
   useTopicInvalidation("runtime.changed", [runKey]);
-  const containers = useRpcQuery(...containerKey, { enabled: adding && kind === "container" });
+  const containers = useRpcQuery(...containerKey, {
+    enabled: adding && kind === "container",
+    // The run list may be another section's: the choice reads on its own.
+    refetchInterval: 5000,
+  });
   const runItems = runs.data?.items ?? [];
   const containerItems = containers.data?.items ?? [];
   const labelFor = (source: LogSource) => {

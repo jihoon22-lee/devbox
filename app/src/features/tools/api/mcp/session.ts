@@ -119,6 +119,7 @@ export interface McpResult {
   label: string;
   json?: string;
   error?: string;
+  cancelled?: boolean;
 }
 export type Pending = { kind: "list"; what: McpList; append?: boolean } | { kind: "call"; label: string };
 export interface McpState {
@@ -181,6 +182,24 @@ const pushResult = (state: McpState, result: McpResult) => ({
   ...state,
   results: [result, ...state.results].slice(0, MAX_RESULTS),
 });
+
+/**
+ * The connection ends because the screen leaves: a waiting call is recorded as cancelled and a login
+ * that cannot be continued is no longer asked for. A failed connection stays as it is.
+ */
+export function leaveMcp(state: McpState): McpState {
+  if (state.status === "failed" || state.status === "closed") return state;
+  const cancelled = Object.entries(state.pending).flatMap(([id, pending]) =>
+    pending.kind === "call" ? [{ id, label: pending.label, cancelled: true }] : [],
+  );
+  return {
+    ...state,
+    status: "closed",
+    authorizeUrl: null,
+    pending: {},
+    results: [...cancelled.reverse(), ...state.results].slice(0, MAX_RESULTS),
+  };
+}
 
 export function applyMcp(state: McpState, event: McpEvent): McpState {
   switch (event.type) {

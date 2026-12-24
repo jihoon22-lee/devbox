@@ -38,12 +38,13 @@ test("project split, cursor and viewport return after reload without starting a 
     id,
   );
   await page.goto(`/source?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
-  await page.getByRole("button", { name: "initial.txt", exact: true }).click();
-  await page.getByRole("button", { name: "탭 고정" }).click();
-  await page.getByRole("button", { name: "workspace.txt", exact: true }).click();
-  await page.getByRole("button", { name: "다른 쪽으로 이동" }).click();
-  const left = page.getByRole("region", { name: "왼쪽 편집기" });
-  const right = page.getByRole("region", { name: "오른쪽 편집기" });
+  // A kept tab: the preview one that a single press on a file opens is not restored after a reload.
+  await page.getByRole("button", { name: "initial.txt", exact: true }).dblclick();
+  const left = page.getByRole("region", { name: "initial.txt · gamma", exact: true });
+  await expect(left.getByRole("textbox", { name: "코드 편집기" })).toBeFocused();
+  await page.getByRole("button", { name: "workspace.txt", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "현재 칸 오른쪽으로" }).click();
+  const right = page.getByRole("region", { name: "workspace.txt · gamma", exact: true });
   const editor = right.getByRole("textbox", { name: "코드 편집기" });
   const scroll = () => right.locator(".cm-scroller").evaluate((el) => el.scrollTop);
   await expect(editor).toContainText("private synthetic row");
@@ -51,17 +52,17 @@ test("project split, cursor and viewport return after reload without starting a 
   await page.keyboard.press("Control+End");
   await expect.poll(scroll).toBeGreaterThan(2000);
   const snapshot = () =>
-    page.evaluate((projectId) => localStorage.getItem("devbox.workspace.v1.files." + projectId), id);
+    page.evaluate((projectId) => localStorage.getItem("devbox.workspace.v1.views." + projectId), id);
   await expect
     .poll(
       async () =>
-        JSON.parse((await snapshot()) ?? "null")?.data.tabs.find((t: { group: number }) => t.group === 1)?.view?.head,
+        JSON.parse((await snapshot()) ?? "null")?.data.files.find((f: { path: string }) => f.path === "workspace.txt")
+          ?.head,
     )
     .toBe(content.length);
   expect(await snapshot()).not.toContain("private synthetic row");
   await page.reload();
-  await expect(left.getByRole("tab", { name: "initial.txt" })).toHaveAttribute("aria-selected", "true");
-  await expect(right.getByRole("tab", { name: "workspace.txt" })).toHaveAttribute("aria-selected", "true");
+  await expect(left.getByRole("textbox", { name: "코드 편집기" })).toBeVisible();
   await expect.poll(scroll).toBeGreaterThan(2000);
   await expect(editor).toContainText("last-row");
   await editor.focus();
@@ -93,6 +94,10 @@ test("code preserves undo, saves, stages one hunk and commits the selected chang
     execFileSync("git", ["-C", folder, ...args], { env: stack.env, encoding: "utf8", timeout: 5000 });
   git("add", "owned-a.ts", "owned-b.ts");
   git("commit", "-qm", "seed source files");
+  await page.addInitScript(
+    (id) => localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id }, version: 0 })),
+    projectId,
+  );
   await page.goto(
     `/source?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom&root=${encodeURIComponent(`project:${projectId}`)}&path=owned-a.ts`,
   );
@@ -154,6 +159,10 @@ test("owned fake LSP diagnostics appear in the editor and Problems without savin
   const projectId = await stack.gammaProjectId();
   const file = join(stack.home, "projects/gamma/lsp-owned.ts");
   writeFileSync(file, "const a = 1;\n");
+  await page.addInitScript(
+    (id) => localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id }, version: 0 })),
+    projectId,
+  );
   await page.goto(
     `/source?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom&root=${encodeURIComponent(`project:${projectId}`)}&path=lsp-owned.ts`,
   );
@@ -198,6 +207,10 @@ test("conflict rejects a stale preview, preserves the draft and commits a freshl
     timeout: 5000,
   });
   expect(merge.status).toBe(1);
+  await page.addInitScript(
+    (id) => localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id }, version: 0 })),
+    projectId,
+  );
   await page.goto(
     `/source?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom&root=${encodeURIComponent(`project:${projectId}`)}&path=initial.txt`,
   );
@@ -234,6 +247,10 @@ test("source creates a local branch and switches back to main", async ({ page, s
       encoding: "utf8",
       timeout: 5000,
     }).trim();
+  await page.addInitScript(
+    (id) => localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id }, version: 0 })),
+    projectId,
+  );
   await page.goto(
     `/source?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom&root=${encodeURIComponent(`project:${projectId}`)}&path=initial.txt`,
   );

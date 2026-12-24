@@ -5,6 +5,7 @@ import { profiles } from "../features/agents/test-fixtures";
 import { ProjectWire, projects } from "../features/projects/test-wire";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
+import { resetWorkbench } from "../workbench/store";
 import { useNativeRuntime } from "./nativeRuntime";
 import { Shell } from "./Shell";
 
@@ -13,6 +14,10 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: mocks.label }) }));
 vi.mock("../features/terminal/TerminalView", () => ({ TerminalView: () => <div /> }));
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
+});
 beforeEach(() => {
   mocks.invoke.mockReset().mockImplementation(async (name) => (name === "activity_drain" ? { events: [] } : undefined));
   mocks.label = "main";

@@ -1,8 +1,11 @@
 import { useEffect, useMemo } from "react";
 import { useCommands } from "../../shell/commands";
 import { useKeymap } from "../../shell/keymap";
+import { openTarget } from "../../workbench/open";
 export const terminalFocused = () => !!document.activeElement?.closest('[data-keyscope="terminal"]');
-export function SearchCommands({ navigate }: { navigate(): void }) {
+/** The pane takes the focus to its search field. */
+export const openSearch = (): boolean => openTarget({ kind: "page", name: "search" });
+export function SearchCommands() {
   const register = useCommands((state) => state.register);
   const bindings = useMemo(
     () => [
@@ -14,15 +17,16 @@ export function SearchCommands({ navigate }: { navigate(): void }) {
         scope: "app" as const,
         label: "통합 검색",
         enabled: () => !terminalFocused(),
-        run: navigate,
+        run: () => void openSearch(),
       },
     ],
-    [navigate],
+    [],
   );
   useKeymap(bindings);
   useEffect(
-    () => register({ id: "search.open", label: "통합 검색", keys: ["Ctrl", "Shift", "F"], run: navigate }),
-    [navigate, register],
+    () =>
+      register({ id: "search.open", label: "통합 검색", keys: ["Ctrl", "Shift", "F"], run: () => void openSearch() }),
+    [register],
   );
   return null;
 }

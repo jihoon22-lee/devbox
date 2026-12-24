@@ -7,24 +7,28 @@ import { useCommands } from "../../shell/commands";
 import { receiveMainNavigation } from "../../shell/openMain";
 import { useStartArea, useStartSource } from "../../shell/startSource";
 import { TooltipProvider, useToasts } from "../../ui";
+import { KINDS } from "../../workbench/kinds";
+import { activePane } from "../../workbench/layout";
+import { openTarget } from "../../workbench/open";
+import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire, projects } from "../projects/test-wire";
-import { useTerminalFocus } from "./focus";
 import { chooseNewTerminalFolder, openNewTerminal, useNewTerminal } from "./newTerminal";
 import { openPopout } from "./popout";
-import { showEverything } from "./scope";
-import { openTab, projectKey, sessionsIn, splitActive, useTerminalLayout } from "./store";
+import { openLaunched } from "./shellPanes";
 import { TerminalCommands } from "./TerminalCommands";
-import { TerminalPage } from "./TerminalPage";
+import { openShell, openShells, ShellScreen, shell } from "./test-shells";
 import type { Session } from "./useSessions";
 
 vi.mock("./popout", () => ({ openPopout: vi.fn(async () => {}) }));
 vi.mock("./TerminalView", () => ({
-  TerminalView: ({ id, autoFocus }: { id: string; autoFocus?: boolean }) => {
+  TerminalView: ({ id, focusRequest, mayFocus }: { id: string; focusRequest?: number; mayFocus?: () => boolean }) => {
     const input = useRef<HTMLTextAreaElement>(null);
+    const may = useRef(mayFocus);
+    may.current = mayFocus;
     useEffect(() => {
-      if (autoFocus) input.current?.focus();
-    }, [autoFocus]);
+      if (focusRequest !== undefined && (may.current?.() ?? true)) input.current?.focus();
+    }, [focusRequest]);
     return <textarea ref={input} aria-label={`view ${id}`} />;
   },
 }));
@@ -40,16 +44,14 @@ const session = (id: string, over: Partial<Session> = {}): Session => ({
   createdMs: 1,
   ...over,
 });
-const navigate = vi.fn();
 // A toast leaves the store after five seconds, so tests that move the clock read this record.
 const said: { title: string; body?: string }[] = [];
 useToasts.subscribe((state, previous) => said.push(...state.items.filter((item) => !previous.items.includes(item))));
 beforeEach(() => {
   useCurrentProject.getState().set(undefined);
-  useTerminalLayout.setState({ byProject: {}, pendingLaunches: {} });
-  useTerminalFocus.setState({ byProject: {}, bells: {} });
+  resetWorkbench();
+  localStorage.clear();
   useToasts.setState({ items: [] });
-  navigate.mockClear();
   said.length = 0;
 });
 afterEach(() => vi.useRealTimers());
@@ -64,9 +66,9 @@ function mount({ page = false, bottom = false } = {}) {
   const view = render(
     <RpcProvider client={wire.client}>
       <TooltipProvider>
-        <TerminalCommands navigate={navigate} />
+        <TerminalCommands />
         {bottom && <BottomArea />}
-        {page && <TerminalPage />}
+        {page && <ShellScreen />}
       </TooltipProvider>
     </RpcProvider>,
   );
@@ -97,20 +99,20 @@ function open(...args: Parameters<typeof openNewTerminal>) {
   });
   return result;
 }
-const layout = (key: string) => useTerminalLayout.getState().byProject[key];
-const shells = (key: string) => layout(key)?.tabs.map((tab) => sessionsIn(tab.root)) ?? [];
+/** The shells of each tab. */
+const shells = openShells;
+const active = () => activePane(useWorkbench.getState().layout);
 const created = (wire: ProjectWire, index = 0) => wire.request("terminal.create", index).params;
 
-test("with no project the shell starts at home and opens a focused tab on the terminal screen", async () => {
+test("with no project the shell starts at home and opens a focused tab", async () => {
   const { wire } = await connected();
   const done = open();
   await sent(wire, "terminal.create");
   expect(created(wire)).toEqual({ projectId: null, cwd: null, title: null, command: null, attachZellij: null });
   await reply(wire, "terminal.create", session("n"));
   await expect(done).resolves.toBe(true);
-  expect(shells("all")).toEqual([["n"]]);
-  expect(useTerminalFocus.getState().byProject.all).toBe("n");
-  expect(navigate).toHaveBeenCalledTimes(1);
+  expect(shells()).toEqual([["n"]]);
+  expect(useWorkbench.getState().focus?.key).toBe("terminal:n");
 });
 
 test("a project scope with no active shell links the project and leaves the folder to the daemon", async () => {
@@ -134,7 +136,7 @@ test("the active shell's folder is asked of the daemon and used as it is", async
 });
 
 test("a split opens where the split pane is even while the bottom terminal has the focus", async () => {
-  useTerminalLayout.getState().update("all", (current) => openTab(current, "s1"));
+  openShell("s1");
   const { wire } = mount({ page: true, bottom: true });
   await listed(wire, [session("s1"), session("under")]);
   await screen.findByRole("textbox", { name: "view s1" });
@@ -147,12 +149,11 @@ test("a split opens where the split pane is even while the bottom terminal has t
   expect(created(wire)).toMatchObject({ cwd: "/split" });
   await reply(wire, "terminal.create", session("s2"));
   await listed(wire, [session("s1"), session("s2"), session("under")], "2", 2);
-  await waitFor(() => expect(shells("all")).toEqual([["s1", "s2"]]));
-  expect(useTerminalFocus.getState().byProject.all).toBe("s2");
-  expect(navigate).not.toHaveBeenCalled();
+  await waitFor(() => expect(shells()).toEqual([["s1", "s2"]]));
+  expect(active()).toEqual(shell("s2"));
 });
 
-test("home is unlinked in a project's scope and its tab stays there after the list is read again", async () => {
+test("home is unlinked in a project's scope and its tab stays after the list is read again", async () => {
   useCurrentProject.getState().set("a");
   const { wire } = mount({ page: true });
   await listed(wire, []);
@@ -163,7 +164,7 @@ test("home is unlinked in a project's scope and its tab stays there after the li
   await reply(wire, "terminal.create", session("h"));
   await listed(wire, [session("h")], "2", 2);
   await waitFor(() => expect(screen.getByRole("textbox", { name: "view h" })).toBeVisible());
-  expect(shells(projectKey("a"))).toEqual([["h"]]);
+  expect(shells()).toEqual([["h"]]);
 });
 
 test("attaching zellij asks for no folder", async () => {
@@ -176,11 +177,11 @@ test("attaching zellij asks for no folder", async () => {
 
 /** A split of s1 with a profile, refused by the folder lookup. */
 async function refusedSplit(code: string, detail: unknown) {
-  useTerminalLayout.getState().update("all", (current) => openTab(current, "s1"));
+  openShell("s1");
   const { wire } = mount({ page: true });
   await listed(wire, [session("s1", { currentPath: "/last/here" })]);
   await screen.findByRole("textbox", { name: "view s1" });
-  void open({ place: "row", beside: "s1", command: "python3", label: "Python" });
+  void open({ place: "right", beside: "terminal:s1", command: "python3", label: "Python" });
   await sent(wire, "terminal.current_directory");
   await refuse(wire, "terminal.current_directory", code, detail);
   const dialog = await screen.findByRole("dialog", { name: "폴더 다시 선택" });
@@ -209,9 +210,9 @@ test("a folder that is gone asks again and then splits the pane it was pressed o
   await pickProjectFolder(wire);
   await listed(wire, [session("s1"), session("s2")], "2", 3);
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  await waitFor(() => expect(shells("all")).toEqual([["s1", "s2"]]));
+  await waitFor(() => expect(shells()).toEqual([["s1", "s2"]]));
   await waitFor(() => expect(screen.getByRole("textbox", { name: "view s2" })).toHaveFocus());
-  expect(useTerminalFocus.getState().byProject.all).toBe("s2");
+  expect(active()).toEqual(shell("s2"));
 });
 
 test("a source shell that ended asks for the folder and opens the request as a tab of its own", async () => {
@@ -220,15 +221,17 @@ test("a source shell that ended asks for the folder and opens the request as a t
   expect(dialog).toHaveTextContent("마지막 경로: /last/here");
   expect(screen.getByRole("textbox", { name: "폴더" })).toHaveValue("/last/here");
   await listed(wire, [session("s1", { alive: false })], "1", 2);
-  await waitFor(() => expect(shells("all")).toEqual([]));
+  await waitFor(() => expect(shells()).toEqual([]));
+  // The body with no tab reads the shells for its first screen.
+  await listed(wire, [session("s1", { alive: false })], "1", 3);
   await pickProjectFolder(wire);
-  await listed(wire, [session("s1", { alive: false }), session("s2")], "2", 3);
-  await waitFor(() => expect(shells("all")).toEqual([["s2"]]));
+  await listed(wire, [session("s1", { alive: false }), session("s2")], "2", 4);
+  await waitFor(() => expect(shells()).toEqual([["s2"]]));
   await waitFor(() => expect(screen.getByRole("textbox", { name: "view s2" })).toHaveFocus());
 });
 
 test("a removed folder that tmux cannot name starts the dialog at the shell's folder and shows no empty path", async () => {
-  useTerminalLayout.getState().update("all", (current) => openTab(current, "s1"));
+  openShell("s1");
   const { wire } = mount({ page: true });
   await listed(wire, [session("s1", { cwd: "/started" })]);
   await screen.findByRole("textbox", { name: "view s1" });
@@ -250,7 +253,7 @@ test("a folder the daemon refuses creates no shell and opens the dialog, which r
   const dialog = await screen.findByRole("dialog", { name: "폴더 다시 선택" });
   expect(dialog).toHaveTextContent("터미널 시작 폴더를 열 수 없습니다.");
   expect(dialog).toHaveTextContent("마지막 경로: /gone");
-  expect(shells("all")).toEqual([]);
+  expect(shells()).toEqual([]);
   await userEvent.click(screen.getByRole("button", { name: "새 터미널 열기" }));
   await sent(wire, "terminal.create", 2);
   await refuse(wire, "terminal.create", "terminal.cwd_invalid", { path: "/gone" });
@@ -278,7 +281,7 @@ test("a home path is sent absolute and a relative path is not sent", async () =>
 });
 
 test("the folder chooser starts at the active shell's current folder", async () => {
-  useTerminalLayout.getState().update("all", (current) => openTab(current, "s1"));
+  openShell("s1");
   const { wire } = mount({ page: true });
   await listed(wire, [session("s1", { currentPath: "/now" })]);
   await screen.findByRole("textbox", { name: "view s1" });
@@ -321,7 +324,7 @@ test.each([undefined, { kind: "terminal" as const, id: "s1" }])(
   },
 );
 
-test("a scope change during creation leaves the shell only in the scope it was pressed in", async () => {
+test("a scope change during creation keeps the project of the press and the focus", async () => {
   useCurrentProject.getState().set("a");
   const { wire } = await connected();
   const done = open({ source: { kind: "terminal", id: "s1" } });
@@ -332,8 +335,34 @@ test("a scope change during creation leaves the shell only in the scope it was p
   expect(created(wire)).toMatchObject({ projectId: "a" });
   await reply(wire, "terminal.create", session("n", { projectId: "a" }));
   await done;
-  expect(shells(projectKey("a"))).toEqual([["n"]]);
-  expect(shells(projectKey("b"))).toEqual([]);
+  expect(shells()).toEqual([["n"]]);
+  expect(useWorkbench.getState().focus?.key).toBe("terminal:n");
+});
+
+test("opening a note while the shell is made puts the new tab behind and leaves the focus", async () => {
+  const { wire } = await connected();
+  const done = open();
+  await sent(wire, "terminal.create");
+  act(() => void openTarget({ kind: "document", root: "vault", path: "a.md" }, { place: "preview", show: "visible" }));
+  const shown = useWorkbench.getState().layout.active;
+  await reply(wire, "terminal.create", session("n"));
+  await done;
+  expect(useWorkbench.getState().layout.tabs).toHaveLength(2);
+  expect(useWorkbench.getState().layout.active).toBe(shown);
+  expect(useWorkbench.getState().focus).toBeUndefined();
+});
+
+test("the pane menu's split opens a shell in the folder of that shell", async () => {
+  openShell("s1");
+  const { wire } = await connected();
+  act(() => KINDS.terminal!.split!({ kind: "terminal", id: "s1" }, "down"));
+  await sent(wire, "terminal.current_directory");
+  expect(wire.request("terminal.current_directory").params).toEqual({ id: "s1" });
+  await reply(wire, "terminal.current_directory", { path: "/here" });
+  await sent(wire, "terminal.create");
+  await reply(wire, "terminal.create", session("s2"));
+  await waitFor(() => expect(shells()).toEqual([["s1", "s2"]]));
+  expect(useWorkbench.getState().layout.tabs[0]!.root).toMatchObject({ dir: "column" });
 });
 
 const advance = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
@@ -367,7 +396,7 @@ test.each([
   await listed(wire, [ended], "2");
   await waitFor(() => expect(said).toHaveLength(1));
   expect(said[0]).toMatchObject({ title: "시작하자마자 끝났습니다", body: name });
-  expect(shells("all")).toEqual([]);
+  expect(shells()).toEqual([]);
 });
 
 test("a shell that ends between the last poll and the deadline is named", async () => {
@@ -375,7 +404,7 @@ test("a shell that ends between the last poll and the deadline is named", async 
   await runToDeadline(wire);
   await reply(wire, "terminal.list", { rev: "2", items: [ended] });
   await waitFor(() => expect(said).toHaveLength(1));
-  expect(shells("all")).toEqual([]);
+  expect(shells()).toEqual([]);
 });
 
 test("a shell that ends after the deadline is not reported as a failed start", async () => {
@@ -388,7 +417,7 @@ test("a shell that ends after the deadline is not reported as a failed start", a
   // The watch is over: nothing reads the list that would now say the shell ended.
   expect(wire.requests("terminal.list")).toHaveLength(reads);
   expect(said).toEqual([]);
-  expect(shells("all")).toEqual([["n"]]);
+  expect(shells()).toEqual([["n"]]);
 });
 
 test("a last read that fails says nothing", async () => {
@@ -397,7 +426,7 @@ test("a last read that fails says nothing", async () => {
   await act(async () => wire.fail("terminal.list"));
   await advance(4000);
   expect(said).toEqual([]);
-  expect(shells("all")).toEqual([["n"]]);
+  expect(shells()).toEqual([["n"]]);
 });
 
 test("a lost connection at the deadline says nothing", async () => {
@@ -408,7 +437,7 @@ test("a lost connection at the deadline says nothing", async () => {
   // The client stayed away: nothing was read after the close.
   expect(wire.requests("terminal.list")).toHaveLength(1);
   expect(said).toEqual([]);
-  expect(shells("all")).toEqual([["n"]]);
+  expect(shells()).toEqual([["n"]]);
 });
 
 test("a shell the user closes within five seconds is not a failed start", async () => {
@@ -431,7 +460,7 @@ test("a shell the user closes within five seconds is not a failed start", async 
   await act(async () => wire.reply("terminal.list", { rev: "3", items: [] }));
   await advance(100);
   expect(said).toEqual([]);
-  expect(shells("all")).toEqual([]);
+  expect(shells()).toEqual([]);
 });
 
 test("Ctrl+Shift+T and the palette open terminals from any screen", async () => {
@@ -454,43 +483,35 @@ test("Ctrl+Shift+T and the palette open terminals from any screen", async () => 
   expect(created(wire, 1)).toMatchObject({ projectId: null, cwd: null });
 });
 
-test("a popout takes the focused shell of the current scope's layout", async () => {
-  useCurrentProject.getState().set("a");
-  useTerminalLayout.getState().update("all", (current) => openTab(current, "other"));
-  useTerminalLayout
-    .getState()
-    .update(projectKey("a"), (current) => splitActive(openTab(current, "s1"), "s1", "s2", "row"));
-  useTerminalFocus.getState().focus(projectKey("a"), "s2");
+test("a popout takes the shell of the active pane, and says so when that pane has none", async () => {
+  openShell("s1");
+  openShell("s2", "right", "s1");
   await connected();
-  act(() =>
-    useCommands
-      .getState()
-      .list()
-      .find((command) => command.id === "term.popout")!
-      .run(),
-  );
+  const popout = () =>
+    act(() =>
+      useCommands
+        .getState()
+        .list()
+        .find((command) => command.id === "term.popout")!
+        .run(),
+    );
+  popout();
   expect(openPopout).toHaveBeenCalledWith("terminal", "s2");
+  act(() => void openTarget({ kind: "run", id: "r" }));
+  popout();
+  expect(said.map((item) => item.title)).toEqual(["먼저 터미널을 여세요"]);
+  expect(openPopout).toHaveBeenCalledTimes(1);
 });
 
-test("a complete list prunes every saved layout, so leaving a project carries no ended shell along", async () => {
-  useCurrentProject.getState().set(undefined);
-  useTerminalLayout.getState().update("all", (current) => splitActive(openTab(current, "s1"), "s1", "s9", "row"));
-  useTerminalLayout
-    .getState()
-    .update(projectKey("a"), (current) => splitActive(openTab(current, "s1"), "s1", "ended", "row"));
-  useTerminalLayout.getState().update(projectKey("b"), (current) => openTab(current, "ended2"));
-  useTerminalLayout.getState().openLaunched(projectKey("c"), ["launched"], "5");
+test("a complete list removes the panes of ended shells from every tab, but not of launched ones", async () => {
+  openShell("s1");
+  openShell("ended", "right", "s1");
+  openShell("ended2");
+  openShell("s9");
+  act(() => openLaunched(["launched"], "5", "behind"));
   const { wire } = mount({ page: true });
   await listed(wire, [session("s1", { projectId: "a" }), session("s9")], "2");
-  await waitFor(() => expect(shells(projectKey("b"))).toEqual([]));
-  expect(shells(projectKey("a"))).toEqual([["s1"]]);
-  expect(shells(projectKey("c"))).toEqual([["launched"]]);
-  act(() => useCurrentProject.getState().set("a"));
-  act(() => showEverything());
-  expect(shells("all")).toEqual([["s1", "s9"]]);
-  act(() => useCurrentProject.getState().set("b"));
-  act(() => showEverything());
-  expect(shells("all")).toEqual([["s1", "s9"]]);
+  await waitFor(() => expect(shells()).toEqual([["s1"], ["s9"], ["launched"]]));
 });
 
 test("a popout's request opens in the main window, in that shell's folder", async () => {

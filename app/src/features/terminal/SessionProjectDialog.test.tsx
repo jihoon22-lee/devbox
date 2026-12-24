@@ -29,8 +29,6 @@ function Harness() {
       failed={sessions.isError}
       scope={{ kind: "all" }}
       onRetry={vi.fn()}
-      onOpen={vi.fn()}
-      onEnded={vi.fn()}
     />
   );
 }
@@ -203,8 +201,6 @@ test("the dialog stays when its shell leaves the list", async () => {
           failed={false}
           scope={{ kind: "project", id: "a" }}
           onRetry={vi.fn()}
-          onOpen={vi.fn()}
-          onEnded={vi.fn()}
         />
       </RpcProvider>
     </TooltipProvider>

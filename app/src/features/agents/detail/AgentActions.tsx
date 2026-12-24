@@ -5,6 +5,7 @@ import { messageFor } from "../../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Banner, Button, ConfirmDialog, Dialog, Menu, Tooltip } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
 import { useRegisterFolder } from "../../folders/useRegisterFolder";
 import { useProjectTrust } from "../../projects/useProjectTrust";
 import { MergePanel } from "../../source/merge/MergePanel";
@@ -25,6 +26,7 @@ export function AgentActions({
   sessionAlive,
   sessionKnown = true,
   onInstruct,
+  onResumePress,
   onResume,
   onShowTerminal,
   onTest,
@@ -33,6 +35,8 @@ export function AgentActions({
   sessionAlive: boolean;
   sessionKnown?: boolean;
   onInstruct?: () => void;
+  /** At the press of a button that starts the tool again; `onResume` runs after its answer. */
+  onResumePress?: () => void;
   onResume?: () => void;
   onShowTerminal?: () => void;
   onTest?: (id: string) => void;
@@ -67,14 +71,15 @@ export function AgentActions({
   const apply = useAgentResult(),
     refresh = useAgentRefresh();
   const { state } = useRpcSession();
-  const [preflightConflict, setConflict] = useState<string[]>();
+  // Kept by the pane: a failure shows also when its answer came while another tab was in front.
+  const [preflightConflict, setConflict] = useKept<string[] | undefined>("actions.conflict", undefined);
   const rebaseConflict =
     rebaseStatus.isFetchedAfterMount && !rebaseStatus.isFetching && !rebaseStatus.error && rebaseStatus.data?.owned;
   const conflict = rebaseConflict ? rebaseStatus.data?.files : preflightConflict;
   const [mergeOpen, setMergeOpen] = useState(false);
   const [rebaseAsked, setRebaseAsked] = useState(false);
   const [preparing, setPreparing] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useKept("actions.error", "");
   const [edit, setEdit] = useState<EditIntent>();
   const guard = useRef(false);
   const workspace = useWorkspaceItems(task);
@@ -150,7 +155,7 @@ export function AgentActions({
       {respond && <Banner tone="warn">터미널에서 선택하거나 응답해 주세요.</Banner>}
       <div className={s.actions}>
         {task.reason === "claude_conversation_missing" ? (
-          <ConversationRecovery task={task} disabled={blocked} onStart={onResume} />
+          <ConversationRecovery task={task} disabled={blocked} onPress={onResumePress} onStart={onResume} />
         ) : respond ? (
           <Button variant="primary" disabled={blocked} onClick={onShowTerminal}>
             터미널에서 응답
@@ -164,6 +169,7 @@ export function AgentActions({
             disabled={blocked || !sessionKnown || task.state === "preparing"}
             onClick={() =>
               void run(async () => {
+                onResumePress?.();
                 apply(await resume.mutateAsync({ id: task.id }));
                 onResume?.();
               })

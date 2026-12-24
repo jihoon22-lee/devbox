@@ -1,13 +1,12 @@
-import { useNavigate } from "@tanstack/react-router";
 import { useRpcQuery } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
 import { useCurrentProject } from "../projects/store";
+import { openGitTools } from "./gitTools";
 export function GitStatus() {
   const id = useCurrentProject((state) => state.id);
   return id ? <ProjectGitStatus key={id} projectId={id} /> : null;
 }
 function ProjectGitStatus({ projectId }: { projectId: string }) {
-  const navigate = useNavigate();
   const visible = usePageVisible();
   const status = useRpcQuery(
     "git.overview",
@@ -34,8 +33,8 @@ function ProjectGitStatus({ projectId }: { projectId: string }) {
         textOverflow: "ellipsis",
         whiteSpace: "nowrap",
       }}
-      onClick={() => void navigate({ to: "/source" })}
-      aria-label={`Git ${text} · 소스로 이동`}
+      onClick={() => openGitTools(projectId)}
+      aria-label={`Git ${text} · Git 도구 열기`}
     >
       Git {text}
     </button>

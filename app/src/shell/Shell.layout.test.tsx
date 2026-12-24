@@ -1,11 +1,20 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire, projects } from "../features/projects/test-wire";
+import { readWorkspace, writeWorkspace } from "../features/projects/workspace";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
 import { useToasts } from "../ui/Toast";
+import { openPane } from "../workbench/layout";
+import { rowOpener } from "../workbench/menus";
+import { openTarget } from "../workbench/open";
+import { changeLayout, resetWorkbench, useWorkbench } from "../workbench/store";
+import { mounts } from "../workbench/test-kinds";
+import { moveSections } from "../workbench/test-moved";
 import { useCommands } from "./commands";
 import { useLayout } from "./layout";
+import { PAGES } from "./pages";
 import { Shell } from "./Shell";
 
 beforeEach(() => {
@@ -23,10 +32,10 @@ function resize(width: number) {
     window.dispatchEvent(new Event("resize"));
   });
 }
-async function agents(width: number) {
+async function agents(width: number, address = "/agents") {
   viewport(width);
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
-  window.history.replaceState({}, "", "/agents");
+  window.history.replaceState({}, "", address);
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
@@ -179,4 +188,122 @@ test("'목록 펼치기'에서 Ctrl+Shift+B로 목록을 열면 포커스가 목
   expect(expand()).toHaveFocus();
   toggleKey();
   expect(list()).toHaveFocus();
+});
+
+// What the sections that have moved to the one body do. None has yet, so the test moves two.
+describe("with the runs and agents sections moved", () => {
+  let restore: () => void;
+  beforeEach(() => {
+    resetWorkbench();
+    mounts.clear();
+    restore = moveSections("/runs", "/agents");
+  });
+  afterEach(() => {
+    cleanup();
+    restore();
+    resetWorkbench();
+    useCurrentProject.setState({ id: undefined, unlinked: false });
+  });
+  const press = async (name: "실행" | "에이전트") => {
+    await userEvent.click(screen.getByRole("button", { name }));
+    await screen.findByText(name === "실행" ? "/runs 목록" : "/agents 목록");
+  };
+  const open = (id: string) => act(() => void openTarget({ kind: "run", id }));
+
+  test("the sections change the list while the pane stays mounted, and so does the scope", async () => {
+    await agents(1280);
+    open("r1");
+    const pane = screen.getByRole("textbox", { name: "r1 입력" });
+    await press("실행");
+    expect(screen.getByRole("button", { name: "실행" })).toHaveAttribute("aria-pressed", "true");
+    await press("에이전트");
+    act(() => useCurrentProject.setState({ id: "p" }));
+    expect(screen.getByRole("textbox", { name: "r1 입력" })).toBe(pane);
+    expect(mounts.get("r1")).toBe(1);
+  });
+
+  test("on a narrow window the list the activity bar unfolded folds again when a target opens", async () => {
+    await agents(1000);
+    expect(list()).toBeNull();
+    await press("실행");
+    expect(list()).toBeInTheDocument();
+    // Picked in the list: the pane takes the focus, not the button that now stands for the list.
+    act(() => screen.getByRole("complementary", { name: "목록" }).focus());
+    open("r1");
+    expect(list()).toBeNull();
+    await waitFor(() => expect(document.querySelector('[data-pane-target="run:r1"]')).toHaveFocus());
+
+    await userEvent.click(expand()!);
+    open("r2");
+    expect(list()).toBeInTheDocument();
+
+    resize(1000);
+    resize(1200);
+    resize(1000);
+    await press("에이전트");
+    resize(1200);
+    open("r3");
+    expect(list()).toBeInTheDocument();
+  });
+
+  test("on a narrow window a double click on a row keeps the tab: the first press does not fold the list", async () => {
+    PAGES["/runs"] = {
+      ...PAGES["/runs"]!,
+      component: () => (
+        <button type="button" {...rowOpener({ kind: "run", id: "r1" })}>
+          행
+        </button>
+      ),
+    };
+    await agents(1000);
+    await userEvent.click(screen.getByRole("button", { name: "실행" }));
+    const row = await screen.findByRole("button", { name: "행" });
+    await userEvent.click(row);
+    expect(list()).toBeInTheDocument();
+    await userEvent.dblClick(row);
+    expect(useWorkbench.getState().layout.tabs).toEqual([expect.not.objectContaining({ preview: true })]);
+    expect(list()).toBeNull();
+  });
+
+  test("the choice saved across restarts is the user's while the activity bar holds the list open", async () => {
+    useLayout.setState({ listCollapsed: true });
+    await agents(1000);
+    await press("실행");
+    expect(list()).toBeInTheDocument();
+    expect(saved()).toMatchObject({ listCollapsed: true });
+  });
+
+  test.each([false, true])(
+    "a project switch keeps the list to be folded again, and the new project's saved fold (%s)",
+    async (folded) => {
+      writeWorkspace("p", "panels", { listCollapsed: folded });
+      await agents(1000);
+      await press("실행");
+      act(() => useCurrentProject.setState({ id: "p" }));
+      expect(list()).toBeInTheDocument();
+      open("r1");
+      expect(list()).toBeNull();
+      expect(readWorkspace("p", "panels")).toMatchObject({ listCollapsed: folded });
+    },
+  );
+
+  // With the route table of the app: `/agents` and `/source` write their search defaults into the address.
+  test.each([
+    ["에이전트", "/agents"],
+    ["에이전트", "/agents?gateway=ws%3A%2F%2Ffixture"],
+    // The address a link was taken out of.
+    ["에이전트", "/agents?id=a1"],
+    ["소스", "/source"],
+    ["소스", "/source?gateway=ws%3A%2F%2Ffixture"],
+  ])("the button of the section the window started on (%s, %s) adds no entry", async (name, address) => {
+    changeLayout((now) => openPane(now, { kind: "run", id: "r1" }, { place: "tab", show: true }) as typeof now);
+    await agents(1000, address);
+    const entry = () => window.history.state.__TSR_key;
+    const before = entry();
+    // Folded, so that the press has the list to bring back.
+    act(() => useLayout.setState({ listCollapsed: true }));
+    await userEvent.click(screen.getByRole("button", { name }));
+    if (name === "에이전트") expect(list()).toBeInTheDocument();
+    expect(entry()).toBe(before);
+  });
 });

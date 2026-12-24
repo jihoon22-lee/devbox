@@ -3,9 +3,10 @@ import { RpcError } from "../../rpc/client";
 import { messageText } from "../../rpc/messages";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button } from "../../ui";
+import { startedHere } from "../../workbench/input";
 
 /** The daemon chooses today's daily path and edits it through the existing lease/rewrite flow. */
-export function InsertSummary({ onOpen }: { onOpen(path: string): void }) {
+export function InsertSummary({ onOpen }: { onOpen(path: string, show?: "behind"): void }) {
   const { client, state } = useRpcSession();
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -15,9 +16,11 @@ export function InsertSummary({ onOpen }: { onOpen(path: string): void }) {
     inFlight.current = true;
     setBusy(true);
     setError(undefined);
+    const stayed = startedHere();
     try {
       const result = await client.call("notes.insert_summary", { date: null });
-      onOpen(result.path);
+      if (stayed()) onOpen(result.path);
+      else onOpen(result.path, "behind");
     } catch (failure) {
       const e = failure instanceof RpcError ? failure : new RpcError("internal");
       setError(messageText(e.code, e.detail, e.diagnosticId));

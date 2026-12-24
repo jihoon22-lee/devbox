@@ -9,6 +9,8 @@ export function VirtualList<T>({
   onAtBottomChange,
   label = "목록",
   rowHeight = 24,
+  startAt,
+  onTopChange,
 }: {
   items: T[];
   renderItem: (item: T, index: number) => ReactNode;
@@ -16,6 +18,10 @@ export function VirtualList<T>({
   onAtBottomChange?: (atBottom: boolean) => void;
   label?: string;
   rowHeight?: number;
+  /** Each new object puts this row at the top. Not used while `follow` is on. */
+  startAt?: { index: number };
+  /** Called when a scroll changes the row at the top. */
+  onTopChange?: (index: number) => void;
 }) {
   const parent = useRef<HTMLDivElement>(null);
   const virtual = useVirtualizer({
@@ -28,6 +34,11 @@ export function VirtualList<T>({
   useLayoutEffect(() => {
     if (follow && items.length) virtual.scrollToIndex(items.length - 1, { align: "end" });
   }, [follow, items, virtual]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new `startAt` moves the list.
+  useLayoutEffect(() => {
+    if (startAt && !follow && items.length) virtual.scrollToIndex(startAt.index, { align: "start" });
+  }, [startAt]);
+  const top = useRef(-1);
   return (
     <div
       ref={parent}
@@ -38,6 +49,9 @@ export function VirtualList<T>({
       className={s.viewport}
       onScroll={(event) => {
         const el = event.currentTarget;
+        // A scaled display leaves the offset a fraction short of the row.
+        const index = Math.floor((el.scrollTop + 1) / rowHeight);
+        if (index !== top.current) onTopChange?.((top.current = index));
         onAtBottomChange?.(el.scrollHeight - el.scrollTop - el.clientHeight <= rowHeight);
       }}
     >

@@ -5,10 +5,11 @@ import { messageText } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { useCommands } from "../../shell/commands";
 import { useToasts } from "../../ui";
+import { startedHere } from "../../workbench/input";
 import { isRegisteredProject, useProjectData } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
 import { useProjectTrust } from "../projects/useProjectTrust";
-import { projectKey, useTerminalLayout } from "../terminal/store";
+import { openLaunched } from "../terminal/shellPanes";
 import { openSettings, type SettingsTab } from "./open";
 
 const SETTINGS_TAB_COMMANDS: readonly { id: SettingsTab; label: string }[] = [
@@ -62,6 +63,7 @@ export function SettingsCommands({
   runRef.current = async (targetId: string) => {
     if (!targetId || launching.current) return;
     launching.current = true;
+    const here = startedHere();
     try {
       const ok = await trust.ensure({
         id: targetId,
@@ -74,7 +76,7 @@ export function SettingsCommands({
         return;
       const result = await launch.mutateAsync({ id: targetId });
       if (!mounted.current) return;
-      useTerminalLayout.getState().openLaunched(projectKey(targetId), result.terminalIds, result.rev);
+      openLaunched(result.terminalIds, result.rev, here() ? "focus" : "behind");
       useToasts.getState().push({
         tone: "ok",
         title: `터미널 ${result.terminals}개 · 에이전트 ${result.agents}개 · 서비스 ${result.services}개를 시작했습니다`,

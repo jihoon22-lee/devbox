@@ -46,6 +46,7 @@ pub async fn popout_create(
                             .inner_size(1000.0, 700.0)
                             .min_inner_size(480.0, 320.0)
                             .visible(false)
+                            .disable_drag_drop_handler()
                             .build()?;
                     if let Err(error) = super::window::reveal_new_popout(&window) {
                         if matches!(window.is_visible(), Ok(false)) {

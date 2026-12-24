@@ -3,9 +3,11 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { LogSource } from "../../rpc/gen/rpc";
 import { useTopicInvalidation } from "../../rpc/query";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { openTarget } from "../../workbench/open";
+import { resetWorkbench } from "../../workbench/store";
+import { renderSection } from "../../workbench/test-area";
 import { ProjectWire } from "../projects/test-wire";
 import { LogSources } from "./LogSources";
-import { ProjectRuns } from "./RunsPage";
 import { RunWire, runFixture } from "./test-wire";
 
 beforeEach(() => vi.useFakeTimers());
@@ -170,15 +172,15 @@ test("changing projects clears a previous choice even when returning to its cach
 
 test("a five-second container poll drops the missing choice before another log stream can open", async () => {
   const wire = new RunWire();
-  render(
-    <RpcProvider client={wire.client}>
-      <ProjectRuns projectId="p" target={{ runId: runFixture.id }} />
-    </RpcProvider>,
-  );
+  resetWorkbench();
+  // The run list is another section's: the choice must read the containers itself.
+  renderSection(<></>, { client: wire.client });
+  act(() => void openTarget({ kind: "run", id: runFixture.id }));
   await advance();
   await advance();
   toggle();
   change("소스 종류", "container");
+  await advance();
   const old = wire.containers[0]!;
   change("컨테이너 선택", old.id);
   const opened = wire.requests("logs.open").length;

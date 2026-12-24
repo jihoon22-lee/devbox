@@ -4,6 +4,7 @@ import { messageFor } from "../../rpc/messages";
 import { useRpcQuery } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button, ConfirmDialog } from "../../ui";
+import { useKept } from "../../workbench/kept";
 import { useSecretMutation } from "./secretMutation";
 
 export function SecretsSettings() {
@@ -15,7 +16,8 @@ function SecretControls() {
   const mutateSecret = useSecretMutation();
   const list = useRpcQuery("secrets.list", {});
   const status = useRpcQuery("secrets.status", {}, { refetchInterval: 5000 });
-  const [name, setName] = useState("");
+  const [name, setName] = useKept("secret.name", "");
+  // Never kept: the value and the recovery text leave with the tab. `data-unkept` says so to `openMain`.
   const [value, setValue] = useState("");
   const [recovery, setRecovery] = useState("");
   const [shownRecovery, setShownRecovery] = useState("");
@@ -137,6 +139,7 @@ function SecretControls() {
               비밀 값{" "}
               <input
                 type="password"
+                data-unkept=""
                 value={value}
                 onChange={(event) => setValue(event.target.value)}
                 disabled={disabled || status.data.locked}
@@ -193,6 +196,7 @@ function SecretControls() {
             복구 문자열{" "}
             <input
               type="password"
+              data-unkept=""
               autoComplete="new-password"
               value={recovery}
               disabled={disabled}

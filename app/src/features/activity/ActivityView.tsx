@@ -4,7 +4,9 @@ import { messageText } from "../../rpc/messages";
 import { useTopicInvalidation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button, Tabs } from "../../ui";
-import { useNoteSelection } from "../notes/selection";
+import { startedHere } from "../../workbench/input";
+import { openTarget } from "../../workbench/open";
+import { noteTarget } from "../notes/notePaths";
 import { ActivityDay } from "./ActivityDay";
 import { ActivityWeek } from "./ActivityWeek";
 import { ActivityControls } from "./Consent";
@@ -36,12 +38,13 @@ export function ActivityView() {
     busyRef.current = true;
     setNoteBusy(true);
     setNoteError(undefined);
+    const stayed = startedHere();
     try {
       const result =
         kind === "daily"
           ? await client.call("notes.daily", { date })
           : await client.call("notes.insert_summary", { date });
-      if (mountedRef.current) useNoteSelection.getState().select(result.path);
+      if (mountedRef.current) openTarget(noteTarget(result.path), stayed() ? {} : { show: "behind" });
     } catch (failure) {
       if (mountedRef.current) {
         const e = failure instanceof RpcError ? failure : new RpcError("internal");

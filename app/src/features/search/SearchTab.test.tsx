@@ -1,10 +1,12 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
 import type { StreamHandlers } from "../../rpc/client-streams";
 import type { SearchChunk } from "../../rpc/gen/rpc";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { PaneContext } from "../../workbench/pane";
 import { NotesWire } from "../notes/test-wire";
 import { useCurrentProject } from "../projects/store";
 import { SearchPage } from "./SearchPage";
@@ -31,7 +33,7 @@ test("keeps_results_and_selection_while_refreshing", async () => {
   });
   render(
     <RpcProvider client={wire.client}>
-      <SearchPage onOpenNote={() => {}} />
+      <SearchPage />
     </RpcProvider>,
   );
   await userEvent.type(screen.getByRole("textbox", { name: "검색어" }), "owned");
@@ -61,7 +63,7 @@ async function searchFailing(code: ConstructorParameters<typeof RpcError>[0]) {
   vi.spyOn(wire.client, "openStream").mockRejectedValue(new RpcError(code));
   render(
     <RpcProvider client={wire.client}>
-      <SearchPage onOpenNote={() => {}} />
+      <SearchPage />
     </RpcProvider>,
   );
   await userEvent.type(screen.getByRole("textbox", { name: "검색어" }), "owned");
@@ -112,7 +114,7 @@ async function scoped(current: string | undefined) {
   });
   render(
     <RpcProvider client={wire.client}>
-      <SearchPage onOpenNote={() => {}} />
+      <SearchPage />
     </RpcProvider>,
   );
   await userEvent.type(screen.getByRole("textbox", { name: "검색어" }), "owned");
@@ -218,4 +220,67 @@ test("renders as a named section landmark without nesting a second main landmark
   await scoped(undefined);
   expect(screen.queryByRole("main")).toBeNull();
   expect(screen.getByRole("region", { name: "통합 검색" }).tagName).toBe("SECTION");
+});
+
+/** The screen in a pane that can leave the body and come back, as a tab that is hidden does. */
+function pane(client: NotesWire["client"], id: number, screen: ReactNode) {
+  const info = { id, key: `page:${id}`, active: true, holdsFocus: () => true };
+  return (shown: boolean) => (
+    <RpcProvider client={client}>
+      {shown && <PaneContext.Provider value={info}>{screen}</PaneContext.Provider>}
+    </RpcProvider>
+  );
+}
+
+test("a search saved while its tab was hidden is listed and its name is emptied", async () => {
+  const wire = new NotesWire();
+  const items: unknown[] = [];
+  wire.handlers["search.saved"] = () => ({ rev: String(items.length + 1), items: [...items] });
+  let answer!: () => void;
+  wire.handlers["search.save"] = ({ name, query }) =>
+    new Promise((resolve) => {
+      answer = () => {
+        items.push({ id: "s1", name, query, createdMs: 1 });
+        resolve({ rev: "2" });
+      };
+    });
+  vi.spyOn(wire.client, "openStream").mockImplementation(async () => ({
+    streamId: 1,
+    result: { streamId: 1 },
+    write() {},
+    end() {},
+  }));
+  const page = pane(wire.client, 9003, <SearchPage />);
+  const view = render(page(true));
+  fireEvent.change(screen.getByRole("textbox", { name: "검색어" }), { target: { value: "owned" } });
+  fireEvent.click(screen.getByRole("button", { name: "검색" }));
+  const name = () => screen.getByRole("textbox", { name: "검색 이름" });
+  fireEvent.change(name(), { target: { value: "mine" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "검색 저장" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "검색 저장" }));
+  await waitFor(() => expect(wire.requests("search.save")).toHaveLength(1));
+  view.rerender(page(false));
+  view.rerender(page(true));
+  // A second press while the answer is held: the daemon would keep the search twice.
+  await waitFor(() => expect(screen.getByRole("button", { name: "검색 저장" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "검색 저장" }));
+  await act(async () => {});
+  expect(wire.requests("search.save")).toHaveLength(1);
+  await act(async () => answer());
+  expect(await screen.findByRole("button", { name: "mine" })).toBeVisible();
+  expect(name()).toHaveValue("");
+});
+
+test("a scope that followed the current project follows it also when it changed while the tab was hidden", async () => {
+  useCurrentProject.setState({ id: "p1" });
+  const wire = new NotesWire();
+  wire.handlers["search.saved"] = () => ({ rev: "1", items: [] });
+  wire.handlers["projects.list"] = () => ({ rev: "1", items: [project("p1", "Alpha"), project("p2", "Beta")] });
+  const page = pane(wire.client, 9004, <SearchPage />);
+  const view = render(page(true));
+  expect(await screen.findByRole("checkbox", { name: "현재 프로젝트만: Alpha" })).toBeChecked();
+  view.rerender(page(false));
+  act(() => useCurrentProject.setState({ id: "p2" }));
+  view.rerender(page(true));
+  expect(await screen.findByRole("checkbox", { name: "현재 프로젝트만: Beta" })).toBeChecked();
 });

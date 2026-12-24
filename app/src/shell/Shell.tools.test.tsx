@@ -4,32 +4,18 @@ import { ProjectWire } from "../features/projects/test-wire";
 import { useTransformHandoff } from "../features/tools/transforms/handoff";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider, useToasts } from "../ui";
+import { openTarget } from "../workbench/open";
+import { resetWorkbench } from "../workbench/store";
 import { useCommands } from "./commands";
 import { useLayout } from "./layout";
 import { Shell } from "./Shell";
 
 vi.mock("../features/terminal/TerminalView", () => ({ TerminalView: () => <div /> }));
-vi.mock("./router", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./router")>();
-  return {
-    ...original,
-    buildRouter: (...args: Parameters<typeof original.buildRouter>) => {
-      const router = original.buildRouter(...args);
-      const navigate = router.navigate;
-      router.navigate = (options) => {
-        if (options.to === "/tools") {
-          const rejected = Promise.reject(new Error("private router diagnostic"));
-          // Keep the RED assertion focused on Shell dropping the promise.
-          void rejected.catch(() => {});
-          return rejected;
-        }
-        return navigate(options);
-      };
-      return router;
-    },
-  };
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
 });
-it("Shell forwards the navigation rejection to handoff cleanup and a fixed toast", async () => {
+it("Shell drops the sent text with a fixed toast when the tools pane cannot open", async () => {
   window.history.replaceState({}, "", "/notes");
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   useLayout.setState({ bottomOpen: false });
@@ -47,12 +33,15 @@ it("Shell forwards the navigation rejection to handoff cleanup and a fixed toast
     </RpcProvider>,
   );
   await waitFor(() => expect(useCommands.getState().items.has("tools.clipboard")).toBe(true));
+  act(() => {
+    for (let index = 0; index < 64; index++) openTarget({ kind: "terminal", id: `full-${index}` });
+  });
   act(() => useCommands.getState().items.get("tools.clipboard")?.run());
   await waitFor(() =>
     expect(useToasts.getState().items.some((item) => item.title === "변환 도구를 열지 못했습니다.")).toBe(true),
   );
   expect(useTransformHandoff.getState().pending).toBeNull();
-  expect(JSON.stringify(useToasts.getState().items)).not.toContain("private router diagnostic");
+  expect(JSON.stringify(useToasts.getState().items)).not.toContain("fixture");
   view.unmount();
   window.history.replaceState({}, "", "/");
 });

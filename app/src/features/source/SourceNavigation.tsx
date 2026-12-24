@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Button } from "../../ui";
 import s from "./source.module.css";
 export type SourceSection = "files" | "changes" | "branches";
 const sections = [
@@ -9,14 +10,21 @@ const sections = [
 export function SourceNavigation({
   section,
   onChange,
+  onOpenTools,
   children,
 }: {
   section: SourceSection;
   onChange: (section: SourceSection) => void;
+  onOpenTools: () => void;
   children: ReactNode;
 }) {
   return (
     <nav className={s.sidebar} aria-label="소스 탐색">
+      <div className={s.toolbar}>
+        <Button size="sm" onClick={onOpenTools}>
+          Git 도구
+        </Button>
+      </div>
       <div role="tablist" aria-label="소스 보기" className={s.toolbar}>
         {sections.map(([key, label], index) => (
           <button

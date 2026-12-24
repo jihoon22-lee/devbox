@@ -1,9 +1,11 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ContainerInfo } from "../../rpc/gen/rpc";
-import { RpcProvider } from "../../rpc/RpcProvider";
+import { resetWorkbench } from "../../workbench/store";
+import { renderSection } from "../../workbench/test-area";
+import { useCurrentProject } from "../projects/store";
 import { ContainerList } from "./ContainerList";
-import { ProjectRuns } from "./RunsPage";
+import { RunsRoute } from "./RunsRoute";
 import { RunWire } from "./test-wire";
 
 const container = (name: string, id: string, projectId?: string): ContainerInfo => ({
@@ -15,15 +17,20 @@ const container = (name: string, id: string, projectId?: string): ContainerInfo 
   ports: "",
   ...(projectId ? { projectId } : {}),
 });
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
+  useCurrentProject.setState({ id: "p", unlinked: false });
+});
+afterEach(() => {
+  resetWorkbench();
+  useCurrentProject.setState({ id: undefined });
+});
 function show(containers: ContainerInfo[], projectsUnavailable = false) {
   const wire = new RunWire();
   wire.containers = containers;
   wire.projectsUnavailable = projectsUnavailable;
-  render(
-    <RpcProvider client={wire.client}>
-      <ProjectRuns projectId="p" />
-    </RpcProvider>,
-  );
+  renderSection(<RunsRoute />, { client: wire.client });
   return wire;
 }
 
@@ -111,7 +118,6 @@ test("an expanded group of other containers stays open across a refreshed listin
       result={{ available: true, items, projectsUnavailable: false }}
       projectId="p"
       busy={false}
-      onSelect={() => {}}
       onAction={() => {}}
     />
   );

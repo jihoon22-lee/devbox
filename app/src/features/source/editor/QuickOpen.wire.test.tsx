@@ -3,6 +3,9 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { StreamHandlers } from "../../../rpc/client-streams";
 import type { DocKey, SearchChunk } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
+import { followDocuments } from "../../../workbench/documents";
+import { targetsIn } from "../../../workbench/layout";
+import { resetWorkbench, useWorkbench } from "../../../workbench/store";
 import { memoryJournal } from "../../documents/offlineJournal";
 import { NotesSession } from "../../notes/session";
 import { NotesWire } from "../../notes/test-wire";
@@ -26,9 +29,13 @@ const { a, b, other } = vi.hoisted(() => {
   return { a, b, other };
 });
 
+const opened = () => useWorkbench.getState().layout.tabs.flatMap((tab) => targetsIn(tab.root));
+let unfollow = () => {};
 afterEach(() => {
+  unfollow();
   cleanup();
   localStorage.clear();
+  resetWorkbench();
 });
 
 async function show(recent: DocKey[] = []) {
@@ -40,11 +47,12 @@ async function show(recent: DocKey[] = []) {
     return { streamId: streams.length, result: { streamId: streams.length }, write() {}, end() {} };
   });
   useCurrentProject.setState({ id: "p" });
-  useSource.setState({ layouts: new Map(), recent, locations: {}, quickOpen: true });
+  useSource.setState({ recent, locations: {}, checks: {}, quickOpen: true });
+  unfollow = followDocuments(wire.client);
   render(
     <RpcProvider client={wire.client}>
       <NotesSession journal={memoryJournal()} />
-      <SourceCommands navigate={() => {}} />
+      <SourceCommands />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.client.state).toBe("ready"));
@@ -62,14 +70,13 @@ async function show(recent: DocKey[] = []) {
     act(() => streams[index]!.onData(new TextEncoder().encode(`${JSON.stringify(chunk)}\n`), () => {}));
   };
   const claimed = async (key: DocKey) => {
-    await waitFor(() => expect(wire.requests("documents.claim")).toHaveLength(1));
-    expect(wire.requests("documents.claim")[0]?.key).toStrictEqual(key);
+    await waitFor(() => expect(opened()).toStrictEqual([{ kind: "document", ...key }]));
     expect(screen.queryByRole("dialog")).toBeNull();
   };
   return { wire, open, streams, change, press, deliver, claimed };
 }
 
-test.each(["Enter", "click"])("%s sends only a DocKey in the first claim and recent storage", async (action) => {
+test.each(["Enter", "click"])("%s opens a pane and a recent record of a DocKey only", async (action) => {
   const { streams, change, press, deliver, claimed } = await show();
   change("ts");
   await waitFor(() => expect(streams).toHaveLength(1));
@@ -196,7 +203,7 @@ test("clearing a scrolled search reveals the first recent file and ignores a lat
 test.each([false, true])(
   "a split response waits to pin its first result unless an arrow chose it (%s)",
   async (arrow) => {
-    const { streams, wire, change, press, deliver, claimed } = await show([b]);
+    const { streams, change, press, deliver, claimed } = await show([b]);
     change("ts");
     await waitFor(() => expect(streams).toHaveLength(1));
     deliver(0, [a], "1", false);
@@ -204,7 +211,7 @@ test.each([false, true])(
     expect(partial).toBeDisabled();
     fireEvent.click(partial);
     press("Enter");
-    expect(wire.requests("documents.claim")).toHaveLength(0);
+    expect(opened()).toEqual([]);
     if (arrow) press("ArrowUp");
     deliver(0, [b]);
     expect(screen.getAllByRole("option").map((item) => item.textContent)).toEqual([b.path, a.path]);
@@ -223,7 +230,7 @@ test("a failed partial result cannot pin the default selection on retry", async 
   act(() => streams[0]!.onEnd());
   expect(screen.getByRole("alert")).toBeVisible();
   press("Enter");
-  expect(wire.requests("documents.claim")).toHaveLength(0);
+  expect(opened()).toEqual([]);
   act(() => wire.emit("search.changed", { rev: "2" }));
   await waitFor(() => expect(streams).toHaveLength(2));
   deliver(1, [b, a], "2");
@@ -242,7 +249,7 @@ test("truncated results with no project hits ask for a narrower search and never
   expect(screen.queryByText("일치하는 파일이 없습니다.")).toBeNull();
   expect(screen.getByText(/검색어를 더 구체적으로 입력하세요/)).toBeVisible();
   press("Enter");
-  expect(wire.requests("documents.claim")).toHaveLength(0);
+  expect(opened()).toEqual([]);
   act(() => wire.emit("search.changed", { rev: "2" }));
   await waitFor(() => expect(streams).toHaveLength(2));
   deliver(1, [], "2");

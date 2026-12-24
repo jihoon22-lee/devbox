@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { ToolOutput, ToolTextArea } from "../frame";
+import { useToolState } from "../frame/toolState";
 import { diff } from "../lib/browser";
 import type { DiffHunk } from "../lib/browserTypes";
 
@@ -13,8 +14,8 @@ export const DiffDraftContext = createContext<{
 /** 라인 단위 diff를 두 컬럼으로 표시하는 도구 */
 export function DiffTool() {
   const shared = useContext(DiffDraftContext);
-  const [localA, setLocalA] = useState("");
-  const [localB, setLocalB] = useState("");
+  const [localA, setLocalA] = useToolState("a", "");
+  const [localB, setLocalB] = useToolState("b", "");
   const a = shared?.a ?? localA,
     b = shared?.b ?? localB;
   const setA = shared?.setA ?? setLocalA,

@@ -1,10 +1,11 @@
 import { type Query, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { RpcError } from "../../rpc/client";
 import type { Methods } from "../../rpc/gen/rpc";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { useKept, useKeptRef } from "../../workbench/kept";
 
-type FolderTarget = Methods["folders.open"]["params"];
+export type FolderTarget = Methods["folders.open"]["params"];
 type View = Methods["folders.open"]["result"];
 
 /** Whether a cached query reads this view. */
@@ -17,6 +18,9 @@ export function readsView(query: Query, view: string) {
  * One opening of a task's or a shell's folder. `folders.open` is deliberately not a query: a
  * reconnect fetches every query again, and the screen would silently show wherever the shell
  * has moved to. `target` is read once; mount again for another one.
+ *
+ * All of it is kept with the pane (`useKept`): a hidden tab shows the same view again without opening
+ * it anew, and an answer that arrives meanwhile is not lost.
  */
 export function useFolderView(target: FolderTarget): {
   view?: View;
@@ -29,15 +33,15 @@ export function useFolderView(target: FolderTarget): {
   const { client, state } = useRpcSession();
   const qc = useQueryClient();
   const [asked] = useState(target);
-  const [request, setRequest] = useState<{ n: number; from?: View }>({ n: 0 });
-  const [view, setView] = useState<View>();
-  const [notice, setNotice] = useState<string>();
-  const [error, setError] = useState<RpcError>();
-  const sent = useRef(-1);
-  const shown = useRef<View>(undefined);
-  const lostView = useRef<string>(undefined);
+  const [request, setRequest] = useKept<{ n: number; from?: View }>("folder.request", { n: 0 });
+  const [view, setView] = useKept<View | undefined>("folder.view", undefined);
+  const [notice, setNotice] = useKept<string | undefined>("folder.notice", undefined);
+  const [error, setError] = useKept<RpcError | undefined>("folder.error", undefined);
+  const sent = useKeptRef("folder.sent", -1);
+  const shown = useKeptRef<View | undefined>("folder.shown", undefined);
+  const lostView = useKeptRef<string | undefined>("folder.lost", undefined);
   /** The view that `lost` opened; until it answers a read, losing it too stops the retries. */
-  const reopened = useRef<string>(undefined);
+  const reopened = useKeptRef<string | undefined>("folder.reopened", undefined);
 
   useEffect(() => {
     if (state !== "ready" || sent.current === request.n) return;
@@ -60,7 +64,7 @@ export function useFolderView(target: FolderTarget): {
         setError(failure);
       },
     );
-  }, [client, state, request, asked]);
+  }, [client, state, request, asked, sent, shown, lostView, reopened, setView, setNotice, setError]);
 
   // Noted as it happens: a restarted daemon empties the cache before the reads fail.
   useEffect(
@@ -69,14 +73,17 @@ export function useFolderView(target: FolderTarget): {
         if (event.type !== "updated" || event.action.type !== "success") return;
         if (reopened.current && readsView(event.query, reopened.current)) reopened.current = undefined;
       }),
-    [qc],
+    [qc, reopened],
   );
 
-  const ask = useCallback((from?: View) => {
-    setError(undefined);
-    setNotice(undefined);
-    setRequest(({ n }) => ({ n: n + 1, from }));
-  }, []);
+  const ask = useCallback(
+    (from?: View) => {
+      setError(undefined);
+      setNotice(undefined);
+      setRequest(({ n }) => ({ n: n + 1, from }));
+    },
+    [setError, setNotice, setRequest],
+  );
   const lost = useCallback(
     (cause?: RpcError) => {
       const dead = shown.current;
@@ -92,7 +99,7 @@ export function useFolderView(target: FolderTarget): {
       }
       ask(dead);
     },
-    [ask],
+    [ask, shown, lostView, reopened, setView, setNotice, setError],
   );
   const reopen = useCallback(() => ask(), [ask]);
   return { view, notice, error, lost, reopen };

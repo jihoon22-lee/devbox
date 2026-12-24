@@ -13,14 +13,15 @@ export interface SessionRowProps {
   draft?: string;
   renaming: boolean;
   closing: boolean;
-  focusedSession?: string;
+  /** The shell of the active pane. */
+  current: boolean;
+  openItems: MenuItem[];
   onOpen: () => void;
   onDraft: (title: string | undefined) => void;
   onSave: () => void;
   onPopout: () => void;
   onChangeProject: () => void;
   onViewFolder: () => void;
-  onMoveToSplit?: (dir: "row" | "column") => void;
   onEnd: () => void;
 }
 
@@ -32,18 +33,17 @@ export function SessionRow({
   draft,
   renaming,
   closing,
-  focusedSession,
+  current,
+  openItems,
   onOpen,
   onDraft,
   onSave,
   onPopout,
   onChangeProject,
   onViewFolder,
-  onMoveToSplit,
   onEnd,
 }: SessionRowProps) {
   const program = [projectName, session.command].filter(Boolean).join(" · ");
-  const cannotMove = !session.alive || !focusedSession || focusedSession === session.id;
   // Agent terminals follow their task, and a start configuration's shells keep its project.
   const linkItems: MenuItem[] =
     session.kind === "agent"
@@ -79,7 +79,13 @@ export function SessionRow({
           </Button>
         </form>
       ) : (
-        <button type="button" className={s.session} disabled={!session.alive} onClick={onOpen}>
+        <button
+          type="button"
+          className={s.session}
+          disabled={!session.alive}
+          aria-current={current ? "true" : undefined}
+          onClick={onOpen}
+        >
           <StatusDot tone={session.alive ? "ok" : "idle"} label={session.alive ? "실행 중" : "종료됨"} />
           {bell && <StatusDot tone="warn" label="터미널 벨" />}
           <span className={s.text}>
@@ -107,23 +113,8 @@ export function SessionRow({
           },
           ...linkItems,
           ...(session.alive ? [{ label: "이 폴더 보기", afterClose: true, onSelect: onViewFolder }] : []),
+          ...openItems.map((item) => ({ ...item, disabled: item.disabled || !session.alive })),
           { label: "새 창으로", disabled: !session.alive, onSelect: onPopout },
-          ...(onMoveToSplit
-            ? [
-                {
-                  label: "현재 칸 오른쪽으로",
-                  afterClose: true,
-                  disabled: cannotMove,
-                  onSelect: () => onMoveToSplit("row"),
-                },
-                {
-                  label: "현재 칸 아래로",
-                  afterClose: true,
-                  disabled: cannotMove,
-                  onSelect: () => onMoveToSplit("column"),
-                },
-              ]
-            : []),
           {
             label: session.kind === "agent" ? "에이전트 화면에서 종료" : "터미널 끝내기",
             afterClose: true,

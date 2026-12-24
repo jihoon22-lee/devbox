@@ -2,6 +2,8 @@
   padding: var(--space-4);
   height: 100%;
   overflow: auto;
+  /* The pane decides how the results and the preview stand, not the window. */
+  container-type: inline-size;
 }
 .options {
   display: flex;
@@ -37,7 +39,7 @@
 .hit small {
   color: var(--fg-muted);
 }
-@media (max-width: 700px) {
+@container (max-width: 640px) {
   .body {
     grid-template-columns: 1fr;
   }

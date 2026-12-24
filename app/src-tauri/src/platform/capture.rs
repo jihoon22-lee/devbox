@@ -29,6 +29,7 @@ fn ensure(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 .decorations(false)
                 .resizable(false)
                 .skip_taskbar(true)
+                .disable_drag_drop_handler()
                 .build()?;
         super::window::disable_browser_accelerators_and_show(&window, false, false)?;
         Ok(window)

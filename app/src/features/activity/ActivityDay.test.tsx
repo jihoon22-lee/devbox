@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
-import { useNoteSelection } from "../notes/selection";
+import { resetWorkbench } from "../../workbench/store";
+import { noteSelection } from "../notes/test-selection";
 import { NotesWire } from "../notes/test-wire";
 import { ActivityView } from "./ActivityView";
 
@@ -118,7 +119,7 @@ test("late_day_response_does_not_override_tracking_status", async () => {
 });
 
 test("activity view opens selected date daily note and inserts selected date summary", async () => {
-  useNoteSelection.setState({ path: undefined });
+  resetWorkbench();
   const wire = new NotesWire();
   wire.handlers["activity.status"] = () => ({ rev: "1", state: "ok", pending: 0, dropped: 0, lastError: null });
   wire.handlers["activity.day"] = () => ({
@@ -149,7 +150,7 @@ test("activity view opens selected date daily note and inserts selected date sum
   fireEvent.change(input, { target: { value: "2026-10-24" } });
   await userEvent.click(screen.getByRole("button", { name: "이 날짜 기록 열기" }));
   expect(wire.requests("notes.daily")).toEqual([{ date: "2026-10-24" }]);
-  expect(useNoteSelection.getState().path).toBe("daily/2026-10-24.md");
+  expect(noteSelection().path).toBe("daily/2026-10-24.md");
   await userEvent.click(screen.getByRole("button", { name: "이 날짜 요약 넣기" }));
   expect(wire.requests("notes.insert_summary")).toEqual([{ date: "2026-10-24" }]);
 });

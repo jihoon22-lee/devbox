@@ -1,5 +1,10 @@
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { RpcProvider, useRpcSession } from "../../rpc/RpcProvider";
+import { TooltipProvider } from "../../ui";
+import { Area } from "../../workbench/Area";
+import { openTarget } from "../../workbench/open";
+import { resetWorkbench } from "../../workbench/store";
+import { fakeKinds } from "../../workbench/test-kinds";
 import { AgentDataProvider } from "../agents/AgentData";
 import { profiles, task } from "../agents/test-fixtures";
 import { ProjectWire, projects } from "../projects/test-wire";
@@ -13,26 +18,31 @@ afterEach(() => {
   useNotifications.getState().clear();
   vi.restoreAllMocks();
 });
-test("attention uses current visible list detail and task counts, and hidden grid IDs never suppress toasts", async () => {
+test("a task in a pane of the active tab is not announced by Windows, a hidden tab's or a hidden window's is", async () => {
   mocks.attention.mockReset();
   mocks.badge.mockReset();
+  resetWorkbench();
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const wire = new ProjectWire();
-  let location = { pathname: "/agents", search: { id: "a", view: "grid" } };
-  render(
+  const tree = (body: boolean) => (
     <RpcProvider client={wire.client}>
       <AgentDataProvider>
-        <AttentionBridge location={() => location} />
+        <TooltipProvider>
+          {/* The body is drawn only for a section that has moved to it. */}
+          {body && <Area kinds={fakeKinds} />}
+          <AttentionBridge />
+        </TooltipProvider>
       </AgentDataProvider>
-    </RpcProvider>,
+    </RpcProvider>
   );
+  const view = render(tree(true));
   await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
   await act(async () => wire.reply("agents.list", { rev: "1", items: [task("a", "waiting"), task("b", "closed")] }));
   await waitFor(() => expect(mocks.badge).toHaveBeenCalledWith(1, 1));
   const sub = wire.sent.find((message) => message.topic === "agents.attention")!;
   let revision = 1;
-  const attention = async (id = "a") =>
-    act(async () =>
+  const visible = async (id = "a") => {
+    await act(async () =>
       wire.deliver({
         type: "event",
         subId: sub.id,
@@ -40,26 +50,34 @@ test("attention uses current visible list detail and task counts, and hidden gri
         payload: { id, state: "waiting", message: "입력 확인" },
       }),
     );
-  await attention();
+    return mocks.attention.mock.lastCall?.[0].visible;
+  };
+  expect(await visible()).toBe(false);
   expect(mocks.attention).toHaveBeenLastCalledWith({
     id: "a",
     title: "작업 a · 입력 대기",
     body: "claude — 입력 확인",
     visible: false,
   });
-  location = { pathname: "/agents", search: { id: "a", view: "list" } };
-  await attention();
-  expect(mocks.attention.mock.lastCall?.[0].visible).toBe(true);
-  await attention("missing");
-  expect(mocks.attention.mock.lastCall?.[0].visible).toBe(false);
-  location = { pathname: "/settings", search: { id: "a", view: "list" } };
-  await attention();
-  expect(mocks.attention.mock.lastCall?.[0].visible).toBe(false);
-  location = { pathname: "/agents", search: { id: "a", view: "list" } };
+  // Beside the pane with the focus.
+  act(() => void openTarget({ kind: "agent", id: "a" }));
+  act(() => void openTarget({ kind: "run", id: "r" }, { place: "right" }));
+  expect(await visible()).toBe(true);
+  expect(await visible("missing")).toBe(false);
+  // Another tab in front, and then only the task's shell.
+  act(() => void openTarget({ kind: "run", id: "other" }));
+  expect(await visible()).toBe(false);
+  act(() => void openTarget({ kind: "terminal", id: "t" }));
+  expect(await visible()).toBe(false);
+  act(() => void openTarget({ kind: "agent", id: "a" }));
+  expect(await visible()).toBe(true);
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-  await attention();
-  expect(mocks.attention.mock.lastCall?.[0].visible).toBe(false);
-  expect(mocks.attention).toHaveBeenCalledTimes(5);
+  expect(await visible()).toBe(false);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  // A section without the body.
+  view.rerender(tree(false));
+  expect(await visible()).toBe(false);
+  expect(mocks.attention).toHaveBeenCalledTimes(8);
   expect(wire.sent.filter((message) => message.topic === "agents.attention")).toHaveLength(1);
 });
 test("startup and unmount badge zeros never become a proven empty task snapshot", async () => {

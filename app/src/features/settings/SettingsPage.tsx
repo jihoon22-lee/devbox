@@ -1,5 +1,3 @@
-import { useSearch } from "@tanstack/react-router";
-import { useEffect } from "react";
 import { Tabs } from "../../ui";
 import { AboutSettings } from "./AboutSettings";
 import { ActivitySettings } from "./ActivitySettings";
@@ -7,7 +5,7 @@ import { AgentsSettings } from "./AgentsSettings";
 import { DiagnosticsSettings } from "./DiagnosticsSettings";
 import { GeneralSettings } from "./GeneralSettings";
 import { NotesSettings } from "./NotesSettings";
-import { SETTINGS_TABS, type SettingsTab, useSettingsUi } from "./open";
+import { type SettingsTab, useSettingsUi } from "./open";
 import { PerformanceSettings } from "./PerformanceSettings";
 import { SecretsSettings } from "./SecretsSettings";
 import { ShortcutsSettings } from "./ShortcutsSettings";
@@ -42,12 +40,4 @@ export function SettingsPage() {
       </div>
     </div>
   );
-}
-
-export function SettingsRoute() {
-  const search = useSearch({ strict: false }) as { tab?: string };
-  useEffect(() => {
-    if (SETTINGS_TABS.includes(search.tab as SettingsTab)) useSettingsUi.getState().setTab(search.tab as SettingsTab);
-  }, [search.tab]);
-  return <SettingsPage />;
 }

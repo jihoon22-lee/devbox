@@ -67,7 +67,11 @@ impl Lab {
     /// Fixture Git: only HOME, PATH and an identity, so planted variables cannot redirect it.
     pub fn run(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
         let mut command = Command::new("git");
+        // A commit would start git's maintenance in the background, which writes into the
+        // repository while a test compares it. Only the fixture's commands get these, as
+        // arguments: the old-Git wrapper of a test drops them from the environment.
         command
+            .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
             .arg("-C")
             .arg(dir)
             .args(args)

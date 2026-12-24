@@ -72,10 +72,12 @@ it("late_grpc_response_shows_its_origin", async () => {
   expect(result).toHaveTextContent("late-a");
   const log = screen.getByRole("list", { name: "호출 기록" });
   expect(within(log).getAllByRole("listitem")[0]).toHaveTextContent("demo.Echo/Alpha");
+  expect(document.querySelector("[data-live]")).not.toBeNull();
   // [취소]는 A 호출 스트림을 닫는다.
   await user.click(screen.getByRole("button", { name: "취소" }));
   expect(a.closed).toBe(true);
   expect(within(log).getAllByRole("listitem")[0]).toHaveTextContent("취소");
+  expect(document.querySelector("[data-live]")).toBeNull();
 });
 
 it("grpc_filter_switch_keeps_the_dirty_draft", async () => {

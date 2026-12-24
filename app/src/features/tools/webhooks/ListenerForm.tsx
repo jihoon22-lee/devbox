@@ -1,8 +1,8 @@
-import { useState } from "react";
 import { Button } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
 export function ListenerForm({ onStart, busy }: { onStart: (port: number, lan: boolean) => void; busy: boolean }) {
-  const [port, setPort] = useState("8081");
-  const [lan, setLan] = useState(false);
+  const [port, setPort] = useKept("hook.port", "8081");
+  const [lan, setLan] = useKept("hook.lan", false);
   return (
     <form
       onSubmit={(e) => {

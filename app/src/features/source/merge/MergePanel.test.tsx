@@ -6,10 +6,15 @@ import type { ConflictPreview } from "../../../rpc/gen/rpc";
 import { MergePanel } from "./MergePanel";
 import { useMergeDrafts } from "./model";
 
-const rpc = vi.hoisted(() => ({ call: vi.fn(), apply: vi.fn(), refetch: vi.fn() }));
+const rpc = vi.hoisted(() => ({
+  call: vi.fn(),
+  apply: vi.fn(),
+  refetch: vi.fn(),
+  files: [{ path: "file", kind: "modifyModify" }],
+}));
 vi.mock("../../../rpc/RpcProvider", () => ({ useRpc: () => rpc, useRpcSession: () => ({ state: "ready" }) }));
 vi.mock("../../../rpc/query", () => ({
-  useRpcQuery: () => ({ data: [{ path: "file", kind: "modifyModify" }], refetch: rpc.refetch, isLoading: false }),
+  useRpcQuery: () => ({ data: rpc.files, refetch: rpc.refetch, isLoading: false }),
   useRpcMutation: () => ({ mutateAsync: rpc.apply, isPending: false }),
 }));
 const target = { projectId: "p" };
@@ -39,6 +44,7 @@ beforeAll(() =>
 );
 beforeEach(() => {
   vi.clearAllMocks();
+  rpc.files = [{ path: "file", kind: "modifyModify" }];
   useMergeDrafts.setState({ entries: {} });
   rpc.call.mockResolvedValue(preview());
   rpc.apply.mockResolvedValue({ rev: "1" });
@@ -124,4 +130,36 @@ test("choosing an absent side submits explicit deletion and preserves it after r
   expect(screen.getByText(/적용하면 이 파일을 삭제/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "해결안 적용" }));
   await waitFor(() => expect(rpc.apply).toHaveBeenCalledWith(expect.objectContaining({ resolution: null })));
+});
+
+test("a kept file that is no conflict any more gives way, and a new choice in the list replaces a kept one", async () => {
+  const files = (...paths: string[]) => paths.map((path) => ({ path, kind: "modifyModify" }));
+  const shown = () => screen.getByRole("heading", { level: 3 }).textContent;
+  rpc.files = files("a", "b", "c");
+  const view = render(<MergePanel target={target} initialPath="a" choice={{}} />);
+  await screen.findByRole("textbox", { name: "해결안" });
+  fireEvent.click(screen.getByRole("button", { name: "b" }));
+  expect(shown()).toBe("b");
+  rpc.files = files("a", "c");
+  view.rerender(<MergePanel target={target} initialPath="a" choice={{}} />);
+  expect(shown()).toBe("a");
+  fireEvent.click(screen.getByRole("button", { name: "c" }));
+  // The same row pressed again.
+  view.rerender(<MergePanel target={target} initialPath="a" choice={{}} />);
+  expect(shown()).toBe("a");
+});
+
+test("the file resolved here stays on screen with its notice", async () => {
+  rpc.files = [
+    { path: "file", kind: "modifyModify" },
+    { path: "next", kind: "modifyModify" },
+  ];
+  rpc.refetch.mockImplementation(() => {
+    rpc.files = [{ path: "next", kind: "modifyModify" }];
+  });
+  render(<MergePanel target={target} />);
+  await screen.findByRole("textbox", { name: "해결안" });
+  fireEvent.click(screen.getByRole("button", { name: "해결안 적용" }));
+  await screen.findByText(/반영했습니다/);
+  expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("file");
 });

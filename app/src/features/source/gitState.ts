@@ -10,7 +10,7 @@ import type {
 } from "../../rpc/gen/rpc";
 import { RPC_ERROR_CODES } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
-import { useCommitDrafts } from "./commitDrafts";
+import { branched, committed, stashed } from "./gitTools";
 export type GitMethod =
   | "git.stage"
   | "git.unstage"
@@ -100,6 +100,10 @@ export async function runGit(client: RpcClient, input: GitAction, requestId: str
       notice: "id" in result && result.state === "running" ? "Git 작업 실행 중…" : "Git 작업을 마쳤습니다.",
       ...("id" in result ? { operation: result, operationDaemonId: attempt.daemonId, lostOperation: undefined } : {}),
     });
+    // Here too, for a request confirmed by sending it again.
+    if (action.method === "git.checkout" && action.params.create) branched(target.projectId, action.params.branch);
+    if (action.method === "git.stash" && action.params.payload.action === "push")
+      stashed(target.projectId, action.params.payload.message);
     return true;
   } catch (error) {
     updateGit(target, {
@@ -171,7 +175,7 @@ export async function commitSource(
     notice: "커밋을 완료했습니다.",
   });
   // Here, so that a commit confirmed by sending it again empties its box too.
-  useCommitDrafts.getState().committed(sourceTargetKey(target), params.message);
+  committed(target.projectId, params.message);
   if (push) await prepareRemote(client, target, "git.push", false);
 }
 

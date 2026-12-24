@@ -3,10 +3,11 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire, projects } from "../features/projects/test-wire";
-import { projectKey, sessionsIn, useTerminalLayout } from "../features/terminal/store";
 import type { Session } from "../features/terminal/useSessions";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
+import { targetsIn } from "../workbench/layout";
+import { resetWorkbench, useWorkbench } from "../workbench/store";
 import { Shell } from "./Shell";
 
 vi.mock("../features/terminal/TerminalView", () => ({
@@ -28,8 +29,11 @@ const terminal = (id: string, title: string): Session => ({
   createdMs: 1,
 });
 
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
+});
 test("launch opens its exact sessions through Shell navigation and fences a stale empty list", async () => {
-  useTerminalLayout.setState({ byProject: {} });
   useCurrentProject.getState().set(undefined);
   window.history.replaceState({}, "", "/agents?gateway=ws%3A%2F%2Ffixture&renderer=dom");
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
@@ -56,23 +60,27 @@ test("launch opens its exact sessions through Shell navigation and fences a stal
       config: { agent: {}, launch: { services: [], terminals: [{ name: "web" }, { name: "logs" }], agents: [] } },
     }),
   );
+  // The body's first screen has read the shells once already.
+  const read = wire.requests("terminal.list").length;
   await userEvent.click(await screen.findByRole("button", { name: "devbox 시작 구성 실행" }));
   await waitFor(() => expect(wire.requests("projects.launch")).toHaveLength(1));
   await act(async () =>
     wire.reply("projects.launch", { terminals: 2, agents: 0, terminalIds: ["web-id", "logs-id"], rev: "10" }),
   );
-  await waitFor(() => expect(window.location.pathname).toBe("/terminal"));
-  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(read + 1));
   await act(async () => wire.reply("terminal.list", { rev: "9", items: [] }));
   await waitFor(() => expect(cache.getQueryState(["terminal.list", { projectId: null }])?.fetchStatus).toBe("idle"));
   const opened = () =>
-    useTerminalLayout.getState().byProject[projectKey("a")]?.tabs.flatMap((tab) => sessionsIn(tab.root));
+    useWorkbench
+      .getState()
+      .layout.tabs.flatMap((tab) => targetsIn(tab.root))
+      .map((target) => target.kind === "terminal" && target.id);
   expect(opened()).toEqual(["web-id", "logs-id"]);
   let refresh!: Promise<void>;
   await act(async () => {
     refresh = cache.invalidateQueries({ queryKey: ["terminal.list"] });
   });
-  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(2));
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(read + 2));
   await act(async () => {
     wire.reply("terminal.list", { rev: "10", items: [terminal("web-id", "web"), terminal("logs-id", "logs")] });
     await refresh;

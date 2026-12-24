@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import type { HistorySummary, RequestOrigin } from "../../../rpc/gen/rpc";
 import { Button } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
 import s from "./Api.module.css";
 import { useApiBackend } from "./backend";
 import { ResponseCompare } from "./ResponseCompare";
@@ -18,8 +19,8 @@ export function HistoryList({
   const backend = useApiBackend();
   const [items, setItems] = useState<HistorySummary[]>([]);
   const [error, setError] = useState(false);
-  const [selected, setSelected] = useState<string>();
   const key = origin ? `${JSON.stringify(origin.root)}:${origin.path}` : "";
+  const [selected, setSelected] = useKept<string | undefined>(`api.compare:${key}`, undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the origin key identifies the origin object; revision reloads after a send.
   useEffect(() => {
     if (!origin) return;

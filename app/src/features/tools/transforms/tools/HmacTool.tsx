@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CopyBtn, ToolOutput, ToolTextArea, ToolTextField } from "../frame";
+import { useToolState } from "../frame/toolState";
 import { hmacGenerate, hmacVerify } from "../lib/browser";
 import {
   HMAC_ERROR,
@@ -34,15 +35,15 @@ const OUTPUT_ENCODINGS: ReadonlyArray<{ value: HmacOutputEncoding; label: string
 
 /** HMAC generation and constant-time verification with an in-memory-only UI. */
 export function HmacTool() {
-  const [mode, setMode] = useState<HmacMode>("generate");
-  const [algorithm, setAlgorithm] = useState<HmacAlgorithm>("sha256");
-  const [key, setKey] = useState("");
-  const [keyEncoding, setKeyEncoding] = useState<HmacInputEncoding>("utf8");
-  const [message, setMessage] = useState("");
-  const [messageEncoding, setMessageEncoding] = useState<HmacInputEncoding>("utf8");
-  const [outputEncoding, setOutputEncoding] = useState<HmacOutputEncoding>("hex");
-  const [expectedTag, setExpectedTag] = useState("");
-  const [output, setOutput] = useState("");
+  const [mode, setMode] = useToolState<HmacMode>("mode", "generate");
+  const [algorithm, setAlgorithm] = useToolState<HmacAlgorithm>("algorithm", "sha256");
+  const [key, setKey] = useToolState("key", "");
+  const [keyEncoding, setKeyEncoding] = useToolState<HmacInputEncoding>("keyEncoding", "utf8");
+  const [message, setMessage] = useToolState("message", "");
+  const [messageEncoding, setMessageEncoding] = useToolState<HmacInputEncoding>("messageEncoding", "utf8");
+  const [outputEncoding, setOutputEncoding] = useToolState<HmacOutputEncoding>("outputEncoding", "hex");
+  const [expectedTag, setExpectedTag] = useToolState("expectedTag", "");
+  const [output, setOutput] = useToolState("output", "");
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const requestId = useRef(0);

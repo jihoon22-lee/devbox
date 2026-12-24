@@ -7,15 +7,19 @@ export const mock = {
   searches: [] as any[],
   webgl: [] as any[],
   callbacks: [] as (() => void)[],
-  client: { call: vi.fn(async () => ({ path: "/daemon/says" })) },
+  client: { call: vi.fn(async () => ({ path: "/daemon/says" })), state: "ready", welcomeCount: 0 },
   create: vi.fn(async () => ({ id: "s2" })),
   openError: false,
   webglError: false,
 };
-vi.mock("../../rpc/RpcProvider", () => ({ useRpc: () => mock.client }));
+vi.mock("../../rpc/RpcProvider", () => ({
+  useRpc: () => mock.client,
+  useRpcSession: () => ({ client: mock.client, state: "ready", generation: 0 }),
+}));
 vi.mock("../../rpc/query", () => ({
   useRpcMutation: () => ({ isPending: false }),
   useRpcQuery: () => ({ data: { items: [] } }),
+  useTopicInvalidation: () => {},
   confirmPolicy: () => "always",
 }));
 vi.mock("./useSessions", async (importOriginal) => {
@@ -31,7 +35,7 @@ vi.mock("./useSessions", async (importOriginal) => {
   }));
   return {
     ...(await importOriginal<typeof import("./useSessions")>()),
-    useSessions: () => ({ data: { rev: "1", items }, items, isError: false, isFetching: false }),
+    useSessions: () => ({ data: { rev: "1", items }, dataUpdatedAt: 1, items, isError: false, isFetching: false }),
     useCreateSession: () => mock.create,
   };
 });
@@ -92,6 +96,7 @@ vi.mock("@xterm/xterm", () => ({
       mock.terms.push(this);
     }
     onData = (cb: Function) => this.listen("data", cb);
+    onKey = (cb: Function) => this.listen("key-data", cb);
     onBinary = (cb: Function) => this.listen("binary", cb);
     onResize = (cb: Function) => this.listen("resize", cb);
     onBell = (cb: Function) => this.listen("bell", cb);

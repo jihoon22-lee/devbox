@@ -1,5 +1,6 @@
 import * as M from "@radix-ui/react-dropdown-menu";
 import { type ReactNode, useRef } from "react";
+import { createPortal } from "react-dom";
 import { Kbd } from "./Kbd";
 import s from "./Menu.module.css";
 
@@ -16,26 +17,52 @@ export function Menu({
   items,
   onCloseFocus,
   onOpenChange,
+  open,
+  at,
 }: {
-  trigger: ReactNode;
+  /** Not used with `at`. */
+  trigger?: ReactNode;
   items: MenuItem[];
   onCloseFocus?: () => void;
   onOpenChange?: (open: boolean) => void;
+  open?: boolean;
+  /** Opens at a pressed point (`clientX`, `clientY`) instead of at a trigger. */
+  at?: { x: number; y: number };
 }) {
   const afterClose = useRef<(() => void) | undefined>(undefined);
+  // An element's place is in CSS pixels, which the UI scale stretches; a pointer's is not.
+  const scale = Number(document.documentElement.style.zoom) || 1;
   return (
-    <M.Root onOpenChange={onOpenChange}>
-      <M.Trigger asChild>{trigger}</M.Trigger>
+    <M.Root open={open} onOpenChange={onOpenChange}>
+      {at ? (
+        createPortal(
+          <M.Trigger asChild>
+            <button
+              type="button"
+              aria-label="메뉴"
+              aria-hidden="true"
+              tabIndex={-1}
+              data-menu-point=""
+              className={s.point}
+              style={{ left: at.x / scale, top: at.y / scale }}
+            />
+          </M.Trigger>,
+          document.body,
+        )
+      ) : (
+        <M.Trigger asChild>{trigger}</M.Trigger>
+      )}
       <M.Portal>
         <M.Content
           className={s.content}
-          sideOffset={4}
-          align="end"
+          sideOffset={at ? 0 : 4}
+          align={at ? "start" : "end"}
+          // The menu key must not bring up the browser's own menu over this one.
+          onContextMenu={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => {
-            if (onCloseFocus) {
-              event.preventDefault();
-              onCloseFocus();
-            }
+            // The point is no place to come back to.
+            if (onCloseFocus || at) event.preventDefault();
+            onCloseFocus?.();
             const action = afterClose.current;
             afterClose.current = undefined;
             if (action) {

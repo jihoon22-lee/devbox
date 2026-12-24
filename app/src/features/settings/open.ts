@@ -22,7 +22,8 @@ export function registerSettingsNavigation(callback: () => void) {
     if (navigate === callback) navigate = undefined;
   };
 }
-export function openSettings(tab: SettingsTab) {
-  useSettingsUi.getState().setTab(tab);
+/** Without a tab the one seen last. */
+export function openSettings(tab?: SettingsTab) {
+  if (tab) useSettingsUi.getState().setTab(tab);
   navigate?.();
 }

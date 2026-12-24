@@ -4,10 +4,11 @@ import { messageFor } from "../../../rpc/messages";
 import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, Kbd, TextArea } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
 import type { AgentTask } from "../model";
 import s from "./Detail.module.css";
 import { useAgentResult } from "./data";
-import { useDrafts } from "./drafts";
+import { composingDrafts, markSending, useDrafts, useSending } from "./drafts";
 
 export { useDrafts } from "./drafts";
 export function Compose({
@@ -26,18 +27,20 @@ export function Compose({
   const text = useDrafts((state) => state.text[agentId] ?? "");
   const send = useRpcMutation("agents.send");
   const result = useAgentResult();
+  const sending = useSending((state) => !!state.keys[agentId]);
+  // Why the last instruction did not go: kept by the pane until the next one is sent.
+  const [failure, setFailure] = useKept<RpcError | undefined>("compose.failure", undefined);
   const { state } = useRpcSession();
   const box = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false),
     queued = useRef(false),
-    pending = useRef(false),
     enterDown = useRef(false);
   const lifetime = useRef(0);
   // Pasted text and Enter could answer the tool's approval prompt. The draft stays editable.
   const waiting = agentState === "waiting";
   // Waiting with a live tool, the action row's [터미널에서 응답] is the one primary action: [보내기] does not look like one.
   const answerInTerminal = waiting && !disabled;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Changing the target cancels its queued composition intent.
+  // Changing the target cancels its queued composition intent.
   useEffect(() => {
     lifetime.current++;
     composing.current = false;
@@ -46,6 +49,7 @@ export function Compose({
     return () => {
       lifetime.current++;
       queued.current = false;
+      composingDrafts.delete(agentId);
     };
   }, [agentId]);
   useEffect(() => {
@@ -56,18 +60,20 @@ export function Compose({
       queued.current = true;
       return;
     }
-    if (disabled || waiting || state !== "ready" || pending.current || !value.trim()) return;
+    if (disabled || waiting || state !== "ready" || useSending.getState().keys[agentId] || !value.trim()) return;
     const capturedId = agentId;
     const drafts = useDrafts.getState();
     if ((drafts.text[agentId] ?? "") !== value) drafts.set(agentId, value);
     const revision = useDrafts.getState().revisions[agentId];
-    pending.current = true;
+    markSending(capturedId, true);
+    setFailure(undefined);
     void (async () => {
       try {
         const task = await send.mutateAsync({ id: capturedId, text: value.trim() });
         result(task);
         if (useDrafts.getState().revisions[capturedId] === revision) useDrafts.getState().set(capturedId, "");
       } catch (error) {
+        setFailure(error instanceof RpcError ? error : new RpcError("internal"));
         if (
           error instanceof RpcError &&
           error.code === "agents.delivery_unknown" &&
@@ -77,19 +83,18 @@ export function Compose({
           // Consume this submission while preserving any later edit revision.
           useDrafts.getState().set(capturedId, "");
         }
-        /* The typed mutation error remains beside the draft. */
       } finally {
-        pending.current = false;
+        markSending(capturedId, false);
       }
     })();
   };
-  const error = send.error && messageFor(send.error.code, send.error.detail);
+  const error = failure && messageFor(failure.code, failure.detail);
   // The daemon can refuse on what the screen shows before the task's state says so; the waiting
   // notice has the button once it does.
   const toTerminal =
     !waiting &&
     onShowTerminal &&
-    (send.error?.code === "agents.awaiting_input" || send.error?.code === "agents.tool_starting");
+    (failure?.code === "agents.awaiting_input" || failure?.code === "agents.tool_starting");
   return (
     <form
       className={s.compose}
@@ -109,9 +114,11 @@ export function Compose({
         onChange={(event) => useDrafts.getState().set(agentId, event.target.value)}
         onCompositionStart={() => {
           composing.current = true;
+          composingDrafts.add(agentId);
         }}
         onCompositionEnd={(event) => {
           composing.current = false;
+          composingDrafts.delete(agentId);
           const value = event.currentTarget.value;
           useDrafts.getState().set(agentId, value);
           if (!queued.current) return;
@@ -138,7 +145,7 @@ export function Compose({
       <Button
         type="submit"
         variant={answerInTerminal ? "secondary" : "primary"}
-        disabled={disabled || waiting || state !== "ready" || !text.trim() || send.isPending}
+        disabled={disabled || waiting || state !== "ready" || !text.trim() || sending}
       >
         보내기 <Kbd keys={["Ctrl", "Enter"]} />
       </Button>
@@ -155,7 +162,7 @@ export function Compose({
       {error && (
         <p role="alert">
           {error.title} {error.action}
-          {send.error?.diagnosticId && ` · 진단 ${send.error.diagnosticId}`}
+          {failure?.diagnosticId && ` · 진단 ${failure.diagnosticId}`}
           {toTerminal && (
             <>
               {" "}

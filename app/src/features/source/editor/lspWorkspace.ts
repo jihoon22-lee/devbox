@@ -1,10 +1,14 @@
 import { ChangeSet, Text } from "@codemirror/state";
 import type { RpcClient } from "../../../rpc/client";
 import type { DocKey } from "../../../rpc/gen/rpc";
+import { mainWindow } from "../../../shell/mainWindow";
+import { findPane, openPane } from "../../../workbench/layout";
+import { useWorkbench } from "../../../workbench/store";
+import { documentTarget, targetKey } from "../../../workbench/target";
 import { type Doc, sameRev } from "../../documents/machine";
 import { keyId } from "../../documents/offlineJournal";
 import { useDocuments } from "../../documents/store";
-import { useSource } from "../store";
+import { openFile } from "../openFile";
 import { validCodeKey } from "./location";
 import {
   proofIdentity,
@@ -153,7 +157,6 @@ async function apply(context: EditContext, value: unknown): Promise<void> {
   const baseline = new Map(proof?.targets.map((target) => [target.uri, target]));
   if (proof && (baseline.size !== targets.length || proof.targets.length !== targets.length)) throw refusal();
   const store = useDocuments.getState();
-  const newlyOpened = targets.filter(({ key }) => !store.find(key)).map(({ key }) => key);
   for (const { key } of targets) store.open(key, { kind: "code" });
   await store.settled();
   const plans = targets.map(({ key, uri, edits, version }) => {
@@ -216,8 +219,22 @@ async function apply(context: EditContext, value: unknown): Promise<void> {
   )
     throw refusal();
   // No awaited work after this point. Store/editor subscribers run synchronously.
+  // Every edited file gets a pane, so there must be room for all of them before any is touched.
+  // A popout draws no layout and opens nothing.
+  const opening: DocKey[] = [];
+  if (mainWindow()) {
+    let layout = useWorkbench.getState().layout;
+    for (const { doc } of plans) {
+      const target = documentTarget(doc.key);
+      if (findPane(layout, targetKey(target))) continue;
+      const next = openPane(layout, target, { place: "tab", show: false });
+      if (typeof next === "string") throw refusal();
+      layout = next;
+      opening.push(doc.key);
+    }
+  }
   for (const { doc, text } of plans) current.replace(doc.key, text);
-  for (const key of newlyOpened) useSource.getState().send({ type: "open", key, pinned: true });
+  for (const key of opening) openFile(key, { show: "behind" });
 }
 
 export type TextEdit = Edit;

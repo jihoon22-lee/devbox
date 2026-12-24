@@ -12,6 +12,8 @@ test("activity aliases survive reload and stay out of the project list", async (
   await page.getByRole("button", { name: "별칭 저장" }).click();
   await expect(page.getByText("별칭을 저장했습니다.")).toBeVisible();
   await page.reload();
+  // The address of settings is cleaned once it was opened, and the chosen tab is not saved.
+  await page.goto(`/settings?tab=activity&gateway=${encodeURIComponent(stack.gatewayUrl)}`);
   await picker.selectOption(projectId);
   await expect(input).toHaveValue("주문 처리\nNorth API");
   expect(JSON.stringify(await stack.rpc("projects.list", {}))).not.toContain("North API");

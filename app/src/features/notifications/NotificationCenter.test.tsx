@@ -3,20 +3,28 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
+import { TooltipProvider } from "../../ui";
+import { Area } from "../../workbench/Area";
+import { activePane, LIMITS } from "../../workbench/layout";
+import { openTarget } from "../../workbench/open";
+import { resetWorkbench, useWorkbench } from "../../workbench/store";
+import { Wired } from "../../workbench/test-kinds";
+import { moveSections } from "../../workbench/test-moved";
 import { AgentDataProvider } from "../agents/AgentData";
 import { task } from "../agents/test-fixtures";
 import { ProjectWire } from "../projects/test-wire";
-import { NotificationCenter, relativeTime } from "./NotificationCenter";
+import { NotificationCenter } from "./NotificationCenter";
 import { useNotifications } from "./store";
 
 afterEach(() => {
   cleanup();
   useNotifications.getState().clear();
   useNotifications.getState().clearIdleSnooze();
+  resetWorkbench();
 });
 function setup() {
   const router = buildRouter(
-    { frame: () => <NotificationCenter />, pages: {}, settings: () => null, popouts: [] },
+    { frame: () => <NotificationCenter />, pages: {}, popouts: [] },
     createMemoryHistory({ initialEntries: ["/notes?gateway=ws%3A%2F%2Ffixture&renderer=dom"] }),
   );
   render(<RouterProvider router={router} />);
@@ -41,12 +49,8 @@ test("bell opens a keyboard popover; target activation reads only its notice, cl
   expect(screen.getAllByText("방금")).toHaveLength(2);
   await userEvent.click(screen.getByRole("button", { name: /작업 A/ }));
   await waitFor(() => expect(router.state.location.pathname).toBe("/agents"));
-  expect(router.state.location.search).toMatchObject({
-    id: "a",
-    view: "list",
-    gateway: "ws://fixture",
-    renderer: "dom",
-  });
+  expect(router.state.location.search).toMatchObject({ gateway: "ws://fixture", renderer: "dom" });
+  expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "a" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(useNotifications.getState().unread).toBe(1);
 });
@@ -64,12 +68,6 @@ test("all read and clear keep the center open; escape closes and returns focus",
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(bell).toHaveFocus();
 });
-test("relative times clamp future timestamps and display minute, hour and day", () => {
-  expect(relativeTime(2, 1)).toBe("방금");
-  expect(relativeTime(0, 120_000)).toBe("2분 전");
-  expect(relativeTime(0, 3600_000)).toBe("1시간 전");
-  expect(relativeTime(0, 86400_000)).toBe("1일 전");
-});
 test("안 읽은 알림에만 '읽지 않음' 표시가 있다", async () => {
   act(() => {
     useNotifications.getState().push({ key: "a", kind: "error", title: "안읽음", body: "" });
@@ -86,7 +84,7 @@ test("안 읽은 알림에만 '읽지 않음' 표시가 있다", async () => {
 test("an existing generic exit notice shows the current diagnosis for the same task", async () => {
   const wire = new ProjectWire();
   const router = buildRouter(
-    { frame: () => <NotificationCenter />, pages: {}, settings: () => null, popouts: [] },
+    { frame: () => <NotificationCenter />, pages: {}, popouts: [] },
     createMemoryHistory({ initialEntries: ["/notes"] }),
   );
   useNotifications
@@ -125,4 +123,78 @@ test("notification center toggles 30-minute idle snooze and markReadIfUnchanged 
   expect(useNotifications.getState().unread).toBe(1);
   act(() => useNotifications.getState().markReadIfUnchanged("agent:x", firstAt));
   expect(useNotifications.getState().unread).toBe(0);
+});
+
+test("a notice of a moved section opens its pane, which keeps the focus after the center closes", async () => {
+  resetWorkbench();
+  const restore = moveSections("/runs");
+  useNotifications.getState().push({
+    key: "run",
+    kind: "run",
+    title: "예약 실행 실패",
+    body: "",
+    target: { to: "/runs", search: { projectId: "p", runId: "r1" } },
+  });
+  const router = buildRouter(
+    {
+      frame: () => (
+        <Wired>
+          <TooltipProvider>
+            <NotificationCenter />
+            <Area />
+          </TooltipProvider>
+        </Wired>
+      ),
+      pages: {},
+      popouts: [],
+    },
+    createMemoryHistory({ initialEntries: ["/runs"] }),
+  );
+  render(<RouterProvider router={router} />);
+  await userEvent.click(await screen.findByRole("button", { name: "알림 1개" }));
+  await userEvent.click(await screen.findByRole("button", { name: /예약 실행 실패/ }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(document.querySelector('[data-pane-target="run:r1"]')).toHaveFocus());
+  await act(() => new Promise((done) => setTimeout(done)));
+  expect(document.querySelector('[data-pane-target="run:r1"]')).toHaveFocus();
+  expect(router.state.location.search).not.toHaveProperty("runId");
+  cleanup();
+  restore();
+  resetWorkbench();
+});
+
+test("a notice a limit refuses hands the focus back to the bell", async () => {
+  resetWorkbench();
+  const restore = moveSections("/runs");
+  for (let index = 0; index < LIMITS.tabs; index += 1) openTarget({ kind: "run", id: `t${index}` });
+  useNotifications.getState().push({
+    key: "run",
+    kind: "run",
+    title: "예약 실행 실패",
+    body: "",
+    target: { to: "/runs", search: { projectId: "p", runId: "r1" } },
+  });
+  const router = buildRouter(
+    {
+      frame: () => (
+        <Wired>
+          <TooltipProvider>
+            <NotificationCenter />
+            <Area />
+          </TooltipProvider>
+        </Wired>
+      ),
+      pages: {},
+      popouts: [],
+    },
+    createMemoryHistory({ initialEntries: ["/runs"] }),
+  );
+  render(<RouterProvider router={router} />);
+  const bell = await screen.findByRole("button", { name: "알림 1개" });
+  await userEvent.click(bell);
+  await userEvent.click(await screen.findByRole("button", { name: /예약 실행 실패/ }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "알림 0개" })).toHaveFocus());
+  cleanup();
+  restore();
+  resetWorkbench();
 });

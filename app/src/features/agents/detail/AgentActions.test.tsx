@@ -485,7 +485,7 @@ async function openMore(item: ReturnType<typeof task>) {
   return wire;
 }
 test("opens_task_worktree_without_switching_global_project", async () => {
-  Object.assign(window, { __TAURI_INTERNALS__: {} });
+  Object.assign(window, { __TAURI_INTERNALS__: { metadata: { currentWindow: { label: "main" } } } });
   useCurrentProject.setState({ id: "other-project" });
   try {
     const item = { ...task("a1", "idle"), projectId: "p-task" };
@@ -538,7 +538,7 @@ test("the VS Code item is only in the Windows app", async () => {
   expect(screen.queryByRole("menuitem", { name: "VS Code로 작업 폴더 열기" })).toBeNull();
 });
 test("a task without a worktree folder has neither folder item", async () => {
-  Object.assign(window, { __TAURI_INTERNALS__: {} });
+  Object.assign(window, { __TAURI_INTERNALS__: { metadata: { currentWindow: { label: "main" } } } });
   try {
     await openMore({ ...task("a1", "idle"), worktreePath: null, branch: null, location: "project" });
     await screen.findByRole("menuitem", { name: "테스트 실행" });

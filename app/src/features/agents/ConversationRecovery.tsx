@@ -8,10 +8,12 @@ import type { AgentTask } from "./model";
 
 export function ConversationRecovery({
   task,
+  onPress,
   onStart,
   disabled,
 }: {
   task: AgentTask;
+  onPress?: () => void;
   onStart?: () => void;
   disabled?: boolean;
 }) {
@@ -23,6 +25,7 @@ export function ConversationRecovery({
   const choose = async (action: "startNew" | "archive") => {
     if (pending.current || blocked) return;
     pending.current = true;
+    if (action === "startNew") onPress?.();
     try {
       apply(await recover.mutateAsync({ id: task.id, updatedMs: task.updatedMs, action }));
       if (action === "startNew") onStart?.();

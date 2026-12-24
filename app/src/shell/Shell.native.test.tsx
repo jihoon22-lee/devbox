@@ -1,13 +1,19 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { profiles, task } from "../features/agents/test-fixtures";
+import { useAgentsUi } from "../features/agents/ui";
+import { useNotifications } from "../features/notifications/store";
 import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire, projects } from "../features/projects/test-wire";
-import { openTab, useTerminalLayout } from "../features/terminal/store";
 import { useApiTabs } from "../features/tools/api/store";
+import { useToolsView } from "../features/tools/toolsView";
 import { useTransformHandoff } from "../features/tools/transforms/handoff";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
+import { activePane } from "../workbench/layout";
+import { closeTargets, openTarget } from "../workbench/open";
+import { resetWorkbench, useWorkbench } from "../workbench/store";
+import { moveSections } from "../workbench/test-moved";
 import { useCommands } from "./commands";
 import { useLayout } from "./layout";
 import { Shell } from "./Shell";
@@ -22,6 +28,10 @@ vi.mock("../features/terminal/TerminalView", () => ({
 const intent = (sequence: number, id: string) => ({ sequence, to: "/agents", search: { id, view: "list" } });
 const nativeReply = async (name: string) => (name === "activity_drain" ? { events: [] } : undefined);
 beforeEach(() => {
+  // A workbench that a test started would otherwise stay for the next one.
+  resetWorkbench();
+  localStorage.clear();
+  useToolsView.setState({ view: {}, path: undefined });
   mocks.invoke.mockReset();
   mocks.listen.mockReset();
   mocks.label = "main";
@@ -89,10 +99,10 @@ test("main Shell consumes cold intent after mounting and second-instance activat
     name === "pending_navigation" ? intent(1, "a1") : nativeReply(name),
   );
   const { wire, view } = await setup();
-  await waitFor(() => expect(window.location.search).toContain("id=a1"));
+  const shown = () => activePane(useWorkbench.getState().layout);
+  await waitFor(() => expect(shown()).toEqual({ kind: "agent", id: "a1" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("acknowledge_navigation", { sequence: 1 }));
   expect(window.location.pathname).toBe("/agents");
-  expect(window.location.search).toContain("view=list");
   expect(window.location.search).toContain("gateway=");
   // The pending native notification queue and direct popout requests have separate listeners.
   await waitFor(() => expect(listeners.count("devbox://update")).toBe(1));
@@ -106,10 +116,9 @@ test("main Shell consumes cold intent after mounting and second-instance activat
   ]);
   const subscriptions = wire.sent.filter((message) => message.topic === "agents.attention");
   fireEvent.click(screen.getByRole("button", { name: "격자" }));
-  await waitFor(() => expect(window.location.search).toContain("view=grid"));
+  expect(shown()).toEqual({ kind: "page", name: "agents-grid" });
   await act(async () => listeners.emit("devbox://navigate", intent(2, "b2")));
-  await waitFor(() => expect(window.location.search).toContain("id=b2"));
-  expect(window.location.search).toContain("view=list");
+  await waitFor(() => expect(shown()).toEqual({ kind: "agent", id: "b2" }));
   expect(wire.sent.filter((message) => message.topic === "agents.attention")).toHaveLength(subscriptions.length);
   view.unmount();
   expect(listeners.names()).toEqual([]);
@@ -135,14 +144,14 @@ test("the main window runs only navigation requests, preserving its own connecti
   await waitFor(() => expect(window.location.pathname).toBe("/notes"));
   expect(window.location.search).toContain("gateway=");
   await receive("agents.nextWaiting");
-  await waitFor(() => expect(window.location.search).toContain("id=a1"));
+  await waitFor(() => expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "a1" }));
   await receive("palette");
   const search = await screen.findByRole("combobox", { name: "명령 검색" });
   await receive("go./tools");
   expect(window.location.pathname).toBe("/agents");
   fireEvent.change(search, { target: { value: "새 API 요청" } });
   fireEvent.keyDown(search, { key: "Enter" });
-  await waitFor(() => expect(window.location.pathname).toBe("/tools"));
+  await screen.findByRole("region", { name: "도구" });
   expect(useApiTabs.getState().tabs).toHaveLength(1);
   expect(window.location.search).toContain("renderer=dom");
   view.unmount();
@@ -183,7 +192,37 @@ test("a popout must not replace the current transform input without consent, inc
   expect(location.href).not.toContain("editor");
 });
 
-test("a popout section shortcut keeps the current WebSocket URL until the main window approves", async () => {
+test("a popout's text asks first also when the typed converter input is in a hidden tab", async () => {
+  await import("../features/tools/transforms/TransformsPage");
+  window.history.replaceState({}, "", "/tools?view=transforms&tool=case");
+  const listeners = trackListeners();
+  await setup();
+  const draft = '{"draft":"hidden"}';
+  fireEvent.change(await screen.findByRole("textbox", { name: "입력" }), { target: { value: draft } });
+  // Away from the tools section and its pane: nothing typed is on the screen now.
+  await act(async () => void openTarget({ kind: "run", id: "away" }));
+  await act(async () => listeners.emit("devbox://open-main", "go./notes"));
+  await waitFor(() => expect(location.pathname).toBe("/notes"));
+  const send = () =>
+    act(async () => listeners.emit("devbox://open-main", { text: '{"from":"editor"}', source: "editor" }));
+  await send();
+  fireEvent.click(await screen.findByRole("button", { name: "취소" }));
+  await act(async () => void openTarget({ kind: "page", name: "tools" }));
+  expect(await screen.findByRole("textbox", { name: "입력" })).toHaveValue(draft);
+  await act(async () => void openTarget({ kind: "run", id: "away" }));
+  await send();
+  fireEvent.click(await screen.findByRole("button", { name: "변환 도구에서 열기" }));
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "입력" })).toHaveValue('{"from":"editor"}'));
+  // Once the pane is closed there is nothing to lose.
+  await act(async () => void (await closeTargets(["page:tools"])));
+  await act(async () => listeners.emit("devbox://open-main", "go./notes"));
+  await waitFor(() => expect(location.pathname).toBe("/notes"));
+  await send();
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "입력" })).toHaveValue('{"from":"editor"}'));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a popout section shortcut opens at once and the typed WebSocket URL stays with its tab", async () => {
   window.history.replaceState({}, "", "/tools?view=api&tool=websocket");
   const listeners = trackListeners();
   const { wire } = await setup();
@@ -191,23 +230,13 @@ test("a popout section shortcut keeps the current WebSocket URL until the main w
   fireEvent.change(input, { target: { value: "wss://example.invalid" } });
   const receive = (value: unknown) => act(async () => listeners.emit("devbox://open-main", value));
   await receive("go./notes");
-  expect(location.pathname).toBe("/tools");
-  expect(await screen.findByRole("dialog", { name: "분리 창에서 요청한 화면을 열까요?" })).toHaveTextContent(
-    "노트 열기",
-  );
-  await receive({ newAgent: { kind: "terminal", id: "t1" } });
-  fireEvent.click(screen.getByRole("button", { name: "취소" }));
-  expect(input).toHaveValue("wss://example.invalid");
-  expect(screen.queryByRole("dialog")).toBeNull();
-  await receive("go./notes");
-  await receive("go./runs");
-  expect(screen.getByRole("dialog")).toHaveTextContent("노트 열기");
-  fireEvent.click(screen.getByRole("button", { name: "화면 열기" }));
   await waitFor(() => expect(location.pathname).toBe("/notes"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(input).toHaveValue("wss://example.invalid");
   expect(wire.requests("agents.start")).toHaveLength(0);
 });
 
-test("a popout task link waits for confirmation without saving the current webhook rule", async () => {
+test("a popout task link opens at once and the typed webhook rule stays with its tab", async () => {
   window.history.replaceState({}, "", "/tools?view=webhooks");
   const listeners = trackListeners();
   const { wire } = await setup();
@@ -218,15 +247,10 @@ test("a popout task link waits for confirmation without saving the current webho
   const input = await screen.findByRole("textbox", { name: "응답 본문" });
   fireEvent.change(input, { target: { value: "fixture-draft" } });
   await act(async () => listeners.emit("devbox://open-main", { agent: "created" }));
-  const dialog = await screen.findByRole("dialog");
-  expect(dialog).toHaveTextContent("에이전트 작업 열기");
-  expect(dialog).not.toHaveTextContent("fixture-draft");
-  fireEvent.keyDown(dialog, { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(input).toHaveValue("fixture-draft");
-  expect(wire.requests("webhooks.rule_upsert")).toHaveLength(0);
-  expect(wire.requests("webhooks.start")).toHaveLength(0);
-  expect(location.pathname).toBe("/tools");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "created" });
+  await act(async () => void openTarget({ kind: "page", name: "tools" }));
+  expect(await screen.findByRole("textbox", { name: "응답 본문" })).toHaveValue("fixture-draft");
 });
 
 test("a persistent gRPC method list permits the popout palette without changing the current view", async () => {
@@ -257,7 +281,7 @@ test("section shortcuts and mouse back work beside the permanent gRPC method lis
   await waitFor(() => expect(location.pathname).toBe("/agents"));
 });
 
-test("a settings draft stays in place on cancelling a popout request and no shortcut is applied", async () => {
+test("a settings draft stays in place when a popout opens another settings tab, and no shortcut is applied", async () => {
   window.history.replaceState({}, "", "/settings?tab=shortcuts");
   const listeners = trackListeners();
   mocks.invoke.mockImplementation(async (name) =>
@@ -269,8 +293,11 @@ test("a settings draft stays in place on cancelling a popout request and no shor
   const input = await screen.findByRole("textbox", { name: "명령 팔레트 전역 단축키" });
   fireEvent.change(input, { target: { value: "Ctrl+Alt+J" } });
   await act(async () => listeners.emit("devbox://open-main", "settings.tab.general"));
-  fireEvent.click(await screen.findByRole("button", { name: "취소" }));
-  expect(input).toHaveValue("Ctrl+Alt+J");
+  // What was typed stays with its tab, so nothing is asked.
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("tab", { name: "일반" })).toHaveAttribute("aria-selected", "true");
+  fireEvent.click(screen.getByRole("tab", { name: "단축키" }));
+  expect(await screen.findByRole("textbox", { name: "명령 팔레트 전역 단축키" })).toHaveValue("Ctrl+Alt+J");
   expect(mocks.invoke.mock.calls.some(([name]) => name === "configure_shortcuts")).toBe(false);
 });
 test("a native popout cannot load a main section, subscribe to navigation or invoke native counts", async () => {
@@ -344,6 +371,8 @@ test.each(["all", "unlinked", "a"])(
     if (scope === "a") useCurrentProject.getState().set("a");
     else if (scope === "unlinked") useCurrentProject.getState().showUnlinked();
     else useCurrentProject.getState().set(undefined);
+    // A screen with no list of shells of its own, so that opening the panel reads them anew.
+    window.history.replaceState({}, "", "/settings");
     try {
       const { wire, view } = await setup();
       const { useNativeRuntime } = await import("./nativeRuntime");
@@ -388,8 +417,7 @@ test("leaving a project for everything with the bottom panel open creates no she
     fireEvent.keyDown(window, { code: "Backquote", ctrlKey: true });
     await answer(() => screen.getByTestId("view-mine"));
     expect(useLayout.getState()).toMatchObject({ bottomOpen: true, restoreBottom: false });
-    const { showEverything } = await import("../features/terminal/scope");
-    await act(async () => showEverything());
+    await act(async () => useCurrentProject.getState().set(undefined));
     await answer(() => screen.getByText("다시 연결할 하단 터미널이 없습니다"));
     expect(useLayout.getState().bottomOpen).toBe(true);
     expect(wire.requests("terminal.create")).toHaveLength(0);
@@ -401,19 +429,105 @@ test("leaving a project for everything with the bottom panel open creates no she
 });
 test("a native popout whose project disappeared leaves the saved layouts alone", async () => {
   mocks.label = "popout-agent-a1";
-  useCurrentProject.getState().set("gone");
-  useTerminalLayout.setState({ byProject: {} });
-  useTerminalLayout.getState().update("project:gone", (layout) => openTab(layout, "s1"));
-  const stored = localStorage.getItem("devbox.terminalLayout");
+  // The main window saved both: a popout shares the storage and must write neither.
+  localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id: "gone" }, version: 0 }));
+  localStorage.setItem("devbox.workbench", "as the main window left it");
+  useCurrentProject.setState({ id: "gone" });
+  const stored = () => [localStorage.getItem("devbox.currentProject"), localStorage.getItem("devbox.workbench")];
+  const before = stored();
   window.history.replaceState({}, "", "/tools");
   try {
     const { view } = await setup();
     await waitFor(() => expect(useCurrentProject.getState().id).toBeUndefined());
-    expect(localStorage.getItem("devbox.terminalLayout")).toBe(stored);
+    expect(stored()).toEqual(before);
     view.unmount();
   } finally {
     useCurrentProject.getState().set(undefined);
-    useTerminalLayout.setState({ byProject: {} });
     localStorage.clear();
   }
+});
+
+test.each(["new task dialog", "Korean composition"])(
+  "a notification that arrives during a %s only adds its tab",
+  async (during) => {
+    resetWorkbench();
+    useNotifications.getState().clear();
+    const restore = moveSections("/agents");
+    window.history.replaceState({}, "", "/agents");
+    const listeners = trackListeners();
+    const { view } = await setup();
+    await waitFor(() => expect(listeners.count("devbox://navigate")).toBe(1));
+    act(() => void openTarget({ kind: "run", id: "seen" }));
+    act(() => {
+      useNotifications.getState().push({ key: "agent:a1", id: "a1", kind: "agent", title: "작업", body: "" });
+    });
+    let field: HTMLTextAreaElement;
+    if (during === "new task dialog") {
+      act(() => useAgentsUi.getState().setCreating(true));
+      field = (await screen.findByRole("textbox", { name: "지시문" })) as HTMLTextAreaElement;
+      act(() => field.focus());
+    } else {
+      field = document.querySelector("main")!.appendChild(document.createElement("textarea"));
+      act(() => field.focus());
+      fireEvent.compositionStart(field);
+    }
+    fireEvent.change(field, { target: { value: "쓰던 글" } });
+
+    await act(async () => listeners.emit("devbox://navigate", intent(1, "a1")));
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("acknowledge_navigation", { sequence: 1 }));
+
+    const { layout } = useWorkbench.getState();
+    expect(layout.tabs).toHaveLength(2);
+    expect(activePane(layout)).toEqual({ kind: "run", id: "seen" });
+    expect(document.activeElement).toBe(field);
+    expect(field).toHaveValue("쓰던 글");
+    expect(useNotifications.getState().unread).toBe(1);
+    expect(mocks.invoke.mock.calls.filter(([name]) => name === "acknowledge_navigation")).toHaveLength(1);
+    act(() => useAgentsUi.getState().setCreating(false));
+    view.unmount();
+    restore();
+    resetWorkbench();
+  },
+);
+
+test("typing Korean in the new-task dialog while a task starts to wait, and a popout's requests, move nothing", async () => {
+  useNotifications.getState().clear();
+  window.history.replaceState({}, "", "/notes");
+  const listeners = trackListeners();
+  const { wire, view } = await setup();
+  await waitFor(() => expect(listeners.count("devbox://open-main")).toBe(1));
+  await waitFor(() => expect(wire.sent.some((message) => message.topic === "agents.attention")).toBe(true));
+  act(() => void openTarget({ kind: "run", id: "seen" }));
+  act(() => useAgentsUi.getState().setCreating(true));
+  const field = (await screen.findByRole("textbox", { name: "지시문" })) as HTMLTextAreaElement;
+  act(() => field.focus());
+  fireEvent.compositionStart(field);
+  fireEvent.input(field, { target: { value: "쓰던 글" } });
+
+  const subscription = wire.sent.filter((message) => message.topic === "agents.attention").at(-1)!;
+  await act(async () =>
+    wire.deliver({
+      type: "event",
+      subId: subscription.id,
+      rev: "2",
+      payload: { id: "a1", state: "waiting", message: "입력 확인" },
+    }),
+  );
+  expect(useNotifications.getState().unread).toBe(1);
+  expect(useWorkbench.getState().layout.tabs).toHaveLength(1);
+  expect(document.activeElement).toBe(field);
+
+  await act(async () => listeners.emit("devbox://open-main", "agents.new"));
+  // Dropped under the dialog: run, it would bring the agents list.
+  await act(async () => listeners.emit("devbox://open-main", { newAgent: null }));
+  await act(async () => listeners.emit("devbox://open-main", { agent: "a1" }));
+  const { layout } = useWorkbench.getState();
+  expect(layout.tabs).toHaveLength(2);
+  expect(activePane(layout)).toEqual({ kind: "run", id: "seen" });
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(window.location.pathname).toBe("/notes");
+  expect(document.activeElement).toBe(field);
+  expect(field).toHaveValue("쓰던 글");
+  act(() => useAgentsUi.getState().setCreating(false));
+  view.unmount();
 });

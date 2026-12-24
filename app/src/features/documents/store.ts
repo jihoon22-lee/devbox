@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { RpcClient } from "../../rpc/client";
 import type { DocKey, DocPolicy } from "../../rpc/gen/rpc";
-import { pendingJournal } from "./drafts";
+import { deletedEdit, pendingJournal } from "./drafts";
 import {
   browserTimers,
   createEffectRunner,
@@ -392,9 +392,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
       if (runner !== own || request.signal.aborted) return fail();
       const opened = Object.values(get().docs);
       const code = opened.filter((doc) => doc.policy.kind === "code");
-      const deleted = opened.filter(
-        (doc) => doc.policy.kind === "note" && doc.state === "Orphaned" && doc.editSeq > doc.savedSeq,
-      );
+      const deleted = opened.filter(deletedEdit);
       // A single button applies to every listed file. Ask separately before recreating
       // notes, and collect both decisions before touching any draft.
       const choices: Record<string, CloseChoice> = {};
@@ -571,7 +569,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
     replace(key, text) {
       const doc = findIn(get().docs, key);
       if (!doc) return;
-      dispatch(doc.id, { type: "edit", text });
+      dispatch(doc.id, { type: "edit", text, rewrite: true });
       if (get().docs[doc.id]?.text !== text) return;
       for (const apply of editors) apply(doc.id, text);
     },

@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { type ComponentProps, StrictMode } from "react";
 import { CommandPalette } from "../../shell/CommandPalette";
 import { useCommands } from "../../shell/commands";
+import { activePane } from "../../workbench/layout";
+import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { AgentCommands } from "./AgentCommands";
 import type { AgentTask, ToolProfile } from "./model";
 import * as model from "./model";
@@ -20,11 +22,16 @@ vi.mock("./NewTaskDialog", () => ({ NewTaskDialog: () => null }));
 
 const items = () => useCommands.getState().items;
 const ids = () => [...items().keys()];
-const commands = (navigate = vi.fn(), forward?: ComponentProps<typeof AgentCommands>["forward"]) => (
-  <AgentCommands navigate={navigate} currentId={() => undefined} forward={forward} />
-);
+const commands = (forward?: ComponentProps<typeof AgentCommands>["forward"]) => <AgentCommands forward={forward} />;
+/** The task of the pane the commands opened, once. */
+const opened = () => {
+  const target = activePane(useWorkbench.getState().layout);
+  resetWorkbench();
+  return target?.kind === "agent" ? target.id : undefined;
+};
 
 beforeEach(() => {
+  resetWorkbench();
   data.profiles.data = { items: profiles.slice(0, 1) };
 });
 afterEach(() => {
@@ -35,16 +42,15 @@ afterEach(() => {
 
 test("a popout forwards only global commands and shortcuts to the latest handler until unmount", () => {
   data.tasks = [task("a", "waiting")];
-  const navigate = vi.fn();
   const first = vi.fn();
   const second = vi.fn();
-  const view = render(commands(navigate, first));
+  const view = render(commands(first));
   const globals = ["agents.new", "agents.nextWaiting"];
   const shortcuts = () => {
     for (const code of ["KeyN", "KeyJ"]) fireEvent.keyDown(window, { code, ctrlKey: true, shiftKey: true });
   };
   for (const forward of [first, second]) {
-    view.rerender(commands(navigate, forward));
+    view.rerender(commands(forward));
     expect(ids()).toEqual(globals);
     for (const id of globals) act(() => items().get(id)!.run());
     shortcuts();
@@ -56,32 +62,33 @@ test("a popout forwards only global commands and shortcuts to the latest handler
   shortcuts();
   expect(first).toHaveBeenCalledTimes(4);
   expect(second).toHaveBeenCalledTimes(4);
-  expect(navigate).not.toHaveBeenCalled();
+  expect(opened()).toBeUndefined();
   expect(useAgentsUi.getState().creating).toBe(false);
 });
 
 test("switching to a popout removes task commands atomically and returning restores current local actions", () => {
   data.tasks = [task("a"), task("b")];
-  const navigate = vi.fn();
   const forward = vi.fn();
-  const view = render(commands(navigate));
+  const view = render(commands());
   const published: string[][] = [];
   const off = useCommands.subscribe(() => published.push(ids()));
   try {
-    view.rerender(commands(navigate, forward));
+    view.rerender(commands(forward));
     const globals = ["agents.new", "agents.nextWaiting"];
     expect(published).toEqual([globals]);
     data.tasks = [{ ...task("a", "waiting"), title: "변경", profile: "codex" }, task("b", "closed")];
     data.profiles.data = { items: profiles };
-    view.rerender(commands(navigate, forward));
+    view.rerender(commands(forward));
     expect(published).toEqual([globals]);
-    view.rerender(commands(navigate));
+    view.rerender(commands());
     expect(published).toEqual([globals, [...globals, "agents.open.a"]]);
     expect(items().get("agents.open.a")?.label).toBe("작업으로 이동: 변경 · Codex · 입력 대기");
     items().get("agents.open.a")!.run();
+    expect(opened()).toBe("a");
     fireEvent.keyDown(window, { code: "KeyJ", ctrlKey: true, shiftKey: true });
+    expect(opened()).toBe("a");
     act(() => items().get("agents.new")!.run());
-    expect(navigate.mock.calls).toEqual([["a"], ["a"], []]);
+    expect(opened()).toBeUndefined();
     expect(useAgentsUi.getState().creating).toBe(true);
     expect(forward).not.toHaveBeenCalled();
   } finally {
@@ -97,9 +104,8 @@ test.each([500, 1000])("one task change publishes one complete list of %i and re
   const published: number[] = [];
   const off = useCommands.subscribe((state) => published.push(state.items.size));
   try {
-    const navigate = vi.fn();
     data.tasks = [task("0", "running", 2), ...data.tasks.slice(1)];
-    view.rerender(commands(navigate));
+    view.rerender(commands());
     expect(published).toHaveLength(1);
     expect(published[0]).toBe(count + 32);
     expect(before.get("agents.open.0")?.label).toContain("다음 지시 대기");
@@ -108,8 +114,9 @@ test.each([500, 1000])("one task change publishes one complete list of %i and re
       if (id !== "agents.open.0") expect(items().get(id)).toBe(command);
     }
     items().get("agents.open.0")?.run();
+    expect(opened()).toBe("0");
     items().get("agents.open.1")?.run();
-    expect(navigate.mock.calls).toEqual([["0"], ["1"]]);
+    expect(opened()).toBe("1");
     view.unmount();
     expect(published).toEqual([count + 32, 30]);
   } finally {
@@ -126,13 +133,12 @@ test("only visible label changes publish, and stable commands use the latest nav
   const published = vi.fn();
   const off = useCommands.subscribe(published);
   try {
-    const navigate = vi.fn();
     data.tasks = [task("a", "running", 2), task("c", "closed")];
-    view.rerender(commands(navigate));
+    view.rerender(commands());
     expect(published).not.toHaveBeenCalled();
     expect(items()).toBe(before);
     before.get("agents.open.a")?.run();
-    expect(navigate).toHaveBeenCalledExactlyOnceWith("a");
+    expect(opened()).toBe("a");
 
     data.profiles.data = { items: profiles };
     view.rerender(commands());
@@ -157,9 +163,8 @@ test("task order drives keyboard selection, keeping unrelated commands on either
   const view = render(commands());
   useCommands.getState().register({ id: "after", label: "뒤", run: vi.fn() });
   const a = items().get("agents.open.a");
-  const navigate = vi.fn();
   data.tasks = [task("c"), task("b", "closed"), task("a"), task("d")];
-  view.rerender(commands(navigate));
+  view.rerender(commands());
   expect(ids()).toEqual([
     "before",
     "agents.new",
@@ -175,7 +180,7 @@ test("task order drives keyboard selection, keeping unrelated commands on either
   fireEvent.change(search, { target: { value: "agents.open" } });
   fireEvent.keyDown(search, { key: "ArrowDown" });
   fireEvent.keyDown(search, { key: "Enter" });
-  expect(navigate).toHaveBeenCalledExactlyOnceWith("a");
+  expect(opened()).toBe("a");
 });
 
 test("StrictMode keeps the last duplicate and never replaces or removes a newer owner", () => {
@@ -269,29 +274,27 @@ test.each(["a", "b"])("reordering keeps task %s selected until the user edits th
   const { select, selected, search } = palette("agents.open");
   if (id === "b") select("ArrowDown");
   expect(selected()).toHaveTextContent(`작업 ${id}`);
-  const navigate = vi.fn();
   data.tasks = [task("b", "idle"), task("a")];
-  view.rerender(commands(navigate));
+  view.rerender(commands());
   expect(selected()).toHaveTextContent(`작업 ${id}`);
   select("Enter");
-  expect(navigate).toHaveBeenCalledExactlyOnceWith(id);
+  expect(opened()).toBe(id);
   search("작업으로 이동");
   expect(selected()).toHaveTextContent("작업 b");
 });
 
 test.each(["idle", "closed"] as const)("a task becoming %s cannot hand Enter to a launch action", (state) => {
-  const navigate = vi.fn();
   data.tasks = [task("a")];
-  const view = render(commands(navigate));
+  const view = render(commands());
   const launch = vi.fn();
   useCommands.getState().register({ id: "projects.launch", label: "시작 구성 실행", run: launch });
   const { input, select, selected, close } = palette("실행");
   expect(selected()).toHaveTextContent("작업 a");
   data.tasks = [task("a", state)];
-  view.rerender(commands(navigate));
+  view.rerender(commands());
   select("Enter");
   expect(launch).not.toHaveBeenCalled();
-  expect(navigate).not.toHaveBeenCalled();
+  expect(opened()).toBeUndefined();
   expect(close).not.toHaveBeenCalled();
   expect(input).not.toHaveAttribute("aria-activedescendant");
   expect(screen.queryByRole("option", { selected: true })).toBeNull();
@@ -308,17 +311,16 @@ test.each(["idle", "closed"] as const)("a task becoming %s cannot hand Enter to 
 });
 
 test("losing all task matches does not preselect a late command until the pointer moves", () => {
-  const navigate = vi.fn();
   data.tasks = [task("a"), task("b")];
-  const view = render(commands(navigate));
+  const view = render(commands());
   const { input, select, selected } = palette("실행");
   select("ArrowDown");
   expect(selected()).toHaveTextContent("작업 b");
   data.tasks = [task("a")];
-  view.rerender(commands(navigate));
+  view.rerender(commands());
   expect(selected()).toHaveTextContent("작업 a");
   data.tasks = [];
-  view.rerender(commands(navigate));
+  view.rerender(commands());
   expect(screen.queryByRole("option")).toBeNull();
   const launch = vi.fn();
   act(() => {

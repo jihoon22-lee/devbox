@@ -3,12 +3,14 @@ import type { LogFilter, LogLine, LogSource, LogStream, SearchCursor } from "../
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, Button } from "../../ui";
 import { VirtualList } from "../../ui/VirtualList";
+import { useKeptRef } from "../../workbench/kept";
 import { sendToTransforms } from "../tools/transforms/handoff";
 import { SelectionMenu } from "../tools/transforms/SelectionMenu";
 import { LogBody, type LogLocation } from "./LogBody";
 import { LogSources } from "./LogSources";
 import s from "./LogView.module.css";
 import { useLogColors } from "./logColors";
+import { type KeptLog, logKey, useKeptLog, useLogState } from "./logState";
 import { followState, retainLogLines, sourceKey } from "./model";
 import { useLogLines } from "./useLogLines";
 
@@ -43,17 +45,24 @@ function LogSession({
 }: LogViewProps) {
   const { client, state, generation } = useRpcSession();
   const { enabled: colors, toggle } = useLogColors();
-  const [toolsOpen, setToolsOpen] = useState(false);
-  const [sources, setSources] = useState(initialSources);
+  const [{ toolsOpen, sources, query, regex, stream, filter, follow }, patch] = useLogState(initialSources);
   useEffect(() => onSourcesChange?.(sources), [sources, onSourcesChange]);
-  const [query, setQuery] = useState("");
-  const [regex, setRegex] = useState(false);
-  const [stream, setStream] = useState<LogStream | "">("");
-  const [filter, setFilter] = useState<LogFilter>({});
-  const [follow, setFollow] = useState(true);
   const [retry, setRetry] = useState(0);
-  const live = useLogLines(sources, filter, retry);
+  const kept = useKeptRef<KeptLog | undefined>("log-lines", undefined);
+  const live = useLogLines(sources, filter, retry, kept);
   const [search, setSearch] = useState<SearchWindow | null>(null);
+  const place = useKeptLog(
+    kept,
+    {
+      key: logKey(sources, filter),
+      rows: live.lines,
+      held: !!live.held,
+      follow,
+      searching: search !== null,
+      replaces: sources.some((source) => source.kind === "run"),
+    },
+    () => patch({ follow: true }),
+  );
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const searchRequest = useRef<{ controller: AbortController; id: number } | null>(null);
@@ -120,7 +129,7 @@ function LogSession({
           anchor: lines.length ? id : (previous?.anchor ?? id),
         };
       });
-      setFollow(false);
+      patch({ follow: false });
     } catch {
       if (serial.current === id) setError("로그를 검색하지 못했습니다. 검색식과 소스를 확인해 주세요.");
     } finally {
@@ -143,16 +152,17 @@ function LogSession({
       }
     : undefined;
   const lines = search?.lines ?? live.lines;
+  const count = lines.reduce((total, row) => total + ("gap" in row ? 0 : 1), 0);
   const tools = (
     <>
       {extraTools}
       <LogSources
         sources={sources}
         projectId={projectId}
-        onAdd={(source) =>
-          setSources((old) => (old.some((s) => sourceKey(s) === sourceKey(source)) ? old : [...old, source]))
-        }
-        onRemove={(source) => setSources((old) => old.filter((s) => sourceKey(s) !== sourceKey(source)))}
+        onAdd={(source) => {
+          if (!sources.some((s) => sourceKey(s) === sourceKey(source))) patch({ sources: [...sources, source] });
+        }}
+        onRemove={(source) => patch({ sources: sources.filter((s) => sourceKey(s) !== sourceKey(source)) })}
       />
       {onPinSources && (
         <Button size="sm" disabled={!sources.length} onClick={() => onPinSources(sources)}>
@@ -164,28 +174,28 @@ function LogSession({
         onSubmit={(event) => {
           event.preventDefault();
           stopSearch();
-          setFilter({
+          const next: LogFilter = {
             ...(query ? (regex ? { regex: query } : { text: query }) : {}),
             ...(stream ? { streams: [stream] } : {}),
-          });
+          };
           setSearch(null);
-          setFollow(true);
+          patch({ filter: next, follow: true });
         }}
       >
         <input
           aria-label="로그 검색"
           placeholder="텍스트 또는 정규식"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => patch({ query: event.target.value })}
         />
         <label>
-          <input type="checkbox" checked={regex} onChange={(event) => setRegex(event.target.checked)} />
+          <input type="checkbox" checked={regex} onChange={(event) => patch({ regex: event.target.checked })} />
           정규식
         </label>
         <select
           aria-label="스트림"
           value={stream}
-          onChange={(event) => setStream(event.target.value as LogStream | "")}
+          onChange={(event) => patch({ stream: event.target.value as LogStream | "" })}
         >
           <option value="">모든 스트림</option>
           <option value="stdout">stdout</option>
@@ -252,7 +262,7 @@ function LogSession({
                 size="sm"
                 onClick={() => {
                   stopSearch();
-                  setFollow(true);
+                  patch({ follow: true });
                 }}
               >
                 실시간 로그
@@ -276,23 +286,31 @@ function LogSession({
             items={lines}
             follow={follow && search === null}
             label="로그 줄"
-            onAtBottomChange={(atBottom) => setFollow((old) => followState(old, { type: "userScrolled", atBottom }))}
-            renderItem={(line) => <LogBody line={line} colors={colors} onOpenLocation={openLocation} />}
+            startAt={search ? undefined : place.startAt}
+            onTopChange={place.onTopChange}
+            onAtBottomChange={(atBottom) => patch({ follow: followState(follow, { type: "userScrolled", atBottom }) })}
+            renderItem={(line) =>
+              "gap" in line ? (
+                <div className={`${s.row} ${s.gap}`}>탭이 숨어 있던 동안의 줄은 빠졌습니다</div>
+              ) : (
+                <LogBody line={line} colors={colors} onOpenLocation={openLocation} />
+              )
+            }
           />
         </SelectionMenu>
       </div>
       <div className={s.footer}>
         {fill && (
-          <Button size="sm" aria-expanded={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}>
+          <Button size="sm" aria-expanded={toolsOpen} onClick={() => patch({ toolsOpen: !toolsOpen })}>
             로그 도구
           </Button>
         )}
         <span>
-          {search ? "검색 결과" : follow ? "따라가는 중" : "따라가기 멈춤"} · {lines.length}줄
+          {search ? "검색 결과" : follow ? "따라가는 중" : "따라가기 멈춤"} · {count}줄
           {live.ended && !search ? " · 스트림 종료" : ""}
         </span>
         {!follow && !search && (
-          <Button size="sm" onClick={() => setFollow(followState(false, { type: "follow" }))}>
+          <Button size="sm" onClick={() => patch({ follow: followState(false, { type: "follow" }) })}>
             맨 아래로
           </Button>
         )}

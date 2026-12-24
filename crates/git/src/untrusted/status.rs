@@ -90,6 +90,8 @@ fn entry(record: &[u8]) -> Result<Option<(UntrustedStatus, &[u8])>, GitError> {
         let status = match (kind, xy) {
             (Some(b"u"), _) => UntrustedStatus::Conflicted,
             (_, [b'A', worktree]) if *worktree != b'D' => UntrustedStatus::Added,
+            // Marked with `git add -N`: nothing of it is in the index yet.
+            (_, [b'.', b'A']) => UntrustedStatus::Added,
             (_, [b'D', _] | [_, b'D']) => UntrustedStatus::Deleted,
             _ => UntrustedStatus::Modified,
         };

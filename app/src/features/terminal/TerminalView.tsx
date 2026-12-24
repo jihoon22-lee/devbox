@@ -14,6 +14,7 @@ import { sendToTransforms } from "../tools/transforms/handoff";
 import { SelectionMenu } from "../tools/transforms/SelectionMenu";
 import { guardIme } from "./ime";
 import { preserveInitialHistory } from "./initial-history";
+import { type InputToken, trackInputToken } from "./inputToken";
 import { type LinkState, TerminalLink } from "./link";
 import { TerminalSearch } from "./TerminalSearch";
 import s from "./TerminalView.module.css";
@@ -21,6 +22,7 @@ import { attachTerminalActions } from "./terminalActions";
 import { terminalTheme } from "./theme";
 
 const FONT = '"Cascadia Mono", "D2Coding", monospace';
+const UNSENT = "조합 중인 글자를 보내지 못했습니다. 입력 내용을 다시 확인해 주세요";
 export interface TerminalViewProps {
   id: string;
   readOnly?: boolean;
@@ -30,6 +32,8 @@ export interface TerminalViewProps {
   onClose?: () => void;
   autoFocus?: boolean;
   focusRequest?: number;
+  /** Asked before the focus is taken when the screen was not ready at once. */
+  mayFocus?: () => boolean;
 }
 export function TerminalView({
   id,
@@ -40,6 +44,7 @@ export function TerminalView({
   onClose,
   autoFocus,
   focusRequest,
+  mayFocus,
 }: TerminalViewProps) {
   const client = useRpc();
   const host = useRef<HTMLDivElement>(null);
@@ -48,8 +53,8 @@ export function TerminalView({
   const searchRef = useRef<SearchAddon | undefined>(undefined);
   const termRef = useRef<Terminal | undefined>(undefined);
   const openedRef = useRef(false);
-  const callbacks = useRef({ onBell, onTitle, autoFocus, focusRequest });
-  callbacks.current = { onBell, onTitle, autoFocus, focusRequest };
+  const callbacks = useRef({ onBell, onTitle, autoFocus, focusRequest, mayFocus });
+  callbacks.current = { onBell, onTitle, autoFocus, focusRequest, mayFocus };
   // Scaled previews always use the upstream grid, even if readOnly was omitted.
   const preview = readOnly || scale !== undefined;
   useEffect(() => {
@@ -91,6 +96,7 @@ export function TerminalView({
       if (!disposed && opened && !preview) fit.fit();
     };
     let ime: ReturnType<typeof guardIme>;
+    let token: InputToken | undefined;
     const link = new TerminalLink(client, {
       id,
       readOnly: preview,
@@ -110,12 +116,7 @@ export function TerminalView({
         ime?.attached(next === "live");
         if (!disposed) setState(recovering ? "recovering" : next);
       },
-      onInputDropped: (reason) =>
-        warn(
-          reason === "composition"
-            ? "조합 중인 글자를 보내지 못했습니다. 입력 내용을 다시 확인해 주세요"
-            : "연결이 끊겨 입력을 보내지 못했습니다",
-        ),
+      onInputDropped: (reason) => warn(reason === "composition" ? UNSENT : "연결이 끊겨 입력을 보내지 못했습니다"),
     });
     const subscriptions = [
       initialHistory,
@@ -144,7 +145,7 @@ export function TerminalView({
       pageVisible() &&
       document.hasFocus() &&
       term.textarea === document.activeElement
-        ? link.inputTarget
+        ? token?.current()
         : undefined;
     // xterm consumes native paste synchronously. Block it before it reads clipboardData.
     const guardPaste = (event: ClipboardEvent) => {
@@ -181,13 +182,14 @@ export function TerminalView({
     const cleanup = () => {
       if (disposed) return;
       warnPendingPaste();
+      if (ime?.dispose()) warn(UNSENT);
       disposed = true;
       if (fontTimer !== undefined) clearTimeout(fontTimer);
       window.removeEventListener("devbox-terminal-font", updateFont);
       el.removeEventListener("paste", guardPaste, true);
       resize.disconnect();
       theme.disconnect();
-      ime?.dispose();
+      token?.dispose();
       link.dispose();
       for (const subscription of subscriptions) subscription.dispose();
       termRef.current = undefined;
@@ -209,6 +211,7 @@ export function TerminalView({
         if (disposed) return;
         if (fontTimer !== undefined) clearTimeout(fontTimer);
         term.open(el);
+        if (term.textarea) token = trackInputToken(term.textarea, () => link.inputTarget);
         if (!preview) ime = guardIme(term, el, link);
         opened = true;
         openedRef.current = true;
@@ -229,7 +232,8 @@ export function TerminalView({
         }
         fitView();
         void link.open(term.cols, term.rows);
-        if ((callbacks.current.autoFocus || callbacks.current.focusRequest !== undefined) && !preview) term.focus();
+        const { autoFocus, focusRequest, mayFocus } = callbacks.current;
+        if ((autoFocus || focusRequest !== undefined) && !preview && (mayFocus?.() ?? true)) term.focus();
       })
       .catch(() => {
         if (disposed) return;
@@ -251,7 +255,8 @@ export function TerminalView({
   useEffect(() => {
     // Selection is an explicit intent. Changing callbacks/autoFocus or opening
     // search must not pull focus away from its controls on an existing view.
-    if (focusRequest !== undefined && openedRef.current && !preview) termRef.current?.focus();
+    if (focusRequest !== undefined && openedRef.current && !preview && (callbacks.current.mayFocus?.() ?? true))
+      termRef.current?.focus();
   }, [focusRequest, preview]);
   const validScale = scale !== undefined && Number.isFinite(scale) && scale > 0 ? scale : undefined;
   return (

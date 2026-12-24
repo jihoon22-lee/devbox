@@ -3,8 +3,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { Project } from "../../rpc/gen/rpc";
 import { confirmPolicy, invalidateIfNewer, useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Button, ConfirmDialog, Dialog, useToasts } from "../../ui";
-import { showEverything } from "../terminal/scope";
-import { projectKey, useTerminalLayout } from "../terminal/store";
+import { startedHere } from "../../workbench/input";
+import { openLaunched } from "../terminal/shellPanes";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { ProjectCard } from "./ProjectCard";
 import {
@@ -26,7 +26,7 @@ export function ProjectSwitcher({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onLaunched?: () => void;
+  onLaunched?: (result: Launched) => void;
 }) {
   return open ? (
     <ProjectDataBoundary>
@@ -34,7 +34,14 @@ export function ProjectSwitcher({
     </ProjectDataBoundary>
   ) : null;
 }
-function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) => void; onLaunched?: () => void }) {
+type Launched = { terminals: number; agents: number; services: number };
+function Switcher({
+  onOpenChange,
+  onLaunched,
+}: {
+  onOpenChange: (open: boolean) => void;
+  onLaunched?: (result: Launched) => void;
+}) {
   const list = useProjectData();
   const qc = useQueryClient();
   const remove = useRpcMutation("projects.remove");
@@ -107,6 +114,7 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
   const runLaunch = async (project: Project) => {
     if (locked.current) return;
     locked.current = true;
+    const here = startedHere();
     try {
       if (
         !(await trust.ensure({ id: project.id, operation: "launch", agentId: null, worktrees: [], worktree: null })) ||
@@ -116,7 +124,7 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
         return;
       const result = await launch.mutateAsync({ id: project.id });
       if (!mounted.current) return;
-      useTerminalLayout.getState().openLaunched(projectKey(project.id), result.terminalIds, result.rev);
+      openLaunched(result.terminalIds, result.rev, here() ? "focus" : "behind");
       useCurrentProject.getState().set(project.id);
       useToasts.getState().push({
         tone: "ok",
@@ -126,7 +134,7 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
       void qc.invalidateQueries({ queryKey: ["agents.list"] });
       void qc.invalidateQueries({ queryKey: ["projects.summary"] });
       onOpenChange(false);
-      onLaunched?.();
+      onLaunched?.(result);
     } catch {
       // Typed errors remain visible; a new click starts a fresh trust preview.
     } finally {
@@ -158,7 +166,7 @@ function Switcher({ onOpenChange, onLaunched }: { onOpenChange: (open: boolean) 
       {
         onSuccess: ({ rev }) => {
           recordProjectRemoval(qc, id, rev);
-          if (useCurrentProject.getState().id === id) showEverything();
+          if (useCurrentProject.getState().id === id) useCurrentProject.getState().set(undefined);
           void invalidateIfNewer(qc, PROJECT_KEYS, rev);
         },
         onSettled: () => {

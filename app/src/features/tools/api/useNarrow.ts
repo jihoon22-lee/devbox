@@ -1,16 +1,20 @@
-import { useEffect, useState } from "react";
+import { type RefObject, useLayoutEffect, useState } from "react";
 
-import { usePreferences } from "../../settings/preferences";
-
-/** UI 배율을 적용한 창 너비가 `width` 미만인지(요청·응답을 위아래로 놓는 기준, 07b 1100px). */
-export function useNarrow(width: number): boolean {
-  const scale = usePreferences((state) => state.uiScale);
-  const [viewport, setViewport] = useState(() => window.innerWidth);
-  useEffect(() => {
-    const update = () => setViewport(window.innerWidth);
-    update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }, []);
-  return viewport / scale < width;
+/**
+ * Whether `element` is narrower than `width`, in its own CSS pixels: the UI scale is already in them.
+ * An element without a size (hidden, or without layout) is not narrow.
+ */
+export function useNarrow(element: RefObject<HTMLElement | null>, width: number): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const node = element.current;
+    if (!node) return;
+    const measure = () => setNarrow(node.clientWidth > 0 && node.clientWidth < width);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [element, width]);
+  return narrow;
 }

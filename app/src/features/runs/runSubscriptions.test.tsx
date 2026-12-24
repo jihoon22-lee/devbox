@@ -1,8 +1,10 @@
 import { act, render, screen } from "@testing-library/react";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { openTarget } from "../../workbench/open";
+import { resetWorkbench } from "../../workbench/store";
+import { renderSection } from "../../workbench/test-area";
 import { ProjectWire } from "../projects/test-wire";
-import { ProjectRuns } from "./RunsPage";
 import { RunWire, runFixture } from "./test-wire";
 
 beforeEach(() => vi.useFakeTimers());
@@ -16,24 +18,24 @@ async function advance(ms = 1) {
 
 test("reopening a run after five seconds picks up the changed PID without a live event", async () => {
   const wire = new RunWire();
-  const page = (open: boolean) => (
-    <RpcProvider client={wire.client}>
-      {open && <ProjectRuns projectId="p" target={{ runId: runFixture.id }} />}
-    </RpcProvider>
-  );
-  const view = render(page(true));
+  resetWorkbench();
+  renderSection(<></>, { client: wire.client });
+  const show = (kind: "run" | "other") =>
+    act(() => void openTarget(kind === "run" ? { kind, id: runFixture.id } : { kind: "container", id: "other" }));
+  await advance();
+  show("run");
   await advance();
   await advance();
   expect(screen.getByText("PID 111")).toBeVisible();
-  view.rerender(page(false));
+  show("other");
   wire.rev = "2";
   wire.selected = { ...runFixture, pid: 222 };
   wire.runs = [wire.selected];
   await advance(5000);
-  const methods = ["runtime.list", "runtime.get", "runtime.runs", "runtime.schedules"];
+  const methods = ["runtime.get", "runtime.runs"];
   const counts = () => methods.map((method) => wire.requests(method).length);
   const before = counts();
-  view.rerender(page(true));
+  show("run");
   await advance();
   await advance();
   expect(screen.getByText("PID 222")).toBeVisible();

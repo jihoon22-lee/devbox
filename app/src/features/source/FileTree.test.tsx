@@ -4,7 +4,6 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { NotesWire } from "../notes/test-wire";
 import { FileTree } from "./FileTree";
 
-vi.mock("./store", () => ({ useSource: { getState: () => ({ open: vi.fn() }) } }));
 afterEach(cleanup);
 test("file tree requests the selected project and opens a folder lazily", async () => {
   const wire = new NotesWire();

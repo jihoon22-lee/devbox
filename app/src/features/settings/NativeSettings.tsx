@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../ui";
+import { useKept } from "../../workbench/kept";
 import {
   appPreferences,
   configureShortcuts,
@@ -9,6 +10,9 @@ import {
   shortcutStatus,
 } from "./nativePreferences";
 import form from "./SettingsForm.module.css";
+
+type Field = "palette" | "bottom" | "capture";
+const FIELDS: Field[] = ["palette", "bottom", "capture"];
 
 export function NativeAutostartSettings() {
   const [preferences, setPreferences] = useState<NativePreferences | null>(null);
@@ -70,27 +74,25 @@ export function NativeAutostartSettings() {
 
 export function NativeShortcutSettings() {
   const [saved, setSaved] = useState(false);
-  const [status, setStatus] = useState<ShortcutStatus | null>(null);
-  const [palette, setPalette] = useState("");
-  const [capture, setCapture] = useState("");
-  const [bottom, setBottom] = useState("");
+  // Kept too: a save that ends after the tab was left and seen again shows there.
+  const [status, setStatus] = useKept<ShortcutStatus | null>("shortcuts.status", null);
+  // Only what was typed; the rest shows what was read.
+  const [draft, setDraft] = useKept<Partial<Record<Field, string>>>("shortcuts.draft", {});
+  const palette = draft.palette ?? status?.palette ?? "";
+  const capture = draft.capture ?? status?.capture ?? "";
+  const bottom = draft.bottom ?? status?.bottomTerminal ?? "";
+  const type = (field: Field, value: string) => setDraft((now) => ({ ...now, [field]: value }));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const pending = useRef(false);
-  const apply = (value: ShortcutStatus) => {
-    setStatus(value);
-    setPalette(value.palette);
-    setCapture(value.capture);
-    setBottom(value.bottomTerminal ?? "");
-  };
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly reloads native state.
   useEffect(() => {
     let cancelled = false;
     setError(null);
     void shortcutStatus()
       .then((value) => {
-        if (!cancelled) apply(value);
+        if (!cancelled) setStatus(value);
       })
       .catch(() => {
         if (!cancelled) setError("전역 단축키 상태를 확인하지 못했습니다.");
@@ -105,11 +107,13 @@ export function NativeShortcutSettings() {
     setBusy(true);
     setSaved(false);
     setError(null);
+    const sent = draft;
     try {
       const value = await configureShortcuts(palette.trim(), bottom.trim() || null, capture.trim());
-      if (value.paletteError || value.bottomTerminalError || value.captureError) setStatus(value);
-      else {
-        apply(value);
+      setStatus(value);
+      if (!value.paletteError && !value.bottomTerminalError && !value.captureError) {
+        // What was typed since the save began stays.
+        setDraft((now) => (FIELDS.every((field) => now[field] === sent[field]) ? {} : now));
         setSaved(true);
       }
     } catch {
@@ -127,7 +131,7 @@ export function NativeShortcutSettings() {
           <p>
             <label>
               명령 팔레트 전역 단축키{" "}
-              <input value={palette} disabled={busy} onChange={(event) => setPalette(event.target.value)} />
+              <input value={palette} disabled={busy} onChange={(event) => type("palette", event.target.value)} />
             </label>
           </p>
           {status.paletteError && (
@@ -142,7 +146,7 @@ export function NativeShortcutSettings() {
                 value={bottom}
                 disabled={busy}
                 placeholder="사용 안 함"
-                onChange={(event) => setBottom(event.target.value)}
+                onChange={(event) => type("bottom", event.target.value)}
               />
             </label>
           </p>
@@ -154,7 +158,7 @@ export function NativeShortcutSettings() {
           <p>
             <label>
               빠른 캡처 전역 단축키{" "}
-              <input value={capture} disabled={busy} onChange={(event) => setCapture(event.target.value)} />
+              <input value={capture} disabled={busy} onChange={(event) => type("capture", event.target.value)} />
             </label>
           </p>
           {status.captureError && (

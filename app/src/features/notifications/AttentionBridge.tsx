@@ -4,7 +4,8 @@ import type { Methods, Notification, NotificationReason, ToolProfile } from "../
 import { useRpcQuery } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { useNativeRuntime } from "../../shell/nativeRuntime";
-import { pageVisible } from "../../shell/visibility";
+import { isPaneVisible } from "../../workbench/open";
+import { targetKey } from "../../workbench/target";
 import { useActivityHealth } from "../activity/useActivityStatus";
 import { useAgentData } from "../agents/AgentData";
 import { STATE_LABEL, taskFolder, toolLabel } from "../agents/model";
@@ -208,14 +209,8 @@ function bodyPrefix(
   const parts = [project, tool].filter((part): part is string => !!part);
   return parts.length ? `${parts.join(" · ")} — ` : "";
 }
-const noLocation = () => ({ pathname: "", search: {} });
-
 /** Shell mounts this only for the main host, regardless of route changes. */
-export function AttentionBridge({
-  location = noLocation,
-}: {
-  location?: () => { pathname: string; search: Record<string, unknown> };
-}) {
+export function AttentionBridge() {
   const { client, qc, state } = useRpcSession();
   const data = useAgentData();
   useRunNotifications(client);
@@ -259,27 +254,20 @@ export function AttentionBridge({
           const body = `${bodyPrefix(profileId, event.message, place, profiles?.items)}${event.message}`;
           const title = `${task?.title ?? event.title ?? "에이전트 작업"} · ${STATE_LABEL[event.state]}`;
           if (!recordAttention(client, event.id, "live", event, title, body)) return;
-          const current = location();
           const idleSnoozed = event.state === "idle" && useNotifications.getState().idleSnoozeUntilMs > Date.now();
-          if (!idleSnoozed) {
+          if (!idleSnoozed)
             void nativeAttention({
               id: event.id,
               title,
               body,
-              visible:
-                !!task &&
-                pageVisible() &&
-                current.pathname === "/agents" &&
-                current.search.id === event.id &&
-                current.search.view === "list",
+              visible: !!task && isPaneVisible(targetKey({ kind: "agent", id: event.id })),
             });
-          }
         },
         () => {
           void qc.invalidateQueries({ queryKey: ["agents.list", { includeClosedHours: 24 }] });
         },
       ),
-    [client, qc, location],
+    [client, qc],
   );
   // Catch up attention items entered while disconnected or before mount (1:CB-07).
   useEffect(() => {

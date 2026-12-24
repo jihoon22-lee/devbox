@@ -1,15 +1,32 @@
-import { useState } from "react";
 import type { SearchQuery } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Button } from "../../ui";
+import { useKept, useKeptRef } from "../../workbench/kept";
 export function SavedSearches({ query, onSelect }: { query?: SearchQuery; onSelect(query: SearchQuery): void }) {
   const saved = useRpcQuery("search.saved", {});
   const save = useRpcMutation("search.save");
   const remove = useRpcMutation("search.unsave");
-  const [name, setName] = useState("");
+  const [name, setName] = useKept("search.saveName", "");
   const error = save.error ?? remove.error ?? saved.error;
   const busy = save.isPending || remove.isPending;
+  // After the await, not a callback of `mutate`: that one is not called once the tab is hidden.
+  // Kept: a press after leaving and returning must not save the search twice.
+  const saving = useKeptRef("search.saving", false);
+  const add = async (found: SearchQuery) => {
+    if (saving.current) return;
+    saving.current = true;
+    const sent = name;
+    try {
+      await save.mutateAsync({ name: sent.trim(), query: found });
+    } catch {
+      return;
+    } finally {
+      saving.current = false;
+    }
+    setName((now) => (now === sent ? "" : now));
+    void saved.refetch();
+  };
   return (
     <section aria-label="저장한 검색">
       <h3>저장한 검색</h3>
@@ -19,16 +36,7 @@ export function SavedSearches({ query, onSelect }: { query?: SearchQuery; onSele
       <Button
         disabled={!query || !name.trim() || busy}
         onClick={() => {
-          if (query)
-            save.mutate(
-              { name: name.trim(), query },
-              {
-                onSuccess: () => {
-                  setName("");
-                  void saved.refetch();
-                },
-              },
-            );
+          if (query) void add(query);
         }}
       >
         검색 저장

@@ -1,20 +1,21 @@
 /** 명령 팔레트: 새 API 요청·가져오기·컬렉션 실행. */
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useCommands } from "../../shell/commands";
 import { useToasts } from "../../ui";
 import { useCurrentProject } from "../projects/store";
 import { useApiClosing } from "./api/editLock";
 import { useApiTabs } from "./api/store";
-import type { ToolsSearch } from "./search";
+import { openTools } from "./toolsView";
 import { claimTransformIntent, registerTransformsNavigation, sendToTransforms } from "./transforms/handoff";
 
-export function ToolsCommands({ navigate }: { navigate: (search: ToolsSearch) => void | Promise<unknown> }) {
-  const go = useRef(navigate);
-  go.current = navigate;
+export function ToolsCommands() {
   const register = useCommands((state) => state.register);
   useEffect(() => {
     let active = true;
-    const unregisterNavigation = registerTransformsNavigation((search) => go.current(search));
+    const unregisterNavigation = registerTransformsNavigation((search) => {
+      // The handoff then drops the text and says so.
+      if (!openTools(search)) throw new Error("tools pane refused");
+    });
     const project = () => useCurrentProject.getState().id ?? undefined;
     const cleanups = [
       register({
@@ -45,18 +46,18 @@ export function ToolsCommands({ navigate }: { navigate: (search: ToolsSearch) =>
           if (useApiClosing.getState()) return;
           const id = project();
           useApiTabs.getState().openNew(id ? { kind: "project", projectId: id } : { kind: "personal" });
-          go.current({ view: "api" });
+          openTools({ view: "api" });
         },
       }),
       register({
         id: "tools.api.import",
         label: "API 요청 가져오기",
-        run: () => go.current({ view: "api", tool: "import" }),
+        run: () => void openTools({ view: "api", tool: "import" }),
       }),
       register({
         id: "tools.api.run",
         label: "API 컬렉션 실행",
-        run: () => go.current({ view: "api", tool: "runner", root: project() ?? "personal" }),
+        run: () => void openTools({ view: "api", tool: "runner", root: project() ?? "personal" }),
       }),
     ];
     return () => {

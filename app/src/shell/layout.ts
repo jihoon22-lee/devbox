@@ -9,6 +9,10 @@ interface Layout {
   listCollapsed: boolean;
   /** A narrow frame hid the list. Never saved, so widening the frame shows the list again. */
   listAutoCollapsed: boolean;
+  /** `showList` opened the list on a narrow frame. Never saved. */
+  listShown: boolean;
+  /** The saved choice `showList` set aside; it counts while `listShown`. */
+  listCollapsedBefore: boolean;
   bottomOpen: boolean;
   bottomAutoCollapsed: boolean;
   /** A restored panel can attach but must never create a new shell on mount. */
@@ -16,6 +20,10 @@ interface Layout {
   bottomTab: string;
   bottomHeight: number;
   toggleList(): void;
+  /** Opens a folded list. */
+  showList(): void;
+  /** Folds again the list that `showList` opened on a narrow frame. */
+  settleList(): void;
   toggleBottom(): void;
   setBottomTab(tab: string): void;
   setListWidth(px: number): void;
@@ -31,13 +39,15 @@ export function isListCollapsed(layout: { listCollapsed: boolean; listAutoCollap
 const panelState = ({
   listWidth,
   listCollapsed,
+  listShown,
+  listCollapsedBefore,
   bottomOpen,
   bottomAutoCollapsed,
   bottomHeight,
   bottomTab,
 }: Layout) => ({
   listWidth,
-  listCollapsed,
+  listCollapsed: listShown ? listCollapsedBefore : listCollapsed,
   bottomOpen: bottomOpen || bottomAutoCollapsed,
   bottomHeight,
   bottomTab,
@@ -62,6 +72,10 @@ function readPanels(value: unknown, fallback: ReturnType<typeof panelState>) {
 let owner: string | undefined;
 let switching = false;
 let frameHeight: number | undefined;
+let frameWidth: number | undefined;
+export function observeFrameWidth(width?: number) {
+  frameWidth = width;
+}
 export function observeFrameHeight(height?: number) {
   frameHeight = height;
 }
@@ -92,10 +106,12 @@ const storage = createJSONStorage<ReturnType<typeof panelState>>(() => ({
 }));
 export const useLayout = create<Layout>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       listWidth: 260,
       listCollapsed: false,
       listAutoCollapsed: false,
+      listShown: false,
+      listCollapsedBefore: false,
       bottomOpen: false,
       bottomAutoCollapsed: false,
       restoreBottom: false,
@@ -103,7 +119,26 @@ export const useLayout = create<Layout>()(
       bottomHeight: 260,
       // A hidden list always opens, even one the user collapsed before the frame narrowed.
       toggleList: () =>
-        set((s) => (isListCollapsed(s) ? { listCollapsed: false, listAutoCollapsed: false } : { listCollapsed: true })),
+        set((s) => ({
+          listShown: false,
+          ...(isListCollapsed(s) ? { listCollapsed: false, listAutoCollapsed: false } : { listCollapsed: true }),
+        })),
+      // Both look first: a `set` writes to storage even when nothing changes.
+      showList: () => {
+        const s = get();
+        if (!isListCollapsed(s)) return;
+        const narrow = autoCollapse(frameWidth ?? window.innerWidth, 0).list;
+        set({
+          listCollapsed: false,
+          listAutoCollapsed: false,
+          listShown: narrow,
+          listCollapsedBefore: s.listCollapsed,
+        });
+      },
+      settleList: () => {
+        const { listShown, listCollapsedBefore } = get();
+        if (listShown) set({ listShown: false, listAutoCollapsed: true, listCollapsed: listCollapsedBefore });
+      },
       toggleBottom: () => set((s) => ({ bottomOpen: !s.bottomOpen, restoreBottom: false, bottomAutoCollapsed: false })),
       setBottomTab: (tab) => set({ bottomTab: tab, restoreBottom: false }),
       setListWidth: (px) => {
@@ -132,7 +167,11 @@ export function bindProjectPanels() {
     }
     switching = true;
     try {
-      useLayout.setState(panel);
+      // A list `showList` holds open stays open and is still to be folded; its saved choice is the new project's.
+      const { listShown } = useLayout.getState();
+      useLayout.setState(
+        listShown ? { ...panel, listCollapsed: false, listCollapsedBefore: panel.listCollapsed } : panel,
+      );
     } finally {
       switching = false;
     }

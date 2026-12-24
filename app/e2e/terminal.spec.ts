@@ -13,7 +13,7 @@ test("terminal reload and daemon restart preserve scrollback and search", async 
   await page.goto(`/terminal?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
   await expect(page.getByText("데몬 연결됨")).toBeVisible();
   await page.getByRole("button", { name: "새 터미널", exact: true }).click();
-  const terminal = page.locator("[data-terminal-page] [data-keyscope=terminal]").first();
+  const terminal = page.locator("[data-workbench] [data-keyscope=terminal]").first();
   await focusLiveTerminal(terminal);
   await page.keyboard.type("for i in $(seq 1 300); do printf 'history-%04d\\n' \"$i\"; done\n");
   await expect(terminal.locator(".xterm-rows")).toContainText("history-0300");
@@ -52,7 +52,7 @@ test("split panes persist and closing a pane keeps its session available", async
   await page.goto(`/terminal?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
   await expect(page.getByText("데몬 연결됨")).toBeVisible();
   await page.getByRole("button", { name: "새 터미널", exact: true }).click();
-  const panes = page.locator("[data-terminal-page] [data-keyscope=terminal]");
+  const panes = page.locator("[data-workbench] [data-keyscope=terminal]");
   await expect(panes).toHaveCount(1);
   await focusLiveTerminal(panes.first());
   await page.keyboard.press("Control+Shift+E");
@@ -61,7 +61,7 @@ test("split panes persist and closing a pane keeps its session available", async
   await page.keyboard.type("echo second-pane\n");
   await expect(panes.nth(1).locator(".xterm-rows")).toContainText("second-pane");
   const secondId = await page
-    .locator("[data-terminal-page] [data-terminal-session]")
+    .locator("[data-workbench] [data-terminal-session]")
     .nth(1)
     .getAttribute("data-terminal-session");
   await page.reload();
@@ -81,4 +81,31 @@ test("split panes persist and closing a pane keeps its session available", async
   await expect(popup.locator(".xterm-rows")).toContainText("second-pane");
   expect(popup.url()).toContain("renderer=dom");
   await popup.close();
+});
+
+test("a syllable being composed stays with its shell when the other pane is pressed", async ({ page, stack }) => {
+  await page.goto(`/terminal?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
+  await expect(page.getByText("데몬 연결됨")).toBeVisible();
+  await page.getByRole("button", { name: "새 터미널", exact: true }).click();
+  const panes = page.locator("[data-workbench] [data-keyscope=terminal]");
+  await focusLiveTerminal(panes.first());
+  await page.keyboard.press("Control+Shift+E");
+  await expect(panes).toHaveCount(2);
+  const left = panes.nth(0);
+  const right = panes.nth(1);
+  await focusLiveTerminal(right);
+  await focusLiveTerminal(left);
+  // Composition as the browser reports it, set through CDP. No input method of the system takes part.
+  const browser = await page.context().newCDPSession(page);
+  await browser.send("Input.imeSetComposition", { text: "한", selectionStart: 1, selectionEnd: 1 });
+  await expect(left.locator(".composition-view.active")).toHaveText("한");
+  await right.click();
+  await expect(right.locator(".xterm-helper-textarea")).toBeFocused();
+  // Output of a later command in the right shell: whatever the press sent has arrived by then.
+  await page.keyboard.type("echo right-$((40+2))\n");
+  await expect(right.locator(".xterm-rows")).toContainText("right-42");
+  const syllables = async (terminal: Locator) =>
+    ((await terminal.locator(".xterm-rows").textContent()) ?? "").split("한").length - 1;
+  await expect.poll(() => syllables(left)).toBe(1);
+  expect(await syllables(right)).toBe(0);
 });

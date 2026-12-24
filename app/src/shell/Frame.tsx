@@ -1,10 +1,13 @@
-import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Outlet, useRouter, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useRef } from "react";
+import { Area } from "../workbench/Area";
+import { goSection } from "../workbench/history";
 import { ActivityBar } from "./ActivityBar";
 import { BottomPanel } from "./BottomPanel";
 import { ConnectionBanner } from "./ConnectionBanner";
 import s from "./Frame.module.css";
 import { SectionBoundary } from "./SectionBoundary";
+import { SectionLayout } from "./SectionLayout";
 import { StartupProblems } from "./StartupProblems";
 import { StatusBar } from "./StatusBar";
 import { useStartArea } from "./startSource";
@@ -12,7 +15,7 @@ import { TitleBar } from "./TitleBar";
 import { useAutoCollapse } from "./useAutoCollapse";
 export function Frame({ project, onOpenPalette }: { project: ReactNode; onOpenPalette: () => void }) {
   const path = useRouterState({ select: (state) => state.matches.at(-1)?.pathname ?? state.location.pathname });
-  const navigate = useNavigate();
+  const router = useRouter();
   const frame = useRef<HTMLDivElement>(null);
   useAutoCollapse(frame);
   useStartArea(path.split("/")[1] ?? "");
@@ -29,12 +32,18 @@ export function Frame({ project, onOpenPalette }: { project: ReactNode; onOpenPa
         <StartupProblems />
         {/* Focusable, so a click on plain page text stays on the page instead of reaching <main>. */}
         <div className={s.content} data-start-area="page" tabIndex={-1}>
-          <SectionBoundary
-            resetKey={path}
-            onNavigate={() => void navigate({ to: path === "/agents" ? "/settings" : "/agents" })}
+          <SectionLayout
+            list={
+              <SectionBoundary
+                resetKey={path}
+                onNavigate={() => goSection(path === "/agents" ? "/terminal" : "/agents", router)}
+              >
+                <Outlet />
+              </SectionBoundary>
+            }
           >
-            <Outlet />
-          </SectionBoundary>
+            <Area />
+          </SectionLayout>
         </div>
         <BottomPanel />
       </main>

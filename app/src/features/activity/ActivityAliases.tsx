@@ -1,8 +1,10 @@
-import { useId, useState } from "react";
+import { useId } from "react";
+import { RpcError } from "../../rpc/client";
 import { messageText } from "../../rpc/messages";
 import { compareRev, useRpcMutation, useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button } from "../../ui";
+import { useKept } from "../../workbench/kept";
 import form from "../settings/SettingsForm.module.css";
 
 interface Draft {
@@ -26,8 +28,8 @@ export function ActivityAliases() {
   const query = useRpcQuery("projects.activity_profiles", {}, { staleTime: 0 });
   const save = useRpcMutation("projects.set_activity_aliases");
   useTopicInvalidation("projects.changed", [["projects.activity_profiles", {}]]);
-  const [choice, choose] = useState<string>();
-  const [drafts, setDrafts] = useState(new Map<string, Draft>());
+  const [choice, choose] = useKept<string | undefined>("aliases.choice", undefined);
+  const [drafts, setDrafts] = useKept("aliases.drafts", () => new Map<string, Draft>());
   const items = query.data?.items ?? [];
   const project = choice ? items.find((p) => p.id === choice) : items[0];
   const draft = project && drafts.get(project.id);
@@ -51,21 +53,26 @@ export function ActivityAliases() {
       next.delete(projectId);
       return next;
     });
-  const submit = () => {
+  // After the await, not a callback of `mutate`: that one is not called once the tab is hidden.
+  const submit = async () => {
     if (!project || !draft || disabled) return;
-    save.mutate(
-      { id: project.id, expected: draft.expected, aliases },
-      {
-        onSuccess: (_, params) => {
-          discard(params.id);
-          void query.refetch();
-        },
-        onError: (error) => {
-          if (error.code === "projects.activity_aliases_changed" || error.code === "projects.not_found")
-            void query.refetch();
-        },
-      },
-    );
+    const sent = draft.value;
+    try {
+      await save.mutateAsync({ id: project.id, expected: draft.expected, aliases });
+    } catch (error) {
+      const code = error instanceof RpcError ? error.code : "";
+      if (code === "projects.activity_aliases_changed" || code === "projects.not_found") void query.refetch();
+      return;
+    }
+    // What was typed since the save began stays, on top of what was saved.
+    setDrafts((old) => {
+      const next = new Map(old);
+      const now = next.get(project.id);
+      if (now && now.value !== sent) next.set(project.id, { expected: aliases, value: now.value });
+      else next.delete(project.id);
+      return next;
+    });
+    void query.refetch();
   };
   return (
     <section aria-label="활동 기록 프로젝트별 별칭" className={form.controls}>
@@ -162,7 +169,7 @@ export function ActivityAliases() {
               </Button>
             </div>
           )}
-          <Button disabled={disabled} onClick={submit}>
+          <Button disabled={disabled} onClick={() => void submit()}>
             {save.isPending ? "저장 중…" : "별칭 저장"}
           </Button>
           {saved !== undefined && (awaiting || saved === current) && <p role="status">별칭을 저장했습니다.</p>}

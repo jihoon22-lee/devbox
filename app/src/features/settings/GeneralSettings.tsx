@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { SECTIONS } from "../../shell/sections";
 import { ActivityConsent } from "../activity/Consent";
 import { setWorkspaceEnabled, useWorkspace, WorkspaceOwner } from "../projects/workspace";
@@ -28,18 +28,20 @@ function NumberPreference({
   max: number;
   onCommit(value: number): void;
 }) {
-  const [draft, setDraft] = useState(String(value));
-  useEffect(() => setDraft(String(value)), [value]);
+  // What is being typed; without it the current value is shown.
+  const [draft, setDraft] = useState<string>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a change of the value replaces what is typed.
+  useEffect(() => setDraft(undefined), [value]);
   const commit = () => {
+    if (draft === undefined) return;
+    setDraft(undefined);
     const parsed = draft.trim() ? Number(draft) : Number.NaN;
-    if (!Number.isFinite(parsed)) {
-      setDraft(String(value));
-      return;
-    }
-    const next = Math.min(max, Math.max(min, parsed));
-    setDraft(String(next));
-    onCommit(next);
+    if (Number.isFinite(parsed)) onCommit(Math.min(max, Math.max(min, parsed)));
   };
+  // React calls no `onBlur` for a field that leaves the screen, as with another tab.
+  const leave = useRef(commit);
+  leave.current = commit;
+  useEffect(() => () => leave.current(), []);
   return (
     <p>
       <label>
@@ -48,7 +50,7 @@ function NumberPreference({
           type="number"
           min={min}
           max={max}
-          value={draft}
+          value={draft ?? String(value)}
           onChange={(event) => setDraft(event.target.value)}
           onBlur={commit}
           onKeyDown={(event) => {
@@ -123,8 +125,8 @@ function WorkspaceSettings() {
         프로젝트별 작업 환경 기억
       </label>
       <p>
-        패널 배치, 파일 경로와 탭·분할·커서·스크롤 위치, 선택한 실행 ID를 이 기기에 저장합니다. 복원할 때 명령을 다시
-        실행하지 않습니다. 끄면 이 복원 정보만 지우고 초안과 터미널은 유지합니다.
+        목록과 하단 패널의 배치는 프로젝트마다, 열린 탭·칸과 파일의 커서·스크롤 위치는 이 기기에 저장합니다. 복원할 때
+        명령을 다시 실행하지 않습니다. 끄면 이 복원 정보만 지우고 초안과 열린 터미널 칸은 유지합니다.
       </p>
       {workspace.unavailable && (
         <p role="alert">작업 환경 설정을 저장하거나 불러오지 못했습니다. 브라우저 저장 공간과 권한을 확인하세요.</p>

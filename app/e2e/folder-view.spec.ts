@@ -98,7 +98,7 @@ test("an unregistered repository is read without running it", async ({ page, sta
   const before = contents(join(repo, ".git"));
   await open(page, stack, "/terminal");
   await page.getByRole("button", { name: "새 터미널", exact: true }).click();
-  const pane = page.locator("[data-terminal-page] [data-terminal-session]");
+  const pane = page.locator("[data-workbench] [data-terminal-session]");
   // Drawn first: before that there is no status to wait out, and keys typed while attaching are dropped.
   await expect(pane.locator(".xterm-rows")).toBeVisible();
   await expect(pane.getByRole("status")).toHaveCount(0);
@@ -112,7 +112,7 @@ test("an unregistered repository is read without running it", async ({ page, sta
     .getByRole("button", { name: / 메뉴$/ })
     .click();
   await page.getByRole("menuitem", { name: "이 폴더 보기", exact: true }).click();
-  const view = page.getByRole("dialog", { name: /^이 폴더 보기/ });
+  const view = page.locator(`[data-pane-target="folder:session:${session}"]`);
   const files = view.getByRole("list", { name: "폴더의 파일" });
   await expect(files.getByRole("listitem").filter({ hasText: "file-link" })).toContainText("링크");
   await expect(files.getByRole("listitem").filter({ hasText: "folder-link" })).toContainText("링크");
@@ -204,7 +204,9 @@ test("a dedicated folder becomes a project", async ({ page, stack }) => {
   writeFileSync(join(folder, "report.txt"), "first draft\n");
 
   await open(page, stack, `/agents`);
+  // The first screen beside the list offers the same task.
   await page
+    .getByRole("complementary", { name: "목록" })
     .getByRole("button")
     .filter({ has: page.getByText("Write the report", { exact: true }) })
     .click();
@@ -230,9 +232,11 @@ test("a dedicated folder becomes a project", async ({ page, stack }) => {
 
   await page.keyboard.press("Control+Shift+F");
   await page.getByRole("textbox", { name: "검색어" }).fill("dedicatedmarker");
+  // The open file's tab and its row in the list have the name too; only a hit goes on with the project.
+  const hit = page.getByRole("button", { name: `report.txt ${name}` });
   await expect(async () => {
     await page.getByRole("button", { name: "검색", exact: true }).click();
-    await expect(page.getByRole("button", { name: /report\.txt/ })).toBeVisible({ timeout: 2000 });
+    await expect(hit).toBeVisible({ timeout: 2000 });
   }).toPass({ timeout: 20_000 });
 
   const after = await stack.rpc("agents.get", { id });

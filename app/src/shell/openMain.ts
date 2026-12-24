@@ -1,8 +1,9 @@
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { useAgentsUi } from "../features/agents/ui";
+import { agentCursor, useAgentsUi } from "../features/agents/ui";
 import { useDocuments } from "../features/documents/store";
 import { SETTINGS_TABS, type SettingsTab } from "../features/settings/open";
 import { openNewTerminal } from "../features/terminal/newTerminal";
+import { hasToolInput } from "../features/tools/transforms/frame/toolState";
 import {
   type HandoffSource,
   MAX_HANDOFF_BYTES,
@@ -11,6 +12,8 @@ import {
   useTransformHandoff,
 } from "../features/tools/transforms/handoff";
 import { useToasts } from "../ui/Toast";
+import { AGENT_ID, applyLink, readLink } from "../workbench/links";
+import { interrupted } from "../workbench/open";
 import { useCommands } from "./commands";
 import { OPEN_POPUP } from "./keymap";
 import { SECTIONS } from "./sections";
@@ -86,27 +89,64 @@ export interface MainNavigationPrompt {
   answer(approved: boolean): void;
 }
 
-function navigation(value: unknown, showAgent: (id?: string) => void) {
+interface Action {
+  label: string;
+  /** Whether running it now would throw away something typed. */
+  loses(): boolean;
+  run(): void;
+  /** Of the question before a move that loses typed input. */
+  title?: string;
+  confirmLabel?: string;
+  /** Runs instead of `run` when the user answered that question. */
+  approved?(): void;
+  addsBehind?: boolean;
+}
+
+/** A field of a pane that does not stay when its tab is hidden (a secret), with something in it. */
+const unkeptInput = () =>
+  Array.from(document.querySelectorAll<HTMLInputElement>("[data-unkept]")).some((field) => field.value !== "");
+
+/** A connection or a collection run that switching its pane to another tool would end. */
+const liveWork = () => !!document.querySelector("[data-live]");
+
+/** `look`: the next one may take its tab, as when it is asked for in the main window itself. */
+function agentRequest(id: string, label: string, look = false): Action | undefined {
+  const link = readLink("/agents", { id });
+  if (!link) return;
+  return {
+    label,
+    loses: unkeptInput,
+    run: () => void applyLink(link, { outside: !look || interrupted() }),
+    // The user's own answer: the dialog that asked is still closing and must not count as in front.
+    approved: () => void applyLink(link),
+    // Only adds a tab while something is in front, so it need not wait for that or ask.
+    addsBehind: true,
+  };
+}
+
+/** `listEdited`: whether the list on the left holds typing, which another list would throw away. */
+function navigation(value: unknown, showAgents: () => void, listEdited: () => boolean): Action | undefined {
   if (typeof value === "string" && allowed.has(value)) {
     const command = useCommands.getState().items.get(value);
     if (!command) return;
-    return {
-      kind: value === "palette" || value === "projects.open" ? "overlay" : "page",
-      label: command.label,
-      run: command.run,
-    };
+    // It opens a task, so it is treated as a request for that task.
+    if (value === "agents.nextWaiting") {
+      const id = agentCursor.next?.();
+      return id ? agentRequest(id, command.label, true) : undefined;
+    }
+    // The other views only put a window over the screen.
+    const loses = value.startsWith("go.") ? listEdited : value.startsWith("settings.tab.") ? unkeptInput : () => false;
+    return { label: command.label, loses, run: command.run };
   }
   if (!value || typeof value !== "object") return;
-  if ("agent" in value && typeof value.agent === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value.agent)) {
-    const id = value.agent;
-    return { kind: "page", label: "에이전트 작업 열기", run: () => showAgent(id) };
-  }
+  if ("agent" in value && typeof value.agent === "string" && AGENT_ID.test(value.agent))
+    return agentRequest(value.agent, "에이전트 작업 열기");
   if ("newTerminal" in value) {
     const source = parseStartSource(value.newTerminal);
     if (source === undefined) return;
     return {
-      kind: "page",
       label: "새 터미널",
+      loses: unkeptInput,
       title: "분리 창에서 요청한 새 터미널을 열까요?",
       confirmLabel: "새 터미널 열기",
       run: () => void openNewTerminal({ source }),
@@ -116,11 +156,12 @@ function navigation(value: unknown, showAgent: (id?: string) => void) {
     const source = parseStartSource(value.newAgent);
     if (source === undefined) return;
     return {
-      kind: "page",
       label: "새 에이전트 작업",
+      loses: () => false,
       run: () => {
         useAgentsUi.getState().setCreating(true, undefined, source);
-        showAgent();
+        // The form opens over the screen: a list being typed in stays.
+        if (!listEdited()) showAgents();
       },
     };
   }
@@ -133,39 +174,37 @@ function navigation(value: unknown, showAgent: (id?: string) => void) {
       (source === "editor" || source === "terminal" || source === "log")
     )
       return {
-        kind: "page",
         label: "선택을 변환 도구로 보내기",
         title: "분리 창에서 선택한 내용을 열까요?",
         confirmLabel: "변환 도구에서 열기",
+        // The text replaces what a converter holds, also one in a hidden tab, and the tool on screen.
+        loses: () => hasToolInput() || unkeptInput() || liveWork(),
         run: () => void sendToTransforms(text, source),
       };
   }
 }
 
-export function receiveMainNavigation(
-  showAgent: (id?: string) => void,
-  prompt: (request?: MainNavigationPrompt) => void,
-) {
+export function receiveMainNavigation(showAgents: () => void, prompt: (request?: MainNavigationPrompt) => void) {
   let disposed = false;
   let pending: MainNavigationPrompt | undefined;
-  // Tools and settings hold drafts even in controls that are not currently visible. Elsewhere
-  // track only which mounted fields changed, never their values (e.g. a commit message).
+  // Panes keep what was typed in them. A list does not: track only which of its fields changed, never
+  // their values (e.g. a stash message).
   const edited = new WeakSet<EventTarget>();
   const mark = (event: Event) => {
     if (event.target) edited.add(event.target);
   };
-  // Not xterm's own text field: every typed character edits it, and what was typed is already in the shell.
-  // A search field is not input either: there is nothing in it to lose.
-  const fields = 'main input:not([type="search"]), main textarea:not(.xterm-helper-textarea), main select';
-  const mayReplaceInput = () =>
-    /^\/(tools|settings)\/?$/.test(location.pathname) ||
-    Array.from(document.querySelectorAll(fields)).some((field) => edited.has(field));
+  // A search field is not input: there is nothing in it to lose.
+  const list = '[data-region="list"]';
+  const fields = `${list} input:not([type="search"]), ${list} textarea, ${list} select`;
+  const listEdited = () => Array.from(document.querySelectorAll(fields)).some((field) => edited.has(field));
   const receive = (value: unknown) => {
     if (disposed || pending || useDocuments.getState().windowClosing) return;
-    if (document.querySelector(OPEN_POPUP)) return;
-    const action = navigation(value, showAgent);
+    const action = navigation(value, showAgents, listEdited);
     if (!action) return;
-    if (action.kind === "overlay" || !mayReplaceInput()) {
+    // A composition counts too for a link: the question below would take the focus from it.
+    const covered = action.addsBehind ? interrupted() : !!document.querySelector(OPEN_POPUP);
+    if (covered && !action.addsBehind) return;
+    if (covered || !action.loses()) {
       action.run();
       return;
     }
@@ -178,7 +217,8 @@ export function receiveMainNavigation(
         if (disposed || pending !== request) return;
         pending = undefined;
         prompt();
-        if (approved && !useDocuments.getState().windowClosing && history.state?.__TSR_key === entry) action.run();
+        if (approved && !useDocuments.getState().windowClosing && history.state?.__TSR_key === entry)
+          (action.approved ?? action.run)();
       },
     };
     pending = request;

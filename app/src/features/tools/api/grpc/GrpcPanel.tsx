@@ -7,13 +7,15 @@ import { useCallback, useState } from "react";
 import type { CollectionRoot, GrpcCatalog, TlsOptions } from "../../../../rpc/gen/rpc";
 import { localizedError } from "../../../../rpc/messages";
 import { Banner, Button } from "../../../../ui";
+import { useKept } from "../../../../workbench/kept";
 import s from "../Api.module.css";
 import { SendFailure, useApiBackend } from "../backend";
 import type { Row } from "../model/draft";
 import { ParamTable } from "../ParamTable";
 import { ProfileFiles, type RootChoice, useProfileFile } from "../profileFile";
-import { failureText } from "../realtime/messages";
+import { failureText, LEFT_CONNECTION } from "../realtime/messages";
 import { toolEnv } from "../toolEnv";
+import { useAlive } from "../useAlive";
 import {
   allMethods,
   type Drafts,
@@ -40,16 +42,17 @@ function prepared(target: string, metadata: Row[], tls: TlsOptions, json: string
 
 export function GrpcPanel({ roots }: { roots: RootChoice[] }) {
   const backend = useApiBackend();
-  const profile = useProfileFile();
-  const { calls, start, cancel } = useGrpcCalls();
-  const [target, setTarget] = useState("");
-  const [metadata, setMetadata] = useState<Row[]>([]);
-  const [tls, setTls] = useState<TlsOptions>(TLS);
-  const [protoText, setProtoText] = useState("");
-  const [catalog, setCatalog] = useState<GrpcCatalog | null>(null);
-  const [filter, setFilter] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Drafts>(emptyDrafts);
+  const alive = useAlive();
+  const profile = useProfileFile("grpc");
+  const { calls, left, start, cancel } = useGrpcCalls();
+  const [target, setTarget] = useKept("grpc.target", "");
+  const [metadata, setMetadata] = useKept<Row[]>("grpc.metadata", []);
+  const [tls, setTls] = useKept<TlsOptions>("grpc.tls", TLS);
+  const [protoText, setProtoText] = useKept("grpc.protoText", "");
+  const [catalog, setCatalog] = useKept<GrpcCatalog | null>("grpc.catalog", null);
+  const [filter, setFilter] = useKept("grpc.filter", "");
+  const [selected, setSelected] = useKept<string | null>("grpc.selected", null);
+  const [drafts, setDrafts] = useKept<Drafts>("grpc.drafts", emptyDrafts);
   const [notice, setNotice] = useState<string>();
   const [failure, setFailure] = useState<{ code: string; detail?: unknown; diagnosticId?: string }>();
   const blocked = profile.file !== null && !profile.file.reviewed;
@@ -59,7 +62,7 @@ export function GrpcPanel({ roots }: { roots: RootChoice[] }) {
     .filter(Boolean);
   const method = allMethods(catalog).find((m) => m.fullName === selected) ?? null;
   const draft = method ? draftOf(drafts, target, method) : null;
-  const select = useCallback((next: string) => setSelected(next), []);
+  const select = useCallback((next: string) => setSelected(next), [setSelected]);
 
   async function open(root: CollectionRoot, path: string) {
     const loaded = await profile.load(root, path);
@@ -90,7 +93,8 @@ export function GrpcPanel({ roots }: { roots: RootChoice[] }) {
     setNotice(undefined);
     setFailure(undefined);
     try {
-      setCatalog(await backend.grpcDescribe({ ...p, protoFiles: protoFiles.length ? protoFiles : null }));
+      const found = await backend.grpcDescribe({ ...p, protoFiles: protoFiles.length ? protoFiles : null });
+      if (alive.current) setCatalog(found);
     } catch (error) {
       setFailure(
         error instanceof SendFailure
@@ -118,7 +122,11 @@ export function GrpcPanel({ roots }: { roots: RootChoice[] }) {
   const latest = calls[0];
   const shownNotice = notice ?? profile.notice;
   return (
-    <section className={s.pane} aria-label="gRPC">
+    <section
+      className={s.pane}
+      aria-label="gRPC"
+      data-live={calls.some((call) => call.status === "running") || undefined}
+    >
       <ProfileFiles roots={roots} suffix={GRPC_FILE_SUFFIX} label="gRPC 파일" onOpen={(r, p) => void open(r, p)} />
       {blocked && (
         <Banner
@@ -170,6 +178,7 @@ export function GrpcPanel({ roots }: { roots: RootChoice[] }) {
           onChange={(event) => setProtoText(event.target.value)}
         />
       </details>
+      {left && <Banner tone="info">{LEFT_CONNECTION}</Banner>}
       {shownNotice && <Banner tone="warn">{shownNotice}</Banner>}
       {failure && <Banner tone="danger">{failureText(failure)}</Banner>}
       <MethodPicker

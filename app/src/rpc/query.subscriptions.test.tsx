@@ -3,8 +3,8 @@ import { type ReactNode, StrictMode } from "react";
 import { AgentDataProvider } from "../features/agents/AgentData";
 import { useAgentsData } from "../features/agents/hooks";
 import { memoryJournal } from "../features/documents/offlineJournal";
-import { NotesPage } from "../features/notes/NotesPage";
-import { useNoteSelection } from "../features/notes/selection";
+import { NotePane } from "../features/notes/NotePane";
+import { NotesRoute } from "../features/notes/NotesRoute";
 import { NotesSession } from "../features/notes/session";
 import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire } from "../features/projects/test-wire";
@@ -42,7 +42,6 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
   cleanup();
   useCurrentProject.getState().set(undefined);
-  useNoteSelection.getState().select();
   vi.useRealTimers();
 });
 
@@ -95,13 +94,13 @@ test.each(["initial", "remount"])(
 
 test("the notes list and the open note share one tree refresh and still refresh backlinks", async () => {
   const { wire, show } = await ready();
-  useNoteSelection.getState().select("fixture.md");
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(350);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(280);
   show(
     <TooltipProvider>
       <NotesSession journal={memoryJournal()} windowId="fixture" />
-      <NotesPage />
+      <NotesRoute />
+      <NotePane path="fixture.md" />
     </TooltipProvider>,
   );
   expect(wire.requests("notes.tree")).toHaveLength(1);

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ErrorCode } from "../../rpc/client";
 import type { Run } from "../../rpc/gen/rpc";
@@ -6,32 +6,44 @@ import { messageFor } from "../../rpc/messages";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { useToasts } from "../../ui";
 import { ToastHost } from "../../ui/Toast";
+import { resetWorkbench } from "../../workbench/store";
+import { renderSection } from "../../workbench/test-area";
+import { useCurrentProject } from "../projects/store";
 import { trustPreview } from "../projects/trust-fixtures";
 import { RunStopUndo } from "./RunStopUndo";
-import { ProjectRuns } from "./RunsPage";
+import { RunsRoute } from "./RunsRoute";
 import { RunWire, runFixture, serviceDefinition } from "./test-wire";
 
 function show(wire: RunWire) {
-  return render(
-    <RpcProvider client={wire.client}>
+  return renderSection(
+    <>
       <RunStopUndo />
-      <ProjectRuns projectId="p" />
-      <ToastHost />
-    </RpcProvider>,
+      <RunsRoute />
+    </>,
+    { client: wire.client },
   );
 }
+/** Nothing opens by itself: the row is what opens a run. */
+const press = async () => userEvent.click(await screen.findByRole("button", { name: "web 로그" }));
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
+  useCurrentProject.setState({ id: "p", unlinked: false });
+});
 afterEach(() => {
-  localStorage.removeItem("devbox.workspace.v1.run.p");
+  cleanup();
+  resetWorkbench();
+  useCurrentProject.setState({ id: undefined });
   for (const toast of useToasts.getState().items) useToasts.getState().dismiss(toast.id);
 });
 test("open_run_detail_follows_restart and retains a selected run beyond the latest page", async () => {
   const wire = new RunWire();
   show(wire);
+  await press();
   expect(await screen.findByText("PID 111")).toBeVisible();
+  // The pane keeps its run although the list's latest one is a newer one now.
   wire.selected = { ...runFixture, pid: 777, restarts: 2, attemptId: "attempt-2" };
   wire.runs = [{ ...runFixture, id: "newer-run" }];
-  // Click pins this invocation before new history arrives.
-  await userEvent.click(screen.getByRole("button", { name: "web 로그" }));
   act(() => wire.changed("2"));
   expect(await screen.findByText("PID 777")).toBeVisible();
   expect(screen.getByText("재시작 2회")).toBeVisible();
@@ -83,6 +95,7 @@ test.each([
 test("this PC start avoids approval and service stop undo restarts the same run with current trust", async () => {
   const wire = new RunWire();
   show(wire);
+  await press();
   await screen.findByText("PID 111");
   await userEvent.click(screen.getByRole("button", { name: "web 중지" }));
   await waitFor(() => expect(wire.requests("runtime.stop")).toHaveLength(1));
@@ -105,6 +118,7 @@ test("this PC start avoids approval and service stop undo restarts the same run 
 test("a service that undo cannot restart shows what to do next in its toast", async () => {
   const wire = new RunWire();
   show(wire);
+  await press();
   await screen.findByText("PID 111");
   await userEvent.click(screen.getByRole("button", { name: "web 중지" }));
   await waitFor(() => expect(wire.requests("runtime.stop")).toHaveLength(1));
@@ -118,6 +132,7 @@ test("a service that undo cannot restart shows what to do next in its toast", as
 test("a service that undo failed to restart unexpectedly shows the diagnostic ID in its toast", async () => {
   const wire = new RunWire();
   show(wire);
+  await press();
   await screen.findByText("PID 111");
   await userEvent.click(screen.getByRole("button", { name: "web 중지" }));
   await waitFor(() => expect(wire.requests("runtime.stop")).toHaveLength(1));
@@ -154,6 +169,7 @@ test("Windows details expose target directory and notice without reporting wrapp
     windows: { directory: "C:\\dev\\owned", notice: "Windows에서 실행 · 자식 프로세스 종료는 보장하지 않음" },
   };
   show(wire);
+  await press();
   expect(await screen.findByText(/실행 폴더: C:/)).toBeVisible();
   expect(screen.getByText("Windows 자원 측정 없음")).toBeVisible();
   expect(wire.requests("observe.processes")).toHaveLength(0);
@@ -308,14 +324,12 @@ test("a rejected stale deletion refreshes the definitions and requires a new con
   expect(await screen.findByRole("dialog")).toHaveTextContent("이 PC 저장소에서");
 });
 
-test("selecting an unstarted definition names the empty history and keeps its primary start action", async () => {
+test("an unstarted definition's name is a text and keeps its primary start action", async () => {
   const wire = new RunWire();
   wire.runs = [];
   show(wire);
-  const log = await screen.findByRole("button", { name: "web 로그" });
-  await userEvent.click(log);
-  expect(log).toHaveAttribute("aria-pressed", "true");
-  expect(await screen.findByText("web 실행 기록이 없습니다")).toBeVisible();
+  expect(await screen.findByTitle("아직 실행하지 않았습니다")).toHaveTextContent("web");
+  expect(screen.queryByRole("button", { name: "web 로그" })).toBeNull();
   expect(screen.getByRole("button", { name: "web 시작" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "web 중지" })).not.toBeInTheDocument();
 });

@@ -15,7 +15,7 @@ beforeEach(() => {
   useCurrentProject.setState({ id: undefined, unlinked: false });
 });
 function List() {
-  return <AgentList data={useAgentsData()} onSelect={() => {}} header={null} />;
+  return <AgentList data={useAgentsData()} header={null} />;
 }
 async function setup(items: typeof projects, tasks: ReturnType<typeof task>[] = []) {
   const wire = new ProjectWire();
@@ -36,7 +36,7 @@ async function setup(items: typeof projects, tasks: ReturnType<typeof task>[] = 
   });
   return wire;
 }
-// [새 에이전트 작업] is the body's action (AgentsPage.test.tsx), so it stays in view with the list collapsed.
+// The list's own header holds [새 에이전트 작업] (AgentsRoute.test.tsx).
 test.each([
   ["no project is registered", []],
   ["projects exist", projects],

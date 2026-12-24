@@ -1,9 +1,9 @@
-import { useState } from "react";
 import type { SourceTarget } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { Banner, Button } from "../../ui";
 import { gitError, requestGit, runGit, sourceTargetKey, useSourceGit } from "./gitState";
+import { useGitTools } from "./gitTools";
 export function StashPanel({ target }: { target: SourceTarget }) {
   const client = useRpc();
   const list = useRpcQuery("git.stash_list", { target });
@@ -11,8 +11,9 @@ export function StashPanel({ target }: { target: SourceTarget }) {
   const busy = useSourceGit(
     (state) => state.entries[sourceTargetKey(target)]?.busy || !!state.entries[sourceTargetKey(target)]?.uncertain,
   );
-  const [message, setMessage] = useState("");
-  const [untracked, setUntracked] = useState(false);
+  const message = useGitTools((state) => state.byProject[target.projectId]?.stashMessage) ?? "";
+  const update = useGitTools((state) => state.update);
+  const untracked = useGitTools((state) => state.byProject[target.projectId]?.stashUntracked) ?? false;
   const disabled = busy || !status.data || status.isFetching || !!status.error || !!list.error || list.isFetching;
   return (
     <section aria-label="stash">
@@ -28,10 +29,18 @@ export function StashPanel({ target }: { target: SourceTarget }) {
       {(list.error || status.error) && <Banner tone="danger">{gitError(list.error ?? status.error)}</Banner>}
       <label>
         stash 설명
-        <input aria-label="stash 설명" value={message} onChange={(event) => setMessage(event.target.value)} />
+        <input
+          aria-label="stash 설명"
+          value={message}
+          onChange={(event) => update(target.projectId, { stashMessage: event.target.value })}
+        />
       </label>
       <label>
-        <input type="checkbox" checked={untracked} onChange={(event) => setUntracked(event.target.checked)} />
+        <input
+          type="checkbox"
+          checked={untracked}
+          onChange={(event) => update(target.projectId, { stashUntracked: event.target.checked })}
+        />
         추적하지 않는 파일 포함
       </label>
       <Button

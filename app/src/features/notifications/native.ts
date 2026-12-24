@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { runNavigationState } from "../runs/search";
 import { useNotifications } from "./store";
 
 interface Attention {
@@ -19,7 +18,7 @@ export interface RunNavigation {
   to: "/runs";
   search: { projectId: string; runId?: string; task?: string };
 }
-export type NativeNavigation = AgentNavigation | (RunNavigation & { state?: ReturnType<typeof runNavigationState> });
+export type NativeNavigation = AgentNavigation | RunNavigation;
 type NavigationIntent = NativeNavigation & { sequence: number };
 function mainHost() {
   return "__TAURI_INTERNALS__" in window && getCurrentWindow().label === "main";
@@ -58,8 +57,11 @@ function intent(value: unknown): value is NavigationIntent {
     (valid(runId) || valid(task))
   );
 }
-/** Register before reading pending state; ack only a completed navigation while still mounted. */
-export function subscribeNativeNavigation(navigate: (target: NativeNavigation) => Promise<void> | void) {
+/**
+ * Register before reading pending state; ack only a completed navigation while still mounted. `navigate`
+ * answers `false` when the target only got a tab: its notice then stays unread.
+ */
+export function subscribeNativeNavigation(navigate: (target: NativeNavigation) => boolean | void | Promise<void>) {
   if (!mainHost()) return () => {};
   let cancelled = false;
   let release: (() => void) | undefined;
@@ -73,8 +75,8 @@ export function subscribeNativeNavigation(navigate: (target: NativeNavigation) =
         if (cancelled || value.sequence < newest) return;
         const activatedAtMs = Date.now();
         const { sequence: _sequence, ...target } = value;
-        await navigate(target.to === "/runs" ? { ...target, state: runNavigationState() } : target);
-        if (!cancelled && target.to === "/agents" && target.search.id) {
+        const shown = await navigate(target);
+        if (!cancelled && shown !== false && target.to === "/agents" && target.search.id) {
           useNotifications.getState().markReadIfUnchanged(`agent:${target.search.id}`, activatedAtMs);
         }
         if (!cancelled) await invoke("acknowledge_navigation", { sequence: value.sequence });

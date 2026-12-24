@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { downloadTextResult, ToolOutput, ToolTextArea } from "../frame";
+import { useToolState } from "../frame/toolState";
 import { convertJsonYaml, type JsonYamlDirection } from "../lib/jsonYaml";
 
 const DIRECTION_LABELS: Readonly<Record<JsonYamlDirection, string>> = {
@@ -8,8 +9,8 @@ const DIRECTION_LABELS: Readonly<Record<JsonYamlDirection, string>> = {
 };
 
 export function JsonYamlTool() {
-  const [direction, setDirection] = useState<JsonYamlDirection>("json-to-yaml");
-  const [input, setInput] = useState("");
+  const [direction, setDirection] = useToolState<JsonYamlDirection>("direction", "json-to-yaml");
+  const [input, setInput] = useToolState("input", "");
   const [actionError, setActionError] = useState<string | null>(null);
   const result = useMemo(() => convertJsonYaml(input, direction), [direction, input]);
   const outputName = direction === "json-to-yaml" ? "converted.yaml" : "converted.json";

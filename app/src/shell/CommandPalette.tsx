@@ -1,5 +1,8 @@
 import { type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Dialog, Kbd } from "../ui";
+import { Dialog, Kbd, useToasts } from "../ui";
+import { activePane } from "../workbench/layout";
+import { useWorkbench } from "../workbench/store";
+import { targetKey } from "../workbench/target";
 import s from "./CommandPalette.module.css";
 import { type Command, useCommands } from "./commands";
 import { afterPaint, reportPalettePaint } from "./paintTrace";
@@ -46,6 +49,12 @@ export function CommandPalette({
   );
 }
 
+/** Read from the layout: the palette's own focus changes nothing there. */
+function activeKey(): string | undefined {
+  const target = activePane(useWorkbench.getState().layout);
+  return target && targetKey(target);
+}
+
 interface Selection {
   id: string;
   index: number;
@@ -81,6 +90,7 @@ function PaletteContents({
   const input = useRef<HTMLInputElement>(null);
   const pressed = useRef<Command | null>(null);
   const [query, setQuery] = useState("");
+  const [pane] = useState(activeKey);
   const id = useId();
   const needle = query.trim().toLocaleLowerCase();
   const list = useMemo(() => {
@@ -105,6 +115,11 @@ function PaletteContents({
   function run(index: number) {
     const command = list[index];
     if (!command || useCommands.getState().items.get(command.id) !== command) return;
+    if (command.pane && activeKey() !== pane) {
+      onClose();
+      useToasts.getState().push({ tone: "warn", title: "현재 칸이 바뀌어 실행하지 않았습니다" });
+      return;
+    }
     const palette = document.getElementById("devbox-command-palette");
     let focused: HTMLElement | null = null;
     const capture = (event: FocusEvent) => {

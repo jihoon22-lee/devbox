@@ -1,7 +1,9 @@
 import { fireEvent, render } from "@testing-library/react";
 import { McpCatalog } from "../features/tools/api/mcp/McpCatalog";
 import type { McpState } from "../features/tools/api/mcp/session";
-import { allowedWhileFocused, type Binding, matches, useKeymap } from "./keymap";
+import { PaneCommands } from "../workbench/PaneCommands";
+import { allowedWhileFocused, type Binding, matches, popupOpen, useKeymap } from "./keymap";
+import { useShellKeys } from "./useShellKeys";
 
 const binding: Binding = {
   id: "palette",
@@ -108,4 +110,73 @@ test.each([
   ["alert dialog", <div key="alert" role="alertdialog" />],
 ])("app shortcuts stay with an open %s", (_, popup) => {
   expect(pressSection(popup)).not.toHaveBeenCalled();
+});
+
+test("a popup that is closing does not count as open", () => {
+  const add = (html: string) => document.body.insertAdjacentHTML("beforeend", html);
+  expect(popupOpen()).toBe(false);
+  add('<div data-test role="dialog" data-state="closed"><div role="listbox"></div></div>');
+  add('<div data-test role="listbox" data-inline></div>');
+  expect(popupOpen()).toBe(false);
+  add('<div data-test role="menu" data-state="open"></div>');
+  expect(popupOpen()).toBe(true);
+  for (const node of document.querySelectorAll("[data-test]")) node.remove();
+});
+
+/** The window's own keys and the pane keys, with the focus in a shell or in an editor. */
+function Keys({ scope, menu }: { scope: "terminal" | "editor"; menu?: boolean }) {
+  const router = { history: { back: vi.fn(), forward: vi.fn() } } as unknown as Parameters<
+    typeof useShellKeys
+  >[0]["router"];
+  useShellKeys({ label: "main", router, forward: undefined, showPalette: vi.fn(), openProjects: vi.fn() });
+  return (
+    <>
+      <PaneCommands kinds={{}} />
+      <div data-keyscope={scope}>
+        <input aria-label="초점" />
+      </div>
+      {menu && <div role="menu" />}
+    </>
+  );
+}
+const paneKeys: [string, KeyboardEventInit][] = [
+  ["Ctrl+Tab", { code: "Tab", ctrlKey: true }],
+  ["Ctrl+Shift+Tab", { code: "Tab", ctrlKey: true, shiftKey: true }],
+  ["Ctrl+PageUp", { code: "PageUp", ctrlKey: true }],
+  ["Ctrl+PageDown", { code: "PageDown", ctrlKey: true }],
+  ["Ctrl+Alt+→", { code: "ArrowRight", ctrlKey: true, altKey: true }],
+  ["Ctrl+Alt+↑", { code: "ArrowUp", ctrlKey: true, altKey: true }],
+  ["Ctrl+F6", { code: "F6", ctrlKey: true }],
+  ["Ctrl+Shift+F6", { code: "F6", ctrlKey: true, shiftKey: true }],
+];
+const programKeys: [string, KeyboardEventInit][] = [
+  ["F6", { code: "F6" }],
+  ["Shift+F6", { code: "F6", shiftKey: true }],
+  ["Alt+←", { code: "ArrowLeft", alt: true, altKey: true } as KeyboardEventInit],
+];
+function taken(scope: "terminal" | "editor", keys: [string, KeyboardEventInit][], menu = false) {
+  const view = render(<Keys scope={scope} menu={menu} />);
+  const input = view.getByRole("textbox", { name: "초점" });
+  input.focus();
+  const names = keys.filter(([, init]) => !fireEvent.keyDown(input, init)).map(([name]) => name);
+  view.unmount();
+  return names;
+}
+const all = [...paneKeys, ...programKeys].map(([name]) => name);
+
+test("a shell keeps F6 and Alt+arrows; the other pane keys are taken before it", () => {
+  expect(taken("terminal", [...paneKeys, ...programKeys])).toEqual(paneKeys.map(([name]) => name));
+});
+test("an editor gives F6 up as well", () => {
+  expect(taken("editor", [...paneKeys, ...programKeys])).toEqual(all.filter((name) => name !== "Alt+←"));
+});
+test("an open menu or a composition keeps every pane key", () => {
+  expect(taken("terminal", [...paneKeys, ...programKeys], true)).toEqual([]);
+  for (const extra of [{ isComposing: true }, { keyCode: 229 }])
+    expect(
+      taken(
+        "editor",
+        [...paneKeys, ...programKeys].map(([name, init]) => [name, { ...init, ...extra }]),
+      ),
+    ).toEqual([]);
 });

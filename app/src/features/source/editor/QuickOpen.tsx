@@ -4,6 +4,7 @@ import { messageText } from "../../../rpc/messages";
 import { Dialog } from "../../../ui";
 import { keyId } from "../../documents/offlineJournal";
 import { useSearchStream } from "../../search/useSearchStream";
+import { openFile } from "../openFile";
 import s from "../source.module.css";
 import { useSource } from "../store";
 import { rankFiles, trimFileQuery } from "./quickOpenRanking";
@@ -59,8 +60,8 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
   const choose = (index: number) => {
     const file = files[index];
     if (!file || refreshing || error) return;
-    void useSource.getState().open(file, { reveal: true });
     onClose();
+    openFile(file, { place: "preview" });
   };
   return (
     <Dialog open title="빠른 열기" onOpenChange={(open) => !open && onClose()}>

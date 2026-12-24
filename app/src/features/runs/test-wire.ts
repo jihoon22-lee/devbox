@@ -1,5 +1,13 @@
 import { decodeFrame } from "../../rpc/frame";
-import type { ContainerInfo, Definition, DefinitionList, Run, Suggestion } from "../../rpc/gen/rpc";
+import type {
+  ContainerInfo,
+  ContainerUnavailableReason,
+  Definition,
+  DefinitionList,
+  Run,
+  ScheduleStatus,
+  Suggestion,
+} from "../../rpc/gen/rpc";
 import { ProjectWire } from "../projects/test-wire";
 export const serviceDefinition: Definition = {
   source: "thisPc",
@@ -42,8 +50,16 @@ export class RunWire extends ProjectWire {
   shadowed: Definition[] = [];
   runs: Run[] = [{ ...runFixture }];
   selected: Run = { ...runFixture };
+  /** Runs that `runtime.get` answers by their ID; any other ID gets `selected`. */
+  records: Record<string, Run> = {};
+  cwd?: string;
+  /** `logs.open` waits for the test to answer it. */
+  holdLogs = false;
   /** What `runtime.runs` returns: the project's latest runs of every definition. */
   history: Run[] = [];
+  schedules: ScheduleStatus[] = [];
+  /** Set to say that Docker cannot be asked. */
+  dockerMissing?: ContainerUnavailableReason;
   historyFails = false;
   trust: DefinitionList["trust"] = "not_required";
   suggestions: Suggestion[] = [];
@@ -78,7 +94,7 @@ export class RunWire extends ProjectWire {
         result = this.suggestions;
         break;
       case "runtime.get":
-        result = { rev: this.rev, run: this.selected };
+        result = { rev: this.rev, run: this.records[request.params.runId] ?? this.selected, cwd: this.cwd };
         break;
       case "runtime.runs":
         if (this.historyFails) {
@@ -88,10 +104,12 @@ export class RunWire extends ProjectWire {
         result = { rev: this.rev, items: this.history };
         break;
       case "runtime.containers":
-        result = { available: true, items: this.containers, projectsUnavailable: this.projectsUnavailable };
+        result = this.dockerMissing
+          ? { available: false, reason: this.dockerMissing, items: [], projectsUnavailable: false }
+          : { available: true, items: this.containers, projectsUnavailable: this.projectsUnavailable };
         break;
       case "runtime.schedules":
-        result = { items: [] };
+        result = { items: this.schedules };
         break;
       case "observe.ports":
         result = [
@@ -125,6 +143,7 @@ export class RunWire extends ProjectWire {
         ];
         break;
       case "logs.open":
+        if (this.holdLogs) return;
         result = { streamId: 100 + this.requests("logs.open").length };
         break;
       default:

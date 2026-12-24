@@ -3,6 +3,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
 }
 .header {
   padding: 12px;
@@ -230,6 +231,21 @@
 .runLogs {
   flex: 1;
   min-height: 320px;
+}
+/* Half a window: the file list goes above the diff, which then has the pane's whole width. */
+@container (width < 560px) {
+  .changes {
+    flex-direction: column;
+  }
+  .files {
+    width: auto;
+    max-height: 40%;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .patch {
+    min-height: 0;
+  }
 }
 @media (forced-colors: active) {
   .file[aria-current="true"] {

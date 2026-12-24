@@ -6,6 +6,8 @@ interface Origin {
   target: object | undefined;
   offset: number;
   process: boolean;
+  /** Composed text so far: blurring or removing the textarea clears its value. */
+  text?: string;
   next?: Origin;
   handled?: boolean;
   cleared?: boolean;
@@ -25,6 +27,8 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
   let blockSubmit = false;
   let direct = false;
   let confirmation: { origin: Origin; text: string } | undefined;
+  let held = "";
+  let emptyLater = false;
   const pending = new Set<Origin>();
   const queued = new WeakMap<Event, Origin>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -54,6 +58,11 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
       deferred = undefined;
       pending.delete(origin);
       if (ending === origin) ending = undefined;
+      // Never under a composition in progress: its offsets count the held text.
+      if (emptyLater && !pending.size && !started) {
+        emptyLater = false;
+        area.value = "";
+      }
     });
   };
 
@@ -75,9 +84,14 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
     started = begin();
     composing = started;
   };
+  const update = (event: CompositionEvent) => {
+    resetConfirmation();
+    if (composing) composing.text = event.data;
+  };
   const end = (event: CompositionEvent) => {
     if (event.target !== area) return;
     ending = started ?? begin();
+    ending.text = event.data;
     if (confirmation?.origin !== ending || confirmation.text !== event.data) confirmation = undefined;
     started = undefined;
     composing = undefined;
@@ -129,16 +143,30 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
       if (unresolved) blockSubmit = true;
     }
   };
+  // xterm empties the textarea on blur, before its queued send has read it: a
+  // composed syllable would be lost and a 229 callback would read a backspace.
+  // Hold the value across xterm's handler and empty it after the last callback.
+  const hold = (event: Event) => {
+    if (event.target === area) held = area.value;
+  };
+  const restore = () => {
+    if (!pending.size) return;
+    area.value = held;
+    emptyLater = true;
+  };
   const typed = term.onKey(() => {
     direct = true;
   });
   host.addEventListener("compositionstart", start, true);
   host.addEventListener("compositionend", end, true);
   host.addEventListener("keydown", key, true);
-  area.addEventListener("compositionupdate", resetConfirmation);
+  area.addEventListener("compositionupdate", update);
   area.addEventListener("input", confirm);
   area.addEventListener("compositionend", after);
   area.addEventListener("keydown", after, true);
+  // Capture on the host runs before xterm's blur listener, ours on the textarea after it.
+  host.addEventListener("blur", hold, true);
+  area.addEventListener("blur", restore);
   return {
     attached(live = true) {
       resetConfirmation();
@@ -214,17 +242,24 @@ export function guardIme(term: Terminal, host: HTMLElement, link: TerminalLink) 
       }
       link.inputDropped();
     },
+    /** True when composed text was still waiting to be sent. */
     dispose() {
+      const unsent = [composing, ...pending].some(
+        (origin) => origin && !origin.handled && !origin.cleared && (origin.text ?? area.value.slice(origin.offset)),
+      );
       resetConfirmation();
       typed.dispose();
       host.removeEventListener("compositionstart", start, true);
       host.removeEventListener("compositionend", end, true);
       host.removeEventListener("keydown", key, true);
-      area.removeEventListener("compositionupdate", resetConfirmation);
+      area.removeEventListener("compositionupdate", update);
       area.removeEventListener("input", confirm);
       area.removeEventListener("compositionend", after);
       area.removeEventListener("keydown", after, true);
+      host.removeEventListener("blur", hold, true);
+      area.removeEventListener("blur", restore);
       for (const timer of timers) clearTimeout(timer);
+      return unsent;
     },
   };
 }

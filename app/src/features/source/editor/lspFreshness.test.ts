@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "vitest";
+import { resetWorkbench } from "../../../workbench/store";
 import { keyId, memoryJournal } from "../../documents/offlineJournal";
 import { useDocuments } from "../../documents/store";
 import { FakeDocumentsDaemon } from "../../documents/test-daemon";
-import { useSource } from "../store";
 import { capturedContext } from "./lspProof.fixture";
 import { applyWorkspaceEdit, projectUris } from "./lspWorkspace";
 
@@ -18,7 +18,7 @@ const edit = {
 let stop = () => {};
 afterEach(() => {
   stop();
-  useSource.setState({ layouts: new Map(), recent: [], locations: {} });
+  resetWorkbench();
 });
 async function setup(openTarget = false) {
   const rpc = new FakeDocumentsDaemon();

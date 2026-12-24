@@ -284,4 +284,54 @@ mod tests {
             120
         );
     }
+
+    #[test]
+    fn every_window_leaves_drag_and_drop_to_the_page() {
+        // Tauri's file-drop handler takes WebView2's drop target on Windows, and HTML drags die with it.
+        fn building(folder: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    building(&path, found);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    if source.contains("WindowBuilder::") || source.contains("WebviewBuilder::") {
+                        found.push(path.file_name().unwrap().to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        building(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/platform"),
+            &mut found,
+        );
+        found.sort();
+        assert_eq!(found, ["capture.rs", "popout.rs"]);
+
+        for source in [
+            include_str!("../platform/popout.rs"),
+            include_str!("../platform/capture.rs"),
+        ] {
+            let builders = source
+                .split("WebviewWindowBuilder::new")
+                .skip(1)
+                .collect::<Vec<_>>();
+            assert!(!builders.is_empty());
+            for builder in builders {
+                let (settings, _) = builder.split_once(".build()").unwrap();
+                assert!(settings.contains(".disable_drag_drop_handler()"));
+            }
+        }
+
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let main = config["app"]["windows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|window| window["label"] == "main")
+            .unwrap();
+        assert_eq!(main["dragDropEnabled"], false);
+    }
 }

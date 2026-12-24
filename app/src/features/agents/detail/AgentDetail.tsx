@@ -1,11 +1,18 @@
 import { useParams } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { useStartSource } from "../../../shell/startSource";
 import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
+import { useKeptScroll } from "../../../workbench/kept";
+import { closeTargets, requestFocus } from "../../../workbench/open";
+import { usePane } from "../../../workbench/pane";
+import { targetKey } from "../../../workbench/target";
 import { FolderView } from "../../folders/FolderView";
 import { useProjectData } from "../../projects/ProjectData";
 import { openPopout } from "../../terminal/popout";
+import { ShellElsewhere } from "../../terminal/ShellElsewhere";
+import { useShellPlace } from "../../terminal/shown";
+import { takePane } from "../../terminal/shownPlaces";
 import { TerminalView } from "../../terminal/TerminalView";
 import { usePopoutTitle } from "../../terminal/usePopoutTitle";
 import { useSessions } from "../../terminal/useSessions";
@@ -18,6 +25,7 @@ import { ChangesTab } from "./ChangesTab";
 import { CommitsTab } from "./CommitsTab";
 import { Compose } from "./Compose";
 import s from "./Detail.module.css";
+import { holdUser } from "./holdUser";
 import { InstructionsTab } from "./InstructionsTab";
 import { QueryError } from "./QueryError";
 import { RunTab, useAgentRuns } from "./RunTab";
@@ -37,6 +45,19 @@ function tabsOf(task: AgentTask) {
     { id: "instructions", label: "지시" },
   ];
 }
+/** The shell of an open task, which one place of the window shows at a time. */
+function TaskShell(props: { id: string; focusRequest?: number; mayFocus?: () => boolean }) {
+  const { key: paneKey } = usePane();
+  const place = useShellPlace(props.id, "agent");
+  const takeHere = () => {
+    place.take();
+    // The button goes with the notice: the frame holds the focus until the screen is ready for it.
+    if (paneKey) requestFocus(paneKey);
+  };
+  if (place.elsewhere) return <ShellElsewhere at={place.elsewhere} from="agent" onTake={takeHere} />;
+  return place.here ? <TerminalView {...props} /> : null;
+}
+
 export function AgentDetail({
   id,
   data,
@@ -44,7 +65,7 @@ export function AgentDetail({
 }: {
   id: string;
   data: ReturnType<typeof useAgentsData>;
-  /** Shown in its own popout window rather than the agents page. */
+  /** Shown in its own popout window rather than a pane of the main window. */
   popout?: boolean;
 }) {
   const detail = useRpcQuery("agents.get", { id });
@@ -60,24 +81,61 @@ export function AgentDetail({
   const [focus, setFocus] = useState<number>();
   // Asked for by the buttons that point to the terminal; a tab picked by hand carries no request.
   const [terminalFocus, setTerminalFocus] = useState<number>();
+  // The pane's own request: the shell takes it if it is still wanted, and it outdates the buttons'.
+  const { id: paneId, key: paneKey, active, focusRequest: paneFocus, holdsFocus } = usePane();
+  const [seenFocus, setSeenFocus] = useState(paneFocus);
+  // Of a [재개] or [새 대화로 시작]: its answer moves the user only if they stayed.
+  const held = useRef<() => boolean>(undefined);
+  const mayFocus = useRef<() => boolean>(undefined);
+  if (seenFocus !== paneFocus) {
+    setSeenFocus(paneFocus);
+    setTerminalFocus(undefined);
+  }
+  const contentScroll = useKeptScroll(`detail:${tab}`);
   usePopoutTitle(task ? `${task.title} · ${stateLabel(task.state, task.firstInstruction)}` : "에이전트 작업", popout);
   // Merging or discarding removes a work folder, so a closed one is no place to start from. A tidied
   // task keeps its files.
   const folderGone = task?.location === "worktree" && task.state === "closed" && task.closedHow !== "archived";
-  useStartSource("page", task && !folderGone ? { kind: "folder", path: task.workdir } : undefined);
+  useStartSource("page", active && task && !folderGone ? { kind: "folder", path: task.workdir } : undefined);
   const sessionAlive =
     !!task?.terminalId && sessions.items.some((session) => session.id === task.terminalId && session.alive);
-  if (!task) return detail.error ? <QueryError query={detail} /> : <EmptyState title="에이전트 작업을 불러오는 중…" />;
+  if (!task)
+    return detail.error ? (
+      <>
+        <QueryError query={detail} />
+        {paneKey && detail.error.code === "agents.not_found" && (
+          <Button onClick={() => void closeTargets([targetKey({ kind: "agent", id })])}>닫기</Button>
+        )}
+      </>
+    ) : (
+      <EmptyState title="에이전트 작업을 불러오는 중…" />
+    );
   if (task.closedHow === "archived")
     return <EmptyState title="목록에서 정리한 작업입니다" body="작업 파일과 Git 브랜치를 보존했습니다." />;
   const instruct = () => setFocus((previous) => (previous ?? 0) + 1);
+  // Going to the terminal tab asks for the shell here, as opening the task does.
+  const takeTerminal = () => {
+    if (paneId !== undefined) takePane(paneId);
+  };
   const showTerminal = () => {
+    mayFocus.current = undefined;
+    takeTerminal();
     setTab("terminal");
     setTerminalFocus((previous) => (previous ?? 0) + 1);
   };
   const selectTab = (next: string) => {
+    if (next === "terminal") takeTerminal();
     setTab(next);
     setTerminalFocus(undefined);
+  };
+  const pressResume = () => {
+    selectTab("terminal");
+    held.current = holdUser(paneKey);
+  };
+  const resumed = () => {
+    if (!held.current?.()) return;
+    mayFocus.current = held.current;
+    setTerminalFocus((previous) => (previous ?? 0) + 1);
   };
   // Only a folder outside any project's rules may become a project: Devbox never removes it.
   const canRegister = task.location === "managed" || task.location === "directory";
@@ -111,7 +169,8 @@ export function AgentDetail({
         sessionAlive={sessionAlive}
         sessionKnown={!!sessions.data}
         onInstruct={instruct}
-        onResume={showTerminal}
+        onResumePress={pressResume}
+        onResume={resumed}
         onShowTerminal={showTerminal}
         onTest={(runId) => {
           useAgentRuns.getState().set(id, runId);
@@ -135,11 +194,24 @@ export function AgentDetail({
           </Button>
         }
       />
-      <div className={s.content} role="tabpanel" aria-label={tabs.find((item) => item.id === tab)?.label}>
+      <div
+        ref={contentScroll}
+        className={s.content}
+        role="tabpanel"
+        aria-label={tabs.find((item) => item.id === tab)?.label}
+      >
         {tab === "terminal" &&
           (task.terminalId ? (
             <div className={s.terminal}>
-              <TerminalView id={task.terminalId} readOnly={task.state === "closed"} focusRequest={terminalFocus} />
+              {task.state === "closed" ? (
+                <TerminalView id={task.terminalId} readOnly />
+              ) : (
+                <TaskShell
+                  id={task.terminalId}
+                  focusRequest={terminalFocus ?? paneFocus}
+                  mayFocus={terminalFocus === undefined ? holdsFocus : mayFocus.current}
+                />
+              )}
             </div>
           ) : (
             <EmptyState

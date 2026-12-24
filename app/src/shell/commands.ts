@@ -7,6 +7,8 @@ export interface Command {
   targetId?: string;
   /** If the selected command disappears, only allow a fallback from this group. */
   fallbackGroup?: string;
+  /** Runs only while the pane that was active when the palette opened still is. */
+  pane?: true;
   run: () => void;
 }
 interface Commands {
@@ -31,8 +33,8 @@ export const useCommands = create<Commands>((set, get) => ({
 
 function sameCommand(a: Command, b: Command) {
   if (a === b) return true;
-  if (a.label !== b.label || a.run !== b.run || a.targetId !== b.targetId || a.fallbackGroup !== b.fallbackGroup)
-    return false;
+  if (a.label !== b.label || a.run !== b.run || a.targetId !== b.targetId) return false;
+  if (a.fallbackGroup !== b.fallbackGroup || a.pane !== b.pane) return false;
   const keys = b.keys;
   if (!a.keys || !keys) return a.keys === keys;
   return a.keys.length === keys.length && a.keys.every((key, i) => key === keys[i]);

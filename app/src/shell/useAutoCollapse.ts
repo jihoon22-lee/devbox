@@ -1,15 +1,18 @@
 import { type RefObject, useEffect } from "react";
-import { autoCollapse, observeFrameHeight, useLayout } from "./layout";
+import { autoCollapse, observeFrameHeight, observeFrameWidth, useLayout } from "./layout";
 
 export function useAutoCollapse(frame: RefObject<HTMLElement | null>) {
   useEffect(() => {
     let previous: ReturnType<typeof autoCollapse> | undefined;
     const update = (width: number, height: number) => {
       observeFrameHeight(height);
+      observeFrameWidth(width);
       const next = autoCollapse(width, height);
       // Only crossings change the list, so one opened while narrow stays open until the frame narrows again.
       if (next.list && !previous?.list) useLayout.setState({ listAutoCollapsed: true });
       if (!next.list && previous?.list) useLayout.setState({ listAutoCollapsed: false });
+      // A wide frame has room for the list: nothing folds it again.
+      if (!next.list && useLayout.getState().listShown) useLayout.setState({ listShown: false });
       if (next.bottom && !previous?.bottom && useLayout.getState().bottomOpen)
         useLayout.setState({ bottomOpen: false, bottomAutoCollapsed: true });
       // The shell can restore before the router has mounted the zoomed frame.
@@ -31,6 +34,7 @@ export function useAutoCollapse(frame: RefObject<HTMLElement | null>) {
     if (!observer) window.addEventListener("resize", viewport);
     return () => {
       observeFrameHeight();
+      observeFrameWidth();
       observer?.disconnect();
       window.removeEventListener("resize", viewport);
     };

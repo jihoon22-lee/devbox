@@ -5,11 +5,17 @@ import { ProjectWire, projects } from "../features/projects/test-wire";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
 import { useToasts } from "../ui/Toast";
+import { targetsIn } from "../workbench/layout";
+import { resetWorkbench, useWorkbench } from "../workbench/store";
 import { useCommands } from "./commands";
 import { Shell } from "./Shell";
 
 vi.mock("../features/terminal/TerminalView", () => ({ TerminalView: () => <div>터미널 화면</div> }));
 
+beforeEach(() => {
+  resetWorkbench();
+  localStorage.clear();
+});
 test("title, Ctrl+Shift+O and registry open the project switcher", async () => {
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   const wire = new ProjectWire({ trustNotRequired: true });
@@ -89,10 +95,15 @@ test("launch selects project, navigates to terminal preserving search and keeps 
       rev: "2",
     }),
   );
-  await waitFor(() => expect(window.location.pathname).toBe("/terminal"));
   expect(window.location.search).toContain("gateway=");
   expect(window.location.search).toContain("renderer=dom");
   expect(useCurrentProject.getState().id).toBe("a");
+  const opened = () =>
+    useWorkbench
+      .getState()
+      .layout.tabs.flatMap((tab) => targetsIn(tab.root))
+      .map((target) => target.kind === "terminal" && target.id);
+  await waitFor(() => expect(opened()).toEqual(["launch-shell"]));
   await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
   await act(async () => wire.fail("terminal.list"));
   expect(useToasts.getState().items.at(-1)?.title).toBe("터미널 1개 · 에이전트 0개 · 서비스 0개를 시작했습니다");

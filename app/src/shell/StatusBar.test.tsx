@@ -2,8 +2,12 @@ import { focusManager } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire } from "../features/projects/test-wire";
+import { useSystemView } from "../features/runs/systemView";
 import * as settings from "../features/settings/open";
 import { RpcProvider } from "../rpc/RpcProvider";
+import * as history from "../workbench/history";
+import { activePane } from "../workbench/layout";
+import { resetWorkbench, useWorkbench } from "../workbench/store";
 import { portSummary, StatusBar } from "./StatusBar";
 
 const navigate = vi.hoisted(() => vi.fn());
@@ -23,6 +27,7 @@ function replyStats(wire: ProjectWire, rev = "1") {
 }
 afterEach(() => {
   cleanup();
+  resetWorkbench();
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   native.invoke.mockReset();
   native.listen.mockReset();
@@ -101,6 +106,9 @@ test("status queries start only visible and all stop polling while hidden or unm
 });
 
 test("status buttons navigate to existing run and observation views", async () => {
+  const section = vi.spyOn(history, "goSection");
+  const shown = () => [activePane(useWorkbench.getState().layout), useSystemView.getState().view];
+  const system = { kind: "page", name: "system" };
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
@@ -110,11 +118,12 @@ test("status buttons navigate to existing run and observation views", async () =
   await waitFor(() => expect(wire.requests("runtime.summary")).toHaveLength(1));
   await act(async () => replyStats(wire));
   fireEvent.click(await screen.findByRole("button", { name: "실행 205" }));
-  expect(navigate).toHaveBeenLastCalledWith({ to: "/runs" });
+  expect(section).toHaveBeenLastCalledWith("/runs");
   fireEvent.click(screen.getByRole("button", { name: "포트 5173, 8080" }));
-  expect(navigate).toHaveBeenLastCalledWith({ to: "/runs", search: { view: "ports" } });
+  expect(shown()).toEqual([system, "ports"]);
   fireEvent.click(screen.getByRole("button", { name: "WSL 6.1/20GB" }));
-  expect(navigate).toHaveBeenLastCalledWith({ to: "/runs", search: { view: "system" } });
+  expect(shown()).toEqual([system, "system"]);
+  expect(navigate).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: "앱 업데이트 정보" })).not.toBeInTheDocument();
   expect(native.invoke).not.toHaveBeenCalled();
   expect(native.listen).not.toHaveBeenCalled();
@@ -167,6 +176,8 @@ test("failed status queries do not masquerade as empty or zero values", async ()
 });
 
 test("Git chip shows current branch counts and isolates a late former-project status", async () => {
+  resetWorkbench();
+  localStorage.clear();
   useCurrentProject.setState({ id: "p" });
   const wire = new ProjectWire();
   render(
@@ -186,11 +197,11 @@ test("Git chip shows current branch counts and isolates a late former-project st
     });
     wire.reply("git.overview", { branch: "current", ahead: 2, behind: 3, changed: 2, conflicted: false });
   });
-  const chip = await screen.findByRole("button", { name: "Git current ↑2 ↓3 · 변경 2 · 소스로 이동" });
+  const chip = await screen.findByRole("button", { name: "Git current ↑2 ↓3 · 변경 2 · Git 도구 열기" });
   expect(chip).toHaveTextContent("current ↑2 ↓3 · 변경 2");
   expect(chip).not.toHaveTextContent("old");
   fireEvent.click(chip);
-  expect(navigate).toHaveBeenCalledWith({ to: "/source" });
+  expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "source", projectId: "q" });
 });
 
 test("many ports show owned ones first, three at most, with the full list in the title", async () => {
@@ -224,7 +235,7 @@ test("a long Git cell shrinks with an ellipsis and keeps its full text in the ti
   await waitFor(() => expect(wire.requests("git.overview")).toHaveLength(1));
   const branch = "feature/a-very-long-branch-name-that-would-push-the-other-cells-out";
   await act(async () => wire.reply("git.overview", { branch, ahead: 1, behind: 0, changed: 0, conflicted: false }));
-  const chip = await screen.findByRole("button", { name: `Git ${branch} ↑1 ↓0 · 변경 0 · 소스로 이동` });
+  const chip = await screen.findByRole("button", { name: `Git ${branch} ↑1 ↓0 · 변경 0 · Git 도구 열기` });
   expect(chip).toHaveStyle({ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: "0" });
   expect(chip).toHaveAttribute("title", `Git ${branch} ↑1 ↓0 · 변경 0`);
   expect(screen.getByRole("contentinfo")).toHaveStyle({ whiteSpace: "nowrap" });

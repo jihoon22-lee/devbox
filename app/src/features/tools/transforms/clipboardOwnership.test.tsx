@@ -1,25 +1,29 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { useCommands } from "../../../shell/commands";
-import type { ToolsSearch } from "../search";
 import { ToolsCommands } from "../ToolsCommands";
+import { resetTools } from "../test-tools";
+import { useToolsView } from "../toolsView";
 import { TransformsPage } from "./TransformsPage";
+
+beforeEach(resetTools);
+/** The part of the tools pane that shows the converters. */
+function Converters({ onSelect }: { onSelect?: () => void }) {
+  const { tool } = useToolsView((state) => state.view);
+  const show = useToolsView((state) => state.show);
+  return <TransformsPage toolId={tool} onSelect={onSelect ?? ((next) => show({ view: "transforms", tool: next }))} />;
+}
 
 it("an older clipboard read cannot overwrite newer transferred and edited input", async () => {
   const resolvers: Array<(text: string) => void> = [];
   const readText = vi.fn(() => new Promise<string>((resolve) => resolvers.push(resolve)));
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
-  function Harness() {
-    const [search, setSearch] = useState<ToolsSearch>({ view: "transforms", tool: "json-format" });
-    return (
-      <>
-        <ToolsCommands navigate={setSearch} />
-        <TransformsPage toolId={search.tool} onSelect={(tool) => setSearch({ view: "transforms", tool })} />
-      </>
-    );
-  }
-  const view = render(<Harness />);
+  const view = render(
+    <>
+      <ToolsCommands />
+      <Converters />
+    </>,
+  );
   act(() => useCommands.getState().items.get("tools.clipboard")?.run());
   await waitFor(() => expect(readText).toHaveBeenCalledTimes(1));
   act(() => useCommands.getState().items.get("tools.clipboard")?.run());
@@ -47,16 +51,12 @@ it.each(["log", "terminal"] as const)(
         ),
       },
     });
-    function Harness() {
-      const [search, setSearch] = useState<ToolsSearch>({ view: "transforms", tool: "json-format" });
-      return (
-        <>
-          <ToolsCommands navigate={setSearch} />
-          <TransformsPage toolId={search.tool} onSelect={() => {}} />
-        </>
-      );
-    }
-    const view = render(<Harness />);
+    const view = render(
+      <>
+        <ToolsCommands />
+        <Converters onSelect={() => {}} />
+      </>,
+    );
     act(() => useCommands.getState().items.get("tools.clipboard")?.run());
     await waitFor(() => expect(resolve).toBeDefined());
     await act(async () => sendToTransforms('{"selection":2}', source));
@@ -72,7 +72,7 @@ it("a superseded clipboard rejection cannot report a stale error", async () => {
   const requests: Array<{ resolve(text: string): void; reject(error: Error): void }> = [];
   const readText = vi.fn(() => new Promise<string>((resolve, reject) => requests.push({ resolve, reject })));
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
-  const view = render(<ToolsCommands navigate={vi.fn()} />);
+  const view = render(<ToolsCommands />);
   act(() => useCommands.getState().items.get("tools.clipboard")?.run());
   await waitFor(() => expect(requests).toHaveLength(1));
   act(() => useCommands.getState().items.get("tools.clipboard")?.run());

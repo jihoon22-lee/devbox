@@ -29,6 +29,11 @@ export function activeSource(): StartSource | undefined {
   return ((area === "bottom" && sources.bottom) || sources.page)?.source;
 }
 
+/** The source of the page alone: the bottom shell never counts. */
+export function pageSource(): StartSource | undefined {
+  return sources.page?.source;
+}
+
 /** Remembers the `data-start-area` last focused; unmarked places (top bar, dialogs) leave it. */
 export function useStartArea(section: string): void {
   useEffect(() => {

@@ -84,14 +84,17 @@ export function LogBody({
     }
   }
   content.push(...styled(start, plain.length));
+  const stamp = line.ts
+    .replace("T", " ")
+    .replace(/(?:\.\d+)?Z$/, "")
+    .slice(0, 19);
   return (
     <div className={s.row} title={sourceKey(line.src)}>
       <time className={s.time} dateTime={line.ts} title={line.ts}>
-        {line.ts
-          .replace("T", " ")
-          .replace(/(?:\.\d+)?Z$/, "")
-          .slice(0, 19)}
-        {line.ts.endsWith("Z") ? " UTC" : line.ts.match(/[+-]\d{2}:\d{2}$/)?.[0]}
+        {/* A narrow log shows the time of day alone; the full one stays in the title. */}
+        <span className={s.date}>{stamp.slice(0, 11)}</span>
+        {stamp.slice(11)}
+        <span className={s.date}>{line.ts.endsWith("Z") ? " UTC" : line.ts.match(/[+-]\d{2}:\d{2}$/)?.[0]}</span>
       </time>
       <span className={s.stream}>{line.stream}</span>
       <span className={s.body}>

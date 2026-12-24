@@ -1,10 +1,13 @@
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { EditorView } from "@codemirror/view";
+import { EditorView, tooltips } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 
 // CSS variables remain live when the app switches between dark and light themes.
 // Keep every editor color here, sharing the existing terminal and UI tokens.
 export const codeTheme = [
+  // "fixed" popups are misplaced by the UI zoom. "absolute" ones are not, but a pane cuts them off at
+  // its edge, so they are laid out inside the editor's own box.
+  tooltips({ position: "absolute", tooltipSpace: (view) => view.scrollDOM.getBoundingClientRect() }),
   EditorView.theme({
     "&": {
       color: "var(--term-fg)",
@@ -34,6 +37,10 @@ export const codeTheme = [
       backgroundColor: "var(--surface)",
       borderColor: "var(--border)",
     },
+    // CodeMirror gives its panels 300, which would lie over the app's dialogs (100) and menus (200).
+    ".cm-panels": { zIndex: 1 },
+    // A popup is cut to the editor's box (below); a tall hover text then scrolls inside it.
+    ".cm-tooltip-hover": { overflow: "auto" },
     ".cm-textfield, .cm-button": {
       color: "var(--fg)",
       background: "var(--bg-2)",

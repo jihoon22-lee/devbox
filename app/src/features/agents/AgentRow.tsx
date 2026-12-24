@@ -1,17 +1,53 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { Ellipsis } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Methods, Run } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
-import { Button } from "../../ui";
+import { Button, Menu, useToasts } from "../../ui";
+import { openItems, rowOpener } from "../../workbench/menus";
+import { openTarget } from "../../workbench/open";
 import { failedRun, liveRun } from "../runs/runPresentation";
+import { openPopout } from "../terminal/popout";
 import { agentTaskKeys } from "./AgentData";
 import { AgentStateMark } from "./AgentStateMark";
 import s from "./Agents.module.css";
 import { ConversationRecovery } from "./ConversationRecovery";
 import { type AgentTask, attentionNote, failureLabel, ownerProject } from "./model";
 import { TokenMetrics } from "./TokenMetrics";
+
+/** The row's own menu: where to open the task, and its folder while it is open. */
+function RowMenu({ task }: { task: AgentTask }) {
+  return (
+    <Menu
+      trigger={
+        <Button size="sm" variant="ghost" aria-label={`${task.title} 메뉴`}>
+          <Ellipsis size={14} aria-hidden="true" />
+        </Button>
+      }
+      items={[
+        ...openItems({ kind: "agent", id: task.id }),
+        {
+          label: "새 창으로",
+          onSelect: () =>
+            void openPopout("agent", task.id).catch(() =>
+              useToasts.getState().push({ tone: "danger", title: "새 창을 열지 못했습니다" }),
+            ),
+        },
+        ...(task.state !== "closed"
+          ? [
+              {
+                label: "이 폴더 보기",
+                afterClose: true,
+                onSelect: () => void openTarget({ kind: "folder", task: task.id }),
+              },
+            ]
+          : []),
+      ]}
+    />
+  );
+}
 
 function testBadge(run: Run) {
   if (liveRun(run)) return "테스트 실행 중";
@@ -50,7 +86,6 @@ export function AgentRow({
   now,
   stats,
   resources,
-  onSelect,
 }: {
   task: AgentTask;
   selected: boolean;
@@ -59,7 +94,6 @@ export function AgentRow({
   now: number;
   stats?: Methods["agents.git_stats"]["result"]["items"][number];
   resources?: Methods["agents.resources"]["result"]["items"][number];
-  onSelect: (id: string) => void;
 }) {
   const resume = useRpcMutation("agents.resume"),
     qc = useQueryClient(),
@@ -110,46 +144,49 @@ export function AgentRow({
       : attentionNote(task);
   return (
     <div ref={row} className={s.row} data-selected={selected || undefined} data-state={task.state}>
-      <button
-        type="button"
-        className={s.open}
-        aria-current={selected ? "true" : undefined}
-        onClick={() => onSelect(task.id)}
-      >
-        <span className={s.title}>
-          <strong>{task.title}</strong>
-          <TaskAge createdMs={task.createdMs} baseNow={now} />
-        </span>
-        <span className={s.muted} title={task.workdir}>
-          {place} · {toolName}
-        </span>
-        <span className={s.status}>
-          <AgentStateMark state={task.state} firstInstruction={task.firstInstruction} />
-          {note && (
-            <span className={s.message} title={note}>
-              {note}
-            </span>
-          )}
-        </span>
-        <span className={s.metrics}>
-          {stats && (
-            <>
-              {stats.changedFiles > 0 && <span>변경 {stats.changedFiles}</span>}
-              {(stats.added > 0 || stats.removed > 0) && (
-                <span>
-                  +{stats.added} −{stats.removed}
-                </span>
-              )}
-              {stats.ahead > 0 && <span>커밋 {stats.ahead}</span>}
-              {stats.behind > 0 && <span>뒤처짐 {stats.behind}</span>}
-            </>
-          )}
-          {latestTest && <span>{testBadge(latestTest)}</span>}
-          {resources?.cpuPercent != null && <span>CPU {resources.cpuPercent.toFixed(1)}%</span>}
-          {resources?.memoryBytes != null && <span>메모리 {(resources.memoryBytes / 1048576).toFixed(0)} MB</span>}
-          <TokenMetrics tokens={task.tokens} truncated={task.tokensTruncated} />
-        </span>
-      </button>
+      <div className={s.top}>
+        <button
+          type="button"
+          className={s.open}
+          aria-current={selected ? "true" : undefined}
+          {...rowOpener({ kind: "agent", id: task.id })}
+        >
+          <span className={s.title}>
+            <strong>{task.title}</strong>
+            <TaskAge createdMs={task.createdMs} baseNow={now} />
+          </span>
+          <span className={s.muted} title={task.workdir}>
+            {place} · {toolName}
+          </span>
+          <span className={s.status}>
+            <AgentStateMark state={task.state} firstInstruction={task.firstInstruction} />
+            {note && (
+              <span className={s.message} title={note}>
+                {note}
+              </span>
+            )}
+          </span>
+          <span className={s.metrics}>
+            {stats && (
+              <>
+                {stats.changedFiles > 0 && <span>변경 {stats.changedFiles}</span>}
+                {(stats.added > 0 || stats.removed > 0) && (
+                  <span>
+                    +{stats.added} −{stats.removed}
+                  </span>
+                )}
+                {stats.ahead > 0 && <span>커밋 {stats.ahead}</span>}
+                {stats.behind > 0 && <span>뒤처짐 {stats.behind}</span>}
+              </>
+            )}
+            {latestTest && <span>{testBadge(latestTest)}</span>}
+            {resources?.cpuPercent != null && <span>CPU {resources.cpuPercent.toFixed(1)}%</span>}
+            {resources?.memoryBytes != null && <span>메모리 {(resources.memoryBytes / 1048576).toFixed(0)} MB</span>}
+            <TokenMetrics tokens={task.tokens} truncated={task.tokensTruncated} />
+          </span>
+        </button>
+        <RowMenu task={task} />
+      </div>
       {task.reason === "claude_conversation_missing" ? (
         <ConversationRecovery task={task} />
       ) : (

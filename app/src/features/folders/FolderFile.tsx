@@ -2,6 +2,7 @@ import type { RpcError } from "../../rpc/client";
 import type { ReadOnlyReason } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { CodeView } from "../../ui/code/CodeView";
+import { useKeptScroll } from "../../workbench/kept";
 import { FolderProblem } from "./FolderProblem";
 import s from "./Folders.module.css";
 
@@ -14,6 +15,7 @@ const UNREADABLE: Partial<Record<ReadOnlyReason, string>> = {
 export function FolderFile({ view, path, lost }: { view: string; path: string; lost: (cause: RpcError) => void }) {
   const file = useRpcQuery("folders.read", { view, path }, { staleTime: 0 });
   const reason = file.data?.unreadable;
+  const scrollRef = useKeptScroll(`file:${path}`);
   return (
     <>
       {file.isPending && (
@@ -30,6 +32,7 @@ export function FolderFile({ view, path, lost }: { view: string; path: string; l
             language={path.slice(path.lastIndexOf("/") + 1)}
             ariaLabel={path}
             readOnly
+            scrollRef={scrollRef}
           />
         </div>
       )}

@@ -39,7 +39,9 @@ test("new task → approval in terminal → idle → instruct → diff → squas
   await expect(taskButton).toBeVisible({ timeout: 10_000 });
   await expect(group.getByText("needs Bash", { exact: true })).toBeVisible({ timeout: 2000 });
   const listAt = Date.now();
-  const id = new URL(page.url()).searchParams.get("id");
+  // The started task's own tab, with the address left alone.
+  const opened = page.locator('[data-pane-target^="agent:"][data-active]');
+  const id = (await opened.getAttribute("data-pane-target"))?.slice("agent:".length);
   expect(id).toBeTruthy();
   // The marker is written immediately before the real CLI Notification hook, so this
   // includes CLI/socket delivery and is stricter than daemon-receipt → list latency.
@@ -107,7 +109,7 @@ test("Ctrl+Shift+J selects its independently prepared waiting task", async ({ pa
   await page.goto(`/terminal?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
   await expect(page.getByRole("button", { name: "에이전트 1(입력 대기 1)" })).toBeVisible();
   await page.keyboard.press("Control+Shift+J");
-  await expect(page).toHaveURL(new RegExp(`/agents\\?.*id=${id}`));
+  await expect(page.locator(`[data-pane-target="agent:${id}"][data-active]`)).toBeVisible();
   await expect(page.getByRole("article", { name: "에이전트 작업 상세" })).toContainText("Waiting one");
 });
 
@@ -132,7 +134,7 @@ test("grid previews select detail and the independent popout grid streams read-o
   await popup.close();
   await tile.focus();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/view=list/);
+  await expect(page.locator('[data-pane-target^="agent:"][data-active]')).toContainText("Waiting one");
   expect(page.url()).toContain("gateway=");
   expect(page.url()).toContain("renderer=dom");
 });

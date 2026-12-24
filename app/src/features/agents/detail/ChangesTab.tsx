@@ -6,6 +6,7 @@ import { useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, EmptyState, useToasts } from "../../../ui";
 import type { DiffRange } from "../../../ui/diff";
+import { useKept, useKeptScroll } from "../../../workbench/kept";
 import { ChangesList } from "../../source/ChangesList";
 import { SourceDiff } from "../../source/SourceDiff";
 import s from "./Detail.module.css";
@@ -38,7 +39,7 @@ export function ChangesTab({
   onQuote?: () => void;
 }) {
   const changes = useRpcQuery("agents.changes", { id: agentId });
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useKept<string | undefined>("changes.file", undefined);
   const entries = useSeen((state) => state.entries);
   const [verified, setVerified] = useState<Record<string, { signature: string; snapshot: string }>>({});
   const [refreshed, setRefreshed] = useState<{ path: string; snapshot: string; version: number }>();
@@ -53,6 +54,7 @@ export function ChangesTab({
   const files = changes.data?.files ?? [];
   const current = files.find((file) => file.path === selected) ?? files[0];
   const path = current?.path ?? "";
+  const patchScroll = useKeptScroll(`patch:${path}`);
   const patch = useRpcQuery("agents.patch", { id: agentId, path }, { enabled: !!current });
   const snapshot = useReviewSnapshot(agentId);
   const { qc } = useRpcSession();
@@ -150,7 +152,7 @@ export function ChangesTab({
             className={s.files}
             itemClassName={s.file}
           />
-          <div className={s.patch}>
+          <div ref={patchScroll} className={s.patch}>
             <div className={s.patchActions}>
               {current && (
                 <Button
