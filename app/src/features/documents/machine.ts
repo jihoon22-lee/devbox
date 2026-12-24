@@ -60,7 +60,7 @@ export type DocEvent =
   | { type: "claimFailed"; code: ErrorCode }
   | { type: "edit"; text: string }
   | { type: "journalTick" }
-  | { type: "journalSubmitted" }
+  | { type: "journalSubmitted"; seq?: number }
   | { type: "journalOk"; seq: number; leaseId?: string }
   | { type: "journalFailed"; seq: number; code: ErrorCode; reason?: LeaseLoss; leaseId?: string }
   | { type: "journalLoaded"; leaseId?: string; origin?: string; seq: number; baseRev: DiskRev | null; text: string }
@@ -181,7 +181,9 @@ function loseLease(d: Doc, reason: LeaseLoss): Step {
 function edit(d: Doc, text: string): Step {
   if (!EDITING.has(d.state) && d.state !== "Clean") return out(d);
   const state = d.state === "Clean" ? "Dirty" : d.state;
-  const next = { ...d, text, state, editSeq: d.editSeq + 1, closeRequested: false };
+  // A draft kept for a deleted file sits above the saved number: this edit goes above it.
+  const editSeq = Math.max(d.editSeq, d.savedSeq, d.submitted?.seq ?? 0) + 1;
+  const next = { ...d, text, state, editSeq, closeRequested: false };
   const effects: Effect[] = [{ type: "scheduleJournal", ms: 300 }];
   return out(next, state === "Dirty" ? [...effects, ...autosave(d)] : effects);
 }
@@ -384,11 +386,13 @@ function saveOk(d: Doc, rev: DiskRev, leaseId?: string): Step {
   const done = d.editSeq === seq;
   // Our own write echoes back with the new rev; a touch of the old content is no change either.
   const foreign = d.pendingExternal.filter((r) => !sameRev(r, rev) && !sameRev(r, d.inflight?.baseRev));
+  // Dropping a kept draft raises what the daemon counts as saved to its number.
+  const covered = done ? Math.max(seq, d.submitted?.seq ?? 0) : seq;
   const next: Doc = {
     ...d,
     diskRev: rev,
     deletedRev: undefined,
-    savedSeq: seq,
+    savedSeq: covered,
     inflight: undefined,
     pendingExternal: [],
     retry: false,
@@ -396,7 +400,7 @@ function saveOk(d: Doc, rev: DiskRev, leaseId?: string): Step {
     state: done ? "Clean" : "Dirty",
   };
   if (done && d.closing) return out(closed(next), [drafts.drop(d, seq), ...release(d)]);
-  const effects = done ? [drafts.drop(d, seq)] : autosave(d);
+  const effects = done ? [drafts.drop(d, covered)] : autosave(d);
   return out(next, foreign.length ? [...effects, readDisk(d)] : effects);
 }
 
@@ -498,7 +502,7 @@ export function reduce(d: Doc, e: DocEvent): Step {
     case "journalTick":
       return EDITING.has(d.state) && drafts.needsJournal(d) ? drafts.journalTick(d) : out(d);
     case "journalSubmitted":
-      return out(drafts.submitted(d));
+      return out(drafts.submitted(d, e.seq));
     case "journalOk":
       if (staleLease(d, e.leaseId) || e.seq < (d.serverJournal?.seq ?? 0)) return out(d);
       return out({ ...d, submitted: undefined, serverJournal: { seq: e.seq, origin: d.journalOrigin } });

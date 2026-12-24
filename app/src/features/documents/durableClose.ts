@@ -9,20 +9,20 @@ export function durableClose(
   client: DocumentsClient,
   journal: OfflineJournal,
   writer = journalWriter(journal),
-  submitted?: (doc: Doc) => void,
+  submitted?: (doc: Doc, seq: number) => void,
 ) {
   return {
     async keep(doc: Doc): Promise<boolean> {
       // Once another window owns the lease, neither shared journal is ours to replace.
       if (doc.state === "Recovering" || doc.state === "ReadOnly") return false;
-      // Deleted outside with nothing typed: there is no draft, and the daemon takes none at a saved sequence.
-      if (doc.state === "Orphaned" && doc.editSeq <= doc.savedSeq) return true;
-      const draft = { kind: "draft", seq: doc.editSeq, baseRev: journalBase(doc), text: doc.text } as const;
+      // Deleted outside since the last save: the editor holds the only copy, and no draft is taken at a saved sequence.
+      const seq = doc.state === "Orphaned" && doc.editSeq <= doc.savedSeq ? doc.savedSeq + 1 : doc.editSeq;
+      const draft = { kind: "draft", seq, baseRev: journalBase(doc), text: doc.text } as const;
       if (client.state === "ready") {
         if (!doc.leaseId) return false;
         try {
           // Record the attempt even if the write lands but the reply never arrives.
-          submitted?.(doc);
+          submitted?.(doc, seq);
           await client
             .call("documents.journal", {
               leaseId: doc.leaseId,
@@ -57,7 +57,9 @@ export function durableClose(
       }
     },
     async discard(doc: Doc): Promise<boolean> {
-      const uptoSeq = Math.max(doc.editSeq, doc.journalSeq, doc.recovery?.seq ?? 0, doc.recovery?.other?.seq ?? 0);
+      const { editSeq, journalSeq, submitted: sent, recovery } = doc;
+      // A draft kept for a deleted file may sit above the last edit.
+      const uptoSeq = Math.max(editSeq, journalSeq, sent?.seq ?? 0, recovery?.seq ?? 0, recovery?.other?.seq ?? 0);
       try {
         // After a take, both shared journals belong to the new owner. Only forget this buffer.
         if (doc.state === "ReadOnly" && !doc.leaseId) return true;

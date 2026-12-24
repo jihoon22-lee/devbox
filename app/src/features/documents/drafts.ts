@@ -29,7 +29,7 @@ export const markDeleted = (d: Doc, deletedRev = d.diskRev ?? d.deletedRev): Doc
 export const journalBase = (d: Doc, base = d.diskRev) => base ?? d.deletedRev ?? null;
 
 /** The journal timer advances only for a scheduled write. A close attempt can fail before sending. */
-export const submitted = (d: Doc): Doc => ({ ...d, submitted: { seq: d.editSeq, origin: d.journalOrigin } });
+export const submitted = (d: Doc, seq = d.editSeq): Doc => ({ ...d, submitted: { seq, origin: d.journalOrigin } });
 
 export function offline(d: Doc, baseRev: DiskRev | null = d.diskRev): Step {
   return {
@@ -155,6 +155,6 @@ export function fillDeferred(d: Doc, e: DocEvent & { type: "journalLoaded" }) {
   const pending = [first, other].find((x) => x && x.text === undefined && x.seq === e.seq && x.origin === e.origin);
   if (!pending) return;
   // After deletion the visible old text is no longer a copy on disk.
-  const shown = d.deletedRev && !d.diskRev && d.editSeq === d.savedSeq ? null : d.text;
+  const shown = d.deletedRev && !d.diskRev && d.editSeq <= d.savedSeq ? null : d.text;
   return { recovery: candidates(shown, pendingLocal(d), { ...pending, text: e.text }) };
 }

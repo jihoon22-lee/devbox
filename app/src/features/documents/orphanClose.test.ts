@@ -95,6 +95,21 @@ test("offline keep stores a recoverable draft and writes no file", async () => {
   expect(daemon.count("documents.save")).toBe(0);
 });
 
+test("offline keep stores the only copy of a file saved and then deleted", async () => {
+  daemon.write(code, "disk");
+  const file = docs().open(code, { kind: "code" });
+  await docs().settled();
+  docs().edit(code, "saved");
+  docs().save(code);
+  await docs().settled();
+  daemon.files.delete(keyId(code));
+  daemon.emit("documents.changed", { key: code, rev: null });
+  expect(docs().find(code)?.state).toBe("Orphaned");
+  daemon.disconnect();
+  expect(await docs().prepareWindowClose(async () => ({ [file]: "keep" }))).toBe(true);
+  expect(await journal.get(code)).toMatchObject({ kind: "draft", text: "saved" });
+});
+
 test("discard needs an acknowledgement and removes only the draft", async () => {
   docs().edit(key, "discard");
   remove();

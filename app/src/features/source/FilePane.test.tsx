@@ -13,7 +13,7 @@ import { useDocuments } from "../documents/store";
 import { noteKey, noteTarget } from "../notes/notePaths";
 import { openFile } from "./openFile";
 import { useSource } from "./store";
-import { a, b, measureText, resetSource, show, type } from "./test-source";
+import { a, b, hold, measureText, old, resetSource, show, type } from "./test-source";
 
 beforeAll(measureText);
 afterEach(() => {
@@ -38,18 +38,6 @@ const open = (path: string, options?: Parameters<typeof openFile>[1]) =>
 const views = () =>
   JSON.parse(localStorage.getItem("devbox.workspace.v1.views.p")!).data.files as Record<string, unknown>[];
 
-interface Old {
-  path: string;
-  group?: number;
-  active?: boolean;
-  view?: { head: number; top: number; left: number };
-}
-/** The record of 1.0.5 of project p, with the source section as the one it last showed. */
-function old(tabs: Old[], group = 0) {
-  const rows = tabs.map(({ path, group = 0, active = false, view }) => ({ path, group, active, pinned: true, view }));
-  localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs: rows, group } }));
-  localStorage.setItem("devbox.lastSection", "/source");
-}
 const restored = (options: Parameters<typeof show>[0] = {}) =>
   show({ area: true, restore: true, imported: true, ...options });
 
@@ -102,11 +90,15 @@ test.each([
   ["link.ts", false],
   ["gone.ts", true],
   ["link.ts", true],
-] as const)("never claims a missing or symbolic restored file (%s, linked %s)", async (path, linked) => {
+] as const)("a missing or symbolic restored file is not kept claimed (%s, linked %s)", async (path, linked) => {
   old([{ path, active: true }]);
   const { wire } = restored({ initial: linked ? `/source?root=project%3Ap&path=${path}&line=2` : "/source" });
   await screen.findByText("저장된 파일을 다시 열 수 없습니다");
-  expect(wire.requests("documents.claim")).toHaveLength(0);
+  // An address asks for the file, so a missing one is claimed for a kept draft and given back without one.
+  const claims = linked && path === "gone.ts" ? 1 : 0;
+  await waitFor(() => expect(wire.docs.count("documents.release")).toBe(claims));
+  await screen.findByText("저장된 파일을 다시 열 수 없습니다");
+  expect(wire.requests("documents.claim")).toHaveLength(claims);
   expect(wire.requests("files.create")).toHaveLength(0);
   fireEvent.click(within(pane(path)).getByRole("button", { name: "닫기" }));
   await waitFor(() => expect(shown()).toEqual([]));
@@ -345,8 +337,162 @@ test.each(
   await act(() => useDocuments.getState().settled());
   expect(shown()).toEqual([]);
   expect(screen.queryByText("닫지 못한 문서가 있습니다")).toBeNull();
+  expect(wire.docs.journals.get(keyId(a))?.text).toBe(choice === "초안 유지" ? "alpha" : undefined);
   // Only [저장] makes the file again.
   expect(wire.docs.files.has(keyId(a))).toBe(choice === "저장");
+});
+
+const keepAll = async (docs: { id: string }[]) => Object.fromEntries(docs.map((doc) => [doc.id, "keep" as const]));
+/** a.ts typed into and saved, then deleted outside: the editor holds the only copy. */
+async function savedThenDeleted() {
+  const shownApp = show({ area: true });
+  open("a.ts");
+  await waitFor(async () => expect(await editorIn("a.ts")).toHaveTextContent("alpha"));
+  type(await editorIn("a.ts"), " saved");
+  act(() => useDocuments.getState().save(a));
+  await waitFor(() => expect(useDocuments.getState().find(a)?.state).toBe("Clean"));
+  act(() => {
+    shownApp.wire.docs.files.delete(keyId(a));
+    shownApp.wire.emit("documents.changed", { key: a, rev: null });
+  });
+  await waitFor(() => expect(useDocuments.getState().find(a)?.state).toBe("Orphaned"));
+  return shownApp;
+}
+async function keepOnClose() {
+  let closing!: Promise<boolean>;
+  act(() => {
+    closing = closeTargets([paneKey("a.ts")]);
+  });
+  const dialog = await screen.findByRole("dialog", { name: "저장하지 않은 파일" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "초안 유지" }));
+  let done!: boolean;
+  await act(async () => void (done = await closing));
+  await act(() => useDocuments.getState().settled());
+  return done;
+}
+async function offered(text: string) {
+  open("a.ts");
+  await waitFor(() => expect(useDocuments.getState().find(a)?.state).toBe("Recovering"));
+  expect(useDocuments.getState().find(a)?.recovery?.text).toBe(text);
+}
+
+test("[초안 유지] keeps the text of a file saved and then deleted, and opening it again offers it", async () => {
+  const { wire } = await savedThenDeleted();
+  expect(await keepOnClose()).toBe(true);
+  expect(shown()).toEqual([]);
+  expect(wire.docs.journals.get(keyId(a))?.text).toBe("alpha saved");
+  await offered("alpha saved");
+});
+
+test("closing the window with [초안 유지] keeps the text of a file saved and then deleted", async () => {
+  const { wire } = await savedThenDeleted();
+  await act(async () => expect(await useDocuments.getState().prepareWindowClose(keepAll)).toBe(true));
+  expect(wire.docs.journals.get(keyId(a))?.text).toBe("alpha saved");
+  await act(async () => {
+    useDocuments.getState().cancelWindowClose();
+    await useDocuments.getState().settled();
+  });
+  await waitFor(() => expect(useDocuments.getState().find(a)?.recovery?.text).toBe("alpha saved"));
+});
+
+test("after a kept draft whose close failed, another [초안 유지] and then a save leave the right text", async () => {
+  const { wire } = await savedThenDeleted();
+  wire.docs.failing.set("documents.release", "internal");
+  expect(await keepOnClose()).toBe(false);
+  expect(await keepOnClose()).toBe(false);
+  expect(wire.docs.journals.get(keyId(a))?.text).toBe("alpha saved");
+  // Saving makes the file again, and the kept draft goes with it.
+  act(() => useDocuments.getState().save(a));
+  await waitFor(() => expect(useDocuments.getState().find(a)?.state).toBe("Clean"));
+  await act(() => useDocuments.getState().settled());
+  expect(wire.docs.journals.get(keyId(a))).toBeUndefined();
+  // The next edit is kept and saved like any other.
+  wire.docs.failing.clear();
+  type(await editorIn("a.ts"), " again");
+  await waitFor(() => expect(wire.docs.journals.get(keyId(a))?.text).toBe("alpha saved again"));
+  act(() => useDocuments.getState().save(a));
+  await waitFor(() => expect(useDocuments.getState().find(a)?.state).toBe("Clean"));
+  expect(wire.docs.files.get(keyId(a))?.text).toBe("alpha saved again");
+});
+
+test("[버림] after a kept draft whose close failed leaves no draft", async () => {
+  const { wire } = await savedThenDeleted();
+  wire.docs.failing.set("documents.release", "internal");
+  expect(await keepOnClose()).toBe(false);
+  wire.docs.failing.clear();
+  act(() => void closeTargets([paneKey("a.ts")]));
+  fireEvent.click(await screen.findByRole("button", { name: "버림" }));
+  await waitFor(() => expect(shown()).toEqual([]));
+  expect(wire.docs.journals.get(keyId(a))).toBeUndefined();
+});
+
+test("typing after a kept draft whose close failed is kept in its turn", async () => {
+  const { wire } = await savedThenDeleted();
+  wire.docs.failing.set("documents.release", "internal");
+  expect(await keepOnClose()).toBe(false);
+  wire.docs.failing.clear();
+  type(await editorIn("a.ts"), " more");
+  await waitFor(() => expect(wire.docs.journals.get(keyId(a))?.text).toBe("alpha saved more"));
+  expect(await keepOnClose()).toBe(true);
+  await offered("alpha saved more");
+});
+
+test.each(["[다시 확인]", "another open"])(
+  "a kept draft of a deleted restored file is offered after %s",
+  async (how) => {
+    old([{ path: "gone.ts", active: true }]);
+    const key = { ...a, path: "gone.ts" };
+    const { wire } = restored();
+    const baseRev = { hash: "h", size: 5, mtimeNs: "1", ino: "1" };
+    wire.docs.journals.set(keyId(key), { origin: "before", seq: 2, baseRev, text: "kept draft" });
+    await screen.findByText("저장된 파일을 다시 열 수 없습니다");
+    expect(wire.requests("documents.claim")).toHaveLength(0);
+    if (how === "another open") open(key.path);
+    else fireEvent.click(screen.getByRole("button", { name: "다시 확인" }));
+    await waitFor(() => expect(useDocuments.getState().find(key)?.recovery?.text).toBe("kept draft"));
+    await waitFor(() => expect(pane(key.path)).toHaveTextContent("복원"));
+  },
+);
+
+test("[다시 확인] on a deleted file without a draft keeps the text and gives the claim back", async () => {
+  old([{ path: "gone.ts", active: true }]);
+  const { wire } = restored();
+  await screen.findByText("저장된 파일을 다시 열 수 없습니다");
+  fireEvent.click(screen.getByRole("button", { name: "다시 확인" }));
+  await waitFor(() => expect(wire.docs.count("documents.release")).toBe(1));
+  await screen.findByText("저장된 파일을 다시 열 수 없습니다");
+  expect(wire.requests("documents.claim")).toHaveLength(1);
+  expect(useDocuments.getState().find({ ...a, path: "gone.ts" })).toBeUndefined();
+});
+
+test("closing the pane while a kept draft is looked for leaves no claim", async () => {
+  old([{ path: "gone.ts", active: true }]);
+  const { wire } = restored();
+  await screen.findByText("저장된 파일을 다시 열 수 없습니다");
+  const resume = hold(wire.docs, "documents.claim");
+  fireEvent.click(screen.getByRole("button", { name: "다시 확인" }));
+  await waitFor(() => expect(useDocuments.getState().find({ ...a, path: "gone.ts" })).toBeDefined());
+  let closing!: Promise<boolean>;
+  act(() => {
+    closing = closeTargets([paneKey("gone.ts")]);
+  });
+  await act(async () => resume());
+  await act(async () => expect(await closing).toBe(true));
+  await act(() => useDocuments.getState().settled());
+  await waitFor(() => expect(wire.docs.leases.size).toBe(0));
+  expect(useDocuments.getState().find({ ...a, path: "gone.ts" })).toBeUndefined();
+});
+
+test("a line asked for while the preview of the file is still closing is kept", async () => {
+  // With kept positions, as in the main window.
+  const { wire } = show({ area: true, restore: true });
+  open("a.ts", { place: "preview" });
+  await waitFor(async () => expect(await editorIn("a.ts")).toHaveTextContent("alpha"));
+  const resume = hold(wire.docs, "documents.release");
+  open("b.ts", { place: "preview" });
+  open("a.ts", { location: { line: 1, column: 3 } });
+  await act(async () => resume());
+  await waitFor(async () => expect((await viewIn("a.ts")).state.selection.main.head).toBe(2));
 });
 
 test("an edited preview tab stays, asks before it closes and keeps everything on [취소]", async () => {

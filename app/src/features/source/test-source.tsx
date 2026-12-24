@@ -3,6 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { createMemoryHistory, Outlet, RouterProvider } from "@tanstack/react-router";
 import { act, render } from "@testing-library/react";
 import { useEffect, useLayoutEffect } from "react";
+import { vi } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { RpcProvider, useRpcSession } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
@@ -25,6 +26,7 @@ import { GitPane } from "./GitPane";
 import { useSourceGit } from "./gitState";
 import { useGitTools } from "./gitTools";
 import { useMergeDrafts } from "./merge/model";
+import { resetRenames } from "./positions";
 import { SourceCommands } from "./SourceCommands";
 import { SourceRoute } from "./SourceRoute";
 import { SourceSession } from "./session";
@@ -42,6 +44,7 @@ export function resetSource() {
   localStorage.clear();
   resetWorkbench();
   resetAsked();
+  resetRenames();
   useSource.setState({ recent: [], locations: {}, checks: {}, quickOpen: false });
   useGitTools.setState({ byProject: {} });
   useMergeDrafts.setState({ entries: {} });
@@ -191,4 +194,29 @@ export function type(input: HTMLElement, text: string) {
   act(() =>
     view.dispatch({ changes: { from: view.state.doc.length, insert: text }, annotations: isolateHistory.of("full") }),
   );
+}
+/** Holds the replies of one method until the returned function runs. */
+export function hold(docs: ReturnType<typeof show>["wire"]["docs"], held: string) {
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const call = docs.call.bind(docs);
+  vi.spyOn(docs, "call").mockImplementation(async (method, params) => {
+    if (method === held) await gate;
+    return call(method, params);
+  });
+  return resume;
+}
+interface Old {
+  path: string;
+  group?: number;
+  active?: boolean;
+  view?: { head: number; top: number; left: number };
+}
+/** The record of 1.0.5 of project p, with the source section as the one it last showed. */
+export function old(tabs: Old[], group = 0) {
+  const rows = tabs.map(({ path, group = 0, active = false, view }) => ({ path, group, active, pinned: true, view }));
+  localStorage.setItem("devbox.workspace.v1.files.p", JSON.stringify({ at: 10, data: { tabs: rows, group } }));
+  localStorage.setItem("devbox.lastSection", "/source");
 }

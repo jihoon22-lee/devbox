@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import type { Doc } from "./machine";
+import { fillDeferred } from "./drafts";
+import { closedDoc, type Doc } from "./machine";
 import { claimed, clean, d1, diskRev, opened, run, types } from "./machine-test-kit";
 
 // Every state that holds unsaved edits: a disk change is recorded for comparison, never applied.
@@ -73,4 +74,22 @@ test("reopen_with_two_different_drafts_offers_both", () => {
   });
   expect(run(both, { type: "restore", which: "other" }).doc).toMatchObject({ state: "Dirty", text: "server draft" });
   expect(run(both, { type: "restore" }).doc).toMatchObject({ state: "Dirty", text: "offline draft" });
+});
+
+test("a late draft equal to the text of a deleted file is offered after a save that left the numbers apart", () => {
+  const rev = { hash: "h", size: 3, mtimeNs: "1", ino: "1" };
+  // A dropped draft of a deleted file left the saved number above the last edit.
+  const doc: Doc = {
+    ...closedDoc("d", { root: "project:p", path: "a.ts" }, { kind: "code" }),
+    state: "Recovering",
+    editSeq: 1,
+    savedSeq: 2,
+    diskRev: null,
+    deletedRev: rev,
+    text: "old",
+    recovery: { seq: 3, origin: "other", baseRev: rev },
+  };
+  const event = { type: "journalLoaded", seq: 3, origin: "other", baseRev: rev, text: "old" } as const;
+  // No disk holds that text any more, so the draft is not a copy of anything.
+  expect(fillDeferred(doc, event)?.recovery).toMatchObject({ text: "old" });
 });

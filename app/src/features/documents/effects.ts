@@ -347,7 +347,7 @@ export function createEffectRunner(deps: EffectDeps) {
   }
 
   return {
-    durable: durableClose(client, journal, writer, (doc) => dispatch(doc.id, { type: "journalSubmitted" })),
+    durable: durableClose(client, journal, writer, (doc, seq) => dispatch(doc.id, { type: "journalSubmitted", seq })),
     get connectionId() {
       return client.state === "ready" ? connectionId : undefined;
     },

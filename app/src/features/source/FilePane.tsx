@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { type ReactNode, useEffect, useState } from "react";
+import { RpcError } from "../../rpc/client";
 import type { DocKey } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { folderSource, useStartSource } from "../../shell/startSource";
@@ -35,7 +36,7 @@ export function FilePane({ docKey }: { docKey: DocKey }) {
   }, [restored, id]);
   useEffect(() => rememberPosition({ root, path }), [root, path]);
   return restored ? (
-    <RestoredFile key={check ?? 0} docKey={{ root, path }} location={location} />
+    <RestoredFile key={check ?? 0} docKey={{ root, path }} location={location} asked={(check ?? 0) > 0} />
   ) : (
     <CodeEditor docKey={{ root, path }} location={location} />
   );
@@ -44,27 +45,74 @@ export function FilePane({ docKey }: { docKey: DocKey }) {
 function RestoredFile({
   docKey,
   location,
+  asked,
 }: {
   docKey: DocKey;
   location?: Parameters<typeof CodeEditor>[0]["location"];
+  asked: boolean;
 }) {
+  const id = keyId(docKey);
   const open = useDocuments((state) => !!state.find(docKey));
   const closing = useDocuments((state) => state.windowClosing);
-  const file = useRpcQuery("files.stat", { key: docKey }, { enabled: !open && !closing, staleTime: 0 });
+  // Set once the claim found no draft. Giving it back must not start the look again.
+  const [none, setNone] = useState(false);
+  const file = useRpcQuery("files.stat", { key: docKey }, { enabled: !open && !closing && !none, staleTime: 0 });
   const checking = closing || file.isFetching || !file.isFetchedAfterMount;
   if (!open && checking) return <EmptyState title="저장된 파일을 확인하는 중…" />;
-  if (!open && (file.isError || !file.data || file.data.kind !== "file" || keyId(file.data.key) !== keyId(docKey)))
+  const unusable = file.isError || !file.data || file.data.kind !== "file" || keyId(file.data.key) !== id;
+  const unavailable = (
+    <EmptyState
+      title="저장된 파일을 다시 열 수 없습니다"
+      body="파일이 이동되거나 삭제되었는지 확인하세요."
+      action={
+        <>
+          <Button
+            onClick={() => useSource.setState(({ checks }) => ({ checks: { ...checks, [id]: (checks[id] ?? 0) + 1 } }))}
+          >
+            다시 확인
+          </Button>
+          <Button onClick={() => void closeTargets([targetKey(documentTarget(docKey))])}>닫기</Button>
+        </>
+      }
+    />
+  );
+  const editor = <CodeEditor docKey={docKey} location={location} restored />;
+  // A draft of a deleted file is offered to whoever asks for the file, and only a claim finds it.
+  if (asked && file.error instanceof RpcError && file.error.code === "files.not_found")
     return (
-      <EmptyState
-        title="저장된 파일을 다시 열 수 없습니다"
-        body="파일이 이동되거나 삭제되었는지 확인하세요."
-        action={
-          <>
-            <Button onClick={() => void file.refetch()}>다시 확인</Button>
-            <Button onClick={() => void closeTargets([targetKey(documentTarget(docKey))])}>닫기</Button>
-          </>
-        }
-      />
+      <KeptDraft docKey={docKey} none={none} onNone={setNone} without={unavailable}>
+        {editor}
+      </KeptDraft>
     );
-  return <CodeEditor docKey={docKey} location={location} restored />;
+  return !open && unusable ? unavailable : editor;
+}
+
+/** Claims a missing file once. Without a draft the claim is given back and `without` stays. */
+function KeptDraft({
+  docKey,
+  none,
+  onNone,
+  without,
+  children,
+}: {
+  docKey: DocKey;
+  none: boolean;
+  onNone(none: boolean): void;
+  without: ReactNode;
+  children: ReactNode;
+}) {
+  const { root, path } = docKey;
+  const doc = useDocuments((state) => state.find(docKey));
+  const empty = doc?.state === "Clean" && !doc.diskRev && !doc.deletedRev;
+  useEffect(() => {
+    if (!none && !useDocuments.getState().find({ root, path }))
+      useDocuments.getState().open({ root, path }, { kind: "code" });
+  }, [none, root, path]);
+  useEffect(() => {
+    if (!empty) return;
+    onNone(true);
+    void useDocuments.getState().close({ root, path });
+  }, [empty, root, path, onNone]);
+  if (none || empty) return without;
+  return !doc || (doc.state === "Loading" && !doc.error) ? <EmptyState title="저장된 파일을 확인하는 중…" /> : children;
 }

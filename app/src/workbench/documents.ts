@@ -178,7 +178,8 @@ function closeLeft(target: TargetOf<"document">): void {
   if (!id) return forgetPosition(target);
   void runDocumentTransition(target, async () => {
     const done = await closeSafely(target);
-    if (done) forgetPosition(target);
+    // Asked for again meanwhile, the new pane keeps the line that waits for it.
+    if (done && !findPane(layoutNow(), targetKey(target))) forgetPosition(target);
     // By ID: renamed meanwhile, it comes back under its new name.
     const left = done ? undefined : useDocuments.getState().docs[id];
     const back = left && documentTarget(left.key);

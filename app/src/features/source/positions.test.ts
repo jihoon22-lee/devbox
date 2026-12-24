@@ -5,7 +5,15 @@ import { documentTarget } from "../../workbench/target";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { setWorkspaceEnabled, useWorkspace } from "../projects/workspace";
-import { bindPositions, forgetPosition, movePaths, recordPosition, rememberPosition, savedPosition } from "./positions";
+import {
+  bindPositions,
+  forgetPosition,
+  movePaths,
+  recordPosition,
+  rememberPosition,
+  resetRenames,
+  savedPosition,
+} from "./positions";
 import { useSource } from "./store";
 
 const root = "project:p";
@@ -24,6 +32,7 @@ function move(path: string, head: number, top = 0) {
 }
 
 beforeEach(() => {
+  resetRenames();
   resetWorkbench();
   localStorage.clear();
   useSource.setState({ recent: [], locations: {}, checks: {} });
@@ -194,4 +203,48 @@ test("stored numbers are checked", () => {
   expect(savedPosition(key("b"), "1")!.value).toEqual({ head: 7, top: 3, left: 1 });
   rememberPosition(key("b"));
   expect(localStorage.getItem(name)).not.toContain("private");
+});
+
+test("a renamed file does not take the cursor or the line that waited under its new name", () => {
+  off = bindPositions();
+  move("b.ts", 90);
+  useSource.setState({
+    locations: { [keyId(key("b.ts"))]: { line: 7, column: 1, request: 6 } },
+    recent: [key("b.ts"), key("c.ts")],
+  });
+  // Nothing is known of a.ts. The rename is reported three times.
+  for (let i = 0; i < 3; i++) movePaths(key("a.ts"), key("b.ts"));
+  expect(savedPosition(key("b.ts"), "1")!.value).toBeUndefined();
+  expect(useSource.getState().locations).toEqual({});
+  expect(useSource.getState().recent).toEqual([key("c.ts")]);
+  expect(stored()).toEqual([]);
+});
+
+test("the later reports of a rename leave what the first one moved, and a new rename is applied again", () => {
+  off = bindPositions();
+  move("a.ts", 4);
+  move("b.ts", 90);
+  for (let i = 0; i < 3; i++) movePaths(key("a.ts"), key("b.ts"));
+  expect(savedPosition(key("b.ts"), "1")!.value?.head).toBe(4);
+  // b.ts goes, a new a.ts is shown, then another b.ts is left behind and a.ts takes its name again.
+  forgetPosition(key("b.ts"));
+  move("a.ts", 2);
+  move("b.ts", 50);
+  movePaths(key("a.ts"), key("b.ts"));
+  expect(savedPosition(key("b.ts"), "2")!.value?.head).toBe(2);
+});
+
+test("a rename made again after the way back is applied again", () => {
+  off = bindPositions();
+  const to = (from: string, next: string) => {
+    for (let i = 0; i < 3; i++) movePaths(key(from), key(next));
+  };
+  move("a.ts", 4);
+  to("a.ts", "b.ts");
+  to("b.ts", "a.ts");
+  useSource.setState({ locations: { [keyId(key("b.ts"))]: { line: 7, column: 1, request: 6 } } });
+  to("a.ts", "b.ts");
+  expect(savedPosition(key("b.ts"), "1")!.value?.head).toBe(4);
+  expect(savedPosition(key("a.ts"), "1")!.value).toBeUndefined();
+  expect(useSource.getState().locations).toEqual({});
 });
