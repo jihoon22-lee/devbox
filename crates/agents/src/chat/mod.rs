@@ -36,10 +36,7 @@ use devbox_protocol::Fail;
 use restore::Found;
 use std::{
     collections::{HashMap, HashSet},
-    sync::{
-        Arc, Mutex, MutexGuard, OnceLock, Weak,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, OnceLock, Weak},
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -61,10 +58,9 @@ pub(crate) struct Chats {
     service: OnceLock<Weak<AgentsService>>,
     actors: Mutex<HashMap<String, mpsc::UnboundedSender<ActorMessage>>>,
     hosts: Hosts,
-    /// The daemon's start has stopped what waited in every conversation.
-    restored: AtomicBool,
-    /// The conversations that have had an actor.
-    seen: Mutex<HashSet<String>>,
+    /// The conversations in which what waits was stopped, or had nothing to stop, since the
+    /// daemon started.
+    stopped: Mutex<HashSet<String>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -127,8 +123,7 @@ impl Chats {
     ) -> &'a mpsc::UnboundedSender<ActorMessage> {
         let (sender, receiver) = mpsc::unbounded_channel();
         // Without the start's own pass, the first actor of a conversation stops what waits.
-        let first = locked(&self.seen).insert(id.to_owned());
-        let stop_waiting = first && !self.restored.load(Ordering::SeqCst);
+        let stop_waiting = !locked(&self.stopped).contains(id);
         let actor = Actor::new(service.clone(), id.to_owned());
         service
             .background
@@ -136,8 +131,8 @@ impl Chats {
         actors.entry(id.to_owned()).insert_entry(sender).into_mut()
     }
 
-    fn restored(&self) {
-        self.restored.store(true, Ordering::SeqCst);
+    fn stopped(&self, id: &str) {
+        locked(&self.stopped).insert(id.to_owned());
     }
 
     /// An actor for a conversation found at the daemon's start.

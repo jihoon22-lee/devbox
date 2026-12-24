@@ -29,7 +29,10 @@ pub fn task_state(
     }
     if facts.process == ChatProcess::Starting {
         (AgentState::Preparing, None)
-    } else if state == AgentState::Failed {
+    } else if state == AgentState::Failed
+        // What is prepared stays so while nobody can tell how its process is.
+        || (state == AgentState::Preparing && facts.process == ChatProcess::Unknown)
+    {
         kept()
     } else if facts.open_requests > 0 {
         (AgentState::Waiting, None)

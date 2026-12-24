@@ -1,9 +1,9 @@
 //! Ending a host that a conversation does not go on with, and telling whether one is gone.
 
-use super::{Actor, END};
+use super::{Actor, END, attach::runs, link::process_of};
 use crate::chat::launch::end_process;
 use devbox_harness::{
-    client::{ConnectError, Hello, HostClient},
+    client::{ConnectError, HostClient},
     wire::{Entry, RefuseReason, ToHost},
 };
 use std::path::Path;
@@ -23,22 +23,27 @@ pub(super) enum Ended {
     NotYet,
 }
 
-pub(super) type Connection = (HostClient, Hello);
+/// A connection, and the host's pid with its start time as read right after its `hello`.
+pub(super) type Connection = (HostClient, Option<(i32, u64)>);
+
+/// How long a host whose end was confirmed is given to remove its socket.
+const LEAVING: Duration = Duration::from_secs(2);
 
 impl Actor {
     /// Ends a host that this conversation does not go on with, and only it: its tool gets
     /// SIGTERM. The request can wait behind writes the tool does not read, so a host that stays
-    /// is stopped with its scope, or without scopes told to end itself.
+    /// gets SIGTERM itself and ends its tool's group. Its scope is not stopped: it can hold the
+    /// servers the tool started apart.
     pub(super) async fn end_host(
         &mut self,
         generation: u32,
         connected: Option<Connection>,
     ) -> Ended {
         let target = self.target(generation);
-        let connected = match connected {
+        let (mut client, process) = match connected {
             Some(connected) => connected,
             None => match HostClient::connect(&target, 0).await {
-                Ok(connected) => connected,
+                Ok((client, hello)) => (client, process_of(hello.host_pid)),
                 Err(ConnectError::Absent) => return Ended::Nobody,
                 Err(ConnectError::Refused {
                     reason: RefuseReason::Protocol,
@@ -49,29 +54,33 @@ impl Actor {
                 Err(_) => return Ended::NotYet,
             },
         };
-        let (mut client, hello) = connected;
         tracing::info!(agent = %self.id, generation, "ending a host");
         let _ = client.send(ToHost::Terminate, Vec::new());
         let read = async {
+            let mut confirmed = false;
             while let Some(entry) = client.next().await {
                 if matches!(entry.entry, Entry::End { .. }) {
-                    let _ = client.send(ToHost::Ack { seq: entry.seq }, Vec::new());
+                    confirmed = client
+                        .send(ToHost::Ack { seq: entry.seq }, Vec::new())
+                        .is_ok();
                 }
             }
+            confirmed
         };
         let stop = self.svc.stop.clone();
-        tokio::select! {
+        let confirmed = tokio::select! {
             _ = stop.cancelled() => return Ended::NotYet,
-            _ = timeout(END, read) => {}
+            read = timeout(END, read) => read.unwrap_or_default()
+        };
+        // It leaves on that, and removes its socket a moment after it closed the connection.
+        if confirmed {
+            gone(&target.socket, LEAVING).await;
+            return Ended::Yes;
         }
         if gone(&target.socket, Duration::ZERO).await {
             return Ended::Yes;
         }
-        if self.svc.use_scope {
-            if self.svc.stop_scope(&self.id, generation).await.is_err() {
-                tracing::warn!(agent = %self.id, generation, "a scope was not stopped");
-            }
-        } else if let Ok(pid) = i32::try_from(hello.host_pid) {
+        if let Some((pid, _)) = process.filter(|process| runs(*process)) {
             end_process(pid);
         }
         if gone(&target.socket, END).await {

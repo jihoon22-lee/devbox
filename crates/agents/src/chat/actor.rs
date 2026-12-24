@@ -7,6 +7,8 @@ mod end_host;
 mod link;
 mod records;
 mod reopen;
+#[cfg(test)]
+mod retry_tests;
 
 pub(super) use records::Ask;
 
@@ -73,6 +75,26 @@ pub(crate) enum ActorMessage {
     },
 }
 
+/// Answers a message that nothing is done for.
+fn refuse(message: ActorMessage, error: Fail<AgentsError>) {
+    match message {
+        ActorMessage::Launch { reply }
+        | ActorMessage::Respond { reply, .. }
+        | ActorMessage::Interrupt { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Reopen { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Submit { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Queue { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+    }
+}
+
 /// A step of the adapter, or a write of what it said, panicked.
 struct Panicked;
 
@@ -80,6 +102,8 @@ struct Panicked;
 enum Watch {
     /// The host is looked for again.
     Again(Instant),
+    /// The store did not answer the first step: it is taken again, with what was found then.
+    Arrive(Instant, Option<Found>),
     /// A host that nothing may be written to is waited for until it is gone. Until then nothing
     /// starts a second process for the conversation.
     Gone {
@@ -88,7 +112,19 @@ enum Watch {
         generation: u32,
         /// Also until no scope of the generation runs.
         scope: bool,
+        then: After,
     },
+}
+
+/// What a conversation does once the host it waited for is gone.
+#[derive(Clone, Copy)]
+enum After {
+    /// It ended without saying how.
+    End,
+    /// It knew more than the database.
+    Stale,
+    /// The conversation was over before.
+    Quiet,
 }
 
 pub(super) struct Actor {
@@ -98,6 +134,8 @@ pub(super) struct Actor {
     watch: Option<Watch>,
     /// An ask of this actor stored an instruction that a tool which is off has to get.
     open_wanted: bool,
+    /// What waits is not stopped yet after a restart: nothing is done before it is.
+    unstopped: bool,
 }
 
 impl Actor {
@@ -108,6 +146,7 @@ impl Actor {
             link: None,
             watch: None,
             open_wanted: false,
+            unstopped: false,
         }
     }
 
@@ -120,10 +159,10 @@ impl Actor {
         stop_waiting: bool,
     ) {
         let stop = self.svc.stop.clone();
-        if stop_waiting {
-            self.stop_waiting().await;
+        self.unstopped = stop_waiting;
+        if let Err(error) = self.begin(found).await {
+            self.log_failure(&error);
         }
-        self.arrive(found).await;
         loop {
             let wanted = self.link.as_ref().is_some_and(|link| link.open_failed);
             if wanted && let Err(error) = self.end_tool().await {
@@ -132,7 +171,7 @@ impl Actor {
             let Some(link) = &mut self.link else {
                 if let Some(watch) = &self.watch {
                     let at = match watch {
-                        Watch::Again(at) | Watch::Gone { at, .. } => *at,
+                        Watch::Again(at) | Watch::Arrive(at, _) | Watch::Gone { at, .. } => *at,
                     };
                     tokio::select! {
                         biased;
@@ -189,30 +228,38 @@ impl Actor {
             task.chat
                 .is_some_and(|chat| chat.process == ChatProcess::Unknown)
         });
-        if !unknown {
+        // A conversation that cannot be read says so itself; its summary says unknown too.
+        let unreadable = |error| matches!(error, Fail::Domain(AgentsError::ChatUnreadable {}));
+        if !unknown || self.row().await.is_err_and(unreadable) {
             return Some(message);
-        }
-        fn old<T>(reply: oneshot::Sender<Result<T>>) -> Option<ActorMessage> {
-            let _ = reply.send(Err(AgentsError::OldProcess {}.into()));
-            None
         }
         match message {
             // It is what ends a process of before.
             message @ ActorMessage::Reopen { .. } => Some(message),
-            ActorMessage::Launch { reply } => old(reply),
-            ActorMessage::Submit { reply, .. } => old(reply),
-            ActorMessage::Respond { reply, .. } | ActorMessage::Interrupt { reply, .. } => {
-                old(reply)
+            // What only changes the store.
+            ActorMessage::Queue { ref request, .. }
+                if !matches!(request.change, QueueChange::Resume) =>
+            {
+                Some(message)
             }
-            ActorMessage::Queue { request, reply } => match request.change {
-                QueueChange::Resume => old(reply),
-                // What only changes the store.
-                _ => Some(ActorMessage::Queue { request, reply }),
-            },
+            message => {
+                refuse(message, AgentsError::OldProcess {}.into());
+                None
+            }
         }
     }
 
     async fn handle(&mut self, message: ActorMessage) {
+        if self.unstopped {
+            let found = match self.watch.take() {
+                Some(Watch::Arrive(_, found)) => found,
+                _ => None,
+            };
+            if let Err(error) = self.begin(found).await {
+                self.log_failure(&error);
+                return refuse(message, error);
+            }
+        }
         let Some(message) = self.refuse_old(message).await else {
             return;
         };

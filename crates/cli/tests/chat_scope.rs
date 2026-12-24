@@ -4,6 +4,10 @@
 mod support;
 
 use devbox_core::agent_scope::AgentScope;
+use devbox_harness::{
+    host::start::{self, StartFile},
+    wire::PROTOCOL,
+};
 use serde_json::json;
 use std::{
     path::Path,
@@ -11,7 +15,7 @@ use std::{
     time::Duration,
 };
 use support::chat::*;
-use support::hosts::alive;
+use support::hosts::{alive, gone};
 use support::{ChildGuard, TestDaemon};
 
 fn bus() -> String {
@@ -244,4 +248,96 @@ async fn a_failed_opening_ends_only_its_own_scope() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(alive(server), "what the tool left stays");
+}
+
+/// A host of `generation` in its numbered scope, as a daemon of before left it. Its tool leaves a
+/// server apart in that scope; `deaf` also makes it ignore SIGTERM.
+async fn old_host(chat: &Chat, id: &str, generation: u32, deaf: bool) -> (ChildGuard, i32) {
+    let pid_file = chat.daemon.home.path().join(format!("server-{generation}"));
+    let trap = if deaf { "trap '' TERM; " } else { "" };
+    let tool = format!(
+        "setsid sleep 300 </dev/null >/dev/null 2>&1 & echo $! > '{}'; {trap}exec sleep 600",
+        pid_file.display()
+    );
+    let file = chat.daemon.paths.host_start_file(id, generation);
+    let spec = StartFile {
+        protocol: PROTOCOL,
+        socket: chat.daemon.paths.agent_socket(id, generation),
+        folder: chat.folder.clone(),
+        prepare: Vec::new(),
+        tool,
+        path: None,
+        environment: Vec::new(),
+    };
+    start::write(&file, &spec).expect("start file");
+    let mut host = chat.daemon.environment(env!("CARGO_BIN_EXE_devbox"));
+    host.args(["--instance", &chat.daemon.instance, "agent-host"])
+        .args(["--task", id, "--generation", &generation.to_string()]);
+    let unit = AgentScope::unit(&chat.daemon.instance, id, generation);
+    let mut run = Command::new("systemd-run");
+    for (key, value) in host.get_envs() {
+        match value {
+            Some(value) => run.env(key, value),
+            None => run.env_remove(key),
+        };
+    }
+    run.env("DBUS_SESSION_BUS_ADDRESS", bus())
+        .env("DEVBOX_AGENT_ID", id)
+        .args(["--user", "--scope", "--quiet", "--unit", &unit])
+        .args(["-p", "RuntimeMaxSec=300", "--"])
+        .arg(host.get_program())
+        .args(host.get_args());
+    let run = ChildGuard(run.spawn().expect("scope"));
+    let read = || std::fs::read_to_string(&pid_file).ok()?.trim().parse().ok();
+    until("the tool left a server", || {
+        spec.socket.exists() && read().is_some()
+    })
+    .await;
+    (run, read().expect("server"))
+}
+
+#[tokio::test]
+#[ignore = "needs systemd user"]
+async fn hosts_of_before_end_without_what_their_tools_left() {
+    const STORED: u32 = 20;
+    let mut chat = Chat::new();
+    let _units = with_scopes(&mut chat.daemon);
+    chat.daemon.launch();
+    let client = chat.daemon.client().await;
+    let id = chat.opened(&client).await;
+    drop(client);
+    chat.terminate(PATIENCE).await;
+    // Several that end at once, so that the moment between the closed connection and the
+    // removed socket is met, and one that does not end when asked.
+    let mut scopes = Vec::new();
+    let mut servers = Vec::new();
+    for generation in 2..=10 {
+        let (run, server) = old_host(&chat, &id, generation, generation == 10).await;
+        scopes.push(run);
+        servers.push((generation, server));
+    }
+    chat.execute(&format!("UPDATE agents_chats SET generation={STORED}"))
+        .await;
+    chat.relaunch();
+    let _client = chat.daemon.client().await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while !chat.hosts().is_empty() || chat.record().await["process"] != "off" {
+        assert!(std::time::Instant::now() < deadline, "the hosts end");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let listed = units(&chat.daemon.instance);
+    for (generation, server) in &servers {
+        assert!(
+            alive(*server),
+            "the server of generation {generation} lives"
+        );
+        let unit = AgentScope::unit(&chat.daemon.instance, &id, *generation);
+        assert!(listed.contains(&unit), "{unit} still runs");
+    }
+    // The tests' own: the scopes go with them.
+    for (_, server) in &servers {
+        let server = nix::unistd::Pid::from_raw(*server);
+        let _ = nix::sys::signal::kill(server, nix::sys::signal::Signal::SIGKILL);
+        gone(server.as_raw()).await;
+    }
 }

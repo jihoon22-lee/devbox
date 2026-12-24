@@ -86,8 +86,27 @@ pub(super) fn start_wait(scope: bool, start_file: bool) -> Duration {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Found {
     pub sockets: Vec<u32>,
-    /// `None` when the scopes could not be listed: then each counts as there.
-    pub scopes: Option<Vec<u32>>,
+    pub scopes: Scopes,
+}
+
+/// The scopes of one task that run, by generation, as far as they were asked for.
+#[derive(Debug, Clone, Default)]
+pub(crate) enum Scopes {
+    #[default]
+    NotAsked,
+    /// They could not be listed.
+    NotListed,
+    Running(Vec<u32>),
+}
+
+impl Scopes {
+    /// Without a list each counts as there.
+    pub fn may_run(&self, generation: u32) -> bool {
+        match self {
+            Self::Running(all) => all.contains(&generation),
+            Self::NotAsked | Self::NotListed => true,
+        }
+    }
 }
 
 /// The part of a task id that names its socket (`Paths::agent_socket`).
@@ -124,17 +143,22 @@ impl AgentsService {
         found
     }
 
-    /// What there is for one task, read now.
-    pub(super) async fn found(&self, id: &str) -> Found {
-        Found {
-            sockets: self.sockets().remove(&short(id)).unwrap_or_default(),
-            scopes: self.task_scopes(id).await.ok().map(|scopes| {
+    /// The generations of one task that have a socket, read now.
+    pub(super) fn sockets_of(&self, id: &str) -> Vec<u32> {
+        self.sockets().remove(&short(id)).unwrap_or_default()
+    }
+
+    /// The scopes of one task, asked for now.
+    pub(super) async fn scopes(&self, id: &str) -> Scopes {
+        match self.task_scopes(id).await {
+            Ok(scopes) => Scopes::Running(
                 scopes
                     .into_iter()
                     .filter(|scope| scope.alive)
                     .filter_map(|scope| scope.generation)
-                    .collect()
-            }),
+                    .collect(),
+            ),
+            Err(_) => Scopes::NotListed,
         }
     }
 
@@ -173,7 +197,6 @@ impl AgentsService {
             .internal("list conversations")?;
         let mut sockets = self.sockets();
         let scopes = self.all_scopes().await;
-        self.chats.restored();
         let unknown_scopes = scopes
             .iter()
             .flatten()
@@ -182,9 +205,10 @@ impl AgentsService {
         for task in &tasks {
             let found = Found {
                 sockets: sockets.remove(&short(&task.id)).unwrap_or_default(),
-                scopes: scopes
-                    .as_ref()
-                    .map(|all| all.get(&task.id).cloned().unwrap_or_default()),
+                scopes: match &scopes {
+                    Some(all) => Scopes::Running(all.get(&task.id).cloned().unwrap_or_default()),
+                    None => Scopes::NotListed,
+                },
             };
             if task.mode != AgentMode::Chat || task.state == AgentState::Closed {
                 continue;
@@ -238,6 +262,7 @@ impl AgentsService {
                 return Ok(());
             }
         }
+        self.chats.stopped(&task.id);
         if process != ChatProcess::Off || !found.sockets.is_empty() {
             self.chats.restore(self, &task.id, found);
         }

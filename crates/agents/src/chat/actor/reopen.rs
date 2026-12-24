@@ -14,6 +14,7 @@ use crate::{
         model::*,
         queue::pause,
         reopen::{ReopenFor, Standing, may_open},
+        restore::Scopes,
         store::{self as chats, ChatRow, ReadChat},
         write::ChatWrite,
     },
@@ -181,7 +182,7 @@ impl Actor {
         // A connection that is only lost is taken up first, so that what its host still holds
         // is stored.
         if self.link.is_none() && matches!(self.watch, Some(Watch::Again(_))) {
-            self.attach(None).await;
+            self.attach(&Scopes::NotAsked).await;
         }
         if let Err(error) = self.end_tool().await {
             self.log_failure(&error);
@@ -201,8 +202,7 @@ impl Actor {
             self.watch_start(of);
             return Err(AgentsError::OldProcess {}.into());
         }
-        let mut generations: BTreeSet<u32> =
-            self.svc.found(&self.id).await.sockets.into_iter().collect();
+        let mut generations: BTreeSet<u32> = self.svc.sockets_of(&self.id).into_iter().collect();
         generations.insert(stored);
         generations.extend(watched.map(|(of, _)| of));
         let mut newer = None;

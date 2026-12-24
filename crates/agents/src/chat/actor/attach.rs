@@ -2,7 +2,7 @@
 //! again after it lost the connection. The rows of the table are decided in `restore.rs`.
 
 use super::{
-    Actor, OPEN, Watch,
+    Actor, After, OPEN, Watch,
     end_host::{Ended, gone},
     link::{Link, Replay, process_of},
 };
@@ -12,8 +12,9 @@ use crate::{
         launch::LaunchError,
         model::*,
         queue::pause,
-        restore::{Answers, Found, Then, start_wait, then},
+        restore::{Answers, Found, Scopes, Then, start_wait, then},
         store::{self as chats, ChatRow, ReadChat},
+        write::ChatWrite,
     },
     model::AgentTask,
     service::{Result, now_ms},
@@ -25,7 +26,7 @@ use devbox_harness::{
     client::{ConnectError, Hello, HostClient, HostTarget, Received},
     wire::{Entry, ToHost},
 };
-use devbox_protocol::Internal;
+use devbox_protocol::{Fail, Internal};
 use nix::{
     sys::signal::{Signal, killpg},
     unistd::Pid,
@@ -67,11 +68,16 @@ impl Actor {
 
     /// Waits until the host of `generation`, which nothing may be written to, is gone.
     pub(super) fn watch_gone(&mut self, generation: u32) {
+        self.watch_gone_then(generation, After::End);
+    }
+
+    fn watch_gone_then(&mut self, generation: u32, then: After) {
         self.watch = Some(Watch::Gone {
             at: Instant::now() + AGAIN,
             socket: self.target(generation).socket,
             generation,
             scope: false,
+            then,
         });
     }
 
@@ -96,29 +102,51 @@ impl Actor {
         Ok((chat, task))
     }
 
+    /// Takes the first step: stops what waits, where the daemon's start did not, and only then
+    /// arrives. Nothing of the conversation is done before that is stored.
+    pub(super) async fn begin(&mut self, found: Option<Found>) -> Result<()> {
+        self.watch = None;
+        if self.unstopped {
+            if let Err(error) = self.stop_waiting().await {
+                self.watch = Some(Watch::Arrive(Instant::now() + AGAIN, found));
+                return Err(error);
+            }
+            self.unstopped = false;
+            self.svc.chats.stopped(&self.id);
+        }
+        self.arrive(found).await;
+        Ok(())
+    }
+
     /// Stops what waits, for a conversation that the daemon's start did not reach.
-    pub(super) async fn stop_waiting(&mut self) {
-        let Ok((ReadChat::Found(chat), _)) = self.stored_chat().await else {
-            return;
+    async fn stop_waiting(&mut self) -> Result<()> {
+        let (ReadChat::Found(chat), _) = self.stored_chat().await? else {
+            return Ok(());
         };
         if chat.generation == 0 {
-            return;
+            return Ok(());
         }
         let stored = self
             .svc
             .chat_write(&self.id, chat.generation, |tx, chat, _| {
                 pause(tx, chat, PauseReason::Restarted).internal("pause instructions")
             })
-            .await;
-        if let Err(error) = stored {
-            self.log_failure(&error);
+            .await?;
+        match stored {
+            ChatWrite::Panicked => Err(Fail::Internal("a conversation panicked".into())),
+            _ => Ok(()),
         }
     }
 
-    /// The first step of an actor: the hosts of other generations, then the stored one's.
+    /// The hosts of other generations, then the stored one's.
     pub(super) async fn arrive(&mut self, found: Option<Found>) {
-        let Ok((read, task)) = self.stored_chat().await else {
-            return;
+        let (read, task) = match self.stored_chat().await {
+            Ok(stored) => stored,
+            Err(error) => {
+                self.log_failure(&error);
+                self.watch = Some(Watch::Arrive(Instant::now() + AGAIN, found));
+                return;
+            }
         };
         if task.state == AgentState::Closed {
             return;
@@ -140,7 +168,10 @@ impl Actor {
         let found = match found {
             Some(found) => found,
             None if chat.generation == 0 => return,
-            None => self.svc.found(&self.id).await,
+            None => Found {
+                sockets: self.svc.sockets_of(&self.id),
+                scopes: Scopes::NotAsked,
+            },
         };
         let mut generation = chat.generation;
         let mut foreign = None;
@@ -166,24 +197,33 @@ impl Actor {
             self.unspeakable(generation).await;
             self.watch_gone(of);
         } else if generation > 0 && newer.is_none() {
-            self.attach(found.scopes.as_deref()).await;
+            self.attach(&found.scopes).await;
         }
     }
 
     /// Looks at the host of the stored generation and does what the table says.
-    pub(super) async fn attach(&mut self, scopes: Option<&[u32]>) {
+    pub(super) async fn attach(&mut self, scopes: &Scopes) {
         self.watch = None;
-        let Ok((ReadChat::Found(chat), task)) = self.stored_chat().await else {
+        let (chat, task) = match self.stored_chat().await {
+            Ok((ReadChat::Found(chat), task)) => (*chat, task),
             // Neither read nor gone: looked at again.
-            return self.again();
+            Ok(_) => return self.again(),
+            Err(error) => {
+                self.log_failure(&error);
+                return self.again();
+            }
         };
-        let chat = *chat;
         if task.state == AgentState::Closed || chat.generation == 0 {
             return;
         }
         let generation = chat.generation;
         let target = self.target(generation);
         let connected = HostClient::connect(&target, chat.applied_seq).await;
+        // Read at once: a pid read later may be another process's.
+        let process = connected
+            .as_ref()
+            .ok()
+            .and_then(|(_, hello)| process_of(hello.host_pid));
         let family = crate::profile::resolve(&self.svc.profiles, &task.profile)
             .and_then(|profile| crate::profile::chat_family(&profile));
         let tool = family.map(adapter::tool);
@@ -216,18 +256,22 @@ impl Actor {
                 }
             }
             Then::Confirm => {
-                if let Ok((mut client, hello)) = connected {
+                if let Ok((mut client, _)) = connected {
                     // The greeting was the confirmation, and the host leaves on it.
                     let closed = async { while client.next().await.is_some() {} };
-                    if timeout(LEFT_WAIT, closed).await.is_err() {
-                        self.end_host(generation, Some((client, hello))).await;
+                    if timeout(LEFT_WAIT, closed).await.is_err()
+                        && self.end_host(generation, Some((client, process))).await == Ended::NotYet
+                    {
+                        self.unspeakable(generation).await;
+                        self.watch_gone_then(generation, After::Quiet);
                     }
                 }
             }
             Then::EndAsStale => {
-                let ended = self.end_host(generation, connected.ok()).await;
-                if ended == Ended::NotYet {
-                    return self.again();
+                let connected = connected.ok().map(|(client, _)| (client, process));
+                if self.end_host(generation, connected).await == Ended::NotYet {
+                    self.unspeakable(generation).await;
+                    return self.watch_gone_then(generation, After::Stale);
                 }
                 self.stale(generation, generation).await;
             }
@@ -361,9 +405,12 @@ impl Actor {
     }
 
     /// A host that may still be on its way. One that does not come is taken back.
-    async fn await_start(&mut self, chat: &ChatRow, target: &HostTarget, scopes: Option<&[u32]>) {
+    async fn await_start(&mut self, chat: &ChatRow, target: &HostTarget, scopes: &Scopes) {
         let generation = chat.generation;
-        let scope = self.svc.use_scope && scopes.is_none_or(|all| all.contains(&generation));
+        let scope = match scopes {
+            Scopes::NotAsked => self.scope(generation).await,
+            listed => self.svc.use_scope && listed.may_run(generation),
+        };
         let file = self
             .svc
             .paths
@@ -403,12 +450,24 @@ impl Actor {
 
     /// The host is gone without saying how it ended.
     async fn sudden_end(&mut self, generation: u32) {
-        if let Ok((ReadChat::Found(chat), _)) = self.stored_chat().await {
-            self.end_left_tool(chat.record.tool_process).await;
+        match self.stored_chat().await {
+            Ok((ReadChat::Found(chat), _)) => {
+                self.end_left_tool(chat.record.tool_process).await;
+            }
+            Ok(_) => {}
+            // Not over while the tool that was left has not been looked at.
+            Err(error) => {
+                self.log_failure(&error);
+                return self.again();
+            }
         }
+        self.over(generation, false).await;
+    }
+
+    async fn over(&mut self, generation: u32, asked: bool) {
         let over = Change::Over {
             at_ms: now_ms(),
-            asked: false,
+            asked,
         };
         let stored = self
             .svc
@@ -455,6 +514,10 @@ impl Actor {
     }
 
     pub(super) async fn unspeakable(&mut self, generation: u32) {
+        // A stopping daemon gave up on the host: that says nothing about it.
+        if self.svc.stop.is_cancelled() {
+            return;
+        }
         let stored = self
             .svc
             .chat_write(&self.id, generation, |_, chat, _| {
@@ -470,31 +533,57 @@ impl Actor {
     /// The timer of a conversation without a connection.
     pub(super) async fn look(&mut self) {
         match self.watch.take() {
-            Some(Watch::Again(_)) => self.attach(None).await,
+            Some(Watch::Again(_)) => self.attach(&Scopes::NotAsked).await,
+            Some(Watch::Arrive(_, found)) => {
+                if let Err(error) = self.begin(found).await {
+                    self.log_failure(&error);
+                }
+            }
             Some(Watch::Gone {
                 socket,
                 generation,
                 scope,
+                then,
                 ..
             }) => {
-                if !gone(&socket, Duration::ZERO).await || (scope && self.scope(generation).await) {
+                let there =
+                    !gone(&socket, Duration::ZERO).await || (scope && self.scope(generation).await);
+                let stored = if there {
+                    None
+                } else {
+                    match self.stored_chat().await {
+                        Ok((read, _)) => Some(read),
+                        Err(error) => {
+                            self.log_failure(&error);
+                            None
+                        }
+                    }
+                };
+                let Some(stored) = stored else {
                     self.watch = Some(Watch::Gone {
                         at: Instant::now() + AGAIN,
                         socket,
                         generation,
                         scope,
+                        then,
                     });
                     return;
-                }
+                };
                 // The host that was waited for can be of another generation than the stored one.
-                match self.stored_chat().await {
-                    Ok((ReadChat::Found(chat), _)) if chat.generation < generation => {
-                        self.stale(chat.generation, generation).await
+                match stored {
+                    ReadChat::Found(chat) if chat.generation < generation => {
+                        self.stale(chat.generation, generation).await;
+                        // The stored generation may have a host of its own.
+                        self.arrive(None).await;
                     }
-                    Ok((ReadChat::Found(chat), _)) if chat.generation > generation => {
-                        self.attach(None).await
+                    ReadChat::Found(chat) if chat.generation > generation => {
+                        self.attach(&Scopes::NotAsked).await
                     }
-                    _ => self.sudden_end(generation).await,
+                    _ => match then {
+                        After::End => self.sudden_end(generation).await,
+                        After::Stale => self.stale(generation, generation).await,
+                        After::Quiet => self.over(generation, true).await,
+                    },
                 }
             }
             None => {}
@@ -503,12 +592,6 @@ impl Actor {
 
     /// Whether the scope of `generation` runs, or nobody can tell.
     pub(super) async fn scope(&mut self, generation: u32) -> bool {
-        self.svc.use_scope
-            && self
-                .svc
-                .found(&self.id)
-                .await
-                .scopes
-                .is_none_or(|all| all.contains(&generation))
+        self.svc.use_scope && self.svc.scopes(&self.id).await.may_run(generation)
     }
 }

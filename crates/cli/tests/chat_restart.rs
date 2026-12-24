@@ -116,6 +116,8 @@ async fn a_host_whose_end_was_not_acknowledged_leaves() {
     assert_eq!(task["attention"]["seq"], 1);
     let items_after = chat.query("SELECT body FROM agents_items").await;
     assert_eq!(items_after, items_before);
+    // The greeting confirmed the end: it left by itself.
+    assert!(!chat.log().contains("ending a host"), "{}", chat.log());
 }
 
 async fn kills_the_host(while_down: bool) {
@@ -264,6 +266,7 @@ async fn a_host_the_database_never_knew_is_ended() {
         .query("SELECT CAST(generation AS TEXT) FROM agents_chats")
         .await;
     assert_eq!(generation, ["2"]);
+    assert!(chat.log().contains("ending a host"), "{}", chat.log());
     // The host of the generation before is ended too.
     until("no host is left", || chat.hosts().is_empty()).await;
 }

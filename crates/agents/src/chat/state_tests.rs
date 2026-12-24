@@ -111,3 +111,13 @@ fn review_stays_until_a_turn_starts_and_the_rest_is_idle() {
         assert_eq!(task_state((before, None), &facts()), (S::Idle, None));
     }
 }
+
+#[test]
+fn a_task_being_prepared_stays_so_while_its_process_is_unknown() {
+    let unknown = ChatFacts {
+        process: ChatProcess::Unknown,
+        ..facts()
+    };
+    let before = (S::Preparing, None);
+    assert_eq!(task_state(before, &unknown), (S::Preparing, None));
+}
