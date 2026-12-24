@@ -99,7 +99,7 @@ pub(super) fn setting(record: &ChatRecord) -> Option<PendingSetting> {
         Some(PendingSetting::Held)
     } else if record.asked.is_some() {
         Some(PendingSetting::Asked)
-    } else if any(Applies::Reopen) || record.folder_changed.is_some() {
+    } else if any(Applies::Reopen) || record.folder_changed {
         Some(PendingSetting::Reopen)
     } else if asks_trust(record) {
         Some(PendingSetting::Held)
@@ -311,7 +311,7 @@ pub(super) fn opened(record: &mut ChatRecord, at_ms: i64) {
 /// folder has then.
 pub(super) fn over(record: &mut ChatRecord) {
     record.asked = None;
-    record.folder_changed = None;
+    record.folder_changed = false;
     let refused = |row: &PendingRow| row.shown.state == PendingState::Refused;
     record.pending.retain(refused);
 }

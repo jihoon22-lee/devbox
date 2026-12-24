@@ -15,7 +15,7 @@ use super::{
     },
     Actor, ActorMessage, After, Sends, Watch, idle_tests,
 };
-use crate::chat::{launch::LaunchError, reopen::ReopenFor};
+use crate::chat::{launch::LaunchError, reopen::ReopenFor, restore::Scopes};
 use crate::{
     model::{AgentsError, TaskLocation},
     service::Result,
@@ -295,6 +295,29 @@ fn says_nothing(actor: &Actor) -> tokio::task::JoinHandle<()> {
     std::fs::create_dir_all(socket.parent().expect("parent")).expect("folder");
     let listener = tokio::net::UnixListener::bind(&socket).expect("a host that says nothing");
     tokio::spawn(async move { while listener.accept().await.is_ok() {} })
+}
+
+#[tokio::test]
+async fn a_host_that_says_nothing_has_the_turn_only_so_long() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Preparing).await;
+    let mut actor = actor(&f);
+    let _left = says_nothing(&actor);
+    let opencode = "opencode";
+    assert!(actor.has_turn(opencode, false));
+    // Its first connection was lost.
+    actor.attach(&Scopes::NotAsked).await;
+    actor.pass_turn();
+    assert!(matches!(actor.watch, Some(Watch::Again(_))), "looked for");
+    let mut other = self::actor(&f);
+    assert!(!other.has_turn(opencode, false));
+    tokio::time::pause();
+    tokio::time::advance(f.svc.turn_limit()).await;
+    assert!(other.has_turn(opencode, false));
+    // It is not taken away from the other by the first one's end.
+    actor.watch = None;
+    actor.pass_turn();
+    assert!(!self::actor(&f).has_turn(opencode, false));
 }
 
 #[tokio::test]

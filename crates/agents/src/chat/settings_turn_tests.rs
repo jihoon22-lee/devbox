@@ -593,7 +593,7 @@ async fn an_answer_about_new_files_has_the_tool_opened_first() {
     let answered = async || {
         f.write("a", |_, chat, _| {
             chat.record.paused = None;
-            chat.record.folder_changed = Some(FolderChanged::Opens);
+            chat.record.folder_changed = true;
             Ok(())
         })
         .await;
@@ -619,7 +619,7 @@ async fn an_answer_about_new_files_has_the_tool_opened_first() {
     answered().await;
     assert_eq!(step(&f, vec![over(true)]).await, "open");
     // The next one is opened with the files of then.
-    assert_eq!(f.row("a").await.record.folder_changed, None);
+    assert!(!f.row("a").await.record.folder_changed);
 }
 
 #[test]

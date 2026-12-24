@@ -1,7 +1,7 @@
 //! The question about the folder's settings files, where a conversation would open its tool again.
 //! What is asked and which answer counts is in `chat/trust.rs`.
 
-use super::{Actor, Ask, Sends, reopen::work_folder};
+use super::{Actor, Ask, Sends, folder, reopen::work_folder};
 use crate::{
     chat::{
         model::{PauseReason, UsedTrust},
@@ -66,6 +66,7 @@ impl Actor {
     /// Clears the way for the tool `ask` would open. What stands in it is told before anything is
     /// stored.
     pub(super) async fn way_for<T>(&mut self, mut ask: Ask<T>) -> Result<Ask<T>> {
+        let yes = ask.ends.take();
         let record = {
             let (chat, _) = self.row().await?;
             if chat.generation != ask.generation {
@@ -87,11 +88,16 @@ impl Actor {
         let stopped = record.paused == Some(PauseReason::Trust)
             || settings::asks_trust(&record)
             || Self::looks_first(ask.sends, &record);
-        let mut changed = None;
+        let mut changed = false;
         if opens || stopped {
             let used = self.trusted(ask.trust.take(), false).await?;
-            let ends = ask.ends.take();
-            changed = self.changes_the_folder(&record, &used, ends).await?;
+            changed = folder::changed(&record, &used);
+            if changed {
+                let task = self.svc.get(&self.id).await?;
+                let ends = self.svc.may_end(&task, yes.as_deref()).await?;
+                // It names what runs now.
+                ask.ends = yes.filter(|_| ends);
+            }
         }
         if opens {
             self.clear_way(ReopenFor::Instruction).await?;

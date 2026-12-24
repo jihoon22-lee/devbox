@@ -243,7 +243,7 @@ pub(super) fn hold_for_trust(
     at_ms: i64,
 ) -> Result<()> {
     settings::ask_trust(&mut chat.record);
-    if chat.record.folder_changed.take().is_some() {
+    if std::mem::take(&mut chat.record.folder_changed) {
         stop(&mut chat.record, PauseReason::Trust);
     }
     // The end of the turn is told first: the notice left is the one that needs the user.

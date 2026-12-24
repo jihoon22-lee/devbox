@@ -302,8 +302,9 @@ pub struct ChatRecord {
     /// last look at them.
     pub trust: Option<UsedTrust>,
     /// The files of the folder are others than the open tool was opened with, and the user has
-    /// answered for them: it is opened again before anything else goes out.
-    pub folder_changed: Option<FolderChanged>,
+    /// answered for them: it is opened again before anything else goes out. Not whether they also
+    /// said yes to the end of what still runs, which holds for the moment it was given alone.
+    pub folder_changed: bool,
     /// How the generation before was opened when its tool read settings that nobody could find.
     pub unfound: Option<UsedTrust>,
     /// `failure` was told in place of a `FolderFiles`.
@@ -397,16 +398,6 @@ impl UsedTrust {
     pub(super) fn is_of(&self, open: &Open) -> bool {
         self.settings == open.trust && self.shown.iter().all(|file| open.shown.contains(file))
     }
-}
-
-/// How the tool is opened again for the files its folder has now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum FolderChanged {
-    /// Unless something still runs then, which nobody was asked about.
-    Opens,
-    /// The user has confirmed that what runs ends with it.
-    EndsWork,
 }
 
 /// Why a conversation cannot go on as it is.

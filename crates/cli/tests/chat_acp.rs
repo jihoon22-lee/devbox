@@ -147,8 +147,18 @@ async fn work_left_behind_is_named_before_the_end() {
         state(&client, &idle, "idle").await;
         let id = start(&client, acp.asking("stay: 300")).await;
         state(&client, &id, "idle").await;
+        // The subagent or the schedule.
+        let stays = if tool == OPENCODE {
+            "child task"
+        } else {
+            "schedule: * * * * * woken"
+        };
+        let named = |items: Value| {
+            let total = items.as_array().map(Vec::len);
+            json!({"turn":false,"items":items,"total":total,"known":true})
+        };
         let left = still_runs(&client, "agents.close", &id).await;
-        assert_eq!((&left["total"], &left["known"]), (&json!(1), &json!(true)));
+        assert_eq!(left, named(json!([stays])), "{tool:?}");
         let words = text("bg: sleep 300");
         let words = submission(&id, "background", words, "send");
         call(&client, "agents.submit", words).await;
@@ -161,9 +171,7 @@ async fn work_left_behind_is_named_before_the_end() {
         .await;
         state(&client, &id, "idle").await;
         let left = still_runs(&client, "agents.close", &id).await;
-        assert_eq!((&left["total"], &left["known"]), (&json!(2), &json!(true)));
-        let items = left["items"].as_array().expect("items");
-        assert!(items.contains(&json!("sleep 300")), "{tool:?} {items:?}");
+        assert_eq!(left, named(json!(["sleep 300", stays])), "{tool:?}");
         let sleeps = acp.chat.processes("300");
         assert_eq!(sleeps.len(), 1, "{tool:?}");
         // A rest does not end it either.
@@ -356,25 +364,110 @@ async fn only_opencode_opens_its_first_conversation_alone() {
     }
 }
 
-#[tokio::test]
-async fn a_conversation_that_waits_for_its_turn_can_be_ended() {
-    let acp = AcpChat::launched(OPENCODE, json!({"delays":{"session/new":3}}));
+/// The first of them is being opened and stays so.
+async fn an_opening_without_an_end() -> (AcpChat, Client, String) {
+    let acp = AcpChat::launched(OPENCODE, json!({"delays":{"session/new":80}}));
     let client = acp.chat.daemon.client().await;
     let first = start(&client, acp.asking("one")).await;
     until("the first is being opened", || {
         acp.got("session/new").len() == 1
     })
     .await;
+    // Whatever is started from now on opens at once.
+    acp.set_up(json!({}));
+    (acp, client, first)
+}
+
+#[tokio::test]
+async fn a_conversation_that_waits_for_its_turn_can_be_ended() {
+    let (acp, client, first) = an_opening_without_an_end().await;
     let ended = start(&client, acp.asking("two")).await;
     let last = start(&client, acp.asking("three")).await;
     ends(&client, "agents.close", &ended, false).await;
     assert_eq!(get(&client, &ended).await["state"], "closed");
     assert_eq!(acp.starts().len(), 1);
-    for id in [&first, &last] {
-        state(&client, id, "idle").await;
-    }
-    assert_eq!(acp.told(), ["one", "three"]);
+    ends(&client, "agents.close", &first, false).await;
+    state(&client, &last, "idle").await;
+    assert_eq!(acp.told(), ["three"]);
     assert_eq!(acp.starts().len(), 2);
+}
+
+#[tokio::test]
+async fn what_waited_for_its_turn_when_the_daemon_ended_is_sent_once() {
+    let (mut acp, client, first) = an_opening_without_an_end().await;
+    let id = start(&client, acp.asking("two")).await;
+    drop(client);
+    acp.chat.terminate(PATIENCE).await;
+    acp.chat.relaunch();
+    let client = acp.chat.daemon.client().await;
+    state(&client, &id, "failed").await;
+    let read = conversation(&client, &id).await;
+    let kept = &read["queue"]["items"];
+    assert_eq!(
+        (&kept[0]["state"], &kept[1]),
+        (&json!("queued"), &Value::Null)
+    );
+    // [재연결] waits like a start: the first is still being opened.
+    call(&client, "agents.reopen", reopening(&id, 1)).await;
+    assert_eq!(acp.starts().len(), 1);
+    ends(&client, "agents.close", &first, false).await;
+    on_in(&client, &id, 2).await;
+    assert_eq!(acp.told(), Vec::<String>::new());
+    let resume = json!({"id":id,"generation":2,"change":{"type":"resume"}});
+    call(&client, "agents.queue", resume).await;
+    until("it is sent", || !acp.told().is_empty()).await;
+    state(&client, &id, "idle").await;
+    assert_eq!(said(&client, &id).await, exchange("two", "echo: two"));
+    assert_eq!(acp.told(), ["two"]);
+}
+
+/// The commands that prepare a new work folder run before the tool, and nothing limits them.
+#[tokio::test]
+async fn the_wait_for_a_turn_has_an_end() {
+    let mut acp = AcpChat::new(OPENCODE);
+    let limit = ("DEVBOX_TEST_TURN_MS".into(), "6000".into());
+    acp.chat.daemon.extra_env.push(limit);
+    acp.chat.daemon.launch();
+    let client = acp.chat.daemon.client().await;
+    let setup = [(".devbox/devbox.toml", "[agent]\nsetup=['sleep 300']\n")];
+    let project = project(&acp.chat, &client, &setup).await;
+    let mut request = in_worktree(&project);
+    request["profile"] = json!(OPENCODE.profile);
+    let first = start(&client, request).await;
+    until("it prepares", || acp.chat.processes("300").len() == 1).await;
+    let second = start(&client, acp.asking("two")).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(acp.chat.hosts().len(), 1);
+    state(&client, &second, "idle").await;
+    assert_eq!(acp.told(), ["two"]);
+    assert_eq!(get(&client, &first).await["state"], "preparing");
+    assert_eq!(acp.chat.processes("300").len(), 1);
+}
+
+/// A conversation gets no folder of hooks: one that lies there is in nobody's way and stays.
+#[tokio::test]
+async fn antigravity_opens_in_a_new_work_folder() {
+    let acp = AcpChat::launched(ANTIGRAVITY, json!({}));
+    let client = acp.chat.daemon.client().await;
+    let project = project(&acp.chat, &client, &[("a.txt", "a")]).await;
+    let user = acp.chat.daemon.home.path();
+    let work = user.join("projects/app-agents/beside");
+    let hooks = user.join("projects/app-agents/beside.agy-hooks");
+    std::fs::create_dir_all(&hooks).expect("folder of hooks");
+    std::fs::write(hooks.join("kept"), "x").expect("file");
+    let mut request = in_worktree(&project);
+    request["profile"] = json!(ANTIGRAVITY.profile);
+    request["target"]["branch"] = json!("beside");
+    let id = start(&client, request).await;
+    state(&client, &id, "idle").await;
+    assert_eq!(said(&client, &id).await, exchange("hi", "echo: hi"));
+    assert_eq!(get(&client, &id).await["worktreePath"], json!(work));
+    assert_eq!(acp.starts()[0]["cwd"], json!(work));
+    let names = std::fs::read_dir(&hooks).expect("folder of hooks");
+    let names: Vec<_> = names
+        .map(|entry| entry.expect("file").file_name())
+        .collect();
+    assert_eq!(names, ["kept"]);
 }
 
 /// Each takes 2.5 s to open, and has 4 s for it.
@@ -391,7 +484,9 @@ async fn the_wait_for_a_turn_is_no_part_of_the_opening() {
     for id in [&first, &second] {
         state(&client, id, "idle").await;
     }
-    assert_eq!(acp.told(), ["one", "two"]);
+    let mut told = acp.told();
+    told.sort();
+    assert_eq!(told, ["one", "two"]);
 }
 
 #[tokio::test]

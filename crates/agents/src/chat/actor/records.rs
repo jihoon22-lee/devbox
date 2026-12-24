@@ -59,7 +59,7 @@ pub(crate) struct Ask<T> {
     pub generation: u32,
     /// The answer about the folder's settings files that came along.
     pub trust: Option<TrustAnswer>,
-    /// The `state` of what runs that the user confirmed ends.
+    /// The `state` of what runs whose end the user confirmed, for what this very write opens.
     pub ends: Option<String>,
 }
 
@@ -335,6 +335,7 @@ impl Actor {
         // The connection goes into the write to give the adapter the instruction there. An ask
         // may be turned down, so then it goes only when it can take one.
         let asking = ask.is_some();
+        let ends = ask.as_ref().is_some_and(|ask| ask.ends.is_some());
         let mut link = self
             .link
             .take_if(|link| !asking || link.takes_instructions());
@@ -480,7 +481,7 @@ impl Actor {
             self.svc.chats.never_rest(&link.named);
         }
         self.open_wanted |= went.open;
-        self.reopen_wanted = went.reopen;
+        self.reopen_wanted = went.reopen.then_some(ends);
         self.stored().await;
         if went.sent {
             self.svc.reached(Fault::SendStored);

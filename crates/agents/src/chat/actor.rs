@@ -160,8 +160,13 @@ struct Panicked;
 
 /// What a conversation without a connection waits for.
 enum Watch {
-    /// Another conversation opens this tool, which can only be opened alone: nothing is started.
-    Turn { at: Instant, tool: String },
+    /// Another conversation opens this tool, which can only be opened alone: nothing is started
+    /// before that is over or `until` has come.
+    Turn {
+        at: Instant,
+        until: Instant,
+        tool: String,
+    },
     /// The host is looked for again.
     Again(Instant),
     /// The store did not answer the first step: it is taken again, with what was found then.
@@ -201,8 +206,9 @@ pub(super) struct Actor {
     open_wanted: bool,
     /// An answer for the last look of this opening only. Never read back from storage.
     once: Option<super::wire::TrustAnswer>,
-    /// The last write found a setting that needs the tool opened again.
-    reopen_wanted: bool,
+    /// The last write found a setting that needs the tool opened again, and whether that write
+    /// came with a yes to the end of what runs.
+    reopen_wanted: Option<bool>,
     /// What waits is not stopped yet after a restart: nothing is done before it is.
     unstopped: bool,
     rest: Rest,
@@ -223,7 +229,7 @@ impl Actor {
             turn: None,
             open_wanted: false,
             once: None,
-            reopen_wanted: false,
+            reopen_wanted: None,
             unstopped: false,
             rest: Rest::new(),
         }
@@ -243,8 +249,10 @@ impl Actor {
             if wanted && let Err(error) = self.end_tool().await {
                 self.log_failure(&error);
             }
-            if std::mem::take(&mut self.reopen_wanted) && !stop.is_cancelled() {
-                self.open_for_setting().await;
+            if let Some(ends) = self.reopen_wanted.take()
+                && !stop.is_cancelled()
+            {
+                self.open_for_setting(ends).await;
             }
             // A one-time answer may cross only the immediate dispatch above. A cancelled
             // or deferred opening must not lend it to a later request.

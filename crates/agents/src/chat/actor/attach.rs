@@ -323,7 +323,7 @@ impl Actor {
             held: Vec::new(),
         });
         // Also after a restart of the daemon.
-        self.has_turn(&chat.record.tool);
+        self.has_turn(&chat.record.tool, false);
         self.link = Some(Box::new(link));
         // Where the open items are, for the text that is added to them.
         self.stored().await;

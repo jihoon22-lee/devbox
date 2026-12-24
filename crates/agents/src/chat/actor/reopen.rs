@@ -27,7 +27,10 @@ use crate::{
 use devbox_harness::adapter::ChatContent;
 use devbox_protocol::{Fail, Internal};
 use std::{collections::BTreeSet, sync::Arc};
-use tokio::{sync::oneshot, time::Duration};
+use tokio::{
+    sync::oneshot,
+    time::{Duration, Instant},
+};
 
 pub(super) async fn work_folder(task: &AgentTask) -> Result<String> {
     tokio::fs::canonicalize(&task.workdir)
@@ -90,8 +93,9 @@ impl Actor {
 
     /// (2) to (4): the host of the raised generation and the connection to it.
     pub(super) async fn host(&mut self, chat: ChatRow, task: AgentTask) {
-        if !self.has_turn(&chat.record.tool) {
-            return self.watch_turn(chat.record.tool);
+        if !self.has_turn(&chat.record.tool, false) {
+            let until = Instant::now() + self.svc.turn_limit();
+            return self.watch_turn(chat.record.tool, until);
         }
         match self.svc.launch(&chat, &task, self.once.take()).await {
             // A stopping daemon leaves the host for the next one.

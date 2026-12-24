@@ -6,7 +6,7 @@ use crate::{
         apply::apply,
         conversation::permissions,
         fault::Fault,
-        model::{ChatProcess, FolderChanged, PauseReason},
+        model::{ChatProcess, PauseReason},
         queue::{pause, stop},
         reopen::ReopenFor,
         settings,
@@ -50,17 +50,16 @@ impl Actor {
     }
 
     /// The change waited for the end of a turn. Where nobody has answered for the folder the user
-    /// is asked first, and so with anything the tool left running, unless its end was confirmed:
-    /// it was named to nobody. That is looked at last, because the tool can begin something while
-    /// the folder is read.
-    pub(super) async fn open_for_setting(&mut self) {
+    /// is asked first, and so with anything the tool left running: it was named to nobody. `ends`:
+    /// it was, and the user has confirmed its end right now. That is looked at last, because the
+    /// tool can begin something while the folder is read.
+    pub(super) async fn open_for_setting(&mut self, ends: bool) {
         // Continue may just have answered for this change. Check its digest again before
         // ending the old host. A successful check keeps it only for the last look.
         let answer = self.once.take();
         let raised = match self.trusted(answer, false).await {
             Ok(_) => match self.row().await {
-                Ok((chat, task)) => {
-                    let ends = chat.record.folder_changed == Some(FolderChanged::EndsWork);
+                Ok((_, task)) => {
                     if !ends && !self.svc.still_running(&task).await.none() {
                         return self.put_off().await;
                     }
@@ -92,7 +91,7 @@ impl Actor {
             if chat.record.process == ChatProcess::Off {
                 pause(tx, chat, PauseReason::Ended).internal("pause instructions")?;
             }
-            let folder = chat.record.folder_changed.take().is_some();
+            let folder = std::mem::take(&mut chat.record.folder_changed);
             // What waited behind the change does not go on.
             apply(tx, chat, task, Vec::new())?;
             if folder {

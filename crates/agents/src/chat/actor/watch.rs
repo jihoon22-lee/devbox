@@ -39,23 +39,26 @@ fn apply_loss(
 const TURN: Duration = Duration::from_millis(100);
 
 impl Actor {
-    /// Whether the tool may be started now, which takes the turn.
-    pub(super) fn has_turn(&mut self, tool: &str) -> bool {
+    /// Whether the tool may be started now, which takes the turn, also from another conversation
+    /// if it is to be started `anyway`.
+    pub(super) fn has_turn(&mut self, tool: &str, anyway: bool) -> bool {
         let alone = named_tool(tool).is_some_and(|tool| tool.opens_alone());
-        if alone && self.turn.is_none() {
-            self.turn = self.svc.chats.firsts.turn(tool);
+        // What the others let go of when the daemon stops is not free: their tools go on.
+        if alone && self.turn.is_none() && !self.svc.stop.is_cancelled() {
+            let limit = self.svc.turn_limit();
+            self.turn = self.svc.chats.firsts.turn(tool, limit, anyway);
         }
         !alone || self.turn.is_some()
     }
 
-    /// The generation is stored and its tool is started later.
-    pub(super) fn watch_turn(&mut self, tool: String) {
+    /// The generation is stored and its tool is started later, but no later than `until`.
+    pub(super) fn watch_turn(&mut self, tool: String, until: Instant) {
         let at = Instant::now() + TURN;
-        self.watch = Some(Watch::Turn { at, tool });
+        self.watch = Some(Watch::Turn { at, until, tool });
     }
 
     /// The others may start the tool once it has opened here or said that it cannot. Without
-    /// either it is the next one's turn.
+    /// either it is the next one's turn, and so it is once the time for this one is over.
     pub(super) fn pass_turn(&mut self) {
         match (&self.link, &self.watch) {
             (Some(link), _) => {
@@ -69,10 +72,11 @@ impl Actor {
         }
     }
 
-    /// Starts the tool if it is its turn, unless the conversation is being ended.
-    async fn look_for_turn(&mut self, tool: String) {
-        if self.inbox.held() || !self.has_turn(&tool) {
-            return self.watch_turn(tool);
+    /// Starts the tool if it is its turn or it has waited until then, unless the conversation is
+    /// being ended.
+    async fn look_for_turn(&mut self, tool: String, until: Instant) {
+        if self.inbox.held() || !self.has_turn(&tool, Instant::now() >= until) {
+            return self.watch_turn(tool, until);
         }
         match self.row().await {
             Ok((chat, task)) if chat.record.process == ChatProcess::Starting => {
@@ -81,7 +85,7 @@ impl Actor {
             Ok(_) => {}
             Err(error) => {
                 self.log_failure(&error);
-                self.watch_turn(tool);
+                self.watch_turn(tool, until);
             }
         }
     }
@@ -189,7 +193,7 @@ impl Actor {
     /// The timer of a conversation without a connection.
     pub(super) async fn look(&mut self) {
         match self.watch.take() {
-            Some(Watch::Turn { tool, .. }) => self.look_for_turn(tool).await,
+            Some(Watch::Turn { tool, until, .. }) => self.look_for_turn(tool, until).await,
             Some(Watch::Again(_)) => self.attach(&Scopes::NotAsked).await,
             Some(Watch::Arrive(_, found)) => {
                 if let Err(error) = self.begin(found).await {

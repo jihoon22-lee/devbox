@@ -312,7 +312,7 @@ impl<'a, 't> Applying<'a, 't> {
                     self.not_sent = None;
                     queue::stop(&mut self.chat.record, PauseReason::Trust);
                     // With an answer already, the tool is opened again after its turn.
-                    let answered = self.chat.record.folder_changed.is_some();
+                    let answered = self.chat.record.folder_changed;
                     self.held_back = (!answered).then_some(at_ms);
                 }
                 Change::Text { .. } => {}

@@ -1,12 +1,13 @@
 //! The settings files of the folder while the tool is open. A tool that reads them again
-//! (`Tool::reads_folder_again`) runs what they say with the next thing it is given, so they are
-//! looked at right before that. What is asked about them is in `chat/trust.rs`.
+//! (`Tool::reads_folder_again`) runs what they say with the next thing it is given at the latest,
+//! so they are looked at right before that. A tool that runs a new file as soon as it is there is
+//! not kept from it: only what it is given waits. What is asked about them is in `chat/trust.rs`.
 
 use super::{Actor, Ask, Sends, records::Answered};
 use crate::{
     chat::{
         apply::Change,
-        model::{ChatProcess, ChatRecord, FolderChanged, UsedTrust},
+        model::{ChatProcess, ChatRecord, UsedTrust},
         wire::CompactChat,
     },
     reserve::named_tool,
@@ -22,6 +23,12 @@ fn reads_again(record: &ChatRecord) -> Option<&Open> {
         record.process == ChatProcess::On
             && named_tool(&record.tool).is_some_and(|tool| tool.reads_folder_again(open))
     })
+}
+
+/// Whether the user has answered with `used` for other files than the open tool was opened with:
+/// it is to be opened again.
+pub(super) fn changed(record: &ChatRecord, used: &UsedTrust) -> bool {
+    reads_again(record).is_some_and(|open| !used.is_of(open))
 }
 
 impl Actor {
@@ -109,27 +116,6 @@ impl Actor {
     /// lets go would be held back.
     pub(super) fn looks_first(sends: Sends, record: &ChatRecord) -> bool {
         sends == Sends::Waiting && reads_again(record).is_some()
-    }
-
-    /// The user has answered with `used` for the files that are there now. An open tool that was
-    /// opened with others is to be opened again; what that would end is named before. `ends`: the
-    /// `state` the user confirmed.
-    pub(super) async fn changes_the_folder(
-        &mut self,
-        record: &ChatRecord,
-        used: &UsedTrust,
-        ends: Option<String>,
-    ) -> Result<Option<FolderChanged>> {
-        if reads_again(record).is_none_or(|open| used.is_of(open)) {
-            return Ok(None);
-        }
-        let task = self.svc.get(&self.id).await?;
-        let confirmed = self.svc.may_end(&task, ends.as_deref()).await?;
-        Ok(Some(if confirmed {
-            FolderChanged::EndsWork
-        } else {
-            FolderChanged::Opens
-        }))
     }
 
     /// A compaction is a turn that nothing is stored of before it is written, so it is not held

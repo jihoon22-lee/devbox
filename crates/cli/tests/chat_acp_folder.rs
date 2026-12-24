@@ -1,10 +1,11 @@
-//! The settings files of a folder in conversations with OpenCode and Antigravity: nothing in them
-//! runs before the user has answered for them, also when they appear while the tool is open. With a
-//! real daemon and `fake-acp.py`.
+//! The settings files of a folder in conversations with OpenCode and Antigravity: no tool is
+//! started and no instruction goes out before the user has answered for them, also when they appear
+//! while the tool is open. With a real daemon and `fake-acp.py`.
 
 mod support;
 
 use devbox_cli::client::Client;
+use nix::{sys::stat::Mode, unistd::mkfifo};
 use serde_json::{Value, json};
 use support::{acp::*, chat::*, settings::*, shown::*, trust::*};
 
@@ -231,6 +232,139 @@ async fn work_the_reopening_would_end_is_named_first() {
     accepted_as(&acp.chat, "next").await;
     assert_eq!(acp.chat.processes("300"), Vec::<i32>::new());
     assert_eq!(acp.told(), ["bg: sleep 300", "next"]);
+}
+
+/// What happens between a yes that opens nothing yet and the opening.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Since {
+    Nothing,
+    /// The work that was shown is over, and the tool has begun other work by itself.
+    OwnTurn,
+    Restart,
+}
+
+/// The tool has refused a model, and nothing is opened before the user has said what becomes of
+/// that. The yes was for what ran when it was given.
+async fn a_yes_is_asked_for_again(since: Since) {
+    let mut acp = AcpChat::new(ANTIGRAVITY);
+    let refusal = json!({"code":-32602,"message":"not that one"});
+    acp.set_up(json!({"errors":{"session/set_config_option":refusal}}));
+    acp.profile("agy --dangerously-skip-permissions");
+    // The command ends with what it is written, and the tool goes on with that by itself.
+    let gate = acp.chat.folder.join("gate");
+    mkfifo(&gate, Mode::S_IRUSR | Mode::S_IWUSR).expect("pipe");
+    acp.chat.daemon.launch();
+    let mut client = acp.chat.daemon.client().await;
+    let mut request = acp.request("bg: cat gate");
+    request["profile"] = json!("other");
+    let id = start(&client, request).await;
+    state(&client, &id, "idle").await;
+    put(&acp.chat.folder, acp.tool.file);
+    submit(&client, &id, "next", "send").await;
+    held_back(&acp, &client, &id, "next").await;
+    let model = set("model", json!("gemini-4-carbon"));
+    configure(&client, &id, model, json!({})).await;
+    let is_refused = |read: &Value| read["pending"][0]["state"] == "refused";
+    conversation_when(&client, &id, is_refused).await;
+
+    let resume = resuming(&client, &id).await;
+    let question = asked(&client, "agents.queue", resume.clone()).await;
+    let resume = with(&resume, &question, "use");
+    let resume = confirmed(&client, "agents.queue", resume).await;
+    call(&client, "agents.queue", resume).await;
+    let work = match since {
+        Since::Nothing => "cat gate",
+        Since::OwnTurn => {
+            // One that its own turn does not wait for.
+            std::fs::write(&gate, "run: sleep 301 &").expect("told");
+            until("it works again", || acp.chat.processes("301").len() == 1).await;
+            state(&client, &id, "idle").await;
+            "sleep 301"
+        }
+        Since::Restart => {
+            drop(client);
+            acp.chat.terminate(PATIENCE).await;
+            acp.chat.relaunch();
+            client = acp.chat.daemon.client().await;
+            "cat gate"
+        }
+    };
+    assert_eq!(acp.starts().len(), 1, "{since:?}");
+    configure(&client, &id, cancel("model"), json!({})).await;
+    let task = task_when(&client, &id, |task| {
+        task["attention"]["message"] == QUESTION
+    })
+    .await;
+    assert_eq!(task["state"], "idle", "{since:?}");
+
+    let resume = resuming(&client, &id).await;
+    let (code, detail) = refused(&client, "agents.queue", resume.clone()).await;
+    assert_eq!(code, "agents.work_running", "{since:?} {detail}");
+    assert_eq!(detail["items"], json!([work]), "{since:?}");
+    assert_eq!(acp.starts().len(), 1, "{since:?}");
+    assert_eq!(acp.told(), ["bg: cat gate"], "{since:?}");
+    let resume = confirmed(&client, "agents.queue", resume).await;
+    call(&client, "agents.queue", resume).await;
+    accepted_as(&acp.chat, "next").await;
+    let argument = work.rsplit(' ').next().expect("argument");
+    assert_eq!(acp.chat.processes(argument), Vec::<i32>::new(), "{since:?}");
+    assert_eq!(acp.told(), ["bg: cat gate", "next"], "{since:?}");
+    assert_eq!(acp.starts().len(), 2, "{since:?}");
+}
+
+#[tokio::test]
+async fn a_yes_that_opened_nothing_is_asked_for_again() {
+    a_yes_is_asked_for_again(Since::Nothing).await;
+}
+
+#[tokio::test]
+async fn a_yes_does_not_count_for_what_the_tool_began_since() {
+    a_yes_is_asked_for_again(Since::OwnTurn).await;
+}
+
+#[tokio::test]
+async fn a_yes_does_not_outlive_the_daemon() {
+    a_yes_is_asked_for_again(Since::Restart).await;
+}
+
+/// The daemon ends when it has stored that the instruction goes out, before it could store that it
+/// was held back.
+#[tokio::test]
+async fn a_daemon_that_ends_before_the_hold_is_stored_sends_nothing_past_a_new_file() {
+    for tool in BOTH {
+        let mut acp = AcpChat::launched(tool, json!({}));
+        let client = acp.chat.daemon.client().await;
+        let id = start(&client, acp.request("hi")).await;
+        state(&client, &id, "idle").await;
+        drop(client);
+        acp.chat.terminate(PATIENCE).await;
+        let fault = ("DEVBOX_TEST_FAULT".into(), "send.stored".into());
+        acp.chat.daemon.extra_env.push(fault);
+        acp.chat.daemon.launch();
+        let client = acp.chat.daemon.client().await;
+        on_in(&client, &id, 1).await;
+        put(&acp.chat.folder, tool.file);
+        // Its answer may be lost with the daemon.
+        let params = submission(&id, "next", text("next"), "send");
+        let _ = client.raw_call("agents.submit", params, None).await;
+        drop(client);
+        acp.chat.dies().await;
+        let rows = acp.chat.rows().await;
+        assert_eq!(rows.last().map(String::as_str), Some("next:sending"));
+        acp.chat.relaunch();
+        let client = acp.chat.daemon.client().await;
+        let stopped = |read: &Value| !read["queue"]["paused"].is_null();
+        let read = conversation_when(&client, &id, stopped).await;
+        assert_eq!(read["queue"]["items"][0]["id"], "next", "{tool:?} {read}");
+        assert_eq!(read["queue"]["items"][0]["state"], "queued", "{tool:?}");
+        let resume = resuming(&client, &id).await;
+        let question = asked(&client, "agents.queue", resume.clone()).await;
+        assert_eq!(question["files"], json!([tool.file]));
+        assert_eq!(acp.told(), ["hi"], "{tool:?}");
+        call(&client, "agents.queue", with(&resume, &question, "use")).await;
+        accepted_as(&acp.chat, "next").await;
+        assert_eq!(acp.told(), ["hi", "next"], "{tool:?}");
+    }
 }
 
 /// The restart has stopped the queue already, so [계속] is what asks.
