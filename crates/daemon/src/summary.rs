@@ -1,24 +1,19 @@
 //! `notes.insert_summary`: "오늘 한 일" for one local calendar day
 //! `[00:00, next 00:00)`: the user's commits in registered projects, agent tasks
-//! closed that day, failed runs/schedules and total recorded activity time.
+//! closed that day, ended and failed runs/schedules and total recorded activity time.
 use super::state::Services;
-use chrono::{DateTime, NaiveDate, TimeZone};
+use super::summary_sources::Live;
+use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use devbox_agents::TaskLocation;
 use devbox_agents::state::{AgentState, CloseHow};
-use devbox_notes::{InsertSummary, NotesError, SummaryInserted};
+use devbox_notes::{DevboxLink, InsertSummary, NotesError, SummaryInserted, devbox_link};
 use devbox_protocol::Fail;
 use devbox_runtime::RunKind;
-use futures::StreamExt;
 use std::future::Future;
-use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 type R<T> = Result<T, Fail<NotesError>>;
 const HOUR_MS: i64 = 3_600_000;
-/// Per project, both Git commands together.
-const GIT_LIMIT: Duration = Duration::from_secs(3);
-const COMMITS_PER_PROJECT: &str = "50";
 /// Lines per section; the rest is counted.
 const SECTION_LINES: usize = 100;
 const TEXT_CHARS: usize = 200;
@@ -64,6 +59,7 @@ impl Day {
 
 #[derive(Debug, Clone)]
 pub(super) struct ClosedTask {
+    pub id: String,
     pub title: String,
     pub how: Option<CloseHow>,
     pub pr_url: Option<String>,
@@ -71,6 +67,7 @@ pub(super) struct ClosedTask {
 }
 #[derive(Debug, Clone)]
 pub(super) struct OpenTask {
+    pub id: String,
     pub title: String,
     pub state: AgentState,
     pub project: Option<String>,
@@ -94,17 +91,34 @@ pub(super) enum Failed {
     Run {
         kind: RunKind,
         id: String,
+        run_id: String,
     },
     /// A schedule's last claim failed (its run may be listed as a `Scheduled` run).
-    Schedule {
-        id: String,
-    },
+    Schedule { id: String },
 }
 #[derive(Debug, Clone)]
 pub(super) struct Failure {
     pub project: String,
     pub what: Failed,
     pub at_ms: i64,
+}
+/// One run that ended well or was stopped. A failed one is only a [`Failure`].
+#[derive(Debug, Clone)]
+pub(super) struct EndedRun {
+    /// Two projects may share a name, so runs are counted by this.
+    pub project_id: String,
+    pub project: String,
+    pub kind: RunKind,
+    pub def_id: String,
+    pub run_id: String,
+    pub ended_ms: i64,
+}
+#[derive(Debug, Clone, Default)]
+pub(super) struct Records {
+    pub failures: Vec<Failure>,
+    pub ended: Vec<EndedRun>,
+    /// When the run list is full (256), the earliest start in it.
+    pub since_ms: Option<i64>,
 }
 
 /// Where the summary reads from (tests inject fakes).
@@ -115,8 +129,8 @@ pub(super) trait SummarySources: Sync {
     /// Currently open agent tasks (included only when summarizing today).
     fn open_tasks(&self) -> impl Future<Output = R<Vec<OpenTask>>> + Send;
     fn commits(&self, day: &Day) -> impl Future<Output = R<Commits>> + Send;
-    /// Recent failed runs and schedules whose last claim failed, any day.
-    fn failures(&self) -> impl Future<Output = R<Vec<Failure>>> + Send;
+    /// Recent failed and ended runs and schedules whose last claim failed, any day.
+    fn records(&self) -> impl Future<Output = R<Records>> + Send;
 }
 
 /// One line of source text: control characters become spaces and comment
@@ -147,7 +161,7 @@ fn section(out: &mut String, title: &str, lines: Vec<String>) {
     }
 }
 /// Only a work folder's task loses a folder and a branch by a discard. Any other just ended.
-fn closed_as(how: Option<CloseHow>, location: TaskLocation) -> Option<CloseHow> {
+pub(super) fn closed_as(how: Option<CloseHow>, location: TaskLocation) -> Option<CloseHow> {
     match how {
         Some(CloseHow::Discarded) if location != TaskLocation::Worktree => Some(CloseHow::Ended),
         other => other,
@@ -194,6 +208,28 @@ fn kind(kind: RunKind) -> &'static str {
     }
 }
 
+/// One line per definition of a project: how often it ran and a link to the run that ended
+/// last, in the order of those last ends.
+fn ended_lines(mut ended: Vec<EndedRun>) -> Vec<String> {
+    ended.sort_by_key(|r| r.ended_ms);
+    let mut groups: Vec<(EndedRun, usize)> = Vec::new();
+    for run in ended {
+        let same = groups.iter().position(|(last, _)| {
+            (&last.project_id, last.kind, &last.def_id) == (&run.project_id, run.kind, &run.def_id)
+        });
+        let count = same.map_or(0, |at| groups.remove(at).1);
+        groups.push((run, count + 1));
+    }
+    groups
+        .into_iter()
+        .map(|(run, count)| {
+            let link = devbox_link(DevboxLink::Run, &run.run_id, &clean(&run.def_id));
+            let project = clean(&run.project);
+            format!("{project}: {link} ({}) · {count}회", kind(run.kind))
+        })
+        .collect()
+}
+
 /// The block text for `day`, read at `now_ms`.
 pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -> R<String> {
     // Back to that day's midnight (plus an hour of slack for the clock read
@@ -222,9 +258,16 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
             .then_with(|| b.updated_ms.cmp(&a.updated_ms))
     });
     let commits = src.commits(day).await?;
-    let failures: Vec<Failure> = src
-        .failures()
-        .await?
+    let records = src.records().await?;
+    // The list holds the latest starts: a full one may have dropped runs of this day.
+    let cut = records.since_ms.is_some_and(|since| since > day.start_ms);
+    let ended: Vec<EndedRun> = records
+        .ended
+        .into_iter()
+        .filter(|r| day.contains(r.ended_ms))
+        .collect();
+    let failures: Vec<Failure> = records
+        .failures
         .into_iter()
         .filter(|f| day.contains(f.at_ms))
         .collect();
@@ -269,7 +312,8 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
     let task_lines = tasks
         .iter()
         .map(|t| {
-            let mut line = format!("{} · {}", clean(&t.title), how(t.how));
+            let link = devbox_link(DevboxLink::Task, &t.id, &clean(&t.title));
+            let mut line = format!("{link} · {}", how(t.how));
             if let Some(url) = t.pr_url.as_deref().filter(|u| u.starts_with("https://")) {
                 line.push_str(&format!(" · {}", clean(url)));
             }
@@ -280,7 +324,8 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
     let open_lines = open_tasks
         .iter()
         .map(|t| {
-            let mut line = format!("{} · {}", clean(&t.title), agent_state_label(t.state));
+            let link = devbox_link(DevboxLink::Task, &t.id, &clean(&t.title));
+            let mut line = format!("{link} · {}", agent_state_label(t.state));
             if let Some(project) = &t.project {
                 line.push_str(&format!(" · {}", clean(project)));
             }
@@ -291,13 +336,18 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
         })
         .collect();
     section(&mut out, "열린 에이전트 작업", open_lines);
+    section(&mut out, "끝난 실행", ended_lines(ended));
     let failure_lines = failures
         .iter()
         .filter_map(|f| match &f.what {
-            Failed::Run { kind: k, id } => Some(format!(
+            Failed::Run {
+                kind: k,
+                id,
+                run_id,
+            } => Some(format!(
                 "{}: {} ({})",
                 clean(&f.project),
-                clean(id),
+                devbox_link(DevboxLink::Run, run_id, &clean(id)),
                 kind(*k)
             )),
             Failed::Schedule { .. } if ran.contains(&f.project.as_str()) => None,
@@ -305,6 +355,9 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
         })
         .collect();
     section(&mut out, "실패한 실행·예약", failure_lines);
+    if cut {
+        out.push_str("- 실행이 많아 최근 256개만 보았습니다.\n");
+    }
     if !commits.unread.is_empty() {
         let names: Vec<String> = commits.unread.iter().map(|p| clean(p)).collect();
         out.push_str(&format!(
@@ -318,195 +371,6 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
     Ok(format!("### 오늘 한 일\n{out}"))
 }
 
-/// `git log` arguments: the user's own commits (exact `<email>`) of `day`.
-pub(super) fn log_args(day: &Day, email: &str) -> Vec<String> {
-    vec![
-        "log".into(),
-        "--fixed-strings".into(),
-        "--no-show-signature".into(),
-        format!("--since={}", day.since),
-        format!("--until={}", day.until),
-        format!("--author=<{email}>"),
-        "--format=%h%x1f%s".into(),
-        "-n".into(),
-        COMMITS_PER_PROJECT.into(),
-    ]
-}
-/// `None` when the project has no `user.email` (nobody else's commits are listed).
-pub(super) async fn project_commits(
-    dir: &Path,
-    day: &Day,
-) -> Result<Option<Vec<(String, String)>>, devbox_git::GitError> {
-    let (code, email, _) = devbox_git::run::output(dir, &["config", "user.email"]).await?;
-    let email = email.trim();
-    if code != 0 || email.is_empty() {
-        return Ok(None);
-    }
-    let args = log_args(day, email);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (code, out, _) = devbox_git::run::output(dir, &args).await?;
-    if code != 0 {
-        // Not a repository yet, or no commits.
-        return Ok(Some(Vec::new()));
-    }
-    Ok(Some(
-        out.lines()
-            .filter_map(|line| line.split_once('\x1f'))
-            .map(|(hash, subject)| (hash.to_owned(), subject.to_owned()))
-            .collect(),
-    ))
-}
-
-struct Live {
-    s: Arc<Services>,
-}
-impl Live {
-    async fn projects(&self) -> R<Vec<devbox_projects::Project>> {
-        let list = self.s.projects.list(devbox_projects::ListProjects {}).await;
-        Ok(list
-            .map_err(|_| Fail::Internal("list projects".into()))?
-            .items)
-    }
-}
-impl SummarySources for Live {
-    async fn activity_ms(&self, day: &Day) -> R<i64> {
-        devbox_activity::store::total_ms(&self.s.db, day.start_ms, day.end_ms)
-            .await
-            .map_err(|_| Fail::Internal("read daily activity duration".into()))
-    }
-    async fn closed_tasks(&self, hours: u32) -> R<Vec<ClosedTask>> {
-        let tasks = self.s.agents.all_tasks(Some(hours)).await;
-        let tasks = tasks.map_err(|_| Fail::Internal("read agent tasks".into()))?;
-        Ok(tasks
-            .into_iter()
-            .filter_map(|t| {
-                Some(ClosedTask {
-                    closed_ms: t.closed_ms?,
-                    title: t.title,
-                    how: closed_as(t.closed_how, t.location),
-                    pr_url: t.pr_url,
-                })
-            })
-            .collect())
-    }
-    async fn open_tasks(&self) -> R<Vec<OpenTask>> {
-        let projects = self.projects().await?;
-        let name = |id: &str| {
-            projects
-                .iter()
-                .find(|p| p.id == id)
-                .map_or_else(|| id.to_owned(), |p| p.name.clone())
-        };
-        let tasks = self
-            .s
-            .agents
-            .all_tasks(Some(0))
-            .await
-            .map_err(|_| Fail::Internal("read open agent tasks".into()))?;
-        Ok(tasks
-            .into_iter()
-            .filter(|t| t.state != AgentState::Closed)
-            .map(|t| OpenTask {
-                title: t.title,
-                state: t.state,
-                project: t.project_id.as_deref().map(name),
-                branch: t.branch,
-                updated_ms: t.updated_ms,
-            })
-            .collect())
-    }
-    async fn commits(&self, day: &Day) -> R<Commits> {
-        let projects = self.projects().await?;
-        let results: Vec<_> = futures::stream::iter(projects)
-            .map(|p| async move {
-                let read =
-                    tokio::time::timeout(GIT_LIMIT, project_commits(Path::new(&p.path), day));
-                (p.name, read.await)
-            })
-            .buffered(4)
-            .collect()
-            .await;
-        let mut out = Commits::default();
-        for (project, read) in results {
-            match read {
-                Ok(Ok(Some(list))) => {
-                    out.items
-                        .extend(list.into_iter().map(|(hash, subject)| Commit {
-                            project: project.clone(),
-                            hash,
-                            subject,
-                        }))
-                }
-                Ok(Ok(None)) => {}
-                // Timed out (git is killed on drop) or could not run.
-                Ok(Err(_)) | Err(_) => out.unread.push(project),
-            }
-        }
-        Ok(out)
-    }
-    async fn failures(&self) -> R<Vec<Failure>> {
-        let projects = self.projects().await?;
-        let name = |id: &str| {
-            projects
-                .iter()
-                .find(|p| p.id == id)
-                .map_or_else(|| id.to_owned(), |p| p.name.clone())
-        };
-        let runs = self
-            .s
-            .runs
-            .runs(devbox_runtime::RunsQuery {
-                project_id: None,
-                agent_id: None,
-                limit: 256,
-                ..Default::default()
-            })
-            .await
-            .map_err(|_| Fail::Internal("list runs".into()))?;
-        let mut out = Vec::new();
-        for run in runs.items {
-            let ended = run.ended_ms.or(run.exit.as_ref().map(|e| e.ended_ms));
-            if run.state != devbox_runtime::RunState::Failed {
-                continue;
-            }
-            let Some(at) = ended.and_then(|ms| i64::try_from(ms).ok()) else {
-                continue;
-            };
-            out.push(Failure {
-                project: name(&run.project_id),
-                what: Failed::Run {
-                    kind: run.kind,
-                    id: run.def_id,
-                },
-                at_ms: at,
-            });
-        }
-        for project in &projects {
-            let query = devbox_runtime::SchedulesQuery {
-                project_id: project.id.clone(),
-            };
-            // No `devbox.toml`, untrusted or invalid: nothing to report here.
-            let Ok(schedules) = self.s.runs.schedules(query).await else {
-                continue;
-            };
-            for item in schedules.items {
-                let Some(last) = item.last else { continue };
-                let at = DateTime::parse_from_rfc3339(&last.at).map(|t| t.timestamp_millis());
-                if last.result == devbox_runtime::ScheduleOutcome::Failed
-                    && let Ok(at) = at
-                {
-                    out.push(Failure {
-                        project: project.name.clone(),
-                        what: Failed::Schedule { id: item.id },
-                        at_ms: at,
-                    });
-                }
-            }
-        }
-        Ok(out)
-    }
-}
-
 fn parse_date(date: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(date, "%Y-%m-%d")
         .ok()
@@ -515,7 +379,16 @@ fn parse_date(date: &str) -> Option<NaiveDate> {
 
 /// `notes.insert_summary` handler.
 pub(super) async fn insert(s: Arc<Services>, p: InsertSummary) -> R<SummaryInserted> {
-    let now = chrono::Local::now();
+    insert_at(s, p, Local::now()).await
+}
+
+/// `now` is when the request came: the day, whether open tasks are listed and the note that
+/// is written all follow from it, however late the sources answer.
+pub(super) async fn insert_at(
+    s: Arc<Services>,
+    p: InsertSummary,
+    now: DateTime<Local>,
+) -> R<SummaryInserted> {
     let date = match p.date.as_deref() {
         None => now.date_naive(),
         Some(date) => parse_date(date).ok_or(NotesError::InvalidInput)?,

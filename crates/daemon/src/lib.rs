@@ -32,6 +32,7 @@ mod startup;
 pub mod state;
 pub mod streams;
 mod summary;
+mod summary_sources;
 mod support_bundle;
 mod system;
 mod tools_routes;
