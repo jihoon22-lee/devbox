@@ -177,7 +177,7 @@ pub fn process_over(
     chat.record.awaiting_turn = None;
     chat.record.tool_process = None;
     chat.record.work = None;
-    chat.record.stopping = None;
+    chat.record.clear_stop();
     chat.record.process = ChatProcess::Off;
     Ok(left)
 }

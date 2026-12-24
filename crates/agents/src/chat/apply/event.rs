@@ -5,10 +5,7 @@ use crate::chat::{model::*, queue};
 use crate::{model::Tokens, state::AgentState};
 use devbox_harness::{
     adapter::{ChatCommand, Conversation, Event, ItemUpdate, TurnBy, TurnEnd},
-    model::{
-        ChatAnswer, ChatChoice, ChatItemBody, ItemStatus, NoticeCode, NoticeLevel,
-        ReportedSettings, RequestState,
-    },
+    model::{ChatItemBody, ItemStatus, NoticeCode, NoticeLevel, ReportedSettings, RequestState},
 };
 
 /// The list is written with every change of the record, so it is bounded.
@@ -230,7 +227,8 @@ impl Applying<'_, '_> {
 
     /// The turn that a stop was sent for is over. What was reserved meanwhile waits.
     fn stop_over(&mut self) -> rusqlite::Result<()> {
-        if self.chat.record.stopping.take().is_some() {
+        if self.chat.record.stopping.is_some() {
+            self.chat.record.clear_stop();
             queue::pause(self.tx, self.chat, PauseReason::Interrupted)?;
         }
         Ok(())
@@ -244,16 +242,12 @@ impl Applying<'_, '_> {
         let ChatItemBody::Request(request) = &mut row.stored.item else {
             return Ok(());
         };
-        let RequestState::Answering { answer } = &request.state else {
+        if !matches!(request.state, RequestState::Answering { .. }) {
             return Ok(());
-        };
-        let stop = ChatAnswer::Choice {
-            choice: ChatChoice::RefuseAndStop,
-        };
-        // The stop that went with the answer did not arrive either.
-        if *answer == stop && row.stored.turn == self.open_turn() {
-            self.chat.record.stopping = None;
         }
+        // Only the stop that went with this answer is taken back.
+        self.chat.record.stop_answers.retain(|of| of != key);
+        self.chat.record.settle_stop();
         request.state = RequestState::Open;
         chats::put_item(self.tx, self.chat, key, true, &row.stored)?;
         self.asked.push((key.to_owned(), at_ms));
@@ -265,7 +259,8 @@ impl Applying<'_, '_> {
         if self.open_turn().as_ref() != Some(&turn) {
             return Ok(());
         }
-        self.chat.record.stopping = None;
+        self.chat.record.interrupting = false;
+        self.chat.record.settle_stop();
         let code = NoticeCode::InterruptFailed;
         self.notice(at_ms, Some(turn), NoticeLevel::Warning, code, "")
     }

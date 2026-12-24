@@ -94,9 +94,9 @@ pub(super) fn respond(
         } else if of_open
             // Where the card does not offer it, the tool declines and goes on.
             && request.answers.contains(&ChatChoice::RefuseAndStop)
-            && chat.record.stopping.is_none()
         {
-            chat.record.stopping = Some(now_ms());
+            chat.record.stop_answers.push(p.request.clone());
+            chat.record.stopping.get_or_insert_with(now_ms);
             pause(tx, chat, PauseReason::Interrupted)?;
         }
     }
@@ -127,13 +127,15 @@ pub(super) fn interrupt(
             {
                 return Err(AgentsError::TurnOver {}.into());
             }
-            if chat.record.stopping.is_some() {
+            // A stop asked with an answer does not count: the tool may go on after it.
+            if chat.record.interrupting {
                 return Ok(None);
             }
             if !linked {
                 return Err(off());
             }
-            chat.record.stopping = Some(now_ms());
+            chat.record.interrupting = true;
+            chat.record.stopping.get_or_insert_with(now_ms);
             pause(tx, chat, PauseReason::Interrupted)?;
             Ok(Some(Command::Interrupt { turn: turn.clone() }))
         }

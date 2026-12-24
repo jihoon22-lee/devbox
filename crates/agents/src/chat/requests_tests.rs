@@ -508,3 +508,74 @@ async fn background_work_keeps_bounded_names_and_commands() {
     assert_eq!(kept[0].id, "w");
     assert_eq!(kept[0].command, "가".repeat(1365));
 }
+
+#[tokio::test]
+async fn an_interrupt_still_goes_out_after_a_stop_answer() {
+    let f = Fixture::new();
+    f.running("a").await;
+    f.apply("a", vec![started("t1"), stoppable("r", Some("t1"))])
+        .await;
+    answer(&f, "a", "r", choice(ChatChoice::RefuseAndStop))
+        .await
+        .expect("answered");
+    // The tool closed the request and goes on.
+    f.apply("a", vec![closed_request("r")]).await;
+    let sent = Command::Interrupt { turn: "t1".into() };
+    assert_eq!(stop(&f, "a", turn("t1")).await, Ok(Some(sent)));
+    assert_eq!(stop(&f, "a", turn("t1")).await, Ok(None));
+}
+
+#[tokio::test]
+async fn a_stop_answer_that_did_not_arrive_takes_back_only_its_own_stop() {
+    let f = Fixture::new();
+    let failed = |key: &str| {
+        event(Event::AnswerFailed {
+            request: key.into(),
+        })
+    };
+    let refused_and_stopped = async |id: &str, keys: &[&str]| {
+        for key in keys {
+            answer(&f, id, key, choice(ChatChoice::RefuseAndStop))
+                .await
+                .expect("answered");
+        }
+    };
+    for id in ["interrupt", "card"] {
+        f.running(id).await;
+        let both = vec![
+            started("t1"),
+            stoppable("r", Some("t1")),
+            stoppable("s", Some("t1")),
+        ];
+        f.apply(id, both).await;
+    }
+    stop(&f, "interrupt", turn("t1")).await.expect("stop");
+    refused_and_stopped("interrupt", &["r"]).await;
+    f.apply("interrupt", vec![failed("r")]).await;
+    assert!(f.row("interrupt").await.record.stopping.is_some());
+
+    refused_and_stopped("card", &["r", "s"]).await;
+    f.apply("card", vec![closed_request("r"), failed("s")])
+        .await;
+    assert!(f.row("card").await.record.stopping.is_some());
+    let said = answer(&f, "card", "s", choice(ChatChoice::AllowOnce)).await;
+    assert_eq!(said, Err(AgentsError::RequestClosed {}));
+}
+
+#[tokio::test]
+async fn a_failed_interrupt_leaves_the_stop_of_an_answer() {
+    let f = Fixture::new();
+    f.running("a").await;
+    f.apply("a", vec![started("t1"), stoppable("r", Some("t1"))])
+        .await;
+    answer(&f, "a", "r", choice(ChatChoice::RefuseAndStop))
+        .await
+        .expect("answered");
+    stop(&f, "a", turn("t1")).await.expect("stop");
+    let failed = Event::InterruptFailed { turn: "t1".into() };
+    f.apply("a", vec![event(failed)]).await;
+    assert!(f.row("a").await.record.stopping.is_some());
+    // It did not reach the tool, so it can be sent again.
+    let sent = Command::Interrupt { turn: "t1".into() };
+    assert_eq!(stop(&f, "a", turn("t1")).await, Ok(Some(sent)));
+}

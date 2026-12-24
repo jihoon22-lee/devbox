@@ -157,8 +157,11 @@ async fn a_new_generation_has_no_work_and_no_stop_of_the_old_one() {
             process: true,
         }]);
         chat.record.stopping = Some(1);
+        chat.record.interrupting = true;
+        chat.record.stop_answers = vec!["r".into()];
         raise_generation(chat, "/work".into(), "fresh".into());
         assert_eq!((&chat.record.work, chat.record.stopping), (&None, None));
+        assert!(!chat.record.interrupting && chat.record.stop_answers.is_empty());
         Ok(())
     })
     .await;

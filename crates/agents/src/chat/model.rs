@@ -270,6 +270,26 @@ pub struct ChatRecord {
     pub turned: u64,
     /// `sends` when the user last stopped a turn: what was sent before may come back unannounced.
     pub stopped: u64,
+    /// An interrupt for that turn went to the tool and has not failed.
+    pub interrupting: bool,
+    /// The requests whose answer asked for that stop too and has not failed.
+    pub stop_answers: Vec<String>,
+}
+
+impl ChatRecord {
+    /// No stop is out any more.
+    pub(crate) fn clear_stop(&mut self) {
+        self.stopping = None;
+        self.interrupting = false;
+        self.stop_answers.clear();
+    }
+
+    /// Takes the stop back once nothing that asked for it is left.
+    pub(super) fn settle_stop(&mut self) {
+        if !self.interrupting && self.stop_answers.is_empty() {
+            self.stopping = None;
+        }
+    }
 }
 
 /// Why a conversation cannot go on as it is.

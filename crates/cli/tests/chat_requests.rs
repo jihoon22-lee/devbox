@@ -446,6 +446,41 @@ async fn nothing_is_allowed_while_a_stop_is_out() {
 }
 
 #[tokio::test]
+async fn a_stop_button_works_after_refusing_and_stopping() {
+    let chat = Chat::launched();
+    let gate = chat.daemon.home.path().join("gate");
+    let end = json!({"turn":"g1-t1","end":{"type":"interrupted"}});
+    // The tool closes the request and goes on until it is interrupted.
+    chat.write_script(json!([
+        turn(vec![approval("r")]),
+        rule("answer", vec![closed("r")]),
+        rule(
+            "interrupt",
+            vec![json!({"waitFor":gate}), event("turnEnded", end)]
+        ),
+    ]));
+    let client = chat.daemon.client().await;
+    let id = chat.start(&client, "go").await;
+    let item = card(&client, &id, "r").await;
+    submit(&client, &id, "a", "queue").await;
+    let shown = item["shown"].clone();
+    respond(&client, &id, "r", &shown, choice("refuseAndStop")).await;
+    let this = stop(&id, json!({"type":"turn","turn":item["turn"]}));
+    call(&client, "agents.interrupt", this.clone()).await;
+    call(&client, "agents.interrupt", this).await;
+    until("the stop arrives", || {
+        !told_of(&chat, "interrupt").is_empty()
+    })
+    .await;
+    open(&gate);
+    state(&client, &id, "idle").await;
+    // What goes out now comes after anything that was written before.
+    change(&client, &id, json!({"type":"resume"})).await;
+    until("a goes out", || chat.told().len() == 2).await;
+    assert_eq!(told_of(&chat, "interrupt").len(), 1);
+}
+
+#[tokio::test]
 async fn a_stop_that_crosses_the_end_says_nothing() {
     let chat = Chat::launched();
     let gate = chat.daemon.home.path().join("gate");

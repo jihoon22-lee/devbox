@@ -190,7 +190,7 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.started = false;
     record.reported.permission = None;
     record.work = None;
-    record.stopping = None;
+    record.clear_stop();
 }
 
 /// Generation 0 ended before a tool was started: nothing can be opened again, so what was to be
