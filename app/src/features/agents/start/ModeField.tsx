@@ -101,36 +101,36 @@ function Answer({
   const tool = profile.label;
   if (error) return <p>{messageText(error.code, error.detail, error.diagnosticId)}</p>;
   if (!support) return <p>도구를 확인하는 중…</p>;
+  if (support.state === "ready")
+    return (
+      <>
+        <p>{mode === "chat" ? "Devbox에서 지시하고 답을 봅니다." : "도구의 터미널 화면에서 직접 씁니다."}</p>
+        <Dropped support={support} profile={profile} />
+      </>
+    );
+  return (
+    <>
+      <p>{supportText(support, tool, "[다시 확인]을 누르세요")}</p>
+      {support.state === "failed" && <p className={s.said}>{support.message}</p>}
+    </>
+  );
+}
+
+/** Why a tool cannot hold a conversation now. `again` ends what a signed-out tool is told. */
+export function supportText(support: Exclude<ChatSupport, Ready>, tool: string, again: string): string {
   switch (support.state) {
-    case "ready":
-      return (
-        <>
-          <p>{mode === "chat" ? "Devbox에서 지시하고 답을 봅니다." : "도구의 터미널 화면에서 직접 씁니다."}</p>
-          <Dropped support={support} profile={profile} />
-        </>
-      );
     case "terminal":
-      return <p>{support.message}</p>;
+      return support.message;
     case "unsupported":
-      return <p>{tool}는 아직 터미널로만 시작할 수 있습니다.</p>;
+      return `${tool}는 아직 터미널로만 시작할 수 있습니다.`;
     case "missing":
-      return <p>{messageText("agents.tool_missing", { command: support.command })}</p>;
+      return messageText("agents.tool_missing", { command: support.command });
     case "old":
-      return (
-        <p>
-          대화에는 {tool} {support.needs} 이상이 필요합니다.
-          {support.version && ` 지금은 ${support.version}입니다.`}
-        </p>
-      );
+      return `대화에는 ${tool} ${support.needs} 이상이 필요합니다.${support.version ? ` 지금은 ${support.version}입니다.` : ""}`;
     case "signIn":
-      return <p>{tool}에 로그인하지 않았습니다. 터미널에서 로그인한 뒤 [다시 확인]을 누르세요.</p>;
+      return `${tool}에 로그인하지 않았습니다. 터미널에서 로그인한 뒤 ${again}.`;
     case "failed":
-      return (
-        <>
-          <p>{tool}를 대화로 열지 못했습니다.</p>
-          <p className={s.said}>{support.message}</p>
-        </>
-      );
+      return `${tool}를 대화로 열지 못했습니다.`;
   }
 }
 

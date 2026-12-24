@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useRef, useState } from "react";
+import { RpcError } from "../../../rpc/client";
 import type { SupportBundle as Bundle } from "../../../rpc/gen/rpc";
+import { messageText } from "../../../rpc/messages";
 import { useRpcMutation } from "../../../rpc/query";
 import { Button } from "../../../ui";
 export function SupportBundle() {
@@ -17,8 +19,12 @@ export function SupportBundle() {
     setBundle(null);
     try {
       setBundle(await mutation.mutateAsync({}));
-    } catch {
-      setNotice("지원 번들 생성 결과를 확인하지 못했습니다. 저장 공간과 로그·설정 경로를 확인해 주세요.");
+    } catch (error) {
+      setNotice(
+        error instanceof RpcError && error.code === "daemon_restarting"
+          ? messageText(error.code)
+          : "지원 번들 생성 결과를 확인하지 못했습니다. 저장 공간과 로그·설정 경로를 확인해 주세요.",
+      );
     } finally {
       running.current = false;
       setBusy(false);
