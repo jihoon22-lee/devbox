@@ -98,12 +98,20 @@ async fn a_restarted_unit_leaves_the_tool_alone() {
     run.env("DBUS_SESSION_BUS_ADDRESS", bus())
         .args(["--user", "--quiet", "--collect", "--unit", &unit])
         .args(["-p", "KillMode=mixed", "-p", "RuntimeMaxSec=300"]);
+    // A variable the fixture takes away may still come from the manager's own environment.
     for (key, value) in daemon.get_envs() {
-        if let Some(value) = value {
-            let mut pair = key.to_owned();
-            pair.push("=");
-            pair.push(value);
-            run.arg("--setenv").arg(pair);
+        match value {
+            Some(value) => {
+                let mut pair = key.to_owned();
+                pair.push("=");
+                pair.push(value);
+                run.arg("--setenv").arg(pair);
+            }
+            None => {
+                let mut unset = std::ffi::OsString::from("UnsetEnvironment=");
+                unset.push(key);
+                run.arg("-p").arg(unset);
+            }
         }
     }
     if !chat.daemon.extra_env.iter().any(|(key, _)| key == "PATH") {
