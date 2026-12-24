@@ -48,14 +48,30 @@ function changed(random: Numbers, text: string, pieces = PIECES): string {
   return out;
 }
 const sameLines = (text: string) => text.replace(/\r\n?/g, "\n");
-/** The text with a few characters from `at` on replaced by ones no text has yet: what is kept can be told. */
-function rewritten(random: Numbers, text: string, at: number): string {
-  const from = whole(text, Math.min(Math.max(at, 0), text.length));
-  const to = whole(text, Math.min(from + random.below(9), text.length));
-  const put = Array.from({ length: random.below(4) }, () => String.fromCharCode(0x4e00 + unused++));
-  return text.slice(0, from) + put.join("") + text.slice(to);
+const WORDS =
+  "그 이 하나 하고 하는 그린 그림 그리고 이름 이미 노트 노트를 노란 세션 세션을 세로 서로 문서 문서를 다시 다음 다른 고친 고르고 나누고";
+/** An open syllable among Korean words, and what is around it after one word on each side of it was changed. */
+function sentence(random: Numbers) {
+  const word = () => random.pick(WORDS.split(" "));
+  const some = () => Array.from({ length: 1 + random.below(4) }, word);
+  const other = (list: string[], at: number) =>
+    list.toSpliced(at, random.below(2), ...(random.chance(0.6) ? [word()] : []));
+  const [before, behind] = [some(), some()];
+  const [apart, on] = [random.pick(["", " "]), random.pick(["", " "])];
+  const syllable = random.pick([..."그이하다노세서고"]);
+  return {
+    left: before.join(" ") + apart,
+    right: on + behind.join(" "),
+    syllable,
+    newLeft: other(before, before.length - 1 - random.below(Math.min(2, before.length))).join(" ") + apart,
+    newRight: on + other(behind, random.below(2)).join(" "),
+    // The same syllable with a final consonant, or none: the user took it away.
+    last: random.chance(0.8) ? String.fromCharCode(syllable.charCodeAt(0) + 21) : "",
+  };
 }
-let unused = 0;
+/** Every text in which one open syllable of `text`, and no more than one, became `last`. */
+const ended = (text: string, syllable: string, last: string) =>
+  [...text.matchAll(new RegExp(syllable, "g"))].map(({ index }) => text.slice(0, index) + last + text.slice(index + 1));
 
 /** An edit view that throws when `breaks` says so: while the state is computed, or while it is drawn. */
 const failing = {
@@ -75,8 +91,8 @@ const failing = {
 };
 
 describe("outsideChanges", () => {
-  const applied = (from: string, to: string) =>
-    ChangeSet.of(outsideChanges(from, to), from.length)
+  const applied = (from: string, to: string, open?: number) =>
+    ChangeSet.of(outsideChanges(from, to, open), from.length)
       .apply(EditorState.create({ doc: from }).doc)
       .toString();
 
@@ -95,8 +111,9 @@ describe("outsideChanges", () => {
     for (let i = 0; i < 2000; i++) {
       const from = writing(random, LINES, 40);
       const to = random.chance(0.1) ? writing(random, LINES, 40) : changed(random, from, LINES);
-      expect(applied(from, to)).toBe(to);
-      for (const change of outsideChanges(from, to) as { from: number; to: number; insert: string }[]) {
+      const open = place(random, from);
+      expect(applied(from, to, open)).toBe(to);
+      for (const change of outsideChanges(from, to, open)) {
         expect(change.insert).not.toMatch(half);
         expect(from.slice(change.from, change.to)).not.toMatch(half);
       }
@@ -174,6 +191,9 @@ describe("text held during a composition", () => {
     ["marks around the noun", "문서¦ 보기", "르", "[문서](a.md)르 보기", "를", "[문서](a.md)를 보기"],
     ["both sides of the syllable", "(¦)", "하", "[하]", "한", "[한]"],
     ["the noun, and the syllable is deleted", "이 세션¦ 닫는다", "으", "이 대화으 닫는다", "", "이 대화 닫는다"],
+    ["the word before one that begins alike", "그린 ¦", "그", "그", "긍", "긍"],
+    ["the words on both sides", "세션 이름¦ 세션 순서", "으", "노트으 이름 순서", "을", "노트을 이름 순서"],
+    ["the order of words", "파일과 폴더¦ 지운다", "르", "폴더르 파일과 함께 지운다", "를", "폴더를 파일과 함께 지운다"],
   ])("a change in the word itself does not double the syllable: %s", (_, before, syllable, outside, last, after) => {
     open(before);
     const start = text();
@@ -340,12 +360,19 @@ describe("in the editor of the documents", () => {
           if (state) expect(state.doc.toString(), step).toBe(sameLines(stored(path)));
         }
       };
-      /** Composes a syllable while the text close to it changes, and ends it as another one or as none. */
+      let right = 0;
+      let rounds = 0;
+      /** Composes a syllable while the words on both sides of it change, and ends it as another one or as none. */
       const word = async (step: string) => {
         if (composing(editor())) compose("compositionend");
         await pass(0);
         const text = editor().state.doc.toString();
-        const at = place(random, text);
+        const { left, right: behind, syllable, newLeft, newRight, last } = sentence(random);
+        const from = place(random, text);
+        const head = `${text.slice(0, from)}\n`;
+        const tail = `\n${text.slice(whole(text, Math.min(from + 60, text.length)))}`;
+        act(() => docs().replace(key(shown), head + left + behind + tail));
+        const at = head.length + left.length;
         const put = (to: number, insert: string) =>
           act(() =>
             editor().dispatch({
@@ -354,18 +381,17 @@ describe("in the editor of the documents", () => {
               userEvent: "input.type.compose",
             }),
           );
-        const left = rewritten(random, text.slice(0, at), at - random.below(10));
-        const right = rewritten(random, text.slice(at), random.below(10));
-        const last = random.pick(["한", ""]);
         compose("compositionstart");
-        put(at, "하");
-        // One side after the other. In both at once the difference is not always the one that was made.
-        act(() => docs().replace(key(shown), `${left}하${text.slice(at)}`));
-        act(() => docs().replace(key(shown), `${left}하${right}`));
+        put(at, syllable);
+        act(() => docs().replace(key(shown), head + newLeft + syllable + newRight + tail));
         put(at + 1, last);
         compose("compositionend");
         await pass(1500);
-        expect(disk(shown), step).toBe(left + last + right);
+        // Text alone does not always tell which of two like syllables is the open one. None is there twice.
+        const line = disk(shown)?.slice(head.length, -tail.length) ?? "";
+        expect(ended(newLeft + syllable + newRight, syllable, last), step).toContain(line);
+        rounds++;
+        if (line === newLeft + last + newRight) right++;
       };
       for (let i = 0; i < (failures ? 1000 : 2000); i++) {
         const view = editor();
@@ -406,6 +432,7 @@ describe("in the editor of the documents", () => {
         check(`step ${i}, ${what}`);
       }
       expect(held).toBeGreaterThan(failures ? 25 : 50);
+      expect(right / rounds).toBeGreaterThan(0.95);
       if (composing(editor())) compose("compositionend");
       await pass(2000);
       check("the end");

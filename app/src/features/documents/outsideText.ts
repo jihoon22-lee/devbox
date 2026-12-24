@@ -6,7 +6,6 @@ import { isolateHistory } from "@codemirror/commands";
 import { diff } from "@codemirror/merge";
 import {
   ChangeSet,
-  type ChangeSpec,
   type EditorState,
   type Extension,
   StateEffect,
@@ -35,15 +34,34 @@ export const heldChanges = (state: EditorState): ChangeSet | null => state.field
 const sameLines = (text: string) => text.replace(/\r\n?/g, "\n");
 
 /**
- * The difference of two texts as changes that lie apart. `diff` splits no surrogate pair. `presentableDiff`
- * would widen a change to the whole word: over the syllable that is composed, or over the cursor.
+ * `diff` splits no surrogate pair. `presentableDiff` would widen a change to the whole word: over the
+ * syllable that is composed, or over the cursor. `at`: where `from` begins in the editor's text.
  */
-export function outsideChanges(from: string, to: string): ChangeSpec[] {
-  return diff(from, to, { scanLimit: 500, timeout: 100 }).map(({ fromA, toA, fromB, toB }) => ({
-    from: fromA,
-    to: toA,
+const differences = (from: string, to: string, at = 0) =>
+  diff(from, to, { scanLimit: 500, timeout: 100 }).map(({ fromA, toA, fromB, toB }) => ({
+    from: at + fromA,
+    to: at + toA,
     insert: to.slice(fromB, toB),
   }));
+
+/**
+ * The difference of two texts as changes that lie apart. `open` is the place behind a syllable that is
+ * composed: a change that took it away and put the same one in again would double it with the next key.
+ */
+export function outsideChanges(from: string, to: string, open = 0) {
+  const changes = differences(from, to);
+  const syllable = from.charAt(open - 1);
+  if (/[\uD800-\uDFFF]/.test(syllable) || !changes.some((c) => c.from < open && open <= c.to)) return changes;
+  // The nearest one like it in its line stays, and the texts on both sides of it are compared by themselves.
+  const near = ChangeSet.of(changes, from.length).mapPos(open);
+  const [at] = [to.lastIndexOf(syllable, near - 1), to.indexOf(syllable, near)]
+    .filter((i) => i >= 0 && !to.slice(Math.min(i, near), Math.max(i, near)).includes("\n"))
+    .sort((a, b) => Math.abs(a + 1 - near) - Math.abs(b + 1 - near));
+  if (at === undefined) return changes;
+  return [
+    ...differences(from.slice(0, open - 1), to.slice(0, at)),
+    ...differences(from.slice(open), to.slice(at + 1), open),
+  ];
 }
 
 /** The text for the store: the editor's, with what is held put in. */
@@ -52,12 +70,14 @@ export function fullText(state: EditorState): string {
 }
 
 /** What is held and what leads on from there to `text`. */
-function changesTo(state: EditorState, text: string): ChangeSet | null {
+function changesTo(state: EditorState, text: string, composed = false): ChangeSet | null {
   const waiting = heldChanges(state);
   const now = fullText(state);
   const next = sameLines(text);
   if (now === next) return waiting;
-  const more = ChangeSet.of(outsideChanges(now, next), now.length);
+  const { head } = state.selection.main;
+  const open = composed ? (waiting?.mapPos(head) ?? head) : 0;
+  const more = ChangeSet.of(outsideChanges(now, next, open), now.length);
   return waiting ? waiting.compose(more) : more;
 }
 
@@ -77,9 +97,10 @@ export function takeOutside(state: EditorState, text: string): TransactionSpec |
 
 /** Brings the new text of the store into the editor. During a composition it is held. */
 export function bringIn(view: EditorView, text: string): void {
-  const changes = changesTo(view.state, text);
+  const now = quiet(view);
+  const changes = changesTo(view.state, text, !now);
   if (!changes) return;
-  if (quiet(view)) view.dispatch(putIn(changes));
+  if (now) view.dispatch(putIn(changes));
   else if (changes !== heldChanges(view.state)) {
     // First: when the edit view fails on the change, the dispatch may throw what the screen's callback threw.
     whenQuiet(view, () => flushOutside(view));
