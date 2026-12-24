@@ -42,6 +42,8 @@ struct Reopen {
     turn: String,
     /// Subagents were closed with it.
     subagents: bool,
+    /// A line was lost since: the reply may never come.
+    lost: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -146,20 +148,29 @@ impl Session {
 
     /// Lines are missing here.
     pub(super) fn lose(&mut self) {
-        self.state.quiet.lost |= self.state.turns.turn.is_some();
+        if self.state.turns.turn.is_some() {
+            self.state.quiet.lost = true;
+        } else {
+            // A reply that may be among them belongs to a turn that is over.
+            self.lose_steering();
+        }
+        if let Some(reopen) = &mut self.state.quiet.reopen {
+            reopen.lost = true;
+        }
     }
 
-    /// Our turn with missing lines ends: the steering requests that wait are left over.
+    /// Our turn with missing lines ends: the replies to its steering requests are not waited for.
     pub(super) fn leave_steering(&mut self) {
         if self.state.quiet.lost && !self.tool_turn() {
-            let left = self.lose_steering();
-            self.state.quiet.left_steers.extend(left);
+            self.lose_steering();
         }
     }
 
     /// Our turn is closed over missing lines: what still waits is not of a later turn.
     fn orphan(&mut self) {
+        let steering = self.lose_steering();
         let left = &mut self.state.quiet.left_steers;
+        left.extend(steering);
         for sent in &mut self.state.turns.sent {
             if sent.steer && !sent.accepted && !sent.orphan {
                 left.push(sent.request);
@@ -212,22 +223,21 @@ impl Session {
             return None;
         }
         let turn = self.state.turns.turn.as_deref()?;
-        // An open compaction or retry notice is work of the turn like an open call.
+        // The reply to closing or opening again ends the turn, whatever is open in it.
+        let reopen = quiet.reopen.as_ref();
+        if let Some(reopen) = reopen.filter(|reopen| quiet.by_tool && reopen.turn == turn) {
+            return reopen.lost.then_some(LOST_END);
+        }
+        // In a turn of the tool an open compaction or retry notice is work like an open call.
+        // Ours may have lost its end: `/compact` holds one from its start.
         let turns = &self.state.turns;
-        let noticed = turns.compaction.is_some() || turns.retrying;
+        let noticed = quiet.by_tool && (turns.compaction.is_some() || turns.retrying);
         if self.asks_in(turn) || self.calls_in(turn) || noticed {
             return None;
         }
         let stopped = self.stopping() || self.turn_refused();
         if !quiet.by_tool {
             return quiet.lost.then_some(LOST_END);
-        }
-        if quiet
-            .reopen
-            .as_ref()
-            .is_some_and(|reopen| reopen.turn == turn)
-        {
-            return None;
         }
         Some(if stopped {
             CANCELLED
@@ -244,6 +254,14 @@ impl Session {
         if self.ended_itself() {
             self.state.quiet.ending = Ending::Forced;
             step.process = Some(ProcessStep::StopScope);
+            return;
+        }
+        let reopen = self.state.quiet.reopen.as_ref();
+        if self.tool_turn()
+            && reopen.is_some_and(|reopen| Some(&reopen.turn) == self.state.turns.turn.as_ref())
+        {
+            // Nobody knows whether the conversation is open: the next instruction opens the tool.
+            self.end_process(step, TurnEnd::Interrupted);
             return;
         }
         // A stopped or refused turn is told as interrupted by its end.
@@ -284,6 +302,7 @@ impl Session {
             resuming: false,
             turn,
             subagents,
+            lost: false,
         });
         self.cancel_all_requests(step);
     }

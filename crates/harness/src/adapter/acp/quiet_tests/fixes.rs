@@ -166,3 +166,70 @@ fn closing_the_conversation_after_close_only_ends_the_turn() {
     assert_eq!(turns(&step.events), [ended("g1-t1", TurnEnd::Interrupted)]);
     assert_eq!(step.writes, []);
 }
+
+fn retrying(talk: &mut Talk) {
+    let meta = json!({"opencode/retry": {"error": {"message": "busy"}}});
+    update(
+        talk,
+        json!({"sessionUpdate": "session_info_update", "_meta": meta}),
+    );
+}
+
+#[test]
+fn a_lost_end_of_ours_is_not_held_back_by_a_notice() {
+    let parts: [&'static dyn Part; 3] = [&Plain, &OpenCode, &Antigravity];
+    for part in parts {
+        let mut talk = asked(part);
+        let id = prompts(&talk)[0].clone();
+        reply(&mut talk, &id);
+        compact(&mut talk);
+        talk.feed(Input::Lost);
+        assert_eq!(talk.wake(), secs(60));
+        let events = wake(&mut talk).events;
+        assert_eq!(turns(&events), [ended("g1-t2", TurnEnd::Quiet)]);
+    }
+    let mut talk = running(&OpenCode);
+    retrying(&mut talk);
+    talk.feed(Input::Lost);
+    assert_eq!(talk.wake(), secs(60));
+}
+
+#[test]
+fn a_steering_reply_lost_after_its_turn_does_not_block_compacting() {
+    let mut talk = running(&OpenCode);
+    steer(&mut talk, "s1");
+    let id = prompts(&talk)[0].clone();
+    reply(&mut talk, &id);
+    talk.feed(Input::Lost);
+    assert_eq!(compact(&mut talk).writes.len(), 1);
+}
+
+#[test]
+fn the_run_after_an_answered_turn_is_the_tools() {
+    let mut talk = running(&OpenCode);
+    steer(&mut talk, "s1");
+    talk.feed(Input::Lost);
+    let id = prompts(&talk)[0].clone();
+    reply(&mut talk, &id);
+    let text = update(&mut talk, answer("m2", "rest"));
+    assert_eq!(turns(&text), [by_tool("g1-t2")]);
+    assert_eq!(talk.wake(), secs(20));
+}
+
+#[test]
+fn a_lost_reply_while_stopping_a_run_ends_the_process() {
+    for resuming in [false, true] {
+        let mut talk = selfrun(&OpenCode);
+        call(&mut talk, "c1", "in_progress", Value::Null);
+        stop(&mut talk);
+        if resuming {
+            talk.reply(json!({}));
+        }
+        assert_eq!(talk.wake(), None);
+        talk.feed(Input::Lost);
+        assert_eq!(talk.wake(), secs(60), "{resuming}");
+        let step = wake(&mut talk);
+        assert_eq!(turns(&step.events), [ended("g1-t1", TurnEnd::Interrupted)]);
+        assert_eq!(step.process, Some(ProcessStep::CloseInput));
+    }
+}
