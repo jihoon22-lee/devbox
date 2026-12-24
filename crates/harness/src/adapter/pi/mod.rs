@@ -72,6 +72,7 @@ const ASKS: Asks = Asks {
     needs: PI_MIN_VERSION,
     support: &SUPPORT,
     efforts: open::efforts,
+    variables: |_| Vec::new(),
     opens: Opens::AtOnce {
         unheard: open::ASKED,
     },

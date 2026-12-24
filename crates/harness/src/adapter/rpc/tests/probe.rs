@@ -4,6 +4,7 @@ use crate::adapter::rpc::replay::trace;
 use crate::adapter::*;
 use crate::model::ChatModel;
 use serde_json::{Value, json};
+use std::path::Path;
 
 /// What the tool was recorded to say in this line, as the answer to the question `id`.
 fn said(family: Family, name: &str, line: usize, id: &str) -> Value {
@@ -108,7 +109,14 @@ fn the_state_the_models_and_the_version_are_asked() {
         ),
         (
             Family::Omp,
-            &["--mode", "rpc-ui", "--cwd=.", "--no-lsp", "--no-session"],
+            &[
+                "--mode",
+                "rpc-ui",
+                "--cwd=.",
+                "--no-lsp",
+                "--no-session",
+                "--only-mcp=devbox-none",
+            ],
             30,
             "omp/19.8.0\n",
             "19.8.0",
@@ -147,6 +155,24 @@ fn the_state_the_models_and_the_version_are_asked() {
 }
 
 #[test]
+fn a_long_list_of_models_is_cut_before_it_is_offered() {
+    for family in [Family::Pi, Family::Omp] {
+        let mut answers = answers(family);
+        let mut listed: Vec<Value> = (0..600)
+            .map(|n| json!({"provider": "p", "id": format!("m{n}"), "name": "a\u{7}b"}))
+            .collect();
+        listed.insert(0, json!({"provider": "p", "id": "m\u{7}"}));
+        answers[1]["data"]["models"] = listed.into();
+        let Probed::Ready { models, .. } = probed(family, &answers, Some(0), "") else {
+            panic!("not ready");
+        };
+        let models = models.expect("models");
+        assert_eq!((models.len(), &models[0].value[..]), (500, "p/m0"));
+        assert_eq!(models[0].label, "ab · p");
+    }
+}
+
+#[test]
 fn an_old_version_is_said_before_all_else() {
     for (family, out, needs) in [
         (Family::Pi, "1.9.9\n", "1.10.0"),
@@ -166,6 +192,31 @@ fn an_old_version_is_said_before_all_else() {
             );
         }
     }
+}
+
+#[test]
+fn an_omp_from_before_an_option_of_ours_is_old() {
+    let (_, mut probe) = tool(Family::Omp).probe("9.9.9");
+    probe.step(ProbeInput::Started);
+    let stderr = "Error: unknown flag: --only-mcp\nRun `omp --help` for available flags.\n";
+    let old = Probed::Old {
+        version: String::new(),
+        needs: "19.8.0".into(),
+    };
+    assert_eq!(done(probe.step(ProbeInput::Ended { stderr })), old);
+}
+
+#[test]
+fn the_daemon_an_asked_omp_starts_has_a_place_of_its_own() {
+    let folder = Path::new("/data/agent-probe");
+    let variables = |family| tool(family).probe("9.9.9").1.variables(folder);
+    let expected = [
+        ("OMP_DAEMON_DIR", "/data/agent-probe/omp-daemon".into()),
+        // One at an address would be shared all the same.
+        ("OMP_DAEMON_TCP", "".into()),
+    ];
+    assert_eq!(variables(Family::Omp), expected);
+    assert!(variables(Family::Pi).is_empty());
 }
 
 #[test]

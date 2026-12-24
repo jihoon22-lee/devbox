@@ -4,9 +4,16 @@
 use super::{Support, SupportItem};
 use crate::model::ChatModel;
 use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
+use std::path::Path;
 
 pub trait Probe: Send {
     fn step(&mut self, input: ProbeInput<'_>) -> ProbeStep;
+    /// Set for each process of this probe and for no other. `folder` is Devbox's own one that it
+    /// runs in. For a tool that leaves something behind which a conversation would meet.
+    fn variables(&self, _folder: &Path) -> Vec<(&'static str, OsString)> {
+        Vec::new()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

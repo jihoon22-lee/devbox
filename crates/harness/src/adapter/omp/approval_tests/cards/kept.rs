@@ -49,7 +49,7 @@ fn a_cut_card_says_why_it_cannot_be_allowed() {
 
 #[test]
 fn an_unasked_write_is_said_unless_omp_never_asks_about_it() {
-    let long = "x".repeat(300 * 1024);
+    let long = long();
     let cases = [
         ("@/abs/at.txt", "x", true),
         ("app.db:users:1", "", true),
@@ -151,12 +151,12 @@ fn an_unasked_edit_is_said_unless_omp_never_asks_about_its_files() {
     }
 }
 
-/// A `write` that was asked and allowed for the conversation.
-fn allowed_write(path: &str) -> Drive {
+/// A call that was asked and allowed for the conversation.
+fn allowed_call(tool: &str, args: Value) -> Drive {
     let mut drive = opened(Some("always-ask"));
-    let args = json!({"path": path, "content": "x"});
-    begin(&mut drive, "first", "write", args);
-    let line = select("u", "first", "Allow tool: write", &options("write"));
+    begin(&mut drive, "first", tool, args);
+    let title = format!("Allow tool: {tool}");
+    let line = select("u", "first", &title, &options(tool));
     fed(&mut drive, line);
     let sent = answer(&mut drive, "u", AllowChat).writes[0].id;
     drive.step(Input::Wrote(sent));
@@ -164,24 +164,120 @@ fn allowed_write(path: &str) -> Drive {
     drive
 }
 
+fn allowed_write(path: &str) -> Drive {
+    allowed_call("write", json!({"path": path, "content": "x"}))
+}
+
+/// More than is kept of the arguments of a call.
+fn long() -> String {
+    "x".repeat(300 * 1024)
+}
+
 #[test]
 fn an_allowance_for_files_does_not_reach_a_service() {
-    let to = |path: &str| json!({"path": path, "content": "x"});
-    for (allowed, path, said) in [
-        ("a", "b", false),
-        ("a", "proc://dev/kill", true),
-        ("a", "[PROC://dev]", true),
-        ("proc://dev", "proc://other", false),
-        ("proc://dev", "a", true),
+    let long = long();
+    let elided = "x\n…[900 chars elided for RPC frame]\nx";
+    for (allowed, path, content, said) in [
+        ("a", "b", "x", false),
+        ("a", "b", &long, false),
+        ("a", "b", elided, false),
+        ("a", "app.db:users:1", "x", false),
+        ("a", "file:///abs/x", "x", false),
+        ("a", "vault://v/a.md", "x", false),
+        ("a", "conflict://1", "x", false),
+        // Only `local` may have one slash: these are files with an odd name.
+        ("a", "ssh:/host/x", "x", false),
+        ("a", "proc:/dev", "x", false),
+        ("a", "proc://dev/kill", "x", true),
+        ("a", "proc://dev/kill", &long, true),
+        ("a", "[PROC://dev]", "x", true),
+        ("a", "ssh://host/etc/hosts", "x", true),
+        ("a", "ssh://host/etc/hosts", &long, true),
+        ("a", "[SSH://host/x#1A2B]", "x", true),
+        // What cannot be placed is said.
+        ("a", elided, "x", true),
+        ("a", "a\u{fffd}", "x", true),
+        ("a", "/w/ssh://host/x", "x", true),
+        ("a", "@ssh://host/x", "x", true),
+        ("a", " ssh://host/x", "x", true),
+        ("a", "cfg://tools", "x", true),
+        ("a", "unknown://x", "x", true),
+        ("proc://dev", "proc://other", "x", false),
+        ("proc://dev", "ssh://host/x", "x", false),
+        ("proc://dev", "a", "x", true),
+        ("proc://dev", "unknown://x", "x", true),
+        // omp's own allowance reaches less than what the card had to say of it.
+        ("unknown://x", "ssh://host/x", "x", true),
+        ("unknown://x", "a", "x", true),
+        ("unknown://x", "unknown://y", "x", false),
     ] {
         let mut drive = allowed_write(allowed);
         let expected: &[String] = if said { &[unasked("write")] } else { &[] };
-        assert_eq!(
-            ran(&mut drive, "write", to(path)),
-            expected,
-            "{allowed} {path}"
-        );
+        let args = json!({"path": path, "content": content});
+        let start: String = path.chars().take(40).collect();
+        let what = format!("{allowed} {start} {}", content.len());
+        assert_eq!(ran(&mut drive, "write", args), expected, "{what}");
     }
+}
+
+#[test]
+fn an_allowance_to_edit_files_does_not_reach_a_service() {
+    let long = long();
+    let open = |paths: &[&str]| {
+        let blocks = paths
+            .iter()
+            .map(|path| format!("@@:open {path}\n@@:find\n{long}\n"));
+        json!({"input": blocks.collect::<String>()})
+    };
+    let move_to = |to: Value| json!({"path": "b", "edits": [{"op": "update", "rename": to}]});
+    for (args, said) in [
+        (open(&["b"]), false),
+        (open(&["b", "c"]), false),
+        (
+            json!({"path": "b", "old_string": "x", "new_string": "y"}),
+            false,
+        ),
+        (move_to("c".into()), false),
+        (move_to(Value::Null), false),
+        (open(&["\"b c\""]), false),
+        (open(&["\"b c"]), true),
+        (open(&["\"ssh://host/x y\""]), true),
+        (open(&["b", "ssh://host/x"]), true),
+        (open(&["b", "[proc://dev]"]), true),
+        (
+            json!({"path": "ssh://host/x", "old_string": "x", "new_string": "y"}),
+            true,
+        ),
+        (move_to("ssh://host/x".into()), true),
+        (move_to(json!(["c"])), true),
+        (
+            json!({"input": "*** Begin Patch\n*** Update File: b"}),
+            true,
+        ),
+        (json!({"path": "b", "input": "[b#1A2B]"}), true),
+    ] {
+        let mut drive = allowed_call("edit", json!({"input": "@@:open a\n@@:find\nq"}));
+        let expected: &[String] = if said { &[unasked("edit")] } else { &[] };
+        let what: String = args.to_string().chars().take(60).collect();
+        assert_eq!(ran(&mut drive, "edit", args), expected, "{what}");
+    }
+}
+
+#[test]
+fn a_call_kept_without_its_reach_is_said() {
+    let mut drive = allowed_write("a");
+    begin(
+        &mut drive,
+        "c",
+        "write",
+        json!({"path": "b", "content": "x"}),
+    );
+    let saved = drive.adapter.save();
+    let state = saved.state.replace(r#","tier":"files""#, "");
+    assert_ne!(state, saved.state);
+    drive.adapter = Omp.load(&Saved { state, ..saved }).expect("an old state");
+    let ended = end(&mut drive, "c", false, json!({}));
+    assert_eq!(notices(&[ended]), [unasked("write")]);
 }
 
 #[test]
@@ -189,8 +285,8 @@ fn an_allowance_reaches_a_command_too_long_to_be_read_again() {
     let (mut drive, sent) = allowed_chat();
     drive.step(Input::Wrote(sent));
     end(&mut drive, "first", false, json!({}));
-    let long = json!({"command": "x".repeat(300 * 1024)});
-    assert!(ran(&mut drive, "bash", long).is_empty());
+    let command = json!({"command": long()});
+    assert!(ran(&mut drive, "bash", command).is_empty());
 }
 
 #[test]

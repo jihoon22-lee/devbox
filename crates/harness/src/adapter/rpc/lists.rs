@@ -10,6 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// A command name is typed by the user, so a longer one is of no use.
 const MAX_COMMAND_NAME: usize = 256;
+const MAX_MODELS: usize = 500;
+/// Of one model.
+const MAX_EFFORTS: usize = 32;
+
+/// Whether a value can be sent back to the tool as it was listed.
+fn choosable(value: &str) -> bool {
+    !value.is_empty() && message(value) == value
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -57,25 +65,30 @@ pub fn models(
     standing: Option<&str>,
     efforts: fn(&Model) -> Vec<String>,
 ) -> Vec<ChatModel> {
-    let known: Vec<&Model> = models
+    let known: Vec<(&Model, String)> = models
         .iter()
         .filter(|model| !model.provider.is_empty() && !model.id.is_empty())
+        .map(|model| (model, format!("{}/{}", model.provider, model.id)))
+        .filter(|(_, value)| choosable(value))
+        .take(MAX_MODELS)
         .collect();
     let mut names: BTreeMap<String, u32> = BTreeMap::new();
-    for model in &known {
+    for (model, _) in &known {
         *names.entry(model.name()).or_default() += 1;
     }
-    let chosen = known.iter().map(|model| {
-        let value = format!("{}/{}", model.provider, model.id);
+    let chosen = known.into_iter().map(|(model, value)| {
         let mut label = model.name();
         if names.get(&label).is_some_and(|times| *times > 1) {
-            label = format!("{label} · {}", clean(&model.provider));
+            label = format!("{label} · {}", model.provider);
         }
+        let mut efforts = efforts(model);
+        efforts.retain(|effort| choosable(effort));
+        efforts.truncate(MAX_EFFORTS);
         ChatModel {
             is_default: standing == Some(value.as_str()),
             value,
-            label,
-            efforts: efforts(model),
+            label: message(&label),
+            efforts,
             default_effort: None,
         }
     });

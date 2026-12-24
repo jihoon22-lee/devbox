@@ -12,8 +12,9 @@ use std::collections::HashMap;
 const WORK: &str = "/fixture/1/a/b/work";
 
 pub(super) const KEEP_COMMAND: &str = "계속 허용하면 이 대화에서 모든 명령을 묻지 않고 실행합니다.";
-pub(super) const KEEP_FILES: &str = "계속 허용하면 이 대화에서 이 도구로 모든 파일을 묻지 않고 바꿉니다. omp의 설정 파일도 들어가므로 그 뒤로 명령도 묻지 않게 될 수 있습니다.";
-pub(super) const KEEP_SERVICE: &str = "계속 허용하면 이 대화에서 이 도구를 어떤 입력으로든 묻지 않고 씁니다. 실행 중인 서비스에 명령을 넣는 것도 묻지 않습니다.";
+pub(super) const KEEP_FILES: &str = "계속 허용하면 이 대화에서 이 도구로 이 PC의 모든 파일을 묻지 않고 바꿉니다. omp의 설정 파일도 들어가므로 그 뒤로 명령도 묻지 않게 될 수 있습니다.";
+pub(super) const KEEP_BEYOND: &str = "계속 허용하면 이 대화에서 이 도구로 실행 중인 서비스에 입력이나 명령을 넣는 것과 다른 컴퓨터(ssh)의 파일을 바꾸는 것을 묻지 않습니다. 이 PC의 파일을 바꾸는 것은 들어가지 않습니다.";
+pub(super) const KEEP_ANY: &str = "계속 허용하면 이 대화에서 이 도구를 어떤 입력으로든 묻지 않고 쓰게 될 수 있습니다. 실행 중인 서비스나 다른 컴퓨터(ssh)에 쓰는 것도 들어갈 수 있습니다.";
 pub(super) const KEEP_TOOL: &str =
     "계속 허용하면 이 대화에서 이 도구를 어떤 입력으로든 묻지 않고 씁니다.";
 const WHOLE: &str = "이 파일 전체를 아래 내용으로 씁니다. 이미 있던 내용은 남지 않습니다.";

@@ -11,6 +11,8 @@ use crate::adapter::{
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
+use std::ffi::OsString;
+use std::path::Path;
 
 const STATE: &str = "state";
 const MODELS: &str = "models";
@@ -21,6 +23,8 @@ pub struct Asks {
     pub needs: &'static str,
     pub support: &'static [(SupportItem, Support)],
     pub efforts: fn(&Model) -> Vec<String>,
+    /// [`Probe::variables`].
+    pub variables: fn(&Path) -> Vec<(&'static str, OsString)>,
     pub opens: Opens,
 }
 
@@ -34,6 +38,8 @@ pub enum Opens {
         speaks: fn(&Line<'_>) -> Result<(), &'static str>,
         /// Whether its standard error says that nobody is signed in.
         signed_out: fn(&str) -> bool,
+        /// What its standard error says when it is from before an option of ours.
+        unknown: &'static str,
     },
 }
 
@@ -217,10 +223,21 @@ impl Probing {
     }
 
     fn ended(&mut self, stderr: &str) -> ProbeStep {
-        if let Opens::Ready { signed_out, .. } = &self.asks.opens
-            && signed_out(stderr)
+        if let Opens::Ready {
+            signed_out,
+            unknown,
+            ..
+        } = &self.asks.opens
         {
-            return ProbeStep::Done(Probed::SignIn);
+            if signed_out(stderr) {
+                return ProbeStep::Done(Probed::SignIn);
+            }
+            if stderr.contains(unknown) {
+                return ProbeStep::Done(Probed::Old {
+                    version: String::new(),
+                    needs: self.asks.needs.into(),
+                });
+            }
         }
         failed(self.reason.as_deref().unwrap_or(stderr.trim_end()))
     }
@@ -238,6 +255,10 @@ impl Probe for Probing {
             ProbeInput::Ended { stderr } => self.ended(stderr),
             ProbeInput::Files(_) => ProbeStep::Write(Vec::new()),
         }
+    }
+
+    fn variables(&self, folder: &Path) -> Vec<(&'static str, OsString)> {
+        (self.asks.variables)(folder)
     }
 }
 

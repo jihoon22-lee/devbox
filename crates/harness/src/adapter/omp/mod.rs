@@ -88,9 +88,18 @@ const ASKS: Asks = Asks {
     needs: OMP_MIN_VERSION,
     support: &SUPPORT,
     efforts: open::efforts,
+    // omp starts a daemon that all of this user's share, and that outlives the probe by some
+    // seconds: a conversation opened then would run its services in it.
+    variables: |folder| {
+        vec![
+            ("OMP_DAEMON_DIR", folder.join("omp-daemon").into()),
+            ("OMP_DAEMON_TCP", "".into()),
+        ]
+    },
     opens: Opens::Ready {
         speaks: open::speaks,
         signed_out: open::signed_out,
+        unknown: "unknown flag: --only-mcp",
     },
 };
 
@@ -156,9 +165,17 @@ impl Tool for Omp {
         None
     }
 
-    /// `--cwd` wins over one of the command, whose folder nobody was asked about.
+    /// `--cwd` wins over one of the command, whose folder nobody was asked about. No server has
+    /// the last name, so none is started: one would keep omp's daemon for minutes.
     fn probe(&self, _client: &str) -> (Vec<String>, Box<dyn Probe>) {
-        let arguments = ["--mode", "rpc-ui", "--cwd=.", "--no-lsp", "--no-session"];
+        let arguments = [
+            "--mode",
+            "rpc-ui",
+            "--cwd=.",
+            "--no-lsp",
+            "--no-session",
+            "--only-mcp=devbox-none",
+        ];
         let probing = Probing::new(&ASKS);
         (arguments.map(Into::into).into(), Box::new(probing))
     }

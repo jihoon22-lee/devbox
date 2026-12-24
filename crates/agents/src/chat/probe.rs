@@ -13,6 +13,7 @@ use devbox_harness::{
 };
 use std::{
     collections::BTreeSet,
+    ffi::OsString,
     fs,
     io::ErrorKind,
     os::unix::fs::{MetadataExt, PermissionsExt},
@@ -53,7 +54,11 @@ pub(super) async fn run_until(
 ) -> Probed {
     let mut stop = std::pin::pin!(stop);
     let deadline = Instant::now() + limit;
-    let shell = Shell { line, folder };
+    let shell = Shell {
+        line,
+        folder,
+        variables: probe.variables(folder),
+    };
     // A stop that came already starts nothing.
     tokio::select! {
         biased;
@@ -132,6 +137,8 @@ fn sweep(folder: &Path) {
 pub(super) struct Shell<'a> {
     pub(super) line: &'a ToolLine,
     pub(super) folder: &'a Path,
+    /// Of the probe, for each process alike.
+    pub(super) variables: Vec<(&'static str, OsString)>,
 }
 
 impl Shell<'_> {
@@ -143,6 +150,7 @@ impl Shell<'_> {
         }
         let mut command = host::shell(&script);
         command.current_dir(self.folder);
+        command.envs(self.variables.iter().map(|(name, value)| (name, value)));
         if let Some(path) = &self.line.path {
             command.env("PATH", path);
         }

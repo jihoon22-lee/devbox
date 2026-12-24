@@ -4,7 +4,7 @@ mod kept;
 mod paths;
 mod said;
 
-use super::{KEEP_COMMAND, KEEP_FILES, KEEP_SERVICE, KEEP_TOOL};
+use super::{KEEP_ANY, KEEP_BEYOND, KEEP_COMMAND, KEEP_FILES, KEEP_TOOL};
 use crate::adapter::omp::open_tests::{Drive, FRESH, open, state, written};
 use crate::adapter::omp::turn_tests::read::{chat, command, fed};
 use crate::adapter::rpc::items::{Call, ToolLine, ToolResult};
@@ -153,13 +153,13 @@ fn a_card_shows_everything_it_allows() {
     );
 
     let card = card_of("write", json!({"path": "proc://dev", "content": "ls"}));
-    assert!(shown(&card).3.ends_with(KEEP_SERVICE));
+    assert!(shown(&card).3.ends_with(KEEP_BEYOND));
     let mut drive = running();
     let title = "Allow tool: write\nPath: proc://dev\nContent:\nls";
     let mut inner = select("u", "c:cmd:0", title, &options("write"));
     inner["parentToolCallId"] = "c".into();
     let step = fed(&mut drive, inner);
-    assert!(shown(request(&step).1).3.ends_with(KEEP_SERVICE));
+    assert!(shown(request(&step).1).3.ends_with(KEEP_BEYOND));
 
     let input = "@@:open a\n@@:find\nq\n@@:rep\nr";
     let mut drive = running();

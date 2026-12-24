@@ -34,6 +34,9 @@ pub struct ToolLine {
     /// A character of it was lost, so what is shown of its arguments is not all it does.
     #[serde(skip)]
     pub mended: bool,
+    /// Said by the tool that has tiers.
+    #[serde(skip)]
+    pub tier: Option<Tier>,
 }
 
 impl ToolLine {
@@ -64,6 +67,20 @@ pub type Fill = fn(&mut ChatItemBody, &ToolResult);
 /// draws it.
 pub type Draw = fn(&ToolLine, folder: &Path) -> Option<ChatItemBody>;
 
+/// How far a call that writes reaches, from what omp asks about least. omp keeps what the user
+/// allowed for a conversation by tool and tier. Pi has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Tier {
+    Unasked,
+    /// Files of this computer.
+    Files,
+    /// A running service or another computer.
+    Beyond,
+    /// Where it writes was not said, or in a way that is not known here.
+    Unplaced,
+}
+
 /// A call that has not ended.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -78,6 +95,8 @@ pub struct Call {
     pub input: String,
     /// `input` is not all of it: over its limit, cut by omp already, or with a character lost.
     pub cut: bool,
+    /// From all of its arguments, also those that are not kept.
+    pub tier: Option<Tier>,
     /// The user was asked about this call or one made inside it.
     pub asked: bool,
     /// The user refused it.
@@ -110,6 +129,7 @@ impl Call {
             body: Some(body.clone()),
             input,
             cut,
+            tier: line.tier,
             ..Self::default()
         };
         call.tell(step, true, body);

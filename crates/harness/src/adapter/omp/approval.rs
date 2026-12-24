@@ -1,14 +1,14 @@
 //! Approvals of omp and the dialogs of its extensions: the card of an approval and its answer.
 
 use super::items::plain;
-use super::rights::{Rights, Tier, allowance, writes};
+use super::rights::{Rights, allowance};
 use super::work::Jobs;
 use super::{Session, State, form};
 use crate::adapter::Step;
 use crate::adapter::diff::whole;
 use crate::adapter::rpc::asked::Asked;
 use crate::adapter::rpc::dialogs::{self, Card, Reply};
-use crate::adapter::rpc::items::{ELIDED, path};
+use crate::adapter::rpc::items::{ELIDED, Tier, path};
 use crate::adapter::rpc::talk::Talk;
 use crate::model::text::{patch, short_id, visible};
 use crate::model::{
@@ -30,8 +30,9 @@ const DELEGATES: &str = "맡긴 일은 명령 실행과 파일 수정을 묻지 
 const SERVICE: &str = "답이 끝난 뒤에도 계속 실행되는 서비스로 띄웁니다";
 const SETTINGS: &str = "omp의 설정 폴더(.omp)가 들어 있습니다. 설정이 바뀌면 그 뒤로 omp가 묻지 않고 실행할 수 있습니다.";
 const KEEP_COMMAND: &str = "계속 허용하면 이 대화에서 모든 명령을 묻지 않고 실행합니다.";
-const KEEP_FILES: &str = "계속 허용하면 이 대화에서 이 도구로 모든 파일을 묻지 않고 바꿉니다. omp의 설정 파일도 들어가므로 그 뒤로 명령도 묻지 않게 될 수 있습니다.";
-const KEEP_SERVICE: &str = "계속 허용하면 이 대화에서 이 도구를 어떤 입력으로든 묻지 않고 씁니다. 실행 중인 서비스에 명령을 넣는 것도 묻지 않습니다.";
+const KEEP_FILES: &str = "계속 허용하면 이 대화에서 이 도구로 이 PC의 모든 파일을 묻지 않고 바꿉니다. omp의 설정 파일도 들어가므로 그 뒤로 명령도 묻지 않게 될 수 있습니다.";
+const KEEP_BEYOND: &str = "계속 허용하면 이 대화에서 이 도구로 실행 중인 서비스에 입력이나 명령을 넣는 것과 다른 컴퓨터(ssh)의 파일을 바꾸는 것을 묻지 않습니다. 이 PC의 파일을 바꾸는 것은 들어가지 않습니다.";
+const KEEP_ANY: &str = "계속 허용하면 이 대화에서 이 도구를 어떤 입력으로든 묻지 않고 쓰게 될 수 있습니다. 실행 중인 서비스나 다른 컴퓨터(ssh)에 쓰는 것도 들어갈 수 있습니다.";
 const KEEP_TOOL: &str = "계속 허용하면 이 대화에서 이 도구를 어떤 입력으로든 묻지 않고 씁니다.";
 
 /// What a card shows of a call.
@@ -237,13 +238,14 @@ fn hidden(args: &Map<String, Value>, shown: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// What "always" widens. `to` is the path a `write` is for.
-fn scope(tool: &str, to: Option<&str>) -> &'static str {
-    match tool {
-        "bash" => KEEP_COMMAND,
-        "write" if to.is_some_and(|to| !plain(to)) => KEEP_SERVICE,
-        "write" | "edit" => KEEP_FILES,
-        _ => KEEP_TOOL,
+/// What "always" widens.
+fn scope(tool: &str, tier: Option<Tier>) -> &'static str {
+    match tier {
+        Some(Tier::Files) => KEEP_FILES,
+        Some(Tier::Beyond) => KEEP_BEYOND,
+        Some(Tier::Unasked | Tier::Unplaced) => KEEP_ANY,
+        None if tool == "bash" => KEEP_COMMAND,
+        None => KEEP_TOOL,
     }
 }
 
@@ -357,14 +359,15 @@ fn written_card(asked: &Asked, talk: &Talk, jobs: &Jobs, fits: bool) -> Card {
         say(SETTINGS);
     }
     // Of a call made inside another only the title says the path.
-    let of_title = asked.title.lines().find_map(|l| l.strip_prefix("Path: "));
+    let of_title = || asked.title.lines().find_map(|l| l.strip_prefix("Path: "));
+    let tier = own.and_then(|call| call.tier).or_else(|| match tool {
+        "write" if inner => Some(of_title().map_or(Tier::Unplaced, Tier::of)),
+        "write" | "edit" => Some(Tier::Unplaced),
+        _ => None,
+    });
     if chat.is_some() {
-        say(scope(tool, if inner { of_title } else { text("path") }));
+        say(scope(tool, tier));
     }
-    let to = match &args {
-        Some(args) => writes(tool, args),
-        None => of_title.filter(|_| tool == "write").map(Tier::of),
-    };
     if let Some(args) = &args {
         let mut said = said_by_omp(tool, &asked.title);
         if tool == "task" {
@@ -391,7 +394,7 @@ fn written_card(asked: &Asked, talk: &Talk, jobs: &Jobs, fits: bool) -> Card {
         complete,
         reply: Reply::Approval {
             call: own.map_or_else(String::new, |_| id.clone()),
-            kept: allowance(tool, to),
+            kept: allowance(tool, tier),
             once,
             chat,
             refuse: offered("Deny"),

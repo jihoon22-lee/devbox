@@ -5,6 +5,7 @@ use super::probe::{Shell, run, run_until};
 use crate::plan::sh_quote;
 use devbox_harness::adapter::{self, *};
 use std::{
+    ffi::OsString,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -261,6 +262,7 @@ fn the_tool_is_asked_without_what_a_conversation_is_started_without() {
     let shell = Shell {
         line: &owned.line,
         folder: &folder,
+        variables: Vec::new(),
     };
     let command = shell.command(&[]);
     let removed: Vec<_> = command
@@ -276,6 +278,48 @@ fn the_tool_is_asked_without_what_a_conversation_is_started_without() {
     ] {
         assert!(removed.iter().any(|removed| removed == key), "{key}");
     }
+}
+
+/// A probe of a tool that is given a place of its own.
+struct Placed<P>(P);
+
+impl<P: Probe> Probe for Placed<P> {
+    fn step(&mut self, input: ProbeInput<'_>) -> ProbeStep {
+        self.0.step(input)
+    }
+
+    fn variables(&self, folder: &Path) -> Vec<(&'static str, OsString)> {
+        vec![
+            ("PLACE", folder.join("own").into()),
+            ("ELSEWHERE", "".into()),
+        ]
+    }
+}
+
+#[tokio::test]
+async fn each_process_of_a_probe_gets_its_variables() {
+    let owned = Owned::script(
+        "echo \"$1 $PLACE ${ELSEWHERE-unset}.\" >> \"$here/told\"\n\
+         case \"$1\" in\n\
+         files) : > \"$2/one\" ;;\n\
+         \"\") read -r line; echo ready; cat > /dev/null ;;\n\
+         esac\n",
+    );
+    let probe = Placed(Scripted(|input: ProbeInput<'_>| match input {
+        ProbeInput::Started => say("a"),
+        ProbeInput::Line(_) => ProbeStep::Files {
+            arguments: vec!["files".into()],
+            names: vec!["one".into()],
+        },
+        ProbeInput::Files(_) => ProbeStep::Run {
+            arguments: vec!["again".into()],
+        },
+        _ => ProbeStep::Done(finished()),
+    }));
+    assert_eq!(owned.ask(probe, PLENTY).await, finished());
+    let place = owned.folder().join("own");
+    let expected = ["", "files", "again"].map(|name| format!("{name} {} .\n", place.display()));
+    assert_eq!(owned.read("told"), expected.concat());
 }
 
 /// Runs `arguments` once beside the first tool and keeps how it ended. Unless `stop`, the first

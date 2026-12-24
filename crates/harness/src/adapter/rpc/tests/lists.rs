@@ -46,6 +46,56 @@ fn two_models_with_one_name_tell_their_provider() {
 }
 
 #[test]
+fn a_model_that_could_not_be_sent_back_is_not_offered() {
+    let long = "x".repeat(5000);
+    let odd = |provider: &str, id: &str| model(json!({"provider": provider, "id": id}));
+    let mut all = vec![
+        odd("a", "m\u{1b}[31m"),
+        odd("a\u{7}", "m"),
+        odd("a", &long),
+        model(
+            json!({"provider": "a", "id": "m", "name": format!("M\u{7}{long}"), "reasoning": true,
+            "thinkingLevels": ["low\u{7}", "", &long, "high"]}),
+        ),
+    ];
+    all[3]
+        .thinking_levels
+        .as_mut()
+        .expect("levels")
+        .extend((0..40).map(|n| format!("l{n}")));
+    let told = listed(&all);
+    let [kept] = &told[..] else {
+        panic!("{} models", told.len());
+    };
+    assert_eq!(kept.value, "a/m");
+    assert_eq!((kept.label.len(), &kept.label[..2]), (4096, "Mx"));
+    assert_eq!((kept.efforts.len(), &kept.efforts[0][..]), (32, "high"));
+}
+
+#[test]
+fn at_most_500_models_are_offered() {
+    let mut all = vec![model(
+        json!({"provider": "a", "id": "m\u{7}", "name": "Same"}),
+    )];
+    all.extend((0..600).map(|n| {
+        // The last one that is offered shares its name only with one that is not.
+        let name = if n < 499 {
+            format!("M{n}")
+        } else {
+            "Same".into()
+        };
+        model(json!({"provider": "a", "id": format!("m{n}"), "name": name}))
+    }));
+    let told = models(&all, Some("a/m499"), efforts);
+    assert_eq!(told.len(), 500);
+    let last = &told[499];
+    assert_eq!(
+        (&last.value[..], &last.label[..], last.is_default),
+        ("a/m499", "Same", true)
+    );
+}
+
+#[test]
 fn names_that_would_not_arrive_are_left_out() {
     let long = "a".repeat(257);
     let longest = "a".repeat(256);
