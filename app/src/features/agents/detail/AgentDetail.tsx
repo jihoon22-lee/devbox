@@ -1,9 +1,9 @@
 import { useParams } from "@tanstack/react-router";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { useStartSource } from "../../../shell/startSource";
 import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
-import { useKept, useKeptScroll } from "../../../workbench/kept";
+import { useKeptScroll } from "../../../workbench/kept";
 import { closeTargets } from "../../../workbench/open";
 import { usePane } from "../../../workbench/pane";
 import { targetKey } from "../../../workbench/target";
@@ -30,6 +30,7 @@ import { holdUser } from "./holdUser";
 import { InstructionsTab } from "./InstructionsTab";
 import { QueryError } from "./QueryError";
 import { RunTab, useAgentRuns } from "./RunTab";
+import { TaskFold, UnfoldButton, useTaskFold } from "./TaskFold";
 import { TerminalTab } from "./TerminalTab";
 
 /** Commits and test runs compare with a base branch, so a task without one has neither. */
@@ -95,9 +96,7 @@ export function AgentDetail({
     setFocus(undefined);
   }, [requested, chat]);
   const contentScroll = useKeptScroll(`detail:${tab}`);
-  // In a low pane a conversation folds away what is known of its task.
-  const [unfolded, setUnfolded] = useKept("detail.top", false);
-  const top = useId();
+  const fold = useTaskFold();
   usePopoutTitle(task ? `${task.title} · ${stateLabel(task.state, task.firstInstruction)}` : "에이전트 작업", popout);
   // Merging or discarding removes a work folder, so a closed one is no place to start from. A tidied
   // task keeps its files.
@@ -203,30 +202,14 @@ export function AgentDetail({
   );
   return (
     <article className={chat ? `${s.detail} ${s.conversation}` : s.detail} aria-label="에이전트 작업 상세">
-      {chat ? (
-        <div id={top} className={s.about} data-open={unfolded || undefined}>
-          {about}
-        </div>
-      ) : (
-        about
-      )}
+      {chat ? <TaskFold fold={fold}>{about}</TaskFold> : about}
       <Tabs
         items={tabs}
         active={tab}
         onSelect={selectTab}
         actions={
           <>
-            {chat && (
-              <Button
-                size="sm"
-                className={s.unfold}
-                aria-expanded={unfolded}
-                aria-controls={top}
-                onClick={() => setUnfolded(!unfolded)}
-              >
-                작업 정보
-              </Button>
-            )}
+            {chat && <UnfoldButton fold={fold} />}
             <Button
               size="sm"
               onClick={() =>

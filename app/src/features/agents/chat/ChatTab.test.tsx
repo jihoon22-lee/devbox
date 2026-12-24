@@ -564,6 +564,15 @@ test("a_conflict_is_seen_in_a_low_pane", async () => {
   for (const each of shut) for (const seen of [conflict, failure]) expect(each).not.toContainElement(seen);
 });
 
+test("what could not be cleaned up is all of the folded header that a low pane draws", async () => {
+  await detail({ ...chatTask("c"), state: "closed", cleanupError: "x" });
+  const notice = (await screen.findByText(/^정리하지 못한 항목이/)).parentElement!;
+  // `Detail.module.css` goes by these places.
+  expect(notice).toHaveClass(detailStyles.cleanup!);
+  expect(notice.parentElement).toHaveClass(detailStyles.header!);
+  expect(notice.parentElement!.parentElement).toHaveClass(detailStyles.about!);
+});
+
 test("what a low pane folds away is unfolded for this pane, also after a look at another tab", async () => {
   await talk({});
   const fold = () => screen.getByRole("button", { name: "작업 정보" });

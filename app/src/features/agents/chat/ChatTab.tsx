@@ -15,6 +15,7 @@ import { RequestedLine } from "./RequestedLine";
 import { RequestLine } from "./RequestLine";
 import { StatusLine } from "./StatusLine";
 import { StillRunning } from "./StillRunning";
+import { showFocused } from "./showFocused";
 import { ToComposerContext } from "./toComposer";
 import { useFeed } from "./useFeed";
 
@@ -66,7 +67,7 @@ export function ChatTab({
         <ToComposerContext.Provider value={toComposer}>
           {/* A low pane scrolls these together: the outer box gives way, the inner one is as high as may be. */}
           <div className={s.between}>
-            <div>
+            <div onFocus={showFocused}>
               {/* A closed task answers anything with `bad_state`. */}
               {!closed && (
                 <OpenedContext.Provider value={openedOf(task.id)}>

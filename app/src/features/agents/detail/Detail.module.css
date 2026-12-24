@@ -272,6 +272,16 @@
     max-height: 50cqh;
     overflow: auto;
   }
+  /* It gives way to the buttons and to what went wrong under it. */
+  .about[data-open] > .header {
+    flex: 0 1 auto;
+    min-height: 64px;
+    overflow: auto;
+  }
+  .compose {
+    row-gap: 4px;
+    padding-block: 4px;
+  }
   /* What went wrong stays, also what could not be cleaned up. */
   .about:not([data-open]) > .header:not(:has(> .cleanup)),
   .about:not([data-open]) > .header > :not(.cleanup),

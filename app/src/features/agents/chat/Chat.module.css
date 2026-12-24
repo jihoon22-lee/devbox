@@ -479,6 +479,7 @@
   margin: var(--space-2) 0;
 }
 .waiting {
+  row-gap: 0;
   padding: var(--space-1) var(--space-3);
   border-top: 1px solid var(--border);
 }
@@ -536,26 +537,28 @@
 }
 /* The containers of `detail/Detail.module.css`. */
 @container (width <= 560px) {
-  .write {
+  .write,
+  .waiting > span {
     flex-basis: 100%;
   }
 }
 @container (height <= 540px) {
-  /* One line, which is pushed sideways. */
-  .top,
-  .settings,
-  .headPart,
-  .headLine {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-  }
+  /* One line, which is pushed sideways. What is said in it stands still under all of it and covers no button. */
   .top {
+    display: grid;
+    grid-template-columns: repeat(3, max-content) minmax(0, 1fr);
     overflow-x: auto;
     scrollbar-width: thin;
     white-space: nowrap;
   }
-  .top > *,
+  .headPart {
+    display: contents;
+  }
+  .settings,
+  .headLine {
+    flex-wrap: nowrap;
+    grid-row: 1;
+  }
   .settings > * {
     flex: none;
     max-width: none;
@@ -564,11 +567,12 @@
     order: 0;
     width: auto;
   }
-  /* Beside the button that was refused, also where that is the last thing in sight. */
-  .said:not(:empty) {
+  .said {
     position: sticky;
-    right: 0;
-    background: var(--bg-0);
+    left: 0;
+    grid-column: 1 / -1;
+    width: calc(100cqi - 2 * var(--space-2));
+    white-space: normal;
   }
   /* These scroll as one. The outer box grows from one line to what is in it: it gives way before the pane scrolls. */
   .between {

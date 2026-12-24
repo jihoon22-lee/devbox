@@ -47,6 +47,14 @@ async function inside(content: Locator, frame: Locator, label: string) {
   expect(a.y, `${label}: top`).toBeGreaterThanOrEqual(b.y - 0.5);
   expect(a.y + a.height, `${label}: bottom`).toBeLessThanOrEqual(b.y + b.height + 0.5);
 }
+/** The middle of `node` shows, and nothing lies over it. */
+async function expectHit(node: Locator, label: string) {
+  const hit = await node.evaluate((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  });
+  expect(hit, `${label} can be seen`).toBe(true);
+}
 /** Opened under (or, flipped, over) its trigger within 8 px, and inside the window. */
 function expectBeside(content: Box, trigger: Box, label: string) {
   const below = content.y >= trigger.y + trigger.height - 1;
@@ -511,8 +519,7 @@ test("a conversation keeps its parts in the smallest window and in half a pane",
       await page.keyboard.press("Enter");
       await expect(about).toBeFocused();
       await expect(more).toBeVisible();
-      await more.scrollIntoViewIfNeeded();
-      await inside(more, chat, "[더 보기]");
+      await expectHit(more, "[더 보기]");
       await about.press("Enter");
       await expect(more).toBeHidden();
 
@@ -525,6 +532,23 @@ test("a conversation keeps its parts in the smallest window and in half a pane",
       await inside(send, chat, "[전송 예약] in half a pane");
       const [field, button] = [await box(composer), await box(send)];
       expect(button.y, "[전송 예약] under the composer").toBeGreaterThanOrEqual(field.y + field.height - 0.5);
+      const [words, ask] = [await box(chat.getByText(/^답을 기다리는 요청/)), await box(request)];
+      expect(ask.y, "[요청 보기] under its words").toBeGreaterThanOrEqual(words.y + words.height - 0.5);
+
+      // What is said of a locked button covers none, whichever way the focus goes.
+      const head = chat.getByRole("group", { name: "대화 설정" }).locator("..");
+      await head.getByRole("button", { name: "문맥 압축" }).press("Enter");
+      await inside(head.getByText("답변이 끝난 뒤에 쓸 수 있습니다."), head, "what is said in the head");
+      const buttons = await head.getByRole("button").all();
+      for (const key of ["Tab", "Shift+Tab"]) {
+        await buttons[0]!.focus();
+        for (const each of buttons) {
+          await expect(each).toBeFocused();
+          await expectHit(each, `${await each.textContent()} after ${key}`);
+          await page.keyboard.press(key);
+        }
+        buttons.reverse();
+      }
       await note.getByRole("button", { name: /칸 닫기$/ }).click();
       await expect(note).toBeHidden();
     });
@@ -541,4 +565,27 @@ test("a conversation keeps its parts in the smallest window and in half a pane",
   await expect(allow).not.toHaveAttribute("aria-disabled");
   await page.keyboard.press("Enter");
   await expect.poll(() => existsSync(join(folder, "a.txt"))).toBe(true);
+});
+
+test("in a low pane the keyboard stops a growing answer", async ({ page, stack }) => {
+  useWords(stack);
+  const id = await startChat(stack, join(stack.home, "talk"), "Small talk", "slow: 240");
+  const chat = page.locator(`[data-workbench] [data-pane-target="agent:${id}"]`);
+  const about = chat.getByRole("button", { name: "작업 정보" });
+  await showScale(page, at(`/agents?id=${id}&renderer=dom`, stack.gatewayUrl), 1.5);
+  // Another height does not lose the focus.
+  await about.focus();
+  await page.setViewportSize({ ...WINDOW, height: 1080 });
+  await expect(chat.getByRole("button", { name: "제목 고치기" })).toBeFocused();
+  await page.setViewportSize(WINDOW);
+  await expect(about).toBeFocused();
+  const list = chat.getByRole("log", { name: "대화" });
+  const stop = chat.getByRole("button", { name: "중단", exact: true });
+  await chat.getByRole("textbox", { name: "에이전트에게 보낼 지시" }).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(list).not.toHaveText((await list.textContent())!);
+  await expect(stop).toBeFocused();
+  await expectHit(stop, "[중단]");
+  await page.keyboard.press("Enter");
+  await expect(list.getByText("답변을 중단했습니다")).toBeVisible();
 });

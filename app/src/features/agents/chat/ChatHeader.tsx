@@ -5,6 +5,7 @@ import { ContextMeter } from "./ContextMeter";
 import { FolderLine } from "./FolderLine";
 import type { Feed } from "./feed";
 import { SettingPicker } from "./SettingPicker";
+import { showFocused } from "./showFocused";
 import { useConfigure } from "./useConfigure";
 import { useConversation } from "./useFeed";
 
@@ -15,7 +16,7 @@ export function ChatHeader({ feed, task, popout }: { feed: Feed; task: AgentTask
   if (!known) return null;
   return (
     <>
-      <div className={s.top}>
+      <div className={s.top} onFocus={showFocused}>
         <div role="group" aria-label="대화 설정" className={s.settings}>
           <SettingPicker feed={feed} task={task} setting="model" />
           <SettingPicker feed={feed} task={task} setting="effort" />

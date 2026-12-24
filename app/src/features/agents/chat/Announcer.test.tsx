@@ -56,6 +56,8 @@ async function mount(state: Partial<ChatConversation>, rows: TimelineItem[], new
   return {
     ...chat,
     box,
+    /** The reader goes far up: the end of the conversation is let go. */
+    far: () => vi.spyOn(feed, "edges").mockReturnValue({ older: true, newer: true }),
     /** Changed rows, read after a notice. */
     async push(...items: TimelineItem[]) {
       await act(async () => chat.notice(++change));
@@ -178,6 +180,17 @@ test("far from the end only the end itself is told, and a command says nothing",
   await command.become({});
   await pass(5000);
   expect(command.box).toBeEmptyDOMElement();
+});
+
+test("a quiet end is not told later, when the reader goes far up", async () => {
+  const chat = await mount(running("t"), [said(1, "before", "앞의 답")]);
+  await chat.become({});
+  await pass(500);
+  expect(chat.box).toBeEmptyDOMElement();
+  chat.far();
+  await chat.push(said(2, "before", "더"));
+  await pass(5000);
+  expect(chat.box).toBeEmptyDOMElement();
 });
 
 test("nothing_is_told_on_opening", async () => {
