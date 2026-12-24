@@ -232,9 +232,11 @@ test("a dedicated folder becomes a project", async ({ page, stack }) => {
 
   await page.keyboard.press("Control+Shift+F");
   await page.getByRole("textbox", { name: "검색어" }).fill("dedicatedmarker");
+  // The open file's tab and its row in the list have the name too; only a hit goes on with the project.
+  const hit = page.getByRole("button", { name: `report.txt ${name}` });
   await expect(async () => {
     await page.getByRole("button", { name: "검색", exact: true }).click();
-    await expect(page.getByRole("button", { name: /report\.txt/ })).toBeVisible({ timeout: 2000 });
+    await expect(hit).toBeVisible({ timeout: 2000 });
   }).toPass({ timeout: 20_000 });
 
   const after = await stack.rpc("agents.get", { id });
