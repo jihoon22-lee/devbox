@@ -17,6 +17,9 @@ pub(crate) const ROW_KEY: &str = "devbox-row";
 /// Keys of a row that are not values: the note already has them, or they name the row.
 const NOT_VALUES: [&str; 3] = ["title", "tags", ROW_KEY];
 const UNREAD_SHOWN: u32 = 5;
+/// How many notes a shared ID names: a template copied over and over must not make an
+/// answer, or what is held for it, grow with the square.
+pub(crate) const SHARED_SHOWN: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DatabaseRecord {
@@ -241,13 +244,14 @@ fn mark_same_database(
     if paths.len() < 2 {
         return Ok(());
     }
+    let paths = &paths[..paths.len().min(SHARED_SHOWN)];
     for database in found {
         database.record.found = Err(DefinitionProblem {
             kind: ProblemKind::SameId,
             at: None,
             line: None,
             found: None,
-            paths: paths.clone(),
+            paths: paths.to_vec(),
         });
     }
     Ok(())
@@ -286,11 +290,26 @@ fn indexed_row(r: &Row<'_>) -> rusqlite::Result<IndexedRow> {
     })
 }
 
+/// The notes of one database with one row ID, in path order.
+fn row_paths(
+    tx: &Transaction<'_>,
+    templates: &str,
+    database: &str,
+    row: &str,
+) -> rusqlite::Result<Vec<String>> {
+    let mut st = tx.prepare(&format!(
+        "SELECT path FROM notes_rows
+         WHERE database = ?2 AND row = ?3 AND {OUTSIDE} ORDER BY path"
+    ))?;
+    st.query_map(params![templates, database, row], |r| r.get(0))?
+        .collect()
+}
+
 /// `paths` are the notes of one database with the row's ID, itself among them.
 fn mark_same_row(row: &mut IndexedRow, paths: &[String]) {
     if paths.len() > 1 {
         row.record.problem = Some(RowProblem::SameId {
-            paths: paths.to_vec(),
+            paths: paths[..paths.len().min(SHARED_SHOWN)].to_vec(),
         });
     }
 }
@@ -337,6 +356,17 @@ impl NoteIndex {
             .read(move |tx| rows(tx, &templates, &database))
             .await
     }
+    pub async fn rows_with(
+        &self,
+        templates: &str,
+        database: String,
+        row: String,
+    ) -> Result<Vec<String>, CoreError> {
+        let templates = templates.to_owned();
+        self.db
+            .read(move |tx| row_paths(tx, &templates, &database, &row))
+            .await
+    }
     #[allow(dead_code)]
     pub async fn row_at(
         &self,
@@ -359,13 +389,7 @@ impl NoteIndex {
                     return Ok(None);
                 };
                 if let Some(id) = &row.record.row {
-                    let mut st = tx.prepare(&format!(
-                        "SELECT path FROM notes_rows
-                         WHERE database = ?2 AND row = ?3 AND {OUTSIDE} ORDER BY path"
-                    ))?;
-                    let paths: Vec<String> = st
-                        .query_map(params![templates, row.record.database, id], |r| r.get(0))?
-                        .collect::<rusqlite::Result<_>>()?;
+                    let paths = row_paths(tx, &templates, &row.record.database, id)?;
                     mark_same_row(&mut row, &paths);
                 }
                 Ok(Some(row))

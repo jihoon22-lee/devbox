@@ -101,25 +101,26 @@ fn size<T: serde::Serialize>(value: &T) -> usize {
 }
 
 /// Takes up to `limit` rows while they fit into `left` bytes. `must` takes the first
-/// one anyway, so that a page always goes on.
+/// one anyway, so that a page always goes on. The second value is the row that was
+/// taken from `rows` and did not fit.
 fn page(
     rows: &mut dyn Iterator<Item = TypedRow>,
     shown: &BTreeSet<&str>,
     limit: usize,
     left: &mut usize,
     must: bool,
-) -> (Vec<Row>, bool) {
+) -> (Vec<Row>, Option<Row>) {
     let mut page = Vec::new();
     for row in rows.take(limit) {
         let row = wire(row, Some(shown));
         let bytes = size(&row) + 1;
         if bytes > *left && !(must && page.is_empty()) {
-            return (page, true);
+            return (page, Some(row));
         }
         *left = left.saturating_sub(bytes);
         page.push(row);
     }
-    (page, false)
+    (page, None)
 }
 
 /// The properties a view reads: those it shows, and those of its filters and sorts.
@@ -165,25 +166,23 @@ impl NotesService {
             .collect();
         // What the definition and the groups take is not there for rows.
         let mut left = PAGE_BYTES.saturating_sub(size(answer));
-        let order: Vec<(Option<String>, Vec<String>)> = groups
-            .iter()
-            .map(|(option, rows)| {
-                let paths = rows.iter().map(|row| row.path.clone()).collect();
-                (option.clone(), paths)
-            })
-            .collect();
         let limit = (MAX_ROWS / groups.len().max(1)).max(1);
         let (mut full, mut any, mut more) = (false, false, false);
-        for ((n, (_, rows)), group) in groups.into_iter().enumerate().zip(&mut answer.groups) {
+        // What a group did not send, for the order.
+        let mut after = Vec::new();
+        for ((n, (option, rows)), group) in groups.into_iter().enumerate().zip(&mut answer.groups) {
             let all = rows.len();
+            let mut rows = rows.into_iter();
+            let mut unfit = None;
             if !full {
-                let mut rows = rows.into_iter();
-                (group.rows, full) = page(&mut rows, &shown, limit, &mut left, !any);
+                (group.rows, unfit) = page(&mut rows, &shown, limit, &mut left, !any);
+                full = unfit.is_some();
                 any |= !group.rows.is_empty();
             }
             let taken = group.rows.len();
             group.next_cursor = (taken < all).then(|| cursor(n, taken));
             more |= taken < all;
+            after.push((option, unfit, rows));
         }
         if more {
             let key = Key {
@@ -193,7 +192,14 @@ impl NotesService {
                 view: view.id.clone(),
             };
             let made_ms = (self.s.clock)();
-            let groups = Arc::new(order);
+            let order = after.into_iter().zip(&answer.groups);
+            let groups = order.map(|((option, unfit, rows), group)| {
+                let sent = group.rows.iter().map(|row| row.path.clone());
+                let unfit = unfit.map(|row| row.path);
+                let paths = sent.chain(unfit).chain(rows.map(|row| row.path));
+                (option, paths.collect())
+            });
+            let groups = Arc::new(groups.collect());
             self.s.pages.lock().expect("pages").put(Order {
                 key,
                 made_ms,
@@ -236,8 +242,22 @@ impl NotesService {
             .take(MAX_ROWS)
             .map(|path| by_path.remove(path))
             .collect();
-        // A row left the index before the notice about it.
+        // A row left the index, or changed in it, before the notice about it: the page
+        // must still be what the order was made of.
         let found = found.ok_or(NotesError::StaleCursor)?;
+        let found = found
+            .into_iter()
+            .map(|row| type_row(&fields, row))
+            .collect();
+        let mut again = arrange(definition, view, found);
+        let found = match cursor.group < again.len() {
+            true => again.swap_remove(cursor.group).1,
+            false => Vec::new(),
+        };
+        let kept = found.iter().map(|row| &row.path);
+        if !kept.eq(rest.iter().take(MAX_ROWS)) {
+            return Err(NotesError::StaleCursor.into());
+        }
         let text = |offset| Cursor::text(key.rev, &key.definition, &key.view, cursor.group, offset);
         answer.groups = vec![RowGroup {
             option: option.clone(),
@@ -246,7 +266,7 @@ impl NotesService {
             next_cursor: Some(text(paths.len())),
         }];
         let mut left = PAGE_BYTES.saturating_sub(size(answer));
-        let mut found = found.into_iter().map(|row| type_row(&fields, row));
+        let mut found = found.into_iter();
         let (rows, _) = page(&mut found, &shown, MAX_ROWS, &mut left, true);
         let taken = cursor.offset + rows.len();
         let group = &mut answer.groups[0];

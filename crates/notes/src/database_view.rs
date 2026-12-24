@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 
 use devbox_documents::NOTE_LIMIT;
-use devbox_protocol::Internal;
+use devbox_protocol::{Fail, Internal};
 
 use crate::cell_types::typed;
-use crate::database_index::{DatabaseRecord, IndexedRow, RowProblem};
+use crate::database_index::{DatabaseRecord, IndexedRow, RowProblem, SHARED_SHOWN};
 use crate::database_model::*;
 use crate::database_pages::{Cursor, wire};
 use crate::database_query::TypedRow;
@@ -65,9 +65,16 @@ impl NotesService {
         if cursor.as_ref().is_some_and(|c| c.rev != rev) {
             return Err(NotesError::StaleCursor.into());
         }
+        let missed = self.missed();
         let read = match p.at {
             DatabaseAt::Path { path } => self.page_at(path).await?,
-            DatabaseAt::Id { id } => self.page_with(&id).await?.ok_or_else(|| missing(scanned))?,
+            DatabaseAt::Id { id } => match self.page_with(&id).await? {
+                Some(read) => read,
+                None => {
+                    self.may_be_absent(scanned, missed)?;
+                    return Err(NotesError::NotFound.into());
+                }
+            },
         };
         let id = read.record.id.clone();
         let rows = match &id {
@@ -135,6 +142,7 @@ impl NotesService {
             definition: None,
             problem: None,
         };
+        let missed = self.missed();
         let found = match p.at {
             RowAt::Path { path } => {
                 let note = self.read_now(&path).await?;
@@ -147,10 +155,13 @@ impl NotesService {
                     record,
                 }
             }
-            RowAt::Id { database, id } => self
-                .row_with(&database, &id)
-                .await?
-                .ok_or_else(|| missing(scanned))?,
+            RowAt::Id { database, id } => match self.row_with(&database, &id).await? {
+                Some(row) => row,
+                None => {
+                    self.may_be_absent(scanned, missed)?;
+                    return Err(NotesError::NotFound.into());
+                }
+            },
         };
         let database = found.record.database.clone();
         let mut found = found;
@@ -159,8 +170,8 @@ impl NotesService {
             found.record.problem = Some(problem);
         }
         let read = self.page_with(&database).await?;
-        if read.is_none() && !scanned {
-            return Err(NotesError::Scanning.into());
+        if read.is_none() {
+            self.may_be_absent(scanned, missed)?;
         }
         let (page, definition, problem) = match read {
             None => (None, None, None),
@@ -184,6 +195,18 @@ impl NotesService {
             problem,
             ..none
         })
+    }
+
+    /// Whether it may be said that something is not there: not while the first scan
+    /// runs, nor while the index is known to lack a folder or a note.
+    fn may_be_absent(&self, scanned: bool, missed: bool) -> R<()> {
+        if !scanned {
+            return Err(NotesError::Scanning.into());
+        }
+        if missed || self.missed() {
+            return Err(Fail::Internal("the note index is incomplete".into()));
+        }
+        Ok(())
     }
 
     pub(crate) fn template(&self, path: &str) -> bool {
@@ -210,17 +233,18 @@ impl NotesService {
         let (note, unread, large) = match read {
             Ok(read) => read,
             // Gone, or behind a link, which the index does not follow either.
-            Err(error) if no_note(&error) => return Err(NotesError::NotFound.into()),
+            Err(error) if no_note(&error) => {
+                let known = self.s.index.hash_of(path.to_owned()).await;
+                if known.internal("read note index")?.is_some() {
+                    self.refresh_later(path);
+                }
+                return Err(NotesError::NotFound.into());
+            }
             Err(error) => return Err(error).internal("read note")?,
         };
         let known = self.s.index.hash_of(path.to_owned()).await;
         if known.internal("read note index")?.as_deref() != Some(note.hash.as_str()) {
-            let (service, path) = (self.clone(), path.to_owned());
-            tokio::spawn(async move {
-                if service.refresh(vec![path]).await.is_err() {
-                    tracing::warn!("note index update failed");
-                }
-            });
+            self.refresh_later(path);
         }
         // What cannot be read as text is not told apart from what has no block.
         match (large, unread) {
@@ -228,6 +252,15 @@ impl NotesService {
             (false, true) => Err(NotesError::InvalidInput.into()),
             (false, false) => Ok(note),
         }
+    }
+
+    fn refresh_later(&self, path: &str) {
+        let (service, path) = (self.clone(), path.to_owned());
+        tokio::spawn(async move {
+            if service.refresh(vec![path]).await.is_err() {
+                tracing::warn!("note index update failed");
+            }
+        });
     }
 
     /// The definition page at `path`.
@@ -257,7 +290,7 @@ impl NotesService {
         for path in self.indexed_pages(id).await? {
             let note = match self.read_now(&path).await {
                 Ok(note) => note,
-                Err(devbox_protocol::Fail::Domain(_)) => continue,
+                Err(Fail::Domain(_)) => continue,
                 Err(error) => return Err(error),
             };
             match note.database {
@@ -278,6 +311,7 @@ impl NotesService {
             if !paths.is_empty() {
                 paths.push(path.clone());
                 paths.sort();
+                paths.truncate(SHARED_SHOWN);
                 record.found = Err(DefinitionProblem {
                     kind: ProblemKind::SameId,
                     at: None,
@@ -311,21 +345,20 @@ impl NotesService {
     /// first. Not while the first scan holds the lock.
     async fn indexed_all(&self) -> R<()> {
         if self.s.first_scan_ended.load(Ordering::SeqCst) {
-            self.catch_up().await?;
+            // On its own task: a query that is cancelled must not stop a write halfway.
+            let service = self.clone();
+            let caught = tokio::spawn(async move { service.catch_up().await });
+            caught.await.internal("catch up the note index")??;
         }
         Ok(())
     }
 
     /// The row with this ID, from its file.
     async fn row_with(&self, database: &str, id: &str) -> R<Option<IndexedRow>> {
-        let rows = self.rows(database).await?;
-        for row in rows {
-            if row.record.row.as_deref() != Some(id) {
-                continue;
-            }
-            let note = match self.read_now(&row.path).await {
+        for path in self.row_paths(database, id).await? {
+            let note = match self.read_now(&path).await {
                 Ok(note) => note,
-                Err(devbox_protocol::Fail::Domain(_)) => continue,
+                Err(Fail::Domain(_)) => continue,
                 Err(error) => return Err(error),
             };
             match note.row {
@@ -333,7 +366,7 @@ impl NotesService {
                     if record.database == database && record.row.as_deref() == Some(id) =>
                 {
                     return Ok(Some(IndexedRow {
-                        path: row.path,
+                        path,
                         title: note.title,
                         record,
                     }));
@@ -344,23 +377,26 @@ impl NotesService {
         Ok(None)
     }
 
+    async fn row_paths(&self, database: &str, id: &str) -> R<Vec<String>> {
+        let templates = &self.s.settings.templates_folder;
+        let index = &self.s.index;
+        let found = index.rows_with(templates, database.into(), id.into()).await;
+        found.internal("read note index")
+    }
+
     /// The other notes of the index that have this row's ID, with it.
     async fn shared_row(&self, row: &IndexedRow) -> R<Option<RowProblem>> {
         let Some(id) = &row.record.row else {
             return Ok(None);
         };
-        let mut paths: Vec<String> = self
-            .rows(&row.record.database)
-            .await?
-            .into_iter()
-            .filter(|other| other.record.row.as_ref() == Some(id) && other.path != row.path)
-            .map(|other| other.path)
-            .collect();
+        let mut paths = self.row_paths(&row.record.database, id).await?;
+        paths.retain(|other| *other != row.path);
         if paths.is_empty() {
             return Ok(None);
         }
         paths.push(row.path.clone());
         paths.sort();
+        paths.truncate(SHARED_SHOWN);
         Ok(Some(RowProblem::SameId { paths }))
     }
 
@@ -376,14 +412,6 @@ impl NotesService {
             unread_paths,
         };
         Ok((scanning || failed || unread > 0).then_some(incomplete))
-    }
-}
-
-/// Not found, or not yet: the first scan may not have come to it.
-fn missing(scanned: bool) -> NotesError {
-    match scanned {
-        true => NotesError::NotFound,
-        false => NotesError::Scanning,
     }
 }
 

@@ -11,28 +11,33 @@ use crate::properties::CellValue;
 use crate::tree::PAGE_BYTES;
 use crate::*;
 
-const FIELDS: &str = r#"[{"key":"s","type":"select","name":"상태","options":[{"value":"a","name":"A"},{"value":"b","name":"B"},{"value":"z","name":"Z"}]},{"key":"num","type":"number","name":"수"},{"key":"w","type":"text","name":"숨은 값"}]"#;
-const VIEWS: &str = r#"[{"id":"all","name":"전체","type":"table","columns":["s"],"filters":[],"sort":[{"key":"num","dir":"asc"}]},{"id":"k","name":"판","type":"board","groupBy":"s","columns":[],"filters":[],"sort":[{"key":"num","dir":"asc"}]}]"#;
+pub(crate) const FIELDS: &str = r#"[{"key":"s","type":"select","name":"상태","options":[{"value":"a","name":"A"},{"value":"b","name":"B"},{"value":"z","name":"Z"}]},{"key":"num","type":"number","name":"수"},{"key":"w","type":"text","name":"숨은 값"}]"#;
+pub(crate) const VIEWS: &str = r#"[{"id":"all","name":"전체","type":"table","columns":["s"],"filters":[],"sort":[{"key":"num","dir":"asc"}]},{"id":"k","name":"판","type":"board","groupBy":"s","columns":[],"filters":[],"sort":[{"key":"num","dir":"asc"}]}]"#;
 
-fn page(id: &str, fields: &str, views: &str) -> String {
+pub(crate) fn page(id: &str, fields: &str, views: &str) -> String {
     format!(
         "# 점검\n\n```devbox-db\n{{\"version\":1,\"id\":\"{id}\",\"fields\":{fields},\"views\":{views}}}\n```\n"
     )
 }
-fn ops() -> String {
+pub(crate) fn ops() -> String {
     page("ops", FIELDS, VIEWS)
 }
-fn row(named: &str, rest: &str) -> String {
+pub(crate) fn row(named: &str, rest: &str) -> String {
     format!("---\ndevbox-row: {named}\n{rest}---\n본문\n")
 }
 
-fn by_path(path: &str) -> DatabaseAt {
+pub(crate) fn by_path(path: &str) -> DatabaseAt {
     DatabaseAt::Path { path: path.into() }
 }
-fn by_id(id: &str) -> DatabaseAt {
+pub(crate) fn by_id(id: &str) -> DatabaseAt {
     DatabaseAt::Id { id: id.into() }
 }
-async fn ask(n: &Nx, at: DatabaseAt, view: Option<&str>, cursor: Option<&str>) -> R<DatabaseView> {
+pub(crate) async fn ask(
+    n: &Nx,
+    at: DatabaseAt,
+    view: Option<&str>,
+    cursor: Option<&str>,
+) -> R<DatabaseView> {
     let view = view.map(Into::into);
     let cursor = cursor.map(Into::into);
     let asked = n.svc.database_view(ViewParams { at, view, cursor });
@@ -40,25 +45,25 @@ async fn ask(n: &Nx, at: DatabaseAt, view: Option<&str>, cursor: Option<&str>) -
         .await
         .expect("a view does not wait for the scan")
 }
-async fn view(n: &Nx, path: &str, view: Option<&str>) -> DatabaseView {
+pub(crate) async fn view(n: &Nx, path: &str, view: Option<&str>) -> DatabaseView {
     ask(n, by_path(path), view, None).await.expect("view")
 }
-async fn row_of(n: &Nx, at: RowAt) -> R<RowOfNote> {
+pub(crate) async fn row_of(n: &Nx, at: RowAt) -> R<RowOfNote> {
     let asked = n.svc.row(RowParams { at });
     tokio::time::timeout(Duration::from_secs(10), asked)
         .await
         .expect("a row does not wait for the scan")
 }
-async fn note(n: &Nx, path: &str) -> R<RowOfNote> {
+pub(crate) async fn note(n: &Nx, path: &str) -> R<RowOfNote> {
     row_of(n, RowAt::Path { path: path.into() }).await
 }
-fn id_at(database: &str, id: &str) -> RowAt {
+pub(crate) fn id_at(database: &str, id: &str) -> RowAt {
     RowAt::Id {
         database: database.into(),
         id: id.into(),
     }
 }
-async fn refresh(n: &Nx, paths: &[&str]) -> R<()> {
+pub(crate) async fn refresh(n: &Nx, paths: &[&str]) -> R<()> {
     let paths = paths.iter().map(|p| (*p).to_owned()).collect();
     n.svc.refresh(paths).await
 }
@@ -69,7 +74,7 @@ fn paths(view: &DatabaseView) -> Vec<&str> {
 fn failed(view: &DatabaseView) -> bool {
     view.incomplete.as_ref().is_some_and(|i| i.failed)
 }
-fn mode(n: &Nx, rel: &str, mode: u32) {
+pub(crate) fn mode(n: &Nx, rel: &str, mode: u32) {
     let path = n.vault().join(rel);
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("fixture mode");
 }

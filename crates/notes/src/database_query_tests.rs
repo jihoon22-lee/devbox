@@ -241,7 +241,7 @@ fn four(definition: &Definition) -> Vec<TypedRow> {
             definition,
             "2.md",
             "two",
-            "/r2\nnote: beta\nnum: 10\nd: 2026-02-01\nc: false\ns: b\nm: [q, p]",
+            "/r2\nnote: beta\nnum: 10\nd: 2026-02-01\nc: false\ns: b\nm: [q, zz, p]",
         ),
         row(definition, "3.md", "Three", "/r3\nnote: ''\nm: []"),
         row(
@@ -354,7 +354,11 @@ fn rows_are_sorted_by_every_level_and_then_by_id() {
         ),
         ("c", &["true", "false"], &["false", "true"]),
         ("s", &["b", "z", "a"], &["z", "a", "b"]),
-        ("m", &["[q]", "[p, q]", "[p]"], &["[p]", "[p, q]", "[q]"]),
+        (
+            "m",
+            &["[q]", "[p, zz, q]", "[p]"],
+            &["[p]", "[p, zz, q]", "[q]"],
+        ),
     ];
     for (key, written, ascending) in cases {
         let rows = |definition: &Definition| -> Vec<TypedRow> {

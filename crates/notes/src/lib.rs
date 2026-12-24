@@ -140,6 +140,8 @@ mod daily_tests;
 #[cfg(test)]
 mod database_index_tests;
 #[cfg(test)]
+mod database_missing_tests;
+#[cfg(test)]
 mod database_query_tests;
 #[cfg(test)]
 mod database_view_tests;
