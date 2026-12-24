@@ -81,6 +81,11 @@ export function failureText(failure: ChatFailure, tool: string): Words {
   }
 }
 
+/** Failures that opening again may not get past: [터미널에서 새로 시작] is offered beside it. */
+export function startAgain(failure: ChatFailure): boolean {
+  return failure.type === "open" && ["gone", "otherConversation", "otherSettings", "tooOld"].includes(failure.why.type);
+}
+
 const NOTICE: Record<Exclude<NoticeCode, "tool">, string> = {
   newConversation: "도구에 이전 대화가 없어 새 대화로 시작했습니다",
   startedByTool: "도구가 스스로 시작했습니다",

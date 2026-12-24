@@ -1,49 +1,134 @@
+import { useQueryClient } from "@tanstack/react-query";
+import type { RpcError } from "../../../rpc/client";
 import type { ChatConversation } from "../../../rpc/gen/rpc";
-import { useRpcQuery } from "../../../rpc/query";
+import { messageText } from "../../../rpc/messages";
+import { useRpcMutation, useRpcQuery } from "../../../rpc/query";
+import { useRpcSession } from "../../../rpc/RpcProvider";
+import { openMain } from "../../../shell/openMain";
 import { useVisibleClock } from "../../../shell/visibility";
-import { type AgentTask, elapsed, failureLabel, toolLabel } from "../model";
+import { Button } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
+import { useAgentResult } from "../detail/data";
+import { type AgentTask, elapsed, failureLabel, ownWorktree, toolLabel } from "../model";
+import { repeatDraft, useAgentsUi } from "../ui";
 import s from "./Chat.module.css";
-import { failureText } from "./chatText";
+import { failureText, startAgain } from "./chatText";
+import { asRpcError } from "./submission";
+import { useAskFirst } from "./useAskFirst";
 
 /** How long a tool may give no sign before the line says so. */
 const QUIET_MS = 30_000;
+/** How long a tool may take to stop. */
+const STOP_MS = 10_000;
 const ANSWERING = "답변 중";
 
-/** What the tool of an open conversation is doing, or why it cannot go on. Nothing while it rests. */
-export function ProcessLine({
-  task,
-  conversation,
-  preparing,
-}: {
+type Props = {
   task: AgentTask;
   conversation?: ChatConversation;
   /** A preparation command is running. */
   preparing: boolean;
-}) {
-  const asked = conversation?.pending.filter((pending) => pending.state === "asked") ?? [];
-  const timed =
-    !!conversation &&
-    (!!conversation.turn || conversation.sending !== null || conversation.compacting !== null || asked.length > 0);
-  const clock = useVisibleClock(timed ? 1000 : false);
-  const profiles = useRpcQuery("agents.profiles", {});
-  // A closed task cannot be opened again, whatever its tool was doing.
-  if (!conversation || task.state === "closed") return null;
-  const { process, failure, turn, sending, compacting, stopping, generation } = conversation;
-  const quiet = (since: number) => clock - since > QUIET_MS;
+  /** Shown in a popout window, where no new task form exists. */
+  popout?: boolean;
+};
 
-  if (generation === 0 && task.state === "failed")
-    return <Failure title={failureLabel(task.reason, true)} next="[같은 지시로 새 작업]으로 다시 시작하세요." />;
-  if (failure && task.state === "failed")
-    return <Failure {...failureText(failure, toolLabel(profiles.data?.items, task.profile))} />;
-  const line =
-    process === "unknown"
+/**
+ * What the tool of an open conversation is doing, or why it cannot go on. Nothing while it rests.
+ * [재연결] is offered when it failed or has given no sign for too long.
+ */
+export function ProcessLine({ task, conversation, preparing, popout }: Props) {
+  const { id } = task;
+  const reopen = useRpcMutation("agents.reopen");
+  const ask = useAskFirst();
+  const apply = useAgentResult();
+  const qc = useQueryClient();
+  const { state } = useRpcSession();
+  const profiles = useRpcQuery("agents.profiles", {});
+  const [failure, setFailure] = useKept<RpcError | undefined>(`chat.reopen:${id}`, undefined);
+  // Opens the tool again and sends nothing.
+  const reconnect = async (generation: number) => {
+    setFailure(undefined);
+    try {
+      const reopened = await ask.run(
+        "재연결",
+        (answers) => reopen.mutateAsync({ id, generation, ...answers }),
+        ownWorktree(task),
+      );
+      if (!reopened) return;
+      apply(reopened);
+      void qc.invalidateQueries({ queryKey: ["agents.conversation", { id }] }).catch(() => {});
+    } catch (failed) {
+      setFailure(asRpcError(failed));
+    }
+  };
+  return (
+    <>
+      {/* A closed task cannot be opened again, whatever its tool was doing. */}
+      {conversation && task.state !== "closed" && (
+        <Status
+          task={task}
+          conversation={conversation}
+          preparing={preparing}
+          popout={popout}
+          tool={toolLabel(profiles.data?.items, task.profile)}
+          busy={reopen.isPending || ask.asking || state !== "ready"}
+          failure={failure}
+          onReconnect={() => void reconnect(conversation.generation)}
+        />
+      )}
+      {ask.dialogs}
+    </>
+  );
+}
+
+function Status({
+  task,
+  conversation,
+  preparing,
+  popout,
+  tool,
+  busy,
+  failure: refused,
+  onReconnect,
+}: Props & {
+  conversation: ChatConversation;
+  tool: string;
+  busy: boolean;
+  failure?: RpcError;
+  onReconnect: () => void;
+}) {
+  const asked = conversation.pending.filter((pending) => pending.state === "asked");
+  const { process, failure, turn, sending, compacting, stopping, generation } = conversation;
+  const timed = !!turn || stopping !== null || sending !== null || compacting !== null || asked.length > 0;
+  const clock = useVisibleClock(timed ? 1000 : false);
+  const quiet = (since: number) => clock - since > QUIET_MS;
+  const unanswered = stopping !== null && clock - stopping > STOP_MS;
+  const failed = task.state === "failed";
+  const stuck =
+    failed ||
+    process === "unknown" ||
+    unanswered ||
+    (!turn && ((sending !== null && quiet(sending)) || (compacting !== null && quiet(compacting)))) ||
+    asked.some((pending) => quiet(pending.atMs));
+  const fresh = generation > 0 && failed && !!failure && startAgain(failure);
+
+  const words =
+    generation === 0 && failed
+      ? { title: failureLabel(task.reason, true), next: "[같은 지시로 새 작업]으로 다시 시작하세요." }
+      : failure && failed
+        ? failureText(failure, tool)
+        : undefined;
+  const line = words
+    ? undefined
+    : process === "unknown"
       ? "이 버전에서 조작할 수 없는 대화입니다. 내용은 볼 수 있습니다."
       : process === "starting"
         ? preparing
           ? "준비 명령을 실행하는 중…"
           : "대화를 여는 중…"
         : stopping !== null
-          ? "중단하는 중…"
+          ? unanswered
+            ? "도구가 중단에 답하지 않습니다."
+            : "중단하는 중…"
           : compacting !== null
             ? !turn && quiet(compacting)
               ? "도구가 압축을 시작했다는 표시가 없습니다."
@@ -56,18 +141,71 @@ export function ProcessLine({
                   : "지시를 보내는 중…"
                 : asked.some((pending) => quiet(pending.atMs))
                   ? "도구가 바꾼 설정에 답하지 않습니다."
-                  : process === "off" && task.state !== "failed"
+                  : process === "off" && !failed
                     ? "도구를 꺼 두었습니다. 지시를 보내면 이 대화를 이어서 엽니다."
                     : undefined;
-  return line ? (
-    <div className={s.process}>
-      <span role="status">{line}</span>
-      {/* Outside what is announced: it changes every second. */}
-      {line === ANSWERING && turn && (
-        <span> · {elapsed(Math.max(0, Math.floor((clock - turn.startedMs) / 1000)))}</span>
+
+  // The new task form is the main window's.
+  const toMain = <Button onClick={() => openMain({ agent: task.id })}>주 창에서 열기</Button>;
+  const create = (draft: ReturnType<typeof repeatDraft>) => useAgentsUi.getState().setCreating(true, draft);
+  return (
+    <>
+      {words && <Failure {...words} />}
+      {line && (
+        <div className={s.process}>
+          <span role="status">{line}</span>
+          {/* Outside what is announced: it changes every second. */}
+          {line === ANSWERING && turn && (
+            <span> · {elapsed(Math.max(0, Math.floor((clock - turn.startedMs) / 1000)))}</span>
+          )}
+        </div>
       )}
-    </div>
-  ) : null;
+      {stuck && (
+        <div className={s.status}>
+          {/* Without a tool ever started there is nothing to open again. */}
+          {generation === 0 ? (
+            popout ? (
+              toMain
+            ) : (
+              <Button onClick={() => create(repeatDraft(task))}>같은 지시로 새 작업</Button>
+            )
+          ) : (
+            <>
+              <Button disabled={busy} onClick={onReconnect}>
+                재연결
+              </Button>
+              {fresh &&
+                (popout ? (
+                  toMain
+                ) : (
+                  // The same folder: it may hold files this conversation made.
+                  <Button
+                    onClick={() =>
+                      create({
+                        prompt: task.prompt,
+                        profile: task.profile,
+                        ...(task.location === "project"
+                          ? { kind: "project", projectId: task.projectId }
+                          : { kind: "directory", path: task.workdir }),
+                      })
+                    }
+                  >
+                    터미널에서 새로 시작
+                  </Button>
+                ))}
+            </>
+          )}
+        </div>
+      )}
+      {stuck && fresh && !popout && (
+        <p className={s.note}>
+          [재연결]은 이 대화를 이어 엽니다. [터미널에서 새로 시작]은 같은 지시로 새 작업을 만들며 이 대화의 내용은
+          이어지지 않습니다.
+        </p>
+      )}
+      {stuck && refused && <p role="alert">{messageText(refused.code, refused.detail, refused.diagnosticId)}</p>}
+    </>
+  );
 }
 
 function Failure({ title, next, text }: { title: string; next: string; text?: string }) {

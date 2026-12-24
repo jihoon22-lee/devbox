@@ -3,6 +3,7 @@ import { readAgentList } from "../../rpc/agentPages";
 import type { RpcClient } from "../../rpc/client";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button, Dialog } from "../../ui";
+import { chatRuns, isChat } from "../agents/model";
 import { type InstallSummary, readInstallSummary } from "./nativeUpdate";
 
 interface Counts {
@@ -29,7 +30,10 @@ async function executionCounts(client: RpcClient, signal: AbortSignal): Promise<
     throw new Error("Invalid execution counts");
   }
   return {
-    agents: agents.items.filter((task) => !task.toolExited && live.includes(task.state)).length,
+    // A conversation's `toolExited` is always false, so its process tells.
+    agents: agents.items.filter(
+      (task) => (isChat(task) ? chatRuns(task) : !task.toolExited) && live.includes(task.state),
+    ).length,
     open: agents.items.filter((task) => task.state !== "closed").length,
     services: runtime.activeServices,
     active: runtime.active,

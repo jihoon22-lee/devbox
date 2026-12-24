@@ -364,3 +364,45 @@ test("an answer lost after the instruction was seen to arrive says nothing", asy
   await chat.lose();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
+
+const untrusted = {
+  code: "agents.folder_trust",
+  detail: { folder: "/fixture/worktree", files: [".mcp.json"], more: 0, digest: "d", without: true, note: null },
+};
+
+test("a stopped conversation asks about the folder and sends the same instruction again", async () => {
+  const chat = await mount({ state: { process: "off" } });
+  const ask = () =>
+    act(async () =>
+      chat.wire.deliver({ type: "response", id: chat.wire.request("agents.submit", -1).id, error: untrusted }),
+    );
+  chat.type("글");
+  chat.press();
+  await chat.sent(1);
+  await ask();
+  expect(screen.getByText("이 작업의 작업 폴더: /fixture/worktree")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "설정 없이 보내기" }));
+  await chat.sent(2);
+  expect(chat.params()).toEqual({ ...chat.params(0), trust: { digest: "d", answer: "without" } });
+  await chat.answer();
+  await waitFor(() => expect(chat.box()).toHaveValue(""));
+});
+
+test("a cancelled folder question keeps the text and sends nothing more", async () => {
+  const chat = await mount({ state: { process: "off" } });
+  chat.type("글");
+  chat.press();
+  await chat.sent(1);
+  const first = chat.params().requestId;
+  await act(async () =>
+    chat.wire.deliver({ type: "response", id: chat.wire.request("agents.submit", -1).id, error: untrusted }),
+  );
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "취소" })));
+  expect(chat.box()).toHaveValue("글");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(chat.wire.requests("agents.submit")).toHaveLength(1);
+  await waitFor(() => expect(button(/^보내기/)).toBeEnabled());
+  chat.press();
+  await chat.sent(2);
+  expect(chat.params().requestId).toBe(first);
+});

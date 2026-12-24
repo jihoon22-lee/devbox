@@ -8,6 +8,7 @@ import { confirmPolicy, useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { useToasts } from "../../../ui";
 import { isProjectTrustError, useProjectTrust } from "../../projects/useProjectTrust";
+import { useAskFirst } from "../chat/useAskFirst";
 import { type AgentTask, ownerProject } from "../model";
 import { useAgentResult } from "./data";
 import { openAgentPr } from "./links";
@@ -39,6 +40,7 @@ export function useReviewAction(
   onBaseGone: () => void,
 ) {
   const trust = useProjectTrust(`${task.id}:${task.projectId}:${task.state}`);
+  const ask = useAskFirst();
   const changes = useRpcQuery("agents.changes", { id: task.id }, { enabled: false });
   const check = useRpcQuery("agents.discard_check", { id: task.id }, { enabled: false });
   const merge = useRpcMutation("agents.merge"),
@@ -170,29 +172,43 @@ export function useReviewAction(
     const stamp = version.current;
     const { intent, changes, check } = snapshot;
     try {
-      const result =
+      const verb =
+        intent.kind === "merge"
+          ? "병합"
+          : intent.kind === "pr"
+            ? "PR 만들기"
+            : task.worktreePath
+              ? "폐기"
+              : "세션 끝내기";
+      const result = await ask.run(verb, (answers) =>
         intent.kind === "discard"
-          ? await discard.mutateAsync({
+          ? discard.mutateAsync({
               id: task.id,
               expect: {
                 headOid: check!.headOid,
                 unmergedCommits: check!.unmergedCommits,
                 discardFingerprint: check!.fingerprint ?? undefined,
               },
+              ...answers,
             })
           : intent.kind === "merge"
-            ? await merge.mutateAsync({
+            ? merge.mutateAsync({
                 id: task.id,
                 strategy: intent.strategy,
                 message: intent.message,
                 expect: { headOid: changes!.headOid, baseOid: changes!.baseOid },
+                ...answers,
               })
-            : await pr.mutateAsync({
+            : pr.mutateAsync({
                 id: task.id,
                 title: intent.title,
                 body: intent.body,
                 expect: { headOid: changes!.headOid, baseOid: changes!.baseOid },
-              });
+                ...answers,
+              }),
+      );
+      // Cancelled: the confirmation stays as it is.
+      if (!result) return;
       apply(result);
       if (intent.kind === "pr" && result.prUrl) {
         const url = result.prUrl;
@@ -274,12 +290,13 @@ export function useReviewAction(
     snapshot,
     trustDialog: trust.dialog,
     trustNotice: trust.notice,
+    askDialogs: ask.dialogs,
     open,
     confirm,
     cancel,
     label,
     body: `${task.title}\n${body}${notice ? `\n${notice}` : ""}`,
-    busy: merge.isPending || pr.isPending || discard.isPending || loading || trust.pending,
+    busy: merge.isPending || pr.isPending || discard.isPending || loading || trust.pending || ask.asking,
     blocked,
     loading,
     notice,

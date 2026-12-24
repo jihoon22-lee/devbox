@@ -261,3 +261,30 @@ test("a second press that is too late does not lose the text of the first", asyn
   await chat.read([]);
   await waitFor(() => expect(useDrafts.getState().text.c).toBe("초안\n\nu의 글"));
 });
+
+test("a queue stopped for the folder's files asks before it goes on", async () => {
+  const chat = await list(queue([row("q")], "trust"));
+  press("계속");
+  await chat.asked({ type: "resume" });
+  await act(async () =>
+    chat.wire.deliver({
+      type: "response",
+      id: chat.wire.request("agents.queue", -1).id,
+      error: {
+        code: "agents.folder_trust",
+        detail: { folder: "/f", files: [".mcp.json"], more: 0, digest: "d", without: true, note: null },
+      },
+    }),
+  );
+  expect(screen.getByText("이 작업의 작업 폴더: /fixture/worktree")).toBeInTheDocument();
+  // The question stays also if the list goes away meanwhile.
+  chat.show(queue([]));
+  fireEvent.click(screen.getByRole("button", { name: "이 폴더의 설정을 쓰고 계속" }));
+  await waitFor(() => expect(chat.wire.requests("agents.queue")).toHaveLength(2));
+  expect(chat.wire.request("agents.queue", -1).params).toEqual({
+    id: "c",
+    generation: 1,
+    change: { type: "resume" },
+    trust: { digest: "d", answer: "use" },
+  });
+});

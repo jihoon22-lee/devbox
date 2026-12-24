@@ -8,8 +8,9 @@ import { Button, Kbd } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
 import { ComposeBox } from "../detail/ComposeBox";
 import { markSending, useDrafts, useSending } from "../detail/drafts";
-import type { AgentTask } from "../model";
+import { type AgentTask, ownWorktree } from "../model";
 import { asRpcError, known, pending, settled, submission, textHash, unanswered } from "./submission";
+import { useAskFirst } from "./useAskFirst";
 
 /** Why the last press did not send. `requestId`: of a request that may still have arrived. */
 type Notice = { error: RpcError; requestId: string } | "withdrawn";
@@ -52,6 +53,7 @@ export function Composer({
   const text = useDrafts((state) => state.text[id] ?? "");
   const submit = useRpcMutation("agents.submit");
   const interrupt = useRpcMutation("agents.interrupt");
+  const ask = useAskFirst();
   const { state } = useRpcSession();
   // Both kept by the pane, so that they are there after a look at another tab.
   const [notice, setNotice] = useKept<Notice | undefined>(`chat.notice:${id}`, undefined);
@@ -87,13 +89,21 @@ export function Composer({
     // Awaited: callbacks given to `mutate` are not called once the tab is hidden.
     void (async () => {
       try {
-        const row = await submit.mutateAsync({
-          id,
-          requestId,
-          generation: conversation.generation,
-          content: { type: "text", text: content },
-          how: { type: how },
-        });
+        const row = await ask.run(
+          "보내기",
+          (answers) =>
+            submit.mutateAsync({
+              id,
+              requestId,
+              generation: conversation.generation,
+              content: { type: "text", text: content },
+              how: { type: how },
+              ...answers,
+            }),
+          ownWorktree(task),
+        );
+        // Cancelled: the text and its number stay for the next press.
+        if (!row) return;
         settled(requestId);
         if (row.state === "withdrawn") setNotice("withdrawn");
         else if (useDrafts.getState().revisions[id] === revision) useDrafts.getState().set(id, "");
@@ -121,24 +131,28 @@ export function Composer({
     !!conversation?.interrupting ||
     (interrupt.isPending && asked?.id === id && asked.what.type === "turn" && asked.what.turn === turn?.id);
   return (
-    <ComposeBox
-      draftId={id}
-      placeholder="다음 지시를 쓰세요. Enter 줄바꿈, Ctrl+Enter 보내기"
-      focusRequest={focusRequest}
-      onSubmit={send}
-    >
-      <Button type="submit" variant="primary" disabled={blocked || !text.trim() || sending}>
-        {busy ? "전송 예약" : "보내기"} <Kbd keys={["Ctrl", "Enter"]} />
-      </Button>
-      {turn && conversation && (
-        <Button disabled={stopping || state !== "ready"} onClick={() => void stop(turn.id, conversation.generation)}>
-          {stopping ? "중단하는 중…" : "중단"}
+    <>
+      <ComposeBox
+        draftId={id}
+        placeholder="다음 지시를 쓰세요. Enter 줄바꿈, Ctrl+Enter 보내기"
+        focusRequest={focusRequest}
+        onSubmit={send}
+      >
+        <Button type="submit" variant="primary" disabled={blocked || !text.trim() || sending}>
+          {busy ? "전송 예약" : "보내기"} <Kbd keys={["Ctrl", "Enter"]} />
         </Button>
-      )}
-      {notice && <p role="alert">{noticeLine(notice)}</p>}
-      {/* Not said over another answer. */}
-      {unstopped && (!turn || turn.id === unstopped.turn) && <p role="alert">{stopLine(unstopped.error)}</p>}
-    </ComposeBox>
+        {turn && conversation && (
+          <Button disabled={stopping || state !== "ready"} onClick={() => void stop(turn.id, conversation.generation)}>
+            {stopping ? "중단하는 중…" : "중단"}
+          </Button>
+        )}
+        {notice && <p role="alert">{noticeLine(notice)}</p>}
+        {/* Not said over another answer. */}
+        {unstopped && (!turn || turn.id === unstopped.turn) && <p role="alert">{stopLine(unstopped.error)}</p>}
+      </ComposeBox>
+      {/* Outside the form: a key pressed in a dialog is not one pressed in the box. */}
+      {ask.dialogs}
+    </>
   );
 }
 

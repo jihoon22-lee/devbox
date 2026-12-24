@@ -12,6 +12,14 @@ export function ownerProject(task: Pick<AgentTask, "location" | "projectId">): s
 export function isChat(task: AgentTask): boolean {
   return task.mode === "chat";
 }
+/** A conversation whose tool may be running. */
+export function chatRuns(task: AgentTask): boolean {
+  return isChat(task) && !!task.chat && task.chat.process !== "off";
+}
+/** The work folder of a task that runs in one; its folder question says more. */
+export function ownWorktree(task: AgentTask): { workdir: string } | undefined {
+  return task.location === "worktree" ? { workdir: task.workdir } : undefined;
+}
 /** A running time, in its two largest parts. */
 export function elapsed(seconds: number) {
   const minutes = Math.floor(seconds / 60);

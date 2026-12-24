@@ -3,9 +3,9 @@ import { useRpcQuery } from "../../../rpc/query";
 import { Button } from "../../../ui";
 import { AgentStateMark } from "../AgentStateMark";
 import type { AgentTask } from "../model";
-import { attentionNote, elapsed, failureLabel, isChat, ownerProject, repeatKind } from "../model";
+import { attentionNote, elapsed, failureLabel, isChat, ownerProject } from "../model";
 import { TokenMetrics } from "../TokenMetrics";
-import { useAgentsUi } from "../ui";
+import { repeatDraft, useAgentsUi } from "../ui";
 import { CleanupNotice } from "./CleanupNotice";
 import s from "./Detail.module.css";
 import { openAgentPr } from "./links";
@@ -49,15 +49,7 @@ export function AgentHeader({
           <Button
             size="sm"
             className={s.repeat}
-            onClick={() =>
-              useAgentsUi.getState().setCreating(true, {
-                prompt: task.prompt,
-                kind: repeatKind(task),
-                projectId: task.projectId,
-                // A folder of its own is made anew; a chosen folder is the same one.
-                ...(task.location === "directory" ? { path: task.workdir } : {}),
-              })
-            }
+            onClick={() => useAgentsUi.getState().setCreating(true, repeatDraft(task))}
           >
             같은 지시로 새 작업
           </Button>

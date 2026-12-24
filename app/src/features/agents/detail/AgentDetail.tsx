@@ -196,7 +196,7 @@ export function AgentDetail({
         role="tabpanel"
         aria-label={tabs.find((item) => item.id === tab)?.label}
       >
-        {tab === "chat" && <ChatTab task={task} focusRequest={focus} />}
+        {tab === "chat" && <ChatTab task={task} focusRequest={focus} popout={popout} />}
         {tab === "terminal" && (
           <TerminalTab
             task={task}

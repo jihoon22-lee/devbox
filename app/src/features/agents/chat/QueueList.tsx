@@ -7,10 +7,11 @@ import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
 import { appendLast, useDrafts } from "../detail/drafts";
-import type { AgentTask } from "../model";
+import { type AgentTask, ownWorktree } from "../model";
 import s from "./Chat.module.css";
 import { pausedText } from "./chatText";
 import { askedHere, asRpcError, returned, returning, returns, unanswered } from "./submission";
+import { useAskFirst } from "./useAskFirst";
 import type { ChatView } from "./useChat";
 
 /** Instructions whose taking back this window still waits for: their answer settles them. */
@@ -40,6 +41,7 @@ export function QueueList({
   const { id } = task;
   const { paused, items } = conversation.queue;
   const change = useRpcMutation("agents.queue");
+  const ask = useAskFirst();
   const { state } = useRpcSession();
   const [failure, setFailure] = useKept<RpcError | undefined>(`chat.queue:${id}`, undefined);
   // The texts on their way back are in the storage, which tells nobody.
@@ -71,6 +73,20 @@ export function QueueList({
     return change.mutateAsync({ id, generation: conversation.generation, change: next });
   };
   const run = (next: QueueChange) => apply(next).catch((failed) => setFailure(asRpcError(failed)));
+  /** [계속] may have to ask about the folder's files first. */
+  const resume = async () => {
+    setFailure(undefined);
+    try {
+      await ask.run(
+        "계속",
+        (answers) =>
+          change.mutateAsync({ id, generation: conversation.generation, change: { type: "resume" }, ...answers }),
+        ownWorktree(task),
+      );
+    } catch (failed) {
+      setFailure(asRpcError(failed));
+    }
+  };
   /** Keeps the row's text nowhere: an earlier try to take it back is forgotten. */
   const finish = (instruction: string, next: QueueChange) => {
     returned(id, instruction);
@@ -99,8 +115,8 @@ export function QueueList({
     }
   };
 
-  if (!paused && !items.length && !lost.length && !failure) return null;
-  const busy = change.isPending || state !== "ready";
+  const shown = !!paused || !!items.length || !!lost.length || !!failure;
+  const busy = change.isPending || ask.asking || state !== "ready";
   // Something else has to be settled first.
   const resumable = paused !== "unknown" && paused !== "setting" && task.state !== "failed";
   const button = (name: string, press: () => void) => (
@@ -110,68 +126,74 @@ export function QueueList({
   );
   const removal = (row: QueuedInstruction) =>
     button("지우기", () => finish(row.id, { type: "remove", instruction: row.id, version: row.version }));
+  // The question stays drawn when the list empties meanwhile.
   return (
-    <section className={s.queue} aria-label="예약 목록">
-      {paused && (
-        <p className={s.status}>
-          <span>{pausedText(paused)}</span>
-          {resumable && button("계속", () => void run({ type: "resume" }))}
-        </p>
-      )}
-      <ul>
-        {items.map((row) => (
-          <li key={row.id}>
-            <div className={s.text}>{contentText(row.content)}</div>
-            <div className={s.status}>
-              {row.state === "queued" && removal(row)}
-              {row.state === "sending" && <span>보내는 중</span>}
-              {row.state === "unknown" && (
-                <>
-                  <span>전달 확인 안 됨</span>
-                  {button("전달됨으로 표시", () =>
-                    finish(row.id, { type: "settle", instruction: row.id, delivered: true }),
+    <>
+      {shown && (
+        <section className={s.queue} aria-label="예약 목록">
+          {paused && (
+            <p className={s.status}>
+              <span>{pausedText(paused)}</span>
+              {resumable && button("계속", () => void resume())}
+            </p>
+          )}
+          <ul>
+            {items.map((row) => (
+              <li key={row.id}>
+                <div className={s.text}>{contentText(row.content)}</div>
+                <div className={s.status}>
+                  {row.state === "queued" && removal(row)}
+                  {row.state === "sending" && <span>보내는 중</span>}
+                  {row.state === "unknown" && (
+                    <>
+                      <span>전달 확인 안 됨</span>
+                      {button("전달됨으로 표시", () =>
+                        finish(row.id, { type: "settle", instruction: row.id, delivered: true }),
+                      )}
+                      {button("초안으로 되돌리기", () => void takeBack(row))}
+                    </>
                   )}
-                  {button("초안으로 되돌리기", () => void takeBack(row))}
-                </>
-              )}
-              {row.state === "refused" && (
-                <>
-                  <span>도구가 거절했습니다{row.reason && `: ${row.reason}`}</span>
-                  {button("초안으로 되돌리기", () => void takeBack(row))}
-                  {removal(row)}
-                </>
-              )}
-            </div>
-          </li>
-        ))}
-        {lost.map(({ instruction, text }) => (
-          <li key={instruction}>
-            <div className={s.text}>{text}</div>
-            <p className={s.note}>이 지시가 목록에 없습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.</p>
-            <div className={s.status}>
-              <Button
-                size="sm"
-                onClick={() => {
-                  restore(id, instruction);
-                  redraw();
-                }}
-              >
-                초안으로 옮기기
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => {
-                  returned(id, instruction);
-                  redraw();
-                }}
-              >
-                닫기
-              </Button>
-            </div>
-          </li>
-        ))}
-      </ul>
-      {failure && <p role="alert">{messageText(failure.code, failure.detail, failure.diagnosticId)}</p>}
-    </section>
+                  {row.state === "refused" && (
+                    <>
+                      <span>도구가 거절했습니다{row.reason && `: ${row.reason}`}</span>
+                      {button("초안으로 되돌리기", () => void takeBack(row))}
+                      {removal(row)}
+                    </>
+                  )}
+                </div>
+              </li>
+            ))}
+            {lost.map(({ instruction, text }) => (
+              <li key={instruction}>
+                <div className={s.text}>{text}</div>
+                <p className={s.note}>이 지시가 목록에 없습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.</p>
+                <div className={s.status}>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      restore(id, instruction);
+                      redraw();
+                    }}
+                  >
+                    초안으로 옮기기
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      returned(id, instruction);
+                      redraw();
+                    }}
+                  >
+                    닫기
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+          {failure && <p role="alert">{messageText(failure.code, failure.detail, failure.diagnosticId)}</p>}
+        </section>
+      )}
+      {ask.dialogs}
+    </>
   );
 }

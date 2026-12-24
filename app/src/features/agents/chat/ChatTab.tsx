@@ -17,7 +17,15 @@ function permissionLine(conversation: ChatConversation | undefined) {
   return name ? `권한: ${name} · ${reported.detail}` : `권한: ${reported.detail}`;
 }
 
-export function ChatTab({ task, focusRequest }: { task: AgentTask; focusRequest?: number }): ReactNode {
+export function ChatTab({
+  task,
+  focusRequest,
+  popout,
+}: {
+  task: AgentTask;
+  focusRequest?: number;
+  popout?: boolean;
+}): ReactNode {
   const chat = useListedChat(task.id);
   const { view } = chat;
   const permission = permissionLine(view.conversation);
@@ -46,6 +54,7 @@ export function ChatTab({ task, focusRequest }: { task: AgentTask; focusRequest?
         task={task}
         conversation={view.conversation}
         preparing={view.items.some((item) => item.open && item.body.kind === "preparation")}
+        popout={popout}
       />
       {/* A closed task answers anything with `bad_state`. */}
       {!closed && (
