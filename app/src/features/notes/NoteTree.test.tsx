@@ -204,3 +204,20 @@ test("a favourite that was just renamed is not called lost by the tree read befo
   expect(row).not.toHaveAttribute("aria-disabled");
   expect(screen.queryByRole("button", { name: "목록에서 빼기" })).toBeNull();
 });
+
+test.each([
+  ["was cut", { truncated: true }],
+  ["is incomplete", { incomplete: true }],
+])("a lost favourite is found again by a tree that lists it, though that tree %s", async (_name, part) => {
+  let tree = page("1", ["a.md"]);
+  const wire = favouriteOf("far.md", () => tree);
+  const row = await screen.findByRole("button", { name: "far 보관함" });
+  await waitFor(() => expect(row).toHaveAttribute("aria-disabled", "true"));
+  tree = page("2", ["b.md"], part);
+  wire.emit("notes.changed", { rev: "2", paths: [] });
+  await screen.findByRole("button", { name: "b" });
+  expect(row).toHaveAttribute("aria-disabled", "true");
+  tree = page("3", ["far.md"], part);
+  wire.emit("notes.changed", { rev: "3", paths: [] }, "3");
+  await waitFor(() => expect(row).not.toHaveAttribute("aria-disabled"));
+});
