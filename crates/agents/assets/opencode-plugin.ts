@@ -173,9 +173,16 @@ type DevboxHooks = { event?: (input: { event: unknown }) => Promise<void> };
 /** The task an opencode process reports for, and the launch its reports are bound to. */
 type Task = { bin: string; id: string; launch?: string };
 
-/** The task taken from this process's environment. opencode calls `server()` again in the same
- * process for each folder it opens and after a reload, when the environment no longer has it. */
-let taken: Task | undefined;
+/** What an opencode process keeps across the copies of this module: opencode 2 imports a new one
+ * on `/reload` and when its plugins change, when the environment no longer has the task. */
+type Kept = { task?: Task; state: PluginState; queue: Promise<void> };
+const KEPT: unique symbol = Symbol.for("devbox.opencode") as never;
+
+function kept(): Kept {
+  const global = globalThis as { [KEPT]?: Kept };
+  global[KEPT] ??= { state: newState(), queue: Promise.resolve() };
+  return global[KEPT];
+}
 
 /** The task to report for. Its id and launch are deleted from the environment, so a child that
  * opencode starts with a copy of it (`{ ...process.env }`) gets no task id, and a nested
@@ -186,8 +193,9 @@ function take(env: typeof process.env): Task | undefined {
   const { DEVBOX_BIN: bin, DEVBOX_AGENT_ID: id, DEVBOX_AGENT_LAUNCH: launch } = env;
   delete env.DEVBOX_AGENT_ID;
   delete env.DEVBOX_AGENT_LAUNCH;
-  if (bin && id) taken = launch === undefined ? { bin, id } : { bin, id, launch };
-  return taken;
+  const store = kept();
+  if (bin && id) store.task = launch === undefined ? { bin, id } : { bin, id, launch };
+  return store.task;
 }
 
 /** One report's environment: opencode's own, with the task `devbox agent event` reports for. */
@@ -198,8 +206,8 @@ function reportEnv({ id, launch }: Task): typeof process.env {
 
 /** Sends each event's report, one at a time, so devbox receives them in opencode's order. */
 function reporter(task: Task): (event: unknown) => void {
-  const state = newState();
-  let queue = Promise.resolve();
+  // Shared by every copy: an event two of them hear is one report.
+  const store = kept();
   const report = (payload: DevboxPayload) =>
     new Promise<void>((done) => {
       try {
@@ -222,8 +230,8 @@ function reporter(task: Task): (event: unknown) => void {
     });
   return (event) => {
     try {
-      const payload = toDevboxEvent(event, state);
-      if (payload) queue = queue.then(() => report(payload));
+      const payload = toDevboxEvent(event, store.state);
+      if (payload) store.queue = store.queue.then(() => report(payload));
     } catch {
       // Reporting is best-effort: opencode never sees an error from it.
     }

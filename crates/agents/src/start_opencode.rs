@@ -8,13 +8,20 @@ use std::path::Path;
 /// (`usage_plugins`).
 pub(crate) const STANDALONE_MARK: &str = "opencode-standalone";
 
+/// The longest the question may take; without an answer the option is not added.
+const HELP_SECONDS: u32 = 10;
+
 /// Whether the profile's `command` already says which server to use. The tool ends at once when
 /// `--standalone` comes twice or with `--server`.
 fn chooses_server(command: &str) -> bool {
-    command.split_ascii_whitespace().any(|word| {
-        let name = word.split_once('=').map_or(word, |(name, _)| name);
-        name == "--standalone" || name == "--server"
-    })
+    command
+        .split_ascii_whitespace()
+        .take_while(|word| !word.starts_with('#'))
+        .any(|word| {
+            let word = word.trim_matches(['\'', '"']);
+            let name = word.split_once('=').map_or(word, |(name, _)| name);
+            name == "--standalone" || name == "--server"
+        })
 }
 
 /// The lines that run before the launch of `tool`, and what its launch line gets after the
@@ -30,10 +37,18 @@ pub(super) fn server_choice(tool: &str, phase_file: &str) -> (String, &'static s
     if chooses_server(tool) {
         return (format!(": > {mark}\n"), "");
     }
+    // A comment would swallow `--help` and the redirections, and the question would start the tool.
+    if tool
+        .split_ascii_whitespace()
+        .any(|word| word.starts_with('#'))
+    {
+        return (format!("rm -f {mark}\n"), "");
+    }
     // The mark of the launch before stays until the answer is in: a usage read meanwhile must not
-    // run `export`. The line break keeps a comment at the end of the command from swallowing the rest.
+    // run `export`. `timeout` cannot run shell syntax, so it runs a shell that does.
+    let question = sh_quote(&format!("{tool} --help"));
     let lines = format!(
-        "standalone=\nhelp=$(unset DEVBOX_AGENT_ID DEVBOX_AGENT_LAUNCH; {tool} --help 2>&1 </dev/null\n)\ncase $help in *--standalone*) standalone=--standalone; : > {mark} ;; *) rm -f {mark} ;; esac\n"
+        "limit=\nif command -v timeout >/dev/null; then limit='timeout -k 1 {HELP_SECONDS}'; fi\nstandalone=\nhelp=$(unset DEVBOX_AGENT_ID DEVBOX_AGENT_LAUNCH; $limit bash -c {question} 2>&1 </dev/null)\ncase $?:$help in 124:*|137:*) rm -f {mark} ;; *--standalone*) standalone=--standalone; : > {mark} ;; *) rm -f {mark} ;; esac\n"
     );
     (lines, " $standalone")
 }

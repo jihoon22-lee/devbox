@@ -11,6 +11,8 @@ vi.mock("node:child_process", () => ({ spawn, default: { spawn } }));
 /** The plugin as an opencode process loads it, with nothing kept from an earlier process. */
 async function load(): Promise<typeof plugin> {
   vi.resetModules();
+  // The plugin keeps its task on the process's global object, for the copies a reload imports.
+  delete (globalThis as { [key: symbol]: unknown })[Symbol.for("devbox.opencode")];
   return (await import("../../../../../crates/agents/assets/opencode-plugin")).default;
 }
 

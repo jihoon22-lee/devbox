@@ -16,9 +16,10 @@ fn fake(root: &Path, has_standalone: bool) -> String {
     devbox_test_support::write_executable(
         &tool,
         &format!(
-            "#!/bin/sh\nif [ \"$1\" = --help ]; then printf '%s\\n' \"${{DEVBOX_AGENT_ID-unset}} ${{DEVBOX_AGENT_LAUNCH-unset}} ${{OPENCODE_CONFIG_CONTENT-unset}}\" >> {help}; printf '%s\\n' {option} >&2; exit 0; fi\nfor arg; do printf '%s\\n' \"$arg\"; done > {args}\nprintf '%s' \"$DEVBOX_AGENT_ID\" > {id}\n",
+            "#!/bin/sh\nif [ \"$1\" = --help ]; then printf '%s\\n' \"${{DEVBOX_AGENT_ID-unset}} ${{DEVBOX_AGENT_LAUNCH-unset}} ${{OPENCODE_CONFIG_CONTENT-unset}}\" >> {help}; printf '%s\\n' {option} >&2; exit 0; fi\necho run >> {runs}\nfor arg; do printf '%s\\n' \"$arg\"; done > {args}\nprintf '%s' \"$DEVBOX_AGENT_ID\" > {id}\n",
             help = sh_quote(help.to_str().expect("UTF-8")),
             args = sh_quote(args.to_str().expect("UTF-8")),
+            runs = sh_quote(root.join("runs").to_str().expect("UTF-8")),
             option = sh_quote(option),
             id = sh_quote(root.join("tool-id").to_str().expect("UTF-8")),
         ),
@@ -102,18 +103,56 @@ fn an_older_tool_after_a_newer_one_clears_the_mark() {
 
 #[test]
 fn a_command_that_already_chooses_its_server_is_not_asked_or_changed() {
-    for chosen in ["--standalone", "--server http://x", "--server=http://x"] {
+    for chosen in [
+        "--standalone",
+        "--server http://x",
+        "--server=http://x",
+        "'--standalone'",
+        "\"--server=http://x\"",
+    ] {
         let root = tempfile::tempdir().expect("owned folder");
         let command = format!("{} {chosen}", fake(root.path(), true));
         let mut p = opencode(root.path(), command);
         p.prompt_file = None;
         let ran = run(root.path(), &p);
-        let expected: String = chosen.split(' ').map(|a| format!("{a}\n")).collect();
+        let expected: String = chosen
+            .split(' ')
+            .map(|a| format!("{}\n", a.trim_matches(['\'', '"'])))
+            .collect();
         assert_eq!(ran.args, expected);
         assert_eq!(ran.help, None, "{chosen}");
         // Only opencode 2 has either option.
         assert!(ran.marked, "{chosen}");
     }
+}
+
+/// A comment would swallow `--help` and the redirections: the question would start the tool itself.
+#[test]
+fn a_command_with_a_comment_is_not_asked() {
+    let root = tempfile::tempdir().expect("owned folder");
+    let command = format!("{} # note", fake(root.path(), true));
+    let ran = run(root.path(), &opencode(root.path(), command));
+    assert_eq!(ran.help, None);
+    let runs = fs::read_to_string(root.path().join("runs")).expect("runs");
+    assert_eq!(runs, "run\n", "only the launch itself");
+    assert!(!ran.marked);
+}
+
+#[test]
+fn a_help_that_does_not_answer_in_time_adds_no_option() {
+    let root = tempfile::tempdir().expect("owned folder");
+    let command = fake(root.path(), true);
+    // It names the option, then hangs.
+    let tool = root.path().join("opencode");
+    let script = fs::read_to_string(&tool).expect("fake");
+    let hangs = script.replace(">&2; exit 0; fi", ">&2; sleep 60; fi");
+    assert_ne!(script, hangs);
+    devbox_test_support::write_executable(&tool, &hangs);
+    let started = std::time::Instant::now();
+    let ran = run(root.path(), &opencode(root.path(), command));
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    assert_eq!(ran.args, "--prompt=fix it\n");
+    assert!(!ran.marked);
 }
 
 #[test]

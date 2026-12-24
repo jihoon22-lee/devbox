@@ -14,6 +14,8 @@ let saved: Record<string, string | undefined> = {};
 beforeEach(() => {
   saved = Object.fromEntries(ENV.map((key) => [key, process.env[key]]));
   spawn.mockReset();
+  // A new opencode process.
+  delete (globalThis as { [key: symbol]: unknown })[Symbol.for("devbox.opencode")];
 });
 afterEach(() => {
   for (const key of ENV) {
@@ -77,7 +79,11 @@ function context(events: unknown[]) {
         subscribe: ({ types }: { types: string[] }) => {
           subscribed.push(types);
           return (async function* () {
-            yield* events;
+            // One at a time, as a live stream does: every listener hears an event before the next.
+            for (const event of events) {
+              await new Promise((next) => setTimeout(next, 1));
+              yield event;
+            }
           })();
         },
       },
@@ -92,14 +98,21 @@ function context(events: unknown[]) {
   };
 }
 
-test("setup reports the events of opencode 2 and empties the task's names for its commands", async () => {
+/** Gives this process a task whose reports end at once. */
+function inTask() {
   Object.assign(process.env, { DEVBOX_BIN: "/owned/devbox", DEVBOX_AGENT_ID: "a1", DEVBOX_AGENT_LAUNCH: "l1" });
   spawn.mockImplementation(() => {
     const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
     queueMicrotask(() => child.emit("exit", 0));
     return child;
   });
-  const at = (type: string) => ({ type, data: { sessionID: "ses_1" } });
+}
+const at = (type: string) => ({ type, data: { sessionID: "ses_1" } });
+const reported = () => spawn.mock.calls.map((call) => call[1]?.[4]);
+const turn = [JSON.stringify({ v: 1, event: "working", sessionId: "ses_1" }), JSON.stringify(idle)];
+
+test("setup reports the events of opencode 2 and empties the task's names for its commands", async () => {
+  inTask();
   const { ctx, hooks, subscribed } = context([at("session.execution.started"), at("session.execution.succeeded")]);
   // Returns although the hook's registration never does.
   await plugin.setup(ctx);
@@ -109,8 +122,36 @@ test("setup reports the events of opencode 2 and empties the task's names for it
   for (const hook of hooks) hook(input);
   expect(input.env).toEqual({ DEVBOX_AGENT_ID: "", DEVBOX_AGENT_LAUNCH: "", OTHER: "kept" });
   await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
-  expect(spawn.mock.calls.map((call) => call[1]?.[4])).toEqual([
-    JSON.stringify({ v: 1, event: "working", sessionId: "ses_1" }),
-    JSON.stringify(idle),
-  ]);
+  expect(reported()).toEqual(turn);
+});
+
+/** The plugin as `/reload` imports it again: a new copy of the module in the same process. */
+async function reload(): Promise<typeof plugin> {
+  vi.resetModules();
+  return (await import("../../../../../crates/agents/assets/opencode-plugin")).default;
+}
+
+test("a reload in the middle of a turn keeps the task, its state and the commands' empty names", async () => {
+  inTask();
+  await (await reload()).setup(context([at("session.execution.started")]).ctx);
+  // The id has left the environment: only what the process kept says which task this is.
+  expect(process.env.DEVBOX_AGENT_ID).toBeUndefined();
+  const after = context([at("session.execution.succeeded")]);
+  await (await reload()).setup(after.ctx);
+  const input = { env: { DEVBOX_AGENT_ID: "a1", DEVBOX_AGENT_LAUNCH: "l1" } };
+  for (const hook of after.hooks) hook(input);
+  expect(input.env).toEqual({ DEVBOX_AGENT_ID: "", DEVBOX_AGENT_LAUNCH: "" });
+  await vi.waitFor(() => expect(reported()).toEqual(turn));
+});
+
+test("two copies of the plugin that hear the same events report each state once", async () => {
+  inTask();
+  const events = [at("session.execution.started"), at("session.execution.succeeded")];
+  const first = context(events);
+  const second = context(events);
+  await (await reload()).setup(first.ctx);
+  await (await reload()).setup(second.ctx);
+  await vi.waitFor(() => expect(second.subscribed).toHaveLength(1));
+  await new Promise((done) => setTimeout(done, 20));
+  expect(reported()).toEqual(turn);
 });
