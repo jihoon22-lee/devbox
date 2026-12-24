@@ -87,9 +87,7 @@ pub(crate) fn problem_history(
     tx: &Transaction<'_>,
     owner: &str,
 ) -> rusqlite::Result<Vec<StoredRun>> {
-    tx.prepare(
-        "SELECT id,body FROM runtime_runs WHERE owner=?1 AND live=0 ORDER BY started_ms DESC,id",
-    )?
+    tx.prepare(run_index::PROBLEM_HISTORY)?
     .query_map([owner],readable)?
     .filter_map(Result::transpose)
     .take(129)

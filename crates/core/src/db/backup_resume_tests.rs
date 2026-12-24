@@ -1,0 +1,96 @@
+//! A stop between the link of a finished backup and its receipt.
+use super::*;
+
+const V1: Migration = Migration {
+    domain: "t",
+    version: 1,
+    sql: "CREATE TABLE t_items (name TEXT);",
+};
+const V2: Migration = Migration {
+    domain: "t",
+    version: 2,
+    sql: "ALTER TABLE t_items ADD COLUMN extra TEXT;",
+};
+const V3: Migration = Migration {
+    domain: "t",
+    version: 3,
+    sql: "CREATE TABLE t_more (id INTEGER);",
+};
+
+/// What `backup_at` leaves when the process ends right after the link: the finished
+/// copy under both names, its receipt still staged, and the receipt of the backup before.
+fn interrupted() -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("owned fixture");
+    let db = root.path().join("devbox.db");
+    let backups = root.path().join("backups");
+    drop(Db::open(&db, &backups, "1", &[V1]).expect("first version"));
+    drop(Db::open(&db, &backups, "2", &[V1, V2]).expect("second version"));
+    let temporary = backups.join(".devbox-backup-4711-0.tmp");
+    Connection::open(&db)
+        .expect("database")
+        .execute(
+            "VACUUM INTO ?1",
+            [temporary.to_str().expect("UTF-8 fixture")],
+        )
+        .expect("finished copy");
+    std::fs::hard_link(&temporary, backups.join("devbox-pre-3.db")).expect("linked target");
+    std::fs::write(
+        temporary.with_extension("receipt"),
+        r#"{"name":"devbox-pre-3.db","batch":[["t",1],["t",2],["t",3]]}"#,
+    )
+    .expect("staged receipt");
+    root
+}
+
+fn names(backups: &Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(backups)
+        .expect("backups")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .into_string()
+                .expect("name")
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_stop_between_the_link_and_its_receipt_does_not_block_the_next_start() {
+    let root = interrupted();
+    let db = root.path().join("devbox.db");
+    let backups = root.path().join("backups");
+    let finished = std::fs::read(backups.join("devbox-pre-3.db")).expect("linked backup");
+
+    drop(Db::open(&db, &backups, "3", &[V1, V2, V3]).expect("the next start"));
+
+    assert_eq!(names(&backups), [".devbox-backup", "devbox-pre-3.db"]);
+    assert_eq!(
+        std::fs::read(backups.join("devbox-pre-3.db")).expect("kept backup"),
+        finished
+    );
+    let receipt = std::fs::read_to_string(backups.join(".devbox-backup")).expect("receipt");
+    assert!(receipt.contains("devbox-pre-3.db"), "{receipt}");
+}
+
+#[test]
+fn a_file_of_the_same_name_that_devbox_did_not_make_is_still_refused() {
+    let root = interrupted();
+    let db = root.path().join("devbox.db");
+    let backups = root.path().join("backups");
+    let target = backups.join("devbox-pre-3.db");
+    // The same name and staged files, but not the file the staged copy was linked to.
+    std::fs::remove_file(&target).expect("unlink fixture");
+    std::fs::write(&target, b"somebody else's").expect("foreign file");
+    let before = names(&backups);
+
+    assert!(Db::open(&db, &backups, "3", &[V1, V2, V3]).is_err());
+
+    assert_eq!(names(&backups), before);
+    assert_eq!(
+        std::fs::read(target).expect("foreign file"),
+        b"somebody else's"
+    );
+}

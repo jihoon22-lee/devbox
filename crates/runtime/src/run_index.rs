@@ -36,6 +36,7 @@ CREATE INDEX runtime_runs_live ON runtime_runs(started_ms DESC, id) WHERE live=1
 // `live=1` stays a literal: SQLite uses a partial index only when the text of the
 // query implies its condition. With a project condition the index is also named,
 // or SQLite reads every run of that project through an index that starts with it.
+pub(crate) const PROBLEM_HISTORY: &str = "SELECT id,body FROM runtime_runs WHERE owner=?1 AND live=0 ORDER BY started_ms DESC,id";
 pub(crate) const LIVE_SERVICES: &str = "SELECT id,body FROM runtime_runs INDEXED BY runtime_runs_live WHERE live=1 AND owner=?1 AND (?2 IS NULL OR (def_id=?2 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.worktree') IS ?3)) AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')='service' ORDER BY json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.ready') DESC,started_ms DESC,id";
 pub(crate) const REPRESENTATIVE_LIVE: &str = "SELECT id,body FROM runtime_runs INDEXED BY runtime_runs_live WHERE live=1 AND owner=?1 AND def_id=?2 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')!='agentTest' ORDER BY started_ms DESC,id";
 pub(crate) const REPRESENTATIVE_NEWEST: &str = "SELECT id,body FROM runtime_runs WHERE owner=?1 AND def_id=?2 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')!='agentTest' ORDER BY started_ms DESC,id";

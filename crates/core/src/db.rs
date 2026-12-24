@@ -88,6 +88,69 @@ fn sync_directory(dir: &Path) -> Result<(), CoreError> {
 fn sync_directory(_: &Path) -> Result<(), CoreError> {
     Ok(())
 }
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Receipt {
+    name: String,
+    batch: Vec<(String, u32)>,
+}
+/// A stop right after the link leaves `name` without its receipt. The staged receipt
+/// and the staged copy that is the very same file prove Devbox made it; a file of that
+/// name alone proves nothing. Publishes that receipt, as the interrupted run would have.
+#[cfg(unix)]
+fn resume_publication(dir: &Path, name: &str) -> Result<bool, CoreError> {
+    use std::os::unix::fs::MetadataExt;
+    let identity = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .ok()
+            .filter(|m| m.file_type().is_file())
+            .map(|m| (m.dev(), m.ino()))
+    };
+    let Some(target) = identity(&dir.join(name)) else {
+        return Ok(false);
+    };
+    for entry in std::fs::read_dir(dir).map_err(crate::io_err("read backups dir"))? {
+        let staged = entry.map_err(crate::io_err("read backups dir"))?.path();
+        let ours = staged
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(".devbox-backup-") && n.ends_with(".receipt"));
+        let temporary = staged.with_extension("tmp");
+        if !ours || identity(&temporary) != Some(target) || identity(&staged).is_none() {
+            continue;
+        }
+        let names_target = std::fs::read(&staged)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Receipt>(&bytes).ok())
+            .is_some_and(|receipt| receipt.name == name);
+        if names_target {
+            std::fs::rename(&staged, dir.join(".devbox-backup"))
+                .map_err(crate::io_err("publish backup receipt"))?;
+            sync_directory(dir)?;
+            let _ = std::fs::remove_file(temporary);
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+#[cfg(not(unix))]
+fn resume_publication(_: &Path, _: &str) -> Result<bool, CoreError> {
+    Ok(false)
+}
+fn remove_previous(dir: &Path, old: &str, name: &str) -> Result<(), CoreError> {
+    if let Some(v) = old
+        .strip_prefix("devbox-pre-")
+        .and_then(|s| s.strip_suffix(".db"))
+        && valid_version(v)
+        && old != name
+    {
+        match std::fs::remove_file(dir.join(old)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(crate::io_err("remove previous owned backup")(e)),
+        }
+    }
+    Ok(())
+}
 fn backup(
     conn: &Connection,
     dir: &Path,
@@ -121,17 +184,12 @@ fn backup_at(
     if std::fs::symlink_metadata(&receipt).is_ok_and(|m| !m.file_type().is_file()) {
         return Err(invalid("backup receipt must be a regular file"));
     }
-    #[derive(serde::Serialize, serde::Deserialize)]
-    struct Receipt {
-        name: String,
-        batch: Vec<(String, u32)>,
-    }
     let mut batch: Vec<_> = migrations
         .iter()
         .map(|m| (m.domain.to_owned(), m.version))
         .collect();
     batch.sort();
-    let previous = match std::fs::read_to_string(&receipt) {
+    let mut previous = match std::fs::read_to_string(&receipt) {
         Ok(s) => Some(
             serde_json::from_str::<Receipt>(&s)
                 .map_err(|_| invalid("invalid backup ownership receipt"))?,
@@ -151,6 +209,15 @@ fn backup_at(
         if std::fs::symlink_metadata(dir.join(old)).is_ok_and(|m| !m.file_type().is_file()) {
             return Err(invalid("owned backup must be a regular file"));
         }
+    }
+    if previous.as_ref().is_none_or(|r| r.name != name) && resume_publication(dir, &name)? {
+        if let Some(prior) = &previous {
+            remove_previous(dir, &prior.name, &name)?;
+            sync_directory(dir)?;
+        }
+        previous = std::fs::read(&receipt)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
     }
     let owned_target = previous.as_ref().is_some_and(|r| r.name == name) && target.is_file();
     if owned_target && previous.as_ref().is_some_and(|r| r.batch == batch) {
@@ -216,19 +283,7 @@ fn backup_at(
         publish?;
         sync_directory(dir)?;
         if let Some(prior) = previous {
-            let old = prior.name;
-            if let Some(v) = old
-                .strip_prefix("devbox-pre-")
-                .and_then(|s| s.strip_suffix(".db"))
-                && valid_version(v)
-                && old != name
-            {
-                match std::fs::remove_file(dir.join(old)) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(crate::io_err("remove previous owned backup")(e)),
-                }
-            }
+            remove_previous(dir, &prior.name, &name)?;
         }
         sync_directory(dir)?;
         Ok(())
@@ -443,5 +498,7 @@ impl DbConnections {
         .map_err(|_| CoreError::DbClosed)?
     }
 }
+#[cfg(test)]
+mod backup_resume_tests;
 #[cfg(test)]
 mod tests;
