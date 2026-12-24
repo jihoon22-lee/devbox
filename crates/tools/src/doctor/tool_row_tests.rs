@@ -1,6 +1,6 @@
 use super::*;
 use devbox_protocol::system::{
-    Check, SignIn, ToolCheck, ToolPlace, ToolResult, ToolShell, UnknownReason,
+    Check, SignIn, Status, ToolCheck, ToolPlace, ToolResult, ToolShell, UnknownReason,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -15,8 +15,15 @@ struct Fake {
     tmux: Option<&'static str>,
     package: Option<&'static str>,
     lookups: AtomicUsize,
+    docker_found: bool,
+    /// What `look_only` named; like the daemon's probe, nothing else is found after it.
+    only: std::sync::Mutex<Option<Vec<String>>>,
 }
 impl Probe for Fake {
+    fn look_only(&self, programs: &[&str]) {
+        *self.only.lock().expect("owned log") =
+            Some(programs.iter().map(|p| (*p).to_owned()).collect());
+    }
     fn pid1(&self) -> Probed<String> {
         Ok("systemd".into())
     }
@@ -55,7 +62,14 @@ impl Probe for Fake {
     }
     fn tool_lookup(&self, program: &str, _: &str) -> Probed<ToolLookup> {
         self.lookups.fetch_add(1, Ordering::SeqCst);
-        if program == "docker" {
+        let only = self.only.lock().expect("owned log");
+        if only
+            .as_ref()
+            .is_some_and(|only| !only.iter().any(|p| p == program))
+        {
+            return Err(ProbeIssue::Unavailable);
+        }
+        if program == "docker" && !self.docker_found {
             return Err(ProbeIssue::Timeout);
         }
         let (login, interactive) = self
@@ -121,51 +135,74 @@ fn each_row_takes_the_first_result_that_fits() {
     assert_eq!(rust.version.as_deref(), Some("1.90.1"));
 }
 
+/// What these rows said before each got its column, written out from that code.
 #[test]
 fn the_text_rows_are_unchanged() {
+    const FAILED: &str = "확인하지 못함: 읽기 또는 명령 실행에 실패했습니다";
+    const REREAD: &str = "설치했다면 셸 환경 다시 읽기";
+    const LOGIN: &str =
+        "CLI에서 로그인 상태를 확인하세요. 키링·환경 변수 인증은 파일 존재만으로 판단하지 않습니다";
+    const HOOK: &str = "devbox가 작업마다 연결합니다";
+    use Status::{Ok as Fine, Warn};
     let rows = |checks: &[Check]| -> Vec<_> {
         checks
             .iter()
             .map(|c| (c.id.clone(), c.status, c.message.clone(), c.fix.clone()))
             .collect()
     };
-    /// The same probe without the lookup: what the rows said before the column.
-    struct Plain(Fake);
-    impl Probe for Plain {
-        fn pid1(&self) -> Probed<String> {
-            self.0.pid1()
-        }
-        fn user_manager_available(&self) -> Probed<bool> {
-            self.0.user_manager_available()
-        }
-        fn linger(&self) -> Probed<String> {
-            self.0.linger()
-        }
-        fn tmux_version(&self) -> Probed<Option<String>> {
-            self.0.tmux_version()
-        }
-        fn inotify_instances(&self) -> Probed<String> {
-            self.0.inotify_instances()
-        }
-        fn env_path_valid(&self) -> Probed<bool> {
-            self.0.env_path_valid()
-        }
-        fn which(&self, tool: &str, path: &str) -> Probed<bool> {
-            self.0.which(tool, path)
-        }
-        fn daemon_path(&self) -> String {
-            self.0.daemon_path()
-        }
-        fn hook_executable(&self) -> Probed<bool> {
-            self.0.hook_executable()
-        }
-        fn rust_versions(&self) -> Probed<RustVersions> {
-            self.0.rust_versions()
-        }
-    }
+    let expected: Vec<(String, Status, String, Option<String>)> = [
+        ("systemd", Fine, "systemd가 켜져 있습니다", None),
+        (
+            "linger",
+            Fine,
+            "linger가 켜져 있습니다(사용자 관리자 유지용 보험이며 WSL 종료를 막지는 않습니다)",
+            None,
+        ),
+        ("tool.tmux", Fine, "tmux 3.2 이상을 사용할 수 있습니다", None),
+        ("inotify", Fine, "max_user_instances=1024", None),
+        ("env", Fine, "사용자 환경을 잡아 두었습니다", None),
+        ("tool.git", Fine, "git 사용 가능", None),
+        ("tool.claude", Warn, FAILED, Some(REREAD)),
+        ("tool.codex", Warn, FAILED, Some(REREAD)),
+        ("tool.opencode", Warn, FAILED, Some(REREAD)),
+        ("tool.pi", Warn, FAILED, Some(REREAD)),
+        ("tool.agy", Warn, FAILED, Some(REREAD)),
+        ("tool.gh", Fine, "gh 사용 가능", None),
+        ("tool.node", Fine, "node 사용 가능", None),
+        ("tool.pnpm", Fine, "pnpm 사용 가능", None),
+        ("hook.binary", Fine, "상태 알림 실행 파일 사용 가능", None),
+        (
+            "wsl.idle",
+            Warn,
+            FAILED,
+            Some(
+                "앱 연결을 유지하세요. 선택적으로 Windows .wslconfig의 [general] instanceIdleTimeout=-1을 검토하세요(자동 변경 안 함)",
+            ),
+        ),
+        ("tool.rust", Fine, "cargo 1.90.0 · rustc 1.90.1", None),
+        (
+            "tool.docker",
+            Warn,
+            FAILED,
+            Some("Docker Desktop 설치·실행 상태와 이 배포판의 WSL 연동을 확인하세요"),
+        ),
+        (
+            "auth.gh",
+            Warn,
+            FAILED,
+            Some("gh auth login으로 로그인 상태를 확인하세요"),
+        ),
+        ("auth.claude", Warn, FAILED, Some(LOGIN)),
+        ("hook.claude", Fine, HOOK, None),
+        ("auth.codex", Warn, FAILED, Some(LOGIN)),
+        ("hook.codex", Fine, HOOK, None),
+    ]
+    .into_iter()
+    .map(|(id, status, message, fix)| (id.into(), status, message.into(), fix.map(Into::into)))
+    .collect();
     let described = Fake::default();
     let full = checks(&described);
-    assert_eq!(rows(&full), rows(&checks(&Plain(Fake::default()))));
+    assert_eq!(rows(&full), expected);
     for check in &full {
         assert_eq!(
             check.tool.is_some(),
@@ -187,4 +224,25 @@ fn the_text_rows_are_unchanged() {
         );
     }
     assert_eq!(described.lookups.load(Ordering::SeqCst), asked);
+}
+
+#[test]
+fn each_row_checked_alone_is_the_row_of_the_whole_check() {
+    let fake = || Fake {
+        docker_found: true,
+        tmux: Some("tmux 3.6a"),
+        ..Fake::default()
+    };
+    let json = |check: &Check| serde_json::to_value(check).expect("row");
+    let all = checks(&fake());
+    assert!(all.iter().any(|check| check.id == "tool.docker"));
+    for row in &all {
+        let alone = crate::doctor::checks_only(&fake(), std::slice::from_ref(&row.id));
+        assert_eq!(
+            alone.iter().map(json).collect::<Vec<_>>(),
+            [json(row)],
+            "{}",
+            row.id
+        );
+    }
 }

@@ -257,6 +257,53 @@ async fn a_restarted_run_moves_up_and_keeps_its_id() {
 }
 
 #[tokio::test]
+async fn an_unreadable_row_is_skipped_and_the_older_pages_still_come() {
+    let f = Fixture::new().await;
+    let project = f.project.clone();
+    f.db.write(move |tx| {
+        let insert = |id: &str, column: i64, body: String| {
+            tx.execute(
+                "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",
+                rusqlite::params![id, project, column, body],
+            )
+        };
+        for n in [1, 2, 4] {
+            let id = format!("run-{n}");
+            let run = json!({"id": id, "projectId": project, "defId": "task", "kind": "task",
+                "state": "exited", "exit": null, "startedMs": n, "endedMs": n, "restarts": 0,
+                "unit": "fixture.service", "ready": false, "pid": null, "port": null});
+            // The body of `run-4` disagrees with its column, which decides the order.
+            let mut run = run;
+            if n == 4 {
+                run["startedMs"] = json!(1);
+            }
+            let body = json!({"run": run, "restart": "no", "start_limit": null,
+                "worktree": null, "start_limit_notified": false});
+            insert(&id, n, body.to_string())?;
+        }
+        insert("broken", 3, "{".into())?;
+        Ok(())
+    })
+    .await
+    .expect("rows");
+    // Pages of one row: the unreadable one is a page of its own, with nothing in it.
+    let mut page = call(&f.runs, json!({"cursor": {"at": "newest"}, "limit": 1}))
+        .await
+        .expect("first page");
+    let mut seen = ids(&page);
+    for _ in 0..5 {
+        let Some(cursor) = page["nextCursor"].as_object() else {
+            break;
+        };
+        page = call(&f.runs, json!({"cursor": cursor, "limit": 1}))
+            .await
+            .expect("next page");
+        seen.extend(ids(&page));
+    }
+    assert_eq!(seen, ["run-4", "run-2", "run-1"]);
+}
+
+#[tokio::test]
 async fn every_run_query_uses_its_index() {
     let f = Fixture::new().await;
     let mut queries = vec![
@@ -301,8 +348,13 @@ async fn every_run_query_uses_its_index() {
             .await
             .expect("query plan");
         assert!(plan.contains(index), "{sql}\n{plan}");
+        // A later page must seek to its place, not walk the index up to it.
         assert!(
-            !plan.contains("USE TEMP B-TREE FOR ORDER BY") || index == "runtime_runs_live",
+            !sql.contains(":started") || plan.contains("started_ms<?"),
+            "{sql}\n{plan}"
+        );
+        assert!(
+            !plan.contains("USE TEMP B-TREE FOR ORDER BY") || sql == run_index::LIVE_SERVICES,
             "{sql}\n{plan}"
         );
     }

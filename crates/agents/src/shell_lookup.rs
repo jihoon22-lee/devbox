@@ -1,8 +1,8 @@
 //! Asks about many programs at once: one interactive shell and one walk of the service `PATH`,
 //! answering where each program is on both sides.
 use crate::command_path::{
-    CommandSource, LookupCache, ResolvedCommand, SHELL_TIMEOUT, ShellAnswer, ShellProbe,
-    named_path, probe_output, search_path, usable,
+    LookupCache, ResolvedCommand, SHELL_TIMEOUT, ShellAnswer, ShellProbe, named_path, preferred,
+    probe_output, search_path, usable,
 };
 use std::{
     ffi::OsStr,
@@ -33,18 +33,11 @@ pub struct BothPlaces {
 impl BothPlaces {
     /// What a lookup of this program starts: the interactive shell's, else the service's.
     pub fn resolved(&self) -> Option<ResolvedCommand> {
-        let found = |program: &PathBuf, source| ResolvedCommand {
-            program: program.clone(),
-            source,
-            version: None,
+        let shell = match &self.shell {
+            ShellAnswer::Answered(path) => path.clone(),
+            ShellAnswer::NoAnswer => None,
         };
-        match (&self.shell, &self.service) {
-            (ShellAnswer::Answered(Some(path)), _) => {
-                Some(found(path, CommandSource::InteractiveShell))
-            }
-            (_, Ok(Some(path))) => Some(found(path, CommandSource::ServicePath)),
-            _ => None,
-        }
+        preferred(shell, || self.service.clone().ok().flatten())
     }
 }
 
@@ -57,8 +50,22 @@ impl LookupCache {
         service_path: &OsStr,
         probe: &impl ShellProbe,
     ) -> Vec<BothPlaces> {
+        // A search that hangs keeps its slot, so repeated checks cannot pile up stuck threads.
+        static SLOTS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(2)));
+        self.look_all_in(SLOTS.clone(), programs, service_path, probe)
+            .await
+    }
+
+    /// [`LookupCache::look_all`] with the slots of the folder search, which a test owns.
+    async fn look_all_in(
+        &self,
+        slots: Arc<Semaphore>,
+        programs: &[&str],
+        service_path: &OsStr,
+        probe: &impl ShellProbe,
+    ) -> Vec<BothPlaces> {
         let shell = tokio::time::timeout(SHELL_TIMEOUT, probe.command_v_all(programs));
-        let (shell, service) = tokio::join!(shell, search_all(programs, service_path));
+        let (shell, service) = tokio::join!(shell, search_all(slots, programs, service_path));
         let shell = shell
             .ok()
             .filter(|answers| answers.len() == programs.len())
@@ -95,16 +102,18 @@ impl LookupCache {
 }
 
 /// [`search_path`] for each program, off the async threads. `None` when it did not finish.
-async fn search_all(programs: &[&str], service_path: &OsStr) -> Option<Vec<Option<PathBuf>>> {
-    // A search that hangs keeps its permit, so repeated checks cannot pile up stuck threads.
-    static SLOTS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(2)));
+async fn search_all(
+    slots: Arc<Semaphore>,
+    programs: &[&str],
+    service_path: &OsStr,
+) -> Option<Vec<Option<PathBuf>>> {
     let programs: Vec<String> = programs
         .iter()
         .map(|program| (*program).to_owned())
         .collect();
     let path = service_path.to_owned();
     let search = async {
-        let permit = SLOTS.clone().acquire_owned().await.ok()?;
+        let permit = slots.acquire_owned().await.ok()?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             programs

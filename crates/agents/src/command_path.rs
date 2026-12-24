@@ -357,12 +357,26 @@ struct Lookup {
     keep: bool,
 }
 
-async fn find(program: &str, service_path: &OsStr, probe: &impl ShellProbe) -> Lookup {
-    let found = |program, source| ResolvedCommand {
+fn found(program: PathBuf, source: CommandSource) -> ResolvedCommand {
+    ResolvedCommand {
         program,
         source,
         version: None,
-    };
+    }
+}
+
+/// What gets started: the interactive shell's answer, else what the service `PATH` has.
+pub(crate) fn preferred(
+    shell: Option<PathBuf>,
+    service: impl FnOnce() -> Option<PathBuf>,
+) -> Option<ResolvedCommand> {
+    match shell {
+        Some(path) => Some(found(path, CommandSource::InteractiveShell)),
+        None => service().map(|path| found(path, CommandSource::ServicePath)),
+    }
+}
+
+async fn find(program: &str, service_path: &OsStr, probe: &impl ShellProbe) -> Lookup {
     if program.is_empty() || program.chars().any(char::is_control) {
         return Lookup {
             found: None,
@@ -382,12 +396,7 @@ async fn find(program: &str, service_path: &OsStr, probe: &impl ShellProbe) -> L
         ShellAnswer::Answered(path) => (path.and_then(|path| usable(&path)), true),
         ShellAnswer::NoAnswer => (None, false),
     };
-    let found = match shell {
-        Some(path) => Some(found(path, CommandSource::InteractiveShell)),
-        None => {
-            search_path(program, service_path).map(|path| found(path, CommandSource::ServicePath))
-        }
-    };
+    let found = preferred(shell, || search_path(program, service_path));
     Lookup { found, keep }
 }
 

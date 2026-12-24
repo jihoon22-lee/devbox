@@ -136,7 +136,7 @@ impl RuntimeService {
         };
         // One row past the page tells whether another page exists.
         let read = limit + u32::from(paged);
-        let (mut items, rev) = self
+        let (mut rows, rev) = self
             .db
             .read(move |tx| {
                 let filters = run_index::Filters {
@@ -152,19 +152,27 @@ impl RuntimeService {
             })
             .await
             .internal("list executions")?;
-        let more = items.len() > limit as usize;
-        items.truncate(limit as usize);
-        let next_cursor = match items.last() {
+        let more = rows.len() > limit as usize;
+        rows.truncate(limit as usize);
+        // From the sorted columns, so an unreadable row can end a page too.
+        let next_cursor = match rows.last() {
             Some(last) if more => Some(RunsCursor::After {
-                started_ms: i64::try_from(last.run.started_ms).internal("page executions")?,
-                id: last.run.id.clone(),
+                started_ms: last.started_ms,
+                id: last.id.clone(),
                 filter,
             }),
             _ => None,
         };
+        let unreadable = rows.iter().filter(|row| row.run.is_none()).count();
+        if unreadable > 0 {
+            tracing::warn!(unreadable, "runs with an unreadable record are not listed");
+        }
         Ok(RunsResult {
             rev: rev.to_string(),
-            items: items.into_iter().map(|s| s.run).collect(),
+            items: rows
+                .into_iter()
+                .filter_map(|row| Some(row.run?.run))
+                .collect(),
             next_cursor,
         })
     }

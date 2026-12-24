@@ -302,6 +302,24 @@ fn a_silent_docker_is_a_problem_not_a_missing_tool() {
 }
 
 #[test]
+fn the_two_docker_commands_share_one_deadline() {
+    let fixture = Fixture::new();
+    // Each answers within two seconds, the two together do not. Judged by the outcome, so that a
+    // loaded machine does not fail it by being slow elsewhere.
+    fixture.tool(
+        "a",
+        "docker",
+        "if [ \"$1\" = --version ]; then /bin/sleep 1; echo 'Docker version 29.0.1, build x'; else /bin/sleep 1.5; fi",
+    );
+    let all = checks(&fixture.rows(Arc::default()));
+    assert_eq!(tool(&all, "tool.docker").version.as_deref(), Some("29.0.1"));
+    assert_eq!(
+        row(&all, "tool.docker").message,
+        "확인하지 못함: 2초 시한을 초과했습니다"
+    );
+}
+
+#[test]
 fn sign_in_comes_from_the_auth_row_and_is_asked_once() {
     for (supported, status, file, gh, agents) in [
         (true, 0, true, SignIn::SignedIn, SignIn::File),

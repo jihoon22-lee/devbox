@@ -86,12 +86,16 @@ async fn container_folder(s: &Services, source: &str) -> R<PathBuf> {
     let roots = super::observe::roots_or_none(s, "log location without projects")
         .await
         .ok_or(ObserveError::SourceUnavailable)?;
-    // The kept list first, then once more for a container it does not have.
+    // The kept list first, then once more for a container it does not have, and for a name:
+    // a name can pass to another container while the list is kept, an ID cannot.
     for age in [ReadAge::Recent, ReadAge::Now] {
         let Ok(rows) = s.containers.read(age).await.containers(&roots) else {
             continue;
         };
         if let Some(container) = find_container(&rows, source) {
+            if matches!(age, ReadAge::Recent) && container.name == source {
+                continue;
+            }
             let id = container
                 .project_id
                 .as_deref()
@@ -433,6 +437,37 @@ mod integration_tests {
                 "{text}"
             );
         }
+    }
+    #[tokio::test]
+    async fn a_name_typed_by_hand_is_read_anew_and_comes_before_an_id() {
+        let home = tempfile::tempdir().expect("fixture result");
+        let mut services = crate::build_services_for_test(home.path());
+        let a = project_with_source(&services, home.path(), "a").await;
+        let b = project_with_source(&services, home.path(), "b").await;
+        fake_docker(&mut services, home.path(), "exec /bin/cat rows");
+        rows(home.path(), &[("0123456789ab", "web", Some(&b))]);
+        let opened = open_from_container(&services, "web").await.expect("first");
+        assert_eq!(opened, source_of(&b));
+        // The name passed to a container of another project within the kept read's time.
+        rows(home.path(), &[("ba9876543210", "web", Some(&a))]);
+        // `Now` accepts a read under two seconds old.
+        tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+        let opened = open_from_container(&services, "web").await.expect("anew");
+        assert_eq!(opened, source_of(&a));
+
+        // One container is named like the ID of another: the name wins.
+        rows(
+            home.path(),
+            &[
+                ("fedcba987654", "other", Some(&a)),
+                ("111111111111", "fedcba987654", Some(&b)),
+            ],
+        );
+        fake_docker(&mut services, home.path(), "exec /bin/cat rows");
+        let opened = open_from_container(&services, "fedcba987654")
+            .await
+            .expect("the container of that name");
+        assert_eq!(opened, source_of(&b));
     }
     #[tokio::test]
     async fn a_container_without_a_project_is_refused() {

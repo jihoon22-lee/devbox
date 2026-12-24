@@ -84,10 +84,13 @@ impl Reads {
     fn slots(&self) -> std::sync::MutexGuard<'_, HashMap<String, Slot>> {
         self.projects.lock().expect("overview reads")
     }
-    /// Forget removed projects.
+    /// Forget removed projects. A slot with a read under way stays: the list of this call can
+    /// be older than the project.
     pub(crate) fn keep(&self, projects: &[Project]) {
-        self.slots()
-            .retain(|id, _| projects.iter().any(|p| p.id == *id));
+        self.slots().retain(|id, slot| {
+            projects.iter().any(|p| p.id == *id)
+                || slot.flight.as_ref().is_some_and(Flight::running)
+        });
     }
     fn running(&self, project: &str) -> Option<Flight> {
         let slots = self.slots();

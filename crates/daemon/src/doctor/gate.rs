@@ -86,7 +86,10 @@ impl State {
             let result = tokio::select! {
                 biased;
                 () = state.closed.cancelled() => Answer::NotStarted,
-                () = turn => {
+                // Another thread can close the gate between the two polls above.
+                () = turn => if state.closed.is_cancelled() {
+                    Answer::NotStarted
+                } else {
                     if let Some(slot) = slot {
                         *slot(&mut state.queue()) = Some(own);
                     }

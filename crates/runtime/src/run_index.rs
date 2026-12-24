@@ -46,8 +46,8 @@ impl Filters<'_> {
     }
 }
 
-/// Only the conditions in use are written: an optional-OR predicate would keep
-/// SQLite from seeking in the index.
+/// The conditions an index can use are written only when in use: an optional-OR
+/// form of them would keep SQLite from seeking. The others are always there.
 pub(crate) fn list_sql(project: bool, definition: bool, after: bool) -> String {
     let project = if project {
         "project_id=:project"
@@ -65,11 +65,18 @@ pub(crate) fn list_sql(project: bool, definition: bool, after: bool) -> String {
         ""
     };
     format!(
-        "SELECT body FROM runtime_runs \
+        "SELECT started_ms,id,body FROM runtime_runs \
          WHERE {project}{definition}{after} \
            AND (:agent IS NULL OR (json_extract(body,'$.run.kind')='agentTest' AND COALESCE(json_extract(body,'$.run.agentId'), json_extract(body,'$.worktree'))=:agent)) \
          ORDER BY started_ms DESC,id LIMIT :limit"
     )
+}
+
+/// One row of a page: its place in the order, and the run if its body can be read.
+pub(crate) struct Listed {
+    pub started_ms: i64,
+    pub id: String,
+    pub run: Option<StoredRun>,
 }
 
 /// Newest first; `after` is the start time and ID of the row before the page.
@@ -78,7 +85,7 @@ pub(crate) fn list(
     filters: Filters<'_>,
     after: Option<(i64, &str)>,
     limit: u32,
-) -> rusqlite::Result<Vec<StoredRun>> {
+) -> rusqlite::Result<Vec<Listed>> {
     let query = list_sql(
         filters.project.is_some(),
         filters.definition.is_some(),
@@ -97,6 +104,12 @@ pub(crate) fn list(
         params.push((":id", id));
     }
     tx.prepare(&query)?
-        .query_map(params.as_slice(), |r| run_store::decode(r.get(0)?))?
+        .query_map(params.as_slice(), |r| {
+            Ok(Listed {
+                started_ms: r.get(0)?,
+                id: r.get(1)?,
+                run: run_store::decode(r.get(2)?).ok(),
+            })
+        })?
         .collect()
 }

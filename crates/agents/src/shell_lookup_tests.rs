@@ -120,3 +120,46 @@ async fn the_answers_refresh_the_cache_and_silence_keeps_it() {
     let kept = cache.resolve("fixture-cli", path, &shell).await;
     assert_eq!(kept.map(|found| found.program), Some(interactive));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_shell_that_never_returns_leaves_the_service_path() {
+    struct Hung;
+    impl ShellProbe for Hung {
+        fn command_v<'a>(&'a self, _: &'a str) -> BoxFuture<'a, ShellAnswer> {
+            Box::pin(std::future::pending())
+        }
+        fn command_v_all<'a>(&'a self, _: &'a [&'a str]) -> BoxFuture<'a, Vec<ShellAnswer>> {
+            Box::pin(std::future::pending())
+        }
+    }
+    let root = tempfile::tempdir().expect("owned fixture");
+    let login = tool(root.path(), "fixture-cli");
+    let found = LookupCache::stopped()
+        .look_all(&["fixture-cli"], root.path().as_os_str(), &Hung)
+        .await;
+    assert_eq!(found[0].shell, ShellAnswer::NoAnswer);
+    assert_eq!(found[0].resolved().map(|found| found.program), Some(login));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_path_not_searched_in_time_is_not_remembered_as_missing() {
+    struct Nowhere;
+    impl ShellProbe for Nowhere {
+        fn command_v<'a>(&'a self, _: &'a str) -> BoxFuture<'a, ShellAnswer> {
+            Box::pin(async { ShellAnswer::Answered(None) })
+        }
+    }
+    let root = tempfile::tempdir().expect("owned fixture");
+    let login = tool(root.path(), "fixture-cli");
+    let path = root.path().as_os_str();
+    let cache = LookupCache::stopped();
+    // No slot ever frees, as when earlier searches hang on a folder.
+    let slots = Arc::new(Semaphore::new(0));
+    let found = cache
+        .look_all_in(slots, &["fixture-cli"], path, &Nowhere)
+        .await;
+    assert_eq!(found[0].service, Err(Unseen));
+    assert_eq!(found[0].resolved(), None);
+    let next = cache.resolve("fixture-cli", path, &Nowhere).await;
+    assert_eq!(next.map(|found| found.program), Some(login));
+}

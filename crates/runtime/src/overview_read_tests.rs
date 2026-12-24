@@ -323,3 +323,29 @@ async fn a_project_whose_turn_never_came_is_not_called_slow() {
         assert!(!reasons.contains_key(project));
     }
 }
+
+#[tokio::test]
+async fn a_call_with_an_older_list_does_not_forget_a_read_under_way() {
+    let f = Fixture::new().await;
+    define(&f, &f.project, vec![task("first")]).await;
+    let gate = Gate::install(&f, Duration::ZERO);
+    gate.hold(std::slice::from_ref(&f.project));
+    let call = || {
+        let runs = f.runs.clone();
+        tokio::spawn(async move { runs.overview(all()).await.expect("overview") })
+    };
+    let first = call();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while gate.reads(&f.project) == 0 {
+        assert!(Instant::now() < deadline, "the first call reads");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // A call that listed the projects before this one was added.
+    f.runs.reads.keep(&[]);
+    let second = call();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    gate.release();
+    first.await.expect("first");
+    second.await.expect("second");
+    assert_eq!(gate.reads(&f.project), 1);
+}
