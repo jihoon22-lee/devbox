@@ -152,16 +152,29 @@ fn is_settings(file: &Path) -> bool {
     is_one_of(file.file_name(), &SETTINGS) && !listed
 }
 
-/// The settings in the user's home that OpenCode reads as those of a level above the folder.
+/// The folders in the user's home whose settings OpenCode reads as those of a level above the
+/// folder, in its order.
 pub(super) fn below_home(place: &Place<'_>) -> Vec<PathBuf> {
     let home = fs::canonicalize(place.home).unwrap_or_else(|_| place.home.to_owned());
     if !place.folder.starts_with(&home) {
         return Vec::new();
     }
-    [home.join(".opencode"), home]
-        .iter()
-        .flat_map(|folder| SETTINGS.map(|name| folder.join(name)))
-        .collect()
+    vec![home.clone(), home.join(".opencode")]
+}
+
+/// Something is where OpenCode looks for agent files in a folder of its settings, or cannot be
+/// looked at. What it forbids or allows is not read.
+pub(super) fn agent_files(folder: &Path) -> bool {
+    ["agent", "agents", "mode", "modes"].iter().any(|name| {
+        let agents = folder.join(name);
+        match seen(&agents) {
+            Ok(Seen::Absent) => false,
+            Ok(Seen::There) => {
+                fs::read_dir(agents).map_or(true, |mut entries| entries.next().is_some())
+            }
+            Ok(Seen::Unsure) | Err(_) => true,
+        }
+    })
 }
 
 /// The settings files this conversation reads, apart from the variable, in the order OpenCode
@@ -178,11 +191,12 @@ pub(super) fn files(place: &Place<'_>, open: &Open, every: bool) -> Vec<PathBuf>
             .unwrap_or_else(|| place.home.join(".config"))
             .join("opencode")
     });
-    let mut project = if every || open.trust != FolderSettings::Without {
-        below_home(place)
-    } else {
-        Vec::new()
-    };
+    let mut project = Vec::new();
+    if every || open.trust != FolderSettings::Without {
+        for folder in below_home(place) {
+            project.extend(SETTINGS.map(|name| folder.join(name)));
+        }
+    }
     project.extend(
         open.shown
             .iter()

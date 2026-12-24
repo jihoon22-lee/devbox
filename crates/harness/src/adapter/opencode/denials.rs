@@ -16,7 +16,21 @@ pub(super) const AGENTS: [&str; 4] = ["build", "plan", "general", "explore"];
 pub(super) struct Rules {
     top: Vec<Value>,
     /// Of one of [`AGENTS`] alone, in their order.
-    agents: [Vec<Value>; 4],
+    agents: [Agent; 4],
+    others: bool,
+}
+
+#[derive(Default)]
+struct Agent {
+    rules: Vec<Value>,
+    disabled: bool,
+}
+
+type Fields = Vec<(String, Box<RawValue>)>;
+
+fn field<'a>(fields: &'a Fields, name: &str) -> Option<&'a RawValue> {
+    let found = fields.iter().find(|(key, _)| key == name);
+    found.map(|(_, value)| &**value)
 }
 
 impl Rules {
@@ -26,21 +40,24 @@ impl Rules {
             &|name| config.get(name).map(|value| &**value),
             &mut self.top,
         );
-        for container in ["mode", "agent", "agents"] {
-            let agents = config
-                .get(container)
-                .map_or_else(Vec::new, |own| entries(own));
-            for (name, own) in AGENTS.iter().zip(&mut self.agents) {
-                for (_, agent) in agents.iter().filter(|(key, _)| key == name) {
-                    let fields = entries(agent);
-                    let field = |name: &str| {
-                        fields
-                            .iter()
-                            .find(|(key, _)| key == name)
-                            .map(|(_, value)| &**value)
-                    };
-                    listed(&field, own);
-                }
+        // The last of these that names an agent is its entry.
+        for (container, disabled) in [
+            ("agent", "disable"),
+            ("mode", "disable"),
+            ("agents", "disabled"),
+        ] {
+            for (name, agent) in inside(config, container) {
+                let agent = entries(&agent);
+                let disabled = field(&agent, disabled).is_some_and(|on| on.get() == "true");
+                let Some(index) = AGENTS.iter().position(|own| *own == name) else {
+                    let rights = ["permission", "permissions", "tools"];
+                    self.others |=
+                        disabled || rights.iter().any(|name| field(&agent, name).is_some());
+                    continue;
+                };
+                let own = &mut self.agents[index];
+                listed(&|name| field(&agent, name), &mut own.rules);
+                own.disabled = disabled;
             }
         }
     }
@@ -57,18 +74,55 @@ impl Rules {
 
     /// The same for one agent, whose own rules come after all of the top level.
     pub(super) fn agent(&self, index: usize) -> Vec<Value> {
-        kept(&[&self.top[..], &self.agents[index]].concat())
+        kept(&[&self.top[..], &self.agents[index].rules].concat())
     }
 
     /// The agent has a `deny` or an `ask` of its own.
     pub(super) fn stricter_agent(&self, index: usize) -> bool {
-        !kept(&self.agents[index]).is_empty()
+        !kept(&self.agents[index].rules).is_empty()
     }
 
-    /// There is a `deny` or an `ask` somewhere.
-    pub(super) fn stricter(&self) -> bool {
-        !kept(&self.top).is_empty() || (0..AGENTS.len()).any(|index| self.stricter_agent(index))
+    /// The user switched the agent off. Any entry read later brings it back.
+    pub(super) fn disabled(&self, index: usize) -> bool {
+        self.agents[index].disabled
     }
+
+    /// There is a `deny` or an `ask` somewhere, or an agent is switched off.
+    pub(super) fn stricter(&self) -> bool {
+        !kept(&self.top).is_empty()
+            || (0..AGENTS.len()).any(|index| self.stricter_agent(index) || self.disabled(index))
+    }
+
+    /// An agent that is not one of [`AGENTS`] has rights of its own or is switched off.
+    pub(super) fn others(&self) -> bool {
+        self.others
+    }
+}
+
+/// The rules of an agent's entry in the old form. OpenCode does not look at it next to an entry in
+/// the new form.
+pub(super) fn old_entry(config: &Object, agent: &str) -> Vec<Value> {
+    let mut rules = Vec::new();
+    for container in ["mode", "agent"] {
+        if let Some(entry) = field(&inside(config, container), agent) {
+            let entry = entries(entry);
+            listed(&|name| field(&entry, name), &mut rules);
+            break;
+        }
+    }
+    rules
+}
+
+/// The policies as written. The old name still counts, before the new one.
+pub(super) fn policies(config: &Object) -> Vec<Box<RawValue>> {
+    let experimental = inside(config, "experimental");
+    let old = field(&experimental, "policies");
+    [old, config.get("policies").map(|new| &**new)]
+        .into_iter()
+        .flatten()
+        .filter_map(|list| serde_json::from_str::<Vec<Box<RawValue>>>(list.get()).ok())
+        .flatten()
+        .collect()
 }
 
 pub(super) fn is_denial(rule: &Value) -> bool {
@@ -97,7 +151,7 @@ fn kept(rules: &[Value]) -> Vec<Value> {
 }
 
 /// An object with its keys as written: the last match wins, so their order says something.
-struct Ordered(Vec<(String, Box<RawValue>)>);
+struct Ordered(Fields);
 
 impl<'de> Deserialize<'de> for Ordered {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
@@ -122,8 +176,15 @@ impl<'de> Deserialize<'de> for Ordered {
 }
 
 /// Nothing for what is not an object.
-fn entries(value: &RawValue) -> Vec<(String, Box<RawValue>)> {
+fn entries(value: &RawValue) -> Fields {
     serde_json::from_str::<Ordered>(value.get()).map_or_else(|_| Vec::new(), |object| object.0)
+}
+
+/// The entries of one field of a settings object.
+fn inside(config: &Object, name: &str) -> Fields {
+    config
+        .get(name)
+        .map_or_else(Vec::new, |value| entries(value))
 }
 
 fn effect(value: &RawValue) -> Option<String> {

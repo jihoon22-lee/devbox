@@ -203,6 +203,67 @@ fn the_plan_rules_are_added_to_the_users_entry() {
     );
 }
 
+/// OpenCode takes an entry in the new form for the whole of one in the old form, so what that one
+/// says about rights goes into ours.
+#[test]
+fn the_plan_entry_of_the_old_form_keeps_its_rules() {
+    let (_keep, root) = root();
+    for container in ["agent", "mode"] {
+        let own = json!({container: {"plan": {
+            "permission": {"bash": {"*": "deny", "git *": "allow"}, "read": "ask"},
+            "tools": {"webfetch": false},
+        }}});
+        let denied = [deny("shell", "*"), deny("webfetch", "*")];
+        let mut rules = vec![
+            deny("shell", "*"),
+            rule("shell", "git *", "allow"),
+            ask_of("read", "*"),
+            deny("webfetch", "*"),
+        ];
+        rules.extend(
+            plan(&root, &denied)
+                .as_array()
+                .expect("list")
+                .iter()
+                .cloned(),
+        );
+        let (_, value) = given(
+            &root,
+            Some(&own.to_string()),
+            FolderSettings::NotAsked,
+            None,
+        );
+        assert_eq!(value["agents"], json!({"plan": {"permissions": rules}}));
+    }
+}
+
+/// Any later entry of an agent brings it back.
+#[test]
+fn an_agent_the_user_switched_off_stays_off() {
+    let (_keep, root) = root();
+    let nobody = |variable: &Value| {
+        let text = variable.to_string();
+        given(&root, Some(&text), FolderSettings::NotAsked, None).1
+    };
+    let old = json!({"agent": {"plan": {"disable": true}}});
+    let value = nobody(&old);
+    assert_eq!(value["agent"], old["agent"]);
+    assert!(value.get("agents").is_none());
+    write(
+        &root,
+        OWN,
+        r#"{"agents": {"plan": {"disabled": true}, "build": {"disabled": true}}}"#,
+    );
+    assert!(nobody(&json!({})).get("agents").is_none());
+    // The variable is read last.
+    let on = nobody(&json!({"agents": {"plan": {}}}));
+    assert_eq!(on["agents"]["plan"]["permissions"], plan(&root, &[]));
+    let (_, asked) = given(&root, None, FolderSettings::NotAsked, Some(ASK));
+    assert_eq!(asked["agents"]["plan"], json!({"disabled": true}));
+    // The one agent that `ask` needs.
+    assert_eq!(asked["agents"]["build"], json!({"permissions": rules()}));
+}
+
 /// The settings below home are dropped with the project, and what they forbid with them.
 #[test]
 fn without_the_folder_what_is_forbidden_below_home_stays() {

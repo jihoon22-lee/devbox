@@ -1,7 +1,8 @@
 //! Which files of a folder OpenCode would run or take permissions from. It reads every level up
 //! to `/`, asking nothing, so a file missed here is a program that runs unasked.
 
-use super::{moves_settings, overrides};
+use super::command::{Start, overrides, start};
+use super::home;
 use crate::adapter::found::Found;
 use crate::adapter::{Place, TrustFiles};
 use std::fs;
@@ -12,6 +13,20 @@ pub(super) const FOLDERS: [&str; 10] = [
     "plugin", "plugins", "command", "commands", "agent", "agents", "mode", "modes", "tool", "tools",
 ];
 pub(super) const SETTINGS: [&str; 2] = ["opencode.json", "opencode.jsonc"];
+
+pub(super) const COMMAND: &str = "프로필의 명령이 OpenCode의 설정을 바꿀 수 있어 이 폴더의 설정을 빼고 시작할 수 없습니다. 무엇을 먼저 물을지는 OpenCode의 설정이 정합니다.";
+pub(super) const EMPTY: &str = "프로필의 명령이 환경 변수를 비우고 OpenCode를 시작해 Devbox가 이 폴더의 설정을 빼거나 먼저 묻게 할 수 없습니다. 무엇을 먼저 물을지는 OpenCode의 설정만 정합니다.";
+pub(super) const HOME: &str = "이 폴더의 설정을 빼면 홈 폴더의 OpenCode 설정이 막아 둔 것까지 풀릴 수 있어 빼고 시작할 수 없습니다.";
+
+/// Why the folder's settings cannot be left out, for the screen that asks about its files.
+pub fn note(place: &Place<'_>) -> Option<&'static str> {
+    match start(place.command) {
+        Start::Empty => Some(EMPTY),
+        Start::Unsure => Some(COMMAND),
+        Start::Itself if overrides(place.command) => Some(COMMAND),
+        Start::Itself => home::dropped(place).lost.then_some(HOME),
+    }
+}
 
 pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
     let home = fs::canonicalize(place.home).unwrap_or_else(|_| place.home.to_owned());
@@ -34,7 +49,6 @@ pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
     }
     Ok(TrustFiles {
         files: found.into_files(),
-        // Where the command moves the settings, what leaving them out drops cannot be known.
-        without: !overrides(place.command) && !moves_settings(place.command),
+        without: note(place).is_none(),
     })
 }

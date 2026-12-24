@@ -1,0 +1,170 @@
+//! Leaving the project out drops the settings below home too. What those forbid is said again, and
+//! where that cannot be done the project is not left out.
+
+use super::super::environment::environment_in;
+use super::super::trust::HOME;
+use super::super::{ASK, trust_files, trust_note};
+use super::{CONTENT, OWN, RULED, policies, root, write};
+use crate::adapter::{FolderSettings, Open, Place};
+use serde_json::{Value, json};
+use std::ffi::OsString;
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::path::Path;
+
+/// The content given to a folder, with what the user's variable says.
+fn given(
+    root: &Path,
+    folder: &str,
+    variable: Option<&str>,
+    trust: FolderSettings,
+    permission: Option<&str>,
+) -> io::Result<Value> {
+    let folder = root.join(folder);
+    fs::create_dir_all(&folder).expect("folder");
+    let var = |name: &str| variable.filter(|_| name == CONTENT).map(OsString::from);
+    let mut open = Open {
+        trust,
+        ..Open::default()
+    };
+    open.settings.permission = permission.map(str::to_owned);
+    let place = Place {
+        folder: &folder,
+        home: &root.join("home"),
+        var: &var,
+        command: "opencode",
+    };
+    let note = trust_note(&place);
+    let without = trust_files(&place).expect("readable").without;
+    assert_eq!(without, note.is_none());
+    assert!(without || note == Some(HOME));
+    let result = environment_in(&root.join("etc"), &place, &open);
+    if trust == FolderSettings::Without {
+        assert_eq!(result.is_ok(), without);
+    }
+    let variables = result?;
+    let (name, text) = variables.last().expect("content");
+    assert_eq!(*name, CONTENT);
+    Ok(serde_json::from_str(text).expect("JSON"))
+}
+
+fn policy(action: &str, resource: &str, effect: &str) -> Value {
+    json!({"action": action, "resource": resource, "effect": effect})
+}
+
+/// OpenCode goes through the files backwards, so what the last file says comes first and an
+/// exception stays one.
+#[test]
+fn what_policies_below_home_forbid_is_said_again() {
+    let (_keep, root) = root();
+    write(&root, OWN, RULED);
+    let auto = "experimental.tool.auto";
+    let says = |list: &[Value]| json!({"policies": list}).to_string();
+    let plain = [
+        policy("tool.use", "shell:git *", "allow"),
+        policy(auto, "read:a", "deny"),
+    ];
+    write(&root, "home/opencode.json", &says(&plain));
+    let own = [
+        policy("tool.use", "shell:*", "deny"),
+        policy(auto, "*", "allow"),
+    ];
+    write(&root, "home/.opencode/opencode.json", &says(&own));
+    let older = [policy("provider.use", "x", "deny")];
+    let newer = [policy("tool.use", "read:secret.txt", "deny")];
+    let both = json!({"experimental": {"policies": older}, "policies": newer});
+    write(
+        &root,
+        "home/.opencode/opencode.jsonc",
+        &format!("// mine\n{both}"),
+    );
+    let mine = [
+        policy(auto, "grep:*", "deny"),
+        policy("tool.use", "edit:*", "allow"),
+    ];
+    let users = [&mine[..], &older, &newer, &own, &plain].concat();
+    let without = FolderSettings::Without;
+    assert_eq!(
+        given(&root, "home/p", Some(&says(&mine)), without, None).expect("holds"),
+        json!({"policies": users})
+    );
+    // Ours ask, and the user's own asking stays behind our `allow` for reading.
+    let ours = policies();
+    let asked = [
+        policy(auto, "grep:*", "deny"),
+        policy(auto, "read:a", "deny"),
+    ];
+    let all = [&users[..], ours.as_array().expect("list"), &asked].concat();
+    for trust in [FolderSettings::NotAsked, without] {
+        let value = given(&root, "home/p", Some(&says(&mine)), trust, Some(ASK)).expect("holds");
+        assert_eq!(value["policies"], json!(all));
+    }
+    // Outside home OpenCode does not read those files.
+    assert_eq!(
+        given(&root, "up/p", None, without, None).expect("holds"),
+        json!({})
+    );
+}
+
+#[test]
+fn what_cannot_be_said_again_keeps_the_project_in() {
+    let entry = |name: &str, field: Value| json!({"agents": {name: field}}).to_string();
+    let rule = json!([{"action": "shell", "resource": "*", "effect": "deny"}]);
+    let own = "home/.opencode/opencode.json";
+    for (file, text) in [
+        ("home/.opencode/agent/a.md", String::new()),
+        ("home/.opencode/agents/team/build.md", String::new()),
+        ("home/.opencode/mode/a.md", String::new()),
+        ("home/.opencode/modes/a.md", String::new()),
+        (own, entry("mine", json!({"permissions": rule}))),
+        (own, entry("mine", json!({"disabled": true}))),
+        (
+            "home/opencode.jsonc",
+            r#"{"agent": {"mine": {"permission": {"bash": "deny"}}}}"#.into(),
+        ),
+        (own, r#"{"mode": {"mine": {"tools": {}}}}"#.into()),
+        // What such a file forbids is not known.
+        (own, "{".into()),
+    ] {
+        let (_keep, root) = root();
+        write(&root, OWN, RULED);
+        write(&root, file, &text);
+        let without = |folder: &str| given(&root, folder, None, FolderSettings::Without, None);
+        let error = without("home/p").expect_err("cannot hold");
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{file}: {text}");
+        without("up/p").expect("not read from there");
+        // Asking still covers commands and edits, but not what a file could not tell.
+        let asked = given(&root, "home/p", None, FolderSettings::NotAsked, Some(ASK));
+        assert_eq!(asked.is_ok(), text != "{", "{file}: {text}");
+    }
+    let (_keep, root) = root();
+    write(&root, OWN, RULED);
+    fs::create_dir_all(root.join("home/.opencode/agents")).expect("folder");
+    write(&root, own, &entry("mine", json!({"system": "s"})));
+    let without = || given(&root, "home/p", None, FolderSettings::Without, None);
+    without().expect("nothing is forbidden");
+    std::os::unix::fs::symlink("gone", root.join("home/.opencode/modes")).expect("link");
+    without().expect_err("cannot be looked at");
+}
+
+/// An agent that was switched off below home does not come back.
+#[test]
+fn an_agent_switched_off_below_home_stays_off() {
+    let (_keep, root) = root();
+    write(&root, OWN, RULED);
+    write(
+        &root,
+        "home/opencode.json",
+        r#"{"agent": {"plan": {"disable": true}, "build": {"disable": false}}}"#,
+    );
+    let without = FolderSettings::Without;
+    let ruled: Value = serde_json::from_str(RULED).expect("JSON");
+    assert_eq!(
+        given(&root, "home/p", None, without, None).expect("holds"),
+        json!({"permissions": ruled["permissions"], "agents": {"plan": {"disabled": true}}})
+    );
+    // The variable is read later.
+    let on = r#"{"agents": {"plan": {}}}"#;
+    let value = given(&root, "home/p", Some(on), without, None).expect("holds");
+    assert_eq!(value["agents"], json!({"plan": {}}));
+}

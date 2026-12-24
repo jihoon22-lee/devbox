@@ -8,7 +8,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
+mod commands;
 mod denials;
+mod home;
 
 const DISABLE: [&str; 2] = [
     "OPENCODE_DISABLE_PROJECT_CONFIG",
@@ -293,20 +295,6 @@ fn a_request_that_cannot_hold_is_an_error() {
     }
 }
 
-/// Only a command that sets the settings themselves decides what is asked.
-#[test]
-fn a_command_that_only_keeps_the_project_out_still_gets_the_rules() {
-    let (_keep, root) = root();
-    for command in [
-        "OPENCODE_DISABLE_PROJECT_CONFIG=1 opencode",
-        "OPENCODE_CONFIG_PROJECT_DISABLE=1 opencode",
-    ] {
-        let variables = run(&root, command, None, FolderSettings::NotAsked, None).expect("holds");
-        assert_eq!(variables.len(), 1, "{command}");
-        assert_eq!(variables[0].0, CONTENT);
-    }
-}
-
 fn policies() -> Value {
     let policy = |resource: &str, effect: &str| json!({"action": "experimental.tool.auto", "resource": resource, "effect": effect});
     json!([
@@ -319,106 +307,27 @@ fn policies() -> Value {
     ])
 }
 
+/// The last one that matches wins: an `allow` of the user does not lift our asking, and our `allow`
+/// for reading does not lift theirs.
 #[test]
-fn the_users_own_policies_come_before_ours() {
+fn neither_the_users_policies_nor_ours_lift_what_the_other_asks() {
     let (_keep, root) = root();
-    let own =
-        r#"{"policies":[{"action":"experimental.tool.auto","resource":"*","effect":"allow"}]}"#;
-    let (_, value) = given(&root, Some(own), FolderSettings::NotAsked, Some(ASK));
-    let mut expected = vec![json!(
-        {"action": "experimental.tool.auto", "resource": "*", "effect": "allow"}
-    )];
+    let auto = "experimental.tool.auto";
+    let own = [
+        json!({"action": auto, "resource": "read:*", "effect": "deny"}),
+        json!({"action": auto, "resource": "*", "effect": "allow"}),
+        json!({"action": "tool.use", "resource": "shell:x", "effect": "deny"}),
+    ];
+    let text = json!({"policies": own}).to_string();
+    let mut expected = own.to_vec();
     expected.extend(policies().as_array().expect("list").iter().cloned());
-    assert_eq!(value["policies"], Value::Array(expected));
-}
-
-/// A command that sends OpenCode elsewhere makes it read files that are not looked at here. A
-/// rule of ours would come after theirs and could lift it, so only the policies are given: they
-/// ask without lifting a denial.
-#[test]
-fn a_command_that_moves_the_settings_gets_only_the_policies_and_no_choice() {
-    let (_keep, root) = root();
-    write(&root, OWN, RULED);
-    for command in [
-        "OPENCODE_CONFIG=/other.json opencode",
-        "env OPENCODE_CONFIG_DIR=/other opencode",
-        "sh -c 'export XDG_CONFIG_HOME=/other; opencode'",
-        "HOME=/other opencode",
-        "export HOME=/other; $HOME/bin/opencode",
-        "unset HOME; opencode",
-        "sh -c 'unset -v A OPENCODE_CONFIG; opencode'",
-        "env -u XDG_CONFIG_HOME opencode",
-        "env -uHOME opencode",
-        "env -u \"OPENCODE_CONFIG_DIR\" opencode",
-        "env --unset=OPENCODE_CONFIG_DIR opencode",
-        "env --unset HOME opencode",
-        "env -i opencode",
-        "/usr/bin/env -C /x -i opencode",
-        "env --ignore-environment opencode",
-        "env - opencode",
-    ] {
-        for trust in [FolderSettings::NotAsked, FolderSettings::Use] {
-            assert_eq!(
-                given_for(&root, command, None, trust),
-                (vec![CONTENT], json!({"policies": policies()})),
-                "{command}"
-            );
-        }
-        let own =
-            r#"{"model":"m","permissions":[{"action":"shell","resource":"*","effect":"deny"}]}"#;
-        let (_, value) = given_for(&root, command, Some(own), FolderSettings::NotAsked);
-        let mut expected: Value = serde_json::from_str(own).expect("JSON");
-        expected["policies"] = policies();
-        assert_eq!(value, expected, "{command}");
-        // What leaving the project out drops cannot be known either.
-        for (trust, chosen) in [
-            (FolderSettings::NotAsked, Some(ASK)),
-            (FolderSettings::Without, None),
-        ] {
-            let error = run(&root, command, None, trust, chosen).expect_err("cannot hold");
-            assert_eq!(error.kind(), ErrorKind::InvalidInput, "{command}");
-        }
-        let choices = permissions_in(&root.join("etc"), FolderSettings::NotAsked, command);
-        assert!(choices.is_empty(), "{command}");
-    }
-}
-
-/// Reading such a variable moves nothing.
-#[test]
-fn a_command_that_only_reads_a_variable_moves_nothing() {
-    let (_keep, root) = root();
-    write(&root, OWN, RULED);
-    for command in [
-        "$HOME/.opencode/bin/opencode",
-        "${HOME}/bin/opencode",
-        "\"$HOME\"/bin/opencode",
-        "$XDG_CONFIG_HOME/opencode/run",
-        "XDG_DATA_HOME=/d CODEX_HOME=/c opencode",
-        "opencode --port 0",
-        "unset CODEX_HOME; opencode",
-        "env -u XDG_DATA_HOME FOO=1 opencode",
-        "env FOO=1 opencode -i",
-        "env -C /x/i opencode --unset HOME",
-        "venv -i opencode",
-    ] {
-        let variables = run(&root, command, None, FolderSettings::NotAsked, None).expect("holds");
-        assert!(variables.is_empty(), "{command}");
-        let choices = permissions_in(&root.join("etc"), FolderSettings::NotAsked, command);
-        assert_eq!(choices.len(), 1, "{command}");
-    }
-}
-
-/// The names and the content of what `command` is given, without anything being chosen.
-fn given_for(
-    root: &Path,
-    command: &str,
-    content: Option<&str>,
-    trust: FolderSettings,
-) -> (Vec<&'static str>, Value) {
-    let variables = run(root, command, content, trust, None).expect("holds");
-    let names = variables.iter().map(|(name, _)| *name).collect();
-    let (_, text) = variables.last().expect("content");
-    (names, serde_json::from_str(text).expect("JSON"))
+    expected.push(own[0].clone());
+    let (_, value) = given(&root, Some(&text), FolderSettings::NotAsked, Some(ASK));
+    assert_eq!(value["policies"], json!(expected));
+    let command = "npx opencode";
+    let moved = run(&root, command, Some(&text), FolderSettings::NotAsked, None).expect("holds");
+    let value: Value = serde_json::from_str(&moved[0].1).expect("JSON");
+    assert_eq!(value, json!({"policies": expected}));
 }
 
 /// What such a file forbids cannot be known.
@@ -488,41 +397,6 @@ fn what_is_forbidden_below_home_stays_when_the_project_is_left_out() {
         value["permissions"],
         with(rules(), &[deny("read", "secret.txt")])
     );
-}
-
-/// OpenCode drops the settings below home with the project, so what they say decides nothing.
-#[test]
-fn a_rule_the_command_leaves_out_decides_nothing() {
-    let (_keep, root) = root();
-    write(&root, "home/opencode.json", RULED);
-    let folder = root.join("home/p");
-    fs::create_dir_all(&folder).expect("folder");
-    let names = |command: &str| -> Vec<&'static str> {
-        environment_in(
-            &root.join("etc"),
-            &Place {
-                folder: &folder,
-                home: &root.join("home"),
-                var: &|_| None,
-                command,
-            },
-            &Open {
-                trust: FolderSettings::NotAsked,
-                ..Open::default()
-            },
-        )
-        .expect("holds")
-        .into_iter()
-        .map(|(name, _)| name)
-        .collect()
-    };
-    assert!(names("opencode").is_empty());
-    for command in [
-        "OPENCODE_DISABLE_PROJECT_CONFIG=1 opencode",
-        "OPENCODE_CONFIG_PROJECT_DISABLE=1 opencode",
-    ] {
-        assert_eq!(names(command), [CONTENT], "{command}");
-    }
 }
 
 /// An agent of the system may allow what is asked.

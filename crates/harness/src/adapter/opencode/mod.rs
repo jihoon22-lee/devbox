@@ -1,8 +1,10 @@
 //! What Devbox reads and sets before it starts OpenCode.
 
 mod calls;
+mod command;
 mod denials;
 mod environment;
+mod home;
 mod own;
 mod trust;
 
@@ -14,7 +16,7 @@ mod own_tests;
 mod trust_tests;
 
 pub use environment::environment;
-pub use trust::files as trust_files;
+pub use trust::{files as trust_files, note as trust_note};
 
 use crate::adapter::acp::{
     self, Asked, AvailableCommand, Call, Child, ErrorReply, Holds, Initialized, NotTaken, Part,
@@ -49,114 +51,24 @@ const SYSTEM: &str = if cfg!(test) {
     "/etc/opencode"
 };
 
-/// The command sets a variable of ours itself, and `name=value command` wins over what we give.
-/// Looked for as text: this is no shell.
-fn overrides(command: &str) -> bool {
-    [DISABLE_PROJECT, PROJECT_DISABLE, CONTENT]
-        .iter()
-        .any(|name| command.contains(name))
-}
-
-/// The variables that say where OpenCode's settings are.
-const MOVING: [&str; 4] = [
-    "OPENCODE_CONFIG",
-    "OPENCODE_CONFIG_DIR",
-    "XDG_CONFIG_HOME",
-    "HOME",
-];
-
-/// The command sends OpenCode to other settings than those read here: it sets one of [`MOVING`]
-/// (the whole name, then `=`) or takes it away with `unset` or `env`. Reading it, as in
-/// `$HOME/bin/opencode`, moves nothing. Looked for as text: this is no shell.
-fn moves_settings(command: &str) -> bool {
-    let assigned = MOVING.iter().any(|name| {
-        command.match_indices(name).any(|(at, _)| {
-            command[at + name.len()..].starts_with('=')
-                && !command[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-        })
-    });
-    assigned
-        || command
-            .split([';', '&', '|', '(', ')', '`', '\n'])
-            .any(takes_away)
-}
-
-/// One simple command unsets one of [`MOVING`], or starts another with an empty environment.
-fn takes_away(command: &str) -> bool {
-    let moving = |name: &str| MOVING.contains(&name);
-    let mut words = command
-        .split(|c: char| c.is_whitespace() || c == '\'' || c == '"')
-        .filter(|word| !word.is_empty());
-    while let Some(word) = words.next() {
-        if word == "unset" {
-            return words.any(moving);
-        }
-        if word != "env" && !word.ends_with("/env") {
-            continue;
-        }
-        // Its options and assignments, up to the command it starts.
-        while let Some(word) = words.next() {
-            if let Some(long) = word.strip_prefix("--") {
-                let (option, value) = match long.split_once('=') {
-                    Some((option, value)) => (option, Some(value)),
-                    None => (long, None),
-                };
-                if option == "ignore-environment"
-                    || option == "unset" && value.or_else(|| words.next()).is_some_and(moving)
-                {
-                    return true;
-                }
-            } else if let Some(mut short) = word.strip_prefix('-') {
-                if short.is_empty() {
-                    return true;
-                }
-                while let Some(option) = short.chars().next() {
-                    short = &short[option.len_utf8()..];
-                    let mut value = || {
-                        Some(short)
-                            .filter(|v| !v.is_empty())
-                            .or_else(|| words.next())
-                    };
-                    match option {
-                        'i' => return true,
-                        'u' if value().is_some_and(moving) => return true,
-                        'C' => _ = value(),
-                        'u' => {}
-                        _ => continue,
-                    }
-                    break;
-                }
-            } else if !word.contains('=') {
-                break;
-            }
-        }
-    }
-    false
-}
-
 /// A settings or agent file of the system is there, or cannot be looked at.
 fn system_decides(system: &Path) -> bool {
     trust::SETTINGS
         .iter()
         .any(|name| !matches!(seen(&system.join(name)), Ok(Seen::Absent)))
-        || ["agent", "agents", "mode", "modes"].iter().any(|name| {
-            match std::fs::read_dir(system.join(name)) {
-                Ok(mut entries) => entries.next().is_some(),
-                Err(error) => error.kind() != io::ErrorKind::NotFound,
-            }
-        })
+        || own::agent_files(system)
 }
 
-/// Empty when the folder's plugins could approve in the user's place, or the command or the system
-/// decides.
+/// Empty when the folder's plugins could approve in the user's place, the system decides, or the
+/// command is not surely OpenCode with what Devbox gives it.
 pub fn permissions(trust: FolderSettings, command: &str) -> Vec<PermissionChoice> {
     permissions_in(Path::new(SYSTEM), trust, command)
 }
 
 fn permissions_in(system: &Path, trust: FolderSettings, command: &str) -> Vec<PermissionChoice> {
     if trust == FolderSettings::Use
-        || overrides(command)
-        || moves_settings(command)
+        || command::overrides(command)
+        || command::start(command) != command::Start::Itself
         || system_decides(system)
     {
         return Vec::new();
