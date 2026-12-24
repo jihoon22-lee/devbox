@@ -100,7 +100,7 @@ async fn find(c: &Client, id: &str) -> Run {
 }
 
 async fn wait(c: &Client, id: &str, expected: RunState) -> Run {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let run = find(c, id).await;
         if run.state == expected {
@@ -141,7 +141,8 @@ async fn stop(c: &Client, run: &Run) {
 async fn a_personal_task_runs_in_its_folder() {
     let f = RuntimeFixture::new();
     let c = f.daemon.client().await;
-    let work = folder(&f, "work");
+    // A name that the unit's properties have to quote, byte for byte.
+    let work = folder(&f, "my work 100% $HOME \"q\"");
     define(&c, task("where", "pwd", &work, &[])).await;
     let started = start(&f, &c, "where").await;
     let run = wait(&c, &started.id, RunState::Exited).await;
@@ -199,6 +200,88 @@ async fn a_folder_replaced_during_an_earlier_step_is_refused() {
     let after = find(&c, &run.id).await;
     assert_eq!((after.state, after.pid), (RunState::Running, before.pid));
     assert!(active(&f, &after));
+}
+
+/// The log of a run, once it says that its folder changed.
+async fn refusal(f: &RuntimeFixture, id: &str) {
+    let log = f.daemon.paths.data_dir.join(format!("runs/{id}.log"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        if text.contains("저장한 폴더가 없거나 다른 곳을 가리켜 명령을 시작하지 않았습니다.")
+        {
+            return;
+        }
+        assert!(Instant::now() < deadline, "no refusal: {text}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs systemd user"]
+async fn a_service_restarted_by_systemd_stays_out_of_a_replaced_folder() {
+    let f = RuntimeFixture::new();
+    let c = f.daemon.client().await;
+    let (server, other) = (folder(&f, "server"), folder(&f, "other"));
+    let home = f.daemon.home.path().canonicalize().expect("fixture home");
+    let script = format!(
+        "echo x >> {count}; touch here; while [ ! -f {crash} ]; do sleep 0.05; done; exit 1",
+        count = home.join("count").display(),
+        crash = home.join("crash").display()
+    );
+    let mut def = service("server", &script, &server, &[]);
+    if let RunDef::Service(def) = &mut def {
+        def.restart = RestartPolicy::OnFailure;
+        def.restart_sec = 1;
+    }
+    define(&c, def).await;
+    let run = start(&f, &c, "server").await;
+    written(&home.join("count"), "x\n").await;
+
+    std::fs::rename(&server, home.join("server-old")).expect("owned folder");
+    std::os::unix::fs::symlink(&other, &server).expect("owned link");
+    std::fs::write(home.join("crash"), "").expect("let the command fail");
+    refusal(&f, &run.id).await;
+    let failed = wait(&c, &run.id, RunState::Failed).await;
+    assert_eq!(failed.exit.as_ref().and_then(|exit| exit.code), Some(79));
+    // Long enough for the next automatic restart, had there been one.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let state = f.show(&failed.unit);
+    assert_eq!(state.get("NRestarts").map(String::as_str), Some("1"));
+    assert_eq!(state.get("ActiveState").map(String::as_str), Some("failed"));
+    assert_eq!(find(&c, &run.id).await.state, RunState::Failed);
+    written(&home.join("count"), "x\n").await;
+    assert!(!other.join("here").exists());
+}
+
+#[tokio::test]
+#[ignore = "needs systemd user"]
+async fn a_folder_replaced_while_a_restart_stops_the_old_run_starts_nothing() {
+    let f = RuntimeFixture::new();
+    let c = f.daemon.client().await;
+    let (server, other) = (folder(&f, "server"), folder(&f, "other"));
+    // The stop comes after the daemon's last check: the folder changes exactly in between.
+    let script = "trap 'mv ../server ../server-old && ln -s other ../server; exit 0' TERM; \
+                  touch here; while :; do sleep 0.05; done";
+    define(&c, service("server", script, &server, &[])).await;
+    let run = start(&f, &c, "server").await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !server.join("here").exists() {
+        assert!(Instant::now() < deadline, "the command did not start");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    bounded(c.call::<RuntimeRestart>(&RunId {
+        run_id: run.id.clone(),
+    }))
+    .await
+    .expect("the unit starts");
+    refusal(&f, &run.id).await;
+    wait(&c, &run.id, RunState::Failed).await;
+    assert!(
+        server.is_symlink(),
+        "the folder was replaced during the stop"
+    );
+    assert!(!other.join("here").exists());
 }
 
 #[tokio::test]

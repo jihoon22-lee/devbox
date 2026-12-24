@@ -98,6 +98,8 @@ pub(super) enum Failed {
 }
 #[derive(Debug, Clone)]
 pub(super) struct Failure {
+    /// `None` for a personal run; `project` is only the name the line shows.
+    pub project_id: Option<String>,
     pub project: String,
     pub what: Failed,
     pub at_ms: i64,
@@ -272,7 +274,7 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
         .filter(|f| day.contains(f.at_ms))
         .collect();
     // A failed scheduled run already stands for its schedule's failed claim.
-    let ran: Vec<&str> = failures
+    let ran: Vec<Option<&str>> = failures
         .iter()
         .filter(|f| {
             matches!(
@@ -283,7 +285,7 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
                 }
             )
         })
-        .map(|f| f.project.as_str())
+        .map(|f| f.project_id.as_deref())
         .collect();
     let mut out = String::new();
     let activity = src.activity_ms(day).await?;
@@ -350,7 +352,7 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
                 devbox_link(DevboxLink::Run, run_id, &clean(id)),
                 kind(*k)
             )),
-            Failed::Schedule { .. } if ran.contains(&f.project.as_str()) => None,
+            Failed::Schedule { .. } if ran.contains(&f.project_id.as_deref()) => None,
             Failed::Schedule { id } => Some(format!("{}: 예약 {}", clean(&f.project), clean(id))),
         })
         .collect();

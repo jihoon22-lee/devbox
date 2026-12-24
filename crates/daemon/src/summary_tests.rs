@@ -27,6 +27,7 @@ fn task(id: &str, title: &str, how: CloseHow, pr: Option<&str>, closed: &str) ->
 }
 fn failure(project: &str, what: Failed, when: &str) -> Failure {
     Failure {
+        project_id: (project != "개인").then(|| project.into()),
         project: project.into(),
         what,
         at_ms: at(when),
@@ -621,4 +622,31 @@ async fn the_day_summary_names_personal_failures() {
         .await
         .expect("compose");
     assert!(out.contains("  - 개인: [backup](devbox:run/own) (작업)\n"), "{out}");
+}
+
+#[tokio::test]
+async fn a_personal_failure_hides_no_projects_schedule() {
+    let when = "2026-10-21T15:00:00+09:00";
+    let scheduled = Failed::Run {
+        kind: RunKind::Scheduled,
+        id: "backup".into(),
+        run_id: "own".into(),
+    };
+    // A project that happens to carry the name the personal runs are listed under.
+    let mut project = failure(
+        "개인",
+        Failed::Schedule {
+            id: "nightly".into(),
+        },
+        when,
+    );
+    project.project_id = Some("p".into());
+    let fake = Fake {
+        failures: vec![failure("개인", scheduled, when), project],
+        ..Fake::default()
+    };
+    let out = compose(&fake, &day("2026-10-21"), at(when))
+        .await
+        .expect("compose");
+    assert!(out.contains("  - 개인: 예약 nightly\n"), "{out}");
 }

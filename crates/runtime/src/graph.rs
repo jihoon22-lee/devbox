@@ -281,7 +281,7 @@ pub(crate) async fn prepare(
         }
     }
     if personal {
-        crate::personal::unchanged_folders(&merged, &ordered).await?;
+        crate::personal::unchanged_folders(service.folders, &merged, &ordered).await?;
     }
     let root = canonical_directory(&p.id, Path::new(project)).await?;
     let mut nodes = Vec::new();

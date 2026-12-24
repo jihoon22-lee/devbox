@@ -3,6 +3,12 @@ use std::{ffi::OsString, process::Stdio, time::Duration};
 use tokio::io::AsyncWriteExt;
 pub async fn run(run: String, command: Vec<OsString>) -> anyhow::Result<std::process::ExitStatus> {
     devbox_runtime::exit_record::validate_identity(&run)?;
+    // Before the secrets are fetched; `exec`, which inherits the folder, would refuse too.
+    let id =
+        crate::exec::attempt_id(None)?.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+    if let Some(refused) = crate::exec::folder::refusal(&run, &id).await? {
+        return Ok(refused);
+    }
     let paths = crate::paths()?;
     #[derive(serde::Serialize)]
     #[serde(rename_all = "camelCase")]

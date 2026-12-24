@@ -78,6 +78,7 @@ pub(super) fn records_of(runs: Vec<Run>, name: impl Fn(&str) -> String) -> Recor
         let project = run.project_id.as_deref().map_or_else(|| "개인".into(), &name);
         match run.state {
             RunState::Failed => out.failures.push(Failure {
+                project_id: run.project_id,
                 project,
                 what: Failed::Run {
                     kind: run.kind,
@@ -256,6 +257,7 @@ impl SummarySources for Live {
                     && let Ok(at) = at
                 {
                     out.failures.push(Failure {
+                        project_id: Some(project.id.clone()),
                         project: project.name.clone(),
                         what: Failed::Schedule { id: item.id },
                         at_ms: at,

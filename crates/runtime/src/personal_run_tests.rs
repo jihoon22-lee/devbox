@@ -1,5 +1,5 @@
 //! What a personal start checks before anything runs. Real units are in the CLI tests.
-use crate::{service_tests::Fixture, *};
+use crate::{personal::FolderCheck, service_tests::Fixture, *};
 use devbox_core::{Env, Instance, Paths};
 use devbox_protocol::Fail;
 use std::{path::Path, sync::Arc};
@@ -16,6 +16,10 @@ impl Env for Home {
 
 /// A fixture that could launch: it has the instance's captured environment.
 pub(crate) async fn fixture() -> Fixture {
+    fixture_with(FolderCheck::default()).await
+}
+
+async fn fixture_with(folders: FolderCheck) -> Fixture {
     let mut f = Fixture::new().await;
     let paths = Paths::resolve(
         Instance::parse("test-personal").expect("instance"),
@@ -24,10 +28,10 @@ pub(crate) async fn fixture() -> Fixture {
     .expect("paths");
     std::fs::create_dir_all(&paths.instance_config_dir).expect("owned config folder");
     std::fs::write(paths.instance_config_dir.join("env"), "").expect("owned env");
-    f.runs = Arc::new(
-        RuntimeService::new(f.db.clone(), f.hub.clone(), f.projects.clone())
-            .with_execution(ExecutionConfig::new(paths)),
-    );
+    let mut runs = RuntimeService::new(f.db.clone(), f.hub.clone(), f.projects.clone())
+        .with_execution(ExecutionConfig::new(paths));
+    runs.folders = folders;
+    f.runs = Arc::new(runs);
     f
 }
 
@@ -186,11 +190,12 @@ async fn a_replaced_folder_starts_nothing() {
 
 #[tokio::test]
 async fn a_personal_folder_that_does_not_answer_counts_as_changed() {
-    let f = fixture().await;
+    let f = fixture_with(FolderCheck {
+        wait: std::time::Duration::from_millis(100),
+        silent: true,
+    })
+    .await;
     let work = folder(&f, "work");
-    let check = crate::personal::unchanged_folder("web", &work);
-    assert!(matches!(
-        crate::personal::SILENT_FOLDER.scope((), check).await,
-        Err(RuntimeError::FolderChanged { .. })
-    ));
+    save(&f, "last", &work, &[]).await;
+    assert_changed(&f, "last", &work).await;
 }

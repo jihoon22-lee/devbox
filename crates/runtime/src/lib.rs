@@ -70,7 +70,7 @@ pub use graph::PreparedGraph;
 pub use model::*;
 pub use overview_model::*;
 pub use owner::RunOwner;
-pub use personal::PERSONAL_DEFINITIONS;
+pub use personal::{FolderCheck, PERSONAL_DEFINITIONS};
 pub use run_model::*;
 pub use schedule_model::*;
 pub use service::RuntimeService;

@@ -22,6 +22,8 @@ pub struct RuntimeService {
     pub(crate) execution: Option<crate::ExecutionConfig>,
     pub(crate) secrets: Option<Arc<devbox_secrets::SecretsService>>,
     pub(crate) run_locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
+    /// The wait for a personal folder.
+    pub(crate) folders: crate::FolderCheck,
     locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
     pub(crate) observation: AsyncMutex<HashMap<String, crate::watch::ConfigObservation>>,
     pub(crate) run_watcher: AsyncMutex<Option<crate::watch::WatchHandle>>,
@@ -47,6 +49,7 @@ impl RuntimeService {
             execution: None,
             secrets: None,
             run_locks: Mutex::default(),
+            folders: Default::default(),
             locks: Mutex::default(),
             observation: AsyncMutex::default(),
             watcher: AsyncMutex::default(),

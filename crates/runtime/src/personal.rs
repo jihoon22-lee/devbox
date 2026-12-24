@@ -46,28 +46,59 @@ pub(crate) async fn checked_folder(paths: &Paths, path: &str) -> Result<String, 
         .unwrap_or_else(|_| Err(invalid()))
 }
 
-/// The stored path still names that very folder: it is there and no link leads elsewhere.
-/// Checked before anything starts and again right before each step does.
-pub(crate) async fn unchanged_folder(id: &str, stored: &str) -> Result<(), RuntimeError> {
-    let check = async {
-        #[cfg(test)]
-        if SILENT_FOLDER.try_with(|()| ()).is_ok() {
-            std::future::pending::<()>().await;
+/// How long a saved folder may take to answer that it still is the one saved.
+#[derive(Debug, Clone, Copy)]
+pub struct FolderCheck {
+    pub(crate) wait: Duration,
+    // Lets a test stand in for a folder that does not answer, also in a spawned task.
+    #[cfg(test)]
+    pub(crate) silent: bool,
+}
+
+impl Default for FolderCheck {
+    fn default() -> Self {
+        Self {
+            wait: FOLDER_WAIT,
+            #[cfg(test)]
+            silent: false,
         }
-        crate::graph::canonical_directory(id, Path::new(stored)).await
-    };
-    match tokio::time::timeout(FOLDER_WAIT, check).await {
-        Ok(Ok(found)) if found.to_str() == Some(stored) => Ok(()),
-        _ => Err(RuntimeError::FolderChanged {
+    }
+}
+
+impl FolderCheck {
+    /// Whether the folder at `at` is the stored one: it is there and no link leads elsewhere.
+    /// The daemon asks about the stored path, the wrapper about the folder it stands in.
+    pub async fn holds(self, at: &Path, stored: &str) -> bool {
+        let check = async {
+            #[cfg(test)]
+            if self.silent {
+                std::future::pending::<()>().await;
+            }
+            crate::graph::canonical_directory("", at).await
+        };
+        let found = tokio::time::timeout(self.wait, check).await;
+        matches!(found, Ok(Ok(found)) if found.to_str() == Some(stored))
+    }
+
+    /// Checked before anything starts and again right before each step does.
+    pub(crate) async fn unchanged(self, id: &str, stored: &str) -> Result<(), RuntimeError> {
+        if self.holds(Path::new(stored), stored).await {
+            return Ok(());
+        }
+        Err(RuntimeError::FolderChanged {
             id: id.into(),
             path: stored.into(),
-        }),
+        })
     }
 }
 
 /// Every step's folder at once, so nothing starts when one of them changed. The first
 /// changed step in start order is the one named.
-pub(crate) async fn unchanged_folders(merged: &MergedDefinitions, order: &[String]) -> R<()> {
+pub(crate) async fn unchanged_folders(
+    folders: FolderCheck,
+    merged: &MergedDefinitions,
+    order: &[String],
+) -> R<()> {
     let checks: Vec<_> = order
         .iter()
         .filter_map(|id| merged.defs.iter().find(|d| d.def.id() == id))
@@ -75,7 +106,7 @@ pub(crate) async fn unchanged_folders(merged: &MergedDefinitions, order: &[Strin
         .filter(|d| !matches!(d.def, RunDef::Schedule(_)))
         .map(|d| {
             let (id, stored) = (d.def.id().to_owned(), stored_folder(&d.def).to_owned());
-            tokio::spawn(async move { unchanged_folder(&id, &stored).await })
+            tokio::spawn(async move { folders.unchanged(&id, &stored).await })
         })
         .collect();
     for check in checks {

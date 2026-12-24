@@ -581,6 +581,9 @@ fn explicit_attempt_precedes_systemd_invocation_and_standalone_ids_are_fresh() {
     assert!(uuid::Uuid::parse_str(&first).is_ok());
 }
 
+#[path = "runtime_wrapper_cases/folder.rs"]
+mod folder;
+
 #[path = "runtime_wrapper_cases/background.rs"]
 mod background;
 

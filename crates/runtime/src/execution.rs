@@ -168,13 +168,14 @@ impl RuntimeService {
                 .map(|v| v.run.id.clone())
                 .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
             let guard = self.run_lock(&id).await;
-            self.check_starting()?;
             // An earlier step had time to replace the folder, and a unit follows links.
             // This stands before the old run of a restart is stopped.
             if prepared.owner == RunOwner::Personal {
                 let stored = crate::personal::stored_folder(def);
-                crate::personal::unchanged_folder(def.id(), stored).await?;
+                self.folders.unchanged(def.id(), stored).await?;
             }
+            // Checked after the folder, which may take seconds to answer.
+            self.check_starting()?;
             let (kind, restart) = match def {
                 RunDef::Task(_) => (
                     if prepared.agent_test {
@@ -274,13 +275,16 @@ impl RuntimeService {
             if let Some(permit) = &copy_permit {
                 permit.submitted().await?;
             }
-            let args = launch::unit_args_with_executable(
+            let mut args = launch::unit_args_with_executable(
                 def,
                 &id,
                 &execution.paths,
                 execution.slice.as_deref(),
                 &execution.executable,
             );
+            if prepared.owner == RunOwner::Personal {
+                launch::keep_in_folder(&mut args, crate::personal::stored_folder(def));
+            }
             if Systemd.run_transient(&args).await.is_err() {
                 value.run.state = RunState::Failed;
                 value.run.ended_ms = Some(now_ms());
