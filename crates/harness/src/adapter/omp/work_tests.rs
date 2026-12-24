@@ -233,7 +233,7 @@ fn each_run_keeps_its_work_as_recorded() {
             (
                 51,
                 &[
-                    "a closed tool task … \"Background task One complete.\" Done",
+                    "a closed tool task … \"Spawned agent `One`…\\nBackground task One complete.\" Done",
                     "work []",
                 ],
             ),
@@ -271,7 +271,7 @@ fn each_run_keeps_its_work_as_recorded() {
             (
                 71,
                 &[
-                    "a closed tool task … \"Background task Two failed.\" Failed",
+                    "a closed tool task … \"Spawned…\\nBackground task Two failed.\" Failed",
                     "work []",
                 ],
             ),
@@ -406,5 +406,52 @@ fn a_named_service_is_no_work() {
     for name in ["service", "service_ends"] {
         let replay = replay(Family::Omp, name, &Play::default());
         assert!(!replay.all().any(|e| matches!(e, Event::Work(_))), "{name}");
+    }
+}
+
+/// The item as it is told when a call of `tool` goes on, and as it is told when its work ends.
+fn inline(tool: &str, failed: bool, state: &str) -> (Vec<String>, Vec<String>) {
+    let mut drive = chat();
+    let result = |text: &str, state: &str| {
+        json!({"content": [{"type": "text", "text": text}],
+            "details": {"async": {"state": state, "jobId": "Sub"}}})
+    };
+    let start = json!({"type": "tool_execution_start", "toolCallId": "c", "toolName": tool,
+        "args": {}});
+    fed(&mut drive, json!({"type": "agent_start"}));
+    fed(&mut drive, start);
+    let end = json!({"type": "tool_execution_end", "toolCallId": "c", "toolName": tool,
+        "result": result("first", "running"), "isError": failed});
+    let went_on = said(&fed(&mut drive, end).events);
+    let update = json!({"type": "tool_execution_update", "toolCallId": "c", "toolName": tool,
+        "partialResult": result("then", state)});
+    (went_on, said(&fed(&mut drive, update).events))
+}
+
+#[test]
+fn a_task_that_failed_stays_failed_and_keeps_its_result() {
+    let item = |tool: &str, text: &str, status: &str| {
+        format!("a closed tool {tool} {{}} {text:?} {status}")
+    };
+    let cases = [
+        ("task", true, "completed", "Failed", "first\nthen", "Failed"),
+        (
+            "task",
+            true,
+            "cancelled",
+            "Failed",
+            "first\nthen",
+            "Stopped",
+        ),
+        ("task", false, "completed", "Done", "first\nthen", "Done"),
+        ("task", false, "failed", "Done", "first\nthen", "Failed"),
+        ("eval", true, "completed", "Failed", "then", "Failed"),
+        ("eval", false, "completed", "Done", "then", "Done"),
+    ];
+    for (tool, failed, state, first, text, last) in cases {
+        let (went_on, ended) = inline(tool, failed, state);
+        let case = format!("{tool} {failed} {state}");
+        assert_eq!(went_on[0], item(tool, "first", first), "{case}");
+        assert_eq!(ended[0], item(tool, text, last), "{case}");
     }
 }

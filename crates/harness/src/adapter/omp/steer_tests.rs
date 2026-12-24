@@ -1,7 +1,7 @@
 //! Steers and compaction, against the recorded runs.
 
 use super::open_tests::{Drive, written};
-use super::turn_tests::read::{chat, command, fed, instruct, reads, response};
+use super::turn_tests::read::{chat, command, fed, instruct, instruct_with, reads, response, told};
 use crate::adapter::*;
 use serde_json::{Value, json};
 
@@ -321,4 +321,122 @@ fn a_command_that_printed_between_turns_and_runs_gets_its_turn() {
     let ended = json!({"type": "prompt_result", "id": written(&sent)[0]["id"],
         "status": "completed"});
     fed(&mut drive, ended);
+}
+
+/// The notice of a skill's text, which omp says for itself.
+const SKILL: &str = "a closed notice Info Tool […SKILL_FIRST_LINE…SKILL_LAST_LINE…";
+
+/// A skill has no `user` message: omp says its text in one of its own, and that says it has it.
+#[test]
+fn a_skill_is_accepted_when_omp_says_its_text() {
+    let idle: &[&str] = &["accepted i8", SKILL];
+    reads("skill_idle", false, &[(12, idle), (14, &[])]);
+    let steer: &[&str] = &["accepted s23", SKILL];
+    reads(
+        "skill_steer",
+        false,
+        &[(32, steer), (44, &["end Completed"])],
+    );
+}
+
+#[test]
+fn a_skill_stopped_in_the_queue_comes_back() {
+    reads("skill_own", false, &[(71, &["returned i56"])]);
+}
+
+#[test]
+fn a_skill_stopped_after_the_model_got_it_is_not_sent_again() {
+    let had: &[&str] = &["accepted i56", SKILL];
+    let replay = reads("skill_had", false, &[(76, had), (90, &["finished i56"])]);
+    let again = |event: &Event| matches!(event, Event::Returned { .. } | Event::Refused { .. });
+    assert!(
+        !replay
+            .events
+            .iter()
+            .any(|(_, events)| events.iter().any(again))
+    );
+}
+
+/// (a steer, inside a turn, printed first, the error of the response, the status of its result,
+/// what the last of those says).
+type Case = (
+    bool,
+    bool,
+    bool,
+    Option<&'static str>,
+    Option<&'static str>,
+    &'static [&'static str],
+);
+
+/// What omp says of an instruction after the command of it has printed or been sent.
+#[test]
+fn an_error_ends_an_instruction_by_what_was_already_said_of_it() {
+    const BUSY: &str = "Agent is already processing.";
+    const WARNED: &str = "a closed (no turn) notice Warning Tool boom";
+    const INSIDE: &str = "a closed notice Warning Tool boom";
+    let cases: [Case; 7] = [
+        (
+            false,
+            false,
+            true,
+            Some("boom"),
+            None,
+            &[WARNED, "finished x"],
+        ),
+        (
+            false,
+            false,
+            true,
+            None,
+            Some("error"),
+            &[WARNED, "finished x"],
+        ),
+        (
+            true,
+            false,
+            true,
+            Some("boom"),
+            None,
+            &[WARNED, "finished x"],
+        ),
+        (true, true, true, Some("boom"), None, &[INSIDE]),
+        // It goes on inside the turn: its result says nothing more of it.
+        (true, true, true, None, Some("completed"), &[]),
+        (true, true, false, Some("boom"), None, &["refused x boom"]),
+        (true, true, false, Some(BUSY), None, &["returned x"]),
+    ];
+    for (steered, turn, printed, error, result, want) in cases {
+        let mut drive = chat();
+        if turn {
+            begun(&mut drive);
+        }
+        let content = ChatContent::Command {
+            name: "green".into(),
+            args: String::new(),
+        };
+        let sent = if steered {
+            steer_with(&mut drive, "x", content)
+        } else {
+            instruct_with(&mut drive, "x", content)
+        };
+        if printed {
+            let line = json!({"type": "command_output", "text": "reviewing"});
+            let early = fed(&mut drive, line).events;
+            assert_eq!(early[0], accepted("x"));
+        }
+        let mut answer = response(&sent);
+        if let Some(error) = error {
+            answer["success"] = false.into();
+            answer["error"] = error.into();
+        }
+        let mut events = fed(&mut drive, answer).events;
+        if let Some(status) = result {
+            let ended = json!({"type": "prompt_result", "id": written(&sent)[0]["id"],
+                "status": status, "error": {"message": "boom"}});
+            events = fed(&mut drive, ended).events;
+        }
+        let mut keys = Default::default();
+        let got: Vec<String> = events.iter().filter_map(|e| told(e, &mut keys)).collect();
+        assert_eq!(got, want, "{steered} {turn} {printed} {error:?} {result:?}");
+    }
 }

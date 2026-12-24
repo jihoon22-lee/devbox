@@ -263,14 +263,15 @@ fn each_run_opens_as_recorded() {
         .map(|(line, sent)| (*line, sent))
         .collect();
     let types: Vec<&Value> = written.iter().map(|(_, sent)| &sent["type"]).collect();
-    // What follows is of the turns.
     assert_eq!(
-        types[..5],
+        types,
         [
             "set_event_filter",
             "get_state",
             "extension_ui_response",
             "get_available_models",
+            "get_session_stats",
+            "prompt",
             "get_session_stats"
         ]
     );

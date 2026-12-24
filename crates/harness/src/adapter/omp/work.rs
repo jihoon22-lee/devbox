@@ -73,6 +73,9 @@ impl Details {
     }
 }
 
+/// As much as an item shows of an output.
+const MAX_TEXT: usize = 64 * 1024;
+
 /// Calls that go on after the tool has answered them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -88,11 +91,40 @@ pub(super) struct Job {
     /// `short_id(toolCallId)`.
     id: String,
     call: Call,
+    /// The call ended with an error: its item never becomes done.
+    failed: bool,
+    /// What the item of a `task` says, at most `MAX_TEXT` bytes: what its work says at its end
+    /// goes below it.
+    text: String,
 }
 
 impl Job {
     fn command(&self) -> bool {
         matches!(self.call.body, Some(ChatItemBody::Command { .. }))
+    }
+
+    /// The status of the item when its work says `status`.
+    fn ended(&self, status: ItemStatus) -> ItemStatus {
+        match status {
+            ItemStatus::Done if self.failed => ItemStatus::Failed,
+            status => status,
+        }
+    }
+
+    /// Closes the item with what its work said last.
+    fn finish(&self, step: &mut Step, last: &ToolResult, status: ItemStatus) {
+        let mut text = self.text.clone();
+        if !text.is_empty() && !last.text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&last.text);
+        let result = ToolResult {
+            text,
+            details: last.details.clone(),
+            structured_content: None,
+        };
+        let status = self.ended(status);
+        self.call.finish(step, &result, status, items::fill);
     }
 
     fn work(&self, id: &str) -> ChatWork {
@@ -138,6 +170,7 @@ impl Jobs {
         id: &str,
         call: Call,
         result: &ToolResult,
+        failed: bool,
     ) -> Option<Call> {
         let details = Details::of(result);
         let left = details.running();
@@ -145,15 +178,23 @@ impl Jobs {
             return Some(call);
         }
         let before = self.list();
+        let mut text = String::new();
+        if call.name == "task" {
+            text.clone_from(&result.text);
+            text.truncate(text.floor_char_boundary(MAX_TEXT));
+        }
         let job = Job {
             left,
             all: details.ids(),
             id: id.to_owned(),
             call,
+            failed,
+            text,
         };
         // A command stays open. What the result says here is said to the model.
         if !job.command() {
-            job.call.finish(step, result, ItemStatus::Done, items::fill);
+            let status = job.ended(ItemStatus::Done);
+            job.call.finish(step, result, status, items::fill);
         }
         self.0.push(job);
         self.changed(step, before);
@@ -177,7 +218,7 @@ impl Jobs {
         };
         if let Some(status) = ended {
             let job = self.0.remove(at);
-            job.call.finish(step, result, status, items::fill);
+            job.finish(step, result, status);
         } else {
             let running = details.running();
             let job = &mut self.0[at];
@@ -296,7 +337,7 @@ impl Session {
         let key = short_id(id);
         let mut goes_on = false;
         if let Some(call) = self.0.talk.calls.remove(&key) {
-            match self.0.jobs.keep(step, &key, call, result) {
+            match self.0.jobs.keep(step, &key, call, result, failed) {
                 Some(call) => {
                     self.0.talk.calls.insert(key.clone(), call);
                 }

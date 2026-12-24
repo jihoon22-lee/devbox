@@ -50,7 +50,7 @@ const PI: [(&str, usize); 40] = [
     ("turn", 71),
 ];
 
-const OMP: [(&str, usize); 68] = [
+const OMP: [(&str, usize); 72] = [
     ("abort_queued", 129),
     ("approval", 144),
     ("approval_write", 53),
@@ -99,6 +99,10 @@ const OMP: [(&str, usize); 68] = [
     ("service", 80),
     ("service_ends", 56),
     ("sess_restore", 126),
+    ("skill_had", 100),
+    ("skill_idle", 32),
+    ("skill_own", 81),
+    ("skill_steer", 69),
     ("start_run", 53),
     ("states", 74),
     ("stats", 89),
