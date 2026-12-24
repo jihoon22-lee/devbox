@@ -212,9 +212,10 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.sent_write = 0;
     record.written = 0;
     record.process = ChatProcess::Starting;
-    record.failure = None;
+    let trust = record.trust.take();
+    let failure = record.failure.take();
+    record.unfound = trust.filter(|_| failure.is_some_and(|why| why.unshown()));
     record.open = None;
-    record.trust = None;
     record.awaiting_turn = None;
     record.tool_process = None;
     record.started = false;

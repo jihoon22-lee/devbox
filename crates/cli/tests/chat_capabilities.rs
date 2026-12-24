@@ -44,7 +44,7 @@ async fn a_terminal_only_tool_starts_nothing() {
     codex.chat.daemon.write_config(&gone);
     codex.chat.daemon.launch();
     let client = codex.chat.daemon.client().await;
-    for profile in ["claude", "plain"] {
+    for profile in ["opencode", "plain"] {
         assert_eq!(ask(&client, profile).await, json!({"state":"unsupported"}));
     }
     assert!(

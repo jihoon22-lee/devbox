@@ -59,6 +59,7 @@ pub(crate) struct NewBranch {
 pub(crate) fn tool_name(family: Family) -> String {
     match family {
         Family::Codex => "codex".into(),
+        Family::Claude => "claude".into(),
         Family::Synthetic => "synthetic".into(),
     }
 }
@@ -66,7 +67,7 @@ pub(crate) fn tool_name(family: Family) -> String {
 /// The tool that a stored [`tool_name`] stands for.
 pub(crate) fn named_tool(name: &str) -> Option<&'static dyn Tool> {
     // Every family there is.
-    let families = [Family::Codex, Family::Synthetic];
+    let families = [Family::Codex, Family::Claude, Family::Synthetic];
     let family = families.into_iter().find(|of| tool_name(*of) == name)?;
     Some(adapter::tool(family))
 }
@@ -341,7 +342,8 @@ mod tests {
     fn next(family: Option<Family>) -> Option<Family> {
         match family {
             None => Some(Family::Codex),
-            Some(Family::Codex) => Some(Family::Synthetic),
+            Some(Family::Codex) => Some(Family::Claude),
+            Some(Family::Claude) => Some(Family::Synthetic),
             Some(Family::Synthetic) => None,
         }
     }

@@ -25,8 +25,14 @@ impl Applying<'_, '_> {
                 replaced,
             } => self.opened(at_ms, conversation, version, replaced)?,
             Event::OpenFailed(why) => {
-                if self.chat.record.failure.is_none() {
-                    self.fail(at_ms, ChatFailure::Open { why });
+                let record = &self.chat.record;
+                if record.failure.is_none() {
+                    let again = record.trust.is_some() && record.trust == record.unfound;
+                    let mut failure = ChatFailure::Open { why };
+                    if again && failure.unshown() {
+                        failure = ChatFailure::not_found();
+                    }
+                    self.fail(at_ms, failure);
                 }
             }
             Event::Reported(said) => self.reported(at_ms, said),

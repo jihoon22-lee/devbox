@@ -2,11 +2,12 @@
 
 use super::apply::{Change, Reached};
 use super::apply_fixture::*;
+use super::launch::raise_generation;
 use super::model::*;
 use super::test_fixture::Fixture;
 use crate::state::AgentState;
 use devbox_harness::{
-    adapter::{Event, Input, OpenFailure, Stream, TurnEnd},
+    adapter::{Event, FolderSettings, Input, OpenFailure, Stream, TurnEnd},
     client::Received,
     model::{
         ChatAnswer, ChatChoice, ChatItemBody, ChatOutput, ChatRequest, ItemStatus, NoticeCode,
@@ -14,6 +15,7 @@ use devbox_harness::{
     },
     wire::Entry,
 };
+use std::path::PathBuf;
 
 const STARTED: Entry = Entry::Started { pid: 1 };
 
@@ -207,6 +209,62 @@ async fn the_same_records_change_nothing_a_second_time() {
     let first = f.dump("b").await;
     f.feed("b", &script).await;
     assert_eq!(f.dump("b").await, first);
+}
+
+#[tokio::test]
+async fn settings_that_cannot_be_found_twice_are_said_so() {
+    let f = Fixture::new();
+    f.starting("a").await;
+    let files = vec![PathBuf::from("/work/.claude/settings.json")];
+    let unshown = OpenFailure::FolderFiles { files };
+    let unfound = OpenFailure::Tool {
+        message: "도구가 작업 폴더의 설정을 읽었는데 Devbox는 그 파일을 찾지 못했습니다. \
+                  보여 드리지 못한 설정으로는 열지 않습니다."
+            .into(),
+    };
+    let found = |shown: &[&str]| UsedTrust {
+        settings: FolderSettings::Use,
+        shown: shown.iter().map(PathBuf::from).collect(),
+    };
+    // What the last look found, and what is told when the tool read something else.
+    let openings = [
+        (found(&[]), &unshown),
+        (found(&[]), &unfound),
+        (found(&[]), &unfound),
+        (found(&["/work/.mcp.json"]), &unshown),
+        (found(&["/work/.mcp.json"]), &unfound),
+    ];
+    let open = async |trust: UsedTrust| {
+        f.write("a", move |_, chat, _| {
+            raise_generation(chat, "/work".into(), "fresh".into());
+            // The one the fixture writes.
+            chat.generation = 1;
+            chat.record.trust = Some(trust);
+            Ok(())
+        })
+        .await;
+    };
+    for (at, (trust, told)) in openings.into_iter().enumerate() {
+        open(trust).await;
+        let failed = event(Event::OpenFailed(unshown.clone()));
+        f.apply("a", vec![failed, over(false)]).await;
+        let why = told.clone();
+        let failure = f.row("a").await.record.failure;
+        assert_eq!(failure, Some(ChatFailure::Open { why }), "{at}");
+    }
+    // It has opened in between: what was read then is not what is read now.
+    open(found(&["/work/.mcp.json"])).await;
+    let opened = event(Event::Opened {
+        conversation: "c".into(),
+        version: None,
+        replaced: false,
+    });
+    f.apply("a", vec![opened, over(false)]).await;
+    open(found(&["/work/.mcp.json"])).await;
+    f.apply("a", vec![event(Event::OpenFailed(unshown.clone()))])
+        .await;
+    let failure = f.row("a").await.record.failure;
+    assert_eq!(failure, Some(ChatFailure::Open { why: unshown }));
 }
 
 #[tokio::test]

@@ -76,3 +76,36 @@ fn the_end_of_the_standard_error_says_why_it_could_not_open() {
     };
     assert!(message.len() <= 4 * 1024 && message.ends_with("the reason"));
 }
+
+#[test]
+fn a_list_of_models_is_bounded() {
+    let model = |value: &str, efforts: Vec<String>| {
+        let mut model = json!({"value": value, "resolvedModel": "m"});
+        model["supportedEffortLevels"] = json!(efforts);
+        model
+    };
+    let long = "x".repeat(8192);
+    let efforts = (0..40).map(|at| format!("e{at}"));
+    let efforts = ["", "a\u{1b}b", &long]
+        .map(String::from)
+        .into_iter()
+        .chain(efforts);
+    let mut models = vec![model("first", efforts.collect())];
+    models.extend(["", "a\u{1b}b", &long].map(|value| model(value, Vec::new())));
+    models.extend((0..600).map(|at| model(&format!("m{at}"), Vec::new())));
+    let mut first = initialized();
+    first["models"] = json!(models);
+    let drive = Drive::opened_with(open_of("/work"), first, settings());
+    let said = drive.events.iter().find_map(|event| match event {
+        Event::Models(models) => Some(models),
+        _ => None,
+    });
+    let said = said.expect("models");
+    assert_eq!(said.len(), 500);
+    assert_eq!(
+        (said[0].value.as_str(), said[1].value.as_str()),
+        ("first", "m0")
+    );
+    assert_eq!(said[0].efforts.len(), 32);
+    assert_eq!(said[0].efforts[0], "e0");
+}

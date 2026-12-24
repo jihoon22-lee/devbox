@@ -165,7 +165,7 @@ class Fake(Model):
     def on_get_settings(self, _):
         effective = {} if self.model == "default" else {"model": self.model}
         applied = {"model": self.resolved(), "effort": self.effort}
-        return {"response": {"effective": effective, "sources": [], "applied": applied}}
+        return {"response": {"effective": effective, "sources": self.script.get("sources", []), "applied": applied}}
 
     def on_apply_flag_settings(self, asked):
         self.effort = asked["settings"].get("effortLevel", self.effort) or "medium"

@@ -543,3 +543,26 @@ fn a_linked_common_git_folder_is_looked_at_under_both_names() {
         ])
     );
 }
+
+#[test]
+fn a_saved_schedule_is_told_with_the_question() {
+    let (_keep, root) = root();
+    const SCHEDULE: &str = ".claude/scheduled_tasks.json";
+    let gitdir = root.join("repo/.git/worktrees/wt");
+    write(&root, "repo/.git/worktrees/wt/commondir", "../..\n");
+    write(&root, "wt/.git", &format!("gitdir: {}\n", gitdir.display()));
+    for folder in ["repo", "wt"] {
+        write(&root, &format!("{folder}/sub/.claude/settings.json"), "{}");
+    }
+    let note = |folder: &str| look(&root, folder, None, "claude").note;
+    // The tool reads neither the one above nor that of the main checkout.
+    for elsewhere in ["repo", "repo/sub"] {
+        write(&root, &format!("{elsewhere}/{SCHEDULE}"), "{}");
+    }
+    assert_eq!(note("wt/sub"), None);
+    assert_eq!(note("wt"), None);
+    write(&root, &format!("wt/{SCHEDULE}"), "{}");
+    assert_eq!(note("wt/sub"), None);
+    let told = "저장된 예약은 대화를 열면 지시 없이 스스로 시작합니다.";
+    assert_eq!(note("wt").as_deref(), Some(told));
+}

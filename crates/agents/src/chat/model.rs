@@ -285,6 +285,8 @@ pub struct ChatRecord {
     /// How this generation was opened with the settings files of its folder. `None` before the
     /// last look at them.
     pub trust: Option<UsedTrust>,
+    /// How the generation before was opened when its tool read settings that nobody could find.
+    pub unfound: Option<UsedTrust>,
     /// This generation's new UUID (`Open.fresh`).
     pub fresh: String,
     /// The tool's pid and the start time of `/proc/<pid>/stat`.
@@ -384,6 +386,31 @@ pub enum ChatFailure {
     },
     /// The tool ended while it was working.
     Lost,
+}
+
+/// Told in place of the promise that a new opening asks about the files: it found none.
+const NOT_FOUND: &str = "도구가 작업 폴더의 설정을 읽었는데 Devbox는 그 파일을 찾지 못했습니다. \
+                         보여 드리지 못한 설정으로는 열지 않습니다.";
+
+impl ChatFailure {
+    /// The tool read settings of the folder that the user was not shown.
+    pub(super) fn unshown(&self) -> bool {
+        match self {
+            Self::Open { why } => match why {
+                OpenFailure::FolderFiles { .. } => true,
+                OpenFailure::Tool { message } => message == NOT_FOUND,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    pub(super) fn not_found() -> Self {
+        let message = NOT_FOUND.into();
+        Self::Open {
+            why: OpenFailure::Tool { message },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

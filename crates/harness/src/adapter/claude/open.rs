@@ -126,6 +126,15 @@ pub(super) fn judge(answer: &wire::Initialized) -> Result<(), OpenFailure> {
     Ok(())
 }
 
+const MAX_MODELS: usize = 500;
+/// Of one model.
+const MAX_EFFORTS: usize = 32;
+
+/// Whether a value can be sent back to the tool as it was listed.
+fn choosable(value: &str) -> bool {
+    !value.is_empty() && message(value) == value
+}
+
 /// The models to choose from, as `Event::Models` tells them.
 #[expect(dead_code, reason = "Task 7.8 looks at the tool with it")]
 pub(super) fn models(answer: &wire::Initialized) -> Vec<ChatModel> {
@@ -140,19 +149,25 @@ fn listed(models: &[wire::Model]) -> Vec<ChatModel> {
         .iter()
         .filter(|model| !is_default(model))
         .filter_map(|model| {
-            let value = model.value.clone()?;
+            let value = model.value.clone().filter(|value| choosable(value))?;
+            let efforts = model.supported_effort_levels.iter().flatten();
             let label = model
                 .display_name
                 .as_deref()
                 .filter(|name| !name.is_empty());
             Some(ChatModel {
                 label: message(label.unwrap_or(&value)),
-                efforts: model.supported_effort_levels.clone().unwrap_or_default(),
+                efforts: efforts
+                    .filter(|effort| choosable(effort))
+                    .take(MAX_EFFORTS)
+                    .cloned()
+                    .collect(),
                 default_effort: None,
                 is_default: usual.is_some() && model.resolved_model.as_deref() == usual,
                 value,
             })
         })
+        .take(MAX_MODELS)
         .collect()
 }
 

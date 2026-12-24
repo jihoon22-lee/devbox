@@ -116,6 +116,7 @@ fn starts_the_tool(family: Family, command: &str) -> bool {
     let name = program_of(command).and_then(|word| Path::new(word).file_name());
     match family {
         Family::Codex => name.is_some_and(|name| name == "codex"),
+        Family::Claude => name.is_some_and(|name| name == "claude"),
         // The scripted tool is run by an interpreter.
         Family::Synthetic => name.is_some_and(|name| name != "env"),
     }
@@ -363,6 +364,8 @@ mod tests {
             (Family::Codex, "env FOO=1 codex", false),
             (Family::Codex, "/usr/bin/env codex", false),
             (Family::Codex, "npx codex", false),
+            (Family::Claude, "claude --model opus", true),
+            (Family::Claude, "npx claude", false),
             (Family::Synthetic, "python3 tool.py", true),
             (Family::Synthetic, "env python3 tool.py", false),
         ];
