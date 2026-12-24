@@ -1,6 +1,6 @@
 import { useDocuments } from "../features/documents/store";
 import { recheckDocument } from "../features/documents/useOpenDocument";
-import { takeShell } from "../features/terminal/shownPlaces";
+import { takePane, takeShell } from "../features/terminal/shownPlaces";
 import { popupOpen } from "../shell/keymap";
 import { useLayout } from "../shell/layout";
 import { mainWindow } from "../shell/mainWindow";
@@ -82,9 +82,10 @@ function open(target: Target, options: Options): boolean {
   if (seen) recordPane();
   // Every opening the user asked for passes here: the pane takes the shell from wherever it is shown.
   // What waits behind, and a return to a tab, do not.
-  if (seen && target.kind === "terminal") {
+  if (seen && (target.kind === "terminal" || target.kind === "agent")) {
     const pane = findPane(useWorkbench.getState().layout, targetKey(target));
-    if (pane) takeShell(target.id, pane.id);
+    if (pane && target.kind === "terminal") takeShell(target.id, pane.id);
+    else if (pane) takePane(pane.id);
   }
   if (target.kind === "document") {
     recheckDocument(target);

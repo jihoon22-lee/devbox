@@ -4,6 +4,7 @@ import { useLayout } from "../../shell/layout";
 import { activeSource } from "../../shell/startSource";
 import { openTarget } from "../../workbench/open";
 import { resetWorkbench } from "../../workbench/store";
+import { BottomTerminal, forgetBottomPress } from "../terminal/BottomTerminal";
 import { forgetShellPlaces } from "../terminal/shown";
 import { useDrafts } from "./detail/drafts";
 import { task } from "./test-fixtures";
@@ -21,6 +22,7 @@ vi.mock("../terminal/TerminalView", () => ({
 beforeEach(() => {
   resetWorkbench();
   forgetShellPlaces();
+  forgetBottomPress();
   localStorage.clear();
   view.requests = [];
   useDrafts.setState({ text: {}, revisions: {} });
@@ -150,4 +152,66 @@ test("a merge confirmation prepared for one task does not open over another", as
   await settle();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(await detail()).toHaveTextContent("작업 b2");
+});
+
+/** The bottom panel as the shell of the window draws it. */
+function Bottom() {
+  return useLayout((state) => state.bottomOpen) ? <BottomTerminal /> : null;
+}
+
+/** The terminal pane beside the task, or the bottom panel: where the shell is before the task is opened. */
+async function shownElsewhere(where: "a terminal pane" | "the bottom panel") {
+  localStorage.setItem("devbox.bottomTerminal.none", "t");
+  useLayout.setState({ bottomOpen: where === "the bottom panel", bottomTab: "terminal" });
+  await renderAgents([task("a1", "running")], { around: <Bottom /> });
+  if (where === "a terminal pane") await act(async () => void openTarget({ kind: "terminal", id: "t" }));
+  await screen.findByTestId("view-t");
+}
+const inTask = async () => (await detail()).contains(screen.getByTestId("view-t"));
+
+test.each(["a terminal pane", "the bottom panel"] as const)(
+  "a task opened from the list takes its shell from %s",
+  async (where) => {
+    await shownElsewhere(where);
+    await open("a1", { place: "preview" });
+    await waitFor(async () => expect(await inTask()).toBe(true));
+    expect(screen.getAllByTestId("view-t")).toHaveLength(1);
+  },
+);
+
+test.each(["a terminal pane", "the bottom panel"] as const)(
+  "a task opened again takes its shell back from %s",
+  async (where) => {
+    await renderAgents([task("a1", "running")], { around: <Bottom /> });
+    await open("a1");
+    await screen.findByTestId("view-t");
+    localStorage.setItem("devbox.bottomTerminal.none", "t");
+    if (where === "a terminal pane")
+      await act(async () => void openTarget({ kind: "terminal", id: "t" }, { place: "right" }));
+    else await act(async () => useLayout.setState({ bottomOpen: true, bottomTab: "terminal" }));
+    await waitFor(async () => expect(await detail()).toHaveTextContent("보고 있습니다"));
+    await open("a1");
+    await waitFor(async () => expect(await inTask()).toBe(true));
+  },
+);
+
+test("a task opened on another detail tab leaves the shell until its terminal tab is pressed", async () => {
+  await shownElsewhere("a terminal pane");
+  useAgentsUi.getState().setDetailTab("a1", "instructions");
+  await open("a1", { place: "right" });
+  await detail();
+  expect((await detail()).contains(screen.getByTestId("view-t"))).toBe(false);
+  await userEvent.click(screen.getByRole("tab", { name: "터미널" }));
+  expect(await inTask()).toBe(true);
+});
+
+test("the terminal tab takes the shell back for a pane that showed it before", async () => {
+  await renderAgents([task("a1", "running")]);
+  await open("a1");
+  await screen.findByTestId("view-t");
+  await userEvent.click(screen.getByRole("tab", { name: "지시" }));
+  await act(async () => void openTarget({ kind: "terminal", id: "t" }, { place: "right" }));
+  expect((await detail()).contains(screen.getByTestId("view-t"))).toBe(false);
+  await userEvent.click(within(await detail()).getByRole("tab", { name: "터미널" }));
+  expect(await inTask()).toBe(true);
 });

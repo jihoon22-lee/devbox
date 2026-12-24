@@ -34,6 +34,11 @@ export function move(id: string, owner: Owner, to: "front" | "back"): void {
 /** The user opened the shell in this pane. A pane not drawn yet joins at the front by itself. */
 export const takeShell = (id: string, pane: number) => move(id, pane, "front");
 
+/** The user opened the task in this pane. It may be on another detail tab, so its shell is not named. */
+export function takePane(pane: number): void {
+  for (const id of shells.keys()) move(id, pane, "front");
+}
+
 /** The bottom panel gives up its rank everywhere: what it shows next was not opened by the user. */
 export function demoteBottom(): void {
   for (const id of shells.keys()) move(id, "bottom", "back");

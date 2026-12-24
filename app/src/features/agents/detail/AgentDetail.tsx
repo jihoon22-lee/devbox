@@ -12,6 +12,7 @@ import { useProjectData } from "../../projects/ProjectData";
 import { openPopout } from "../../terminal/popout";
 import { ShellElsewhere } from "../../terminal/ShellElsewhere";
 import { useShellPlace } from "../../terminal/shown";
+import { takePane } from "../../terminal/shownPlaces";
 import { TerminalView } from "../../terminal/TerminalView";
 import { usePopoutTitle } from "../../terminal/usePopoutTitle";
 import { useSessions } from "../../terminal/useSessions";
@@ -80,7 +81,7 @@ export function AgentDetail({
   // Asked for by the buttons that point to the terminal; a tab picked by hand carries no request.
   const [terminalFocus, setTerminalFocus] = useState<number>();
   // The pane's own request: the shell takes it if it is still wanted, and it outdates the buttons'.
-  const { key: paneKey, active, focusRequest: paneFocus, holdsFocus } = usePane();
+  const { id: paneId, key: paneKey, active, focusRequest: paneFocus, holdsFocus } = usePane();
   const [seenFocus, setSeenFocus] = useState(paneFocus);
   if (seenFocus !== paneFocus) {
     setSeenFocus(paneFocus);
@@ -108,11 +109,17 @@ export function AgentDetail({
   if (task.closedHow === "archived")
     return <EmptyState title="목록에서 정리한 작업입니다" body="작업 파일과 Git 브랜치를 보존했습니다." />;
   const instruct = () => setFocus((previous) => (previous ?? 0) + 1);
+  // Going to the terminal tab asks for the shell here, as opening the task does.
+  const takeTerminal = () => {
+    if (paneId !== undefined) takePane(paneId);
+  };
   const showTerminal = () => {
+    takeTerminal();
     setTab("terminal");
     setTerminalFocus((previous) => (previous ?? 0) + 1);
   };
   const selectTab = (next: string) => {
+    if (next === "terminal") takeTerminal();
     setTab(next);
     setTerminalFocus(undefined);
   };
