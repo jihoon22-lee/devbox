@@ -2,10 +2,11 @@
 
 use super::{Drive, FRESH, open, state};
 use crate::adapter::pi::Pi;
+use crate::adapter::pi::turn_tests::{begun, chat, fed};
 use crate::adapter::rpc::replay::{Play, replay, runs};
 use crate::adapter::*;
 use crate::model::SettingKey;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[test]
 fn every_recorded_run_keeps_the_contract() {
@@ -57,7 +58,21 @@ fn a_saved_state_without_a_later_field_still_loads() {
         key: SettingKey::Model,
         value: Some("mock/mock-b".into()),
     }));
-    for drive in [before, after, waiting] {
+    // A turn with an answer that streams, a command that runs and a failed answer before.
+    let mut talking = chat();
+    begun(&mut talking, "i1", "go");
+    for line in [
+        json!({"type": "message_end", "message": {"role": "assistant", "stopReason": "error"}}),
+        json!({"type": "auto_retry_start", "errorMessage": "x"}),
+        json!({"type": "message_update",
+            "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "a"}}),
+        json!({"type": "tool_execution_start", "toolCallId": "c1", "toolName": "bash",
+            "args": {"command": "ls"}}),
+        json!({"type": "compaction_start"}),
+    ] {
+        fed(&mut talking, line);
+    }
+    for drive in [before, after, waiting, talking] {
         let saved = drive.adapter.save();
         let fields: serde_json::Map<String, Value> =
             serde_json::from_str(&saved.state).expect("an object");

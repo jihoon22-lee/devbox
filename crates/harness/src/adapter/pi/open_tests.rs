@@ -9,10 +9,10 @@ use crate::model::*;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const FRESH: &str = "a1111111-2222-4333-8444-555555555555";
+pub(super) const FRESH: &str = "a1111111-2222-4333-8444-555555555555";
 const STORED: &str = "b1111111-2222-4333-8444-555555555555";
 
-fn open() -> Open {
+pub(super) fn open() -> Open {
     Open {
         generation: 1,
         folder: PathBuf::from("/w"),
@@ -37,13 +37,13 @@ fn stored(open: &mut Open, file: &str, folder: &str, used: bool) -> String {
 }
 
 /// An adapter fed by hand, its trace checked when asked.
-struct Drive {
-    adapter: Box<dyn Adapter>,
+pub(super) struct Drive {
+    pub(super) adapter: Box<dyn Adapter>,
     trace: Vec<(Input<'static>, Step)>,
 }
 
 impl Drive {
-    fn new(open: Open) -> Self {
+    pub(super) fn new(open: Open) -> Self {
         let mut drive = Self {
             adapter: Pi.open(open),
             trace: Vec::new(),
@@ -52,24 +52,24 @@ impl Drive {
         drive
     }
 
-    fn step(&mut self, input: Input<'static>) -> Step {
+    pub(super) fn step(&mut self, input: Input<'static>) -> Step {
         let step = self.adapter.step(input.clone());
         self.trace.push((input, step.clone()));
         step
     }
 
-    fn line(&mut self, stream: Stream, line: impl ToString) -> Step {
+    pub(super) fn line(&mut self, stream: Stream, line: impl ToString) -> Step {
         let bytes = line.to_string().into_bytes().leak();
         self.step(Input::Line { stream, bytes })
     }
 
-    fn told(&mut self, data: Value) -> Step {
+    pub(super) fn told(&mut self, data: Value) -> Step {
         let line = json!({"type": "response", "id": "d1", "command": "get_state",
             "success": true, "data": data});
         self.line(Stream::Out, line)
     }
 
-    fn end(&mut self) -> Step {
+    pub(super) fn end(&mut self) -> Step {
         let step = self.step(Input::Ended {
             code: Some(0),
             signal: None,
@@ -79,7 +79,7 @@ impl Drive {
     }
 }
 
-fn state(id: &str, file: &str, messages: u64) -> Value {
+pub(super) fn state(id: &str, file: &str, messages: u64) -> Value {
     json!({
         "model": {"provider": "mock", "id": "mock-a"}, "thinkingLevel": "medium",
         "sessionId": id, "sessionFile": file, "messageCount": messages,

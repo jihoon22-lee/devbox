@@ -349,6 +349,13 @@ impl Run<'_> {
 
     /// The user's action behind a line we wrote while recording, as far as one is read yet.
     fn command(&mut self, msg: &Value) -> Option<Command> {
+        if msg["type"] == "prompt" && msg["streamingBehavior"].is_null() {
+            return Some(Command::Instruct {
+                id: format!("i{}", self.at),
+                content: content(&text(&msg["message"])),
+                settings: ChosenSettings::default(),
+            });
+        }
         let (key, value) = match msg["type"].as_str()? {
             "set_model" => (
                 SettingKey::Model,
@@ -364,6 +371,20 @@ impl Run<'_> {
             key,
             value: Some(value),
         })
+    }
+}
+
+/// What the user wrote, as the app sends it.
+fn content(text: &str) -> ChatContent {
+    match text.strip_prefix('/') {
+        Some(command) => {
+            let (name, args) = command.split_once(' ').unwrap_or((command, ""));
+            ChatContent::Command {
+                name: name.into(),
+                args: args.into(),
+            }
+        }
+        None => ChatContent::Text { text: text.into() },
     }
 }
 

@@ -6,7 +6,7 @@ use crate::adapter::rpc::pipe::{After, Why};
 use crate::adapter::rpc::settings::{ToolState, flags, wanted};
 use crate::adapter::rpc::wire::{Line, odd};
 use crate::adapter::rpc::{Record, message};
-use crate::adapter::{Conversation, Event, FolderSettings, Open, OpenFailure, Step};
+use crate::adapter::{Conversation, Event, FolderSettings, Open, OpenFailure, Step, TurnBy};
 use crate::model::ReportedPermission;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -149,7 +149,7 @@ impl Session {
             "thinking_level_changed" if !opening => {
                 self.0.settings.changed(step, &mut self.0.pipe);
             }
-            _ => {}
+            _ => self.talked(step, &line, opening),
         }
     }
 
@@ -182,6 +182,7 @@ impl Session {
                 lists::commands(step, data::<Commands>(line).commands);
             }
             Why::Stats if head.success => lists::totals(step, line),
+            Why::Prompt { instruction, .. } => self.prompted(step, instruction, line, error),
             _ => {}
         }
     }
@@ -208,6 +209,10 @@ impl Session {
             detail: "Pi에 승인 기능 없음".into(),
         });
         step.events.push(Event::Reported(reported));
+        // An extension started a run while Pi was opening.
+        if state.is_streaming {
+            self.0.talk.start(step, TurnBy::Tool, false, None);
+        }
         if wanted(&self.0.open).0.is_none() {
             self.0.standing = state.model();
         }

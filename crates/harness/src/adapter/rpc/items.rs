@@ -1,0 +1,244 @@
+//! One tool call, from its start line to its end line.
+
+use super::grown::{Change, Grown};
+use super::wire::{odd, said};
+use crate::adapter::diff::whole;
+use crate::adapter::{Event, ItemUpdate, Step};
+use crate::model::text::{Cleaner, clean, visible};
+use crate::model::{ChatFile, ChatFileChange, ChatItemBody, ChatOutput, ItemStatus};
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+use std::path::Path;
+
+/// How much of the arguments of a running call is kept.
+const MAX_INPUT: usize = 256 * 1024;
+
+/// `tool_execution_start`, `_update` and `_end`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ToolLine {
+    #[serde(deserialize_with = "odd")]
+    pub tool_call_id: String,
+    #[serde(deserialize_with = "odd")]
+    pub tool_name: String,
+    #[serde(deserialize_with = "odd")]
+    pub args: Option<Box<RawValue>>,
+    #[serde(deserialize_with = "odd")]
+    pub partial_result: ToolResult,
+    #[serde(deserialize_with = "odd")]
+    pub result: ToolResult,
+    #[serde(deserialize_with = "odd")]
+    pub is_error: bool,
+}
+
+/// Also what a message of the role `toolResult` holds.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ToolResult {
+    #[serde(rename = "content", deserialize_with = "said")]
+    pub text: String,
+    #[serde(deserialize_with = "odd")]
+    pub details: Option<Box<RawValue>>,
+    #[serde(deserialize_with = "odd")]
+    pub structured_content: Option<Box<RawValue>>,
+}
+
+/// Puts a finished result into the item the call was started with. Each tool has its own.
+pub type Fill = fn(&mut ChatItemBody, &ToolResult);
+
+/// A call that has not ended.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Call {
+    pub key: String,
+    pub turn: Option<String>,
+    /// The tool's own name of it.
+    pub name: String,
+    /// The item as it was started, within its limits.
+    pub body: Option<ChatItemBody>,
+    /// The JSON of the arguments as it came, at most 256 KiB. Shown only through `visible`.
+    pub input: String,
+    grown: Grown,
+    cleaner: Cleaner,
+}
+
+impl Call {
+    /// A call and the event that opens its item. A path of it is placed in `folder`.
+    pub fn started(
+        step: &mut Step,
+        line: &ToolLine,
+        folder: &Path,
+        key: String,
+        turn: Option<String>,
+    ) -> Self {
+        let args = line.args.as_deref().map(RawValue::get);
+        let mut body = body(&line.tool_name, args, folder);
+        body.bound();
+        let mut input = args.unwrap_or_default().to_owned();
+        input.truncate(input.floor_char_boundary(MAX_INPUT));
+        let call = Self {
+            key,
+            turn,
+            name: line.tool_name.clone(),
+            body: Some(body.clone()),
+            input,
+            ..Self::default()
+        };
+        call.tell(step, true, body);
+        call
+    }
+
+    fn tell(&self, step: &mut Step, open: bool, body: ChatItemBody) {
+        step.events.push(Event::Item(ItemUpdate {
+            key: self.key.clone(),
+            turn: self.turn.clone(),
+            open,
+            body,
+        }));
+    }
+
+    /// Shows what is new of the output of a running call.
+    pub fn grow(&mut self, step: &mut Step, text: &str) {
+        // Changed files are shown when the call ends, not what it prints until then.
+        if !matches!(
+            self.body,
+            Some(ChatItemBody::Command { .. } | ChatItemBody::Tool { .. })
+        ) {
+            return;
+        }
+        match self.grown.step(text) {
+            Change::Same => {}
+            Change::More(more) => {
+                let text = self.cleaner.push(more);
+                if !text.is_empty() {
+                    step.events.push(Event::Append {
+                        key: self.key.clone(),
+                        text,
+                    });
+                }
+            }
+            Change::All => {
+                self.cleaner = Cleaner::default();
+                let text = self.cleaner.push(text);
+                let mut body = self.body.clone();
+                if let Some(
+                    ChatItemBody::Command { output, .. } | ChatItemBody::Tool { output, .. },
+                ) = &mut body
+                {
+                    *output = ChatOutput { text, left_out: 0 };
+                }
+                if let Some(mut body) = body {
+                    body.bound();
+                    self.tell(step, true, body);
+                }
+            }
+        }
+    }
+
+    /// The closed item with this result. The call can be told again: work of omp ends after its
+    /// call.
+    pub fn finish(&self, step: &mut Step, result: &ToolResult, status: ItemStatus, fill: Fill) {
+        let Some(mut body) = self.body.clone() else {
+            return;
+        };
+        body.end(status);
+        fill(&mut body, result);
+        // Changed files have no place for why they were not changed.
+        if status == ItemStatus::Failed && matches!(body, ChatItemBody::Files { .. }) {
+            body = ChatItemBody::Tool {
+                name: visible(&self.name),
+                server: None,
+                input: visible(&self.input),
+                output: ChatOutput {
+                    text: clean(&result.text),
+                    left_out: 0,
+                },
+                status,
+            };
+        }
+        body.bound();
+        self.tell(step, false, body);
+    }
+}
+
+/// The arguments of the calls that have an item of their own.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Args {
+    #[serde(deserialize_with = "odd")]
+    command: Option<String>,
+    #[serde(deserialize_with = "odd")]
+    path: Option<String>,
+    #[serde(deserialize_with = "odd")]
+    content: Option<String>,
+}
+
+/// Where a path of a tool is: in the work folder, unless it names another place by itself.
+fn placed(folder: &Path, path: &str) -> String {
+    let scheme = path.split_once("://").is_some_and(|(name, _)| {
+        let of_a_scheme = |byte: u8| byte.is_ascii_alphanumeric() || b"+.-".contains(&byte);
+        !name.is_empty() && name.bytes().all(of_a_scheme)
+    });
+    if scheme || path.starts_with('~') {
+        path.to_owned()
+    } else {
+        folder.join(path).to_string_lossy().into_owned()
+    }
+}
+
+/// The item of a call that starts. An extension may use the name of a tool of its own, so
+/// arguments of another shape are shown as they are.
+fn body(name: &str, args: Option<&str>, folder: &Path) -> ChatItemBody {
+    // A struct would also be read from an array, field by field.
+    let said: Args = args
+        .filter(|args| args.starts_with('{'))
+        .and_then(|args| serde_json::from_str(args).ok())
+        .unwrap_or_default();
+    let status = ItemStatus::Running;
+    let file = |path: &str, change, diff: String| ChatItemBody::Files {
+        files: vec![ChatFile {
+            path: visible(&placed(folder, path)),
+            change,
+            diff,
+            left_out: 0,
+        }],
+        more: 0,
+        status,
+    };
+    match (name, said) {
+        (
+            "bash",
+            Args {
+                command: Some(command),
+                ..
+            },
+        ) => ChatItemBody::Command {
+            command: visible(&command),
+            folder: Some(visible(&folder.to_string_lossy())),
+            output: ChatOutput::default(),
+            exit_code: None,
+            status,
+        },
+        (
+            "write",
+            Args {
+                path: Some(path),
+                content: Some(content),
+                ..
+            },
+        ) => file(&path, ChatFileChange::Write, clean(&whole(&content, '+'))),
+        (
+            "edit",
+            Args {
+                path: Some(path), ..
+            },
+        ) => file(&path, ChatFileChange::Edit, String::new()),
+        _ => ChatItemBody::Tool {
+            name: visible(name),
+            server: None,
+            input: visible(args.unwrap_or_default()),
+            output: ChatOutput::default(),
+            status,
+        },
+    }
+}

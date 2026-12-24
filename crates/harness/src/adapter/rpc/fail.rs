@@ -1,5 +1,6 @@
 //! Why a model request failed, from what the tool says about it.
 
+use super::message;
 use crate::adapter::FailReason;
 
 /// What a text says when it has no status. The first row that matches wins.
@@ -58,4 +59,14 @@ fn leading_status(text: &str) -> Option<u16> {
     let (digits, rest) = text.split_at_checked(3)?;
     let status = digits.bytes().all(|byte| byte.is_ascii_digit()) && rest.starts_with([':', ' ']);
     status.then(|| digits.parse().ok())?
+}
+
+/// The tool's text of a failed answer, through `message`. The lines that only name omp's own
+/// request file are left out.
+pub fn text(said: &str) -> String {
+    let lines: Vec<&str> = said
+        .lines()
+        .filter(|line| !line.starts_with("raw-http-request="))
+        .collect();
+    message(&lines.join("\n"))
 }

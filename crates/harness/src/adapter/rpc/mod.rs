@@ -4,9 +4,11 @@ pub mod fail;
 pub mod folder;
 pub mod grown;
 pub mod handed;
+pub mod items;
 pub mod lists;
 pub mod pipe;
 pub mod settings;
+pub mod talk;
 pub mod wire;
 
 #[cfg(test)]
@@ -14,7 +16,7 @@ pub(in crate::adapter) mod replay;
 #[cfg(test)]
 mod tests;
 
-use crate::adapter::{Open, OpenFailure};
+use crate::adapter::{ChatContent, Open, OpenFailure};
 use crate::model::text::{clean, cut_end, visible};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -28,6 +30,14 @@ pub fn message(text: &str) -> String {
     let mut text = clean(text);
     cut_end(&mut text, MAX_MESSAGE);
     text
+}
+
+/// What is sent for an instruction: the text as it is, or "/name args" without a trailing blank.
+pub fn text(content: &ChatContent) -> String {
+    match content {
+        ChatContent::Text { text } => text.clone(),
+        ChatContent::Command { name, args } => format!("/{name} {args}").trim_end().to_owned(),
+    }
 }
 
 /// The last 4 KiB of the standard error, kept while the tool is opening.

@@ -1,12 +1,18 @@
 //! `pi --mode rpc`: JSON lines over pipes, one conversation per process.
 
+mod items;
 mod open;
 pub mod trust;
+mod turn;
 
+#[cfg(test)]
+mod item_tests;
 #[cfg(test)]
 mod open_tests;
 #[cfg(test)]
 mod trust_tests;
+#[cfg(test)]
+mod turn_tests;
 
 #[cfg(test)]
 pub(in crate::adapter) use open::efforts;
@@ -14,6 +20,7 @@ pub(in crate::adapter) use open::efforts;
 use super::rpc::Complaint;
 use super::rpc::pipe::Pipe;
 use super::rpc::settings::Settings;
+use super::rpc::talk::Talk;
 use super::{
     Adapter, ChatFeatures, Command, Event, FolderSettings, Input, Open, Place, ProcessStep, Saved,
     Step, Stream, Support, SupportItem, Tool, TrustFiles,
@@ -112,7 +119,8 @@ impl Tool for Pi {
         if saved.version != VERSION {
             return None;
         }
-        let state = serde_json::from_str(&saved.state).ok()?;
+        let mut state: State = serde_json::from_str(&saved.state).ok()?;
+        state.talk.place(&state.open);
         Some(Box::new(Session(state)))
     }
 }
@@ -146,10 +154,17 @@ struct State {
     /// The model Pi said it chose by itself.
     #[serde(default)]
     standing: Option<String>,
+    #[serde(default)]
+    talk: Talk,
+    /// The input of the tool is being closed.
+    #[serde(default)]
+    closed: bool,
 }
 
 impl State {
     fn new(open: Open) -> Self {
+        let mut talk = Talk::default();
+        talk.place(&open);
         Self {
             open,
             pipe: Pipe::default(),
@@ -158,6 +173,8 @@ impl State {
             complaint: Complaint::default(),
             asked_while_opening: false,
             standing: None,
+            talk,
+            closed: false,
         }
     }
 }
@@ -181,14 +198,23 @@ impl Adapter for Session {
                 self.0.pipe.wrote(id);
             }
             Input::NotWritten(id) => self.not_written(&mut step, id),
-            // Tasks 9.3 and 9.4 add the other commands.
+            Input::Do(Command::Instruct { id, content, .. }) => {
+                // A value of `settings` that applies by itself has already been set.
+                if self.0.phase == Phase::Opened {
+                    self.instruct(&mut step, id, &content);
+                }
+            }
             Input::Do(Command::Set { key, value }) => {
                 if self.0.phase == Phase::Opened {
                     self.0.settings.set(&mut step, &mut self.0.pipe, key, value);
                 }
             }
+            // Tasks 9.3 and 9.4 add the other commands.
             Input::Do(_) => {}
-            Input::Close => step.process = Some(ProcessStep::CloseInput),
+            Input::Close => {
+                self.0.closed = true;
+                step.process = Some(ProcessStep::CloseInput);
+            }
             Input::Ended { .. } => self.ended(&mut step),
             Input::TooLong { .. } | Input::Lost | Input::Wake => {}
         }
