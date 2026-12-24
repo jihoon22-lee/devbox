@@ -220,3 +220,221 @@ async fn more_values_than_a_run_may_have_are_not_searched() {
     };
     assert_eq!(message, "search a text for stored secrets");
 }
+
+#[tokio::test]
+async fn a_value_with_other_escapes_is_masked() {
+    let store = store(&[
+        "p@ss/w&rd",
+        "pä55wörd",
+        "my key+1",
+        "key-🔑-end",
+        "say \"no\"\\\n/",
+        "50%41/half",
+        "dir\\new one",
+    ])
+    .await;
+    for text in [
+        // A URL and JSON, in both cases of the digits.
+        "p%40ss%2Fw%26rd",
+        "p%40ss%2fw%26rd",
+        r"p@ss\/w\u0026rd",
+        r"\u0070@ss\u002Fw\u0026r\u0064",
+        r"p\u00e455w\u00F6rd",
+        "p%C3%A455w%c3%b6rd",
+        // Letters of each kind in one value, as a URL inside JSON has them.
+        r"p%40ss\/w\u0026rd",
+        r"p\u00e455w%C3%B6rd",
+        "pä55w%C3%B6rd",
+        // A space is `+` in a query, where a plus sign is escaped, and `%20` in a path.
+        "my+key%2B1",
+        "my%20key+1",
+        r"my key\u002b1",
+        // Beyond 16 bits a letter is two escapes.
+        r"key-\ud83d\udd11-end",
+        r"key-\uD83D\uDD11\u002dend",
+        "key-%F0%9F%94%91-end",
+        r#"say \"no\"\\\n\/"#,
+        "say+%22no%22%5C%0A%2F",
+        // What looks like an escape of the other kind belongs to the value.
+        r"50%41\/half",
+        "50%2541%2Fhalf",
+        r"dir\new%20one",
+        r"dir\\new\u0020one",
+    ] {
+        let whole = format!("a={text}&b");
+        assert_eq!(
+            mask(&store.open, &whole).await,
+            (format!("a={MASK}&b"), 1),
+            "{text}"
+        );
+    }
+    for text in [
+        r"p%4ss \u00e \u%41 100% \ud83d %",
+        r"p%40ss%2Fw%27rd C:\path",
+    ] {
+        assert_eq!(mask(&store.open, text).await, (text.into(), 0));
+    }
+}
+
+/// Every letter of a value plain or in one of its escapes, by the bits of `seed`.
+fn written(value: &str, mut seed: u64) -> String {
+    let mut next = |below: u64| {
+        // xorshift: the same texts in each run.
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % below
+    };
+    let mut text = String::new();
+    for letter in value.chars() {
+        let upper = next(2) == 0;
+        let digits = |n: u32, width: usize| {
+            if upper {
+                format!("{n:0width$X}")
+            } else {
+                format!("{n:0width$x}")
+            }
+        };
+        match next(4) {
+            // A writer that escapes at all escapes the letters that begin an escape.
+            0 | 1 if !matches!(letter, '\\' | '%' | '+') => text.push(letter),
+            2 => {
+                let mut units = [0; 2];
+                for unit in letter.encode_utf16(&mut units) {
+                    text += &format!("\\u{}", digits((*unit).into(), 4));
+                }
+            }
+            _ => {
+                for byte in letter.encode_utf8(&mut [0; 4]).bytes() {
+                    text += &format!("%{}", digits(byte.into(), 2));
+                }
+            }
+        }
+    }
+    text
+}
+
+#[tokio::test]
+async fn every_mix_of_escaped_and_plain_letters_is_found() {
+    let values = ["p@ss/w&rd", "pä55wörd 키🔑값", "a+b\\n%41\"c\nd"];
+    let store = store(&values).await;
+    let known = store.open.known().await.expect("stored values");
+    for value in values {
+        for seed in 1..400 {
+            let text = written(value, seed);
+            // Neighbours that are escapes themselves stay whole.
+            let whole = format!(r"\\%2F{text}\u003a%zz");
+            let masked = known.mask(&whole);
+            assert_eq!(
+                (masked.text.as_str(), masked.count),
+                (r"\\%2F[REDACTED]\u003a%zz", 1),
+                "{whole}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn no_half_escape_stays_beside_a_mark_and_masking_twice_changes_nothing() {
+    // Values that begin or end inside an escape of the text, or change how the rest reads.
+    let store = store(&[
+        "x\\", "0026", "2F", "Abc", "\\\\\\", "\\n", "é", "D8", "RED", "%", "u00",
+    ])
+    .await;
+    let known = store.open.known().await.expect("stored values");
+    let pieces = [
+        "\\",
+        "\\\\",
+        "x",
+        "u0041bc",
+        "\\u0026",
+        "%2F",
+        "%",
+        "2",
+        "F",
+        "n",
+        "é",
+        "%C3",
+        "%A9",
+        "\\u00e9",
+        "bc",
+        "\\uD83D",
+        "\\uDD11",
+        "\\u",
+        "[REDACTED]",
+        " ",
+        "+",
+        "-",
+        "aaaaaaaaaa.bbbbbbbbbb.cccccccccc",
+    ];
+    let escapes = escape_pattern();
+    let mut seed = 7u64;
+    for _ in 0..3000 {
+        let mut text = String::new();
+        for _ in 0..8 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            text += pieces[(seed >> 33) as usize % pieces.len()];
+        }
+        let places = known.find(&text);
+        let mut end = None;
+        for place in &places {
+            assert!(end < Some(place.start) && place.start < place.end, "{text}");
+            assert!(text.get(place.clone()).is_some(), "{text}");
+            end = Some(place.end);
+        }
+        let blank = text.replace(MASK, &"\0".repeat(MASK.len()));
+        for escape in escapes.find_iter(&blank) {
+            for place in &places {
+                let cut = |at: usize| escape.start() < at && at < escape.end();
+                assert!(!cut(place.start) && !cut(place.end), "{text}: {places:?}");
+            }
+        }
+        let once = known.mask(&text).text;
+        let twice = known.mask(&once);
+        assert_eq!((twice.text, twice.count), (once, 0), "{text}");
+    }
+}
+/// The JSON and URL escapes of a text, apart from how the search reads them.
+fn escape_pattern() -> regex::Regex {
+    let hex = "[0-9A-Fa-f]";
+    let pattern = format!(
+        r#"\\u[Dd][89ABab]{hex}{{2}}\\u[Dd][C-Fc-f]{hex}{{2}}|\\u{hex}{{4}}|\\["\\/bfnrt]|%{hex}{{2}}"#
+    );
+    regex::Regex::new(&pattern).expect("escape pattern")
+}
+
+#[tokio::test]
+async fn a_short_value_with_a_line_break_is_masked_without_it() {
+    let store = store(&["hunter2\n", "\r\npin 7\r\n", "ab\r\ncd", "ef\ngh", "\n"]).await;
+    for (text, expected, count) in [
+        ("pw=hunter2", "pw=[REDACTED]", 1),
+        ("pw=hunter2 ok", "pw=[REDACTED] ok", 1),
+        ("(pin 7)", "([REDACTED])", 1),
+        ("pin%207", "[REDACTED]", 1),
+        ("-ab\ncd-", "-[REDACTED]-", 1),
+        ("-ab\r\ncd-", "-[REDACTED]-", 1),
+        (r#""ab\ncd""#, r#""[REDACTED]""#, 1),
+        ("-ef\r\ngh-", "-[REDACTED]-", 1),
+        ("ef%0D%0Agh", "[REDACTED]", 1),
+        ("ab cd", "ab cd", 0),
+    ] {
+        assert_eq!(mask(&store.open, text).await, (expected.into(), count));
+    }
+}
+
+#[tokio::test]
+async fn one_reading_of_the_store_serves_many_texts() {
+    let store = store(&["owned-value"]).await;
+    let known = store.open.known().await.expect("stored values");
+    let text = "owned%2Dvalue, owned-value";
+    assert_eq!(known.find(text), [0..13, 15..26]);
+    let masked = known.mask(text);
+    assert_eq!(masked.text, "[REDACTED], [REDACTED]");
+    assert_eq!(masked.count, 2);
+    assert!(matches!(
+        store.locked.known().await.err(),
+        Some(Fail::Domain(SecretsError::Locked))
+    ));
+}

@@ -1,7 +1,12 @@
 //! Finds stored values and known tokens in a text that is about to be shown or kept, and masks them.
 //! A value, its name and the places found are never logged and never part of an error.
 pub use crate::redact::MASK;
-use crate::{R, SecretsService, patterns, redact::Matcher};
+use crate::{
+    R, SecretsService,
+    escapes::{Reading, readings},
+    patterns,
+    redact::Matcher,
+};
 use devbox_protocol::Fail;
 use std::{fmt::Write as _, ops::Range};
 use zeroize::Zeroizing;
@@ -10,6 +15,7 @@ use zeroize::Zeroizing;
 const MAX_VALUES: usize = 1024 * 1024;
 /// A shorter line of a value is too often an ordinary word.
 const MIN_LINE: usize = 8;
+const LINE_BREAKS: [char; 2] = ['\n', '\r'];
 
 // Deliberately no Debug implementation: the text is the user's.
 pub struct Masked {
@@ -18,28 +24,78 @@ pub struct Masked {
     pub count: u32,
 }
 
+/// The stored values of one moment, ready to be searched for in many texts. Holds them in the clear,
+/// so it lives no longer than the request it is for.
+pub struct Known(Matcher);
+
 impl SecretsService {
-    /// Where stored values and known tokens are, in order and apart from each other. The letters of
-    /// a `[REDACTED]` that is there already are not looked at. `Locked` or `KeyMismatch` when there
-    /// are stored values that cannot be read: a text never passes as searched when it was not.
-    pub async fn find_known(&self, text: &str) -> R<Vec<Range<usize>>> {
+    /// `Locked` or `KeyMismatch` when there are stored values that cannot be read: a text never
+    /// passes as searched when it was not.
+    pub async fn known(&self) -> R<Known> {
         let values = self.stored_values().await?;
-        let text = text.to_owned();
-        // Many values make a large matcher, which must not hold up the terminals.
-        tokio::task::spawn_blocking(move || find(&values, &text))
-            .await
-            .ok()
-            .flatten()
-            .ok_or_else(|| Fail::Internal("search a text for stored secrets".into()))
+        blocking(move || matcher(&values).map(Known)).await
     }
 
-    /// `text` with `MASK` in each place of `find_known`. Masking the result again changes nothing.
+    /// `Known::find` in the values stored now.
+    pub async fn find_known(&self, text: &str) -> R<Vec<Range<usize>>> {
+        let (known, text) = (self.known().await?, text.to_owned());
+        blocking(move || Some(known.find(&text))).await
+    }
+
+    /// `Known::mask` with the values stored now. A NUL, a colour code or another control character
+    /// inside a value hides it: the caller removes or refuses them first.
     pub async fn mask_known(&self, text: &str) -> R<Masked> {
-        let found = self.find_known(text).await?;
-        Ok(Masked {
+        let (known, text) = (self.known().await?, text.to_owned());
+        blocking(move || Some(known.mask(&text))).await
+    }
+}
+
+/// Many values and long texts take a while, which must not hold up the terminals.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Option<T> + Send + 'static) -> R<T> {
+    let done = tokio::task::spawn_blocking(work).await.ok().flatten();
+    done.ok_or_else(|| Fail::Internal("search a text for stored secrets".into()))
+}
+
+impl Known {
+    /// Where stored values and known tokens are, in order, apart from each other and around whole
+    /// escapes. A value is found as it is, in its `forms`, and with any of its letters written as
+    /// JSON or a URL escapes them. A NUL, a colour code or another control character inside a value
+    /// hides it: the caller removes or refuses them first. The letters of a `[REDACTED]` that is
+    /// there already are not looked at.
+    pub fn find(&self, text: &str) -> Vec<Range<usize>> {
+        let blank = |out: &mut String, len| out.extend(std::iter::repeat_n('\0', len));
+        // No value, no token and no edge of a key has a NUL in it: what is blank is never part of a
+        // find.
+        let mut rest = text.replace(MASK, &"\0".repeat(MASK.len()));
+        // Without a cut escape the rest reads as before, so no value appears in it by the masking.
+        let escapes = Reading::whole(&rest);
+        let whole = |places: Vec<Range<usize>>| {
+            joined(places.into_iter().map(|at| escapes.widened(at)).collect())
+        };
+        let mut new = patterns::private_keys(&rest);
+        new.extend(patterns::tokens(&rest));
+        for reading in readings(&rest) {
+            let found = self.0.find(&reading.bytes).into_iter();
+            new.extend(joined(found.map(|at| reading.place(at)).collect()));
+        }
+        let mut found = Vec::new();
+        // Beside a masked place a token can have edges it did not have before.
+        while !new.is_empty() {
+            let places = whole(joined(new));
+            rest = replace(&rest, &places, blank);
+            found.extend(places);
+            new = patterns::tokens(&rest).collect();
+        }
+        joined(found)
+    }
+
+    /// `text` with `MASK` in each place of `find`. Masking the result again changes nothing.
+    pub fn mask(&self, text: &str) -> Masked {
+        let found = self.find(text);
+        Masked {
             text: replace(text, &found, |out, _| out.push_str(MASK)),
             count: found.len() as u32,
-        })
+        }
     }
 }
 
@@ -79,34 +135,39 @@ fn matcher(values: &[Zeroizing<Vec<u8>>]) -> Option<Matcher> {
     for value in values {
         let text = std::str::from_utf8(value).ok()?;
         patterns.extend(forms(value));
-        if text.contains(['\n', '\r']) {
-            // The text may hold only some lines of the value, with another indentation.
-            let lines = text.split(['\n', '\r']).map(str::trim);
-            for line in lines.filter(|line| line.len() >= MIN_LINE) {
-                patterns.extend(forms(line.as_bytes()));
-            }
+        if !text.contains(LINE_BREAKS) {
+            continue;
+        }
+        // The text may end its lines in the other way, and a break around the value is often only
+        // how it was stored.
+        for text in [with_breaks(text, "\n"), with_breaks(text, "\r\n")] {
+            patterns.extend(forms(text.as_bytes()));
+            patterns.extend(forms(text.trim_matches(LINE_BREAKS).as_bytes()));
+        }
+        // It may also hold only some lines of the value, with another indentation.
+        let lines = text.split(LINE_BREAKS).map(str::trim);
+        for line in lines.filter(|line| line.len() >= MIN_LINE) {
+            patterns.extend(forms(line.as_bytes()));
         }
     }
+    patterns.sort_unstable_by(|a, b| a.as_slice().cmp(b.as_slice()));
+    patterns.dedup();
     Matcher::compile(&patterns)
 }
 
-fn find(values: &[Zeroizing<Vec<u8>>], text: &str) -> Option<Vec<Range<usize>>> {
-    let matcher = matcher(values)?;
-    let blank = |out: &mut String, len| out.extend(std::iter::repeat_n('\0', len));
-    // No value, no token and no edge of a key has a NUL in it: what is blank is never part of a find.
-    let mut rest = text.replace(MASK, &"\0".repeat(MASK.len()));
-    let mut found = Vec::new();
-    let mut new = matcher.find(rest.as_bytes());
-    new.extend(patterns::private_keys(&rest));
-    new.extend(patterns::tokens(&rest));
-    // Beside a masked place a token can have edges it did not have before.
-    while !new.is_empty() {
-        let places = joined(new);
-        rest = replace(&rest, &places, blank);
-        found.extend(places);
-        new = patterns::tokens(&rest).collect();
+/// `text` with `to` for each line break, in a buffer that never regrows.
+fn with_breaks(text: &str, to: &str) -> Zeroizing<String> {
+    let mut out = Zeroizing::new(String::with_capacity(text.len() * 2));
+    for line in text.split_inclusive('\n') {
+        match line.strip_suffix('\n') {
+            Some(line) => {
+                out.push_str(line.strip_suffix('\r').unwrap_or(line));
+                out.push_str(to);
+            }
+            None => out.push_str(line),
+        }
     }
-    Some(joined(found))
+    out
 }
 
 /// In order, and as one where they overlap or touch.
