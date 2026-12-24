@@ -80,8 +80,8 @@ pub(super) fn respond(
         ChatAnswer::Fields { .. } => None,
     };
     let refuses = matches!(choice, Some(ChatChoice::Refuse | ChatChoice::RefuseAndStop));
-    // What is being stopped is allowed nothing more.
-    if !refuses && of_open && chat.record.stopping.is_some() {
+    // While a stop is out nothing is allowed, a subagent's request neither.
+    if !refuses && chat.record.stopping.is_some() {
         return Err(closed());
     }
     if p.shown != request.shown() {
@@ -89,12 +89,10 @@ pub(super) fn respond(
     }
     check_answer(request, &p.answer).map_err(|field| AgentsError::AnswerInvalid { field })?;
     if choice == Some(ChatChoice::RefuseAndStop) {
-        if turn.is_none() {
+        if !of_open {
             pause(tx, chat, PauseReason::Interrupted)?;
-        } else if of_open
-            // Where the card does not offer it, the tool declines and goes on.
-            && request.answers.contains(&ChatChoice::RefuseAndStop)
-        {
+        // Where the card does not offer it, the tool declines and goes on.
+        } else if request.answers.contains(&ChatChoice::RefuseAndStop) {
             chat.record.stop_answers.push(p.request.clone());
             chat.record.stopping.get_or_insert_with(now_ms);
             pause(tx, chat, PauseReason::Interrupted)?;
@@ -135,7 +133,8 @@ pub(super) fn interrupt(
                 return Err(off());
             }
             chat.record.interrupting = true;
-            chat.record.stopping.get_or_insert_with(now_ms);
+            // The wait for the end is measured from this one.
+            chat.record.stopping = Some(now_ms());
             pause(tx, chat, PauseReason::Interrupted)?;
             Ok(Some(Command::Interrupt { turn: turn.clone() }))
         }

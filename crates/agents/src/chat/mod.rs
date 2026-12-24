@@ -203,6 +203,8 @@ mod queue_tests;
 #[cfg(test)]
 mod reopen_tests;
 #[cfg(test)]
+mod requests_stop_tests;
+#[cfg(test)]
 mod requests_tests;
 #[cfg(test)]
 mod restore_tests;
