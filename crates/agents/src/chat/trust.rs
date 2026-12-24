@@ -3,10 +3,11 @@
 //! it was given for by their digest, and counts only while the same ones are found.
 
 use super::{
-    apply::alert,
+    apply::{alert, apply},
     launch::{LaunchError, call_tool, place},
     model::*,
     queue::stop,
+    settings,
     store::{self as chats, ChatRow, FolderAnswer},
     wire::{TrustAnswer, TrustChoice},
     write::ChatWrite,
@@ -21,6 +22,7 @@ use devbox_harness::{
     model::{SettingKey, text::visible},
 };
 use devbox_protocol::{Fail, Internal};
+use rusqlite::Transaction;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
@@ -31,6 +33,7 @@ use std::{
 };
 use tokio::time::Instant;
 
+const QUESTION: &str = "폴더의 도구 설정을 확인해야 이어 갑니다";
 /// How many files a question names.
 const NAMED: usize = 50;
 
@@ -204,21 +207,41 @@ fn name(file: &Path, work: &Path, owner: &Path) -> Option<String> {
     inside.unwrap_or(file).to_str().map(str::to_owned)
 }
 
-/// The daemon would open the tool by itself and nobody has answered for its folder: it waits, also
-/// with nothing in the queue, and is not tried again until the user goes on. Told once. A stop
-/// with an earlier reason stays as it is and is not told of: what waits there did not go on anyway.
-/// In a write that changes the task's state it comes after `apply`, which may take an alert away.
+/// The daemon would open the tool by itself for an instruction and nobody has answered for its
+/// folder: the queue stops, also with nothing in it, until the user goes on. Told once. A stop with
+/// an earlier reason stays as it is and is not told of: what waits there did not go on anyway.
+/// The tool is off, so nothing in the same write changes the task's state and takes the alert away.
 pub(super) fn stop_for_trust(chat: &mut ChatRow, task: &mut AgentTask, at_ms: i64) {
     let before = chat.record.paused;
     stop(&mut chat.record, PauseReason::Trust);
     if chat.record.paused != before {
-        alert(
-            task,
-            "idle",
-            "폴더의 도구 설정을 확인해야 이어 갑니다",
-            at_ms,
-        );
+        tell(task, at_ms);
     }
+}
+
+/// The same for a changed setting, which goes on also while the queue is stopped: it has a mark of
+/// its own instead (`PendingRow.asks_trust`), is told of whatever stopped the queue, and leaves
+/// that reason alone. The mark keeps it from being tried again.
+pub(super) fn hold_for_trust(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    task: &mut AgentTask,
+    at_ms: i64,
+) -> Result<()> {
+    settings::ask_trust(&mut chat.record);
+    // The end of the turn is told first: the notice left is the one that needs the user.
+    apply(tx, chat, task, Vec::new())?;
+    tell(task, at_ms);
+    Ok(())
+}
+
+fn tell(task: &mut AgentTask, at_ms: i64) {
+    alert(task, "idle", QUESTION, at_ms);
+}
+
+/// The user has answered, or nothing waits for the answer any more. Another alert stays.
+pub(super) fn end_question(task: &mut AgentTask) {
+    task.attention.take_if(|told| told.message == QUESTION);
 }
 
 impl AgentsService {

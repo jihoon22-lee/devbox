@@ -4,7 +4,11 @@
 use super::{Actor, Ask, Sends, reopen::work_folder};
 use crate::{
     chat::{
-        model::PauseReason, queue::pause, reopen::ReopenFor, trust::stop_for_trust,
+        model::PauseReason,
+        queue::pause,
+        reopen::ReopenFor,
+        settings,
+        trust::{end_question, stop_for_trust},
         wire::TrustAnswer,
     },
     model::AgentsError,
@@ -12,6 +16,14 @@ use crate::{
 };
 use devbox_protocol::Fail;
 use std::path::Path;
+
+/// Whether [`Actor::trusted`] was refused with something that only the user can answer.
+pub(super) fn needs_answer(error: &Fail<AgentsError>) -> bool {
+    matches!(
+        error,
+        Fail::Domain(AgentsError::FolderTrust { .. } | AgentsError::SettingUnknown { .. })
+    )
+}
 
 impl Actor {
     /// Refuses to open the tool with the settings files of its folder as they are, unless this
@@ -21,9 +33,20 @@ impl Actor {
         answer: Option<TrustAnswer>,
         ask_again: bool,
     ) -> Result<()> {
-        let (chat, task) = self.row().await?;
+        let chosen = self.row().await?.0.record.chosen.permission;
+        self.trusted_with(chosen.as_deref(), answer, ask_again)
+            .await
+    }
+
+    /// The same where the tool would be opened with `permission`.
+    pub(super) async fn trusted_with(
+        &mut self,
+        permission: Option<&str>,
+        answer: Option<TrustAnswer>,
+        ask_again: bool,
+    ) -> Result<()> {
+        let (_, task) = self.row().await?;
         let work = work_folder(&task).await?;
-        let permission = chat.record.chosen.permission.as_deref();
         let trust = self
             .svc
             .task_trust(&task, Path::new(&work), permission, answer, ask_again)
@@ -53,7 +76,7 @@ impl Actor {
             ask.sends = Sends::Nothing;
             return Ok(ask);
         }
-        let stopped = record.paused == Some(PauseReason::Trust);
+        let stopped = record.paused == Some(PauseReason::Trust) || settings::asks_trust(&record);
         if opens || stopped {
             self.trusted(ask.trust.take(), false).await?;
         }
@@ -61,9 +84,12 @@ impl Actor {
             self.clear_way(ReopenFor::Instruction).await?;
         }
         if stopped {
-            // It has its answer now.
-            ask = ask.and(|_, chat, _| {
-                chat.record.paused = None;
+            // It has its answer now. A stop for another reason is not lifted by that.
+            ask = ask.and(|_, chat, task| {
+                let trust = |why: &mut PauseReason| *why == PauseReason::Trust;
+                chat.record.paused.take_if(trust);
+                settings::trusted(&mut chat.record);
+                end_question(task);
                 Ok(())
             });
         }
@@ -81,10 +107,7 @@ impl Actor {
             return ask;
         };
         ask.sends = Sends::Nothing;
-        let asks = matches!(
-            error,
-            Fail::Domain(AgentsError::FolderTrust { .. } | AgentsError::SettingUnknown { .. })
-        );
+        let asks = needs_answer(&error);
         ask.and(move |tx, chat, task| {
             if asks {
                 stop_for_trust(chat, task, now_ms());

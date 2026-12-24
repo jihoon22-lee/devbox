@@ -50,8 +50,10 @@ pub(crate) struct Standing {
     pub unknown: bool,
     /// When the stop of the open turn was sent.
     pub stopping: Option<i64>,
-    /// When the `Set` or the compaction that is waited for went out.
+    /// When the `Set` that is waited for went out.
     pub asked_since: Option<i64>,
+    /// The same for the compaction.
+    pub compacting_since: Option<i64>,
 }
 
 /// Whether the tool may be opened again. The daemon's own reasons come from `next_step`, so only
@@ -67,16 +69,18 @@ pub(crate) fn may_open(
     }
     let longer = |since: Option<i64>, limit| since.is_some_and(|at| now_ms - at > limit);
     let gone = matches!(s.process, ChatProcess::Off | ChatProcess::Unknown) || s.failed;
-    let sent = [s.sending_since, s.awaiting_since, s.asked_since];
+    let sent = [s.sending_since, s.awaiting_since, s.compacting_since];
     let unanswered = sent.into_iter().any(|since| longer(since, SENDING_MS));
-    let stuck = longer(s.stopping, STOP_MS) || (!s.turn && unanswered);
+    // A turn shows that an instruction or the compaction arrived, and nothing of a setting.
+    let stuck =
+        longer(s.stopping, STOP_MS) || longer(s.asked_since, SENDING_MS) || (!s.turn && unanswered);
     // Only the tool's own record can tell whether an unconfirmed instruction arrived.
     let idle = s.process == ChatProcess::On
         && !s.turn
         && !s.requests
         && s.awaiting_since.is_none()
         && s.sending_since.is_none();
-    let settled = s.asked_since.is_none();
+    let settled = s.asked_since.is_none() && s.compacting_since.is_none();
     let idle_too = idle && settled && (s.unknown || why == ReopenFor::Trust);
     if !why.by_user() || gone || stuck || idle_too {
         Ok(())

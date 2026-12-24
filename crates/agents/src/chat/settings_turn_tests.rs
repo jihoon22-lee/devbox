@@ -5,11 +5,12 @@ use super::apply::{Change, apply, apply_then, restarted};
 use super::apply_fixture::*;
 use super::launch::raise_generation;
 use super::model::*;
-use super::queue::{Decided, decide, mark_sending, stop};
+use super::queue::{Decided, chat_queue, decide, mark_sending, stop};
 use super::settings;
 use super::settings_tests::*;
 use super::store::ChatRow;
 use super::test_fixture::Fixture;
+use super::trust::hold_for_trust;
 use super::wire::*;
 use crate::{
     model::{AgentTask, AgentsError, GetAgent},
@@ -370,4 +371,51 @@ fn an_answer_never_widens_a_later_choice() {
     settings::chose(&mut record, Effort, Some("medium".into()), 8);
     assert_eq!(record.chosen.effort.as_deref(), Some("medium"));
     assert_eq!(rows(&record), []);
+}
+
+async fn paused(f: &Fixture) -> Option<PauseReason> {
+    f.write("a", |tx, chat, _| Ok(chat_queue(tx, chat)?.paused))
+        .await
+}
+
+#[tokio::test]
+async fn a_question_about_the_folder_leaves_an_earlier_stop() {
+    use PauseReason::{Ended, Returned, Trust, User};
+    for (before, seen) in [
+        (None, Trust),
+        (Some(Returned), Trust),
+        (Some(User), User),
+        (Some(Ended), Ended),
+    ] {
+        let f = Fixture::new();
+        changed_in_a_turn(&f, Permission, "wide", true).await;
+        f.write("a", move |_, chat, _| {
+            chat.record.paused = before;
+            Ok(())
+        })
+        .await;
+        assert_eq!(
+            step(&f, vec![completed("t1")]).await,
+            "reopen",
+            "{before:?}"
+        );
+        f.write("a", |tx, chat, task| {
+            hold_for_trust(tx, chat, task, 7).expect("held");
+            Ok(())
+        })
+        .await;
+        let (state, notice) = shown(&f).await;
+        let question = "폴더의 도구 설정을 확인해야 이어 갑니다";
+        assert_eq!(notice.expect("told").1, question, "{before:?}");
+        assert_eq!(state, AgentState::Idle);
+        assert_eq!(paused(&f).await, Some(seen), "{before:?}");
+        assert_eq!(step(&f, Vec::new()).await, "nothing");
+        // Taken back, the queue stands as it did.
+        let mut p = request("a", 1, SettingChange::Cancel { key: Permission });
+        p.version = f.row("a").await.record.settings_version;
+        configure(&f, "a", p, false).await.expect("taken back");
+        assert_eq!(paused(&f).await, before);
+        let next = if before.is_none() { "send" } else { "nothing" };
+        assert_eq!(step(&f, Vec::new()).await, next, "{before:?}");
+    }
 }

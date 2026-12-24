@@ -117,11 +117,18 @@ fn what_waits_says_what_comes_next() {
     // An opening passes everything on, so it comes first.
     changed(&mut record, Permission, Some("wide"));
     assert_eq!(settings::setting(&record), Some(PendingSetting::Reopen));
-    record.paused = Some(PauseReason::Trust);
+    // Nobody has answered for the folder. The answer and a new choice both end that.
+    settings::ask_trust(&mut record);
     assert_eq!(settings::setting(&record), Some(PendingSetting::Held));
-    record.paused = None;
+    settings::trusted(&mut record);
+    assert_eq!(settings::setting(&record), Some(PendingSetting::Reopen));
+    settings::ask_trust(&mut record);
+    changed(&mut record, Permission, Some("wide"));
+    assert_eq!(settings::setting(&record), Some(PendingSetting::Reopen));
+    settings::ask_trust(&mut record);
     settings::put_off(&mut record, 6);
     assert_eq!(settings::setting(&record), Some(PendingSetting::Held));
+    assert!(!settings::asks_trust(&record));
     assert_eq!(
         rows(&record)[1],
         (Permission, Some("wide"), Confirm, Some("narrow"))

@@ -278,20 +278,30 @@ async fn a_notice_outlives_the_opening_after_it() {
 }
 
 #[tokio::test]
-async fn a_change_that_cannot_open_is_still_answered() {
+async fn a_change_waits_for_a_folder_that_is_gone() {
     let chat = Chat::launched();
+    let gate = chat.daemon.home.path().join("gate");
+    let mut turn = held_turn(&gate);
+    turn.push(turn_ended());
+    chat.write_script(json!([rule("instruct", turn)]));
     let client = chat.daemon.client().await;
     let id = opened_with(&chat, &client, json!({"permission":"narrow"})).await;
+    submit(&client, &id, "go", "send").await;
+    turn_open(&chat).await;
+    configure(&client, &id, wide(), yes()).await;
     let aside = chat.folder.with_extension("aside");
     std::fs::rename(&chat.folder, &aside).expect("own folder");
-    let read = configure(&client, &id, wide(), yes()).await;
-    assert_eq!(pending(&read), ("confirm".into(), json!("wide")));
+    lift(&gate);
+    let confirms = |read: &Value| read["pending"][0]["state"] == "confirm";
+    let read = conversation_when(&client, &id, confirms).await;
     assert_eq!(read["queue"]["paused"], "setting");
-    assert_eq!(read["settingsVersion"], 1);
     assert_eq!(
         (&read["generation"], &read["process"]),
         (&json!(1), &json!("on"))
     );
+    // Asked for by the user, it is refused before anything is stored.
+    let (code, _) = not_configured(&client, &id, wide(), yes()).await;
+    assert_eq!(code, "agents.folder_invalid");
     std::fs::rename(&aside, &chat.folder).expect("own folder");
     configure(&client, &id, wide(), yes()).await;
     on_in(&client, &id, 2).await;

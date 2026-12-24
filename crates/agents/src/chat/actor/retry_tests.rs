@@ -6,7 +6,9 @@ use super::{
             ChatProcess, ChatRecord, OpenTurn, PauseReason, QueuedInstruction, SubmitHow,
             SubmitInstruction,
         },
+        settings_tests::{changed, rows, running},
         test_fixture::Fixture,
+        wire::PendingState,
     },
     Actor, ActorMessage, After, Sends, Watch,
 };
@@ -17,7 +19,10 @@ use crate::{
     state::AgentState,
     store,
 };
-use devbox_harness::adapter::{ChatContent, TurnBy};
+use devbox_harness::{
+    adapter::{ChatContent, TurnBy},
+    model::SettingKey,
+};
 use devbox_protocol::Fail;
 use futures::FutureExt;
 use tokio::{
@@ -215,15 +220,55 @@ async fn reserve(actor: &mut Actor) -> Result<QueuedInstruction> {
     answered.await.expect("answer")
 }
 
+/// A host of generation 1 that takes nothing it is told.
+fn says_nothing(actor: &Actor) -> tokio::task::JoinHandle<()> {
+    let socket = actor.target(1).socket;
+    std::fs::create_dir_all(socket.parent().expect("parent")).expect("folder");
+    let listener = tokio::net::UnixListener::bind(&socket).expect("a host that says nothing");
+    tokio::spawn(async move { while listener.accept().await.is_ok() {} })
+}
+
+#[tokio::test]
+async fn a_change_that_cannot_open_is_still_answered() {
+    let f = Fixture::new();
+    let _folder = conversation(&f).await;
+    f.write("a", |_, chat, _| {
+        chat.record = running();
+        changed(&mut chat.record, SettingKey::Permission, Some("wide"));
+        Ok(())
+    })
+    .await;
+    let mut actor = actor(&f);
+    let left = says_nothing(&actor);
+    let (reply, answered) = oneshot::channel();
+    actor
+        .handle(ActorMessage::ReopenHeld {
+            why: ReopenFor::Setting,
+            stop_running: false,
+            reply,
+        })
+        .await;
+    // It is stored already, so it is not refused any more.
+    answered.await.expect("answer").expect("the change stands");
+    left.abort();
+    let row = f.row("a").await;
+    assert_eq!(row.generation, 1);
+    let permission = SettingKey::Permission;
+    let waits = (
+        permission,
+        Some("wide"),
+        PendingState::Confirm,
+        Some("narrow"),
+    );
+    assert_eq!(rows(&row.record), [waits]);
+}
+
 #[tokio::test]
 async fn a_reservation_that_ends_a_trust_stop_opens_beside_no_other_process() {
     let f = Fixture::new();
     let _folder = stopped_for_trust(&f).await;
     let mut actor = actor(&f);
-    let socket = actor.target(1).socket;
-    std::fs::create_dir_all(socket.parent().expect("parent")).expect("folder");
-    let listener = tokio::net::UnixListener::bind(&socket).expect("a host that says nothing");
-    let left = tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+    let left = says_nothing(&actor);
     let refused = reserve(&mut actor).await;
     assert!(
         matches!(refused, Err(Fail::Domain(AgentsError::OldProcess {}))),

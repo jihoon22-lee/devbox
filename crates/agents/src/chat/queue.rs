@@ -108,6 +108,8 @@ pub(super) fn chat_queue(tx: &Transaction<'_>, chat: &ChatRow) -> rusqlite::Resu
         .iter()
         .any(|row| row.state == InstructionState::Unknown);
     let stored = chat.record.paused;
+    // While a changed setting asks about the folder. An earlier stop is the user's to end as well.
+    let asks = settings::asks_trust(&chat.record);
     Ok(ChatQueue {
         paused: if settings::held(&chat.record) {
             // The folder's question comes before the change that waits for it.
@@ -116,6 +118,8 @@ pub(super) fn chat_queue(tx: &Transaction<'_>, chat: &ChatRow) -> rusqlite::Resu
                 .or(Some(PauseReason::Setting))
         } else if unknown {
             Some(PauseReason::Unknown)
+        } else if asks && matches!(stored, None | Some(PauseReason::Returned)) {
+            Some(PauseReason::Trust)
         } else {
             stored
         },

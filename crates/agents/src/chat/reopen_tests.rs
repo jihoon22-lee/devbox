@@ -18,6 +18,7 @@ fn standing(process: ChatProcess) -> Standing {
         unknown: false,
         stopping: None,
         asked_since: None,
+        compacting_since: None,
     }
 }
 
@@ -162,7 +163,8 @@ fn a_tool_that_does_not_answer_is_opened_again_after_a_while() {
     assert_eq!(user(awaiting(false, 30_000)), running);
     assert_eq!(user(awaiting(false, 30_001)), "ok");
     assert_eq!(user(awaiting(true, 30_001)), running);
-    // So does a setting without an answer. Until then it hides whether anything arrived.
+    // So do a setting and a compaction without an answer. Until then they hide whether anything
+    // arrived. A turn shows that the compaction did, and says nothing of the setting.
     let open = name(AgentsError::ChatOpen {});
     for unknown in [false, true] {
         let asked = |turn, ago| Standing {
@@ -172,7 +174,16 @@ fn a_tool_that_does_not_answer_is_opened_again_after_a_while() {
             ..standing(ChatProcess::On)
         };
         assert_eq!(user(asked(false, 30_000)), open);
+        assert_eq!(user(asked(true, 30_000)), running);
         assert_eq!(user(asked(false, 30_001)), "ok");
-        assert_eq!(user(asked(true, 30_001)), running);
+        assert_eq!(user(asked(true, 30_001)), "ok");
+        let compacting = |turn, ago| Standing {
+            asked_since: None,
+            compacting_since: Some(NOW - ago),
+            ..asked(turn, ago)
+        };
+        assert_eq!(user(compacting(false, 30_000)), open);
+        assert_eq!(user(compacting(false, 30_001)), "ok");
+        assert_eq!(user(compacting(true, 30_001)), running);
     }
 }

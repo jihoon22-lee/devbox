@@ -10,6 +10,7 @@ use super::{
     requests::same_generation,
     store::{self as chats, ChatRow},
     submit::Refusal,
+    trust::end_question,
     wire::{ChatConversation, ChatPending, ConfigureChat, PendingState, SettingChange},
 };
 use crate::{
@@ -42,6 +43,10 @@ pub struct PendingRow {
     /// Its `Set` could not be written once and goes out for the last time.
     #[serde(default)]
     pub unwritten: bool,
+    /// The tool was to be opened for it and nobody has answered for its folder, so it waits for
+    /// the user. The queue shows as stopped for `Trust` as long as nothing else stops it.
+    #[serde(default)]
+    pub asks_trust: bool,
 }
 
 /// The `Set` whose answer is waited for.
@@ -84,19 +89,18 @@ fn waits(record: &ChatRecord, row: &PendingRow, how: Applies) -> bool {
 /// What is chosen but not in use yet, for `next_step`.
 pub(super) fn setting(record: &ChatRecord) -> Option<PendingSetting> {
     let rows = &record.pending;
-    let any = |how| rows.iter().any(|row| waits(record, row, how));
+    let any = |how| {
+        rows.iter()
+            .any(|row| waits(record, row, how) && !row.asks_trust)
+    };
     if held(record) {
         Some(PendingSetting::Held)
     } else if record.asked.is_some() {
         Some(PendingSetting::Asked)
     } else if any(Applies::Reopen) {
-        // The folder's question is still open.
-        let trust = record.paused == Some(PauseReason::Trust);
-        Some(if trust {
-            PendingSetting::Held
-        } else {
-            PendingSetting::Reopen
-        })
+        Some(PendingSetting::Reopen)
+    } else if asks_trust(record) {
+        Some(PendingSetting::Held)
     } else if any(Applies::ByItself) {
         Some(PendingSetting::ByItself)
     } else {
@@ -110,6 +114,18 @@ pub(super) fn held(record: &ChatRecord) -> bool {
     use PendingState::{Confirm, Refused};
     let mut rows = record.pending.iter();
     rows.any(|row| matches!(row.shown.state, Refused | Confirm))
+}
+
+/// Whether a change waits for the user's answer about the folder.
+pub(super) fn asks_trust(record: &ChatRecord) -> bool {
+    record.pending.iter().any(|row| row.asks_trust)
+}
+
+/// The user has answered: what waited for it has the tool opened now.
+pub(super) fn trusted(record: &mut ChatRecord) {
+    for row in &mut record.pending {
+        row.asks_trust = false;
+    }
 }
 
 /// Takes out the rows with nothing left to send.
@@ -150,6 +166,7 @@ fn waiting(
         },
         before,
         unwritten: false,
+        asks_trust: false,
     }
 }
 
@@ -295,15 +312,27 @@ pub(super) fn over(record: &mut ChatRecord) {
     record.pending.retain(refused);
 }
 
-/// The tool is not opened again before the user has said yes to it.
-pub(super) fn put_off(record: &mut ChatRecord, at_ms: i64) {
+fn each_reopening(record: &mut ChatRecord, wait: impl Fn(&mut PendingRow)) {
     let mut rows = std::mem::take(&mut record.pending);
-    for row in &mut rows {
-        if waits(record, row, Applies::Reopen) {
-            (row.shown.state, row.shown.at_ms) = (PendingState::Confirm, at_ms);
-        }
-    }
+    let reopening = rows.iter_mut();
+    reopening
+        .filter(|row| waits(record, row, Applies::Reopen))
+        .for_each(wait);
     record.pending = rows;
+}
+
+/// The tool is not opened again before the user has said yes to it. That asks about the folder
+/// as well.
+pub(super) fn put_off(record: &mut ChatRecord, at_ms: i64) {
+    each_reopening(record, |row| {
+        (row.shown.state, row.shown.at_ms) = (PendingState::Confirm, at_ms);
+        row.asks_trust = false;
+    });
+}
+
+/// The tool is not opened again before the user has answered for its folder.
+pub(super) fn ask_trust(record: &mut ChatRecord) {
+    each_reopening(record, |row| row.asks_trust = true);
 }
 
 /// An instruction goes out with all of `chosen`: what is picked from here on is later than it.
@@ -442,8 +471,13 @@ impl Ask<bool> {
             sends: Sends::Nothing,
             generation: p.generation,
             trust: None,
-            act: Box::new(move |tx, chat, _, _| {
-                configure(tx, chat, &p, &offered, held).map(|()| None)
+            act: Box::new(move |tx, chat, task, _| {
+                let asked = asks_trust(&chat.record);
+                configure(tx, chat, &p, &offered, held)?;
+                if asked && !asks_trust(&chat.record) {
+                    end_question(task);
+                }
+                Ok(None)
             }),
             answer: Box::new(move |tx, chat| {
                 if held {
@@ -470,12 +504,9 @@ impl AgentsService {
             .await?;
         if reopens {
             // Named first is what ends with it. Refused here, nothing is chosen.
+            let task = self.get(&id).await?;
             let held = self
-                .hold_chat(
-                    &self.get(&id).await?,
-                    p.stop_running,
-                    p.confirmed.as_deref(),
-                )
+                .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
                 .await?;
             if held.configure(p).await? {
                 held.reopen(ReopenFor::Setting).await?;

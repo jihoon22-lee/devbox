@@ -240,7 +240,8 @@ pub struct ChatQueue {
     pub items: Vec<QueuedInstruction>,
 }
 
-/// Why the reservations do not go out. `Unknown` and `Setting` are not stored.
+/// Why the reservations do not go out. `Unknown` and `Setting` are not stored, and neither is the
+/// `Trust` of a changed setting that asks about the folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PauseReason {

@@ -1,6 +1,6 @@
 //! A changed setting that the tool has to be opened again for.
 
-use super::{Actor, Ask};
+use super::{Actor, Ask, trust::needs_answer};
 use crate::{
     chat::{
         apply::apply,
@@ -10,29 +10,58 @@ use crate::{
         queue::pause,
         reopen::ReopenFor,
         settings,
-        wire::ConfigureChat,
+        store::ChatRow,
+        trust::hold_for_trust,
+        wire::{ConfigureChat, SettingChange},
     },
+    model::AgentTask,
     service::{Result, now_ms},
 };
+use devbox_harness::model::SettingKey;
 use devbox_protocol::Internal;
+use rusqlite::Transaction;
 
 impl Actor {
     /// Whether whoever asks has to hold the conversation and have it opened again. For anyone
     /// else (`held`) such a change is not stored.
-    pub(super) async fn configure(&mut self, request: ConfigureChat, held: bool) -> Result<bool> {
+    pub(super) async fn configure(
+        &mut self,
+        mut request: ConfigureChat,
+        held: bool,
+    ) -> Result<bool> {
         let (chat, task) = self.row().await?;
         let offered = permissions(&self.svc.chat_profile(&task).ok(), &chat.record);
-        self.asked(Ask::configure(request, offered, held)).await
+        let answer = request.trust.take();
+        let permission = match &request.change {
+            SettingChange::Set {
+                key: SettingKey::Permission,
+                value,
+            } => value.clone(),
+            // Taking the permission back opens nothing.
+            _ => chat.record.chosen.permission,
+        };
+        let reopens = self.asked(Ask::configure(request, offered, held)).await?;
+        if reopens && !held {
+            // The question about the folder comes first, as in every other request that opens.
+            self.trusted_with(permission.as_deref(), answer, false)
+                .await?;
+        }
+        Ok(reopens)
     }
 
     /// The change waited for the end of a turn. What the tool started meanwhile was named to
-    /// nobody, so with anything left the user is asked first.
+    /// nobody, so with anything left the user is asked first, and also where nobody has answered
+    /// for the folder.
     pub(super) async fn open_for_setting(&mut self) {
         let raised = match self.svc.get(&self.id).await {
             Ok(task) if !self.svc.still_running(&task).await.none() => {
                 return self.put_off().await;
             }
-            Ok(_) => self.reopen_as(ReopenFor::Setting, false).await,
+            Ok(_) => match self.trusted(None, false).await {
+                Ok(()) => self.reopen_as(ReopenFor::Setting, false).await,
+                Err(error) if needs_answer(&error) => return self.ask_first().await,
+                Err(error) => Err(error),
+            },
             Err(error) => Err(error),
         };
         match raised {
@@ -50,6 +79,29 @@ impl Actor {
     /// The change waits for the user, or it would be tried again with every write. With the tool
     /// gone meanwhile the reservations stop as after any end of it.
     pub(super) async fn put_off(&mut self) {
+        self.wait_for_the_user(|tx, chat, task| {
+            settings::put_off(&mut chat.record, now_ms());
+            if chat.record.process == ChatProcess::Off {
+                pause(tx, chat, PauseReason::Ended).internal("pause instructions")?;
+            }
+            // What waited behind the change does not go on.
+            apply(tx, chat, task, Vec::new())
+        })
+        .await;
+    }
+
+    /// The change waits for the user's answer about the folder.
+    async fn ask_first(&mut self) {
+        self.wait_for_the_user(|tx, chat, task| hold_for_trust(tx, chat, task, now_ms()))
+            .await;
+    }
+
+    async fn wait_for_the_user(
+        &mut self,
+        stores: impl FnOnce(&Transaction<'_>, &mut ChatRow, &mut AgentTask) -> Result<()>
+        + Send
+        + 'static,
+    ) {
         // The next daemon goes on with it.
         if self.svc.stop.is_cancelled() {
             return;
@@ -57,17 +109,7 @@ impl Actor {
         let Ok((chat, _)) = self.row().await else {
             return;
         };
-        let stored = self
-            .svc
-            .chat_write(&self.id, chat.generation, |tx, chat, task| {
-                settings::put_off(&mut chat.record, now_ms());
-                if chat.record.process == ChatProcess::Off {
-                    pause(tx, chat, PauseReason::Ended).internal("pause instructions")?;
-                }
-                // What waited behind the change does not go on.
-                apply(tx, chat, task, Vec::new())
-            })
-            .await;
+        let stored = self.svc.chat_write(&self.id, chat.generation, stores).await;
         if let Err(error) = stored {
             self.log_failure(&error);
         }
