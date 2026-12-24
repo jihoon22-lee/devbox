@@ -129,19 +129,22 @@ let sizes = { resized: async () => {} };
 
 /**
  * Gives the list a size: jsdom lays nothing out, and a list without a height draws no row. A row is
- * `row` high, or that for each of its chunks, or what `tall` says. Call it before every test.
+ * `row` high, or that for each of its chunks, or what `tall` says, and `view.fold` higher for each
+ * fold that is open. Call it before every test.
  */
 export function sizedList({ width, height, row }: { width: number; height: number; row: number }) {
-  const view = { width, height, row };
+  const view = { width, height, row, fold: 0 };
   const tall = new Map<number, number>();
   const watched = new Set<{ by: object; element: Element; size: number; tell(entries: ResizeObserverEntry[]): void }>();
   const isList = (el: Element) => el.getAttribute("role") === "log";
   const heightOf = (el: Element) => {
     if (isList(el)) return view.height;
     if (el.hasAttribute("data-chunk")) return view.row;
-    const drawn = el.hasAttribute("data-index") && el.querySelector<HTMLElement>("[data-row]");
-    if (!drawn) return 0;
-    return tall.get(Number(drawn.dataset.row)) ?? Math.max(1, drawn.querySelectorAll("[data-chunk]").length) * view.row;
+    const drawn = el.hasAttribute("data-index") ? el.querySelector<HTMLElement>("[data-row]") : el;
+    if (!(drawn instanceof HTMLElement) || !drawn.dataset.row) return 0;
+    const chunks = Math.max(1, drawn.querySelectorAll("[data-chunk]").length);
+    const folds = drawn.querySelectorAll("details[open]").length;
+    return (tall.get(Number(drawn.dataset.row)) ?? chunks * view.row) + folds * view.fold;
   };
   vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
     return isList(this) ? view.width : 0;

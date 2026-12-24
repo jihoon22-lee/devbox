@@ -2,7 +2,7 @@
 
 /**
  * The first visible row, the first visible chunk of it if it has chunks, the distance from the top
- * of that to the top of the list, and the last row the conversation had then.
+ * of that to the top of the list, and the last row the conversation had when the reader left its end.
  */
 export interface Place {
   position: number;

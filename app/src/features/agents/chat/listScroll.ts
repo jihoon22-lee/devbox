@@ -76,6 +76,10 @@ export class ListScroll implements ListHandle {
   private late = false;
   /** A place to go to that has not been read yet. */
   private wanted?: Place | "end";
+  /** The read of it that is out. */
+  private out?: object;
+  /** The last read of it failed, and the error still stands. */
+  private failed = false;
   private aim?: Aim;
   private frame = 0;
   /**
@@ -99,12 +103,14 @@ export class ListScroll implements ListHandle {
   constructor(
     public feed: Feed,
     place: Place | undefined,
+    /** The `left` of the list that this window drew before. */
+    left: Left | undefined,
     /** Draws the list. In an effect it is drawn before the browser paints. */
     private readonly redraw: () => void,
     private readonly connected: () => boolean,
   ) {
     this.following = !place;
-    if (place) this.left = { last: place.last };
+    if (place) this.left = left?.last === place.last ? left : { last: place.last };
     this.wanted = place ?? (feed.edges().newer ? "end" : undefined);
   }
 
@@ -176,21 +182,33 @@ export class ListScroll implements ListHandle {
     return true;
   }
 
-  /** Reads what is wanted. It is called again after a lost connection, a hidden window and an error. */
-  read = (): (() => void) | undefined => {
+  /**
+   * Reads what is wanted. It is called again after a lost connection, a hidden window and an error. Once it
+   * failed it waits until no error stands: a read that always fails would be repeated without pause. An
+   * error of before may be another one: the rows can often be read when the state around them cannot.
+   */
+  read = () => {
     const { feed, wanted } = this;
-    if (!wanted) return undefined;
-    let live = true;
+    if (!feed.status().error) this.failed = false;
+    if (!wanted || this.out || this.failed) return;
+    const out = {};
+    this.out = out;
     const reading = wanted === "end" ? feed.toEnd() : feed.show(wanted.position);
     void reading.then(() => {
-      if (!live || this.wanted !== wanted) return;
+      if (this.out !== out) return;
+      this.out = undefined;
+      if (this.wanted !== wanted) return;
       if (this.goBack(true)) return this.draw();
+      this.failed = !!feed.status().error;
       // Not read: it is asked for again. Read, and there is no such row: the store is an earlier one.
-      if (this.connected() && !feed.status().error) this.toEnd();
+      if (this.connected() && !this.failed) this.toEnd();
     });
-    return () => {
-      live = false;
-    };
+  };
+
+  /** The read that is out brings nothing any more: the next one is a first one. */
+  forget = () => {
+    this.out = undefined;
+    this.failed = false;
   };
 
   /** After every drawing of the list. */
@@ -423,12 +441,13 @@ export class ListScroll implements ListHandle {
     const aim = this.aim!;
     const item = this.at(aim.position);
     const row = rowAt(this.box!, aim.position);
-    const inside = aim.chunk === undefined ? aim.offset : row ? insideOf(row, aim.chunk, aim.offset) : undefined;
+    const inside = row ? insideOf(row, aim) : undefined;
     if (!item) return false;
+    // The top of the row until it is drawn: its height is a guess, and a list far below it never draws it.
     aim.top = item.start + (inside ?? 0);
     this.move(aim.top);
     if (!row || inside === undefined) return false;
-    if (!aim.hidden && !aim.near) {
+    if (!aim.near) {
       aim.near = this.layOut();
       return this.takeAim();
     }
@@ -443,7 +462,7 @@ export class ListScroll implements ListHandle {
 
   /**
    * The browser guesses the height of a piece until it painted it once, a frame too late for a list that
-   * is shown at once. Those near the screen are given their real one now.
+   * is shown at once, and too small for an offset. Those near the screen are given their real one now.
    */
   private layOut(): HTMLElement[] {
     const box = this.box!;

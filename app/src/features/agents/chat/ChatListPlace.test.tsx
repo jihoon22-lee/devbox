@@ -15,6 +15,7 @@ import {
   conversation,
   frames,
   mountList,
+  openRow,
   timelinePage as page,
   row,
   sizedList,
@@ -22,9 +23,10 @@ import {
 
 const ROW = 100;
 const VIEW = 600;
+let sized: ReturnType<typeof sizedList>;
 let visibility: DocumentVisibilityState;
 beforeEach(() => {
-  sizedList({ width: 800, height: VIEW, row: ROW });
+  sized = sizedList({ width: 800, height: VIEW, row: ROW });
   visibility = "visible";
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
   localStorage.clear();
@@ -36,6 +38,24 @@ const code = `\`\`\`\n${"줄\n".repeat(41)}\`\`\``;
 const button = (name: string) => screen.queryByRole("button", { name });
 const article = (chat: { log(): HTMLElement }, position: number) =>
   chat.log().querySelector<HTMLElement>(`[data-row="${position}"]`)!;
+
+const commandRow = (position: number) =>
+  row(position, {
+    kind: "command",
+    command: "make",
+    status: "done",
+    exitCode: 0,
+    output: { text: "줄", leftOut: 0 },
+  });
+const fold = (chat: { log(): HTMLElement }, position: number) =>
+  article(chat, position).querySelector<HTMLDetailsElement>("details")!;
+/** The browser tells of an opened fold a little later. */
+const toggle = async (details: HTMLDetailsElement) => {
+  const to = !details.open;
+  await act(async () => fireEvent.click(details.querySelector("summary")!));
+  await frames(3);
+  expect(details.open).toBe(to);
+};
 
 describe("the place of the reader", () => {
   const pages = (count: number) => page(answerRows(1, count), 1);
@@ -139,6 +159,101 @@ describe("the place of the reader", () => {
     expect(button("새 답변 보기")).toBeInTheDocument();
   });
 
+  // With as many rows above it, the last one is let go while the reader is away.
+  test.each([0, 400])(
+    "an answer that grew before a look at another tab is still new, with %s older rows",
+    async (older) => {
+      const chat = await mountList(page([...answerRows(401, 499), openRow(500, "a", 1)], 1, older > 0));
+      await chat.scrollTo(520);
+      if (older) await chat.reply(page(answerRows(1, older), 1));
+      await chat.scrollTo(520);
+      await chat.piece(500, 2, "b");
+      expect(button("새 답변 보기")).toBeInTheDocument();
+      chat.view.unmount();
+      await mountList(undefined, { wire: chat.wire });
+      expect(button("새 답변 보기")).toBeInTheDocument();
+    },
+  );
+
+  test("a place below the end of its row or its text, as high as they are now, is that end", async () => {
+    // What was opened in a row is forgotten when the window is opened anew.
+    savePlace("a", false, { position: 50, offset: 2000, last: 100, atMs: 1 });
+    const chat = await mountList(page([...answerRows(1, 49), commandRow(50), ...answerRows(51, 100)], 1));
+    await frames(4);
+    expect(chat.top()).toEqual({ position: 51, inside: 0 });
+    chat.view.unmount();
+    savePlace("a", false, { position: 50, chunk: 0, offset: 2000, last: 100, atMs: 1 });
+    openedOf("a").clear();
+    const later = await mountList(pages(100), anew());
+    await frames(4);
+    expect(later.top()).toEqual({ position: 51, inside: 0 });
+  });
+
+  test("a place deep in a high row is found again without the heights of before", async () => {
+    sized.tall.set(50, 3000);
+    savePlace("a", false, { position: 50, offset: 2000, last: 100, atMs: 1 });
+    const chat = await mountList(page([...answerRows(1, 49), commandRow(50), ...answerRows(51, 100)], 1));
+    await frames(4);
+    expect(chat.top()).toEqual({ position: 50, inside: 2000 });
+  });
+
+  test("a place below the text of an answer, at its questions, is found again", async () => {
+    sized.tall.set(50, 400);
+    savePlace("a", false, { position: 50, chunk: 0, offset: 250, last: 100, atMs: 1 });
+    const chat = await mountList(pages(100));
+    await frames(4);
+    expect(chat.top()).toEqual({ position: 50, inside: 250 });
+  });
+
+  test("a place in a text that is folded now is the top of its row", async () => {
+    savePlace("a", false, { position: 50, chunk: 2, offset: 30, last: 100, atMs: 1 });
+    const thinking = row(50, { kind: "thinking", text: "생각" });
+    const chat = await mountList(page([...answerRows(1, 49), thinking, ...answerRows(51, 100)], 1));
+    await frames(4);
+    expect(chat.top()).toEqual({ position: 50, inside: 0 });
+    // The list has arrived: the place is kept again.
+    chat.view.unmount();
+    expect(readPlace("a", false)).toMatchObject({ position: 50, offset: 0 });
+  });
+
+  test("a fold stays as it was left while its row is away", async () => {
+    const plan = row(52, { kind: "plan", text: "계획" });
+    const chat = await mountList(
+      page([...answerRows(1, 49), commandRow(50), commandRow(51), plan, ...answerRows(53, 100)], 1),
+    );
+    await chat.scrollTo(4900);
+    await toggle(fold(chat, 50));
+    await toggle(fold(chat, 52));
+    await chat.scrollTo(1000);
+    expect(article(chat, 50)).toBeNull();
+    await chat.scrollTo(4900);
+    expect(fold(chat, 50).open).toBe(true);
+    expect(fold(chat, 51).open).toBe(false);
+    expect(fold(chat, 52).open).toBe(false);
+    await toggle(fold(chat, 50));
+    await chat.scrollTo(1000);
+    await chat.scrollTo(4900);
+    expect(fold(chat, 50).open).toBe(false);
+  });
+
+  test("a place inside an opened output is found again after a look at another tab", async () => {
+    sized.view.fold = 900;
+    const chat = await mountList(page([...answerRows(1, 49), commandRow(50), ...answerRows(51, 100)], 1));
+    await chat.scrollTo(4900);
+    await toggle(fold(chat, 50));
+    await sized.resized();
+    const { transform } = article(chat, 50).parentElement!.style;
+    await chat.scrollTo(Number(/translateY\((.*)px\)/.exec(transform)?.[1]) + 640);
+    const at = chat.top()!;
+    expect(at).toEqual({ position: 50, inside: 640 });
+    chat.view.unmount();
+    const back = await mountList(undefined, { wire: chat.wire });
+    await sized.resized();
+    await frames(4);
+    expect(fold(back, 50).open).toBe(true);
+    expect(back.top()).toEqual(at);
+  });
+
   test("a place that is far above is read before anything is shown", async () => {
     savePlace("a", false, { position: 50, offset: 20, last: 1000, atMs: 1 });
     const chat = await mountList(page(answerRows(901, 1000), 1, true));
@@ -159,6 +274,54 @@ describe("the place of the reader", () => {
     await waitFor(() => expect(chat.following()).toBe(true));
     expect(chat.fromEnd()).toBe(0);
     expect(article(chat, 100)).toBeVisible();
+  });
+
+  test("a place that cannot be read is not asked for again by itself", async () => {
+    savePlace("a", false, { position: 50, offset: 20, last: 1000, atMs: 1 });
+    const chat = await mountList(page(answerRows(901, 1000), 1, true));
+    await waitFor(() => expect(chat.reads()).toHaveLength(2));
+    await act(async () => chat.wire.fail("agents.timeline"));
+    await frames(4);
+    expect(chat.reads()).toHaveLength(2);
+    await act(async () => button("다시 확인")!.click());
+    await chat.asked(3);
+    await chat.reply(page([], 1));
+    await waitFor(() => expect(chat.params().at(-1)).toEqual({ id: "a", before: 101, limit: 100 }));
+    await chat.reply(page(answerRows(1, 100), 1));
+    await frames(4);
+    expect(chat.top()).toEqual({ position: 50, inside: 20 });
+    expect(article(chat, 50)).toBeVisible();
+  });
+
+  test("a place is read also when the state of the conversation could not be read before", async () => {
+    const chat = await mountList(page(answerRows(901, 1000), 1, true));
+    await act(async () => chat.wire.fail("agents.conversation"));
+    chat.view.unmount();
+    savePlace("a", false, { position: 50, offset: 20, last: 1000, atMs: 1 });
+    const back = await mountList(undefined, { wire: chat.wire });
+    expect(button("다시 확인")).toBeInTheDocument();
+    // What happened since is read first.
+    await back.reply(page([], 1));
+    await waitFor(() => expect(back.params()).toContainEqual({ id: "a", before: 101, limit: 100 }));
+    // Once: it is not asked for again when that fails too.
+    const { length } = back.reads();
+    await act(async () => chat.wire.fail("agents.timeline"));
+    await act(async () => chat.wire.fail("agents.conversation"));
+    await frames(4);
+    expect(back.reads()).toHaveLength(length);
+  });
+
+  test("a place is shown also when the state of the conversation could not be read meanwhile", async () => {
+    savePlace("a", false, { position: 50, offset: 20, last: 1000, atMs: 1 });
+    const chat = await mountList(page(answerRows(901, 1000), 1, true));
+    await waitFor(() => expect(chat.reads()).toHaveLength(2));
+    await act(async () => chat.wire.fail("agents.conversation"));
+    expect(button("다시 확인")).toBeInTheDocument();
+    await chat.reply(page(answerRows(1, 100), 1));
+    await frames(4);
+    expect(chat.reads()).toHaveLength(2);
+    expect(chat.top()).toEqual({ position: 50, inside: 20 });
+    expect(article(chat, 50)).toBeVisible();
   });
 
   test("a place waits for a lost connection and is not given up", async () => {

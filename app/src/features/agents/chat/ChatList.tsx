@@ -7,7 +7,7 @@ import { QueryError } from "../detail/QueryError";
 import { type AgentTask, toolLabel } from "../model";
 import s from "./Chat.module.css";
 import { ChatRow, RowsContext } from "./ChatRow";
-import { EndButton } from "./EndButton";
+import { EndButton, type Left } from "./EndButton";
 import type { Feed } from "./feed";
 import { useAsList } from "./listHandle";
 import { ListScroll } from "./listScroll";
@@ -43,7 +43,14 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
   const profiles = useRpcQuery("agents.profiles", {}).data?.items;
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const [scroll] = useState(
-    () => new ListScroll(feed, readPlace(task.id, popout), redraw, () => client.state === "ready"),
+    () =>
+      new ListScroll(
+        feed,
+        readPlace(task.id, popout),
+        openedOf(task.id).get("left") as Left | undefined,
+        redraw,
+        () => client.state === "ready",
+      ),
   );
   scroll.feed = feed;
   const box = useRef<HTMLDivElement>(null);
@@ -84,14 +91,21 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
     return () => {
       keep();
       scroll.close();
+      openedOf(task.id).set("left", scroll.left);
       openedOf(task.id).set("sizes", { rows: virtual.takeSnapshot(), width: el.clientWidth, zoom: zoom() });
     };
   }, [scroll, virtual, sizes, keep, task.id]);
   // After every drawing: rows came, went or grew.
   useLayoutEffect(scroll.step);
   // Read again after a lost connection, a hidden window or an error.
+  const ready = visible && state === "ready";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Another feed answers nothing that this one was asked.
+  useEffect(() => (ready ? scroll.forget : undefined), [scroll, feed, ready]);
+  // Apart from it: an error that comes meanwhile does not stop a read that is out.
   // biome-ignore lint/correctness/useExhaustiveDependencies: What the read depends on.
-  useEffect(() => (visible && state === "ready" ? scroll.read() : undefined), [scroll, feed, visible, state, error]);
+  useEffect(() => {
+    if (ready) scroll.read();
+  }, [scroll, feed, ready, error]);
   useEffect(() => {
     if (!visible) keep();
   }, [visible, keep]);

@@ -1,4 +1,5 @@
 // Places inside a drawn row, in CSS px that the scale of the display does not change.
+import type { Place } from "./places";
 
 export const rowAt = (box: HTMLElement, position: number) => box.querySelector<HTMLElement>(`[data-row="${position}"]`);
 
@@ -24,11 +25,20 @@ export function chunkAt(row: HTMLElement, inside: number): HTMLElement | undefin
   return chunks.find((each) => topIn(each) + each.offsetHeight > inside) ?? chunks.at(-1);
 }
 
-/** `undefined`: the text of the row is not drawn yet. */
-export function insideOf(row: HTMLElement, chunk: number, offset: number): number | undefined {
+/**
+ * How far below the top of the row a kept place is. What was open in it then may be folded now, so it is
+ * no further than the row, or the piece of its text, is high. `undefined`: its text is not drawn yet.
+ */
+export function insideOf(row: HTMLElement, { chunk, offset }: Pick<Place, "chunk" | "offset">): number | undefined {
+  if (chunk === undefined) return Math.min(offset, row.offsetHeight);
+  if (!row.querySelector("[data-chunk]")) return undefined;
   const chunks = chunksOf(row);
-  if (!chunks.length) return undefined;
   const found = chunks.find((each) => each.dataset.chunk === String(chunk));
-  // The text is another one now.
-  return found ? topIn(found) + offset : 0;
+  // The text is another one now, or it is folded.
+  if (!found) return 0;
+  const top = topIn(found);
+  // What stands below the text belongs to the last piece.
+  return found === chunks.at(-1)
+    ? Math.min(top + offset, row.offsetHeight)
+    : top + Math.min(offset, found.offsetHeight);
 }

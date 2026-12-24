@@ -4,6 +4,7 @@ import { toDraft } from "./answer";
 import s from "./Chat.module.css";
 import { changeText, noticeText, openTail } from "./chatText";
 import { Markdown } from "./markdown/Markdown";
+import { useOpened } from "./opened";
 import { QuestionForm } from "./QuestionForm";
 import { AnsweringContext, RequestCard } from "./RequestCard";
 
@@ -36,26 +37,41 @@ function LeftOut({ bytes }: { bytes: number }) {
   return bytes > 0 ? <p className={s.note}>가운데 {Math.ceil(bytes / 1024)}KB를 줄였습니다</p> : null;
 }
 
-function Fold({ name, shown = false, children }: { name: string; shown?: boolean; children: ReactNode }) {
+interface FoldProps {
+  /** "<position>:<part>": it stays as it is while its row is off screen, or another tab is looked at. */
+  keep: string;
+  name: string;
+  /** Open until the reader folds it. */
+  shown?: boolean;
+  children: ReactNode;
+}
+function Fold({ keep, name, shown = false, children }: FoldProps) {
+  const [open, setOpen] = useOpened(keep, shown);
   return (
-    <details open={shown}>
+    <details
+      open={open}
+      onToggle={({ currentTarget }) => {
+        // The browser tells of one that is drawn open as well.
+        if (currentTarget.open !== open) setOpen(currentTarget.open);
+      }}
+    >
       <summary>{name}</summary>
       {children}
     </details>
   );
 }
 
-function Output({ output, open, shown }: { output: ChatOutput; open: boolean; shown?: boolean }) {
+function Output({ item, output, shown }: { item: TimelineItem; output: ChatOutput; shown?: boolean }) {
   if (!output.text && !output.leftOut) return null;
   return (
-    <Fold name="출력" shown={shown}>
+    <Fold keep={`${item.position}:output`} name="출력" shown={shown}>
       <LeftOut bytes={output.leftOut} />
-      <Text text={output.text} open={open} className={s.code} />
+      <Text text={output.text} open={item.open} className={s.code} />
     </Fold>
   );
 }
 
-function Files({ files }: { files: ChatFile[] }) {
+function Files({ files, position }: { files: ChatFile[]; position: number }) {
   return (
     <ul className={s.files}>
       {files.map((file, index) => (
@@ -64,7 +80,7 @@ function Files({ files }: { files: ChatFile[] }) {
             {changeText(file.change)} {file.path}
           </span>
           {(file.diff || file.leftOut > 0) && (
-            <Fold name="변경 내용">
+            <Fold keep={`${position}:diff:${index}`} name="변경 내용">
               <LeftOut bytes={file.leftOut} />
               <div className={s.code}>{file.diff}</div>
             </Fold>
@@ -127,13 +143,13 @@ export function ItemView({
       );
     case "thinking":
       return (
-        <Fold name="생각">
+        <Fold keep={keep} name="생각">
           <Markdown text={body.text} open={open} keep={keep} />
         </Fold>
       );
     case "plan":
       return (
-        <Fold name="계획" shown>
+        <Fold keep={keep} name="계획" shown>
           <Markdown text={body.text} open={open} keep={keep} height={height} softBreaks />
         </Fold>
       );
@@ -146,13 +162,13 @@ export function ItemView({
             <span>{STATUS[body.status]}</span>
             {!!body.exitCode && <span>종료 코드 {body.exitCode}</span>}
           </p>
-          <Output output={body.output} open={open} />
+          <Output item={item} output={body.output} />
         </>
       );
     case "files":
       return (
         <>
-          <Files files={body.files} />
+          <Files files={body.files} position={item.position} />
           {body.more > 0 && <p className={s.note}>외 {body.more}개</p>}
           <p className={s.status}>{STATUS[body.status]}</p>
         </>
@@ -163,11 +179,11 @@ export function ItemView({
           <strong>{body.server ? `${body.server} · ${body.name}` : body.name}</strong>
           <p className={s.status}>{STATUS[body.status]}</p>
           {body.input && (
-            <Fold name="입력">
+            <Fold keep={`${item.position}:input`} name="입력">
               <div className={s.code}>{body.input}</div>
             </Fold>
           )}
-          <Output output={body.output} open={open} />
+          <Output item={item} output={body.output} />
         </>
       );
     case "request":
@@ -182,7 +198,7 @@ export function ItemView({
             <span>{STATUS[body.status]}</span>
             {body.exitCode !== undefined && <span>종료 코드 {body.exitCode}</span>}
           </p>
-          <Output output={body.output} open={open} shown />
+          <Output item={item} output={body.output} shown />
         </>
       );
     case "notice":
