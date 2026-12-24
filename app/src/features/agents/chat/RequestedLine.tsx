@@ -4,12 +4,12 @@ import { usePane } from "../../../workbench/pane";
 import s from "./Chat.module.css";
 import type { Feed } from "./feed";
 import { useList } from "./listHandle";
-import { requestHandled, useRequested } from "./requested";
+import { requestHandled, useDueRequest } from "./requested";
 
 /** Goes to the request whose notice was pressed. One that is over is said to be, and no other is gone to. */
 export function RequestedLine({ feed }: { feed: Feed }): ReactNode {
   const { id } = feed;
-  const requested = useRequested(id);
+  const requested = useDueRequest(id);
   const visible = usePageVisible();
   const { holdsFocus } = usePane();
   const list = useList();

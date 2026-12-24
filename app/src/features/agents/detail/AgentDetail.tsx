@@ -15,7 +15,7 @@ import { takePane } from "../../terminal/shownPlaces";
 import { usePopoutTitle } from "../../terminal/usePopoutTitle";
 import { useSessions } from "../../terminal/useSessions";
 import { ChatTab } from "../chat/ChatTab";
-import { useRequested } from "../chat/requested";
+import { requestHandled, useDueRequest } from "../chat/requested";
 import { TaskFilesProvider } from "../chat/taskFiles";
 import { useAgentsData } from "../hooks";
 import { type AgentTask, isChat, stateLabel, taskFolder, taskPlace, toolLabel } from "../model";
@@ -86,7 +86,7 @@ export function AgentDetail({
     setSeenFocus(paneFocus);
     setTerminalFocus(undefined);
   }
-  const requested = useRequested(id);
+  const requested = useDueRequest(id);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Once for each notice: the user may leave the tab again.
   useLayoutEffect(() => {
     if (!requested || !chat || tab === "chat") return;
@@ -131,6 +131,8 @@ export function AgentDetail({
     setTerminalFocus((previous) => (previous ?? 0) + 1);
   };
   const selectTab = (next: string) => {
+    // Still waiting for an answer of the daemon: the user does not wait for it.
+    if (requested) requestHandled(id, requested.version);
     if (next === "terminal") takeTerminal();
     setTab(next);
     setTerminalFocus(undefined);

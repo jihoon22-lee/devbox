@@ -36,11 +36,15 @@ interface Props {
 /** What became of a request, and while it is open the buttons that answer it. Keyed by what the card shows. */
 export function Answers(props: Props): ReactNode {
   const card = useContext(CardContext);
-  if (card && props.body.state.type === "open") return <Buttons {...props} card={card} />;
+  const { body, item } = props;
+  const open = card && body.state.type === "open";
+  if (open && item.shown) return <Buttons {...props} shown={item.shown} card={card} />;
   return (
     <>
-      <Fields body={props.body} />
-      <p className={s.note}>{stateLine(props.body.state)}</p>
+      <Fields body={body} />
+      <p className={s.note}>{stateLine(body.state)}</p>
+      {/* Every answer has to name what was shown, a refusal too. The daemon always says it. */}
+      {open && <p className={s.note}>이 요청에는 여기서 답할 수 없습니다.</p>}
     </>
   );
 }
@@ -60,10 +64,9 @@ function Fields({ body }: { body: Request }) {
   );
 }
 
-function Buttons({ item, body, hold, card }: Props & { card: CardAnswering }) {
+function Buttons({ item, body, hold, shown, card }: Props & { shown: string; card: CardAnswering }) {
   const { locked, off, stopping } = card;
   const { id, answers } = body;
-  const shown = item.shown ?? undefined;
   const yes = allowed(body, shown);
   const box = useRef<HTMLDivElement>(null);
   const { still, waits } = useStillness(box);
@@ -71,7 +74,7 @@ function Buttons({ item, body, hold, card }: Props & { card: CardAnswering }) {
   useLayoutEffect(() => still.again(), [still, locked, hold]);
 
   const press = (answer: ChatAnswer, allows: boolean) => {
-    if (off || !shown) return;
+    if (off) return;
     if (allows && (!yes || hold || stopping || !still.stood(answer.type === "choice" ? answer.choice : "send"))) return;
     card.answer({ request: id, shown }, answer);
   };
@@ -80,7 +83,7 @@ function Buttons({ item, body, hold, card }: Props & { card: CardAnswering }) {
     return (
       <CardButton
         key={choice}
-        off={off || !shown || (allows && (stopping || !!hold))}
+        off={off || (allows && (stopping || !!hold))}
         waits={allows && waits}
         data-allow={allows ? choice : undefined}
         onClick={() => press({ type: "choice", choice }, allows)}

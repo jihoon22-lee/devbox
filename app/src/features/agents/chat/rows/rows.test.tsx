@@ -348,6 +348,16 @@ describe("ChatDiff", () => {
     expect(view.container).toHaveTextContent("No newline at end of file");
   });
 
+  test.each([
+    ["a place without lines", "@@ -1 +1 @@"],
+    ["a place without lines before another", "@@ -0,0 +0,0 @@ x\n@@ -1 +1 @@\n-a\n+b"],
+    ["a place without numbers", "@@ x\n@@ -1 +1 @@\n-a\n+b"],
+    ["a word of Git's before any line", "\\ x\n@@ -1 +1 @@\n-a\n+b"],
+  ])("no line is left out: %s", (_name, diff) => {
+    const { container } = change(`${diff}\n`);
+    expect([...container.querySelectorAll("[data-kind]")].map((each) => each.textContent)).toEqual(diff.split("\n"));
+  });
+
   test("a_change_that_cannot_be_read_is_shown_raw", () => {
     const cases: [string, string[]][] = [
       ["-b\n-c\n+B\n+C\n+C2\n", ["-b", "-c", "+B", "+C", "+C2"]],

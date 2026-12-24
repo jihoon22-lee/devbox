@@ -2,7 +2,7 @@ import { type ReactNode, useState } from "react";
 import type { ChatFile } from "../../../rpc/gen/rpc";
 import { Answers } from "./Answers";
 import s from "./Chat.module.css";
-import { cardTitle, drawnLines, everyLineShows, lineCount, linesOf } from "./cardRules";
+import { cardTitle, drawnLines, lineCount } from "./cardRules";
 import { changeText, cutText, folderText } from "./chatText";
 import type { Feed } from "./feed";
 import { ChatDiff } from "./rows/ChatDiff";
@@ -17,7 +17,6 @@ const total = (lines: number[]) => lines.reduce((sum, each) => sum + each, 0);
 function Change({ file, lines, keep }: { file: ChatFile; lines: number; keep: string }) {
   // What there is of it comes after more than can be drawn at once.
   if (!lines && lineCount(file)) return null;
-  if (!everyLineShows(file.diff)) return <div className={s.code}>{linesOf(file.diff).slice(0, lines).join("\n")}</div>;
   return <ChatDiff file={file} keep={keep} lines={lines} wrap />;
 }
 

@@ -1,6 +1,6 @@
 // What a card may offer, by what it can show. A mistake here allows what nobody saw: in doubt a card only refuses.
 import type { ChatChoice, ChatFile, ChatItemBody, ChatRequest, PermissionAction } from "../../../rpc/gen/rpc";
-import { parseUnifiedDiff } from "../../../ui/diff";
+import { linesOf } from "./rows/ChatDiff";
 
 export const refuses = (choice: ChatChoice) => choice === "refuse" || choice === "refuseAndStop";
 
@@ -32,7 +32,6 @@ export function cardTitle({ ask }: ChatRequest, before: ChatItemBody | undefined
   return TITLE[ask.action];
 }
 
-export const linesOf = (diff: string) => (diff ? diff.replace(/\n$/, "").split("\n") : []);
 export const lineCount = ({ diff }: ChatFile) => linesOf(diff).length;
 
 /** How many lines of each file are drawn, when all of them together have `most`. */
@@ -43,15 +42,4 @@ export function drawnLines(files: ChatFile[], most: number): number[] {
     left -= lines;
     return lines;
   });
-}
-
-/**
- * Whether `ChatDiff` draws every line of a change. It counts the lines of the text only: one of Git's own
- * (`@@`, `\`) that stands where none belongs is left out without a word.
- */
-export function everyLineShows(diff: string): boolean {
-  const own = linesOf(diff).filter((line) => line.startsWith("@@") || line.startsWith("\\"));
-  const parts = parseUnifiedDiff(`diff --git a/x b/x\n${diff}`).flatMap((file) => file.hunks);
-  const drawn = parts.map(({ lines }) => (lines.length ? 1 + lines.filter(({ kind }) => kind === "meta").length : 0));
-  return drawn.reduce((sum, lines) => sum + lines, 0) === own.length;
 }

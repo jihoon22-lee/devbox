@@ -275,6 +275,14 @@ describe("a_long_change_is_read_before_it_is_allowed", () => {
   });
 });
 
+test("an open request that no answer can name offers none", async () => {
+  await mount([{ ...card(1), shown: null }]);
+  expect(screen.getByText("이 요청에는 여기서 답할 수 없습니다.")).toBeInTheDocument();
+  // The copy button of the row stands outside.
+  const content = box(1)!.querySelector<HTMLElement>("[data-row-text]")!;
+  expect(within(content).queryAllByRole("button")).toEqual([]);
+});
+
 test("an_allow_waits_visibly", async () => {
   await mount([card(1)]);
   expectOff(allow());
@@ -413,6 +421,17 @@ describe("a_half_filled_question_is_kept", () => {
     expect(screen.getByLabelText("이름")).toHaveValue("너");
     await chat.push(card(1, { state: { type: "gone" } }));
     expect([...openedOf("c").keys()].filter((key) => key.startsWith("1:"))).toEqual([]);
+  });
+
+  test("and a field that goes with its question leaves the keys in the list", async () => {
+    const chat = await mount([question()]);
+    const name = screen.getByLabelText("이름");
+    name.focus();
+    await chat.push(question(fields, "shown-new"));
+    expect(name).not.toBeInTheDocument();
+    expect(box(1)).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "에이전트에게 보낼 지시" })).toHaveFocus());
   });
 
   test("but nothing secret, whose row stays", async () => {

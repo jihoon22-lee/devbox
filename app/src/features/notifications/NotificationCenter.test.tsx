@@ -13,6 +13,7 @@ import { Wired } from "../../workbench/test-kinds";
 import { moveSections } from "../../workbench/test-moved";
 import { AgentDataProvider } from "../agents/AgentData";
 import { askForRequest, useRequested } from "../agents/chat/requested";
+import { fakeLayout } from "../agents/chat/test-layout";
 import { answerRow, requestRow, sizedList } from "../agents/chat/testing";
 import { chatTask, conversation, task } from "../agents/test-fixtures";
 import { renderAgents, settle } from "../agents/test-panes";
@@ -211,6 +212,7 @@ describe("a notice of a conversation leads to its request", () => {
     resetWorkbench();
     localStorage.clear();
     useAgentsUi.setState({ detailTabs: {}, creating: false });
+    fakeLayout();
     sizedList({ width: 800, height: 600, row: 100 });
   });
 
@@ -322,6 +324,78 @@ describe("a notice of a conversation leads to its request", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     act(() => void openTarget({ kind: "agent", id: "b" }));
     await waitFor(() => expect(row("b", 3)).toHaveFocus());
+  });
+
+  describe("whose task is in front of the user", () => {
+    /** As the native host asks for it, with the form of a new task open over task `a`. */
+    async function behindForm() {
+      act(() => useAgentsUi.setState({ creating: true }));
+      const typing = (await screen.findAllByRole("textbox")).find((each) => each.closest('[role="dialog"]'))!;
+      typing.focus();
+      act(() => {
+        expect(applyLink(readLink("/agents", { id: "a" })!, { outside: true })).toBe(false);
+        askForRequest("a");
+      });
+      await act(() => new Promise((done) => setTimeout(done, 300)));
+      expect(typing).toHaveFocus();
+      return typing;
+    }
+    const closeForm = async () => {
+      act(() => useAgentsUi.setState({ creating: false }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+
+    test("waits behind a dialog, and then gets the focus the pane had", async () => {
+      await mount([3]);
+      useAgentsUi.setState({ detailTabs: { a: "files" } });
+      notify("a", "승인", 3);
+      act(() => void openTarget({ kind: "agent", id: "a" }));
+      const pane = () => document.querySelector('[data-pane-target="agent:a"]');
+      await waitFor(() => expect(pane()).toHaveFocus());
+      await behindForm();
+      expect(chat("a")).toBeNull();
+      expect(useAgentsUi.getState().detailTabs.a).toBe("files");
+      await closeForm();
+      await waitFor(() => expect(row("a", 3)).toHaveFocus());
+    });
+
+    test("is not said to be over to somebody who types in a dialog", async () => {
+      await mount([7]);
+      notify("a", "승인", 3);
+      act(() => void openTarget({ kind: "agent", id: "a" }));
+      await waitFor(async () => expect(await editor()).toHaveFocus());
+      const typing = await behindForm();
+      fireEvent.keyDown(typing, { key: "x" });
+      fireEvent.input(typing, { target: { value: "x" } });
+      expect(screen.queryByText(OVER)).not.toBeInTheDocument();
+      await closeForm();
+      expect(await screen.findByText(OVER)).toBeInTheDocument();
+    });
+  });
+
+  test("a user who left the conversation before the state could be read is not taken back", async () => {
+    const wire = await mount([3]);
+    delete wire.handlers["agents.conversation"];
+    notify("a", "승인", 3);
+    await pressNotice(/승인/);
+    await waitFor(() => expect(wire.requests("agents.conversation").length).toBeGreaterThan(0));
+    await userEvent.click(screen.getByRole("tab", { name: "파일" }));
+    expect(requested("a")).toBeUndefined();
+    expect(chat("a")).toBeNull();
+  });
+
+  test("a reader who went on before the state could be read is not taken away", async () => {
+    const wire = await mount([3]);
+    delete wire.handlers["agents.conversation"];
+    notify("a", "승인", 5);
+    await pressNotice(/승인/);
+    const box = await editor();
+    await waitFor(() => expect(wire.requests("agents.conversation").length).toBeGreaterThan(0));
+    act(() => void fireEvent.compositionStart(box));
+    await act(async () => wire.reply("agents.conversation", conversation("a", { requests: [3] })));
+    await act(() => new Promise((done) => setTimeout(done, 300)));
+    expect(screen.queryByText(OVER)).not.toBeInTheDocument();
+    expect(requested("a")).toBeUndefined();
   });
 
   test("a user who went on to the composer keeps the focus there", async () => {

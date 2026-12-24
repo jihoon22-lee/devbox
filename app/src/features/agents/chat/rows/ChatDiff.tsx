@@ -9,22 +9,21 @@ import { LeftOut, More } from "./Output";
 
 const SHOWN = 40;
 
-const linesOf = (diff: string) => (diff ? diff.replace(/\n$/, "").split("\n") : []);
-/** A line of the change itself: not where it stands, and not a word of Git's about it. */
-const isContent = (line: string) => !line.startsWith("@@") && !line.startsWith("\\");
+export const linesOf = (diff: string) => (diff ? diff.replace(/\n$/, "").split("\n") : []);
 const count = (file: DiffFile) => file.hunks.reduce((sum, { lines }) => sum + lines.length, 0);
 
 /**
- * The parsed change. `undefined` when there is no line in it, or when the parser lost one: without a word, so
- * they are counted.
+ * The parsed change. `undefined` when the view would leave out a line, also one of Git's own (`@@`, `\`): the
+ * parser loses it without a word, so they are counted. The lock of an approval relies on it.
  */
 function parsed({ diff, leftOut }: ChatFile): DiffFile | undefined {
   // Behind a cut the numbers are wrong.
   if (leftOut > 0) return undefined;
   const [file] = parseUnifiedDiff(`diff --git a/x b/x\n${diff}`);
   if (!file || file.binary) return undefined;
-  const lines = file.hunks.flatMap((hunk) => hunk.lines).filter((line) => line.kind !== "meta");
-  return lines.length > 0 && lines.length === linesOf(diff).filter(isContent).length ? file : undefined;
+  // A place without lines is not drawn.
+  const drawn = file.hunks.reduce((sum, { lines }) => sum + (lines.length && 1 + lines.length), 0);
+  return drawn === linesOf(diff).length ? file : undefined;
 }
 
 /** The first lines only, so that the view does not speak of the ones that [모두 보기] shows. */

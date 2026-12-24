@@ -112,6 +112,22 @@ function Answerable({
   return <CardContext.Provider value={card}>{children}</CardContext.Provider>;
 }
 
+/**
+ * What a card draws of one content. A focus in it, on a button or in a field, goes to the row when it
+ * goes: the keys stay in the list.
+ */
+function Content({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current!;
+    // Runs while the old content is still in the document.
+    return () => {
+      if (el.contains(document.activeElement)) el.closest<HTMLElement>("[data-row]")?.focus();
+    };
+  }, []);
+  return <div ref={box}>{children}</div>;
+}
+
 /** What a card has whatever it shows: the answers it can send, and what became of the last one. */
 function Card({ item, body, children }: { item: TimelineItem; body: Request; children: ReactNode }) {
   const chat = useContext(AnsweringContext);
@@ -159,15 +175,16 @@ function QuestionCard({ item, body }: { item: TimelineItem; body: Request }) {
 
 /** An approval or a question, where it stands in the conversation. */
 export function RequestCard({ feed, item, body }: { feed: Feed; item: TimelineItem; body: Request }): ReactNode {
-  // With another content nothing of the former stays: no button under a finger, no focus, nothing unfolded.
-  const key = `${body.id}:${item.shown}`;
   return (
     <Card item={item} body={body}>
-      {body.ask.type === "permission" ? (
-        <PermissionCard key={key} feed={feed} position={item.position} />
-      ) : (
-        <QuestionCard key={key} item={item} body={body} />
-      )}
+      {/* With another content nothing of the former stays: no button under a finger, no focus, nothing unfolded. */}
+      <Content key={`${body.id}:${item.shown}`}>
+        {body.ask.type === "permission" ? (
+          <PermissionCard feed={feed} position={item.position} />
+        ) : (
+          <QuestionCard item={item} body={body} />
+        )}
+      </Content>
     </Card>
   );
 }

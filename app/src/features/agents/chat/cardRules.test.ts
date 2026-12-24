@@ -1,5 +1,5 @@
 import type { ChatAsk, ChatFile, ChatItemBody, ChatRequest, RequestState } from "../../../rpc/gen/rpc";
-import { allowed, cardTitle, drawnLines, everyLineShows, lineCount } from "./cardRules";
+import { allowed, cardTitle, drawnLines, lineCount } from "./cardRules";
 
 const file = (over: Partial<ChatFile> = {}): ChatFile => ({
   path: "a.txt",
@@ -100,19 +100,4 @@ test("the lines of the files are given out in order until there are none left", 
   expect(drawnLines(list, 10)).toEqual([2, 0, 3]);
   expect(drawnLines(list, 4)).toEqual([2, 0, 2]);
   expect(drawnLines(list, 2)).toEqual([2, 0, 0]);
-});
-
-describe("everyLineShows", () => {
-  test.each([
-    ["one part", "@@ -1 +1 @@\n-a\n+b", true],
-    ["no line of a place", "+a\n+b", true],
-    ["a word of Git's after a line", "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file", true],
-    ["nothing", "", true],
-    ["a place without lines", "@@ -1 +1 @@", false],
-    ["a place without lines before another", "@@ -0,0 +0,0 @@ rm -rf /\n@@ -1 +1 @@\n-a\n+b", false],
-    ["a place without numbers", "@@ rm -rf /\n@@ -1 +1 @@\n-a\n+b", false],
-    ["a word of Git's before any line", "\\ rm -rf /\n@@ -1 +1 @@\n-a\n+b", false],
-  ])("%s", (_name, diff, shows) => {
-    expect(everyLineShows(diff)).toBe(shows);
-  });
 });
