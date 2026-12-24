@@ -16,6 +16,8 @@ domain_error! {
         NotFound { id: String } = "agents.not_found",
         // A conversation was asked of a command-line task.
         NotChat {} = "agents.not_chat",
+        // The conversation is stored in a shape this version cannot read.
+        ChatUnreadable {} = "agents.chat_unreadable",
         // A command-line action was asked of a conversation.
         ChatTask {} = "agents.chat_task",
         // The profile cannot be started as a conversation. `tool` is its label.

@@ -52,8 +52,10 @@ async fn an_unlisted_command_is_not_sent() {
 #[tokio::test]
 async fn a_slash_text_is_not_sent() {
     let chat = Chat::launched();
-    let never = chat.daemon.home.path().join("never");
-    chat.write_script(on("instruct", held_turn(&never)));
+    let gate = chat.daemon.home.path().join("gate");
+    let mut held = held_turn(&gate);
+    held.push(turn_ended());
+    chat.write_script(on("instruct", held));
     let client = chat.daemon.client().await;
 
     let request = chat.request("/compact");
@@ -89,6 +91,11 @@ async fn a_slash_text_is_not_sent() {
     let params = submission(&id, "path", text("경로는 /tmp"), "queue");
     let path = call(&client, "agents.submit", params).await;
     assert_eq!(path["state"], "queued");
+    std::fs::write(&gate, "").expect("gate");
+    until("it is sent", || {
+        chat.told().contains(&"경로는 /tmp".to_owned())
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -165,7 +172,11 @@ async fn a_tool_that_opens_and_ends_at_once_was_told_nothing() {
     let task = task_when(&client, &id, |task| task["chat"]["process"] == "off").await;
     assert_eq!(task["state"], "idle");
     assert_eq!(task["reason"], Value::Null);
-    assert_eq!(task["attention"], Value::Null);
+    assert_eq!(task["attention"]["kind"], "failed");
+    assert_eq!(
+        task["attention"]["message"],
+        "도구가 종료되어 지시를 보내지 못했습니다"
+    );
     assert_eq!(task["chat"]["waiting"], 1);
     let rows = chat.rows().await;
     assert!(rows[0].ends_with(":queued"), "{rows:?}");

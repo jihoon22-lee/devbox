@@ -164,6 +164,26 @@ async fn a_steer_needs_its_turn() {
     assert_eq!(chat.told(), ["go"]);
 }
 
+#[tokio::test]
+async fn a_tool_that_is_off_takes_nothing() {
+    let chat = Chat::launched();
+    chat.write_script(on(
+        "instruct",
+        vec![accepted(), turn_started(), turn_ended(), json!({"exit":0})],
+    ));
+    let client = chat.daemon.client().await;
+    let id = chat.start(&client, "go").await;
+    task_when(&client, &id, |task| task["chat"]["process"] == "off").await;
+    let rows = chat.rows().await;
+    for how in ["send", "queue"] {
+        let params = submission(&id, how, text(how), how);
+        let (code, _) = refused(&client, "agents.submit", params).await;
+        assert_eq!(code, "agents.chat_off", "{how}");
+    }
+    assert_eq!(chat.rows().await, rows);
+    assert_eq!(chat.record().await["direct"], Value::Null);
+}
+
 /// A turn that ends without any sign of the instruction, once `gate` is there.
 fn silent_turn(gate: &std::path::Path) -> Vec<Value> {
     ends(vec![turn_started(), json!({"waitFor":gate})])
@@ -265,6 +285,8 @@ async fn the_first_instruction_goes_first() {
     chat.write_script(on("open", vec![json!({"sleep":2000}), opened]));
     let client = chat.daemon.client().await;
     let id = chat.start(&client, "go").await;
+    // The launch raises the generation after `agents.start` has answered.
+    task_when(&client, &id, |task| task["chat"]["generation"] == 1).await;
     let send = submission(&id, "early", text("early"), "send");
     let (code, _) = refused(&client, "agents.submit", send).await;
     assert_eq!(code, "agents.turn_running");
@@ -378,6 +400,109 @@ async fn a_text_in_the_tools_own_line_is_not_lost() {
     assert_eq!(chat.told(), ["go", "aside"]);
 }
 
+/// The turn ends before the tool says it has the steering instruction: `then` is what it says
+/// next, and the instruction's own turn comes later.
+async fn a_steer_read_after_its_turn(then: Vec<Value>) {
+    let chat = Chat::launched();
+    let home = chat.daemon.home.path();
+    let (starts, ends) = (home.join("starts"), home.join("ends"));
+    let mut actions = vec![turn_ended()];
+    actions.extend(then);
+    actions.extend([
+        json!({"waitFor":starts}),
+        event(
+            "turnStarted",
+            json!({"turn":"next","by":"user","quiet":false}),
+        ),
+        json!({"waitFor":ends}),
+        event(
+            "turnEnded",
+            json!({"turn":"next","end":{"type":"completed"}}),
+        ),
+    ]);
+    chat.write_script(steered(json!(actions)));
+    let client = chat.daemon.client().await;
+    let (id, turn) = answering(&chat, &client).await;
+    submit(&client, &id, "b", "queue").await;
+    submit(&client, &id, "aside", &format!("steer:{turn}")).await;
+    chat.rows_when(|rows| rows.contains(&"aside:accepted".into()))
+        .await;
+    let task = get(&client, &id).await;
+    assert_eq!(task["state"], "running", "{task}");
+    assert_eq!(task["attention"], Value::Null);
+    assert!(chat.rows().await.contains(&"b:queued".into()));
+    std::fs::write(&starts, "").expect("gate");
+    items_when(&client, &id, |items| {
+        items
+            .iter()
+            .any(|item| item["body"]["text"] == "aside" && item["turn"] == "next")
+    })
+    .await;
+    assert_eq!(chat.told(), ["go", "aside"]);
+    std::fs::write(&ends, "").expect("gate");
+    until("b goes out", || chat.told().len() == 3).await;
+    assert_eq!(chat.told(), ["go", "aside", "b"]);
+}
+
+#[tokio::test]
+async fn a_steer_the_tool_queued_after_its_turn_keeps_its_place() {
+    let waiting = event("waiting", json!({"instruction":"$id"}));
+    a_steer_read_after_its_turn(vec![waiting, accepted()]).await;
+}
+
+#[tokio::test]
+async fn a_steer_taken_after_its_turn_holds_the_queue_for_its_own() {
+    a_steer_read_after_its_turn(vec![accepted()]).await;
+}
+
+/// The only alert of a conversation, once it is idle.
+async fn not_sent(client: &Client, id: &str) -> Value {
+    let task = task_when(client, id, |task| {
+        task["state"] == "idle" && task["attention"] != Value::Null
+    })
+    .await;
+    task["attention"].clone()
+}
+
+#[tokio::test]
+async fn a_refused_instruction_tells_the_user() {
+    let chat = Chat::launched();
+    chat.write_script(on(
+        "instruct",
+        vec![event(
+            "refused",
+            json!({"instruction":"$id","message":"no room"}),
+        )],
+    ));
+    let client = chat.daemon.client().await;
+    let id = chat.start(&client, "go").await;
+    let alert = not_sent(&client, &id).await;
+    assert_eq!(alert["kind"], "failed");
+    assert_eq!(alert["message"], "지시를 보내지 못했습니다: no room");
+}
+
+#[tokio::test]
+async fn a_steer_the_user_stopped_comes_back_without_an_alert() {
+    let chat = Chat::launched();
+    let interrupted = event(
+        "turnEnded",
+        json!({"turn":"$turn","end":{"type":"interrupted"}}),
+    );
+    let gate = chat.daemon.home.path().join("gate");
+    let returned = event("returned", json!({"instruction":"$id"}));
+    chat.write_script(steered(json!([interrupted, {"waitFor":gate}, returned])));
+    let client = chat.daemon.client().await;
+    let (id, turn) = answering(&chat, &client).await;
+    submit(&client, &id, "aside", &format!("steer:{turn}")).await;
+    chat.rows_when(|rows| rows.contains(&"aside:unknown".into()))
+        .await;
+    std::fs::write(&gate, "").expect("gate");
+    chat.rows_when(|rows| rows.contains(&"aside:queued".into()))
+        .await;
+    let task = state(&client, &id, "idle").await;
+    assert_ne!(task["attention"]["kind"], "failed", "{task}");
+}
+
 #[tokio::test]
 async fn a_late_sign_settles_it() {
     let chat = Chat::launched();
@@ -394,4 +519,7 @@ async fn a_late_sign_settles_it() {
         .await;
     let items = items(&client, &id).await;
     assert_eq!(of_kind(&items, "user").len(), 1);
+    // Its turn is over already, so nothing waits for one.
+    state(&client, &id, "idle").await;
+    assert_eq!(chat.record().await["awaitingTurn"], Value::Null);
 }

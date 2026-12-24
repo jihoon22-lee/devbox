@@ -258,7 +258,8 @@ impl Actor {
             .internal("read conversation")?;
         match chat {
             ReadChat::Found(chat) => Ok((*chat, task)),
-            _ => Err(AgentsError::NotChat {}.into()),
+            ReadChat::Unreadable { .. } => Err(AgentsError::ChatUnreadable {}.into()),
+            ReadChat::Absent => Err(AgentsError::NotChat {}.into()),
         }
     }
 

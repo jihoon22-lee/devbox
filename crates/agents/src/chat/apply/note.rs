@@ -73,7 +73,16 @@ impl Applying<'_, '_> {
         };
         let note = match failed.or(asked) {
             Some(note) => Some(note),
-            None => self.turn_note(state)?,
+            None => {
+                let turn = self.turn_note(state)?;
+                match self.not_sent_note(state) {
+                    // A failed turn says more; the end of an answered one does not.
+                    Some(note) if turn.as_ref().is_none_or(|turn| turn.kind != "failed") => {
+                        Some(note)
+                    }
+                    _ => turn,
+                }
+            }
         };
         let changed = state != self.task.state;
         self.task.state = state;
@@ -102,6 +111,23 @@ impl Applying<'_, '_> {
             alert.request = Some(row.position);
         }
         Ok(())
+    }
+
+    /// An instruction did not run and nothing goes on by itself. Not when the user stopped.
+    fn not_sent_note(&self, state: AgentState) -> Option<Note> {
+        let (reason, at_ms) = self.not_sent.as_ref()?;
+        let stopped = self.chat.record.paused == Some(PauseReason::Interrupted)
+            || matches!(&self.ended, Some(over) if over.end == TurnEnd::Interrupted);
+        if state != AgentState::Idle || stopped {
+            return None;
+        }
+        let message = if self.chat.record.process == ChatProcess::Off {
+            "도구가 종료되어 지시를 보내지 못했습니다".to_owned()
+        } else {
+            let why = reason.as_deref().unwrap_or_default();
+            sentence("지시를 보내지 못했습니다", why)
+        };
+        Some(Note::new("failed", message, *at_ms))
     }
 
     fn runs_quietly(&self) -> bool {

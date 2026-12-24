@@ -90,10 +90,15 @@ impl Applying<'_, '_> {
         if record.process == ChatProcess::Off {
             return Ok(());
         }
-        let used = record
-            .conversation
+        // What `Tool::recall` found for this opening counts too.
+        let recalled = record
+            .open
             .as_ref()
-            .is_some_and(|earlier| earlier.id == id && earlier.used);
+            .and_then(|open| open.conversation.as_ref());
+        let used = [record.conversation.as_ref(), recalled]
+            .into_iter()
+            .flatten()
+            .any(|earlier| earlier.id == id && earlier.used);
         record.conversation = Some(Conversation { id, used });
         record.version = version;
         record.process = ChatProcess::On;
@@ -144,6 +149,7 @@ impl Applying<'_, '_> {
         }
         match by {
             TurnBy::User => {
+                self.chat.record.turned = self.chat.record.sends;
                 if let Some(instruction) = self.chat.record.awaiting_turn.take() {
                     item::set_turn(self.tx, self.chat, &item::user_key(&instruction), id)?;
                 }
@@ -165,6 +171,9 @@ impl Applying<'_, '_> {
             if row.stored.turn.as_ref() == Some(&id) {
                 item::close(self.tx, self.chat, row, ItemStatus::Stopped, true)?;
             }
+        }
+        if self.chat.record.stopping.is_some() || matches!(end, TurnEnd::Interrupted) {
+            self.chat.record.stopped = self.chat.record.sends;
         }
         // Before the reason of the end: a stopped turn holds the queue as stopped, however it
         // ended.
@@ -268,13 +277,31 @@ impl Applying<'_, '_> {
             conversation.used = true;
         }
         let turn = self.open_turn();
-        if !finished && before == InstructionState::Sending && turn.is_none() {
+        let comes = match before {
+            InstructionState::Sending => true,
+            InstructionState::Unknown => self.turn_to_come(id)?,
+            _ => false,
+        };
+        if !finished && comes && turn.is_none() {
             self.chat.record.awaiting_turn = Some(id.to_owned());
         }
         if let Some(stored) = stored {
             item::user(self.tx, self.chat, id, stored.content, at_ms, turn)?;
         }
         Ok(())
+    }
+
+    /// Whether the turn of an instruction that was taken for unconfirmed is still to come. It
+    /// is not for one found in the tool's history, or when a turn of the user started after it
+    /// was sent.
+    fn turn_to_come(&self, id: &str) -> rusqlite::Result<bool> {
+        let record = &self.chat.record;
+        let found = record
+            .open
+            .as_ref()
+            .is_some_and(|open| open.unsettled.iter().any(|one| one == id));
+        let sent = chats::instruction(self.tx, id)?.map(|(_, row)| queue::sent_number(&row));
+        Ok(!found && sent.is_some_and(|sent| sent > record.turned))
     }
 
     /// The instruction did not run.
@@ -286,13 +313,16 @@ impl Applying<'_, '_> {
         reason: Option<String>,
     ) -> rusqlite::Result<()> {
         // A late word changes nothing that was withdrawn or accepted: it could run twice.
-        let on_its_way = chats::instruction(self.tx, id)?.is_some_and(|(_, row)| {
+        let on_its_way = chats::instruction(self.tx, id)?.filter(|(_, row)| {
             matches!(
                 row.state,
                 InstructionState::Sending | InstructionState::Unknown
             )
         });
-        if on_its_way {
+        if let Some((_, row)) = on_its_way {
+            if queue::sent_number(&row) > self.chat.record.stopped {
+                self.not_sent = Some((reason.clone(), at_ms));
+            }
             item::move_instruction(self.tx, self.chat, id, state, reason, at_ms)?;
             queue::stop(&mut self.chat.record, PauseReason::Returned);
         }
@@ -304,7 +334,13 @@ impl Applying<'_, '_> {
         let Some((of, mut row)) = chats::instruction(self.tx, id)? else {
             return Ok(());
         };
-        if of == self.chat.id && row.state == InstructionState::Sending {
+        // Also one a turn's end made `Unknown`: the word may follow that end.
+        let on_its_way = matches!(
+            row.state,
+            InstructionState::Sending | InstructionState::Unknown
+        );
+        if of == self.chat.id && on_its_way {
+            row.state = InstructionState::Sending;
             if let Some(stored) = &mut row.stored {
                 stored.in_tool = true;
             }

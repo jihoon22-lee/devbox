@@ -315,11 +315,14 @@ impl Actor {
                 return Err(Fail::Internal("a conversation panicked".into()));
             }
             // Closed, or another generation: nothing of this one is wanted.
-            Ok(ChatWrite::Over | ChatWrite::Unreadable) => {
+            Ok(end @ (ChatWrite::Over | ChatWrite::Unreadable)) => {
                 self.link = None;
                 // Nobody asked for anything: a task closed under its connection is no failure.
                 if !asking {
                     return Ok(None);
+                }
+                if matches!(end, ChatWrite::Unreadable) {
+                    return Err(AgentsError::ChatUnreadable {}.into());
                 }
                 let state = "closed".into();
                 return Err(AgentsError::BadState { state }.into());

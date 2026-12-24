@@ -70,6 +70,11 @@ fn reserve_direct(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<
     Ok(())
 }
 
+/// The number `sends` had when `row` was sent.
+pub(super) fn sent_number(row: &InstructionRow) -> u64 {
+    u64::try_from(row.place + SENT).unwrap_or(0)
+}
+
 pub(super) fn view(row: InstructionRow) -> QueuedInstruction {
     // A body this version cannot read still shows with its state, so it can be removed.
     let (content, reason, at_ms) = match row.stored {
@@ -117,16 +122,31 @@ pub(super) fn decide(
     chat: &ChatRow,
     task: &AgentTask,
 ) -> rusqlite::Result<(bool, Option<InstructionRow>)> {
-    let rows = chats::unfinished(tx, &chat.id)?;
     let record = &chat.record;
-    let sending = record.awaiting_turn.is_some()
-        || rows
-            .iter()
-            .any(|row| row.state == InstructionState::Sending);
+    // What needs no body first: most writes end here while an answer streams.
+    let stopped = record.paused.is_some() && record.direct.is_none();
+    if record.turn.is_some() || record.awaiting_turn.is_some() || stopped {
+        return Ok((false, None));
+    }
+    let sending: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agents_instructions WHERE chat=?1 AND state='sending')",
+        [&chat.id],
+        |row| row.get(0),
+    )?;
+    if sending {
+        return Ok((false, None));
+    }
+    let rows = chats::unfinished(tx, &chat.id)?;
     let unknown = rows
         .iter()
         .any(|row| row.state == InstructionState::Unknown);
-    let queue: Vec<_> = rows.iter().cloned().map(view).collect();
+    // One whose body cannot be read is shown, and never goes out: what is behind it goes on.
+    let readable = rows.iter().filter(|row| row.stored.is_some());
+    let queue: Vec<_> = readable.cloned().map(view).collect();
+    let direct = record
+        .direct
+        .as_deref()
+        .filter(|id| queue.iter().any(|row| row.id == *id));
     let next = next_step(&Snapshot {
         process: record.process,
         held: record.failure.is_some() || task.state == AgentState::Failed,
@@ -136,7 +156,7 @@ pub(super) fn decide(
         paused: record.paused,
         unknown,
         queue: &queue,
-        direct: record.direct.as_deref(),
+        direct,
         setting: None,
     });
     Ok(match next {

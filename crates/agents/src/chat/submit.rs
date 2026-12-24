@@ -141,7 +141,11 @@ pub(super) fn submit(
         SubmitHow::Send => {
             let busy = chat.record.turn.is_some()
                 || chat.record.awaiting_turn.is_some()
-                || chat.record.direct.is_some()
+                // An unreadable one never goes out, so it holds nothing up.
+                || chat.record.direct.as_ref().is_some_and(|direct| {
+                    let readable = |row: &&InstructionRow| row.stored.is_some();
+                    rows.iter().filter(readable).any(|row| row.id == *direct)
+                })
                 || rows
                     .iter()
                     .any(|row| row.state == InstructionState::Sending)

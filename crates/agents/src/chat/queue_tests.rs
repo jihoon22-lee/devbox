@@ -7,7 +7,9 @@ use super::store::{self as chats, InstructionRow};
 use super::submit::{Refusal, submit};
 use super::test_fixture::Fixture;
 use crate::{model::AgentsError, state::AgentState};
-use devbox_harness::adapter::{ChatContent, ChatFeatures, Event, FailReason, TurnEnd};
+use devbox_harness::adapter::{
+    ChatContent, ChatFeatures, Conversation, Event, FailReason, Open, TurnBy, TurnEnd,
+};
 
 const FEATURES: ChatFeatures = ChatFeatures {
     steer: true,
@@ -376,4 +378,167 @@ async fn a_delivery_the_user_confirms_becomes_an_item() {
         f.instruction("lost").await.state,
         InstructionState::Accepted
     );
+}
+
+/// What `submit` answers, with the write it was asked in.
+async fn answered(f: &Fixture, id: &str, request: &str, text: &str, how: SubmitHow) -> String {
+    let p = SubmitInstruction {
+        id: id.into(),
+        request_id: request.into(),
+        generation: 1,
+        content: said_text(text),
+        how,
+    };
+    f.write(id, move |tx, chat, task| {
+        Ok(match submit(tx, chat, task, &p, FEATURES, true) {
+            Ok(_) => "stored".to_owned(),
+            Err(Refusal::Domain(error)) => format!("{error:?}"),
+            Err(Refusal::Sql(error)) => return Err(error),
+        })
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_quiet_turn_cannot_be_steered() {
+    let f = Fixture::new();
+    f.running("a").await;
+    let quiet = event(Event::TurnStarted {
+        turn: "t1".into(),
+        by: TurnBy::User,
+        quiet: true,
+    });
+    f.apply("a", vec![quiet]).await;
+    let steer = SubmitHow::Steer { turn: "t1".into() };
+    let answer = answered(&f, "a", "s", "go", steer).await;
+    assert!(answer.starts_with("SteerUnavailable"), "{answer}");
+    assert!(queue(&f, "a").await.items.is_empty());
+}
+
+#[tokio::test]
+async fn the_reservations_hold_one_mebibyte_together() {
+    let f = Fixture::new();
+    answering(&f, "a", false).await;
+    let most = "x".repeat(64 * 1024);
+    for number in 0..16 {
+        let request = format!("r{number}");
+        let answer = answered(&f, "a", &request, &most, SubmitHow::Queue).await;
+        assert_eq!(answer, "stored", "{number}");
+    }
+    let answer = answered(&f, "a", "over", "x", SubmitHow::Queue).await;
+    assert!(answer.starts_with("InputTooLarge"), "{answer}");
+    assert_eq!(queue(&f, "a").await.items.len(), 16);
+}
+
+#[tokio::test]
+async fn a_row_that_cannot_be_read_holds_nothing_up() {
+    let f = Fixture::new();
+    f.starting("a").await;
+    asked(&f, "a", "broken", SubmitHow::Send).await;
+    asked(&f, "a", "behind", SubmitHow::Queue).await;
+    f.write("a", |tx, chat, _| {
+        tx.execute(
+            "UPDATE agents_instructions SET body='{' WHERE id='broken'",
+            [],
+        )?;
+        chat.record.process = ChatProcess::On;
+        Ok(())
+    })
+    .await;
+    assert_eq!(send_next(&f, "a").await.as_deref(), Some("behind"));
+    f.write("a", |tx, _, _| {
+        tx.execute(
+            "UPDATE agents_instructions SET state='accepted' WHERE id='behind'",
+            [],
+        )?;
+        Ok(())
+    })
+    .await;
+    let answer = answered(&f, "a", "typed", "go", SubmitHow::Send).await;
+    assert_eq!(answer, "stored");
+    assert_eq!(send_next(&f, "a").await.as_deref(), Some("typed"));
+    let shown = queue(&f, "a").await;
+    assert!(shown.items.iter().any(|row| row.id == "broken"));
+}
+
+#[tokio::test]
+async fn what_recall_found_used_stays_used() {
+    let f = Fixture::new();
+    f.starting("a").await;
+    f.write("a", |_, chat, _| {
+        chat.record.open = Some(Open {
+            conversation: Some(Conversation {
+                id: "c1".into(),
+                used: true,
+            }),
+            ..Default::default()
+        });
+        Ok(())
+    })
+    .await;
+    let opened = event(Event::Opened {
+        conversation: "c1".into(),
+        version: None,
+        replaced: false,
+    });
+    f.apply("a", vec![opened]).await;
+    let conversation = f.row("a").await.record.conversation.expect("conversation");
+    assert!(conversation.used);
+}
+
+#[tokio::test]
+async fn what_was_found_in_the_history_waits_for_no_turn() {
+    let f = Fixture::new();
+    f.running("a").await;
+    f.instruct("a", "old", InstructionState::Unknown).await;
+    f.write("a", |_, chat, _| {
+        chat.record.open = Some(Open {
+            unsettled: vec!["old".into()],
+            ..Default::default()
+        });
+        Ok(())
+    })
+    .await;
+    let found = event(Event::Accepted {
+        instruction: "old".into(),
+    });
+    f.apply("a", vec![found]).await;
+    assert_eq!(f.row("a").await.record.awaiting_turn, None);
+}
+
+#[tokio::test]
+async fn a_conversation_that_cannot_be_read_says_so() {
+    let f = Fixture::new();
+    f.running("a").await;
+    f.svc.chats.connect(&f.svc);
+    f.svc
+        .db
+        .write(|tx| {
+            tx.execute("UPDATE agents_chats SET body='{' WHERE id='a'", [])?;
+            Ok(())
+        })
+        .await
+        .expect("break");
+    let submitted = f
+        .svc
+        .submit(SubmitInstruction {
+            id: "a".into(),
+            request_id: "r".into(),
+            generation: 1,
+            content: said_text("go"),
+            how: SubmitHow::Send,
+        })
+        .await;
+    let changed = f
+        .svc
+        .change_queue(ChangeQueue {
+            id: "a".into(),
+            generation: 1,
+            change: QueueChange::Pause,
+        })
+        .await;
+    for error in [submitted.map(|_| ()), changed.map(|_| ())] {
+        let error = format!("{:?}", error.expect_err("unreadable"));
+        assert!(error.contains("ChatUnreadable"), "{error}");
+    }
 }

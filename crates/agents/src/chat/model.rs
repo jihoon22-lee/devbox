@@ -266,6 +266,10 @@ pub struct ChatRecord {
     pub work: Option<Vec<ChatWork>>,
     /// When the stop of the open turn was sent. Its end is waited for.
     pub stopping: Option<i64>,
+    /// `sends` when a turn of the user last started: an instruction sent before has had its turn.
+    pub turned: u64,
+    /// `sends` when the user last stopped a turn: what was sent before may come back unannounced.
+    pub stopped: u64,
 }
 
 /// Why a conversation cannot go on as it is.

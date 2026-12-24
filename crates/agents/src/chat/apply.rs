@@ -196,6 +196,10 @@ struct Applying<'a, 't> {
     failed_before: bool,
     /// The process ended although nobody told it to.
     broke_off: bool,
+    /// When the process ended.
+    over_ms: i64,
+    /// An instruction did not run: the tool's words, and when.
+    not_sent: Option<(Option<String>, i64)>,
     /// When the failure appeared.
     failed_ms: i64,
     /// The keys of the requests that opened here, each with its time.
@@ -216,6 +220,8 @@ impl<'a, 't> Applying<'a, 't> {
             task,
             failed_before,
             broke_off: false,
+            over_ms: 0,
+            not_sent: None,
             failed_ms: 0,
             asked: vec![],
             ended: None,
@@ -273,6 +279,9 @@ impl<'a, 't> Applying<'a, 't> {
         }
         self.write_texts()?;
         let failed = !self.failed_before && self.chat.record.failure.is_some();
+        if self.broke_off && self.chat.record.direct.is_some() {
+            self.not_sent = Some((None, self.over_ms));
+        }
         if failed || self.broke_off {
             queue::pause(self.tx, self.chat, PauseReason::Ended)?;
         }
@@ -352,6 +361,7 @@ impl<'a, 't> Applying<'a, 't> {
         let turn = self.open_turn();
         let left = process_over(self.tx, self.chat, at_ms)?;
         self.broke_off |= !asked;
+        self.over_ms = at_ms;
         if asked || self.chat.record.failure.is_some() {
             return Ok(());
         }

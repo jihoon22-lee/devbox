@@ -182,6 +182,10 @@ export const AGENT_MESSAGES: Messages<Domain> = {
             title: "삭제할 파일의 상태를 확인하지 못했습니다.",
             action: "파일을 읽을 수 있는지와 크기를 확인한 뒤 다시 검토하세요.",
           },
+  "agents.chat_unreadable": {
+    title: "저장된 대화를 읽을 수 없습니다",
+    action: "Devbox를 최신 버전으로 업데이트해 주세요.",
+  },
   "agents.chat_task": { title: "대화로 실행하는 작업입니다", action: "[대화]에서 이어 가세요." },
   "agents.chat_changed": {
     title: "그 사이 대화가 다시 열렸습니다",
