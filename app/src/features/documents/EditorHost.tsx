@@ -177,7 +177,7 @@ export function EditorHost({
     editorSaves.set(doc.id, () =>
       save.current ? save.current() : useDocuments.getState().dispatch(doc.id, { type: "save" }),
     );
-    // A kept state comes back with the slot it left with, so all slots are matched before it is shown.
+    // A kept state has no layer and the other slots as it left with them: all are matched before it is shown.
     next = next.update({
       effects: [
         extraSlot.reconfigure(extra.current ?? []),

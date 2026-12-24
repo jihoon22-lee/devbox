@@ -202,7 +202,7 @@ test("handlers and keys have handled nothing when they throw", () => {
   left(editor);
 });
 
-// A key or an event must never do its work twice: what has changed the state has been handled.
+// A key or an event must never do its work twice: what has changed the text has been handled.
 test("a key that threw after changing the text is not run by the next binding", () => {
   const enter = keys([
     {
@@ -238,6 +238,31 @@ test.each([
   editor.view.contentDOM.dispatchEvent(event);
   expect(event.defaultPrevented).toBe(true);
   left(editor);
+});
+
+// Nothing of the work itself is done: a letter or a paste must not be swallowed.
+describe("what only moved the cursor before it threw has handled nothing", () => {
+  const prepare = (view: EditorView) => {
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    return fail();
+  };
+
+  test("a key", () => {
+    const editor = mount([keys([{ key: "Enter", run: prepare }]), keymap.of(defaultKeymap)]);
+    const event = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true });
+    editor.view.contentDOM.dispatchEvent(event);
+    expect(editor.view.state.doc.toString()).toBe("one\ntwo\n");
+    left(editor);
+  });
+
+  test("a paste", () => {
+    const editor = mount(handlers({ paste: (_, view) => prepare(view) }));
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.assign(event, { clipboardData: { getData: (type: string) => (type === "text/plain" ? "!" : "") } });
+    editor.view.contentDOM.dispatchEvent(event);
+    expect(editor.view.state.doc.toString()).toBe("one\ntwo!");
+    left(editor);
+  });
 });
 
 test("listener keeps the change", () => {

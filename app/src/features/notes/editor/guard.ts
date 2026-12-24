@@ -74,13 +74,14 @@ function safely<T>(state: EditorState | null, run: () => T, otherwise: T): T {
 
 /** Runs a key command or an event handler. */
 function handled(view: EditorView, run: () => boolean | undefined): boolean | undefined {
-  const before = view.state;
+  const before = view.state.doc;
   try {
     return run();
   } catch (error) {
     leave(view.state, error);
-    // What has changed the state has handled the key: nothing else may do its work a second time.
-    return view.state !== before;
+    // What has changed the text has handled the key: nothing else may do its work a second time.
+    // What only moved the cursor has not, and the letter or the paste goes on.
+    return view.state.doc !== before;
   }
 }
 
