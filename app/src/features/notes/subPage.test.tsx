@@ -1,0 +1,221 @@
+import { undo } from "@codemirror/commands";
+import { markdownLanguage } from "@codemirror/lang-markdown";
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { RpcError } from "../../rpc/client";
+import { useToasts } from "../../ui";
+import { findPane } from "../../workbench/layout";
+import { openTarget } from "../../workbench/open";
+import { resetWorkbench, useWorkbench } from "../../workbench/store";
+import { targetKey } from "../../workbench/target";
+import { activeEditors } from "../documents/editorStates";
+import { keyId } from "../documents/offlineJournal";
+import { useDocuments } from "../documents/store";
+import { noteKey, noteTarget } from "./notePaths";
+import { askSubPage, childFolder, linkChange, linkLabel, relativeLink } from "./subPage";
+import { showNotes } from "./test-pane";
+import { NotesWire } from "./test-wire";
+
+/** `text` with `¦` for the cursor (two for a selection), and what it is after the link went in. */
+function put(marked: string): string {
+  const [head = "", middle = "", tail] = marked.split("¦");
+  const state = EditorState.create({
+    doc: head + middle + (tail ?? ""),
+    selection: { anchor: head.length, head: head.length + (tail === undefined ? 0 : middle.length) },
+  });
+  return state.update({ changes: linkChange(state, "[새](a/b.md)") }).state.doc.toString();
+}
+
+test.each([
+  ["at the cursor", "앞¦ 뒤", "앞[새](a/b.md) 뒤"],
+  ["after the selected text, which stays", "앞 ¦고른 글¦ 뒤", "앞 고른 글[새](a/b.md) 뒤"],
+  ["below a fence", "```\nco¦de\n```\n뒤", "```\ncode\n```\n\n[새](a/b.md)\n\n뒤"],
+  ["below a fence from before its first character", "¦```\ncode\n```", "```\ncode\n```\n\n[새](a/b.md)"],
+  ["below a fence from the end of its closing line", "```\ncode\n```¦\n", "```\ncode\n```\n\n[새](a/b.md)\n"],
+  ["below a table", "| a |\n| - |\n| ¦1 |\n\n뒤", "| a |\n| - |\n| 1 |\n\n[새](a/b.md)\n\n뒤"],
+  ["below front matter", "---\nta¦g: 1\n---\n본문", "---\ntag: 1\n---\n\n[새](a/b.md)\n\n본문"],
+  ["below front matter without a last line break", "---\na: 1\n---¦", "---\na: 1\n---\n\n[새](a/b.md)"],
+  ["below HTML", "<div>\n¦x\n</div>\n\n뒤", "<div>\nx\n</div>\n\n[새](a/b.md)\n\n뒤"],
+  ["below indented code", "글\n\n    co¦de\n", "글\n\n    code\n\n[새](a/b.md)\n"],
+  [
+    "below the whole list around a fence",
+    "- a\n\n  ```\n  ¦x\n  ```\n- b",
+    "- a\n\n  ```\n  x\n  ```\n- b\n\n[새](a/b.md)",
+  ],
+  ["before a fence that is not closed", "글\n```\ncode\n¦more", "글\n\n[새](a/b.md)\n\n```\ncode\nmore"],
+  ["before a comment that is not closed", "<!--\n¦x", "[새](a/b.md)\n\n<!--\nx"],
+  ["after inline code", "a `co¦de` b", "a `code`[새](a/b.md) b"],
+  ["after a link", "a [이¦름](x.md) b", "a [이름](x.md)[새](a/b.md) b"],
+  ["after a wiki link", "a [[노¦트]] b", "a [[노트]][새](a/b.md) b"],
+  ["apart from a `!` that would make it a picture", "좋아!¦", "좋아! [새](a/b.md)"],
+])("the link goes %s", (_, before, after) => {
+  expect(put(before)).toBe(after);
+});
+
+test("a label is one line, cut at 200 characters before it is escaped", () => {
+  expect(linkLabel(" a\n\tb  [c] `d` \\ <e> ")).toBe("a b \\[c\\] \\`d\\` \\\\ \\<e>");
+  expect(linkLabel(`${"가".repeat(199)}[]`)).toBe(`${"가".repeat(199)}\\[`);
+  expect(linkLabel("<!-- devbox:x")).toBe("&lt;!-- devbox:x");
+});
+
+/** `markdown_note_target` and `join_relative` of the daemon's `links.rs`. */
+function resolve(from: string, dest: string): string | undefined {
+  if (/^[^/]+:/.test(dest) || /^[/#]/.test(dest) || dest.includes("\\")) return undefined;
+  const path = decodeURIComponent(dest.split("#")[0]!);
+  if (!/\.md$/i.test(path)) return undefined;
+  const parts = from.split("/").slice(0, -1);
+  for (const part of path.split("/")) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  return parts.join("/");
+}
+
+test.each([
+  ["운영/장애.md", "운영/장애/C# (초안).md"],
+  ["장애.md", "장애/성능 30% 개선.md"],
+  ["a/b/c.md", "a/d/e?.md"],
+  ["a:b.md", "a:b/새 점검.md"],
+])("a link from %s to %s is read back as that note", (from, to) => {
+  const dest = relativeLink(from, to);
+  const source = `[x](${dest})`;
+  // The whole of it is one destination for Markdown.
+  const url = markdownLanguage.parser.parse(source).topNode.firstChild?.firstChild?.getChild("URL");
+  expect(url && source.slice(url.from, url.to)).toBe(dest);
+  expect(resolve(from, dest)).toBe(to);
+});
+
+test("the folder of a sub-page is the parent's name", () => {
+  expect(childFolder("운영/장애.md")).toBe("운영/장애");
+  expect(relativeLink("운영/장애.md", "운영/장애/새 점검.md")).toBe("장애/새%20점검.md");
+});
+
+const parent = "장애.md";
+const child = "장애/새 점검 2.md";
+const linked = "[새 점검](장애/새%20점검%202.md)부모 글";
+let wire: NotesWire;
+let answer: () => void;
+
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(260);
+  resetWorkbench();
+  localStorage.clear();
+  useToasts.setState({ items: [] });
+  wire = new NotesWire();
+  wire.docs.write(noteKey(parent), "부모 글");
+  wire.tree = [{ path: parent, dir: false, title: "장애" }];
+  wire.handlers["notes.create"] = () =>
+    new Promise((done) => {
+      answer = () => {
+        wire.docs.write(noteKey(child), "# 새 점검\n");
+        done({ path: child, rev: null });
+      };
+    });
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const parentDoc = () =>
+  Object.values(useDocuments.getState().docs).find((d) => keyId(d.key) === keyId(noteKey(parent)));
+const note = () => within(screen.getByRole("article", { name: "노트 장애" }));
+const view = () => {
+  // The dialog hides the note from the roles while it is open.
+  const article = screen.getByRole("article", { name: "노트 장애", hidden: true });
+  return EditorView.findFromDOM(within(article).getByRole("textbox", { name: "노트 편집기", hidden: true }))!;
+};
+const childTab = () => findPane(useWorkbench.getState().layout, targetKey(noteTarget(child)))?.tab;
+const answered = () => act(async () => answer());
+/** Something typed right before the link goes in: one undo must not take it along. */
+const typeBeforeCursor = () =>
+  act(() => view().dispatch({ changes: { from: 0, insert: "앞" }, selection: { anchor: 1 }, userEvent: "input.type" }));
+const typed = `앞${linked}`;
+
+async function ask() {
+  showNotes(wire);
+  await userEvent.click(await screen.findByRole("button", { name: "장애" }, { timeout: 15_000 }));
+  const add = await screen.findByRole("button", { name: "하위 페이지 추가" });
+  await waitFor(() => expect(add).toBeEnabled());
+  await userEvent.click(add);
+  const dialog = within(screen.getByRole("dialog", { name: "하위 페이지 추가" }));
+  await userEvent.type(dialog.getByRole("textbox", { name: "제목" }), "새 점검{Enter}");
+  await waitFor(() => expect(wire.requests("notes.create")).toHaveLength(1));
+  return dialog;
+}
+
+test("the link names the note the daemon made, which opens as a normal tab; one undo removes the link", async () => {
+  await ask();
+  typeBeforeCursor();
+  await answered();
+  await waitFor(() => expect(childTab()).toBeDefined());
+  expect(childTab()?.preview).toBeFalsy();
+  expect(wire.requests("notes.create")).toEqual([{ folder: "장애", title: "새 점검", template: null }]);
+  await waitFor(() => expect(parentDoc()?.text).toBe(typed));
+  act(() => void openTarget(noteTarget(parent)));
+  await waitFor(() => expect(view().state.doc.toString()).toBe(typed));
+  act(() => void undo(view()));
+  expect(view().state.doc.toString()).toBe("앞부모 글");
+});
+
+test("a parent another window took keeps its text; [링크 다시 넣기] puts the link in once", async () => {
+  await ask();
+  const key = noteKey(parent);
+  const leaseId = parentDoc()!.leaseId!;
+  await wire.docs.call("documents.take", { key, policy: { kind: "note" }, windowId: "popout-note-1" });
+  act(() => wire.emit("documents.lease_lost", { key, leaseId }));
+  await waitFor(() => expect(parentDoc()?.state).toBe("ReadOnly"));
+  await answered();
+  expect(await screen.findByText("‘장애/새 점검 2’을 만들었지만 링크를 넣지 못했습니다.")).toBeVisible();
+  expect(parentDoc()?.text).toBe("부모 글");
+  expect(childTab()).toBeUndefined();
+  const again = note().getByRole("button", { name: "링크 다시 넣기" });
+  expect(again).toBeDisabled();
+  const reason = "다른 창에서 편집 중입니다. [여기로 가져오기]를 먼저 누르세요.";
+  expect(again).toHaveAttribute("title", reason);
+  expect(note().getByRole("button", { name: "하위 페이지 추가" })).toHaveAttribute("title", reason);
+
+  await userEvent.click(note().getByRole("button", { name: "여기로 가져오기" }));
+  await waitFor(() => expect(again).toBeEnabled());
+  await userEvent.click(again);
+  await waitFor(() => expect(parentDoc()?.text).toBe(linked));
+  expect(screen.queryByRole("button", { name: "링크 다시 넣기" })).toBeNull();
+});
+
+test("a parent behind another tab still gets the link, once", async () => {
+  wire.docs.write(noteKey("다른.md"), "다른 글");
+  await ask();
+  typeBeforeCursor();
+  const { id } = parentDoc()!;
+  act(() => void openTarget(noteTarget("다른.md")));
+  // No view of the parent is left: the link goes into its stored state.
+  await waitFor(() => expect(activeEditors.get(id)).toBeUndefined());
+  await answered();
+  await waitFor(() => expect(parentDoc()?.text).toBe(typed));
+  act(() => void openTarget(noteTarget(parent)));
+  await waitFor(() => expect(view().state.doc.toString()).toBe(typed));
+  act(() => void undo(view()));
+  expect(view().state.doc.toString()).toBe("앞부모 글");
+});
+
+test("a refused creation keeps the dialog and the title", async () => {
+  wire.handlers["notes.create"] = () => {
+    throw new RpcError("notes.invalid_name");
+  };
+  const dialog = await ask();
+  expect(await dialog.findByRole("alert")).toBeVisible();
+  expect(dialog.getByRole("textbox", { name: "제목" })).toHaveValue("새 점검");
+  expect(parentDoc()?.text).toBe("부모 글");
+});
+
+test("what the palette asks for opens the dialog of that note", async () => {
+  showNotes(wire);
+  await userEvent.click(await screen.findByRole("button", { name: "장애" }, { timeout: 15_000 }));
+  await screen.findByRole("article", { name: "노트 장애" });
+  act(() => askSubPage(parent));
+  expect(await screen.findByRole("dialog", { name: "하위 페이지 추가" })).toBeVisible();
+});

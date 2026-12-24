@@ -1,10 +1,14 @@
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { useCommands } from "../../shell/commands";
+import { openTarget } from "../../workbench/open";
 import { resetWorkbench } from "../../workbench/store";
 import { NotesCommands } from "./NotesCommands";
+import { noteTarget } from "./notePaths";
+import { useSubPageAsk } from "./subPage";
 import { noteSelection } from "./test-selection";
-import { NotesWire } from "./test-wire";
+import { holdNote, NotesWire } from "./test-wire";
 import { listShown, useNoteList } from "./useNoteList";
 
 let wire: NotesWire;
@@ -99,4 +103,16 @@ test("favourites follow what the daemon renamed, also a rename heard before the 
   wire.emit("documents.moved", { from: { root: "vault", path: "c.md" }, to: { root: "vault", path: "d.md" } });
   expect(favorites()).toEqual(["b.md", "d.md"]);
   localStorage.clear();
+});
+
+test("the palette asks the note pane in front for a sub-page", async () => {
+  show();
+  const command = () => useCommands.getState().items.get("notes.subPage");
+  expect(command()).toBeUndefined();
+  holdNote("a.md", "x");
+  act(() => void openTarget(noteTarget("a.md")));
+  expect(command()).toMatchObject({ label: "하위 페이지 추가", pane: true });
+  act(() => command()?.run());
+  expect(useSubPageAsk.getState().path).toBe("a.md");
+  useSubPageAsk.setState({ path: undefined });
 });

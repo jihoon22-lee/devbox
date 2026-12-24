@@ -407,6 +407,11 @@
   color: var(--fg);
   text-overflow: ellipsis;
 }
+/* Its own width: the titles give way first. */
+.pathEnd {
+  flex-shrink: 0;
+  margin-left: auto;
+}
 .panelTitle {
   margin: var(--space-2) var(--space-3) 0;
   font-size: var(--text-sm);

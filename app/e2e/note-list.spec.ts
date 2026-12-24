@@ -159,3 +159,32 @@ test("the second heading of one name in the outline comes to the top of the edit
   await page.getByRole("button", { name: "백링크 1" }).click({ timeout: 5_000 });
   await expect(page.getByRole("complementary", { name: "백링크" }).getByRole("button", { name: /기록/ })).toBeVisible();
 });
+
+test("a sub-page is made below a note and the parent's link opens it", async ({ page, stack }) => {
+  const vault = join(stack.home, "notes");
+  mkdirSync(vault, { recursive: true });
+  writeFileSync(join(vault, "장애.md"), "부모 글\n");
+  await stack.stopDaemon();
+  await stack.startDaemon();
+  await page.goto(`/notes?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
+  const list = page.getByRole("log", { name: "노트 목록" });
+  await list.locator('button[title="장애.md"]:not([aria-label])').click({ timeout: 15_000 });
+  await page.getByRole("button", { name: "하위 페이지 추가" }).click();
+  const dialog = page.getByRole("dialog", { name: "하위 페이지 추가" });
+  await dialog.getByRole("textbox", { name: "제목" }).fill("성능 30% 개선");
+  await dialog.getByRole("button", { name: "만들기" }).click();
+
+  const child = "장애/성능 30% 개선.md";
+  const pane = (path: string) => page.locator(`[data-pane-target*='${path}']`);
+  await expect(pane(child).getByRole("textbox", { name: "노트 편집기" })).toBeFocused();
+  await expect.poll(() => existsSync(join(vault, child))).toBe(true);
+  await expect
+    .poll(() => readFileSync(join(vault, "장애.md"), "utf8"), { timeout: 10_000 })
+    .toBe("[성능 30% 개선](장애/성능%2030%25%20개선.md)부모 글\n");
+
+  await page.getByRole("tab", { name: /장애/ }).first().click();
+  await pane("장애.md").getByRole("button", { name: "미리보기 분할" }).click();
+  // The child's tab stays; pressed again, the link must come to it.
+  await page.getByRole("region", { name: "미리보기" }).getByRole("link", { name: "성능 30% 개선" }).click();
+  await expect(pane(child).getByRole("textbox", { name: "노트 편집기" })).toBeVisible();
+});

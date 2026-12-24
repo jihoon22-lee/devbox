@@ -4,17 +4,46 @@ import { useRpcSession } from "../../rpc/RpcProvider";
 import { useCommands } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
 import { mainWindow } from "../../shell/mainWindow";
+import { useToasts } from "../../ui";
 import { activePane } from "../../workbench/layout";
+import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { createNote, openDaily } from "./actions";
 import { noteMemory, useVaultNotes } from "./noteMemory";
+import { noteTarget } from "./notePaths";
 import { NotesSession } from "./session";
+import { askSubPage } from "./subPage";
+import { whyLocked } from "./whyLocked";
 
 /** The user is in a note, or in no pane at all with the notes listed. */
 function aboutNotes(): boolean {
   const active = activePane(useWorkbench.getState().layout);
   if (active?.kind === "document" && active.root === "vault") return true;
   return !document.activeElement?.closest("[data-pane-target]") && window.location.pathname === "/notes";
+}
+
+/** "하위 페이지 추가" in the palette, while the pane in front shows a note. */
+function useSubPageCommand(): void {
+  const register = useCommands((state) => state.register);
+  const note = useWorkbench((state) => {
+    const active = activePane(state.layout);
+    return active?.kind === "document" && active.root === "vault" ? active.path : undefined;
+  });
+  useEffect(() => {
+    if (!note || !mainWindow()) return;
+    return register({
+      id: "notes.subPage",
+      label: "하위 페이지 추가",
+      pane: true,
+      run: () => {
+        const locked = whyLocked(note);
+        if (locked) return void useToasts.getState().push({ tone: "warn", title: locked });
+        askSubPage(note);
+        // Another page can be in front of the panes.
+        openTarget(noteTarget(note));
+      },
+    });
+  }, [note, register]);
 }
 
 /** Favourites and recent notes follow what the daemon renamed. Only the main window writes them. */
@@ -97,6 +126,7 @@ export function NotesCommands({ navigate }: { navigate: () => void }) {
   );
   useKeymap(bindings);
   useMovedNotes();
+  useSubPageCommand();
   useEffect(() => {
     if (!mainWindow()) return;
     const cleanups = [

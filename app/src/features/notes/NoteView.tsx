@@ -19,6 +19,7 @@ import { OpenError, ReadOnlyBar, SaveError } from "./ReadOnlyBar";
 import { RecoveryView } from "./RecoveryView";
 import { SaveStatus } from "./SaveStatus";
 import { SidePanel } from "./SidePanel";
+import { useSubPage } from "./SubPageDialog";
 import { useNoteTree } from "./useNoteTree";
 import type { WikiCandidate } from "./wikiComplete";
 
@@ -102,6 +103,7 @@ export function NoteView({
   const { missing, check } = useOpenDocument(key, NOTE);
   const { vault, favorites } = useVaultNotes();
   const favorite = favorites.includes(path);
+  const subPage = useSubPage(path, popout, onOpen);
   if (missing)
     return (
       <EmptyState
@@ -159,7 +161,11 @@ export function NoteView({
         notes={candidates}
         popout={popout}
         onOpen={onOpen}
+        locked={subPage.locked}
+        onSubPage={subPage.ask}
       />
+      {subPage.banner}
+      {subPage.dialog}
       <OpenError docKey={key} onClose={onClose} />
       <ReadOnlyBar docKey={key} />
       <SaveError docKey={key} />

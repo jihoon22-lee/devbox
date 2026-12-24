@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 const line = (popout = false, list = notes) => (
-  <PathLine path={path} title="장애 기록" notes={list} popout={popout} onOpen={opened} />
+  <PathLine path={path} title="장애 기록" notes={list} popout={popout} onOpen={opened} onSubPage={() => {}} />
 );
 const nav = () => within(screen.getByRole("navigation", { name: "노트 경로" }));
 const menu = async (folder: string) => {
