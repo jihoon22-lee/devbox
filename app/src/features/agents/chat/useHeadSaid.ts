@@ -1,7 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import type { RpcError } from "../../../rpc/client";
 import { messageText } from "../../../rpc/messages";
 import { asRpcError } from "./submission";
+
+/** A held Enter clicks a button again and again, also one that a closed dialog gave the focus back to. */
+export const ignoreHeld = (event: KeyboardEvent) => {
+  if (event.repeat) event.preventDefault();
+};
 
 /**
  * What is said under a button of the head: why it cannot be pressed now, or why a press was not taken.
@@ -13,12 +18,14 @@ export function useHeadSaid(blocked: string | undefined, turn: string | undefine
   const [refusal, setRefusal] = useState<RpcError>();
   // Not to come back by itself when the same reason holds again.
   if (told && told !== blocked) setTold(undefined);
-  const running = useRef(turn);
+  const before = useRef({ turn, blocked });
   useEffect(() => {
-    // A refusal is about the turn that ran then.
-    if (running.current && running.current !== turn) setRefusal(undefined);
-    running.current = turn;
-  }, [turn]);
+    const was = before.current;
+    // A refusal is about the turn that ran then, or about why the button was locked. Not about a lock
+    // that only now reaches the screen: the refusal may be the first word of it.
+    if ((was.turn && was.turn !== turn) || (was.blocked && !blocked)) setRefusal(undefined);
+    before.current = { turn, blocked };
+  }, [turn, blocked]);
   return {
     text: told ?? (refusal && messageText(refusal.code, refusal.detail, refusal.diagnosticId)),
     /** A press of the locked button. */

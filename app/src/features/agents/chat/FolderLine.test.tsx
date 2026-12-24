@@ -136,19 +136,46 @@ test.each<[string, Partial<ChatConversation>]>([
   expect(chat.sent()).toHaveLength(0);
 });
 
+test.each<[string, Partial<ChatConversation>, string]>([
+  ["during a compaction", { compacting: 1 }, "압축이 끝난 뒤에 바꿀 수 있습니다."],
+  ["with a request open", { requests: [1] }, "떠 있는 요청에 답한 뒤에 바꿀 수 있습니다."],
+  [
+    "with a setting on its way",
+    { pending: [{ key: "model", value: "m", state: "asked", message: null, atMs: 1 }] },
+    "바꾼 설정을 확인한 뒤에 바꿀 수 있습니다.",
+  ],
+])("nothing is changed %s", async (_, state, why) => {
+  const chat = await mount({ folderSettings: "use", ...state });
+  await press("바꾸기");
+  expect(screen.getByRole("status")).toHaveTextContent(why);
+  expect(chat.sent()).toHaveLength(0);
+});
+
+test("a refusal goes away once the button is free again", async () => {
+  const chat = await mount({ folderSettings: "use" });
+  await press("바꾸기");
+  await chat.asked(1);
+  await refuse(chat.wire, "agents.chat_open");
+  // What the daemon saw first reaches the screen only now.
+  chat.become({ head: 2, folderSettings: "use", compacting: 1 });
+  expect(screen.getByRole("status")).toHaveTextContent("이미 연결된 대화입니다");
+  chat.become({ head: 3, folderSettings: "use" });
+  expect(screen.getByRole("status")).toBeEmptyDOMElement();
+});
+
+test.each([["바꾸기"], ["여기서 터미널 열기"]])("a held Enter does not press [%s] again", async (name) => {
+  await mount({ folderSettings: "use" });
+  const button = screen.getByRole("button", { name });
+  // Not prevented, the browser would click the button again.
+  expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
+});
+
 test("a_terminal_here_is_another_shell", async () => {
   const chat = await mount({ folderSettings: "use", turn });
   await press("여기서 터미널 열기");
   expect(vi.mocked(openNewTerminal).mock.calls).toEqual([[{ at: { folder: "/home/me/work" } }]]);
   expect(chat.wire.sent.filter((sent) => String(sent.method).startsWith("agents."))).toEqual([]);
-});
-
-test("a held Enter opens no second shell", async () => {
-  await mount();
-  const button = screen.getByRole("button", { name: "여기서 터미널 열기" });
-  // Not prevented, the browser would click the button again.
-  expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
-  expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
 });
 
 test("a popout has no terminal button", async () => {

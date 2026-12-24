@@ -9,7 +9,7 @@ import s from "./Chat.module.css";
 import { compactBlocked, tokensText } from "./contextView";
 import type { Feed } from "./feed";
 import { useConversation } from "./useFeed";
-import { useHeadSaid } from "./useHeadSaid";
+import { ignoreHeld, useHeadSaid } from "./useHeadSaid";
 
 /** The same object while what is drawn is the same. */
 function useContextPart(feed: Feed) {
@@ -57,32 +57,36 @@ function Meter({ used, size }: { used: number | null; size: number | null }) {
 export function ContextMeter({ feed, task }: { feed: Feed; task: AgentTask }): ReactNode {
   const view = useContextPart(feed);
   const { state } = useRpcSession();
-  const { mutateAsync, isPending } = useRpcMutation("agents.compact");
+  const { mutateAsync } = useRpcMutation("agents.compact");
+  /** From the press until the state after the answer is read. */
+  const [waiting, setWaiting] = useState(false);
   const said = useHeadSaid(view?.blocked, view?.turn);
   /** The generation drawn when the question was opened. */
   const [asked, setAsked] = useState<number>();
   if (!view || view.hidden || task.state === "closed") return null;
-  const off = !!view.blocked || isPending || state !== "ready";
+  const off = !!view.blocked || waiting || state !== "ready";
   const press = () => {
-    if (isPending || state !== "ready") return;
+    if (waiting || state !== "ready") return;
     if (view.blocked) said.tell();
     else setAsked(view.generation);
   };
   const compact = (generation: number) => {
     setAsked(undefined);
-    void said.attempt(async () => {
+    setWaiting(true);
+    const sent = said.attempt(async () => {
       await mutateAsync({ id: task.id, generation });
       // Done only says that it was asked: the state tells that it runs.
       await feed.restate();
     });
+    void sent.finally(() => setWaiting(false));
   };
   return (
     <div className={s.headPart}>
       <div className={s.headLine}>
         <Meter used={view.used} size={view.size} />
         {view.compact && (
-          <Button size="sm" variant="ghost" aria-disabled={off || undefined} onClick={press}>
-            {isPending ? "문맥 압축하는 중…" : "문맥 압축"}
+          <Button size="sm" variant="ghost" aria-disabled={off || undefined} onKeyDown={ignoreHeld} onClick={press}>
+            {waiting ? "문맥 압축하는 중…" : "문맥 압축"}
           </Button>
         )}
       </div>

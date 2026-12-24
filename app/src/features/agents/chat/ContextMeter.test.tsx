@@ -136,6 +136,53 @@ test("one confirmed press asks once, with the generation that was drawn", async 
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("the button is held until the state is read", async () => {
+  const chat = await mount({ features });
+  act(() => void chat.feed.retain());
+  const { asked, stated, reply, state } = wired(chat.wire);
+  await asked(1);
+  await reply(timelinePage([], 1));
+  await state(chat.feed.conversation());
+  await press("문맥 압축");
+  await later();
+  await confirm();
+  await waitFor(() => expect(chat.wire.requests("agents.compact")).toHaveLength(1));
+  await act(async () => chat.wire.reply("agents.compact", {}));
+  await stated(2);
+  // Answered, and it is not yet told that the tool compacts.
+  const held = screen.getByRole("button", { name: "문맥 압축하는 중…" });
+  expect(held).toHaveAttribute("aria-disabled", "true");
+  await state(conversation("m", { head: 2, features, compacting: 1 }));
+  expect(await screen.findByRole("button", { name: "문맥 압축" })).toHaveAttribute("aria-disabled", "true");
+});
+
+test("a refusal with no turn goes away once the button is free again", async () => {
+  const chat = await mount({ features });
+  await press("문맥 압축");
+  await later();
+  await confirm();
+  await waitFor(() => expect(chat.wire.requests("agents.compact")).toHaveLength(1));
+  await act(async () =>
+    chat.wire.deliver({
+      type: "response",
+      id: chat.wire.request("agents.compact", -1).id,
+      error: { code: "agents.compact_unavailable", detail: {} },
+    }),
+  );
+  chat.become({ head: 2, features, requests: [1] });
+  expect(screen.getByRole("status")).toHaveTextContent("지금은 문맥을 압축할 수 없습니다");
+  chat.become({ head: 3, features });
+  expect(screen.getByRole("status")).toBeEmptyDOMElement();
+});
+
+test("a held Enter does not press [문맥 압축] again", async () => {
+  await mount({ features });
+  const button = screen.getByRole("button", { name: "문맥 압축" });
+  // The dialog gives the focus back here while the key that answered it may still be down.
+  expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
+});
+
 test("a_turn_that_starts_while_asking", async () => {
   const chat = await mount({ features });
   await press("문맥 압축");
