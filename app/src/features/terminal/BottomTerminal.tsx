@@ -9,6 +9,7 @@ import { useCurrentProject } from "../projects/store";
 import { ensureBottomSession, projectKey, readBottomSession, rememberBottomSession } from "./bottomSession";
 import { ShellElsewhere } from "./ShellElsewhere";
 import { useShellPlace } from "./shown";
+import { demoteBottom } from "./shownPlaces";
 import { TerminalView } from "./TerminalView";
 import { useCreateSession, useSessions } from "./useSessions";
 
@@ -24,16 +25,18 @@ export const forgetBottomPress = () => {
 
 /**
  * The focus the bottom shell asks for: only for a new press of the shortcut, or [여기서 보기]. A press
- * while a pane shows the shell takes it here. Attaching again by itself asks for none.
+ * while a pane shows the shell takes it here. Attaching again by itself asks for none. A press that
+ * found the panel in error or ended is over: only while the shell is being prepared does it wait.
  */
-function useBottomFocus(shown: string | undefined, place: ReturnType<typeof useShellPlace>) {
+function useBottomFocus(shown: string | undefined, failed: boolean, place: ReturnType<typeof useShellPlace>) {
   const bottomFocus = useNativeRuntime((state) => state.bottomFocus);
   const [asked, setAsked] = useState<number>();
   const wasHere = useRef(false);
   useLayoutEffect(() => {
     const here = !!shown && place.here;
-    if (shown && bottomFocus !== pressed) {
+    if ((shown || failed) && bottomFocus !== pressed) {
       pressed = bottomFocus;
+      if (!shown) return;
       place.take();
       setAsked(bottomFocus);
     } else if (wasHere.current && !here) setAsked(undefined);
@@ -48,16 +51,13 @@ function useBottomFocus(shown: string | undefined, place: ReturnType<typeof useS
 
 export function BottomTerminal() {
   const projectId = useCurrentProject((state) => state.id) ?? null;
-  const key = bottomKey(projectId);
-  const [first] = useState(key);
   return (
     <div data-start-area="bottom" style={{ display: "contents" }}>
-      {/* A change of scope is not an opening: it takes no shell from a pane. */}
-      <ProjectBottomTerminal key={key} projectId={projectId} switched={key !== first} />
+      <ProjectBottomTerminal key={bottomKey(projectId)} projectId={projectId} />
     </div>
   );
 }
-function ProjectBottomTerminal({ projectId, switched }: { projectId: string | null; switched: boolean }) {
+function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
   const client = useRpc();
   const project = bottomKey(projectId);
   const list = useSessions();
@@ -136,12 +136,14 @@ function ProjectBottomTerminal({ projectId, switched }: { projectId: string | nu
     setPrepared(false);
     setId(undefined);
   };
-  // A list that failed to load keeps the panel's place: a pane must not take the shell by that.
-  const held = prepared && !ended && !error ? id : undefined;
-  const shown = list.isError ? undefined : held;
+  const shown = prepared && !ended && !error && !list.isError ? id : undefined;
   useStartSource("bottom", shown ? { kind: "terminal", id: shown } : undefined);
-  const place = useShellPlace(held, "bottom", attachOnly || switched);
-  const { asked, takeHere } = useBottomFocus(shown, place);
+  const place = useShellPlace(shown, "bottom", attachOnly);
+  const { asked, takeHere } = useBottomFocus(shown, list.isError || error || ended, place);
+  // A panel in error holds no place, and takes nothing back by recovering.
+  useLayoutEffect(() => {
+    if (list.isError) demoteBottom();
+  }, [list.isError]);
   if (list.isError)
     return (
       <ErrorState

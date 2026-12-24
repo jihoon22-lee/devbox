@@ -7,13 +7,13 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { useLayout } from "../../shell/layout";
 import { useNativeRuntime } from "../../shell/nativeRuntime";
 import { TooltipProvider } from "../../ui";
-import { closeTargets } from "../../workbench/open";
+import { closeTargets, openTarget } from "../../workbench/open";
 import { resetWorkbench } from "../../workbench/store";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire } from "../projects/test-wire";
 import { BottomTerminal, forgetBottomPress } from "./BottomTerminal";
 import { forgetShellPlaces } from "./shown";
-import { openShell, ShellScreen, shellKey } from "./test-shells";
+import { openShell, ShellScreen, shell, shellKey } from "./test-shells";
 import type { Session } from "./useSessions";
 
 /** Every mount of a screen: that is when the real one attaches, and its unmount closes. */
@@ -51,7 +51,8 @@ function CacheProbe() {
 }
 function Panel() {
   const open = useLayout((state) => state.bottomOpen);
-  return <div data-testid="bottom">{open && <BottomTerminal />}</div>;
+  const tab = useLayout((state) => state.bottomTab);
+  return <div data-testid="bottom">{open && tab === "terminal" && <BottomTerminal />}</div>;
 }
 
 beforeEach(() => {
@@ -170,32 +171,102 @@ test("a restored bottom panel does not take the shell of a pane", async () => {
   expect(attaches).toBe(1);
 });
 
-test("a pane that gave its shell away does not take it back with its tab", async () => {
+const listRow = () => userEvent.click(screen.getByRole("button", { name: /^실행 중s1/ }));
+
+test("a pane that gave its shell away does not take it back with its tab, only when opened again", async () => {
   await mount();
   await waitFor(() => expect(views()).toHaveLength(1));
   await open();
   await press();
-  await press();
-  expect(inBottom()).toBe(false);
-  await press();
+  expect(inBottom()).toBe(true);
   await open("s2");
   await open("s1");
   expect(inBottom()).toBe(true);
   expect(screen.getByText("하단 터미널에서 보고 있습니다")).toBeVisible();
+  await listRow();
+  expect(views()).toHaveLength(1);
+  expect(inBottom()).toBe(false);
+  expect(views()[0]).toHaveFocus();
 });
 
-test("the bottom panel does not take a shell back after its list failed", async () => {
+test("opening a shell whose pane is hidden takes it from a panel opened since", async () => {
+  const wire = await mount();
+  await waitFor(() => expect(views()).toHaveLength(1));
+  await open();
+  await open("s2");
+  act(() => useLayout.getState().toggleBottom());
+  await appeared(wire, () => useLayout.getState().toggleBottom());
+  await waitFor(() => expect(inBottom()).toBe(true));
+  await listRow();
+  expect(views()).toHaveLength(1);
+  expect(inBottom()).toBe(false);
+});
+
+test("a target that waits behind a popup takes no shell", async () => {
+  await mount();
+  await waitFor(() => expect(views()).toHaveLength(1));
+  await open();
+  await press();
+  await open("s2");
+  act(() => void openTarget(shell("s1"), { show: "behind" }));
+  await open("s1");
+  expect(inBottom()).toBe(true);
+});
+
+/** Fails the read under way or the next one, and answers that one afterwards. */
+async function failList(wire: ProjectWire) {
+  const before = wire.requests("terminal.list").length;
+  act(() => void cache.invalidateQueries({ queryKey: ["terminal.list"] }));
+  await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(before));
+  await act(async () => wire.fail("terminal.list"));
+  expect(await bottom().findByRole("alert")).toBeVisible();
+}
+const recover = async (wire: ProjectWire) => {
+  await appeared(wire, () => void cache.invalidateQueries({ queryKey: ["terminal.list"] }));
+  await waitFor(() => expect(bottom().queryByRole("alert")).not.toBeInTheDocument());
+};
+
+test("a panel whose list failed holds no place, and takes nothing back when it recovers", async () => {
   const wire = await mount();
   await waitFor(() => expect(views()).toHaveLength(1));
   await open();
   await press();
   expect(inBottom()).toBe(true);
+  await failList(wire);
+  // The pane shows the shell again instead of pointing at a panel that does not.
+  expect(views()).toHaveLength(1);
+  expect(inBottom()).toBe(false);
+  await recover(wire);
+  expect(inBottom()).toBe(false);
+  expect(bottom().getByText("본문 칸에서 보고 있습니다")).toBeVisible();
+});
+
+test("a press while the list is in error does nothing later", async () => {
+  const wire = await mount();
+  await waitFor(() => expect(views()).toHaveLength(1));
+  await open();
+  await failList(wire);
+  await act(async () => (document.activeElement as HTMLElement).blur());
+  await shortcut();
+  await recover(wire);
+  expect(inBottom()).toBe(false);
+  expect(views()[0]).not.toHaveFocus();
+});
+
+test("a press on an ended bottom shell does not act on the next one", async () => {
+  localStorage.setItem("devbox.bottomTerminal.project:p", "s2");
+  const wire = await mount();
+  await waitFor(() => expect(views()).toHaveLength(1));
+  // The next list no longer has the shell of the panel.
+  const before = wire.requests("terminal.list").length;
   act(() => void cache.invalidateQueries({ queryKey: ["terminal.list"] }));
-  await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(1));
-  await act(async () => wire.fail("terminal.list"));
-  expect(await bottom().findByRole("alert")).toBeVisible();
-  // The pane says where the shell is; it does not attach by itself while the panel reads its list again.
-  expect(views()).toHaveLength(0);
+  await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(before));
+  await act(async () => wire.reply("terminal.list", { rev: "2", items: [session("s2")] }));
+  expect(await bottom().findByText("하단 터미널이 끝났습니다")).toBeVisible();
+  await shortcut();
+  await appeared(wire, () => useCurrentProject.getState().set("p"));
+  const next = await screen.findByRole("textbox", { name: "셸 s2" });
+  expect(next).not.toHaveFocus();
 });
 
 test("a change of scope does not take the shell of a pane", async () => {
@@ -208,6 +279,33 @@ test("a change of scope does not take the shell of a pane", async () => {
   await appeared(wire, () => useCurrentProject.getState().set("p"));
   await waitFor(() => expect(bottom().getByText("본문 칸에서 보고 있습니다")).toBeVisible());
   expect(screen.getByTestId("bottom")).not.toContainElement(pane());
+});
+
+test("a change of scope and back moves no shell, though the panel had taken it", async () => {
+  localStorage.setItem("devbox.bottomTerminal.project:p", "s2");
+  const wire = await mount();
+  await waitFor(() => expect(views()).toHaveLength(1));
+  await open();
+  await press();
+  expect(inBottom()).toBe(true);
+  await appeared(wire, () => useCurrentProject.getState().set("p"));
+  await waitFor(() => expect(inBottom()).toBe(false));
+  await appeared(wire, () => useCurrentProject.getState().set(undefined));
+  await waitFor(() => expect(bottom().getByText("본문 칸에서 보고 있습니다")).toBeVisible());
+  expect(views()).toHaveLength(1);
+  expect(inBottom()).toBe(false);
+});
+
+test("a change of scope while the panel shows the logs takes no shell either", async () => {
+  localStorage.setItem("devbox.bottomTerminal.project:p", "s2");
+  const wire = await mount();
+  await waitFor(() => expect(views()).toHaveLength(1));
+  // As the bottom tab of the logs does: the terminal of the panel is not drawn, the panel stays open.
+  act(() => useLayout.getState().setBottomTab("logs"));
+  await open("s2");
+  await act(async () => useCurrentProject.getState().set("p"));
+  await appeared(wire, () => useLayout.getState().setBottomTab("terminal"));
+  await waitFor(() => expect(bottom().getByText("본문 칸에서 보고 있습니다")).toBeVisible());
 });
 
 test("a closed panel that is opened again takes the shell, as the place opened last", async () => {
