@@ -333,6 +333,30 @@ test("a hidden window is not looked at, and counts again when it shows", async (
   expect(chat.sent()).toHaveLength(1);
 });
 
+test("a press while the window is away allows nothing, and the count starts after the first frame back", async () => {
+  const chat = await mount([card(1)]);
+  await later(600);
+  const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(0);
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+  state.mockReturnValue("visible");
+  await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+  // Nothing has been drawn since: however long it takes, the count has not begun.
+  now += 600;
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(0);
+  await act(async () => {
+    for (const frame of frames.splice(0)) frame(now);
+  });
+  await wait(20);
+  now += 600;
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(1);
+});
+
 test("a_request_that_changes_in_place_counts_again", async () => {
   const chat = await mount([card(1)]);
   await later(600);
@@ -380,6 +404,26 @@ test("a_lost_answer_unlocks_the_card", async () => {
   await later(600);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(2);
+});
+
+test("a connection that returns cuts the wait short and starts it at half a second again", async () => {
+  const chat = await mount([card(1)]);
+  await later(600);
+  await act(async () => fireEvent.click(allow()));
+  await act(async () => chat.wire.reply("agents.respond", { rev: "3" }));
+  await act(async () => chat.wire.close());
+  // Tries at 0, 0.5 and 1.5 s have failed: the next one is two seconds after the last.
+  await act(() => new Promise((done) => setTimeout(done, 1800)));
+  const rows = () => chat.wire.requests("agents.timeline").filter((m) => (m.params as { limit?: number }).limit === 1);
+  const before = rows().length;
+  const reads = chat.wire.requests("agents.timeline").length;
+  await act(async () => chat.wire.connect());
+  // The read of the resync goes first in the line.
+  await waitFor(() => expect(chat.wire.requests("agents.timeline").length).toBeGreaterThan(reads));
+  await act(async () => chat.wire.reply("agents.timeline", { items: [], change: 1, more: false }));
+  await waitFor(() => expect(rows()).toHaveLength(before + 1), { timeout: 400 });
+  await act(async () => chat.wire.deliver({ type: "response", id: rows().at(-1)!.id, error: { code: "internal" } }));
+  await waitFor(() => expect(rows()).toHaveLength(before + 2), { timeout: 900 });
 });
 
 test("a refusal of the daemon is said and unlocks the card", async () => {

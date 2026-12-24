@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RpcError } from "../../../rpc/client";
 import type {
   ChatAnswer,
@@ -127,6 +127,9 @@ function Answers({
   const [locked, setLocked] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
+  // Set when the daemon can be asked again; `wake` ends the wait between two rereads.
+  const back = useRef(false);
+  const wake = useRef<() => void>(undefined);
   const still = useStillness(box);
   const { shown } = item;
   const { conversation, reread } = chat;
@@ -139,14 +142,25 @@ function Answers({
       mounted.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (state !== "ready") return;
+    back.current = true;
+    wake.current?.();
+  }, [state]);
   /**
    * Unlocks the card once its row has been read: the daemon puts a request back to open when the
    * tool did not take the answer. While nothing can be read the card stays locked.
    */
   const settle = async () => {
-    for (let wait = READ_AGAIN_MS; mounted.current && !(await reread(item.position)); ) {
-      await new Promise((done) => setTimeout(done, wait));
-      wait = Math.min(wait * 2, READ_AGAIN_MOST_MS);
+    for (let wait = READ_AGAIN_MS; mounted.current; ) {
+      back.current = false;
+      if (await reread(item.position)) break;
+      if (!back.current)
+        await new Promise<void>((done) => {
+          wake.current = done;
+          setTimeout(done, wait);
+        });
+      wait = back.current ? READ_AGAIN_MS : Math.min(wait * 2, READ_AGAIN_MOST_MS);
     }
     if (!mounted.current) return;
     still.again();

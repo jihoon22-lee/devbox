@@ -54,7 +54,8 @@ export function useStillness(box: RefObject<HTMLElement | null>) {
       /** `undefined`: the button cannot be seen, or has not been drawn yet. */
       since(name: string): number | undefined {
         look();
-        return !undrawn && places.current.get(name)?.shows ? changedAt.current : undefined;
+        // Nobody sees a button while the window is away.
+        return !away.current && !undrawn && places.current.get(name)?.shows ? changedAt.current : undefined;
       },
     };
   });
@@ -65,7 +66,7 @@ export function useStillness(box: RefObject<HTMLElement | null>) {
       return;
     }
     // Nobody saw what stood here while the window was away.
-    if (away.current) changedAt.current = performance.now();
+    if (away.current) still.again();
     away.current = false;
     still.look();
     const timer = setInterval(still.look, LOOK_MS);
