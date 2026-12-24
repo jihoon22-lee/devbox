@@ -123,15 +123,14 @@ impl Session {
         before != self.state.work.agents.len()
     }
 
+    fn agent_ids(&self) -> Vec<String> {
+        let agents = self.state.work.agents.iter();
+        agents.map(|agent| agent.id.clone()).collect()
+    }
+
     /// Writes a `session/close` for each subagent. Returns whether there was one.
     pub(super) fn close_subagents(&mut self, step: &mut Step) -> bool {
-        let ids: Vec<String> = self
-            .state
-            .work
-            .agents
-            .iter()
-            .map(|a| a.id.clone())
-            .collect();
+        let ids = self.agent_ids();
         for id in &ids {
             self.close_session(step, id);
         }
@@ -149,13 +148,7 @@ impl Session {
 
     /// The conversation was closed after its subagents: none of them is left.
     pub(super) fn subagents_over(&mut self, step: &mut Step) {
-        let ids: Vec<String> = self
-            .state
-            .work
-            .agents
-            .iter()
-            .map(|a| a.id.clone())
-            .collect();
+        let ids = self.agent_ids();
         let mut listed = false;
         for id in &ids {
             listed |= self.over(step, id);

@@ -67,7 +67,7 @@ pub(super) struct Turns {
     /// The key of the open compaction.
     pub compaction: Option<String>,
     /// The notice of another try is open.
-    retrying: bool,
+    pub retrying: bool,
     /// The tool calls that are not over. A command may be of an earlier turn.
     pub calls: Vec<Held>,
 }
@@ -504,6 +504,8 @@ impl Session {
         let unread = !self.state.quiet.lost && self.unread(&end);
         self.close_text(step);
         self.tell_earlier(step, &end);
+        // Also when the turn is answered: a reply may be among the missing lines.
+        self.leave_steering();
         if let Some(key) = self.state.turns.compaction.take() {
             let status = match end {
                 TurnEnd::Completed => ItemStatus::Done,

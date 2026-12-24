@@ -1,5 +1,6 @@
 //! What the tool does on its own, against the recorded traces and made-up lines.
 
+mod fixes;
 mod recorded;
 
 use super::Part;

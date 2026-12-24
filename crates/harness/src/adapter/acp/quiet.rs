@@ -94,8 +94,12 @@ impl Session {
             let sent = &self.state.turns.sent;
             let left = &self.state.quiet.left_steers;
             // What goes on may be a steering instruction that has no sign yet.
-            let steer =
-                sent.iter().any(|sent| sent.steer && !sent.accepted) || self.steering_left(left);
+            let steer = sent
+                .iter()
+                .any(|sent| left.contains(&sent.request) && !sent.accepted)
+                || self.steering_left(left);
+            // A leftover opens one turn: what comes after that one is the tool's.
+            self.state.quiet.left_steers.clear();
             let after_loss = !sent.is_empty() || steer;
             if steer {
                 self.begin_as(step, TurnBy::User, false);
@@ -145,12 +149,23 @@ impl Session {
         self.state.quiet.lost |= self.state.turns.turn.is_some();
     }
 
+    /// Our turn with missing lines ends: the steering requests that wait are left over.
+    pub(super) fn leave_steering(&mut self) {
+        if self.state.quiet.lost && !self.tool_turn() {
+            let left = self.lose_steering();
+            self.state.quiet.left_steers.extend(left);
+        }
+    }
+
     /// Our turn is closed over missing lines: what still waits is not of a later turn.
     fn orphan(&mut self) {
+        let left = &mut self.state.quiet.left_steers;
         for sent in &mut self.state.turns.sent {
+            if sent.steer && !sent.accepted && !sent.orphan {
+                left.push(sent.request);
+            }
             sent.orphan = true;
         }
-        self.state.quiet.left_steers = self.steering_requests();
     }
 
     /// The reply to an instruction of a turn that was closed over missing lines.
@@ -185,15 +200,22 @@ impl Session {
 
     pub(super) fn wake_after(&self) -> Option<Duration> {
         let quiet = &self.state.quiet;
+        // Nothing is left to wait for or to stop.
+        if quiet.over {
+            return None;
+        }
         if quiet.ending != Ending::No {
             let waits = quiet.ending == Ending::Asked && !self.state.turns.closing;
             return waits.then_some(STOP_AFTER);
         }
-        if self.state.phase != Phase::Opened || quiet.over {
+        if self.state.phase != Phase::Opened {
             return None;
         }
         let turn = self.state.turns.turn.as_deref()?;
-        if self.asks_in(turn) || self.calls_in(turn) {
+        // An open compaction or retry notice is work of the turn like an open call.
+        let turns = &self.state.turns;
+        let noticed = turns.compaction.is_some() || turns.retrying;
+        if self.asks_in(turn) || self.calls_in(turn) || noticed {
             return None;
         }
         let stopped = self.stopping() || self.turn_refused();
@@ -295,7 +317,8 @@ impl Session {
         self.state.quiet.reopen = None;
         match reply {
             Err(_) => self.cannot_stop(step),
-            Ok(_) if !reopen.resuming => {
+            // After `Close` it is not opened again: the turn only ends.
+            Ok(_) if !reopen.resuming && !self.state.turns.closing => {
                 self.state.last_request += 1;
                 reopen.request = self.state.last_request;
                 reopen.resuming = true;
@@ -387,9 +410,11 @@ impl Session {
             Input::NotWritten(id) => {
                 let mut lost = Step::default();
                 self.state.writes.not_written(*id, &mut lost);
-                let sent = &self.state.turns.sent;
-                let taken = sent.iter().any(|sent| sent.write == *id && sent.accepted);
-                let returned = |event: &Event| !taken && matches!(event, Event::Returned { .. });
+                // Only for what has no sign yet: the rest has ended or may have run.
+                let mut sent = self.state.turns.sent.iter();
+                let waits = sent.any(|sent| sent.write == *id && !sent.accepted)
+                    || self.steering_written(*id);
+                let returned = |event: &Event| waits && matches!(event, Event::Returned { .. });
                 step.events.extend(lost.events.into_iter().filter(returned));
             }
             Input::Do(command) => step.events.extend(refusal(command)),

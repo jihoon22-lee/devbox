@@ -37,7 +37,7 @@ impl Session {
             Some(CLOSING)
         } else if self.state.phase != Phase::Opened
             || self.state.turns.turn.is_some()
-            || !self.state.turns.sent.is_empty()
+            || self.waiting()
             || self.steering_waits()
             || self.compacting()
         {
@@ -153,7 +153,13 @@ impl Session {
         };
         let closing = self.state.turns.closing;
         let end = if closing { TurnEnd::Interrupted } else { end };
-        self.end_turn(step, end);
+        if let Err(error) = reply
+            && self.part.dead(error)
+        {
+            self.end_process(step, end);
+        } else {
+            self.end_turn(step, end);
+        }
         true
     }
 

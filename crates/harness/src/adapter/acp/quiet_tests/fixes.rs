@@ -1,0 +1,168 @@
+//! What the review of this module found.
+
+use super::*;
+
+const EXITED: &str = "language server exited unexpectedly";
+
+fn returned(events: &[Event]) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, Event::Returned { .. }))
+}
+
+fn fail(talk: &mut Talk, id: &Value, message: &str) -> Step {
+    talk.line(&json!({"id": id, "error": {"code": -32603, "message": message}}))
+}
+
+fn compaction(talk: &mut Talk, status: &str) -> Vec<Event> {
+    let compaction =
+        json!({"sessionUpdate": "compaction_update", "compactionId": "1", "status": status});
+    update(talk, compaction)
+}
+
+fn compact(talk: &mut Talk) -> Step {
+    talk.feed(Input::Do(Command::Compact))
+}
+
+#[test]
+fn an_accepted_instruction_is_not_given_back_after_the_end() {
+    // The reply that ends the process.
+    let mut talk = opened(&Antigravity);
+    let write = talk.give(instruct("i1", say("hi"))).writes[0].id;
+    let id = prompts(&talk)[0].clone();
+    let step = fail(&mut talk, &id, EXITED);
+    assert!(step.events.contains(&accepted("i1")));
+    assert_eq!(step.process, Some(ProcessStep::CloseInput));
+    assert!(!returned(&talk.give(Input::NotWritten(write)).events));
+
+    // A steering request that was taken.
+    let mut talk = selfrun(&OpenCode);
+    hide(&mut talk);
+    let write = talk.give(Input::Do(Command::Steer {
+        id: "s1".into(),
+        turn: "g1-t1".into(),
+        content: say("more"),
+    }));
+    let write = write.writes[0].id;
+    let step = talk.reply(json!({"outcome": "injected"}));
+    assert!(step.events.contains(&accepted("s1")));
+    assert_eq!(stop(&mut talk).process, Some(ProcessStep::CloseInput));
+    assert!(!returned(&talk.give(Input::NotWritten(write)).events));
+
+    // One without any sign that certainly did not arrive is still given back.
+    let mut talk = opened(&OpenCode);
+    hide(&mut talk);
+    let write = talk.give(instruct("i1", say("hi"))).writes[0].id;
+    stop(&mut talk);
+    assert!(returned(&talk.give(Input::NotWritten(write)).events));
+}
+
+#[test]
+fn a_dead_process_is_noticed_in_the_reply_to_compact() {
+    let mut talk = asked(&Antigravity);
+    let id = prompts(&talk)[0].clone();
+    reply(&mut talk, &id);
+    compact(&mut talk);
+    let id = prompts(&talk)[1].clone();
+    let step = fail(&mut talk, &id, EXITED);
+    assert_eq!(step.process, Some(ProcessStep::CloseInput));
+    assert_eq!(turns(&step.events).len(), 1);
+    let failed = |event: &Event| matches!(event, Event::CompactFailed { .. });
+    assert!(!step.events.iter().any(failed), "{:?}", step.events);
+    assert_eq!(talk.wake(), secs(10));
+}
+
+#[test]
+fn a_lost_reply_does_not_block_compacting() {
+    // To a prompt.
+    let mut talk = running(&Plain);
+    talk.feed(Input::Lost);
+    wake(&mut talk);
+    talk.feed(instruct("i2", say("next")));
+    let id = prompts(&talk)[1].clone();
+    reply(&mut talk, &id);
+    assert_eq!(compact(&mut talk).writes.len(), 1);
+
+    // To a steering request, with the turn closed by silence or answered.
+    for quiet in [true, false] {
+        let mut talk = running(&OpenCode);
+        steer(&mut talk, "s1");
+        talk.feed(Input::Lost);
+        if quiet {
+            wake(&mut talk);
+        } else {
+            let id = prompts(&talk)[0].clone();
+            let events = reply(&mut talk, &id);
+            assert!(turns(&events).contains(&ended("g1-t1", TurnEnd::Completed)));
+        }
+        assert_eq!(compact(&mut talk).writes.len(), 1, "{quiet}");
+    }
+}
+
+#[test]
+fn a_leftover_steering_instruction_opens_one_turn() {
+    let parts: [&'static dyn Part; 2] = [&PlainSteers, &OpenCode];
+    for part in parts {
+        let mut talk = running(part);
+        steer(&mut talk, "s1");
+        talk.feed(Input::Lost);
+        wake(&mut talk);
+        let text = update(&mut talk, answer("m2", "rest"));
+        assert_eq!(turns(&text)[0], by_user("g1-t2"));
+        wake(&mut talk);
+        let text = update(&mut talk, answer("m3", "more"));
+        assert_eq!(turns(&text), [by_tool("g1-t3")]);
+    }
+}
+
+#[test]
+fn a_call_that_moves_takes_the_end_sign_back() {
+    for status in ["in_progress", "completed"] {
+        let mut talk = selfrun(&Antigravity);
+        call(&mut talk, "c1", "in_progress", Value::Null);
+        usage(&mut talk, Value::Null);
+        call(&mut talk, "c1", status, Value::Null);
+        call(&mut talk, "c1", "completed", Value::Null);
+        assert_eq!(talk.wake(), secs(20), "{status}");
+    }
+}
+
+#[test]
+fn an_open_notice_holds_back_the_quiet_end() {
+    let mut talk = selfrun(&Plain);
+    compaction(&mut talk, "in_progress");
+    assert_eq!(talk.wake(), None);
+    compaction(&mut talk, "completed");
+    assert_eq!(talk.wake(), secs(20));
+
+    let mut talk = selfrun(&OpenCode);
+    let meta = json!({"opencode/retry": {"error": {"message": "busy"}}});
+    update(
+        &mut talk,
+        json!({"sessionUpdate": "session_info_update", "_meta": meta}),
+    );
+    assert_eq!(talk.wake(), None);
+}
+
+#[test]
+fn an_ended_process_that_is_gone_is_not_waited_for() {
+    let mut talk = selfrun(&OpenCode);
+    hide(&mut talk);
+    stop(&mut talk);
+    talk.feed(Input::Ended {
+        code: Some(0),
+        signal: None,
+    });
+    assert_eq!(talk.wake(), None);
+    assert_eq!(wake(&mut talk).process, None);
+}
+
+#[test]
+fn closing_the_conversation_after_close_only_ends_the_turn() {
+    let mut talk = selfrun(&OpenCode);
+    stop(&mut talk);
+    talk.feed(Input::Close);
+    let step = talk.reply(json!({}));
+    assert_eq!(turns(&step.events), [ended("g1-t1", TurnEnd::Interrupted)]);
+    assert_eq!(step.writes, []);
+}

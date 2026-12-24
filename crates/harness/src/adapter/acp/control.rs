@@ -22,6 +22,8 @@ struct Steered {
     instruction: String,
     /// The turn it was given into.
     turn: String,
+    /// Its turn has missing lines: the reply may never come.
+    lost: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -75,6 +77,7 @@ impl Session {
                     write,
                     instruction: id,
                     turn: turn.to_owned(),
+                    lost: false,
                 });
             }
         }
@@ -161,8 +164,15 @@ impl Session {
         true
     }
 
+    /// One still waits whose reply can be expected.
     pub(super) fn steering_waits(&self) -> bool {
-        !self.state.control.steered.is_empty()
+        self.state.control.steered.iter().any(|sent| !sent.lost)
+    }
+
+    /// The steering request written as `write` still waits.
+    pub(super) fn steering_written(&self, write: u64) -> bool {
+        let mut steered = self.state.control.steered.iter();
+        steered.any(|steered| steered.write == write)
     }
 
     /// A steering request that did not arrive. `false` when `write` is not one.
@@ -214,10 +224,13 @@ impl Session {
         self.close_lost(write);
     }
 
-    /// The numbers of the steering requests that wait.
-    pub(super) fn steering_requests(&self) -> Vec<u64> {
-        let steered = self.state.control.steered.iter();
-        steered.map(|steered| steered.request).collect()
+    /// Marks the steering requests of a turn with missing lines. Returns the numbers of those
+    /// that were not marked before.
+    pub(super) fn lose_steering(&mut self) -> Vec<u64> {
+        let steered = self.state.control.steered.iter_mut();
+        steered
+            .filter_map(|sent| (!std::mem::replace(&mut sent.lost, true)).then_some(sent.request))
+            .collect()
     }
 
     /// One of these steering requests still waits.

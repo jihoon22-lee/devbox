@@ -52,6 +52,8 @@ impl Session {
                 let turn = self.state.turns.turn.as_deref();
                 if turn == Some(self.state.turns.calls[at].turn.as_str()) {
                     self.close_shown_text(step);
+                    // The model goes on after it: an end sign before this was not the end.
+                    self.unsigned();
                 }
                 self.state.turns.calls.remove(at)
             }
