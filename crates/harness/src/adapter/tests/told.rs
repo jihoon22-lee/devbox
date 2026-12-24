@@ -9,7 +9,8 @@ use ts_rs::TS;
 /// Adding a family makes this stop compiling.
 fn families() -> impl Iterator<Item = Family> {
     std::iter::successors(Some(Family::Codex), |family| match family {
-        Family::Codex => Some(Family::Synthetic),
+        Family::Codex => Some(Family::Claude),
+        Family::Claude => Some(Family::Synthetic),
         Family::Synthetic => None,
     })
 }
@@ -57,8 +58,10 @@ fn every_tool_tells_each_item_once() {
     };
     let delegation = [(SupportItem::Delegation, Support::Unknown)];
     assert_eq!(unknown(Family::Codex), delegation);
+    assert_eq!(unknown(Family::Claude), delegation);
     assert_eq!(unknown(Family::Synthetic), delegation);
     assert_eq!(tool(Family::Codex).resume_proven(), None);
+    assert_eq!(tool(Family::Claude).resume_proven(), None);
 }
 
 #[test]

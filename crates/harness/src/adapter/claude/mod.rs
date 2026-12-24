@@ -1,15 +1,380 @@
 //! Claude Code: JSON lines over pipes, one conversation per process.
 
+mod open;
 pub mod past;
 pub mod trust;
+mod wire;
 
+#[cfg(test)]
+mod open_tests;
 #[cfg(test)]
 mod past_tests;
 #[cfg(test)]
+mod replay;
+#[cfg(test)]
 mod trust_tests;
 
-use super::Place;
+use super::{
+    Adapter, ChatCommand, ChatFeatures, ChatWork, Command, Event, FolderSettings, Input, Open,
+    OpenFailure, Place, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles,
+    WriteKind, Writes,
+};
+use crate::model::text::{clean, cut_end};
+use crate::model::{Applies, ChatItemBody, NoticeCode, NoticeLevel, PermissionChoice, SettingKey};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const VERSION: u32 = 1;
+pub const CLAUDE_MIN_VERSION: &str = "2.1.357";
+/// How much of its standard error explains why the tool could not open.
+const MAX_STDERR: usize = 4 * 1024;
+/// For a text of the tool in an event.
+const MAX_MESSAGE: usize = 4 * 1024;
+/// Each `Yes` was seen in a recorded trace of `CLAUDE_MIN_VERSION`.
+const SUPPORT: [(SupportItem, Support); 11] = {
+    use Support::{Unknown, Yes};
+    use SupportItem::*;
+    [
+        (Approval, Yes),
+        (Question, Yes),
+        (Interrupt, Yes),
+        (Steer, Yes),
+        (Resume, Yes),
+        (History, Yes),
+        (Commands, Yes),
+        (Context, Yes),
+        (Compact, Yes),
+        (Work, Yes),
+        (Delegation, Unknown),
+    ]
+};
+
+pub struct Claude;
+
+impl Tool for Claude {
+    fn support(&self) -> &'static [(SupportItem, Support)] {
+        &SUPPORT
+    }
+
+    fn features(&self) -> ChatFeatures {
+        ChatFeatures {
+            steer: true,
+            compact: true,
+            slash_text: true,
+            work: true,
+        }
+    }
+
+    fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {
+        past::recall(open, place)
+    }
+
+    fn arguments(&self, open: &Open) -> Vec<String> {
+        open::arguments(open)
+    }
+
+    fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {
+        trust::files(place)
+    }
+
+    /// The mode we pass wins over the folder, the user's settings and the profile's command.
+    fn permissions(
+        &self,
+        _trust: FolderSettings,
+        _shown: &[PathBuf],
+        _command: &str,
+    ) -> Vec<PermissionChoice> {
+        open::CHOICES
+            .iter()
+            .map(|choice| PermissionChoice {
+                value: choice.value.into(),
+                label: choice.label.into(),
+                note: choice.note.into(),
+            })
+            .collect()
+    }
+
+    fn applies(&self, key: SettingKey, value: Option<&str>) -> Applies {
+        match (key, value) {
+            (SettingKey::Permission, None | Some("bypassPermissions")) => Applies::Reopen,
+            _ => Applies::ByItself,
+        }
+    }
+
+    fn resume_proven(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn open(&self, open: Open) -> Box<dyn Adapter> {
+        Box::new(Session(State {
+            open,
+            ..State::default()
+        }))
+    }
+
+    fn load(&self, saved: &Saved) -> Option<Box<dyn Adapter>> {
+        if saved.version != VERSION {
+            return None;
+        }
+        let state = serde_json::from_str(&saved.state).ok()?;
+        Some(Box::new(Session(state)))
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Phase {
+    #[default]
+    Opening,
+    Opened,
+    Failed,
+}
+
+/// What a control message of ours was for; its answer is looked up by `request_id`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
+enum Pending {
+    /// The first `initialize`.
+    Start,
+    /// The second one.
+    Check,
+    Settings,
+    /// Makes plan mode ask too.
+    Asks,
+    Model,
+    Mode(String),
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct State {
+    open: Open,
+    writes: Writes,
+    last_request: u64,
+    pending: BTreeMap<u64, Pending>,
+    phase: Phase,
+    /// The end of the standard error, kept only until the tool is open.
+    stderr: String,
+    /// The number of the last notice.
+    last_notice: u64,
+    version: Option<String>,
+    models: Vec<wire::Model>,
+    commands: Vec<ChatCommand>,
+    /// The answer to `get_settings`, kept until the tool is open.
+    settings: Option<wire::Settings>,
+    /// The schedules, until they are told with `Opened`.
+    work: Option<Vec<ChatWork>>,
+    /// The first look at all answers was taken.
+    checked: bool,
+    /// The permission mode, in the tool's words.
+    mode: Option<String>,
+    /// The model in use, as the tool resolves it.
+    model: Option<String>,
+    /// The name last sent with `set_model` and what it then stood for.
+    named: Option<(String, String)>,
+    /// Which settings of the folder the tool had read when it opened.
+    project_settings: bool,
+    local_settings: bool,
+    /// This process was told to ask in plan mode too.
+    asked_plan: bool,
+}
+
+/// A tool's text for a message.
+fn message(text: &str) -> String {
+    let mut text = clean(text);
+    cut_end(&mut text, MAX_MESSAGE);
+    text
+}
+
+pub(super) struct Session(State);
+
+impl Session {
+    /// Writes a control request and remembers what it was for.
+    fn ask(&mut self, step: &mut Step, pending: Pending, kind: WriteKind, request: Value) {
+        self.0.last_request += 1;
+        let number = self.0.last_request;
+        let id = format!("g{}-r{number}", self.0.open.generation);
+        let line = wire::request(&id, &request);
+        let kind = match kind {
+            WriteKind::Protocol { .. } => WriteKind::Protocol {
+                again: line.clone(),
+            },
+            kind => kind,
+        };
+        self.0.pending.insert(number, pending);
+        self.0.writes.push(step, kind, line);
+    }
+
+    /// A closed notice. Nothing for an empty text.
+    fn notice(&mut self, step: &mut Step, level: NoticeLevel, code: NoticeCode, text: &str) {
+        let text = message(text);
+        if text.is_empty() {
+            return;
+        }
+        self.0.last_notice += 1;
+        let key = format!("g{}/n{}", self.0.open.generation, self.0.last_notice);
+        step.events.push(Event::Item(super::ItemUpdate {
+            key,
+            turn: None,
+            open: false,
+            body: ChatItemBody::Notice { level, code, text },
+        }));
+    }
+
+    /// Ours: the stored conversation, or the id made for a new one.
+    fn conversation(&self) -> &str {
+        let stored = self.0.open.conversation.as_ref();
+        stored.map_or(&self.0.open.fresh, |conversation| &conversation.id)
+    }
+
+    fn line(&mut self, step: &mut Step, bytes: &[u8]) {
+        if self.0.phase == Phase::Failed {
+            return;
+        }
+        let Some(line) = wire::parse(bytes) else {
+            return;
+        };
+        if self.0.phase == Phase::Opening {
+            // Looked at before the id: it may name the conversation that was not found.
+            if line.kind.as_deref() == Some("result") {
+                let result: Option<wire::TurnResult> = line.read();
+                let reason = result.and_then(|result| result.startup_failure_reason);
+                if reason.as_deref() == Some("resume_target_not_found") {
+                    return self.fail(step, OpenFailure::Gone);
+                }
+            }
+            if line
+                .session_id
+                .as_deref()
+                .is_some_and(|id| id != self.conversation())
+            {
+                return self.fail(step, OpenFailure::OtherConversation);
+            }
+        }
+        match (line.kind.as_deref(), line.subtype.as_deref()) {
+            (Some("control_response"), _) => self.response(step, &line),
+            (Some("system"), Some("commands_changed")) => {
+                let changed: Option<wire::CommandsChanged> = line.read();
+                if let Some(listed) = changed.and_then(|changed| changed.commands) {
+                    self.0.commands = open::commands(&listed);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn response(&mut self, step: &mut Step, line: &wire::Line<'_>) {
+        let answer: Option<wire::ControlResponse> = line.read();
+        let Some(answer) = answer.and_then(|answer| answer.response) else {
+            return;
+        };
+        let ours = format!("g{}-r", self.0.open.generation);
+        let number = answer
+            .request_id
+            .as_deref()
+            .and_then(|id| id.strip_prefix(&ours)?.parse().ok());
+        let reply = match answer.subtype.as_deref() {
+            Some("success") => Ok(answer.response.as_deref().map(|body| body.get())),
+            Some("error") => Err(answer.error.unwrap_or_default()),
+            _ => return,
+        };
+        let pending = number.and_then(|number: u64| self.0.pending.remove(&number));
+        if let Some(pending) = pending {
+            self.opening(step, pending, reply);
+        }
+    }
+
+    /// Only the first outcome of the opening counts.
+    fn fail(&mut self, step: &mut Step, failure: OpenFailure) {
+        if self.0.phase == Phase::Opening {
+            self.0.phase = Phase::Failed;
+            self.0.stderr = String::new();
+            self.0.settings = None;
+            self.0.pending.clear();
+            step.events.push(Event::OpenFailed(failure));
+        }
+    }
+
+    fn command(&mut self, step: &mut Step, command: Command) {
+        if self.0.phase != Phase::Opened {
+            return;
+        }
+        match command {
+            // Task 7.3.
+            Command::Instruct { id, .. } | Command::Steer { id, .. } => {
+                step.events.push(Event::Returned { instruction: id });
+            }
+            Command::Set { key, .. } => step.events.push(Event::SettingRefused {
+                key,
+                message: String::new(),
+            }),
+            // Tasks 7.3 to 7.6.
+            Command::Answer { .. }
+            | Command::Interrupt { .. }
+            | Command::Compact
+            | Command::EndWork { .. } => {}
+        }
+    }
+
+    fn complaint(&mut self, bytes: &[u8]) {
+        let stderr = &mut self.0.stderr;
+        stderr.push_str(&String::from_utf8_lossy(bytes));
+        stderr.push('\n');
+        let over = stderr.len().saturating_sub(MAX_STDERR);
+        stderr.drain(..stderr.ceil_char_boundary(over));
+    }
+}
+
+impl Adapter for Session {
+    fn step(&mut self, input: Input<'_>) -> Step {
+        let mut step = Step::default();
+        match input {
+            Input::Started => self.start(&mut step),
+            Input::Line {
+                stream: Stream::Out,
+                bytes,
+            } => self.line(&mut step, bytes),
+            Input::Line {
+                stream: Stream::Err,
+                bytes,
+            } => {
+                if self.0.phase == Phase::Opening {
+                    self.complaint(bytes);
+                }
+            }
+            Input::Wrote(id) => {
+                self.0.writes.wrote(id);
+            }
+            Input::NotWritten(id) => self.0.writes.not_written(id, &mut step),
+            Input::Do(command) => self.command(&mut step, command),
+            Input::Close => step.process = Some(ProcessStep::CloseInput),
+            Input::Ended { .. } => {
+                let message = message(self.0.stderr.trim_end());
+                self.fail(&mut step, OpenFailure::Tool { message });
+            }
+            // Task 7.5 asks again for what was lost.
+            Input::TooLong { .. } | Input::Lost | Input::Wake => {}
+        }
+        step
+    }
+
+    fn wake(&self) -> Option<Duration> {
+        None
+    }
+
+    fn save(&self) -> Saved {
+        // Strings, numbers and maps with string or number keys always serialize.
+        let state = serde_json::to_string(&self.0).unwrap_or_default();
+        Saved {
+            version: VERSION,
+            state,
+        }
+    }
+}
 
 /// The folder Claude Code keeps its settings and histories in: named in the profile's command,
 /// else `$CLAUDE_CONFIG_DIR`, else `~/.claude`. `None` when that is not an absolute path we can

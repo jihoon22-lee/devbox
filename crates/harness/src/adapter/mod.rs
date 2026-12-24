@@ -32,12 +32,14 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase")]
 pub enum Family {
     Codex,
+    Claude,
     Synthetic,
 }
 
 pub fn tool(family: Family) -> &'static dyn Tool {
     match family {
         Family::Codex => &codex::Codex,
+        Family::Claude => &claude::Claude,
         Family::Synthetic => &synthetic::Synthetic,
     }
 }
