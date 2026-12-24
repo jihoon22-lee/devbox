@@ -24,25 +24,33 @@ export function openTail(text: string): { text: string; cut: boolean } {
 
 type Words = { title: string; next: string; text?: string };
 
-function openText(why: OpenFailure, tool: string): Words {
+/** `popout`: a popout window has [주 창에서 열기] where the main window has the buttons of a new task. */
+function openText(why: OpenFailure, tool: string, popout?: boolean): Words {
   switch (why.type) {
     case "signIn":
       return { title: `${tool}에 로그인하지 않았습니다`, next: "새 터미널에서 로그인한 뒤 [재연결]을 누르세요." };
     case "gone":
       return {
         title: "도구에 이 대화의 기록이 없습니다",
-        next: "[터미널에서 새로 시작]을 누르거나 [같은 지시로 새 작업]으로 다시 시작하세요.",
+        next: popout
+          ? "새 작업은 주 창에서 시작합니다. [주 창에서 열기]를 누르세요."
+          : "[터미널에서 새로 시작]을 누르거나 [같은 지시로 새 작업]으로 다시 시작하세요.",
       };
     case "inUse":
       return { title: "다른 프로그램이 이 대화를 쓰고 있습니다", next: "그 프로그램을 끝낸 뒤 [재연결]을 누르세요." };
     case "otherConversation":
       return {
         title: "도구가 다른 대화를 열어 아무것도 보내지 않았습니다",
-        next: "[재연결]을 누르세요. 다시 같으면 [터미널에서 새로 시작]을 누르세요.",
+        next: popout
+          ? "[재연결]을 누르세요. 다시 같으면 [주 창에서 열기]를 누르고 그 창에서 새로 시작하세요."
+          : "[재연결]을 누르세요. 다시 같으면 [터미널에서 새로 시작]을 누르세요.",
       };
     // No screen chooses a permission yet, so [재연결] would stop for the same reason.
     case "otherSettings":
-      return { title: "도구가 고른 모델이나 권한을 쓰지 않아 멈췄습니다", next: "[터미널에서 새로 시작]을 누르세요." };
+      return {
+        title: "도구가 고른 모델이나 권한을 쓰지 않아 멈췄습니다",
+        next: popout ? "[주 창에서 열기]를 누르고 그 창에서 새로 시작하세요." : "[터미널에서 새로 시작]을 누르세요.",
+      };
     case "folderFiles":
       return {
         title: "작업 폴더에 확인하지 않은 도구 설정이 있습니다",
@@ -51,7 +59,9 @@ function openText(why: OpenFailure, tool: string): Words {
     case "tooOld":
       return {
         title: `도구 버전(${why.version})이 낮아 대화를 열 수 없습니다`,
-        next: "도구를 업데이트한 뒤 [재연결]을 누르거나 [터미널에서 새로 시작]을 누르세요.",
+        next: popout
+          ? "도구를 업데이트한 뒤 [재연결]을 누르거나, [주 창에서 열기]를 누르고 그 창에서 새로 시작하세요."
+          : "도구를 업데이트한 뒤 [재연결]을 누르거나 [터미널에서 새로 시작]을 누르세요.",
       };
     case "tool":
       return {
@@ -62,7 +72,7 @@ function openText(why: OpenFailure, tool: string): Words {
   }
 }
 
-export function failureText(failure: ChatFailure, tool: string): Words {
+export function failureText(failure: ChatFailure, tool: string, popout?: boolean): Words {
   switch (failure.type) {
     case "start":
       return { title: "대화를 시작하지 못했습니다", next: "[재연결]을 누르세요.", text: failure.text };
@@ -77,7 +87,7 @@ export function failureText(failure: ChatFailure, tool: string): Words {
         next: "[재연결]하면 이 대화를 이어서 엽니다. 지시는 저절로 보내지 않습니다.",
       };
     case "open":
-      return openText(failure.why, tool);
+      return openText(failure.why, tool, popout);
   }
 }
 

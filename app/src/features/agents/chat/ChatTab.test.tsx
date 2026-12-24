@@ -66,7 +66,11 @@ test.each<[string, Partial<ChatConversation>, string]>([
   ],
   ["stopping", { stopping: Date.now(), turn: { id: "t", by: "user", startedMs: long() } }, "중단하는 중…"],
   ["off", { process: "off" }, "도구를 꺼 두었습니다. 지시를 보내면 이 대화를 이어서 엽니다."],
-  ["unknown", { process: "unknown" }, "이 버전에서 조작할 수 없는 대화입니다. 내용은 볼 수 있습니다."],
+  [
+    "unknown",
+    { process: "unknown" },
+    "Devbox가 이 대화의 도구와 통신하지 못합니다. 내용은 볼 수 있습니다. [재연결]하면 그 도구를 끝내고 이 대화를 이어서 엽니다.",
+  ],
 ])("the process line: %s", async (_name, state, text) => {
   await mount(state);
   expect(line()).toBe(text);

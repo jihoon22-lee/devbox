@@ -102,6 +102,9 @@ test("ending a conversation sends no confirmation first", async () => {
   const { wire } = await show(inPlace);
   await fromMenu("세션 끝내기");
   const confirm = await screen.findByRole("dialog", { name: "세션 끝내기 · 작업 a1" });
+  expect(confirm).toHaveAccessibleDescription(
+    "이 대화를 끝냅니다. 답변 중이거나 도구가 실행해 둔 프로그램이 남아 있으면 먼저 보여 주고 다시 묻습니다. 끝낸 뒤에는 이 대화에 지시할 수 없습니다. 폴더와 파일은 그대로 남습니다: /fixture/worktree",
+  );
   await userEvent.click(within(confirm).getByRole("button", { name: "세션 끝내기" }));
   expect(await sent(wire, "agents.close", 1)).toEqual({ id: "a1", stopRunning: false });
   await refuse(wire, "agents.close", "agents.work_running", busy);
@@ -160,4 +163,41 @@ test("a discard that must be reviewed again closes the question about running wo
   await refuse(wire, "agents.discard", "agents.state_changed", { head: "h2", base: "b", unmerged: 0 });
   await waitFor(() => expect(screen.queryByRole("button", { name: "모두 끝내고 폐기" })).toBeNull());
   await waitFor(() => expect(wire.requests("agents.discard_check")).toHaveLength(2));
+});
+
+const merge = async (wire: ProjectWire) => {
+  await userEvent.click(screen.getByRole("button", { name: "병합" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "병합 커밋으로 기록 유지" }));
+  await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
+  await act(async () => wire.reply("agents.changes", changes));
+  await userEvent.click(await screen.findByRole("button", { name: "main에 병합 · 커밋 기록 유지" }));
+};
+const pullRequest = async (wire: ProjectWire) => {
+  await userEvent.click(screen.getByRole("button", { name: "PR 만들기" }));
+  await waitFor(() => expect(wire.requests("agents.commits")).toHaveLength(1));
+  await act(async () => wire.reply("agents.commits", { items: [] }));
+  await userEvent.click(await screen.findByRole("button", { name: "내용 확인" }));
+  await waitFor(() => expect(wire.requests("agents.changes")).toHaveLength(1));
+  await act(async () => wire.reply("agents.changes", changes));
+  const confirm = await screen.findByRole("dialog", { name: "PR 만들기 · 작업 a1" });
+  await userEvent.click(within(confirm).getByRole("button", { name: "PR 만들기" }));
+};
+const rebase = async () => {
+  await userEvent.click(screen.getByRole("button", { name: "기준 반영" }));
+  const confirm = await screen.findByRole("dialog", { name: "기준 반영 · 작업 a1" });
+  await userEvent.click(within(confirm).getByRole("button", { name: "기준 반영" }));
+};
+
+test.each([
+  ["agents.merge", "병합", merge],
+  ["agents.pr", "PR 만들기", pullRequest],
+  ["agents.rebase", "기준 반영", rebase],
+])("the confirmed repeat of %s carries what was confirmed", async (method, verb, press) => {
+  const { wire } = await show(worktree());
+  await press(wire);
+  const first = (await sent(wire, method, 1)) as object;
+  expect(first).not.toHaveProperty("stopRunning");
+  await refuse(wire, method, "agents.work_running", busy);
+  await userEvent.click(await screen.findByRole("button", { name: `모두 끝내고 ${verb}` }));
+  expect(await sent(wire, method, 2)).toEqual({ ...first, stopRunning: true, confirmed: "s1" });
 });

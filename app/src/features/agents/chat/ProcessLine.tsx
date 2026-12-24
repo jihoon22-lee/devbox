@@ -43,10 +43,14 @@ export function ProcessLine({ task, conversation, preparing, popout }: Props) {
   const qc = useQueryClient();
   const { state } = useRpcSession();
   const profiles = useRpcQuery("agents.profiles", {});
-  const [failure, setFailure] = useKept<RpcError | undefined>(`chat.reopen:${id}`, undefined);
+  // With its generation: a refusal says nothing about a later opening of the conversation.
+  const [refusal, setRefusal] = useKept<{ generation: number; error: RpcError } | undefined>(
+    `chat.reopen:${id}`,
+    undefined,
+  );
   // Opens the tool again and sends nothing.
   const reconnect = async (generation: number) => {
-    setFailure(undefined);
+    setRefusal(undefined);
     try {
       const reopened = await ask.run(
         "재연결",
@@ -57,7 +61,7 @@ export function ProcessLine({ task, conversation, preparing, popout }: Props) {
       apply(reopened);
       void qc.invalidateQueries({ queryKey: ["agents.conversation", { id }] }).catch(() => {});
     } catch (failed) {
-      setFailure(asRpcError(failed));
+      setRefusal({ generation, error: asRpcError(failed) });
     }
   };
   return (
@@ -71,7 +75,7 @@ export function ProcessLine({ task, conversation, preparing, popout }: Props) {
           popout={popout}
           tool={toolLabel(profiles.data?.items, task.profile)}
           busy={reopen.isPending || ask.asking || state !== "ready"}
-          failure={failure}
+          failure={refusal?.generation === conversation.generation ? refusal.error : undefined}
           onReconnect={() => void reconnect(conversation.generation)}
         />
       )}
@@ -113,14 +117,19 @@ function Status({
 
   const words =
     generation === 0 && failed
-      ? { title: failureLabel(task.reason, true), next: "[같은 지시로 새 작업]으로 다시 시작하세요." }
+      ? {
+          title: failureLabel(task.reason, true),
+          next: popout
+            ? "[주 창에서 열기]를 누르고 그 창에서 [같은 지시로 새 작업]을 누르세요."
+            : "[같은 지시로 새 작업]으로 다시 시작하세요.",
+        }
       : failure && failed
-        ? failureText(failure, tool)
+        ? failureText(failure, tool, popout)
         : undefined;
   const line = words
     ? undefined
     : process === "unknown"
-      ? "이 버전에서 조작할 수 없는 대화입니다. 내용은 볼 수 있습니다."
+      ? "Devbox가 이 대화의 도구와 통신하지 못합니다. 내용은 볼 수 있습니다. [재연결]하면 그 도구를 끝내고 이 대화를 이어서 엽니다."
       : process === "starting"
         ? preparing
           ? "준비 명령을 실행하는 중…"

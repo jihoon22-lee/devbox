@@ -19,14 +19,15 @@ afterEach(() => {
 
 async function mount(state: Partial<ChatConversation>, task: AgentTask = chatTask("c"), popout = false) {
   const wire = new ProjectWire();
-  render(
+  const node = (next: Partial<ChatConversation>) => (
     <RpcProvider client={wire.client}>
-      <ProcessLine task={task} conversation={conversation(task.id, state)} preparing={false} popout={popout} />
-    </RpcProvider>,
+      <ProcessLine task={task} conversation={conversation(task.id, next)} preparing={false} popout={popout} />
+    </RpcProvider>
   );
+  const view = render(node(state));
   await act(async () => {});
   expect(wire.client.state).toBe("ready");
-  return wire;
+  return Object.assign(wire, { show: (next: Partial<ChatConversation>) => view.rerender(node(next)) });
 }
 const button = (name: string) => screen.queryByRole("button", { name });
 const turn = { id: "t", by: "user" as const, startedMs: 0 };
@@ -178,4 +179,38 @@ test("a conversation that never had a tool can only be started as a new task", a
 test("a resting conversation offers nothing", async () => {
   await mount({ process: "off" });
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+test.each<[OpenFailure, string]>([
+  [{ type: "gone" }, "새 작업은 주 창에서 시작합니다. [주 창에서 열기]를 누르세요."],
+  [
+    { type: "otherConversation" },
+    "[재연결]을 누르세요. 다시 같으면 [주 창에서 열기]를 누르고 그 창에서 새로 시작하세요.",
+  ],
+  [{ type: "otherSettings" }, "[주 창에서 열기]를 누르고 그 창에서 새로 시작하세요."],
+  [
+    { type: "tooOld", version: "0.1" },
+    "도구를 업데이트한 뒤 [재연결]을 누르거나, [주 창에서 열기]를 누르고 그 창에서 새로 시작하세요.",
+  ],
+])("a popout names only what it shows: $type", async (why, next) => {
+  await mount({ process: "off", failure: open(why) }, failed(), true);
+  expect(screen.getByRole("status")).toHaveTextContent(next);
+});
+
+test("a popout without any tool yet says where to start again", async () => {
+  await mount({ generation: 0, process: "off" }, failed(), true);
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "[주 창에서 열기]를 누르고 그 창에서 [같은 지시로 새 작업]을 누르세요.",
+  );
+});
+
+test("a refusal is not shown for a later opening of the conversation", async () => {
+  const wire = await mount({ process: "unknown" });
+  fireEvent.click(button("재연결")!);
+  await waitFor(() => expect(wire.requests("agents.reopen")).toHaveLength(1));
+  await act(async () => wire.fail("agents.reopen"));
+  expect(screen.getByRole("alert")).toBeInTheDocument();
+  // Another window reopened it, and it cannot be operated again.
+  wire.show({ process: "unknown", generation: 2 });
+  expect(screen.queryByRole("alert")).toBeNull();
 });
