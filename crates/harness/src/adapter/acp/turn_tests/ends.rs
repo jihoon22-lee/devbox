@@ -290,6 +290,20 @@ fn an_error_told_as_an_answer_is_a_failure() {
         [closed("g1-t1/2"), ended("g1-t1", TurnEnd::Completed)]
     );
 
+    // As recorded against a mock: the stream of an answer fails, and the error comes under an id
+    // of its own, with a reply that counts nothing.
+    let mut talk = asked(&Antigravity);
+    update(&mut talk, answer("step-19", "partial before error "));
+    let error = "\n⚠ agent executor error: generating and executing: Error 500, Message: x\n";
+    assert_eq!(
+        update(&mut talk, answer("step-20", error)),
+        [closed("g1-t1/1")]
+    );
+    assert_eq!(
+        talk.reply(done.clone()).events,
+        [ended("g1-t1", failed(FailReason::Server, error.trim()))]
+    );
+
     // In the middle of an answer, and from another tool, it is an answer.
     let mut talk = asked(&Antigravity);
     update(&mut talk, answer("a", "I saw "));
