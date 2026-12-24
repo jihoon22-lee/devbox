@@ -1,10 +1,12 @@
 //! Claude Code: JSON lines over pipes, one conversation per process.
 
 mod command;
+mod compact;
 mod config;
 mod git;
 mod guard;
 mod items;
+mod notices;
 mod open;
 pub mod past;
 mod questions;
@@ -16,6 +18,8 @@ pub mod trust;
 mod turn;
 mod wire;
 
+#[cfg(test)]
+mod compact_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
@@ -193,6 +197,16 @@ struct State {
     api_error: Option<String>,
     /// The total of the conversation, once something was added to `Open::tokens`.
     tokens: Option<TokenCount>,
+    /// Compactions sent.
+    compacts: u64,
+    /// Compaction items told.
+    compactions: u64,
+    /// The key of the open compaction item.
+    compaction: Option<String>,
+    /// Why the compaction of this turn failed or was stopped.
+    compact_error: Option<String>,
+    /// The messages a compaction of this turn kept and sends again.
+    sent_again: Vec<String>,
     /// `Close` was given.
     closing: bool,
     left: Option<turn::Left>,
@@ -276,6 +290,9 @@ impl Session {
             {
                 return self.leave_conversation(step, &line);
             }
+            if self.sent_again(&line) {
+                return;
+            }
             for id in line.uuids() {
                 self.entered(step, id);
             }
@@ -291,7 +308,11 @@ impl Session {
                 {
                     self.working(step, line.uuids());
                 }
+                self.compact_status(step, &line);
                 self.changed(step, &line);
+            }
+            (Some("system"), Some("compact_boundary")) if self.is_open() => {
+                self.compact_boundary(step, &line);
             }
             (Some("command_lifecycle"), _) if self.is_open() => self.lifecycle(step, &line),
             (Some("stream_event"), _) if self.is_open() => self.streamed(step, &line),
@@ -358,8 +379,10 @@ impl Session {
             Command::Steer { id, content, .. } => self.instruct(step, id, content, "next"),
             Command::Set { key, value } => self.set(step, key, value),
             Command::Answer { request, answer } => self.answer(step, &request, &answer),
-            // Tasks 7.5 and 7.6.
-            Command::Interrupt { .. } | Command::Compact | Command::EndWork { .. } => {}
+            Command::Interrupt { turn } => self.stop(step, turn),
+            Command::Compact => self.compact(step),
+            // Task 7.6.
+            Command::EndWork { .. } => {}
         }
     }
 
@@ -372,12 +395,14 @@ impl Session {
         let before = step.events.len();
         self.0.writes.not_written(id, step);
         (self.0.pending).retain(|_, p| !matches!(p, Pending::Context(write) if *write == id));
+        self.stop_lost(&step.events[before..]);
         self.answer_lost(step);
         let mut refused = None;
         for event in &step.events[before..] {
             match event {
                 Event::SettingRefused { key, .. } => refused = Some(*key),
                 Event::Returned { instruction } => self.forget(instruction),
+                Event::CompactFailed { .. } => self.forget_write(id),
                 _ => {}
             }
         }

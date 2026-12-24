@@ -4,6 +4,7 @@
 //! that asked.
 
 mod answers;
+mod user;
 
 use super::Claude;
 use crate::adapter::tests::Contract;
@@ -148,7 +149,10 @@ struct Run {
     opened: bool,
     /// The `Set` that has not finished.
     set: Option<(SettingKey, Option<String>)>,
-    turn: bool,
+    /// The open turn.
+    turn: Option<String>,
+    /// Ids of the trace and what the adapter made for them: a compaction has an id of its own.
+    renamed: Vec<(String, String)>,
     /// The adapter asked for `Terminate`.
     leaving: bool,
     /// Instructions not done yet, and whether each was accepted.
@@ -221,13 +225,14 @@ impl Run {
                 }
             }
             Event::SettingRefused { .. } => self.set = None,
-            Event::TurnStarted { .. } => {
-                self.turn = true;
-                if let Some(at) = self.unfinished.iter().position(|(_, accepted)| *accepted) {
+            Event::TurnStarted { turn, quiet, .. } => {
+                self.turn = Some(turn.clone());
+                let accepted = self.unfinished.iter().position(|(_, accepted)| *accepted);
+                if let Some(at) = accepted.filter(|_| !quiet) {
                     self.unfinished.remove(at);
                 }
             }
-            Event::TurnEnded { .. } => self.turn = false,
+            Event::TurnEnded { .. } => self.turn = None,
             Event::Item(update) if update.turn.is_none() => {
                 self.turnless.push(update.key.clone());
             }
@@ -361,79 +366,11 @@ impl Run {
                 self.last_model = Some(model.into());
             }
         }
-        self.step(out(msg.to_string().as_bytes()), at);
-    }
-
-    /// An `out` line of the trace: what the user did.
-    fn done(&mut self, at: usize, msg: &Value) {
-        if self.failed {
-            return;
+        let mut line = msg.to_string();
+        for (theirs, ours) in &self.renamed {
+            line = line.replace(theirs, ours);
         }
-        if msg["type"] == "control_response" {
-            if let Some(command) = answers::command(&msg["response"], &self.turnless) {
-                self.step(Input::Do(command), at);
-            }
-            return;
-        }
-        if msg["type"] == "user" {
-            let content = &msg["message"]["content"];
-            let text = content.as_str().map(str::to_owned).unwrap_or_else(|| {
-                let parts = content.as_array().expect("content");
-                let texts = parts.iter().filter_map(|part| part["text"].as_str());
-                texts.collect::<Vec<_>>().join("\n")
-            });
-            if text.starts_with("/compact") {
-                return;
-            }
-            let content = match text.strip_prefix('/') {
-                Some(command) => {
-                    let (name, args) = command.split_once(' ').unwrap_or((command, ""));
-                    ChatContent::Command {
-                        name: name.into(),
-                        args: args.into(),
-                    }
-                }
-                None => ChatContent::Text { text },
-            };
-            let id = msg["uuid"].as_str().map(str::to_owned);
-            let id = id.unwrap_or_else(|| format!("line-{at}"));
-            let steer = self.turn || !self.unfinished.is_empty();
-            self.unfinished.push((id.clone(), false));
-            let command = if steer {
-                Command::Steer {
-                    id,
-                    turn: "t".into(),
-                    content,
-                }
-            } else {
-                Command::Instruct {
-                    id,
-                    content,
-                    settings: ChosenSettings::default(),
-                }
-            };
-            self.step(Input::Do(command), at);
-            return;
-        }
-        let request = &msg["request"];
-        if !directs(request) || self.set.is_some() {
-            return;
-        }
-        let text = |value: &Value| value.as_str().map(str::to_owned);
-        let (key, value) = match request["subtype"].as_str() {
-            Some("set_model") => match text(&request["model"]) {
-                Some(model) if model != "default" => (SettingKey::Model, Some(model)),
-                _ => return,
-            },
-            Some("set_permission_mode") => (SettingKey::Permission, text(&request["mode"])),
-            Some("apply_flag_settings") => (
-                SettingKey::Effort,
-                text(&request["settings"]["effortLevel"]),
-            ),
-            _ => return,
-        };
-        self.set = Some((key, value.clone()));
-        self.step(Input::Do(Command::Set { key, value }), at);
+        self.step(out(line.as_bytes()), at);
     }
 }
 
@@ -528,7 +465,8 @@ pub(super) fn replay(name: &str, run: Option<&str>, play: &Play<'_>) -> Replay {
         failed: false,
         opened: false,
         set: None,
-        turn: false,
+        turn: None,
+        renamed: Vec::new(),
         leaving: false,
         unfinished: Vec::new(),
         turnless: Vec::new(),

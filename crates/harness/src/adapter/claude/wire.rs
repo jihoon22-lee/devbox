@@ -68,6 +68,8 @@ pub(super) struct Line<'a> {
     /// Set on a line of a subagent.
     #[serde(default, deserialize_with = "loose")]
     pub parent_tool_use_id: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub uuid: Option<String>,
     #[serde(default, deserialize_with = "each")]
     user_message_uuids: Option<Vec<String>>,
     #[serde(skip)]
@@ -395,6 +397,34 @@ pub(super) struct Hunk {
     pub new_lines: Option<u64>,
     #[serde(default, deserialize_with = "each")]
     pub lines: Option<Vec<String>>,
+}
+
+/// `system` `status`, as far as it tells of a compaction.
+#[derive(Deserialize)]
+pub(super) struct CompactStatus {
+    #[serde(default, deserialize_with = "loose")]
+    pub compact_result: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub compact_error: Option<String>,
+}
+
+/// `system` `compact_boundary`.
+#[derive(Deserialize)]
+pub(super) struct Boundary {
+    #[serde(default, deserialize_with = "loose")]
+    pub compact_metadata: Option<CompactMetadata>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct CompactMetadata {
+    #[serde(default, deserialize_with = "loose")]
+    pub preserved_messages: Option<Preserved>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Preserved {
+    #[serde(default, deserialize_with = "each")]
+    pub all_uuids: Option<Vec<String>>,
 }
 
 /// The `system` lines that become notices.

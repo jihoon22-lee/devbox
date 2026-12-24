@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
 
-const HOOK_BLOCKED: &str = "이 지시는 훅이 막았습니다.";
+pub(super) const HOOK_BLOCKED: &str = "이 지시는 훅이 막았습니다.";
 const LEFT: &str = "도구가 다른 대화로 넘어가서 멈췄습니다.";
 /// How long a tool that was asked to end gets before its scope is stopped.
 const LEAVING: Duration = Duration::from_secs(10);
@@ -23,25 +23,28 @@ const LEAVING: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct Given {
-    id: String,
-    kind: GivenKind,
-    state: GivenState,
+    pub(super) id: String,
+    pub(super) kind: GivenKind,
+    pub(super) state: GivenState,
+    /// Of a compaction, whose write does not name it.
+    pub(super) write: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-enum GivenKind {
+pub(super) enum GivenKind {
     #[default]
     Text,
     Command {
         #[serde(default)]
         name: String,
     },
+    Compact,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum GivenState {
+pub(super) enum GivenState {
     #[default]
     Written,
     Waiting,
@@ -52,9 +55,13 @@ enum GivenState {
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct Turn {
     /// `g<generation>-t<from 1>`.
-    id: String,
+    pub(super) id: String,
     /// The model has said something or called a tool in this turn.
-    said: bool,
+    pub(super) said: bool,
+    /// Ends without a notification: our compaction.
+    quiet: bool,
+    /// A stop was sent for it.
+    pub(super) stopping: bool,
 }
 
 impl Turn {
@@ -136,6 +143,7 @@ impl Session {
             id,
             kind,
             state: GivenState::Written,
+            write: 0,
         });
         self.0.writes.push(step, write, line);
     }
@@ -163,6 +171,10 @@ impl Session {
         self.0.given.retain(|given| given.id != id);
     }
 
+    pub(super) fn forget_write(&mut self, write: u64) {
+        self.0.given.retain(|given| given.write != write);
+    }
+
     fn state_of(&self, id: &str) -> Option<GivenState> {
         let given = self.0.given.iter().find(|given| given.id == id);
         given.map(|given| given.state)
@@ -178,17 +190,21 @@ impl Session {
         };
         given.state = GivenState::Accepted;
         let command = matches!(given.kind, GivenKind::Command { .. });
-        step.events.push(Event::Accepted {
-            instruction: id.to_owned(),
-        });
+        let compaction = matches!(given.kind, GivenKind::Compact);
+        if !compaction {
+            step.events.push(Event::Accepted {
+                instruction: id.to_owned(),
+            });
+        }
         if self.0.turn.is_some() {
             return;
         }
-        // Whether a command calls the model is not known yet.
-        if command {
+        // Whether a command calls the model is not known yet, and a compaction starts its turn
+        // when it says that it compacts.
+        if command || compaction {
             self.0.held.push(id.to_owned());
         } else {
-            self.begin(step, TurnBy::User);
+            self.begin(step, TurnBy::User, false);
         }
     }
 
@@ -198,31 +214,34 @@ impl Session {
         for id in ids {
             self.entered(step, id);
         }
-        if self.0.turn.is_none() {
+        if self.0.turn.is_none() && !self.compaction_held() {
             let by = if self.0.held.is_empty() {
                 TurnBy::Tool
             } else {
                 TurnBy::User
             };
-            self.begin(step, by);
+            self.begin(step, by, false);
         }
     }
 
-    fn begin(&mut self, step: &mut Step, by: TurnBy) {
+    pub(super) fn begin(&mut self, step: &mut Step, by: TurnBy, quiet: bool) {
         self.0.last_turn += 1;
         let id = format!("g{}-t{}", self.0.open.generation, self.0.last_turn);
         self.0.held.clear();
         self.0.blocked = None;
         self.0.api_error = None;
+        self.0.compact_error = None;
         self.0.message = Default::default();
         self.0.turn = Some(Turn {
             id: id.clone(),
             said: false,
+            quiet,
+            stopping: false,
         });
         step.events.push(Event::TurnStarted {
             turn: id,
             by,
-            quiet: false,
+            quiet,
         });
     }
 
@@ -242,6 +261,7 @@ impl Session {
         self.0.used.retain(|(key, _)| !key.starts_with(&of_turn));
         self.0.plan_item = None;
         self.0.plan_approved = false;
+        self.end_compaction(step);
         self.close_requests(step, Some(&turn.id));
         self.close_items(step, |item| item.turn.as_ref() == Some(&turn.id));
         step.events.push(Event::TurnEnded { turn: turn.id, end });
@@ -264,7 +284,8 @@ impl Session {
             } else {
                 TurnBy::User
             };
-            self.begin(step, by);
+            let quiet = self.compaction_held();
+            self.begin(step, by, quiet);
         }
         // Also what belongs to no turn.
         self.close_requests(step, None);
@@ -274,7 +295,14 @@ impl Session {
         self.end_turn(step, TurnEnd::Failed { reason, message });
         // What was only written may have been read: it stays unconfirmed.
         for given in std::mem::take(&mut self.0.given) {
-            if given.state == GivenState::Waiting && !named.contains(&given.id) {
+            // A compaction is no instruction: one that did not go in just did not happen.
+            if matches!(given.kind, GivenKind::Compact) {
+                if given.state != GivenState::Accepted {
+                    step.events.push(Event::CompactFailed {
+                        message: String::new(),
+                    });
+                }
+            } else if given.state == GivenState::Waiting && !named.contains(&given.id) {
                 step.events.push(Event::Returned {
                     instruction: given.id,
                 });
@@ -309,6 +337,7 @@ impl Session {
         let accepted = state == GivenState::Accepted;
         // A command without a turn yet still needs its name for the result.
         let held = self.0.held.contains(&id);
+        let compaction = self.is_compaction(&id);
         match said.state.as_deref() {
             Some("queued") if state == GivenState::Written => {
                 for given in &mut self.0.given {
@@ -316,18 +345,31 @@ impl Session {
                         given.state = GivenState::Waiting;
                     }
                 }
-                step.events.push(Event::Waiting { instruction: id });
+                if !compaction {
+                    step.events.push(Event::Waiting { instruction: id });
+                }
             }
             Some("started") => self.entered(step, &id),
             Some("cancelled") if !accepted => {
                 self.forget(&id);
-                step.events.push(Event::Returned { instruction: id });
+                step.events.push(if compaction {
+                    Event::CompactFailed {
+                        message: String::new(),
+                    }
+                } else {
+                    Event::Returned { instruction: id }
+                });
             }
             // Only when lines are missing: it went in and is done.
             Some("completed") if !accepted => {
                 let open = self.0.turn.is_some();
                 self.entered(step, &id);
-                if self.0.held.contains(&id) {
+                if compaction {
+                    if !open {
+                        self.begin(step, TurnBy::User, true);
+                        self.end_turn(step, TurnEnd::Quiet);
+                    }
+                } else if self.0.held.contains(&id) {
                     self.0.held.retain(|held| *held != id);
                     step.events.push(Event::Finished {
                         instruction: id.clone(),
@@ -380,7 +422,7 @@ impl Session {
             return TurnEnd::Failed { reason, message };
         }
         if result.is_error != Some(true) {
-            return TurnEnd::Completed;
+            return self.compaction_end().unwrap_or(TurnEnd::Completed);
         }
         // `result` may be the model's answer, not why it failed.
         let first = result.errors.as_ref().and_then(|errors| errors.first());
@@ -400,6 +442,18 @@ impl Session {
             let given = self.0.given.iter().find(|given| given.id == id);
             let name = match given.map(|given| &given.kind) {
                 Some(GivenKind::Command { name }) => visible(&format!("/{name}")),
+                // It did not start. The text of a blocked one is its instruction.
+                Some(GivenKind::Compact) => {
+                    let said = (result.errors.as_ref()).and_then(|errors| errors.first());
+                    let said = said.or(result.result.as_ref()).map(String::as_str);
+                    let text = if blocked {
+                        (self.0.blocked.take()).unwrap_or_else(|| HOOK_BLOCKED.into())
+                    } else {
+                        message(said.unwrap_or_default())
+                    };
+                    step.events.push(Event::CompactFailed { message: text });
+                    continue;
+                }
                 _ => continue,
             };
             if blocked {
@@ -479,80 +533,5 @@ impl Session {
             used: usage.total_tokens,
             size: usage.max_tokens,
         });
-    }
-
-    /// The notices of the open turn, and the reason a hook blocked an instruction. That line's
-    /// `content` holds the user's words and is never read.
-    pub(super) fn told(&mut self, step: &mut Step, line: &wire::Line<'_>) {
-        let Some(said) = line.read::<wire::Told>() else {
-            return;
-        };
-        if let Some(outcome) = &said.prompt_submit_outcome
-            && outcome.kind.as_deref() == Some("blocked_by_hook")
-        {
-            let mut reason = message(outcome.reason.as_deref().unwrap_or_default());
-            if reason.is_empty() {
-                reason = HOOK_BLOCKED.into();
-            }
-            // A turn that has spoken goes on: only what was steered into it is blocked.
-            if self.0.turn.as_ref().is_some_and(|turn| turn.said) {
-                self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, &reason);
-            } else {
-                self.0.blocked = Some(reason);
-            }
-            return;
-        }
-        match line.subtype.as_deref() {
-            Some("api_retry") => self.retrying(step, said),
-            Some("model_fallback") => {
-                let text = said.content.unwrap_or_default();
-                self.notice(step, NoticeLevel::Info, NoticeCode::Tool, &text);
-            }
-            Some("informational") => {
-                let level = match said.level.as_deref() {
-                    Some("warning") => NoticeLevel::Warning,
-                    Some("error") => NoticeLevel::Error,
-                    _ => NoticeLevel::Info,
-                };
-                let text = said.content.unwrap_or_default();
-                self.notice(step, level, NoticeCode::Tool, &text);
-            }
-            Some("notification") => {
-                let text = said.text.unwrap_or_default();
-                self.notice(step, NoticeLevel::Info, NoticeCode::Tool, &text);
-            }
-            _ => {}
-        }
-    }
-
-    /// One notice per turn, rewritten on every try.
-    fn retrying(&mut self, step: &mut Step, said: wire::Told) {
-        let status = said.error_status.map(|status| format!("{status} "));
-        let text = format!(
-            "{}{} ({}/{})",
-            status.unwrap_or_default(),
-            said.error.as_deref().unwrap_or("unknown"),
-            said.attempt.unwrap_or_default(),
-            said.max_retries.unwrap_or_default(),
-        );
-        let body = ChatItemBody::Notice {
-            level: NoticeLevel::Warning,
-            code: NoticeCode::Retrying,
-            text: message(&text),
-        };
-        step.events.push(self.in_turn("retry", body));
-    }
-
-    /// A closed item under the open turn, or under the generation between turns.
-    pub(super) fn in_turn(&self, name: &str, body: ChatItemBody) -> Event {
-        let turn = self.0.turn.as_ref().map(|turn| turn.id.clone());
-        let before = turn.clone();
-        let before = before.unwrap_or_else(|| format!("g{}", self.0.open.generation));
-        Event::Item(ItemUpdate {
-            key: format!("{before}/{name}"),
-            turn,
-            open: false,
-            body,
-        })
     }
 }

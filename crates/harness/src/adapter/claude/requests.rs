@@ -279,6 +279,7 @@ impl Session {
 
     /// An answer to what is no longer asked, or was answered, is dropped.
     pub(super) fn answer(&mut self, step: &mut Step, key: &str, answer: &ChatAnswer) {
+        let stopping = self.stopping();
         let Some(asked) = (self.0.asked.iter_mut()).find(|a| a.key == key && !a.answered) else {
             return;
         };
@@ -286,6 +287,12 @@ impl Session {
             ChatAnswer::Choice { choice } => Some(*choice),
             ChatAnswer::Fields { .. } => None,
         };
+        let refuses = matches!(choice, Some(ChatChoice::Refuse | ChatChoice::RefuseAndStop));
+        if stopping && !refuses {
+            let request = key.to_owned();
+            step.events.push(Event::AnswerFailed { request });
+            return;
+        }
         let said = match (&asked.what, choice) {
             (What::Permission { allow: true, .. }, Some(ChatChoice::AllowOnce)) => {
                 raw(json!({"behavior": "allow"}))
@@ -352,7 +359,10 @@ impl Session {
     }
 
     /// `interrupt {cancel_queued: true}`. An error answer is `InterruptFailed{turn}`.
-    fn interrupt(&mut self, step: &mut Step, turn: &str, kind: WriteKind) {
+    pub(super) fn interrupt(&mut self, step: &mut Step, turn: &str, kind: WriteKind) {
+        if let Some(open) = self.0.turn.as_mut().filter(|open| open.id == turn) {
+            open.stopping = true;
+        }
         let pending = Pending::Interrupt {
             turn: turn.to_owned(),
             wire: None,
@@ -372,6 +382,7 @@ impl Session {
         if reply.is_ok() {
             return;
         }
+        self.stop_failed(&turn);
         step.events.push(Event::InterruptFailed { turn });
         // The card is closed and the tool still waits for it.
         if let Some(wire) = wire {
@@ -383,6 +394,22 @@ impl Session {
     pub(super) fn wrote(&mut self, step: &mut Step, id: u64) {
         if let Some(WriteKind::Answer(key)) = self.0.writes.wrote(id) {
             self.close_request(step, &key);
+        }
+    }
+
+    /// A stop that did not arrive gets no answer: it is forgotten and stops nothing.
+    pub(super) fn stop_lost(&mut self, events: &[Event]) {
+        for event in events {
+            let Event::InterruptFailed { turn: lost } = event else {
+                continue;
+            };
+            let ours = self.0.pending.iter().rev().find(|(_, pending)| {
+                matches!(pending, Pending::Interrupt { turn, card: None, .. } if turn == lost)
+            });
+            if let Some(number) = ours.map(|(number, _)| *number) {
+                self.0.pending.remove(&number);
+            }
+            self.stop_failed(lost);
         }
     }
 
@@ -409,6 +436,11 @@ impl Session {
                 }
                 _ => true,
             });
+            if let Some(open) = self.0.turn.as_mut()
+                && stopped.as_deref() == Some(open.id.as_str())
+            {
+                open.stopping = false;
+            }
             if let Some(asked) = asked {
                 asked.answered = false;
                 return true;

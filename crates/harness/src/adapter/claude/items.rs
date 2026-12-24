@@ -203,6 +203,10 @@ impl Session {
             return;
         }
         self.working(step, line.uuids());
+        // No turn while our compaction is held.
+        if self.0.turn.is_none() {
+            return;
+        }
         let Some(said) = line.read::<wire::StreamEvent>() else {
             return;
         };
@@ -370,6 +374,9 @@ impl Session {
             return;
         }
         self.working(step, line.uuids());
+        if self.0.turn.is_none() {
+            return;
+        }
         if error {
             self.0.api_error = said.error;
             return;
