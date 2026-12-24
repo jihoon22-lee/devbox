@@ -193,7 +193,7 @@ export function RunTab({
             <LogView
               sources={[{ kind: "run", runId: id }]}
               projectId={owner}
-              onOpenLocation={(location) => openFileLocation(client, owner ?? "", location)}
+              onOpenLocation={(location) => openFileLocation(client, location)}
             />
           </div>
         </>

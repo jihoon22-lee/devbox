@@ -9,27 +9,21 @@ export type OpenCodeLocation = (key: DocKey, location: { line: number; column?: 
 
 export async function openLogLocation(
   client: RpcClient,
-  projectId: string,
   location: { path: string; line: number; column?: number; source: LogSource },
   editor: LogEditorTarget,
   onOpenCode?: OpenCodeLocation,
   isCurrent: () => boolean = () => true,
 ) {
   if (editor === "devbox" && onOpenCode) {
-    const resolved = await resolveSourceLocation(client, projectId, location);
+    const resolved = await resolveSourceLocation(client, location);
     if (isCurrent()) onOpenCode(resolved.key, resolved.location);
     return;
   }
-  await openFileLocation(client, projectId, location, editor === "devbox" ? "vscode" : editor);
+  await openFileLocation(client, location, editor === "devbox" ? "vscode" : editor, isCurrent);
 }
 
 /** Guard async log-location opens against unmount and superseded clicks before navigating. */
-export function useLogLocationOpener(
-  client: RpcClient,
-  projectId: string,
-  editor: LogEditorTarget,
-  onOpenCode?: OpenCodeLocation,
-) {
+export function useLogLocationOpener(client: RpcClient, editor: LogEditorTarget, onOpenCode?: OpenCodeLocation) {
   const request = useRef(0);
   useEffect(
     () => () => {
@@ -39,6 +33,6 @@ export function useLogLocationOpener(
   );
   return (location: { path: string; line: number; column?: number; source: LogSource }) => {
     const own = ++request.current;
-    return openLogLocation(client, projectId, location, editor, onOpenCode, () => request.current === own);
+    return openLogLocation(client, location, editor, onOpenCode, () => request.current === own);
   };
 }

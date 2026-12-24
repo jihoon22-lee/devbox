@@ -195,7 +195,7 @@ mod integration_tests {
         std::fs::write(repo.join("source.rs"), b"owned").expect("fixture result");
         std::fs::write(home.path().join("outside.rs"), b"owned outside").expect("fixture result");
         let services = crate::build_services_for_test(home.path());
-        let project = services
+        services
             .projects
             .add(devbox_projects::AddProject {
                 path: repo.display().to_string(),
@@ -203,7 +203,6 @@ mod integration_tests {
             .await
             .expect("fixture result");
         let request = |path: &str| ResolveFileLocation {
-            project_id: Some(project.id.clone()),
             source: LogSource::File {
                 path: repo.join("logs/output.log").display().to_string(),
             },
@@ -252,7 +251,8 @@ mod integration_tests {
             })
             .await
             .expect("fixture result");
-        let selected = services
+        // A second project: the line's own source must win over any other.
+        services
             .projects
             .add(devbox_projects::AddProject {
                 path: other.display().to_string(),
@@ -291,7 +291,6 @@ mod integration_tests {
             let location = resolve(
                 services.clone(),
                 ResolveFileLocation {
-                    project_id: Some(selected.id.clone()),
                     source: LogSource::Run {
                         run_id: "old-run".into(),
                     },
@@ -315,7 +314,6 @@ mod integration_tests {
             resolve(
                 services,
                 ResolveFileLocation {
-                    project_id: Some(selected.id),
                     source: LogSource::Run {
                         run_id: "old-run".into()
                     },
@@ -369,13 +367,8 @@ mod integration_tests {
             .collect();
         std::fs::write(home.join("rows"), rows).expect("fixture rows");
     }
-    async fn open_from_container(
-        services: &Arc<Services>,
-        container: &str,
-        project: Option<&devbox_projects::Project>,
-    ) -> R<String> {
+    async fn open_from_container(services: &Arc<Services>, container: &str) -> R<String> {
         let request = ResolveFileLocation {
-            project_id: project.map(|p| p.id.clone()),
             source: LogSource::Container {
                 id: container.into(),
             },
@@ -396,16 +389,14 @@ mod integration_tests {
         let b = project_with_source(&services, home.path(), "b").await;
         fake_docker(&mut services, home.path(), "exec /bin/cat rows");
         rows(home.path(), &[("0123456789ab", "web", Some(&b))]);
-        for selected in [Some(&a), None] {
-            let opened = open_from_container(&services, "0123456789ab", selected)
-                .await
-                .expect("the container's file");
-            assert_eq!(opened, source_of(&b));
-        }
+        let opened = open_from_container(&services, "0123456789ab")
+            .await
+            .expect("the container's file");
+        assert_eq!(opened, source_of(&b));
         // One that started after the kept read is found by reading again.
         rows(home.path(), &[("ba9876543210", "later", Some(&a))]);
         tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
-        let opened = open_from_container(&services, "later", None)
+        let opened = open_from_container(&services, "later")
             .await
             .expect("a new container");
         assert_eq!(opened, source_of(&a));
@@ -420,13 +411,13 @@ mod integration_tests {
         let other = ("db0123456789", "other", Some(&a));
         rows(home.path(), &[other, ("fedcba987654", "db", Some(&b))]);
         fake_docker(&mut services, home.path(), "exec /bin/cat rows");
-        let opened = open_from_container(&services, "db", None)
+        let opened = open_from_container(&services, "db")
             .await
             .expect("the container of that name");
         assert_eq!(opened, source_of(&b));
         let full = format!("fedcba987654{}", "0".repeat(52));
         for id in ["fedcba987654", full.as_str()] {
-            let opened = open_from_container(&services, id, None)
+            let opened = open_from_container(&services, id)
                 .await
                 .expect("the container of that ID");
             assert_eq!(opened, source_of(&b), "{id}");
@@ -436,7 +427,7 @@ mod integration_tests {
         for text in ["db", "db012345678", "fedcba987654"] {
             assert!(
                 matches!(
-                    open_from_container(&services, text, None).await,
+                    open_from_container(&services, text).await,
                     Err(Fail::Domain(ObserveError::SourceUnavailable))
                 ),
                 "{text}"
@@ -447,11 +438,11 @@ mod integration_tests {
     async fn a_container_without_a_project_is_refused() {
         let home = tempfile::tempdir().expect("fixture result");
         let mut services = crate::build_services_for_test(home.path());
-        let a = project_with_source(&services, home.path(), "a").await;
+        project_with_source(&services, home.path(), "a").await;
         rows(home.path(), &[("0123456789ab", "loose", None)]);
         fake_docker(&mut services, home.path(), "exec /bin/cat rows");
         assert!(matches!(
-            open_from_container(&services, "loose", Some(&a)).await,
+            open_from_container(&services, "loose").await,
             Err(Fail::Domain(ObserveError::SourceWithoutProject))
         ));
         // Not found out is not "belongs to none".
@@ -459,7 +450,7 @@ mod integration_tests {
             fake_docker(&mut services, home.path(), body);
             assert!(
                 matches!(
-                    open_from_container(&services, "loose", Some(&a)).await,
+                    open_from_container(&services, "loose").await,
                     Err(Fail::Domain(ObserveError::SourceUnavailable))
                 ),
                 "{body}"
@@ -472,7 +463,7 @@ mod integration_tests {
             .await
             .expect("owned fixture");
         assert!(matches!(
-            open_from_container(&services, "loose", Some(&a)).await,
+            open_from_container(&services, "loose").await,
             Err(Fail::Domain(ObserveError::SourceUnavailable))
         ));
     }
@@ -488,7 +479,6 @@ mod integration_tests {
         std::fs::write(vault.join("above.rs"), b"owned").expect("fixture result");
         for (path, file) in [("beside.rs", "logs/beside.rs"), ("../above.rs", "above.rs")] {
             let request = ResolveFileLocation {
-                project_id: None,
                 source: LogSource::File {
                     path: vault.join("logs/output.log").display().to_string(),
                 },

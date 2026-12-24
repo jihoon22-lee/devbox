@@ -1,7 +1,6 @@
 import { Banner, Button, EmptyState } from "../../ui";
 import { closeTargets } from "../../workbench/open";
 import { targetKey } from "../../workbench/target";
-import { useCurrentProject } from "../projects/store";
 import { useContainers } from "./ContainerSection";
 import { dockerText } from "./dockerText";
 import { LogView } from "./LogView";
@@ -15,11 +14,10 @@ export function ContainerPane({ id }: { id: string }) {
   const container = data?.items.find((row) => row.id === id);
   const failed = state && state !== "read" ? dockerText[state] : undefined;
   const again = (state === "tooSlow" || state === "unreadable") && <Button onClick={retry}>다시 시도</Button>;
-  const current = useCurrentProject((state) => state.id);
-  // A container of no project still opens files and pins for the current one.
-  const log = useLogActions(container?.projectId ?? current);
   // The log belongs to the container: under the scope it would start anew at each switch.
   const projectId = container?.projectId;
+  // A container of no project pins to `personal`, but only once that is known.
+  const log = useLogActions(projectId ? `project:${projectId}` : data?.projectsUnavailable ? null : "personal");
   if (state && !container)
     return (
       <EmptyState

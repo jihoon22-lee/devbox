@@ -180,12 +180,17 @@ test("지난 실행에서 old를 고르면 같은 칸이 그 실행을 보이고
   const latest: Run = { ...runFixture, id: "new", startedMs: 3_000 };
   const old = { ...ended("old", 1_000), pid: 222 };
   wire.records = { new: latest, old };
-  // The project's latest runs of every definition; only web's are offered.
+  // Runs of every definition; the daemon answers only web's.
   wire.history = [latest, { ...runFixture, id: "api-run", defId: "api", startedMs: 2_000 }, old];
   await open(wire, "new");
   const picker = await pane().findByRole("combobox", { name: "지난 실행" });
-  expect(wire.request("runtime.runs").params).toEqual({ projectId: "p", limit: 100 });
-  expect(pane().getByText("최근 100개 실행 중")).toBeVisible();
+  expect(wire.request("runtime.runs").params).toEqual({
+    projectId: "p",
+    defId: "web",
+    limit: 100,
+    cursor: { at: "newest" },
+  });
+  expect(pane().getByText("최근 것부터 2개")).toBeVisible();
   const options = within(picker).getAllByRole("option");
   expect(options.map((option) => option.getAttribute("value"))).toEqual(["new", "old"]);
   expect(options[1]).toHaveTextContent(/ · 종료 코드 0 · old$/);
@@ -251,11 +256,11 @@ test("지난 실행 목록을 읽지 못하면 그 자리에서 다시 불러온
 });
 
 test("pinning a run of another project than the current one says where it went", async () => {
-  usePinnedLogSources.setState({ byProject: {} });
+  usePinnedLogSources.setState({ byOwner: {} });
   const wire = new RunWire();
   await open(wire);
   await userEvent.click(await pane().findByRole("button", { name: "하단 로그에 고정" }));
-  expect(usePinnedLogSources.getState().byProject.p).toEqual([{ kind: "run", runId: "run-1" }]);
+  expect(usePinnedLogSources.getState().byOwner["project:p"]).toEqual([{ kind: "run", runId: "run-1" }]);
   expect(useToasts.getState().items).toEqual([]);
   act(() => useCurrentProject.getState().set("q"));
   await waitFor(() => expect(wire.requests("projects.list").length).toBeGreaterThan(0));
@@ -267,6 +272,43 @@ test("pinning a run of another project than the current one says where it went",
   );
   await userEvent.click(pane().getByRole("button", { name: "하단 로그에 고정" }));
   expect(useToasts.getState().items.map((item) => item.title)).toEqual(["alpha의 하단 로그에 고정했습니다"]);
+});
+
+test("전체에서 고정하면 그 프로젝트의 목록이라고 알린다", async () => {
+  usePinnedLogSources.setState({ byOwner: {} });
+  const wire = new RunWire();
+  await open(wire);
+  act(() => useCurrentProject.getState().set(undefined));
+  await userEvent.click(await pane().findByRole("button", { name: "하단 로그에 고정" }));
+  expect(Object.keys(usePinnedLogSources.getState().byOwner)).toEqual(["project:p"]);
+  expect(useToasts.getState().items).toHaveLength(1);
+});
+
+test.each([
+  [false, { personal: [{ kind: "container", id: "c".repeat(64) }] }, "전체·미연결의 하단 로그에 고정했습니다"],
+  [true, {}, "이 컨테이너가 어느 프로젝트의 것인지 아직 알 수 없습니다."],
+])("소속 없는 컨테이너의 고정 (프로젝트 목록을 못 읽음: %s)", async (unread, pinned, title) => {
+  usePinnedLogSources.setState({ byOwner: {} });
+  const wire = new RunWire();
+  wire.projectsUnavailable = unread;
+  wire.containers = [{ ...wire.containers[0]!, id: "c".repeat(64), projectId: undefined }];
+  await show(wire);
+  act(() => useCurrentProject.getState().set("p"));
+  act(() => void openTarget({ kind: "container", id: "c".repeat(64) }));
+  await userEvent.click(await pane().findByRole("button", { name: "하단 로그에 고정" }));
+  expect(usePinnedLogSources.getState().byOwner).toEqual(pinned);
+  expect(useToasts.getState().items.map((item) => item.title)).toEqual([title]);
+});
+
+test("범위를 바꿔도 본문의 로그 칸은 다시 열지 않는다", async () => {
+  const wire = new RunWire();
+  await show(wire);
+  act(() => void openTarget({ kind: "container", id: wire.containers[0]!.id }));
+  await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(1));
+  for (const id of ["q", undefined]) act(() => useCurrentProject.getState().set(id));
+  act(() => useCurrentProject.getState().showUnlinked());
+  await act(async () => {});
+  expect(wire.requests("logs.open")).toHaveLength(1);
 });
 
 test("[파일 위치 열기] stays while the tab is hidden", async () => {

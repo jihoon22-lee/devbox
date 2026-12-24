@@ -1,14 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { useCurrentProject } from "../projects/store";
-import { ProjectWire, projects } from "../projects/test-wire";
+import { ProjectWire } from "../projects/test-wire";
 import { BottomLogs } from "./BottomLogs";
 import { usePinnedLogSources } from "./pinnedSources";
 import { runFixture } from "./test-wire";
 
 beforeEach(() => {
-  useCurrentProject.setState({ id: "p" });
-  usePinnedLogSources.setState({ byProject: {} });
+  useCurrentProject.setState({ id: "p", unlinked: false });
+  usePinnedLogSources.setState({ byOwner: {} });
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(320);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(900);
 });
@@ -39,7 +39,7 @@ test("shows the current project's latest run, and pins the edited sources", asyn
   fireEvent.change(screen.getByLabelText("소스 경로 또는 ID"), { target: { value: "/owned/test.log" } });
   fireEvent.click(screen.getByRole("button", { name: "추가" }));
   fireEvent.click(screen.getByRole("button", { name: "하단 로그에 고정" }));
-  expect(usePinnedLogSources.getState().byProject.p).toEqual([
+  expect(usePinnedLogSources.getState().byOwner["project:p"]).toEqual([
     { kind: "run", runId: "run-1" },
     { kind: "file", path: "/owned/test.log" },
   ]);
@@ -48,8 +48,8 @@ test("shows the current project's latest run, and pins the edited sources", asyn
 });
 
 test("project changes close old streams, isolate pins, and closing the panel disposes the current stream", async () => {
-  usePinnedLogSources.getState().set("p", [{ kind: "file", path: "/p.log" }]);
-  usePinnedLogSources.getState().set("q", [{ kind: "container", id: "q-container" }]);
+  usePinnedLogSources.getState().set("project:p", [{ kind: "file", path: "/p.log" }]);
+  usePinnedLogSources.getState().set("project:q", [{ kind: "container", id: "q-container" }]);
   const { wire, view } = setup();
   await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(1));
   expect(wire.requests("runtime.runs")).toHaveLength(0);
@@ -68,14 +68,14 @@ test("project changes close old streams, isolate pins, and closing the panel dis
 });
 
 test("unpin restores latest-run fallback and retains the other project's pins", async () => {
-  usePinnedLogSources.getState().set("p", [{ kind: "file", path: "/p.log" }]);
-  usePinnedLogSources.getState().set("q", [{ kind: "run", runId: "q" }]);
+  usePinnedLogSources.getState().set("project:p", [{ kind: "file", path: "/p.log" }]);
+  usePinnedLogSources.getState().set("project:q", [{ kind: "run", runId: "q" }]);
   const { wire } = setup();
   fireEvent.click(screen.getByRole("button", { name: "로그 도구" }));
   fireEvent.click(screen.getByRole("button", { name: "고정 해제" }));
   await replyRecent(wire);
-  expect(usePinnedLogSources.getState().byProject.p).toBeUndefined();
-  expect(usePinnedLogSources.getState().byProject.q).toEqual([{ kind: "run", runId: "q" }]);
+  expect(usePinnedLogSources.getState().byOwner["project:p"]).toBeUndefined();
+  expect(usePinnedLogSources.getState().byOwner["project:q"]).toEqual([{ kind: "run", runId: "q" }]);
   fireEvent.click(await screen.findByRole("button", { name: "로그 도구" }));
   expect(await screen.findByText("run:run-1")).toBeInTheDocument();
 });
@@ -93,18 +93,148 @@ test("latest-run errors retry and an empty project allows adding a source", asyn
   expect(wire.requests("logs.open")).toHaveLength(0);
 });
 
-test("no project does not query or open logs", async () => {
+test("전체 without a pin asks every project's latest run, and an empty answer opens nothing", async () => {
   useCurrentProject.setState({ id: undefined });
   const { wire } = setup();
-  expect(screen.getByText("프로젝트를 선택하세요")).toBeInTheDocument();
+  await waitFor(() => expect(wire.requests("runtime.runs")).toHaveLength(1));
+  expect(wire.request("runtime.runs").params).toEqual({ projectId: null, limit: 1 });
+  await act(async () => wire.reply("runtime.runs", { rev: "1", items: [] }));
+  expect(await screen.findByText("로그 소스를 추가해 주세요.")).toBeInTheDocument();
+  expect(wire.requests("logs.open")).toHaveLength(0);
+});
+
+const scopes = [
+  ["전체", { id: undefined, unlinked: false }, "personal"],
+  ["미연결", { id: undefined, unlinked: true }, "personal"],
+  ["프로젝트", { id: "p", unlinked: false }, "project:p"],
+] as const;
+
+test.each(scopes)("%s with a pin opens it and asks no latest run", async (_, scope, owner) => {
+  useCurrentProject.setState(scope);
+  usePinnedLogSources.getState().set("personal", [{ kind: "file", path: "/me.log" }]);
+  usePinnedLogSources.getState().set("project:p", [{ kind: "file", path: "/p.log" }]);
+  const { wire } = setup();
+  await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(1));
+  expect(wire.request("logs.open").params).toMatchObject({
+    sources: [{ kind: "file", path: owner === "personal" ? "/me.log" : "/p.log" }],
+  });
+  expect(wire.requests("runtime.runs")).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "로그 도구" }));
+  fireEvent.click(screen.getByRole("button", { name: "고정 해제" }));
+  expect(Object.keys(usePinnedLogSources.getState().byOwner)).toEqual([
+    owner === "personal" ? "project:p" : "personal",
+  ]);
+});
+
+test.each(scopes)("%s without a pin", async (name, scope) => {
+  useCurrentProject.setState(scope);
+  const { wire } = setup();
+  if (name !== "미연결") {
+    await replyRecent(wire);
+    expect(wire.request("runtime.runs").params).toEqual({ projectId: scope.id ?? null, limit: 1 });
+    return;
+  }
   await waitFor(() => expect(wire.client.state).toBe("ready"));
+  expect(await screen.findByText("로그 소스를 추가해 주세요.")).toBeInTheDocument();
   expect(wire.requests("runtime.runs")).toHaveLength(0);
   expect(wire.requests("logs.open")).toHaveLength(0);
 });
 
+test("전체 with no project adds a file source and pins it to personal", async () => {
+  useCurrentProject.setState({ id: undefined });
+  const { wire } = setup();
+  await waitFor(() => expect(wire.requests("runtime.runs")).toHaveLength(1));
+  await act(async () => wire.reply("runtime.runs", { rev: "1", items: [] }));
+  fireEvent.click(await screen.findByRole("button", { name: "로그 도구" }));
+  fireEvent.click(screen.getByRole("button", { name: "소스 추가" }));
+  fireEvent.change(screen.getByLabelText("소스 종류"), { target: { value: "file" } });
+  fireEvent.change(screen.getByLabelText("소스 경로 또는 ID"), { target: { value: "/var/log/x.log" } });
+  fireEvent.click(screen.getByRole("button", { name: "추가" }));
+  fireEvent.click(screen.getByRole("button", { name: "하단 로그에 고정" }));
+  expect(usePinnedLogSources.getState().byOwner).toEqual({ personal: [{ kind: "file", path: "/var/log/x.log" }] });
+});
+
+test.each([
+  ["devbox", "a late first answer"],
+  ["vscode", "a rejected place"],
+])("lines of a run, a container and a file each ask with their own source (%s)", async (editor) => {
+  const onOpenCode = vi.fn();
+  usePinnedLogSources.getState().set("project:p", [
+    { kind: "run", runId: "a" },
+    { kind: "container", id: "b" },
+    { kind: "file", path: "/c.log" },
+  ]);
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <BottomLogs onOpenCode={onOpenCode} />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(1));
+  await act(async () => wire.reply("logs.open", { streamId: 7 }));
+  fireEvent.click(screen.getByRole("button", { name: "로그 도구" }));
+  fireEvent.change(screen.getByLabelText("파일 위치 열기"), { target: { value: editor } });
+  fireEvent.click(screen.getByRole("button", { name: "로그 도구" }));
+  const sources = [
+    { kind: "run", runId: "a" },
+    { kind: "container", id: "b" },
+    { kind: "file", path: "/c.log" },
+  ];
+  const { streamFrame } = await import("../../rpc/frame");
+  act(() => {
+    const text = sources
+      .map((src, i) =>
+        JSON.stringify({ src, ts: `2026-10-20T00:00:0${i}Z`, stream: "stdout", text: `at src/f${i}.ts:1:1` }),
+      )
+      .join("\n");
+    for (const cb of wire.frames) cb(streamFrame(7, 0, new TextEncoder().encode(`${text}\n`)));
+  });
+  for (let i = 0; i < 3; i++) fireEvent.click(await screen.findByRole("button", { name: `src/f${i}.ts:1:1` }));
+  await waitFor(() => expect(wire.requests("observe.resolve_location")).toHaveLength(3));
+  const asked = wire.requests("observe.resolve_location").map((item) => item.params as Record<string, unknown>);
+  expect(asked.map((params) => params.source)).toEqual(sources);
+  expect(asked.every((params) => !("projectId" in params))).toBe(true);
+  const [first, , last] = wire.requests("observe.resolve_location");
+  const answer = (request: (typeof wire.sent)[number] | undefined, result: object) =>
+    act(async () => wire.deliver({ type: "response", id: request!.id, ...result }));
+  if (editor === "vscode") {
+    await answer(last, { error: { code: "observe.source_without_project" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "파일 위치를 열지 못했습니다. 이 컨테이너가 어느 프로젝트의 것인지 알 수 없습니다.",
+    );
+    return;
+  }
+  await answer(last, { result: { path: "/fixture/p/src/f2.ts", line: 1, column: 1 } });
+  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("projects.list", {
+      rev: "1",
+      items: [{ id: "p", name: "app", path: "/fixture/p", favorite: false, addedMs: 1 }],
+    }),
+  );
+  await waitFor(() => expect(wire.requests("files.stat")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("files.stat", { kind: "file", key: { root: "project:p", path: "src/f2.ts" }, size: 1, rev: "1" }),
+  );
+  await waitFor(() => expect(onOpenCode).toHaveBeenCalledTimes(1));
+  await answer(first, { result: { path: "/fixture/p/src/f0.ts", line: 1, column: 1 } });
+  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(2));
+  await act(async () =>
+    wire.reply("projects.list", {
+      rev: "1",
+      items: [{ id: "p", name: "app", path: "/fixture/p", favorite: false, addedMs: 1 }],
+    }),
+  );
+  await waitFor(() => expect(wire.requests("files.stat")).toHaveLength(2));
+  await act(async () =>
+    wire.reply("files.stat", { kind: "file", key: { root: "project:p", path: "src/f0.ts" }, size: 1, rev: "1" }),
+  );
+  expect(onOpenCode).toHaveBeenCalledExactlyOnceWith({ root: "project:p", path: "src/f2.ts" }, { line: 1, column: 1 });
+});
+
 test("late stream-open responses after project changes are closed and pinned failures remain retryable", async () => {
-  usePinnedLogSources.getState().set("p", [{ kind: "file", path: "/p.log" }]);
-  usePinnedLogSources.getState().set("q", [{ kind: "file", path: "/q.log" }]);
+  usePinnedLogSources.getState().set("project:p", [{ kind: "file", path: "/p.log" }]);
+  usePinnedLogSources.getState().set("project:q", [{ kind: "file", path: "/q.log" }]);
   const { wire } = setup();
   await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(1));
   const old = wire.request("logs.open");
@@ -114,7 +244,7 @@ test("late stream-open responses after project changes are closed and pinned fai
   expect(wire.sent.filter((m) => m.type === "streamClose" && m.stream === 70)).toHaveLength(1);
   await act(async () => wire.fail("logs.open"));
   expect(await screen.findByRole("alert")).toHaveTextContent("로그를 열지 못했습니다");
-  expect(usePinnedLogSources.getState().byProject.q).toEqual([{ kind: "file", path: "/q.log" }]);
+  expect(usePinnedLogSources.getState().byOwner["project:q"]).toEqual([{ kind: "file", path: "/q.log" }]);
   fireEvent.click(screen.getByRole("button", { name: "다시 연결" }));
   await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(3));
   expect(wire.request("logs.open", -1).params).toMatchObject({ sources: [{ kind: "file", path: "/q.log" }] });
@@ -135,24 +265,6 @@ test("runtime changes replace the recent fallback and close the previous stream"
   await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(2));
   expect(wire.sent.filter((m) => m.type === "streamClose" && m.stream === 7)).toHaveLength(1);
   expect(wire.request("logs.open", -1).params).toMatchObject({ sources: [{ kind: "run", runId: "new-run" }] });
-});
-
-test("shows_add_project_when_no_project_is_registered", async () => {
-  useCurrentProject.setState({ id: undefined });
-  const { wire } = setup();
-  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
-  expect(screen.getByText("프로젝트를 선택하세요")).toBeInTheDocument();
-  await act(async () => wire.reply("projects.list", { rev: "1", items: [] }));
-  expect(await screen.findByText("등록된 프로젝트가 없습니다")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "프로젝트 추가" })).toBeInTheDocument();
-});
-test("hides_add_project_when_projects_exist", async () => {
-  useCurrentProject.setState({ id: undefined });
-  const { wire } = setup();
-  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
-  await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
-  expect(screen.getByText("프로젝트를 선택하세요")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "프로젝트 추가" })).not.toBeInTheDocument();
 });
 
 test("bottom logs opens file locations in Devbox code editor when onOpenCode is provided", async () => {

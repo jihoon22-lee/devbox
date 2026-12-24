@@ -19,7 +19,7 @@ test("shell registers terminal logs and problems; changing tabs and folding clea
   window.history.replaceState({}, "", "/notes");
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   useCurrentProject.setState({ id: "p" });
-  usePinnedLogSources.setState({ byProject: { p: [{ kind: "run", runId: "r" }] } });
+  usePinnedLogSources.setState({ byOwner: { "project:p": [{ kind: "run", runId: "r" }] } });
   useLayout.setState({ bottomOpen: true });
   const wire = new ProjectWire();
   const view = render(

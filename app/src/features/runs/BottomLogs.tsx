@@ -3,40 +3,40 @@ import type { LogSource } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { Button, EmptyState, ErrorState } from "../../ui";
-import { NoProjectState } from "../projects/AddProjectAction";
-import { useCurrentProject } from "../projects/store";
+import { type Scope, scopeOf, useCurrentProject } from "../projects/store";
 import { LogView } from "./LogView";
 import s from "./LogView.module.css";
 import { type LogEditorTarget, type OpenCodeLocation, useLogLocationOpener } from "./openLogLocation";
-import { usePinnedLogSources } from "./pinnedSources";
+import { scopeOwner, usePinnedLogSources } from "./pinnedSources";
 
 export function BottomLogs({ onOpenCode }: { onOpenCode?: OpenCodeLocation } = {}) {
-  const projectId = useCurrentProject((state) => state.id);
-  return projectId ? (
-    <ProjectBottomLogs key={projectId} projectId={projectId} onOpenCode={onOpenCode} />
-  ) : (
-    <NoProjectState />
-  );
+  const id = useCurrentProject((state) => state.id);
+  const unlinked = useCurrentProject((state) => state.unlinked);
+  const scope = scopeOf({ id, unlinked });
+  return <ScopedBottomLogs key={id ?? scope.kind} scope={scope} onOpenCode={onOpenCode} />;
 }
-function ProjectBottomLogs({ projectId, onOpenCode }: { projectId: string; onOpenCode?: OpenCodeLocation }) {
+function ScopedBottomLogs({ scope, onOpenCode }: { scope: Scope; onOpenCode?: OpenCodeLocation }) {
   const client = useRpc();
   const [editor, setEditor] = useState<LogEditorTarget>(onOpenCode ? "devbox" : "vscode");
-  const openLocation = useLogLocationOpener(client, projectId, editor, onOpenCode);
-  const pinned = usePinnedLogSources((state) =>
-    Object.hasOwn(state.byProject, projectId) ? state.byProject[projectId] : undefined,
-  );
-  const recent = useRpcQuery("runtime.runs", { projectId, limit: 1 }, { enabled: !pinned?.length });
-  useTopicInvalidation("runtime.changed", [["runtime.runs", { projectId, limit: 1 }]]);
+  const openLocation = useLogLocationOpener(client, editor, onOpenCode);
+  const owner = scopeOwner(scope);
+  const projectId = scope.kind === "project" ? scope.id : undefined;
+  const pinned = usePinnedLogSources((state) => state.byOwner[owner]);
+  // Unlinked work has no latest run to fall back on: it shows its pins only.
+  const fallback = !pinned?.length && scope.kind !== "unlinked";
+  const params = { projectId: projectId ?? null, limit: 1 };
+  const recent = useRpcQuery("runtime.runs", params, { enabled: fallback });
+  useTopicInvalidation("runtime.changed", [["runtime.runs", params]]);
   const latest = recent.data?.items[0];
-  const sources: LogSource[] = pinned?.length ? pinned : latest ? [{ kind: "run", runId: latest.id }] : [];
-  if (!pinned?.length && recent.isError)
+  const sources: LogSource[] = pinned?.length ? pinned : fallback && latest ? [{ kind: "run", runId: latest.id }] : [];
+  if (fallback && recent.isError)
     return (
       <ErrorState
         title="최근 실행을 불러오지 못했습니다"
         action={<Button onClick={() => void recent.refetch()}>다시 시도</Button>}
       />
     );
-  if (!pinned?.length && recent.isPending) return <EmptyState title="최근 실행을 불러오는 중입니다" />;
+  if (fallback && recent.isPending) return <EmptyState title="최근 실행을 불러오는 중입니다" />;
   return (
     <div className={s.bottom}>
       <LogView
@@ -44,7 +44,7 @@ function ProjectBottomLogs({ projectId, onOpenCode }: { projectId: string; onOpe
         extraTools={
           <div className={s.toolbar}>
             {pinned?.length ? (
-              <Button size="sm" onClick={() => usePinnedLogSources.getState().clear(projectId)}>
+              <Button size="sm" onClick={() => usePinnedLogSources.getState().clear(owner)}>
                 고정 해제
               </Button>
             ) : null}
@@ -60,7 +60,7 @@ function ProjectBottomLogs({ projectId, onOpenCode }: { projectId: string; onOpe
         }
         sources={sources}
         projectId={projectId}
-        onPinSources={(sources) => usePinnedLogSources.getState().set(projectId, sources)}
+        onPinSources={(sources) => usePinnedLogSources.getState().set(owner, sources)}
         onOpenLocation={openLocation}
       />
     </div>

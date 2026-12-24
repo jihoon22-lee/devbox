@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { RpcError } from "../../rpc/client";
 import type { LogFilter, LogLine, LogSource, LogStream, SearchCursor } from "../../rpc/gen/rpc";
+import { messageFor } from "../../rpc/messages";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, Button } from "../../ui";
 import { VirtualList } from "../../ui/VirtualList";
@@ -23,6 +25,11 @@ export interface LogViewProps {
   /** The sources now shown; the reader can add to and remove from the ones given. */
   onSourcesChange?: (sources: LogSource[]) => void;
   onOpenLocation?: (location: LogLocation) => void | Promise<void>;
+}
+/** Why a file location did not open: the daemon's title, when it was the daemon that refused. */
+function openFailure(error: unknown): string {
+  const failed = "파일 위치를 열지 못했습니다.";
+  return error instanceof RpcError ? `${failed} ${messageFor(error.code, error.detail).title}` : failed;
 }
 interface SearchWindow {
   lines: LogLine[];
@@ -143,11 +150,11 @@ function LogSession({
     ? (location: LogLocation) => {
         const own = ++locationRequest.current;
         try {
-          void Promise.resolve(onOpenLocation(location)).catch(() => {
-            if (locationRequest.current === own) setError("파일 위치를 열지 못했습니다.");
+          void Promise.resolve(onOpenLocation(location)).catch((reason) => {
+            if (locationRequest.current === own) setError(openFailure(reason));
           });
-        } catch {
-          if (locationRequest.current === own) setError("파일 위치를 열지 못했습니다.");
+        } catch (reason) {
+          if (locationRequest.current === own) setError(openFailure(reason));
         }
       }
     : undefined;

@@ -3,11 +3,9 @@ import type { LogSource } from "../../rpc/gen/rpc";
 import { validCodeKey } from "./editor/location";
 export async function resolveSourceLocation(
   client: Pick<RpcClient, "call">,
-  projectId: string,
   location: { path: string; line: number; column?: number; source: LogSource },
 ) {
   const resolved = await client.call("observe.resolve_location", {
-    projectId,
     ...location,
     column: location.column ?? null,
   });

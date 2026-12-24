@@ -8,6 +8,8 @@ import type {
   OverviewQuery,
   OverviewRow,
   Run,
+  RunsQuery,
+  RunsResult,
   ScheduleStatus,
   Suggestion,
   UnavailableOwner,
@@ -62,7 +64,7 @@ export class RunWire extends ProjectWire {
   cwd?: string;
   /** `logs.open` waits for the test to answer it. */
   holdLogs = false;
-  /** What `runtime.runs` returns: the project's latest runs of every definition. */
+  /** What `runtime.runs` returns, newest first; `defId` narrows it, `cursor` pages it. */
   history: Run[] = [];
   schedules: ScheduleStatus[] = [];
   /** Set to say that Docker cannot be asked. */
@@ -134,7 +136,7 @@ export class RunWire extends ProjectWire {
           queueMicrotask(() => this.deliver({ type: "response", id: request.id, error: { code: "internal" } }));
           return;
         }
-        result = { rev: this.rev, items: this.history };
+        result = this.page(request.params);
         break;
       case "observe.units":
         if (this.unitsError) {
@@ -198,6 +200,23 @@ export class RunWire extends ProjectWire {
         return;
     }
     queueMicrotask(() => this.deliver({ type: "response", id: request.id, result }));
+  }
+  /** The daemon's keyset page: only a call with a cursor gets one back. */
+  page({ defId, limit, cursor }: RunsQuery): RunsResult {
+    let rows = this.history.filter((run) => !defId || run.defId === defId);
+    if (cursor?.at === "after")
+      rows = rows.filter(
+        (run) => run.startedMs < cursor.startedMs || (run.startedMs === cursor.startedMs && run.id < cursor.id),
+      );
+    const items = rows.slice(0, limit);
+    const last = items.at(-1);
+    return cursor && last && rows.length > items.length
+      ? {
+          rev: this.rev,
+          items,
+          nextCursor: { at: "after", startedMs: last.startedMs, id: last.id, filter: defId ?? "" },
+        }
+      : { rev: this.rev, items };
   }
   /** What the daemon builds from the same definitions and runs, for the one project `p` or the scope's. */
   overview(query: OverviewQuery): Overview {

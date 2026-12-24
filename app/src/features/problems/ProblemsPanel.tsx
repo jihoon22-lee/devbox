@@ -83,15 +83,13 @@ function ProjectProblems({ projectId, onOpenCode }: { projectId: string; onOpenC
                       if (request.current === own) setError(lspReason(reason));
                     };
                     if (editor === "source" && onOpenCode) {
-                      void resolveSourceLocation(client, projectId, target)
+                      void resolveSourceLocation(client, target)
                         .then(({ key, location }) => {
                           if (request.current === own) onOpenCode(key, location);
                         })
                         .catch(fail);
                     } else {
-                      void openFileLocation(client, projectId, target, editor === "source" ? "vscode" : editor).catch(
-                        fail,
-                      );
+                      void openFileLocation(client, target, editor === "source" ? "vscode" : editor).catch(fail);
                     }
                     return;
                   }
@@ -100,7 +98,7 @@ function ProjectProblems({ projectId, onOpenCode }: { projectId: string; onOpenC
                     return;
                   }
                   if (editor === "source" && onOpenCode) {
-                    void resolveSourceLocation(client, projectId, {
+                    void resolveSourceLocation(client, {
                       path: problem.file,
                       line: problem.line,
                       column: problem.col ?? undefined,
@@ -117,7 +115,6 @@ function ProjectProblems({ projectId, onOpenCode }: { projectId: string; onOpenC
                   }
                   void openFileLocation(
                     client,
-                    projectId,
                     {
                       path: problem.file,
                       line: problem.line,
