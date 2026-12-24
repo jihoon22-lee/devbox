@@ -30,3 +30,5 @@ const keySet = () =>
 export const useExpandedRows = keySet();
 /** The container groups the user folded: they stay folded across scopes. */
 export const useFoldedGroups = keySet();
+/** The container lists that start folded and the user opened: they stay open across scopes. */
+export const useOpenedGroups = keySet();

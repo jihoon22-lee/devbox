@@ -16,7 +16,7 @@ import {
 import { useLastRead, useReadError } from "./lastRead";
 import type { OwnerProject } from "./overview";
 import s from "./RunsPage.module.css";
-import { type RunFilter, useFoldedGroups } from "./runFilters";
+import { type RunFilter, useFoldedGroups, useOpenedGroups } from "./runFilters";
 import { clockText } from "./runPresentation";
 
 export interface ContainersRead {
@@ -170,12 +170,30 @@ export function ContainerSection({
         </>
       )}
       {others.length > 0 && (
-        <details className={s.otherContainers}>
-          <summary>다른 컨테이너 {others.length}개</summary>
+        <OtherContainers count={others.length}>
           <ContainerTable label="다른 컨테이너 목록" rows={[...others].sort(byName)} {...rows} />
-        </details>
+        </OtherContainers>
       )}
     </section>
+  );
+}
+
+/** Folded until the user opens it, and open then in every scope. */
+function OtherContainers({ count, children }: { count: number; children: React.ReactNode }) {
+  const open = useOpenedGroups((state) => state.keys.has("others"));
+  const toggle = useOpenedGroups((state) => state.toggle);
+  return (
+    <details className={s.otherContainers} open={open}>
+      <summary
+        onClick={(event) => {
+          event.preventDefault();
+          toggle("others");
+        }}
+      >
+        다른 컨테이너 {count}개
+      </summary>
+      {children}
+    </details>
   );
 }
 

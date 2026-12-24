@@ -6,7 +6,7 @@ import { renderSection } from "../../workbench/test-area";
 import { useCurrentProject } from "../projects/store";
 import { ContainerSection, containerView } from "./ContainerSection";
 import { RunsRoute } from "./RunsRoute";
-import { useFoldedGroups, useRunFilters } from "./runFilters";
+import { useFoldedGroups, useOpenedGroups, useRunFilters } from "./runFilters";
 import { RunWire } from "./test-wire";
 
 const container = (name: string, id: string, projectId?: string): ContainerInfo => ({
@@ -23,6 +23,7 @@ beforeEach(() => {
   localStorage.clear();
   useRunFilters.getState().clear();
   useFoldedGroups.setState({ keys: new Set() });
+  useOpenedGroups.setState({ keys: new Set() });
   useCurrentProject.setState({ id: "p", unlinked: false });
 });
 afterEach(() => {
@@ -77,6 +78,23 @@ test("the current project's containers come first and the rest wait in a collaps
     action: "restart",
     expect: { state: "running" },
   });
+});
+
+test("the other containers stay open across scopes and filters", async () => {
+  show([container("app-web-1", "b", "p"), container("tool-1", "c")]);
+  const summary = () => screen.findByText("다른 컨테이너 1개", { selector: "summary" });
+  await userEvent.click(await summary());
+  // Each of these takes the group off the page: the whole scope has no such group.
+  for (const [away, back] of [
+    [() => useCurrentProject.getState().set(undefined), () => useCurrentProject.getState().set("p")],
+    [() => useRunFilters.getState().set({ kind: "service" }), () => useRunFilters.getState().set({ kind: "" })],
+    [() => useRunFilters.getState().set({ text: "app" }), () => useRunFilters.getState().set({ text: "" })],
+  ]) {
+    act(() => away!());
+    await waitFor(() => expect(screen.queryByText(/다른 컨테이너/)).not.toBeInTheDocument());
+    act(() => back!());
+    expect((await summary()).closest("details")).toHaveAttribute("open");
+  }
 });
 
 test("a project without containers shows its empty state and keeps the others folded", async () => {

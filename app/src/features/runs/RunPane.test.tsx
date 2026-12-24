@@ -156,6 +156,25 @@ test.each([
   expect(pane().getByRole("button", { name: "닫기" })).toBeVisible();
 });
 
+test.each([
+  ["runtime.container_timeout", "Docker가 3초 안에 답하지 않았습니다."],
+  ["internal", "컨테이너를 읽지 못했습니다."],
+])("a container pane whose later read fails (%s) keeps its log and says when it last read", async (code, text) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const wire = new RunWire();
+  await show(wire);
+  act(() => void openTarget({ kind: "container", id: wire.containers[0]!.id }));
+  await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(1));
+  wire.containersError = code;
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(await pane().findByText(/에 읽은 목록입니다\./)).toHaveTextContent(text);
+  expect(pane().getByRole("button", { name: "다시 시도" })).toBeVisible();
+  expect(pane().getByRole("heading", { name: "owned-container" })).toBeVisible();
+  expect(pane().getByRole("region", { name: "실행 로그" })).toBeVisible();
+  expect(wire.requests("logs.open")).toHaveLength(1);
+  vi.useRealTimers();
+});
+
 test("지난 실행에서 old를 고르면 같은 칸이 그 실행을 보이고 상자가 초점을 지킨다", async () => {
   const wire = new RunWire();
   const latest: Run = { ...runFixture, id: "new", startedMs: 3_000 };
