@@ -67,11 +67,11 @@ impl Run<'_> {
             "prompt" if msg["streamingBehavior"] == "steer" => return Some(steer()),
             "steer" => return Some(steer()),
             "compact" => return Some(Command::Compact),
-            // omp's adapter does not stop yet.
-            "abort" | "abort_and_restore_queue" if omp => return None,
+            // Somebody else's stop: we write no `abort` to omp.
+            "abort" if omp => return None,
             // Emptying the queue and then stopping is one press of the user.
             "abort" if self.wrote_last == "clear_queue" => return None,
-            "abort" | "clear_queue" => {
+            "abort" | "abort_and_restore_queue" | "clear_queue" => {
                 let turn = self.turn.clone()?;
                 return Some(Command::Interrupt { turn });
             }

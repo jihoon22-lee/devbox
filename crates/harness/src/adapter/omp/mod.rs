@@ -7,6 +7,7 @@ mod items;
 mod launch;
 mod open;
 mod own;
+mod stop;
 pub mod trust;
 mod turn;
 mod work;
@@ -23,6 +24,8 @@ mod open_tests;
 mod own_tests;
 #[cfg(test)]
 mod steer_tests;
+#[cfg(test)]
+mod stop_tests;
 #[cfg(test)]
 mod trust_tests;
 #[cfg(test)]
@@ -249,11 +252,13 @@ impl Adapter for Session {
                 bytes,
             } => self.complained(bytes),
             Input::Wrote(id) => {
-                // One that omp took back in the meantime is closed already.
-                if let Some(WriteKind::Answer(request)) = self.0.pipe.wrote(id)
-                    && self.0.dialogs.is_open(&request)
-                {
-                    self.0.dialogs.wrote(&mut step, &request);
+                match self.0.pipe.wrote(id) {
+                    // One that omp took back in the meantime is closed already.
+                    Some(WriteKind::Answer(request)) if self.0.dialogs.is_open(&request) => {
+                        self.0.dialogs.wrote(&mut step, &request);
+                    }
+                    Some(WriteKind::Interrupt(turn)) => self.abort_written(&turn),
+                    _ => {}
                 }
             }
             Input::NotWritten(id) => self.not_written(&mut step, id),
@@ -288,8 +293,11 @@ impl Adapter for Session {
                     self.answer(&mut step, &request, &answer);
                 }
             }
-            // The other actions are not read yet.
-            Input::Do(_) => {}
+            Input::Do(Command::Interrupt { turn }) => {
+                if self.0.phase == Phase::Opened {
+                    self.interrupt(&mut step, turn);
+                }
+            }
             Input::Close => {
                 self.0.closed = true;
                 step.process = Some(ProcessStep::CloseInput);
@@ -338,6 +346,8 @@ impl Session {
                 Event::Returned { instruction } => {
                     self.0.talk.handed.forget(instruction);
                 }
+                // Else what is asked from now on would be cancelled unseen.
+                Event::InterruptFailed { turn } => self.go_on(turn),
                 _ => {}
             }
         }

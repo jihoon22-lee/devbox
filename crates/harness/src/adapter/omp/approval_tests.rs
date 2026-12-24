@@ -24,7 +24,7 @@ const UNASKED: &str = "b closed notice Warning Tool omp가 bash 도구를 묻지
 const ALL: &str = "[AllowOnce, AllowChat, Refuse]";
 
 /// One event as a short line: a request and its end as well.
-fn line(event: &Event, keys: &mut HashMap<String, char>) -> Option<String> {
+pub(super) fn line(event: &Event, keys: &mut HashMap<String, char>) -> Option<String> {
     let mut item = |key: &str| {
         let next = char::from(b'a' + keys.len() as u8);
         *keys.entry(key.to_owned()).or_insert(next)
@@ -87,7 +87,7 @@ fn line(event: &Event, keys: &mut HashMap<String, char>) -> Option<String> {
     Some(said)
 }
 
-fn like(text: &str, pattern: &str) -> bool {
+pub(super) fn like(text: &str, pattern: &str) -> bool {
     let parts: Vec<&str> = pattern.split('…').collect();
     let [first, middle @ .., last] = &parts[..] else {
         return text == pattern;

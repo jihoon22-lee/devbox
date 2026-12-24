@@ -320,6 +320,7 @@ impl Session {
                 self.steered(step, number, instruction, line, error);
             }
             Why::Compact => self.compacted(step, error),
+            Why::Stop { turn } => self.stopped(step, turn, line, error),
             Why::EndWork { .. } => {
                 if let Some(error) = error {
                     self.warn(step, error);

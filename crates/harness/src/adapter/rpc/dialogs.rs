@@ -400,8 +400,10 @@ impl Dialogs {
             let (level, code) = (NoticeLevel::Warning, NoticeCode::UnknownRequest);
             return talk.notice(step, level, code, &method);
         };
-        // The stop is there: nothing more is asked of the user.
-        if talk.turn.as_ref().is_some_and(|turn| turn.abort_written) {
+        // The stop is there: nothing more is asked of the user. But a command that goes on in
+        // the background, which a stop does not reach, asks with the id of its caller.
+        let stopped = talk.turn.as_ref().is_some_and(|turn| turn.abort_written);
+        if stopped && asked.parent_tool_call_id.is_empty() {
             return cancelled(step, pipe, &asked.id);
         }
         let request = talk.request_id(&asked.id);

@@ -1,6 +1,6 @@
 //! Instructions and the runs that answer them: the part of the turns that is omp's own.
 
-use super::{Session, State, form, items};
+use super::{Session, State, form, items, stop};
 use crate::adapter::rpc::items::ToolLine;
 use crate::adapter::rpc::pipe::{Pipe, Why, number};
 use crate::adapter::rpc::talk::Talk;
@@ -391,10 +391,13 @@ impl Session {
         if runs.prompt == Some(number) && self.0.talk.turn.is_some() {
             let how = match said.status.as_str() {
                 "aborted" => TurnEnd::Interrupted,
-                "error" => TurnEnd::Failed {
-                    reason: fail::reason(said.error.http_status, &text()),
-                    message: text(),
-                },
+                "error" => stop::unless_stopped(
+                    &self.0.talk,
+                    TurnEnd::Failed {
+                        reason: fail::reason(said.error.http_status, &text()),
+                        message: text(),
+                    },
+                ),
                 _ => TurnEnd::Completed,
             };
             runs.over(step, &mut self.0.pipe, &mut self.0.talk, how);
@@ -535,7 +538,7 @@ impl Session {
                 // A turn of an instruction ends with its `prompt_result`.
                 let own = talk.turn.as_ref().is_some_and(|turn| !turn.quiet);
                 if own && runs.prompt.is_none() && line.read::<Ended>().yielded {
-                    let how = talk.outcome();
+                    let how = stop::yielded(talk);
                     runs.over(step, &mut self.0.pipe, talk, how);
                 }
             }
