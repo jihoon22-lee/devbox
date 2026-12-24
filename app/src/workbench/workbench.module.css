@@ -191,8 +191,9 @@
   outline-offset: -1px;
 }
 /* What a screen raises stays under the drop mark. Only during a drag: at other times an editor's
-   popups must reach over the bottom panel. */
-.area:has(> .overlay) > .panel {
+   popups must reach over the bottom panel. No `:has` here: the browser would then style the whole
+   area again whenever an element in it comes or goes, as at the first letter of a message. */
+.overlay ~ .panel {
   isolation: isolate;
 }
 .overlay {
