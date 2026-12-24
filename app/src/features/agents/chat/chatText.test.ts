@@ -1,5 +1,5 @@
-import type { ChatFileChange, NoticeCode } from "../../../rpc/gen/rpc";
-import { changeText, noticeText, openTail, TAIL } from "./chatText";
+import type { ChatFileChange, ChatItemBody, NoticeCode } from "../../../rpc/gen/rpc";
+import { changeText, noticeText, openTail, rowName, TAIL } from "./chatText";
 
 test.each<[ChatFileChange, string]>([
   [{ type: "add" }, "추가"],
@@ -53,4 +53,43 @@ test("the end of a long open text starts at a line, or else at a character", () 
   expect(openTail(long).text).toBe("b".repeat(TAIL - 1));
   // The only break ends the text: what stands before it is shown, not nothing.
   expect(openTail(`${"c".repeat(TAIL + 5)}\n`).text).toHaveLength(TAIL);
+});
+
+const output = { text: "", leftOut: 0 };
+test.each<[string, ChatItemBody]>([
+  ["나", { kind: "user", text: "" }],
+  ["Codex", { kind: "answer", text: "", questions: [] }],
+  ["생각", { kind: "thinking", text: "" }],
+  ["계획", { kind: "plan", text: "" }],
+  ["명령", { kind: "command", command: "ls", output, status: "done" }],
+  ["파일 변경", { kind: "files", files: [], more: 0, status: "done" }],
+  ["도구 사용", { kind: "tool", name: "search", input: "", output, status: "done" }],
+  [
+    "승인 요청",
+    {
+      kind: "request",
+      id: "q",
+      ask: { type: "permission", action: "command", subject: "ls", files: [] },
+      answers: [],
+      complete: true,
+      state: { type: "open" },
+    },
+  ],
+  [
+    "질문",
+    {
+      kind: "request",
+      id: "q",
+      ask: { type: "question", text: "?", fields: [] },
+      answers: [],
+      complete: true,
+      state: { type: "open" },
+    },
+  ],
+  ["문맥 압축", { kind: "compaction", status: "done" }],
+  ["준비 명령", { kind: "preparation", output, status: "done" }],
+  ["알림", { kind: "notice", level: "info", code: "tool", text: "" }],
+  ["표시하지 않는 항목", { kind: "hidden", name: "x" }],
+])("a row is named %s", (name, body) => {
+  expect(rowName(body, "Codex")).toBe(name);
 });

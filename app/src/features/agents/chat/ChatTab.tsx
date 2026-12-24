@@ -3,12 +3,14 @@ import { Button } from "../../../ui";
 import { appendLast, useDrafts } from "../detail/drafts";
 import type { AgentTask } from "../model";
 import s from "./Chat.module.css";
-import { ChatItems, useListedChat } from "./ChatItems";
+import { ChatList, useList } from "./ChatList";
 import { Composer } from "./Composer";
 import type { Feed } from "./feed";
+import { ListProvider } from "./listHandle";
 import { OpenedContext, openedOf } from "./opened";
 import { ProcessLine } from "./ProcessLine";
 import { QueueList } from "./QueueList";
+import { AnsweringContext } from "./RequestCard";
 import { useConversation, useFeed } from "./useFeed";
 
 /** The permission the tool says it works with. */
@@ -21,19 +23,19 @@ function PermissionLine({ feed }: { feed: Feed }) {
   return <p className={s.permission}>{name ? `권한: ${name} · ${permission.detail}` : `권한: ${permission.detail}`}</p>;
 }
 
-/** How many requests wait, with the way to the oldest one. */
 /**
- * Announced apart from what the tool is doing. The region is there before the first request, or its coming
- * would not be read out.
+ * How many requests wait, with the way to the oldest one. Announced apart from what the tool is doing: the
+ * region is there before the first request, or its coming would not be read out.
  */
-function RequestLine({ feed, onShow }: { feed: Feed; onShow: (position: number) => Promise<void> }) {
+function RequestLine({ feed }: { feed: Feed }) {
   const waiting = useConversation(feed, (now) => now.requests) ?? [];
+  const list = useList();
   const [first] = waiting;
   return (
     <div className={first !== undefined ? s.waiting : undefined}>
       <span role="status">{first !== undefined && `답을 기다리는 요청 ${waiting.length}개`}</span>
       {first !== undefined && (
-        <Button size="sm" onClick={() => void onShow(first)}>
+        <Button size="sm" onClick={() => void list.jump(first, "box")}>
           요청 보기
         </Button>
       )}
@@ -52,7 +54,6 @@ export function ChatTab({
 }): ReactNode {
   // Read by the parts themselves: nothing of the conversation draws this whole tab again.
   const feed = useFeed(task.id);
-  const chat = useListedChat(feed);
   const closed = task.state === "closed";
   /** Texts put into the draft: each one takes the reader to the composer. */
   const [composed, setComposed] = useState(0);
@@ -69,24 +70,28 @@ export function ChatTab({
     [closed, task.id, feed, compose],
   );
   return (
-    <div className={s.chat}>
-      <PermissionLine feed={feed} />
-      <OpenedContext.Provider value={openedOf(task.id)}>
-        <ChatItems chat={chat} workdir={task.workdir} answering={answering} />
-      </OpenedContext.Provider>
-      <ProcessLine task={task} feed={feed} popout={popout} />
-      {/* A closed task answers anything with `bad_state`. */}
-      {!closed && (
-        <>
-          <QueueList task={task} feed={feed} />
-          <RequestLine feed={feed} onShow={chat.show} />
-          <Composer
-            task={task}
-            feed={feed}
-            focusRequest={focusRequest === undefined && !composed ? undefined : (focusRequest ?? 0) + composed}
-          />
-        </>
-      )}
+    <div className={s.chat} data-chat={task.id}>
+      <ListProvider>
+        <PermissionLine feed={feed} />
+        <OpenedContext.Provider value={openedOf(task.id)}>
+          <AnsweringContext.Provider value={answering}>
+            <ChatList key={task.id} feed={feed} task={task} popout={popout} />
+          </AnsweringContext.Provider>
+        </OpenedContext.Provider>
+        <ProcessLine task={task} feed={feed} popout={popout} />
+        {/* A closed task answers anything with `bad_state`. */}
+        {!closed && (
+          <>
+            <QueueList task={task} feed={feed} />
+            <RequestLine feed={feed} />
+            <Composer
+              task={task}
+              feed={feed}
+              focusRequest={focusRequest === undefined && !composed ? undefined : (focusRequest ?? 0) + composed}
+            />
+          </>
+        )}
+      </ListProvider>
     </div>
   );
 }

@@ -15,6 +15,8 @@ export interface Waiting {
 export interface Store {
   readonly id: string;
   timeline: Timeline;
+  /** The highest position read, also of a row that is not held. */
+  last: number;
   loaded: boolean;
   /** Where the reader is. */
   at: number | "end";
@@ -43,6 +45,7 @@ export interface Store {
 export const blank = (id: string): Store => ({
   id,
   timeline: empty,
+  last: 0,
   loaded: false,
   at: "end",
   readError: null,

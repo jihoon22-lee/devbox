@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useSyncExternalStore } from "react";
 import type { ChatConversation, TimelineItem } from "../../../rpc/gen/rpc";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { usePageVisible } from "../../../shell/visibility";
@@ -9,7 +9,8 @@ export function useFeed(id: string): Feed {
   const client = useRpc();
   const visible = usePageVisible();
   const feed = feedOf(client, id);
-  useEffect(() => (visible ? feed.retain() : undefined), [feed, visible]);
+  // Before the effects of what is drawn with it, which read from it at once.
+  useLayoutEffect(() => (visible ? feed.retain() : undefined), [feed, visible]);
   return feed;
 }
 
@@ -37,7 +38,13 @@ export const useEdges = (feed: Feed) => usePart(feed, "rows", () => feed.edges()
 
 export const useFeedStatus = (feed: Feed) => usePart(feed, "status", () => feed.status());
 
-export const useLastAnswer = (feed: Feed) => usePart(feed, "rows", () => feed.lastAnswer());
+/** Whether the row at `position` is the last answer. */
+export const useIsLastAnswer = (feed: Feed, position: number) =>
+  usePart(feed, "rows", () => feed.lastAnswer() === position);
+
+export const useLast = (feed: Feed) => usePart(feed, "rows", () => feed.last());
+
+export const useOpenRows = (feed: Feed) => usePart(feed, "rows", () => feed.open());
 
 export const useDelivered = (feed: Feed) => usePart(feed, "delivered", () => feed.delivered());
 

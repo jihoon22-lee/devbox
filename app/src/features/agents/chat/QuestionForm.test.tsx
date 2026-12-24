@@ -8,6 +8,7 @@ import { useDrafts } from "../detail/drafts";
 import { chatTask, conversation } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
 import { fakeLayout } from "./test-layout";
+import { sizedList } from "./testing";
 
 let now = 1000;
 /** `ms` after the frame that shows what has just been drawn: a card counts from there. */
@@ -19,6 +20,7 @@ beforeEach(() => {
   now = 1000;
   vi.spyOn(performance, "now").mockImplementation(() => now);
   fakeLayout();
+  sizedList({ width: 800, height: 600, row: 100 });
   useDrafts.setState({ text: {}, revisions: {} });
   localStorage.clear();
 });

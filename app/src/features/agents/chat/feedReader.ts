@@ -101,6 +101,8 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
     const page = await client.call("agents.timeline", { id: store.id, ...params });
     // Ends the job: nothing of a late answer may be taken.
     if (closed) throw new RpcError("cancelled");
+    // A page of changes is not in the order of the places.
+    for (const { position } of page.items) store.last = Math.max(store.last, position);
     deliver(
       store,
       page.items.flatMap(({ body }) => (body.kind === "user" && body.instruction ? [body.instruction] : [])),
@@ -126,6 +128,7 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
     // What was seen belongs to the later state.
     store.delivered = new Set();
     forget(store);
+    store.last = 0;
     store.at = "end";
     await latest();
     forget(store);

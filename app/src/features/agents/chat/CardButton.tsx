@@ -19,7 +19,7 @@ export function CardButton({
     const el = button.current;
     // Runs while the old button is still in the document.
     return () => {
-      if (el && document.activeElement === el) el.closest<HTMLElement>("[data-position]")?.focus();
+      if (el && document.activeElement === el) el.closest<HTMLElement>("[data-row]")?.focus();
     };
   }, []);
   return (

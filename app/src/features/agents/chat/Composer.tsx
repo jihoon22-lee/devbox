@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect } from "react";
 import type { RpcError } from "../../../rpc/client";
-import type { ChatConversation } from "../../../rpc/gen/rpc";
+import type { ChatQueue } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
 import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
@@ -9,6 +9,7 @@ import { useKept } from "../../../workbench/kept";
 import { ComposeBox } from "../detail/ComposeBox";
 import { markSending, useDrafts, useSending } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
+import { useList } from "./ChatList";
 import type { Feed } from "./feed";
 import { asRpcError, known, pending, settled, submission, textHash, unanswered } from "./submission";
 import { useAskFirst } from "./useAskFirst";
@@ -20,19 +21,19 @@ type Notice = { error: RpcError; requestId: string } | "withdrawn";
 /** Forgets the numbers the daemon is seen to have: those requests did arrive. */
 function useArrived(
   task: string,
-  conversation: ChatConversation | undefined,
+  queue: ChatQueue | undefined,
   delivered: ReadonlySet<string>,
   setNotice: (next: (now: Notice | undefined) => Notice | undefined) => void,
 ) {
   useEffect(() => {
-    const ids = [...(conversation?.queue.items.map((item) => item.id) ?? []), ...delivered];
+    const ids = [...(queue?.items.map((item) => item.id) ?? []), ...delivered];
     for (const { requestId, hash } of known(task, ids)) {
       const drafts = useDrafts.getState();
       if (textHash((drafts.text[task] ?? "").trim()) === hash) drafts.set(task, "");
       // What was said about the lost answer no longer holds.
       setNotice((now) => (now && now !== "withdrawn" && now.requestId === requestId ? undefined : now));
     }
-  }, [task, conversation, delivered, setNotice]);
+  }, [task, queue, delivered, setNotice]);
 }
 
 /**
@@ -49,7 +50,17 @@ export function Composer({
   focusRequest?: number;
 }): ReactNode {
   const { id } = task;
-  const conversation = useConversation(feed);
+  const generation = useConversation(feed, (now) => now.generation);
+  const turn = useConversation(feed, (now) => now.turn);
+  const process = useConversation(feed, (now) => now.process);
+  const interrupting = useConversation(feed, (now) => now.interrupting);
+  /** Something other than a turn that a new instruction has to wait for. */
+  const held = useConversation(
+    feed,
+    (now) => now.requests.length > 0 || now.sending !== null || now.compacting !== null,
+  );
+  const queue = useConversation(feed, (now) => now.queue);
+  const list = useList();
   const delivered = useDelivered(feed);
   const text = useDrafts((state) => state.text[id] ?? "");
   const submit = useRpcMutation("agents.submit");
@@ -64,22 +75,19 @@ export function Composer({
   );
   // Outside this screen: after a look at another tab the same text is not offered again.
   const sending = useSending((state) => !!state.keys[id]);
-  useArrived(id, conversation, delivered, setNotice);
+  useArrived(id, queue, delivered, setNotice);
 
-  const turn = conversation?.turn;
-  const busy =
-    !!conversation &&
-    (!!turn || conversation.requests.length > 0 || conversation.sending !== null || conversation.compacting !== null);
+  const busy = !!turn || !!held;
   // The process line says why.
   const blocked =
-    !conversation ||
+    generation === undefined ||
     task.state === "failed" ||
-    conversation.process === "unknown" ||
-    conversation.process === "starting" ||
+    process === "unknown" ||
+    process === "starting" ||
     state !== "ready";
   const send = (value: string) => {
     const content = value.trim();
-    if (!conversation || blocked || !content || useSending.getState().keys[id]) return;
+    if (generation === undefined || blocked || !content || useSending.getState().keys[id]) return;
     const drafts = useDrafts.getState();
     if ((drafts.text[id] ?? "") !== value) drafts.set(id, value);
     const revision = useDrafts.getState().revisions[id];
@@ -96,7 +104,7 @@ export function Composer({
             submit.mutateAsync({
               id,
               requestId,
-              generation: conversation.generation,
+              generation,
               content: { type: "text", text: content },
               how: { type: how },
               ...answers,
@@ -106,8 +114,10 @@ export function Composer({
         // Cancelled: the text and its number stay for the next press.
         if (!row) return;
         settled(requestId);
-        if (row.state === "withdrawn") setNotice("withdrawn");
-        else if (useDrafts.getState().revisions[id] === revision) useDrafts.getState().set(id, "");
+        if (row.state === "withdrawn") return setNotice("withdrawn");
+        if (useDrafts.getState().revisions[id] === revision) useDrafts.getState().set(id, "");
+        // Its row is at the end. One that waits in the queue has none yet.
+        if (how === "send") list.toEnd();
       } catch (failed) {
         const error = asRpcError(failed);
         if (!unanswered(error)) settled(requestId);
@@ -129,7 +139,7 @@ export function Composer({
   };
   const asked = interrupt.variables;
   const stopping =
-    !!conversation?.interrupting ||
+    !!interrupting ||
     (interrupt.isPending && asked?.id === id && asked.what.type === "turn" && asked.what.turn === turn?.id);
   return (
     <>
@@ -142,8 +152,8 @@ export function Composer({
         <Button type="submit" variant="primary" disabled={blocked || !text.trim() || sending}>
           {busy ? "전송 예약" : "보내기"} <Kbd keys={["Ctrl", "Enter"]} />
         </Button>
-        {turn && conversation && (
-          <Button disabled={stopping || state !== "ready"} onClick={() => void stop(turn.id, conversation.generation)}>
+        {turn && generation !== undefined && (
+          <Button disabled={stopping || state !== "ready"} onClick={() => void stop(turn.id, generation)}>
             {stopping ? "중단하는 중…" : "중단"}
           </Button>
         )}

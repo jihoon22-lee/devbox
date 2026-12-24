@@ -8,6 +8,7 @@ import { ChatTab } from "./ChatTab";
 import * as words from "./chatText";
 import * as blocks from "./markdown/Blocks";
 import { fakeLayout } from "./test-layout";
+import { sizedList } from "./testing";
 
 let now = 1000;
 let place: ReturnType<typeof fakeLayout>;
@@ -20,6 +21,7 @@ beforeEach(() => {
   now = 1000;
   vi.spyOn(performance, "now").mockImplementation(() => now);
   place = fakeLayout();
+  sizedList({ width: 800, height: 600, row: 100 });
   useDrafts.setState({ text: {}, revisions: {} });
 });
 afterEach(() => {
@@ -102,7 +104,7 @@ const buttons = () =>
   within(screen.getByRole("log"))
     .queryAllByRole("button")
     .map((each) => each.textContent);
-const box = (position: number) => screen.getByRole("log").querySelector(`[data-position="${position}"]`);
+const box = (position: number) => screen.getByRole("log").querySelector(`[data-row="${position}"]`);
 /** Enter on the focused button as a browser does it: the press clicks unless it is cancelled. */
 function enter(repeat = false) {
   const target = document.activeElement as HTMLElement;

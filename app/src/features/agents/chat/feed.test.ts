@@ -495,3 +495,49 @@ test("a row that did not change keeps its body object", async () => {
   await chat.reply(timelinePage([answerRow(1), answerRow(2)], 3));
   expect(chat.feed().row(1)?.body).toBe(body);
 });
+
+test("the last row is known also while the window lacks the end", async () => {
+  const chat = await mountFeed();
+  expect(chat.feed().last()).toBe(0);
+  await chat.reply(timelinePage(answerRows(901, 1000), 7, true));
+  expect(chat.feed().last()).toBe(1000);
+  await act(async () => void chat.feed().show(50));
+  await chat.reply(timelinePage(answerRows(1, 100), 7));
+  expect(chat.feed().edges().newer).toBe(true);
+  expect(chat.feed().last()).toBe(1000);
+  const told = listen(chat.feed(), "rows");
+  await act(async () => chat.notice(8));
+  await chat.asked(3);
+  await chat.reply(timelinePage([answerRow(1001)], 8));
+  expect(chat.feed().positions().at(-1)).toBe(100);
+  expect(chat.feed().last()).toBe(1001);
+  expect(told).toHaveBeenCalledTimes(1);
+});
+
+test("the last row of a restored store is the one it has now", async () => {
+  const chat = await mountFeed();
+  await chat.reply(timelinePage(answerRows(1, 20), 7));
+  await act(async () => chat.notice(8));
+  await chat.asked(2);
+  await chat.reply(timelinePage([], 3));
+  await chat.asked(3);
+  await chat.reply(timelinePage(answerRows(1, 5), 3));
+  expect(chat.feed().last()).toBe(5);
+});
+
+test("the open rows are told as rows, a piece of their text is not", async () => {
+  const chat = await mountFeed();
+  await chat.reply(timelinePage([answerRow(1), openRow(2, "a", 1)], 7));
+  const open = chat.feed().open();
+  expect(open).toEqual([2]);
+  const told = listen(chat.feed(), "rows");
+  await act(async () => chat.notice(7, [{ position: 2, part: 2, text: "b" }]));
+  await nextFrame();
+  expect(chat.feed().open()).toBe(open);
+  expect(told).not.toHaveBeenCalled();
+  await act(async () => chat.notice(8));
+  await chat.asked(2);
+  await chat.reply(timelinePage([answerRow(2)], 8));
+  expect(chat.feed().open()).toEqual([]);
+  expect(told).toHaveBeenCalledTimes(1);
+});

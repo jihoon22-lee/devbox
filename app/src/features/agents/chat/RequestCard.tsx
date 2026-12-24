@@ -131,7 +131,9 @@ function Answers({
   const wake = useRef<() => void>(undefined);
   const still = useStillness(box);
   const { shown } = item;
-  const conversation = useConversation(chat.feed);
+  const generation = useConversation(chat.feed, (now) => now.generation);
+  // A stop is on its way: the daemon allows nothing.
+  const stopping = useConversation(chat.feed, (now) => now.stopping !== null || now.interrupting) ?? false;
   const { reread } = chat.feed;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Counted again when what is shown changes.
@@ -167,11 +169,9 @@ function Answers({
     setLocked(false);
   };
 
-  // A stop is on its way: the daemon allows nothing.
-  const stopping = !!conversation && (conversation.stopping !== null || conversation.interrupting);
-  const off = locked || state !== "ready" || !conversation || !shown;
+  const off = locked || state !== "ready" || generation === undefined || !shown;
   const press = async (answer: ChatAnswer, allows: boolean) => {
-    if (off || !conversation || !shown || (allows && stopping)) return;
+    if (off || generation === undefined || !shown || (allows && stopping)) return;
     if (allows) {
       const since = still.since(answer.type === "choice" ? answer.choice : "send");
       if (since === undefined || performance.now() - since < SETTLE_MS) return;
@@ -181,7 +181,7 @@ function Answers({
     try {
       await respond.mutateAsync({
         id: chat.task,
-        generation: conversation.generation,
+        generation,
         request: body.id,
         shown,
         answer,

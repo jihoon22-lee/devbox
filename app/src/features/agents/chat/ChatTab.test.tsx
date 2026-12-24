@@ -12,11 +12,15 @@ import { chatTask, conversation, profiles } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
 import { ChatTab } from "./ChatTab";
 import { openedOf } from "./opened";
+import { sizedList } from "./testing";
 
 // A conversation shows no terminal; xterm would only complain about jsdom.
 vi.mock("../../terminal/TerminalView", () => ({ TerminalView: () => null }));
 
-beforeEach(() => useAgentsUi.setState({ detailTabs: {} }));
+beforeEach(() => {
+  sizedList({ width: 800, height: 600, row: 100 });
+  useAgentsUi.setState({ detailTabs: {} });
+});
 afterEach(() => {
   cleanup();
   vi.useRealTimers();

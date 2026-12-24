@@ -8,16 +8,42 @@
   height: 100%;
 }
 .items {
+  position: relative;
   flex: 1;
 }
-/* The offset parent of the rows. The list keeps the reader's place itself. */
+/* `overflow-anchor` stays on: the browser keeps the line when a part of the row on screen gets its height. */
 .log {
-  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;
-  overflow-anchor: none;
   padding: 0 var(--space-3);
+}
+/* Each row is put at its place. A space between two rows must be inside one of them, or it is not measured. */
+.rows {
+  position: relative;
+}
+.rows > div {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+.over {
+  position: absolute;
+  top: var(--space-2);
+  left: 50%;
+  max-width: 90%;
+  padding: 0 var(--space-3);
+  transform: translateX(-50%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+}
+.end {
+  position: absolute;
+  right: var(--space-4);
+  bottom: var(--space-3);
+  box-shadow: var(--shadow-1);
 }
 .row {
   padding: var(--space-2) 0;

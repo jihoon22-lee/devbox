@@ -191,7 +191,8 @@ export function AgentDetail({
         }
       />
       <div
-        ref={contentScroll}
+        // The conversation scrolls itself and keeps its own place.
+        ref={tab === "chat" ? undefined : contentScroll}
         className={s.content}
         role="tabpanel"
         aria-label={tabs.find((item) => item.id === tab)?.label}

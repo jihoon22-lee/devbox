@@ -166,3 +166,23 @@ const CHOICE: Record<ChatChoice, string> = {
 export function choiceLabel(choice: ChatChoice): string {
   return CHOICE[choice];
 }
+
+const ROW: Record<Exclude<ChatItemBody["kind"], "answer" | "request">, string> = {
+  user: "나",
+  thinking: "생각",
+  plan: "계획",
+  command: "명령",
+  files: "파일 변경",
+  tool: "도구 사용",
+  compaction: "문맥 압축",
+  preparation: "준비 명령",
+  notice: "알림",
+  hidden: "표시하지 않는 항목",
+};
+
+/** What a row is called. `tool`: the label of the tool that answers. */
+export function rowName(body: ChatItemBody, tool: string): string {
+  if (body.kind === "answer") return tool;
+  if (body.kind === "request") return body.ask.type === "permission" ? "승인 요청" : "질문";
+  return ROW[body.kind];
+}

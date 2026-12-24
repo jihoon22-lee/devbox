@@ -1,0 +1,40 @@
+import { createContext, memo, type ReactNode, useContext } from "react";
+import type { TimelineItem } from "../../../rpc/gen/rpc";
+import s from "./Chat.module.css";
+import { rowName } from "./chatText";
+import type { Feed } from "./feed";
+import { ItemView } from "./ItemView";
+import { RefuseOnly } from "./RequestCard";
+import { RowBoundary } from "./RowBoundary";
+import { useIsLastAnswer, useRow } from "./useFeed";
+
+/** What the rows of one list have in common. */
+export const RowsContext = createContext({ workdir: "", tool: "" });
+
+function below(item: TimelineItem): ReactNode {
+  const { body } = item;
+  return body.kind === "request" && body.state.type === "open" && <RefuseOnly item={item} body={body} />;
+}
+
+/**
+ * One row of the list. It reads its own row only and is drawn again only when that changes.
+ * `height`: the one it had before, used while a long text is read for the first time.
+ */
+export const ChatRow = memo(
+  function ChatRow({ feed, position, height }: { feed: Feed; position: number; height?: number }): ReactNode {
+    const item = useRow(feed, position);
+    const asks = useIsLastAnswer(feed, position);
+    const { workdir, tool } = useContext(RowsContext);
+    if (!item) return null;
+    return (
+      // Takes the focus of a button that goes away, and of a jump to the row.
+      <article className={s.row} data-row={position} aria-label={rowName(item.body, tool)} tabIndex={-1}>
+        <RowBoundary body={item.body} below={below(item)}>
+          <ItemView item={item} workdir={workdir} asks={asks} height={height} />
+        </RowBoundary>
+      </article>
+    );
+  },
+  // The list learns the height from what is drawn: a new one is no reason to draw again.
+  (before, after) => before.feed === after.feed && before.position === after.position,
+);

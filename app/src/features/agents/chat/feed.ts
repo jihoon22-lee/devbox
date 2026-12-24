@@ -29,7 +29,11 @@ export interface Feed {
   gone(instruction: string): "sent" | "notSent" | "reading" | "unsure";
   /** The place of the last answer. `undefined` also while the end is not held. */
   lastAnswer(): number | undefined;
-  /** A number stands for the row at that place. `edges` and `lastAnswer` are told as `rows`. */
+  /** The last row the conversation is known to have, also while the end is not held. 0: none. */
+  last(): number;
+  /** The held rows that are open. The same array while they are the same. */
+  open(): readonly number[];
+  /** A number stands for the row at that place. All that is said of the rows together is told as `rows`. */
   subscribe(what: What, run: () => void): () => void;
   loadOlder(): void;
   loadNewer(): void;
@@ -94,6 +98,8 @@ class Held implements Feed {
   private places: readonly number[] = [];
   private around = { older: false, newer: false };
   private answered?: number;
+  private end = 0;
+  private opened: readonly number[] = [];
   private state: { loading: boolean; error: RpcError | null } = { loading: true, error: null };
   private told?: ChatConversation;
   private sent: ReadonlySet<string>;
@@ -116,6 +122,8 @@ class Held implements Feed {
   status = () => this.state;
   delivered = () => this.sent;
   lastAnswer = () => this.answered;
+  last = () => this.end;
+  open = () => this.opened;
   gone = (instruction: string) => gone(this.store, instruction);
 
   subscribe = (what: What, run: () => void) => {
@@ -179,6 +187,8 @@ class Held implements Feed {
   private readonly publish = () => {
     const { store } = this;
     const changed: What[] = [];
+    let rows = store.last !== this.end;
+    this.end = store.last;
     if (store.timeline !== this.timeline) {
       this.timeline = store.timeline;
       const { items, more, newer } = store.timeline;
@@ -195,9 +205,13 @@ class Held implements Feed {
       const moved = more !== this.around.older || newer !== this.around.newer;
       if (moved) this.around = { older: more, newer };
       const answered = newer ? undefined : items.findLast((item) => item.body.kind === "answer")?.position;
-      if (!same || moved || answered !== this.answered) changed.push("rows");
+      const open = positionsOf(items.filter((item) => item.open));
+      const others = open.join() !== this.opened.join();
+      if (others) this.opened = open;
+      rows ||= !same || moved || others || answered !== this.answered;
       this.answered = answered;
     }
+    if (rows) changed.push("rows");
     if (store.conversation !== this.told) {
       this.told = store.conversation;
       changed.push("conversation");

@@ -1,14 +1,11 @@
-import { memo, type ReactNode, useContext, useLayoutEffect } from "react";
+import { type ReactNode, useContext } from "react";
 import type { ChatField, ChatFile, ChatOutput, ItemStatus, TimelineItem } from "../../../rpc/gen/rpc";
 import { toDraft } from "./answer";
 import s from "./Chat.module.css";
 import { changeText, noticeText, openTail } from "./chatText";
-import type { Feed } from "./feed";
 import { Markdown } from "./markdown/Markdown";
 import { QuestionForm } from "./QuestionForm";
-import { AnsweringContext, RefuseOnly, RequestCard } from "./RequestCard";
-import { RowBoundary } from "./RowBoundary";
-import { useRow } from "./useFeed";
+import { AnsweringContext, RequestCard } from "./RequestCard";
 
 const STATUS: Record<ItemStatus, string> = {
   running: "실행 중",
@@ -98,7 +95,19 @@ function Questions({ fields, position, asks }: { fields: ChatField[]; position: 
   ));
 }
 
-function Body({ item, workdir, asks }: { item: TimelineItem; workdir: string; asks: boolean }): ReactNode {
+/** What a row says, by its kind. */
+export function ItemView({
+  item,
+  workdir,
+  asks,
+  height,
+}: {
+  item: TimelineItem;
+  workdir: string;
+  /** This is the last answer: its questions can be answered. */
+  asks: boolean;
+  height?: number;
+}): ReactNode {
   const { body, open } = item;
   const keep = `${item.position}:${body.kind}`;
   switch (body.kind) {
@@ -112,7 +121,7 @@ function Body({ item, workdir, asks }: { item: TimelineItem; workdir: string; as
     case "answer":
       return (
         <>
-          <Markdown text={body.text} open={open} keep={keep} />
+          <Markdown text={body.text} open={open} keep={keep} height={height} />
           <Questions fields={body.questions} position={item.position} asks={asks} />
         </>
       );
@@ -125,7 +134,7 @@ function Body({ item, workdir, asks }: { item: TimelineItem; workdir: string; as
     case "plan":
       return (
         <Fold name="계획" shown>
-          <Markdown text={body.text} open={open} keep={keep} softBreaks />
+          <Markdown text={body.text} open={open} keep={keep} height={height} softBreaks />
         </Fold>
       );
     case "command":
@@ -186,48 +195,3 @@ function Body({ item, workdir, asks }: { item: TimelineItem; workdir: string; as
       return <p className={s.note}>표시하지 않는 항목: {body.name}</p>;
   }
 }
-
-/** A request that wants an answer, or whose answer is on its way. */
-function waits({ body }: TimelineItem) {
-  return body.kind === "request" && (body.state.type === "open" || body.state.type === "answering");
-}
-
-/** One row of the list. Drawn again only when its own row changes. */
-export const ItemView = memo(function ItemView({
-  feed,
-  position,
-  workdir,
-  asks,
-  drawn,
-}: {
-  feed: Feed;
-  position: number;
-  workdir: string;
-  /** This is the last answer: its questions can be answered. */
-  asks: boolean;
-  /** Tells the list that the row may have another height now. */
-  drawn: () => void;
-}) {
-  const item = useRow(feed, position);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Told again when what is drawn changes.
-  useLayoutEffect(() => drawn(), [item, asks, drawn]);
-  if (!item) return null;
-  return (
-    <div
-      className={s.row}
-      data-position={item.position}
-      data-card={waits(item) || undefined}
-      // Takes the focus of a button that goes away.
-      tabIndex={item.body.kind === "request" ? -1 : undefined}
-    >
-      <RowBoundary
-        body={item.body}
-        below={
-          item.body.kind === "request" && item.body.state.type === "open" && <RefuseOnly item={item} body={item.body} />
-        }
-      >
-        <Body item={item} workdir={workdir} asks={asks} />
-      </RowBoundary>
-    </div>
-  );
-});

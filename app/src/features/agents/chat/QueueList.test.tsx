@@ -9,8 +9,10 @@ import { ChatTab } from "./ChatTab";
 import { feedOf } from "./feed";
 import { QueueList } from "./QueueList";
 import { forgetWindow } from "./submission";
+import { sizedList } from "./testing";
 
 beforeEach(() => {
+  sizedList({ width: 800, height: 600, row: 100 });
   localStorage.clear();
   forgetWindow();
   useDrafts.setState({ text: {}, revisions: {} });
