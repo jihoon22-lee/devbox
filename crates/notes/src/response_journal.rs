@@ -1,4 +1,5 @@
 //! Small durable intent/attempt/commit receipts; no response body is stored here.
+use crate::append_once::Intent;
 use crate::response_append::Selection;
 use crate::{AppendResponseNote, R, ResponseNoteAppended};
 use devbox_protocol::Internal;
@@ -24,9 +25,9 @@ pub(crate) enum Phase {
     Committed { result: ResponseNoteAppended },
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Receipt {
+pub(crate) struct Receipt<I = AppendResponseNote> {
     pub version: u32,
-    pub request: AppendResponseNote,
+    pub request: I,
     pub target: Selection,
     pub digest: String,
     pub phase: Phase,
@@ -62,12 +63,16 @@ fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
     Ok(Some(bytes))
 }
+#[cfg(test)]
 pub(crate) fn read(dir: &Path, op: &str) -> io::Result<Option<Receipt>> {
+    read_as(dir, op)
+}
+pub(crate) fn read_as<I: Intent>(dir: &Path, op: &str) -> io::Result<Option<Receipt<I>>> {
     let Some(bytes) = read_bytes(&file(dir, op))? else {
         return Ok(None);
     };
-    let record: Receipt = serde_json::from_slice(&bytes)?;
-    if record.version != 1 || record.request.operation_id != op {
+    let record: Receipt<I> = serde_json::from_slice(&bytes)?;
+    if record.version != 1 || record.request.operation_id() != op {
         return Err(io::Error::other("append receipt invalid"));
     }
     Ok(Some(record))
@@ -105,13 +110,16 @@ fn write_bytes(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 pub(crate) fn write(dir: &Path, receipt: &Receipt) -> io::Result<()> {
+    write_as(dir, receipt)
+}
+pub(crate) fn write_as<I: Intent>(dir: &Path, receipt: &Receipt<I>) -> io::Result<()> {
     write_bytes(
         dir,
-        &file(dir, &receipt.request.operation_id),
+        &file(dir, receipt.request.operation_id()),
         &serde_json::to_vec(receipt)?,
     )?;
     if matches!(receipt.phase, Phase::Committed { .. }) {
-        let _ = prune(dir, MAX_COMMITTED_RECEIPTS, RECEIPT_TTL);
+        let _ = prune_as::<I>(dir, MAX_COMMITTED_RECEIPTS, RECEIPT_TTL);
     }
     Ok(())
 }
@@ -201,12 +209,40 @@ pub(crate) fn failed_write(
     write_bytes(dir, &path, &serde_json::to_vec(&proof)?)
 }
 
+/// For an intent that mints no proof: saves its `Pending` receipt in its own
+/// folder and puts back the response's proof that its write withdrew.
+pub(crate) fn restore_retry<I: Intent>(
+    notes: &Path,
+    receipt: &Receipt<I>,
+    withdrawn: Option<RetryProof>,
+) -> io::Result<()> {
+    write_as(&notes.join(I::FOLDER), receipt)?;
+    let Some(proof) = withdrawn else {
+        return Ok(());
+    };
+    let dir = notes.join(AppendResponseNote::FOLDER);
+    let path = dir.join(receipt.target.retry_key());
+    write_bytes(&dir, &path, &serde_json::to_vec(&proof)?)
+}
+
 /// Removes stale orphan temp files and old/excess `Committed` receipts while
 /// preserving `Pending`/`Attempted` receipts needed for replay safety.
 pub(crate) fn prune(dir: &Path, max_keep: usize, max_age: Duration) -> usize {
-    prune_after_scan(dir, max_keep, max_age, || {})
+    prune_as::<AppendResponseNote>(dir, max_keep, max_age)
 }
+pub(crate) fn prune_as<I: Intent>(dir: &Path, max_keep: usize, max_age: Duration) -> usize {
+    prune_after_scan_as::<I>(dir, max_keep, max_age, || {})
+}
+#[cfg(test)]
 fn prune_after_scan(
+    dir: &Path,
+    max_keep: usize,
+    max_age: Duration,
+    after_scan: impl FnOnce(),
+) -> usize {
+    prune_after_scan_as::<AppendResponseNote>(dir, max_keep, max_age, after_scan)
+}
+fn prune_after_scan_as<I: Intent>(
     dir: &Path,
     max_keep: usize,
     max_age: Duration,
@@ -270,7 +306,7 @@ fn prune_after_scan(
         else {
             continue;
         };
-        let Ok(Some(receipt)) = read(dir, op) else {
+        let Ok(Some(receipt)) = read_as::<I>(dir, op) else {
             complete = false;
             continue;
         };

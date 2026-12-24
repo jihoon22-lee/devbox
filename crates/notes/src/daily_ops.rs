@@ -2,13 +2,14 @@
 //! Writes are CAS (`write_disk` with the rev just read, 3 tries). A note open with
 //! unsaved edits is never written behind its window: the lease holder gets one
 //! `notes.rewrite_request` (Task 5 path) and has 30 s to apply, save and reply.
+use crate::append_once::{AppendGuard, Intent};
 use crate::daily::{self, DEFAULT_DAILY, SummaryError};
 use crate::model::*;
 use crate::ops::template_problem;
 use crate::rename::REPLY_WAIT_MS;
 use crate::service::{NotesService, docs_fail, invalid};
 use crate::templates::{self, MAX_TEMPLATE_CONTENT_BYTES, TemplateInput};
-use crate::{NotesRewriteRequestTopic, R};
+use crate::{AppendResponseNote, NotesRewriteRequestTopic, R};
 use devbox_documents::{DiskRev, DocKey, DocKind, DocumentsError, Expect, NOTE_LIMIT, ReadOnly};
 use devbox_protocol::Fail;
 
@@ -32,8 +33,8 @@ fn read_only(r: Option<ReadOnly>) -> Fail<NotesError> {
 }
 
 /// An encoding or wire limit is definitive only before sending the edit.
-async fn preflight_failed(
-    guard: Option<&crate::response_append::ResponseGuard>,
+async fn preflight_failed<I: Intent>(
+    guard: Option<&AppendGuard<I>>,
     error: Fail<NotesError>,
 ) -> R<DiskRev> {
     if matches!(error, Fail::Domain(NotesError::TooLarge { .. }))
@@ -178,23 +179,24 @@ impl NotesService {
         edit: impl Fn(Option<&str>) -> R<String>,
         done: impl Fn(&str, &str) -> bool,
     ) -> R<DiskRev> {
-        self.edit_note_inner(path, edit, done, None).await
+        self.edit_note_inner(path, edit, done, None::<&AppendGuard<AppendResponseNote>>)
+            .await
     }
-    pub(crate) async fn edit_response_note(
+    pub(crate) async fn edit_response_note<I: Intent>(
         &self,
         path: &str,
         edit: impl Fn(Option<&str>) -> R<String>,
         done: impl Fn(&str, &str) -> bool,
-        guard: &crate::response_append::ResponseGuard,
+        guard: &AppendGuard<I>,
     ) -> R<DiskRev> {
         self.edit_note_inner(path, edit, done, Some(guard)).await
     }
-    async fn edit_note_inner(
+    async fn edit_note_inner<I: Intent>(
         &self,
         path: &str,
         edit: impl Fn(Option<&str>) -> R<String>,
         done: impl Fn(&str, &str) -> bool,
-        guard: Option<&crate::response_append::ResponseGuard>,
+        guard: Option<&AppendGuard<I>>,
     ) -> R<DiskRev> {
         let at = Edit {
             path,
@@ -293,13 +295,13 @@ impl NotesService {
 
     /// Sends the holder one edit for its buffer (journal `seq`) and waits for the
     /// saved result. Done only when the disk changed and carries the edit.
-    async fn ask_holder(
+    async fn ask_holder<I: Intent>(
         &self,
         at: &Edit<'_>,
         (lease_id, seq, draft, next): (String, u64, &str, &str),
         before: Option<DiskRev>,
         done: &impl Fn(&str, &str) -> bool,
-        guard: Option<&crate::response_append::ResponseGuard>,
+        guard: Option<&AppendGuard<I>>,
     ) -> R<DiskRev> {
         if next == draft {
             return Err(NotesError::OpenUnsaved.into());

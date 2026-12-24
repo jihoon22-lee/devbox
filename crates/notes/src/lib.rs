@@ -2,6 +2,7 @@
 //! image attachments, sanitized rendering and the `index.db` `notes` domain.
 //! Every write goes through `devbox-documents`. Note text, titles and paths are
 //! never written to logs or error details.
+mod append_once;
 pub mod attachments;
 mod code_spans;
 mod daily;
