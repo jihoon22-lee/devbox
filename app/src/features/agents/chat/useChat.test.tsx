@@ -320,3 +320,90 @@ test("a task change reads the conversation again, and not while the window is hi
   await changed("6");
   expect(reads()).toHaveLength(2);
 });
+
+test("a failed page of changes leaves no gap", async () => {
+  const chat = await mount();
+  await chat.reply(page([row(1)], 7));
+  await act(async () => chat.notice(9));
+  await chat.asked(2);
+  await chat.reply(page([row(3)], 8, true));
+  await chat.asked(3);
+  await act(async () => chat.wire.fail("agents.timeline"));
+  await waitFor(() => expect(chat.view.result.current.error?.code).toBe("internal"));
+  expect(chat.texts()).toEqual(["r1"]);
+  await act(async () => chat.view.result.current.retry());
+  await chat.asked(4);
+  expect(chat.params()[3]).toEqual({ id: "a", afterChange: 7, limit: 200 });
+});
+
+test("a failed sync stays owed and its error stays until it succeeds", async () => {
+  const chat = await mount();
+  await chat.reply(page(rows(101, 102), 7, true));
+  await act(async () => chat.notice(8));
+  await chat.asked(2);
+  await chat.reply(page([open(103, "old", 9)], 8));
+  await act(async () => chat.wire.close());
+  await act(async () => chat.wire.connect());
+  await chat.asked(3);
+  await act(async () => chat.wire.fail("agents.timeline"));
+  await waitFor(() => expect(chat.view.result.current.error?.code).toBe("internal"));
+  // Another read that succeeds says nothing about the newest rows.
+  await act(async () => chat.view.result.current.loadOlder());
+  await chat.asked(4);
+  await chat.reply(page(rows(1, 100), 8));
+  expect(chat.view.result.current.error?.code).toBe("internal");
+  // A notice with nothing new still runs the whole sync: the open row is read again.
+  await act(async () => chat.notice(8));
+  await chat.asked(5);
+  await chat.reply(page([], 8));
+  await chat.asked(6);
+  expect(chat.params()[5]).toEqual({ id: "a", before: 104, limit: 1 });
+  await chat.reply(page([open(103, "new", 1)], 8, true));
+  expect(chat.view.result.current.error).toBeNull();
+  expect(chat.texts().at(-1)).toBe("new");
+});
+
+test("changes of more than one page are trimmed at the end", async () => {
+  const chat = await mount();
+  await chat.reply(page(rows(1, 100), 7));
+  await act(async () => chat.notice(9));
+  await chat.asked(2);
+  await chat.reply(page(rows(101, 300), 8, true));
+  await chat.asked(3);
+  await chat.reply(page(rows(301, 350), 9));
+  expect(chat.view.result.current.items.map((item) => item.position)).toEqual(
+    rows(51, 350).map((item) => item.position),
+  );
+});
+
+test("a place newer than the last row is read once before load answers", async () => {
+  const chat = await mount();
+  await chat.reply(page([row(1)], 7));
+  let found: Promise<boolean> | undefined;
+  await act(async () => {
+    found = chat.view.result.current.load(2);
+  });
+  await chat.asked(2);
+  expect(chat.params()[1]).toEqual({ id: "a", afterChange: 7, limit: 200 });
+  await chat.reply(page([row(2)], 8));
+  expect(await found).toBe(true);
+  await act(async () => {
+    found = chat.view.result.current.load(5);
+  });
+  await chat.asked(3);
+  await chat.reply(page([], 8));
+  expect(await found).toBe(false);
+  expect(chat.params()).toHaveLength(3);
+});
+
+test("a state read lost with the connection is not an error", async () => {
+  const chat = await mount();
+  await chat.reply(page([row(1)], 7));
+  const reads = () => chat.wire.requests("agents.conversation");
+  await waitFor(() => expect(reads()).toHaveLength(1));
+  await act(async () => chat.wire.close());
+  await act(async () => chat.view.result.current.retry());
+  // The query tells its observers a task later.
+  await act(() => new Promise<void>((done) => setTimeout(done, 20)));
+  expect(chat.view.result.current.error).toBeNull();
+});

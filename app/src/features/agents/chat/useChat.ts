@@ -47,6 +47,8 @@ function follow(
   /** Running `load`s. Trimming would drop the rows they are reading towards. */
   let loading = 0;
   const rereads = new Set<number>();
+  /** A sync that has not succeeded yet. */
+  let owed = false;
 
   const trim = () => {
     if (!loading && atEnd.current) store.timeline = trimmed(store.timeline, KEEP);
@@ -67,7 +69,6 @@ function follow(
       reading = true;
       try {
         await job();
-        store.error = null;
         return !closed;
       } catch (error) {
         const failed = error instanceof RpcError ? error : new RpcError("internal");
@@ -98,23 +99,31 @@ function follow(
     store.loaded = true;
   };
   /** `undefined`: the database went back to an earlier state, and the last page was read instead. */
-  const answer = async (params: Params) => {
+  const answer = async (params: Params, held = store.timeline.change) => {
     const page = await read(params);
-    if (page.change >= store.timeline.change) return page;
+    if (page.change >= held) return page;
     await latest();
     return undefined;
   };
-  const changes = async () => {
+  const newer = async () => {
     if (!store.timeline.items.length) return latest();
+    // Taken when whole: rows come in the order of their changes, not of their places, so a part
+    // of the pages would show a gap.
+    let next = store.timeline;
     for (;;) {
-      const afterChange = store.timeline.change;
-      const page = await answer({ afterChange, limit: 200 });
+      const afterChange = next.change;
+      const page = await answer({ afterChange, limit: 200 }, afterChange);
       if (!page) return;
-      store.timeline = withChanges(store.timeline, page);
-      trim();
-      // Nothing is shown in between: rows come in the order of their changes, not of their places.
-      if (!page.more || page.change <= afterChange) return;
+      next = withChanges(next, page);
+      if (!page.more || page.change <= afterChange) break;
     }
+    store.timeline = next;
+    trim();
+  };
+  // Only this, or a whole sync, says that the newest rows are here again.
+  const changes = async () => {
+    await newer();
+    store.error = null;
   };
   const again = async (position: number) => {
     const page = await answer({ before: position + 1, limit: 1 });
@@ -140,28 +149,33 @@ function follow(
     if (page) store.timeline = withOlder(store.timeline, page);
   };
 
-  // On every acknowledgement: what was missed while away, then each open row once more, because a
-  // restarted daemon numbers the pieces of text again.
+  // What was missed while away, then each open row once more, because a restarted daemon numbers
+  // the pieces of text again.
+  const catchUp = async () => {
+    const open = store.timeline.items.filter((item) => item.open);
+    await changes();
+    // A row the answer replaced, or that was let go, is not the same object any more.
+    for (const row of open) if (store.timeline.items.includes(row)) await again(row.position);
+    owed = false;
+  };
+  // On every acknowledgement.
   const sync = () => {
     live = [];
     noticed = 0;
-    void run(async () => {
-      const open = store.timeline.items.filter((item) => item.open);
-      await changes();
-      // A row the answer replaced, or that was let go, is not the same object any more.
-      for (const row of open) if (store.timeline.items.includes(row)) await again(row.position);
-    });
+    owed = true;
+    void run(catchUp);
   };
   const notice = (changed: TimelineChanged) => {
     if (changed.id !== store.id) return;
     on.head(changed.head);
-    if (changed.change > store.timeline.change) {
+    if (owed || changed.change > store.timeline.change) {
       noticed = Math.max(noticed, changed.change);
       if (!changesQueued) {
         changesQueued = true;
         void run(async () => {
           changesQueued = false;
-          if (noticed > store.timeline.change) await changes();
+          if (owed) await catchUp();
+          else if (noticed > store.timeline.change) await changes();
         });
       }
     }
@@ -195,11 +209,19 @@ function follow(
     },
     async load(position: number) {
       loading++;
+      let caughtUp = false;
       try {
         while (!closed) {
           if (holds(position)) return true;
           const { items, more } = store.timeline;
           const first = items[0]?.position;
+          const last = items.at(-1)?.position;
+          // A place can be told before its row has arrived.
+          if (last !== undefined && position > last) {
+            if (caughtUp || !(await run(changes))) return false;
+            caughtUp = true;
+            continue;
+          }
           if (first !== undefined && (!more || position > first)) return false;
           if (!(await run(older))) return false;
           const next = store.timeline.items[0]?.position;
@@ -280,7 +302,9 @@ export function useChat(id: string, atEnd: { readonly current: boolean }): ChatV
 
   // Until the effect of a new task runs, the state still holds the other one's rows.
   const view = shown.id === id ? shown : blank(id);
-  const error = view.error ?? conversation.error;
+  // Read again when the subscription is back, like the timeline.
+  const failed = conversation.error?.code === "connection_lost" ? null : conversation.error;
+  const error = view.error ?? failed;
   return {
     items: view.timeline.items,
     hasOlder: view.timeline.more,
