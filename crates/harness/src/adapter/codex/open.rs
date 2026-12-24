@@ -292,7 +292,9 @@ impl Session {
         }
         if self.0.open.conversation.is_some() {
             let turns = reply.thread.and_then(|thread| thread.turns);
-            self.know_last_turn(step, turns.and_then(|turns| turns.into_iter().last()));
+            let turns = turns.and_then(|turns| wire::read::<Vec<Box<RawValue>>>(&turns));
+            let last = turns.and_then(|turns| wire::read::<wire::Id>(turns.last()?));
+            self.know_last_turn(step, last.map(|turn| turn.id));
             if !self.0.unechoed.is_empty() {
                 self.search_history(step, 1, false, None);
             }

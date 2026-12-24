@@ -137,14 +137,10 @@ impl Session {
 
         // One recovery at a time: an unfinished one may have lost its own replies, so it is
         // replaced, not waited for.
-        let mut blind = false;
+        let mut blind = self.0.blind;
         let mut searching = false;
         self.0.pending.retain(|_, pending| match pending {
-            Pending::Read | Pending::Items(_) => false,
-            Pending::LastTurn(gap) => {
-                blind |= gap.blind;
-                false
-            }
+            Pending::Read | Pending::LastTurn(_) | Pending::Items(_) => false,
             Pending::Newest => {
                 blind = true;
                 false
@@ -159,21 +155,34 @@ impl Session {
         self.request(step, Pending::Read, "thread/read", params);
         let params = json!({"threadId": thread, "limit": 1, "sortDirection": "desc",
             "itemsView": "notLoaded"});
-        let pending = Pending::LastTurn(Gap {
-            open: self.0.turn.clone(),
+        // What an earlier gap knew holds until a run has finished: a turn that ended between the
+        // two is still read back.
+        let mut gap = self.0.gap.take().unwrap_or_else(|| Gap {
             ended: self.0.ended.clone(),
-            compacts: self.0.compacts,
-            blind,
+            ..Gap::default()
         });
-        self.request(step, pending, "thread/turns/list", params);
+        gap.open = gap.open.or_else(|| self.0.turn.clone());
+        gap.compacts = self.0.compacts;
+        gap.blind |= blind;
+        self.0.gap = Some(gap.clone());
+        self.request(step, Pending::LastTurn(gap), "thread/turns/list", params);
+        self.0.blamed = None;
         if searching {
             self.search_history(step, 1, false, None);
         }
         self.ask_work_again(step);
     }
 
+    /// A reply to a request that is not out. That of a blamed page shows that the line which
+    /// was too long was another one, so what it said is asked for.
+    pub(super) fn unasked_reply(&mut self, step: &mut Step, id: u64) {
+        if self.0.blamed == Some(id) {
+            self.lost(step);
+        }
+    }
+
     /// What lines that are missing may have changed is not trusted any more.
-    fn distrust(&mut self, step: &mut Step) {
+    pub(super) fn distrust(&mut self, step: &mut Step) {
         self.disown_turns();
         self.forget_settings();
         self.doubt_changes(step);
@@ -186,10 +195,12 @@ impl Session {
         let page = pending
             .find(|(_, pending)| matches!(pending, Pending::Items(_) | Pending::History { .. }));
         let page = page.map(|(id, _)| *id).filter(|_| !self.0.closing);
+        let blamed = page;
         let page = page.and_then(|id| self.0.pending.remove(&id));
         // It may have been another line than the page, so this is a gap either way.
         if page.is_some() {
             self.distrust(step);
+            self.0.blamed = blamed;
         }
         match page {
             Some(Pending::Items(mut reading)) if !reading.small => {
@@ -211,7 +222,7 @@ impl Session {
 
     /// A change of a file may have been replaced by one that was not seen, so no card may
     /// offer what is kept until Codex says it again.
-    fn doubt_changes(&mut self, step: &mut Step) {
+    pub(super) fn doubt_changes(&mut self, step: &mut Step) {
         let mut doubted = Vec::new();
         for (key, item) in &mut self.0.items {
             if let Some(changes) = item.changes.as_mut().filter(|changes| changes.whole) {
@@ -225,9 +236,9 @@ impl Session {
     }
 
     /// The last turn of a reopened thread is old: a gap must not tell it again as a new one.
-    pub(super) fn know_last_turn(&mut self, step: &mut Step, told: Option<wire::Turn>) {
+    pub(super) fn know_last_turn(&mut self, step: &mut Step, told: Option<String>) {
         if let Some(turn) = told {
-            self.0.ended = Some(short_id(&turn.id));
+            self.0.ended = Some(short_id(&turn));
             return;
         }
         let Some(thread) = self.0.thread.clone() else {
@@ -244,7 +255,12 @@ impl Session {
             && self.0.turn.is_none()
             && self.0.ended.is_none()
         {
-            self.0.ended = Some(short_id(&last.id));
+            // With an instruction out, the newest turn may be the one that answers it.
+            if self.0.awaiting.is_empty() {
+                self.0.ended = Some(short_id(&last.id));
+            } else {
+                self.0.blind = true;
+            }
         }
     }
 
@@ -334,6 +350,7 @@ impl Session {
     pub(super) fn last_turn(&mut self, step: &mut Step, gap: Gap, result: &RawValue) {
         let last = wire::read::<LastTurn>(result).and_then(|reply| reply.data.into_iter().next());
         let Some(last) = last else {
+            self.finish_gap();
             return;
         };
         let short = Some(short_id(&last.id));
@@ -350,7 +367,7 @@ impl Session {
         };
         let old = gap.blind && gap.open.is_none() && gap.ended.is_none() && over;
         match gap.open {
-            _ if old && self.0.turn != short => {
+            _ if old && self.0.turn != short && self.0.ended != short => {
                 if self.0.ended.is_none() {
                     self.0.ended = short;
                 }
@@ -378,6 +395,15 @@ impl Session {
             for _ in 0..gap.compacts.min(self.0.compacts) {
                 self.compact_failed(step, "");
             }
+        }
+        self.finish_gap();
+    }
+
+    /// The run of a recovery is over once no page of it is out.
+    fn finish_gap(&mut self) {
+        let mut pending = self.0.pending.values();
+        if !pending.any(|pending| matches!(pending, Pending::Items(_))) {
+            self.0.gap = None;
         }
     }
 
@@ -425,5 +451,6 @@ impl Session {
             self.guess_turn(step, &next.id);
             self.read_turn(step, *next, None);
         }
+        self.finish_gap();
     }
 }

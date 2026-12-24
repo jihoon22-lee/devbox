@@ -268,6 +268,15 @@ struct State {
     /// A turn was already guessed to be the answer of what waits.
     #[serde(default)]
     guessed: bool,
+    /// What was known at the first gap whose recovery has not run to its end.
+    #[serde(default)]
+    gap: Option<recover::Gap>,
+    /// The page that was taken to be an over-long line. Its reply shows that it was not.
+    #[serde(default)]
+    blamed: Option<u64>,
+    /// The last turn of a reopened thread was not learned in time.
+    #[serde(default)]
+    blind: bool,
     /// Instructions handed to Codex whose `userMessage` has not come. Only the open ones, since
     /// the state is saved again and again and a generation can last for days.
     #[serde(default)]
@@ -321,6 +330,9 @@ impl State {
             ended: None,
             awaiting: BTreeSet::new(),
             guessed: false,
+            gap: None,
+            blamed: None,
+            blind: false,
             unechoed,
             items: BTreeMap::new(),
             requests: BTreeMap::new(),

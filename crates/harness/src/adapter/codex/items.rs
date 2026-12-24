@@ -317,11 +317,11 @@ impl Session {
 
     /// The new changes of a file item that waits.
     pub(super) fn patch_updated(&mut self, step: &mut Step, params: &RawValue) {
-        let Some(update) = wire::read::<Value>(params) else {
-            return;
-        };
+        let update = wire::read::<Value>(params).unwrap_or_default();
         let (Some(turn), Some(item)) = (update["turnId"].as_str(), update["itemId"].as_str())
         else {
+            // Which item changed cannot be told, so none is taken as shown.
+            self.doubt_changes(step);
             return;
         };
         let turn = short_id(turn);

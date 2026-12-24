@@ -383,3 +383,97 @@ fn the_page_that_did_not_fit_is_the_one_tried_again() {
     assert_eq!(drive.asked(ITEMS)["params"]["cursor"], "c-2");
     assert_eq!(drive.asked(ITEMS)["params"]["limit"], 10);
 }
+
+#[test]
+fn a_list_that_already_names_the_new_turn_does_not_make_it_old() {
+    let mut drive = reopened(&[]);
+    instruct(&mut drive, "i-1");
+    drive.reply(TURNS, last("u-new", "inProgress"));
+    let step = drive.line(&started("u-new"));
+    assert_eq!(step.events, [turn_started("u-new", TurnBy::User)]);
+    // What was not learned stays unknown: a later gap takes nothing that is over as new.
+    let mut drive = reopened(&[]);
+    instruct(&mut drive, "i-1");
+    drive.reply(TURNS, last("u-old", "completed"));
+    drive.input(Input::Lost);
+    old_turn_is_left_alone(&mut drive);
+}
+
+#[test]
+fn a_second_gap_keeps_what_the_first_one_knew() {
+    let mut drive = running();
+    drive.input(Input::Lost);
+    drive.line(&completed("u-1", "completed"));
+    drive.input(Input::Lost);
+    drive.reply(READ, status(&[]));
+    drive.reply(TURNS, last("u-1", "completed"));
+    assert_eq!(drive.asked(ITEMS)["params"]["turnId"], "u-1");
+    drive.reply(ITEMS, page(&[]));
+    // That run finished, so the next gap starts from what holds then.
+    drive.input(Input::Lost);
+    drive.reply(READ, status(&[]));
+    let before = drive.sent.len();
+    drive.reply(TURNS, last("u-1", "completed"));
+    assert_eq!(drive.sent.len(), before);
+}
+
+#[test]
+fn a_page_that_comes_after_all_means_another_line_was_lost() {
+    let mut drive = running();
+    drive.input(Input::Lost);
+    drive.reply(READ, status(&[]));
+    drive.reply(TURNS, last("u-1", "inProgress"));
+    let blamed = drive.asked(ITEMS)["id"].clone();
+    too_long(&mut drive);
+    let late = json!({"id": blamed, "result": page(&[])});
+    drive.line(&late);
+    assert_eq!(count(&drive, READ), 2);
+    drive.line(&late);
+    assert_eq!(count(&drive, READ), 2);
+    drive.reply(READ, status(&[]));
+    drive.reply(TURNS, last("u-1", "completed"));
+    let step = drive.reply(ITEMS, page(&[]));
+    assert_eq!(step.events, [ended("u-1", TurnEnd::Completed)]);
+}
+
+#[test]
+fn a_turn_of_the_resume_reply_that_cannot_be_read_does_not_fail_the_opening() {
+    for (turns, asked) in [
+        (json!([{"id": "u-old", "status": 7}]), 0),
+        (json!([{"id": 5}]), 1),
+        (json!({"id": "u-old"}), 1),
+    ] {
+        let mut open = open_of("/w");
+        open.conversation = Some(Conversation {
+            id: "t-1".into(),
+            used: true,
+        });
+        let mut drive = Drive::configured(open, json!([]));
+        drive.answer(|result| result["thread"]["turns"] = turns.clone());
+        assert_eq!(drive.failure(), None, "{turns}");
+        assert_eq!(count(&drive, TURNS), asked, "{turns}");
+    }
+}
+
+#[test]
+fn a_change_that_may_not_have_been_seen_leaves_the_card_refusals_only() {
+    let patch = notice(
+        "item/fileChange/patchUpdated",
+        json!({"turnId": "u-1", "changes": []}),
+    );
+    for bytes in [b"not json".to_vec(), patch.to_string().into_bytes()] {
+        let mut drive = running();
+        drive.line(&file_item());
+        drive.line(
+            &json!({"id": 7, "method": "item/fileChange/requestApproval",
+            "params": {"threadId": "t-1", "turnId": "u-1", "itemId": "f"}}),
+        );
+        let reads = count(&drive, READ);
+        let step = drive.input(Input::Line {
+            stream: Stream::Out,
+            bytes: &bytes,
+        });
+        assert!(card(&step.events, "g1-7").is_some_and(|card| !card.complete));
+        assert_eq!(count(&drive, READ), reads);
+    }
+}

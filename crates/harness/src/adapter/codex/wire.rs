@@ -197,8 +197,9 @@ pub(super) struct Id {
 #[derive(Deserialize)]
 pub(super) struct Opened {
     pub id: String,
+    /// Left unread here: one that is not understood must not fail the opening.
     #[serde(default)]
-    pub turns: Option<Vec<Turn>>,
+    pub turns: Option<Box<RawValue>>,
 }
 
 #[derive(Deserialize)]

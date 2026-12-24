@@ -12,6 +12,11 @@ impl Session {
             return;
         }
         let Some(line) = Envelope::parse(bytes) else {
+            // It may have been a change that nobody saw.
+            let said = bytes.iter().any(|byte| !byte.is_ascii_whitespace());
+            if said && self.0.phase == Phase::Opened && !self.0.closing {
+                self.distrust(step);
+            }
             return;
         };
         match (line.method, line.id) {
@@ -24,7 +29,11 @@ impl Session {
                 }
             }
             (None, Some(id)) => {
-                let pending = wire::read(&id).and_then(|id| self.0.pending.remove(&id));
+                let id = wire::read(&id);
+                let pending = id.and_then(|id| self.0.pending.remove(&id));
+                if let (None, Some(id)) = (&pending, id) {
+                    self.unasked_reply(step, id);
+                }
                 if let Some(pending) = pending {
                     let reply = match (line.error, line.result) {
                         (Some(error), _) => Err(error.message),
