@@ -4,8 +4,10 @@ import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, Kbd } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
+import { usePreferences } from "../../settings/preferences";
 import type { AgentTask } from "../model";
 import { ComposeBox } from "./ComposeBox";
+import { keysText } from "./composeKey";
 import { useAgentResult } from "./data";
 import { markSending, useDrafts, useSending } from "./drafts";
 
@@ -30,6 +32,7 @@ export function Compose({
   // Why the last instruction did not go: kept by the pane until the next one is sent.
   const [failure, setFailure] = useKept<RpcError | undefined>("compose.failure", undefined);
   const { state } = useRpcSession();
+  const enterSends = usePreferences((preferences) => preferences.enterSends);
   // Pasted text and Enter could answer the tool's approval prompt. The draft stays editable.
   const waiting = agentState === "waiting";
   // Waiting with a live tool, the action row's [터미널에서 응답] is the one primary action: [보내기] does not look like one.
@@ -73,7 +76,7 @@ export function Compose({
   return (
     <ComposeBox
       draftId={agentId}
-      placeholder="다음 지시를 쓰세요. Enter 줄바꿈, Ctrl+Enter 보내기"
+      placeholder={`다음 지시를 쓰세요. ${keysText(enterSends, "보내기")}`}
       disabled={disabled}
       focusRequest={focusRequest}
       onSubmit={submit}
@@ -83,7 +86,7 @@ export function Compose({
         variant={answerInTerminal ? "secondary" : "primary"}
         disabled={disabled || waiting || state !== "ready" || !text.trim() || sending}
       >
-        보내기 <Kbd keys={["Ctrl", "Enter"]} />
+        보내기 <Kbd keys={enterSends ? ["Enter"] : ["Ctrl", "Enter"]} />
       </Button>
       {waiting && (
         <p role="status">

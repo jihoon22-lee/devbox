@@ -7,10 +7,12 @@ import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button, Dialog, Select, TextArea } from "../../ui";
 import { isRegisteredProject, ProjectDataBoundary, useProjectData } from "../projects/ProjectData";
 import { useProjectTrust } from "../projects/useProjectTrust";
+import { usePreferences } from "../settings/preferences";
 import { agentTaskKeys } from "./AgentData";
 import s from "./Agents.module.css";
 import { useBranchName } from "./BranchName";
 import { useAskFirst } from "./chat/useAskFirst";
+import { useComposeKeys } from "./detail/useComposeKeys";
 import { rememberProfile } from "./lastProfile";
 import { DraftChoice } from "./start/DraftChoice";
 import { LocationField } from "./start/LocationField";
@@ -146,6 +148,8 @@ function NewTaskForm({
   };
   const waiting = useHeldStart(way, draft, profile?.id, ready, () => void submit());
   const starting = create.isPending || waiting.held;
+  const keys = useComposeKeys(target, () => void submit());
+  const enterSends = usePreferences((preferences) => preferences.enterSends);
   const change: typeof update = (patch) => {
     // A refusal of the folder does not describe another one.
     if (patch.kind !== undefined || patch.path !== undefined) create.reset();
@@ -206,7 +210,7 @@ function NewTaskForm({
       >
         <form
           className={s.form}
-          // A browser submits a form with one text field on Enter. Only [시작] and Ctrl+Enter start.
+          // A browser submits a form with one text field on Enter. Only [시작] and the keys below start.
           onSubmit={(event) => event.preventDefault()}
           onKeyDown={(event) => {
             if (
@@ -273,6 +277,7 @@ function NewTaskForm({
           <div className={s.field}>
             <label htmlFor={`${uid}-prompt`}>지시문</label>
             <TextArea
+              {...keys.field}
               ref={instruction}
               id={`${uid}-prompt`}
               className={s.control}
@@ -282,7 +287,7 @@ function NewTaskForm({
               maxRows={10}
             />
             <p id={`${uid}-prompt-help`} className={s.muted}>
-              Ctrl+Enter로 시작
+              {enterSends ? "Enter로 시작, Shift+Enter 줄바꿈" : "Ctrl+Enter로 시작"}
             </p>
           </div>
           <MoreFields draft={draft} onChange={update} titleProblem={badTitle} branch={branch} refusal={create.error} />

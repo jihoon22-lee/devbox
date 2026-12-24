@@ -33,17 +33,21 @@ export function startSection(): StartSection {
   const saved = read("devbox.startSection");
   return START_SECTIONS.find((item) => item === saved) ?? "last";
 }
+const readEnterSends = () => read("devbox.enterSends") === "true";
 const savedTheme = read("devbox.theme");
 export const usePreferences = create<{
   theme: Theme;
   uiScale: number;
   terminalFont: number;
   startSection: StartSection;
+  /** Enter sends an instruction and Shift+Enter breaks the line. */
+  enterSends: boolean;
 }>(() => ({
   theme: savedTheme === "light" || savedTheme === "dark" ? savedTheme : "system",
   uiScale: bounded(Number(read("devbox.uiScale") ?? 1), 1, 0.9, 1.5),
   terminalFont: readFontSize(),
   startSection: startSection(),
+  enterSends: readEnterSends(),
 }));
 function applyTheme() {
   const preference = usePreferences.getState().theme;
@@ -80,6 +84,10 @@ export function setStartSection(section: StartSection) {
   usePreferences.setState({ startSection: section });
   save("devbox.startSection", section);
 }
+export function setEnterSends(on: boolean) {
+  usePreferences.setState({ enterSends: on });
+  save("devbox.enterSends", String(on));
+}
 export function restorePreferences() {
   applyTheme();
   restoreUiScale();
@@ -94,6 +102,7 @@ export function restorePreferences() {
     } else if (event.key === "devbox.uiScale") setUiScale(Number(read(event.key) ?? 1));
     else if (event.key === "devbox.terminalFont") setTerminalFont(storedFontSize());
     else if (event.key === "devbox.startSection") usePreferences.setState({ startSection: startSection() });
+    else if (event.key === "devbox.enterSends") usePreferences.setState({ enterSends: readEnterSends() });
   };
   window.addEventListener("storage", storage);
   return () => {

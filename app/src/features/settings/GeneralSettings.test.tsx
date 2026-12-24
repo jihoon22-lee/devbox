@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { GeneralSettings } from "./GeneralSettings";
-import { setTerminalFont, setUiScale } from "./preferences";
+import { restorePreferences, setEnterSends, setTerminalFont, setUiScale, usePreferences } from "./preferences";
 
 test("turning off project restoration forgets only the new workspace metadata", () => {
   localStorage.setItem("devbox.workspace.v1.panels.a", "{}");
@@ -110,4 +110,36 @@ test("a number left by another tab is applied, and an emptied one keeps the old 
   fireEvent.change(screen.getByLabelText("터미널 글꼴 크기"), { target: { value: "" } });
   second.unmount();
   expect(localStorage.getItem("devbox.terminalFont")).toBe("16");
+});
+
+test("Enter sends is off at first, and its checkbox changes the stored value with the preference", () => {
+  render(<GeneralSettings />);
+  const box = screen.getByRole("checkbox", { name: "Enter로 보내기" });
+  expect(box).not.toBeChecked();
+  expect(box).toHaveAccessibleDescription(
+    "켜면 에이전트에게 쓰는 지시를 Enter로 보내고 Shift+Enter로 줄을 바꿉니다. Ctrl+Enter는 언제나 보냅니다. 한글을 조합하는 중의 Enter는 글자만 확정합니다. 노트와 터미널의 키는 그대로입니다.",
+  );
+  fireEvent.click(box);
+  expect(localStorage.getItem("devbox.enterSends")).toBe("true");
+  expect(usePreferences.getState().enterSends).toBe(true);
+  fireEvent.click(box);
+  expect(localStorage.getItem("devbox.enterSends")).toBe("false");
+  expect(usePreferences.getState().enterSends).toBe(false);
+});
+
+test("only the stored value true turns Enter sends on", () => {
+  const stop = restorePreferences();
+  onTestFinished(() => {
+    stop();
+    setEnterSends(false);
+  });
+  for (const [stored, on] of [
+    ["1", false],
+    ["true", true],
+    ["TRUE", false],
+  ] as const) {
+    localStorage.setItem("devbox.enterSends", stored);
+    window.dispatchEvent(new StorageEvent("storage", { key: "devbox.enterSends" }));
+    expect(usePreferences.getState().enterSends).toBe(on);
+  }
 });

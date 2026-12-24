@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { SECTIONS } from "../../shell/sections";
 import { ActivityConsent } from "../activity/Consent";
 import { setWorkspaceEnabled, useWorkspace, WorkspaceOwner } from "../projects/workspace";
@@ -6,6 +6,7 @@ import { NativeAutostartSettings } from "./NativeSettings";
 import { isNative } from "./nativePreferences";
 import {
   type StartSection,
+  setEnterSends,
   setStartSection,
   setTerminalFont,
   setTheme,
@@ -111,8 +112,31 @@ export function GeneralSettings() {
           </select>
         </label>
       </p>
+      <EnterSendsSetting />
       {owner ? <WorkspaceSettings /> : <p>프로젝트별 작업 환경 기억은 주 창의 설정 → 일반에서 변경할 수 있습니다.</p>}
     </section>
+  );
+}
+
+function EnterSendsSetting() {
+  const enterSends = usePreferences((state) => state.enterSends);
+  const help = useId();
+  return (
+    <>
+      <label>
+        <input
+          type="checkbox"
+          aria-describedby={help}
+          checked={enterSends}
+          onChange={(event) => setEnterSends(event.target.checked)}
+        />
+        Enter로 보내기
+      </label>
+      <p id={help}>
+        켜면 에이전트에게 쓰는 지시를 Enter로 보내고 Shift+Enter로 줄을 바꿉니다. Ctrl+Enter는 언제나 보냅니다. 한글을
+        조합하는 중의 Enter는 글자만 확정합니다. 노트와 터미널의 키는 그대로입니다.
+      </p>
+    </>
   );
 }
 

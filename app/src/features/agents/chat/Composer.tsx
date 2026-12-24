@@ -6,7 +6,9 @@ import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, Kbd } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
+import { usePreferences } from "../../settings/preferences";
 import { ComposeBox } from "../detail/ComposeBox";
+import { keysText } from "../detail/composeKey";
 import { markSending, useDrafts, useSending } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
 import { useList } from "./ChatList";
@@ -67,6 +69,7 @@ export function Composer({
   const interrupt = useRpcMutation("agents.interrupt");
   const ask = useAskFirst();
   const { state } = useRpcSession();
+  const enterSends = usePreferences((preferences) => preferences.enterSends);
   // Both kept by the pane, so that they are there after a look at another tab.
   const [notice, setNotice] = useKept<Notice | undefined>(`chat.notice:${id}`, undefined);
   const [unstopped, setUnstopped] = useKept<{ turn: string; error: RpcError } | undefined>(
@@ -145,12 +148,12 @@ export function Composer({
     <>
       <ComposeBox
         draftId={id}
-        placeholder="다음 지시를 쓰세요. Enter 줄바꿈, Ctrl+Enter 보내기"
+        placeholder={`다음 지시를 쓰세요. ${keysText(enterSends, "보내기")}`}
         focusRequest={focusRequest}
         onSubmit={send}
       >
         <Button type="submit" variant="primary" disabled={blocked || !text.trim() || sending}>
-          {busy ? "전송 예약" : "보내기"} <Kbd keys={["Ctrl", "Enter"]} />
+          {busy ? "전송 예약" : "보내기"} <Kbd keys={enterSends ? ["Enter"] : ["Ctrl", "Enter"]} />
         </Button>
         {turn && generation !== undefined && (
           <Button disabled={stopping || state !== "ready"} onClick={() => void stop(turn.id, generation)}>
