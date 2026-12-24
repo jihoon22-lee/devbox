@@ -185,7 +185,46 @@ test("a pane without a session renamed to a once missing name opens the note", a
   await waitFor(() => expect(editorIn("z")).toHaveTextContent("a body"));
 });
 
-// Minor 2
+test("a note renamed during a failing hand-over, its pane replaced, comes back under its new name", async () => {
+  vi.spyOn(window, "open").mockReturnValue(null);
+  await start();
+  await open("a", preview);
+  wire.docs.failing.set("documents.release", "internal");
+  const release = holdBefore("documents.release");
+  let handing!: Promise<void>;
+  act(() => {
+    handing = openNotePopout("a.md");
+  });
+  act(() => void openTarget(noteTarget("b.md"), preview));
+  act(() => {
+    wire.docs.move(noteKey("a.md"), noteKey("z.md"));
+    wire.emit("documents.moved", { from: noteKey("a.md"), to: noteKey("z.md") });
+  });
+  await release();
+  await act(() => handing);
+  await waitFor(() => expect(shown()).toEqual([key("b"), key("z")]));
+  expect(doc("z")).toBeDefined();
+});
+
+test("a close with [버림] that fails does not save the note", async () => {
+  await start();
+  await open("a");
+  await conflict("a");
+  let closing!: Promise<boolean>;
+  act(() => {
+    closing = closeTargets([key("a")]);
+  });
+  const discard = await screen.findByRole("button", { name: "버림" });
+  // Merged while the dialog asks: the answer is about a text that is gone, so the close is refused.
+  act(() => useDocuments.getState().dispatch(doc("a")!.id, { type: "resolve", choice: "merged", text: "merged" }));
+  const saves = wire.docs.count("documents.save");
+  await userEvent.click(discard);
+  await act(async () => expect(await closing).toBe(false));
+  expect(wire.docs.count("documents.save")).toBe(saves);
+  expect(doc("a")?.text).toBe("merged");
+  expect(shown()).toEqual([key("a")]);
+});
+
 test("a preview note renamed while it is being replaced is not left without a pane", async () => {
   await start();
   await open("a", preview);

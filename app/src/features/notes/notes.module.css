@@ -111,6 +111,8 @@
 }
 .noteHeader {
   display: flex;
+  /* A narrow pane: the buttons take a second line instead of pushing the title and each other out. */
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-height: var(--row-lg);
@@ -119,6 +121,8 @@
   background: var(--bg-1);
 }
 .noteHeader h2 {
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
   overflow: hidden;
   font-size: var(--text-md);

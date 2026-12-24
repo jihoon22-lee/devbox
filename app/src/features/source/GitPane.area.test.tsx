@@ -3,13 +3,12 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { useCommands } from "../../shell/commands";
 import { activePane, targetsIn } from "../../workbench/layout";
-import { closeTargets, openTarget } from "../../workbench/open";
+import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
-import { useDocuments } from "../documents/store";
+import { documentTarget, targetKey } from "../../workbench/target";
 import { useCurrentProject } from "../projects/store";
-import { useGitTools } from "./gitTools";
 import { useSource } from "./store";
-import { a, b, changed, measureText, resetSource, show, type } from "./test-source";
+import { a, changed, measureText, resetSource, show } from "./test-source";
 
 beforeAll(measureText);
 afterEach(() => {
@@ -21,7 +20,12 @@ const layout = () => useWorkbench.getState().layout;
 const targets = () => layout().tabs.flatMap((tab) => targetsIn(tab.root));
 const source = (projectId: string) => ({ kind: "source", projectId }) as const;
 const pane = (name = "owned") => screen.getByRole("region", { name: `Git 도구 · ${name}` });
-const editorOf = (name?: string) => within(pane(name)).findByRole("textbox", { name: "코드 편집기" });
+const file = (path: string, root = "project:p") => documentTarget({ root, path });
+const editorOf = async (path: string, root = "project:p") => {
+  const at = () => document.querySelector<HTMLElement>(`[data-pane-target='${targetKey(file(path, root))}']`)!;
+  await waitFor(() => expect(at()).not.toBeNull());
+  return within(at()).findByRole("textbox", { name: "코드 편집기" });
+};
 const list = () => within(screen.getByRole("navigation", { name: "소스 탐색" }));
 const tab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
 const scope = (id: string | undefined) => act(() => useCurrentProject.getState().set(id));
@@ -123,13 +127,13 @@ test.each([
   const chunk = { scope: "files", rev: "1", done: true, truncated: false, items };
   act(() => stream.mock.calls[0]![2].onData(new TextEncoder().encode(`${JSON.stringify(chunk)}\n`), () => {}));
   fireEvent.keyDown(input, { key: "Enter" });
-  const editor = await editorOf();
+  const editor = await editorOf("a.ts");
   await waitFor(() => expect(editor).toHaveTextContent("alpha"));
-  expect(targets()).toEqual([source("p")]);
+  expect(targets()).toEqual([source("p"), file("a.ts")]);
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("with no Git tools pane, a file of Ctrl+P is shown in one that is opened for it", async () => {
+test("a file of Ctrl+P is shown in a preview tab of its own, without Git tools", async () => {
   const { router } = show({ area: true });
   await screen.findByRole("button", { name: "a.ts" });
   act(() => useSource.setState({ recent: [a] }));
@@ -143,57 +147,39 @@ test("with no Git tools pane, a file of Ctrl+P is shown in one that is opened fo
         .run(),
   );
   fireEvent.click(await screen.findByRole("option", { name: a.path }));
-  const editor = await editorOf();
+  const editor = await editorOf("a.ts");
   await waitFor(() => expect(editor).toHaveTextContent("alpha"));
-  await waitFor(() => expect(pane()).toHaveFocus());
+  await waitFor(() => expect(editor).toHaveFocus());
+  expect(layout().tabs.map((tab) => !!tab.preview)).toEqual([true]);
   expect(router.state.location.pathname).toBe("/source");
 });
 
-test("with no Git tools pane, a new file is shown in the editor of one, whatever panel it was left on", async () => {
+test("a new file is shown in a tab of its own and takes the focus", async () => {
   const { wire } = show({ area: true });
   const key = { root: "project:p", path: "new.ts" };
   wire.handlers["files.create"] = () => {
     wire.docs.write(key, "made");
     return { key };
   };
-  useGitTools.getState().update("p", { panel: "log" });
   fireEvent.click(await screen.findByRole("button", { name: "새 파일" }));
   fireEvent.change(screen.getByRole("textbox", { name: "파일 경로" }), { target: { value: "new.ts" } });
   fireEvent.click(screen.getByRole("button", { name: "만들기" }));
-  await waitFor(async () => expect(await editorOf()).toHaveTextContent("made"));
-  expect(within(pane()).getByRole("button", { name: "편집기" })).toHaveAttribute("aria-pressed", "true");
-  await waitFor(() => expect(pane()).toHaveFocus());
+  await waitFor(async () => expect(await editorOf("new.ts")).toHaveTextContent("made"));
+  expect(targets()).toEqual([file("new.ts")]);
+  const made = await editorOf("new.ts");
+  await waitFor(() => expect(made).toHaveFocus());
 });
 
-test("what was typed in a code tab stays over another pane and over closing the Git tools pane", async () => {
-  show({ area: true });
-  fireEvent.doubleClick(await screen.findByRole("button", { name: "a.ts" }));
-  const editor = await editorOf();
-  await waitFor(() => expect(editor).toHaveTextContent("alpha"));
-  type(editor, " typed");
-  elsewhere();
-  await act(async () => void (await closeTargets(["empty:other"])));
-  expect(await editorOf()).toHaveTextContent("alpha typed");
-  await act(async () => void (await closeTargets(["source:p"])));
-  expect(screen.queryByRole("textbox", { name: "코드 편집기" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Git 도구" }));
-  expect(await editorOf()).toHaveTextContent("alpha typed");
-  expect(useDocuments.getState().find(a)?.text).toBe("alpha typed");
-  expect(useDocuments.getState().find(b)).toBeUndefined();
-});
-
-test("an address with a path opens it in that project's pane and leaves the scope", async () => {
+test("an address with a path opens the file in its own tab and leaves the scope", async () => {
   const { router } = show({ area: true });
   await screen.findByRole("button", { name: "a.ts" });
-  useGitTools.getState().update("q", { panel: "log" });
   await act(() => router.navigate({ to: "/source", search: { root: "project:q", path: "q.ts", line: 1, column: 1 } }));
-  await waitFor(async () => expect(await editorOf("other")).toHaveTextContent("other project"));
+  await waitFor(async () => expect(await editorOf("q.ts", "project:q")).toHaveTextContent("other project"));
   expect(useCurrentProject.getState().id).toBe("p");
-  expect(activePane(layout())).toEqual(source("q"));
+  expect(activePane(layout())).toEqual(file("q.ts", "project:q"));
   await act(() => router.navigate({ to: "/source", search: { root: "project:q" } as never }));
   await screen.findByRole("button", { name: "q.ts" });
   expect(useCurrentProject.getState().id).toBe("q");
-  expect(targets()).toEqual([source("q")]);
 });
 
 test("the pane of a project that is gone says so and closes", async () => {

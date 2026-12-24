@@ -1,25 +1,23 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Project } from "../../rpc/gen/rpc";
-import { folderSource, useStartSource } from "../../shell/startSource";
+import { useStartSource } from "../../shell/startSource";
 import { Button, Dialog, EmptyState } from "../../ui";
 import { closeTargets } from "../../workbench/open";
 import { usePane } from "../../workbench/pane";
 import { targetKey } from "../../workbench/target";
-import { keyId } from "../documents/offlineJournal";
-import { useDocuments } from "../documents/store";
 import { useProjectData } from "../projects/ProjectData";
 import { BlameGutter } from "./BlameGutter";
 import { CleanupPanel } from "./CleanupPanel";
 import { DependencyLens } from "./deps/DependencyLens";
-import { CodeTabs } from "./editor/CodeTabs";
 import { QuickOpen } from "./editor/QuickOpen";
 import { GitControls } from "./GitControls";
-import { choosePanel, type GitPanel, useGitTools } from "./gitTools";
+import { type GitPanel, useGitTools } from "./gitTools";
 import { LogView } from "./LogView";
 import { MergePanel } from "./merge/MergePanel";
+import { openFile } from "./openFile";
 import { SourceDiff } from "./SourceDiff";
 import s from "./source.module.css";
-import { projectTabs, useSource } from "./store";
+import { useSource } from "./store";
 
 /** The Git tools of one project. The scope does not reach it. */
 export function GitPane({ projectId }: { projectId: string }) {
@@ -39,38 +37,17 @@ function ProjectTools({ project }: { project: Project }) {
   const projectId = project.id;
   const root = `project:${projectId}`;
   const target = { projectId };
-  useEffect(() => useSource.getState().resume(root), [root]);
-  const panel = useGitTools((state) => state.byProject[projectId]?.panel ?? "editor");
+  const panel = useGitTools((state) => state.byProject[projectId]?.panel ?? "log");
   const selected = useGitTools((state) => state.byProject[projectId]?.selected);
-  const active = useSource((state) => {
-    const layout = projectTabs(state, root);
-    return layout.tabs.find((tab) => tab.id === layout.active[layout.group]);
-  });
+  // The last file of this project the user was in.
+  const recent = useSource((state) => state.recent.find((key) => key.root === root)?.path);
   const pane = usePane();
-  useStartSource("page", pane.active ? folderSource(project.path, active?.key.path) : undefined);
-  const locationRequest = useSource((state) => (active ? state.locations[keyId(active.key)]?.request : undefined));
-  useEffect(() => {
-    if (locationRequest !== undefined) useGitTools.getState().update(projectId, { panel: "editor" });
-  }, [locationRequest, projectId]);
-  // Quick open can select the active tab again. Wait for its document without requesting a cursor move.
-  const request = useSource((s) => (s.reveal?.root === root ? s.reveal : undefined));
-  const reveal = useDocuments((s) => {
-    if (!request?.path) return;
-    if (panel === "editor" || s.windowClosing || active?.key.path !== request.path) return false;
-    const doc = s.find(active.key);
-    if (!doc || (doc.state === "Loading" && !doc.error)) return;
-    return doc.state !== "Loading";
-  });
-  useEffect(() => {
-    if (reveal === undefined || useSource.getState().reveal !== request) return;
-    useSource.setState({ reveal: undefined });
-    if (reveal) useGitTools.getState().update(projectId, { panel: "editor" });
-  }, [request, reveal, projectId]);
-  const setPanel = (next: GitPanel) => choosePanel(projectId, { panel: next });
+  useStartSource("page", pane.active ? { kind: "folder", path: project.path } : undefined);
+  const setPanel = (next: GitPanel) => useGitTools.getState().update(projectId, { panel: next });
   // Its own dialog: the one of `Ctrl+P` searches the project of the scope.
   const [quickOpen, setQuickOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
-  const blamed = selected?.path ?? active?.key.path;
+  const blamed = selected?.path ?? recent;
   return (
     <div className={s.workspace}>
       <div className={s.toolbar}>
@@ -83,9 +60,6 @@ function ProjectTools({ project }: { project: Project }) {
       </div>
       <GitControls target={target} />
       <div className={s.toolbar}>
-        <Button aria-pressed={panel === "editor"} onClick={() => setPanel("editor")}>
-          편집기
-        </Button>
         {selected && (
           <Button aria-pressed={panel === "diff"} onClick={() => setPanel("diff")}>
             선택한 변경 · {selected.path}
@@ -104,33 +78,25 @@ function ProjectTools({ project }: { project: Project }) {
           의존성 점검
         </Button>
       </div>
-      <div className={s.editorWorkspace} hidden={panel !== "editor"}>
-        <CodeTabs root={root} />
+      <div className={s.gitPanel}>
+        {panel === "diff" &&
+          selected &&
+          (selected.conflicted ? (
+            <MergePanel target={target} initialPath={selected.path} choice={selected} />
+          ) : (
+            <SourceDiff target={target} path={selected.path} staged={selected.staged} />
+          ))}
+        {panel === "log" && <LogView target={target} />}
+        {panel === "blame" && blamed && (
+          <BlameGutter
+            target={target}
+            path={blamed}
+            onOpen={(line) => openFile({ root, path: blamed }, { location: { line, column: 1 } })}
+          />
+        )}
+        {panel === "cleanup" && <CleanupPanel target={target} />}
+        {panel === "deps" && <DependencyLens projectId={projectId} />}
       </div>
-      {panel !== "editor" && (
-        <div className={s.gitPanel}>
-          {panel === "diff" &&
-            selected &&
-            (selected.conflicted ? (
-              <MergePanel target={target} initialPath={selected.path} choice={selected} />
-            ) : (
-              <SourceDiff target={target} path={selected.path} staged={selected.staged} />
-            ))}
-          {panel === "log" && <LogView target={target} />}
-          {panel === "blame" && blamed && (
-            <BlameGutter
-              target={target}
-              path={blamed}
-              onOpen={(line) => {
-                void useSource.getState().open({ root, path: blamed }, { pinned: true, location: { line, column: 1 } });
-                setPanel("editor");
-              }}
-            />
-          )}
-          {panel === "cleanup" && <CleanupPanel target={target} />}
-          {panel === "deps" && <DependencyLens projectId={projectId} />}
-        </div>
-      )}
       <Dialog open={mergeOpen} onOpenChange={setMergeOpen} title="충돌 해결" width={1100}>
         {mergeOpen && <MergePanel target={target} />}
       </Dialog>

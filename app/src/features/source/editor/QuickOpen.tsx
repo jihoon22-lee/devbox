@@ -4,7 +4,7 @@ import { messageText } from "../../../rpc/messages";
 import { Dialog } from "../../../ui";
 import { keyId } from "../../documents/offlineJournal";
 import { useSearchStream } from "../../search/useSearchStream";
-import { openGitTools } from "../gitTools";
+import { openFile } from "../openFile";
 import s from "../source.module.css";
 import { useSource } from "../store";
 import { rankFiles, trimFileQuery } from "./quickOpenRanking";
@@ -61,8 +61,7 @@ export function QuickOpen({ projectId, onClose }: { projectId: string; onClose()
     const file = files[index];
     if (!file || refreshing || error) return;
     onClose();
-    // The code tabs are in the Git tools pane: without it the file would not be seen.
-    if (openGitTools(projectId)) void useSource.getState().open(file, { reveal: true });
+    openFile(file, { place: "preview" });
   };
   return (
     <Dialog open title="빠른 열기" onOpenChange={(open) => !open && onClose()}>

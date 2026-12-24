@@ -1,9 +1,13 @@
 import { Activity, Box, FileText, FolderGit2, Play, SquareDashed, SquareTerminal } from "lucide-react";
 import type { ReactNode } from "react";
+import { keyId } from "../features/documents/offlineJournal";
 import { NotePane } from "../features/notes/NotePane";
+import { openNotePopout } from "../features/notes/openNoteWindow";
 import { ContainerPane } from "../features/runs/ContainerPane";
 import { RunPane } from "../features/runs/RunPane";
 import { SystemPane } from "../features/runs/SystemPane";
+import { toDocKey } from "../features/source/editor/location";
+import { FilePane } from "../features/source/FilePane";
 import { GitPane } from "../features/source/GitPane";
 import { openNewTerminal } from "../features/terminal/newTerminal";
 import { openPopout } from "../features/terminal/popout";
@@ -45,16 +49,12 @@ export const KINDS: PaneKinds = {
     // A new shell in the folder of this one.
     split: (target, place) => void openNewTerminal({ place, beside: targetKey(target) }),
   },
-  // Source files move here with their section.
   document: {
     icon: <FileText size={14} />,
     ownsFocus: true,
     render: (target) =>
-      target.root === "vault" ? (
-        <NotePane path={target.path} />
-      ) : (
-        <CannotOpen onClose={() => void closeTargets([targetKey(target)])} />
-      ),
+      target.root === "vault" ? <NotePane path={target.path} /> : <FilePane docKey={toDocKey(target)} />,
+    popout: (target) => (target.root === "vault" ? openNotePopout(target.path) : openPopout("code", keyId(target))),
   },
   run: { icon: <Play size={14} />, render: (target) => <RunPane id={target.id} /> },
   container: { icon: <Box size={14} />, render: (target) => <ContainerPane id={target.id} /> },

@@ -53,9 +53,10 @@ function labelOf(target: Target): Label {
       return { title: PAGES[target.name] };
     case "document":
       // From the path alone: reading the whole note tree for a name is not worth it.
-      return target.root === "vault"
-        ? { title: stem(target.path), folder: folderOf(target.path) || undefined }
-        : { title: "파일" };
+      return {
+        title: target.root === "vault" ? stem(target.path) : target.path.split("/").at(-1)!,
+        folder: folderOf(target.path) || undefined,
+      };
     case "source":
       return { title: "Git 도구" };
     default:
@@ -96,14 +97,18 @@ export function useLabels(targets: Target[]): Map<string, Label> {
   const shells = targets.some((target) => target.kind === "terminal");
   const sessions = useSessions({ enabled: shells, poll: false });
   const shared = useOptionalProjectData();
-  const tools = targets.some((target) => target.kind === "source");
-  const own = useProjectList((shells || tools) && !shared);
+  const ofProject = (target: Target) =>
+    target.kind === "source" || (target.kind === "document" && target.root !== "vault");
+  const own = useProjectList((shells || targets.some(ofProject)) && !shared);
   const bells = useBells((state) => state.bells);
   return new Map(
     targets.map((target) => {
       const session = target.kind === "terminal" && sessions.items.find((item) => item.id === target.id);
       let label = session ? shellLabel(session, shared ?? own, !!bells[session.id]) : labelOf(target);
-      if (target.kind === "source") label = { ...label, project: linkName(shared ?? own, target.projectId) };
+      if (ofProject(target)) {
+        const projectId = target.kind === "source" ? target.projectId : (target as TargetOf<"document">).root.slice(8);
+        label = { ...label, project: linkName(shared ?? own, projectId) };
+      }
       const title = titles.get(targetKey(target));
       return [targetKey(target), title ? { ...label, title } : label];
     }),

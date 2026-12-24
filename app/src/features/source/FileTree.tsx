@@ -1,20 +1,20 @@
 import * as M from "@radix-ui/react-dropdown-menu";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { RpcError } from "../../rpc/client";
 import type { FileEntry, FileTreeCursor } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button } from "../../ui";
+import { openItems } from "../../workbench/menus";
+import { documentTarget } from "../../workbench/target";
+import { openFile } from "./openFile";
 import s from "./source.module.css";
-import { useSource } from "./store";
 export type FileAction = "create" | "rename" | "delete" | "code" | "cursor" | "zed" | "terminal";
 interface Props {
   projectId: string;
   showHidden: boolean;
   onAction(action: FileAction, entry: FileEntry): void;
-  /** Before a file opens; `false` keeps it closed. `twice`: a double press. */
-  onOpen?(twice: boolean): boolean | undefined;
 }
 export function FileTree(props: Props) {
   return <Folder {...props} dir="" />;
@@ -68,12 +68,12 @@ function Row({ entry, ...props }: Props & { entry: FileEntry }) {
   const [expanded, setExpanded] = useState(false);
   const [menu, setMenu] = useState(false);
   const directory = entry.kind === "directory";
-  const open = (pinned = false) => {
+  // Run once the menu has closed, so that the focus it gives back does not win.
+  const chosen = useRef<() => void>(undefined);
+  /** One press looks and stays in the list; two keep the tab and go there. */
+  const open = (twice = false) => {
     if (directory) setExpanded((value) => !value);
-    else {
-      if (props.onOpen?.(pinned) === false) return;
-      void useSource.getState().open(entry.key, { pinned });
-    }
+    else openFile(entry.key, twice ? {} : { place: "preview", show: "visible" });
   };
   const items: [FileAction, string][] = [
     ["create", "여기에 새 파일"],
@@ -129,7 +129,32 @@ function Row({ entry, ...props }: Props & { entry: FileEntry }) {
           </M.Trigger>
         </div>
         <M.Portal>
-          <M.Content className={s.menu} sideOffset={4} align="start">
+          <M.Content
+            className={s.menu}
+            sideOffset={4}
+            align="start"
+            onCloseAutoFocus={(event) => {
+              const run = chosen.current;
+              chosen.current = undefined;
+              if (!run) return;
+              event.preventDefault();
+              run();
+            }}
+          >
+            {menu &&
+              !directory &&
+              openItems(documentTarget(entry.key)).map((item) => (
+                <M.Item
+                  key={item.label}
+                  className={s.menuItem}
+                  disabled={item.disabled}
+                  onSelect={() => {
+                    chosen.current = item.onSelect;
+                  }}
+                >
+                  {item.label}
+                </M.Item>
+              ))}
             {items.map(([action, label]) => (
               <M.Item
                 key={action}

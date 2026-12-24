@@ -146,7 +146,7 @@ export function Shell() {
   const showPalette = useMemo(() => () => (forward ? forward("palette") : setPalette(true)), [forward]);
   useEffect(() => restorePreferences(), []);
   useShellKeys({ label, router, forward, showPalette, openProjects: setProjects });
-  useBottomTabs(router);
+  useBottomTabs();
   const screens = <RouterProvider router={router} />;
   return (
     <ProjectDataProvider>
@@ -168,7 +168,7 @@ export function Shell() {
         />
         <NotesCommands navigate={() => goSection("/notes")} />
         <SourceSession restore={ownsAttention} />
-        <SourceCommands forward={forward} navigate={() => goSection("/source")} />
+        <SourceCommands forward={forward} />
         <RunStopUndo />
         <ToastHost />
         {ownsAttention && (

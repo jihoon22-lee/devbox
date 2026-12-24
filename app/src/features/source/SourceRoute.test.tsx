@@ -2,14 +2,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeAll, expect, test } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
-import { LIMITS, targetsIn } from "../../workbench/layout";
+import { LIMITS, openPane, targetsIn } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
-import { useWorkbench } from "../../workbench/store";
+import { changeLayout, useWorkbench } from "../../workbench/store";
+import { documentTarget } from "../../workbench/target";
 import { useDocuments } from "../documents/store";
 import { ProjectDataProvider } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire, projects } from "../projects/test-wire";
-import { useGitTools } from "./gitTools";
 import { SourceRoute } from "./SourceRoute";
 import { a, b, changed, measureText, resetSource, show, type } from "./test-source";
 
@@ -47,7 +47,7 @@ test("hides_add_project_when_projects_exist", async () => {
 });
 
 test("source navigation exposes keyboard-selectable files changes and branches without losing dirty tabs", async () => {
-  show();
+  show({ area: true });
   fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
   await waitFor(() => expect(screen.getByRole("textbox", { name: "코드 편집기" })).toHaveTextContent("alpha"));
   type(screen.getByRole("textbox", { name: "코드 편집기" }), " retained");
@@ -62,8 +62,8 @@ test("source navigation exposes keyboard-selectable files changes and branches w
   expect(screen.getByRole("tab", { name: "a.ts" })).toBeVisible();
 });
 
-test("project switching keeps each dirty editor and ignores a late previous project's Git list", async () => {
-  const { wire } = show();
+test("project switching keeps each dirty file pane and ignores a late previous project's Git list", async () => {
+  const { wire } = show({ area: true });
   fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
   const editor = () => screen.getByRole("textbox", { name: "코드 편집기" });
   await waitFor(() => expect(editor()).toHaveTextContent("alpha"));
@@ -80,13 +80,9 @@ test("project switching keeps each dirty editor and ignores a late previous proj
   await waitFor(() => expect(editor()).toHaveTextContent("other project"));
   await act(async () => finish(changed({ path: "late-p.ts" })));
   expect(screen.queryByText("late-p.ts")).toBeNull();
-  expect(screen.queryByRole("tab", { name: "a.ts" })).toBeNull();
-  expect(useDocuments.getState().find(a)?.text).toBe("alpha dirty p");
-  act(() => useCurrentProject.getState().set("p"));
-  // The pane stays with the project it was last opened for until alpha's tools are chosen again.
-  expect(editor()).toHaveTextContent("other project");
-  fireEvent.click(await screen.findByRole("button", { name: "Git 도구" }));
-  await screen.findByRole("tab", { name: "a.ts" });
+  // The edited file keeps its tab: the next preview does not take its place.
+  expect(targets().map((target) => "path" in target && target.path)).toEqual(["a.ts", "q.ts"]);
+  tab("a.ts");
   expect(editor()).toHaveTextContent("alpha dirty p");
 });
 
@@ -197,8 +193,8 @@ test("a new branch name and a stash message stay through another list, and empty
   await waitFor(() => expect(stash()).toHaveValue(""));
 });
 
-test("over the tab limit neither a listed file nor a new one opens in the editor", async () => {
-  const { wire } = show();
+test("over the tab limit neither a listed file nor a new one is opened", async () => {
+  const { wire } = show({ area: true });
   wire.handlers["files.create"] = ({ key }) => ({ key });
   await screen.findByRole("button", { name: "a.ts" });
   act(() => {
@@ -213,16 +209,13 @@ test("over the tab limit neither a listed file nor a new one opens in the editor
   await act(() => useDocuments.getState().settled());
   expect(useDocuments.getState().find(a)).toBeUndefined();
   expect(wire.requests("documents.claim")).toHaveLength(0);
-  expect(useGitTools.getState().byProject.p).toBeUndefined();
   expect(targets()).toHaveLength(LIMITS.tabs);
 });
 
-test("a file deleted while no pane has shown it leaves no saved code tab behind", async () => {
-  const saved = "devbox.workspace.v1.files.p";
-  const row = (path: string, active: boolean) => ({ path, group: 0, pinned: true, active });
-  const tabs = [row("a.ts", true), row("b.ts", false)];
-  localStorage.setItem(saved, JSON.stringify({ at: 10, data: { tabs, group: 0 } }));
-  const { wire } = show({ restore: true, area: true });
+test("a restored file deleted before it was ever drawn leaves no pane behind", async () => {
+  changeLayout((now) => openPane(now, documentTarget(b), { place: "tab", show: false }));
+  changeLayout((now) => openPane(now, documentTarget(a), { place: "tab", show: true }));
+  const { wire } = show({ area: true });
   const rev = { hash: "hash", size: 5, mtimeNs: "1", ino: "2" };
   wire.handlers["files.stat"] = () => ({ key: b, kind: "file", rev });
   wire.handlers["files.delete"] = () => ({});
@@ -231,7 +224,6 @@ test("a file deleted while no pane has shown it leaves no saved code tab behind"
   const dialog = await screen.findByRole("dialog", { name: "파일 삭제" });
   await within(dialog).findByText("확인한 크기: 5 바이트");
   fireEvent.click(within(dialog).getByRole("button", { name: "삭제" }));
-  await waitFor(() =>
-    expect(JSON.parse(localStorage.getItem(saved)!).data.tabs.map((t: { path: string }) => t.path)).toEqual(["a.ts"]),
-  );
+  await waitFor(() => expect(targets()).toEqual([documentTarget(a)]));
+  expect(wire.requests("files.delete")).toHaveLength(1);
 });

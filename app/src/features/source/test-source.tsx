@@ -2,16 +2,17 @@ import { isolateHistory } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import { createMemoryHistory, Outlet, RouterProvider } from "@tanstack/react-router";
 import { act, render } from "@testing-library/react";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { RpcError } from "../../rpc/client";
-import { RpcProvider } from "../../rpc/RpcProvider";
+import { RpcProvider, useRpcSession } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
 import { SectionLayout } from "../../shell/SectionLayout";
 import { ToastHost, TooltipProvider, useToasts } from "../../ui";
 import { Area } from "../../workbench/Area";
+import { followDocuments, resetAsked } from "../../workbench/documents";
 import { watchInput } from "../../workbench/input";
 import { activePane } from "../../workbench/layout";
-import { resetWorkbench, useWorkbench } from "../../workbench/store";
+import { resetWorkbench, startWorkbench, useWorkbench } from "../../workbench/store";
 import { AgentDataProvider } from "../agents/AgentData";
 import { DocumentCloseDialog } from "../documents/DocumentCloseDialog";
 import { memoryJournal } from "../documents/offlineJournal";
@@ -40,6 +41,8 @@ export function measureText() {
 export function resetSource() {
   localStorage.clear();
   resetWorkbench();
+  resetAsked();
+  useSource.setState({ recent: [], locations: {}, checks: {}, quickOpen: false });
   useGitTools.setState({ byProject: {} });
   useMergeDrafts.setState({ entries: {} });
   useSourceGit.setState({ entries: {}, confirmation: undefined });
@@ -113,6 +116,8 @@ function Body() {
 }
 function Frame() {
   useEffect(() => watchInput(window), []);
+  const { client } = useRpcSession();
+  useLayoutEffect(() => followDocuments(client), [client]);
   return (
     <>
       <SectionLayout list={<Outlet />}>
@@ -130,17 +135,20 @@ export function show({
   initial = "/source",
   textA = "alpha",
   area = false,
+  imported = false,
 }: {
   restore?: boolean;
   initial?: string;
   textA?: string;
   /** With the real body; else the pane stands beside the list on `/source`. */
   area?: boolean;
+  /** Starts from what 1.0.5 left in the storage, as the first start after an update does. */
+  imported?: boolean;
 } = {}) {
   window.scrollTo = () => {};
   const wire = sourceWire(textA);
   useCurrentProject.setState({ id: "p" });
-  useSource.setState({ layouts: new Map(), recent: [], locations: {}, quickOpen: false, reveal: undefined });
+  if (imported) startWorkbench();
   const router = buildRouter(
     {
       frame: area ? Frame : () => <Outlet />,
@@ -168,7 +176,7 @@ export function show({
       <ProjectDataProvider>
         <NotesSession journal={journal} />
         <SourceSession restore={restore} />
-        <SourceCommands navigate={() => void router.navigate({ to: "/source" })} />
+        <SourceCommands />
         <DocumentCloseDialog />
         <TooltipProvider>
           <RouterProvider router={router} />

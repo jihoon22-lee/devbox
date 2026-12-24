@@ -6,7 +6,8 @@ import { messageText } from "../../rpc/messages";
 import { useRpc } from "../../rpc/RpcProvider";
 import { Button, useToasts } from "../../ui";
 import { startedHere } from "../../workbench/input";
-import { openTarget } from "../../workbench/open";
+import { closeTargets, openTarget } from "../../workbench/open";
+import { documentTarget, targetKey } from "../../workbench/target";
 import { needsCloseChoice, useDocuments } from "../documents/store";
 import { NoProjectState } from "../projects/AddProjectAction";
 import { useProjectData } from "../projects/ProjectData";
@@ -15,7 +16,6 @@ import { useCreateSession } from "../terminal/useSessions";
 import { BranchList } from "./BranchList";
 import { ChangesList } from "./ChangesList";
 import { CommitBox } from "./CommitBox";
-import { closeCodeTab } from "./editor/CodeTabs";
 import { openExternalEditor } from "./externalEditor";
 import { type FileOperation, FileOperationDialog } from "./FileOperationDialog";
 import { type FileAction, FileTree } from "./FileTree";
@@ -80,7 +80,7 @@ function ProjectSource({ project }: { project: Project }) {
       }
       if (kind === "delete") {
         const doc = useDocuments.getState().find(entry.key);
-        if (doc && needsCloseChoice(doc) && !(await closeCodeTab(entry.key))) return;
+        if (doc && needsCloseChoice(doc) && !(await closeTargets([targetKey(documentTarget(entry.key))]))) return;
       }
       const key =
         kind === "create"
@@ -122,12 +122,7 @@ function ProjectSource({ project }: { project: Project }) {
               <input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.currentTarget.checked)} />
               숨김 파일
             </label>
-            <FileTree
-              projectId={project.id}
-              showHidden={hidden}
-              onAction={(kind, entry) => void action(kind, entry)}
-              onOpen={(twice) => openGitTools(project.id, { panel: "editor" }, rowPlace(twice))}
-            />
+            <FileTree projectId={project.id} showHidden={hidden} onAction={(kind, entry) => void action(kind, entry)} />
           </>
         ) : section === "changes" ? (
           <>

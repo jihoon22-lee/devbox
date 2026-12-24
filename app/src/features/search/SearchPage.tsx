@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import type { Scope, SearchHit, SearchQuery } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
@@ -7,6 +6,7 @@ import { Button } from "../../ui";
 import { openTarget } from "../../workbench/open";
 import { noteTarget } from "../notes/notePaths";
 import { useCurrentProject } from "../projects/store";
+import { openFile } from "../source/openFile";
 import { CodePreview } from "./CodePreview";
 import { ProjectScope } from "./ProjectScope";
 import { SavedSearches } from "./SavedSearches";
@@ -165,12 +165,9 @@ export function SearchPage({ onOpenCode }: { onOpenCode?: (hit: SearchHit) => vo
   );
 }
 export function SearchRoute() {
-  const navigate = useNavigate();
   return (
     <SearchPage
-      onOpenCode={(hit) =>
-        void navigate({ to: "/source", search: { root: hit.root, path: hit.path, line: hit.line ?? 1, column: 1 } })
-      }
+      onOpenCode={(hit) => openFile(hit, { place: "preview", location: { line: hit.line ?? 1, column: 1 } })}
     />
   );
 }

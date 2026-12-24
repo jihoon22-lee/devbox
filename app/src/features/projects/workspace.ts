@@ -5,7 +5,8 @@ import { create } from "zustand";
 // Existing terminal sessions, recent files and unsaved edits have separate owners.
 const prefix = "devbox.workspace.v1.";
 const preference = "devbox.workspace.enabled";
-const parts = ["panels", "files", "run"] as const;
+// `files` and `run` are what 1.0.5 wrote: only read now, and removed with the rest.
+const parts = ["panels", "files", "run", "views"] as const;
 type Part = (typeof parts)[number];
 const maxChars = 32_768;
 const maxProjects = 64;

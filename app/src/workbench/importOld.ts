@@ -2,6 +2,7 @@ import { useCurrentProject } from "../features/projects/store";
 import { readWorkspace } from "../features/projects/workspace";
 import { startSection } from "../features/settings/preferences";
 import type { Tabs } from "../features/source/editor/tabs";
+import { readFileTabs } from "../features/source/editor/workspace";
 import { lastSection } from "../shell/router";
 import { clampRatio, type Layout, LIMITS, newLeaf, type Pane, type Tab } from "./layout";
 import { arranged } from "./saved";
@@ -79,7 +80,8 @@ export function readOld(): OldState {
     section: preference === "last" ? lastSection() : preference,
   };
   if (!id) return state;
-  // `files` stays empty until the body can draw a file pane.
+  const files = readFileTabs(`project:${id}`);
+  if (files.tabs.length) state.files = files;
   const run = readWorkspace(id, "run");
   if (record(run) && typeof run.runId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(run.runId)) state.run = run.runId;
   return state;

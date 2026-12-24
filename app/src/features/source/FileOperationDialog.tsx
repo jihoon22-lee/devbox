@@ -5,12 +5,16 @@ import { messageText } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Banner, Button, ConfirmDialog, Dialog } from "../../ui";
 import { startedHere } from "../../workbench/input";
+import { findPane } from "../../workbench/layout";
+import { closeTargets } from "../../workbench/open";
+import { useWorkbench } from "../../workbench/store";
+import { documentTarget, targetKey } from "../../workbench/target";
 import { useDocuments } from "../documents/store";
 import { validCodeKey } from "./editor/location";
-import { openGitTools } from "./gitTools";
+import { openFile } from "./openFile";
+import { forgetPosition } from "./positions";
 import { invalidateProjectTrees, projectIdFromRoot } from "./session";
 import s from "./source.module.css";
-import { useSource } from "./store";
 export type FileOperation = { kind: "create" | "rename" | "delete"; key: DocKey };
 export function FileOperationDialog({ operation, onClose }: { operation: FileOperation; onClose(): void }) {
   return operation.kind === "delete" ? (
@@ -64,12 +68,13 @@ function DeleteDialog({ docKey, onClose }: { docKey: DocKey; onClose(): void }) 
     </ConfirmDialog>
   );
 }
-/** A code tab nobody has opened since a reload is only in the saved record: nothing else would take it out. */
+/** A restored pane nobody has looked at has no document that would show its file as deleted. */
 function forget(key: DocKey) {
-  // An open document keeps its tab, where its text can still be read.
+  // An open document keeps its pane, where its text can still be read.
   if (useDocuments.getState().find(key)) return;
-  useSource.getState().resume(key.root);
-  useSource.getState().send({ type: "closed", key });
+  const pane = targetKey(documentTarget(key));
+  if (findPane(useWorkbench.getState().layout, pane)) void closeTargets([pane]);
+  forgetPosition(key);
 }
 function NameDialog({ operation, onClose }: { operation: FileOperation; onClose(): void }) {
   const [name, setName] = useState(operation.key.path);
@@ -91,8 +96,7 @@ function NameDialog({ operation, onClose }: { operation: FileOperation; onClose(
         const file = await create.mutateAsync({ key });
         // Closed first: the pane cannot take the focus from under a dialog.
         onClose();
-        if (openGitTools(projectId, { panel: "editor" }, { show: here() ? "focus" : "behind" }))
-          await useSource.getState().open(file.key, { pinned: true });
+        openFile(file.key, { show: here() ? "focus" : "behind" });
       } else {
         const doc = useDocuments.getState().find(operation.key);
         await rename.mutateAsync({ key: operation.key, to: key, leaseId: doc?.leaseId ?? null });

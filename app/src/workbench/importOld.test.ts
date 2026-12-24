@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { useCurrentProject } from "../features/projects/store";
 import { setWorkspaceEnabled, writeWorkspace } from "../features/projects/workspace";
-import { emptyTabs, reduceTabs, type Tabs } from "../features/source/editor/tabs";
 import { importOld, type OldState, readOld, sanitizeProjects } from "./importOld";
 import { activePane, type Layout, LIMITS, targetsIn } from "./layout";
 import { targetKey } from "./target";
 import { checkLayout } from "./test-layout";
+import { OLD_TABS, OLD_TABS_ONE, OLD_TABS_RIGHT } from "./test-old";
 
 type OldPane = OldState["layouts"][string]["tabs"][number]["root"];
 const s = (session: string): OldPane => ({ kind: "leaf", session });
@@ -24,26 +24,9 @@ const names = (layout: Layout) =>
   layout.tabs.map((tab) => targetsIn(tab.root).map((x) => (x.kind === "document" ? x.path : (x as { id: string }).id)));
 const shown = (layout: Layout) => targetKey(activePane(layout)!);
 
-/** Two groups: three files left, two right; the right group has the focus. */
-function files(): Tabs {
-  const root = "project:p";
-  return (
-    [
-      ["l1", 0],
-      ["l2", 0],
-      ["r1", 1],
-      ["r2", 1],
-      ["l3", 0],
-    ] as const
-  ).reduce(
-    (tabs, [path, group]) => reduceTabs(tabs, { type: "open", key: { root, path }, pinned: path !== "l3", group }),
-    emptyTabs(),
-  );
-}
-
 describe("importOld", () => {
   test("two file groups become one split tab and one tab for each other file", () => {
-    const layout = imported({ scope: "project:p", files: files(), section: "/source" });
+    const layout = imported({ scope: "project:p", files: OLD_TABS(), section: "/source" });
     expect(names(layout)).toEqual([["l3", "r2"], ["l1"], ["l2"], ["r1"]]);
     expect(layout.tabs[0]!.root).toMatchObject({ kind: "split", dir: "row", ratio: 0.5 });
     expect(layout.tabs.every((tab) => !tab.preview && !tab.pinned)).toBe(true);
@@ -53,16 +36,13 @@ describe("importOld", () => {
   });
 
   test("the active file of the active group has the focus", () => {
-    const tabs = reduceTabs(files(), { type: "activate", id: files().active[1]! });
+    const tabs = OLD_TABS_RIGHT();
     const layout = imported({ scope: "project:p", files: tabs, section: "/source" });
     expect(shown(layout)).toBe(targetKey({ kind: "document", root: "project:p", path: "r2" }));
   });
 
   test("one group alone gives one tab for each file", () => {
-    const tabs = reduceTabs(
-      reduceTabs(emptyTabs(), { type: "open", key: { root: "project:p", path: "a" }, pinned: true }),
-      { type: "open", key: { root: "project:p", path: "b" }, pinned: true },
-    );
+    const tabs = OLD_TABS_ONE();
     expect(names(imported({ files: tabs }))).toEqual([["a"], ["b"]]);
   });
 
@@ -70,7 +50,7 @@ describe("importOld", () => {
     const state: Partial<OldState> = {
       scope: "project:p",
       layouts: { "project:p": { tabs: one(["1", s("A")], ["2", s("B")]).tabs, active: "2" } },
-      files: files(),
+      files: OLD_TABS(),
       run: "r9",
     };
     expect(shown(imported({ ...state, section: "/runs" }))).toBe("run:r9");
@@ -161,7 +141,7 @@ describe("readOld", () => {
     expect(readOld()).toEqual({ layouts: {}, scope: "all", section: "/agents" });
   });
 
-  test("names the scope, and reads the run only of a project and no files yet", () => {
+  test("names the scope, and reads the run and the files only of a project", () => {
     writeWorkspace("p", "run", { runId: "r1" });
     writeWorkspace("p", "files", { group: 0, tabs: [{ path: "a", group: 0, pinned: true, active: true }] });
     useCurrentProject.setState({ unlinked: true });
@@ -169,7 +149,7 @@ describe("readOld", () => {
     useCurrentProject.setState({ id: "p", unlinked: false });
     const state = readOld();
     expect(state).toMatchObject({ scope: "project:p", run: "r1" });
-    expect(state.files).toBeUndefined();
+    expect(state.files?.tabs.map((tab) => tab.key)).toEqual([{ root: "project:p", path: "a" }]);
   });
 
   test("the start section wins over the last one, and broken values are passed over", () => {

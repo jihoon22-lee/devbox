@@ -5,10 +5,13 @@ import { keyId } from "../features/documents/offlineJournal";
 import { needsCloseChoice, useDocuments } from "../features/documents/store";
 import { inTransition, runDocumentTransition, useTransitions } from "../features/documents/transition";
 import { recheckDocument } from "../features/documents/useOpenDocument";
+import { toDocKey } from "../features/source/editor/location";
+import { forgetPosition, movePaths } from "../features/source/positions";
+import { noteRecent } from "../features/source/store";
 import type { RpcClient } from "../rpc/client";
 import type { DocKey } from "../rpc/gen/rpc";
 import { useToasts } from "../ui";
-import { findPane, keepTab, type Layout, LIMITS, retarget, targetsIn } from "./layout";
+import { activePane, findPane, keepTab, type Layout, LIMITS, retarget, targetsIn } from "./layout";
 import { CANCELLED, dropPanes, openTarget } from "./open";
 import { changeLayout, useWorkbench } from "./store";
 import { documentTarget, type Target, type TargetOf, targetKey } from "./target";
@@ -23,6 +26,10 @@ const asked = new Map<string, number>();
 export const askedFor = (key: DocKey) => asked.get(keyId(key)) ?? 0;
 export function noteAsked(key: DocKey): void {
   asked.set(keyId(key), askedFor(key) + 1);
+}
+/** For tests: a run of the app in which nothing was asked for yet. */
+export function resetAsked(): void {
+  asked.clear();
 }
 
 /** Whether only the user can say what happens to the text. */
@@ -46,7 +53,9 @@ async function closeSafely(key: DocKey, choice?: CloseChoice, shown?: Doc): Prom
   if (left) {
     dispatch(left.id, { type: "journalTick" });
     // A save the daemon refused is not sent again by itself.
-    if (left.policy.kind === "note" && left.state === "Dirty" && !left.error) dispatch(left.id, { type: "save" });
+    // Nor is one sent that the user chose to discard.
+    if (left.policy.kind === "note" && left.state === "Dirty" && !left.error && (choice ?? "save") === "save")
+      dispatch(left.id, { type: "save" });
   }
   return done;
 }
@@ -164,9 +173,12 @@ function keepEdited(): void {
 /** A pane that just left took its document with it. What cannot close comes back as a tab behind. */
 function closeLeft(target: TargetOf<"document">): void {
   const id = find(target)?.id;
-  if (useDocuments.getState().windowClosing || findPane(layoutNow(), targetKey(target)) || !id) return;
+  if (useDocuments.getState().windowClosing || findPane(layoutNow(), targetKey(target))) return;
+  // With the pane goes where the file was read up to.
+  if (!id) return forgetPosition(target);
   void runDocumentTransition(target, async () => {
     const done = await closeSafely(target);
+    if (done) forgetPosition(target);
     // By ID: renamed meanwhile, it comes back under its new name.
     const left = done ? undefined : useDocuments.getState().docs[id];
     const back = left && documentTarget(left.key);
@@ -181,23 +193,30 @@ function closeLeft(target: TargetOf<"document">): void {
  */
 export function followDocuments(client: RpcClient): () => void {
   // Panes that left while their document was marked: looked at again when the mark is lifted.
-  const later = new Map<string, TargetOf<"document">>();
+  const later = new Map<string, { target: TargetOf<"document">; id?: string }>();
   const offs = [
     useWorkbench.subscribe(({ layout }, before) => {
       if (layout === before.layout) return;
       const now = documentsIn(layout);
       for (const [key, target] of documentsIn(before.layout)) {
         if (now.has(key)) continue;
-        if (inTransition(target)) later.set(keyId(target), target);
+        if (inTransition(target)) later.set(keyId(target), { target, id: find(target)?.id });
         else closeLeft(target);
       }
       keepEdited();
+      // The recent files: each project file whose pane becomes the active one.
+      const active = activePane(layout);
+      const was = activePane(before.layout);
+      if (active?.kind === "document" && active.root !== "vault" && (!was || targetKey(was) !== targetKey(active)))
+        noteRecent(toDocKey(active));
     }),
     useTransitions.subscribe(({ busy }) => {
-      for (const [id, target] of later) {
-        if (busy.has(id)) continue;
-        later.delete(id);
-        closeLeft(target);
+      for (const [mark, { target, id }] of later) {
+        if (busy.has(mark)) continue;
+        later.delete(mark);
+        // By ID: renamed meanwhile, it is looked at under its new name.
+        const doc = id ? useDocuments.getState().docs[id] : undefined;
+        closeLeft(doc ? documentTarget(doc.key) : target);
       }
     }),
     // At once, before anything is drawn: a pane still under the old name would claim that name again.
@@ -208,6 +227,8 @@ export function followDocuments(client: RpcClient): () => void {
         if (!old || keyId(old.key) === keyId(doc.key)) continue;
         const from = targetKey(documentTarget(old.key));
         recheckDocument(doc.key);
+        // Before the pane leaves its old name, which would otherwise be taken for a closed one.
+        movePaths(old.key, doc.key);
         changeLayout((layout) => retarget(layout, from, documentTarget(doc.key)));
       }
       keepEdited();
@@ -216,6 +237,7 @@ export function followDocuments(client: RpcClient): () => void {
     client.subscribe(
       "documents.moved",
       (_rev, moved) => {
+        movePaths(moved.from, moved.to);
         for (const [key, target] of documentsIn(layoutNow())) {
           const to = movedKey(target, moved.from, moved.to);
           if (!to || find(target)) continue;

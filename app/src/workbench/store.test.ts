@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { useCurrentProject } from "../features/projects/store";
 import { setWorkspaceEnabled, writeWorkspace } from "../features/projects/workspace";
-import { emptyTabs, reduceTabs } from "../features/source/editor/tabs";
-import { saveFileTabs } from "../features/source/editor/workspace";
 import { useToasts } from "../ui";
 import * as old from "./importOld";
 import { activePane, closePane, emptyLayout, type Layout, openPane, targetsIn } from "./layout";
@@ -10,7 +8,7 @@ import { SAVED_KEY, UNREADABLE_KEY } from "./saved";
 import { changeLayout, resetWorkbench, startWorkbench, useWorkbench } from "./store";
 import { type Target, targetKey } from "./target";
 import { checkLayout } from "./test-layout";
-import { OLD_LAYOUT, OLD_LAYOUT_WITH_ALL } from "./test-old";
+import { OLD_FILES, OLD_LAYOUT, OLD_LAYOUT_WITH_ALL } from "./test-old";
 
 const t = (id: string): Target => ({ kind: "terminal", id });
 const layout = () => useWorkbench.getState().layout;
@@ -45,11 +43,7 @@ const oldText = () => OLD_KEYS.map((key) => localStorage.getItem(key));
 /** What 1.0.5 left behind: its layouts as it wrote them, and the rest written by the code that still writes it. */
 async function install(project: string | undefined, all = false) {
   localStorage.setItem("devbox.terminalLayout", all ? OLD_LAYOUT_WITH_ALL : OLD_LAYOUT);
-  const files = (["a.ts", "b.ts", "c.ts"] as const).reduce(
-    (tabs, path) => reduceTabs(tabs, { type: "open", key: { root: "project:p1", path }, pinned: true }),
-    emptyTabs(),
-  );
-  saveFileTabs("project:p1", files);
+  writeWorkspace("p1", "files", OLD_FILES);
   writeWorkspace("p1", "run", { runId: "run-1" });
   localStorage.setItem("devbox.lastSection", "/terminal");
   // 1.0.5 saved only the ID.
@@ -68,7 +62,12 @@ afterEach(() => resetWorkbench());
 
 describe("the first start after 1.0.5", () => {
   test.each([
-    ["a chosen project", "p1", "terminal:shared", [["shared", "api"], ["loose"], ["web"], ["run-1"]]],
+    [
+      "a chosen project",
+      "p1",
+      "terminal:shared",
+      [["shared", "api"], ["loose"], ["web"], ["a.ts"], ["b.ts"], ["c.ts"], ["run-1"]],
+    ],
     ["no chosen project", undefined, "terminal:loose", [["shared"], ["loose"], ["api"], ["web"]]],
   ])("imports the layout with %s", async (_, project, active, expected) => {
     await install(project);

@@ -1,10 +1,13 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { targetsIn } from "../../workbench/layout";
+import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { NotesWire } from "../notes/test-wire";
-import { bindSourceWorkspace, recordPosition, useSource } from "../source/store";
+import { openFile } from "../source/openFile";
+import { bindPositions, recordPosition, rememberPosition } from "../source/positions";
 import { ProjectDataProvider, useProjectData } from "./ProjectData";
 import { scopeOf, useCurrentProject } from "./store";
 import { ProjectWire, projects } from "./test-wire";
@@ -14,6 +17,7 @@ afterEach(() => {
   cleanup();
   useCurrentProject.getState().set(undefined);
   localStorage.clear();
+  resetWorkbench();
 });
 
 test("another window removing a project prevents late saves but retains the unsaved editor buffer", async () => {
@@ -26,7 +30,7 @@ test("another window removing a project prevents late saves but retains the unsa
   wire.handlers["projects.list"] = () => ({ rev: "1", items: projects });
   wire.docs.write(key, "initial");
   const disconnect = useDocuments.getState().connect(wire.docs, { journal: memoryJournal() });
-  const unbind = bindSourceWorkspace();
+  const unbind = bindPositions();
   try {
     useCurrentProject.getState().set("a");
     render(
@@ -37,7 +41,11 @@ test("another window removing a project prevents late saves but retains the unsa
       </RpcProvider>,
     );
     await screen.findByText("1");
-    await useSource.getState().open(key, { pinned: true });
+    expect(openFile(key)).toBe(true);
+    expect(useWorkbench.getState().layout.tabs.flatMap((tab) => targetsIn(tab.root))).toEqual([
+      { kind: "document", ...key },
+    ]);
+    useDocuments.getState().open(key, { kind: "code" });
     await useDocuments.getState().settled();
     useDocuments.getState().edit(key, "unsaved");
     writeWorkspace("a", "run", { runId: "old" });
@@ -50,15 +58,17 @@ test("another window removing a project prevents late saves but retains the unsa
     expect(readWorkspace("a", "run")).toEqual({ runId: "old" });
     expect(useCurrentProject.getState().id).toBe("a");
 
+    rememberPosition(key);
     recordPosition(key, { head: 2 });
-    localStorage.removeItem("devbox.workspace.v1.files.a");
+    // The other window took the record away while this write waits.
+    localStorage.removeItem("devbox.workspace.v1.views.a");
     wire.handlers["projects.list"] = () => ({ rev: "3", items: [projects[1]] });
     act(() => wire.emit("projects.changed", { rev: "3" }, "3"));
     await screen.findByText("3");
     await waitFor(() => expect(useCurrentProject.getState().id).toBeUndefined());
     window.dispatchEvent(new Event("pagehide"));
     writeWorkspace("a", "panels", { listWidth: 415 });
-    for (const part of ["files", "panels", "run"])
+    for (const part of ["files", "views", "panels", "run"])
       expect(localStorage.getItem("devbox.workspace.v1." + part + ".a")).toBeNull();
     expect(readWorkspace("b", "panels")).toEqual({ listWidth: 303 });
     expect(useDocuments.getState().find(key)).toMatchObject({ state: "Dirty", text: "unsaved" });

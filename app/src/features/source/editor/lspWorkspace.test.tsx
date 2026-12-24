@@ -2,6 +2,11 @@ import { undo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, expect, test } from "vitest";
+import type { RpcClient } from "../../../rpc/client";
+import { followDocuments, resetAsked } from "../../../workbench/documents";
+import { activePane, LIMITS, targetsIn } from "../../../workbench/layout";
+import { openTarget } from "../../../workbench/open";
+import { resetWorkbench, useWorkbench } from "../../../workbench/store";
 import { EditorHost } from "../../documents/EditorHost";
 import { memoryJournal } from "../../documents/offlineJournal";
 import { useDocuments } from "../../documents/store";
@@ -23,9 +28,14 @@ beforeAll(() =>
     getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
   }),
 );
+let unfollow = () => {};
 afterEach(() => {
+  unfollow();
   cleanup();
   stop();
+  localStorage.clear();
+  resetWorkbench();
+  resetAsked();
 });
 async function setup() {
   const rpc = new FakeDocumentsDaemon();
@@ -75,6 +85,34 @@ test.each(["outside", "resource", "disk", "lease", "generation"])(
     expect(context.rpc.count("documents.save")).toBe(0);
   },
 );
+
+test.each([
+  ["refused, with every text as it was,", LIMITS.tabs - 1],
+  ["made, with the new panes behind the active one,", 3],
+])("an edit of three unopened files is %s at %i tabs", async (_name, tabs) => {
+  const rpc = new FakeDocumentsDaemon();
+  const files = ["src/c.ts", "src/d.ts", "src/e.ts"].map((path) => ({ ...a, path }));
+  for (const file of files) rpc.write(file, "😀c");
+  stop = useDocuments.getState().connect(rpc, { journal: memoryJournal() });
+  unfollow = followDocuments(rpc as unknown as RpcClient);
+  for (let i = 0; i < tabs; i++) openTarget({ kind: "run", id: `r${i}` }, { show: "behind" });
+  const context = await capturedContext(rpc, uris, files);
+  const before = activePane(useWorkbench.getState().layout);
+  const changes = { changes: Object.fromEntries(files.map((file) => [uris.uri(file), [edit("C")]])) };
+  const applied = applyWorkspaceEdit(context, changes);
+  const room = tabs === 3;
+  if (room) await act(() => applied);
+  else await expect(applied).rejects.toThrow("파일 상태가 바뀌었거나");
+  expect(files.map((file) => useDocuments.getState().find(file)?.text)).toEqual(
+    files.map(() => (room ? "😀C" : "😀c")),
+  );
+  const layout = useWorkbench.getState().layout;
+  expect(layout.tabs).toHaveLength(tabs + (room ? 3 : 0));
+  expect(layout.tabs.flatMap((tab) => targetsIn(tab.root)).filter((t) => t.kind === "document")).toHaveLength(
+    room ? 3 : 0,
+  );
+  expect(activePane(layout)).toEqual(before);
+});
 
 test.each([
   ["a'b.ts", "a%27b.ts"],

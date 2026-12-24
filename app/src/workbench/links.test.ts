@@ -53,7 +53,7 @@ test("a source address names a file of a project, or only the project for the li
     scope: { kind: "project", id: "p" },
   });
   const link = readLink("/source", { root: "project:p", path: "src/a.ts", line: 2 })!;
-  expect(link).toMatchObject({ section: "/source", target: { kind: "source", projectId: "p" } });
+  expect(link).toMatchObject({ section: "/source", target: { kind: "document", root: "project:p", path: "src/a.ts" } });
   expect(link.scope).toBeUndefined();
   for (const search of [
     {},

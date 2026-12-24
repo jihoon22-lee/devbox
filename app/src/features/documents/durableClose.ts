@@ -15,6 +15,8 @@ export function durableClose(
     async keep(doc: Doc): Promise<boolean> {
       // Once another window owns the lease, neither shared journal is ours to replace.
       if (doc.state === "Recovering" || doc.state === "ReadOnly") return false;
+      // Deleted outside with nothing typed: there is no draft, and the daemon takes none at a saved sequence.
+      if (doc.state === "Orphaned" && doc.editSeq <= doc.savedSeq) return true;
       const draft = { kind: "draft", seq: doc.editSeq, baseRev: journalBase(doc), text: doc.text } as const;
       if (client.state === "ready") {
         if (!doc.leaseId) return false;

@@ -390,12 +390,12 @@ test("forced-colors-keep-highlight-on-pressed-selected-and-highlighted-items", a
       }
       // The panel buttons are in the Git tools pane.
       await page.getByRole("button", { name: "Git 도구", exact: true }).click();
-      const editor = page.getByRole("button", { name: "편집기", exact: true });
-      await expect(editor).toHaveAttribute("aria-pressed", "true");
-      expect((await look(editor)).border, "pressed source toggle border").toBe(highlight);
       const log = page.getByRole("button", { name: "커밋 기록", exact: true });
-      await expect(log).toHaveAttribute("aria-pressed", "false");
-      expect((await look(log)).border, "unpressed source toggle border").not.toBe(highlight);
+      await expect(log).toHaveAttribute("aria-pressed", "true");
+      expect((await look(log)).border, "pressed source toggle border").toBe(highlight);
+      const cleanup = page.getByRole("button", { name: "작업 폴더 정리", exact: true });
+      await expect(cleanup).toHaveAttribute("aria-pressed", "false");
+      expect((await look(cleanup)).border, "unpressed source toggle border").not.toBe(highlight);
 
       await page.goto(at("/notes", stack.gatewayUrl));
       await page.getByRole("button", { name: "owned 메뉴", exact: true }).click({ timeout: 10_000 });

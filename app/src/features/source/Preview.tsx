@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import type { DocKey, SourcePreview } from "../../rpc/gen/rpc";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { RenderedPreview } from "../notes/RenderedPreview";
+import { openFile } from "./openFile";
 import { previewLink, svgBlob } from "./previewHelpers";
 import s from "./source.module.css";
-import { useSource } from "./store";
 
 export function Preview({ docKey, text }: { docKey: DocKey; text: string }) {
   const { client, state } = useRpcSession();
@@ -34,11 +34,7 @@ export function Preview({ docKey, text }: { docKey: DocKey; text: string }) {
     result?.root === docKey.root && result.path === docKey.path && result.text === text ? result.rendered : undefined;
   const follow = (href: string) => {
     const target = previewLink(docKey, href);
-    if (target)
-      void useSource
-        .getState()
-        .open(target, { pinned: true })
-        .catch(() => setError("파일을 열지 못했습니다."));
+    if (target) openFile(target);
   };
   if (current?.kind === "svg") return <SvgPreview text={current.text} />;
   return (

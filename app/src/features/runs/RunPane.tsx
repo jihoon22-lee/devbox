@@ -14,6 +14,7 @@ import { targetKey } from "../../workbench/target";
 import { useProjectList } from "../projects/ProjectData";
 import { ProjectError } from "../projects/ProjectError";
 import { useCurrentProject } from "../projects/store";
+import { openFile } from "../source/openFile";
 import { LogView } from "./LogView";
 import { type LogEditorTarget, useLogLocationOpener } from "./openLogLocation";
 import { usePinnedLogSources } from "./pinnedSources";
@@ -25,8 +26,8 @@ export function useLogActions(projectId: string | undefined) {
   const client = useRpc();
   const navigate = useNavigate();
   const [editor, setEditor] = useKept<LogEditorTarget>("editor", "devbox");
-  const openLocation = useLogLocationOpener(client, projectId ?? "", editor, (key, location) => {
-    void navigate({ to: "/source", search: { ...key, ...location } });
+  const openLocation = useLogLocationOpener(client, projectId ?? "", editor, (key, { line, column = 1 }) => {
+    openFile(key, { location: { line, column } });
   });
   const projects = useProjectList();
   const pin = (sources: LogSource[]) => {
