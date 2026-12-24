@@ -459,6 +459,7 @@ export function cut(text: string, before?: Cut, long = LONG): Cut {
     at = end + 1;
   }
   const kept = { state, at };
+  const whole = state.done.length;
   // The last line may still change its meaning, so it is read on a copy.
   state = copy(state);
   if (at < text.length) read(state, text, at, text.length, long);
@@ -479,8 +480,10 @@ export function cut(text: string, before?: Cut, long = LONG): Cut {
   } else segment(state, "markdown", text.length);
   const pieces = state.done.map((piece, index) => {
     const known = old?.pieces[index];
-    return known && same(piece, known) ? known : piece;
+    return known && (piece === known || same(piece, known)) ? known : piece;
   });
+  // The same objects from now on, so that they are not compared again with every piece of text.
+  kept.state.done = pieces.slice(0, whole);
   const result = { text, pieces };
   committed.set(result, kept);
   return result;

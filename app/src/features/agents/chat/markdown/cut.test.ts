@@ -241,6 +241,19 @@ describe("cut of a growing text", () => {
       grows(text, () => 1 + Math.floor(step() * 30), 20);
   });
 
+  it("a_piece_compares_only_the_end", () => {
+    let text = Array.from({ length: 500 }, (_, i) => `문단\n\n\`\`\`\nx = ${i};\n\`\`\`\n\n`).join("");
+    let now = cut(text);
+    // The first piece of text may still go through all of them once.
+    now = cut((text += "다음 "), now);
+    // Two pieces that are not the same object are compared by their fields.
+    const compared = vi.spyOn(Object, "entries");
+    now = cut((text += "글"), now);
+    expect(now.pieces.length).toBeGreaterThan(1000);
+    expect(compared.mock.calls.length).toBeLessThan(5);
+    compared.mockRestore();
+  });
+
   it("goes on where it stopped with plain text", () => {
     grows(`앞\n\n${"[a](".repeat(3000)}\n\n뒤\n`, () => 997);
   });
