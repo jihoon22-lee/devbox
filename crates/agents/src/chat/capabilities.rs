@@ -2,7 +2,7 @@
 //! without a conversation; one question runs at a time for one command and program file.
 
 use super::{
-    launch::{CHAINED, ends_elsewhere, tool_line},
+    launch::{tool_line, unusable},
     probe, store as chats,
     wire::*,
 };
@@ -180,8 +180,8 @@ impl AgentsService {
         let Some(family) = chat_family(&profile) else {
             return Ok(ChatSupport::Unsupported);
         };
-        if ends_elsewhere(family, &profile.command) {
-            let message = CHAINED.to_owned();
+        if let Some(message) = unusable(family, &profile.command) {
+            let message = message.to_owned();
             return Ok(ChatSupport::Terminal { message });
         }
         if family == Family::OpenCode {

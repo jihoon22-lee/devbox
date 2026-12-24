@@ -1,0 +1,184 @@
+//! `agents.capabilities` for Pi and omp, with a real daemon, `fake-pi.py` and `fake-omp.py`: what
+//! they can do is asked without a conversation, which either would keep.
+
+mod support;
+
+use devbox_cli::client::Client;
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+use support::{chat::*, rpc::*, settings::*};
+
+async fn ask(client: &Client, profile: &str) -> Value {
+    let params = json!({"profile":profile,"fresh":true});
+    call(client, "agents.capabilities", params).await
+}
+
+/// What the daemon says of the tool while the scripted one is set up as `setup` says.
+async fn answer(rpc: &RpcChat, client: &Client, setup: Value) -> Value {
+    rpc.set_up(setup);
+    ask(client, rpc.tool.profile).await
+}
+
+fn values(ready: &Value, list: &str) -> Vec<String> {
+    let all = ready[list].as_array().expect("a list").iter();
+    all.map(|one| one["value"].as_str().expect("a value").to_owned())
+        .collect()
+}
+
+fn support_of<'a>(ready: &'a Value, item: &str) -> &'a Value {
+    let support = ready["support"].as_array().expect("support");
+    let found = support.iter().find(|one| one[0] == item);
+    &found.expect("item")[1]
+}
+
+#[tokio::test]
+async fn a_tool_is_asked_without_a_conversation() {
+    let probes = [
+        (
+            PI,
+            "1.10.0",
+            json!(["--mode", "rpc", "--no-approve", "--no-session"]),
+        ),
+        (
+            OMP,
+            "19.8.0",
+            json!([
+                "--mode",
+                "rpc-ui",
+                "--cwd=.",
+                "--no-lsp",
+                "--no-session",
+                "--only-mcp=devbox-none"
+            ]),
+        ),
+    ];
+    for (tool, version, arguments) in probes {
+        let rpc = RpcChat::launched(tool, json!({}));
+        let client = rpc.chat.daemon.client().await;
+        let ready = ask(&client, tool.profile).await;
+        assert_eq!(ready["state"], "ready", "{ready}");
+        assert_eq!(
+            (&ready["version"], &ready["worked"]),
+            (&json!(version), &Value::Null)
+        );
+        assert_eq!(values(&ready, "models"), ["mock/mock-a", "mock/mock-b"]);
+        let permissions = values(&ready, "permissions");
+        let (offered, approves) = match tool {
+            OMP => (vec!["always-ask", "write", "yolo"], "yes"),
+            _ => (vec!["unasked"], "no"),
+        };
+        assert_eq!(permissions, offered);
+        assert_eq!(support_of(&ready, "approval"), approves);
+        let works = tool == OMP;
+        assert_eq!(
+            ready["features"],
+            json!({"steer":true,"compact":true,"slashText":true,"work":works})
+        );
+        assert_eq!(ready["support"].as_array().expect("support").len(), 11);
+        assert_eq!(ready["ignored"], json!([]));
+
+        // In a folder of Devbox's own, and nothing is left of it.
+        let folder = rpc.chat.daemon.paths.data_dir.join("agent-probe");
+        let starts = rpc.starts();
+        assert_eq!(starts.len(), 1, "{tool:?}");
+        assert_eq!(starts[0]["args"], arguments);
+        assert_eq!(starts[0]["cwd"], json!(folder));
+        let own = json!("OMP_DAEMON_DIR");
+        let apart = starts[0]["env"].as_array().expect("names").contains(&own);
+        assert_eq!(apart, tool == OMP);
+        assert_eq!(rpc.told(), Vec::<String>::new());
+        assert!(rpc.conversations().is_empty(), "{tool:?}");
+        assert_eq!(rpc.tools(), Vec::<i32>::new());
+        // Asked once: a window that opens later is told what is known.
+        let known = json!({"profile":tool.profile});
+        assert_eq!(call(&client, "agents.capabilities", known).await, ready);
+        assert_eq!(rpc.starts().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_tool_that_is_not_ready_says_why() {
+    for (tool, needs, before, old) in [
+        (PI, "1.10.0", "1.9.4", "1.9.4"),
+        (OMP, "19.8.0", "omp/19.4.2", "19.4.2"),
+    ] {
+        let mut rpc = RpcChat::new(tool);
+        rpc.profile(&format!("{} --mode json --verbose", tool.profile));
+        rpc.chat.daemon.launch();
+        let client = rpc.chat.daemon.client().await;
+        let too_old = json!({"state":"old","version":old,"needs":needs});
+        let answered = answer(&rpc, &client, json!({"version":before})).await;
+        assert_eq!(answered, too_old);
+        if tool == OMP {
+            // One that does not even start with what Devbox gives it is asked for its version.
+            let refuses = json!({"version":before,"dies":"Error: unknown flag: --only-mcp"});
+            assert_eq!(answer(&rpc, &client, refuses).await, too_old);
+        }
+        let signed_out = answer(&rpc, &client, json!({"signedIn":false})).await;
+        assert_eq!(signed_out, json!({"state":"signIn"}), "{tool:?}");
+
+        let said = "The settings cannot be read";
+        let broken = answer(&rpc, &client, json!({"dies":said})).await;
+        assert_eq!(broken, json!({"state":"failed","message":said}));
+        assert!(!rpc.chat.log().contains(said));
+
+        // What loses against the words of a conversation is named, and the rest goes through.
+        rpc.set_up(json!({}));
+        let ready = ask(&client, "other").await;
+        assert_eq!(ready["state"], "ready", "{ready}");
+        let dropped = json!([{"name":"--mode","rights":false}]);
+        assert_eq!(ready["ignored"], dropped, "{tool:?}");
+        let last = rpc.starts().pop().expect("a start");
+        assert_eq!(last["args"][2], "--verbose", "{last}");
+
+        let program = rpc.chat.daemon.home.path().join("bin").join(tool.profile);
+        std::fs::remove_file(program).expect("remove the tool");
+        let missing = json!({"state":"missing","command":tool.profile});
+        assert_eq!(answer(&rpc, &client, json!({})).await, missing);
+        assert_eq!(rpc.tools(), Vec::<i32>::new());
+    }
+}
+
+/// omp starts in an empty folder, where such a word names something else. Pi does not.
+#[tokio::test]
+async fn a_command_that_leans_on_the_folder_is_refused_before_a_start() {
+    let said = "이 명령은 시작한 폴더에 따라 달라져서 omp 대화에는 쓸 수 없습니다. 설정에서 전체 경로로 적어 주세요.";
+    for tool in BOTH {
+        let mut rpc = RpcChat::new(tool);
+        rpc.profile(&format!("{} --extension ./mine.ts", tool.profile));
+        rpc.chat.daemon.launch();
+        let client = rpc.chat.daemon.client().await;
+        let answer = ask(&client, "other").await;
+        if tool == OMP {
+            assert_eq!(answer, json!({"state":"failed","message":said}));
+        } else {
+            assert_eq!(answer["state"], "ready", "{answer}");
+        }
+        assert_eq!(rpc.starts().len(), usize::from(tool != OMP));
+    }
+}
+
+/// Neither says its version through the pipes, so it is read beside the conversation.
+#[tokio::test]
+async fn the_version_that_worked_is_remembered() {
+    for (tool, version) in [(PI, "1.10.0"), (OMP, "19.8.0")] {
+        let rpc = RpcChat::launched(tool, json!({}));
+        let client = rpc.chat.daemon.client().await;
+        let id = start(&client, rpc.request("hi")).await;
+        state(&client, &id, "idle").await;
+        let deadline = Instant::now() + PATIENCE;
+        while rpc.chat.record().await["version"] != version {
+            assert!(Instant::now() < deadline, "{tool:?}: a version in time");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        submit(&client, &id, "more", "send").await;
+        accepted_as(&rpc.chat, "more").await;
+        state(&client, &id, "idle").await;
+        let ready = ask(&client, tool.profile).await;
+        assert_eq!(
+            (&ready["state"], &ready["worked"]),
+            (&json!("ready"), &json!(version)),
+            "{ready}"
+        );
+    }
+}
