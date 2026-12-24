@@ -282,3 +282,18 @@ async fn symlinked_files_and_folders_are_not_indexed() -> T {
         .map_err(|e| format!("{e:?}"))?;
     assert_only_a(&n).await
 }
+
+/// The document watcher asks for this when it lost events.
+#[tokio::test]
+async fn a_resync_of_document_changes_reads_the_vault_again() -> T {
+    let n = fixture(&[("a.md", "a\n")]).await;
+    n.svc.start().await?;
+    n.write("new/b.md", "b\n");
+    n.hub.resync::<devbox_documents::DocumentsChanged>();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while n.index_title("new/b.md").await.is_err() {
+        assert!(tokio::time::Instant::now() < deadline, "never indexed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Ok(())
+}

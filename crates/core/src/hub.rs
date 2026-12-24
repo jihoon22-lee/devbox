@@ -85,6 +85,19 @@ impl Hub {
         }
     }
 
+    /// Tells every subscriber of the topic to read again, when what changed cannot be
+    /// published one by one.
+    pub fn resync<T: Topic>(&self) {
+        let subs = self.subs.lock().expect("hub lock");
+        for sub in subs.get(T::NAME).into_iter().flat_map(|list| list.iter()) {
+            let mut state = sub.state.lock().expect("subscription lock");
+            state.events.clear();
+            state.lagged = true;
+            drop(state);
+            sub.notify.notify_one();
+        }
+    }
+
     pub fn subscriber_count(&self, topic: &str) -> usize {
         self.subs
             .lock()

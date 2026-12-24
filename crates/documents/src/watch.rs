@@ -8,7 +8,7 @@ use devbox_core::Hub;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -18,6 +18,10 @@ const EVENT_CHANNEL_CAP: usize = 256;
 const MAX_BATCH_PATHS: usize = 2_048;
 const MAX_KNOWN_PATHS: usize = 8_192;
 const MAX_WATCHED_DIRS: usize = 256;
+/// Notes looked at below the folders of one batch: the cap of the notes' own first scan.
+const MAX_FOLDER_NOTES: usize = 20_000;
+/// The longest wait for a burst that lost events to end before looking again.
+const BURST_LIMIT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct State {
@@ -67,15 +71,9 @@ impl Watch {
             return;
         }
         let (tx, mut rx) = mpsc::channel::<Vec<PathBuf>>(EVENT_CHANNEL_CAP);
-        let handler = move |event: notify::Result<notify::Event>| {
-            // Our own hash reads raise open/close-nowrite events; only changes matter.
-            if let Ok(event) = event
-                && !matches!(event.kind, notify::EventKind::Access(_))
-                && let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(event.paths)
-            {
-                tracing::debug!("document watch event queue full; dropping burst");
-            }
-        };
+        let missed = Arc::new(AtomicBool::new(false));
+        let lost = missed.clone();
+        let handler = move |event| forward(&tx, &lost, event);
         let config = notify::Config::default().with_follow_symlinks(false);
         match RecommendedWatcher::new(handler, config) {
             Ok(watcher) => st.watcher = Some(watcher),
@@ -88,20 +86,32 @@ impl Watch {
         tokio::spawn(async move {
             while let Some(first) = rx.recv().await {
                 let mut batch = HashSet::new();
-                extend_capped(&mut batch, first, MAX_BATCH_PATHS);
+                let mut cut = extend_capped(&mut batch, first, MAX_BATCH_PATHS);
                 let deadline = tokio::time::sleep(BATCH);
                 tokio::pin!(deadline);
                 while batch.len() < MAX_BATCH_PATHS {
                     tokio::select! {
                         _ = &mut deadline => break,
                         more = rx.recv() => match more {
-                            Some(paths) => extend_capped(&mut batch, paths, MAX_BATCH_PATHS),
+                            Some(paths) => cut |= extend_capped(&mut batch, paths, MAX_BATCH_PATHS),
                             None => break,
                         },
                     }
                 }
-                let Some(watch) = watch.upgrade() else { break };
-                let _ = tokio::task::spawn_blocking(move || watch.check(batch)).await;
+                if cut || missed.load(Ordering::SeqCst) {
+                    // One look covers this batch and the rest of the burst, so wait for its end.
+                    let end = tokio::time::Instant::now() + BURST_LIMIT;
+                    while tokio::time::Instant::now() < end
+                        && matches!(tokio::time::timeout(BATCH, rx.recv()).await, Ok(Some(_)))
+                    {
+                    }
+                    missed.store(false, Ordering::SeqCst);
+                    let Some(watch) = watch.upgrade() else { break };
+                    let _ = tokio::task::spawn_blocking(move || watch.look_again()).await;
+                } else {
+                    let Some(watch) = watch.upgrade() else { break };
+                    let _ = tokio::task::spawn_blocking(move || watch.check(batch)).await;
+                }
             }
         });
     }
@@ -213,8 +223,71 @@ impl Watch {
             path: rel.into(),
         })
     }
-    fn check(&self, batch: HashSet<PathBuf>) {
+    /// What a batch stands for. A vault folder may have got notes before it got its watch,
+    /// and a path that is gone may have been a folder with open documents.
+    fn expand(&self, batch: &HashSet<PathBuf>) -> HashSet<PathBuf> {
+        let root = self.state.lock().expect("watch").vault.clone();
+        let root = root.map(|(_, root)| root);
+        let (mut out, mut budget) = (batch.clone(), MAX_FOLDER_NOTES);
         for path in batch {
+            match std::fs::symlink_metadata(path) {
+                Ok(meta) if meta.is_dir() => {
+                    let Some(root) = root.as_deref() else {
+                        continue;
+                    };
+                    let visible = path
+                        .strip_prefix(root)
+                        .is_ok_and(|rel| !rel.as_os_str().is_empty() && !rel.iter().any(hidden));
+                    // A folder that is itself in the batch walks what is below it.
+                    let mut above = path.ancestors().skip(1);
+                    if !visible || above.any(|a| a != root && batch.contains(a)) {
+                        continue;
+                    }
+                    let folders = notes_below(path, &mut out, &mut budget);
+                    // Told as gone once: that must not hide the next time it goes.
+                    let mut st = self.state.lock().expect("watch");
+                    for folder in folders {
+                        st.known.remove(&folder);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    let mut st = self.state.lock().expect("watch");
+                    let State { docs, known, .. } = &mut *st;
+                    // The folder's own event takes its notes along; forget them, so that
+                    // the same bytes coming back are told again.
+                    known.retain(|p, _| p == path || docs.contains_key(p) || !p.starts_with(path));
+                    out.extend(docs.keys().filter(|p| p.starts_with(path)).cloned());
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+    /// Events were lost: folders may be unwatched and what was told is unknown, so the
+    /// vault is watched anew and every reader is told to read again.
+    fn look_again(&self) {
+        let open: HashSet<PathBuf> = {
+            let mut st = self.state.lock().expect("watch");
+            let State {
+                watcher,
+                vault,
+                docs,
+                known,
+                ..
+            } = &mut *st;
+            known.retain(|p, _| docs.contains_key(p));
+            if let (Some(watcher), Some((_, root))) = (watcher, vault)
+                && watcher.watch(root, RecursiveMode::Recursive).is_err()
+            {
+                tracing::warn!("vault watch unavailable");
+            }
+            docs.keys().cloned().collect()
+        };
+        self.hub.resync::<crate::DocumentsChanged>();
+        self.check(open);
+    }
+    fn check(&self, batch: HashSet<PathBuf>) {
+        for path in self.expand(&batch) {
             let Some(key) = Self::key_for(&self.state.lock().expect("watch"), &path) else {
                 continue;
             };
@@ -237,6 +310,59 @@ impl Watch {
     }
 }
 
+fn forward(
+    tx: &mpsc::Sender<Vec<PathBuf>>,
+    missed: &AtomicBool,
+    event: notify::Result<notify::Event>,
+) {
+    let Ok(event) = event else { return };
+    // Our own hash reads raise open/close-nowrite events; only changes matter.
+    if matches!(event.kind, notify::EventKind::Access(_)) {
+        return;
+    }
+    // The kernel's own overflow comes without paths: the empty message wakes the reader.
+    if event.need_rescan() {
+        missed.store(true, Ordering::SeqCst);
+    }
+    if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(event.paths) {
+        missed.store(true, Ordering::SeqCst);
+    }
+}
+
+fn hidden(name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(b".")
+}
+
+/// Adds the notes below `dir`, following no link and entering no hidden folder, and
+/// returns the folders walked.
+fn notes_below(dir: &Path, notes: &mut HashSet<PathBuf>, budget: &mut usize) -> Vec<PathBuf> {
+    let (mut stack, mut folders) = (vec![dir.to_path_buf()], Vec::new());
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if hidden(&entry.file_name()) {
+                continue;
+            }
+            if kind.is_dir() {
+                stack.push(path);
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+                && *budget > 0
+            {
+                *budget -= 1;
+                notes.insert(path);
+            }
+        }
+        folders.push(dir);
+    }
+    folders
+}
+
 /// `Some(None)` = absent, `None` = not a readable regular file (skip).
 fn disk_rev(path: &Path) -> Option<Option<DiskRev>> {
     let (parent, name) = (path.parent()?, path.file_name()?.to_str()?);
@@ -251,13 +377,15 @@ fn disk_rev(path: &Path) -> Option<Option<DiskRev>> {
     }
 }
 
-fn extend_capped(batch: &mut HashSet<PathBuf>, paths: Vec<PathBuf>, cap: usize) {
+/// Whether a path had to be left out.
+fn extend_capped(batch: &mut HashSet<PathBuf>, paths: Vec<PathBuf>, cap: usize) -> bool {
     for path in paths {
         if batch.len() >= cap {
-            break;
+            return true;
         }
         batch.insert(path);
     }
+    false
 }
 
 #[cfg(test)]
@@ -287,8 +415,9 @@ mod tests {
     fn extend_capped_bounds_batch_size() {
         let mut batch = HashSet::new();
         let paths = (0..10).map(|i| PathBuf::from(format!("/p/{i}"))).collect();
-        extend_capped(&mut batch, paths, 4);
+        assert!(extend_capped(&mut batch, paths, 4), "paths were left out");
         assert_eq!(batch.len(), 4);
+        assert!(!extend_capped(&mut batch, Vec::new(), 4));
     }
 
     #[tokio::test]
@@ -318,3 +447,6 @@ mod tests {
         assert!(watch.state.lock().expect("watch").watched_dirs.is_empty());
     }
 }
+#[cfg(test)]
+#[path = "watch_tests.rs"]
+mod watch_tests;
