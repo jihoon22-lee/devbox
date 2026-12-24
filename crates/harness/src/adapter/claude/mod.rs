@@ -318,7 +318,7 @@ impl Session {
                     .as_deref()
                     .is_some_and(|id| id != self.conversation())
             {
-                return self.leave_conversation(step, &line);
+                return self.leave_conversation(step);
             }
             if self.sent_again(&line) {
                 return;

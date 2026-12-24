@@ -269,17 +269,8 @@ impl Session {
         step.events.push(Event::TurnEnded { turn: turn.id, end });
     }
 
-    /// The line is of another conversation: closes everything, gives back what waited, asks for
-    /// `Terminate`.
-    pub(super) fn leave_conversation(&mut self, step: &mut Step, line: &wire::Line<'_>) {
-        // What the line says went in is not given back: whether it did is unknown.
-        let mut named = line.uuids().to_vec();
-        if line.kind.as_deref() == Some("command_lifecycle")
-            && let Some(said) = line.read::<wire::Lifecycle>()
-            && !matches!(said.state.as_deref(), Some("queued" | "cancelled"))
-        {
-            named.extend(said.command_uuid);
-        }
+    /// The tool went to another conversation: closes everything and asks for `Terminate`.
+    pub(super) fn leave_conversation(&mut self, step: &mut Step) {
         if self.0.turn.is_none() {
             let by = if self.0.held.is_empty() {
                 TurnBy::Tool
@@ -295,9 +286,9 @@ impl Session {
         let reason = FailReason::Other;
         let message = LEFT.into();
         self.end_turn(step, TurnEnd::Failed { reason, message });
-        // What was only written may have been read: it stays unconfirmed.
+        // An instruction may have been read and may still run, also one that only waited: it stays
+        // unconfirmed. A compaction that did not go in just did not happen here.
         for given in std::mem::take(&mut self.0.given) {
-            // A compaction is no instruction: one that did not go in just did not happen.
             if matches!(given.kind, GivenKind::Compact) {
                 // Told here: a late `NotWritten` would tell it again.
                 self.0.writes.wrote(given.write);
@@ -306,10 +297,6 @@ impl Session {
                         message: String::new(),
                     });
                 }
-            } else if given.state == GivenState::Waiting && !named.contains(&given.id) {
-                step.events.push(Event::Returned {
-                    instruction: given.id,
-                });
             }
         }
         self.0.pending.clear();
@@ -324,7 +311,7 @@ impl Session {
     pub(super) fn waited(&mut self, step: &mut Step) {
         if self.0.left == Some(Left::Ending) {
             self.0.left = Some(Left::Stopped);
-            step.process = Some(ProcessStep::StopScope);
+            step.process = Some(ProcessStep::Kill);
         }
     }
 

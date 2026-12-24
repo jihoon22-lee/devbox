@@ -102,9 +102,15 @@ fn an_answer_goes_back_under_its_question() {
         [ChatChoice::Refuse, ChatChoice::RefuseAndStop]
     );
     assert!(card.complete);
-    let ChatAsk::Question { text, fields } = &card.ask else {
+    let ChatAsk::Question {
+        asker,
+        text,
+        fields,
+    } = &card.ask
+    else {
         panic!("{card:?}");
     };
+    assert_eq!(*asker, None);
     assert_eq!(text, "");
     let options = ["Auth", "Metrics"].map(|label| FieldOption {
         value: label.into(),

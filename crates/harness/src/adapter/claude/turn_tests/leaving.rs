@@ -87,10 +87,8 @@ fn another_conversation_is_left_at_once() {
         key: "g1-t1/toolu_1".into(),
         status: ItemStatus::Stopped,
     };
-    assert_eq!(
-        step.events,
-        [closed, ended("g1-t1", left.clone()), returned("v")]
-    );
+    // Neither `v`, which waits in the tool's line, nor `w`: either may still run.
+    assert_eq!(step.events, [closed, ended("g1-t1", left.clone())]);
     assert_eq!(step.process, Some(ProcessStep::Terminate));
 
     let mut drive = opened();
@@ -118,7 +116,7 @@ fn a_tool_that_left_and_does_not_end_is_stopped() {
     assert_eq!(drive.adapter.wake(), ten);
     let step = drive.input(Input::Wake);
     let stop = Step {
-        process: Some(ProcessStep::StopScope),
+        process: Some(ProcessStep::Kill),
         ..Step::default()
     };
     assert_eq!(step, stop);
@@ -143,10 +141,13 @@ fn a_tool_that_left_and_does_not_end_is_stopped() {
     assert_eq!(drive.input(Input::Wake), Step::default());
 }
 
+/// The tool may run what stands in its line before it ends, and one given back is sent again.
 #[test]
-fn what_the_foreign_line_names_is_not_given_back() {
+fn nothing_the_tool_had_is_given_back() {
     let left = failed(FailReason::Other, "도구가 다른 대화로 넘어가서 멈췄습니다.");
     for line in [
+        json!({"type": "command_lifecycle", "command_uuid": "v", "state": "queued",
+            "session_id": "other"}),
         json!({"type": "command_lifecycle", "command_uuid": "v", "state": "started",
             "session_id": "other"}),
         json!({"type": "system", "subtype": "init", "user_message_uuids": ["v"],
@@ -154,26 +155,18 @@ fn what_the_foreign_line_names_is_not_given_back() {
     ] {
         let mut drive = given("u", text("first"));
         drive.line(&life("u", "started"));
-        for id in ["v", "w"] {
-            drive.command(steer(id, text("x")));
-            drive.line(&life(id, "queued"));
-        }
-        let step = drive.line(&line);
-        assert_eq!(
-            step.events,
-            [ended("g1-t1", left.clone()), returned("w")],
-            "{line}"
-        );
-    }
-
-    // Queued or taken back, it did not go in.
-    for state in ["queued", "cancelled"] {
-        let mut drive = given("u", text("first"));
-        drive.line(&life("u", "started"));
         drive.command(steer("v", text("x")));
         drive.line(&life("v", "queued"));
-        let step = drive.line(&json!({"type": "command_lifecycle", "command_uuid": "v",
-            "state": state, "session_id": "other"}));
-        assert_eq!(step.events[1], returned("v"), "{state}");
+        let step = drive.line(&line);
+        assert_eq!(step.events, [ended("g1-t1", left.clone())], "{line}");
     }
+
+    // One that certainly did not reach the tool still is.
+    let mut drive = given("u", text("first"));
+    drive.line(&life("u", "started"));
+    let given = drive.unconfirmed(Input::Do(steer("v", text("x"))));
+    let other = json!({"type": "system", "subtype": "init", "session_id": "other"});
+    assert_eq!(drive.line(&other).events, [ended("g1-t1", left)]);
+    let step = drive.unconfirmed(Input::NotWritten(given.writes[0].id));
+    assert_eq!(step.events, [returned("v")]);
 }

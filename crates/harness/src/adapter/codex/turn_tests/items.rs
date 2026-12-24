@@ -79,7 +79,11 @@ fn every_kind_of_item_becomes_a_common_one() {
             ChatItemBody::Files {
                 files: vec![
                     file("/a", ChatFileChange::Add, "@@ -0,0 +1,2 @@\n+x\n+y\n"),
-                    file("/b", ChatFileChange::Delete, "@@ -1,1 +0,0 @@\n-z\n"),
+                    file(
+                        "/b",
+                        ChatFileChange::Delete,
+                        "@@ -1,1 +0,0 @@\n-z\n\\ No newline at end of text\n",
+                    ),
                     file("/c", ChatFileChange::Move { to: "/d".into() }, "@@\n"),
                     file("/e", ChatFileChange::Add, ""),
                 ],
@@ -385,7 +389,7 @@ fn what_a_tool_did_is_not_shown_as_something_else() {
     };
     assert_eq!(
         files[0].diff,
-        "@@ -0,0 +1,3 @@\n+rm x\\u{d}safe\n+\\u{1b}]0;\n+last\n"
+        "@@ -0,0 +1,3 @@\n+rm x\\u{d}safe\n+\\u{1b}]0;\n+last\n\\ No newline at end of text\n"
     );
 
     let tool = body(

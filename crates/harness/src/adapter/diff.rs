@@ -45,16 +45,8 @@ pub(super) fn sides(old: &str, new: &str) -> Sides {
     }
 }
 
-/// The diff of a file that gets `content`, which says when its last line does not end.
-pub(super) fn new_file(content: &str) -> String {
-    let mut diff = whole(content, '+');
-    if !content.is_empty() && !content.ends_with('\n') {
-        diff.push_str(NO_END);
-    }
-    diff
-}
-
-/// The diff of an added or removed file, from its content.
+/// The diff of an added or removed file, from its content. It says when the last line does not
+/// end.
 pub(super) fn whole(content: &str, sign: char) -> String {
     let lines = content.lines().count();
     if lines == 0 {
@@ -65,9 +57,7 @@ pub(super) fn whole(content: &str, sign: char) -> String {
     } else {
         format!("-1,{lines} +0,0")
     };
-    let body: String = content
-        .lines()
-        .map(|line| format!("{sign}{line}\n"))
-        .collect();
-    format!("@@ {range} @@\n{body}")
+    let body = marked(content, sign);
+    let end = if content.ends_with('\n') { "" } else { NO_END };
+    format!("@@ {range} @@\n{body}{end}")
 }

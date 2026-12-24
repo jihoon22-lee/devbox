@@ -2,8 +2,8 @@
 
 use super::{Claude, Session, State, VERSION, open, past, trust};
 use crate::adapter::{
-    Adapter, ChatFeatures, FolderSettings, Open, Place, Saved, Support, SupportItem, Tool,
-    TrustFiles,
+    Adapter, ChatFeatures, FolderSettings, IgnoredOption, Open, Place, Probe, ProbeInput,
+    ProbeStep, Probed, Saved, Support, SupportItem, Tool, TrustFiles,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use std::io;
@@ -28,7 +28,25 @@ const SUPPORT: [(SupportItem, Support); 11] = {
     ]
 };
 
+/// Stands in for the check of the tool, which is not written yet.
+struct Unasked;
+
+impl Probe for Unasked {
+    fn step(&mut self, _input: ProbeInput<'_>) -> ProbeStep {
+        let message = String::new();
+        ProbeStep::Done(Probed::Failed { message })
+    }
+}
+
 impl Tool for Claude {
+    fn probe(&self, _client: &str) -> (Vec<String>, Box<dyn Probe>) {
+        (Vec::new(), Box::new(Unasked))
+    }
+
+    fn ignored(&self, _words: &[String]) -> Vec<IgnoredOption> {
+        Vec::new()
+    }
+
     fn support(&self) -> &'static [(SupportItem, Support)] {
         &SUPPORT
     }

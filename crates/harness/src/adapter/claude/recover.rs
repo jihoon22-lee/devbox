@@ -13,12 +13,6 @@ impl Session {
             return;
         }
         self.0.gap = true;
-        // What stood in line may have gone in since: it is given back no more.
-        for given in &mut self.0.given {
-            if given.state == GivenState::Waiting {
-                given.state = GivenState::Written;
-            }
-        }
         // The lines that told the mode from before a plan may be the missing ones.
         self.0.before_plan = None;
         self.question(step);

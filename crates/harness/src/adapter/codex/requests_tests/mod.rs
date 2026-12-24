@@ -283,6 +283,24 @@ fn what_could_reorder_or_hide_is_written_out() {
         panic!("{request:?}");
     };
     assert_eq!(files[0].diff, "@@ -0,0 +1,1 @@\n+\\u{1b}[8mrm\n");
+
+    // A last line that does not end is not drawn like one that does.
+    let gone = json!([{"path": "/w/a", "kind": {"type": "delete"}, "diff": "x"}]);
+    for (at, (changes, line)) in [
+        (added("x"), "@@ -0,0 +1,1 @@\n+x\n"),
+        (gone, "@@ -1,1 +0,0 @@\n-x\n"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        file_item(&mut drive, changes);
+        let request = card(&ask(&mut drive, 2 + at as u64, FILES, json!({})));
+        let ChatAsk::Permission { files, .. } = request.ask else {
+            panic!("{request:?}");
+        };
+        let marked = format!("{line}\\ No newline at end of text\n");
+        assert_eq!(files[0].diff, marked);
+    }
 }
 
 #[test]

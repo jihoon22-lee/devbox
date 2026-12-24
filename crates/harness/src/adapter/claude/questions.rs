@@ -116,6 +116,7 @@ pub(super) fn card(input: Option<&RawValue>) -> (ChatRequest, String) {
     let fields = fields.collect();
     let card = ChatRequest {
         ask: ChatAsk::Question {
+            asker: None,
             text: previews.join("\n\n"),
             fields,
         },

@@ -2,7 +2,7 @@
 //! are still open.
 
 use super::{Session, wire};
-use crate::adapter::diff::{marked, new_file, sides};
+use crate::adapter::diff::{marked, sides, whole};
 use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::{Cleaner, clean, sha256_hex, short_id, visible};
 use crate::model::{ChatFile, ChatFileChange, ChatItemBody, ChatOutput, ItemStatus};
@@ -138,7 +138,7 @@ pub(super) fn body(tool: &str, input: &Value) -> Option<ChatItemBody> {
         },
         "Write" => {
             // There is no old text to take line ends from, so every CR is shown.
-            let diff = new_file(&visible(&text(&input.content)));
+            let diff = whole(&visible(&text(&input.content)), '+');
             edited(&text(&input.file_path), ChatFileChange::Write, diff)
         }
         // Where in the file it is, is not known yet.

@@ -2,7 +2,7 @@
 
 use super::items::{Held, OpenItem, files};
 use super::{Session, wire};
-use crate::adapter::diff::{new_file, sides};
+use crate::adapter::diff::{sides, whole};
 use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::{clean, patch, short_id};
 use crate::model::{ChatFileChange, ChatItemBody, ChatOutput, ItemStatus, NoticeCode, NoticeLevel};
@@ -109,7 +109,7 @@ fn changed(done: &wire::Done, path: &str) -> ChatItemBody {
         let content = patch(&texts(done.content.as_deref()));
         (
             ChatFileChange::Add,
-            new_file(&content),
+            whole(&content, '+'),
             done.file_path.as_ref(),
         )
     } else {

@@ -90,6 +90,7 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
     Ok(TrustFiles {
         files: search.found.into_iter().collect(),
         without: !named.any,
+        note: None,
     })
 }
 

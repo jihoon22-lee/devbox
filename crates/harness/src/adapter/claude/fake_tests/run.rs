@@ -236,7 +236,7 @@ impl Run {
             match process {
                 ProcessStep::CloseInput => self.stdin = None,
                 ProcessStep::Terminate => self.signal(rustix::process::Signal::TERM),
-                ProcessStep::StopScope => self.signal(rustix::process::Signal::KILL),
+                ProcessStep::Kill => self.signal(rustix::process::Signal::KILL),
             }
         }
         self.events[from..].to_vec()
