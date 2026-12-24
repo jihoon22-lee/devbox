@@ -321,6 +321,7 @@ impl Session {
                 let answer: wire::Initialized = read(body);
                 self.remember(&answer);
                 self.0.mode = answer.current_permission_mode;
+                self.heard_mode();
                 self.0.work = crons(answer.work_in_flight);
             }
             Pending::Settings => self.0.settings = Some(read(body)),
@@ -338,6 +339,7 @@ impl Session {
                     return self.fail(step, OpenFailure::OtherSettings);
                 }
                 self.0.mode = answer.mode;
+                self.heard_mode();
             }
             // The lines of a `Set` are not answered here.
             _ => {}
@@ -493,6 +495,7 @@ impl Session {
 
     fn opened(&mut self, step: &mut Step) {
         self.0.phase = Phase::Opened;
+        self.opened_in_plan();
         self.0.stderr = String::new();
         let applied = self.0.settings.take().and_then(|settings| settings.applied);
         let effort = applied.and_then(|applied| applied.effort);

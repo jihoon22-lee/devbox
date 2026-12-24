@@ -229,6 +229,8 @@ impl Session {
         };
         self.0.blocked = None;
         self.0.api_error = None;
+        self.0.plan_item = None;
+        self.0.plan_approved = false;
         self.close_requests(step, Some(&turn.id));
         self.close_items(step, |item| item.turn.as_ref() == Some(&turn.id));
         step.events.push(Event::TurnEnded { turn: turn.id, end });

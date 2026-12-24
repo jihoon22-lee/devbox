@@ -28,6 +28,7 @@ enum Kind {
     Read,
     Fetch,
     Mcp,
+    Plan,
     Other,
 }
 
@@ -40,6 +41,7 @@ impl Kind {
             "NotebookEdit" => Self::Notebook,
             "Read" => Self::Read,
             "WebFetch" => Self::Fetch,
+            "ExitPlanMode" => Self::Plan,
             tool if tool.starts_with("mcp__") => Self::Mcp,
             _ => Self::Other,
         }
@@ -54,6 +56,7 @@ impl Kind {
             Self::Notebook => &["notebook_path", "new_source"],
             Self::Read => &["file_path"],
             Self::Fetch => &["url"],
+            Self::Plan => &["plan"],
             Self::Mcp | Self::Other => &[],
         }
     }
@@ -155,7 +158,7 @@ fn always(
                 .is_none()
                 .then(|| (rule(tool, None), KEEP_TOOL.to_owned()))
         }
-        Kind::Other => None,
+        Kind::Plan | Kind::Other => None,
     }
 }
 
@@ -177,6 +180,10 @@ fn others(kind: Kind, fields: &Map<String, Value>, said: &mut Vec<String>) {
             ("edit_mode", value) if *value == "replace" => continue,
             // The model's words, and a time limit: what is allowed stays the same.
             ("description" | "timeout", _) if kind == Kind::Bash => continue,
+            ("planFilePath", Value::String(path)) if kind == Kind::Plan => {
+                said.push(format!("계획 파일: {path}"));
+                continue;
+            }
             _ => {
                 said.push(format!("{}: {value}", one_line(name)));
                 continue;
@@ -186,18 +193,23 @@ fn others(kind: Kind, fields: &Map<String, Value>, said: &mut Vec<String>) {
     }
 }
 
-/// The card without its id, what it is about and its state, and the rule of "always".
+/// The card without its id, what it is about and its state, and the rule of "always". `after`
+/// is what a plan's card says comes after it.
 pub(super) fn of(
     request: &wire::CanUseTool,
     input: Option<&Value>,
     turnless: bool,
+    after: Option<String>,
 ) -> (ChatRequest, Option<Rule>) {
     let tool = request.tool_name.as_deref();
     let name = tool.unwrap_or_default();
     let kind = Kind::of(name);
     let none = Map::new();
     let fields = input.and_then(Value::as_object);
+    let empty_plan =
+        kind == Kind::Plan && fields.and_then(|fields| text(fields, "plan")) == Some("");
     let complete = tool.is_some()
+        && !empty_plan
         && fields.is_some_and(|fields| {
             let deletes = text(fields, "edit_mode") == Some("delete");
             kind.shown()
@@ -231,6 +243,7 @@ pub(super) fn of(
             let head = format!("{} · {}", one_line(server), one_line(tool));
             (PermissionAction::Tool, format!("{head}\n{}", pretty()))
         }
+        Kind::Plan => (PermissionAction::Tool, of_field("plan")),
         Kind::Other => {
             let subject = format!("{}\n{}", one_line(name), pretty());
             (PermissionAction::Tool, subject)
@@ -253,6 +266,7 @@ pub(super) fn of(
         let empty = text(fields, "content") == Some("");
         said.push(if empty { EMPTIES } else { WRITES_ALL }.to_owned());
     }
+    said.extend(after);
     if !matches!(kind, Kind::Mcp | Kind::Other) {
         others(kind, fields, &mut said);
     }

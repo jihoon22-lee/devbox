@@ -179,6 +179,7 @@ impl Session {
                         ..ReportedSettings::default()
                     }));
                     self.0.mode = Some(mode);
+                    self.heard_mode();
                 }
                 if !held {
                     refuse(step, key, "");
@@ -232,8 +233,12 @@ impl Session {
             permission: mode.as_deref().map(permission),
         };
         self.0.model = model.or(self.0.model.take());
-        self.0.mode = mode.or(self.0.mode.take());
+        self.0.mode = mode.clone().or(self.0.mode.take());
+        self.heard_mode();
         step.events.push(Event::Reported(told));
+        if let Some(mode) = mode {
+            self.chose_by_plan(step, &mode);
+        }
     }
 
     pub(super) fn commands_changed(&mut self, step: &mut Step, line: &wire::Line<'_>) {

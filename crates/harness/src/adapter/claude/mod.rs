@@ -3,6 +3,7 @@
 mod items;
 mod open;
 pub mod past;
+mod questions;
 mod requests;
 mod results;
 mod settings;
@@ -16,6 +17,8 @@ mod items_tests;
 mod open_tests;
 #[cfg(test)]
 mod past_tests;
+#[cfg(test)]
+mod questions_tests;
 #[cfg(test)]
 mod replay;
 #[cfg(test)]
@@ -244,6 +247,12 @@ struct State {
     asked: Vec<requests::Asked>,
     /// Said that a hook changed an input nobody saw.
     hook_told: bool,
+    /// The key of the last plan item of this turn.
+    plan_item: Option<String>,
+    /// The user approved a plan in this turn and the tool has not said its mode since.
+    plan_approved: bool,
+    /// The last mode other than plan the tool was heard in, in the tool's words.
+    before_plan: Option<String>,
     /// Accepted commands that have no turn yet.
     held: Vec<String>,
     /// Why a hook blocked the instruction of this turn.

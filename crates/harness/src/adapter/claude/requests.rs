@@ -2,13 +2,14 @@
 
 mod card;
 
-use super::{Pending, Session, wire};
+use super::{Pending, Session, questions, wire};
 use crate::adapter::{Event, ItemUpdate, Step, WriteKind};
 use crate::model::text::short_id;
 use crate::model::{
     ChatAnswer, ChatChoice, ChatItemBody, ChatRequest, NoticeCode, NoticeLevel, RequestState,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::value::{RawValue, to_raw_value};
 use serde_json::{Value, json};
 
 const REFUSED: &str = "The user refused this.";
@@ -42,6 +43,30 @@ enum What {
         #[serde(default)]
         allow: bool,
     },
+    Plan {
+        #[serde(default)]
+        allow: bool,
+    },
+    Questions {
+        /// As they came, until the answer.
+        #[serde(default)]
+        questions: String,
+        #[serde(default)]
+        allow: bool,
+    },
+}
+
+impl What {
+    /// Only what is all on its card may be allowed.
+    fn settle(&mut self, all: bool) {
+        match self {
+            Self::Permission { rule, allow } => {
+                *allow = all;
+                *rule = rule.take().filter(|_| all);
+            }
+            Self::Plan { allow } | Self::Questions { allow, .. } => *allow = all,
+        }
+    }
 }
 
 impl Default for What {
@@ -61,7 +86,11 @@ struct Rule {
     content: Option<String>,
 }
 
-fn response(wire: &str, response: Value) -> String {
+fn raw(response: Value) -> Option<Box<RawValue>> {
+    to_raw_value(&response).ok()
+}
+
+fn response(wire: &str, response: impl Serialize) -> String {
     json!({"type": "control_response",
         "response": {"subtype": "success", "request_id": wire, "response": response}})
     .to_string()
@@ -136,7 +165,30 @@ impl Session {
             None if ask.agent_id.is_some() => (None, None),
             None => (None, self.turn_id()),
         };
-        let (mut card, rule) = card::of(ask, input.as_ref(), turn.is_none());
+        let tool = ask.tool_name.as_deref();
+        let (mut card, mut what) = if tool == Some("AskUserQuestion") {
+            let (card, questions) = questions::card(ask.input.as_deref());
+            let what = What::Questions {
+                questions,
+                allow: false,
+            };
+            (card, what)
+        } else {
+            let plan = tool == Some("ExitPlanMode");
+            let after = plan.then(|| self.after_plan());
+            let (card, rule) = card::of(ask, input.as_ref(), turn.is_none(), after);
+            let what = if plan {
+                What::Plan { allow: false }
+            } else {
+                What::Permission { rule, allow: false }
+            };
+            (card, what)
+        };
+        let about = about.or_else(|| {
+            let id = ask.tool_use_id.as_deref()?;
+            self.plan_of(&short_id(id))
+                .filter(|_| tool == Some("ExitPlanMode"))
+        });
         let key = format!(
             "g{}-{}",
             self.0.open.generation,
@@ -145,15 +197,12 @@ impl Session {
         card.id = key.clone();
         card.about = about;
         card.state = RequestState::Open;
-        let allow = fits(&card);
+        what.settle(fits(&card));
         self.0.asked.push(Asked {
             key: key.clone(),
             wire: request.request_id.to_owned(),
             turn: turn.clone(),
-            what: What::Permission {
-                rule: rule.filter(|_| allow),
-                allow,
-            },
+            what,
             answered: false,
         });
         step.events.push(Event::Item(ItemUpdate {
@@ -210,23 +259,45 @@ impl Session {
         let Some(asked) = (self.0.asked.iter_mut()).find(|a| a.key == key && !a.answered) else {
             return;
         };
-        let What::Permission { rule, allow } = &asked.what;
         let choice = match answer {
             ChatAnswer::Choice { choice } => Some(*choice),
             ChatAnswer::Fields { .. } => None,
         };
-        let said = match choice {
-            Some(ChatChoice::AllowOnce) if *allow => Some(json!({"behavior": "allow"})),
-            Some(ChatChoice::AllowChat) => rule.as_ref().map(|rule| {
+        let said = match (&asked.what, choice) {
+            (What::Permission { allow: true, .. }, Some(ChatChoice::AllowOnce)) => {
+                raw(json!({"behavior": "allow"}))
+            }
+            (What::Plan { allow: true }, Some(ChatChoice::AllowOnce)) => {
+                self.0.plan_approved = true;
+                raw(json!({"behavior": "allow"}))
+            }
+            (
+                What::Permission {
+                    rule: Some(rule), ..
+                },
+                Some(ChatChoice::AllowChat),
+            ) => {
                 let mut added = json!({"toolName": rule.tool});
                 if let Some(content) = &rule.content {
                     added["ruleContent"] = json!(content);
                 }
-                json!({"behavior": "allow", "updatedPermissions": [{"type": "addRules",
-                    "rules": [added], "behavior": "allow", "destination": "session"}]})
-            }),
-            Some(ChatChoice::Refuse) => Some(deny()),
-            Some(ChatChoice::RefuseAndStop) => {
+                raw(
+                    json!({"behavior": "allow", "updatedPermissions": [{"type": "addRules",
+                    "rules": [added], "behavior": "allow", "destination": "session"}]}),
+                )
+            }
+            (
+                What::Questions {
+                    questions,
+                    allow: true,
+                },
+                None,
+            ) => match answer {
+                ChatAnswer::Fields { fields } => questions::answered(questions, fields),
+                ChatAnswer::Choice { .. } => None,
+            },
+            (_, Some(ChatChoice::Refuse)) => raw(deny()),
+            (_, Some(ChatChoice::RefuseAndStop)) => {
                 asked.answered = true;
                 let kind = WriteKind::Answer(key.to_owned());
                 let wire = asked.wire.clone();
@@ -295,7 +366,12 @@ impl Session {
             let Event::AnswerFailed { request } = event else {
                 return true;
             };
-            let Some(asked) = self.0.asked.iter_mut().find(|a| a.key == *request) else {
+            let asked = self.0.asked.iter_mut().find(|a| a.key == *request);
+            // A plan whose yes did not arrive was not approved. A closed request may have been one.
+            if asked.as_ref().is_none_or(|a| matches!(a.what, What::Plan { .. })) {
+                self.0.plan_approved = false;
+            }
+            let Some(asked) = asked else {
                 return false;
             };
             asked.answered = false;

@@ -456,12 +456,15 @@ impl Session {
         let input: Value = raw
             .and_then(|raw| serde_json::from_str(raw.get()).ok())
             .unwrap_or_else(|| json!({}));
-        let Some(body) = body(&name, &input) else {
-            return;
-        };
         let before = turn.clone();
         let before = before.unwrap_or_else(|| format!("g{}", self.0.open.generation));
         let key = format!("{before}/{}", short_id(&id));
+        if name == "ExitPlanMode" {
+            return self.plan_item(step, turn, key, &input);
+        }
+        let Some(body) = body(&name, &input) else {
+            return;
+        };
         self.0.items.push(OpenItem {
             key: key.clone(),
             turn: turn.clone(),
