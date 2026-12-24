@@ -132,15 +132,17 @@ pub(super) fn recall(open: &mut Open, place: &Place<'_>) {
     {
         conversation.used = true;
     }
-    open.unsure = !own::unasked(place.command) && own::rewritten(place.command);
-    // A word of the command that ends approvals wins over whatever is chosen.
-    let mode = if own::unasked(place.command) {
+    open.unsure = own::rewritten(place.command);
+    // A word of the command that ends approvals wins over whatever is chosen. Among rewritten
+    // words it may only be text, and a real one wins in omp anyway.
+    let mode = if !open.unsure && own::unasked(place.command) {
         "yolo".to_owned()
     } else {
         let chosen = open.settings.permission.take();
         chosen.filter(|mode| !mode.is_empty()).unwrap_or_else(|| {
             let said = || own::said(place.command).or_else(|| own::written(place));
             let kept = (!open.unsure).then(said).flatten();
+            let kept = kept.or_else(|| own::narrowest(place));
             kept.unwrap_or("always-ask").to_owned()
         })
     };

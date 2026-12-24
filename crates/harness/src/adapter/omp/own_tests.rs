@@ -347,11 +347,84 @@ fn a_word_the_shell_rewrites_leaves_the_mode_unknown() {
     // The program itself may be found through a variable, and a flag that is plain still counts.
     assert_eq!(mode_with(home.path(), "A=$B $HOME/bin/omp", &[]), "yolo");
     assert_eq!(mode_with(home.path(), "~/bin/omp", &[]), "yolo");
-    assert_eq!(mode_with(home.path(), "omp $FLAGS --yolo", &[]), "yolo");
 }
 
 #[test]
 fn a_plan_that_approves_itself_still_asks() {
     let home = home(None);
     assert_eq!(mode_with(home.path(), "omp --plan-yolo", &[]), "always-ask");
+}
+
+/// Nothing is narrower, so keeping it cannot be wrong on the wide side.
+#[test]
+fn the_narrowest_mode_the_user_wrote_is_kept() {
+    let cached = "always-ask-cached";
+    let file = "tools:\n  approvalMode: always-ask-cached\n";
+    let plain = home(None);
+    let command = "omp --approval-mode always-ask-cached --append-system-prompt \"be brief\"";
+    assert_eq!(mode_with(plain.path(), command, &[]), cached);
+
+    let kept = home(Some(file));
+    let command = "omp --append-system-prompt \"be brief\"";
+    assert_eq!(mode_with(kept.path(), command, &[]), cached);
+    let vars = [("PI_CONFIG_FILES", "/x/ask.yml")];
+    assert_eq!(mode_with(kept.path(), "omp", &vars), cached);
+    fs::write(kept.path().join(".env"), "PI_CONFIG_FILES=/x/ask.yml\n").expect("a file");
+    assert_eq!(mode_with(kept.path(), "omp", &[]), cached);
+
+    // Still not told: the command or another file may say otherwise.
+    let step = Drive::ready(recalled(kept.path(), command, &[], open())).told(state(FRESH));
+    let Some(Event::Reported(reported)) = step.events.get(1) else {
+        panic!("{:?}", step.events);
+    };
+    assert_eq!(
+        reported
+            .permission
+            .as_ref()
+            .and_then(|p| p.value.as_deref()),
+        None
+    );
+}
+
+/// The word may only be a part of a quoted text, and a real one wins in omp anyway.
+#[test]
+fn a_yolo_among_rewritten_words_is_not_certain() {
+    let home = home(None);
+    let command = "omp --append-system-prompt \"never use --yolo here\"";
+    for (chosen, passed) in [(None, "always-ask"), (Some("write"), "write")] {
+        let mut given = open();
+        given.settings.permission = chosen.map(Into::into);
+        let open = recalled(home.path(), command, &[], given);
+        assert_eq!(open.settings.permission.as_deref(), Some(passed));
+        let step = Drive::ready(open).told(state(FRESH));
+        let Some(Event::Reported(reported)) = step.events.get(1) else {
+            panic!("{:?}", step.events);
+        };
+        assert_eq!(
+            reported
+                .permission
+                .as_ref()
+                .and_then(|p| p.value.as_deref()),
+            None
+        );
+    }
+    let command = "omp --approval-mode always-ask-cached \"not --yolo\"";
+    assert_eq!(mode_with(home.path(), command, &[]), "always-ask-cached");
+}
+
+#[test]
+fn an_assignment_joined_to_the_program_hides_no_word() {
+    let home = home(Some("tools:\n  approvalMode: yolo\n"));
+    for command in [
+        "A=1;omp $FLAGS",
+        "A=1&omp $FLAGS",
+        "A=1|omp $FLAGS",
+        "A=1;omp",
+    ] {
+        assert_eq!(
+            mode_with(home.path(), command, &[]),
+            "always-ask",
+            "{command}"
+        );
+    }
 }

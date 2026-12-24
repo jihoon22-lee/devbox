@@ -7,8 +7,10 @@ use crate::adapter::checkout::{Seen, file_within, seen};
 use std::path::{Path, PathBuf};
 
 const MODES: [&str; 4] = ["always-ask", "always-ask-cached", "write", "yolo"];
-/// For a mode the command gives and we cannot read, as a variable is: the narrowest, and never
-/// the file's.
+/// Narrower than every other: it also asks before a file is read.
+const CACHED: &str = "always-ask-cached";
+/// For a mode the command gives and we cannot read, as a variable is: the narrowest the screen
+/// offers, and never the file's, unless that is [`CACHED`].
 const UNREAD: &str = "always-ask";
 const MAX_FILE: u64 = 1024 * 1024;
 
@@ -43,11 +45,15 @@ pub(super) fn unasked(command: &str) -> bool {
 /// `bash -c` runs the command, so a word it rewrites may hold any flag. The program's own word is
 /// not one of them.
 pub(super) fn rewritten(command: &str) -> bool {
-    let assigns_before = command.split_whitespace().position(|word| !assigns(word));
-    let after = command.split_whitespace().map(unquoted);
+    let at = command.split_whitespace().position(|word| !assigns(word));
+    // An assignment may be joined to another command, as in `A=1;omp`.
+    let mut assigned = command.split_whitespace().take(at.unwrap_or(usize::MAX));
     command.contains('\n')
-        || after
-            .skip(assigns_before.map_or(usize::MAX, |at| at + 1))
+        || assigned.any(|word| word.contains([';', '&', '|']))
+        || command
+            .split_whitespace()
+            .map(unquoted)
+            .skip(at.map_or(usize::MAX, |at| at + 1))
             .any(|word| {
                 word.starts_with(['~', '#']) || word.contains(|c| "$`\\\"';&|<>({*?[".contains(c))
             })
@@ -58,6 +64,11 @@ pub(super) fn said(command: &str) -> Option<&'static str> {
     if unasked(command) {
         return Some("yolo");
     }
+    named(command)
+}
+
+/// The value of the command's last `--approval-mode`.
+fn named(command: &str) -> Option<&'static str> {
     let mut said = None;
     let mut words = words(command);
     while let Some(word) = words.next() {
@@ -110,18 +121,35 @@ pub(super) fn written(place: &Place<'_>) -> Option<&'static str> {
     if words(place.command).any(redirects) || others.iter().any(|n| (place.var)(n).is_some()) {
         return None;
     }
-    let folder = (place.var)("PI_CODING_AGENT_DIR").filter(|value| !value.is_empty());
-    let folder = folder.map_or_else(|| place.home.join(".omp/agent"), PathBuf::from);
-    // A relative one is relative to where omp starts.
-    if !folder.is_absolute() || !matches!(seen(&folder.join("config.yaml")), Ok(Seen::Absent)) {
-        return None;
-    }
+    let folder = agent(place);
     let dotenvs = [
         place.home.join(".env"),
         place.home.join(".omp/.env"),
         folder.join(".env"),
     ];
     if dotenvs.iter().any(|dotenv| moved(dotenv)) {
+        return None;
+    }
+    in_file(&folder)
+}
+
+/// [`CACHED`] where the command or the user's file plainly gives it, even one that is not to be
+/// trusted: no other mode asks more.
+pub(super) fn narrowest(place: &Place<'_>) -> Option<&'static str> {
+    [named(place.command), in_file(&agent(place))]
+        .contains(&Some(CACHED))
+        .then_some(CACHED)
+}
+
+fn agent(place: &Place<'_>) -> PathBuf {
+    let folder = (place.var)("PI_CODING_AGENT_DIR").filter(|value| !value.is_empty());
+    folder.map_or_else(|| place.home.join(".omp/agent"), PathBuf::from)
+}
+
+/// The mode `config.yml` of an agent folder gives, whatever else omp may read.
+fn in_file(folder: &Path) -> Option<&'static str> {
+    // A relative one is relative to where omp starts.
+    if !folder.is_absolute() || !matches!(seen(&folder.join("config.yaml")), Ok(Seen::Absent)) {
         return None;
     }
     let bytes = file_within(&folder.join("config.yml"), MAX_FILE).ok()??;
