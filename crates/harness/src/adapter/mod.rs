@@ -19,6 +19,7 @@ mod diff;
 mod family;
 mod features;
 mod found;
+pub mod omp;
 pub mod opencode;
 pub mod pi;
 mod probe;

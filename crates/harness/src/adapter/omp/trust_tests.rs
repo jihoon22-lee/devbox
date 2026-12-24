@@ -1,0 +1,287 @@
+use super::trust::{SETTINGS, files};
+use crate::adapter::{Place, TrustFiles};
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use tempfile::TempDir;
+
+/// Everything asked about in the work folder under its own name, `.env` aside.
+const NAMES: [&str; 25] = [
+    ".claude/.mcp.json",
+    ".claude/mcp.json",
+    ".codex/config.toml",
+    ".lsp.json",
+    ".lsp.yaml",
+    ".lsp.yml",
+    ".mcp.json",
+    ".omp/.lsp.json",
+    ".omp/.lsp.yaml",
+    ".omp/.lsp.yml",
+    ".omp/.mcp.json",
+    ".omp/config.yml",
+    ".omp/lsp.json",
+    ".omp/lsp.yaml",
+    ".omp/lsp.yml",
+    ".omp/mcp.json",
+    ".omp/settings.json",
+    ".opencode/opencode.json",
+    ".opencode/opencode.jsonc",
+    "lsp.json",
+    "lsp.yaml",
+    "lsp.yml",
+    "mcp.json",
+    "opencode.json",
+    "opencode.jsonc",
+];
+/// Folders whose entries are each run.
+const FOLDERS: [&str; 5] = [
+    ".omp/commands",
+    ".omp/extensions",
+    ".omp/hooks/post",
+    ".omp/hooks/pre",
+    ".omp/tools",
+];
+/// Looked for in every folder above too.
+const PLUGINS: [&str; 3] = [
+    ".omp/plugins/installed_plugins.json",
+    ".omp/plugins/omp-plugins.lock.json",
+    ".omp/plugins/package.json",
+];
+const MODULES: &str = ".omp/plugins/node_modules";
+
+fn write(root: &Path, file: &str) {
+    let path = root.join(file);
+    fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+    fs::write(path, "x").expect("file");
+}
+
+fn link(root: &Path, at: &str, to: impl AsRef<Path>) {
+    let path = root.join(at);
+    fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+    symlink(to, path).expect("link");
+}
+
+fn root() -> (TempDir, std::path::PathBuf) {
+    let folder = tempfile::tempdir().expect("folder");
+    let root = fs::canonicalize(folder.path()).expect("real path");
+    (folder, root)
+}
+
+fn look(folder: &Path, home: &Path) -> io::Result<TrustFiles> {
+    let var = |_: &str| -> Option<OsString> { None };
+    let place = Place {
+        folder,
+        home,
+        var: &var,
+        command: "omp",
+    };
+    let trust = files(&place)?;
+    let mut sorted = trust.files.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(trust.files, sorted, "in path order, once each");
+    Ok(trust)
+}
+
+/// The found files of `folder`, relative to `root`. What lies above `root` is left out.
+fn found(root: &Path, folder: &str, home: &str) -> Vec<String> {
+    look(&root.join(folder), &root.join(home))
+        .expect("readable")
+        .files
+        .iter()
+        .filter_map(|file| file.strip_prefix(root).ok())
+        .map(|file| file.to_str().expect("UTF-8").to_owned())
+        .collect()
+}
+
+#[test]
+fn everything_omp_runs_by_itself_is_found() {
+    let (_keep, root) = root();
+    for (at, name) in NAMES.iter().chain(&PLUGINS).enumerate() {
+        write(&root, &format!("{at}/{name}"));
+        assert_eq!(
+            found(&root, &at.to_string(), "home"),
+            [format!("{at}/{name}")]
+        );
+    }
+    for (at, folder) in FOLDERS.iter().chain([&MODULES]).enumerate() {
+        let w = format!("folder{at}");
+        write(&root, &format!("{w}/{folder}/a.ts"));
+        write(&root, &format!("{w}/{folder}/b/index.ts"));
+        assert_eq!(
+            found(&root, &w, "home"),
+            [format!("{w}/{folder}/a.ts"), format!("{w}/{folder}/b")]
+        );
+    }
+    // Only a file of commands that ends in `.md` is text.
+    write(&root, "md/.omp/commands/a.md/index.ts");
+    write(&root, "md/.omp/commands/b.MD");
+    write(&root, "md/.omp/extensions/c.md");
+    assert_eq!(
+        found(&root, "md", "home"),
+        [
+            "md/.omp/commands/a.md",
+            "md/.omp/commands/b.MD",
+            "md/.omp/extensions/c.md"
+        ]
+    );
+}
+
+#[test]
+fn plugins_are_looked_for_in_every_folder_above() {
+    let (_keep, root) = root();
+    fs::create_dir_all(root.join("top/repo/.git")).expect("repository");
+    fs::create_dir_all(root.join("top/repo/a/b")).expect("folders");
+    write(&root, "top/repo/a/.omp/plugins/installed_plugins.json");
+    write(&root, "top/.omp/plugins/node_modules/p/index.js");
+    let near = "top/repo/a/.omp/plugins/installed_plugins.json";
+    assert_eq!(
+        found(&root, "top/repo/a/b", "home"),
+        ["top/.omp/plugins/node_modules/p", near]
+    );
+    // The user's own plugins are not the folder's, however HOME is spelled.
+    link(&root, "linked", root.join("top"));
+    for home in ["top", "linked"] {
+        assert_eq!(found(&root, "top/repo/a/b", home), [near], "{home}");
+    }
+    // A folder that leads to them is the same folder.
+    link(&root, "w/.omp/plugins", root.join("top/.omp/plugins"));
+    assert!(found(&root, "w", "top").is_empty());
+}
+
+#[test]
+fn a_lone_dotenv_asks_nothing() {
+    let (_keep, root) = root();
+    write(&root, "w/.env");
+    assert!(found(&root, "w", "home").is_empty());
+    write(&root, "w/.mcp.json");
+    assert_eq!(found(&root, "w", "home"), ["w/.env", "w/.mcp.json"]);
+
+    // Plugins above count too, a virtual environment under this name does not.
+    write(&root, "up/.omp/plugins/package.json");
+    write(&root, "up/w/.env");
+    assert_eq!(
+        found(&root, "up/w", "home"),
+        ["up/.omp/plugins/package.json", "up/w/.env"]
+    );
+    write(&root, "venv/.env/pyvenv.cfg");
+    write(&root, "venv/.mcp.json");
+    assert_eq!(found(&root, "venv", "home"), ["venv/.mcp.json"]);
+}
+
+#[test]
+fn what_omp_does_not_run_is_left_out() {
+    let (_keep, root) = root();
+    for file in [
+        "w/.omp/config.yaml",
+        "w/.env.local",
+        "w/.envrc",
+        "w/bunfig.toml",
+        "w/.omp/commands/a.md",
+        "w/.omp/skills/s/SKILL.md",
+        "w/.omp/SYSTEM.md",
+        "w/AGENTS.md",
+        "w/.claude/settings.json",
+        "w/.vscode/mcp.json",
+        "w/dap.json",
+        ".omp/config.yml",
+        ".mcp.json",
+    ] {
+        write(&root, file);
+    }
+    fs::create_dir_all(root.join("w/.omp/extensions")).expect("folders");
+    assert!(found(&root, "w", "home").is_empty());
+}
+
+/// omp may see something where the daemon sees nothing.
+#[test]
+fn a_link_that_leads_nowhere_or_through_proc_counts_under_its_own_name() {
+    let (_keep, root) = root();
+    link(&root, "w/mcp.json", "gone");
+    link(&root, "w/.omp/commands/a.md", "gone");
+    link(&root, "w/.omp/plugins/node_modules", "gone");
+    link(&root, "w/.env", "gone");
+    assert_eq!(
+        found(&root, "w", "home"),
+        [
+            "w/.env",
+            "w/.omp/commands/a.md",
+            "w/.omp/plugins/node_modules",
+            "w/mcp.json"
+        ]
+    );
+
+    // The daemon's `/proc/self` is not the tool's: here the way leads into this crate or nowhere.
+    link(&root, "x/.omp", "/proc/self/cwd/src");
+    let mut all: Vec<String> = [".omp/config.yml", ".omp/settings.json", ".omp/mcp.json"]
+        .into_iter()
+        .chain([".omp/.mcp.json", ".omp/lsp.json", ".omp/.lsp.json"])
+        .chain([".omp/lsp.yaml", ".omp/.lsp.yaml"])
+        .chain([".omp/lsp.yml", ".omp/.lsp.yml", MODULES])
+        .chain(FOLDERS)
+        .chain(PLUGINS)
+        .map(|name| format!("x/{name}"))
+        .collect();
+    all.sort();
+    assert_eq!(found(&root, "x", "home"), all);
+
+    // The same way into the user's own plugins is not known to be theirs.
+    write(&root, "home/.omp/plugins/package.json");
+    let to = format!(
+        "/proc/self/root{}",
+        root.join("home/.omp/plugins").display()
+    );
+    link(&root, "y/.omp/plugins", to);
+    // Every name below such a link may be there for omp, so each is asked about.
+    let mut all: Vec<String> = PLUGINS
+        .iter()
+        .chain([&MODULES])
+        .map(|name| format!("y/{name}"))
+        .collect();
+    all.sort();
+    assert_eq!(found(&root, "y", "home"), all);
+}
+
+#[test]
+fn only_two_files_cannot_be_left_out() {
+    let (_keep, root) = root();
+    let without = |folder: &str| {
+        let folder = root.join(folder);
+        look(&folder, &root.join("home")).expect("readable").without
+    };
+    for (at, name) in NAMES.iter().chain(&PLUGINS).enumerate() {
+        write(&root, &format!("{at}/{name}"));
+        assert_eq!(without(&at.to_string()), !SETTINGS.contains(name), "{name}");
+    }
+    for (at, name) in SETTINGS.iter().enumerate() {
+        let folder = format!("gone{at}");
+        link(&root, &format!("{folder}/{name}"), "gone");
+        assert!(!without(&folder), "{name}");
+    }
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_is_an_error() {
+    let (_keep, root) = root();
+    for (folder, closed) in [
+        ("w", "w/.omp"),
+        ("w", "w/.omp/extensions"),
+        ("w", "w/.omp/plugins/node_modules"),
+        ("w/a", "w/.omp/plugins"),
+    ] {
+        write(&root, &format!("{closed}/x"));
+        fs::create_dir_all(root.join(folder)).expect("folders");
+        let path = root.join(closed);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("closed");
+        // Root reads it all the same.
+        let denied = fs::read_dir(&path).is_err();
+        let result = look(&root.join(folder), &root.join("home"));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("opened");
+        if denied {
+            assert!(result.is_err(), "{closed}: {result:?}");
+        }
+        fs::remove_dir_all(root.join("w")).expect("cleared");
+    }
+}
