@@ -1,5 +1,6 @@
 //! Instructions and the runs that answer them: the part of the turns that is omp's own.
 
+use super::skill::Skills;
 use super::{Session, State, form, items, stop};
 use crate::adapter::rpc::items::ToolLine;
 use crate::adapter::rpc::pipe::{Pipe, Why, number};
@@ -7,7 +8,7 @@ use crate::adapter::rpc::talk::Talk;
 use crate::adapter::rpc::wire::{Line, odd, said};
 use crate::adapter::rpc::{fail, message, text};
 use crate::adapter::{ChatContent, Event, Step, TurnBy, TurnEnd};
-use crate::model::text::{clean, sha256_hex, short_id, visible};
+use crate::model::text::{clean, short_id, visible};
 use crate::model::{ChatItemBody, ChatOutput, ItemStatus, NoticeCode, NoticeLevel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -51,21 +52,9 @@ pub(super) struct Runs {
     /// Instructions said `Accepted` before the response of their command, and whether no turn
     /// was open then.
     pub told: BTreeMap<String, bool>,
-    /// Skills that were sent and whose text omp has not said, the oldest first.
-    skills: Vec<Skill>,
-}
-
-/// At most this many skills are remembered: one that omp never ran stays in the list.
-const MAX_SKILLS: usize = 32;
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Skill {
-    instruction: String,
-    /// The SHA-256 of the text as it was sent.
-    sent: String,
-    /// The number of the command, 0 until omp answers it: one that was never written has none.
-    number: u64,
+    pub skills: Skills,
+    /// The error the last turn ended with: it is not told again.
+    failed: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -76,26 +65,6 @@ pub(super) struct Taken {
 }
 
 impl Runs {
-    /// Remembers a skill by its text, which is all that omp says again of it.
-    fn sent(&mut self, instruction: &str, content: &ChatContent) {
-        if command(content).is_some_and(|name| name.starts_with("skill:")) {
-            let excess = self.skills.len().saturating_sub(MAX_SKILLS - 1);
-            self.skills.drain(..excess);
-            self.skills.push(Skill {
-                instruction: instruction.to_owned(),
-                sent: sha256_hex(text(content).as_bytes()),
-                number: 0,
-            });
-        }
-    }
-
-    fn answered(&mut self, instruction: &str, number: u64) {
-        let mut skills = self.skills.iter_mut();
-        if let Some(skill) = skills.find(|skill| skill.instruction == instruction) {
-            skill.number = number;
-        }
-    }
-
     /// Opens the next turn: for the oldest instruction that waits, else for a steer that stands
     /// in omp's queue, else for the tool itself. omp goes on by itself with a steer that a failed
     /// or stopped run left.
@@ -119,6 +88,10 @@ impl Runs {
     /// Ends the open turn, asks for the numbers, and opens the next turn when omp is running
     /// already: the end of a run can be said after the start of the next.
     pub fn over(&mut self, step: &mut Step, pipe: &mut Pipe, talk: &mut Talk, how: TurnEnd) {
+        self.failed = match &how {
+            TurnEnd::Failed { message, .. } => Some(message.clone()),
+            _ => None,
+        };
         talk.end(step, how);
         self.after(step, pipe, talk);
     }
@@ -159,30 +132,6 @@ struct Problem {
     http_status: Option<u16>,
 }
 
-/// The message omp makes of a skill: it has no `user` one.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Skilled {
-    #[serde(deserialize_with = "odd")]
-    message: SkillMessage,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct SkillMessage {
-    #[serde(deserialize_with = "odd")]
-    custom_type: String,
-    #[serde(deserialize_with = "odd")]
-    details: Invocation,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Invocation {
-    #[serde(deserialize_with = "odd")]
-    prompt: String,
-}
-
 /// `agent_end`.
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -213,7 +162,7 @@ impl Session {
             step.events.push(Event::Returned { instruction });
             return;
         }
-        self.0.runs.sent(&instruction, content);
+        self.0.runs.skills.sent(&instruction, &text(content));
         let why = Why::Prompt {
             instruction,
             command: command(content),
@@ -232,7 +181,9 @@ impl Session {
         line: &Line<'_>,
         error: Option<&str>,
     ) {
-        self.0.runs.answered(&instruction, number);
+        let invoked = line.read::<Accepting>().data.agent_invoked;
+        let runs = error.is_none() && invoked != Some(false);
+        self.0.runs.skills.answered(&instruction, number, runs);
         let told = self.0.runs.told.contains_key(&instruction);
         if let Some(error) = error {
             if told {
@@ -243,7 +194,7 @@ impl Session {
             } else {
                 step.events.push(turned_down(instruction, error));
             }
-        } else if line.read::<Accepting>().data.agent_invoked == Some(false) {
+        } else if invoked == Some(false) {
             self.without_turn(step, instruction);
         } else {
             self.0.runs.waiting.push(Taken {
@@ -261,7 +212,7 @@ impl Session {
         }
         let text = text(content);
         self.0.talk.handed.sent(&instruction, &text);
-        self.0.runs.sent(&instruction, content);
+        self.0.runs.skills.sent(&instruction, &text);
         let why = Why::Steer {
             instruction,
             command: command(content),
@@ -279,7 +230,9 @@ impl Session {
         line: &Line<'_>,
         error: Option<&str>,
     ) {
-        self.0.runs.answered(&instruction, number);
+        let invoked = line.read::<Accepting>().data.agent_invoked;
+        let runs = error.is_none() && invoked != Some(false);
+        self.0.runs.skills.answered(&instruction, number, runs);
         let told = self.0.runs.told.get(&instruction).copied();
         let handed = &mut self.0.talk.handed;
         if error.is_none() && told.is_none() && handed.stands(&instruction) {
@@ -292,7 +245,6 @@ impl Session {
         if !held {
             return;
         }
-        let invoked = line.read::<Accepting>().data.agent_invoked;
         if let Some(error) = error {
             let Some(between) = told else {
                 return step.events.push(turned_down(instruction, error));
@@ -382,8 +334,7 @@ impl Session {
         };
         let text = || fail::text(&said.error.message);
         let runs = &mut self.0.runs;
-        // Its run is over: a later skill of the same text is another one.
-        runs.skills.retain(|skill| skill.number != number);
+        runs.skills.over(number);
         if runs.prompt == Some(number) && self.0.talk.turn.is_some() {
             let how = match said.status.as_str() {
                 "aborted" => TurnEnd::Interrupted,
@@ -413,47 +364,13 @@ impl Session {
                 message: text(),
             }),
             status => {
-                if status == "error" {
+                // The run it went into may have ended with this error.
+                if status == "error" && self.0.runs.failed != Some(text()) {
                     self.warn(step, &text());
                 }
                 self.without_turn(step, instruction);
             }
         }
-    }
-
-    /// omp says the text of a skill in a message of its own, which says that it has the
-    /// instruction.
-    fn skilled(&mut self, step: &mut Step, line: &Line<'_>) {
-        let message = line.read::<Skilled>().message;
-        if message.custom_type != "skill-prompt" {
-            return;
-        }
-        let prompt = message.details.prompt;
-        let State { talk, runs, .. } = &mut self.0;
-        let instruction = if let Some(instruction) = talk.handed.said(&prompt) {
-            runs.skills.retain(|skill| skill.instruction != instruction);
-            instruction
-        } else {
-            let sent = sha256_hex(prompt.as_bytes());
-            let answered = |skill: &Skill| skill.number != 0 && skill.sent == sent;
-            let Some(at) = runs.skills.iter().position(answered) else {
-                return;
-            };
-            let instruction = runs.skills.remove(at).instruction;
-            let opened = talk.turn.as_mut();
-            if let Some(turn) = opened.filter(|turn| turn.first.as_ref() == Some(&instruction)) {
-                turn.first = None;
-            } else if runs.waiting.iter().any(|t| t.instruction == instruction)
-                && !runs.told.contains_key(&instruction)
-            {
-                // It went into a run of another: its `prompt_result` says only that it is over.
-                runs.told.insert(instruction.clone(), false);
-            } else {
-                return;
-            }
-            instruction
-        };
-        step.events.push(Event::Accepted { instruction });
     }
 
     /// What a command prints is said of the oldest one that waits: it comes before the response.

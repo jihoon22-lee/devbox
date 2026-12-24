@@ -8,6 +8,7 @@ mod launch;
 mod open;
 mod own;
 mod recover;
+mod skill;
 mod stop;
 pub mod trust;
 mod turn;
@@ -27,6 +28,8 @@ mod open_tests;
 mod own_tests;
 #[cfg(test)]
 mod recover_tests;
+#[cfg(test)]
+mod skill_tests;
 #[cfg(test)]
 mod steer_tests;
 #[cfg(test)]
