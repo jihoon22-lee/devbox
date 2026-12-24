@@ -354,17 +354,14 @@ test("the first waiting request is announced, and once", async () => {
   const turn = { id: "t", by: "user" as const, startedMs: Date.now() };
   const wire = await mount({ turn });
   // A region that comes together with its text is not read out.
-  const count = screen.getAllByRole("status").find((status) => status !== processStatus())!;
+  const count = screen.getAllByRole("status").find((status) => status.tagName === "SPAN")!;
   expect(count).toBeEmptyDOMElement();
-  const sub = wire.sent.filter((m) => m.topic === "agents.changed").at(-1)!;
   for (const requests of [[1], [1, 2], []]) {
-    const reads = wire.requests("agents.conversation").length;
-    await act(async () => wire.deliver({ type: "event", subId: sub.id, rev: "2", payload: {} }));
-    await waitFor(() => expect(wire.requests("agents.conversation")).toHaveLength(reads + 1));
-    await act(async () => wire.reply("agents.conversation", conversation("c", { turn, requests })));
+    await wire.become({ turn, requests });
     const text = requests.length ? `답을 기다리는 요청 ${requests.length}개` : "";
     await waitFor(() => expect(count.textContent).toBe(text));
-    expect(screen.getAllByRole("status").map((status) => status.textContent)).toEqual(["답변 중", text]);
+    const told = said().filter((status) => status.textContent?.includes("기다리는 요청"));
+    expect(told).toHaveLength(requests.length ? 1 : 0);
   }
   expect(count).toBeInTheDocument();
 });
