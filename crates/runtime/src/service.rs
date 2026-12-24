@@ -97,20 +97,23 @@ impl RuntimeService {
         {
             return Err(RuntimeError::InvalidCursor.into());
         }
-        // Nothing can define personal work yet, so there is nothing to list.
-        let Some(project_id) = owner.project_id() else {
-            return self.empty_list().await;
-        };
         let _guard = self.owner_lock(&owner).await;
-        let state = self
-            .projects
-            .run_config_status(project_id)
-            .await
-            .map_err(project_error)?;
-        self.observe_list(project_id, &state.digest, &state.trust)
-            .await;
+        // Personal work has no project file to read or to trust.
+        let (file, trust) = match owner.project_id() {
+            Some(project_id) => {
+                let state = self
+                    .projects
+                    .run_config_status(project_id)
+                    .await
+                    .map_err(project_error)?;
+                self.observe_list(project_id, &state.digest, &state.trust)
+                    .await;
+                (state.config.definitions(), state.trust)
+            }
+            None => (Vec::new(), TrustPreviewStatus::NotRequired),
+        };
         let (local, rev) = self.local(&owner).await?;
-        let merged = merge(state.config.definitions(), local)?;
+        let merged = merge(file, local)?;
         // The first page also lists live services whose definition is gone
         // (edited, branch switch, id change), so their log and stop stay reachable.
         let defined: Option<HashSet<String>> = p
@@ -168,7 +171,7 @@ impl RuntimeService {
             defs: vec![],
             shadowed: vec![],
             runs: vec![],
-            trust: state.trust,
+            trust,
             next_cursor: None,
         };
         // Services without a definition appear only on this page. A definition
@@ -262,26 +265,54 @@ impl RuntimeService {
         Ok(page)
     }
 
-    async fn empty_list(&self) -> R<DefinitionList> {
-        let rev = self
+    pub(crate) async fn keep_local(&self, owner: &RunOwner, def: RunDef) -> R<u64> {
+        let stored = owner.clone();
+        let hub = self.hub.clone();
+        let area = self.area_rev.clone();
+        let changed = owner.clone();
+        let (_, rev) = self
             .db
-            .read(current_rev)
+            .write_checked_with_commit(
+                move |tx| {
+                    store::define(tx, &stored, &def)?;
+                    Ok(Ok::<_, RuntimeError>(()))
+                },
+                move |_, rev| publish_changed(&hub, &area, &changed, rev),
+            )
             .await
-            .internal("read definition revision")?;
-        Ok(DefinitionList {
-            rev: rev.to_string(),
-            defs: vec![],
-            shadowed: vec![],
-            runs: vec![],
-            trust: TrustPreviewStatus::NotRequired,
-            next_cursor: None,
-        })
+            .internal("save local execution definition")??;
+        Ok(rev)
+    }
+
+    pub(crate) async fn drop_local(&self, owner: &RunOwner, id: String) -> R<u64> {
+        let stored = owner.clone();
+        let hub = self.hub.clone();
+        let area = self.area_rev.clone();
+        let changed = owner.clone();
+        let (_, rev) = self
+            .db
+            .write_checked_with_commit(
+                move |tx| {
+                    store::undefine(tx, &stored, &id)?;
+                    Ok(Ok::<_, RuntimeError>(()))
+                },
+                move |_, rev| publish_changed(&hub, &area, &changed, rev),
+            )
+            .await
+            .internal("delete local execution definition")??;
+        Ok(rev)
     }
 
     pub async fn define(&self, p: DefineRun) -> R<DefineResult> {
         let owner = required(p.owner, p.project_id)?;
-        let project_id = owner.project_id().ok_or(RuntimeError::OwnerRequired)?;
         validate_definition(&p.def)?;
+        let Some(project_id) = owner.project_id() else {
+            let expected = match p.expect {
+                Some(DefineExpectation::Existing(definition)) => Some(*definition),
+                Some(DefineExpectation::Absent) | None => None,
+            };
+            return self.define_personal(p.def, p.save_to, expected).await;
+        };
         let _guard = self.owner_lock(&owner).await;
         let state = self
             .projects
@@ -355,25 +386,7 @@ impl RuntimeService {
                 self.changed(&owner, rev);
                 rev
             }
-            SaveTo::ThisPc => {
-                let stored = owner.clone();
-                let def = p.def.clone();
-                let hub = self.hub.clone();
-                let area = self.area_rev.clone();
-                let changed = owner.clone();
-                let (_, rev) = self
-                    .db
-                    .write_checked_with_commit(
-                        move |tx| {
-                            store::define(tx, &stored, &def)?;
-                            Ok(Ok::<_, RuntimeError>(()))
-                        },
-                        move |_, rev| publish_changed(&hub, &area, &changed, rev),
-                    )
-                    .await
-                    .internal("save local execution definition")??;
-                rev
-            }
+            SaveTo::ThisPc => self.keep_local(&owner, p.def.clone()).await?,
         };
         Ok(DefineResult {
             rev: rev.to_string(),
@@ -390,7 +403,9 @@ impl RuntimeService {
 
     pub async fn undefine(&self, p: UndefineRun) -> R<Done> {
         let owner = required(p.owner, p.project_id)?;
-        let project_id = owner.project_id().ok_or(RuntimeError::OwnerRequired)?;
+        let Some(project_id) = owner.project_id() else {
+            return self.undefine_personal(p.id, p.expected).await;
+        };
         let _guard = self.owner_lock(&owner).await;
         let state = self
             .projects
@@ -453,22 +468,7 @@ impl RuntimeService {
             self.changed(&owner, rev);
             rev
         } else {
-            let stored = owner.clone();
-            let hub = self.hub.clone();
-            let area = self.area_rev.clone();
-            let changed = owner.clone();
-            let (_, rev) = self
-                .db
-                .write_checked_with_commit(
-                    move |tx| {
-                        store::undefine(tx, &stored, &p.id)?;
-                        Ok(Ok::<_, RuntimeError>(()))
-                    },
-                    move |_, rev| publish_changed(&hub, &area, &changed, rev),
-                )
-                .await
-                .internal("delete local execution definition")??;
-            rev
+            self.drop_local(&owner, p.id).await?
         };
         self.remove_schedule_state(&owner, &removed_id).await?;
         Ok(Done {

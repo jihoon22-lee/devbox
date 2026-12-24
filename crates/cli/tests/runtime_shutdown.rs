@@ -45,6 +45,7 @@ impl Fixture {
             ("dependent", vec!["prerequisite".into()]),
         ] {
             bounded(client.call::<RuntimeDefine>(&DefineRun {
+                expect: None,
                 owner: None,
                 project_id: Some(project.clone()),
                 def: RunDef::Task(TaskDef {
@@ -126,6 +127,7 @@ async fn shutdown_pending(refresh: bool, service: bool) {
     if service {
         let client = fixture.daemon.client().await;
         bounded(client.call::<RuntimeDefine>(&DefineRun {
+            expect: None,
             owner: None,
             project_id: Some(fixture.project.clone()),
             def: RunDef::Service(ServiceDef {

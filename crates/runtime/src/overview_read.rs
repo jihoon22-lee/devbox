@@ -134,9 +134,9 @@ pub(crate) struct Listing {
     pub unavailable: Vec<UnavailableOwner>,
 }
 
-/// One project of the scope with what is known about it.
+/// One owner of the scope with what is known about it.
 pub(crate) struct Known {
-    pub project: String,
+    pub owner: RunOwner,
     pub defs: Option<Defs>,
     /// Its schedules show their next time: read now, or only not reached.
     pub current: bool,
@@ -145,8 +145,8 @@ pub(crate) struct Known {
 #[derive(Default)]
 pub(crate) struct Stored {
     pub live: Vec<StoredRun>,
-    pub newest: HashMap<(String, String), StoredRun>,
-    pub schedules: HashMap<(String, String), ScheduleRecord>,
+    pub newest: HashMap<(RunOwner, String), StoredRun>,
+    pub schedules: HashMap<(RunOwner, String), ScheduleRecord>,
 }
 pub(crate) type ScheduleRecord = (
     Option<schedule_store::State>,
@@ -171,6 +171,26 @@ impl RuntimeService {
         let answers = self.read_projects(&ids, call).await?;
         let mut known = Vec::new();
         let mut unavailable = Vec::new();
+        // Outside a project's scope, and ahead of every project by name.
+        if !matches!(query.scope, OverviewScope::Project { .. }) {
+            let owner = RunOwner::Personal;
+            let defs = match self.read_personal().await? {
+                Ok(defs) => Some(defs),
+                Err(reason) => {
+                    unavailable.push(UnavailableOwner {
+                        owner: owner.clone(),
+                        reason,
+                        last_read_ms: None,
+                    });
+                    None
+                }
+            };
+            known.push(Known {
+                owner,
+                defs,
+                current: true,
+            });
+        }
         for (project, answer) in ids.into_iter().zip(answers) {
             let (defs, current) = match answer {
                 Read::Removed => continue,
@@ -193,7 +213,7 @@ impl RuntimeService {
                 }
             };
             known.push(Known {
-                project,
+                owner: RunOwner::Project { id: project },
                 defs,
                 current,
             });
@@ -349,6 +369,15 @@ impl RuntimeService {
         }
     }
 
+    /// Straight from the database: no folder can make it wait.
+    async fn read_personal(&self) -> R<Result<Defs, UnavailableReason>> {
+        let (local, _) = self.local(&RunOwner::Personal).await?;
+        Ok(match merge(Vec::new(), local) {
+            Ok(merged) => Ok(cached(&merged, false).internal("encode a personal schedule")?),
+            Err(error) => Err(unmerged(error)),
+        })
+    }
+
     /// Without `owner_lock`: saving holds it while it reads and writes the
     /// folder, and one slow folder must not stop the list.
     async fn read_project(&self, id: &str) -> Read {
@@ -375,49 +404,21 @@ impl RuntimeService {
         };
         let merged = match merge(state.config.definitions(), local) {
             Ok(merged) => merged,
-            Err(RuntimeError::DefInvalid { id, reason }) => {
-                let reason = UnavailableReason::Definition {
-                    id: clip(id),
-                    reason: clip(reason),
-                };
-                return unavailable(reason, "definition");
-            }
-            Err(_) => return unavailable(UnavailableReason::Failed, "definitions"),
+            Err(error) => return unavailable(unmerged(error), "definition"),
         };
-        let approval = if matches!(state.trust, TrustPreviewStatus::ApprovalRequired) {
-            merged.approval_ids()
-        } else {
-            Default::default()
-        };
-        let mut defs = Vec::with_capacity(merged.defs.len());
-        for definition in &merged.defs {
-            let (group, schedule) = match &definition.def {
-                RunDef::Service(_) => (OverviewGroup::Service, None),
-                RunDef::Task(_) => (OverviewGroup::Task, None),
-                RunDef::Schedule(d) => {
-                    let Ok(encoded) = serde_json::to_string(definition) else {
-                        return unavailable(UnavailableReason::Failed, "schedule");
-                    };
-                    (OverviewGroup::Schedule, Some((d.clone(), encoded)))
-                }
-            };
-            defs.push(CachedDef {
-                id: definition.def.id().into(),
-                group,
-                source: definition.source,
-                needs_approval: approval.contains(definition.def.id()),
-                schedule,
-            });
+        let approval = matches!(state.trust, TrustPreviewStatus::ApprovalRequired);
+        match cached(&merged, approval) {
+            Ok(defs) => Read::Defs(defs),
+            Err(_) => unavailable(UnavailableReason::Failed, "schedule"),
         }
-        Read::Defs(Arc::new(defs))
     }
 
     /// Every live run, the newest run of each definition and the last claim of
     /// each schedule, as of one moment.
     async fn read_runs(&self, known: &[Known]) -> R<Stored> {
-        let wanted: Vec<(String, Defs)> = known
+        let wanted: Vec<(RunOwner, Defs)> = known
             .iter()
-            .filter_map(|k| Some((k.project.clone(), k.defs.clone()?)))
+            .filter_map(|k| Some((k.owner.clone(), k.defs.clone()?)))
             .collect();
         self.db
             .read(move |tx| {
@@ -431,20 +432,17 @@ impl RuntimeService {
                     .filter(|s| s.run.kind != RunKind::AgentTest)
                     .map(|s| (s.run.project_id.as_deref(), s.run.def_id.as_str()))
                     .collect();
-                for (project, defs) in &wanted {
-                    let owner = RunOwner::Project {
-                        id: project.clone(),
-                    };
+                for (owner, defs) in &wanted {
                     for def in defs.iter() {
-                        let key = || (project.clone(), def.id.clone());
+                        let key = || (owner.clone(), def.id.clone());
                         if def.schedule.is_some() {
                             let record = (
-                                schedule_store::state(tx, &owner, &def.id)?,
-                                schedule_store::last(tx, &owner, &def.id)?,
+                                schedule_store::state(tx, owner, &def.id)?,
+                                schedule_store::last(tx, owner, &def.id)?,
                             );
                             stored.schedules.insert(key(), record);
-                        } else if !live.contains(&(Some(project.as_str()), def.id.as_str()))
-                            && let Some(run) = crate::run_store::newest(tx, &owner, &def.id)?
+                        } else if !live.contains(&(owner.project_id(), def.id.as_str()))
+                            && let Some(run) = crate::run_store::newest(tx, owner, &def.id)?
                         {
                             stored.newest.insert(key(), run);
                         }
@@ -455,6 +453,39 @@ impl RuntimeService {
             .await
             .internal("read overview runs")
     }
+}
+
+fn unmerged(error: RuntimeError) -> UnavailableReason {
+    match error {
+        RuntimeError::DefInvalid { id, reason } => UnavailableReason::Definition {
+            id: clip(id),
+            reason: clip(reason),
+        },
+        _ => UnavailableReason::Failed,
+    }
+}
+
+fn cached(merged: &MergedDefinitions, approval: bool) -> serde_json::Result<Defs> {
+    let approval = if approval { merged.approval_ids() } else { Default::default() };
+    let mut defs = Vec::with_capacity(merged.defs.len());
+    for definition in &merged.defs {
+        let (group, schedule) = match &definition.def {
+            RunDef::Service(_) => (OverviewGroup::Service, None),
+            RunDef::Task(_) => (OverviewGroup::Task, None),
+            RunDef::Schedule(d) => {
+                let encoded = serde_json::to_string(definition)?;
+                (OverviewGroup::Schedule, Some((d.clone(), encoded)))
+            }
+        };
+        defs.push(CachedDef {
+            id: definition.def.id().into(),
+            group,
+            source: definition.source,
+            needs_approval: approval.contains(definition.def.id()),
+            schedule,
+        });
+    }
+    Ok(Arc::new(defs))
 }
 
 /// The answer of a read, within its own two seconds and the call's three.

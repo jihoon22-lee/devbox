@@ -65,7 +65,7 @@ pub struct DefineRun {
     pub project_id: Option<String>,
     pub def: RunDef,
     pub save_to: SaveTo,
-    // Older RPC callers that omit this keep their upsert semantics.
+    // Older project RPC callers that omit this keep their upsert semantics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub expect: Option<DefineExpectation>,
@@ -134,5 +134,10 @@ domain_error! {
         WindowsConfigInvalid { message: String } = "windows.config_invalid",
         // The Windows job holder was not ready, so the bootstrap ran no command.
         WindowsObserverUnavailable = "windows.observer_unavailable",
+        FolderInvalid { path: String } = "runtime.folder_invalid",
+        FolderPrivate { path: String } = "runtime.folder_private",
+        // `path` is the folder that was stored.
+        FolderChanged { id: String, path: String } = "runtime.folder_changed",
+        DefinitionLimit { limit: u32 } = "runtime.definition_limit",
     }
 }

@@ -1,4 +1,4 @@
-import { configFile, field, type Messages, restart } from "./messageDetail";
+import { configFile, field, type Messages, path, restart } from "./messageDetail";
 
 type Domain = "runtime" | "observe" | "activity" | "debug" | "system" | "tools" | "windows";
 /** Messages for runs, observation, activity, diagnostics and the environment. */
@@ -28,6 +28,19 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
     title: "실행 정의가 바뀌었습니다.",
     action: "목록에서 현재 정의를 확인한 뒤 다시 시도해 주세요.",
   },
+  "runtime.folder_invalid": { title: "폴더를 열 수 없습니다.", action: "WSL에 있는 폴더를 골라 주세요." },
+  "runtime.folder_private": {
+    title: "Devbox가 쓰는 폴더에서는 실행할 수 없습니다.",
+    action: "다른 폴더를 골라 주세요.",
+  },
+  "runtime.folder_changed": (detail) => ({
+    title: `‘${field(detail, "id")}’의 폴더가 없거나 다른 곳을 가리킵니다.`,
+    action: `전에 고른 폴더는 ${path(detail)}입니다. [수정]에서 폴더를 다시 골라 주세요.`,
+  }),
+  "runtime.definition_limit": (detail) => ({
+    title: `개인 작업은 ${field(detail, "limit")}개까지 둘 수 있습니다.`,
+    action: "쓰지 않는 작업을 지운 뒤 다시 저장해 주세요.",
+  }),
   "runtime.def_invalid": (detail) => {
     switch (field(detail, "reason")) {
       case "invalid Windows ports_hint":

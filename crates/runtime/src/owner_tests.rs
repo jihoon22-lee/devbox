@@ -190,12 +190,16 @@ async fn a_cursor_opened_with_a_project_continues_with_its_owner() {
     assert_eq!(run_ids(rest.as_ref()), ["mine-1"]);
 }
 
+/// Definitions are in `personal_tests.rs`; starting and schedules come with later tasks.
 #[tokio::test]
-async fn personal_requests_wait_for_their_tasks() {
+async fn personal_requests_leave_project_definitions_alone() {
     let f = Fixture::new().await;
     f.define("kept", "true", SaveTo::ThisPc).await;
     let before = local_rows(&f).await;
     for (method, base) in requests() {
+        if matches!(method, "define" | "undefine") {
+            continue;
+        }
         let params = with(&base, None, Some(json!({"kind": "personal"})));
         let answer = call(&f.runs, method, &params).await;
         match method {
