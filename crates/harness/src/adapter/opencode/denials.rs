@@ -1,6 +1,6 @@
-//! What the user's settings forbid. The last rule that matches wins, so rules of ours would lift
-//! an earlier denial: the user's rules are said again after ours, from the first denial on. The
-//! Markdown agents of the built-in names are not read.
+//! What the user's settings forbid or want asked. The last rule that matches wins, so rules of
+//! ours would lift these: every `deny` and `ask` is said again after ours. The Markdown agents of
+//! the built-in names are not read.
 
 use super::own::{EFFECTS, Object};
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
@@ -60,13 +60,14 @@ impl Rules {
         kept(&[&self.top[..], &self.agents[index]].concat())
     }
 
-    /// The agent has a denial of its own.
-    pub(super) fn denies_agent(&self, index: usize) -> bool {
-        self.agents[index].iter().any(is_denial)
+    /// The agent has a `deny` or an `ask` of its own.
+    pub(super) fn stricter_agent(&self, index: usize) -> bool {
+        !kept(&self.agents[index]).is_empty()
     }
 
-    pub(super) fn denies(&self) -> bool {
-        self.top.iter().any(is_denial) || (0..AGENTS.len()).any(|index| self.denies_agent(index))
+    /// There is a `deny` or an `ask` somewhere.
+    pub(super) fn stricter(&self) -> bool {
+        !kept(&self.top).is_empty() || (0..AGENTS.len()).any(|index| self.stricter_agent(index))
     }
 }
 
@@ -74,15 +75,17 @@ pub(super) fn is_denial(rule: &Value) -> bool {
     rule["effect"] == "deny"
 }
 
-/// The rules from the first denial of their action on, with nothing allowed: a denial stays, and
-/// an exception to it is asked. Never less strict than what OpenCode would do with either side.
+/// Every `deny` and `ask` in their order. An `allow` after a denial of its action is an exception
+/// to it, which is asked; any other is left out. Never less strict than what was written.
 fn kept(rules: &[Value]) -> Vec<Value> {
     let mut denied: Vec<&Value> = Vec::new();
     let mut kept = Vec::new();
     for rule in rules {
         let action = &rule["action"];
-        if is_denial(rule) {
-            denied.push(action);
+        if is_denial(rule) || rule["effect"] == "ask" {
+            if is_denial(rule) {
+                denied.push(action);
+            }
             kept.push(rule.clone());
         } else if denied.iter().any(|one| *one == "*" || *one == action) {
             let mut asked = rule.clone();

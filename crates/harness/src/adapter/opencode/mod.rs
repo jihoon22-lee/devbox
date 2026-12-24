@@ -57,17 +57,22 @@ fn overrides(command: &str) -> bool {
         .any(|name| command.contains(name))
 }
 
-/// The command names a variable that sends OpenCode to other settings than those read here. As a
-/// whole word: `OPENCODE_CONFIG` is also the start of the names above.
+/// The command sets a variable that sends OpenCode to other settings than those read here: the
+/// whole name, then `=`. Reading it, as in `$HOME/bin/opencode`, moves nothing.
 fn moves_settings(command: &str) -> bool {
-    command
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .any(|word| {
-            matches!(
-                word,
-                "OPENCODE_CONFIG" | "OPENCODE_CONFIG_DIR" | "XDG_CONFIG_HOME" | "HOME"
-            )
+    [
+        "OPENCODE_CONFIG",
+        "OPENCODE_CONFIG_DIR",
+        "XDG_CONFIG_HOME",
+        "HOME",
+    ]
+    .iter()
+    .any(|name| {
+        command.match_indices(name).any(|(at, _)| {
+            command[at + name.len()..].starts_with('=')
+                && !command[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
         })
+    })
 }
 
 /// A settings or agent file of the system is there, or cannot be looked at.

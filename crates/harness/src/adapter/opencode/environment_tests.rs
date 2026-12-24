@@ -164,7 +164,11 @@ fn nobody_chose_so_opencode_asks() {
 #[test]
 fn asking_covers_every_agent() {
     let (_keep, root) = root();
-    write(&root, OWN, RULED);
+    write(
+        &root,
+        OWN,
+        r#"{"permissions":[{"action":"shell","resource":"*","effect":"allow"}]}"#,
+    );
     for trust in [FolderSettings::NotAsked, FolderSettings::Without] {
         assert_eq!(
             given(&root, None, trust, Some(ASK)),
@@ -328,9 +332,11 @@ fn the_users_own_policies_come_before_ours() {
     assert_eq!(value["policies"], Value::Array(expected));
 }
 
-/// A command that sends OpenCode elsewhere makes it read files that are not looked at here.
+/// A command that sends OpenCode elsewhere makes it read files that are not looked at here. A
+/// rule of ours would come after theirs and could lift it, so only the policies are given: they
+/// ask without lifting a denial.
 #[test]
-fn a_command_that_moves_the_settings_gets_the_rules_and_no_choice() {
+fn a_command_that_moves_the_settings_gets_only_the_policies_and_no_choice() {
     let (_keep, root) = root();
     write(&root, OWN, RULED);
     for command in [
@@ -338,27 +344,68 @@ fn a_command_that_moves_the_settings_gets_the_rules_and_no_choice() {
         "env OPENCODE_CONFIG_DIR=/other opencode",
         "sh -c 'export XDG_CONFIG_HOME=/other; opencode'",
         "HOME=/other opencode",
+        "export HOME=/other; $HOME/bin/opencode",
     ] {
         for trust in [FolderSettings::NotAsked, FolderSettings::Use] {
-            let variables = run(&root, command, None, trust, None).expect("holds");
-            assert_eq!(variables.len(), 1, "{command}");
-            assert_eq!(variables[0].0, CONTENT);
+            assert_eq!(
+                given_for(&root, command, None, trust),
+                (vec![CONTENT], json!({"policies": policies()})),
+                "{command}"
+            );
         }
-        let variables = run(&root, command, None, FolderSettings::Without, None).expect("holds");
-        assert!(variables[2].1.contains("permissions"), "{command}");
+        assert_eq!(
+            given_for(&root, command, None, FolderSettings::Without),
+            (
+                vec![DISABLE[0], DISABLE[1], CONTENT],
+                json!({"policies": policies()})
+            ),
+            "{command}"
+        );
+        let own =
+            r#"{"model":"m","permissions":[{"action":"shell","resource":"*","effect":"deny"}]}"#;
+        let (_, value) = given_for(&root, command, Some(own), FolderSettings::NotAsked);
+        let mut expected: Value = serde_json::from_str(own).expect("JSON");
+        expected["policies"] = policies();
+        assert_eq!(value, expected, "{command}");
         let error = run(&root, command, None, FolderSettings::NotAsked, Some(ASK))
             .expect_err("cannot hold");
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{command}");
         let choices = permissions_in(&root.join("etc"), FolderSettings::NotAsked, command);
         assert!(choices.is_empty(), "{command}");
     }
+}
+
+/// Reading such a variable moves nothing.
+#[test]
+fn a_command_that_only_reads_a_variable_moves_nothing() {
+    let (_keep, root) = root();
+    write(&root, OWN, RULED);
     for command in [
+        "$HOME/.opencode/bin/opencode",
+        "${HOME}/bin/opencode",
+        "\"$HOME\"/bin/opencode",
+        "$XDG_CONFIG_HOME/opencode/run",
         "XDG_DATA_HOME=/d CODEX_HOME=/c opencode",
         "opencode --port 0",
     ] {
         let variables = run(&root, command, None, FolderSettings::NotAsked, None).expect("holds");
         assert!(variables.is_empty(), "{command}");
+        let choices = permissions_in(&root.join("etc"), FolderSettings::NotAsked, command);
+        assert_eq!(choices.len(), 1, "{command}");
     }
+}
+
+/// The names and the content of what `command` is given, without anything being chosen.
+fn given_for(
+    root: &Path,
+    command: &str,
+    content: Option<&str>,
+    trust: FolderSettings,
+) -> (Vec<&'static str>, Value) {
+    let variables = run(root, command, content, trust, None).expect("holds");
+    let names = variables.iter().map(|(name, _)| *name).collect();
+    let (_, text) = variables.last().expect("content");
+    (names, serde_json::from_str(text).expect("JSON"))
 }
 
 /// What such a file forbids cannot be known.

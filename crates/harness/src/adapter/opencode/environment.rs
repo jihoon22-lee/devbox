@@ -68,15 +68,59 @@ fn users_rules(
     Ok(rules)
 }
 
-/// Something below home is forbidden, and leaving the project out drops it.
-fn drops_denials(place: &Place<'_>) -> bool {
+/// The rules that leaving the project out drops with the files below home.
+fn rules_below_home(place: &Place<'_>) -> Rules {
     let mut dropped = Rules::default();
     for file in own::below_home(place) {
         if let Ok(Some(config)) = own::read(&file) {
             dropped.add(&config);
         }
     }
-    dropped.denies()
+    dropped
+}
+
+fn add_policies(content: &mut Object) -> io::Result<()> {
+    let mut all: Vec<Box<RawValue>> = content
+        .get("policies")
+        .and_then(|own| serde_json::from_str(own.get()).ok())
+        .unwrap_or_default();
+    for policy in policies() {
+        all.push(to_raw_value(&policy)?);
+    }
+    content.insert("policies".into(), to_raw_value(&all)?);
+    Ok(())
+}
+
+/// Says `rules` at the top level, behind the variable's own. Those stay, in the new form, which
+/// wins over the old one.
+fn say_again(content: &mut Object, rules: Vec<Value>) -> io::Result<()> {
+    let mut own = Rules::default();
+    own.add(content);
+    let mut all = own.listed().to_vec();
+    all.extend(rules);
+    content.remove("permission");
+    content.insert("permissions".into(), to_raw_value(&all)?);
+    Ok(())
+}
+
+/// For a command whose settings are elsewhere. What they forbid or ask is not known, and only a
+/// denial cannot lift any of it, so no other rule is given.
+fn repeat_denials(content: &mut Object, dropped: &Rules) -> io::Result<()> {
+    let denials = |mut rules: Vec<Value>| {
+        rules.retain(is_denial);
+        rules
+    };
+    let top = denials(dropped.top());
+    if !top.is_empty() {
+        say_again(content, top)?;
+    }
+    for (index, name) in AGENTS.iter().enumerate() {
+        let own = denials(dropped.agent(index));
+        if dropped.stricter_agent(index) && !own.is_empty() {
+            append(content, name, &own)?;
+        }
+    }
+    Ok(())
 }
 
 /// The plan agent refuses to edit anything but its plans. Our `*` comes after that and would turn
@@ -138,11 +182,15 @@ pub(super) fn environment_in(
     {
         return Err(cannot_hold());
     }
+    // Where the settings are elsewhere only the policies are given: they ask without lifting a
+    // denial or an `ask` that was not read.
+    let elsewhere = !ask && moved && !place.command.contains(CONTENT);
     // Without a rule anywhere OpenCode runs everything unasked, which nobody chose.
     let nobody = !ask
+        && !moved
         && !place.command.contains(CONTENT)
-        && (moved || !says_what_is_asked(system, place, open));
-    if !disable && !nobody {
+        && !says_what_is_asked(system, place, open);
+    if !disable && !nobody && !elsewhere {
         return Ok(Vec::new());
     }
     let mut content = (place.var)(CONTENT)
@@ -167,33 +215,25 @@ pub(super) fn environment_in(
             agents.insert((*name).into(), to_raw_value(&json!({"permissions": own}))?);
         }
         content.insert("agents".into(), to_raw_value(&agents)?);
-        let mut all: Vec<Box<RawValue>> = content
-            .get("policies")
-            .and_then(|own| serde_json::from_str(own.get()).ok())
-            .unwrap_or_default();
-        for policy in policies() {
-            all.push(to_raw_value(&policy)?);
+        add_policies(&mut content)?;
+    } else if elsewhere {
+        if disable {
+            repeat_denials(&mut content, &rules_below_home(place))?;
         }
-        content.insert("policies".into(), to_raw_value(&all)?);
+        add_policies(&mut content)?;
     } else {
-        let dropped = disable && drops_denials(place);
+        let dropped = disable && rules_below_home(place).stricter();
         if nobody || dropped {
             let users = users_rules(place, open, &content, false)?;
             let top = users.top();
             if nobody {
                 content.insert("permissions".into(), to_raw_value(&rules(&[&top]))?);
             } else {
-                // The variable's own rules stay, in the new form, which wins over the old one.
-                let mut own = Rules::default();
-                own.add(&content);
-                let mut all = own.listed().to_vec();
-                all.extend(top);
-                content.remove("permission");
-                content.insert("permissions".into(), to_raw_value(&all)?);
+                say_again(&mut content, top)?;
             }
             for (index, name) in AGENTS.iter().enumerate() {
                 let mut own = Vec::new();
-                if dropped && users.denies_agent(index) {
+                if dropped && users.stricter_agent(index) {
                     own = users.agent(index);
                 }
                 if nobody && *name == "plan" {

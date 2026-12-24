@@ -17,8 +17,8 @@ fn ask_of(action: &str, resource: &str) -> Value {
     rule(action, resource, "ask")
 }
 
-/// A rule of ours would win over an earlier denial of the user, so the user's rules follow from
-/// the first denial on, with nothing allowed.
+/// A rule of ours would win over a `deny` or an `ask` of the user, so those follow ours, and an
+/// exception to a denial is asked.
 #[test]
 fn what_the_user_forbade_stays_forbidden() {
     let (_keep, root) = root();
@@ -43,6 +43,7 @@ fn what_the_user_forbade_stays_forbidden() {
         deny("read", "secret.txt"),
         ask_of("shell", "*"),
         deny("webfetch", "*"),
+        ask_of("*", "*"),
     ];
     let variable = r#"{"permission":"ask",
         "agents":{"explore":{"permission":{"task":"deny"},"steps":"x"}}}"#;
@@ -244,16 +245,25 @@ fn without_the_folder_what_is_forbidden_below_home_stays() {
         given_below_home(denying, None),
         json!({"permissions": kept, "agents": {"build": {"permissions": build}}})
     );
+    // A user's `ask` is stricter than what stays without the folder.
+    let asking = r#"{"permission":{"read":"ask","edit":"allow"}}"#;
+    let asked = [deny("shell", "*"), ask_of("read", "*")];
+    assert_eq!(
+        given_below_home(asking, None),
+        json!({"permissions": asked})
+    );
     // The variable's own rules stay in front, in the new form.
     let variable = r#"{"permission":{"read":"ask"}}"#;
     let value = given_below_home(r#"{"permission":{"webfetch":"deny"}}"#, Some(variable));
     assert_eq!(
         value,
-        json!({"permissions": [ask_of("read", "*"), deny("shell", "*"), deny("webfetch", "*")]})
+        json!({"permissions": [
+            ask_of("read", "*"), deny("shell", "*"), deny("webfetch", "*"), ask_of("read", "*")
+        ]})
     );
-    // Nothing forbidden below home, nothing to add.
+    // Nothing stricter below home, nothing to add.
     assert_eq!(
-        given_below_home(r#"{"permission":{"bash":"ask"}}"#, None),
+        given_below_home(r#"{"permission":{"bash":"allow"}}"#, None),
         json!({})
     );
 }
@@ -275,4 +285,62 @@ fn run_shown(root: &Path, shown: &[&str]) -> Vec<(&'static str, String)> {
         &open,
     )
     .expect("holds")
+}
+
+/// Our rules allow reading and searching, so a user's `ask` for them has to follow.
+#[test]
+fn what_the_user_wants_asked_stays_asked() {
+    let top = |own: &str| {
+        let (_keep, root) = root();
+        write(&root, OWN, own);
+        let (_, value) = given(&root, None, FolderSettings::NotAsked, Some(ASK));
+        let all = value["permissions"].as_array().expect("list");
+        Value::Array(all[rules().as_array().expect("list").len()..].to_vec())
+    };
+    assert_eq!(
+        top(r#"{"permission":{"read":"ask","grep":"allow"}}"#),
+        json!([ask_of("read", "*")])
+    );
+    assert_eq!(
+        top(r#"{"permission":{"*":{"secrets/*":"ask","docs/*":"allow"}}}"#),
+        json!([ask_of("*", "secrets/*")])
+    );
+    assert_eq!(
+        top(
+            r#"{"permissions":[{"action":"glob","resource":"a","effect":"ask"},
+            {"action":"glob","resource":"a","effect":"allow"},
+            {"action":"glob","resource":"b","effect":"deny"},
+            {"action":"glob","resource":"c","effect":"allow"}]}"#
+        ),
+        json!([ask_of("glob", "a"), deny("glob", "b"), ask_of("glob", "c")])
+    );
+}
+
+/// Where the command moves the settings, a denial is still the only rule that cannot lift one.
+#[test]
+fn a_moved_command_still_forbids_what_is_dropped_below_home() {
+    let (_keep, root) = root();
+    write(
+        &root,
+        "home/.opencode/opencode.json",
+        r#"{"permission":{"read":"ask","bash":{"*":"deny","git *":"allow"}}}"#,
+    );
+    let folder = root.join("home/p");
+    fs::create_dir_all(&folder).expect("folder");
+    let variables = environment_in(
+        &root.join("etc"),
+        &Place {
+            folder: &folder,
+            home: &root.join("home"),
+            var: &|_| None,
+            command: "OPENCODE_CONFIG_DIR=/other opencode",
+        },
+        &Open {
+            trust: FolderSettings::Without,
+            ..Open::default()
+        },
+    )
+    .expect("holds");
+    let value: Value = serde_json::from_str(&variables[2].1).expect("JSON");
+    assert_eq!(value["permissions"], json!([deny("shell", "*")]));
 }
