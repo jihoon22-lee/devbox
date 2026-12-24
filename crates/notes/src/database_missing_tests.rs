@@ -126,6 +126,26 @@ async fn a_shared_id_names_at_most_twenty_notes() -> T {
     }
     let last = note(&n, "row-24.md").await.map_err(|e| format!("{e:?}"))?;
     assert_eq!(paths(last.row.expect("row").problem).len(), 20);
+    let definition = listed.definition.expect("definition");
+    let refused = n.svc.row_update(UpdateRow {
+        database: ShownDatabase {
+            path: "db.md".into(),
+            id: definition.id,
+            fields_rev: definition.fields_rev,
+        },
+        path: "row-24.md".into(),
+        row: Some("a".into()),
+        change: RowChange::Set {
+            key: "w".into(),
+            was: None,
+            value: Some(CellValue::Text("a".into())),
+        },
+        view: None,
+    });
+    let NotesError::RowProblem { problem } = domain(refused.await) else {
+        panic!("a shared row is not changed");
+    };
+    assert_eq!(paths(Some(problem)).len(), 20);
     let copy = view(&n, "page-24.md", None).await;
     assert_eq!(copy.problem.expect("shared").paths.len(), 20);
     Ok(())

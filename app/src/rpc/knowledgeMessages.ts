@@ -28,7 +28,7 @@ const stateChanged = (detail: unknown): Message => {
 };
 const fixInSource = "원문에서 고쳐 주세요.";
 const twice = (key: string, first: number, second: number) =>
-  `속성 \`${key}\`가 두 번 있습니다(${first}번째 줄, ${second}번째 줄).`;
+  `\`${key}\` 속성이 두 번 있습니다(${first}번째 줄, ${second}번째 줄).`;
 const rowProblem = (detail: unknown): Message => {
   const problem = field(detail, "problem") as RowProblem | undefined;
   switch (problem?.kind) {

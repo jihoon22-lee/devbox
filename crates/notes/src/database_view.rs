@@ -165,7 +165,8 @@ impl NotesService {
         };
         let database = found.record.database.clone();
         let mut found = found;
-        let shared = self.shared_row(&found).await?;
+        let id = found.record.row.as_deref();
+        let shared = self.shared_row(&database, id, &found.path).await?;
         if let Some(problem) = shared {
             found.record.problem = Some(problem);
         }
@@ -384,17 +385,23 @@ impl NotesService {
         found.internal("read note index")
     }
 
-    /// The other notes of the index that have this row's ID, with it.
-    async fn shared_row(&self, row: &IndexedRow) -> R<Option<RowProblem>> {
-        let Some(id) = &row.record.row else {
+    /// The other notes of the index with this row ID, and the one at `path`. Every place
+    /// that asks whether an ID is shared asks here.
+    pub(crate) async fn shared_row(
+        &self,
+        database: &str,
+        id: Option<&str>,
+        path: &str,
+    ) -> R<Option<RowProblem>> {
+        let Some(id) = id else {
             return Ok(None);
         };
-        let mut paths = self.row_paths(&row.record.database, id).await?;
-        paths.retain(|other| *other != row.path);
+        let mut paths = self.row_paths(database, id).await?;
+        paths.retain(|other| *other != path);
         if paths.is_empty() {
             return Ok(None);
         }
-        paths.push(row.path.clone());
+        paths.push(path.to_owned());
         paths.sort();
         paths.truncate(SHARED_SHOWN);
         Ok(Some(RowProblem::SameId { paths }))

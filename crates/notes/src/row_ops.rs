@@ -73,16 +73,18 @@ impl NotesService {
         if self.template(&p.path) {
             return Err(changed(ChangedPart::Row));
         }
+        let (shown, mut id) = (p.row.as_deref(), kept);
         if chooses {
             self.catch_up().await?;
+            // Every row of the database, so only when an ID is chosen.
+            let rows = self.rows(&definition.id).await?;
+            id = Some(unused(&rows, &p.path, shown));
         }
-        let rows = self.rows(&definition.id).await?;
-        let new_id = || chooses.then(|| unused(&rows, &p.path, p.row.as_deref()));
         let wanted = Wanted {
             database: &definition.id,
-            row: p.row.as_deref(),
-            shared: shared(&rows, &p.path, p.row.as_deref()),
-            id: kept.or_else(new_id),
+            row: shown,
+            shared: self.shared_row(&definition.id, shown, &p.path).await?,
+            id,
             value,
         };
         let edit = |text: Option<&str>| wanted.edit(text);
@@ -277,18 +279,16 @@ impl<'a> NewValue<'a> {
         };
         let line = stored.line;
         let (cell, _) = typed(self.field, stored);
-        if matches!(cell.issue, Some(CellIssue::Unread { .. })) {
+        // Of a long value only the start was shown, and only that could be told as the
+        // current one: it is not changed here, whatever was shown.
+        if let Some(CellIssue::Unread { .. } | CellIssue::Long) = cell.issue {
             return Err(front(FrontProblem::Unread { line }));
         }
         if !self.same(cell.value.as_ref(), self.was) {
             let (what, current) = (ChangedPart::Value, cell.value);
             return Err(NotesError::StateChanged { what, current }.into());
         }
-        match cell.issue {
-            // Only its start was shown, so what else is there may be new to the user.
-            Some(CellIssue::Long) => Err(front(FrontProblem::Unread { line })),
-            _ => Ok(()),
-        }
+        Ok(())
     }
 
     /// The order of a `multi` does not count, nor how often an item is there.
@@ -302,21 +302,6 @@ impl<'a> NewValue<'a> {
             _ => a == b,
         }
     }
-}
-
-/// The other notes of the index with this row ID, and this one.
-fn shared(rows: &[IndexedRow], path: &str, id: Option<&str>) -> Option<RowProblem> {
-    let id = id?;
-    let others = rows
-        .iter()
-        .filter(|row| row.record.row.as_deref() == Some(id) && row.path != path);
-    let mut paths: Vec<String> = others.map(|row| row.path.clone()).collect();
-    if paths.is_empty() {
-        return None;
-    }
-    paths.push(path.to_owned());
-    paths.sort();
-    Some(RowProblem::SameId { paths })
 }
 
 /// The ID that the name of the note suggests, with a number when a row has it. `shown` is

@@ -226,8 +226,8 @@ test("a row that is not changed says why, in the note's own lines", () => {
   expect(messageFor("notes.state_changed", { what: "definition", current: null }).title).toContain("속성이나 선택지가");
   expect(title("notes.front_problem", { kind: "open" })).toBe("맨 앞의 `---`가 닫히지 않아 속성을 고칠 수 없습니다.");
   expect(title("notes.front_problem", { kind: "too_large" })).toBe("속성이 64 KiB를 넘어 고칠 수 없습니다.");
-  expect(title("notes.front_problem", { kind: "twice", key: "status", first: 2, second: 4 })).toBe(
-    "속성 `status`가 두 번 있습니다(2번째 줄, 4번째 줄).",
+  expect(title("notes.front_problem", { kind: "twice", key: "기한", first: 2, second: 4 })).toBe(
+    "`기한` 속성이 두 번 있습니다(2번째 줄, 4번째 줄).",
   );
   expect(title("notes.front_problem", { kind: "unread", line: 7 })).toBe(
     "이 값은 여기서 고칠 수 없는 모양입니다(7번째 줄).",

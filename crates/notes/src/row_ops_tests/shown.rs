@@ -205,12 +205,17 @@ async fn a_quoted_or_reordered_value_is_the_same_value() -> T {
     let note = row("ops/r1", &format!("memo: {long}\n"));
     n.write("r.md", &note);
     let line = 3;
-    for value in [text(&part), text("a"), None] {
-        let refused = change(&n, set("memo", text(&part), value)).await;
+    // Whatever was shown: its start must not be told as the value that is there now.
+    for (was, value) in [
+        (text(&part), text(&part)),
+        (text(&part), text("a")),
+        (text(&part), None),
+        (text("b"), text("a")),
+        (None, text("a")),
+    ] {
+        let refused = change(&n, set("memo", was, value)).await;
         assert_eq!(domain(refused), front(FrontProblem::Unread { line }));
     }
-    let refused = change(&n, set("memo", text("b"), text("a"))).await;
-    assert_eq!(domain(refused), changed(ChangedPart::Value, text(&part)));
     assert_eq!(n.read("r.md"), note);
     Ok(())
 }
