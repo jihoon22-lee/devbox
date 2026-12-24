@@ -1,15 +1,15 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { history, undo } from "@codemirror/commands";
-import { ChangeSet, EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { ChangeSet, EditorState, type Extension, StateField, type Text } from "@codemirror/state";
+import { Decoration, EditorView } from "@codemirror/view";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { DocKey } from "../../rpc/gen/rpc";
 import { composing, quiet, watchComposition } from "./composition";
-import { EditorHost } from "./EditorHost";
-import { editorStates } from "./editorStates";
+import { EditorHost, type EditorHostProps } from "./EditorHost";
+import { editorStates, failedLayers } from "./editorStates";
 import { keyId, memoryJournal } from "./offlineJournal";
 import { bringIn, flushOutside, fullText, outsideChanges, outsideText, settled } from "./outsideText";
 import { useDocuments } from "./store";
@@ -49,6 +49,23 @@ function changed(random: Numbers, text: string, pieces = PIECES): string {
   return out;
 }
 const sameLines = (text: string) => text.replace(/\r\n?/g, "\n");
+
+/** An edit view that throws when `breaks` says so: while the state is computed, or while it is drawn. */
+const failing = {
+  "in its state": (breaks: (doc: Text) => boolean): Extension =>
+    StateField.define<null>({
+      create: () => null,
+      update(_, tr) {
+        if (breaks(tr.newDoc)) throw new Error("broken on purpose");
+        return null;
+      },
+    }),
+  "in its drawing": (breaks: (doc: Text) => boolean): Extension =>
+    EditorView.decorations.of((view) => {
+      if (breaks(view.state.doc)) throw new Error("broken on purpose");
+      return Decoration.none;
+    }),
+};
 
 describe("outsideChanges", () => {
   const applied = (from: string, to: string) =>
@@ -222,6 +239,7 @@ describe("in the editor of the documents", () => {
     cleanup();
     stop();
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
   async function open(texts: Record<string, string>) {
     for (const [path, text] of Object.entries(texts)) {
@@ -241,64 +259,169 @@ describe("in the editor of the documents", () => {
   const disk = (path: string) => daemon.files.get(keyId(key(path)))?.text;
   const stored = (path: string) => docs().find(key(path))?.text ?? "";
 
-  test("the store always has the editor's text and what is held", async () => {
-    const random = numbers(14_8);
-    const paths = ["a.md", "b.md", "c.md", "d.md"];
-    await open(Object.fromEntries(paths.map((path) => [path, writing(random, PIECES, 30)])));
-    let shown = "a.md";
-    const rendered = render(createElement(EditorHost, { docKey: key(shown) }));
-    let held = 0;
-    const check = (step: string) => {
-      const view = editor();
-      expect(fullText(view.state), step).toBe(sameLines(stored(shown)));
-      if (quiet(view)) expect(view.state.doc.toString(), step).toBe(sameLines(stored(shown)));
-      else if (view.state.doc.toString() !== fullText(view.state)) held++;
-      for (const path of paths) {
-        const state = path === shown ? undefined : editorStates.get(docs().find(key(path))?.id ?? "");
-        if (state) expect(state.doc.toString(), step).toBe(sameLines(stored(path)));
+  const host = (path: string, props: Partial<EditorHostProps> = {}) =>
+    createElement(EditorHost, { docKey: key(path), ...props });
+
+  test.each([
+    ["", undefined],
+    [", also when the edit view fails now and then", numbers(14_7)],
+  ])(
+    "the store always has the editor's text and what is held%s",
+    async (_, failures) => {
+      const errors = vi.spyOn(console, "error");
+      const layer =
+        failures &&
+        Object.values(failing).map((make) => {
+          // Decided once for each text: when CodeMirror measures by itself, only the net of `guard.ts` is there.
+          const seen = new WeakSet<Text>();
+          return make((doc) => !seen.has(doc) && !!seen.add(doc) && failures.chance(0.05));
+        });
+      if (failures) errors.mockImplementation(() => {});
+      const failed = vi.fn();
+      const random = numbers(14_8);
+      const paths = ["a.md", "b.md", "c.md", "d.md"];
+      await open(Object.fromEntries(paths.map((path) => [path, writing(random, PIECES, 30)])));
+      let shown = "a.md";
+      const rendered = render(host(shown, { layer, onLayerFailed: failed }));
+      let held = 0;
+      const check = (step: string) => {
+        const view = editor();
+        expect(fullText(view.state), step).toBe(sameLines(stored(shown)));
+        if (quiet(view)) expect(view.state.doc.toString(), step).toBe(sameLines(stored(shown)));
+        else if (view.state.doc.toString() !== fullText(view.state)) held++;
+        for (const path of paths) {
+          const state = path === shown ? undefined : editorStates.get(docs().find(key(path))?.id ?? "");
+          if (state) expect(state.doc.toString(), step).toBe(sameLines(stored(path)));
+        }
+      };
+      for (let i = 0; i < (failures ? 1000 : 2000); i++) {
+        const view = editor();
+        const what = random.below(10);
+        if (what < 4) {
+          const now = view.state.doc.toString();
+          // Composed text grows at the cursor; other changes of the user are anywhere.
+          const from = composing(view) ? view.state.selection.main.head : place(random, now);
+          const to = Math.max(from, place(random, now, from + 3));
+          const insert = writing(random, LINES, 3);
+          const userEvent = composing(view) ? "input.type.compose" : "input.type";
+          act(() =>
+            view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, userEvent }),
+          );
+        } else if (what < 6) {
+          const path = random.chance(0.7) ? shown : random.pick(paths);
+          act(() => docs().replace(key(path), changed(random, stored(path))));
+        } else if (what === 6) {
+          const path = random.pick(paths);
+          // A change of the disk comes in by itself only while nothing waits for a save.
+          if (docs().find(key(path))?.state !== "Clean") await pass(1500);
+          const rev = daemon.write(key(path), changed(random, disk(path) ?? ""));
+          act(() => daemon.emit("documents.changed", { key: key(path), rev }));
+          await pass(0);
+        } else if (what === 7) {
+          compose(composing(view) ? "compositionend" : "compositionstart");
+          if (random.chance(0.5)) await pass(0);
+        } else if (what === 8) {
+          if (random.chance(0.5)) act(() => void undo(view));
+          else await pass(random.pick([0, 300, 1500]));
+        } else {
+          shown = random.pick(paths);
+          // The edit view gets another chance, to fail more than once in each document.
+          failedLayers.clear();
+          rendered.rerender(host(shown, { layer, onLayerFailed: failed }));
+        }
+        check(`step ${i}, ${what}`);
       }
+      expect(held).toBeGreaterThan(failures ? 25 : 50);
+      if (composing(editor())) compose("compositionend");
+      await pass(2000);
+      check("the end");
+      for (const path of paths) expect(sameLines(disk(path) ?? "")).toBe(sameLines(stored(path)));
+      if (failures) expect(failed.mock.calls.length).toBeGreaterThan(25);
+      // CodeMirror and React have nothing to say of it.
+      expect(errors.mock.calls.filter(([first]) => first !== "note editor")).toEqual([]);
+      expect(errors.mock.calls.length > 0).toBe(!!failures);
+    },
+    120_000,
+  );
+
+  describe.each(Object.entries(failing))("with an edit view that fails %s", (_, make) => {
+    const layer = make((doc) => doc.toString().includes("!"));
+    const failed = vi.fn();
+    const show = (path = "a.md", props: Partial<EditorHostProps> = {}) =>
+      host(path, { layer, onLayerFailed: failed, ...props });
+    const type = (insert: string) => {
+      const from = editor().state.doc.length;
+      act(() =>
+        editor().dispatch({
+          changes: { from, insert },
+          selection: { anchor: from + insert.length },
+          userEvent: "input.type.compose",
+        }),
+      );
     };
-    for (let i = 0; i < 2000; i++) {
-      const view = editor();
-      const what = random.below(10);
-      if (what < 4) {
-        const now = view.state.doc.toString();
-        // Composed text grows at the cursor; other changes of the user are anywhere.
-        const from = composing(view) ? view.state.selection.main.head : place(random, now);
-        const to = Math.max(from, place(random, now, from + 3));
-        const insert = writing(random, LINES, 3);
-        const userEvent = composing(view) ? "input.type.compose" : "input.type";
-        act(() =>
-          view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, userEvent }),
-        );
-      } else if (what < 6) {
-        const path = random.chance(0.7) ? shown : random.pick(paths);
-        act(() => docs().replace(key(path), changed(random, stored(path))));
-      } else if (what === 6) {
-        const path = random.pick(paths);
-        // A change of the disk comes in by itself only while nothing waits for a save.
-        if (docs().find(key(path))?.state !== "Clean") await pass(1500);
-        const rev = daemon.write(key(path), changed(random, disk(path) ?? ""));
-        act(() => daemon.emit("documents.changed", { key: key(path), rev }));
-        await pass(0);
-      } else if (what === 7) {
-        compose(composing(view) ? "compositionend" : "compositionstart");
-        if (random.chance(0.5)) await pass(0);
-      } else if (what === 8) {
-        if (random.chance(0.5)) act(() => void undo(view));
-        else await pass(random.pick([0, 300, 1500]));
-      } else {
-        shown = random.pick(paths);
-        rendered.rerender(createElement(EditorHost, { docKey: key(shown) }));
-      }
-      check(`step ${i}, ${what}`);
+    /** Composes `하`, and holds back `outside`. */
+    async function hold(outside: string) {
+      failed.mockClear();
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      await open({ "a.md": "위\n글", "b.md": "다른 글" });
+      const rendered = render(show());
+      compose("compositionstart");
+      type("하");
+      act(() => docs().replace(key("a.md"), outside));
+      expect(editor().state.doc.toString()).toBe("위\n글하");
+      expect(failed).not.toHaveBeenCalled();
+      return rendered;
     }
-    expect(held).toBeGreaterThan(50);
-    if (composing(editor())) compose("compositionend");
-    await pass(2000);
-    check("the end");
-    for (const path of paths) expect(sameLines(disk(path) ?? "")).toBe(sameLines(stored(path)));
-  }, 120_000);
+
+    test("as text is held, it goes in later even if the screen's callback throws", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      await open({ "a.md": "위\n글" });
+      let now = false;
+      const onLayerFailed = () => {
+        throw new Error("callback");
+      };
+      render(show("a.md", { layer: make(() => now), onLayerFailed }));
+      compose("compositionstart");
+      type("하");
+      now = true;
+      expect(() => act(() => docs().replace(key("a.md"), "위쪽\n글하"))).toThrow("callback");
+      if (composing(editor())) compose("compositionend");
+      await pass(0);
+      expect(editor().state.doc.toString()).toBe("위쪽\n글하");
+    });
+
+    test("in the middle of a word, the word goes on and what is held goes in", async () => {
+      await hold("위쪽\n글하");
+      type("!");
+      expect(failed).toHaveBeenCalledTimes(1);
+      expect(stored("a.md")).toBe("위쪽\n글하!");
+      type("나");
+      expect(stored("a.md")).toBe("위쪽\n글하!나");
+      if (composing(editor())) compose("compositionend");
+      await pass(2000);
+      expect(editor().state.doc.toString()).toBe("위쪽\n글하!나");
+      expect(disk("a.md")).toBe("위쪽\n글하!나");
+    });
+
+    test.each<[string, (rendered: ReturnType<typeof render>) => void]>([
+      ["when the word ends", () => compose("compositionend")],
+      ["when the editor is locked", (rendered) => rendered.rerender(show("a.md", { readOnly: true }))],
+      ["when the note leaves the screen", (rendered) => rendered.rerender(show("b.md"))],
+      ["when the editor is closed", (rendered) => rendered.unmount()],
+    ])("on what is held, it goes in %s", async (_, end) => {
+      const rendered = await hold("위쪽!\n글하");
+      end(rendered);
+      await pass(2000);
+      expect(editorStates.get(docs().find(key("a.md"))?.id ?? "")?.doc.toString()).toBe("위쪽!\n글하");
+      rendered.unmount();
+      render(show());
+      type("나");
+      await pass(2000);
+      expect(editor().state.doc.toString()).toBe("위쪽!\n글하나");
+      expect(disk("a.md")).toBe("위쪽!\n글하나");
+      expect(failed).toHaveBeenCalledTimes(1);
+    });
+  });
 
   test("what is held goes in right before the editor is locked", async () => {
     await open({ "a.md": "위\n글" });

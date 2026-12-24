@@ -168,6 +168,13 @@ test("an editor that is built again with the same document still calls", async (
   expect(dropped).not.toHaveBeenCalled();
 });
 
+test("a composition that begins as soon as a state is shown goes on", async () => {
+  view.setState(state());
+  at("compositionstart");
+  await Promise.resolve();
+  expect(composing(view)).toBe(true);
+});
+
 test("a composition that the browser drops with the lock of the text ends for everyone", async () => {
   const locked = new Compartment();
   view.setState(state([watchComposition, inner, locked.of([])]));

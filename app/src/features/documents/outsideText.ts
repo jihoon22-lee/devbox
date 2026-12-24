@@ -78,8 +78,9 @@ export function bringIn(view: EditorView, text: string): void {
   if (!changes) return;
   if (quiet(view)) view.dispatch(putIn(changes));
   else if (changes !== heldChanges(view.state)) {
-    view.dispatch({ effects: hold.of(changes), filter: false });
+    // First: when the edit view fails on the change, the dispatch may throw what the screen's callback threw.
     whenQuiet(view, () => flushOutside(view));
+    view.dispatch({ effects: hold.of(changes), filter: false });
   }
 }
 

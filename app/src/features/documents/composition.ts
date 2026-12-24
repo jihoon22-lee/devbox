@@ -99,7 +99,7 @@ export const watchComposition: Extension = [
       queueMicrotask(() => drop(former));
     }
     // A new state has drawn all of the text again, also for the same document.
-    queueMicrotask(() => lose(view, watch));
+    if (watch.at) queueMicrotask(() => lose(view, watch));
     watch.watcher = watcher;
     watch.document = document;
 

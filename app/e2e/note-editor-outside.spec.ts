@@ -29,10 +29,10 @@ async function toWord({ page }: EditorPage, back = 0) {
 }
 
 /** The word stands in its place, and the editor, the screen and the saved text are the same. */
-async function check(editor: EditorPage, whole: string) {
+async function check(editor: EditorPage, whole: string, failed = 0) {
   await expect.poll(async () => (await call(editor, "read")).saved).toBe(whole);
   const seen = await call(editor, "read");
-  expect(seen).toMatchObject({ text: whole, shown: whole, stored: whole, failed: 0 });
+  expect(seen).toMatchObject({ text: whole, shown: whole, stored: whole, failed });
   expect(seen.starts).toBeGreaterThan(0);
   expect(seen.ends).toBe(seen.starts);
 }
@@ -104,19 +104,27 @@ async function undoApart(editor: EditorPage, { note }: Case) {
   }
 }
 
-for (const [name, one] of Object.entries(cases)) {
-  test(`a word stays in its place when the note changes ${name}`, async ({ editor }) => {
-    await editor.open(one.note("", false));
-    await toWord(editor, one.back);
-    await editor.ime.type(word, {
-      onStep: async (n) => {
-        const pairs = one.at[n];
-        if (pairs) await call(editor, "rewrite", pairs);
-      },
-    });
-    await check(editor, one.note(word, true));
-    await undoApart(editor, one);
+async function typeWord(editor: EditorPage, one: Case, layer?: string) {
+  await editor.open(one.note("", false), { layer });
+  await toWord(editor, one.back);
+  await editor.ime.type(word, {
+    onStep: async (n) => {
+      const pairs = one.at[n];
+      if (pairs) await call(editor, "rewrite", pairs);
+    },
   });
+  await check(editor, one.note(word, true), layer ? 1 : 0);
+  await undoApart(editor, one);
+}
+
+for (const [name, one] of Object.entries(cases)) {
+  test(`a word stays in its place when the note changes ${name}`, ({ editor }) => typeWord(editor, one));
+}
+
+// They throw at the jamo after the one the change comes in at.
+for (const layer of ["textField", "updateDOM"]) {
+  test(`a word stays in its place when ${layer} throws while a change waits`, ({ editor }) =>
+    typeWord(editor, cases["above and below"] as Case, layer));
 }
 
 test("a change of the disk waits for a word that is open for over a second, and for nothing else", async ({
