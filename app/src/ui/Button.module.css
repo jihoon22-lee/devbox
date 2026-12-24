@@ -32,7 +32,7 @@
   --kbd-color: var(--accent-fg);
   --kbd-border: color-mix(in srgb, var(--accent-fg) 45%, transparent);
 }
-.primary:hover:not(:disabled) {
+.primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--accent-hover);
 }
 .ghost {

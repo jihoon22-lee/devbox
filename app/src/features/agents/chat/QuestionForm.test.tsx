@@ -7,11 +7,18 @@ import { ProjectWire } from "../../projects/test-wire";
 import { useDrafts } from "../detail/drafts";
 import { chatTask, conversation } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
+import { fakeLayout } from "./test-layout";
 
 let now = 1000;
+/** `ms` after the frame that shows what has just been drawn: a card counts from there. */
+const later = async (ms: number) => {
+  await act(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done, 1))));
+  now += ms;
+};
 beforeEach(() => {
   now = 1000;
   vi.spyOn(performance, "now").mockImplementation(() => now);
+  fakeLayout();
   useDrafts.setState({ text: {}, revisions: {} });
   localStorage.clear();
 });
@@ -69,7 +76,7 @@ async function mount(items: TimelineItem[], around: (tab: ReactNode) => ReactNod
   await act(async () => wire.reply("agents.conversation", conversation("c")));
   // React Query tells its readers in a later task.
   await act(() => new Promise((done) => setTimeout(done, 10)));
-  now += 600;
+  await later(600);
   return { wire, view, sent: () => wire.requests("agents.respond") };
 }
 const send = () => screen.getByRole("button", { name: "답 보내기" });
@@ -106,7 +113,8 @@ test("every kind of field is answered, with a required one first", async () => {
   expect(send()).toHaveAttribute("aria-disabled", "true");
   await act(async () => fireEvent.click(send()));
   expect(chat.sent()).toHaveLength(0);
-  expect(screen.getByText("하나 칸을 채우세요.")).toBeInTheDocument();
+  const lacking = screen.getByText("하나 칸을 채우세요.");
+  expect(lacking).toBeVisible();
   fireEvent.click(screen.getAllByRole("radio", { name: "빨강" })[0]!);
   type("하나 직접 입력", "연두");
   expect(screen.getByRole("radio", { name: "빨강" })).not.toBeChecked();
@@ -114,6 +122,9 @@ test("every kind of field is answered, with a required one first", async () => {
   fireEvent.click(screen.getByRole("checkbox", { name: "빨강" }));
   type("수", "3");
   type("날", "2026-12-24");
+  // The line keeps its height, so that [답 보내기] stays under the pointer.
+  expect(lacking).toBeInTheDocument();
+  expect(lacking).not.toBeVisible();
   await act(async () => fireEvent.click(send()));
   expect(chat.sent()[0]).toMatchObject({
     params: {

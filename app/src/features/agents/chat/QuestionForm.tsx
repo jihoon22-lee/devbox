@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import type { ChatField } from "../../../rpc/gen/rpc";
 import { useKept } from "../../../workbench/kept";
 import { type FieldValues, firstValues, missing } from "./answer";
@@ -64,6 +64,8 @@ export function QuestionForm({
   };
   const values = Object.fromEntries(fields.map((field) => [field.name, shown(field)]));
   const lacking = fields.find((field) => field.name === missing(fields, values));
+  const said = useRef(lacking);
+  if (lacking) said.current = lacking;
 
   return (
     <div className={s.question}>
@@ -127,7 +129,12 @@ export function QuestionForm({
           </div>
         );
       })}
-      {lacking && <p className={s.note}>{lacking.label || lacking.name} 칸을 채우세요.</p>}
+      {/* Keeps its height once said, so that [답 보내기] does not move under the pointer. */}
+      {said.current && (
+        <p className={s.note} style={{ visibility: lacking ? undefined : "hidden" }}>
+          {said.current.label || said.current.name} 칸을 채우세요.
+        </p>
+      )}
       <div className={s.answers}>
         <CardButton
           key={buttonKey}

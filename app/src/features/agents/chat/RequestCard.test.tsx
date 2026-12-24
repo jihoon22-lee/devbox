@@ -5,11 +5,19 @@ import { ProjectWire } from "../../projects/test-wire";
 import { useDrafts } from "../detail/drafts";
 import { chatTask, conversation } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
+import { fakeLayout } from "./test-layout";
 
 let now = 1000;
+let place: ReturnType<typeof fakeLayout>;
+/** `ms` after the frame that shows what has just been drawn: a card counts from there. */
+const later = async (ms: number) => {
+  await act(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done, 1))));
+  now += ms;
+};
 beforeEach(() => {
   now = 1000;
   vi.spyOn(performance, "now").mockImplementation(() => now);
+  place = fakeLayout();
   useDrafts.setState({ text: {}, revisions: {} });
 });
 afterEach(() => {
@@ -129,7 +137,7 @@ test("only_offered_choices_are_drawn", async () => {
 
 test("the_answer_carries_what_was_shown", async () => {
   const chat = await mount([card(1)], { generation: 4 });
-  now += 600;
+  await later(600);
   await act(async () => fireEvent.click(button("이 대화에서 계속 허용")));
   expect(chat.sent()).toHaveLength(1);
   expect(chat.sent()[0]).toMatchObject({
@@ -153,40 +161,33 @@ test("a_late_enter_does_not_answer_the_next_request", async () => {
   await act(async () => enter(true));
   await chat.push(answered(1), card(2));
   await act(async () => enter(true));
-  now += 600;
+  await later(600);
   await act(async () => enter(true));
   expect(chat.sent()).toHaveLength(1);
 });
 
 test("a_click_aimed_at_the_former_card_allows_nothing", async () => {
   const chat = await mount([card(1)]);
-  now += 600;
+  await later(600);
   await chat.push(answered(1), card(2));
-  now += 100;
+  await later(100);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(0);
-  now += 600;
+  await later(600);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(1);
   expect(chat.sent()[0]).toMatchObject({ params: { request: "r2", shown: "shown-2" } });
 });
 
-/** jsdom lays nothing out: every element stands where `at.y` says. */
-function screenPlace() {
-  const at = { y: 100 };
-  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(10, at.y, 80, 20));
-  return at;
-}
 const wait = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
 
 test("a press just after its button moved allows nothing but may refuse", async () => {
-  const at = screenPlace();
   const chat = await mount([card(1)]);
-  now += 600;
+  await later(600);
   // Nothing renders: the press itself finds the button somewhere else.
-  at.y = 144;
+  place.y = 144;
   await act(async () => fireEvent.click(allow()));
-  now += 400;
+  await later(400);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(0);
   await act(async () => fireEvent.click(button("거절")));
@@ -194,23 +195,21 @@ test("a press just after its button moved allows nothing but may refuse", async 
 });
 
 test("a move is counted from when it was seen, not from the press", async () => {
-  const at = screenPlace();
   const chat = await mount([card(1)]);
-  now += 600;
-  at.y = 144;
+  await later(600);
+  place.y = 144;
   await wait(250);
-  now += 400;
+  await later(400);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(0);
-  now += 200;
+  await later(200);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(1);
 });
 
 test("what changes while the button stands still holds nothing up", async () => {
-  screenPlace();
   const chat = await mount([card(1)]);
-  now += 600;
+  await later(600);
   await chat.push({ ...answered(2), position: 2 });
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(1);
@@ -231,7 +230,7 @@ test("a held Enter that runs past the guard allows nothing", async () => {
   const chat = await mount([card(1)]);
   allow().focus();
   await act(async () => enter());
-  now += 600;
+  await later(600);
   await act(async () => enter(true));
   await act(async () => enter(true));
   expect(chat.sent()).toHaveLength(0);
@@ -239,42 +238,112 @@ test("a held Enter that runs past the guard allows nothing", async () => {
 
 test("an answer the tool did not take unlocks the card", async () => {
   const chat = await mount([card(1)]);
-  now += 600;
+  await later(600);
   await act(async () => fireEvent.click(allow()));
   await act(async () => chat.wire.reply("agents.respond", { rev: "3" }));
   // The daemon has put the request back.
   await chat.row(card(1));
   await waitFor(() => expectOn(allow()));
-  now += 600;
+  await later(600);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(2);
 });
 
-test("a read that fails leaves the card locked until one succeeds", async () => {
+test("a read that fails leaves the card locked, is tried less often and says nothing once it succeeds", async () => {
+  const chat = await mount([card(1)]);
+  await later(600);
+  await act(async () => fireEvent.click(allow()));
+  await act(async () => chat.wire.reply("agents.respond", { rev: "3" }));
+  const reads = () => chat.wire.requests("agents.timeline").length;
+  /** When each read was asked for. `performance.now` is the test's own. */
+  const at: number[] = [];
+  let count = reads() - 1;
+  const next = async () => {
+    await waitFor(() => expect(reads()).toBeGreaterThan(count), { timeout: 3000 });
+    count = reads();
+    at.push(Date.now());
+  };
+  for (let i = 0; i < 2; i++) {
+    await next();
+    await act(async () => chat.wire.fail("agents.timeline"));
+  }
+  expectOff(allow());
+  expect(screen.getByRole("button", { name: "다시 확인" })).toBeInTheDocument();
+  await next();
+  // Half a second, then a second: a timer is never early.
+  expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(450);
+  expect(at[2]! - at[1]!).toBeGreaterThanOrEqual(900);
+  await chat.row(card(1));
+  await waitFor(() => expectOn(allow()));
+  expect(screen.queryByRole("button", { name: "다시 확인" })).not.toBeInTheDocument();
+});
+
+test("a button nothing shows takes no yes, and counts again once it shows", async () => {
+  const chat = await mount([card(1)]);
+  await later(600);
+  // Under the edge of the list, a dialog or a menu: its rectangle stays the same.
+  place.covered = true;
+  await wait(250);
+  await later(600);
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(0);
+  place.covered = false;
+  await act(async () => fireEvent.click(allow()));
+  await later(400);
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(0);
+  await later(200);
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(1);
+});
+
+test("a press before the card's first frame allows nothing", async () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
   const chat = await mount([card(1)]);
   now += 600;
   await act(async () => fireEvent.click(allow()));
-  await act(async () => chat.wire.reply("agents.respond", { rev: "3" }));
-  await waitFor(() => expect(chat.wire.requests("agents.timeline").at(-1)).toMatchObject({ params: { limit: 1 } }));
-  const reads = chat.wire.requests("agents.timeline").length;
-  await act(async () => chat.wire.fail("agents.timeline"));
-  expectOff(allow());
-  await waitFor(() => expect(chat.wire.requests("agents.timeline").length).toBeGreaterThan(reads), { timeout: 2000 });
-  await chat.row(card(1));
-  await waitFor(() => expectOn(allow()));
+  expect(chat.sent()).toHaveLength(0);
+  await act(async () => {
+    for (const frame of frames.splice(0)) frame(now);
+  });
+  await wait(20);
+  now += 100;
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(0);
+  now += 500;
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(1);
+});
+
+test("a hidden window is not looked at, and counts again when it shows", async () => {
+  const chat = await mount([card(1)]);
+  await later(600);
+  const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+  const looks = place.looks;
+  await wait(250);
+  expect(place.looks).toBe(looks);
+  state.mockReturnValue("visible");
+  await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(0);
+  await later(600);
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(1);
 });
 
 test("a_request_that_changes_in_place_counts_again", async () => {
   const chat = await mount([card(1)]);
-  now += 600;
+  await later(600);
   allow().focus();
   await chat.push(card(1, { ask: permission("another") }, "shown-new"));
-  now += 10;
+  await later(10);
   await act(async () => enter());
   expect(document.activeElement).toBe(box(1));
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(0);
-  now += 600;
+  await later(600);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(1);
   expect(chat.sent()[0]).toMatchObject({ params: { shown: "shown-new" } });
@@ -282,7 +351,7 @@ test("a_request_that_changes_in_place_counts_again", async () => {
 
 test("a_lost_answer_unlocks_the_card", async () => {
   const chat = await mount([card(1)]);
-  now += 600;
+  await later(600);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(1);
   await act(async () => chat.wire.close());
@@ -303,19 +372,19 @@ test("a_lost_answer_unlocks_the_card", async () => {
     },
     { timeout: 3000 },
   );
-  now += 100;
+  await later(100);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(1);
   // The connection is told by the window, not by the card.
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  now += 600;
+  await later(600);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(2);
 });
 
 test("a refusal of the daemon is said and unlocks the card", async () => {
   const chat = await mount([card(1)]);
-  now += 600;
+  await later(600);
   await act(async () => fireEvent.click(allow()));
   await act(async () =>
     chat.wire.deliver({ type: "response", id: chat.sent()[0]!.id, error: { code: "agents.chat_off" } }),
@@ -323,7 +392,7 @@ test("a refusal of the daemon is said and unlocks the card", async () => {
   await chat.row(card(1));
   await waitFor(() => expectOn(allow()));
   expect(screen.getByRole("alert")).toHaveTextContent("도구가 종료된 상태입니다");
-  now += 100;
+  await later(100);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(1);
 });
@@ -379,7 +448,7 @@ test.each([
     [card(1), card(2, { ask: question, answers: ["accept", "refuse"] }), card(3, { ask: form, answers: [] })],
     state,
   );
-  now += 600;
+  await later(600);
   for (const name of ["이번만 허용", "이 대화에서 계속 허용", "확인", "답 보내기"]) {
     expectOff(button(name));
     await act(async () => fireEvent.click(button(name)));

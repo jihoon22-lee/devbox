@@ -169,6 +169,8 @@ function follow(
     if (item)
       store.timeline = withChanges(store.timeline, { items: [item], change: store.timeline.change, more: false });
   };
+  /** The error of the last read of one row for a card: its next good read takes it back. */
+  let unread: RpcError | undefined;
   const holds = (position: number) => store.timeline.items.some((item) => item.position === position);
   const reread = (position: number) => {
     if (rereads.has(position)) return;
@@ -241,7 +243,13 @@ function follow(
     sync,
     reread: (position: number) =>
       run(async () => {
-        if (holds(position)) await again(position);
+        try {
+          if (holds(position)) await again(position);
+        } catch (error) {
+          unread = error instanceof RpcError ? error : new RpcError("internal");
+          throw unread;
+        }
+        if (unread && store.error === unread) store.error = null;
       }),
     /** Reads the changes without a notice. */
     check: () => void run(asked > covered ? catchUp : changes),

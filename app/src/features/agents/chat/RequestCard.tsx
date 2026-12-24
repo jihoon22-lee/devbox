@@ -35,8 +35,9 @@ export const AnsweringContext = createContext<Answering | undefined>(undefined);
 
 /** A button that was just drawn or moved takes no yes: the press was aimed at what stood there. */
 const SETTLE_MS = 500;
-/** Between two tries to read the row of an answered card. */
+/** Between two tries to read the row of an answered card, and as long as the wait grows. */
 const READ_AGAIN_MS = 500;
+const READ_AGAIN_MOST_MS = 5000;
 
 const TITLE: Record<PermissionAction, string> = {
   command: "명령을 실행하려고 합니다",
@@ -124,17 +125,14 @@ function Answers({
   const { state } = useRpcSession();
   const respond = useRpcMutation("agents.respond");
   const [locked, setLocked] = useState(false);
-  const armed = useRef(0);
   const box = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
-  const movedAt = useStillness(box);
+  const still = useStillness(box);
   const { shown } = item;
   const { conversation, reread } = chat;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Counted again when what is shown changes.
-  useLayoutEffect(() => {
-    armed.current = performance.now();
-  }, [shown]);
+  useLayoutEffect(() => still.again(), [still, shown]);
   useLayoutEffect(() => {
     mounted.current = true;
     return () => {
@@ -146,9 +144,12 @@ function Answers({
    * tool did not take the answer. While nothing can be read the card stays locked.
    */
   const settle = async () => {
-    while (mounted.current && !(await reread(item.position)))
-      await new Promise((done) => setTimeout(done, READ_AGAIN_MS));
-    armed.current = performance.now();
+    for (let wait = READ_AGAIN_MS; mounted.current && !(await reread(item.position)); ) {
+      await new Promise((done) => setTimeout(done, wait));
+      wait = Math.min(wait * 2, READ_AGAIN_MOST_MS);
+    }
+    if (!mounted.current) return;
+    still.again();
     setLocked(false);
   };
 
@@ -157,7 +158,10 @@ function Answers({
   const off = locked || state !== "ready" || !conversation || !shown;
   const press = async (answer: ChatAnswer, allows: boolean) => {
     if (off || !conversation || !shown || (allows && stopping)) return;
-    if (allows && performance.now() - Math.max(armed.current, movedAt()) < SETTLE_MS) return;
+    if (allows) {
+      const since = still.since(answer.type === "choice" ? answer.choice : "send");
+      if (since === undefined || performance.now() - since < SETTLE_MS) return;
+    }
     setLocked(true);
     onFailure(undefined);
     try {
