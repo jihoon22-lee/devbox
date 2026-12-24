@@ -392,6 +392,7 @@ async fn ended_launch(f: &Fixture, log: &Path, link: Option<String>) -> AgentTas
             title: Some("owned".into()),
             profile: "claude".into(),
             prompt: String::new(),
+            trust: None,
         })
         .await
         .expect("start");

@@ -1,5 +1,6 @@
 //! The types of a conversation: what the app is sent and what is stored.
 
+use super::wire::TrustAnswer;
 use devbox_harness::{
     adapter::{
         ChatCommand, ChatContent, ChatWork, Conversation, Open, OpenFailure, TokenCount, TurnBy,
@@ -94,6 +95,18 @@ pub struct RespondRequest {
 pub struct ReopenChat {
     pub id: String,
     pub generation: u32,
+    /// The user confirmed ending what still runs (`agents.work_running`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub stop_running: bool,
+    /// The answer to `agents.folder_trust`, when this request may open the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trust: Option<TrustAnswer>,
+    /// Ask about the folder's settings again, past the stored answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub ask_again: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -150,6 +163,10 @@ pub struct SubmitInstruction {
     pub generation: u32,
     pub content: ChatContent,
     pub how: SubmitHow,
+    /// The answer to `agents.folder_trust`, when this request may open the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trust: Option<TrustAnswer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -177,6 +194,10 @@ pub struct ChangeQueue {
     pub id: String,
     pub generation: u32,
     pub change: QueueChange,
+    /// The answer to `agents.folder_trust`, when this request may open the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trust: Option<TrustAnswer>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -200,7 +221,7 @@ pub enum QueueChange {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatQueue {
     pub paused: Option<PauseReason>,

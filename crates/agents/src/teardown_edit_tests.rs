@@ -67,6 +67,7 @@ async fn case(mode: String) {
                     title: None,
                     body: None,
                     expect: expect(&f, &task).await,
+                    stop_running: false,
                 })
                 .await
                 .expect("owned PR");

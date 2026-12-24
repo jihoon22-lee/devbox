@@ -231,6 +231,27 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: `이 도구에 없는 명령입니다: ${field(d, "name")}`,
     action: "명령 목록에서 다시 고르세요.",
   }),
+  "agents.work_running": {
+    title: "아직 실행 중인 작업이 있습니다",
+    action: "무엇이 끝나는지 확인한 뒤 계속하세요.",
+  },
+  "agents.folder_trust": {
+    title: "이 폴더에 도구 설정 파일이 있습니다",
+    action: "설정을 쓸지 고른 뒤 다시 시작하세요.",
+  },
+  "agents.setting_unknown": {
+    title: "지금은 쓸 수 없는 값입니다",
+    action: "목록에서 다시 고르세요. 고를 수 있는 권한은 폴더의 도구 설정과 프로필의 명령에 따라 달라집니다.",
+  },
+  "agents.settings_changed": {
+    title: "그 사이 설정이 바뀌었습니다",
+    action: "지금 값을 확인하고 다시 바꾸세요.",
+  },
+  "agents.setting_widens": { title: "권한이 넓어집니다", action: "달라지는 범위를 확인한 뒤 바꾸세요." },
+  "agents.compact_unavailable": {
+    title: "지금은 문맥을 압축할 수 없습니다",
+    action: "답변과 요청이 끝난 뒤 다시 시도하세요.",
+  },
   "agents.chat_unsupported": chatUnsupported,
   "agents.not_chat": { title: "대화로 시작한 작업이 아닙니다", action: "터미널에서 이어 가세요." },
   "agents.not_in_project": { title: "프로젝트에서 시작한 작업이 아니라 이 동작을 쓸 수 없습니다." },

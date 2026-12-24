@@ -116,6 +116,7 @@ async fn review_final_squash_cleanup_deletes_confirmed_branch_and_releases_proje
             strategy: MergeKind::Squash,
             message: Some("squash owned change".into()),
             expect: review,
+            stop_running: false,
         })
         .await
         .expect("squash");
@@ -170,6 +171,7 @@ async fn child_pr(mode: &str) {
             title: None,
             body: None,
             expect: review,
+            stop_running: false,
         })
         .await;
     if mode == "clean" {

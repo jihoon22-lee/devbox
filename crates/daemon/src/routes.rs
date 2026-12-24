@@ -384,7 +384,15 @@ mod tests {
         let t = tempfile::tempdir().expect("create fixture directory");
         let s = crate::build_services_for_test(t.path());
         let r = super::router(s);
+        // Declared for the app's types; the daemon does not answer them yet.
+        const NOT_ROUTED: &[&str] = &[
+            "agents.capabilities", // Task 5.15
+            "agents.compact",      // Task 5.14
+            "agents.configure",    // Task 5.14
+            "agents.conversation", // Task 5.14
+        ];
         let mut want = declared.methods.clone();
+        want.retain(|method| !NOT_ROUTED.contains(method));
         want.push("debug.echo");
         want.sort_unstable();
         assert_eq!(r.names(), want);

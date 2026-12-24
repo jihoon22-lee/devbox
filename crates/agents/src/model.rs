@@ -223,6 +223,16 @@ pub struct ListAgents {
 pub struct GetAgent {
     pub id: String,
 }
+/// `agents.rebase`.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RebaseAgent {
+    pub id: String,
+    /// The user confirmed ending what still runs (`agents.work_running`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub stop_running: bool,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ConversationAction {
@@ -347,6 +357,10 @@ pub struct MergeAgent {
     #[serde(deserialize_with = "merge_expect")]
     #[ts(type = "ReviewExpect & { baseOid: string }")]
     pub expect: ReviewExpect,
+    /// The user confirmed ending what still runs (`agents.work_running`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub stop_running: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -357,6 +371,10 @@ pub struct PrAgent {
     #[serde(deserialize_with = "merge_expect")]
     #[ts(type = "ReviewExpect & { baseOid: string }")]
     pub expect: ReviewExpect,
+    /// The user confirmed ending what still runs (`agents.work_running`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub stop_running: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -365,6 +383,10 @@ pub struct DiscardAgent {
     #[serde(deserialize_with = "discard_expect")]
     #[ts(type = "ReviewExpect & { unmergedCommits: number }")]
     pub expect: ReviewExpect,
+    /// The user confirmed ending what still runs (`agents.work_running`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub stop_running: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

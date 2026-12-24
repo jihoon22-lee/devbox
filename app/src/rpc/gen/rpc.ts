@@ -64,7 +64,7 @@ export type AgentTest = { runId: string, };
 export type AgentUsage = { tokens: Tokens | null, truncated: boolean, };
 export type AgentsAttention = { id: string, state: AgentState, message: string, atMs?: number, seq?: number, title?: string, profile?: string, projectId?: string, request?: number, };
 export type AgentsChanged = { rev: string, id: string, };
-export type AgentsError = { "code": "agents.title_invalid" } | { "code": "agents.title_changed", "detail": { title: string, } } | { "code": "agents.request_reused", "detail": { title: string, } } | { "code": "agents.slug_exhausted" } | { "code": "agents.folder_invalid", "detail": { path: string, } } | { "code": "agents.folder_private", "detail": { path: string, } } | { "code": "agents.not_found", "detail": { id: string, } } | { "code": "agents.not_chat", "detail": Record<symbol, never> } | { "code": "agents.chat_unreadable", "detail": Record<symbol, never> } | { "code": "agents.chat_task", "detail": Record<symbol, never> } | { "code": "agents.chat_unsupported", "detail": { tool: string, } } | { "code": "agents.chat_changed", "detail": { generation: number, } } | { "code": "agents.chat_off", "detail": Record<symbol, never> } | { "code": "agents.chat_open", "detail": Record<symbol, never> } | { "code": "agents.old_process", "detail": Record<symbol, never> } | { "code": "agents.turn_running", "detail": Record<symbol, never> } | { "code": "agents.turn_over", "detail": Record<symbol, never> } | { "code": "agents.steer_unavailable", "detail": Record<symbol, never> } | { "code": "agents.instruction_reused", "detail": Record<symbol, never> } | { "code": "agents.instruction_changed", "detail": Record<symbol, never> } | { "code": "agents.text_may_be_command", "detail": Record<symbol, never> } | { "code": "agents.command_unknown", "detail": { name: string, } } | { "code": "agents.request_closed", "detail": Record<symbol, never> } | { "code": "agents.request_changed", "detail": Record<symbol, never> } | { "code": "agents.answer_invalid", "detail": { field: string, } } | { "code": "agents.project_not_found", "detail": { id: string, } } | { "code": "agents.profile_not_found", "detail": { id: string, } } | { "code": "agents.bad_state", "detail": { state: string, } } | { "code": "agents.worktree_dirty", "detail": { files: Array<string>, } } | { "code": "agents.worktree_changes_hidden" } | { "code": "agents.base_dirty", "detail": { files: Array<string>, } } | { "code": "agents.base_not_checked_out", "detail": { branch: string, } } | { "code": "agents.conflict", "detail": { files: Array<string>, } } | { "code": "agents.unmerged_commits", "detail": { count: number, } } | { "code": "agents.gh_missing" } | { "code": "agents.not_repo" } | { "code": "agents.not_in_project" } | { "code": "agents.no_base_branch" } | { "code": "agents.state_changed", "detail": { head: string, base: string, unmerged: number, } } | { "code": "agents.operation_in_progress" } | { "code": "agents.unsafe_worktree" } | { "code": "agents.folder_in_use", "detail": { users: Array<FolderUser>, total: number, } } | { "code": "agents.folder_use_unknown" } | { "code": "agents.branch_exists", "detail": { branch: string, } } | { "code": "agents.worktree_add_partial", "detail": { branch: string, path: string, path_exists: boolean, branch_exists: boolean | null, worktree_registered: boolean | null, } } | { "code": "agents.invalid_input" } | { "code": "agents.session_missing" } | { "code": "agents.session_metadata", "detail": { diagnostic: Diagnostic, } } | { "code": "agents.input_too_large", "detail": { limit_bytes: number, } } | { "code": "agents.control_characters" } | { "code": "agents.pr_title_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.squash_message_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.teardown_command_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.teardown_command_invalid" } | { "code": "agents.teardown_failed", "detail": { index: number, exit_code: number | null, } } | { "code": "agents.worktree_has_submodules", "detail": { path: string, } } | { "code": "agents.delivery_unknown" } | { "code": "agents.awaiting_input" } | { "code": "agents.tool_starting" } | { "code": "agents.claude_conversation_unavailable" } | { "code": "agents.resume_unavailable" } | { "code": "agents.review_unavailable" } | { "code": "agents.tool_running" } | { "code": "agents.close_unavailable" } | { "code": "agents.discard_snapshot_unavailable", "detail": { reason: string, } } | { "code": "agents.list_changed" } | { "code": "agents.project_trust_required", "detail": { id: string, } } | { "code": "agents.tool_missing", "detail": { command: string, } } | { "code": "agents.work_folder_required", "detail": { tool: string, } } | { "code": "agents.hooks_folder_exists", "detail": { path: string, } } | { "code": "agents.first_instruction_command", "detail": { tool: string, } } | { "code": "agents.prompt_option", "detail": { tool: string, } } | { "code": "agents.copy_failed", "detail": { path: string | null, reason: string, } } | { "code": "agents.pane_capture_unavailable" } | { "code": "agents.exit_command_blocked", "detail": { command: string, } };
+export type AgentsError = { "code": "agents.title_invalid" } | { "code": "agents.title_changed", "detail": { title: string, } } | { "code": "agents.request_reused", "detail": { title: string, } } | { "code": "agents.slug_exhausted" } | { "code": "agents.folder_invalid", "detail": { path: string, } } | { "code": "agents.folder_private", "detail": { path: string, } } | { "code": "agents.not_found", "detail": { id: string, } } | { "code": "agents.not_chat", "detail": Record<symbol, never> } | { "code": "agents.chat_unreadable", "detail": Record<symbol, never> } | { "code": "agents.chat_task", "detail": Record<symbol, never> } | { "code": "agents.chat_unsupported", "detail": { tool: string, } } | { "code": "agents.chat_changed", "detail": { generation: number, } } | { "code": "agents.chat_off", "detail": Record<symbol, never> } | { "code": "agents.chat_open", "detail": Record<symbol, never> } | { "code": "agents.old_process", "detail": Record<symbol, never> } | { "code": "agents.turn_running", "detail": Record<symbol, never> } | { "code": "agents.turn_over", "detail": Record<symbol, never> } | { "code": "agents.steer_unavailable", "detail": Record<symbol, never> } | { "code": "agents.instruction_reused", "detail": Record<symbol, never> } | { "code": "agents.instruction_changed", "detail": Record<symbol, never> } | { "code": "agents.text_may_be_command", "detail": Record<symbol, never> } | { "code": "agents.command_unknown", "detail": { name: string, } } | { "code": "agents.request_closed", "detail": Record<symbol, never> } | { "code": "agents.request_changed", "detail": Record<symbol, never> } | { "code": "agents.answer_invalid", "detail": { field: string, } } | { "code": "agents.work_running", "detail": { turn: boolean, items: Array<string>, total: number, known: boolean, } } | { "code": "agents.folder_trust", "detail": { folder: string, files: Array<string>, more: number, digest: string, without: boolean, note: string | null, } } | { "code": "agents.setting_unknown", "detail": { key: SettingKey, } } | { "code": "agents.settings_changed", "detail": { version: number, } } | { "code": "agents.setting_widens", "detail": Record<symbol, never> } | { "code": "agents.compact_unavailable", "detail": Record<symbol, never> } | { "code": "agents.project_not_found", "detail": { id: string, } } | { "code": "agents.profile_not_found", "detail": { id: string, } } | { "code": "agents.bad_state", "detail": { state: string, } } | { "code": "agents.worktree_dirty", "detail": { files: Array<string>, } } | { "code": "agents.worktree_changes_hidden" } | { "code": "agents.base_dirty", "detail": { files: Array<string>, } } | { "code": "agents.base_not_checked_out", "detail": { branch: string, } } | { "code": "agents.conflict", "detail": { files: Array<string>, } } | { "code": "agents.unmerged_commits", "detail": { count: number, } } | { "code": "agents.gh_missing" } | { "code": "agents.not_repo" } | { "code": "agents.not_in_project" } | { "code": "agents.no_base_branch" } | { "code": "agents.state_changed", "detail": { head: string, base: string, unmerged: number, } } | { "code": "agents.operation_in_progress" } | { "code": "agents.unsafe_worktree" } | { "code": "agents.folder_in_use", "detail": { users: Array<FolderUser>, total: number, } } | { "code": "agents.folder_use_unknown" } | { "code": "agents.branch_exists", "detail": { branch: string, } } | { "code": "agents.worktree_add_partial", "detail": { branch: string, path: string, path_exists: boolean, branch_exists: boolean | null, worktree_registered: boolean | null, } } | { "code": "agents.invalid_input" } | { "code": "agents.session_missing" } | { "code": "agents.session_metadata", "detail": { diagnostic: Diagnostic, } } | { "code": "agents.input_too_large", "detail": { limit_bytes: number, } } | { "code": "agents.control_characters" } | { "code": "agents.pr_title_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.squash_message_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.teardown_command_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.teardown_command_invalid" } | { "code": "agents.teardown_failed", "detail": { index: number, exit_code: number | null, } } | { "code": "agents.worktree_has_submodules", "detail": { path: string, } } | { "code": "agents.delivery_unknown" } | { "code": "agents.awaiting_input" } | { "code": "agents.tool_starting" } | { "code": "agents.claude_conversation_unavailable" } | { "code": "agents.resume_unavailable" } | { "code": "agents.review_unavailable" } | { "code": "agents.tool_running" } | { "code": "agents.close_unavailable" } | { "code": "agents.discard_snapshot_unavailable", "detail": { reason: string, } } | { "code": "agents.list_changed" } | { "code": "agents.project_trust_required", "detail": { id: string, } } | { "code": "agents.tool_missing", "detail": { command: string, } } | { "code": "agents.work_folder_required", "detail": { tool: string, } } | { "code": "agents.hooks_folder_exists", "detail": { path: string, } } | { "code": "agents.first_instruction_command", "detail": { tool: string, } } | { "code": "agents.prompt_option", "detail": { tool: string, } } | { "code": "agents.copy_failed", "detail": { path: string | null, reason: string, } } | { "code": "agents.pane_capture_unavailable" } | { "code": "agents.exit_command_blocked", "detail": { command: string, } };
 export type AgentsList = { rev: string, items: Array<AgentTask>, nextAfterId?: string, };
 export type ApiError = { "code": "api.invalid_header", "detail": { index: number, field: string, reason: string, } } | { "code": "api.invalid_cookie", "detail": { index: number, reason: string, } } | { "code": "api.invalid_url", "detail": { reason: string, } } | { "code": "api.invalid_method" } | { "code": "api.invalid_body", "detail": { reason: string, } } | { "code": "api.invalid_input", "detail": { field: string, reason: string, } } | { "code": "api.variable_missing", "detail": { names: Array<string>, } } | { "code": "api.secret_missing", "detail": { names: Array<string>, } } | { "code": "secrets_locked" } | { "code": "secrets.key_mismatch" } | { "code": "api.file_missing", "detail": { part: number, } } | { "code": "api.too_large", "detail": { limit: number, } } | { "code": "api.redaction_failed", "detail": { reason: string, } } | { "code": "api.tls_invalid", "detail": { reason: string, } } | { "code": "api.oauth_failed", "detail": { stage: string, } } | { "code": "api.network", "detail": { kind: string, } } | { "code": "api.stream_unsupported" } | { "code": "api.stream_rejected", "detail": { status: number, reason: string, } } | { "code": "api.too_many_streams", "detail": { limit: number, } } | { "code": "api.history_not_found" } | { "code": "api.response_export_failed", "detail": { reason: string, } } | { "code": "api.collection_path_invalid" } | { "code": "api.collection_conflict", "detail": { digest: string | null, } } | { "code": "api.collection_too_large", "detail": { limit: number, } } | { "code": "api.collection_not_found" } | { "code": "api.storage_sensitive_body" } | { "code": "api.project_not_found" } | { "code": "api.grpc", "detail": { reason: string, } } | { "code": "api.review_required" } | { "code": "api.mcp", "detail": { reason: string, } };
 export type AppMs = { app: string, ms: number, };
@@ -73,6 +73,7 @@ export type AppendNote = { target: AppendTarget, text: string, format: AppendFor
 export type AppendResponseNote = { historyId: string, selection: string, operationId: string, };
 export type AppendTarget = "inbox" | "daily";
 export type Appended = { path: string, rev: DiskRev, };
+export type Applies = "withInstruction" | "byItself" | "reopen";
 export type AttachImage = { notePath: string, name: string, 
 /**
  * Standard base64 of the image bytes.
@@ -102,16 +103,98 @@ export type BlameLine = { oid: string, originalLine: number, line: number, autho
 export type Body = { "kind": "none" } | { "kind": "raw", text: string, encoding?: RawEncoding, contentType: string | null, } | { "kind": "json", text: string, } | { "kind": "form", fields: Array<Pair>, } | { "kind": "multipart", parts: Array<Part>, } | { "kind": "binary", path: string, } | { "kind": "graphql", query: string, variables: string, operationName: string | null, method: GraphqlMethod, };
 export type Candidate = { path: string, name: string, isGit: boolean, registered: boolean, };
 export type CatalogSource = "reflection" | "protoFiles";
-export type ChangeQueue = { id: string, generation: number, change: QueueChange, };
+export type ChangeQueue = { id: string, generation: number, change: QueueChange, 
+/**
+ * The answer to `agents.folder_trust`, when this request may open the tool.
+ */
+trust?: TrustAnswer, };
 export type ChangeStatus = "added" | "modified" | "deleted" | "renamed" | "unmerged";
 export type ChatAnswer = { "type": "choice", choice: ChatChoice, } | { "type": "fields", fields: Array<FieldAnswer>, };
+export type ChatApplies = { model: Applies, effort: Applies, 
+/**
+ * In the order of `ChatConversation.permissions`.
+ */
+permission: Array<Applies>, 
+/**
+ * For a change to the tool's own setting.
+ */
+permissionDefault: Applies, };
 export type ChatAsk = { "type": "permission", action: PermissionAction, subject: string, folder?: string, files: Array<ChatFile>, reason?: string, } | { "type": "question", 
 /**
  * Who asks: `None` is the tool itself.
  */
 asker?: string, text: string, fields: Array<ChatField>, };
 export type ChatChoice = "allowOnce" | "allowChat" | "refuse" | "refuseAndStop" | "accept";
+export type ChatCommand = { name: string, description: string, };
 export type ChatContent = { "type": "text", text: string, } | { "type": "command", name: string, args: string, };
+export type ChatConversation = { id: string, generation: number, head: number, process: ChatProcess, tool: string, turn: ChatTurn | null, 
+/**
+ * When the instruction that is being sent and has no turn yet was sent.
+ */
+sending: number | null, 
+/**
+ * When the stop of the open turn was sent, whether by `agents.interrupt` or with an answer
+ * to a request. Its end is waited for: the screen shows the turn as stopping, and measures
+ * from here how long the tool has not answered.
+ */
+stopping: number | null, 
+/**
+ * An `agents.interrupt` of the open turn is out and has not failed: pressing it again does
+ * nothing. False beside `stopping` when only an answer asked for the stop; the tool may then
+ * go on, so the turn can still be interrupted.
+ */
+interrupting: boolean, 
+/**
+ * When the compaction was asked.
+ */
+compacting: number | null, 
+/**
+ * The positions of the open requests, oldest first.
+ */
+requests: Array<number>, queue: ChatQueue, failure: ChatFailure | null, chosen: ChosenSettings, 
+/**
+ * What the tool says it uses. This, not `chosen`, is the present value on the screen.
+ */
+reported: ReportedSettings, 
+/**
+ * `ConfigureChat.version` of the next change.
+ */
+settingsVersion: number, 
+/**
+ * The changes that have not reached the tool.
+ */
+pending: Array<ChatPending>, 
+/**
+ * The chosen values the last accepted instruction carried, or those a newly opened tool got.
+ * `None` when it was never opened.
+ */
+carried: ChosenSettings | null, 
+/**
+ * The permissions that can be chosen, narrowest first.
+ */
+permissions: Array<PermissionChoice>, 
+/**
+ * `None` when the tool has not told yet.
+ */
+models: Array<ChatModel> | null, applies: ChatApplies, features: ChatFeatures, 
+/**
+ * `None` when the tool has not told yet.
+ */
+commands: Array<ChatCommand> | null, context: ContextUse | null, tokens: TokenCount | null, 
+/**
+ * The background work the tool told of. `None` when it cannot be known.
+ */
+work: Array<ChatWork> | null, folderSettings: FolderSettings | null, };
+export type ChatFailure = { "type": "start", text: string, } | { "type": "prepare", code: number, } | { "type": "open", why: OpenFailure, } | { "type": "lost" };
+export type ChatFeatures = { steer: boolean, compact: boolean, 
+/**
+ * The tool reads text that starts with "/" as a command.
+ */
+slashText: boolean, 
+/**
+ * The tool tells which background work it has.
+ */
+work: boolean, };
 export type ChatField = { name: string, label: string, kind: FieldKind, options: Array<FieldOption>, preset: Array<string>, required: boolean, 
 /**
  * A value outside `options` may be typed.
@@ -137,11 +220,25 @@ more: number, status: ItemStatus, } | { "kind": "tool", name: string, server?: s
  * What the tool said, if anything. The app words our own notices from `code`.
  */
 text: string, } | { "kind": "preparation", output: ChatOutput, exitCode?: number, status: ItemStatus, } | { "kind": "hidden", name: string, };
+export type ChatModel = { value: string, label: string, efforts: Array<string>, defaultEffort?: string, isDefault: boolean, };
 export type ChatOutput = { text: string, 
 /**
  * Bytes taken out of the middle. 0 means the text is whole.
  */
 leftOut: number, };
+export type ChatPending = { key: SettingKey, 
+/**
+ * `None` leaves it to the tool's own settings.
+ */
+value: string | null, state: PendingState, 
+/**
+ * The tool's words.
+ */
+message: string | null, 
+/**
+ * When it came to this state.
+ */
+atMs: number, };
 export type ChatProcess = "off" | "starting" | "on" | "unknown";
 export type ChatQueue = { paused: PauseReason | null, 
 /**
@@ -170,6 +267,20 @@ waiting: number,
  * Whether the delivery of an instruction is not confirmed.
  */
 unknown: boolean, };
+export type ChatSupport = { "state": "unsupported" } | { "state": "missing", command: string, } | { "state": "old", version: string, needs: string, } | { "state": "signIn" } | { "state": "failed", message: string, } | { "state": "ready", version: string | null, 
+/**
+ * The last version with which a real conversation went through on this PC.
+ */
+worked: string | null, 
+/**
+ * `None` when the tool did not answer.
+ */
+models: Array<ChatModel> | null, permissions: Array<PermissionChoice>, features: ChatFeatures, support: Array<[SupportItem, Support]>, 
+/**
+ * The options of the profile's command that a conversation drops. `None` when the
+ * command cannot be read as words.
+ */
+ignored: Array<IgnoredOption> | null, };
 export type ChatTimeline = { 
 /**
  * In the order on the screen.
@@ -185,6 +296,13 @@ change: number,
  * After `after_change`, that more rows were written; otherwise, that there are older rows.
  */
 more: boolean, };
+export type ChatTurn = { id: string, by: TurnBy, startedMs: number, };
+export type ChatWork = { id: string, command: string, turn?: string, 
+/**
+ * It is a process as well and seen among them. False for work inside the tool: a subagent, a
+ * timer, and when that is not known: shown twice is better than hidden.
+ */
+process: boolean, };
 export type Check = { id: string, status: Status, message: string, fix: string | null, };
 export type CheckRef = { id: string, };
 export type ChosenSettings = { model?: string, effort?: string, permission?: string, };
@@ -239,6 +357,20 @@ export type CollectionsChange = { root: CollectionRoot, rev: string, };
 export type CollectionsQuery = { root: CollectionRoot, };
 export type Commit = { sha: string, subject: string, author: string, timeMs: number, };
 export type CommonError = { "code": "internal" } | { "code": "invalid_params", "detail": { reason: string, } } | { "code": "method_not_found", "detail": { method: string, } } | { "code": "hello_required" } | { "code": "cancelled" } | { "code": "daemon_restarting" } | { "code": "not_found" } | { "code": "secrets_locked" };
+export type CompactChat = { id: string, generation: number, };
+export type ConfigureChat = { id: string, generation: number, 
+/**
+ * `ChatConversation.settings_version` the change was made from.
+ */
+version: number, change: SettingChange, 
+/**
+ * The user confirmed that the permission gets wider.
+ */
+widen?: boolean, 
+/**
+ * The user confirmed ending what still runs (`agents.work_running`).
+ */
+stopRunning?: boolean, trust?: TrustAnswer, };
 export type ConflictApply = { target: SourceTarget, path: string, resolution: string | null, token: ConflictToken, };
 export type ConflictEntry = { path: string, kind: ConflictKind, };
 export type ConflictKind = "modifyModify" | "deleteModify" | "addAdd" | "other";
@@ -261,6 +393,11 @@ export type ContainersResult = { available: boolean,
  * The project list could not be read. Items can still be listed without attribution.
  */
 projectsUnavailable: boolean, reason?: ContainerUnavailableReason, items: Array<ContainerInfo>, };
+export type ContextUse = { 
+/**
+ * `None` until the next answer tells it, as right after a compaction.
+ */
+used: number | null, size: number | null, };
 export type ConversationAction = "startNew" | "archive";
 export type CookieInfo = { name: string, value: string, domain: string, path: string, secure: boolean, httpOnly: boolean, expiresMs: number | null, };
 export type CookieJarRef = { jar: string, };
@@ -342,7 +479,11 @@ export type DetectRuns = { projectId: string, };
 export type Diagnostic = "missing" | "ambiguous" | "limitExceeded" | "invalid" | "unsafePath" | "unavailable";
 export type DiffSnapshot = { path: string, oldPath: string | null, staged: boolean, patch: string, hunks: Array<Hunk>, fileOnly: boolean, expect: FileExpect, };
 export type Direction = "sent" | "received";
-export type DiscardAgent = { id: string, expect: ReviewExpect & { unmergedCommits: number }, };
+export type DiscardAgent = { id: string, expect: ReviewExpect & { unmergedCommits: number }, 
+/**
+ * The user confirmed ending what still runs (`agents.work_running`).
+ */
+stopRunning?: boolean, };
 export type DiscardCheck = { unmergedCommits: number, dirtyFiles: number, headOid: string, fingerprint: string | null, 
 /**
  * True when `submodules != SubmoduleState::None`; kept for callers that only check the gate.
@@ -453,6 +594,7 @@ export type FolderPatch = { patch: string, truncated: boolean,
  * The partial clone has not downloaded what the patch needs.
  */
 missing: boolean, };
+export type FolderSettings = "use" | "without" | "notAsked";
 export type FolderTarget = { "task": string } | { "session": string };
 export type FolderTree = { entries: Array<FolderEntry>, nextCursor: FolderCursor | null, };
 export type FolderTreeQuery = { view: string, dir: string, showHidden: boolean, cursor: FolderCursor | null, };
@@ -464,6 +606,11 @@ export type FoldersError = { "code": "folders.source_not_found" } | { "code": "f
 export type FollowUp = { atMs: number, text: string, instructionId?: string, delivery?: InstructionDelivery, };
 export type GetAgent = { id: string, };
 export type GetAgentPatch = { id: string, path: string, };
+export type GetCapabilities = { profile: string, 
+/**
+ * Ask the tool again instead of using a remembered answer.
+ */
+fresh?: boolean, };
 export type GetProjectConfig = { id: string, };
 export type GetTimeline = { id: string, 
 /**
@@ -540,6 +687,11 @@ export type HourMs = {
  */
 hour: number, ms: number, };
 export type Hunk = { id: string, patch: string, };
+export type IgnoredOption = { name: string, 
+/**
+ * It is about approvals or the sandbox.
+ */
+rights: boolean, };
 export type ImageProblem = "empty" | "too_large" | "unsupported" | "dimensions" | "encoding";
 export type IncompleteReason = "failed" | "target_exists" | "source_missing" | "move_failed" | "unreadable";
 export type Ingest = { 
@@ -622,7 +774,11 @@ export type McpInput = { "type": "list", id: string, what: McpList, cursor: stri
 export type McpList = "tools" | "resources" | "prompts";
 export type McpSource = { "kind": "draft" } | { "kind": "file", root: CollectionRoot, path: string, digest: string, };
 export type McpTransport = { "kind": "stdio", command: string, args: Array<string>, cwd: string | null, env: Array<Pair>, } | { "kind": "http", url: string, headers: Array<HeaderRow>, tls: TlsOptions, };
-export type MergeAgent = { id: string, strategy: MergeKind, message: string | null, expect: ReviewExpect & { baseOid: string }, };
+export type MergeAgent = { id: string, strategy: MergeKind, message: string | null, expect: ReviewExpect & { baseOid: string }, 
+/**
+ * The user confirmed ending what still runs (`agents.work_running`).
+ */
+stopRunning?: boolean, };
 export type MergeKind = "merge" | "squash" | "rebase";
 export type MessageKind = "text" | "binary";
 export type MissedPolicy = "skip" | "runOnce";
@@ -640,7 +796,7 @@ export type NotesQuery = { text: string,
  * `1..=50`.
  */
 limit: number, };
-export type NoticeCode = "tool" | "newConversation" | "startedByTool" | "toolEnded" | "outputLost" | "lineTooLong" | "unknownRequest" | "turnFailed" | "retrying" | "endedQuietly" | "requestLost" | "interruptFailed" | "turnStopped";
+export type NoticeCode = "tool" | "newConversation" | "startedByTool" | "toolEnded" | "outputLost" | "lineTooLong" | "unknownRequest" | "turnFailed" | "retrying" | "endedQuietly" | "requestLost" | "interruptFailed" | "turnStopped" | "compactFailed" | "idleStopOff";
 export type NoticeLevel = "info" | "warning" | "error";
 export type Notification = { id: string, projectId: string, runId: string | null, task: string | null, reason: NotificationReason, };
 export type NotificationReason = "startLimit" | "schedule_failed" | "schedule_trust_required";
@@ -660,6 +816,7 @@ lastInputMs: number, };
 export type ObservationKind = "foreground" | "input" | "idle" | "pause";
 export type ObserveError = { "code": "observe.invalid_input" } | { "code": "observe.state_changed" } | { "code": "observe.permission_denied" } | { "code": "observe.project_not_found" } | { "code": "observe.invalid_regex" } | { "code": "observe.file_outside_roots" } | { "code": "observe.source_unavailable" } | { "code": "observe.run_not_found" } | { "code": "observe.invalid_cursor" } | { "code": "observe.limit_exceeded" } | { "code": "observe.stream_unsupported" };
 export type ObserveQuery = Record<symbol, never>;
+export type OpenFailure = { "type": "signIn" } | { "type": "gone" } | { "type": "inUse" } | { "type": "otherConversation" } | { "type": "otherSettings" } | { "type": "folderFiles", files: Array<string>, } | { "type": "tooOld", version: string, } | { "type": "tool", message: string, };
 export type OpenLogs = { sources: Array<LogSource>, from: LogFrom, filter?: LogFilter, };
 export type OpenLsp = { projectId: string, language: Language, };
 export type OpenSourceEditor = { key: DocKey, editor: SourceEditor, };
@@ -668,11 +825,17 @@ export type Part = { "kind": "text", name: string, value: string, contentType: s
 export type PauseReason = "user" | "interrupted" | "failed" | "restarted" | "ended" | "replaced" | "returned" | "unknown" | "trust" | "setting";
 export type PendingScheduleNotices = { items: Array<Notification>, };
 export type PendingScheduleNoticesQuery = Record<symbol, never>;
+export type PendingState = "waiting" | "asked" | "refused" | "confirm";
 export type PermissionAction = "command" | "files" | "access" | "tool";
+export type PermissionChoice = { value: string, label: string, note: string, };
 export type PingParams = Record<symbol, never>;
 export type Pong = { daemonId: string, version: string, uptimeMs: number, };
 export type PortInfo = { port: number, proto: string, addr: string, pid: number | null, process: string | null, startTimeMs: number | null, runId: string | null, containerId: string | null, projectId: string | null, };
-export type PrAgent = { id: string, title: string | null, body: string | null, expect: ReviewExpect & { baseOid: string }, };
+export type PrAgent = { id: string, title: string | null, body: string | null, expect: ReviewExpect & { baseOid: string }, 
+/**
+ * The user confirmed ending what still runs (`agents.work_running`).
+ */
+stopRunning?: boolean, };
 export type Pressure = { some: PressureLine | null, full: PressureLine | null, };
 export type PressureLine = { avg10: number, avg60: number, avg300: number, totalUs: number, };
 export type PreviewFile = { key: DocKey, text?: string, };
@@ -737,6 +900,11 @@ policy?: DocPolicy, };
 export type ReadOnly = { reason: ReadOnlyReason, };
 export type ReadOnlyReason = "binary" | "encoding" | "too_large" | "leased_elsewhere";
 export type RealtimeEvent = { "type": "open", protocol: string | null, } | { "type": "message", direction: Direction, kind: MessageKind, data: string | null, dataBase64: string | null, atMs: number, } | { "type": "sseEvent", id: string | null, event: string | null, data: string, retryMs: number | null, atMs: number, } | { "type": "reconnecting", attempt: number, lastEventId: string | null, } | { "type": "dropped", count: number, } | { "type": "closed", code: number | null, reason: string | null, } | { "type": "failed", error: WireError, };
+export type RebaseAgent = { id: string, 
+/**
+ * The user confirmed ending what still runs (`agents.work_running`).
+ */
+stopRunning?: boolean, };
 export type RebaseResult = "done" | "conflict";
 export type RecoverConversation = { id: string, updatedMs: number, action: ConversationAction, };
 export type Recovery = { recovery: string, };
@@ -774,7 +942,29 @@ path: string | null, text: string | null, };
 export type RenderedNote = { html: string, mermaid: Array<string>, };
 export type RenewLeases = { leaseIds: Array<string>, };
 export type Renewed = { lost: Array<string>, };
-export type ReopenChat = { id: string, generation: number, };
+export type ReopenChat = { id: string, generation: number, 
+/**
+ * The user confirmed ending what still runs (`agents.work_running`).
+ */
+stopRunning?: boolean, 
+/**
+ * The answer to `agents.folder_trust`, when this request may open the tool.
+ */
+trust?: TrustAnswer, 
+/**
+ * Ask about the folder's settings again, past the stored answer.
+ */
+askAgain?: boolean, };
+export type ReportedPermission = { 
+/**
+ * Set only when it is the same as one of our choices.
+ */
+value?: string, 
+/**
+ * In the tool's words.
+ */
+detail: string, };
+export type ReportedSettings = { model?: string, effort?: string, permission?: ReportedPermission, };
 export type RequestOrigin = { root: CollectionRoot, path: string, };
 export type RequestSnapshot = { method: string, url: string, query: Array<Pair>, headers: Array<HeaderRow>, cookies: Array<HeaderRow>, body: Body, auth: Auth, tls: TlsOptions, timeoutMs: number, followRedirects: boolean, };
 export type RequestState = { "type": "open" } | { "type": "answering", answer: ChatAnswer, } | { "type": "answered", answer: ChatAnswer, } | { "type": "gone" };
@@ -947,6 +1137,12 @@ expect: SessionLink,
  * The user confirmed a shell whose origin is unknown.
  */
 confirmed: boolean, };
+export type SettingChange = { "type": "set", key: SettingKey, 
+/**
+ * `None` leaves it to the tool's own settings.
+ */
+value: string | null, } | { "type": "cancel", key: SettingKey, };
+export type SettingKey = "model" | "effort" | "permission";
 export type SourceBranch = { name: string, oid: string, current: boolean, remote: boolean, upstream: string | null, };
 export type SourceCursor = { source: LogSource, identity: string, stream: LogStream, offset: number, };
 export type SourceEditor = "code" | "cursor" | "zed";
@@ -984,7 +1180,11 @@ mode?: AgentMode,
 /**
  * What the user chose for a conversation; only for `mode` chat.
  */
-settings?: ChosenSettings, };
+settings?: ChosenSettings, 
+/**
+ * The answer to `agents.folder_trust`, when this request may open the tool.
+ */
+trust?: TrustAnswer, };
 export type StartLimit = { burst: number, intervalSec: number, };
 export type StartRun = { projectId: string, id: string, worktree: string | null, };
 export type StartTarget = { "kind": "project", projectId: string, } | { "kind": "worktree", projectId: string, baseBranch: string | null, branch: string | null, } | { "kind": "managed", projectId: string | null, } | { "kind": "directory", path: string, projectId: string | null, };
@@ -1000,13 +1200,19 @@ export type SubmitInstruction = { id: string,
 /**
  * Chosen by the app: one number stands for one instruction for ever.
  */
-requestId: string, generation: number, content: ChatContent, how: SubmitHow, };
+requestId: string, generation: number, content: ChatContent, how: SubmitHow, 
+/**
+ * The answer to `agents.folder_trust`, when this request may open the tool.
+ */
+trust?: TrustAnswer, };
 export type SubmoduleState = "none" | "present" | "unknown";
 export type Suggestion = { id: string, command: string, kind: DefinitionKind, from: SuggestionSource, };
 export type SuggestionSource = "package.json" | "Makefile" | "justfile" | "Cargo.toml" | "compose.yaml" | "docker-compose.yml";
 export type SummaryInserted = { path: string, rev: DiskRev, };
 export type SummaryProjects = Record<symbol, never>;
+export type Support = "yes" | "no" | "unknown";
 export type SupportBundle = { path: string, sizeBytes: number, logsOmitted?: string, };
+export type SupportItem = "approval" | "question" | "interrupt" | "steer" | "resume" | "history" | "commands" | "context" | "compact" | "work" | "delegation";
 export type SystemError = { "code": "system.unavailable" } | { "code": "system.env_refresh_failed" };
 export type SystemInfo = { memoryTotalBytes: number, memoryAvailableBytes: number, swapTotalBytes: number, swapUsedBytes: number, cpuPressure: Pressure | null, memoryPressure: Pressure | null, ioPressure: Pressure | null, homeFilesystem: FilesystemInfo | null, };
 export type TagCount = { tag: string, count: number, };
@@ -1064,6 +1270,11 @@ shown: string | null, };
 export type TitleExpect = { title: string, };
 export type TitleMs = { app: string, title: string, ms: number, };
 export type TlsOptions = { verify: boolean, caPath: string | null, clientCertPath: string | null, clientKeyPath: string | null, };
+export type TokenCount = { 
+/**
+ * All input, including what was read from and written to a cache.
+ */
+input: number, output: number, cacheRead: number, cacheWrite: number, };
 export type Tokens = { input: number, output: number, cacheRead: number, cacheWrite: number, };
 export type ToolProfile = { id: string, label: string, command: string, hooks: Hooks, waitingPatterns: Array<string>, 
 /**
@@ -1085,11 +1296,18 @@ export type TreeParams = {
  * `null` starts a new listing; otherwise the previous page's `nextCursor`.
  */
 cursor: string | null, };
+export type TrustAnswer = { 
+/**
+ * `digest` of that error: the answer holds only for the files that were shown.
+ */
+digest: string, answer: TrustChoice, };
 export type TrustApprove = { id: string, expectedCanonicalPath: string, expectedDigest: string, expectedScopeVersion: number, };
+export type TrustChoice = "use" | "without";
 export type TrustOperation = "create" | "run" | "test" | "launch" | "discard" | "merge" | "pr" | "cleanup";
 export type TrustPreview = { status: TrustPreviewStatus, projectId: string, projectName: string, canonicalPath: string, configPath: string, digest: string | null, scopeVersion: number, approved: boolean, requiresApproval: boolean, config: ProjectConfig | null, executionDirectories: Array<string>, runDefinitions: Array<RunDef>, };
 export type TrustPreviewParams = { id: string, operation: TrustOperation, agentId: string | null, worktrees: Array<string>, worktree: boolean | null, };
 export type TrustPreviewStatus = "not_required" | "approval_required" | "approved";
+export type TurnBy = "user" | "tool";
 export type UndefineRun = { projectId: string, id: string, expected?: Definition, };
 export type UnitsResult = { available: boolean, 
 /**
@@ -1166,11 +1384,15 @@ export interface Methods {
   "activity.rules": { kind: "query"; confirm: "none"; params: NoParams; result: RulesView; error: ActivityError };
   "activity.set_rules": { kind: "mutation"; confirm: "none"; params: SetRules; result: RulesRev; error: ActivityError };
   "activity.status": { kind: "query"; confirm: "none"; params: NoParams; result: ActivityStatus; error: ActivityError };
+  "agents.capabilities": { kind: "query"; confirm: "none"; params: GetCapabilities; result: ChatSupport; error: AgentsError };
   "agents.changes": { kind: "query"; confirm: "none"; params: GetAgent; result: AgentChanges | null; error: AgentsError };
   "agents.cleanup": { kind: "mutation"; confirm: "always"; params: CleanupAgents; result: Done; error: AgentsError };
   "agents.cleanup_candidates": { kind: "query"; confirm: "none"; params: CleanupCandidates; result: CleanupOptions; error: AgentsError };
   "agents.close": { kind: "mutation"; confirm: "always"; params: CloseAgent; result: AgentTask; error: AgentsError };
   "agents.commits": { kind: "query"; confirm: "none"; params: GetAgent; result: AgentCommits; error: AgentsError };
+  "agents.compact": { kind: "mutation"; confirm: "none"; params: CompactChat; result: Done; error: AgentsError };
+  "agents.configure": { kind: "mutation"; confirm: "none"; params: ConfigureChat; result: ChatConversation; error: AgentsError };
+  "agents.conversation": { kind: "query"; confirm: "none"; params: GetAgent; result: ChatConversation; error: AgentsError };
   "agents.create": { kind: "mutation"; confirm: "none"; params: CreateAgentTask; result: AgentTask; error: AgentsError };
   "agents.discard": { kind: "mutation"; confirm: "always"; params: DiscardAgent; result: AgentTask; error: AgentsError };
   "agents.discard_check": { kind: "query"; confirm: "none"; params: GetAgent; result: DiscardCheck; error: AgentsError };
@@ -1184,7 +1406,7 @@ export interface Methods {
   "agents.pr": { kind: "mutation"; confirm: "always"; params: PrAgent; result: AgentTask; error: AgentsError };
   "agents.profiles": { kind: "query"; confirm: "none"; params: PingParams; result: AgentProfiles; error: AgentsError };
   "agents.queue": { kind: "mutation"; confirm: "none"; params: ChangeQueue; result: ChatQueue; error: AgentsError };
-  "agents.rebase": { kind: "mutation"; confirm: "none"; params: GetAgent; result: AgentRebase; error: AgentsError };
+  "agents.rebase": { kind: "mutation"; confirm: "none"; params: RebaseAgent; result: AgentRebase; error: AgentsError };
   "agents.rebase_abort": { kind: "mutation"; confirm: "none"; params: GetAgent; result: AgentTask; error: AgentsError };
   "agents.rebase_status": { kind: "query"; confirm: "none"; params: GetAgent; result: AgentRebaseStatus; error: AgentsError };
   "agents.recover_conversation": { kind: "mutation"; confirm: "none"; params: RecoverConversation; result: AgentTask; error: AgentsError };
@@ -1403,11 +1625,15 @@ export const METHOD_INFO = {
   "activity.rules": { kind: "query", confirm: "none" },
   "activity.set_rules": { kind: "mutation", confirm: "none" },
   "activity.status": { kind: "query", confirm: "none" },
+  "agents.capabilities": { kind: "query", confirm: "none" },
   "agents.changes": { kind: "query", confirm: "none" },
   "agents.cleanup": { kind: "mutation", confirm: "always" },
   "agents.cleanup_candidates": { kind: "query", confirm: "none" },
   "agents.close": { kind: "mutation", confirm: "always" },
   "agents.commits": { kind: "query", confirm: "none" },
+  "agents.compact": { kind: "mutation", confirm: "none" },
+  "agents.configure": { kind: "mutation", confirm: "none" },
+  "agents.conversation": { kind: "query", confirm: "none" },
   "agents.create": { kind: "mutation", confirm: "none" },
   "agents.discard": { kind: "mutation", confirm: "always" },
   "agents.discard_check": { kind: "query", confirm: "none" },
@@ -1627,6 +1853,7 @@ export const RPC_ERROR_CODES = [
   "agents.claude_conversation_unavailable",
   "agents.close_unavailable",
   "agents.command_unknown",
+  "agents.compact_unavailable",
   "agents.conflict",
   "agents.control_characters",
   "agents.copy_failed",
@@ -1637,6 +1864,7 @@ export const RPC_ERROR_CODES = [
   "agents.folder_in_use",
   "agents.folder_invalid",
   "agents.folder_private",
+  "agents.folder_trust",
   "agents.folder_use_unknown",
   "agents.gh_missing",
   "agents.hooks_folder_exists",
@@ -1665,6 +1893,9 @@ export const RPC_ERROR_CODES = [
   "agents.review_unavailable",
   "agents.session_metadata",
   "agents.session_missing",
+  "agents.setting_unknown",
+  "agents.setting_widens",
+  "agents.settings_changed",
   "agents.slug_exhausted",
   "agents.squash_message_too_long",
   "agents.state_changed",
@@ -1683,6 +1914,7 @@ export const RPC_ERROR_CODES = [
   "agents.unmerged_commits",
   "agents.unsafe_worktree",
   "agents.work_folder_required",
+  "agents.work_running",
   "agents.worktree_add_partial",
   "agents.worktree_changes_hidden",
   "agents.worktree_dirty",

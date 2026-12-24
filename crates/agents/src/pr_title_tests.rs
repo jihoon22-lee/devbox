@@ -91,6 +91,7 @@ pub(super) async fn case(mode: &str) {
             title: title.clone(),
             body: Some("Owned title test".into()),
             expect: expect(&fixture, &task).await,
+            stop_running: false,
         })
         .await;
     if mode.ends_with("fails") {

@@ -23,6 +23,7 @@ async fn confirmed(f: &Fixture, task: &AgentTask) -> DiscardAgent {
             unmerged_commits: Some(check.unmerged_commits),
             discard_fingerprint: check.fingerprint,
         },
+        stop_running: false,
     }
 }
 

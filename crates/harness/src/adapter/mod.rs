@@ -151,6 +151,15 @@ pub struct ChatFeatures {
     pub work: bool,
 }
 
+/// An option of the profile's command that a conversation does not use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct IgnoredOption {
+    pub name: String,
+    /// It is about approvals or the sandbox.
+    pub rights: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustFiles {
     /// Settings files of the folder the tool may run or take permissions from. Absolute paths.

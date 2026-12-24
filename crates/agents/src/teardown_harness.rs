@@ -231,6 +231,7 @@ pub(super) async fn close(f: &Fixture, task: &AgentTask, strategy: MergeKind) ->
             strategy,
             message: Some("owned change".into()),
             expect: review,
+            stop_running: false,
         })
         .await
         .expect("closed by merge")

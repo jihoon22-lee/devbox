@@ -132,6 +132,7 @@ async fn close_case(mode: &str) {
                 strategy: MergeKind::Squash,
                 message: Some("owned squash".into()),
                 expect: confirmed,
+                stop_running: false,
             })
             .await
     } else {
@@ -142,6 +143,7 @@ async fn close_case(mode: &str) {
                 title: None,
                 body: None,
                 expect: confirmed,
+                stop_running: false,
             })
             .await
     };

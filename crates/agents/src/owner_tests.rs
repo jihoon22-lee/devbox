@@ -80,6 +80,7 @@ async fn git_actions(f: &Fixture, id: &str) -> Vec<(&'static str, String)> {
                         strategy: MergeKind::Merge,
                         message: None,
                         expect: expect(),
+                        stop_running: false,
                     })
                     .await,
             ),
@@ -93,6 +94,7 @@ async fn git_actions(f: &Fixture, id: &str) -> Vec<(&'static str, String)> {
                         title: None,
                         body: None,
                         expect: expect(),
+                        stop_running: false,
                     })
                     .await,
             ),
@@ -104,6 +106,7 @@ async fn git_actions(f: &Fixture, id: &str) -> Vec<(&'static str, String)> {
                     .discard(DiscardAgent {
                         id: id.into(),
                         expect: expect(),
+                        stop_running: false,
                     })
                     .await,
             ),

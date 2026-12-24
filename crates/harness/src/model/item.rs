@@ -186,6 +186,11 @@ pub enum NoticeCode {
     InterruptFailed,
     /// The answer was stopped. The text is empty.
     TurnStopped,
+    /// The compaction did not happen. The text is the tool's words or empty.
+    CompactFailed,
+    /// Idle conversations of this tool are no longer ended, because one could not be opened
+    /// again.
+    IdleStopOff,
 }
 
 impl ChatItemBody {

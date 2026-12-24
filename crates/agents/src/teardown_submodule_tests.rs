@@ -315,6 +315,7 @@ async fn case(mode: String) {
                         unmerged_commits: Some(check.unmerged_commits),
                         discard_fingerprint: check.fingerprint,
                     },
+                    stop_running: false,
                 })
                 .await;
             let expected_reason = if mode == "discard-submodule-unknown" {

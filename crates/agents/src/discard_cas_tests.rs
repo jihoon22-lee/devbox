@@ -113,6 +113,7 @@ async fn case() {
                 unmerged_commits: Some(check.unmerged_commits),
                 discard_fingerprint: check.fingerprint,
             },
+            stop_running: false,
         })
         .await
         .expect("removal closes with a preserved ref and cleanup warning");

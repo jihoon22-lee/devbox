@@ -1,6 +1,7 @@
 //! `agents.start`: the app's start. The app names each request and keeps the name with its draft,
 //! so pressing start again after a lost answer, a reload or a daemon restart answers the task the
 //! request already made.
+use crate::chat::wire::TrustAnswer;
 use crate::{
     create::{base_branch, new_id},
     model::*,
@@ -60,9 +61,14 @@ pub struct StartAgentTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub settings: Option<ChosenSettings>,
+    /// The answer to `agents.folder_trust`, when this request may open the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trust: Option<TrustAnswer>,
 }
 
-/// What makes two requests the same one: everything but the ID, as received.
+/// What makes two requests the same one: everything but the ID and the answer to a question about
+/// the folder, as received.
 pub(crate) fn content_hash(p: &StartAgentTask) -> Result<String> {
     let before = (&p.target, &p.title, &p.profile, &p.prompt);
     // A request without a mode and settings hashes as it did before they existed.

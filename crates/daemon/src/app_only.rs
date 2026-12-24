@@ -3,7 +3,11 @@ use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
+    "agents.capabilities",
     "agents.close",
+    "agents.compact",
+    "agents.configure",
+    "agents.conversation",
     "agents.interrupt",
     "agents.queue",
     "agents.reopen",

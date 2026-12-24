@@ -80,6 +80,7 @@ async fn agent_test_runner_receives_only_approved_test_and_holds_action_lock_unt
     let mut discard = Box::pin(f.svc.discard(crate::DiscardAgent {
         id: task.id.clone(),
         expect,
+        stop_running: false,
     }));
     assert!(
         tokio::time::timeout(Duration::from_millis(50), &mut discard)

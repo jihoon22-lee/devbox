@@ -29,6 +29,7 @@ async fn asked(f: &Fixture, id: &str, request: &str, how: SubmitHow) {
         generation: 1,
         content: said_text(request),
         how,
+        trust: None,
     };
     f.write(id, move |tx, chat, task| {
         submit(tx, chat, task, &p, FEATURES, true).expect("submit");
@@ -58,6 +59,7 @@ async fn changed(f: &Fixture, id: &str, change_to: QueueChange) -> Result<(), Ag
         id: id.into(),
         generation: 1,
         change: change_to,
+        trust: None,
     };
     f.write(id, move |tx, chat, task| {
         Ok(match change(tx, chat, task, &p, FEATURES) {
@@ -388,6 +390,7 @@ async fn answered(f: &Fixture, id: &str, request: &str, text: &str, how: SubmitH
         generation: 1,
         content: said_text(text),
         how,
+        trust: None,
     };
     f.write(id, move |tx, chat, task| {
         Ok(match submit(tx, chat, task, &p, FEATURES, true) {
@@ -527,6 +530,7 @@ async fn a_conversation_that_cannot_be_read_says_so() {
             generation: 1,
             content: said_text("go"),
             how: SubmitHow::Send,
+            trust: None,
         })
         .await;
     let changed = f
@@ -535,6 +539,7 @@ async fn a_conversation_that_cannot_be_read_says_so() {
             id: "a".into(),
             generation: 1,
             change: QueueChange::Pause,
+            trust: None,
         })
         .await;
     for error in [submitted.map(|_| ()), changed.map(|_| ())] {
@@ -567,6 +572,7 @@ async fn a_stop_that_was_not_stored_is_made_before_anything_else() {
             instruction: "none".into(),
             version: 1,
         },
+        trust: None,
     };
     f.svc.change_queue(remove()).await.expect_err("not stored");
     execute(&f, "DROP TRIGGER held").await;

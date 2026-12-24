@@ -16,6 +16,7 @@ mod title;
 pub mod tracker;
 pub use actions::AgentTestSpec;
 pub use chat::model::*;
+pub use chat::wire::*;
 pub use close::CloseAgent;
 use devbox_core::Migration;
 use devbox_protocol::{Exporter, method, topic};
@@ -63,7 +64,7 @@ method!(pub AgentsSend = "agents.send", mutation, SendToAgent => AgentTask, Agen
 method!(pub AgentsResume = "agents.resume", mutation, GetAgent => AgentTask, AgentsError);
 method!(pub AgentsRecoverConversation = "agents.recover_conversation", mutation, RecoverConversation => AgentTask, AgentsError);
 method!(pub AgentsReview = "agents.review", mutation, GetAgent => AgentTask, AgentsError);
-method!(pub AgentsRebase = "agents.rebase", mutation, GetAgent => AgentRebase, AgentsError);
+method!(pub AgentsRebase = "agents.rebase", mutation, RebaseAgent => AgentRebase, AgentsError);
 method!(pub AgentsRebaseAbort = "agents.rebase_abort", mutation, GetAgent => AgentTask, AgentsError);
 method!(pub AgentsRebaseStatus = "agents.rebase_status", query, GetAgent => AgentRebaseStatus, AgentsError);
 method!(pub AgentsMerge = "agents.merge", mutation(always), MergeAgent => AgentTask, AgentsError);
@@ -87,6 +88,10 @@ method!(pub AgentsQueue = "agents.queue", mutation, ChangeQueue => ChatQueue, Ag
 method!(pub AgentsRespond = "agents.respond", mutation, RespondRequest => devbox_protocol::Done, AgentsError);
 method!(pub AgentsInterrupt = "agents.interrupt", mutation, InterruptChat => devbox_protocol::Done, AgentsError);
 method!(pub AgentsReopen = "agents.reopen", mutation, ReopenChat => AgentTask, AgentsError);
+method!(pub AgentsConversation = "agents.conversation", query, GetAgent => ChatConversation, AgentsError);
+method!(pub AgentsConfigure = "agents.configure", mutation, ConfigureChat => ChatConversation, AgentsError);
+method!(pub AgentsCompact = "agents.compact", mutation, CompactChat => devbox_protocol::Done, AgentsError);
+method!(pub AgentsCapabilities = "agents.capabilities", query, GetCapabilities => ChatSupport, AgentsError);
 topic!(pub AgentsTimelineChangedTopic = "agents.timeline_changed", TimelineChanged);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
@@ -125,6 +130,10 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsRespond>();
     e.method::<AgentsInterrupt>();
     e.method::<AgentsReopen>();
+    e.method::<AgentsConversation>();
+    e.method::<AgentsConfigure>();
+    e.method::<AgentsCompact>();
+    e.method::<AgentsCapabilities>();
     e.topic::<AgentsChangedTopic>();
     e.topic::<AgentsAttentionTopic>();
     e.topic::<AgentsTimelineChangedTopic>();

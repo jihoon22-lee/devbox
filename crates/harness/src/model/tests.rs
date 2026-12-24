@@ -123,6 +123,8 @@ fn unit_values_are_one_word() {
         (N::RequestLost, "requestLost"),
         (N::InterruptFailed, "interruptFailed"),
         (N::TurnStopped, "turnStopped"),
+        (N::CompactFailed, "compactFailed"),
+        (N::IdleStopOff, "idleStopOff"),
     ]);
     use PermissionAction as A;
     words(vec![

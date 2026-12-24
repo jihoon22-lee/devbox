@@ -107,6 +107,7 @@ pub(super) async fn asked(
             text: request.into(),
         },
         how,
+        trust: None,
     };
     f.write(id, move |tx, chat, task| {
         Ok(said_as(submit(tx, chat, task, &p, FEATURES, true))?.map(|_| ()))

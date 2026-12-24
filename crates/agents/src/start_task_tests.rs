@@ -12,6 +12,7 @@ fn start(request_id: &str, target: StartTarget) -> StartAgentTask {
         prompt: String::new(),
         mode: Default::default(),
         settings: None,
+        trust: None,
     }
 }
 

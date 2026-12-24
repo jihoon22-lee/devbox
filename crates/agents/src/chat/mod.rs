@@ -21,6 +21,7 @@ pub mod state;
 pub mod store;
 mod submit;
 mod timeline;
+pub mod wire;
 mod write;
 
 pub(crate) use submit::reads_as_command;
@@ -211,3 +212,5 @@ mod store_tests;
 mod test_fixture;
 #[cfg(test)]
 mod timeline_tests;
+#[cfg(test)]
+mod wire_tests;
