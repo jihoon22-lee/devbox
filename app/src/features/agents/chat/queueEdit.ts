@@ -44,7 +44,7 @@ export type EditPlace =
   | { state: "open"; version: number }
   /** Another window edited it. */
   | { state: "changed"; version: number; content: ChatContent }
-  /** `saved`: the edited text is in already, and the box closes. */
+  /** `saved`: the edited text is in already, or nothing was edited that could be lost. The box closes. */
   | { state: "sending" | "unknown" | "sent" | "removed" | "checking" | "unsure" | "saved" };
 
 /**
@@ -59,12 +59,14 @@ export function editPlace(
   sentText: string | undefined,
 ): EditPlace {
   const mine = contentOf(edit);
+  const edited = isEdited(edit);
   const row = items.find((item) => item.id === edit.instruction);
+  // Its own text, offered as an edited one, would go out twice.
+  if (!edited && row?.state !== "queued" && row?.state !== "refused") return { state: "saved" };
   if (row) {
     const key = contentKey(row.content);
-    const saved = isEdited(edit) && key === contentKey(mine);
     // Also when it is on its way by now: offered again, the edited text would go out twice.
-    if (saved) return { state: "saved" };
+    if (edited && key === contentKey(mine)) return { state: "saved" };
     if (row.state === "sending" || row.state === "unknown") return { state: row.state };
     const { version, content } = row;
     return key === edit.original ? { state: "open", version } : { state: "changed", version, content };

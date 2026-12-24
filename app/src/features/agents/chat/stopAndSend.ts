@@ -62,6 +62,7 @@ export async function stopAndSend(client: RpcClient, feed: Feed, turn: string): 
   const generation = feed.conversation()?.generation;
   if (generation === undefined || !draftOf(task).text.trim()) return;
   const draft = outgoing(task);
+  const listed = new Set(feed.conversation()?.queue.items.map(({ id }) => id));
   put(task, { running: true });
   markSending(task, true);
   const release = feed.retain();
@@ -83,7 +84,9 @@ export async function stopAndSend(client: RpcClient, feed: Feed, turn: string): 
     if (last.message === UNCONFIRMED) {
       const key = contentKey(draft.content);
       // Another window may have reserved the same text meanwhile, out of the draft that they share.
-      const reserved = feed.conversation()?.queue.items.some(({ content }) => contentKey(content) === key);
+      const reserved = feed
+        .conversation()
+        ?.queue.items.some(({ id, content }) => !listed.has(id) && contentKey(content) === key);
       // It was not sent now, but may have been before.
       if (!reserved) last = { running: false, message: withKept(UNCONFIRMED, keep(feed, draft, outAs(task, key))) };
     }

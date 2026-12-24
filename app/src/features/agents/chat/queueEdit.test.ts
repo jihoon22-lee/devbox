@@ -67,7 +67,6 @@ describe("editPlace, of an instruction in the list", () => {
 
   test.each(["sending", "unknown"] as const)("%s", (state) => {
     expect(editPlace(edit, [item({ state })], "reading", undefined)).toEqual({ state });
-    expect(editPlace(editing("처음"), [item({ state })], "reading", undefined)).toEqual({ state });
     // Saved, the answer lost, and on its way already: offered again it would go out twice.
     expect(editPlace(edit, [item({ state, content: text("고친 글") })], "reading", undefined)).toEqual({
       state: "saved",
@@ -94,6 +93,14 @@ describe("editPlace, of an instruction that is not in the list", () => {
   ] as const)("%s: %s", (gone, state) => {
     expect(editPlace(edit, [], gone, undefined)).toEqual({ state });
   });
+});
+
+test("a text that is not edited is not kept once its instruction cannot be edited", () => {
+  const mine = editing(" 처음\n");
+  for (const state of ["sending", "unknown"] as const)
+    expect(editPlace(mine, [item({ state })], "reading", undefined)).toEqual({ state: "saved" });
+  for (const gone of ["reading", "sent", "notSent", "unsure"] as const)
+    expect(editPlace(mine, [], gone, undefined)).toEqual({ state: "saved" });
 });
 
 test("the unconfirmed ones stand first, each group as it came", () => {

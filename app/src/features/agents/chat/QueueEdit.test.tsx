@@ -241,6 +241,15 @@ test("a_save_too_late_keeps_the_text", async () => {
   expect(chat.changes()).toHaveLength(1);
 });
 
+test.each(["sending", "unknown"] as const)("a box in which nothing was written closes with %s", async (state) => {
+  const chat = await editing();
+  await chat.list([row("i", { state, version: 4 }), row("j")]);
+  noField();
+  expect(screen.queryByRole("button", { name: "초안으로 옮기기" })).not.toBeInTheDocument();
+  await waitFor(() => expect(rowOf("i의 글")).toHaveFocus());
+  expect(useDrafts.getState().text.c ?? "").toBe("");
+});
+
 test("a save that came too late for one that is reserved again says so", async () => {
   const chat = await editing();
   write("새 글");

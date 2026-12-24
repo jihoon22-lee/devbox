@@ -61,10 +61,12 @@ function markOf(text: string, stored: Mark | undefined): Mark {
   return name !== undefined && behindName(text, name) !== undefined ? { name, origin, late } : { origin };
 }
 
-function withMark(marks: Record<string, Mark>, id: string, mark: Mark | undefined) {
-  const { [id]: _, ...others } = marks;
-  return mark ? { ...others, [id]: mark } : others;
+function without<T>(all: Record<string, T>, id: string): Record<string, T> {
+  const { [id]: _, ...others } = all;
+  return others;
 }
+const withMark = (marks: Record<string, Mark>, id: string, mark: Mark | undefined) =>
+  mark ? { ...marks, [id]: mark } : without(marks, id);
 
 function markMap(value: unknown): Record<string, Mark> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
@@ -94,8 +96,10 @@ const kept = safeStorage!;
 export const useDrafts = create<
   Drafts & {
     revisions: Record<string, number>;
-    /** The mark stays while the first word does. */
-    set: (id: string, text: string) => void;
+    /** Since which version of a draft the app only put texts behind it. Not there after any other change. */
+    added: Record<string, number>;
+    /** The mark stays while the first word does. `added`: only something behind the draft is new. */
+    set: (id: string, text: string, added?: boolean) => void;
     /** Of an editor, which knows the mark. */
     write: (id: string, text: string, mark: Mark) => void;
     append: (id: string, text: string) => void;
@@ -105,11 +109,14 @@ export const useDrafts = create<
 >()(
   persist(
     (set, get) => {
-      const put = (id: string, text: string, mark: Mark | undefined) => {
+      const put = (id: string, text: string, mark: Mark | undefined, more = false) => {
+        const { added, revisions } = get();
+        const version = revisions[id] ?? 0;
         set({
           text: { ...get().text, [id]: text },
           marks: withMark(get().marks, id, mark),
-          revisions: { ...get().revisions, [id]: (get().revisions[id] ?? 0) + 1 },
+          revisions: { ...revisions, [id]: version + 1 },
+          added: more ? { ...added, [id]: added[id] ?? version } : without(added, id),
         });
         store(id, get());
       };
@@ -117,10 +124,11 @@ export const useDrafts = create<
         text: {},
         marks: {},
         revisions: {},
-        set: (id, text) => {
+        added: {},
+        set: (id, text, added) => {
           const name = get().marks[id]?.name;
           const same = firstWord(text, name) === firstWord(get().text[id] ?? "", name);
-          put(id, text, same ? get().marks[id] : undefined);
+          put(id, text, same ? get().marks[id] : undefined, added);
         },
         write: (id, text, mark) => {
           const now = draftOf(id);
@@ -130,7 +138,7 @@ export const useDrafts = create<
         },
         append: (id, text) => {
           const previous = get().text[id] ?? "";
-          get().set(id, `${previous}${previous && !previous.endsWith("\n") ? "\n" : ""}${text}`);
+          get().set(id, `${previous}${previous && !previous.endsWith("\n") ? "\n" : ""}${text}`, true);
         },
         appendOnce: (id, text) => {
           if (!(get().text[id] ?? "").includes(text)) get().append(id, text);
@@ -176,8 +184,8 @@ window.addEventListener("storage", (event) => {
   if (event.key !== NAME) return;
   const before = parsed(event.oldValue) ?? { text: {}, marks: {} };
   const after = parsed(event.newValue) ?? { text: {}, marks: {} };
-  const { text, marks, revisions } = useDrafts.getState();
-  const next = { text: { ...text }, marks, revisions: { ...revisions } };
+  const { text, marks, revisions, added } = useDrafts.getState();
+  const next = { text: { ...text }, marks, revisions: { ...revisions }, added };
   let changed = false;
   for (const id of new Set([...Object.keys(before.text), ...Object.keys(after.text)])) {
     const was = before.text[id] ?? "";
@@ -189,16 +197,11 @@ window.addEventListener("storage", (event) => {
     next.text[id] = value;
     next.marks = withMark(next.marks, id, mark);
     next.revisions[id] = (revisions[id] ?? 0) + 1;
+    next.added = without(next.added, id);
     changed = true;
   }
   if (changed) useDrafts.setState(next);
 });
-
-/** Puts a text that did not go, or was taken back, at the end of the draft. */
-export function putLast(task: string, text: string): void {
-  const drafts = useDrafts.getState();
-  drafts.set(task, appendLast(drafts.text[task] ?? "", text));
-}
 
 /**
  * Instructions and failure logs on their way, by task or run. Outside the screen that sent them: a look at
@@ -207,3 +210,27 @@ export function putLast(task: string, text: string): void {
 export const useSending = create<{ keys: Record<string, boolean> }>(() => ({ keys: {} }));
 export const markSending = (key: string, on: boolean) =>
   useSending.setState(({ keys }) => ({ keys: { ...keys, [key]: on } }));
+
+/** Puts a text at the end of the draft: one that did not go or was taken back, or an answer that is quoted. */
+export function putLast(task: string, text: string): void {
+  const drafts = useDrafts.getState();
+  const now = drafts.text[task] ?? "";
+  // A text on its way leaves the draft soon. The same words at its end are not this text.
+  const apart = useSending.getState().keys[task] && now.trim();
+  drafts.set(task, apart ? `${now.replace(/\n+$/, "")}\n\n${text}` : appendLast(now, text), true);
+}
+
+/**
+ * Takes `text`, which went out with the draft of `version`, from the draft. What the app put behind it since stays. A
+ * draft that was changed in any other way stays as it is.
+ */
+export function takeSent(task: string, text: string, version: number): void {
+  const drafts = useDrafts.getState();
+  const now = draftOf(task);
+  if (now.version === version) return drafts.set(task, "");
+  const since = drafts.added[task];
+  const held = now.text.trimStart();
+  if (since === undefined || since > version || !held.startsWith(text)) return;
+  // Not a command any more, as behind another text.
+  drafts.write(task, held.slice(text.length).replace(/^\s*\n/, ""), { origin: "outside" });
+}

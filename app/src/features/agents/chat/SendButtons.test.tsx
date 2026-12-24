@@ -3,13 +3,13 @@ import { RpcProvider } from "../../../rpc/RpcProvider";
 import { useDrafts, useSending } from "../detail/drafts";
 import { chatTask } from "../test-fixtures";
 import { forgetMessage } from "./stopAndSend";
-import { forgetWindow, returns } from "./submission";
+import { forgetWindow, intoDraft, returns } from "./submission";
 import { button, commandLine, mount, names, type Props, row, turn } from "./test-composer";
 import { boxText, composeText, pressKey, typeText } from "./testing";
 
 beforeEach(() => {
   localStorage.clear();
-  useDrafts.setState({ text: {}, marks: {}, revisions: {} });
+  useDrafts.setState({ text: {}, marks: {}, revisions: {}, added: {} });
   useSending.setState({ keys: {} });
   forgetWindow();
   for (const task of ["c", "d"]) forgetMessage(task);
@@ -241,6 +241,27 @@ test.each([
   expect(boxText()).toBe("다시 쓴 글\n\n보낼 글");
   expect(screen.getByRole("alert").textContent).toBe(`${why} 앞의 글은 지금 쓰던 글 끝에 넣었습니다.`);
 });
+
+test.each(["the answer", "a lost answer and its place in the queue"])(
+  "a text that was put behind the one on its way is alone in the box after %s",
+  async (told) => {
+    const chat = await mount();
+    chat.type("보낼 글");
+    chat.press();
+    await chat.sent(1);
+    act(() => intoDraft("c", "되돌린 글"));
+    expect(boxText()).toBe("보낼 글\n\n되돌린 글");
+    if (told === "the answer") await chat.answer();
+    else {
+      await chat.lose();
+      expect(boxText()).toBe("보낼 글\n\n되돌린 글");
+      const items = [row(chat.params().requestId)];
+      chat.show({ state: { queue: { paused: null, direct: null, items } } });
+    }
+    await waitFor(() => expect(boxText()).toBe("되돌린 글"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
 
 type Mounted = Awaited<ReturnType<typeof mount>>;
 test.each<[string, (chat: Mounted) => Promise<void>, string]>([

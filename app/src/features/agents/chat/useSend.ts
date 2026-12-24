@@ -1,9 +1,8 @@
 import { type ReactNode, useEffect, useRef } from "react";
 import type { ChatQueue } from "../../../rpc/gen/rpc";
-import { useRpcMutation } from "../../../rpc/query";
 import { useRpc, useRpcSession } from "../../../rpc/RpcProvider";
 import { useKept } from "../../../workbench/kept";
-import { draftOf, markSending, useDrafts, useSending } from "../detail/drafts";
+import { draftOf, markSending, takeSent, useDrafts, useSending } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
 import { contentKey } from "./content";
 import type { Feed } from "./feed";
@@ -25,9 +24,10 @@ function useArrived(
 ) {
   useEffect(() => {
     const ids = [...(queue?.items.map((item) => item.id) ?? []), ...delivered];
-    for (const { requestId, hash } of known(task, ids)) {
+    for (const { requestId, hash, first } of known(task, ids)) {
       if (written(draftOf(task)).some((content) => textHash(contentKey(content)) === hash))
         useDrafts.getState().set(task, "");
+      else if (first) takeSent(task, first.text, first.version);
       returned(task, requestId);
       // What was said about the lost answer no longer holds.
       setNotice((now) => (now?.requestId === requestId ? undefined : now));
@@ -55,7 +55,6 @@ export function useSend(
 } {
   const { id } = task;
   const client = useRpc();
-  const submit = useRpcMutation("agents.submit");
   const ask = useAskFirst();
   const list = useList();
   const { state } = useRpcSession();
@@ -91,12 +90,13 @@ export function useSend(
     markSending(id, true);
     setSending(how);
     begin();
-    // Awaited: callbacks given to `mutate` are not called once the tab is hidden.
     void (async () => {
+      // Not as a mutation, which would repeat a lost request under its old ID and get the first answer once more: what
+      // became of the instruction since would not be told. Its own number keeps it from going out twice.
       const done = await post(feed, draft, how, (request) =>
         ask.run(
           "보내기",
-          (answers) => submit.mutateAsync({ id, generation, ...request, ...answers }),
+          (answers) => client.call("agents.submit", { id, generation, ...request, ...answers }),
           ownWorktree(task),
         ),
       );

@@ -16,11 +16,6 @@ export function isChat(task: AgentTask): boolean {
 export function chatRuns(task: AgentTask): boolean {
   return isChat(task) && !!task.chat && task.chat.process !== "off";
 }
-/** What ending the task means for the instructions that wait in its conversation. Empty if none do. */
-export function reservedNote(task: AgentTask): string {
-  const reserved = (isChat(task) && task.chat?.waiting) || 0;
-  return reserved ? ` 예약한 지시 ${reserved}개는 보내지 않습니다.` : "";
-}
 /** The work folder of a task that runs in one; its folder question says more. */
 export function ownWorktree(task: AgentTask): { workdir: string } | undefined {
   return task.location === "worktree" ? { workdir: task.workdir } : undefined;

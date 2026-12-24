@@ -8,8 +8,9 @@ import { confirmPolicy, useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { useToasts } from "../../../ui";
 import { isProjectTrustError, useProjectTrust } from "../../projects/useProjectTrust";
+import { closingNote } from "../chat/closingNote";
 import { useAskFirst } from "../chat/useAskFirst";
-import { type AgentTask, ownerProject, reservedNote } from "../model";
+import { type AgentTask, ownerProject } from "../model";
 import { useAgentResult } from "./data";
 import { openAgentPr } from "./links";
 import { freshReviewPatch, reviewSnapshot } from "./reviewPatch";
@@ -27,7 +28,7 @@ type Snapshot = { intent: Intent; changes?: Changes; check?: Check };
  * know that setting, so the sentence names the condition. Both confirmations end with it.
  */
 const closesTask = (task: AgentTask, body: string) =>
-  `${body}\n확인하면 먼저 에이전트 도구를 멈춥니다. 성공하면 작업을 닫고, 자동 정리가 켜져 있으면 로컬 브랜치와 작업 폴더(Git이 무시하는 파일 포함)를 지웁니다. 필요한 파일은 미리 폴더 밖에 보관하세요. 닫힌 작업에는 이어서 지시할 수 없습니다.${reservedNote(task)}`;
+  `${body}\n확인하면 먼저 에이전트 도구를 멈춥니다. 성공하면 작업을 닫고, 자동 정리가 켜져 있으면 로컬 브랜치와 작업 폴더(Git이 무시하는 파일 포함)를 지웁니다. 필요한 파일은 미리 폴더 밖에 보관하세요. 닫힌 작업에는 이어서 지시할 수 없습니다.${closingNote(task)}`;
 const mergeMethod: Record<MergeKind, string> = {
   merge: "커밋 기록 유지",
   squash: "커밋 하나로 합치기",
@@ -273,13 +274,13 @@ export function useReviewAction(
   const body =
     snapshot?.intent.kind === "discard"
       ? inline
-        ? `이 에이전트 작업의 세션을 끝냅니다.${reservedNote(task)}${snapshot.check ? ` HEAD ${snapshot.check.headOid} · 병합하지 않은 커밋 ${snapshot.check.unmergedCommits}개` : " 현재 상태 확인 중…"}`
+        ? `이 에이전트 작업의 세션을 끝냅니다.${closingNote(task)}${snapshot.check ? ` HEAD ${snapshot.check.headOid} · 병합하지 않은 커밋 ${snapshot.check.unmergedCommits}개` : " 현재 상태 확인 중…"}`
         : submoduleState === "present"
           ? `${submoduleDiscardMessage.title} ${submoduleDiscardMessage.action}`
           : submoduleState === "unknown"
             ? `${submoduleUnknownDiscardMessage.title} ${submoduleUnknownDiscardMessage.action}`
             : snapshot.check
-              ? `${snapshot.check.unmergedCommits === 0 && snapshot.check.dirtyFiles === 0 ? "작업 폴더와 브랜치를 지웁니다." : `병합하지 않은 커밋 ${snapshot.check.unmergedCommits}개와 커밋하지 않은 파일 ${snapshot.check.dirtyFiles}개가 사라집니다.`}${reservedNote(task)} HEAD ${snapshot.check.headOid}`
+              ? `${snapshot.check.unmergedCommits === 0 && snapshot.check.dirtyFiles === 0 ? "작업 폴더와 브랜치를 지웁니다." : `병합하지 않은 커밋 ${snapshot.check.unmergedCommits}개와 커밋하지 않은 파일 ${snapshot.check.dirtyFiles}개가 사라집니다.`}${closingNote(task)} HEAD ${snapshot.check.headOid}`
               : "현재 상태 확인 중…"
       : closesTask(
           task,

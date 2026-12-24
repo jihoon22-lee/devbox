@@ -45,8 +45,14 @@ export async function mount(first: Props = {}, wire = new ProjectWire()) {
   const press = () => pressKey({ key: "Enter", ctrlKey: true });
   const sent = (count: number) => waitFor(() => expect(wire.requests("agents.submit")).toHaveLength(count));
   const params = (index = -1) => wire.request("agents.submit", index).params as SubmitInstruction;
+  /** As the daemon does it: a repeat of a request under its `clientRequestId` gets the first answer once more. */
   const answer = (over: Partial<QueuedInstruction> = {}) =>
-    act(async () => wire.reply("agents.submit", row(params().requestId, over)));
+    act(async () => {
+      const { clientRequestId } = wire.request("agents.submit", -1);
+      const before = wire.requests("agents.submit").slice(0, -1);
+      const again = clientRequestId !== undefined && before.some((each) => each.clientRequestId === clientRequestId);
+      wire.reply("agents.submit", row(params().requestId, again ? {} : over));
+    });
   const refuse = (code: string, method = "agents.submit") =>
     act(async () => wire.deliver({ type: "response", id: wire.request(method, -1).id, error: { code } }));
   /** The connection breaks before the answer, and comes back. */

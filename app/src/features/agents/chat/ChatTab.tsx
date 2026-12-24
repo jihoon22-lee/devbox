@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useCallback, useMemo, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
-import { appendLast, useDrafts } from "../detail/drafts";
+import { putLast } from "../detail/drafts";
 import { type AgentTask, toolLabel } from "../model";
 import s from "./Chat.module.css";
 import { ChatHeader } from "./ChatHeader";
@@ -35,8 +35,7 @@ export function ChatTab({
   const toComposer = useCallback(() => setComposed((count) => count + 1), []);
   const compose = useCallback(
     (text: string) => {
-      const drafts = useDrafts.getState();
-      drafts.set(task.id, appendLast(drafts.text[task.id] ?? "", text));
+      putLast(task.id, text);
       toComposer();
     },
     [task.id, toComposer],

@@ -3,6 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { TooltipProvider } from "../../../ui";
 import { ProjectWire } from "../../projects/test-wire";
+import { contentKey } from "../chat/content";
+import { useQueueEdits } from "../chat/queueEdit";
+import { returning } from "../chat/submission";
 import { fakeClock } from "../chat/test-layout";
 import type { AgentTask } from "../model";
 import { chatTask, task } from "../test-fixtures";
@@ -214,12 +217,38 @@ test.each([
   ["폐기", "작업 폴더와 브랜치 삭제", reviewed, /브랜치를 지웁니다\.(.*) HEAD h1$/],
   ["병합", "main에 병합 · 커밋 기록 유지", merge, /지시할 수 없습니다\.(.*)$/],
   ["PR 만들기", "PR 만들기", pullRequest, /지시할 수 없습니다\.(.*)$/],
-])("[%s] tells of the reserved instructions that will not go out", async (_name, title, open, place) => {
-  for (const [waiting, said] of [
-    [2, " 예약한 지시 2개는 보내지 않습니다."],
-    [0, ""],
-  ] as const) {
-    const { wire } = await show({ ...worktree(), chat: { ...worktree().chat!, waiting } });
+  [
+    "세션 끝내기",
+    "세션 끝내기",
+    async () => fromMenu("세션 끝내기"),
+    /지시할 수 없습니다\.(.*) 폴더와 파일은/,
+    inPlace,
+  ],
+] as const)("[%s] tells of what goes with the list", async (_name, title, open, place, item = worktree()) => {
+  const edit = (text: string) =>
+    useQueueEdits.setState({
+      edits: { a1: { instruction: "i", original: contentKey({ type: "text", text: "글" }), text } },
+    });
+  const UNSURE = " 전달을 확인하지 못한 지시는 목록에서 사라집니다.";
+  const all: [Partial<NonNullable<AgentTask["chat"]>>, string, () => void][] = [
+    [{ waiting: 2 }, " 예약한 지시 2개는 보내지 않습니다.", () => {}],
+    [{ unknown: true }, UNSURE, () => {}],
+    // One whose answer was lost, or that was taken back without one.
+    [{}, UNSURE, () => returning("a1", "i", "글")],
+    [{}, " 고치던 예약의 글은 사라집니다.", () => edit("고친 글")],
+    [
+      { waiting: 1, unknown: true },
+      ` 예약한 지시 1개는 보내지 않습니다.${UNSURE} 고치던 예약의 글은 사라집니다.`,
+      () => edit("고친 글"),
+    ],
+    [{}, "", () => edit("글")],
+    [{}, "", () => {}],
+  ];
+  for (const [chat, said, prepare] of all) {
+    localStorage.clear();
+    useQueueEdits.setState({ edits: {} });
+    prepare();
+    const { wire } = await show({ ...item, chat: { ...item.chat!, ...chat } });
     await open(wire);
     const dialog = await screen.findByRole("dialog", { name: `${title} · 작업 a1` });
     const words = document.getElementById(dialog.getAttribute("aria-describedby")!)!.textContent!;

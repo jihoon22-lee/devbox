@@ -5,7 +5,7 @@ import { draftOf, useDrafts, useSending } from "../detail/drafts";
 import { conversation } from "../test-fixtures";
 import { feedOf } from "./feed";
 import { forgetMessage, lastRun, stopAndSend } from "./stopAndSend";
-import { forgetWindow, returned, returns, submission } from "./submission";
+import { forgetWindow, intoDraft, returned, returns, submission } from "./submission";
 import { row, turn } from "./test-composer";
 import { rpcWrapper } from "./testing";
 import { useFeed } from "./useFeed";
@@ -16,7 +16,7 @@ const MAYBE = "앞의 지시를 보냈는지 확인하지 못했습니다. 이�
 
 beforeEach(() => {
   localStorage.clear();
-  useDrafts.setState({ text: { c: "대신 할 일" }, marks: {}, revisions: {} });
+  useDrafts.setState({ text: { c: "대신 할 일" }, marks: {}, revisions: {}, added: {} });
   useSending.setState({ keys: {} });
   forgetWindow();
   forgetMessage("c");
@@ -245,6 +245,56 @@ describe.each(ways)("when %s", (_name, fail, message) => {
     // Said where it was put behind other words.
     expect(lastRun("c").message!.endsWith(ADDED)).toBe(kept !== draft && draft !== "");
   });
+});
+
+test("a reservation of the same words that was there before is another instruction", async () => {
+  const queue = {
+    paused: null,
+    direct: null,
+    items: [row("i0", { state: "queued", content: { type: "text", text: "대신 할 일" } })],
+  };
+  const chat = await answering({ queue });
+  act(() => useDrafts.getState().set("c", "다시 고친 글"));
+  await chat.become({ turn, queue });
+  await chat.refuse("agents.interrupt", "agents.turn_over");
+  await chat.done;
+  expect(draftOf("c").text).toBe("다시 고친 글\n\n대신 할 일");
+  expect(lastRun("c").message).toBe(`${UNCONFIRMED} ${ADDED}`);
+});
+
+test.each<[string, string[], string]>([
+  ["the sent text goes", ["되돌린 글"], "되돌린 글"],
+  ["also with more than one", ["되돌린 글", "  또 하나"], "되돌린 글\n\n  또 하나"],
+  ["the same words are another instruction", ["대신 할 일"], "대신 할 일"],
+])("the app puts texts behind the draft during the wait: %s", async (_name, texts, left) => {
+  const chat = await answering();
+  act(() => {
+    for (const text of texts) intoDraft("c", text);
+  });
+  await chat.stopped();
+  await chat.become({});
+  await chat.accepted();
+  expect(draftOf("c").text).toBe(left);
+});
+
+test.each<[string, string, string]>([
+  ["the sent part", "대신 할 일들", "대신 할 일들\n\n되돌린 글"],
+  ["what stands behind it", "대신 할 일 그리고 더", "대신 할 일 그리고 더\n\n되돌린 글"],
+])("what the user changed leaves the draft as it is: %s", async (_name, draft, left) => {
+  for (const first of ["the user", "the app"]) {
+    useDrafts.setState({ text: { c: "대신 할 일" }, marks: {}, revisions: {}, added: {} });
+    const chat = await answering();
+    act(() => {
+      if (first === "the user") useDrafts.getState().set("c", draft);
+      intoDraft("c", "되돌린 글");
+      if (first === "the app") useDrafts.getState().set("c", left);
+    });
+    await chat.stopped();
+    await chat.become({});
+    await chat.accepted();
+    expect(draftOf("c").text).toBe(left);
+    cleanup();
+  }
 });
 
 test("a text that another window reserved meanwhile does not come back into the draft", async () => {

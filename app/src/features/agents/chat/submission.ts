@@ -1,7 +1,7 @@
 import { RpcError } from "../../../rpc/client";
 import type { ChatContent, QueuedInstruction, SubmitInstruction } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
-import { type Draft, draftOf, endsIn, putLast, useDrafts } from "../detail/drafts";
+import { type Draft, draftOf, endsIn, putLast, takeSent, useDrafts } from "../detail/drafts";
 import { contentKey, contentOf } from "./content";
 import type { Feed } from "./feed";
 import type { SendHow } from "./useSend";
@@ -34,8 +34,8 @@ const KEY = "devbox.chatSubmits";
  * in the shared store, while the draft of this window still has to be emptied.
  */
 const mine = new Map<string, Sent>();
-/** The version of the draft each of them first went out from. */
-const firstSent = new Map<string, number>();
+/** The text and the version of the draft each of them first went out from. */
+const firstSent = new Map<string, { text: string; version: number }>();
 /** The instructions this window asked to take back: only it puts their text into a draft by itself. */
 const asked = new Set<string>();
 /** What the storage did not take: this window goes on from it. */
@@ -118,8 +118,11 @@ export function settled(requestId: string): void {
   if (sent.length !== book.sent.length) write({ ...book, sent });
 }
 
-/** Of the numbers the daemon was seen to have, those remembered here. They are forgotten. */
-export function known(task: string, ids: string[]): { requestId: string; hash: string }[] {
+/** Of the numbers the daemon was seen to have, those remembered here. They are forgotten. `first`: sent from here. */
+export function known(
+  task: string,
+  ids: string[],
+): { requestId: string; hash: string; first?: { text: string; version: number } }[] {
   const book = read();
   const seen = new Set(ids);
   const found = new Map<string, Sent>();
@@ -127,11 +130,12 @@ export function known(task: string, ids: string[]): { requestId: string; hash: s
     if (entry.task === task && seen.has(entry.requestId)) found.set(entry.requestId, entry);
   const sent = book.sent.filter((entry) => !found.has(entry.requestId));
   if (sent.length !== book.sent.length) write({ ...book, sent });
-  for (const requestId of found.keys()) {
+  return [...found.values()].map(({ requestId, hash }) => {
+    const first = firstSent.get(requestId);
     mine.delete(requestId);
     firstSent.delete(requestId);
-  }
-  return [...found.values()].map(({ requestId, hash }) => ({ requestId, hash }));
+    return { requestId, hash, first };
+  });
 }
 
 /** Kept before the daemon is asked to take an instruction back: afterwards its text is nowhere else. */
@@ -242,9 +246,9 @@ export function keep(
 }
 
 /**
- * Sends what was taken from the draft of the task, and empties the draft unless it was changed since. Answers how it
- * went out, or why it did not: the text is kept then. `undefined`: the user cancelled, or it was seen to have arrived
- * although the answer was lost.
+ * Sends what was taken from the draft of the task, and takes it out of the draft unless that was changed since. What
+ * the app put behind it meanwhile stays. Answers how it went out, or why it did not: the text is kept then.
+ * `undefined`: the user cancelled, or it was seen to have arrived although the answer was lost.
  */
 export async function post(
   feed: Pick<Feed, "id" | "missed">,
@@ -263,9 +267,9 @@ export async function post(
   const before = outAs(task, contentKey(content));
   const sent = submission(task, contentKey(content), how);
   const { requestId } = sent;
-  if (before === undefined) firstSent.set(requestId, version);
+  if (before === undefined) firstSent.set(requestId, { text: out.text, version });
   // The same words written again, or found by another window, may be meant as a second instruction.
-  const anew = before !== undefined && firstSent.get(requestId) !== version;
+  const anew = before !== undefined && firstSent.get(requestId)?.version !== version;
   /** The daemon said what became of the number, also of an earlier request whose answer was lost. */
   const answered = () => {
     settled(requestId);
@@ -283,7 +287,7 @@ export async function post(
     answered();
     const why = row.state === "withdrawn" ? "withdrawn" : anew && row.state === "accepted" ? "repeated" : undefined;
     if (why) return { notice: { why, kept: keep(feed, out) } };
-    if (draftOf(task).version === version) useDrafts.getState().set(task, "");
+    takeSent(task, out.text, version);
     return { how: sent.how };
   } catch (failed) {
     const why = asRpcError(failed);
