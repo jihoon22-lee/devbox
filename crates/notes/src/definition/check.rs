@@ -258,7 +258,7 @@ fn view<'a>(
     }
 
     let group_by = match r#type {
-        ViewType::Table if at.get("groupBy").is_some() => return Err(shape(at.to("groupBy"))),
+        // Not used, whatever it says; a rewrite keeps it.
         ViewType::Table => None,
         ViewType::Board => {
             let key = at.text("groupBy")?;

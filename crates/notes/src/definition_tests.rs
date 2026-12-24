@@ -74,7 +74,9 @@ fn a_block_is_found_only_at_the_top() {
         block("`````devbox-db", "``````  "),
         block("  ```devbox-db", "   ```"),
     ] {
-        assert_eq!(ready(&text).1.id, "ops", "{text}");
+        let (_, definition, inside) = ready(&text);
+        assert_eq!(definition.id, "ops", "{text}");
+        assert_eq!(&text[inside], DEFAULT, "{text}");
     }
     assert!(none(&block("```devbox-dbx", "```")));
     assert!(none(&block("```json devbox-db", "```")));
@@ -285,9 +287,16 @@ fn every_problem_names_its_place() {
     assert_eq!(problem(&long_id(65)).1.kind, ProblemKind::BadName);
 
     // A block too large to be a definition is not even read.
-    let large = |size: usize| page(&format!("{DEFAULT}{}", " ".repeat(size)));
-    ready(&large((1 << 20) - DEFAULT.len() - 1));
-    assert_eq!(problem(&large(1 << 20)).1.kind, ProblemKind::Limit);
+    let limit = devbox_documents::NOTE_LIMIT as usize;
+    // The block is the padded definition and its last newline.
+    let large = |size: usize| {
+        page(&format!(
+            "{DEFAULT}{}",
+            " ".repeat(size - DEFAULT.len() - 1)
+        ))
+    };
+    ready(&large(limit));
+    assert_eq!(problem(&large(limit + 1)).1.kind, ProblemKind::Limit);
 }
 
 #[test]
@@ -402,8 +411,28 @@ fn a_definition_is_written_as_the_plan_shows() {
     );
 }
 
+/// Only a board groups. A view turned into a table by hand still draws.
+#[test]
+fn a_table_keeps_a_group_field_it_does_not_use() {
+    for group_by in [r#""status""#, r#""gone""#, "1"] {
+        let source = example().replace(
+            r#""columns": ["status", "due"],"#,
+            &format!(r#""columns": ["status", "due"], "groupBy": {group_by},"#),
+        );
+        let (json, definition, _) = ready(&page(&source));
+        assert_eq!(definition.views[0].group_by, None);
+        assert_eq!(write_definition(&json), source);
+    }
+}
+
 #[test]
 fn types_travel_in_these_names() {
+    // The runs screens already have a `Definition` on the wire.
+    let config = ts_rs::Config::new();
+    assert_eq!(
+        <Definition as ts_rs::TS>::name(&config),
+        "DatabaseDefinition"
+    );
     let (_, definition, _) = ready(&page(&example()));
     let sent = serde_json::to_value(&definition).expect("serializes");
     assert!(sent["fieldsRev"].is_string());

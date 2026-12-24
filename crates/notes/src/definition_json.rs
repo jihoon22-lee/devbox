@@ -7,8 +7,8 @@ use serde_json::value::RawValue;
 
 use crate::definition::ProblemKind;
 
-/// Far above any definition within the limits of one; bounds what is built from it.
-pub(crate) const MAX_BYTES: usize = 1 << 20;
+/// A block is part of a note, so no longer than one; bounds what is built from it.
+pub(crate) const MAX_BYTES: usize = devbox_documents::NOTE_LIMIT as usize;
 const MAX_DEPTH: usize = 32;
 
 /// `line` counts from the first line of the JSON.

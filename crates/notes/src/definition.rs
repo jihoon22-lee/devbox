@@ -116,6 +116,8 @@ pub struct View {
 /// 16 characters of the SHA-256 of the rewritten text, so spacing changes neither.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+// The runs screens already have a `Definition` on the wire.
+#[ts(rename = "DatabaseDefinition")]
 pub struct Definition {
     pub id: String,
     pub rev: String,
@@ -154,6 +156,8 @@ pub struct DefinitionProblem {
     pub line: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    /// Depends on `kind`: the line of the first block for `two_blocks`, Korean text such
+    /// as `65개(64개까지)` for `limit`, else what was written where it went wrong.
     pub found: Option<String>,
     /// The pages that share an ID.
     pub paths: Vec<String>,
