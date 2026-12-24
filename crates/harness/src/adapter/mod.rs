@@ -5,7 +5,8 @@
 //!
 //! `Command::Set` is given one at a time. It ends only with a `Reported` that
 //! `ReportedSettings::settles` it or with a `SettingRefused` of its key, and an adapter says
-//! `SettingRefused` only while a `Set` waits.
+//! `SettingRefused` only while a `Set` waits. After `Close` it may also end with the tool, and what
+//! was chosen stays chosen.
 
 mod checkout;
 #[cfg(test)]

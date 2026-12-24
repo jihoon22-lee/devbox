@@ -508,21 +508,16 @@ impl Session {
         }));
     }
 
-    /// The open call a request is about: its key and turn. A hook may have changed the input,
-    /// and then the item is told again from the request's.
+    /// The open call at `at` is what a request is about: its key and turn. A hook may have
+    /// changed the input, and then the item is told again from the request's.
     pub(super) fn asked_about(
         &mut self,
         step: &mut Step,
-        id: &str,
+        at: usize,
         tool: &str,
         asked: Option<&Value>,
     ) -> Option<(String, Option<String>)> {
-        let item = self
-            .0
-            .items
-            .iter_mut()
-            .rev()
-            .find(|item| item.is_call(id))?;
+        let item = &mut self.0.items[at];
         let (key, turn) = (item.key.clone(), item.turn.clone());
         let again = item.under.is_some() && turn.is_some();
         let Held::Call {

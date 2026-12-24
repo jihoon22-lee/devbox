@@ -18,6 +18,8 @@ const NO_END: &str = "Claude Code의 예약은 여기서 끝낼 수 없습니다
 pub(super) struct Task {
     id: String,
     call: Option<String>,
+    /// The key of the item of `call`, which another call may share its id with.
+    item: Option<String>,
     /// Its description, to tell a summary that says nothing more.
     said: String,
     command: String,
@@ -77,8 +79,34 @@ pub(super) fn crons(work: Option<&wire::WorkInFlight>) -> Option<Vec<Cron>> {
 }
 
 impl Session {
-    fn open_call(&self, call: &str) -> Option<usize> {
-        self.0.items.iter().rposition(|item| item.is_call(call))
+    /// The open call `id` made below the call `under`, or by the conversation itself. Two
+    /// subagents may use one id at the same time.
+    pub(super) fn call_under(&self, id: &str, under: Option<&str>) -> Option<usize> {
+        (self.0.items.iter()).rposition(|item| item.is_call(id) && item.under.as_deref() == under)
+    }
+
+    /// The open call `id` of the subagent with the task `by`, or of the conversation itself.
+    pub(super) fn call_of(&self, id: &str, by: Option<&str>) -> Option<usize> {
+        let Some(by) = by else {
+            return self.call_under(id, None);
+        };
+        let task = self.0.tasks.iter().find(|task| task.id == by);
+        match task.and_then(Task::call_id) {
+            Some(under) => self.call_under(id, Some(&under)),
+            None => self.only_below(id),
+        }
+    }
+
+    /// The open call `id` of a subagent nobody named, when it cannot be mistaken for another's.
+    fn only_below(&self, id: &str) -> Option<usize> {
+        let items = self.0.items.iter().enumerate();
+        let mut calls = items.filter(|(_, item)| item.is_call(id) && item.under.is_some());
+        let only = calls.next().map(|(at, _)| at);
+        only.filter(|_| calls.next().is_none())
+    }
+
+    fn item_at(&self, key: Option<&str>) -> Option<usize> {
+        (self.0.items.iter()).position(|item| Some(item.key.as_str()) == key)
     }
 
     /// `background_tasks_changed`: the whole list, not a change of it.
@@ -107,25 +135,31 @@ impl Session {
         let mut lost = Vec::new();
         for task in &mut before {
             if std::mem::take(&mut task.listed) {
-                lost.extend(task.call_id());
+                lost.extend(task.call_id().map(|call| (call, task.item.clone())));
             }
         }
         tasks.append(&mut before);
         self.0.tasks = tasks;
         // The word of its end comes before the list, so it was lost.
-        for call in lost {
-            let open = self.open_call(&call).map(|at| &self.0.items[at]);
+        for (call, key) in lost {
+            let open = self.item_at(key.as_deref()).map(|at| &self.0.items[at]);
             // Without an item it is a subagent that woke again, with calls of its own.
             if open.is_none_or(|item| item.background) {
                 self.close_below(step, &call);
-                self.close_call(step, &call, ItemStatus::Stopped);
+                self.close_call(step, key.as_deref(), ItemStatus::Stopped);
             }
         }
-        let listed = self.0.tasks.iter().filter(|task| task.listed);
-        let calls: Vec<String> = listed.filter_map(Task::call_id).collect();
-        for call in calls {
-            self.leave(step, &call);
+        for key in self.listed_items() {
+            if let Some(at) = self.item_at(Some(&key)) {
+                self.leave(step, at);
+            }
         }
+    }
+
+    /// The keys of the items whose tasks run in the background.
+    fn listed_items(&self) -> Vec<String> {
+        let listed = self.0.tasks.iter().filter(|task| task.listed);
+        listed.filter_map(|task| task.item.clone()).collect()
     }
 
     /// `task_started`: which tool call the task belongs to.
@@ -147,29 +181,36 @@ impl Session {
             && self.0.tasks[at].call.as_ref() != Some(&call)
         {
             self.0.tasks[at].said = bounded(said.description.unwrap_or_default());
-            self.link(at, call);
+            let by = said.parent_task_id.as_deref();
+            let id = short_id(&call);
+            // Not recorded: a subagent launched by another one. Its line may not name the other.
+            let unnamed = || self.only_below(&id).filter(|_| by.is_none());
+            let item = self.call_of(&id, by).or_else(unnamed);
+            self.link(at, call, item);
         }
         let task = &self.0.tasks[at];
-        let call = task.call_id().filter(|_| task.listed);
-        if let Some(call) = call {
-            self.leave(step, &call);
+        let item = self.item_at(task.item.as_deref()).filter(|_| task.listed);
+        if let Some(item) = item {
+            self.leave(step, item);
         }
     }
 
     /// Takes what the open item of `call` says of the task.
-    fn link(&mut self, at: usize, call: String) {
-        let item = self.open_call(&short_id(&call));
+    fn link(&mut self, at: usize, call: String, item: Option<usize>) {
         let task = &mut self.0.tasks[at];
         task.call = Some(call);
+        task.item = None;
         task.command = bounded(visible(&task.said));
         task.turn = None;
         task.process = false;
         if let Some(OpenItem {
+            key,
             turn,
             held: Held::Call { body, .. },
             ..
         }) = item.map(|at| &self.0.items[at])
         {
+            task.item = Some(key.clone());
             task.turn.clone_from(turn);
             if let ChatItemBody::Command { command, .. } = &**body {
                 task.command = bounded(command.clone());
@@ -179,12 +220,13 @@ impl Session {
     }
 
     /// The result of a call names its task, which links them when `task_started` was lost.
-    pub(super) fn named_by_result(&mut self, task: &str, call: &str) {
+    pub(super) fn named_by_result(&mut self, task: &str, call: &str, item: usize) {
+        let key = Some(&self.0.items[item].key);
         let mut tasks = self.0.tasks.iter();
         // Linked before, the item may have left its turn since.
-        let unlinked = |known: &Task| known.id == task && known.call.as_deref() != Some(call);
+        let unlinked = |known: &Task| known.id == task && known.item.as_ref() != key;
         if let Some(at) = tasks.position(unlinked) {
-            self.link(at, call.to_owned());
+            self.link(at, call.to_owned(), Some(item));
         }
     }
 
@@ -209,7 +251,17 @@ impl Session {
             return;
         };
         let listed = task.is_some_and(|task| task.listed);
-        let open = self.open_call(&call).map(|at| &self.0.items[at]);
+        let open = match task.filter(|task| task.call.is_some()) {
+            Some(task) => self.item_at(task.item.as_deref()),
+            // Nothing said whose it is. Only a call in the background ends here.
+            None => {
+                let calls = self.0.items.iter().enumerate();
+                let calls = calls.filter(|(_, item)| item.is_call(&call));
+                let last = calls.max_by_key(|(at, item)| (item.background, *at));
+                last.map(|(at, _)| at)
+            }
+        };
+        let open = open.map(|at| &self.0.items[at]);
         // What was waited for in front ends with its result line. A call without an item was in
         // the background when its task is listed: a subagent that woke again.
         if !open.map_or(listed, |item| item.background) {
@@ -236,20 +288,21 @@ impl Session {
         if tells && Some(&bounded(summary.clone())) != said.as_ref() {
             let text = clean(&summary);
             if !text.is_empty() {
+                let key = key.clone();
                 step.events.push(Event::Append { key, text });
             }
         }
-        self.close_call(step, &call, status);
+        self.close_call(step, Some(&key), status);
     }
 
-    fn close_call(&mut self, step: &mut Step, call: &str, status: ItemStatus) {
-        if let Some(at) = self.open_call(call) {
+    fn close_call(&mut self, step: &mut Step, key: Option<&str>, status: ItemStatus) {
+        if let Some(at) = self.item_at(key) {
             let key = self.0.items.remove(at).key;
             step.events.push(Event::Closed { key, status });
         }
     }
 
-    /// Where the open items below a call are, at any depth, with the depth of each. A call in
+    /// Where the open items below a call are, at any depth, with the depth of each. An item in
     /// `apart` and what is below it are not looked at.
     fn below(&self, call: &str, apart: &[String]) -> Vec<(usize, usize)> {
         let mut calls = vec![(call.to_owned(), 0)];
@@ -262,10 +315,10 @@ impl Session {
             let Some(depth) = calls.iter().find(|(call, _)| call == under).map(|c| c.1) else {
                 continue;
             };
+            if apart.contains(&item.key) {
+                continue;
+            }
             if let Held::Call { tool_use, .. } = &item.held {
-                if apart.contains(tool_use) {
-                    continue;
-                }
                 calls.push((tool_use.clone(), depth + 1));
             }
             found.push((at, depth + 1));
@@ -275,12 +328,7 @@ impl Session {
 
     /// Stops what is open below a call, deepest first, but for what still runs by itself.
     fn close_below(&mut self, step: &mut Step, call: &str) {
-        let listed = self.0.tasks.iter().filter(|task| task.listed);
-        let others: Vec<String> = listed
-            .filter_map(Task::call_id)
-            .filter(|other| other != call)
-            .collect();
-        let mut found = self.below(call, &others);
+        let mut found = self.below(call, &self.listed_items());
         found.sort_by_key(|(_, depth)| std::cmp::Reverse(*depth));
         for (at, _) in &found {
             step.events.push(Event::Closed {
@@ -295,16 +343,18 @@ impl Session {
         }
     }
 
-    /// This call goes on after the turn: it and what is open below it are told again without a turn.
-    pub(super) fn leave(&mut self, step: &mut Step, call: &str) {
-        let Some(at) = self.open_call(call) else {
-            return;
-        };
-        if std::mem::replace(&mut self.0.items[at].background, true) {
+    /// The call at `at` goes on after the turn: it and what is open below it are told again
+    /// without a turn.
+    pub(super) fn leave(&mut self, step: &mut Step, at: usize) {
+        let item = &mut self.0.items[at];
+        if std::mem::replace(&mut item.background, true) {
             return;
         }
         let mut places = vec![at];
-        places.extend(self.below(call, &[]).into_iter().map(|(at, _)| at));
+        if let Held::Call { tool_use, .. } = &item.held {
+            let call = tool_use.clone();
+            places.extend(self.below(&call, &[]).into_iter().map(|(at, _)| at));
+        }
         let mut keys = Vec::new();
         for at in places {
             let item = &mut self.0.items[at];
@@ -338,8 +388,8 @@ impl Session {
     pub(super) fn forget_tasks(&mut self) {
         let items = &self.0.items;
         self.0.tasks.retain(|task| {
-            let open = |call: String| items.iter().any(|item| item.is_call(&call));
-            task.listed || task.call_id().is_some_and(open)
+            let open = |key: &String| items.iter().any(|item| item.key == *key);
+            task.listed || task.item.as_ref().is_some_and(open)
         });
     }
 

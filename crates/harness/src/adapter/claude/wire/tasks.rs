@@ -29,6 +29,9 @@ pub(in super::super) struct StartedTask {
     pub task_id: Option<String>,
     #[serde(default, deserialize_with = "loose")]
     pub tool_use_id: Option<String>,
+    /// The task of the subagent that runs it.
+    #[serde(default, deserialize_with = "loose")]
+    pub parent_task_id: Option<String>,
     #[serde(default, deserialize_with = "loose")]
     pub description: Option<String>,
     #[serde(default, deserialize_with = "loose")]

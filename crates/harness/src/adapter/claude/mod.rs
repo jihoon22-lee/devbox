@@ -63,7 +63,7 @@ use super::{
     TokenCount, WriteKind, Writes,
 };
 use crate::model::text::{clean, cut_end, mend_surrogates};
-use crate::model::{ChatItemBody, NoticeCode, NoticeLevel};
+use crate::model::{ChatItemBody, NoticeCode, NoticeLevel, SettingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -192,6 +192,8 @@ struct State {
     /// What the tool told of a key while a `Set` of it waited.
     held_model: Option<String>,
     held_mode: Option<String>,
+    /// The keys whose waiting `Set` was started again after lines were missing.
+    restarted: Vec<SettingKey>,
     /// This process was told to ask in plan mode too.
     asked_plan: bool,
     given: Vec<turn::Given>,

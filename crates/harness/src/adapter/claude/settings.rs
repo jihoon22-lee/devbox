@@ -66,16 +66,22 @@ impl Session {
     }
 
     /// Lines are missing, and the answer to a `Set` may be one of them: it starts again, with the
-    /// look at the files of the folder. An answer that still comes belongs to nothing.
+    /// look at the files of the folder. An answer that still comes belongs to nothing. After
+    /// `Close` nothing is sent, and the end of the tool ends the `Set`.
     pub(super) fn set_again(&mut self, step: &mut Step) {
+        if self.0.closing {
+            return;
+        }
         let sets = self.0.pending.values().filter_map(Pending::of_set);
         let sets: Vec<_> = sets.map(|(key, value)| (key, value.cloned())).collect();
         self.0.pending.retain(|_, pending| pending.sets().is_none());
         for (key, value) in sets {
-            if self.0.closing {
+            // Once: when the answer itself is the line that is too long, it would never end.
+            if self.0.restarted.contains(&key) {
                 refuse(step, key, "");
                 self.end_of_set(step, key);
             } else {
+                self.0.restarted.push(key);
                 self.set(step, key, value);
             }
         }
@@ -138,6 +144,7 @@ impl Session {
         if self.0.pending.values().any(|p| p.sets() == Some(key)) {
             return;
         }
+        self.0.restarted.retain(|restarted| *restarted != key);
         let (model, mode) = match key {
             SettingKey::Model => (self.0.held_model.take(), None),
             SettingKey::Permission => (None, self.0.held_mode.take()),
@@ -206,7 +213,15 @@ impl Session {
             Pending::ModelRead { .. } | Pending::EffortRead { .. } | Pending::SetMode(_)
         );
         if !last && self.0.closing {
-            return refuse(step, key, "");
+            // A value the tool has just taken stays chosen: the end of the tool ends the `Set`.
+            let taken = matches!(
+                pending,
+                Pending::SetModel { .. } | Pending::ApplyEffort { .. }
+            );
+            if !taken {
+                refuse(step, key, "");
+            }
+            return;
         }
         match pending {
             Pending::LookModel => {

@@ -92,3 +92,52 @@ fn a_set_starts_again_after_a_gap() {
             if !message.is_empty())
     );
 }
+
+/// The answer may itself be the line that is too long: asked for again and again, it would never
+/// end.
+#[test]
+fn a_set_starts_again_only_once() {
+    let again = |drive: &mut Drive, first: &[Value]| {
+        let from = drive.requests().len();
+        let stream = Stream::Out;
+        assert_eq!(drive.input(Input::TooLong { stream }).events, []);
+        assert_eq!(since(drive, from)[1..], *first);
+    };
+    for (key, value) in [
+        (SettingKey::Model, "sonnet"),
+        (SettingKey::Effort, "low"),
+        (SettingKey::Permission, "acceptEdits"),
+    ] {
+        let mut drive = if key == SettingKey::Permission {
+            opened_without_asking()
+        } else {
+            Drive::opened(open_of("/w"))
+        };
+        // The next `Set` of the key has its own second try.
+        for _ in 0..2 {
+            let from = drive.requests().len();
+            set(&mut drive, key, Some(value));
+            let first = since(&drive, from);
+            again(&mut drive, &first);
+            let from = drive.requests().len();
+            let stream = Stream::Out;
+            let step = drive.input(Input::TooLong { stream });
+            assert_eq!(step.events, [refused(key, "")]);
+            let wrote = since(&drive, from);
+            assert_eq!(wrote.len(), 1, "{wrote:?}");
+            assert_eq!(wrote[0]["subtype"], "initialize");
+        }
+    }
+
+    // Also after one that came to its end.
+    let mut drive = Drive::opened(open_of("/w"));
+    for _ in 0..2 {
+        set(&mut drive, SettingKey::Effort, Some("low"));
+        again(&mut drive, &[get()]);
+        drive.reply("get_settings", settings());
+        drive.reply("get_settings", settings());
+        drive.reply("apply_flag_settings", json!({}));
+        let step = drive.reply("get_settings", applied("claude-opus-5-6", Some("low")));
+        assert_eq!(step.events, [model_and_effort("opus", "low")]);
+    }
+}

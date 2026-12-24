@@ -59,7 +59,7 @@ GitHub 비공개 취약점 신고(Private vulnerability reporting)를 쓴다. �
     | `.mcp.json` | 작업 폴더와 그 위의 모든 폴더 | MCP 서버를 묻지 않고 띄운다 |
     | `.claude/settings.json` | 작업 폴더 | 훅으로 명령을 실행하고, 환경 변수와 모델의 주소를 바꾼다 |
     | `.claude/settings.local.json` | 작업 폴더와 저장소의 맨 위 폴더 | 위와 같다. 묻지 않고 실행할 명령도 늘린다 |
-    | `.claude/skills/<이름>/SKILL.md`, `.claude/commands/`의 `.md` | 작업 폴더부터 저장소의 맨 위 폴더까지 | 훅으로 명령을 실행하고, 묻지 않고 실행할 명령을 늘린다 |
+    | `.claude/skills/<이름>/SKILL.md`, `.claude/commands/`의 `.md` | 작업 폴더부터 저장소의 맨 위 폴더까지 | 훅으로 명령을 실행하고, 글 안에 적은 명령을 실행하고, 묻지 않고 실행할 명령을 늘린다 |
     | `.claude/agents/`의 `.md` | 위와 같다 | 훅과 MCP 서버를 띄운다. 터미널의 Claude Code에서 믿은 폴더에서만 그렇다 |
     | `.claude/skills/<이름>/.claude-plugin/plugin.json` | 작업 폴더 | 위와 같다 |
     | `.claude/scheduled_tasks.json` | 작업 폴더 | 저장된 예약. 대화를 열면 지시 없이 스스로 시작한다 |

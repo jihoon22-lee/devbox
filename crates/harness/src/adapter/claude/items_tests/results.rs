@@ -170,6 +170,22 @@ fn two_subagents_with_one_id_keep_their_own_output() {
         let done = command(&format!("in {parent}"), ItemStatus::Done, None, &text);
         assert_eq!(step.events, [first(key, false, done)]);
     }
+
+    // The line of the call in `a` was lost: its result says nothing of the one in `b`.
+    let line = uses("call_1", "Bash", json!({"command": "in b"}));
+    drive.line(&inside("b", line));
+    for line in [
+        inside("a", came("call_1", "output of a", false, json!({}))),
+        came("call_1", "output of a", false, json!({})),
+    ] {
+        assert_eq!(drive.line(&line).events, []);
+    }
+    let step = drive.line(&inside(
+        "b",
+        came("call_1", "output of b", false, json!({})),
+    ));
+    let done = command("in b", ItemStatus::Done, None, "output of b");
+    assert_eq!(step.events, [first("call_1", false, done)]);
 }
 
 #[test]

@@ -146,11 +146,7 @@ impl Session {
             let id = short_id(id);
             // Two subagents may use one id at the same time.
             let under = line.parent_tool_use_id.as_deref().map(short_id);
-            let newest = |of: &dyn Fn(&OpenItem) -> bool| {
-                (self.0.items.iter()).rposition(|item| item.is_call(&id) && of(item))
-            };
-            let open = newest(&|item| item.under == under).or_else(|| newest(&|_| true));
-            let Some(at) = open else {
+            let Some(at) = self.call_under(&id, under.as_deref()) else {
                 continue;
             };
             // Also when the lines that said so were lost.
@@ -160,10 +156,10 @@ impl Session {
             });
             // Before it leaves: the item still has its turn.
             if let Some(task) = done.as_ref().and_then(|d| d.background_task_id.as_deref()) {
-                self.named_by_result(task, said_id);
+                self.named_by_result(task, said_id, at);
             }
             if started {
-                self.leave(step, &id);
+                self.leave(step, at);
             }
             let item = if self.0.items[at].background {
                 self.0.items[at].clone()

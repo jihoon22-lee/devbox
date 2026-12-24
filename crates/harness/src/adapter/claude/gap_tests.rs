@@ -164,16 +164,16 @@ fn a_failed_stop_does_not_lift_another() {
 #[test]
 fn a_set_in_progress_ends_at_a_close() {
     let rows = [
-        (SettingKey::Model, None, 0),
-        (SettingKey::Effort, Some("high"), 0),
-        (SettingKey::Permission, Some("acceptEdits"), 0),
+        (SettingKey::Model, None, 0, false),
+        (SettingKey::Effort, Some("high"), 0, false),
+        (SettingKey::Permission, Some("acceptEdits"), 0, false),
         // `apply_flag_settings` had gone out, `set_permission_mode` had not.
-        (SettingKey::Permission, Some("acceptEdits"), 1),
-        // What the tool made of it would still have been asked.
-        (SettingKey::Effort, Some("high"), 1),
-        (SettingKey::Model, None, 1),
+        (SettingKey::Permission, Some("acceptEdits"), 1, false),
+        // The tool took these. What it made of them is not asked any more.
+        (SettingKey::Effort, Some("high"), 1, true),
+        (SettingKey::Model, None, 1, true),
     ];
-    for (key, value, sent) in rows {
+    for (key, value, sent, taken) in rows {
         // A process that asked in plan mode already sets a permission with one line.
         let mut drive = if key == SettingKey::Permission {
             opened_without_asking()
@@ -192,8 +192,32 @@ fn a_set_in_progress_ends_at_a_close() {
             _ => drive.reply("get_settings", settings()),
         };
         let message = String::new();
-        assert_eq!(step.events, [Event::SettingRefused { key, message }]);
+        let refused = [Event::SettingRefused { key, message }];
+        // Without a word the choice stays, for the next opening.
+        let wanted = if taken { &[][..] } else { &refused[..] };
+        assert_eq!(step.events, wanted, "{key:?} {sent}");
         assert_eq!(step.writes, [], "{key:?} {sent}");
+    }
+}
+
+/// Nobody knows then whether the tool took it, and nothing is asked of it any more.
+#[test]
+fn a_set_whose_answer_is_lost_after_a_close_is_not_refused() {
+    for read in [false, true] {
+        let mut drive = opened();
+        drive.line(&requesting(&[]));
+        let (key, value) = (SettingKey::Effort, Some("high".into()));
+        drive.command(Command::Set { key, value });
+        drive.reply("get_settings", settings());
+        if read {
+            drive.reply("apply_flag_settings", json!({}));
+        }
+        drive.input(Input::Close);
+        let from = drive.requests().len();
+        assert_eq!(drive.input(Input::Lost).events, []);
+        let wrote = drive.requests().split_off(from);
+        assert_eq!(wrote.len(), 1, "{wrote:?}");
+        assert_eq!(wrote[0]["subtype"], "initialize");
     }
 }
 

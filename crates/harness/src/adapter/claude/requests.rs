@@ -196,7 +196,8 @@ impl Session {
         let call = ask.tool_use_id.as_deref().and_then(|id| {
             let tool = ask.tool_name.as_deref().unwrap_or_default();
             let ran = input.as_ref().filter(|input| input.is_object());
-            self.asked_about(step, &short_id(id), tool, ran)
+            let at = self.call_of(&short_id(id), ask.agent_id.as_deref())?;
+            self.asked_about(step, at, tool, ran)
         });
         let shown = input.as_ref().is_some_and(Value::is_object);
         let shown = (call.as_ref().filter(|_| shown)).map(|(key, _)| key.clone());

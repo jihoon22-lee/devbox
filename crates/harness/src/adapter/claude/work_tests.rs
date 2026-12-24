@@ -1,6 +1,7 @@
 //! What runs beside the turn, on recorded traces and on lines made by hand.
 
 mod lost;
+mod same_id;
 mod traces;
 
 use super::open_tests::{Drive, ID, open_of};
