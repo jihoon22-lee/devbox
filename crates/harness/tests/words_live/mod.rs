@@ -126,6 +126,8 @@ impl Live {
             shown: Vec::new(),
             unsettled: Vec::new(),
             ignored: Vec::new(),
+            program: String::new(),
+            unsure: false,
             client: "0.0.0".into(),
         };
         let mut process = Process::new("python3");
