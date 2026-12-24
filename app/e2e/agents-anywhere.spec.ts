@@ -276,6 +276,8 @@ test("failures keep the draft and the files", async ({ page, stack }) => {
   const pidFile = join(stack.home, `pid-${id}`);
   await expect.poll(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n")).toBe(true);
   const pid = Number(readFileSync(pidFile, "utf8"));
+  // The tool runs a little before the daemon has written down its shell. A daemon ended in between ends it.
+  await expect.poll(async () => (await task(stack, id)).terminalId).toBeTruthy();
   const panePid = async () =>
     execFileSync(
       stack.tmux.binary,
@@ -291,6 +293,7 @@ test("failures keep the draft and the files", async ({ page, stack }) => {
       { env: stack.env, encoding: "utf8", timeout: 5000 },
     ).trim();
   const holder = await panePid();
+  expect(holder).toMatch(/^\d+$/);
   await stack.stopDaemon();
   await expect(page.getByText("다시 연결 중", { exact: true })).toBeVisible();
   await stack.startDaemon();

@@ -107,3 +107,20 @@ export async function stopFixtureGroup(owner: ProcessIdentity) {
     await waitSessionShutdown([owner]);
   }
 }
+
+/** The tool hosts of a test instance. They outlive its daemon, each in a session of its own. */
+export function agentHosts(instance: string): ProcessIdentity[] {
+  return readdirSync("/proc")
+    .filter((name) => /^\d+$/.test(name) && isAgentHost(name, instance))
+    .flatMap((name) => processIdentity(Number(name)) ?? []);
+}
+function isAgentHost(pid: string, instance: string) {
+  try {
+    const words = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+    const at = words.indexOf("--instance");
+    return at !== -1 && words[at + 1] === instance && words[at + 2] === "agent-host";
+  } catch {
+    // It ended, or belongs to another user.
+    return false;
+  }
+}
