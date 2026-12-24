@@ -72,6 +72,7 @@ function ProjectProblems({ projectId, onOpenCode }: { projectId: string; onOpenC
                   event.preventDefault();
                   setError(undefined);
                   const own = ++request.current;
+                  const isCurrent = () => request.current === own;
                   if (isLsp) {
                     const target = {
                       path: problem.file,
@@ -89,7 +90,9 @@ function ProjectProblems({ projectId, onOpenCode }: { projectId: string; onOpenC
                         })
                         .catch(fail);
                     } else {
-                      void openFileLocation(client, target, editor === "source" ? "vscode" : editor).catch(fail);
+                      void openFileLocation(client, target, editor === "source" ? "vscode" : editor, isCurrent).catch(
+                        fail,
+                      );
                     }
                     return;
                   }
@@ -122,6 +125,7 @@ function ProjectProblems({ projectId, onOpenCode }: { projectId: string; onOpenC
                       source: { kind: "run", runId },
                     },
                     editor === "source" ? "vscode" : editor,
+                    isCurrent,
                   ).catch(() => {
                     if (request.current === own) setError(OPEN_FAILED);
                   });

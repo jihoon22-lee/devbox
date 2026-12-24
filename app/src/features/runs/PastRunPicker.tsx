@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useCallback, useId, useRef } from "react";
 import type { Run } from "../../rpc/gen/rpc";
 import { Button } from "../../ui";
 import s from "./RunsPage.module.css";
@@ -26,6 +26,15 @@ export function PastRunPicker({
 }) {
   const hint = useId();
   const past = usePastRuns({ kind: "project", id: projectId }, defId);
+  const select = useRef<HTMLSelectElement>(null);
+  // The last page takes [이전 실행 더 보기] away; a focus on it goes to the box, not to the page.
+  // Stable, so that this runs only when the button's place is removed.
+  const keepFocus = useCallback(
+    (place: HTMLDivElement) => () => {
+      if (place.contains(document.activeElement)) select.current?.focus();
+    },
+    [],
+  );
   const runs = [...past.runs];
   // The shown run stays an option when it is older than what was read, so the value stays valid.
   if (shown && !runs.some((item) => item.id === shown.id)) {
@@ -40,6 +49,7 @@ export function PastRunPicker({
         <label className={s.editorChoice}>
           지난 실행
           <select
+            ref={select}
             aria-label="지난 실행"
             aria-describedby={hint}
             value={value}
@@ -52,11 +62,11 @@ export function PastRunPicker({
               </option>
             ))}
           </select>
-          <span id={hint}>최근 것부터 {runs.length}개</span>
+          <span id={hint}>최근 것부터 {past.runs.length}개</span>
         </label>
       )}
       {past.more && (
-        <div className={s.editorChoice}>
+        <div ref={keepFocus} className={s.editorChoice}>
           <Button size="sm" aria-disabled={past.loading} onClick={past.loadMore}>
             이전 실행 더 보기
           </Button>

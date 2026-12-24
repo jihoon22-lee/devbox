@@ -370,3 +370,27 @@ test.each([
   expect(offered()[0]).toBe(method === "runtime.overview" ? "done-0" : "old-live");
   expect(screen.getByLabelText("소스 경로 또는 ID")).toBeEnabled();
 });
+
+test("숨긴 창에서는 고르기가 열려 있어도 읽지 않고 다시 보이면 한 번 읽는다", async () => {
+  let hidden = false;
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => (hidden ? "hidden" : "visible"));
+  const show = async (value: boolean) => {
+    await act(async () => {
+      hidden = !value;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await advance();
+  };
+  const { wire } = await setup("p");
+  await advance(5000);
+  const reads = () => ["runtime.runs", "runtime.overview"].map((method) => wire.requests(method).length);
+  const before = reads();
+  await show(false);
+  act(() => wire.changed("2"));
+  await advance(5000);
+  expect(reads()).toEqual(before);
+  await show(true);
+  await advance(5000);
+  expect(reads()).toEqual(before.map((count) => count + 1));
+  vi.restoreAllMocks();
+});

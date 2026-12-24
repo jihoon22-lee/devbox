@@ -10,6 +10,7 @@ import type {
   RunsResult,
 } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
+import { usePageVisible } from "../../shell/visibility";
 import { Button } from "../../ui";
 import { useKept } from "../../workbench/kept";
 import { useProjectList } from "../projects/ProjectData";
@@ -59,7 +60,9 @@ export function LogSources({
     cursor: null,
   };
   const overviewKey = ["runtime.overview", overviewQuery] as const;
-  const choosingRun = adding && kind === "run";
+  // An open form in a hidden window reads nothing.
+  const visible = usePageVisible(adding);
+  const choosingRun = visible && adding && kind === "run";
   const runs = useRpcQuery(...runKey, { enabled: choosingRun });
   useTopicInvalidation("runtime.changed", [runKey]);
   const overview = useRpcQuery(...overviewKey, { enabled: choosingRun });

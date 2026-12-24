@@ -279,9 +279,16 @@ test("전체에서 고정하면 그 프로젝트의 목록이라고 알린다", 
   const wire = new RunWire();
   await open(wire);
   act(() => useCurrentProject.getState().set(undefined));
+  await waitFor(() => expect(wire.requests("projects.list").length).toBeGreaterThan(0));
+  await act(async () =>
+    wire.reply("projects.list", {
+      rev: "1",
+      items: [{ id: "p", name: "alpha", path: "/a", favorite: false, addedMs: 1 }],
+    }),
+  );
   await userEvent.click(await pane().findByRole("button", { name: "하단 로그에 고정" }));
   expect(Object.keys(usePinnedLogSources.getState().byOwner)).toEqual(["project:p"]);
-  expect(useToasts.getState().items).toHaveLength(1);
+  expect(useToasts.getState().items.map((item) => item.title)).toEqual(["alpha의 하단 로그에 고정했습니다"]);
 });
 
 test.each([

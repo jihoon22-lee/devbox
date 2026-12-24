@@ -180,3 +180,33 @@ test("다음 쪽을 읽지 못하면 그렇게 적고 다시 읽는다", async (
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByText("최근 것부터 130개")).toBeVisible();
 });
+
+test("읽은 쪽보다 오래된 보고 있는 실행은 개수에 넣지 않는다", async () => {
+  const wire = new RunWire();
+  wire.history = runs(1, 130);
+  render(
+    <RpcProvider client={wire.client}>
+      <PastRunPicker projectId="p" defId="web" value={run(1).id} shown={run(1)} onPick={vi.fn()} />
+    </RpcProvider>,
+  );
+  await loaded();
+  expect(screen.getAllByRole("option")).toHaveLength(101);
+  expect(screen.getByText("최근 것부터 100개")).toBeVisible();
+});
+
+test("마지막 쪽이 오면 사라지는 [이전 실행 더 보기]의 초점이 상자로 간다", async () => {
+  const wire = new RunWire();
+  wire.history = runs(1, 130);
+  render(
+    <RpcProvider client={wire.client}>
+      <PastRunPicker projectId="p" defId="web" value={run(100).id} onPick={vi.fn()} />
+    </RpcProvider>,
+  );
+  await loaded();
+  const button = screen.getByRole("button", { name: "이전 실행 더 보기" });
+  button.focus();
+  await act(async () => fireEvent.click(button));
+  await wait();
+  expect(button).not.toBeInTheDocument();
+  expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "지난 실행" }));
+});
