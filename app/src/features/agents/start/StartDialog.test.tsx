@@ -498,3 +498,13 @@ test.each([
   await screen.findByRole("listbox");
   expect(!!screen.queryByRole("option", { name: LINKED })).toBe(offered);
 });
+
+test("after a failed refresh the draft's project is not called gone", async () => {
+  const { wire } = await open({ filled: { prompt: "p", kind: "worktree", projectId: "later" } });
+  expect(await screen.findByText("초안의 프로젝트가 목록에 없습니다.")).toBeVisible();
+  const sub = wire.sent.find((message) => message.topic === "projects.changed")!;
+  await act(async () => wire.deliver({ type: "event", subId: sub.id, rev: "2", payload: { rev: "2" } }));
+  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(2));
+  await act(async () => wire.fail("projects.list"));
+  await waitFor(() => expect(screen.queryByText("초안의 프로젝트가 목록에 없습니다.")).not.toBeInTheDocument());
+});

@@ -1,5 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { useCallback } from "react";
 import type { RpcError } from "../../rpc/client";
 import type { FolderCursor, FolderEntry } from "../../rpc/gen/rpc";
 import { useRpcSession } from "../../rpc/RpcProvider";
@@ -37,6 +38,8 @@ function Folder({ dir, ...props }: Props & { dir: string }) {
     staleTime: 0,
     meta: { generation },
   });
+  // Below the rows, so out of sight in a long folder.
+  const reveal = useCallback((node: HTMLElement | null) => node?.scrollIntoView({ block: "nearest" }), []);
   const rows = query.data?.pages.flatMap((page) => page.entries) ?? [];
   return (
     <>
@@ -58,7 +61,11 @@ function Folder({ dir, ...props }: Props & { dir: string }) {
           파일 더 보기
         </Button>
       )}
-      {query.isFetchNextPageError && <FolderProblem error={query.error as RpcError} lost={props.lost} />}
+      {query.isFetchNextPageError && (
+        <div ref={reveal}>
+          <FolderProblem error={query.error as RpcError} lost={props.lost} />
+        </div>
+      )}
       {query.data && !rows.length && <p className={s.note}>빈 폴더입니다.</p>}
     </>
   );

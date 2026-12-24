@@ -451,3 +451,23 @@ test("cleanup rechecks after a lost reply and retries the same intent against th
   await waitFor(() => expect(wire.requests("agents.cleanup")).toHaveLength(2));
   expect(wire.request("agents.cleanup", 1).clientRequestId).toBe(first.clientRequestId);
 });
+
+test("a list that could not be read says why in words, not by its code", async () => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentCleanup projectId="a" />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.cleanup_candidates")).toHaveLength(1));
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("agents.cleanup_candidates").id,
+      error: { code: "agents.folder_use_unknown" },
+    }),
+  );
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("작업 폴더를 쓰는 곳이 있는지 확인하지 못해 지우지 않았습니다.");
+  expect(alert).not.toHaveTextContent("agents.folder_use_unknown");
+});

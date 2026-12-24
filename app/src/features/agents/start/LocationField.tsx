@@ -128,7 +128,7 @@ export function LocationField({ draft, onChange, disabled, problem, refused, dra
       {!inProject(draft.kind) && projects.isError && <p role="status">프로젝트 목록을 불러오지 못했습니다.</p>}
       {inProject(draft.kind) && (
         <>
-          {draftProject && draft.projectId === draftProject && projects.data && !project && (
+          {draftProject && draft.projectId === draftProject && read && !project && (
             <p role="status">초안의 프로젝트가 목록에 없습니다.</p>
           )}
           {noProjects && (

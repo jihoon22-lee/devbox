@@ -353,7 +353,10 @@ test("while a lost view reopens it is a status, and open folders stay open", asy
   expect((await wire.sends("folders.tree", 6)).params).toMatchObject({ view: "v2", dir: "sub" });
 });
 
-test("a refused next page says so beside its button", async () => {
+test("a refused next page says so beside its button and is scrolled into view", async () => {
+  // jsdom has no scrolling of its own.
+  const scrolled = vi.fn();
+  Element.prototype.scrollIntoView = scrolled;
   const { wire } = show();
   await opened(wire);
   await wire.answer("folders.tree", { ...page(["a.txt", "file"]), nextCursor: { after: "a.txt", rev: "r" } });
@@ -363,6 +366,8 @@ test("a refused next page says so beside its button", async () => {
   await wire.refuse("folders.tree", "folders.state_changed");
   const alert = screen.getByRole("alert");
   expect(screen.getByRole("list").compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
+  Reflect.deleteProperty(Element.prototype, "scrollIntoView");
 });
 
 test("a connection lost while opening is worded for reading", async () => {

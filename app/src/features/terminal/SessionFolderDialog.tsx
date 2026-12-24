@@ -23,7 +23,8 @@ export function SessionFolderDialog({
     >
       {/* The root zoom also scales viewport units, as in Dialog.module.css. */}
       <div style={{ height: "calc(65dvh / var(--ui-zoom, 1))" }}>
-        {/* An agent's shell stands in its work folder, which Devbox removes later: no registering. */}
+        {/* No registering from an agent's shell: it may stand in a work folder, which Devbox removes
+            later. The folder of a folder task is registered from that task's [더 보기]. */}
         <FolderView target={{ session: session.id }} currentPath={currentPath} canRegister={session.kind !== "agent"} />
       </div>
     </Dialog>

@@ -19,6 +19,8 @@ export function EndSession({ task, running, onClose }: { task: AgentTask; runnin
   // What the dialog said is what is sent: only the daemon's refusal changes it.
   const [stopRunning, setStopRunning] = useState(running);
   const [error, setError] = useState("");
+  // How often the daemon answered that the tool runs after all.
+  const [askedAgain, setAskedAgain] = useState(0);
   const end = async () => {
     setError("");
     try {
@@ -26,22 +28,28 @@ export function EndSession({ task, running, onClose }: { task: AgentTask; runnin
       onClose();
     } catch (reason) {
       const failure = reason instanceof RpcError ? reason : new RpcError("internal");
-      if (failure.code === "agents.tool_running") setStopRunning(true);
-      else setError(messageText(failure.code, failure.detail, failure.diagnosticId));
+      if (failure.code === "agents.tool_running") {
+        setStopRunning(true);
+        setAskedAgain((count) => count + 1);
+      } else setError(messageText(failure.code, failure.detail, failure.diagnosticId));
     }
   };
-  const first = stopRunning ? "실행 중인 도구를 끝냅니다." : "이 작업이 띄운 프로그램이 남아 있으면 함께 끝냅니다.";
+  const ends = `${stopRunning ? "실행 중인 도구를 끝냅니다. " : ""}작업의 터미널과 그 안에서 실행 중인 프로그램도 함께 끝납니다.`;
   return (
     <ConfirmDialog
       open
       title={`세션 끝내기 · ${task.title}`}
-      body={`${first} 폴더와 파일은 그대로 남습니다: ${task.workdir}`}
+      body={`${ends} 폴더와 파일은 그대로 남습니다: ${task.workdir}`}
       confirmLabel="세션 끝내기"
       disabled={close.isPending}
       onConfirm={() => void end()}
       // The request is already sent: closing now would hide its answer.
       onCancel={() => !close.isPending && onClose()}
+      cancelDisabled={close.isPending}
+      focusCancel={askedAgain}
     >
+      {/* A changed description is not read out by itself. */}
+      {askedAgain > 0 && !error && <p role="alert">{messageText("agents.tool_running")}</p>}
       {error && <p role="alert">{error}</p>}
     </ConfirmDialog>
   );

@@ -329,8 +329,7 @@ const USERS = [
 test("a used work folder names three of its users and counts the rest", () => {
   expect(messageFor("agents.folder_in_use", { users: USERS, total: 25 })).toEqual({
     title: "다른 곳에서 쓰고 있어 작업 폴더를 지우지 않았습니다.",
-    action:
-      '작업 "로그인 고치기", 터미널 "zsh", 실행 "web" 외 22개을(를) 끝내거나 다른 폴더로 옮긴 뒤 다시 시도하세요.',
+    action: '작업 "로그인 고치기", 터미널 "zsh", 실행 "web" 외 22개를 끝내거나 다른 폴더로 옮긴 뒤 다시 시도하세요.',
   });
   expect(messageFor("agents.folder_in_use", { users: USERS.slice(0, 2), total: 2 }).action).toBe(
     '작업 "로그인 고치기", 터미널 "zsh"을(를) 끝내거나 다른 폴더로 옮긴 뒤 다시 시도하세요.',

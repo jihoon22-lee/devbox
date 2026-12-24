@@ -33,22 +33,34 @@ pub async fn preview(
         }
         TrustOperation::Launch | TrustOperation::Run => (true, vec![project.path.clone()]),
         TrustOperation::Cleanup => {
-            let candidates = s
+            let listed = s
                 .agents
                 .cleanup_candidates(devbox_agents::CleanupCandidates {
                     project_id: p.id.clone(),
                 })
-                .await
-                .map_err(|_| ProjectsError::TrustContextInvalid)?;
+                .await;
+            let candidates = match listed {
+                Ok(candidates) => Some(candidates),
+                // Choosing again would not help. The app reads the list next and says why, and
+                // `agents.cleanup` removes nothing, so there is nothing to approve here.
+                Err(Fail::Domain(devbox_agents::AgentsError::FolderUseUnknown)) => None,
+                Err(_) => return Err(ProjectsError::TrustContextInvalid.into()),
+            };
             // A folder that became used passes: the app reads the list again after this and says
             // who is inside, and `agents.cleanup` refuses it.
-            if p.worktrees.iter().any(|path| {
-                !candidates.worktrees.contains(path)
-                    && !candidates.in_use.iter().any(|used| &used.path == path)
-            }) {
-                return Err(ProjectsError::TrustContextInvalid.into());
-            }
-            (!p.worktrees.is_empty(), p.worktrees.clone())
+            let worktrees = match candidates {
+                Some(candidates) => {
+                    if p.worktrees.iter().any(|path| {
+                        !candidates.worktrees.contains(path)
+                            && !candidates.in_use.iter().any(|used| &used.path == path)
+                    }) {
+                        return Err(ProjectsError::TrustContextInvalid.into());
+                    }
+                    p.worktrees.clone()
+                }
+                None => Vec::new(),
+            };
+            (!worktrees.is_empty(), worktrees)
         }
         operation => {
             let id = p
@@ -95,3 +107,7 @@ pub async fn preview(
     }
     Ok(preview)
 }
+
+#[cfg(test)]
+#[path = "trust_tests.rs"]
+mod tests;

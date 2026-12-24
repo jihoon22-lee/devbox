@@ -15,10 +15,11 @@ static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
 static PRIVATE_KEY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----").expect("constant key pattern")
 });
-// A JWT is a whole run of the token alphabet, not a part of a longer one. The app uses the same
+// A JWT is a whole run of the token alphabet, not a part of a longer one; the dots that may end
+// a sentence behind it are not part of it. The app uses the same
 // grammar without an unanchored backtracking JWT regex.
 static JWT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[^A-Za-z0-9_.-])([A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})(?:$|[^A-Za-z0-9_.-])")
+    Regex::new(r"(?:^|[^A-Za-z0-9_.-])([A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\.*(?:$|[^A-Za-z0-9_.-])")
         .expect("constant JWT pattern")
 });
 

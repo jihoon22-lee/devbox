@@ -9,8 +9,10 @@ import type { AgentTask } from "../model";
 import { task } from "../test-fixtures";
 import { AgentActions } from "./AgentActions";
 
-const RUNNING = "실행 중인 도구를 끝냅니다. 폴더와 파일은 그대로 남습니다: /home/u/notes";
-const ENDED = "이 작업이 띄운 프로그램이 남아 있으면 함께 끝냅니다. 폴더와 파일은 그대로 남습니다: /home/u/notes";
+const LEFT =
+  "작업의 터미널과 그 안에서 실행 중인 프로그램도 함께 끝납니다. 폴더와 파일은 그대로 남습니다: /home/u/notes";
+const RUNNING = `실행 중인 도구를 끝냅니다. ${LEFT}`;
+const ENDED = LEFT;
 const folderTask: AgentTask = {
   ...task("a1", "idle"),
   title: "노트 정리",
@@ -69,8 +71,14 @@ test("an ended tool sends false, and tool_running asks again in the same dialog"
   expect(within(dialog).getByText(ENDED)).toBeInTheDocument();
   await confirm(dialog);
   await waitFor(() => expect(sent(wire)).toEqual([{ id: "a1", stopRunning: false }]));
+  const cancel = within(dialog).getByRole("button", { name: "취소" });
+  // The request is out: [취소] cannot do anything until its answer.
+  expect(cancel).toHaveAttribute("aria-disabled", "true");
   await wire.refuse("agents.close", "agents.tool_running");
   expect(await within(dialog).findByText(RUNNING)).toBeInTheDocument();
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("도구가 아직 실행 중입니다.");
+  await waitFor(() => expect(cancel).toHaveFocus());
+  expect(cancel).not.toHaveAttribute("aria-disabled", "true");
   expect(sent(wire)).toHaveLength(1);
   await confirm(dialog);
   await waitFor(() => expect(sent(wire)[1]).toEqual({ id: "a1", stopRunning: true }));

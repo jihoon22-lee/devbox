@@ -89,10 +89,15 @@ const folderUsers = (d: unknown) => {
   return `${shown.join(", ")}${rest > 0 ? ` 외 ${rest}개` : ""}`;
 };
 /** A work folder something else is inside. `next` is what to do once it has left. */
-export const folderInUse = (d: unknown, next: string): Message => ({
-  title: "다른 곳에서 쓰고 있어 작업 폴더를 지우지 않았습니다.",
-  action: `${folderUsers(d)}을(를) 끝내거나 다른 폴더로 옮긴 뒤 ${next}`,
-});
+export const folderInUse = (d: unknown, next: string): Message => {
+  const users = folderUsers(d);
+  // "외 2개" takes its particle; a quoted name's is not known.
+  const particle = users.endsWith("개") ? "를" : "을(를)";
+  return {
+    title: "다른 곳에서 쓰고 있어 작업 폴더를 지우지 않았습니다.",
+    action: `${users}${particle} 끝내거나 다른 폴더로 옮긴 뒤 ${next}`,
+  };
+};
 /** Devbox could not ask who is inside, so it removed nothing. */
 export const folderUseUnknown = (next: string): Message => ({
   title: "작업 폴더를 쓰는 곳이 있는지 확인하지 못해 지우지 않았습니다.",
