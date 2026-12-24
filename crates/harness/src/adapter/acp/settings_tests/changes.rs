@@ -345,3 +345,101 @@ fn what_the_tool_changes_is_told_once() {
     };
     assert_eq!(permission, Some(detail));
 }
+
+#[test]
+fn a_permission_the_command_fixed_is_not_set() {
+    let mut talk = start(&Antigravity, choosing(None, None, Some(SKIP)));
+    talk.options(&[model("m1"), mode("default")]);
+    let skips = permission(None, "묻지 않고 실행");
+    for value in [None, Some("default"), Some("plan")] {
+        let step = change(&mut talk, Permission, value);
+        assert_eq!(step.writes, []);
+        assert_eq!(outcome(&step.events), ["Refused Permission "]);
+    }
+    let update = json!({
+        "sessionUpdate": "config_option_update",
+        "configOptions": [model("m2"), mode("default")],
+    });
+    let events = super::super::turn_tests::update(&mut talk, update);
+    let reported = events.iter().find_map(|event| match event {
+        Event::Reported(reported) => reported.permission.clone(),
+        _ => None,
+    });
+    assert_eq!(reported, skips);
+}
+
+#[test]
+fn a_model_that_left_before_its_effort_came_is_refused() {
+    let mut talk = open();
+    take(&mut talk, Effort, "high", &all("m1", "high"));
+    change(&mut talk, Model, Some("m2"));
+    talk.options(&all("m2", "low"));
+    talk.options(&all("m1", "high"));
+    let refused = format!("Refused Model {NOT_USED}");
+    assert_eq!(outcome(&talk.events), [&refused, "Reported m1 high -"]);
+    // The `Set` is over.
+    change(&mut talk, Effort, Some("low"));
+    talk.options(&all("m1", "low"));
+    assert_eq!(outcome(&talk.events), ["Reported m1 low -"]);
+}
+
+#[test]
+fn a_list_held_back_is_told_when_the_set_fails() {
+    let values = ["m1", "m2", "m3"];
+    let longer = [option("model", "model", "m1", &values), effort("low")];
+    for written in [true, false] {
+        let mut talk = open();
+        talk.events.clear();
+        let step = talk.give(Input::Do(Command::Set {
+            key: Effort,
+            value: Some("high".into()),
+        }));
+        let update = json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": longer,
+        });
+        let events = super::super::turn_tests::update(&mut talk, update);
+        assert!(!events.iter().any(|e| matches!(e, Event::Models(_))));
+        talk.events.clear();
+        if written {
+            talk.refuse();
+        } else {
+            talk.feed(Input::NotWritten(step.writes[0].id));
+        }
+        assert_eq!(talk.models().map(Vec::len), Some(3), "{written}");
+    }
+}
+
+/// The reply to the latest request, without the `Wrote` of what it makes the adapter write.
+fn give_options(talk: &mut Talk, options: &[Value]) -> Step {
+    let id = talk.request()["id"].clone();
+    let reply = json!({"id": id, "result": {"configOptions": options}});
+    talk.give(Input::Line {
+        stream: Stream::Out,
+        bytes: reply.to_string().as_bytes(),
+    })
+}
+
+#[test]
+fn a_set_that_was_answered_did_arrive() {
+    let set = |key, value: &str| {
+        Input::Do(Command::Set {
+            key,
+            value: Some(value.into()),
+        })
+    };
+    let mut talk = open();
+    let step = talk.give(set(Effort, "high"));
+    give_options(&mut talk, &all("m1", "high"));
+    let late = talk.give(Input::NotWritten(step.writes[0].id));
+    assert_eq!((late.events, late.writes), (vec![], vec![]));
+    // With the effort that follows a model on its way, and after its reply.
+    let first = talk.give(set(Model, "m2"));
+    let follow = give_options(&mut talk, &all("m2", "low"));
+    let late = talk.give(Input::NotWritten(first.writes[0].id));
+    assert_eq!((late.events, late.writes), (vec![], vec![]));
+    let done = give_options(&mut talk, &all("m2", "high"));
+    assert_eq!(outcome(&done.events), ["Reported m2 high -"]);
+    let late = talk.give(Input::NotWritten(follow.writes[0].id));
+    assert_eq!((late.events, late.writes), (vec![], vec![]));
+}

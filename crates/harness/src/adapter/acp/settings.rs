@@ -140,6 +140,8 @@ pub(super) struct Kept {
     listed: bool,
     /// The SHA-256 of the last `Models`.
     models: Option<String>,
+    /// The values of a list that came during a `Set` and is still to be told.
+    held: Option<Vec<(String, String)>>,
     /// To be said after `Reported`: the effort that was given up.
     given_up: Option<String>,
     change: Option<Change>,
@@ -207,7 +209,10 @@ impl Session {
                 }
             }
             if tell {
+                kept.held = None;
                 self.tell_models(step, model.values);
+            } else {
+                kept.held = Some(model.values);
             }
         }
         offered

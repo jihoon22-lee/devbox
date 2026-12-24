@@ -2,7 +2,7 @@
 
 use super::wire::{AvailableCommand, ErrorReply, Initialized, SIGN_IN, SessionReply};
 use crate::adapter::{FailReason, Open, Tool};
-use crate::model::{ChatFileChange, ReportedPermission};
+use crate::model::{ChatFileChange, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use std::time::Duration;
@@ -196,6 +196,10 @@ pub(in crate::adapter) trait Part: Tool {
     /// The effort that stands for not choosing one.
     fn no_effort(&self) -> Option<&'static str> {
         None
+    }
+    /// Whether the setting is decided outside the conversation, so that no `Set` changes it.
+    fn fixed(&self, _open: &Open, _key: SettingKey) -> bool {
+        false
     }
     /// The mode to set while opening. `now` = the value of the mode in use.
     fn mode_wish<'a>(&self, _open: &'a Open, _now: Option<&str>) -> Option<&'a str> {

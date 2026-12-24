@@ -496,3 +496,64 @@ fn steering_is_told_when_it_changes() {
         assert_eq!(told(&events), expected);
     }
 }
+
+fn prompts(talk: &Talk) -> Vec<Value> {
+    let lines = talk.written.iter();
+    let prompts = lines.filter(|line| line["method"] == "session/prompt");
+    prompts.map(|line| line["id"].clone()).collect()
+}
+
+#[test]
+fn nothing_is_compacted_while_a_steering_request_waits() {
+    let mut talk = running(&OpenCode);
+    steer(&mut talk, "s1", "g1-t1");
+    let asked = request(&talk, "_session/steering");
+    let first = prompts(&talk).remove(0);
+    reply(&mut talk, &first, done());
+    let step = talk.feed(Input::Do(Command::Compact));
+    assert_eq!(step.writes, []);
+    let refused = Event::CompactFailed {
+        message: "도구가 일하는 중입니다.".into(),
+    };
+    assert_eq!(step.events, [refused]);
+    reply(&mut talk, &asked, json!({"outcome": "promptRequired"}));
+    assert_eq!(talk.feed(Input::Do(Command::Compact)).writes.len(), 1);
+}
+
+#[test]
+fn an_error_after_a_stop_is_not_told_as_an_earlier_one() {
+    for stopped_first in [true, false] {
+        let mut talk = running(&Antigravity);
+        steer(&mut talk, "s1", "g1-t1");
+        let waiting = prompts(&talk);
+        if stopped_first {
+            stop(&mut talk, "g1-t1");
+        }
+        let mut events = refuse(&mut talk, &waiting[0], -32603, "context canceled");
+        if !stopped_first {
+            stop(&mut talk, "g1-t1");
+        }
+        events.extend(refuse(&mut talk, &waiting[1], -32603, "context canceled"));
+        let warned = events.iter().any(|event| {
+            matches!(event, Event::Item(item)
+                if matches!(item.body, ChatItemBody::Notice { level: NoticeLevel::Warning, .. }))
+        });
+        assert_eq!(warned, !stopped_first, "{events:?}");
+    }
+}
+
+#[test]
+fn an_instruction_content_followed_is_never_given_back() {
+    let mut talk = running(&Antigravity);
+    steer(&mut talk, "i2", "g1-t1");
+    steer(&mut talk, "i3", "g1-t1");
+    let waiting = prompts(&talk);
+    reply(&mut talk, &waiting[0], done());
+    let events = update(&mut talk, answer("m2", "two"));
+    assert!(events.contains(&Event::Accepted {
+        instruction: "i2".into()
+    }));
+    let events = refuse(&mut talk, &waiting[1], -32603, "Can't add this prompt");
+    let given_back = |e: &Event| matches!(e, Event::Returned { .. } | Event::Refused { .. });
+    assert!(!events.iter().any(given_back), "{events:?}");
+}

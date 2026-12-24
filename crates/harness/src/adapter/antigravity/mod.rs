@@ -256,6 +256,11 @@ impl Part for Antigravity {
         Some(efforts)
     }
 
+    /// Skipping every question is the command's choice, and lasts as long as the command does.
+    fn fixed(&self, open: &Open, key: SettingKey) -> bool {
+        key == SettingKey::Permission && open.settings.permission.as_deref() == Some(SKIP)
+    }
+
     fn mode_wish<'a>(&self, open: &'a Open, _now: Option<&str>) -> Option<&'a str> {
         let chosen = open.settings.permission.as_deref();
         chosen.filter(|chosen| *chosen != SKIP)

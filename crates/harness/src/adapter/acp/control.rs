@@ -161,6 +161,10 @@ impl Session {
         true
     }
 
+    pub(super) fn steering_waits(&self) -> bool {
+        !self.state.control.steered.is_empty()
+    }
+
     /// A steering request that did not arrive. `false` when `write` is not one.
     pub(super) fn steer_lost(&mut self, step: &mut Step, write: u64) -> bool {
         let steered = &self.state.control.steered;
@@ -231,6 +235,10 @@ impl Session {
 
     /// The turn goes on, and `end` is how one of its instructions was answered.
     pub(super) fn ended_earlier(&mut self, step: &mut Step, end: TurnEnd) {
+        // An error that follows a stop comes of it.
+        if self.stopping() && matches!(end, TurnEnd::Failed { .. }) {
+            return;
+        }
         let before = self.state.control.earlier.replace(end);
         if let Some(TurnEnd::Failed { message, .. }) = before {
             self.warn(step, &message);

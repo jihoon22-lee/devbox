@@ -32,6 +32,11 @@ pub(super) struct Change {
     /// This is the effort that goes after a new model, and no longer what was asked.
     #[serde(default)]
     follows: bool,
+    /// Of such a follow-up: the model asked for, and the one chosen before it.
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    before: Option<String>,
 }
 
 impl Session {
@@ -62,6 +67,10 @@ impl Session {
             step.events.push(refused(""));
             return;
         }
+        if self.part.fixed(&self.state.open, key) {
+            step.events.push(refused(""));
+            return;
+        }
         let Some(setting) = self.state.kept.setting(key).cloned() else {
             step.events.push(refused(ABSENT));
             return;
@@ -77,6 +86,8 @@ impl Session {
             asked,
             value,
             follows: false,
+            model: String::new(),
+            before: None,
         };
         if setting.now == change.value {
             let model = self.state.kept.model.as_ref();
@@ -128,6 +139,7 @@ impl Session {
         let value = change.asked.as_deref();
         let kept = self.part.applies(change.key, value) == Applies::Reopen;
         let settings = &mut self.state.open.settings;
+        let before = settings.model.clone();
         match change.key {
             _ if kept => {}
             SettingKey::Model => settings.model = change.asked,
@@ -149,6 +161,8 @@ impl Session {
                         asked: None,
                         value: effort,
                         follows: true,
+                        model: change.value,
+                        before,
                         ..change
                     };
                     self.send_change(step, follow, &setting.id);
@@ -157,8 +171,16 @@ impl Session {
                 _ => self.give_up(&effort),
             }
         }
-        self.state.kept.change = None;
+        self.end_change(step);
         self.report(step);
+    }
+
+    /// The `Set` is over, so the list that was held back for it is told.
+    fn end_change(&mut self, step: &mut Step) {
+        self.state.kept.change = None;
+        if let Some(values) = self.state.kept.held.take() {
+            self.tell_models(step, values);
+        }
     }
 
     /// The reply to the value that was set. It is taken only if the reply lists it.
@@ -170,6 +192,8 @@ impl Session {
         let Some(change) = self.state.kept.change.clone() else {
             return;
         };
+        // What was answered did arrive, whatever is said of the write later.
+        self.state.writes.wrote(change.write);
         let (offered, error) = match reply {
             Ok(result) => {
                 let reply = SessionReply::read(&result);
@@ -180,11 +204,19 @@ impl Session {
         let setting = self.state.kept.setting(change.key);
         let taken = setting.is_some_and(|setting| setting.now == change.value);
         if change.follows {
-            // Not a refusal: what was asked for is set.
-            if !taken {
+            let model = self.state.kept.model.as_ref();
+            let left = model.is_none_or(|model| model.now != change.model);
+            self.end_change(step);
+            if left {
+                self.state.open.settings.model = change.before;
+                step.events.push(Event::SettingRefused {
+                    key: SettingKey::Model,
+                    message: NOT_USED.into(),
+                });
+            } else if !taken {
+                // Not a refusal: what was asked for is set.
                 self.give_up(&change.value);
             }
-            self.state.kept.change = None;
             self.report(step);
         } else if let Some(error) = error {
             self.refuse_change(step, change.key, error);
@@ -196,7 +228,7 @@ impl Session {
     }
 
     fn refuse_change(&mut self, step: &mut Step, key: SettingKey, message: String) {
-        self.state.kept.change = None;
+        self.end_change(step);
         step.events.push(Event::SettingRefused { key, message });
         self.report_changes(step);
     }
@@ -217,7 +249,7 @@ impl Session {
             }
             None => {
                 self.state.pending.remove(&change.request);
-                self.state.kept.change = None;
+                self.end_change(step);
             }
         }
         if change.follows {

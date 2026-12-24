@@ -38,6 +38,7 @@ impl Session {
         } else if self.state.phase != Phase::Opened
             || self.state.turns.turn.is_some()
             || !self.state.turns.sent.is_empty()
+            || self.steering_waits()
             || self.compacting()
         {
             Some(BUSY)
@@ -131,6 +132,10 @@ impl Session {
         if running.is_none_or(|running| running.request != request) {
             return false;
         }
+        // What was answered did arrive, whatever is said of the write later.
+        self.state
+            .writes
+            .wrote(running.map_or(0, |running| running.write));
         self.yield_turn(step);
         self.begin_compaction(step);
         let end = match reply {

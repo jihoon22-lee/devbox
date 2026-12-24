@@ -331,3 +331,20 @@ fn nothing_is_written_into_a_compaction() {
         assert_eq!(step.events, [returned]);
     }
 }
+
+#[test]
+fn a_compaction_that_was_answered_did_arrive() {
+    for part in TOOLS {
+        let mut talk = resumed(part);
+        talk.events.clear();
+        let step = talk.give(Input::Do(Command::Compact));
+        let id = prompt(&talk)["id"].clone();
+        let reply = json!({"id": id, "result": {"stopReason": "end_turn"}});
+        talk.give(Input::Line {
+            stream: Stream::Out,
+            bytes: reply.to_string().as_bytes(),
+        });
+        let late = talk.give(Input::NotWritten(step.writes[0].id));
+        assert_eq!((late.events, late.writes), (vec![], vec![]));
+    }
+}
