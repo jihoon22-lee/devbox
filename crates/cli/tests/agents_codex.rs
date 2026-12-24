@@ -134,3 +134,40 @@ async fn exact_primary_thread_and_current_turn_gate_completion_over_rpc() {
     d.wait_for(&client, &id, "idle", Duration::from_secs(2))
         .await;
 }
+
+#[tokio::test]
+async fn a_codex_that_refuses_the_report_option_never_looks_done() {
+    let mut d = TestDaemon::fixture();
+    d.paths.ensure_dirs().expect("owned dirs");
+    std::fs::write(
+        d.paths.instance_config_dir.join("tmux.conf"),
+        devbox_terminal::TMUX_CONF,
+    )
+    .expect("tmux conf");
+    // Stands in for a later Codex that ends at `-c`, which carries the completion report.
+    let tool = d.home.path().join("refuses.sh");
+    std::fs::write(
+        &tool,
+        "for word; do [ \"$word\" = -c ] && exit 2; done\nwhile read -r line; do :; done\n",
+    )
+    .expect("owned fake");
+    let command = format!(
+        "bash {}",
+        devbox_core::sh_quote(tool.to_str().expect("path"))
+    );
+    d.write_config(&format!(
+        "[[agents.profiles]]\nid='fake-codex'\nlabel='Fake'\ncommand={}\nhooks='codex'\n",
+        serde_json::to_string(&command).expect("quote")
+    ));
+    let repo = d.git_repo("projects/codex");
+    d.launch();
+    let client = d.client().await;
+    let project = d.add_project(&client, &repo).await;
+    let id = d.create_agent(&client, &project, "fake-codex", true).await;
+    let task = d
+        .wait_for(&client, &id, "failed", Duration::from_secs(20))
+        .await;
+    assert_eq!(task["reason"], "exit:2", "{task}");
+    assert_eq!(task["toolExited"], true, "{task}");
+    assert_ne!(task["attention"]["kind"], "idle", "{task}");
+}

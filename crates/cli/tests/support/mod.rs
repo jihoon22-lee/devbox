@@ -7,6 +7,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 mod agents;
 pub mod chat;
+pub mod codex;
 pub mod hosts;
 pub mod runtime;
 

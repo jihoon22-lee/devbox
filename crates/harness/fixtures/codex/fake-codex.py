@@ -8,7 +8,8 @@ above 0.180.0 loses the methods listed in `missing`, and `schemaFails` makes
 `fake-codex.py app-server` reads $CODEX_HOME/fake.json and writes down what it was given in
 $CODEX_HOME/fake-received.jsonl. Threads are kept in $CODEX_HOME/fake-threads/. The text of an
 instruction picks what a turn does: `run: <command>`, `patch: <file>`, `ask`, `slow: <seconds>`,
-`fail: <code>`, `compact`, else it is echoed.
+`hold: <file>` (echoed once the file is there), `fail: <code>`, `compact`, else it is echoed.
+`completions` in fake.json sends `turn/completed` that often, and `completedAt` is its time.
 """
 
 import fcntl
@@ -318,7 +319,11 @@ class Server:
                 compaction = self.queued_compaction
                 self.queued_compaction = False
             self.note("thread/status/changed", status={"type": "idle"})
-            self.note("turn/completed", turn=self.turn_of(turn, status))
+            ended = dict(self.turn_of(turn, status),
+                         completedAt=self.setup.get("completedAt", int(time.time())))
+            for _ in range(self.setup.get("completions", 1)):
+                self.note("turn/completed", turn=ended)
+            self.record({"completed": turn["id"]})
             # As recorded: the requests of an interrupted turn are closed after its end.
             for number in turn.pop("unresolved", []):
                 self.note("serverRequest/resolved", requestId=number)
@@ -404,6 +409,11 @@ class Server:
             if turn["stop"].wait(float(rest)):
                 return "interrupted"
             self.answer(turn, "slept")
+        elif verb == "hold":
+            while not os.path.exists(rest):
+                if turn["stop"].wait(0.02):
+                    return "interrupted"
+            self.answer(turn, "echo: " + text)
         elif verb == "fail":
             error = {"message": "failed as asked", "codexErrorInfo": rest}
             turn["record"]["error"] = error

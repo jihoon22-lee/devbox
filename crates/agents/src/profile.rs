@@ -21,7 +21,11 @@ pub enum Hooks {
 
 /// The adapter family of a profile that can be started as a conversation.
 pub(crate) fn chat_family(profile: &ToolProfile) -> Option<Family> {
-    (profile.hooks == Hooks::Synthetic).then_some(Family::Synthetic)
+    match profile.hooks {
+        Hooks::Codex => Some(Family::Codex),
+        Hooks::Synthetic => Some(Family::Synthetic),
+        Hooks::Claude | Hooks::Opencode | Hooks::Pi | Hooks::Antigravity | Hooks::None => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -151,6 +155,26 @@ fn entry(value: &toml::Value) -> Result<ToolProfile, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn codex_and_the_scripted_tool_can_hold_a_conversation() {
+        let family = |hooks| {
+            let mut profile = builtin().remove(0);
+            profile.hooks = hooks;
+            chat_family(&profile)
+        };
+        assert_eq!(family(Hooks::Codex), Some(Family::Codex));
+        assert_eq!(family(Hooks::Synthetic), Some(Family::Synthetic));
+        for hooks in [
+            Hooks::Claude,
+            Hooks::Opencode,
+            Hooks::Pi,
+            Hooks::Antigravity,
+            Hooks::None,
+        ] {
+            assert_eq!(family(hooks), None, "{hooks:?}");
+        }
+    }
+
     #[test]
     fn duplicate_configured_ids_are_rejected_instead_of_mixing_launch_and_waiting_rules() {
         for id in ["codex", "custom"] {
