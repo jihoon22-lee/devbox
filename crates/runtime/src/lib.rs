@@ -187,3 +187,6 @@ mod overview_page_tests;
 mod overview_read_tests;
 #[cfg(test)]
 mod overview_tests;
+
+#[cfg(test)]
+mod schema5_records_tests;

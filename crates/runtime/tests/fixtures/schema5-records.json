@@ -1,0 +1,469 @@
+{
+  "files": {
+    "40e5b0af145c49219e51f41f6acfc8c3": "[[task]]\nid='lint'\ncommand='echo lint'\n",
+    "e5f68596517d4f1ebf3ecabc083c74fe": "[[task]]\nid='report'\ncommand='echo third'\n"
+  },
+  "projects_command_trust": [
+    {
+      "approved_ms": 1798110608583,
+      "canonical_path": "{ROOT}/beta",
+      "digest": "1915352b5568c37f450f13c1598e7cfced636ca165eaf1ae6f541dbbcb497fae",
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "rowid": 1,
+      "scope_version": 2
+    },
+    {
+      "approved_ms": 1798110680132,
+      "canonical_path": "{ROOT}/alpha",
+      "digest": "fc4a351585730f3cfd4c0b6ed878136aa5e6eb4721645a6829edbf767ffc6c38",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 2,
+      "scope_version": 2
+    }
+  ],
+  "projects_projects": [
+    {
+      "activity_aliases": "",
+      "added_ms": 1798110608537,
+      "favorite": 0,
+      "id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "name": "beta",
+      "path": "{ROOT}/beta",
+      "rowid": 1
+    },
+    {
+      "activity_aliases": "",
+      "added_ms": 1798110680127,
+      "favorite": 0,
+      "id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "name": "alpha",
+      "path": "{ROOT}/alpha",
+      "rowid": 2
+    }
+  ],
+  "runtime_definitions": [
+    {
+      "body": "{\"kind\":\"schedule\",\"id\":\"nightly\",\"task\":\"report\",\"cron\":\"* * * * *\",\"tz\":\"UTC\",\"missed\":\"runOnce\"}",
+      "id": "nightly",
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "rowid": 1
+    },
+    {
+      "body": "{\"kind\":\"task\",\"id\":\"build\",\"command\":\"echo build\",\"cwd\":null,\"env\":{},\"target\":\"linux\",\"dependsOn\":[],\"worktree\":null,\"secrets\":[]}",
+      "id": "build",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 3
+    },
+    {
+      "body": "{\"kind\":\"service\",\"id\":\"web\",\"command\":\"sleep 3600\",\"cwd\":\"web\",\"env\":{\"DEVBOX_PORT\":\"20100\"},\"target\":\"linux\",\"dependsOn\":[],\"worktree\":null,\"secrets\":[],\"restart\":\"onFailure\",\"restartSec\":1,\"startLimit\":{\"burst\":5,\"intervalSec\":60},\"portsHint\":[],\"readyTimeoutSec\":60}",
+      "id": "web",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 4
+    },
+    {
+      "body": "{\"kind\":\"task\",\"id\":\"win-build\",\"command\":\"echo windows\",\"cwd\":null,\"env\":{},\"target\":\"windows\",\"dependsOn\":[],\"worktree\":null,\"secrets\":[]}",
+      "id": "win-build",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 5
+    },
+    {
+      "body": "{\"kind\":\"task\",\"id\":\"build\",\"command\":\"echo build\",\"cwd\":null,\"env\":{},\"target\":\"linux\",\"dependsOn\":[],\"worktree\":null,\"secrets\":[]}",
+      "id": "build",
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "rowid": 6
+    },
+    {
+      "body": "{\"kind\":\"service\",\"id\":\"web\",\"command\":\"sleep 3600\",\"cwd\":\"{ROOT}/beta\",\"env\":{\"DEVBOX_PORT\":\"20100\"},\"target\":\"linux\",\"dependsOn\":[],\"worktree\":null,\"secrets\":[],\"restart\":\"onFailure\",\"restartSec\":1,\"startLimit\":{\"burst\":5,\"intervalSec\":60},\"portsHint\":[],\"readyTimeoutSec\":60}",
+      "id": "web",
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "rowid": 7
+    },
+    {
+      "body": "{\"kind\":\"schedule\",\"id\":\"missed\",\"task\":\"build\",\"cron\":\"30 * * * *\",\"tz\":\"UTC\",\"missed\":\"skip\"}",
+      "id": "missed",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 9
+    },
+    {
+      "body": "{\"kind\":\"schedule\",\"id\":\"running\",\"task\":\"build\",\"cron\":\"* * * * *\",\"tz\":\"UTC\",\"missed\":\"runOnce\"}",
+      "id": "running",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 10
+    },
+    {
+      "body": "{\"kind\":\"schedule\",\"id\":\"succeeded\",\"task\":\"build\",\"cron\":\"* * * * *\",\"tz\":\"UTC\",\"missed\":\"runOnce\"}",
+      "id": "succeeded",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 11
+    },
+    {
+      "body": "{\"kind\":\"schedule\",\"id\":\"failed\",\"task\":\"build\",\"cron\":\"* * * * *\",\"tz\":\"UTC\",\"missed\":\"runOnce\"}",
+      "id": "failed",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 12
+    },
+    {
+      "body": "{\"kind\":\"schedule\",\"id\":\"stopped\",\"task\":\"build\",\"cron\":\"* * * * *\",\"tz\":\"UTC\",\"missed\":\"runOnce\"}",
+      "id": "stopped",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 13
+    },
+    {
+      "body": "{\"kind\":\"schedule\",\"id\":\"claimed\",\"task\":\"build\",\"cron\":\"* * * * *\",\"tz\":\"UTC\",\"missed\":\"runOnce\"}",
+      "id": "claimed",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 14
+    },
+    {
+      "body": "{\"kind\":\"schedule\",\"id\":\"weekly\",\"task\":\"report\",\"cron\":\"* * * * *\",\"tz\":\"UTC\",\"missed\":\"runOnce\"}",
+      "id": "weekly",
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "rowid": 15
+    }
+  ],
+  "runtime_runs": [
+    {
+      "body": "{\"source_cwd\":null,\"run\":{\"id\":\"run-alpha-build\",\"projectId\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"defId\":\"build\",\"kind\":\"task\",\"state\":\"exited\",\"exit\":{\"attemptId\":\"run-alpha-build-attempt\",\"code\":0,\"endedMs\":1797000002000,\"by\":\"wrapper\"},\"startedMs\":1797000001000,\"endedMs\":1797000002000,\"restarts\":0,\"unit\":\"devbox-test-records-run-alpha-build.service\",\"ready\":false,\"pid\":null,\"port\":null,\"attemptId\":\"run-alpha-build-attempt\"},\"secret_definition\":null,\"windows\":null,\"schedule\":null,\"restart\":\"no\",\"start_limit\":null,\"worktree\":null,\"start_limit_notified\":false}",
+      "id": "run-alpha-build",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 2,
+      "started_ms": 1797000001000
+    },
+    {
+      "body": "{\"source_cwd\":\"web\",\"run\":{\"id\":\"run-alpha-web\",\"projectId\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"defId\":\"web\",\"kind\":\"service\",\"state\":\"running\",\"exit\":null,\"startedMs\":1797000002000,\"endedMs\":null,\"restarts\":0,\"unit\":\"devbox-test-records-run-alpha-web.service\",\"ready\":true,\"pid\":4242,\"port\":20100,\"attemptId\":\"run-alpha-web-attempt\"},\"secret_definition\":null,\"windows\":null,\"schedule\":null,\"restart\":\"onFailure\",\"start_limit\":{\"burst\":5,\"intervalSec\":60},\"worktree\":null,\"start_limit_notified\":false}",
+      "id": "run-alpha-web",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 3,
+      "started_ms": 1797000002000
+    },
+    {
+      "body": "{\"source_cwd\":null,\"run\":{\"id\":\"run-alpha-agent-test\",\"projectId\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"defId\":\"test\",\"kind\":\"agentTest\",\"state\":\"exited\",\"exit\":{\"attemptId\":\"run-alpha-agent-test-attempt\",\"code\":0,\"endedMs\":1797000004000,\"by\":\"wrapper\"},\"startedMs\":1797000003000,\"endedMs\":1797000004000,\"restarts\":0,\"unit\":\"devbox-test-records-run-alpha-agent-test.service\",\"ready\":false,\"pid\":null,\"port\":null,\"attemptId\":\"run-alpha-agent-test-attempt\",\"agentId\":\"agent-sample\"},\"secret_definition\":null,\"windows\":null,\"schedule\":null,\"restart\":\"no\",\"start_limit\":null,\"worktree\":\"agent-sample\",\"start_limit_notified\":false}",
+      "id": "run-alpha-agent-test",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 4,
+      "started_ms": 1797000003000
+    },
+    {
+      "body": "{\"source_cwd\":\"{ROOT}/beta\",\"run\":{\"id\":\"run-beta-web\",\"projectId\":\"e5f68596517d4f1ebf3ecabc083c74fe\",\"defId\":\"web\",\"kind\":\"service\",\"state\":\"running\",\"exit\":null,\"startedMs\":1797000004000,\"endedMs\":null,\"restarts\":0,\"unit\":\"devbox-test-records-run-beta-web.service\",\"ready\":true,\"pid\":4242,\"port\":20101,\"attemptId\":\"run-beta-web-attempt\"},\"secret_definition\":null,\"windows\":null,\"schedule\":null,\"restart\":\"onFailure\",\"start_limit\":{\"burst\":5,\"intervalSec\":60},\"worktree\":null,\"start_limit_notified\":false}",
+      "id": "run-beta-web",
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "rowid": 5,
+      "started_ms": 1797000004000
+    },
+    {
+      "body": "{\"source_cwd\":null,\"run\":{\"id\":\"run-beta-build\",\"projectId\":\"e5f68596517d4f1ebf3ecabc083c74fe\",\"defId\":\"build\",\"kind\":\"task\",\"state\":\"failed\",\"exit\":{\"attemptId\":\"run-beta-build-attempt\",\"code\":1,\"endedMs\":1797000006000,\"by\":\"wrapper\"},\"startedMs\":1797000005000,\"endedMs\":1797000006000,\"restarts\":0,\"unit\":\"devbox-test-records-run-beta-build.service\",\"ready\":false,\"pid\":null,\"port\":null,\"attemptId\":\"run-beta-build-attempt\"},\"secret_definition\":null,\"windows\":null,\"schedule\":null,\"restart\":\"no\",\"start_limit\":null,\"worktree\":null,\"start_limit_notified\":false}",
+      "id": "run-beta-build",
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "rowid": 6,
+      "started_ms": 1797000005000
+    },
+    {
+      "body": "{\"run\":{\"id\":\"run-beta-old\",\"projectId\":\"e5f68596517d4f1ebf3ecabc083c74fe\",\"defId\":\"build\",\"kind\":\"task\",\"state\":\"exited\",\"exit\":{\"attemptId\":\"run-beta-old-attempt\",\"code\":0,\"endedMs\":1797000001000,\"by\":\"wrapper\"},\"startedMs\":1797000000000,\"endedMs\":1797000001000,\"restarts\":0,\"unit\":\"devbox-test-records-run-beta-old.service\",\"ready\":false,\"pid\":null,\"port\":null,\"attemptId\":\"run-beta-old-attempt\"},\"restart\":\"no\",\"start_limit\":null,\"worktree\":null,\"start_limit_notified\":false}",
+      "id": "run-beta-old",
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "rowid": 7,
+      "started_ms": 1797000000000
+    },
+    {
+      "body": "{\"source_cwd\":null,\"run\":{\"id\":\"run-windows-done\",\"projectId\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"defId\":\"win-build\",\"kind\":\"task\",\"state\":\"exited\",\"exit\":{\"attemptId\":\"run-windows-done-attempt\",\"code\":0,\"endedMs\":1797000052000,\"by\":\"wrapper\"},\"startedMs\":1797000051000,\"endedMs\":1797000052000,\"restarts\":0,\"unit\":\"devbox-test-records-run-windows-done.service\",\"ready\":false,\"pid\":null,\"port\":null,\"attemptId\":\"run-windows-done-attempt\",\"windows\":{\"directory\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\\\\files\",\"notice\":\"Windows에서 실행 · 자식 프로세스 종료는 보장하지 않음\"}},\"secret_definition\":null,\"windows\":{\"cwd\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\\\\files\",\"def\":{\"kind\":\"task\",\"id\":\"win-build\",\"command\":\"echo windows\",\"cwd\":null,\"env\":{},\"target\":\"windows\",\"dependsOn\":[],\"worktree\":null,\"secrets\":[]},\"copy\":{\"key\":\"facfb453805c5823cb645899946eccb7619c630d65145867f325a316fd5300e2\",\"revision\":\"revision-1\",\"launch_id\":\"launch-done\"}},\"schedule\":null,\"restart\":\"no\",\"start_limit\":null,\"worktree\":null,\"start_limit_notified\":false}",
+      "id": "run-windows-done",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 8,
+      "started_ms": 1797000051000
+    },
+    {
+      "body": "{\"source_cwd\":null,\"run\":{\"id\":\"run-windows-live\",\"projectId\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"defId\":\"win-build\",\"kind\":\"task\",\"state\":\"running\",\"exit\":null,\"startedMs\":1797000052000,\"endedMs\":null,\"restarts\":0,\"unit\":\"devbox-test-records-run-windows-live.service\",\"ready\":true,\"pid\":4242,\"port\":null,\"attemptId\":\"run-windows-live-attempt\",\"windows\":{\"directory\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\\\\files\",\"notice\":\"Windows에서 실행 · 자식 프로세스 종료는 보장하지 않음\"}},\"secret_definition\":null,\"windows\":{\"cwd\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\\\\files\",\"def\":{\"kind\":\"task\",\"id\":\"win-build\",\"command\":\"echo windows\",\"cwd\":null,\"env\":{},\"target\":\"windows\",\"dependsOn\":[],\"worktree\":null,\"secrets\":[]},\"copy\":{\"key\":\"facfb453805c5823cb645899946eccb7619c630d65145867f325a316fd5300e2\",\"revision\":\"revision-1\",\"launch_id\":\"launch-live\"}},\"schedule\":null,\"restart\":\"no\",\"start_limit\":null,\"worktree\":null,\"start_limit_notified\":false}",
+      "id": "run-windows-live",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 9,
+      "started_ms": 1797000052000
+    },
+    {
+      "body": "{\"source_cwd\":null,\"run\":{\"id\":\"run-scheduled-failed-1900006260000\",\"projectId\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"defId\":\"build\",\"kind\":\"scheduled\",\"state\":\"failed\",\"exit\":{\"attemptId\":\"run-scheduled-failed-1900006260000-attempt\",\"code\":1,\"endedMs\":1900006261000,\"by\":\"wrapper\"},\"startedMs\":1900006260000,\"endedMs\":1900006261000,\"restarts\":0,\"unit\":\"devbox-test-records-run-scheduled-failed-1900006260000.service\",\"ready\":false,\"pid\":null,\"port\":null,\"attemptId\":\"run-scheduled-failed-1900006260000-attempt\"},\"secret_definition\":null,\"windows\":null,\"schedule\":{\"project_id\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"schedule_id\":\"failed\",\"task\":\"build\",\"at\":1900006260000},\"restart\":\"no\",\"start_limit\":null,\"worktree\":null,\"start_limit_notified\":false}",
+      "id": "run-scheduled-failed-1900006260000",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 10,
+      "started_ms": 1900006260000
+    },
+    {
+      "body": "{\"source_cwd\":null,\"run\":{\"id\":\"run-scheduled-running-1900006260000\",\"projectId\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"defId\":\"build\",\"kind\":\"scheduled\",\"state\":\"running\",\"exit\":null,\"startedMs\":1900006260000,\"endedMs\":null,\"restarts\":0,\"unit\":\"devbox-test-records-run-scheduled-running-1900006260000.service\",\"ready\":true,\"pid\":4242,\"port\":null,\"attemptId\":\"run-scheduled-running-1900006260000-attempt\"},\"secret_definition\":null,\"windows\":null,\"schedule\":{\"project_id\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"schedule_id\":\"running\",\"task\":\"build\",\"at\":1900006260000},\"restart\":\"no\",\"start_limit\":null,\"worktree\":null,\"start_limit_notified\":false}",
+      "id": "run-scheduled-running-1900006260000",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 11,
+      "started_ms": 1900006260000
+    },
+    {
+      "body": "{\"source_cwd\":null,\"run\":{\"id\":\"run-scheduled-stopped-1900006260000\",\"projectId\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"defId\":\"build\",\"kind\":\"scheduled\",\"state\":\"stopped\",\"exit\":{\"attemptId\":\"run-scheduled-stopped-1900006260000-attempt\",\"code\":0,\"endedMs\":1900006261000,\"by\":\"wrapper\"},\"startedMs\":1900006260000,\"endedMs\":1900006261000,\"restarts\":0,\"unit\":\"devbox-test-records-run-scheduled-stopped-1900006260000.service\",\"ready\":false,\"pid\":null,\"port\":null,\"attemptId\":\"run-scheduled-stopped-1900006260000-attempt\"},\"secret_definition\":null,\"windows\":null,\"schedule\":{\"project_id\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"schedule_id\":\"stopped\",\"task\":\"build\",\"at\":1900006260000},\"restart\":\"no\",\"start_limit\":null,\"worktree\":null,\"start_limit_notified\":false}",
+      "id": "run-scheduled-stopped-1900006260000",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 12,
+      "started_ms": 1900006260000
+    },
+    {
+      "body": "{\"source_cwd\":null,\"run\":{\"id\":\"run-scheduled-succeeded-1900006260000\",\"projectId\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"defId\":\"build\",\"kind\":\"scheduled\",\"state\":\"exited\",\"exit\":{\"attemptId\":\"run-scheduled-succeeded-1900006260000-attempt\",\"code\":0,\"endedMs\":1900006261000,\"by\":\"wrapper\"},\"startedMs\":1900006260000,\"endedMs\":1900006261000,\"restarts\":0,\"unit\":\"devbox-test-records-run-scheduled-succeeded-1900006260000.service\",\"ready\":false,\"pid\":null,\"port\":null,\"attemptId\":\"run-scheduled-succeeded-1900006260000-attempt\"},\"secret_definition\":null,\"windows\":null,\"schedule\":{\"project_id\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"schedule_id\":\"succeeded\",\"task\":\"build\",\"at\":1900006260000},\"restart\":\"no\",\"start_limit\":null,\"worktree\":null,\"start_limit_notified\":false}",
+      "id": "run-scheduled-succeeded-1900006260000",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 13,
+      "started_ms": 1900006260000
+    }
+  ],
+  "runtime_schedule_claims": [
+    {
+      "at_ms": 1798103460000,
+      "notified": 0,
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "result": "\"skippedTrust\"",
+      "rowid": 1,
+      "run_id": null,
+      "schedule_id": "nightly",
+      "task": "report"
+    },
+    {
+      "at_ms": 1798103520000,
+      "notified": 0,
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "result": "\"skippedTrust\"",
+      "rowid": 2,
+      "run_id": null,
+      "schedule_id": "nightly",
+      "task": "report"
+    },
+    {
+      "at_ms": 1900000800000,
+      "notified": 0,
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "result": "\"skippedTrust\"",
+      "rowid": 3,
+      "run_id": null,
+      "schedule_id": "nightly",
+      "task": "report"
+    },
+    {
+      "at_ms": 1900000860000,
+      "notified": 0,
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "result": "\"skippedTrust\"",
+      "rowid": 4,
+      "run_id": null,
+      "schedule_id": "nightly",
+      "task": "report"
+    },
+    {
+      "at_ms": 1900006200000,
+      "notified": 0,
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "result": "\"skippedMissed\"",
+      "rowid": 5,
+      "run_id": null,
+      "schedule_id": "missed",
+      "task": "build"
+    },
+    {
+      "at_ms": 1900006200000,
+      "notified": 0,
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "result": "\"skippedTrust\"",
+      "rowid": 6,
+      "run_id": null,
+      "schedule_id": "nightly",
+      "task": "report"
+    },
+    {
+      "at_ms": 1900006260000,
+      "notified": 0,
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "result": "\"claimed\"",
+      "rowid": 8,
+      "run_id": null,
+      "schedule_id": "claimed",
+      "task": "build"
+    },
+    {
+      "at_ms": 1900006260000,
+      "notified": 1,
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "result": "\"failed\"",
+      "rowid": 9,
+      "run_id": "run-scheduled-failed-1900006260000",
+      "schedule_id": "failed",
+      "task": "build"
+    },
+    {
+      "at_ms": 1900006260000,
+      "notified": 0,
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "result": "\"running\"",
+      "rowid": 10,
+      "run_id": "run-scheduled-running-1900006260000",
+      "schedule_id": "running",
+      "task": "build"
+    },
+    {
+      "at_ms": 1900006260000,
+      "notified": 0,
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "result": "\"stopped\"",
+      "rowid": 11,
+      "run_id": "run-scheduled-stopped-1900006260000",
+      "schedule_id": "stopped",
+      "task": "build"
+    },
+    {
+      "at_ms": 1900006260000,
+      "notified": 0,
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "result": "\"succeeded\"",
+      "rowid": 12,
+      "run_id": "run-scheduled-succeeded-1900006260000",
+      "schedule_id": "succeeded",
+      "task": "build"
+    },
+    {
+      "at_ms": 1900006260000,
+      "notified": 0,
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "result": "\"skippedTrust\"",
+      "rowid": 13,
+      "run_id": null,
+      "schedule_id": "nightly",
+      "task": "report"
+    },
+    {
+      "at_ms": 1900006260000,
+      "notified": 0,
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "result": "\"skippedTrust\"",
+      "rowid": 14,
+      "run_id": null,
+      "schedule_id": "weekly",
+      "task": "report"
+    }
+  ],
+  "runtime_schedule_state": [
+    {
+      "approval_stamp": "{STAMP}",
+      "cursor_ms": 1900006260000,
+      "definition": "{\"source\":\"thisPc\",\"def\":{\"kind\":\"schedule\",\"id\":\"nightly\",\"task\":\"report\",\"cron\":\"* * * * *\",\"tz\":\"UTC\",\"missed\":\"runOnce\"}}",
+      "id": "nightly",
+      "legacy_notice_until_ms": 1900000800000,
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "rowid": 1,
+      "trust_notice_at_ms": 1798103460000
+    },
+    {
+      "approval_stamp": "{STAMP}",
+      "cursor_ms": 1900006230000,
+      "definition": "{\"source\":\"thisPc\",\"def\":{\"kind\":\"schedule\",\"id\":\"missed\",\"task\":\"build\",\"cron\":\"30 * * * *\",\"tz\":\"UTC\",\"missed\":\"skip\"}}",
+      "id": "missed",
+      "legacy_notice_until_ms": null,
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 3,
+      "trust_notice_at_ms": null
+    },
+    {
+      "approval_stamp": "{STAMP}",
+      "cursor_ms": 1900006260000,
+      "definition": "{\"source\":\"thisPc\",\"def\":{\"kind\":\"schedule\",\"id\":\"claimed\",\"task\":\"build\",\"cron\":\"* * * * *\",\"tz\":\"UTC\",\"missed\":\"runOnce\"}}",
+      "id": "claimed",
+      "legacy_notice_until_ms": null,
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 5,
+      "trust_notice_at_ms": null
+    },
+    {
+      "approval_stamp": "{STAMP}",
+      "cursor_ms": 1900006260000,
+      "definition": "{\"source\":\"thisPc\",\"def\":{\"kind\":\"schedule\",\"id\":\"failed\",\"task\":\"build\",\"cron\":\"* * * * *\",\"tz\":\"UTC\",\"missed\":\"runOnce\"}}",
+      "id": "failed",
+      "legacy_notice_until_ms": null,
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 6,
+      "trust_notice_at_ms": null
+    },
+    {
+      "approval_stamp": "{STAMP}",
+      "cursor_ms": 1900006260000,
+      "definition": "{\"source\":\"thisPc\",\"def\":{\"kind\":\"schedule\",\"id\":\"running\",\"task\":\"build\",\"cron\":\"* * * * *\",\"tz\":\"UTC\",\"missed\":\"runOnce\"}}",
+      "id": "running",
+      "legacy_notice_until_ms": null,
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 7,
+      "trust_notice_at_ms": null
+    },
+    {
+      "approval_stamp": "{STAMP}",
+      "cursor_ms": 1900006260000,
+      "definition": "{\"source\":\"thisPc\",\"def\":{\"kind\":\"schedule\",\"id\":\"stopped\",\"task\":\"build\",\"cron\":\"* * * * *\",\"tz\":\"UTC\",\"missed\":\"runOnce\"}}",
+      "id": "stopped",
+      "legacy_notice_until_ms": null,
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 8,
+      "trust_notice_at_ms": null
+    },
+    {
+      "approval_stamp": "{STAMP}",
+      "cursor_ms": 1900006260000,
+      "definition": "{\"source\":\"thisPc\",\"def\":{\"kind\":\"schedule\",\"id\":\"succeeded\",\"task\":\"build\",\"cron\":\"* * * * *\",\"tz\":\"UTC\",\"missed\":\"runOnce\"}}",
+      "id": "succeeded",
+      "legacy_notice_until_ms": null,
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 9,
+      "trust_notice_at_ms": null
+    },
+    {
+      "approval_stamp": "{STAMP}",
+      "cursor_ms": 1900006260000,
+      "definition": "{\"source\":\"thisPc\",\"def\":{\"kind\":\"schedule\",\"id\":\"weekly\",\"task\":\"report\",\"cron\":\"* * * * *\",\"tz\":\"UTC\",\"missed\":\"runOnce\"}}",
+      "id": "weekly",
+      "legacy_notice_until_ms": null,
+      "project_id": "e5f68596517d4f1ebf3ecabc083c74fe",
+      "rowid": 10,
+      "trust_notice_at_ms": 1900006260000
+    }
+  ],
+  "runtime_windows_attempts": [
+    {
+      "attempt_id": "run-windows-done-attempt",
+      "body": "{\"run_id\":\"run-windows-done\",\"attempt_id\":\"run-windows-done-attempt\",\"control\":{\"schema\":1,\"launchId\":\"launch-done\",\"nonce\":\"00000000000000000000000000000001\",\"jobName\":\"Local\\\\Devbox.Observe.00000000000000000000000000000001\",\"assignedPath\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\\\\control\\\\00000000000000000000000000000001.assigned.json\",\"grantPath\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\\\\control\\\\00000000000000000000000000000001.grant.json\",\"closedPath\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\\\\control\\\\00000000000000000000000000000001.closed.json\",\"holderReadyPath\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\\\\control\\\\00000000000000000000000000000001.holder-ready\",\"emptiedPath\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\\\\control\\\\00000000000000000000000000000001.emptied.json\"},\"phase\":\"closed\",\"assigned\":{\"schema\":1,\"runId\":\"run-windows-done\",\"launchId\":\"launch-done\",\"attemptId\":\"run-windows-done-attempt\",\"nonce\":\"00000000000000000000000000000001\",\"jobName\":\"Local\\\\Devbox.Observe.00000000000000000000000000000001\",\"pid\":101,\"creationTime\":\"132000000000000000\",\"sid\":\"S-1-5-21-123\",\"sessionId\":1},\"owner\":{\"pid\":4000,\"start\":\"1000\",\"boot\":\"00000000-0000-0000-0000-000000000000\"}}",
+      "launch_id": "launch-done",
+      "nonce": "00000000000000000000000000000001",
+      "phase": "closed",
+      "rowid": 1
+    },
+    {
+      "attempt_id": "run-windows-live-attempt",
+      "body": "{\"run_id\":\"run-windows-live\",\"attempt_id\":\"run-windows-live-attempt\",\"control\":{\"schema\":1,\"launchId\":\"launch-live\",\"nonce\":\"00000000000000000000000000000002\",\"jobName\":\"Local\\\\Devbox.Observe.00000000000000000000000000000002\",\"assignedPath\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\\\\control\\\\00000000000000000000000000000002.assigned.json\",\"grantPath\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\\\\control\\\\00000000000000000000000000000002.grant.json\",\"closedPath\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\\\\control\\\\00000000000000000000000000000002.closed.json\",\"holderReadyPath\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\\\\control\\\\00000000000000000000000000000002.holder-ready\",\"emptiedPath\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\\\\control\\\\00000000000000000000000000000002.emptied.json\"},\"phase\":\"committed\",\"assigned\":{\"schema\":1,\"runId\":\"run-windows-live\",\"launchId\":\"launch-live\",\"attemptId\":\"run-windows-live-attempt\",\"nonce\":\"00000000000000000000000000000002\",\"jobName\":\"Local\\\\Devbox.Observe.00000000000000000000000000000002\",\"pid\":101,\"creationTime\":\"132000000000000000\",\"sid\":\"S-1-5-21-123\",\"sessionId\":1},\"owner\":{\"pid\":4000,\"start\":\"1000\",\"boot\":\"00000000-0000-0000-0000-000000000000\"}}",
+      "launch_id": "launch-live",
+      "nonce": "00000000000000000000000000000002",
+      "phase": "committed",
+      "rowid": 2
+    }
+  ],
+  "runtime_windows_copies": [
+    {
+      "body": "{\"identity\":{\"key\":\"facfb453805c5823cb645899946eccb7619c630d65145867f325a316fd5300e2\",\"owner\":\"owned-fixture|test-records|accept|test-distro\",\"project_id\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"worktree_id\":\"main\",\"source\":\"{ROOT}/alpha\",\"base\":\"C:\\\\devbox-records\\\\.devbox-v1\\\\dd364054aa0a0fffe2ffa210b46190fd\\\\40e5b0af145c49219e51f41f6acfc8c3\\\\main\",\"mapped_base\":\"{ROOT}/copies/owner/40e5b0af145c49219e51f41f6acfc8c3/main\"},\"revision\":\"revision-1\",\"writer\":null}",
+      "key": "facfb453805c5823cb645899946eccb7619c630d65145867f325a316fd5300e2",
+      "rowid": 1
+    }
+  ],
+  "runtime_windows_readers": [
+    {
+      "body": "{\"copy\":{\"key\":\"facfb453805c5823cb645899946eccb7619c630d65145867f325a316fd5300e2\",\"revision\":\"revision-1\",\"launch_id\":\"launch-done\"},\"project_id\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"run_id\":\"run-windows-done\",\"unit\":\"devbox-test-records-run-windows-done.service\",\"state\":\"closed\",\"owner\":{\"pid\":4000,\"start\":\"1000\",\"boot\":\"00000000-0000-0000-0000-000000000000\"},\"previous_attempt\":null,\"newest_nonce\":\"00000000000000000000000000000001\"}",
+      "copy_key": "facfb453805c5823cb645899946eccb7619c630d65145867f325a316fd5300e2",
+      "launch_id": "launch-done",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 1,
+      "run_id": "run-windows-done",
+      "state": "closed"
+    },
+    {
+      "body": "{\"copy\":{\"key\":\"facfb453805c5823cb645899946eccb7619c630d65145867f325a316fd5300e2\",\"revision\":\"revision-1\",\"launch_id\":\"launch-live\"},\"project_id\":\"40e5b0af145c49219e51f41f6acfc8c3\",\"run_id\":\"run-windows-live\",\"unit\":\"devbox-test-records-run-windows-live.service\",\"state\":\"submitted\",\"owner\":{\"pid\":4000,\"start\":\"1000\",\"boot\":\"00000000-0000-0000-0000-000000000000\"},\"previous_attempt\":null,\"newest_nonce\":\"00000000000000000000000000000002\"}",
+      "copy_key": "facfb453805c5823cb645899946eccb7619c630d65145867f325a316fd5300e2",
+      "launch_id": "launch-live",
+      "project_id": "40e5b0af145c49219e51f41f6acfc8c3",
+      "rowid": 2,
+      "run_id": "run-windows-live",
+      "state": "submitted"
+    }
+  ]
+}
