@@ -1,14 +1,18 @@
 //! The text that goes into a note: masked, dressed with where it came from, and unable to
-//! break out of its fence, link or comment or to forge a `devbox:` mark. Pure.
+//! break out of its fence or link, to hide what follows it in HTML or to forge a `devbox:`
+//! mark. Pure.
 use crate::insert_model::InsertSource;
 use crate::model::NotesError;
 use crate::reading::is_devbox_link;
 use crate::render::OPTIONS;
-use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
+use pulldown_cmark::{CodeBlockKind, Event, LinkType, Parser, Tag};
+use std::ops::Range;
 
 const MAX_TEXT: usize = 256 * 1024;
 const MAX_SOURCES: usize = 8;
 const LABEL_CHARS: usize = 200;
+/// Parses after which what still reads as HTML is escaped wholesale.
+const HTML_ROUNDS: usize = 8;
 
 #[derive(Debug, Clone, Copy)]
 pub enum DevboxLink {
@@ -64,7 +68,10 @@ pub fn compose(
         {
             return Err(NotesError::InvalidInput);
         }
-        let (label, count) = mask(label);
+        if label.trim().is_empty() {
+            return Err(NotesError::InvalidInput);
+        }
+        let (label, count) = masked_label(label, &mut mask);
         let entry = match link {
             Some((kind, id)) => devbox_link(kind, id, &label),
             None => escaped(&label),
@@ -80,7 +87,7 @@ pub fn compose(
         let body = if fenced {
             in_fence(&body)
         } else {
-            closed(body)
+            closed(html_as_text(body))
         };
         format!("출처: {} · {at}\n\n{body}", entries.join(", "))
     };
@@ -136,11 +143,28 @@ fn defused(text: &str) -> String {
         .replace("<!-- /devbox:", "&lt;!-- /devbox:")
 }
 
+fn one_line(label: &str) -> String {
+    let words = label.split(|c: char| c.is_whitespace() || c.is_control());
+    let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+    words.join(" ")
+}
+
+/// Masked as the one line it becomes. A stored value with line breaks of its own is only there
+/// before the lines are joined.
+fn masked_label(label: &str, mask: &mut impl FnMut(&str) -> (String, u32)) -> (String, u32) {
+    let (line, count) = mask(&one_line(label));
+    if count > 0 {
+        return (line, count);
+    }
+    match mask(label) {
+        (_, 0) => (line, 0),
+        found => found,
+    }
+}
+
 /// One line, cut before the escaping so that no escape is cut in half.
 fn escaped(label: &str) -> String {
-    let words = label.split(|c: char| c.is_whitespace() || c.is_control());
-    let line: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
-    let line: String = line.join(" ").chars().take(LABEL_CHARS).collect();
+    let line: String = one_line(label).chars().take(LABEL_CHARS).collect();
     let mut out = String::with_capacity(line.len());
     for c in defused(&line).chars() {
         if matches!(c, '\\' | '`' | '[' | ']' | '<') {
@@ -158,8 +182,65 @@ fn in_fence(text: &str) -> String {
     format!("{fence}text\n{text}\n{fence}")
 }
 
-/// `text` with the line that ends a fence or a comment it leaves open, which would otherwise
-/// take in whatever the note gets after it.
+/// Raw HTML shown as text: left as it is, an open comment or element would hide what the note
+/// gets after it. Escaping changes what the rest reads as, so it is parsed again.
+fn html_as_text(mut text: String) -> String {
+    for _ in 0..HTML_ROUNDS {
+        let mut html: Vec<usize> = Parser::new_ext(&text, OPTIONS)
+            .into_offset_iter()
+            .filter(|(event, _)| matches!(event, Event::Html(_) | Event::InlineHtml(_)))
+            .flat_map(|(_, range)| angles(&text, range))
+            .collect();
+        if html.is_empty() {
+            return text;
+        }
+        html.dedup();
+        text = escaped_at(&text, &html);
+    }
+    let autolinks: Vec<usize> = Parser::new_ext(&text, OPTIONS)
+        .into_offset_iter()
+        .filter(|(event, _)| {
+            matches!(
+                event,
+                Event::Start(Tag::Link {
+                    link_type: LinkType::Autolink | LinkType::Email,
+                    ..
+                })
+            )
+        })
+        .map(|(_, range)| range.start)
+        .collect();
+    let mut others = angles(&text, 0..text.len());
+    others.retain(|at| autolinks.binary_search(at).is_err());
+    escaped_at(&text, &others)
+}
+
+/// Where each `<` of `range` is.
+fn angles(text: &str, range: Range<usize>) -> Vec<usize> {
+    let found = text[range.clone()].match_indices('<');
+    found.map(|(at, _)| range.start + at).collect()
+}
+
+/// `text` with `&lt;` for the `<` at each of `places`, which are in order. A backslash before
+/// one was text in HTML, and stays text: an odd run of them would escape the `&`.
+fn escaped_at(text: &str, places: &[usize]) -> String {
+    let mut out = String::with_capacity(text.len() + places.len() * 4);
+    let mut from = 0;
+    for &at in places {
+        out.push_str(&text[from..at]);
+        let backslashes = text[..at].bytes().rev().take_while(|b| *b == b'\\').count();
+        if backslashes % 2 == 1 {
+            out.push('\\');
+        }
+        out.push_str("&lt;");
+        from = at + 1;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+/// `text` with the line that ends a fence it leaves open, which would otherwise take in
+/// whatever the note gets after it.
 fn closed(text: String) -> String {
     // A line that is not indented ends every list and quote: what still holds it is open.
     let probe = format!("{text}\n\nend\n");
@@ -167,18 +248,13 @@ fn closed(text: String) -> String {
     let closing = Parser::new_ext(&probe, OPTIONS)
         .into_offset_iter()
         .filter(|(_, range)| range.contains(&end))
-        .find_map(|(event, range)| {
-            let block = &probe[range.start..];
-            match event {
-                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) => {
-                    let mark = block.chars().next()?;
-                    Some(block.chars().take_while(|c| *c == mark).collect())
-                }
-                Event::Start(Tag::HtmlBlock) if block.trim_start().starts_with("<!--") => {
-                    Some("-->".to_owned())
-                }
-                _ => None,
+        .find_map(|(event, range)| match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) => {
+                let block = &probe[range.start..];
+                let mark = block.chars().next()?;
+                Some(block.chars().take_while(|c| *c == mark).collect::<String>())
             }
+            _ => None,
         });
     match closing {
         Some(closing) => format!("{text}\n{closing}"),
@@ -189,6 +265,8 @@ fn closed(text: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reading::render_reading;
+    use crate::render::{Budget, ImageResult};
 
     const AT: &str = "2026-12-24 14:03";
 
@@ -223,18 +301,15 @@ mod tests {
         assert_eq!(made(&out, &[]), (out.clone(), 0));
         out
     }
-    /// A paragraph appended after `text` is still read as a paragraph of its own.
+    /// The reading view still shows a paragraph appended after `text` as one of the note's own.
     fn leaves_the_note_open(text: &str) -> bool {
         let note = format!("{text}\n\nAFTER\n");
-        let mut paragraph = false;
-        for event in Parser::new_ext(&note, OPTIONS) {
-            match event {
-                Event::Start(tag) => paragraph = matches!(tag, Tag::Paragraph),
-                Event::Text(text) if paragraph && text.as_ref() == "AFTER" => return true,
-                _ => {}
-            }
-        }
-        false
+        let load = |_: &str| ImageResult::NotFound;
+        let (html, _) = render_reading(&note, &load, Budget::default()).expect("rendered");
+        let paragraph = html.trim_end().strip_suffix(">AFTER</p>");
+        paragraph
+            .and_then(|head| head.rsplit_once('<'))
+            .is_some_and(|(_, tag)| tag == "p" || tag.starts_with("p "))
     }
 
     #[test]
@@ -256,14 +331,12 @@ mod tests {
     }
 
     #[test]
-    fn a_conversation_keeps_its_markdown_and_closes_what_it_left_open() {
+    fn a_conversation_keeps_its_markdown_and_closes_an_open_fence() {
         for (text, closing) in [
             ("**bold**\n\n```rs\nx\n```", None),
             ("```rs\nfn a() {}", Some("```")),
             ("~~~~\n~~~\ncode", Some("~~~~")),
             ("  ````\n```", Some("````")),
-            ("a\n\n<!-- note\nmore", Some("-->")),
-            ("<!-- closed -->", None),
             ("- item\n\n  ```\n  in a list", None),
             ("> ```\n> quoted", None),
             ("text <!-- in a line", None),
@@ -277,6 +350,72 @@ mod tests {
             let head = "출처: [일](devbox:task/t1) · 2026-12-24 14:03";
             assert_eq!(out, format!("{head}\n\n{body}"));
             assert!(leaves_the_note_open(&out), "{out}");
+        }
+    }
+
+    #[test]
+    fn raw_html_of_a_conversation_is_shown_as_text() {
+        for text in [
+            "- <!--",
+            "> <!-- q",
+            "<!-- a --> <!-- b",
+            "<div>\n<!-- x",
+            "<script>",
+            "<style>",
+            "<?php",
+            "<![CDATA[",
+            "<!a",
+            "- <script>",
+            "<pre>",
+            "x <textarea> y",
+            "<div>\n```\ncode",
+            "<!-- closed -->",
+        ] {
+            let out = shown(text, &[task("일")]);
+            assert!(out.contains("&lt;"), "{text:?}: {out}");
+            assert!(leaves_the_note_open(&out), "{text:?}: {out}");
+        }
+    }
+
+    #[test]
+    fn what_the_escaping_uncovers_is_escaped_before_a_fence_is_closed() {
+        let body = |text: &str| {
+            let out = shown(text, &[task("일")]);
+            assert!(leaves_the_note_open(&out), "{out}");
+            out.split_once("\n\n").expect("source line").1.to_owned()
+        };
+        // Code and autolinks are not HTML.
+        let kept = "`<a>` <https://example.com>\n\n```\n<b>\n```";
+        assert_eq!(body(kept), kept);
+        // A backslash that was literal inside an HTML block stays visible.
+        assert_eq!(body("<div>\n\\<b>"), "&lt;div>\n\\\\&lt;b>");
+        // A fence line inside an HTML block opens a fence afterwards, which closes another one.
+        assert_eq!(
+            body("<div>\n```\n\n```\n<b>"),
+            "&lt;div>\n```\n\n```\n&lt;b>"
+        );
+        // More layers than rounds: then every `<` but an autolink's is escaped.
+        let layers = "<div>\n```\n\n```\n".repeat(20);
+        let out = body(&format!("`<a>` <https://example.com>\n\n{layers}<b>"));
+        assert!(out.starts_with("`&lt;a>` <https://example.com>\n"), "{out}");
+        assert_eq!(out.matches('<').count(), 1, "{out}");
+    }
+
+    #[test]
+    fn a_label_is_masked_as_the_one_line_it_becomes() {
+        let mask = |text: &str| {
+            let mut out = text.to_owned();
+            let mut count = 0;
+            for value in ["pa ss[word]", "-ab\ncd-"] {
+                count += out.matches(value).count() as u32;
+                out = out.replace(value, "[REDACTED]");
+            }
+            (out, count)
+        };
+        for label in ["x pa\nss[word] y", "x -ab\ncd- y"] {
+            let (out, masked) = compose("t", &[log(label)], AT, mask).expect("composed");
+            assert_eq!(masked, 1, "{out}");
+            assert!(out.starts_with("출처: x \\[REDACTED\\] y · "), "{out}");
         }
     }
 
@@ -363,6 +502,10 @@ mod tests {
             assert!(refused(text, &[]), "{text:?}");
         }
         assert!(refused("x", &[log("hid\u{1b}[0mden")]));
+        for label in ["", " \n\t "] {
+            assert!(refused("x", &[log(label)]), "{label:?}");
+            assert!(refused("x", &[run("r1", label)]), "{label:?}");
+        }
         for id in ["", "A", "a/b", "a)", &"a".repeat(65)] {
             assert!(refused("x", &[run(id, "web")]), "{id:?}");
             assert!(refused(
