@@ -146,14 +146,15 @@ impl Pipe {
         if id != format!("d{number}") {
             return None;
         }
-        let why = self.asked.remove(&number)?.why;
+        let Asked { why, write } = self.asked.remove(&number)?;
         self.heard = number;
-        // These are answered in the order they are asked: one asked before this state and still
-        // awaited was lost, and would keep another one from being asked.
+        // These are answered in the order they reach the tool: one written before this state and
+        // still awaited was lost, and would keep another one from being asked. The number does
+        // not tell the order, as a line that is written again keeps it.
         if matches!(why, Why::State { .. }) {
-            self.asked.retain(|&earlier, asked| {
+            self.asked.retain(|_, asked| {
                 let in_order = matches!(asked.why, Why::State { .. } | Why::LastText | Why::Queue);
-                earlier > number || !in_order
+                asked.write > write || !in_order
             });
         }
         Some((number, why))
@@ -171,10 +172,10 @@ impl Pipe {
         self.asked.remove(&number).map(|asked| asked.why)
     }
 
-    /// The number of the state asked because lines were lost, while it is unanswered.
+    /// The number of the latest state asked because lines were lost, while it is unanswered.
     pub fn lost_state(&self) -> Option<u64> {
         let lost = Why::State { after: After::Lost };
-        let mut asked = self.asked.iter();
+        let mut asked = self.asked.iter().rev();
         asked
             .find(|(_, asked)| asked.why == lost)
             .map(|(number, _)| *number)

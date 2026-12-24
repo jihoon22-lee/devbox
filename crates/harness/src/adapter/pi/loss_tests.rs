@@ -431,3 +431,72 @@ fn a_preset_with_characters_that_cannot_be_seen_can_only_be_refused() {
         assert_eq!(request.complete, complete, "{prefill:?}");
     }
 }
+
+#[test]
+fn a_steer_whose_message_was_lost_ends_with_an_ordinary_stop() {
+    let (mut drive, turn) = running();
+    queued(&mut drive, "s1");
+    // The lines that put it into the conversation are among the lost ones.
+    let lost = lose(&mut drive);
+    found(&mut drive, &lost, true);
+    let step = stop(&mut drive, &turn);
+    wrote(&mut drive, &step, 1);
+    fed(
+        &mut drive,
+        json!({"type": "queue_update", "steering": [], "followUp": []}),
+    );
+    let empty = json!({"steering": [], "followUp": []});
+    answered(&mut drive, &step, "clear_queue", empty.clone());
+    let settled = fed(
+        &mut drive,
+        json!({"type": "agent_settled", "aborted": true}),
+    );
+    let step = answered(&mut drive, &settled, "clear_queue", empty);
+    let finished = Event::Finished {
+        instruction: "s1".into(),
+    };
+    assert_eq!(step.events, [accepted("s1"), finished]);
+    drive.owes_nothing();
+}
+
+#[test]
+fn a_queue_that_is_written_again_is_still_waited_for() {
+    let (mut drive, turn) = running();
+    queued(&mut drive, "s1");
+    let step = stop(&mut drive, &turn);
+    let lost = lose(&mut drive);
+    // The line that empties the queue is written again, after the question about the state.
+    let again = unsent(&mut drive, &step, 0);
+    unsent(&mut drive, &step, 1);
+    found(&mut drive, &lost, true);
+    fed(
+        &mut drive,
+        json!({"type": "queue_update", "steering": [], "followUp": []}),
+    );
+    let data = json!({"steering": ["s1"], "followUp": []});
+    let step = answered(&mut drive, &again, "clear_queue", data);
+    let returned = Event::Returned {
+        instruction: "s1".into(),
+    };
+    assert_eq!(step.events, [returned]);
+    fed(
+        &mut drive,
+        json!({"type": "agent_settled", "aborted": false}),
+    );
+    drive.owes_nothing();
+}
+
+#[test]
+fn a_prompt_between_two_losses_still_gets_its_run() {
+    let mut drive = chat();
+    lose(&mut drive);
+    instruct(&mut drive, "i1", "go");
+    lose(&mut drive);
+    let begun = fed(&mut drive, event("agent_start"));
+    assert_eq!(turn_of(&begun).1, TurnBy::User);
+    let said = fed(
+        &mut drive,
+        json!({"type": "message_start", "message": {"role": "user", "content": "go"}}),
+    );
+    assert_eq!(said.events, [accepted("i1")]);
+}

@@ -202,7 +202,7 @@ impl Session {
     fn empty_queue(&mut self, step: &mut Step) {
         let talk = &self.0.talk;
         let asked = self.0.pipe.waits(|why| *why == Why::Queue);
-        if talk.turn.is_none() && talk.handed.left() && !asked {
+        if talk.turn.is_none() && talk.handed.any() && !asked {
             self.0.pipe.ask(step, Why::Queue, "clear_queue", json!({}));
         }
     }
