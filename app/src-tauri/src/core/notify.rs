@@ -23,7 +23,11 @@ pub struct AgentSearch {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunSearch {
-    pub project_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// `personal`, for a run without a project; exactly one of the two says whose run it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -31,7 +35,12 @@ pub struct RunSearch {
 }
 impl RunSearch {
     fn valid(&self) -> bool {
-        !self.project_id.trim().is_empty()
+        let owned = match (&self.project_id, &self.owner) {
+            (Some(id), None) => !id.trim().is_empty(),
+            (None, Some(owner)) => owner == "personal",
+            _ => false,
+        };
+        owned
             && self.run_id.as_ref().is_none_or(|id| !id.trim().is_empty())
             && self.task.as_ref().is_none_or(|id| !id.trim().is_empty())
             && (self.run_id.is_some() || self.task.is_some())
@@ -81,18 +90,20 @@ pub fn run_uri(search: &RunSearch) -> Option<String> {
     if !search.valid() {
         return None;
     }
-    let mut uri = format!(
-        "{}://runs?projectId={}",
+    let query: Vec<String> = [
+        ("projectId", &search.project_id),
+        ("owner", &search.owner),
+        ("runId", &search.run_id),
+        ("task", &search.task),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| Some(format!("{key}={}", encode(value.as_deref()?))))
+    .collect();
+    Some(format!(
+        "{}://runs?{}",
         CHANNEL.config().protocol,
-        encode(&search.project_id)
-    );
-    if let Some(id) = &search.run_id {
-        uri.push_str(&format!("&runId={}", encode(id)));
-    }
-    if let Some(task) = &search.task {
-        uri.push_str(&format!("&task={}", encode(task)));
-    }
-    Some(uri)
+        query.join("&")
+    ))
 }
 pub fn route_for(uri: &str) -> Option<NavigationTarget> {
     let uri = uri
@@ -109,12 +120,14 @@ pub fn route_for(uri: &str) -> Option<NavigationTarget> {
     }
     let query = uri.strip_prefix("runs?")?;
     let mut project_id = None;
+    let mut owner = None;
     let mut run_id = None;
     let mut task = None;
     for part in query.split('&') {
         let (key, value) = part.split_once('=')?;
         let slot = match key {
             "projectId" => &mut project_id,
+            "owner" => &mut owner,
             "runId" => &mut run_id,
             "task" => &mut task,
             _ => return None,
@@ -125,7 +138,8 @@ pub fn route_for(uri: &str) -> Option<NavigationTarget> {
         *slot = Some(decode(value)?);
     }
     let search = RunSearch {
-        project_id: project_id?,
+        project_id,
+        owner,
         run_id,
         task,
     };
@@ -244,9 +258,18 @@ mod tests {
     }
     #[test]
     fn run_targets_roundtrip_unicode_slashes_and_delimiters_and_preserve_pending_ack() {
-        for run_id in [Some("run/한글?=&%".into()), None] {
+        let run = || Some("run/한글?=&%".to_owned());
+        let project = || Some("프로젝트/a".to_owned());
+        let personal = || Some("personal".to_owned());
+        for (project_id, owner, run_id) in [
+            (project(), None, run()),
+            (project(), None, None),
+            (None, personal(), run()),
+            (None, personal(), None),
+        ] {
             let search = RunSearch {
-                project_id: "프로젝트/a".into(),
+                project_id,
+                owner,
                 run_id,
                 task: Some("test/검사 ?&=#%".into()),
             };
@@ -263,7 +286,10 @@ mod tests {
             assert_eq!(queue.pending(), Some(run.clone()));
             let json = serde_json::to_value(&run).unwrap();
             assert_eq!(json["to"], "/runs");
-            assert_eq!(json["search"]["projectId"], search.project_id);
+            for (key, value) in [("projectId", &search.project_id), ("owner", &search.owner)] {
+                let sent = json["search"].get(key).and_then(|sent| sent.as_str());
+                assert_eq!(sent, value.as_deref());
+            }
             assert_eq!(json["search"]["task"], search.task.unwrap());
             assert_eq!(
                 json["search"].get("runId").is_some(),
@@ -271,6 +297,34 @@ mod tests {
             );
             queue.acknowledge(run.sequence);
             assert!(queue.pending().is_none());
+        }
+    }
+    /// `native.test.ts` of the app reads the same table.
+    #[test]
+    fn run_links_follow_the_table_shared_with_the_app() {
+        #[derive(Deserialize)]
+        struct Row {
+            uri: String,
+            search: serde_json::Value,
+        }
+        let table = include_str!("../../../src/features/notifications/run-links.json");
+        let rows: Vec<Row> = serde_json::from_str(table).unwrap();
+        assert!(rows.len() > 20);
+        for Row { uri, search } in rows {
+            let uri = self::uri(&uri);
+            let target = route_for(&uri);
+            if search.is_null() {
+                assert_eq!(target, None, "{uri}");
+                continue;
+            }
+            let found = serde_json::to_value(&target).unwrap();
+            let expected = serde_json::json!({ "to": "/runs", "search": search });
+            assert_eq!(found, expected, "{uri}");
+            // The app names a run the same way, and the toast gets the same address again.
+            let Ok(NavigationTarget::Runs(sent)) = serde_json::from_value(expected) else {
+                panic!("the app's target is refused: {uri}");
+            };
+            assert_eq!(run_uri(&sent), Some(uri));
         }
     }
     #[test]

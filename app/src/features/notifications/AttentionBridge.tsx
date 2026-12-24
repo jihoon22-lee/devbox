@@ -9,7 +9,7 @@ import { targetKey } from "../../workbench/target";
 import { useActivityHealth } from "../activity/useActivityStatus";
 import { useAgentData } from "../agents/AgentData";
 import { STATE_LABEL, taskFolder, toolLabel } from "../agents/model";
-import { ownerOf, projectOf } from "../runs/owner";
+import { ownerOf } from "../runs/owner";
 import { missedChats } from "./missedChats";
 import { nativeAttention, nativeBadge, type RunNavigation } from "./native";
 import { NOTICE_LIMIT, type Notice, type NoticeInput, PENDING_SCHEDULE_LIMIT, useNotifications } from "./store";
@@ -18,6 +18,7 @@ const runReason: Record<NotificationReason, string> = {
   startLimit: "서비스 재시작 한도 초과",
   schedule_failed: "예약 실행 실패",
   schedule_trust_required: "예약 실행 승인 필요",
+  folderChanged: "폴더가 없거나 바뀌어 서비스를 시작하지 않음",
 };
 // Keep replay identity after clear for up to two full rounds in this RPC session.
 const seenRunEvents = new WeakMap<RpcClient, Map<string, number>>();
@@ -34,20 +35,20 @@ function deliverRunEvents(seen: Map<string, number>, events: Notification[], atS
     // A manual restart or a later approval episode can reuse the run or task ID.
     const key = `run:${event.id}`;
     if (!rememberRun(seen, key, store.clearGeneration)) continue;
-    // A personal run has no address yet, so its notice carries no link.
-    const projectId = projectOf(ownerOf(event));
-    const target: RunNavigation | undefined =
-      projectId === undefined
-        ? undefined
-        : {
-            to: "/runs",
-            search: {
-              projectId,
-              ...(event.runId ? { runId: event.runId } : {}),
-              ...(event.task ? { task: event.task } : {}),
-            },
-          };
-    const title = runReason[event.reason];
+    const owner = ownerOf(event);
+    const target: RunNavigation = {
+      to: "/runs",
+      search: {
+        ...(owner.kind === "project" ? { projectId: owner.id } : { owner: "personal" }),
+        ...(event.runId ? { runId: event.runId } : {}),
+        ...(event.task ? { task: event.task } : {}),
+      },
+    };
+    // Nobody approves a personal schedule: saving it again is what lets it run.
+    const title =
+      owner.kind === "personal" && event.reason === "schedule_trust_required"
+        ? "내용이 바뀐 예약을 실행하지 않음"
+        : runReason[event.reason];
     const body = event.task ?? event.runId ?? "실행 설정을 확인하세요.";
     const scheduleApproval = event.reason === "schedule_trust_required";
     batch.push({ key, id: event.id, kind: "run" as const, title, body, target, scheduleApproval });

@@ -274,7 +274,10 @@ export class RunWire extends ProjectWire {
       rev: this.rev,
       readMs: this.readMs,
       unavailable: this.unavailable,
-      rows: (query.scope.kind === "unlinked" ? [] : (this.rows ?? rows))
+      rows: (this.rows ?? rows)
+        .filter(
+          (row) => query.scope.kind === "all" || (row.owner.kind === "personal") === (query.scope.kind === "unlinked"),
+        )
         .filter((row) => !text || row.id.toLowerCase().includes(text))
         .filter((row) => !query.kinds.length || query.kinds.includes(row.group))
         .filter((row) => !query.states.length || query.states.includes(row.run && live(row.run.run) ? "live" : "other"))

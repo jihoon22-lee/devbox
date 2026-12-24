@@ -1,6 +1,7 @@
 import { useRenameReport } from "../features/notes/renameReportStore";
 import { type Scope, useCurrentProject } from "../features/projects/store";
 import { revealRun } from "../features/runs/runReveal";
+import { linkOwner } from "../features/runs/search";
 import { SETTINGS_TABS, type SettingsTab, useSettingsUi } from "../features/settings/open";
 import { sourceLink } from "../features/source/sourceLink";
 import { toolsSearch } from "../features/tools/search";
@@ -15,8 +16,11 @@ import { parseTarget, type Target, targetKey } from "./target";
 export interface Link {
   /** The list on the left. Without it the list stays (settings, search). */
   section?: string;
-  /** Only on an address that names a project and no target. */
-  scope?: Scope;
+  /**
+   * Only on an address that names an owner and no target. `personal` asks for a list that has the personal
+   * rows: the one on screen stays, unless it is a project's.
+   */
+  scope?: Scope | { kind: "personal" };
   target?: Target;
   /** A look at the target: the next one may replace its tab. */
   place?: "preview";
@@ -35,14 +39,9 @@ export function readLink(pathname: string, search: Record<string, unknown>): Lin
   if (pathname === "/settings") return settingsLink(search);
   if (pathname === "/notes") return noteLink(search);
   if (pathname === "/tools") return toolsLink(search);
-  let target: Target | undefined;
-  if (pathname === "/runs") {
-    target = parseTarget({ kind: "run", id: search.runId });
-    // Without a run the address names a project, and perhaps a definition in its list.
-    if (!target) return projectLink(search);
-  } else if (pathname === "/source") return sourceLink(search);
-  else if (pathname === "/agents") return agentLink(search);
-  return target && { section: pathname, target };
+  if (pathname === "/runs") return runsLink(search);
+  if (pathname === "/source") return sourceLink(search);
+  if (pathname === "/agents") return agentLink(search);
 }
 
 function settingsLink({ tab }: Record<string, unknown>): Link {
@@ -85,18 +84,24 @@ function toolsLink(search: Record<string, unknown>): Link | undefined {
 
 const named = (value: unknown): value is string => typeof value === "string" && !!value.trim() && value.length <= 256;
 
-function projectLink({ projectId, task }: Record<string, unknown>): Link | undefined {
-  if (!named(projectId)) return;
-  return {
-    section: "/runs",
-    scope: { kind: "project", id: projectId },
-    ...(named(task) && { prepare: () => revealRun(projectId, task) }),
-  };
+function runsLink(search: Record<string, unknown>): Link | undefined {
+  const owner = linkOwner(search);
+  // An owner nobody knows, or two of them.
+  if (!owner && search.owner !== undefined) return;
+  // A run is found by its ID alone.
+  const target = parseTarget({ kind: "run", id: search.runId });
+  if (target) return { section: "/runs", target };
+  // Without a run the address names an owner, and perhaps a definition in its list.
+  if (!owner || (owner.kind === "project" && !named(owner.id))) return;
+  const { task } = search;
+  return { section: "/runs", scope: owner, ...(named(task) && { prepare: () => revealRun(owner, task) }) };
 }
 
-function showScope(scope: Scope): void {
+function showScope(scope: NonNullable<Link["scope"]>): void {
   const project = useCurrentProject.getState();
-  if (scope.kind === "unlinked") project.showUnlinked();
+  if (scope.kind === "personal") {
+    if (project.id !== undefined) project.showUnlinked();
+  } else if (scope.kind === "unlinked") project.showUnlinked();
   else project.set(scope.kind === "project" ? scope.id : undefined);
 }
 

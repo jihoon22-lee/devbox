@@ -116,8 +116,20 @@ impl ProcessSampler {
                 .then_with(|| b.cpu_percent.total_cmp(&a.cpu_percent))
                 .then(a.pid.cmp(&b.pid))
         });
-        let project_count = result.iter().take_while(|p| prioritized(p)).count();
-        result.truncate(project_count.saturating_add(50));
+        // Beyond the 50 busiest stay the rows somebody asks for: those of the selected project, or
+        // without one those of the personal runs, whose pane has no project to select.
+        let mut others = 50;
+        result.retain(|p| {
+            let asked = match selected {
+                Some(_) => prioritized(p),
+                None => p.run_id.is_some() && p.project_id.is_none(),
+            };
+            if !asked && others > 0 {
+                others -= 1;
+                return true;
+            }
+            asked
+        });
         // Keep query responses below the existing transport budget; never silently drop project rows.
         if serde_json::to_vec(&result)
             .map_err(|e| devbox_protocol::Fail::Internal(e.to_string()))?

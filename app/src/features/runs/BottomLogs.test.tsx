@@ -129,15 +129,15 @@ test.each(scopes)("%s with a pin opens it and asks no latest run", async (_, sco
 test.each(scopes)("%s without a pin", async (name, scope) => {
   useCurrentProject.setState(scope);
   const { wire } = setup();
-  if (name !== "미연결") {
-    await replyRecent(wire);
-    expect(wire.request("runtime.runs").params).toEqual({ projectId: scope.id ?? null, limit: 1 });
-    return;
-  }
-  await waitFor(() => expect(wire.client.state).toBe("ready"));
-  expect(await screen.findByText("로그 소스를 추가해 주세요.")).toBeInTheDocument();
-  expect(wire.requests("runtime.runs")).toHaveLength(0);
-  expect(wire.requests("logs.open")).toHaveLength(0);
+  await replyRecent(wire);
+  expect(wire.requests("runtime.runs")).toHaveLength(1);
+  // Unlinked work has the latest personal run.
+  expect(wire.request("runtime.runs").params).toEqual(
+    name === "미연결"
+      ? { owner: { kind: "personal" }, projectId: null, limit: 1 }
+      : { projectId: scope.id ?? null, limit: 1 },
+  );
+  expect(wire.request("logs.open").params).toMatchObject({ sources: [{ kind: "run", runId: "run-1" }] });
 });
 
 test("전체 with no project adds a file source and pins it to personal", async () => {

@@ -1,10 +1,11 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Definition, Run } from "../../rpc/gen/rpc";
+import type { Definition, OverviewRow, Run } from "../../rpc/gen/rpc";
 import { useToasts } from "../../ui";
 import { activePane } from "../../workbench/layout";
 import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { renderSection } from "../../workbench/test-area";
+import { NotificationCenter } from "../notifications/NotificationCenter";
 import { useNotifications } from "../notifications/store";
 import { useCurrentProject } from "../projects/store";
 import { projects } from "../projects/test-wire";
@@ -285,7 +286,7 @@ test("a revealed row that a filter hides clears the filter", async () => {
   await show(wire);
   await userEvent.type(list().getByRole("searchbox", { name: "실행 찾기" }), "web");
   await waitFor(() => expect(list().queryByRole("button", { name: "api 로그" })).toBeNull());
-  act(() => revealRun("p", "api"));
+  act(() => revealRun({ kind: "project", id: "p" }, "api"));
   await waitFor(async () => expect(await row("api")).toHaveAttribute("aria-current", "true"), { timeout: 3_000 });
   expect(list().getByRole("searchbox", { name: "실행 찾기" })).toHaveValue("");
   expect(shown()).toEqual({ kind: "run", id: "run-2" });
@@ -327,6 +328,64 @@ test("an address from [미연결] still shows the row of its task", async () => 
   await show(wire, "/runs?projectId=p&task=api");
   await waitFor(async () => expect(await row("api")).toHaveAttribute("aria-current", "true"), { timeout: 3_000 });
   await waitFor(() => expect(shown()).toEqual({ kind: "run", id: "run-2" }));
+});
+
+const personalRow = (id: string, over: Partial<OverviewRow> = {}): OverviewRow => ({
+  owner: { kind: "personal" },
+  group: "task",
+  id,
+  definition: { state: "known", source: "thisPc", needsApproval: false },
+  others: [],
+  otherCount: 0,
+  ...over,
+});
+
+test("the notice of a changed personal schedule leaves the project's scope and marks its row", async () => {
+  const wire = new RunWire();
+  const schedule = { task: "backup", cron: "0 3 * * *" };
+  wire.rows = [
+    personalRow("nightly", { group: "schedule", schedule }),
+    // The same name in the project that was on screen is another schedule.
+    { ...personalRow("nightly", { group: "schedule", schedule }), owner: { kind: "project", id: "p" } },
+  ];
+  useNotifications.getState().push({
+    key: "run:schedule-personal-nightly-1000",
+    id: "schedule-personal-nightly-1000",
+    kind: "run",
+    title: "내용이 바뀐 예약을 실행하지 않음",
+    body: "nightly",
+    target: { to: "/runs", search: { owner: "personal", task: "nightly" } },
+  });
+  renderSection(
+    <>
+      <NotificationCenter />
+      <RunsRoute />
+    </>,
+    { client: wire.client },
+  );
+  const marked = () => [...document.querySelectorAll('[aria-current="true"]')];
+  await waitFor(() => expect(reads(wire)).toBeGreaterThan(0));
+  await userEvent.click(screen.getByRole("button", { name: "알림 1개" }));
+  await userEvent.click(screen.getByRole("button", { name: /내용이 바뀐 예약을 실행하지 않음/ }));
+  expect(useCurrentProject.getState()).toMatchObject({ id: undefined, unlinked: true });
+  expect(wire.request("runtime.overview", -1).params).toMatchObject({ scope: { kind: "unlinked" } });
+  await waitFor(() => expect(marked()).toHaveLength(1), { timeout: 3_000 });
+  expect(marked()[0]).toHaveTextContent("nightly");
+  expect(list().queryByText("미연결 항목이 없습니다.")).toBeNull();
+});
+
+test("an address of a personal task stays in [전체] and takes the personal row of that name", async () => {
+  useCurrentProject.setState({ id: undefined, unlinked: false });
+  const wire = new RunWire();
+  const mine = runOf("api", "mine", { projectId: null });
+  wire.rows = [
+    { ...personalRow("api", { run: { run: runOf("api", "run-2") } }), owner: { kind: "project", id: "p" } },
+    personalRow("api", { run: { run: mine } }),
+  ];
+  wire.records = { mine };
+  await show(wire, "/runs?owner=personal&task=api");
+  await waitFor(() => expect(shown()).toEqual({ kind: "run", id: "mine" }), { timeout: 3_000 });
+  expect(useCurrentProject.getState()).toMatchObject({ id: undefined, unlinked: false });
 });
 
 test("a definition read that gets no answer is given up, and the next press reads again", async () => {

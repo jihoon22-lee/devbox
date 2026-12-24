@@ -191,7 +191,11 @@ export function RunTab({
           )}
           {feedback && <p role="status">{feedback}</p>}
           <div className={s.runLogs}>
-            <LogView sources={[{ kind: "run", runId: id }]} projectId={owner} onOpenLocation={openLocation} />
+            <LogView
+              sources={[{ kind: "run", runId: id }]}
+              owner={{ kind: "project", id: owner }}
+              onOpenLocation={openLocation}
+            />
           </div>
         </>
       ) : (

@@ -2,8 +2,9 @@ import { renderHook } from "@testing-library/react";
 import { openTarget } from "../../workbench/open";
 import { resetWorkbench } from "../../workbench/store";
 import { requestHandled, useRequested } from "../agents/chat/requested";
-import { nativeAttention, nativeBadge, subscribeNativeNavigation } from "./native";
-import { useNotifications } from "./store";
+import { nativeAttention, nativeBadge, type RunNavigation, subscribeNativeNavigation } from "./native";
+import links from "./run-links.json";
+import { safeTarget, useNotifications } from "./store";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn(), label: "main" }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
@@ -171,6 +172,35 @@ test("run attention retains its typed target and warm run navigation wins over c
   expect(navigate).toHaveBeenCalledTimes(1);
   off();
 });
+
+// `core/notify.rs` of the Windows app reads the same table, address by address.
+test.each(links.map(({ note, uri, search }) => [note, uri, search] as const))(
+  "a run link (%s) %s names exactly one owner, or goes nowhere",
+  async (_, uri, search) => {
+    native();
+    let deliver!: (event: { payload: unknown }) => void;
+    mocks.listen.mockImplementation(async (_name, callback) => {
+      deliver = callback;
+      return vi.fn();
+    });
+    const navigate = vi.fn().mockResolvedValue(undefined);
+    const off = subscribeNativeNavigation(navigate);
+    await tick();
+    const named = Object.fromEntries(new URLSearchParams(uri.split("?")[1]));
+    deliver({ payload: { sequence: 1, to: "/runs", search: named } });
+    await tick();
+    if (!search) expect(navigate).not.toHaveBeenCalled();
+    else {
+      expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: "/runs", search });
+      // The notice center keeps it as it is, and Windows gets what its side reads.
+      expect(safeTarget({ to: "/runs", search })).toEqual({ to: "/runs", search });
+      const target = { to: "/runs", search } as RunNavigation;
+      await nativeAttention({ id: "run-run-1-start-limit-1", title: "알림", visible: false, target });
+      expect(mocks.invoke).toHaveBeenLastCalledWith("notify_attention", { a: expect.objectContaining({ target }) });
+    }
+    off();
+  },
+);
 
 test("a target that was not shown keeps its notice unread and is still acknowledged once", async () => {
   native();

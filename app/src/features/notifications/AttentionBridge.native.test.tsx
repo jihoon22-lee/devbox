@@ -160,7 +160,10 @@ test("a run that ended while the window is hidden is still announced", async () 
   expect(mocks.attention).toHaveBeenCalledTimes(1);
   expect(useNotifications.getState().items).toHaveLength(1);
 });
-test("a notice of a personal run is shown without a link", async () => {
+test.each([
+  ["startLimit", "서비스 재시작 한도 초과"],
+  ["folderChanged", "폴더가 없거나 바뀌어 서비스를 시작하지 않음"],
+])("a notice of a personal run (%s) says whose it is, to Windows as well", async (reason, title) => {
   mocks.attention.mockReset();
   const wire = new ProjectWire();
   render(
@@ -177,12 +180,18 @@ test("a notice of a personal run is shown without a link", async () => {
       type: "event",
       subId: sub.id,
       rev: "1",
-      payload: { id: "personal-1", projectId: null, runId: "run-1", task: "backup", reason: "startLimit" },
+      payload: { id: "personal-1", projectId: null, runId: "run-1", task: "backup", reason },
     }),
   );
-  expect(useNotifications.getState().items[0]).toMatchObject({ id: "personal-1", body: "backup" });
-  expect(useNotifications.getState().items[0]?.target).toBeUndefined();
-  expect(mocks.attention.mock.lastCall?.[0].target).toBeUndefined();
+  const target = { to: "/runs", search: { owner: "personal", runId: "run-1", task: "backup" } };
+  expect(useNotifications.getState().items).toMatchObject([{ id: "personal-1", title, body: "backup", target }]);
+  expect(mocks.attention).toHaveBeenCalledExactlyOnceWith({
+    id: "personal-1",
+    title,
+    body: "backup",
+    visible: false,
+    target,
+  });
 });
 test("preflight and trust failures retain the exact project and task without inventing a run", async () => {
   mocks.attention.mockReset();

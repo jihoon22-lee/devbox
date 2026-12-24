@@ -274,6 +274,57 @@ test("pinning a run of another project than the current one says where it went",
   expect(useToasts.getState().items.map((item) => item.title)).toEqual(["alpha의 하단 로그에 고정했습니다"]);
 });
 
+const mine: Run = { ...runFixture, id: "mine", projectId: null, defId: "backup" };
+
+test("a personal run's pane has its name, its past runs and the pin of the personal list", async () => {
+  usePinnedLogSources.setState({ byOwner: {} });
+  const wire = new RunWire();
+  wire.records = { mine };
+  wire.history = [mine, { ...ended("old", 0), projectId: null, defId: "backup" }];
+  wire.ports = [{ port: 4000, runId: "mine" }];
+  await open(wire, "mine");
+  expect(await pane().findByRole("heading", { name: "backup" })).toBeVisible();
+  expect(await pane().findByRole("combobox", { name: "지난 실행" })).toHaveValue("mine");
+  const past = { owner: { kind: "personal" }, projectId: null, defId: "backup", limit: 100, cursor: { at: "newest" } };
+  for (const { params } of wire.requests("runtime.runs")) expect(params).toEqual(past);
+  expect(await pane().findByRole("button", { name: "포트 4000 브라우저로 열기" })).toBeVisible();
+  // The bottom logs on screen are the ones of project `p`.
+  await userEvent.click(pane().getByRole("button", { name: "하단 로그에 고정" }));
+  expect(usePinnedLogSources.getState().byOwner).toEqual({ personal: [{ kind: "run", runId: "mine" }] });
+  expect(useToasts.getState().items.map((item) => item.title)).toEqual(["개인의 하단 로그에 고정했습니다"]);
+  useToasts.setState({ items: [] });
+  act(() => useCurrentProject.getState().showUnlinked());
+  await userEvent.click(pane().getByRole("button", { name: "하단 로그에 고정" }));
+  expect(useToasts.getState().items).toEqual([]);
+});
+
+test("a file link of a personal run asks with that run, and says why a file is not opened here", async () => {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(320);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(900);
+  const wire = new RunWire();
+  wire.records = { mine };
+  wire.projects = [];
+  await open(wire, "mine");
+  await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(1));
+  await act(async () => {});
+  const source = { kind: "run", runId: "mine" };
+  const line = { src: source, ts: "2026-01-01T00:00:00Z", stream: "stderr", text: "at src/a.ts:3:1" };
+  act(() => {
+    for (const listen of wire.frames)
+      listen(streamFrame(101, 0, new TextEncoder().encode(`${JSON.stringify(line)}\n`)));
+  });
+  await userEvent.click(await pane().findByRole("button", { name: "src/a.ts:3:1" }));
+  await waitFor(() => expect(wire.requests("observe.resolve_location")).toHaveLength(1));
+  expect(wire.request("observe.resolve_location").params).toEqual({ path: "src/a.ts", line: 3, column: 1, source });
+  await act(async () =>
+    wire.reply("observe.resolve_location", { path: "/home/me/tools/src/a.ts", line: 3, column: 1 }),
+  );
+  expect(await pane().findByRole("alert")).toHaveTextContent(
+    "파일 위치를 열지 못했습니다. 프로젝트 밖의 파일입니다. 외부 편집기로 열어 주세요.",
+  );
+  vi.restoreAllMocks();
+});
+
 test("전체에서 고정하면 그 프로젝트의 목록이라고 알린다", async () => {
   usePinnedLogSources.setState({ byOwner: {} });
   const wire = new RunWire();

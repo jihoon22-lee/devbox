@@ -99,6 +99,47 @@ fn process_stat_cpu_delta_priority_and_disappearing_entries() {
         0.0
     );
 }
+/// An idle personal run has no project whose rows its pane could ask for.
+#[test]
+fn an_idle_personal_run_keeps_its_row_past_the_busiest_fifty() {
+    let temp = tempfile::tempdir().expect("owned proc fixture");
+    fs::write(temp.path().join("stat"), "btime 1700000000\n").expect("boot time");
+    for pid in 10..72 {
+        let path = temp.path().join(pid.to_string());
+        fs::create_dir(&path).expect("process directory");
+        fs::write(path.join("stat"), stat(pid, 100, 1234)).expect("process stat");
+        if pid >= 70 {
+            let unit = format!("0::/user.slice/devbox-run-{pid}.service\n");
+            fs::write(path.join("cgroup"), unit).expect("owned run unit");
+        }
+    }
+    let run = |pid: u32, project_id: Option<&str>| UnitRun {
+        unit: format!("devbox-run-{pid}.service"),
+        run_id: pid.to_string(),
+        project_id: project_id.map(str::to_owned),
+        def_id: "web".into(),
+    };
+    let proc = ProcFs::fixture(temp.path().into(), Arc::new(|| 0), 100, 4096);
+    let pids = |selected| {
+        ProcessSampler::default()
+            .sample(
+                &proc,
+                &[ProjectRoot {
+                    id: "p".into(),
+                    path: "/project".into(),
+                }],
+                &[run(70, Some("p")), run(71, None)],
+                selected,
+            )
+            .expect("process snapshot")
+            .into_iter()
+            .map(|row| row.pid)
+            .collect::<Vec<_>>()
+    };
+    let busiest: Vec<u32> = (10..60).collect();
+    assert_eq!(pids(None), [&busiest[..], &[71]].concat());
+    assert_eq!(pids(Some("p")), [&[70], &busiest[..]].concat());
+}
 #[tokio::test]
 async fn kill_refuses_a_reused_pid_and_signals_only_owned_children() {
     struct Child(std::process::Child);

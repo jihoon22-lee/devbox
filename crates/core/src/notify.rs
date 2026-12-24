@@ -17,6 +17,8 @@ pub struct Notification {
 #[serde(rename_all = "camelCase")]
 pub enum NotificationReason {
     StartLimit,
+    /// A personal service was not started again: its saved folder is gone or another one.
+    FolderChanged,
     #[serde(rename = "schedule_failed")]
     ScheduleFailed,
     #[serde(rename = "schedule_trust_required")]

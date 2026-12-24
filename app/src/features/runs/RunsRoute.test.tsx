@@ -372,7 +372,7 @@ test.each(["a dialog is open", "text is being composed"])(
       const field = document.body.appendChild(document.createElement("input"));
       act(() => void field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
     }
-    act(() => revealRun("p", "api"));
+    act(() => revealRun({ kind: "project", id: "p" }, "api"));
     await waitFor(() => expect(panes()).toContainEqual({ kind: "run", id: "run-2" }));
     expect(shown()).toEqual({ kind: "run", id: "run-1" });
     document.body.querySelector(":scope > input")?.remove();
@@ -386,9 +386,9 @@ test("the mark of the revealed row goes with the next press, and moves with anot
       node.getAttribute("aria-label"),
     );
   await row("web");
-  act(() => revealRun("p", "api"));
+  act(() => revealRun({ kind: "project", id: "p" }, "api"));
   await waitFor(() => expect(marked()).toEqual(["api 로그"]));
-  act(() => revealRun("p", "db"));
+  act(() => revealRun({ kind: "project", id: "p" }, "db"));
   await waitFor(() => expect(marked()).toEqual(["db 로그"]));
   await userEvent.click(await row("web"));
   expect(marked()).toEqual([]);

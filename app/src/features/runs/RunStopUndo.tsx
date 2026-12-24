@@ -63,10 +63,10 @@ export function RunStopUndo() {
             return;
           await attempt();
         }
+        const owner = ownerOf(current.run);
+        const list = owner.kind === "personal" ? { owner } : { projectId: owner.id };
         await Promise.all([
-          qc.invalidateQueries({
-            queryKey: ["runtime.list", { projectId: projectOf(ownerOf(current.run)), cursor: null }],
-          }),
+          qc.invalidateQueries({ queryKey: ["runtime.list", { ...list, cursor: null }] }),
           qc.invalidateQueries({ queryKey: ["runtime.get", { runId: current.run.id }] }),
         ]);
         useToasts.getState().push({ tone: "ok", title: `${current.run.defId} 다시 시작됨` });

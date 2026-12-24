@@ -153,10 +153,22 @@ impl RuntimeService {
             value.run.ready = false;
             value.run.pid = None;
         }
-        let alert = hit_limit && !value.start_limit_notified;
-        if alert {
+        let personal = value.run.project_id.is_none();
+        let alert = if hit_limit && !value.start_limit_notified {
             value.start_limit_notified = true;
-        }
+            Some(NotificationReason::StartLimit)
+        } else if !hit_limit
+            && before.run.state.is_live()
+            && value.run.state == RunState::Failed
+            && value.run.kind == RunKind::Service
+            && value.restart != RestartPolicy::No
+            && kept_out_of_folder(&unit, personal)
+        {
+            // It leaves the live states only once, so this is told only once.
+            Some(NotificationReason::FolderChanged)
+        } else {
+            None
+        };
         if value != before {
             let outcome = if unknown {
                 ScheduleOutcome::Unknown
@@ -164,8 +176,8 @@ impl RuntimeService {
                 ScheduleOutcome::from_run_state(value.run.state)
             };
             let rev = self.save_run_as(&value, outcome).await?;
-            if alert {
-                raise(&self.hub, rev, &start_limit_notification(&value.run));
+            if let Some(reason) = alert {
+                raise(&self.hub, rev, &service_notification(&value.run, reason));
             }
         }
         Ok(value.run)
@@ -258,6 +270,14 @@ fn polling_deadline(
     *next
 }
 
+/// The folder of a personal run was gone or another one at the last start.
+fn kept_out_of_folder(unit: &devbox_core::systemd::UnitState, personal: bool) -> bool {
+    personal
+        && unit
+            .main_status
+            .is_some_and(|s| launch::FOLDER_EXITS.contains(&s))
+}
+
 fn start_limit_hit(
     unit: &devbox_core::systemd::UnitState,
     personal: bool,
@@ -269,11 +289,7 @@ fn start_limit_hit(
         return true;
     }
     // Its folder, not the limit, ended the restarts of this service.
-    if personal
-        && unit
-            .main_status
-            .is_some_and(|s| launch::FOLDER_EXITS.contains(&s))
-    {
+    if kept_out_of_folder(unit, personal) {
         return false;
     }
     let Some(limit) = limit else {
@@ -303,13 +319,18 @@ fn start_limit_hit(
         _ => false,
     }
 }
-fn start_limit_notification(run: &Run) -> Notification {
+/// Why a service is no longer started again.
+fn service_notification(run: &Run, reason: NotificationReason) -> Notification {
+    let what = match reason {
+        NotificationReason::FolderChanged => "folder",
+        _ => "start-limit",
+    };
     Notification {
-        id: format!("run-{}-start-limit-{}", run.id, run.started_ms),
+        id: format!("run-{}-{what}-{}", run.id, run.started_ms),
         project_id: run.project_id.clone(),
         run_id: Some(run.id.clone()),
         task: Some(run.def_id.clone()),
-        reason: NotificationReason::StartLimit,
+        reason,
     }
 }
 #[cfg(test)]
@@ -335,12 +356,15 @@ mod tests {
             agent_id: None,
             windows: None,
         };
-        let n = start_limit_notification(&run);
+        let n = service_notification(&run, NotificationReason::StartLimit);
         assert_eq!(n.task.as_deref(), Some("api"));
         assert_eq!(n.id, "run-r1-start-limit-42");
         assert_eq!(n.project_id.as_deref(), Some("p"));
         assert_eq!(n.run_id.as_deref(), Some("r1"));
         assert!(matches!(n.reason, NotificationReason::StartLimit));
+        // Both can be told of one run, so they do not share an ID.
+        let folder = service_notification(&run, NotificationReason::FolderChanged);
+        assert_eq!(folder.id, "run-r1-folder-42");
     }
     #[test]
     fn start_limit_fallback_requires_a_restartable_failure_and_enabled_limit() {

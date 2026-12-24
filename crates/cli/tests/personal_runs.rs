@@ -1,6 +1,7 @@
 //! Personal tasks and services on a real user manager, without a project or beside one.
 mod support;
-use devbox_cli::client::{Client, ClientError};
+use devbox_cli::client::{Client, ClientError, Subscription};
+use devbox_core::notify::{Notification, NotificationReason};
 use devbox_runtime::*;
 use serde_json::{Value, json};
 use std::{
@@ -254,6 +255,24 @@ async fn a_service_restarted_by_systemd_stays_out_of_a_replaced_folder() {
     assert!(!other.join("here").exists());
 }
 
+async fn notices(c: &Client) -> Subscription {
+    bounded(c.subscribe("notify.raised"))
+        .await
+        .expect("notice subscription")
+}
+
+/// Another look at an ended run tells nothing again.
+async fn quiet(c: &Client, alerts: &mut Subscription, ended: &Run) {
+    bounded(c.call::<RuntimeExited>(&exit_record::Exited {
+        run_id: ended.id.clone(),
+        attempt_id: ended.attempt_id.clone().expect("attempt"),
+    }))
+    .await
+    .expect("another look");
+    let again = tokio::time::timeout(Duration::from_millis(400), alerts.next_event()).await;
+    assert!(again.is_err(), "a second notice");
+}
+
 #[tokio::test]
 #[ignore = "needs systemd user"]
 async fn a_service_whose_folder_is_gone_is_not_restarted_over_and_over() {
@@ -271,6 +290,7 @@ async fn a_service_whose_folder_is_gone_is_not_restarted_over_and_over() {
         def.restart_sec = 1;
     }
     define(&c, def).await;
+    let mut alerts = notices(&c).await;
     let run = start(&f, &c, "server").await;
     wait(&c, &run.id, RunState::Running).await;
 
@@ -289,15 +309,27 @@ async fn a_service_whose_folder_is_gone_is_not_restarted_over_and_over() {
 
     // The daemon learns of it by its look every ten seconds.
     let ended = wait(&c, &run.id, RunState::Failed).await;
-    let exit = ended.exit.expect("an end of its own");
+    let exit = ended.exit.clone().expect("an end of its own");
     assert_eq!(exit.code, Some(200), "the command before it ended with 1");
     assert_eq!(ended.attempt_id.as_deref(), Some(&*exit.attempt_id));
     assert_eq!(ended.attempt_id, value("InvocationID"));
     refusal(&f, &run.id).await;
+    // Nobody else says that the service is no longer started again.
+    let event = bounded(alerts.next_event()).await.expect("notice");
+    let told: Notification = serde_json::from_str(&event.payload).expect("typed notice");
+    assert!(matches!(told.reason, NotificationReason::FolderChanged));
+    assert_eq!(
+        (told.project_id, told.run_id, told.task.as_deref()),
+        (None, Some(run.id.clone()), Some("server"))
+    );
+    quiet(&c, &mut alerts, &ended).await;
 
     // The next daemon finds the same unit and has nothing to add.
     f.daemon.restart();
-    let again = find(&f.daemon.client().await, &run.id).await;
+    let c = f.daemon.client().await;
+    let mut alerts = notices(&c).await;
+    let again = find(&c, &run.id).await;
+    quiet(&c, &mut alerts, &again).await;
     assert_eq!((again.state, again.exit), (RunState::Failed, Some(exit)));
     let log = f.daemon.paths.data_dir.join(format!("runs/{}.log", run.id));
     let log = std::fs::read_to_string(log).expect("log");

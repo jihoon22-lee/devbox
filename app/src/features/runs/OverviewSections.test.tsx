@@ -230,6 +230,34 @@ test("stop undo survives leaving the runs page and stopped containers cannot be 
   act(() => wire.reply("runtime.restart", runFixture));
   expect(await screen.findByText("web 다시 시작됨")).toBeVisible();
 });
+test("the undo of a stopped personal service restarts that run and asks for no approval", async () => {
+  useCurrentProject.setState({ id: undefined, unlinked: true });
+  const wire = new RunWire();
+  const mine: Run = { ...runFixture, id: "mine", projectId: null };
+  wire.rows = [
+    {
+      owner: { kind: "personal" },
+      group: "service",
+      id: "web",
+      definition: { state: "known", source: "thisPc", needsApproval: false },
+      run: { run: mine },
+      others: [],
+      otherCount: 0,
+    },
+  ];
+  show(wire);
+  await userEvent.click(await screen.findByRole("button", { name: "web 중지" }));
+  await waitFor(() => expect(wire.requests("runtime.stop")).toHaveLength(1));
+  act(() => wire.reply("runtime.stop", { ...mine, state: "stopped" }));
+  await userEvent.click(await screen.findByRole("button", { name: "되돌리기" }));
+  await waitFor(() => expect(wire.requests("runtime.restart")).toHaveLength(1));
+  expect(wire.request("runtime.restart").params).toEqual({ runId: "mine" });
+  // Even an answer that is only given for projects leads to no approval.
+  act(() => wire.reject("runtime.restart", "projects.trust_required"));
+  await waitFor(() => expect(useToasts.getState().items.some((toast) => toast.tone === "danger")).toBe(true));
+  expect(wire.requests("projects.trust_preview")).toHaveLength(0);
+  expect(wire.requests("runtime.restart")).toHaveLength(1);
+});
 test("정의 없는 살아 있는 서비스는 [로그]·[중지]만 보인다", async () => {
   const wire = new RunWire();
   const orphan: Run = { ...runFixture, id: "orphan-run", defId: "api", pid: 222 };

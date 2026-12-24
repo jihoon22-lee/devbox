@@ -7,6 +7,7 @@ import type {
   Overview,
   OverviewQuery,
   Run,
+  RunOwner,
   RunsResult,
 } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
@@ -16,7 +17,8 @@ import { useKept } from "../../workbench/kept";
 import { useProjectList } from "../projects/ProjectData";
 import s from "./LogView.module.css";
 import { sourceKey } from "./model";
-import { ownerOf, projectOf } from "./owner";
+import { ownerKey } from "./overview";
+import { ownerOf, projectOf, runsOf } from "./owner";
 import { runStateLabel } from "./runPresentation";
 
 function sourceLabel(item: Run | ContainerInfo) {
@@ -35,26 +37,28 @@ function runChoices(overview: Overview | undefined, recent: RunsResult | undefin
 
 export function LogSources({
   sources,
-  projectId,
+  owner,
   onAdd,
   onRemove,
 }: {
   sources: LogSource[];
-  projectId?: string;
+  /** Whose runs are offered; without an owner everybody's. */
+  owner?: RunOwner;
   onAdd: (source: LogSource) => void;
   onRemove: (source: LogSource) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const [kind, setKind] = useState<LogSource["kind"]>("run");
   const [value, setValue] = useState("");
-  const [picked, setPicked] = useState<{ id: string; projectId?: string }>();
+  const [picked, setPicked] = useState<{ id: string; whose?: string }>();
   // Kept with the added sources: without them their IDs would show instead of their names.
   const [labels, setLabels] = useKept<Record<string, string>>("log-source-labels", {});
   const qc = useQueryClient();
-  const runKey = ["runtime.runs", { projectId: projectId ?? null, limit: 30 }] as const;
+  const whose = owner && ownerKey(owner);
+  const runKey = ["runtime.runs", { ...runsOf(owner), limit: 30 }] as const;
   const containerKey = ["runtime.containers", {}] as const;
   const overviewQuery: OverviewQuery = {
-    scope: projectId ? { kind: "project", id: projectId } : { kind: "all" },
+    scope: !owner ? { kind: "all" } : owner.kind === "personal" ? { kind: "unlinked" } : owner,
     text: null,
     kinds: [],
     states: ["live"],
@@ -68,16 +72,16 @@ export function LogSources({
   useTopicInvalidation("runtime.changed", [runKey]);
   const overview = useRpcQuery(...overviewKey, { enabled: choosingRun });
   useTopicInvalidation("runtime.changed", [overviewKey], { paced: true });
-  const projects = useProjectList(choosingRun && !projectId);
+  const projects = useProjectList(choosingRun && !owner);
   const containers = useRpcQuery(...containerKey, {
     enabled: adding && kind === "container",
     // The run list may be another section's: the choice reads on its own.
     refetchInterval: 5000,
   });
   const runItems = runChoices(overview.data, runs.data);
-  // Over every project, a definition ID alone does not say whose run it is.
-  const owner = (run: Run) => {
-    if (projectId) return "";
+  // Over every owner, a definition ID alone does not say whose run it is.
+  const ownerName = (run: Run) => {
+    if (owner) return "";
     const id = projectOf(ownerOf(run));
     return `${projects.data?.items.find((item) => item.id === id)?.name ?? id ?? "개인"} · `;
   };
@@ -94,13 +98,12 @@ export function LogSources({
     return match ? sourceLabel(match) : key;
   };
   const pick = (id: string) => {
-    setPicked(id ? { id, projectId } : undefined);
+    setPicked(id ? { id, whose } : undefined);
     if (id) setValue("");
   };
   // Forget a removed choice even if the same ID returns in a later snapshot.
   const options = kind === "run" ? runItems : containerItems;
-  if (picked && (picked.projectId !== projectId || !options.some((item) => item.id === picked.id)))
-    setPicked(undefined);
+  if (picked && (picked.whose !== whose || !options.some((item) => item.id === picked.id))) setPicked(undefined);
   const trimmed = (picked?.id ?? value).trim();
   const canAdd = !!trimmed && sources.length < 8;
   return (
@@ -181,7 +184,7 @@ export function LogSources({
               <option value="">직접 입력…</option>
               {runItems.map((run) => (
                 <option key={run.id} value={run.id}>
-                  {owner(run)}
+                  {ownerName(run)}
                   {run.defId} · {runStateLabel[run.state]} · {run.id.slice(0, 8)}
                 </option>
               ))}

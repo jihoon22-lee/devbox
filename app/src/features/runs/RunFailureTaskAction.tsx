@@ -8,7 +8,7 @@ import { useAgentSummary } from "../agents/AgentData";
 import { useDrafts } from "../agents/detail/drafts";
 import { readFailureLogs } from "../agents/detail/failureLogs";
 import { ownerProject } from "../agents/model";
-import { useAgentsUi } from "../agents/ui";
+import { type AgentDraft, useAgentsUi } from "../agents/ui";
 import { ownerOf, projectOf } from "./owner";
 import s from "./RunsPage.module.css";
 import { resultLabel } from "./runPresentation";
@@ -30,8 +30,18 @@ function reason(error: unknown) {
 /**
  * [에이전트로 고치기]: opens the new task form with the failed run's summary and log tail. Nothing starts until [시작].
  * Also lets the user append the masked failure log as a draft on an open agent task in the same project (never auto-sent).
+ * A personal run has no project: its task starts in `cwd`, the folder the run started in, and the open tasks are
+ * those without a project.
  */
-export function RunFailureTaskAction({ run, onOpenAgent }: { run: Run; onOpenAgent?: (agentId: string) => void }) {
+export function RunFailureTaskAction({
+  run,
+  cwd,
+  onOpenAgent,
+}: {
+  run: Run;
+  cwd?: string;
+  onOpenAgent?: (agentId: string) => void;
+}) {
   const client = useRpc();
   const agents = useAgentSummary();
   const reading = useRef<AbortController | null>(null);
@@ -46,7 +56,18 @@ export function RunFailureTaskAction({ run, onOpenAgent }: { run: Run; onOpenAge
     [],
   );
   const projectId = projectOf(ownerOf(run));
-  const openTasks = (agents?.tasks ?? []).filter((task) => ownerProject(task) === projectId && task.state !== "closed");
+  const place: Omit<AgentDraft, "prompt"> | undefined =
+    projectId !== undefined
+      ? { kind: "worktree", projectId }
+      : cwd
+        ? { kind: "directory", path: cwd, projectId: null }
+        : undefined;
+  const openTasks = (agents?.tasks ?? []).filter(
+    (task) =>
+      task.state !== "closed" &&
+      // A task in a folder of its own can still be linked to a project.
+      (projectId === undefined ? !task.projectId : ownerProject(task) === projectId),
+  );
   const titleCounts = new Map<string, number>();
   for (const task of openTasks) titleCounts.set(task.title, (titleCounts.get(task.title) ?? 0) + 1);
   const readDraft = async (deliver: (prompt: string) => void) => {
@@ -74,8 +95,7 @@ export function RunFailureTaskAction({ run, onOpenAgent }: { run: Run; onOpenAge
     readDraft((prompt) =>
       useAgentsUi.getState().setCreating(true, {
         title: `Fix failed run ${run.defId}`,
-        kind: "worktree",
-        projectId,
+        ...place,
         prompt,
       }),
     );
@@ -84,13 +104,14 @@ export function RunFailureTaskAction({ run, onOpenAgent }: { run: Run; onOpenAge
       useDrafts.getState().append(agentId, prompt);
       onOpenAgent?.(agentId);
     });
-  // An agent task starts in a project.
-  if (projectId === undefined) return null;
+  if (!place && !openTasks.length) return null;
   return (
     <div className={s.actions}>
-      <Button size="sm" disabled={busy} onClick={() => void draftNew()}>
-        에이전트로 고치기
-      </Button>
+      {place && (
+        <Button size="sm" disabled={busy} onClick={() => void draftNew()}>
+          에이전트로 고치기
+        </Button>
+      )}
       {openTasks.length > 0 && (
         <Menu
           trigger={

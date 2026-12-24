@@ -153,7 +153,7 @@ test("상자는 고른 값과 초점을 지키고 [이전 실행 더 보기]로 
   wire.history = runs(1, 130);
   render(
     <RpcProvider client={wire.client}>
-      <PastRunPicker projectId="p" defId="web" value={run(100).id} onPick={vi.fn()} />
+      <PastRunPicker owner={{ kind: "project", id: "p" }} defId="web" value={run(100).id} onPick={vi.fn()} />
     </RpcProvider>,
   );
   await loaded();
@@ -176,7 +176,13 @@ test("다음 쪽을 읽지 못하면 그렇게 적고 다시 읽는다", async (
   wire.history = runs(1, 130);
   render(
     <RpcProvider client={wire.client}>
-      <PastRunPicker projectId="p" defId="web" value={run(100).id} shown={run(100)} onPick={vi.fn()} />
+      <PastRunPicker
+        owner={{ kind: "project", id: "p" }}
+        defId="web"
+        value={run(100).id}
+        shown={run(100)}
+        onPick={vi.fn()}
+      />
     </RpcProvider>,
   );
   await loaded();
@@ -196,7 +202,13 @@ test("읽은 쪽보다 오래된 보고 있는 실행은 개수에 넣지 않는
   wire.history = runs(1, 130);
   render(
     <RpcProvider client={wire.client}>
-      <PastRunPicker projectId="p" defId="web" value={run(1).id} shown={run(1)} onPick={vi.fn()} />
+      <PastRunPicker
+        owner={{ kind: "project", id: "p" }}
+        defId="web"
+        value={run(1).id}
+        shown={run(1)}
+        onPick={vi.fn()}
+      />
     </RpcProvider>,
   );
   await loaded();
@@ -209,7 +221,7 @@ test("마지막 쪽이 오면 사라지는 [이전 실행 더 보기]의 초점�
   wire.history = runs(1, 130);
   render(
     <RpcProvider client={wire.client}>
-      <PastRunPicker projectId="p" defId="web" value={run(100).id} onPick={vi.fn()} />
+      <PastRunPicker owner={{ kind: "project", id: "p" }} defId="web" value={run(100).id} onPick={vi.fn()} />
     </RpcProvider>,
   );
   await loaded();

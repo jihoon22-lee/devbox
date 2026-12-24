@@ -5,6 +5,7 @@ import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { usePageVisible } from "../../shell/visibility";
 import { ownerKey } from "./overview";
+import { runsOf } from "./owner";
 
 const PAGE = 100;
 
@@ -50,8 +51,7 @@ export function usePastRuns(
   retry(): void;
 } {
   const client = useRpc();
-  const whose = owner.kind === "project" ? { projectId: owner.id } : { owner, projectId: null };
-  const params = { ...whose, defId, limit: PAGE, cursor: { at: "newest" } as const };
+  const params = { ...runsOf(owner), defId, limit: PAGE, cursor: { at: "newest" } as const };
   const visible = usePageVisible();
   const first = useRpcQuery("runtime.runs", params, { enabled: visible });
   useTopicInvalidation("runtime.changed", [["runtime.runs", params]]);

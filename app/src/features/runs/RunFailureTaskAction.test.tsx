@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { LogLine, Run } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { activePane } from "../../workbench/layout";
+import { openTarget } from "../../workbench/open";
 import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { renderSection } from "../../workbench/test-area";
 import { useDrafts } from "../agents/detail/drafts";
@@ -11,7 +12,6 @@ import { useStartDraft } from "../agents/start/startDraft";
 import { profiles, task } from "../agents/test-fixtures";
 import { type AgentDraft, useAgentsUi } from "../agents/ui";
 import { useCurrentProject } from "../projects/store";
-import { RunFailureTaskAction } from "./RunFailureTaskAction";
 import { RunsRoute } from "./RunsRoute";
 import { RunWire, runFixture, serviceDefinition } from "./test-wire";
 
@@ -65,11 +65,56 @@ afterEach(() => {
   useCurrentProject.getState().set(undefined);
 });
 
-test("a failed personal run offers no agent task", () => {
+const mine: Run = { ...failed("mine", 2_000, 1), projectId: null, defId: "backup" };
+
+test("a failed personal run fills a draft in the folder it ran in, with no project", async () => {
   const wire = new RunWire();
-  renderSection(<RunFailureTaskAction run={{ ...failed("run-a", 2_000, 1), projectId: null }} />, {
-    client: wire.client,
+  wire.cwd = "/home/me/tools";
+  show(wire, mine);
+  act(() => void openTarget({ kind: "run", id: "mine" }));
+  await userEvent.click(await screen.findByRole("button", { name: "에이전트로 고치기" }));
+  await waitFor(() => expect(wire.requests("logs.search")).toHaveLength(1));
+  await act(async () => wire.reply("logs.search", { items: [row("disk full", "mine")], nextCursor: null }));
+  expect(await screen.findByRole("radio", { name: "폴더 선택" })).toBeChecked();
+  const { draft } = useAgentsUi.getState();
+  expect(draft).toEqual({
+    title: "Fix failed run backup",
+    kind: "directory",
+    path: "/home/me/tools",
+    projectId: null,
+    prompt: expect.stringContaining("> disk full"),
   });
+  // The project on screen is not the run's.
+  expect(useCurrentProject.getState().id).toBe("p");
+  expect(wire.requests("agents.start")).toHaveLength(0);
+});
+
+test("a failed personal run without a known folder is only added to open tasks of no project", async () => {
+  useDrafts.setState({ text: {} });
+  const wire = new RunWire();
+  show(wire, mine);
+  act(() => void openTarget({ kind: "run", id: "mine" }));
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
+  const free = { projectId: null, location: "directory" } as const;
+  await act(async () =>
+    wire.reply("agents.list", {
+      rev: "1",
+      items: [
+        { ...task("a-free", "running"), ...free, title: "폴더 작업" },
+        { ...task("a-closed", "closed"), ...free, title: "닫힌 작업" },
+        { ...task("a-project", "running"), projectId: "p", title: "프로젝트 작업" },
+        // In a folder of its own, but linked to a project.
+        { ...task("a-linked", "running"), projectId: "p", location: "directory", title: "연결한 작업" },
+      ],
+    }),
+  );
+  await userEvent.click(await screen.findByRole("button", { name: "진행 중 작업에 초안 붙이기 ▾" }));
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["폴더 작업"]);
+  await userEvent.click(screen.getByRole("menuitem", { name: "폴더 작업" }));
+  await waitFor(() => expect(wire.requests("logs.search")).toHaveLength(1));
+  await act(async () => wire.reply("logs.search", { items: [row("disk full", "mine")], nextCursor: null }));
+  await waitFor(() => expect(useDrafts.getState().text["a-free"]).toContain("> disk full"));
+  expect(wire.requests("agents.send")).toHaveLength(0);
   expect(screen.queryByRole("button", { name: "에이전트로 고치기" })).toBeNull();
 });
 

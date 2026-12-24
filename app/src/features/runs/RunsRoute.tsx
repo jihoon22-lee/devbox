@@ -90,11 +90,12 @@ function useRevealed(scope: Scope, data: Overview | undefined, fetching: boolean
   const filtered = !!(text || state || kind);
   const [revealed, setRevealed] = useState<string>();
   useEffect(() => {
-    if (!reveal || (scope.kind === "project" && scope.id !== reveal.projectId)) return;
+    // The list of another project does not get the row; the address brings one that does.
+    if (!reveal || (scope.kind === "project" && scope.id !== projectOf(reveal.owner))) return;
     // These kinds have no rows of the overview, so there is nothing to wait for.
     if (kind === "container" || kind === "unit") return clear();
     if (!data || fetching) return;
-    const row = data.rows.find((row) => projectOf(row.owner) === reveal.projectId && row.id === reveal.task);
+    const row = data.rows.find((row) => ownerKey(row.owner) === ownerKey(reveal.owner) && row.id === reveal.id);
     if (!row && filtered) return clear();
     useRunReveal.setState({ target: undefined });
     setRevealed(row && rowKey(row));
@@ -271,7 +272,7 @@ export function RunsRoute() {
       )}
       {nothingUnlinked && <p className={s.muted}>미연결 항목이 없습니다.</p>}
       <div className={s.listGroups}>
-        {overview.data && scope.kind !== "unlinked" && (
+        {overview.data && (
           <OverviewSections
             data={overview.data}
             scope={scope}

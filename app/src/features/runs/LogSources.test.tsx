@@ -31,6 +31,7 @@ const toggle = () => fireEvent.click(screen.getByRole("button", { name: "소스 
 const submit = () => screen.getByRole<HTMLButtonElement>("button", { name: "추가" });
 const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const newer = { ...runFixture, id: "new-run", defId: "worker" };
+const projectOwner = (id?: string) => (id === undefined ? undefined : ({ kind: "project", id } as const));
 
 async function setup(projectId?: string, shared = true) {
   const wire = new RunWire();
@@ -46,7 +47,7 @@ async function setup(projectId?: string, shared = true) {
     <RpcProvider client={wire.client}>
       <Cache />
       {shared && <OtherHistory />}
-      {show && <LogSources projectId={id} sources={sources} onAdd={onAdd} onRemove={vi.fn()} />}
+      {show && <LogSources owner={projectOwner(id)} sources={sources} onAdd={onAdd} onRemove={vi.fn()} />}
     </RpcProvider>
   );
   const view = render(page(true, projectId));
@@ -328,6 +329,35 @@ test("실행 중인 것이 먼저이고 그 정의의 다른 실행도 고르며
   change("실행 선택", "old-live");
   fireEvent.click(submit());
   expect(onAdd).toHaveBeenCalledExactlyOnceWith({ kind: "run", runId: "old-live" });
+});
+
+test("beside a personal run only personal ones are offered", async () => {
+  const wire = new RunWire();
+  const mine = { ...live, projectId: null };
+  wire.rows = [
+    {
+      owner: { kind: "personal" },
+      group: "service",
+      id: mine.defId,
+      definition: { state: "known", source: "thisPc", needsApproval: false },
+      run: { run: mine },
+      others: [],
+      otherCount: 0,
+    },
+  ];
+  wire.history = [{ ...newer, projectId: null }];
+  render(
+    <RpcProvider client={wire.client}>
+      <LogSources owner={{ kind: "personal" }} sources={[]} onAdd={vi.fn()} onRemove={vi.fn()} />
+    </RpcProvider>,
+  );
+  await advance();
+  toggle();
+  await advance();
+  expect(wire.request("runtime.runs").params).toEqual({ owner: { kind: "personal" }, projectId: null, limit: 30 });
+  expect(wire.request("runtime.overview").params).toMatchObject({ scope: { kind: "unlinked" }, states: ["live"] });
+  expect(offered()).toEqual([mine.id, newer.id]);
+  expect(screen.getByRole("option", { name: /^worker · / })).toBeVisible();
 });
 
 test("전체에서는 프로젝트 이름을 함께 적는다", async () => {

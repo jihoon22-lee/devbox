@@ -2,9 +2,10 @@ import type { OverviewRow, PortInfo, Run, RunOwner, UnavailableOwner, Unavailabl
 import { messageFor } from "../../rpc/messages";
 import { shortFolder } from "../../shell/homePath";
 import { projectOf } from "./owner";
+import type { PinOwner } from "./pinnedSources";
 import { clockText, dayText, liveRun, resultLabel, runStateLabel, scheduleResultLabel } from "./runPresentation";
 
-export const ownerKey = (owner: RunOwner): string => (owner.kind === "project" ? `project:${owner.id}` : owner.kind);
+export const ownerKey = (owner: RunOwner): PinOwner => (owner.kind === "project" ? `project:${owner.id}` : owner.kind);
 
 /** A row of a definition is that definition; without one it is its run. */
 export const rowKey = (row: OverviewRow): string =>
