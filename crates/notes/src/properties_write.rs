@@ -1,10 +1,11 @@
 //! Changes one property of a note's front matter. Every byte that is not its value
 //! stays, and where the reader is not certain nothing is written.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::ids;
-use crate::properties::{Block, CellValue, Entry, Form, Front, is_bad, read_front};
+use crate::properties::{Block, CellValue, Entry, Form, Front, Item, is_bad, read_front};
 
 /// What becomes of a property. An empty text or list is no value, like `Clear`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,14 +28,18 @@ pub(crate) enum Refused {
         first: u32,
         second: u32,
     },
-    /// The value that is there, or the one to write, is not one that is read.
+    /// The value that is there is not one that is read.
     Unsupported {
         line: u32,
     },
-    /// No key can be added.
+    /// No key can be added because of this line: it is not `name: value` and stands
+    /// before the first key, ends the document or may hide a key, or it is a
+    /// `name:` whose nested or unclosed value leaves what follows uncertain.
     NotProperties {
         line: u32,
     },
+    /// The caller gave a `Bare` that would not be read back as itself.
+    BadBare,
 }
 
 /// `text` is what `edit_note` gives: LF, no BOM. It comes back as it is when `key`
@@ -51,16 +56,16 @@ pub(crate) fn set(text: &str, key: &str, put: &Put) -> Result<String, Refused> {
     };
     // What cannot be read back must not reach the file: it would lock the property,
     // or all of them, on the screen that wrote it.
-    let unread = match read_front(&new) {
-        Front::Closed(block) => {
-            let entry = block.get(key).filter(|e| !put.is(e.value.as_ref()));
-            entry.map(|entry| entry.line)
-        }
+    let read_back = match read_front(&new) {
+        Front::Closed(block) => block
+            .get(key)
+            .is_none_or(|entry| put.is(entry.value.as_ref())),
         _ => return Err(Refused::TooLarge),
     };
-    match unread {
-        Some(line) => Err(Refused::Unsupported { line }),
-        None => Ok(new),
+    if read_back {
+        Ok(new)
+    } else {
+        Err(Refused::BadBare)
     }
 }
 
@@ -94,8 +99,7 @@ fn change(block: &Block, key: &str, put: &Put) -> Result<String, Refused> {
         (Put::List(new), Form::FlowList) if !new.is_empty() => {
             let kept = entry.items.iter().filter(|item| stays(&item.text, new));
             let kept = kept.map(|item| text[item.at.clone()].to_owned());
-            let added = added(entry, new).map(|item| scalar(item));
-            let items: Vec<String> = kept.chain(added).collect();
+            let items: Vec<String> = kept.chain(added(&entry.items, new)).collect();
             on_key_line(block, entry, &format!("[{}]", items.join(", ")))
         }
         _ => on_key_line(block, entry, &put.on_one_line().unwrap_or_default()),
@@ -109,7 +113,7 @@ fn change_items(text: &str, entry: &Entry, new: &[String]) -> String {
     if let Some(last) = entry.items.last() {
         let line = &text[last.at.clone()];
         let indent = &line[..line.len() - line.trim_start_matches(' ').len()];
-        let lines = added(entry, new).map(|item| format!("{indent}- {}\n", scalar(item)));
+        let lines = added(&entry.items, new).map(|item| format!("{indent}- {item}\n"));
         edits.push((last.at.end..last.at.end, lines.collect()));
     }
     replace(text, edits)
@@ -120,11 +124,12 @@ fn stays(item: &Option<String>, new: &[String]) -> bool {
     item.as_ref().is_none_or(|item| new.contains(item))
 }
 
-fn added<'a>(entry: &Entry, new: &'a [String]) -> impl Iterator<Item = &'a String> {
-    new.iter().filter(|new| {
-        let mut there = entry.items.iter();
-        !there.any(|item| item.text.as_ref() == Some(new))
-    })
+/// The items of `new` that are not there yet, each once and as it is written.
+fn added<'a>(there: &'a [Item], new: &'a [String]) -> impl Iterator<Item = String> {
+    let there = there.iter().filter_map(|item| item.text.as_deref());
+    let mut seen: HashSet<&str> = there.collect();
+    let new = new.iter().filter(move |item| seen.insert(item));
+    new.map(|item| scalar(item))
 }
 
 /// Writes `value`, which may be empty, after the colon. The lines of a block list go.
@@ -169,7 +174,7 @@ impl Put {
             Put::Text(text) => (!text.is_empty()).then(|| scalar(text)),
             Put::Bare(text) => (!text.is_empty()).then(|| text.clone()),
             Put::List(items) if !items.is_empty() => {
-                let items: Vec<String> = items.iter().map(|item| scalar(item)).collect();
+                let items: Vec<String> = added(&[], items).collect();
                 Some(format!("[{}]", items.join(", ")))
             }
             Put::List(_) | Put::Clear => None,

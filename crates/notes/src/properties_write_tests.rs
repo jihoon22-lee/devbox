@@ -204,6 +204,14 @@ fn an_edit_changes_only_its_value() {
         (&["a: [~, x,]"], list(&["v"]), &["a: [~, v]"]),
         (&["a:", " -", " - x"], list(&["v"]), &["a:", " -", " - v"]),
         (&["a:", "  - ~"], clear(), &["a:", "  - ~"]),
+        // A new item is written once.
+        (&["b: 1"], list(&["x", "v", "x"]), &["b: 1", "a: [x, v]"]),
+        (&["a: [v]"], list(&["x", "x", "v"]), &["a: [v, x]"]),
+        (
+            &["a:", "- v"],
+            list(&["x", "v", "x"]),
+            &["a:", "- v", "- x"],
+        ),
         // The value is there already, whatever its form and order.
         (&["a: ~"], clear(), &["a: ~"]),
         (&["a: '' # c"], clear(), &["a: '' # c"]),
@@ -259,6 +267,13 @@ fn what_is_not_certain_is_refused() {
         (&["b: 1", "&n a: 2"], not_properties(3)),
         (&["b: &n a", "*n : 2"], not_properties(3)),
         (&["", "a:b: 1", "c: 1"], not_properties(3)),
+        // npm refuses the tab once a key follows it.
+        (&["title: 가", "due:", "\t"], not_properties(4)),
+        // A reader that breaks the line there sees the key, or a list.
+        (&["b: 1", "a:\r v"], not_properties(3)),
+        (&["b: 1", "a:\u{2028} v"], not_properties(3)),
+        (&["b: 1", "a:\u{85} v"], not_properties(3)),
+        (&["# 메모\r- x"], not_properties(2)),
     ] {
         assert_eq!(checked(&front(lines), "a", &t("v")), expected, "{lines:?}");
     }
@@ -277,7 +292,7 @@ fn what_is_not_certain_is_refused() {
     for value in ["x\nb: 1", "x\n---", "x # v", "[x]", "null", " x", "|"] {
         for text in [front(&["a: 1"]), front(&[]), "본문".to_owned()] {
             let result = checked(&text, "a", &bare(value));
-            assert_eq!(result, unsupported(2), "{value:?}");
+            assert_eq!(result, Err(Refused::BadBare), "{value:?}");
         }
     }
     // The note would lose all its properties if the front matter grew over the limit.
@@ -373,16 +388,19 @@ const UNREAD: [&[&str]; 5] = [
     &["접은: \"한 줄", "  두 줄\""],
 ];
 /// Lines after which not everything is certain.
-const ODD: [&[&str]; 9] = [
-    &["이름 없는 글"],
-    &["{a: 1}"],
+const ODD: [&[&str]; 3] = [&["이름 없는 글"], &["{a: 1}"], &["  들여: 1"]];
+/// Where one of these stands, no key is added. The last only where no key is above it.
+const BARRING: [&[&str]; 10] = [
     &["? status", ": 1"],
     &["..."],
-    &["  들여: 1"],
     &["겹친:", "  k: 1"],
     &["열린: \"x"],
     &["열린: [x,", "y]"],
     &["# c\u{2028}status: 1"],
+    &["빈:", "\t"],
+    &["status:\r x"],
+    &["due:\u{2028} x"],
+    &["# c\r- x"],
 ];
 
 fn random_put(random: &mut Random) -> Put {
@@ -428,7 +446,8 @@ fn random_edits_leave_other_bytes_alone() {
     let random = &mut Random(0x0152);
     let (mut written, mut survived) = (0, 0);
     for _ in 0..2_000 {
-        let mut pieces: Vec<Vec<String>> = Vec::new();
+        // Whether it is the target, and its lines.
+        let mut pieces: Vec<(bool, Vec<String>)> = Vec::new();
         let target = KEYS[random.below(KEYS.len())];
         let there = random.below(4) > 0;
         for key in KEYS {
@@ -437,37 +456,39 @@ fn random_edits_leave_other_bytes_alone() {
             } else {
                 random.below(2) == 0
             } {
-                pieces.push(property(random, key));
+                pieces.push((key == target, property(random, key)));
             }
         }
         let of = |lines: &[&str]| lines.iter().map(|line| line.to_string()).collect();
         for lines in UNREAD {
             if random.below(6) == 0 {
-                pieces.push(of(lines));
+                pieces.push((false, of(lines)));
             }
         }
-        let odd = random.below(5) == 0;
-        if odd {
-            pieces.push(of(ODD[random.below(ODD.len())]));
+        let barring = BARRING.get(random.below(5 * BARRING.len()));
+        let odd = barring.or(ODD.get(random.below(8 * ODD.len())));
+        if let Some(lines) = odd {
+            pieces.push((false, of(lines)));
         }
         for at in (1..pieces.len()).rev() {
             pieces.swap(at, random.below(at + 1));
         }
+        let comment = barring.is_some_and(|lines| *lines == BARRING[BARRING.len() - 1]);
+        let barred = barring.is_some() && (!comment || pieces[0].1[0].starts_with('#'));
 
         let eol = random.pick(&["\n", "\r\n"]);
         let bom = random.pick(&["", "\u{feff}"]);
         let body = random.pick(&BODIES).replace('\n', eol);
         // The bytes of the file before and after the lines of the target.
         let (mut before, mut lines, mut after) = (format!("{bom}---{eol}"), String::new(), None);
-        for piece in &pieces {
-            let is_target = piece[0].trim_start_matches(['"', '\'']).starts_with(target);
+        for (is_target, piece) in &pieces {
             let mut asides = String::new();
             for line in random.some(2, &ASIDES) {
                 asides += &format!("{line}{eol}");
             }
             let piece: String = piece.iter().map(|line| format!("{line}{eol}")).collect();
             match &mut after {
-                None if is_target => {
+                None if *is_target => {
                     before += &asides;
                     lines = piece;
                     after = Some(String::new());
@@ -483,13 +504,14 @@ fn random_edits_leave_other_bytes_alone() {
         let put = random_put(random);
         match checked(&text, target, &put) {
             Ok(new) => {
+                assert!(there || !barred || new == text, "{file:?} {new:?}");
                 let new = String::from_utf8(encode_text(&new, ending, has_bom)).expect("text");
                 assert!(new.len() >= before.len() + after.len(), "{file:?} {new:?}");
                 assert!(new.starts_with(&before), "{file:?} {new:?}");
                 assert!(new.ends_with(&after), "{file:?} {new:?}");
                 written += 1;
             }
-            Err(refused) => assert!(odd, "{file:?} {target} {put:?}: {refused:?}"),
+            Err(refused) => assert!(odd.is_some(), "{file:?} {target} {put:?}: {refused:?}"),
         }
 
         // Any other text: either it is refused, or the same holds.

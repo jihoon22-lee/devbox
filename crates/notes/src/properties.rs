@@ -46,7 +46,7 @@ pub(crate) struct Block<'a> {
     /// Where the closing fence starts.
     pub close: usize,
     /// The line because of which a new key before the closing fence would not be
-    /// certain, or would name a key twice for YAML.
+    /// certain, would name a key twice for YAML or would make it refuse the text.
     pub no_new_key: Option<u32>,
     entries: Vec<Entry>,
     twice: Option<(usize, u32)>,
@@ -157,8 +157,8 @@ fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
     let mut open = None;
     // Some reader breaks a line here where we do not, so any key may hide there.
     let mut hidden_break = None;
-    // The first line that is not `name: value` and may be the start of a mapping,
-    // a key or the end of the document.
+    // The first line that is not `name: value` and may hold, for some reader, the
+    // start of a mapping or a list, a key or the end of the document.
     let mut foreign = None;
     // The first line of the key or the stray line that the lines below go with.
     let mut head = contents.iter().position(|line| !aside(line)).unwrap_or(0);
@@ -172,15 +172,20 @@ fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
             // What follows the break may be an item of the key above.
             if let Some(draft) = drafts.last_mut() {
                 draft.bad |= broken;
+            } else if broken {
+                foreign.get_or_insert(index);
             }
             continue;
         }
         if content.starts_with([' ', '\t']) || content == "-" || content.starts_with("- ") {
+            // npm `yaml` refuses a line of only a tab once a key follows it.
+            let tab = content.starts_with('\t') && content.trim_matches([' ', '\t']).is_empty();
+            if drafts.is_empty() || tab {
+                foreign.get_or_insert(index);
+            }
             if let Some(draft) = drafts.last_mut() {
                 draft.dependents.push(index);
                 draft.last = index;
-            } else {
-                foreign.get_or_insert(index);
             }
             continue;
         }
@@ -204,7 +209,7 @@ fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
         } else if let Some(draft) = drafts.last_mut() {
             draft.bad = true;
             draft.last = index;
-            if is_marker(content) || content.starts_with(['?', '&', '*', '!']) {
+            if broken || is_marker(content) || content.starts_with(['?', '&', '*', '!']) {
                 foreign.get_or_insert(index);
             }
         } else {
