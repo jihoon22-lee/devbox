@@ -18,7 +18,7 @@ fn config_root(agent: AgentTool) -> Probed<PathBuf> {
         AgentTool::Claude => ("CLAUDE_CONFIG_DIR", ".claude"),
         AgentTool::Codex => ("CODEX_HOME", ".codex"),
         // Their sign-in files are not checked.
-        AgentTool::Opencode | AgentTool::Pi | AgentTool::Antigravity => {
+        AgentTool::Opencode | AgentTool::Pi | AgentTool::Antigravity | AgentTool::Omp => {
             return Err(ProbeIssue::Unavailable);
         }
     };

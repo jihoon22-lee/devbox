@@ -25,7 +25,7 @@ devbox 설정은 아래 네 파일에 있다. 경로는 prod 채널 기준이다
 2. 어느 파일이든 읽을 수 없거나 TOML 문법이 틀리면 모든 영역을 아래 실패 정책으로 처리한다.
 3. 파일마다 영역을 따로 확인한다. 어느 파일에서든 망가진 영역은 실패 정책을 따르고, 다른 파일에 있는 같은 영역으로 대신하지 않는다. `[notes]`·`[search]`·`[activity]`·`[conversations]`도 같다. 예를 들어 `config.toml`의 `[notes] vault`가 잘못됐으면 `config.local.toml`에 올바른 `vault`가 있어도 노트를 끈다. rc.1은 두 파일을 합친 값만 확인해서 이 경우에도 노트를 썼다.
 4. 모르는 영역과 `config.toml`의 `[windows]`는 문제로 알리고 무시한다.
-5. `[[agents.profiles]]`는 항목마다 확인한다. 잘못된 항목과 앞 항목과 `id`가 겹치는 항목만 건너뛴다. 같은 `id`는 처음 나온 항목이 가지며, 그 항목이 잘못됐어도 마찬가지다. 기본 도구 5종은 그대로 쓸 수 있다.
+5. `[[agents.profiles]]`는 항목마다 확인한다. 잘못된 항목과 앞 항목과 `id`가 겹치는 항목만 건너뛴다. 같은 `id`는 처음 나온 항목이 가지며, 그 항목이 잘못됐어도 마찬가지다. 기본 도구 6종은 그대로 쓸 수 있다.
 
 문제가 있으면 앱의 경고 배너가 파일·영역·내용을 보이고 [다시 설정]과 [경로 복사]를 준다. 파일을 고친 뒤 [다시 설정]을 누른다.
 
@@ -101,7 +101,7 @@ idle_stop_minutes = 60
 
 ### 에이전트 도구 프로필
 
-기본 도구 5종(`claude`·`codex`·`opencode`·`pi`·`antigravity`)은 설정 없이 쓸 수 있다. `antigravity`는 Antigravity CLI이고 명령은 `agy`다. `[[agents.profiles]]`로 도구를 더하거나 기본 도구를 바꾼다.
+기본 도구 6종(`claude`·`codex`·`opencode`·`pi`·`antigravity`·`omp`)은 설정 없이 쓸 수 있다. `antigravity`는 Antigravity CLI이고 명령은 `agy`다. `omp`는 Oh My Pi다. `[[agents.profiles]]`로 도구를 더하거나 기본 도구를 바꾼다.
 
 | 키 | 필수 | 뜻 |
 |---|---|---|
@@ -110,7 +110,7 @@ idle_stop_minutes = 60
 | `command` | 예 | 실행할 명령. 첫 단어가 이름이면 도구 경로 찾기로 찾고, 절대 경로면 그 파일만 확인한다. 나머지는 적힌 대로 붙인다. 첫 단어가 상대 경로이거나 셸 문법(`VAR=값`·따옴표·`$`·셸 내장 명령 등)이면 찾지 않고 적힌 대로 실행한다 |
 | `hooks` | 예 | devbox가 작업 실행마다 붙이는 연결. 아래 표 |
 | `waitingPatterns` | 아니요 | 입력 대기 화면을 알아볼 Rust 정규식 목록. `hooks`를 따라 붙는 기본 패턴에 더해진다. `waiting_patterns`로 써도 된다 |
-| `promptArg` | 아니요 | `hooks = "none"`인 도구에 지시문을 명령 인자로 넘기는 방법. 아래 "지시문 인자". `prompt_arg`로 써도 된다 |
+| `promptArg` | 아니요 | `hooks`가 `none`이나 `omp`인 도구에 지시문을 명령 인자로 넘기는 방법. 아래 "지시문 인자". `prompt_arg`로 써도 된다 |
 
 | `hooks` | 실행할 때 붙이는 것 | 지시문 | 재개 |
 |---|---|---|---|
@@ -119,9 +119,10 @@ idle_stop_minutes = 60
 | `opencode` | `OPENCODE_CONFIG_CONTENT`로 devbox 플러그인. `opencode --help`에 `--standalone`이 있으면(2.x) 그것도 | `--prompt="<지시문>"` | `-s <id>`. id가 없으면 지시 없이 새 대화를 연다 |
 | `pi` | `-e <devbox 확장>` | `--session-id <id> -- "<지시문>"` | `--session-id <id>` |
 | `antigravity` | `--add-dir <작업 폴더>.agy-hooks`(devbox가 만든 hook 폴더) | 인자로 넘기지 않는다. agy가 빈 입력창을 보이면 devbox가 한 번 보낸다(아래 "Antigravity") | `--conversation <id>` |
+| `omp` | 없음. 터미널 작업의 상태를 듣지 않는다 | `none`과 같다 | `none`과 같다 |
 | `none` | 없음 | 인자로 넘기지 않는다. `promptArg`가 있으면 그 형식으로 넘긴다 | 없음(명령을 다시 실행한다. `promptArg`가 있어도 지시문은 다시 넘기지 않는다) |
 
-- 실행 환경에는 `DEVBOX_PROMPT_FILE`(지시문 파일 경로)·`DEVBOX_AGENT_ID`·`DEVBOX_INSTANCE` 등이 들어간다. `hooks = "none"`인 도구는 지시문을 이 파일에서 읽거나 `promptArg`로 인자로 받을 수 있다. opencode만 예외로, devbox 플러그인이 시작할 때 `DEVBOX_AGENT_ID`와 `DEVBOX_AGENT_LAUNCH`를 opencode의 환경에서 지우므로 opencode가 환경의 복사본으로 시작하는 프로세스(bash 도구로 실행한 명령 등)에는 이 둘이 보이지 않고(2.x에서는 명령에 빈 값으로 넘긴다) `DEVBOX_BIN`·`DEVBOX_INSTANCE`·`DEVBOX_PORT`·`DEVBOX_PROMPT_FILE`은 그대로 보인다(실제 opencode에서는 아직 확인하지 않았다).
+- 실행 환경에는 `DEVBOX_PROMPT_FILE`(지시문 파일 경로)·`DEVBOX_AGENT_ID`·`DEVBOX_INSTANCE` 등이 들어간다. `hooks`가 `none`이나 `omp`인 도구는 지시문을 이 파일에서 읽거나 `promptArg`로 인자로 받을 수 있다. opencode만 예외로, devbox 플러그인이 시작할 때 `DEVBOX_AGENT_ID`와 `DEVBOX_AGENT_LAUNCH`를 opencode의 환경에서 지우므로 opencode가 환경의 복사본으로 시작하는 프로세스(bash 도구로 실행한 명령 등)에는 이 둘이 보이지 않고(2.x에서는 명령에 빈 값으로 넘긴다) `DEVBOX_BIN`·`DEVBOX_INSTANCE`·`DEVBOX_PORT`·`DEVBOX_PROMPT_FILE`은 그대로 보인다(실제 opencode에서는 아직 확인하지 않았다).
 - opencode의 터미널 작업이 준비에 실패했는데 화면에 까닭이 없으면 데몬 로그를 본다. devbox는 플러그인을 `~/.local/share/devbox/prod/agent-hooks/opencode-plugin-<해시>/`에 놓고, 그 폴더의 내용이 바뀌었으면 쓰지 않는다. 그 폴더를 지우고 다시 시작하면 새로 만든다.
 - devbox는 터미널에 보이는 줄 전부와 그 위로 최대 15줄을 읽는다. `waitingPatterns`는 그 가운데 비어 있지 않은 마지막 6줄을 줄바꿈으로 이어 맞춰 본다. 맞은 화면이 2초 넘게 그대로면 "입력 대기"로 표시한다. 화면이나 MCP에서 보내기를 할 때도 먼저 확인하고, 맞으면 보내지 않는다.
 - 보낼 때 devbox는 도구 입력창에 남아 있는 글 뒤에 붙여 넣고 Enter를 누른다. Codex에서는 약 0.2초 간격으로 입력창을 두 번 확인한다. 입력 줄을 찾을 수 없거나 내용이 달라지면 보내지 않는다. 작성 중인 줄이 `!`·`/`·`@`·`?`로 시작하거나 외부 편집기 대기 안내가 보일 때도 보내지 않는다. 입력창이 여러 줄로 접히거나 가려졌다면 터미널에서 입력을 마치고 다시 보낸다. 마지막 확인 직후에도 입력 상태가 달라질 수 있으므로 보내는 중에는 터미널에 동시에 입력하지 않는다. `!`로 시작해 셸 모드가 된 Codex·opencode·Claude Code·Antigravity 입력창은 아래 기본 패턴이 알아보고 보내지 않는다(Claude Code는 같은 글이 `?` 도움말에도 나오므로 도움말의 화면 배치에 따라 도움말이 열려 있는 동안에도 보내지 않을 수 있다). pi는 셸 모드에서 테두리 색만 바뀌어 알아보지 못한다. 보낸 글 자체가 `!`나 `/`로 시작해도 도구가 그것을 셸 명령이나 도구 명령으로 실행할 수 있다. 앱에서 보낸 그런 글은 쓴 그대로 넘기고, MCP로 보낸 그런 글은 보내지 않는다(아래 MCP 절).
@@ -145,7 +146,7 @@ idle_stop_minutes = 60
 
 #### 지시문 인자
 
-`hooks = "none"`인 프로필은 `promptArg`로 지시문을 명령 끝에 인자 하나로 받는다. 다른 `hooks`의 프로필에 쓰면 그 프로필은 설정 오류로 빠진다(그 도구들은 위 표의 방식으로만 넘긴다).
+`hooks`가 `none`이나 `omp`인 프로필은 `promptArg`로 지시문을 명령 끝에 인자 하나로 받는다. 다른 `hooks`의 프로필에 쓰면 그 프로필은 설정 오류로 빠진다(그 도구들은 위 표의 방식으로만 넘긴다).
 
 | `promptArg` | 명령 끝에 붙는 것 |
 |---|---|

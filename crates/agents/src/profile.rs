@@ -14,6 +14,8 @@ pub enum Hooks {
     Pi,
     /// The Antigravity CLI (`agy`): hooks from a folder devbox adds to the run (see `antigravity`).
     Antigravity,
+    /// Oh My Pi. In a terminal nothing is connected to it, as with `None`.
+    Omp,
     None,
     /// The scripted tool of the tests, only for `test-*` instances and `accept`.
     Synthetic,
@@ -27,7 +29,14 @@ pub(crate) fn chat_family(profile: &ToolProfile) -> Option<Family> {
         Hooks::Synthetic => Some(Family::Synthetic),
         Hooks::Opencode => Some(Family::OpenCode),
         Hooks::Antigravity => Some(Family::Antigravity),
-        Hooks::Pi | Hooks::None => None,
+        Hooks::Pi | Hooks::Omp | Hooks::None => None,
+    }
+}
+
+impl Hooks {
+    /// In a terminal the command runs as it is written: devbox adds nothing and hears nothing.
+    pub(crate) fn plain(self) -> bool {
+        matches!(self, Self::None | Self::Omp)
     }
 }
 
@@ -41,7 +50,8 @@ pub struct ToolProfile {
     // `waiting_patterns` is accepted too, the way the rest of `config.toml` is spelled.
     #[serde(default, alias = "waiting_patterns")]
     pub waiting_patterns: Vec<String>,
-    /// How a `hooks = "none"` profile gets the task's prompt as an argument (see `prompt_arg`).
+    /// How a profile with `hooks = "none"` or `"omp"` gets the task's prompt as an argument (see
+    /// `prompt_arg`).
     /// Without it the prompt is not passed.
     #[serde(default, alias = "prompt_arg")]
     pub prompt_arg: Option<String>,
@@ -83,6 +93,7 @@ pub fn builtin() -> Vec<ToolProfile> {
         profile("opencode", "opencode", "opencode", Hooks::Opencode),
         profile("pi", "pi", "pi", Hooks::Pi),
         profile("antigravity", "Antigravity", "agy", Hooks::Antigravity),
+        profile("omp", "omp", "omp", Hooks::Omp),
     ]
 }
 
@@ -190,7 +201,7 @@ mod tests {
         assert_eq!(family(Hooks::Synthetic), Some(Family::Synthetic));
         assert_eq!(family(Hooks::Opencode), Some(Family::OpenCode));
         assert_eq!(family(Hooks::Antigravity), Some(Family::Antigravity));
-        for hooks in [Hooks::Pi, Hooks::None] {
+        for hooks in [Hooks::Pi, Hooks::Omp, Hooks::None] {
             assert_eq!(family(hooks), None, "{hooks:?}");
         }
     }
@@ -333,7 +344,7 @@ mod tests {
         assert_eq!(problems[1].1, "entry 2 (id \"custom\"): duplicate id");
     }
     #[test]
-    fn builtin_profiles_are_claude_codex_opencode_pi_antigravity_in_order() {
+    fn builtin_profiles_are_claude_codex_opencode_pi_antigravity_omp_in_order() {
         let builtin = builtin();
         let order: Vec<_> = builtin
             .iter()
@@ -347,6 +358,7 @@ mod tests {
                 ("opencode", "opencode", "opencode", Hooks::Opencode),
                 ("pi", "pi", "pi", Hooks::Pi),
                 ("antigravity", "Antigravity", "agy", Hooks::Antigravity),
+                ("omp", "omp", "omp", Hooks::Omp),
             ]
         );
         // Their waiting patterns come with their family, the same for any profile of it.
@@ -363,8 +375,10 @@ mod tests {
         assert!(!family(Hooks::Pi).tail.is_empty());
         assert!(!family(Hooks::Opencode).tail.is_empty());
         assert!(!family(Hooks::Antigravity).tail.is_empty());
-        let none = family(Hooks::None);
-        assert!(none.tail.is_empty() && none.screen.is_empty());
+        for hooks in [Hooks::None, Hooks::Omp] {
+            let none = family(hooks);
+            assert!(none.tail.is_empty() && none.screen.is_empty(), "{hooks:?}");
+        }
     }
     #[test]
     fn old_hook_values_still_parse() {
@@ -375,6 +389,7 @@ mod tests {
             ("opencode", Hooks::Opencode),
             ("pi", Hooks::Pi),
             ("antigravity", Hooks::Antigravity),
+            ("omp", Hooks::Omp),
         ] {
             let config = config(&format!(
                 "[[agents.profiles]]\nid='x'\nlabel='X'\ncommand='x'\nhooks='{value}'\n"
@@ -387,6 +402,32 @@ mod tests {
                 serde_json::to_string(&hooks).expect("wire name"),
                 format!("\"{value}\"")
             );
+        }
+    }
+    #[test]
+    fn omp_is_known_and_a_profile_of_the_user_with_its_id_wins() {
+        let omp = resolve(&[], "omp").expect("builtin");
+        assert_eq!(
+            (omp.label.as_str(), omp.command.as_str(), &omp.prompt_arg),
+            ("omp", "omp", &None)
+        );
+        for hooks in ["none", "omp"] {
+            let config = config(&format!(
+                "[[agents.profiles]]\nid='omp'\nlabel='Mine'\ncommand='omp-wrapper'\nhooks='{hooks}'\npromptArg='--'\n"
+            ));
+            let (profiles, problems) = configured_lenient(&config, false);
+            assert!(problems.is_empty(), "{hooks}: {problems:?}");
+            let mine = resolve(&profiles, "omp").expect("the user's own");
+            assert_eq!(
+                (mine.label.as_str(), mine.command.as_str()),
+                ("Mine", "omp-wrapper")
+            );
+            // A terminal task of omp says nothing of its state, as one of any other command.
+            assert_eq!(
+                crate::prompt_arg::for_launch(&mine, "fix it").as_deref(),
+                Some("--")
+            );
+            assert!(family_patterns(mine.hooks).tail.is_empty());
         }
     }
     #[test]

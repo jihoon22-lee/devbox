@@ -469,9 +469,17 @@ fn version_command(program: &Path, service_path: &OsStr) -> Command {
     command
 }
 
-/// The first `1.2.3`-like word, without anything around it.
+/// The first `1.2.3`-like word, without anything around it. It may stand behind the name of the
+/// tool, as in `omp/19.8.0`.
 fn version_token(text: &str) -> Option<String> {
+    let of_name = |c: char| c.is_ascii_alphabetic() || matches!(c, '-' | '_' | '.');
+    let names =
+        |tool: &str| tool.chars().all(of_name) && tool.contains(|c: char| c.is_ascii_alphabetic());
     text.split_whitespace().find_map(|word| {
+        let word = match word.split_once('/') {
+            Some((tool, rest)) if names(tool) => rest,
+            _ => word,
+        };
         let word = word.strip_prefix('v').unwrap_or(word);
         let number: String = word
             .chars()
@@ -588,3 +596,6 @@ pub(crate) fn fixture_shell(home: &Path) -> Arc<dyn ShellProbe> {
 #[cfg(all(test, unix))]
 #[path = "command_path_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "command_path/version_tests.rs"]
+mod version_tests;

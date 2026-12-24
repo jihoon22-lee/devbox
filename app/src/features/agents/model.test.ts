@@ -100,6 +100,7 @@ test("counts attention and detects missing hooks of every hooked profile after 9
       promptArg: null,
     },
     { id: "plain", label: "Plain", command: "plain", hooks: "none" as const, waitingPatterns: [], promptArg: null },
+    { id: "omp", label: "omp", command: "omp", hooks: "omp" as const, waitingPatterns: [], promptArg: null },
     {
       id: "antigravity",
       label: "Antigravity",
@@ -113,7 +114,9 @@ test("counts attention and detects missing hooks of every hooked profile after 9
     expect(hookMissing([{ ...missing, profile }], hooked, 91_000)).toBe(true);
   }
   // A profile without hooks never reports a session, and a reported session is enough.
-  expect(hookMissing([{ ...missing, profile: "plain" }], hooked, 91_000)).toBe(false);
+  for (const profile of ["plain", "omp"]) {
+    expect(hookMissing([{ ...missing, profile }], hooked, 91_000), profile).toBe(false);
+  }
   expect(hookMissing([{ ...missing, profile: "opencode", sessionId: "ses_1" }], hooked, 91_000)).toBe(false);
   // Antigravity gets no prompt argument: its hooks report a session only with the first instruction
   // the user sends, whenever that is, so a launch without one is not a missing connection.

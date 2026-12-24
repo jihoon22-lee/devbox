@@ -154,7 +154,9 @@ impl AgentsService {
                 "ts",
                 crate::plugin_event::PI_EXTENSION.to_owned(),
             ),
-            Hooks::Codex | Hooks::Antigravity | Hooks::None | Hooks::Synthetic => return Ok(None),
+            Hooks::Codex | Hooks::Antigravity | Hooks::Omp | Hooks::None | Hooks::Synthetic => {
+                return Ok(None);
+            }
         };
         let _hook_files = self.hook_files.lock().await;
         let dir = self.paths.data_dir.join("agent-hooks");
