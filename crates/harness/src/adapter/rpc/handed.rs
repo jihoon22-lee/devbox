@@ -48,12 +48,16 @@ impl Handed {
     }
 
     fn pair(&mut self, added: &String) {
-        // Our own text first, also when it was paired with another one before.
-        let own = self
-            .steers
+        let steers = &self.steers;
+        let unpaired_own = |steer: &Steer| steer.queued.is_none() && steer.sent == *added;
+        // Then one of our own that was paired with another text before.
+        let mispaired =
+            |steer: &Steer| steer.sent == *added && steer.queued.as_ref() != Some(added);
+        let at = steers
             .iter()
-            .position(|steer| steer.sent == *added && steer.queued.as_ref() != Some(added));
-        let at = own.or_else(|| self.steers.iter().position(|steer| steer.queued.is_none()));
+            .position(unpaired_own)
+            .or_else(|| steers.iter().position(mispaired))
+            .or_else(|| steers.iter().position(|steer| steer.queued.is_none()));
         if let Some(at) = at {
             self.steers[at].queued = Some(added.clone());
         }

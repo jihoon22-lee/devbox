@@ -111,3 +111,14 @@ fn the_saved_form_holds_no_text() {
     let mut handed: Handed = serde_json::from_str(&saved).expect("load");
     assert_eq!(handed.said("secret queued"), some("s1"));
 }
+
+#[test]
+fn an_extension_that_changes_one_of_two_equal_steers_leaves_each_its_own() {
+    let mut handed = Handed::default();
+    handed.sent("s1", "a");
+    handed.sent("s2", "a");
+    queue(&mut handed, &["A", "a"]);
+    assert!(handed.stands("s1") && handed.stands("s2"));
+    assert_eq!(handed.said("A"), some("s1"));
+    assert_eq!(handed.said("a"), some("s2"));
+}

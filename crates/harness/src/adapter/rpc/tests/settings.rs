@@ -88,6 +88,13 @@ impl Drive {
         step
     }
 
+    fn lost(&mut self) -> Step {
+        let mut step = Step::default();
+        let why = Why::State { after: After::Lost };
+        self.pipe.ask(&mut step, why, "get_state", json!({}));
+        step
+    }
+
     fn command(&mut self, asked: &Step) -> Why {
         let line: Value = serde_json::from_slice(&asked.writes[0].bytes).expect("JSON");
         let id = line["id"].as_str().expect("an id");
@@ -232,10 +239,8 @@ fn a_change_ends_with_what_the_tool_says_it_has() {
     // The same after lines were lost.
     let mut drive = Drive::new();
     drive.set(Effort, Some("high"));
-    let mut step = Step::default();
-    drive
-        .settings
-        .told(&mut step, &mut drive.pipe, After::Lost, Some(&off));
+    let lost = drive.lost();
+    let step = drive.told(&lost, Some(&off));
     let message = "이 모델에서 쓸 수 없는 추론 수준입니다: high";
     assert_eq!(step.events, refused(Effort, message));
     assert_eq!(lines(&step), effort_line("medium"));
@@ -352,4 +357,100 @@ fn what_was_chosen_goes_before_what_was_said() {
     open.settings.model = Some("p/m".into());
     open.reported.effort = Some("low".into());
     assert_eq!(flags(&open), ["--model", "p/m", "--thinking", "low"]);
+}
+
+/// One change in the order the tools say it: the notice, then the response. `between` runs after
+/// the change is settled, while the question asked after the response is still unanswered.
+fn changes_in_a_row(first: (SettingKey, &str), second: (SettingKey, &str)) {
+    let mut drive = Drive::new();
+    let (mut model, mut effort) = (MODEL.to_owned(), "medium".to_owned());
+    let mut pending: Option<(Step, ToolState)> = None;
+    for (key, value) in [first, second] {
+        match key {
+            SettingKey::Model => model = value.to_owned(),
+            _ => effort = value.to_owned(),
+        }
+        let now = || state(&model, Some(&effort));
+        let set = drive.set(key, Some(value));
+        if let Some((older, then)) = pending.take() {
+            let told = drive.told(&older, Some(&then));
+            assert_eq!(told, Step::default(), "{value}: an older answer");
+        }
+        let notice = drive.changed();
+        let asked = drive.answer(&set, None);
+        let told = drive.told(&notice, Some(&now()));
+        let expected = [reported(Some(&model), Some(&effort))];
+        assert_eq!(told.events, expected, "{value}");
+        pending = Some((asked, now()));
+    }
+    let (older, then) = pending.expect("two changes");
+    assert_eq!(drive.told(&older, Some(&then)), Step::default());
+}
+
+#[test]
+fn the_next_change_is_not_ended_by_an_answer_to_the_one_before() {
+    use SettingKey::{Effort, Model};
+    changes_in_a_row((Effort, "high"), (Effort, "low"));
+    changes_in_a_row((Effort, "high"), (Model, "mock/mock-b"));
+    changes_in_a_row((Model, "mock/mock-b"), (Effort, "low"));
+}
+
+#[test]
+fn a_question_of_a_loss_asked_before_a_change_does_not_refuse_it() {
+    let mut drive = Drive::new();
+    let lost = drive.lost();
+    let set = drive.set(SettingKey::Effort, Some("high"));
+    let told = drive.told(&lost, Some(&state(MODEL, Some("medium"))));
+    assert_eq!(told, Step::default());
+    let asked = drive.answer(&set, None);
+    let told = drive.told(&asked, Some(&state(MODEL, Some("high"))));
+    assert_eq!(told.events, [reported(Some(MODEL), Some("high"))]);
+}
+
+#[test]
+fn what_the_tool_keeps_after_a_refusal_is_reported() {
+    use SettingKey::{Effort, Model};
+    // No earlier effort to put back.
+    let mut drive = Drive::opened(&state(MODEL, None));
+    let set = drive.set(Effort, Some("max"));
+    let asked = drive.answer(&set, None);
+    let told = drive.told(&asked, Some(&state(MODEL, Some("off"))));
+    let message = "이 모델에서 쓸 수 없는 추론 수준입니다: max";
+    let mut events = refused(Effort, message);
+    events.push(reported(Some(MODEL), Some("off")));
+    assert_eq!((told.events, told.writes), (events, vec![]));
+
+    // The tool's own setting has no value, and the same answer has another model.
+    let mut drive = Drive::new();
+    let asked = drive.set(Effort, None);
+    let told = drive.told(&asked, Some(&state("mock/mock-b", None)));
+    let mut events = refused(Effort, UNKNOWN);
+    events.push(reported(Some("mock/mock-b"), None));
+    assert_eq!(told.events, events);
+
+    // A model was held back while the change waited, and then the change is turned down.
+    let mut drive = Drive::new();
+    let older = drive.changed();
+    let set = drive.set(Model, Some("mock/nope"));
+    let fallen = state("mock/mock-b", Some("medium"));
+    assert_eq!(drive.told(&older, Some(&fallen)), Step::default());
+    let answer = drive.answer(&set, Some("Model not found"));
+    assert_eq!(answer.events, refused(Model, "Model not found"));
+    assert_eq!(lines(&answer), get_state());
+    let told = drive.told(&answer, Some(&fallen));
+    assert_eq!(told.events, [reported(Some("mock/mock-b"), Some("medium"))]);
+
+    // Nothing was held back: nothing to ask.
+    let set = drive.set(Model, Some("mock/nope"));
+    assert!(drive.answer(&set, Some("no")).writes.is_empty());
+}
+
+#[test]
+fn a_lost_answer_does_not_silence_later_notices() {
+    let mut drive = Drive::new();
+    // Its answer never comes.
+    drive.changed();
+    let lost = drive.lost();
+    drive.told(&lost, Some(&state(MODEL, Some("medium"))));
+    assert_eq!(lines(&drive.changed()), get_state());
 }

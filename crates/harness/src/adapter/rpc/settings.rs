@@ -94,6 +94,11 @@ pub fn flags(open: &Open) -> Vec<String> {
 pub struct Settings {
     told: ReportedSettings,
     asked: Option<(SettingKey, Option<String>)>,
+    /// The number of the command that carries the change. Only a state asked from it on can end
+    /// the change without its value.
+    since: u64,
+    /// An answer had another value for the waiting key, and it was not reported.
+    withheld: bool,
 }
 
 /// The permission is never changed or reported here.
@@ -109,12 +114,18 @@ fn refuse(step: &mut Step, key: SettingKey, message: String) {
     step.events.push(Event::SettingRefused { key, message });
 }
 
-fn ask_state(step: &mut Step, pipe: &mut Pipe, after: After) {
-    pipe.ask(step, Why::State { after }, "get_state", json!({}));
+fn ask_state(step: &mut Step, pipe: &mut Pipe, after: After) -> u64 {
+    pipe.ask(step, Why::State { after }, "get_state", json!({}))
 }
 
-/// Writes the command that sets `value`. False when it cannot be written.
-fn write(step: &mut Step, pipe: &mut Pipe, key: SettingKey, value: &str, back: bool) -> bool {
+/// Writes the command that sets `value` and gives its number. `None` when it cannot be written.
+fn write(
+    step: &mut Step,
+    pipe: &mut Pipe,
+    key: SettingKey,
+    value: &str,
+    back: bool,
+) -> Option<u64> {
     let (why, name, fields): (Why, &str, Value) = match key {
         SettingKey::Model => match value.split_once('/') {
             Some((provider, model)) if !provider.is_empty() && !model.is_empty() => (
@@ -122,17 +133,16 @@ fn write(step: &mut Step, pipe: &mut Pipe, key: SettingKey, value: &str, back: b
                 "set_model",
                 json!({"provider": provider, "modelId": model}),
             ),
-            _ => return false,
+            _ => return None,
         },
         SettingKey::Effort => (
             Why::Effort { back },
             "set_thinking_level",
             json!({"level": value}),
         ),
-        SettingKey::Permission => return false,
+        SettingKey::Permission => return None,
     };
-    pipe.ask(step, why, name, fields);
-    true
+    Some(pipe.ask(step, why, name, fields))
 }
 
 impl Settings {
@@ -154,14 +164,14 @@ impl Settings {
         if key == SettingKey::Permission {
             return refuse(step, key, String::new());
         }
-        match &value {
-            Some(value) => {
-                if !write(step, pipe, key, value, false) {
-                    return refuse(step, key, BAD_MODEL.into());
-                }
-            }
+        self.since = match &value {
+            Some(value) => match write(step, pipe, key, value, false) {
+                Some(number) => number,
+                None => return refuse(step, key, BAD_MODEL.into()),
+            },
             None => ask_state(step, pipe, After::Set),
-        }
+        };
+        self.withheld = false;
         self.asked = Some((key, value));
     }
 
@@ -174,14 +184,17 @@ impl Settings {
         };
         if back {
             // Whether it worked shows in the state. It must not end a later change.
-            return ask_state(step, pipe, After::Change);
+            ask_state(step, pipe, After::Change);
+            return;
         }
-        match error {
-            None => ask_state(step, pipe, After::Set),
-            Some(error) => {
-                if self.asked.take_if(|(asked, _)| *asked == key).is_some() {
-                    refuse(step, key, message(error));
-                }
+        let Some(error) = error else {
+            ask_state(step, pipe, After::Set);
+            return;
+        };
+        if self.asked.take_if(|(asked, _)| *asked == key).is_some() {
+            refuse(step, key, message(error));
+            if std::mem::take(&mut self.withheld) {
+                ask_state(step, pipe, After::Change);
             }
         }
     }
@@ -195,7 +208,8 @@ impl Settings {
         state: Option<&ToolState>,
     ) {
         // Only an answer to a question written after the change can end it without its value.
-        let ours = matches!(after, After::Set | After::Lost);
+        // A loss, or the response to an earlier change, may have asked before.
+        let ours = matches!(after, After::Set | After::Lost) && pipe.heard() >= self.since;
         let Some(state) = state else {
             if ours && let Some((key, _)) = self.asked.take() {
                 refuse(step, key, UNKNOWN.into());
@@ -211,24 +225,32 @@ impl Settings {
             step.events.push(Event::Reported(now));
         } else if !ours {
             // The tools say that the level changed before they answer the command.
-            match key {
-                SettingKey::Model => now.model = None,
-                SettingKey::Effort => now.effort = None,
-                SettingKey::Permission => {}
-            }
+            let waited = match key {
+                SettingKey::Model => now.model.take(),
+                SettingKey::Effort => now.effort.take(),
+                SettingKey::Permission => None,
+            };
+            let told = value_of(&self.told, key);
+            self.withheld |= waited.is_some_and(|waited| Some(waited.as_str()) != told);
             self.report(step, now);
             self.asked = Some((key, value));
-        } else if let Some(value) = value {
-            let message = match key {
-                SettingKey::Model => format!("모델을 바꾸지 못했습니다: {value}"),
-                _ => format!("이 모델에서 쓸 수 없는 추론 수준입니다: {value}"),
-            };
-            refuse(step, key, message);
-            if let Some(earlier) = value_of(&self.told, key) {
-                write(step, pipe, key, earlier, true);
-            }
         } else {
-            refuse(step, key, UNKNOWN.into());
+            let put_back = if let Some(value) = value {
+                let message = match key {
+                    SettingKey::Model => format!("모델을 바꾸지 못했습니다: {value}"),
+                    _ => format!("이 모델에서 쓸 수 없는 추론 수준입니다: {value}"),
+                };
+                refuse(step, key, message);
+                value_of(&self.told, key)
+                    .is_some_and(|earlier| write(step, pipe, key, earlier, true).is_some())
+            } else {
+                refuse(step, key, UNKNOWN.into());
+                false
+            };
+            // Otherwise the tool keeps what it has now.
+            if !put_back {
+                self.report(step, now);
+            }
         }
     }
 

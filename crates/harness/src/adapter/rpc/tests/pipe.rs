@@ -137,3 +137,20 @@ fn a_line_that_did_not_arrive_ends_by_its_kind() {
         assert!(!pipe.waits(|_| true), "{why:?}");
     }
 }
+
+#[test]
+fn an_answered_state_ends_the_wait_for_the_earlier_ones() {
+    let state = || Why::State {
+        after: After::Change,
+    };
+    let mut pipe = Pipe::default();
+    let mut step = Step::default();
+    for why in [state(), Why::Stats, state(), state()] {
+        pipe.ask(&mut step, why, "x", json!({}));
+    }
+    // Answers come in order, so the first one is lost.
+    assert!(pipe.answered("d3").is_some());
+    assert_eq!(pipe.answered("d1"), None);
+    assert!(pipe.answered("d2").is_some());
+    assert!(pipe.answered("d4").is_some());
+}

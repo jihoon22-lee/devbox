@@ -86,6 +86,8 @@ struct Asked {
 pub struct Pipe {
     writes: Writes,
     last: u64,
+    /// The number of the command answered last.
+    heard: u64,
     asked: BTreeMap<u64, Asked>,
 }
 
@@ -144,7 +146,21 @@ impl Pipe {
         if id != format!("d{number}") {
             return None;
         }
-        self.asked.remove(&number).map(|asked| (number, asked.why))
+        let why = self.asked.remove(&number)?.why;
+        self.heard = number;
+        // Answers come in order: an earlier state that is still awaited was lost, and would keep
+        // another one from being asked.
+        if matches!(why, Why::State { .. }) {
+            self.asked.retain(|&earlier, asked| {
+                earlier > number || !matches!(asked.why, Why::State { .. })
+            });
+        }
+        Some((number, why))
+    }
+
+    /// The number of the command answered last, so that of the response being read.
+    pub fn heard(&self) -> u64 {
+        self.heard
     }
 
     pub fn waits(&self, what: impl Fn(&Why) -> bool) -> bool {

@@ -87,6 +87,41 @@ fn content_is_read_as_text() {
     }
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Named {
+    name: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Titled {
+    #[serde(deserialize_with = "wire::odd")]
+    title: String,
+    #[serde(deserialize_with = "wire::odd")]
+    named: Named,
+    #[serde(deserialize_with = "wire::said")]
+    content: String,
+}
+
+#[test]
+fn half_a_surrogate_pair_does_not_empty_a_text() {
+    let read = |line: &str| -> Titled { Line::parse(line.as_bytes()).expect("a line").read() };
+    let cut = read(
+        r#"{"type":"x","title":"cut \ud83d","named":{"name":"\ude00 end"},"content":"a\ud83d\ud83d\ude00"}"#,
+    );
+    assert_eq!(cut.title, "cut \u{fffd}");
+    assert_eq!(cut.named.name, "\u{fffd} end");
+    assert_eq!(cut.content, "a\u{fffd}\u{1f600}");
+
+    let whole = read(
+        r#"{"type":"x","title":"\ud83d\ude00 \\ud83d","content":[{"type":"text","text":"one"},{"type":"text","text":"two \ud83d"}]}"#,
+    );
+    // A backslash that is text, not an escape, stays.
+    assert_eq!(whole.title, "\u{1f600} \\ud83d");
+    assert_eq!(whole.content, "one\ntwo \u{fffd}");
+}
+
 #[test]
 fn the_end_of_a_complaint_is_kept() {
     let mut complaint = Complaint::default();
