@@ -101,6 +101,10 @@ pub struct ReopenChat {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub stop_running: bool,
+    /// `state` of the `agents.work_running` the user confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
     /// The answer to `agents.folder_trust`, when this request may open the tool.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

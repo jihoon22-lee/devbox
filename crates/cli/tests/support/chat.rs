@@ -532,11 +532,13 @@ pub async fn ending(client: &Client, method: &str, id: &str, stop_running: bool)
     params
 }
 
-/// What an ending without a confirmation says still runs.
+/// What an ending without a confirmation says still runs, without the `state` a yes to it names.
 pub async fn still_runs(client: &Client, method: &str, id: &str) -> Value {
     let params = ending(client, method, id, false).await;
-    let (code, detail) = refused(client, method, params).await;
+    let (code, mut detail) = refused(client, method, params).await;
     assert_eq!(code, "agents.work_running", "{method}: {detail}");
+    let state = detail.as_object_mut().and_then(|it| it.remove("state"));
+    assert!(state.is_some_and(|state| state.is_string()), "{method}");
     detail
 }
 

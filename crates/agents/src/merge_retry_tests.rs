@@ -13,6 +13,7 @@ async fn squash_close_database_failure_recovers_after_fresh_confirmation_without
         message: Some("owned retry squash".into()),
         expect,
         stop_running: false,
+        confirmed: None,
     };
     let first = fixture.svc.merge(request(initial.clone())).await;
     assert!(
@@ -88,6 +89,7 @@ async fn merge_rejects_dirty_base_before_quiescing_and_git_stats_sums_line_count
             message: None,
             expect: initial,
             stop_running: false,
+            confirmed: None,
         })
         .await;
     assert!(

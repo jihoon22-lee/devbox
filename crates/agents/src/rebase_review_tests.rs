@@ -69,6 +69,7 @@ async fn existing_dirty() {
         .rebase(RebaseAgent {
             id: task.id.clone(),
             stop_running: false,
+            confirmed: None,
         })
         .await;
     assert!(
@@ -170,6 +171,7 @@ pub(super) async fn case(mode: &str) {
         .rebase(RebaseAgent {
             id: task.id.clone(),
             stop_running: false,
+            confirmed: None,
         })
         .await;
     let current = fixture.svc.get(&task.id).await.expect("task");

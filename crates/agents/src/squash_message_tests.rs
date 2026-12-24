@@ -100,6 +100,7 @@ pub(super) async fn case(mode: &str) {
             message: message.clone(),
             expect: confirmed,
             stop_running: false,
+            confirmed: None,
         })
         .await;
     if mode.ends_with("fails") {

@@ -73,6 +73,7 @@ async fn reconcile_keeps_owned_resources_after_session_loss() {
                 discard_fingerprint: check.fingerprint,
             },
             stop_running: false,
+            confirmed: None,
         })
         .await
         .expect("discard owned resources");

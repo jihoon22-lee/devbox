@@ -152,6 +152,10 @@ pub struct ConfigureChat {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub stop_running: bool,
+    /// `state` of the `agents.work_running` the user confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub trust: Option<TrustAnswer>,

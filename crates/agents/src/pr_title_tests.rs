@@ -92,6 +92,7 @@ pub(super) async fn case(mode: &str) {
             body: Some("Owned title test".into()),
             expect: expect(&fixture, &task).await,
             stop_running: false,
+            confirmed: None,
         })
         .await;
     if mode.ends_with("fails") {

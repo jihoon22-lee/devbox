@@ -11,6 +11,7 @@ fn discard_request(task: &AgentTask, check: DiscardCheck) -> DiscardAgent {
             discard_fingerprint: check.fingerprint,
         },
         stop_running: false,
+        confirmed: None,
     }
 }
 

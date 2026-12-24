@@ -24,6 +24,7 @@ async fn confirmed(f: &Fixture, task: &AgentTask) -> DiscardAgent {
             discard_fingerprint: check.fingerprint,
         },
         stop_running: false,
+        confirmed: None,
     }
 }
 

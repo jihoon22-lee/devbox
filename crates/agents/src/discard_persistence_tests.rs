@@ -16,6 +16,7 @@ async fn request(fixture: &Fixture, task: &AgentTask) -> DiscardAgent {
             discard_fingerprint: check.fingerprint,
         },
         stop_running: false,
+        confirmed: None,
     }
 }
 #[tokio::test]

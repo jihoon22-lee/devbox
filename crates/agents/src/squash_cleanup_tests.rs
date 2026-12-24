@@ -31,6 +31,7 @@ async fn squashed(note: bool) -> (Fixture, AgentTask, PathBuf) {
             message: Some("squash owned change".into()),
             expect: review,
             stop_running: false,
+            confirmed: None,
         })
         .await
         .expect("squash");
@@ -346,6 +347,7 @@ async fn every_item_the_list_offers_passes_cleanup() {
             message: None,
             expect: review,
             stop_running: false,
+            confirmed: None,
         })
         .await
         .expect("merge");

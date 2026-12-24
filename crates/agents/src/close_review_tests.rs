@@ -133,6 +133,7 @@ async fn close_case(mode: &str) {
                 message: Some("owned squash".into()),
                 expect: confirmed,
                 stop_running: false,
+                confirmed: None,
             })
             .await
     } else {
@@ -144,6 +145,7 @@ async fn close_case(mode: &str) {
                 body: None,
                 expect: confirmed,
                 stop_running: false,
+                confirmed: None,
             })
             .await
     };

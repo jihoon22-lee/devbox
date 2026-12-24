@@ -114,6 +114,7 @@ async fn case() {
                 discard_fingerprint: check.fingerprint,
             },
             stop_running: false,
+            confirmed: None,
         })
         .await
         .expect("removal closes with a preserved ref and cleanup warning");

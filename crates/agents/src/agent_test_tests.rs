@@ -70,6 +70,7 @@ async fn agent_test_runner_receives_only_approved_test_and_holds_action_lock_unt
     let mut rebase = Box::pin(f.svc.rebase(RebaseAgent {
         id: task.id.clone(),
         stop_running: false,
+        confirmed: None,
     }));
     assert!(
         tokio::time::timeout(Duration::from_millis(50), &mut rebase)
@@ -84,6 +85,7 @@ async fn agent_test_runner_receives_only_approved_test_and_holds_action_lock_unt
         id: task.id.clone(),
         expect,
         stop_running: false,
+        confirmed: None,
     }));
     assert!(
         tokio::time::timeout(Duration::from_millis(50), &mut discard)

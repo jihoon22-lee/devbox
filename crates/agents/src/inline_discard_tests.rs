@@ -68,6 +68,7 @@ pub(super) async fn case(mode: &str) {
                 discard_fingerprint: None,
             },
             stop_running: false,
+            confirmed: None,
         })
         .await;
     let head = devbox_git::run::resolve(&fixture.repo, "HEAD")

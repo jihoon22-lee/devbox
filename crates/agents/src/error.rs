@@ -49,8 +49,9 @@ domain_error! {
         // `field` is what is wrong: `choice`, `fields` or the name of a field.
         AnswerInvalid { field: String } = "agents.answer_invalid",
         // Ending the conversation's tool would end this too. `items` names the first of `total`;
-        // `known` is false when not all of it could be read.
-        WorkRunning { turn: bool, items: Vec<String>, total: u32, known: bool } = "agents.work_running",
+        // `known` is false when not all of it could be read. The request that confirms this list
+        // sends `state` back as `confirmed`.
+        WorkRunning { state: String, turn: bool, items: Vec<String>, total: u32, known: bool } = "agents.work_running",
         // The folder has settings files of the tool and the user has not decided about them.
         // `files` names them and `more` counts the rest; `without` is that the tool can be opened
         // without them; `note` is a sentence of the tool's adapter.

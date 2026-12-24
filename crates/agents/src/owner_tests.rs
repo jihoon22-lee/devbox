@@ -76,6 +76,7 @@ async fn git_actions(f: &Fixture, id: &str) -> Vec<(&'static str, String)> {
                     .rebase(RebaseAgent {
                         id: id.into(),
                         stop_running: false,
+                        confirmed: None,
                     })
                     .await,
             ),
@@ -91,6 +92,7 @@ async fn git_actions(f: &Fixture, id: &str) -> Vec<(&'static str, String)> {
                         message: None,
                         expect: expect(),
                         stop_running: false,
+                        confirmed: None,
                     })
                     .await,
             ),
@@ -105,6 +107,7 @@ async fn git_actions(f: &Fixture, id: &str) -> Vec<(&'static str, String)> {
                         body: None,
                         expect: expect(),
                         stop_running: false,
+                        confirmed: None,
                     })
                     .await,
             ),
@@ -117,6 +120,7 @@ async fn git_actions(f: &Fixture, id: &str) -> Vec<(&'static str, String)> {
                         id: id.into(),
                         expect: expect(),
                         stop_running: false,
+                        confirmed: None,
                     })
                     .await,
             ),

@@ -117,6 +117,7 @@ async fn review_final_squash_cleanup_deletes_confirmed_branch_and_releases_proje
             message: Some("squash owned change".into()),
             expect: review,
             stop_running: false,
+            confirmed: None,
         })
         .await
         .expect("squash");
@@ -172,6 +173,7 @@ async fn child_pr(mode: &str) {
             body: None,
             expect: review,
             stop_running: false,
+            confirmed: None,
         })
         .await;
     if mode == "clean" {
@@ -224,7 +226,8 @@ async fn child_rebase(mode: &str) {
             .svc
             .rebase(RebaseAgent {
                 id: task.id.clone(),
-                stop_running: false
+                stop_running: false,
+                confirmed: None
             })
             .await
             .is_err(),

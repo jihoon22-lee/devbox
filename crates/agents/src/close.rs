@@ -19,6 +19,10 @@ pub struct CloseAgent {
     pub id: String,
     /// Only a confirmation that showed the tool running sends true.
     pub stop_running: bool,
+    /// `state` of the `agents.work_running` the user confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
 }
 
 /// A folder task, or a task in its project's folder that has nothing of Git to compare with. Any

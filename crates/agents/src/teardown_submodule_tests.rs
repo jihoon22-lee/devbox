@@ -316,6 +316,7 @@ async fn case(mode: String) {
                         discard_fingerprint: check.fingerprint,
                     },
                     stop_running: false,
+                    confirmed: None,
                 })
                 .await;
             let expected_reason = if mode == "discard-submodule-unknown" {

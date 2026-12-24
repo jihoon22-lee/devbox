@@ -49,16 +49,28 @@ fn a_request_without_the_new_fields_still_reads() {
 fn the_new_request_fields_read_and_write() {
     let trust = json!({"digest":"d","answer":"without"});
     let reopen: ReopenChat = same(json!({"id":"a","generation":1,
-        "stopRunning":true,"trust":trust,"askAgain":true}));
+        "stopRunning":true,"confirmed":"s","trust":trust,"askAgain":true}));
     assert!(reopen.stop_running && reopen.ask_again);
+    assert_eq!(reopen.confirmed.as_deref(), Some("s"));
     assert_eq!(reopen.trust.map(|t| t.answer), Some(TrustChoice::Without));
     same::<TrustAnswer>(json!({"digest":"d","answer":"use"}));
-    assert!(same::<RebaseAgent>(json!({"id":"a","stopRunning":true})).stop_running);
+    let confirmed = json!({"id":"a","stopRunning":true,"confirmed":"s"});
+    assert!(same::<RebaseAgent>(confirmed.clone()).stop_running);
+    assert!(same::<CloseAgent>(confirmed).confirmed.is_some());
+    let oid = "0".repeat(40);
+    let expect = json!({"headOid":oid,"baseOid":oid,"unmergedCommits":0,"discardFingerprint":null});
+    same::<MergeAgent>(
+        json!({"id":"a","strategy":"merge","message":null,"expect":expect,
+        "stopRunning":true,"confirmed":"s"}),
+    );
+    same::<PrAgent>(json!({"id":"a","title":null,"body":null,"expect":expect,
+        "stopRunning":true,"confirmed":"s"}));
+    same::<DiscardAgent>(json!({"id":"a","expect":expect,"stopRunning":true,"confirmed":"s"}));
     same::<ConfigureChat>(json!({"id":"a","generation":1,"version":2,
         "change":{"type":"set","key":"permission","value":null}}));
     same::<ConfigureChat>(json!({"id":"a","generation":1,"version":2,
         "change":{"type":"cancel","key":"effort"},
-        "widen":true,"stopRunning":true,"trust":trust}));
+        "widen":true,"stopRunning":true,"confirmed":"s","trust":trust}));
     same::<CompactChat>(json!({"id":"a","generation":1}));
     assert!(!same::<GetCapabilities>(json!({"profile":"codex"})).fresh);
     assert!(same::<GetCapabilities>(json!({"profile":"codex","fresh":true})).fresh);
@@ -132,13 +144,14 @@ fn the_new_errors_carry_their_fields() {
     let written = |error: AgentsError| serde_json::to_value(error).expect("write");
     assert_eq!(
         written(AgentsError::WorkRunning {
+            state: "s".into(),
             turn: false,
             items: vec!["sleep 300".into()],
             total: 1,
             known: true,
         }),
         json!({"code":"agents.work_running",
-            "detail":{"turn":false,"items":["sleep 300"],"total":1,"known":true}})
+            "detail":{"state":"s","turn":false,"items":["sleep 300"],"total":1,"known":true}})
     );
     assert_eq!(
         written(AgentsError::FolderTrust {

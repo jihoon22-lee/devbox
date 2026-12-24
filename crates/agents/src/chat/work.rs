@@ -229,6 +229,11 @@ impl AgentsService {
                 // How many alone: a command line can hold a secret.
                 tracing::info!(agent = %task.id, turn, total, known, "what still runs is named first");
                 return Err(AgentsError::WorkRunning {
+                    state: task
+                        .chat
+                        .as_ref()
+                        .map_or(0, |chat| chat.generation)
+                        .to_string(),
                     turn,
                     items,
                     total,

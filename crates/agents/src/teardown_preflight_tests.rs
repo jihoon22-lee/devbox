@@ -318,6 +318,7 @@ pub(super) async fn case(mode: &str) {
                     discard_fingerprint: check.fingerprint,
                 },
                 stop_running: false,
+                confirmed: None,
             })
             .await
             .map(|_| ())
@@ -329,6 +330,7 @@ pub(super) async fn case(mode: &str) {
                 message: None,
                 expect: confirmation,
                 stop_running: false,
+                confirmed: None,
             })
             .await
             .map(|_| ())
@@ -340,6 +342,7 @@ pub(super) async fn case(mode: &str) {
                 body: None,
                 expect: confirmation,
                 stop_running: false,
+                confirmed: None,
             })
             .await
             .map(|_| ())
@@ -411,6 +414,7 @@ pub(super) async fn case(mode: &str) {
                         discard_fingerprint: check.fingerprint,
                     },
                     stop_running: false,
+                    confirmed: None,
                 })
                 .await
                 .expect("a second confirmation discards the retained change");

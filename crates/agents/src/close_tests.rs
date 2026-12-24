@@ -60,6 +60,7 @@ async fn end(f: &Fixture, id: &str, stop_running: bool) -> crate::service::Resul
         .close(CloseAgent {
             id: id.into(),
             stop_running,
+            confirmed: None,
         })
         .await
 }
