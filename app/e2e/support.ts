@@ -1,6 +1,6 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -42,12 +42,40 @@ while read -r answer; do send '{"hook_event_name":"Stop","last_assistant_message
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 // The paths are written in: a run's command may see the fake `bin` without the fixture HOME.
-const fakeDocker = (calls: string) => `#!/bin/sh
-printf '%s\\n' "$*" >> ${quote(calls)}
-if [ "$1" = "ps" ]; then exit 0; fi
+// `ps` lists the rows a test wrote, none by default. `logs` sends the lines of a container a test gave some,
+// and follows them when asked to. Nothing else exists.
+const fakeDocker = (home: string) => `#!/bin/sh
+printf '%s\\n' "$*" >> ${quote(join(home, "docker-calls"))}
+if [ "$1" = "ps" ]; then
+  [ ! -f ${quote(join(home, "docker-rows"))} ] || cat ${quote(join(home, "docker-rows"))}
+  exit 0
+fi
+if [ "$1" = "logs" ]; then
+  for id do :; done
+  lines=${quote(join(home, "docker-log-"))}$id
+  if [ -f "$lines" ]; then
+    case " $* " in
+      *" --tail 0 "*)
+        before=$(wc -l < "$lines")
+        : > "$lines.followed"
+        exec tail -n +$((before + 1)) -f "$lines" ;;
+      *" --follow "*) exec tail -n +1 -f "$lines" ;;
+      *) exec cat "$lines" ;;
+    esac
+  fi
+fi
 echo "owned fixture: Docker unavailable" >&2
 exit 1
 `;
+
+/** A running container of the fake Docker. */
+export interface FakeContainer {
+  id: string;
+  name: string;
+  composeProject?: string;
+  /** As `docker ps` writes them: `0.0.0.0:8080->80/tcp`. */
+  ports?: string;
+}
 
 // Only the listing of the user's services is answered here, so that no name of this PC's units reaches a
 // screen or a trace. Everything else is about units a test made, and goes to the real systemctl.
@@ -128,7 +156,7 @@ export class Stack {
       this.tmux = new TmuxDiagnostics(this.home, this.instance, this.env);
       this.tmux.install(fakeBin);
       // Every browser fixture may navigate to Runs; never query the host's Docker or list its user services.
-      writeFileSync(join(fakeBin, "docker"), fakeDocker(join(this.home, "docker-calls")), { mode: 0o700 });
+      writeFileSync(join(fakeBin, "docker"), fakeDocker(this.home), { mode: 0o700 });
       writeFileSync(join(fakeBin, "systemctl"), fakeSystemctl(join(this.home, "systemctl-calls")), { mode: 0o700 });
       this.env.PATH = `${fakeBin}:${this.env.PATH ?? "/usr/bin:/bin"}`;
       this.env.CODEX_HOME = this.codexHome;
@@ -193,6 +221,28 @@ export class Stack {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
     }
+  }
+  /** What the fake Docker lists from now on. */
+  containers(list: FakeContainer[]) {
+    const rows = list.map(({ id, name, composeProject, ports = "" }) =>
+      JSON.stringify({
+        ID: id,
+        Names: name,
+        Image: "owned-fixture",
+        State: "running",
+        Status: "Up",
+        Ports: ports,
+        Labels: composeProject ? `com.docker.compose.project=${composeProject}` : "",
+      }),
+    );
+    writeFileSync(join(this.home, "docker-rows"), rows.map((row) => `${row}\n`).join(""));
+  }
+  /** Whether a live read of this log began: only what is added after that is sent, as with Docker. */
+  containerFollowed(id: string) {
+    return existsSync(join(this.home, `docker-log-${id}.followed`));
+  }
+  containerLog(id: string, text: string) {
+    appendFileSync(join(this.home, `docker-log-${id}`), `${new Date().toISOString()} ${text}\n`);
   }
   async withRpc<T>(run: (client: import("../src/rpc/client").RpcClient) => Promise<T>) {
     const client = await connectFixtureRpc(
@@ -406,6 +456,16 @@ export class Stack {
     }
     rmSync(this.home, { recursive: true, force: true });
   }
+}
+
+/** Chooses the scope in the project switcher, by the name it shows. */
+export async function chooseScope(page: Page, name: string) {
+  await page.keyboard.press("Control+Shift+O");
+  const dialog = page.getByRole("dialog", { name: "프로젝트", exact: true });
+  await dialog.getByRole("combobox", { name: "프로젝트 검색" }).fill(name);
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "프로젝트 전환" })).toHaveText(name);
 }
 
 export const test = base.extend<{ stack: Stack; runtimeEnabled: boolean }, { viteCache: ViteCache }>({

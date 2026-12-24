@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, type Stack, test } from "./support";
+import { chooseScope, expect, type Stack, test } from "./support";
 
 const pane = (page: Page, id: string) => page.locator(`[data-workbench] [data-terminal-session="${id}"]`);
 const row = (page: Page, id: string) => page.locator(`[data-terminal-list-session="${id}"]`);
@@ -61,15 +61,6 @@ async function folderOf(page: Page, stack: Stack, id: string) {
   const answer = await ask(page, stack);
   expect(answer.pid).toBe(panePid(stack, id));
   return answer.cwd;
-}
-
-async function chooseScope(page: Page, name: string) {
-  await page.keyboard.press("Control+Shift+O");
-  const dialog = page.getByRole("dialog", { name: "프로젝트", exact: true });
-  await dialog.getByRole("combobox", { name: "프로젝트 검색" }).fill(name);
-  await page.keyboard.press("Enter");
-  await expect(dialog).toBeHidden();
-  await expect(page.getByRole("button", { name: "프로젝트 전환" })).toHaveText(name);
 }
 
 const newTerminal = (page: Page) => page.getByRole("button", { name: "새 터미널", exact: true }).click();
