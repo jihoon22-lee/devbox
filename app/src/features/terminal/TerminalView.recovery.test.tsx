@@ -29,7 +29,7 @@ async function fixture(readOnly = false, ids = ["t1"]) {
       return stream;
     }),
   };
-  mock.client = client;
+  mock.client = Object.assign(client, { welcomeCount: 0 });
   let deliver!: (text: string) => void;
   const readText = vi.fn(
     () =>

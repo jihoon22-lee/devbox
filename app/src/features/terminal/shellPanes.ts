@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { useRpcSession } from "../../rpc/RpcProvider";
 import { prune, targetsIn } from "../../workbench/layout";
 import { openTarget, type Show } from "../../workbench/open";
 import { changeLayout, useWorkbench } from "../../workbench/store";
@@ -21,7 +22,16 @@ export function useShellPanes(): void {
   );
   const list = useSessions({ enabled: shells, poll: shown });
   const creating = useNewTerminal((state) => state.busy);
+  const { client, state } = useRpcSession();
+  /** The connection of the last run, and when the list it could not vouch for was read. */
+  const since = useRef({ welcome: client.welcomeCount, read: 0 });
   useEffect(() => {
+    // A lost connection cancels the reads and leaves the old list looking settled. It stays the old one
+    // after the reconnect until a read of the new connection replaces it.
+    if (since.current.welcome !== client.welcomeCount)
+      since.current = { welcome: client.welcomeCount, read: list.dataUpdatedAt };
+    // The client too: it changes at once, and a cancelled read can be drawn before the context says so.
+    if (state !== "ready" || client.state !== "ready" || list.dataUpdatedAt <= since.current.read) return;
     // Only a whole list that is read and settled can say that a shell is gone.
     if (!list.data || list.isError || list.isFetching || creating) return;
     const alive = new Set(list.items.filter((session) => session.alive).map((session) => session.id));
@@ -29,7 +39,7 @@ export function useShellPanes(): void {
     else launched = undefined;
     // Not `closeTargets`: the focus must not go on into the next shell.
     changeLayout((layout) => prune(layout, (target) => target.kind !== "terminal" || alive.has(target.id)));
-  }, [list.data, list.items, list.isError, list.isFetching, creating]);
+  }, [client, state, list.data, list.dataUpdatedAt, list.items, list.isError, list.isFetching, creating]);
 }
 
 /** Opens a tab for each shell of a start configuration and picks the last. `rev` fences an older list. */

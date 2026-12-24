@@ -45,7 +45,7 @@ async function lastPressOnSections(page: Page, name: Name) {
   if (new URL(page.url()).pathname !== "/terminal") await section(page, "터미널").click();
   // The anchor's tab was opened first.
   return page
-    .locator("[data-terminal-page]")
+    .locator(":is([data-terminal-page], [data-workbench])")
     .getByRole("tab")
     .nth(name === "anchor" ? 0 : 1);
 }

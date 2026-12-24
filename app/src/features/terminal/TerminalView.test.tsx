@@ -12,7 +12,7 @@ import { useBells } from "./focus";
 import { TerminalCommands } from "./TerminalCommands";
 import { TerminalView } from "./TerminalView";
 import { mock } from "./terminal-view-fixture";
-import { openShell, ShellScreen, shell } from "./test-shells";
+import { openShell, openShells, ShellScreen, shell } from "./test-shells";
 
 const flush = async () => {
   await act(async () => {
@@ -412,4 +412,35 @@ test("the view registers no handler for folders printed to the screen (OSC 7)", 
   render(<TerminalView id="t1" />);
   await flush();
   expect(mock.terms[0].oscCodes).not.toContain(7);
+});
+test("a shell that is ready late takes no keyboard its pane no longer holds", async () => {
+  let ready!: () => void;
+  Object.defineProperty(document, "fonts", {
+    configurable: true,
+    value: { load: vi.fn(() => new Promise<void>((done) => (ready = done))) },
+  });
+  let held = false;
+  const view = render(<TerminalView id="t1" focusRequest={1} mayFocus={() => held} />);
+  await vi.waitFor(() => expect(ready).toBeDefined());
+  await act(async () => ready());
+  await flush();
+  const term = mock.terms[0];
+  expect(term.open).toHaveBeenCalled();
+  expect(term.focus).not.toHaveBeenCalled();
+  view.rerender(<TerminalView id="t1" focusRequest={2} mayFocus={() => held} />);
+  expect(term.focus).not.toHaveBeenCalled();
+  held = true;
+  view.rerender(<TerminalView id="t1" focusRequest={3} mayFocus={() => held} />);
+  expect(term.focus).toHaveBeenCalledOnce();
+});
+test("a connection that is already lost removes no pane before the screen hears of it", async () => {
+  openShell("gone");
+  // The client changes at once; the context that says "ready" follows.
+  mock.client.state = "reconnecting";
+  try {
+    await renderScreen();
+    expect(openShells()).toEqual([["gone"]]);
+  } finally {
+    mock.client.state = "ready";
+  }
 });

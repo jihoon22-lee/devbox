@@ -12,6 +12,7 @@ import { OLD_LAYOUT } from "../../workbench/test-old";
 import { ProjectDataProvider } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire, projects } from "../projects/test-wire";
+import { useNewTerminal } from "./newTerminal";
 import { openLaunched, useShellPanes } from "./shellPanes";
 import { openShell, openShells, ShellScreen } from "./test-shells";
 import type { Session } from "./useSessions";
@@ -117,6 +118,63 @@ test("a late or failed list removes no pane, and a list that answered without a 
   expect(openShells()).toEqual([["kept"], ["gone"]]);
   await reply(wire, [session("kept")], "2", 3);
   await waitFor(() => expect(openShells()).toEqual([["kept"]]));
+});
+
+const drop = (wire: ProjectWire) => act(async () => wire.close());
+async function back(wire: ProjectWire) {
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+}
+
+test("a connection lost after a shell was made, before the list is read again, removes no pane", async () => {
+  openShell("old");
+  const wire = mount();
+  await reply(wire, [session("old")]);
+  expect(await screen.findByText("view old")).toBeVisible();
+  // As a creation whose reply came: the pane is there, and the guard is let go when the connection goes.
+  act(() => useNewTerminal.setState({ busy: true }));
+  act(() => openShell("new"));
+  await drop(wire);
+  act(() => useNewTerminal.setState({ busy: false }));
+  await act(async () => {});
+  expect(openShells()).toEqual([["old"], ["new"]]);
+});
+
+test("a connection lost while the list is read removes no pane", async () => {
+  openShell("old");
+  const wire = mount();
+  await reply(wire, [session("old")]);
+  reread();
+  await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThanOrEqual(2));
+  act(() => openShell("new"));
+  await drop(wire);
+  await act(async () => {});
+  expect(openShells()).toEqual([["old"], ["new"]]);
+});
+
+test("after a reconnect only a list read on the new connection removes panes", async () => {
+  openShell("old");
+  const wire = mount();
+  await reply(wire, [session("old")]);
+  act(() => useNewTerminal.setState({ busy: true }));
+  act(() => openShell("new"));
+  await drop(wire);
+  act(() => useNewTerminal.setState({ busy: false }));
+  const sent = wire.requests("terminal.list").length;
+  await back(wire);
+  await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(sent));
+  expect(openShells()).toEqual([["old"], ["new"]]);
+  // A read given up, as a creation or a rename gives one up, leaves the old list looking settled.
+  await act(async () => {
+    await cache.cancelQueries({ queryKey: ["terminal.list"] });
+    // TanStack tells its observers on a timer.
+    await new Promise((done) => setTimeout(done, 10));
+  });
+  expect(openShells()).toEqual([["old"], ["new"]]);
+  const before = wire.requests("terminal.list").length;
+  reread();
+  await reply(wire, [session("new")], "2", before + 1);
+  await waitFor(() => expect(openShells()).toEqual([["new"]]));
 });
 
 test("the 300th shell of the list keeps its pane", async () => {

@@ -7,7 +7,7 @@ export const mock = {
   searches: [] as any[],
   webgl: [] as any[],
   callbacks: [] as (() => void)[],
-  client: { call: vi.fn(async () => ({ path: "/daemon/says" })) },
+  client: { call: vi.fn(async () => ({ path: "/daemon/says" })), state: "ready", welcomeCount: 0 },
   create: vi.fn(async () => ({ id: "s2" })),
   openError: false,
   webglError: false,
@@ -35,7 +35,7 @@ vi.mock("./useSessions", async (importOriginal) => {
   }));
   return {
     ...(await importOriginal<typeof import("./useSessions")>()),
-    useSessions: () => ({ data: { rev: "1", items }, items, isError: false, isFetching: false }),
+    useSessions: () => ({ data: { rev: "1", items }, dataUpdatedAt: 1, items, isError: false, isFetching: false }),
     useCreateSession: () => mock.create,
   };
 });
