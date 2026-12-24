@@ -11,6 +11,14 @@ without one, the default happens. An action {"flood": bytes, "piece": bytes} app
 event "$now" stands for the Unix time in milliseconds at which its line is written. What was
 received is appended to <script.json>.received.jsonl, and what has to survive a restart is kept in
 <script.json>.state.json.
+
+With an entry {"on": "words", "commands": [...], "models": [...]} (see `words.py`) an instruction
+that no entry takes is read for its first word, the same ones `fake-codex.py` knows: `run: <command>`,
+`patch: <file>`, `ask`, `slow: <seconds>`, `fail: <text>`, `compact`, `many: <n>`,
+`stay: <seconds>`, `say: <file>`; anything else is only echoed. A turn that was not interrupted or
+failed ends with the answer `echo: <instruction>`. Lines are read while a word works. Each
+conversation then keeps its own <script.json>.<id>.state.json, and every received line says the
+work folder.
 """
 
 import json
@@ -19,6 +27,10 @@ import signal
 import subprocess
 import sys
 import time
+
+# Nothing is to appear beside the fixtures.
+sys.dont_write_bytecode = True
+from words import Words, now_ms  # noqa: E402
 
 FLOOD_CHUNK = 16 * 1024
 # The items an `append` can add to.
@@ -40,7 +52,9 @@ PROBED = {
 }
 
 
-class Tool:
+class Tool(Words):
+    probed = PROBED
+
     def __init__(self, path, arguments):
         self.received = path + ".received.jsonl"
         self.state_path = path + ".state.json"
@@ -54,13 +68,42 @@ class Tool:
         self.values = {}
         self.floods = {}  # how many a turn has had
         self.hanging = False
+        self.path = path
+        self.words = next((entry for entry in self.script if entry["on"] == "words"), None)
+        asked = arguments[arguments.index("--folder") + 1] if "--folder" in arguments else None
+        self.folder = asked or os.getcwd()
+        if self.words is None:
+            self.load(self.state_path)
+        else:
+            self.script.remove(self.words)
+            # Which conversation's state it is shows at `open`.
+            self.state = {"conversation": None, "accepted": [], "model": None}
+        self.now = {}  # the settings in use
+        self.quiet = False  # in a compaction, after which the context is not known
+        self.buffer = bytearray()  # read and not yet a whole line
+        self.eof = False
+        self.later = []  # lines that wait for the word to end
+        self.answers = {}  # by request
+        self.stream = None  # the answer that a steer adds to
+        self.stays = {}  # commands that outlive their turn, by process
+
+    def load(self, path):
+        self.state_path = path
         try:
-            with open(self.state_path, encoding="utf-8") as file:
+            with open(path, encoding="utf-8") as file:
                 self.state = json.load(file)
         except FileNotFoundError:
             self.state = {"conversation": None, "accepted": [], "model": None}
 
+    def state_of(self, conversation):
+        return f"{self.path}.{os.path.basename(conversation)}.state.json"
+
     def record(self, line):
+        if self.words is not None:
+            try:
+                line = json.dumps({**json.loads(line), "folder": self.folder}, ensure_ascii=False)
+            except (ValueError, TypeError):
+                pass
         with open(self.received, "a", encoding="utf-8") as file:
             file.write(line + "\n")
 
@@ -75,6 +118,8 @@ class Tool:
 
     def emit(self, kind, value):
         """Writes one event and follows what it says about this conversation."""
+        if kind == "turnEnded" and self.words is not None and not self.quiet:
+            self.emit("context", {"used": 120000, "size": 258000})
         if isinstance(value, dict):
             self.follow(kind, value)
         self.write(json.dumps({"event": {"type": kind, "value": value}}, ensure_ascii=False))
@@ -114,7 +159,7 @@ class Tool:
 
     def substitute(self, value):
         if isinstance(value, str):
-            now = {"now": str(time.time_ns() // 1_000_000)}
+            now = {"now": now_ms()}
             for name, known in (now | self.values).items():
                 value = value.replace("$" + name, known)
             return value
@@ -206,7 +251,8 @@ class Tool:
         if command["type"] == "instruct":
             turn = self.next_turn()
             model = command.get("settings", {}).get("model")
-            if model:
+            # With words a refused model is not kept, and a change has to be told.
+            if model and self.words is None:
                 self.state["model"] = model
                 self.keep()
         received = {"id": command.get("id"), "turn": turn, "request": command.get("request"), "text": text}
@@ -216,6 +262,9 @@ class Tool:
         self.generation = asked["generation"]
         conversation = asked.get("conversation")
         chosen = asked.get("settings", {})
+        if self.words is not None:
+            self.folder = asked.get("folder") or self.folder
+            self.load(self.state_of(conversation["id"] if conversation else asked["fresh"]))
         reported = asked.get("reported", {}).get("model")
         known = conversation is None or conversation["id"] == self.state["conversation"]
         replaced = conversation is not None and not known
@@ -228,6 +277,8 @@ class Tool:
         if conversation is None or replaced:
             identifier = asked["fresh"]
             self.state = {"conversation": identifier, "accepted": [], "model": None}
+            if self.words is not None:
+                self.state_path = self.state_of(identifier)
         else:
             identifier = conversation["id"]
         self.values = {"id": identifier}
@@ -238,12 +289,19 @@ class Tool:
             self.emit("openFailed", {"type": "otherSettings"})
             return
         self.emit("opened", {"conversation": identifier, "version": "1.0.0", "replaced": replaced})
-        settings = {"model": chosen.get("model") or kept or "synthetic"}
+        usual = "synthetic" if self.words is None else self.usual_model()
+        settings = {"model": chosen.get("model") or kept or usual}
         if chosen.get("effort"):
             settings["effort"] = chosen["effort"]
-        if chosen.get("permission"):
-            settings["permission"] = {"value": chosen["permission"], "detail": chosen["permission"]}
+        permission = chosen.get("permission") or (None if self.words is None else "narrow")
+        if permission:
+            settings["permission"] = {"value": permission, "detail": permission}
         self.emit("reported", settings)
+        if self.words is not None:
+            self.now = {"model": settings["model"], "effort": settings.get("effort"), "permission": permission}
+            if "commands" in self.words:
+                self.emit("commands", self.words["commands"])
+            self.emit("models", self.models())
         accepted = set(self.state["accepted"])
         for instruction in asked.get("unsettled", []):
             if instruction in accepted:
@@ -256,16 +314,37 @@ class Tool:
         self.emit("turnEnded", {"turn": turn, "end": {"type": "completed"}})
 
     def on_instruct(self, command):
+        if self.words is None:
+            self.emit("accepted", {"instruction": command["id"]})
+            self.turn_of(self.values["turn"], self.values.get("text", ""))
+            return
+        asked = command.get("settings", {})
+        if asked.get("model") == "refused":
+            self.emit("refused", {"instruction": command["id"], "message": "이 모델을 쓸 수 없습니다"})
+            return
+        # Without a model it goes back to the default of the list.
+        wanted = {**asked, "model": asked.get("model") or self.usual_model()}
+        changed = {key: value for key, value in wanted.items() if value and value != self.now.get(key)}
+        if changed:
+            self.now.update(changed)
+            if "permission" in changed:
+                changed["permission"] = {"value": changed["permission"], "detail": changed["permission"]}
+            self.emit("reported", changed)
+        turn, text = self.values["turn"], self.values.get("text", "")
         self.emit("accepted", {"instruction": command["id"]})
-        self.turn_of(self.values["turn"], self.values.get("text", ""))
+        self.word(turn, text)
 
     def on_steer(self, command):
         self.emit("accepted", {"instruction": command["id"]})
+        if self.stream and self.turn:
+            self.emit("append", {"key": self.stream, "text": self.values.get("text", "")})
         # One that arrives after the turn gets its own.
         if self.turn is None:
             self.turn_of(self.next_turn(), self.values.get("text", ""))
 
     def on_answer(self, command):
+        if self.words is not None:
+            self.answers[command["request"]] = command["answer"]
         self.emit("requestClosed", {"request": command["request"]})
 
     def on_interrupt(self, command):
@@ -285,6 +364,13 @@ class Tool:
     def on_set(self, command):
         key = command["key"]
         value = command.get("value")
+        if self.words is not None:
+            if key == "effort" and value == "refused":
+                self.emit("settingRefused", {"key": key, "message": "이 추론 수준을 쓸 수 없습니다"})
+                return
+            usual = {"model": self.usual_model(), "permission": "narrow"}
+            value = value or usual.get(key)
+            self.now[key] = value or "medium"
         if key == "permission":
             permission = {"detail": value or "default"}
             if value:
@@ -296,11 +382,25 @@ class Tool:
 
     def on_compact(self, _command):
         turn = self.next_turn()
+        self.quiet = self.words is not None
         self.emit("turnStarted", {"turn": turn, "by": "user", "quiet": True})
+        if self.words is not None:
+            if not self.compaction(turn):
+                self.quiet = False
+                return
+            self.emit("context", {})
         self.emit("turnEnded", {"turn": turn, "end": {"type": "completed"}})
+        self.quiet = False
 
-    def on_endWork(self, _command):
-        self.emit("work", [])
+    def on_endWork(self, command):
+        stay = self.stays.pop(command.get("work"), None)
+        if stay:
+            self.kill(stay["child"])
+            self.stayed(stay, "failed")
+        if self.words is None:
+            self.emit("work", [])
+        else:
+            self.tell_work()
 
     def run(self):
         words = self.arguments
@@ -312,7 +412,9 @@ class Tool:
             "settings": os.environ.get("SYNTHETIC_SETTINGS"),
         }
         self.record(json.dumps(started))
-        for line in sys.stdin:
+        if self.words is not None:
+            self.serve_words()
+        for line in [] if self.words is not None else sys.stdin:
             line = line.rstrip("\n")
             self.record(line)
             try:

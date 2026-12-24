@@ -6,9 +6,12 @@ above 0.180.0 loses the methods listed in `missing`, and `schemaFails` makes
 `app-server generate-json-schema` exit with 1.
 
 `fake-codex.py app-server` reads $CODEX_HOME/fake.json and writes down what it was given in
-$CODEX_HOME/fake-received.jsonl. Threads are kept in $CODEX_HOME/fake-threads/. The text of an
-instruction picks what a turn does: `run: <command>`, `patch: <file>`, `ask`, `slow: <seconds>`,
-`hold: <file>` (echoed once the file is there), `fail: <code>`, `compact`, else it is echoed.
+$CODEX_HOME/fake-received.jsonl. Threads are kept in $CODEX_HOME/fake-threads/. The first word of an
+instruction picks what a turn does, the same words the synthetic tool knows: `run: <command>`,
+`patch: <file>`, `ask`, `slow: <seconds>`, `fail: <code>`, `compact`, `many: <n>`,
+`stay: <seconds>`, `say: <file>`, and `hold: <file>` (goes on once the file is there); anything
+else is only answered. A turn that was not interrupted or failed ends with the answer
+`echo: <instruction>`. `skills` in fake.json are {"name", "description"} each.
 `completions` in fake.json sends `turn/completed` that often, and `completedAt` is its time.
 `broken` is written to the standard error by an app server that then exits with 1.
 """
@@ -17,10 +20,14 @@ import fcntl
 import json
 import os
 import signal
-import subprocess
 import sys
 import threading
 import time
+
+# Also under `-I`, and nothing is to appear beside the fixtures.
+sys.dont_write_bytecode = True
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+from codex_words import Words  # noqa: E402
 
 VERSION = "0.180.0"
 MODELS = [{
@@ -61,7 +68,7 @@ def settings():
         return {}
 
 
-class Server:
+class Server(Words):
     def __init__(self):
         self.home = os.environ["CODEX_HOME"]
         self.setup = settings()
@@ -159,7 +166,7 @@ class Server:
             "sandbox": self.sandbox(params.get("sandbox"),
                                     config.get("sandbox_workspace_write", {})),
             "activePermissionProfile": {"id": profile} if profile else None,
-            "model": params.get("model", "fake-model"),
+            "model": params.get("model") or self.usual_model(),
             "reasoningEffort": config.get("model_reasoning_effort", "medium"),
         })
         thread.update(self.setup.get("reply", {}))
@@ -170,6 +177,10 @@ class Server:
         reply["thread"] = self.described()
         reply["cwd"] = params.get("cwd", os.getcwd())
         return reply
+
+    def usual_model(self):
+        models = self.setup.get("models", MODELS)
+        return next((model["model"] for model in models if model["isDefault"]), "fake-model")
 
     def described(self):
         flags = ["waitingOnApproval"] if self.waiting else []
@@ -192,7 +203,9 @@ class Server:
         if method == "config/read":
             return {"config": {}, "origins": {}, "layers": self.setup.get("layers", [])}, None
         if method == "skills/list":
-            folders = [{"cwd": cwd, "skills": [], "errors": []} for cwd in params["cwds"]]
+            skills = [{"path": os.path.join(self.home, "skills", skill["name"], "SKILL.md"),
+                       "enabled": True, **skill} for skill in self.setup.get("skills", [])]
+            folders = [{"cwd": cwd, "skills": skills, "errors": []} for cwd in params["cwds"]]
             return {"data": folders}, None
         if method == "thread/start":
             thread = {"id": f"thread-{self.number()}", "turns": []}
@@ -218,7 +231,7 @@ class Server:
                 return self.start_turn(params)
             if method == "turn/steer":
                 turn = self.running(params.get("expectedTurnId"), "no active turn to steer")
-                return {"turnId": turn["id"]}, lambda: self.said(turn, params)
+                return {"turnId": turn["id"]}, lambda: turn["steered"].append(self.said(turn, params))
             if method == "turn/interrupt":
                 turn = self.running(params["turnId"], "no active turn to interrupt")
                 return {}, turn["stop"].set
@@ -268,7 +281,7 @@ class Server:
         self.hold(self.thread["id"])
         turn = {"id": f"turn-{self.number()}", "status": "inProgress", "error": None, "items": []}
         self.thread["turns"].append(turn)
-        self.turn = dict(turn, stop=threading.Event(), record=turn)
+        self.turn = dict(turn, stop=threading.Event(), steered=[], record=turn)
         self.save()
         return self.turn
 
@@ -277,6 +290,8 @@ class Server:
         if running and running.get("compacting"):
             raise Rpc("failed to submit turn input: ActiveTurnNotSteerable "
                       "{ turn_kind: Compact }", -32603)
+        if params.get("model") == "refused":
+            raise Rpc("이 모델을 쓸 수 없습니다")
         changed = {key: params[key] for key in
                    ("model", "effort", "approvalPolicy", "approvalsReviewer") if key in params}
         if "sandboxPolicy" in params:
@@ -291,7 +306,7 @@ class Server:
 
         def begin():
             if running:
-                self.said(turn, params)
+                turn["steered"].append(self.said(turn, params))
             else:
                 self.run(turn, lambda turn: self.act(turn, params))
 
@@ -313,6 +328,8 @@ class Server:
             self.note("thread/status/changed", status={"type": "active", "activeFlags": []})
             self.note("turn/started", turn=self.turn_of(turn, "inProgress"))
             status = work(turn)
+            if not turn.get("compacting"):
+                self.usage(turn)
             with self.lock:
                 turn["record"]["status"] = status
                 self.turn = None
@@ -363,10 +380,16 @@ class Server:
         self.note("item/agentMessage/delta", turnId=turn["id"], itemId=item["id"], delta=text)
         self.item(turn, dict(item, text=text), True)
 
+    def usage(self, turn):
+        usage = {"totalTokens": 120000, "inputTokens": 119000, "cachedInputTokens": 0,
+                 "cacheWriteInputTokens": 0, "outputTokens": 1000, "reasoningOutputTokens": 0}
+        self.note("thread/tokenUsage/updated", turnId=turn["id"],
+                  tokenUsage={"total": usage, "last": usage, "modelContextWindow": 258000})
+
     def compaction(self, turn):
         item = {"type": "contextCompaction", "id": f"item-{self.number()}"}
         self.item(turn, item, False)
-        if turn["stop"].wait(0.05):
+        if turn["stop"].wait(0.3):
             return "interrupted"
         self.item(turn, item, True)
         return "completed"
@@ -389,47 +412,6 @@ class Server:
             turn.setdefault("unresolved", []).append(number)
         return reply.get("result")
 
-    def act(self, turn, params):
-        text = self.said(turn, params)
-        verb, _, rest = text.partition(": ")
-        if verb == "run":
-            return self.command(turn, rest)
-        if verb == "patch":
-            return self.patch(turn, rest)
-        if text == "ask":
-            question = {"id": "q1", "header": "Pick", "question": "Red or blue?",
-                        "isOther": True, "isSecret": False,
-                        "options": [{"label": "Red", "description": "r"},
-                                    {"label": "Blue", "description": "b"}]}
-            result = self.ask(turn, "item/tool/requestUserInput",
-                              {"itemId": f"item-{self.number()}", "questions": [question]})
-            if result is None:
-                return "interrupted"
-            self.answer(turn, "answered: " + json.dumps(result["answers"]))
-        elif verb == "slow":
-            if turn["stop"].wait(float(rest)):
-                return "interrupted"
-            self.answer(turn, "slept")
-        elif verb == "hold":
-            while not os.path.exists(rest):
-                if turn["stop"].wait(0.02):
-                    return "interrupted"
-            self.answer(turn, "echo: " + text)
-        elif verb == "fail":
-            error = {"message": "failed as asked", "codexErrorInfo": rest}
-            turn["record"]["error"] = error
-            self.note("error", error=error, willRetry=False, turnId=turn["id"])
-            return "failed"
-        elif text == "compact":
-            return self.compaction(turn)
-        else:
-            self.answer(turn, "echo: " + text)
-        usage = {"totalTokens": 30, "inputTokens": 20, "cachedInputTokens": 0,
-                 "cacheWriteInputTokens": 0, "outputTokens": 10, "reasoningOutputTokens": 0}
-        self.note("thread/tokenUsage/updated", turnId=turn["id"],
-                  tokenUsage={"total": usage, "last": usage, "modelContextWindow": 100000})
-        return "completed"
-
     def approval(self, turn, method, params):
         """`None` to go on, else how the item and the turn end."""
         if self.thread["approvalPolicy"] == "never":
@@ -441,42 +423,6 @@ class Server:
         if decision == "decline":
             return "completed"
         return "interrupted"
-
-    def command(self, turn, command):
-        item = {"type": "commandExecution", "id": f"item-{self.number()}", "command": command,
-                "cwd": os.getcwd(), "processId": str(self.number()),
-                "status": "inProgress", "aggregatedOutput": None, "exitCode": None}
-        self.item(turn, item, False)
-        ended = self.approval(turn, "item/commandExecution/requestApproval", {
-            "kind": "command", "itemId": item["id"], "environmentId": "local",
-            "reason": "the fake asks", "command": command, "cwd": os.getcwd(),
-            "availableDecisions": ["accept", "acceptForSession", "cancel"]})
-        if ended:
-            self.item(turn, dict(item, status="declined"), True)
-            return ended
-        done = threading.Event()
-        run = Command(self, turn, item, done)
-        while not done.wait(0.02):
-            if turn["stop"].is_set():
-                # It runs on as a background terminal until it is terminated.
-                return "interrupted"
-        self.answer(turn, f"exit {run.process.returncode}")
-        return "completed"
-
-    def patch(self, turn, name):
-        path = os.path.join(os.getcwd(), os.path.basename(name))
-        item = {"type": "fileChange", "id": f"item-{self.number()}", "status": "inProgress",
-                "changes": [{"path": path, "kind": {"type": "add"}, "diff": "fake\n"}]}
-        self.item(turn, item, False)
-        ended = self.approval(turn, "item/fileChange/requestApproval",
-                              {"itemId": item["id"], "reason": None, "grantRoot": None})
-        if ended:
-            self.item(turn, dict(item, status="declined"), True)
-            return ended
-        with open(path, "w") as file:
-            file.write("fake\n")
-        self.item(turn, dict(item, status="completed"), True)
-        return "completed"
 
     def serve(self):
         signal.signal(signal.SIGTERM, self.leave)
@@ -510,38 +456,6 @@ class Server:
             if then:
                 then()
         self.leave()
-
-
-class Command:
-    """A command that really runs, in its own group so that all of it can be ended."""
-
-    def __init__(self, server, turn, item, done):
-        self.server = server
-        self.item = item["id"]
-        self.command = item["command"]
-        self.process = subprocess.Popen(
-            ["/bin/sh", "-c", item["command"]], stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-        server.commands[item["processId"]] = self
-        threading.Thread(target=self.wait, args=(turn, item, done), daemon=True).start()
-
-    def wait(self, turn, item, done):
-        output = self.process.communicate()[0].decode(errors="replace")
-        if output:
-            self.server.note("item/commandExecution/outputDelta", turnId=turn["id"],
-                             itemId=item["id"], delta=output)
-        code = self.process.returncode
-        with self.server.lock:
-            self.server.commands.pop(item["processId"], None)
-        self.server.item(turn, dict(item, aggregatedOutput=output, exitCode=code,
-                                    status="completed" if code == 0 else "failed"), True)
-        done.set()
-
-    def kill(self):
-        try:
-            os.killpg(self.process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
 
 
 def write_schema(folder):

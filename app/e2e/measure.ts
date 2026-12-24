@@ -1,6 +1,8 @@
 /** What the measuring specs share. They compare builds, so they check no limit. */
-import { writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
 import type { Page, TestInfo } from "@playwright/test";
+import type { Stack } from "./support";
 
 /** A run that alternates two builds takes one set at a time. */
 export const SETS = Number(process.env.DEVBOX_MEASURE_SETS) || 3;
@@ -79,3 +81,35 @@ export const outputShown = (page: Page, session: string, text: string) =>
       }),
     { selector: PANE, session, text, wait: WAIT_MS },
   );
+
+/** The script of the profile "Chat Fake" that lets an instruction's first word say what the tool does. */
+export const useWords = (stack: Stack) => writeFileSync(stack.chatScript, JSON.stringify([{ on: "words" }]));
+
+/** A conversation in a folder of its own, without a project. */
+export async function startChat(stack: Stack, folder: string, title: string, prompt: string) {
+  mkdirSync(folder, { recursive: true });
+  const target = { kind: "directory" as const, path: folder, projectId: null };
+  const params = { requestId: randomUUID(), target, title, profile: "chat", prompt, mode: "chat" as const };
+  return (await stack.rpc("agents.start", params)).id;
+}
+
+/** A set in which something did not appear in time is put off: it must not pass for a fast one. */
+export function summarize(sets: (number | null)[][]) {
+  const each = sets.map((set) => {
+    const seen = set.filter((value): value is number => value !== null && value <= WAIT_MS);
+    if (!set.length || seen.length < set.length) return { deferred: true, missing: set.length - seen.length };
+    return { deferred: false, p50: percentile(seen, 0.5), p95: percentile(seen, 0.95) };
+  });
+  const whole = each.filter((set) => !set.deferred);
+  const middle = (key: "p50" | "p95") => {
+    const values = whole.map((set) => set[key] as number);
+    return values.length ? percentile(values, 0.5) : null;
+  };
+  return {
+    deferredSets: each.length - whole.length,
+    medianP50: middle("p50"),
+    medianP95: middle("p95"),
+    sets: each,
+    samples: sets,
+  };
+}
