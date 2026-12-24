@@ -42,8 +42,6 @@ const DISABLE_PROJECT: &str = "OPENCODE_DISABLE_PROJECT_CONFIG";
 const PROJECT_DISABLE: &str = "OPENCODE_CONFIG_PROJECT_DISABLE";
 const CONTENT: &str = "OPENCODE_CONFIG_CONTENT";
 
-/// The command sets a variable of ours itself, and `name=value command` wins over what we give.
-/// Looked for as text: this is no shell.
 /// Its settings win over the variable. The tests of this crate look at no file of the PC.
 const SYSTEM: &str = if cfg!(test) {
     "/nonexistent-in-tests"
@@ -51,17 +49,38 @@ const SYSTEM: &str = if cfg!(test) {
     "/etc/opencode"
 };
 
+/// The command sets a variable of ours itself, and `name=value command` wins over what we give.
+/// Looked for as text: this is no shell.
 fn overrides(command: &str) -> bool {
     [DISABLE_PROJECT, PROJECT_DISABLE, CONTENT]
         .iter()
         .any(|name| command.contains(name))
 }
 
-/// A settings file of the system is there, or cannot be looked at.
+/// The command names a variable that sends OpenCode to other settings than those read here. As a
+/// whole word: `OPENCODE_CONFIG` is also the start of the names above.
+fn moves_settings(command: &str) -> bool {
+    command
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| {
+            matches!(
+                word,
+                "OPENCODE_CONFIG" | "OPENCODE_CONFIG_DIR" | "XDG_CONFIG_HOME" | "HOME"
+            )
+        })
+}
+
+/// A settings or agent file of the system is there, or cannot be looked at.
 fn system_decides(system: &Path) -> bool {
     trust::SETTINGS
         .iter()
         .any(|name| !matches!(seen(&system.join(name)), Ok(Seen::Absent)))
+        || ["agent", "agents", "mode", "modes"].iter().any(|name| {
+            match std::fs::read_dir(system.join(name)) {
+                Ok(mut entries) => entries.next().is_some(),
+                Err(error) => error.kind() != io::ErrorKind::NotFound,
+            }
+        })
 }
 
 /// Empty when the folder's plugins could approve in the user's place, or the command or the system
@@ -71,7 +90,11 @@ pub fn permissions(trust: FolderSettings, command: &str) -> Vec<PermissionChoice
 }
 
 fn permissions_in(system: &Path, trust: FolderSettings, command: &str) -> Vec<PermissionChoice> {
-    if trust == FolderSettings::Use || overrides(command) || system_decides(system) {
+    if trust == FolderSettings::Use
+        || overrides(command)
+        || moves_settings(command)
+        || system_decides(system)
+    {
         return Vec::new();
     }
     vec![PermissionChoice {

@@ -8,6 +8,8 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
+mod denials;
+
 const DISABLE: [&str; 2] = [
     "OPENCODE_DISABLE_PROJECT_CONFIG",
     "OPENCODE_CONFIG_PROJECT_DISABLE",
@@ -96,9 +98,35 @@ fn rules() -> Value {
     ])
 }
 
-fn agents() -> Value {
+fn deny(action: &str, resource: &str) -> Value {
+    json!({"action": action, "resource": resource, "effect": "deny"})
+}
+
+fn with(mut list: Value, more: &[Value]) -> Value {
+    list.as_array_mut().expect("list").extend_from_slice(more);
+    list
+}
+
+/// What keeps the plan agent refusing edits, then the user's denials once more.
+fn plan(root: &Path, denials: &[Value]) -> Value {
+    let plans = root.join("home/.opencode/plan/*");
+    let plans = plans.to_str().expect("UTF-8");
+    let own = json!([
+        {"action": "edit", "resource": "*", "effect": "deny"},
+        {"action": "edit", "resource": plans, "effect": "ask"},
+    ]);
+    with(own, denials)
+}
+
+fn agents(root: &Path) -> Value {
     let own = json!({"permissions": rules()});
-    json!({"build": own, "plan": own, "general": own, "explore": own})
+    let planned = with(rules(), plan(root, &[]).as_array().expect("list"));
+    json!({"build": own, "plan": {"permissions": planned}, "general": own, "explore": own})
+}
+
+/// What is given when nobody chose and nothing is forbidden.
+fn unchosen(root: &Path) -> Value {
+    json!({"permissions": rules(), "agents": {"plan": {"permissions": plan(root, &[])}}})
 }
 
 #[test]
@@ -116,15 +144,12 @@ fn nobody_chose_so_opencode_asks() {
     for trust in [FolderSettings::Use, FolderSettings::NotAsked] {
         assert_eq!(
             given(&root, None, trust, None),
-            (vec![CONTENT], json!({"permissions": rules()}))
+            (vec![CONTENT], unchosen(&root))
         );
     }
     assert_eq!(
         given(&root, None, FolderSettings::Without, None),
-        (
-            vec![DISABLE[0], DISABLE[1], CONTENT],
-            json!({"permissions": rules()})
-        )
+        (vec![DISABLE[0], DISABLE[1], CONTENT], unchosen(&root))
     );
     let decided = run(
         &root,
@@ -148,7 +173,7 @@ fn asking_covers_every_agent() {
                 json!({
                     "permissions": rules(),
                     "default_agent": "build",
-                    "agents": agents(),
+                    "agents": agents(&root),
                     "policies": policies(),
                 })
             )
@@ -190,7 +215,7 @@ fn the_users_own_value_stays_below_ours() {
     let own = r#"{"model":"m","permissions":[{"action":"*","resource":"*","effect":"allow"}],
         "agents":{"build":{"prompt":"p"},"mine":{}},"instructions":["a.md"]}"#;
     let (_, value) = given(&root, Some(own), FolderSettings::NotAsked, Some(ASK));
-    let mut expected_agents = agents();
+    let mut expected_agents = agents(&root);
     expected_agents["mine"] = json!({});
     let instructions = root.join("up/AGENTS.md");
     assert_eq!(
@@ -303,98 +328,37 @@ fn the_users_own_policies_come_before_ours() {
     assert_eq!(value["policies"], Value::Array(expected));
 }
 
-fn deny(action: &str, resource: &str) -> Value {
-    json!({"action": action, "resource": resource, "effect": "deny"})
-}
-
-fn with(mut list: Value, more: &[Value]) -> Value {
-    list.as_array_mut().expect("list").extend_from_slice(more);
-    list
-}
-
-/// A rule of ours would win over an earlier denial of the user, so the denials follow it.
+/// A command that sends OpenCode elsewhere makes it read files that are not looked at here.
 #[test]
-fn what_the_user_forbade_stays_forbidden() {
+fn a_command_that_moves_the_settings_gets_the_rules_and_no_choice() {
     let (_keep, root) = root();
-    write(
-        &root,
-        OWN,
-        r#"{
-            "permissions": [{"action":"read","resource":"secret.txt","effect":"deny"},
-                            {"action":"shell","resource":"*","effect":"allow"}],
-            "permission": {"bash": "deny", "task": "allow", "write": {"*.key": "deny", "a": "ask"}},
-            "tools": {"webfetch": false, "read": true},
-            "agent": {"build": {"permission": "deny"}},
-            "mode": {"plan": {"tools": {"apply_patch": false}}},
-            "agents": {"general": {"permissions": [{"action":"grep","resource":"x","effect":"deny"}]},
-                       "mine": {"permission": "deny"}},
-        }"#,
-    );
-    let top = [
-        deny("read", "secret.txt"),
-        deny("shell", "*"),
-        deny("edit", "*.key"),
-        deny("webfetch", "*"),
-    ];
-    let variable = r#"{"permission":"ask",
-        "agents":{"explore":{"permission":{"task":"deny"},"steps":"x"}}}"#;
-    let (_, value) = given(&root, Some(variable), FolderSettings::NotAsked, Some(ASK));
-    assert_eq!(value["permissions"], with(rules(), &top));
-    assert!(value.get("permission").is_none());
-    let own = |more: &[Value]| json!({"permissions": with(with(rules(), &top), more)});
-    assert_eq!(
-        value["agents"],
-        json!({
-            "build": own(&[deny("*", "*")]),
-            "plan": own(&[deny("edit", "*")]),
-            "general": own(&[deny("grep", "x")]),
-            // The user's entry is dropped whole: one field of a wrong type and OpenCode drops
-            // our rules with it.
-            "explore": own(&[deny("subagent", "*")]),
-        })
-    );
-}
-
-/// Without our own `ask` the agents of the user's files stay, so only the top level follows.
-#[test]
-fn what_the_user_forbade_stays_forbidden_when_nobody_chose() {
-    let (_keep, root) = root();
-    write(&root, OWN, r#"{"tools":{"bash":false}}"#);
-    write(
-        &root,
-        "up/p/opencode.json",
-        r#"{"tools":{"webfetch":false}}"#,
-    );
-    let shell = [deny("shell", "*")];
-    assert_eq!(
-        given(&root, None, FolderSettings::NotAsked, None).1,
-        json!({"permissions": with(rules(), &shell)})
-    );
-    let variables = run_shown(&root, &["up/p/opencode.json"]);
-    let value: Value = serde_json::from_str(&variables[0].1).expect("JSON");
-    assert_eq!(
-        value["permissions"],
-        with(rules(), &[deny("shell", "*"), deny("webfetch", "*")])
-    );
-}
-
-fn run_shown(root: &Path, shown: &[&str]) -> Vec<(&'static str, String)> {
-    let open = Open {
-        trust: FolderSettings::Use,
-        shown: shown.iter().map(|file| root.join(file)).collect(),
-        ..Open::default()
-    };
-    environment_in(
-        &root.join("etc"),
-        &Place {
-            folder: &root.join("up/p"),
-            home: &root.join("home"),
-            var: &|_| None,
-            command: "opencode",
-        },
-        &open,
-    )
-    .expect("holds")
+    write(&root, OWN, RULED);
+    for command in [
+        "OPENCODE_CONFIG=/other.json opencode",
+        "env OPENCODE_CONFIG_DIR=/other opencode",
+        "sh -c 'export XDG_CONFIG_HOME=/other; opencode'",
+        "HOME=/other opencode",
+    ] {
+        for trust in [FolderSettings::NotAsked, FolderSettings::Use] {
+            let variables = run(&root, command, None, trust, None).expect("holds");
+            assert_eq!(variables.len(), 1, "{command}");
+            assert_eq!(variables[0].0, CONTENT);
+        }
+        let variables = run(&root, command, None, FolderSettings::Without, None).expect("holds");
+        assert!(variables[2].1.contains("permissions"), "{command}");
+        let error = run(&root, command, None, FolderSettings::NotAsked, Some(ASK))
+            .expect_err("cannot hold");
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{command}");
+        let choices = permissions_in(&root.join("etc"), FolderSettings::NotAsked, command);
+        assert!(choices.is_empty(), "{command}");
+    }
+    for command in [
+        "XDG_DATA_HOME=/d CODEX_HOME=/c opencode",
+        "opencode --port 0",
+    ] {
+        let variables = run(&root, command, None, FolderSettings::NotAsked, None).expect("holds");
+        assert!(variables.is_empty(), "{command}");
+    }
 }
 
 /// What such a file forbids cannot be known.
@@ -409,7 +373,7 @@ fn a_settings_file_that_cannot_be_read_keeps_ask_from_opening() {
         // Without a choice the rules still go, as nothing is known to be decided.
         assert_eq!(
             given(&root, None, FolderSettings::NotAsked, None).1,
-            json!({"permissions": rules()})
+            unchosen(&root)
         );
     }
     let (_keep, root) = root();
@@ -498,5 +462,27 @@ fn a_rule_the_command_leaves_out_decides_nothing() {
         "OPENCODE_CONFIG_PROJECT_DISABLE=1 opencode",
     ] {
         assert_eq!(names(command), [CONTENT], "{command}");
+    }
+}
+
+/// An agent of the system may allow what is asked.
+#[test]
+fn an_agent_file_of_the_system_takes_asking_away() {
+    for file in [
+        "etc/agent/build.md",
+        "etc/agents/mine.md",
+        "etc/mode/plan.md",
+        "etc/modes/a.md",
+    ] {
+        let (_keep, root) = root();
+        let system = root.join("etc");
+        fs::create_dir_all(system.join("agents")).expect("folder");
+        let offered = || permissions_in(&system, FolderSettings::NotAsked, "opencode").len();
+        assert_eq!(offered(), 1, "an empty folder says nothing");
+        write(&root, file, "");
+        assert_eq!(offered(), 0, "{file}");
+        let error = run(&root, "opencode", None, FolderSettings::NotAsked, Some(ASK))
+            .expect_err("cannot hold");
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{file}");
     }
 }

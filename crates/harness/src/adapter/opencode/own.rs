@@ -71,7 +71,7 @@ fn plain(text: &str) -> String {
     out
 }
 
-const EFFECTS: [&str; 3] = ["allow", "ask", "deny"];
+pub(super) const EFFECTS: [&str; 3] = ["allow", "ask", "deny"];
 
 /// Only what OpenCode keeps is a decision: what it throws away leaves everything unasked.
 fn says(config: &Object) -> bool {
@@ -152,8 +152,21 @@ fn is_settings(file: &Path) -> bool {
     is_one_of(file.file_name(), &SETTINGS) && !listed
 }
 
-/// The settings files this conversation reads, apart from the variable. `every` adds those below
-/// home although the project is left out, so that what they forbid is not lost with them.
+/// The settings in the user's home that OpenCode reads as those of a level above the folder.
+pub(super) fn below_home(place: &Place<'_>) -> Vec<PathBuf> {
+    let home = fs::canonicalize(place.home).unwrap_or_else(|_| place.home.to_owned());
+    if !place.folder.starts_with(&home) {
+        return Vec::new();
+    }
+    [home.join(".opencode"), home]
+        .iter()
+        .flat_map(|folder| SETTINGS.map(|name| folder.join(name)))
+        .collect()
+}
+
+/// The settings files this conversation reads, apart from the variable, in the order OpenCode
+/// reads them. `every` adds those below home although the project is left out, so that what they
+/// forbid is not lost with them.
 pub(super) fn files(place: &Place<'_>, open: &Open, every: bool) -> Vec<PathBuf> {
     let var = |name: &str| {
         (place.var)(name)
@@ -165,24 +178,27 @@ pub(super) fn files(place: &Place<'_>, open: &Open, every: bool) -> Vec<PathBuf>
             .unwrap_or_else(|| place.home.join(".config"))
             .join("opencode")
     });
-    let mut folders = vec![config];
-    let home = fs::canonicalize(place.home).unwrap_or_else(|_| place.home.to_owned());
-    if (every || open.trust != FolderSettings::Without) && place.folder.starts_with(&home) {
-        folders.push(home.join(".opencode"));
-        folders.push(home);
-    }
-    let shown = open
-        .shown
+    let mut project = if every || open.trust != FolderSettings::Without {
+        below_home(place)
+    } else {
+        Vec::new()
+    };
+    project.extend(
+        open.shown
+            .iter()
+            .filter(|file| open.trust == FolderSettings::Use && is_settings(file))
+            .cloned(),
+    );
+    // The plain files from the farthest level in, then those of the `.opencode` folders.
+    project.sort_by_key(|file| {
+        let own = file.parent().and_then(Path::file_name) == Some(OsStr::new(".opencode"));
+        (own, file.components().count(), file.clone())
+    });
+    SETTINGS
         .iter()
-        .filter(|file| open.trust == FolderSettings::Use && is_settings(file));
-    var("OPENCODE_CONFIG")
-        .into_iter()
-        .chain(
-            folders
-                .iter()
-                .flat_map(|f| SETTINGS.map(|name| f.join(name))),
-        )
-        .chain(shown.cloned())
+        .map(|name| config.join(name))
+        .chain(var("OPENCODE_CONFIG"))
+        .chain(project)
         // A relative path of a variable counts from where the tool is started.
         .map(|file| place.folder.join(file))
         .collect()

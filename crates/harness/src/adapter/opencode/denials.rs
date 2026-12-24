@@ -1,41 +1,135 @@
 //! What the user's settings forbid. The last rule that matches wins, so rules of ours would lift
-//! an earlier denial: they are said again after ours. The Markdown agents of the built-in names
-//! are not read.
+//! an earlier denial: the user's rules are said again after ours, from the first denial on. The
+//! Markdown agents of the built-in names are not read.
 
-use super::own::Object;
+use super::own::{EFFECTS, Object};
+use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
+use std::fmt;
 
 /// The agents OpenCode comes with: a rule of one of these wins over a top level one.
 pub(super) const AGENTS: [&str; 4] = ["build", "plan", "general", "explore"];
 
+/// Every rule of the user's settings, in the order OpenCode reads them, in the new form.
 #[derive(Default)]
-pub(super) struct Denials {
-    pub(super) all: Vec<Value>,
+pub(super) struct Rules {
+    top: Vec<Value>,
     /// Of one of [`AGENTS`] alone, in their order.
-    pub(super) agents: [Vec<Value>; 4],
+    agents: [Vec<Value>; 4],
 }
 
-impl Denials {
-    /// Of one set of settings.
+impl Rules {
+    /// Of one set of settings, which OpenCode reads after those added before.
     pub(super) fn add(&mut self, config: &Object) {
-        let config: Value = config
-            .iter()
-            .filter_map(|(name, value)| {
-                Some((name.clone(), serde_json::from_str(value.get()).ok()?))
-            })
-            .collect::<serde_json::Map<_, _>>()
-            .into();
-        denied(&config, &mut self.all);
-        for (name, own) in AGENTS.iter().zip(&mut self.agents) {
-            for container in ["agents", "agent", "mode"] {
-                denied(&config[container][*name], own);
+        listed(
+            &|name| config.get(name).map(|value| &**value),
+            &mut self.top,
+        );
+        for container in ["mode", "agent", "agents"] {
+            let agents = config
+                .get(container)
+                .map_or_else(Vec::new, |own| entries(own));
+            for (name, own) in AGENTS.iter().zip(&mut self.agents) {
+                for (_, agent) in agents.iter().filter(|(key, _)| key == name) {
+                    let fields = entries(agent);
+                    let field = |name: &str| {
+                        fields
+                            .iter()
+                            .find(|(key, _)| key == name)
+                            .map(|(_, value)| &**value)
+                    };
+                    listed(&field, own);
+                }
             }
         }
     }
+
+    /// The rules of the top level as the user wrote them.
+    pub(super) fn listed(&self) -> &[Value] {
+        &self.top
+    }
+
+    /// What has to follow the rules of the top level.
+    pub(super) fn top(&self) -> Vec<Value> {
+        kept(&self.top)
+    }
+
+    /// The same for one agent, whose own rules come after all of the top level.
+    pub(super) fn agent(&self, index: usize) -> Vec<Value> {
+        kept(&[&self.top[..], &self.agents[index]].concat())
+    }
+
+    /// The agent has a denial of its own.
+    pub(super) fn denies_agent(&self, index: usize) -> bool {
+        self.agents[index].iter().any(is_denial)
+    }
+
+    pub(super) fn denies(&self) -> bool {
+        self.top.iter().any(is_denial) || (0..AGENTS.len()).any(|index| self.denies_agent(index))
+    }
 }
 
-fn rule(action: &str, resource: &str) -> Value {
-    json!({"action": action, "resource": resource, "effect": "deny"})
+pub(super) fn is_denial(rule: &Value) -> bool {
+    rule["effect"] == "deny"
+}
+
+/// The rules from the first denial of their action on, with nothing allowed: a denial stays, and
+/// an exception to it is asked. Never less strict than what OpenCode would do with either side.
+fn kept(rules: &[Value]) -> Vec<Value> {
+    let mut denied: Vec<&Value> = Vec::new();
+    let mut kept = Vec::new();
+    for rule in rules {
+        let action = &rule["action"];
+        if is_denial(rule) {
+            denied.push(action);
+            kept.push(rule.clone());
+        } else if denied.iter().any(|one| *one == "*" || *one == action) {
+            let mut asked = rule.clone();
+            asked["effect"] = "ask".into();
+            kept.push(asked);
+        }
+    }
+    kept
+}
+
+/// An object with its keys as written: the last match wins, so their order says something.
+struct Ordered(Vec<(String, Box<RawValue>)>);
+
+impl<'de> Deserialize<'de> for Ordered {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct Keys;
+        impl<'de> Visitor<'de> for Keys {
+            type Value = Ordered;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Ordered, A::Error> {
+                let mut entries = Vec::new();
+                while let Some(entry) = map.next_entry()? {
+                    entries.push(entry);
+                }
+                Ok(Ordered(entries))
+            }
+        }
+        from.deserialize_map(Keys)
+    }
+}
+
+/// Nothing for what is not an object.
+fn entries(value: &RawValue) -> Vec<(String, Box<RawValue>)> {
+    serde_json::from_str::<Ordered>(value.get()).map_or_else(|_| Vec::new(), |object| object.0)
+}
+
+fn effect(value: &RawValue) -> Option<String> {
+    let word: String = serde_json::from_str(value.get()).ok()?;
+    EFFECTS.contains(&word.as_str()).then_some(word)
+}
+
+fn rule(action: &str, resource: &str, effect: &str) -> Value {
+    json!({"action": action, "resource": resource, "effect": effect})
 }
 
 /// The name OpenCode gives an old name of a tool.
@@ -50,33 +144,39 @@ fn action(tool: &str) -> &str {
     }
 }
 
-/// The denials of one settings object, in the new form and in both old ones.
-fn denied(config: &Value, into: &mut Vec<Value>) {
-    for one in config["permissions"].as_array().into_iter().flatten() {
-        if one["effect"] == "deny"
-            && let (Some(action), Some(resource)) =
-                (one["action"].as_str(), one["resource"].as_str())
-        {
-            into.push(rule(action, resource));
+/// The rules of one settings object or agent: the old form, the new one, which wins over it, and
+/// the tools switched off.
+fn listed<'a>(field: &dyn Fn(&str) -> Option<&'a RawValue>, into: &mut Vec<Value>) {
+    if let Some(old) = field("permission") {
+        if let Some(word) = effect(old) {
+            into.push(rule("*", "*", &word));
         }
-    }
-    let old = &config["permission"];
-    if old == "deny" {
-        into.push(rule("*", "*"));
-    }
-    for (tool, said) in old.as_object().into_iter().flatten() {
-        if said == "deny" {
-            into.push(rule(action(tool), "*"));
-        }
-        for (pattern, effect) in said.as_object().into_iter().flatten() {
-            if effect == "deny" {
-                into.push(rule(action(tool), pattern));
+        for (tool, said) in entries(old) {
+            if let Some(word) = effect(&said) {
+                into.push(rule(action(&tool), "*", &word));
+            }
+            for (pattern, said) in entries(&said) {
+                if let Some(word) = effect(&said) {
+                    into.push(rule(action(&tool), &pattern, &word));
+                }
             }
         }
     }
-    for (tool, on) in config["tools"].as_object().into_iter().flatten() {
-        if on == &Value::Bool(false) {
-            into.push(rule(action(tool), "*"));
+    let new: Vec<Value> = field("permissions")
+        .and_then(|list| serde_json::from_str(list.get()).ok())
+        .unwrap_or_default();
+    for one in new {
+        if let (Some(action), Some(resource), Some(effect)) = (
+            one["action"].as_str(),
+            one["resource"].as_str(),
+            one["effect"].as_str().filter(|word| EFFECTS.contains(word)),
+        ) {
+            into.push(rule(action, resource, effect));
+        }
+    }
+    for (tool, on) in field("tools").map_or_else(Vec::new, entries) {
+        if on.get() == "false" {
+            into.push(rule(action(&tool), "*", "deny"));
         }
     }
 }

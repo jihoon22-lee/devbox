@@ -1,18 +1,21 @@
 //! The variables OpenCode is started with.
 
-use super::denials::{AGENTS, Denials};
+use super::denials::{AGENTS, Rules, is_denial};
 use super::own::{self, Object, object, says_what_is_asked};
-use super::{ASK, CONTENT, DISABLE_PROJECT, PROJECT_DISABLE, SYSTEM, overrides, system_decides};
+use super::{
+    ASK, CONTENT, DISABLE_PROJECT, PROJECT_DISABLE, SYSTEM, moves_settings, overrides,
+    system_decides,
+};
 use crate::adapter::checkout::is_file;
 use crate::adapter::{FolderSettings, Open, Place};
-use serde_json::json;
 use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{Value, json};
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
 /// Everything but reading and searching is asked, then what `forbidden` says. The last rule that
 /// matches wins.
-fn rules(forbidden: &[&[serde_json::Value]]) -> serde_json::Value {
+fn rules(forbidden: &[&[Value]]) -> Vec<Value> {
     let rule = |action: &str, resource: &str, effect: &str| json!({"action": action, "resource": resource, "effect": effect});
     let mut rules = vec![
         rule("*", "*", "ask"),
@@ -25,12 +28,12 @@ fn rules(forbidden: &[&[serde_json::Value]]) -> serde_json::Value {
         rule("read", "*.env.*", "ask"),
     ];
     rules.extend(forbidden.concat());
-    rules.into()
+    rules
 }
 
 /// Asked even where a saved "always" or an agent of the user allows it. The name is experimental,
 /// so the rules stand beside it.
-fn policies() -> [serde_json::Value; 6] {
+fn policies() -> [Value; 6] {
     [
         ("*", "deny"),
         ("read:*", "allow"),
@@ -44,20 +47,67 @@ fn policies() -> [serde_json::Value; 6] {
     })
 }
 
-/// What the variable and the user's files forbid. With `strict` a file that cannot be read is an
-/// error: what it forbids is not known.
-fn denials(place: &Place<'_>, open: &Open, content: &Object, strict: bool) -> io::Result<Denials> {
-    let mut denials = Denials::default();
-    denials.add(content);
+/// The rules of the user's files and, last, of the variable. With `strict` a file that cannot be
+/// read is an error: what it forbids is not known.
+fn users_rules(
+    place: &Place<'_>,
+    open: &Open,
+    content: &Object,
+    strict: bool,
+) -> io::Result<Rules> {
+    let mut rules = Rules::default();
     for file in own::files(place, open, true) {
         match own::read(&file) {
-            Ok(Some(config)) => denials.add(&config),
+            Ok(Some(config)) => rules.add(&config),
             Ok(None) => {}
             Err(_) if !strict => {}
             Err(_) => return Err(cannot_hold()),
         }
     }
-    Ok(denials)
+    rules.add(content);
+    Ok(rules)
+}
+
+/// Something below home is forbidden, and leaving the project out drops it.
+fn drops_denials(place: &Place<'_>) -> bool {
+    let mut dropped = Rules::default();
+    for file in own::below_home(place) {
+        if let Ok(Some(config)) = own::read(&file) {
+            dropped.add(&config);
+        }
+    }
+    dropped.denies()
+}
+
+/// The plan agent refuses to edit anything but its plans. Our `*` comes after that and would turn
+/// the refusal into a question, so it is said again, then what the user forbade.
+fn plan(home: &Path, forbidden: &[Value]) -> io::Result<Vec<Value>> {
+    // `json!` would panic on a path that is not UTF-8.
+    let plans = home.join(".opencode/plan/*");
+    let plans = plans.to_str().ok_or_else(cannot_hold)?;
+    let mut rules = vec![
+        json!({"action": "edit", "resource": "*", "effect": "deny"}),
+        json!({"action": "edit", "resource": plans, "effect": "ask"}),
+    ];
+    rules.extend(forbidden.iter().filter(|rule| is_denial(rule)).cloned());
+    Ok(rules)
+}
+
+/// Adds `rules` behind those of the agent's entry. OpenCode puts them behind the files' too.
+fn append(content: &mut Object, agent: &str, rules: &[Value]) -> io::Result<()> {
+    let mut agents = inner(content.get("agents").map(|own| &**own));
+    let mut own = inner(agents.get(agent).map(|own| &**own));
+    let mut list: Vec<Box<RawValue>> = own
+        .get("permissions")
+        .and_then(|list| serde_json::from_str(list.get()).ok())
+        .unwrap_or_default();
+    for rule in rules {
+        list.push(to_raw_value(rule)?);
+    }
+    own.insert("permissions".into(), to_raw_value(&list)?);
+    agents.insert(agent.into(), to_raw_value(&own)?);
+    content.insert("agents".into(), to_raw_value(&agents)?);
+    Ok(())
 }
 
 fn cannot_hold() -> io::Error {
@@ -79,45 +129,80 @@ pub(super) fn environment_in(
     let permission = open.settings.permission.as_deref();
     let ask = permission == Some(ASK);
     let disable = ask || open.trust == FolderSettings::Without;
+    // Files the command points at are not looked at here.
+    let moved = moves_settings(place.command);
     // Any other value would look chosen while nothing is asked.
     if permission.is_some() && !ask
         || disable && overrides(place.command)
-        || ask && (open.trust == FolderSettings::Use || system_decides(system))
+        || ask && (open.trust == FolderSettings::Use || moved || system_decides(system))
     {
         return Err(cannot_hold());
     }
     // Without a rule anywhere OpenCode runs everything unasked, which nobody chose.
-    let nobody =
-        !ask && !place.command.contains(CONTENT) && !says_what_is_asked(system, place, open);
+    let nobody = !ask
+        && !place.command.contains(CONTENT)
+        && (moved || !says_what_is_asked(system, place, open));
     if !disable && !nobody {
         return Ok(Vec::new());
     }
     let mut content = (place.var)(CONTENT)
         .and_then(|text| object(text.to_str()?))
         .unwrap_or_default();
-    if ask || nobody {
-        let denials = denials(place, open, &content, ask)?;
-        content.insert("permissions".into(), to_raw_value(&rules(&[&denials.all]))?);
-        if ask {
-            // The old name of `permissions`: what it allows must not stand next to our rules.
-            content.remove("permission");
-            content.insert("default_agent".into(), to_raw_value("build")?);
-            let mut agents = inner(content.get("agents").map(|own| &**own));
-            for (name, forbidden) in AGENTS.iter().zip(&denials.agents) {
-                // The user's entry goes whole: one field of a wrong type and OpenCode drops the
-                // entry, our rules with it.
-                let own = json!({"permissions": rules(&[&denials.all, forbidden])});
-                agents.insert((*name).into(), to_raw_value(&own)?);
+    if ask {
+        let users = users_rules(place, open, &content, true)?;
+        let forbidden = users.top();
+        content.insert("permissions".into(), to_raw_value(&rules(&[&forbidden]))?);
+        // The old name of `permissions`: what it allows must not stand next to our rules.
+        content.remove("permission");
+        content.insert("default_agent".into(), to_raw_value("build")?);
+        let mut agents = inner(content.get("agents").map(|own| &**own));
+        for (index, name) in AGENTS.iter().enumerate() {
+            let forbidden = users.agent(index);
+            let mut own = rules(&[&forbidden]);
+            if *name == "plan" {
+                own.extend(plan(place.home, &forbidden)?);
             }
-            content.insert("agents".into(), to_raw_value(&agents)?);
-            let mut all: Vec<Box<RawValue>> = content
-                .get("policies")
-                .and_then(|own| serde_json::from_str(own.get()).ok())
-                .unwrap_or_default();
-            for policy in policies() {
-                all.push(to_raw_value(&policy)?);
+            // The user's entry goes whole: one field of a wrong type and OpenCode drops the
+            // entry, our rules with it.
+            agents.insert((*name).into(), to_raw_value(&json!({"permissions": own}))?);
+        }
+        content.insert("agents".into(), to_raw_value(&agents)?);
+        let mut all: Vec<Box<RawValue>> = content
+            .get("policies")
+            .and_then(|own| serde_json::from_str(own.get()).ok())
+            .unwrap_or_default();
+        for policy in policies() {
+            all.push(to_raw_value(&policy)?);
+        }
+        content.insert("policies".into(), to_raw_value(&all)?);
+    } else {
+        let dropped = disable && drops_denials(place);
+        if nobody || dropped {
+            let users = users_rules(place, open, &content, false)?;
+            let top = users.top();
+            if nobody {
+                content.insert("permissions".into(), to_raw_value(&rules(&[&top]))?);
+            } else {
+                // The variable's own rules stay, in the new form, which wins over the old one.
+                let mut own = Rules::default();
+                own.add(&content);
+                let mut all = own.listed().to_vec();
+                all.extend(top);
+                content.remove("permission");
+                content.insert("permissions".into(), to_raw_value(&all)?);
             }
-            content.insert("policies".into(), to_raw_value(&all)?);
+            for (index, name) in AGENTS.iter().enumerate() {
+                let mut own = Vec::new();
+                if dropped && users.denies_agent(index) {
+                    own = users.agent(index);
+                }
+                if nobody && *name == "plan" {
+                    own.extend(plan(place.home, &users.agent(index))?);
+                }
+                if !own.is_empty() {
+                    append(&mut content, name, &own)?;
+                }
+            }
         }
     }
     let mut variables = Vec::new();
