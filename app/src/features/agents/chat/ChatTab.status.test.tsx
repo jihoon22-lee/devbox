@@ -10,7 +10,7 @@ import { ChatTab } from "./ChatTab";
 import { forgetWindow } from "./submission";
 import { row as instruction } from "./test-composer";
 import { fakeLayout } from "./test-layout";
-import { history, line, long, mountTab as mount } from "./test-tab";
+import { history, line, long, mountTab as mount, said } from "./test-tab";
 import { boxText, pressKey, requestRow, sizedList, typeText } from "./testing";
 
 beforeEach(() => {
@@ -177,4 +177,26 @@ test("a button that goes away with the answer hands its focus to the composer", 
   screen.getByRole("button", { name: "중단" }).focus();
   await wire.become({});
   await waitFor(() => expect(box).toHaveFocus());
+});
+
+test("the lines at the field say all they have to at once", async () => {
+  const wire = await mount({ turn, commands: [{ name: "review", description: "" }] });
+  const lines = () => said().map((each) => each.textContent);
+  typeText("/re");
+  fireEvent.mouseDown(await screen.findByRole("option"));
+  typeText("a");
+  pressKey({ key: "Enter", ctrlKey: true });
+  await waitFor(() => expect(wire.requests("agents.submit")).toHaveLength(1));
+  await act(async () => {
+    const { id } = wire.request("agents.submit", -1);
+    wire.deliver({ type: "response", id, error: { code: "agents.command_unknown", detail: { name: "review" } } });
+  });
+  const refusal = screen.getByRole("alert").textContent;
+  expect(lines()).toEqual(["답변 중", "명령으로 보냅니다: /review 글로 바꾸기"]);
+  // What is said of a search takes the place of the command's line alone.
+  pressKey({ key: "a", ctrlKey: true });
+  typeText("/x");
+  expect(await screen.findByText("맞는 명령이 없습니다.")).toBeInTheDocument();
+  expect(lines()).toEqual(["답변 중", "맞는 명령이 없습니다."]);
+  expect(screen.getByRole("alert").textContent).toBe(refusal);
 });

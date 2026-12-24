@@ -9,11 +9,14 @@ import { useDrafts } from "../detail/drafts";
 import type { AgentTask } from "../model";
 import { ChatEditor, type ChatEditorHandle } from "./ChatEditor";
 import { useList } from "./ChatList";
+import { commandSource } from "./commandSource";
 import type { Feed } from "./feed";
 import { useRequested } from "./requested";
 import { SendButtons } from "./SendButtons";
+import { SuggestLine } from "./SuggestLine";
 import { lastRun, stopAndSend } from "./stopAndSend";
 import { isOutAsText } from "./submission";
+import type { SuggestNow } from "./suggest";
 import { ToComposerContext } from "./toComposer";
 import { useChatStatus } from "./useChatStatus";
 import { useConversation } from "./useFeed";
@@ -21,11 +24,14 @@ import { type SendHow, useSend } from "./useSend";
 
 const NONE: readonly string[] = [];
 
-/** The names of the tool's commands. */
-function useCommands(feed: Feed): readonly string[] {
-  // As one text, which stays the same while the conversation is read again and again.
-  const told = useConversation(feed, (now) => now.commands?.map((command) => command.name).join("\n"));
-  return useMemo(() => (told ? told.split("\n") : NONE), [told]);
+/** The tool's commands: the names that can be marked, and what is offered while one is written. */
+function useCommands(feed: Feed) {
+  // The same array while the conversation is read again and again.
+  const commands = useConversation(feed, (now) => now.commands) ?? null;
+  return useMemo(
+    () => ({ names: commands?.map(({ name }) => name) ?? NONE, suggest: [commandSource(commands)] }),
+    [commands],
+  );
 }
 
 /** Where the instructions of an open conversation are written, with what can be done with the text now. */
@@ -33,10 +39,12 @@ export function Composer({
   task,
   feed,
   focusRequest,
+  popout,
 }: {
   task: AgentTask;
   feed: Feed;
   focusRequest?: number;
+  popout?: boolean;
 }): ReactNode {
   const { id } = task;
   const client = useRpc();
@@ -44,7 +52,9 @@ export function Composer({
   const { compose } = useChatStatus(feed, task);
   const { send, busy, refusal, dialogs } = useSend(feed, task);
   const enterSends = usePreferences((preferences) => preferences.enterSends);
-  const commands = useCommands(feed);
+  const { names, suggest } = useCommands(feed);
+  const tool = useConversation(feed, (now) => now.tool) ?? "";
+  const [suggesting, setSuggesting] = useState<SuggestNow>();
   const outAsText = useDrafts(() => isOutAsText(id));
   const editor = useRef<ChatEditorHandle>(null);
   const toComposer = useContext(ToComposerContext);
@@ -98,11 +108,15 @@ export function Composer({
           ref={editor}
           task={id}
           placeholder={`다음 지시를 쓰세요. ${keysText(enterSends, "보내기")}`}
-          commands={commands}
+          commands={names}
           outAsText={outAsText}
+          suggest={suggest}
+          onSuggest={setSuggesting}
           focusRequest={focusRequest}
           onSubmit={submitted}
-        />
+        >
+          {suggesting && <SuggestLine now={suggesting} task={task} tool={tool} popout={popout} />}
+        </ChatEditor>
         <SendButtons
           task={task}
           feed={feed}

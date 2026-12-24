@@ -21,11 +21,16 @@ export const history: ChatTimeline = {
 export const long = () => Date.now() - 31_000;
 
 /** The tab of an open conversation in the state `state`. */
-export async function mountTab(state: Partial<ChatConversation> = {}, task: AgentTask = chatTask("c"), rows = history) {
+export async function mountTab(
+  state: Partial<ChatConversation> = {},
+  task: AgentTask = chatTask("c"),
+  rows = history,
+  popout = false,
+) {
   const wire = new ProjectWire();
   const view = render(
     <RpcProvider client={wire.client}>
-      <ChatTab task={task} />
+      <ChatTab task={task} popout={popout} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(1));

@@ -1,11 +1,11 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { ChatConversation, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
-import { useDrafts, useSending } from "../detail/drafts";
+import { draftOf, useDrafts, useSending } from "../detail/drafts";
 import { chatTask } from "../test-fixtures";
 import { forgetWindow } from "./submission";
 import { button, commandLine, mount, names, type Props, row, turn } from "./test-composer";
-import { boxText, composeText, pasteText, typeText } from "./testing";
+import { boxText, chatEditor, composeText, pasteText, typeText } from "./testing";
 
 beforeEach(() => {
   localStorage.clear();
@@ -444,4 +444,44 @@ test("a list that comes while a text is on its way does not keep the text in the
   expect(boxText()).toBe("");
   typeText("/x b");
   expect(commandLine()).toBe("명령으로 보냅니다: /x 글로 바꾸기");
+});
+
+const TOLD = "로그인처럼 터미널 화면이 필요한 명령은 여기에 없습니다.";
+const suggestLine = () => screen.queryByText(TOLD, { exact: false });
+const candidates = () => screen.queryAllByRole("option").map((option) => option.textContent);
+
+test("the line of what is looked for and the line of the command are never there together", async () => {
+  const chat = await mount({ state: names("re", "rev") });
+  typeText("/re a");
+  expect([commandLine(), suggestLine()]).toEqual(["명령으로 보냅니다: /re 글로 바꾸기", null]);
+  act(() => chatEditor().dispatch({ selection: { anchor: 3 } }));
+  typeText("v");
+  // Marked at once, but the cursor is still in the word.
+  await waitFor(() => expect(candidates()).toEqual(["/rev"]));
+  expect(useDrafts.getState().marks.c).toMatchObject({ name: "rev" });
+  expect([commandLine(), suggestLine()]).toEqual([undefined, expect.anything()]);
+  act(() => chatEditor().dispatch({ selection: { anchor: 6 } }));
+  expect([commandLine(), suggestLine()]).toEqual(["명령으로 보냅니다: /rev 글로 바꾸기", null]);
+  expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+});
+
+test("another_task_offers_its_own_commands_only", async () => {
+  const chat = await mount({ state: names("review", "rename") });
+  typeText("/re");
+  await waitFor(() => expect(candidates()).toEqual(["/review", "/rename"]));
+  chat.show({ task: chatTask("d"), state: names("reset") });
+  expect([candidates(), suggestLine()]).toEqual([[], null]);
+  typeText("/re");
+  await waitFor(() => expect(candidates()).toEqual(["/reset"]));
+  expect(draftOf("c").text).toBe("/re");
+});
+
+test("a conversation that is read again leaves the list as it is", async () => {
+  const chat = await mount({ state: names("review") });
+  typeText("/");
+  await waitFor(() => expect(candidates()).toEqual(["/review"]));
+  const [drawn] = screen.getAllByRole("option");
+  chat.show({ state: { ...names("review"), turn } });
+  await act(() => new Promise<void>((done) => setTimeout(done, 80)));
+  expect(screen.getAllByRole("option")).toEqual([drawn]);
 });

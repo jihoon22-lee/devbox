@@ -8,6 +8,8 @@ import { type Draft, draftOf, type Mark, useDrafts } from "../detail/drafts";
 import s from "./Chat.module.css";
 import { commandMark, markWhole, setMark } from "./editor/commandMark";
 import { editorExtensions, newSettings, taken } from "./editor/extensions";
+import { closeList, leaveSuggestions, listShown, pickSuggestion, suggestList } from "./editor/suggestList";
+import type { SuggestNow, SuggestSource } from "./suggest";
 
 export interface ChatEditorHandle {
   /** Of a button. The same way as the keys. */
@@ -15,9 +17,11 @@ export interface ChatEditorHandle {
   focus(): void;
 }
 interface Opened extends ChatEditorHandle {
-  settings(placeholder: string, commands: readonly string[]): void;
+  settings(placeholder: string, commands: readonly string[], suggest: readonly SuggestSource[]): void;
   /** Takes the mark off: the command goes out as a text. */
   asText(): void;
+  /** The focus went elsewhere: nothing is looked for any more. */
+  leave(): void;
   close(): void;
 }
 
@@ -33,7 +37,14 @@ function putBehind(held: string, text: string): string | undefined {
  * The editor of one task's draft. Every change goes to the store at once, also a letter that is still
  * being composed, so that the store always holds all that is on screen.
  */
-function openEditor(parent: HTMLElement, task: string, onSubmit: () => void): Opened {
+function openEditor(
+  parent: HTMLElement,
+  /** Where the list of candidates is put. */
+  list: HTMLElement,
+  task: string,
+  onSubmit: () => void,
+  onSuggest: (now: SuggestNow | undefined) => void,
+): Opened {
   const first = draftOf(task);
   /** The stored draft as this editor last read or wrote it. */
   let stored: Pick<Draft, "text" | "version"> = first;
@@ -64,7 +75,8 @@ function openEditor(parent: HTMLElement, task: string, onSubmit: () => void): Op
     state: EditorState.create({
       doc: first.text,
       selection: { anchor: first.text.length },
-      extensions: editorExtensions(first, write),
+      // The keys of the list come before those of the text.
+      extensions: [suggestList(list, onSuggest), editorExtensions(first, write)],
     }),
     scrollTo: EditorView.scrollIntoView(first.text.length),
   });
@@ -95,10 +107,15 @@ function openEditor(parent: HTMLElement, task: string, onSubmit: () => void): Op
       // All letters are in by now: an answer that empties the draft is taken like any other change.
       clearTimeout(ending);
       ending = undefined;
+      // A list that comes later must not open over a text that is on its way.
+      leaveSuggestions(view);
       const spec = markWhole(view.state);
       if (spec) view.dispatch(spec);
       onSubmit();
     },
+    menuOpen: () => listShown(view.state),
+    pick: () => void pickSuggestion(view),
+    close: () => void closeList(view),
   });
   const closed = new AbortController();
   // While capturing: CodeMirror gives no keys to its handlers during a composition.
@@ -135,12 +152,14 @@ function openEditor(parent: HTMLElement, task: string, onSubmit: () => void): Op
       if (pressed === undefined || pressed === taking) keys.submit();
     },
     focus: () => view.focus(),
-    settings: (placeholder, commands) => view.dispatch(newSettings(placeholder, commands)),
+    settings: (...settings) => view.dispatch(newSettings(...settings)),
     asText() {
       view.dispatch({ effects: setMark.of({ origin: "outside" }) });
       view.focus();
     },
+    leave: () => leaveSuggestions(view),
     close() {
+      leaveSuggestions(view);
       closed.abort();
       unsubscribe();
       clearTimeout(ending);
@@ -150,6 +169,8 @@ function openEditor(parent: HTMLElement, task: string, onSubmit: () => void): Op
   };
 }
 
+const NONE: readonly SuggestSource[] = [];
+
 /** Where the instructions of a conversation are written. Draw it with `key={task}`: one editor, one task. */
 export function ChatEditor({
   ref,
@@ -157,8 +178,11 @@ export function ChatEditor({
   placeholder,
   commands,
   outAsText = false,
+  suggest = NONE,
+  onSuggest,
   focusRequest,
   onSubmit,
+  children,
 }: {
   ref?: Ref<ChatEditorHandle>;
   /** Whose draft it is. */
@@ -168,18 +192,33 @@ export function ChatEditor({
   commands: readonly string[];
   /** The draft goes out as a text whatever its mark says, so the mark is not shown. */
   outAsText?: boolean;
+  /** Where candidates come from. The first one with a part at the cursor is the only one asked. */
+  suggest?: readonly SuggestSource[];
+  /** The last search, while the cursor stays in its word: also after Esc closed the list. */
+  onSuggest?(now: SuggestNow | undefined): void;
   focusRequest?: number;
   /** Once per press. What to send is `draftOf(task)`. */
   onSubmit(): void;
+  /** What stands under the box instead of the line of the command. */
+  children?: ReactNode;
 }): ReactNode {
   const box = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const editor = useRef<Opened>(null);
   const marked = useDrafts(() => draftOf(task).command);
   // A send that waited runs as the screen is then, not as it was at the press.
   const latest = useRef(onSubmit);
   latest.current = onSubmit;
+  const told = useRef(onSuggest);
+  told.current = onSuggest;
   useLayoutEffect(() => {
-    const opened = openEditor(box.current!, task, () => latest.current());
+    const opened = openEditor(
+      box.current!,
+      list.current!,
+      task,
+      () => latest.current(),
+      (now) => told.current?.(now),
+    );
     editor.current = opened;
     return () => {
       editor.current = null;
@@ -187,7 +226,10 @@ export function ChatEditor({
     };
   }, [task]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the editor of another task needs them too.
-  useLayoutEffect(() => editor.current?.settings(placeholder, commands), [task, placeholder, commands]);
+  useLayoutEffect(
+    () => editor.current?.settings(placeholder, commands, suggest),
+    [task, placeholder, commands, suggest],
+  );
   useImperativeHandle(
     ref,
     () => ({ submit: () => editor.current?.submit(), focus: () => editor.current?.focus() }),
@@ -197,21 +239,29 @@ export function ChatEditor({
     if (focusRequest !== undefined) editor.current?.focus();
   }, [focusRequest]);
   return (
-    <div className={s.write}>
-      <div ref={box} className={s.editor} data-as-text={outAsText || undefined} />
-      {marked !== undefined && !outAsText && (
-        <p role="status">
-          명령으로 보냅니다: /{marked}{" "}
-          <Button
-            size="sm"
-            // The focus stays where the text is.
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => editor.current?.asText()}
-          >
-            글로 바꾸기
-          </Button>
-        </p>
-      )}
+    <div
+      className={s.write}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) editor.current?.leave();
+      }}
+    >
+      <div ref={box} className={s.editor} data-as-text={outAsText || undefined}>
+        <div ref={list} className={s.list} />
+      </div>
+      {children ??
+        (marked !== undefined && !outAsText && (
+          <p role="status">
+            명령으로 보냅니다: /{marked}{" "}
+            <Button
+              size="sm"
+              // The focus stays where the text is.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => editor.current?.asText()}
+            >
+              글로 바꾸기
+            </Button>
+          </p>
+        ))}
     </div>
   );
 }

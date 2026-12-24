@@ -366,12 +366,24 @@
   min-width: 200px;
   overflow-wrap: anywhere;
 }
-/* As `ui/TextArea`. What is inside is dressed in `editor/extensions.ts`. */
+/* As `ui/TextArea`. What is inside is dressed in `editor/`. */
 .editor {
+  position: relative;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--bg-0);
   color: var(--fg);
+}
+/* Where the list of candidates is put. CodeMirror takes the zoom of the page from the size of this box, and gets it
+   rounded: were the height small or no whole number, the list would be some pixels off. It reaches upwards, where
+   nothing scrolls. */
+.list {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 240px;
+  pointer-events: none;
 }
 .editor:focus-within {
   outline: 2px solid var(--accent);
@@ -379,4 +391,8 @@
 }
 .editor[data-as-text] :global(.cm-command) {
   color: inherit;
+}
+.suggest {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
 }

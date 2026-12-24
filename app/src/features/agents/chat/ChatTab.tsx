@@ -85,6 +85,7 @@ export function ChatTab({
                 task={task}
                 feed={feed}
                 focusRequest={focusRequest === undefined && !composed ? undefined : (focusRequest ?? 0) + composed}
+                popout={popout}
               />
             </>
           )}

@@ -11,15 +11,21 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { type Draft, sameMark } from "../../detail/drafts";
+import type { SuggestSource } from "../suggest";
 import { commandMark, commandMarks, commandNames, setMark } from "./commandMark";
+import { suggestSources } from "./suggestList";
 
 /** A change that was read from the store: it is not written there again. */
 export const fromDraft = Annotation.define<boolean>();
 
 const changing = new Compartment();
 /** Puts in what may change while the editor is open. */
-export const newSettings = (text: string, commands: readonly string[]): TransactionSpec => ({
-  effects: changing.reconfigure([placeholder(text), commandNames.of(commands)]),
+export const newSettings = (
+  text: string,
+  commands: readonly string[],
+  suggest: readonly SuggestSource[],
+): TransactionSpec => ({
+  effects: changing.reconfigure([placeholder(text), commandNames.of(commands), suggestSources.of(suggest)]),
 });
 
 // `@src/main.rs` and `@"docs/my notes.md"`, but not the address `a@b.com`. They go out letter by letter.

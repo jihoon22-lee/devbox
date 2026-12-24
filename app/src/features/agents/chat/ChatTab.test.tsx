@@ -339,6 +339,14 @@ test("a_closed_conversation_only_reads", async () => {
   expect(said()).toEqual([]);
 });
 
+test.each([false, true])("while a command is written the way to a terminal is there, popout: %s", async (popout) => {
+  await mount({ commands: [{ name: "review", description: "" }] }, undefined, undefined, popout);
+  typeText("/");
+  expect(await screen.findByRole("option", { name: "/review" })).toBeInTheDocument();
+  expect(await screen.findByText(/^로그인처럼 터미널 화면이 필요한 명령은/)).toBeInTheDocument();
+  expect(screen.queryAllByRole("button", { name: "터미널에서 열기" })).toHaveLength(popout ? 0 : 1);
+});
+
 test("the running time is shown outside what is announced", async () => {
   await mount({ turn: { id: "t", by: "user", startedMs: Date.now() - 65_000 } });
   expect(line()).toBe("답변 중");

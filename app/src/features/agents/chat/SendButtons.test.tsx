@@ -4,7 +4,7 @@ import { useDrafts, useSending } from "../detail/drafts";
 import { chatTask } from "../test-fixtures";
 import { forgetMessage } from "./stopAndSend";
 import { forgetWindow } from "./submission";
-import { button, commandLine, mount, names, row, turn } from "./test-composer";
+import { button, commandLine, mount, names, type Props, row, turn } from "./test-composer";
 import { boxText, composeText, pressKey, typeText } from "./testing";
 
 beforeEach(() => {
@@ -61,6 +61,54 @@ test("a_command_cannot_steer", async () => {
   expect(commandLine()).toContain("/usage");
   expect(steer()).toBeNull();
   expect(boxText()).toBe("/usage");
+});
+
+describe.each(["review"])("the command /%s, picked from the list", (name) => {
+  type Chat = Awaited<ReturnType<typeof mount>>;
+  const told = names("compact", name);
+  const byKey = async (chat: Chat) => chat.press();
+  const stopFirst = async (chat: Chat) => {
+    fireEvent.click(instead()!);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "중단하고 보내기" }));
+    await act(async () => chat.wire.reply("agents.interrupt", {}));
+    chat.show({ state: told });
+  };
+  // [지금 개입] is not there: a command cannot join an answer.
+  test.each<[string, Props["state"], (chat: Chat) => Promise<void>, string]>([
+    ["보내기", {}, byKey, "send"],
+    ["전송 예약", answering, byKey, "queue"],
+    ["중단하고 보내기", answering, stopFirst, "send"],
+  ])("a_picked_command_goes_out_as_one_and_again_as_it_was_sent, by %s", async (_, state, go, how) => {
+    const chat = await mount({ state: { ...state, ...told } });
+    typeText(`/${name.slice(0, 2).toLowerCase()}`);
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+    fireEvent.mouseDown(screen.getByRole("option"));
+    typeText("a b");
+    expect(boxText()).toBe(`/${name} a b`);
+    expect(commandLine()).toContain(`/${name}`);
+    expect(steer()).toBeNull();
+    await go(chat);
+    await chat.sent(1);
+    const first = chat.params();
+    expect(first).toMatchObject({ content: { type: "command", name, args: "a b" }, how: { type: how } });
+    // The line is lost before the answer: the next press repeats it, also in a window that is opened anew.
+    await chat.lose();
+    expect(screen.getByRole("alert")).toHaveTextContent("확인하지 못했습니다");
+    expect(commandLine()).toContain(`/${name}`);
+    chat.press();
+    await chat.sent(2);
+    expect(chat.params()).toEqual(first);
+    chat.view.unmount();
+    forgetWindow();
+    useSending.setState({ keys: {} });
+    const again = await mount({ state: told });
+    expect(commandLine()).toContain(`/${name}`);
+    again.press();
+    await again.sent(1);
+    expect(again.params()).toEqual(first);
+    await again.answer();
+    expect(boxText()).toBe("");
+  });
 });
 
 test("a_steer_too_late_keeps_the_text", async () => {
