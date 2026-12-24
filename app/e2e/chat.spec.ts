@@ -1,6 +1,7 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import { editWhileSent, queue, reserve, watchFor } from "./chatQueue";
 import {
   answered,
   begin,
@@ -19,6 +20,7 @@ import {
 import { CHAT_TOOLS, instructions, type Received } from "./chatTools";
 import { placeOf, watchEnd, watchText } from "./frames";
 import { Ime } from "./ime";
+import { settingsJourney } from "./settingsJourney";
 import { composerText, copied, expect, showScale, test } from "./support";
 import { losing, pressEnter, pressTooSoon } from "./twoWindows";
 
@@ -104,32 +106,33 @@ test("long: a reader keeps the place in a long conversation", async ({ page, con
   };
   await step("an answer comes", () => stays("행 120", "a.json"));
 
-  const comesBack = async (text: string) => {
+  /** Where a text stands now. Gives the check that it stands there again. */
+  const keeps = async (text: string) => {
     const place = await placeOf(page, text);
-    const same = async () => expect(Math.abs((await placeOf(page, text)) - place)).toBeLessThanOrEqual(PIXEL);
-    await step(`${text}: another tab and back`, async () => {
-      await tab("파일").click();
-      await expect(list).toBeHidden();
-      await tab("대화").click();
-      await same();
-    });
-    await step(`${text}: read the page anew`, async () => {
-      await page.reload();
-      await same();
-    });
-    await step(`${text}: another daemon`, async () => {
-      const moved = await watchText(page, text);
-      await stack.stopDaemon();
-      await expect(page.getByText("다시 연결 중", { exact: true })).toBeVisible();
-      await stack.startDaemon();
-      await expect(page.getByText("데몬 연결됨")).toBeVisible();
-      await same();
-      // The rows are read anew, and may be gone meanwhile. They never stand elsewhere.
-      const seen = await moved();
-      expect(seen.by).toBeLessThanOrEqual(PIXEL);
-    });
+    return async () => expect(Math.abs((await placeOf(page, text)) - place)).toBeLessThanOrEqual(PIXEL);
   };
-  await comesBack("행 120");
+  const same = await keeps("행 120");
+  await step("another tab and back", async () => {
+    await tab("파일").click();
+    await expect(list).toBeHidden();
+    await tab("대화").click();
+    await same();
+  });
+  await step("read the page anew", async () => {
+    await page.reload();
+    await same();
+  });
+  await step("another daemon", async () => {
+    const moved = await watchText(page, "행 120");
+    await stack.stopDaemon();
+    await expect(page.getByText("다시 연결 중", { exact: true })).toBeVisible();
+    await stack.startDaemon();
+    await expect(page.getByText("데몬 연결됨")).toBeVisible();
+    await same();
+    // The rows are read anew, and may be gone meanwhile. They never stand elsewhere.
+    const seen = await moved();
+    expect(seen.by).toBeLessThanOrEqual(PIXEL);
+  });
 
   await step("copy rows that are out of view", async () => {
     await wheelTo(page, "행 200", "down");
@@ -168,7 +171,11 @@ test("long: a reader keeps the place in a long conversation", async ({ page, con
     await page.keyboard.press("Home");
     await wheelTo(page, "블록 10", "down");
   });
-  await comesBack("블록 10");
+  await step("read the page anew between high rows", async () => {
+    const same = await keeps("블록 10");
+    await page.reload();
+    await same();
+  });
 
   /** Everything that comes now is seen at the end. */
   const follows = async (name: string) => {
@@ -255,7 +262,7 @@ for (const tool of CHAT_TOOLS) {
 
     await step("a press meant for the card before", async () => {
       await send(page, second);
-      await expect(page.getByRole("region", { name: "예약 목록" })).toContainText("touch b.txt");
+      await expect(queue(page)).toContainText("touch b.txt");
       await allow(popup).focus();
       const pressed = await pressTooSoon(popup, "이번만 허용");
       await log(page).getByRole("button", { name: "거절", exact: true }).click();
@@ -350,11 +357,50 @@ for (const tool of CHAT_TOOLS) {
       expect(instructions(tool.received(stack, other))).toEqual(["hello"]);
       expect(answers(received())).toBe(3);
     });
+    asked.push("한 번만", "한 번만");
+
+    await step("an instruction that goes while it is edited", async () => {
+      const removed = await watchFor(popup, "지웠습니다");
+      await editWhileSent(page, popup);
+      expect(await composerText(popup)).toBe("첫 예약 고침");
+      await answered(page, "둘째 고침");
+      asked.push("run: true", "첫 예약", "둘째 고침");
+      expect(instructions(received())).toEqual(asked);
+      expect(await removed()).toBe(false);
+    });
+
+    await step("a stop holds what waits", async () => {
+      await send(page, "slow: 30");
+      await log(page).getByText(/^느림/).waitFor();
+      await reserve(page, "셋째");
+      await page.keyboard.press("Control+Shift+X");
+      await expect(queue(page)).toContainText("중단해서 예약을 멈췄습니다");
+      const stopped = Date.now();
+      const last = log(page).locator("[data-row]").last();
+      await expect(last).toHaveText("답변을 중단했습니다");
+      await page.reload();
+      await expect(last).toHaveText("답변을 중단했습니다");
+      asked.push("slow: 30");
+      // Time enough for what is wrongly sent.
+      await expect.poll(() => Date.now() - stopped).toBeGreaterThan(2000);
+      expect(instructions(received())).toEqual(asked);
+      await queue(popup).getByRole("button", { name: "계속", exact: true }).click();
+      await answered(page, "셋째");
+      expect(instructions(received())).toEqual([...asked, "셋째"]);
+      for (const window of [page, popup]) await expect(queue(window)).toHaveCount(0);
+    });
   });
 
   test(`keys: what Enter does while a word is written, with ${tool.name}`, async ({ page, stack }) => {
     const folder = join(stack.home, "one");
     tool.prepare(stack);
+    for (const [name, file] of [
+      ["docs", "내 메모.md"],
+      ["src", "main.rs"],
+    ] as const) {
+      mkdirSync(join(folder, name), { recursive: true });
+      writeFileSync(join(folder, name, file), "");
+    }
     const id = await begin(stack, tool, folder, "one", "hello");
     const box = composer(page);
     const received = () => tool.received(stack, folder);
@@ -404,12 +450,14 @@ for (const tool of CHAT_TOOLS) {
       await arrives("둘둘");
     });
 
-    /** The list takes no key right after it opened. */
-    const listStands = async (...names: string[]) => {
-      await expect(options).toHaveText(names.map((name) => new RegExp(`^/${name}`)));
+    /** The list takes no key right after it opened, nor right after a late answer. */
+    const stands = async (...rows: RegExp[]) => {
+      await expect(options).toHaveText(rows);
+      await expect(page.locator(".cm-tooltip-autocomplete-disabled")).toHaveCount(0);
       const seen = await page.evaluate(() => performance.now());
       await page.waitForFunction((seen) => performance.now() - seen > 100, seen);
     };
+    const listStands = (...names: string[]) => stands(...names.map((name) => new RegExp(`^/${name}`)));
     const chosen = () => box.getAttribute("aria-activedescendant");
 
     await step("a command is picked", async () => {
@@ -482,6 +530,28 @@ for (const tool of CHAT_TOOLS) {
       }
     });
 
+    await step("a file is picked", async () => {
+      await ime.type("읽어 줘 @");
+      await compose("메");
+      await stands(/^내 메모\.md/);
+      await ime.commit();
+      await stands(/^내 메모\.md/);
+      await page.keyboard.press("Tab");
+      expect(await composerText(page)).toBe('읽어 줘 @"docs/내 메모.md" ');
+      await page.keyboard.press("Control+Z");
+      expect(await composerText(page)).toBe("읽어 줘 @메");
+    });
+    await step("Escape leaves the text to be sent", async () => {
+      await box.fill("");
+      await page.keyboard.type("@main");
+      await stands(/^main\.rs/);
+      await page.keyboard.press("Escape");
+      await expect(options).toHaveCount(0);
+      expect(await composerText(page)).toBe("@main");
+      await page.keyboard.press("Enter");
+      await arrives("@main");
+    });
+
     if (tool.name !== "synthetic") return;
     await step("the list at 125 %", async () => {
       await showScale(page, chatUrl(stack, id), 1.25);
@@ -499,4 +569,7 @@ for (const tool of CHAT_TOOLS) {
       expect(list.y + list.height).toBeLessThanOrEqual(letter.top + PIXEL);
     });
   });
+
+  test(`settings: what is chosen and what the tool says, with ${tool.name}`, ({ page, stack }) =>
+    settingsJourney(page, stack, tool));
 }

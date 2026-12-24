@@ -17,6 +17,22 @@ export interface ChatTool {
   profile: string;
   /** Whether it may take a text that begins with `/` for a command, so that the daemon does not send one. */
   slashText: boolean;
+  /** Its settings, by their names on the screen. */
+  settings: {
+    /** Its own model, and another one. */
+    first: string;
+    second: string;
+    refused: string;
+    /** Whether it refuses `refused` with the instruction, or as soon as it is chosen. */
+    refusedBy: "instruction" | "setting";
+    /** A reasoning of the models that it refuses as soon as it is chosen. */
+    refusedEffort?: string;
+    /** The permission it opens with, and one that allows more. */
+    narrow: string;
+    wide: string;
+    /** The button that confirms `wide`. Without it [권한 넓히기]. */
+    button?: "권한 바꾸기";
+  };
   /** Writes the script of the tool, before it is started. */
   prepare(stack: Stack): void;
   /** What the tool was given, in the order it came. `folder`: only by the conversations in that work folder. */
@@ -28,6 +44,25 @@ const COMMANDS = [
   { name: "review", description: "바뀐 코드를 살펴본다" },
   { name: "rename", description: "이름을 바꾼다" },
 ];
+
+const [FIRST, SECOND, REFUSED] = ["Alpha", "Beta", "Gamma"] as const;
+/** The value that the fake tools refuse. */
+const REFUSES = "refused";
+const MODELS = [
+  { value: "alpha", label: FIRST, isDefault: true },
+  { value: "beta", label: SECOND, isDefault: false },
+  { value: REFUSES, label: REFUSED, isDefault: false },
+];
+const SYNTHETIC_MODELS = MODELS.map((model) => ({ ...model, efforts: ["low", REFUSES] }));
+const CODEX_MODELS = MODELS.map(({ value, label, isDefault }) => ({
+  id: value,
+  model: value,
+  displayName: label,
+  hidden: false,
+  supportedReasoningEfforts: [{ reasoningEffort: "medium", description: "" }],
+  defaultReasoningEffort: "medium",
+  isDefault,
+}));
 
 /** The lines a tool wrote down. The last one may still be on its way. */
 function linesOf<Line extends { folder?: string }>(path: string, folder: string | undefined): Line[] {
@@ -90,7 +125,17 @@ export const CHAT_TOOLS: ChatTool[] = [
     name: "synthetic",
     profile: "Chat Fake",
     slashText: true,
-    prepare: (stack) => writeFileSync(stack.chatScript, JSON.stringify([{ on: "words", commands: COMMANDS }])),
+    settings: {
+      first: FIRST,
+      second: SECOND,
+      refused: REFUSED,
+      refusedBy: "instruction",
+      refusedEffort: REFUSES,
+      narrow: "읽기만",
+      wide: "모두 허용",
+    },
+    prepare: (stack) =>
+      writeFileSync(stack.chatScript, JSON.stringify([{ on: "words", commands: COMMANDS, models: SYNTHETIC_MODELS }])),
     received: (stack, folder) =>
       linesOf<SyntheticLine>(`${stack.chatScript}.received.jsonl`, folder).flatMap(synthetic),
   },
@@ -98,7 +143,16 @@ export const CHAT_TOOLS: ChatTool[] = [
     name: "codex",
     profile: "Codex Fake",
     slashText: false,
-    prepare: (stack) => writeFileSync(join(stack.codexHome, "fake.json"), JSON.stringify({ skills: COMMANDS })),
+    settings: {
+      first: FIRST,
+      second: SECOND,
+      refused: REFUSED,
+      refusedBy: "instruction",
+      narrow: "폴더 안에서 쓰기",
+      wide: "모두 허용",
+    },
+    prepare: (stack) =>
+      writeFileSync(join(stack.codexHome, "fake.json"), JSON.stringify({ skills: COMMANDS, models: CODEX_MODELS })),
     received: (stack, folder) =>
       linesOf<CodexLine>(join(stack.codexHome, "fake-received.jsonl"), folder).flatMap(codex),
   },

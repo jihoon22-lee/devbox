@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { attachJson, isSample, RUNS, sampleSets, startChat, summarize, useWords, WAIT_MS, WARMUP } from "./measure";
+import { fillFolder, listenForList } from "./measureList";
 import { expect, type Stack, test } from "./support";
 
 // Compares builds, so it checks no limit and the normal E2E run skips it. Set DEVBOX_MEASURE=1 to run it.
@@ -480,38 +481,6 @@ test("typing while four answers stream", async ({ page, stack }, info) => {
   for (const [name, part] of Object.entries(summary)) measured(`type-while-4-stream ${name}`, part);
 });
 
-/**
- * Listens for the next `/`: `window.chatTyped` is the time from it to the first screen update after a candidate
- * stands at its place. Before that the list is laid out far above the screen.
- */
-const listenForList = (page: Page) =>
-  page.evaluate((wait) => {
-    window.chatTyped = new Promise((resolve) => {
-      let pressed = 0;
-      let found = false;
-      const press = (event: KeyboardEvent) => {
-        if (event.key === "/") pressed ||= event.timeStamp;
-      };
-      const done = (value: number | null) => {
-        observer.disconnect();
-        clearTimeout(timer);
-        removeEventListener("keydown", press, true);
-        resolve(value);
-      };
-      const check = () => {
-        const list = document.querySelector(".cm-tooltip");
-        if (found || !pressed || !list?.querySelector('[role="option"]')) return;
-        if (list.getBoundingClientRect().top <= 0) return;
-        found = true;
-        requestAnimationFrame(() => done(performance.now() - pressed));
-      };
-      const observer = new MutationObserver(check);
-      const timer = setTimeout(() => done(null), wait);
-      observer.observe(document, { childList: true, attributes: true, subtree: true });
-      addEventListener("keydown", press, true);
-    });
-  }, WAIT_MS);
-
 test("the commands of a tool are listed", async ({ page, stack }, info) => {
   test.setTimeout(30 * 60_000);
   const commands = Array.from({ length: 500 }, (_, n) => ({ name: `command-${n}`, description: `What ${n} does` }));
@@ -523,7 +492,7 @@ test("the commands of a tool are listed", async ({ page, stack }, info) => {
   const input = composer(page, id);
   await input.focus();
   const sets = await sampleSets(async () => {
-    await listenForList(page);
+    await listenForList(page, "/", "/");
     await page.keyboard.press("/");
     const time = await page.evaluate(() => window.chatTyped);
     await clear(input);
@@ -533,4 +502,57 @@ test("the commands of a tool are listed", async ({ page, stack }, info) => {
   const summary = summarize(sets);
   await attachJson(info, "suggest-commands", { runsPerSet: RUNS, warmup: WARMUP, ...summary });
   measured("suggest-commands", summary);
+});
+
+test("files are found with each letter", async ({ page, stack }, info) => {
+  test.setTimeout(30 * 60_000);
+  useWords(stack);
+  const names = ["files-1", "files-2"] as const;
+  const ids: string[] = [];
+  for (const name of names) {
+    fillFolder(join(stack.home, name));
+    ids.push(await startChat(stack, join(stack.home, name), name, "hello"));
+  }
+  for (const id of ids) await idle(stack, id);
+  await open(page, stack);
+  const few = page.getByText("파일이 많아 일부만 찾음", { exact: true });
+  const list = page.locator(".cm-tooltip");
+  /** From a press to the candidates it brings. */
+  const pressed = async (key: string, first: string) => {
+    await listenForList(page, key, first);
+    await page.keyboard.press(key);
+    return page.evaluate(() => window.chatTyped);
+  };
+  const at = async (which: 0 | 1) => {
+    await show(page, ids[which]!, names[which], "echo: hello");
+    const input = composer(page, ids[which]!);
+    await input.focus();
+    return input;
+  };
+
+  // The daemon keeps the list of the folder that was searched last, so that each of these walks through one.
+  let truncated = 0;
+  const first: (number | null)[] = [];
+  for (let run = 0; run < Math.min(10, RUNS); run++) {
+    const input = await at(run % 2 ? 1 : 0);
+    first.push(await pressed("@", "part-"));
+    truncated += await few.count();
+    await clear(input);
+    await expect(list).toHaveCount(0);
+  }
+  const walks = summarize([first]);
+  await attachJson(info, "suggest-files-first", { truncated, ...walks });
+  measured("suggest-files-first", walks);
+
+  const input = await at(0);
+  const sets = await sampleSets(async () => {
+    await pressed("@", "part-");
+    const time = await pressed("q", "quick-");
+    await clear(input);
+    await expect(list).toHaveCount(0);
+    return time;
+  }, SETS);
+  const letters = summarize(sets);
+  await attachJson(info, "suggest-files", { runsPerSet: RUNS, warmup: WARMUP, ...letters });
+  measured("suggest-files", letters);
 });
