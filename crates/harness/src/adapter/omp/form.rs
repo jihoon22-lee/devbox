@@ -4,7 +4,8 @@
 mod asks;
 
 use super::html::{Choice, Chunk, Control, Deck, Kind, Piece, pieces};
-use crate::adapter::rpc::dialogs::{Asked, Card, Given, Reply, UNREAD};
+use crate::adapter::rpc::asked::Asked;
+use crate::adapter::rpc::dialogs::{Card, Given, Reply, UNREAD};
 use crate::adapter::rpc::items::ELIDED;
 use crate::model::text::visible;
 use crate::model::{ChatAsk, ChatChoice, ChatField, FieldKind, FieldOption, is_date};
@@ -534,7 +535,11 @@ pub(super) fn card(asked: &Asked, of_ask: bool) -> Card {
         ChatChoice::Refuse
     };
     Card {
-        ask: ChatAsk::Question { text, fields },
+        ask: ChatAsk::Question {
+            asker: None,
+            text,
+            fields,
+        },
         answers: vec![refuse],
         complete,
         reply: Reply::Form { fields: shapes },

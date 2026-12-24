@@ -1,7 +1,8 @@
 //! Opening and reopening a conversation, and what Pi answers to the questions we ask.
 
 use super::{Phase, Session, State, UNASKED};
-use crate::adapter::rpc::dialogs::{self, Asked};
+use crate::adapter::rpc::asked::Asked;
+use crate::adapter::rpc::dialogs;
 use crate::adapter::rpc::lists::{self, Listed, Model};
 use crate::adapter::rpc::pipe::{After, Why};
 use crate::adapter::rpc::settings::{ToolState, flags, wanted};
@@ -19,7 +20,8 @@ const NOT_KEPT: &str =
     "Pi가 대화를 저장하지 않아 다시 열 수 없습니다. 프로필 명령에서 --no-session을 빼세요.";
 const TOO_LONG: &str =
     "대화 파일의 경로가 너무 길어 다시 열 수 없습니다. 경로가 더 짧은 폴더에서 시작하세요.";
-const ASKED: &str = "확장이 시작하면서 질문을 해 Pi가 끝났습니다. 그 확장을 끄고 다시 여세요.";
+pub(super) const ASKED: &str =
+    "확장이 시작하면서 질문을 해 Pi가 끝났습니다. 그 확장을 끄고 다시 여세요.";
 /// Said for every new conversation we name, so it is never why Pi did not open.
 const OURS: &[u8] = b"Warning: No project session found with id";
 /// `Conversation.id` holds at most this much.
@@ -131,12 +133,16 @@ impl Session {
             return;
         }
         let Some(line) = Line::parse(bytes) else {
+            // It may have been an answer, or a change that nobody saw.
+            if bytes.iter().any(|byte| !byte.is_ascii_whitespace()) {
+                self.distrust(step);
+            }
             return;
         };
         let opening = self.0.phase == Phase::Opening;
         match line.kind.as_str() {
             "response" => self.response(step, &line),
-            "extension_ui_request" if opening => self.asked_early(step, &line.read()),
+            "extension_ui_request" if opening => self.asked_early(step, &Asked::of(&line)),
             "extension_ui_request" => {
                 let State {
                     dialogs,
@@ -144,9 +150,8 @@ impl Session {
                     talk,
                     ..
                 } = &mut self.0;
-                dialogs.asked(step, pipe, talk, &line.read(), |asked, _| {
-                    dialogs::card(asked)
-                });
+                let asked = Asked::of(&line);
+                dialogs.asked(step, pipe, talk, &asked, |asked, _| dialogs::card(asked));
             }
             "thinking_level_changed" if !opening => {
                 self.0.settings.changed(step, &mut self.0.pipe);
@@ -210,7 +215,8 @@ impl Session {
             }
             Why::Models if head.success => {
                 let listed = data::<Models>(line).models;
-                lists::models(step, &listed, self.0.standing.as_deref(), efforts);
+                let models = lists::models(&listed, self.0.standing.as_deref(), efforts);
+                step.events.push(Event::Models(models));
             }
             Why::Commands if head.success => {
                 lists::commands(step, data::<Commands>(line).commands);

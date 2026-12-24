@@ -146,7 +146,7 @@ fn shown(body: &ChatItemBody) -> String {
 }
 
 fn card(request: &ChatRequest) -> String {
-    let ChatAsk::Question { text, fields } = &request.ask else {
+    let ChatAsk::Question { text, fields, .. } = &request.ask else {
         return format!("{request:?}");
     };
     let mut card = format!("question {text:?}");

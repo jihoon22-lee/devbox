@@ -63,12 +63,11 @@ pub trait Tool: Sync {
     /// it was used) and which of the unsettled instructions arrived. One that is found stays in
     /// `unsettled`, and the adapter says `Accepted` for it after `Opened`. One that is not found
     /// stays unconfirmed: a tool that cannot be asked through the pipes takes it out here, also
-    /// before it returns an error, because its adapter takes what is left as found. A setting the
-    /// profile's command, or the user's own settings file, has already decided, or the value the
-    /// tool is opened with where neither did, may be written into `settings`, for a tool that does
-    /// not say so itself, and `program`. Changes nothing else. Called right before `environment` and
-    /// `arguments`, for a new start and for every reopening. `open` can be used even after an
-    /// error, and the error never quotes the tool's record.
+    /// before it returns an error, because its adapter takes what is left as found. `settings` may
+    /// get what the profile's command or the user's settings file decided, or the value the tool
+    /// opens with, when the tool does not say so itself; `program` and `unsure` too. Changes
+    /// nothing else. Called right before `environment` and `arguments`, for every opening. `open`
+    /// can be used even after an error, and the error never quotes the tool's record.
     fn recall(&self, _open: &mut Open, _place: &Place<'_>) -> io::Result<()> {
         Ok(())
     }
@@ -245,12 +244,9 @@ pub struct Open {
     pub ignored: Vec<String>,
     /// Devbox's version.
     pub client: String,
-    /// The program the profile's command starts, for a text that says what to type. Written by
-    /// [`Tool::recall`] of a tool that needs it.
-    #[serde(skip_serializing_if = "String::is_empty")]
+    /// The command's program, for a text that says what to type. Only from [`Tool::recall`].
     pub program: String,
-    /// The command holds words that may change the mode. Written by [`Tool::recall`].
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    /// The command holds words that may change the mode. Only from [`Tool::recall`].
     pub unsure: bool,
 }
 

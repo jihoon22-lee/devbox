@@ -64,6 +64,8 @@ pub(crate) fn tool_name(family: Family) -> String {
         Family::Synthetic => "synthetic".into(),
         Family::Antigravity => "antigravity".into(),
         Family::OpenCode => "opencode".into(),
+        Family::Pi => "pi".into(),
+        Family::Omp => "omp".into(),
     }
 }
 
@@ -84,6 +86,8 @@ pub(crate) fn named_tool(name: &str) -> Option<&'static dyn Tool> {
         Family::Synthetic,
         Family::Antigravity,
         Family::OpenCode,
+        Family::Pi,
+        Family::Omp,
     ];
     let family = families.into_iter().find(|of| tool_name(*of) == name)?;
     Some(adapter::tool(family))
@@ -372,7 +376,9 @@ mod tests {
             Some(Family::Claude) => Some(Family::Synthetic),
             Some(Family::Synthetic) => Some(Family::Antigravity),
             Some(Family::Antigravity) => Some(Family::OpenCode),
-            Some(Family::OpenCode) => None,
+            Some(Family::OpenCode) => Some(Family::Pi),
+            Some(Family::Pi) => Some(Family::Omp),
+            Some(Family::Omp) => None,
         }
     }
 

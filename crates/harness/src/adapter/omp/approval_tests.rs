@@ -56,7 +56,7 @@ pub(super) fn line(event: &Event, keys: &mut HashMap<String, char>) -> Option<St
             let reason = reason.as_deref().unwrap_or_default();
             format!("{key} ask {action:?} {subject:?}{folder}{files} why {reason:?}")
         }
-        ChatAsk::Question { text, fields } => {
+        ChatAsk::Question { text, fields, .. } => {
             let fields: String = fields
                 .iter()
                 .map(|field| {

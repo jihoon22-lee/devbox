@@ -1,7 +1,7 @@
 //! One tool call, from its start line to its end line.
 
 use super::grown::{Change, Grown};
-use super::wire::{odd, said};
+use super::wire::{Line, odd, said};
 use crate::adapter::diff::whole;
 use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::{Cleaner, clean, patch, visible};
@@ -31,6 +31,18 @@ pub struct ToolLine {
     pub result: ToolResult,
     #[serde(deserialize_with = "odd")]
     pub is_error: bool,
+    /// A character of it was lost, so what is shown of its arguments is not all it does.
+    #[serde(skip)]
+    pub mended: bool,
+}
+
+impl ToolLine {
+    pub fn of(line: &Line<'_>) -> Self {
+        Self {
+            mended: line.mended(),
+            ..line.read()
+        }
+    }
 }
 
 /// Also what a message of the role `toolResult` holds.
@@ -64,7 +76,7 @@ pub struct Call {
     pub body: Option<ChatItemBody>,
     /// The JSON of the arguments as it came, at most 256 KiB. Shown only through `visible`.
     pub input: String,
-    /// `input` is not all of it: over its limit, or cut by omp already.
+    /// `input` is not all of it: over its limit, cut by omp already, or with a character lost.
     pub cut: bool,
     /// The user was asked about this call or one made inside it.
     pub asked: bool,
@@ -89,7 +101,7 @@ impl Call {
         let mut body = drawn.unwrap_or_else(|| body(&line.tool_name, args, folder));
         body.bound();
         let mut input = args.unwrap_or_default().to_owned();
-        let cut = input.len() > MAX_INPUT || input.contains(ELIDED);
+        let cut = line.mended || input.len() > MAX_INPUT || input.contains(ELIDED);
         input.truncate(input.floor_char_boundary(MAX_INPUT));
         let call = Self {
             key,

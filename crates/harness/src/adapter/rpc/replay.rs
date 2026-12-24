@@ -65,14 +65,14 @@ fn folder_of(family: Family) -> PathBuf {
     let version = match family {
         Family::Pi => "pi/1.10.0",
         Family::Omp => "omp/19.8.0",
-        Family::Codex | Family::Synthetic => panic!("no traces of this kind for {family:?}"),
+        _ => panic!("no traces of this kind for {family:?}"),
     };
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("fixtures")
         .join(version)
 }
 
-fn trace(family: Family, name: &str) -> Vec<Value> {
+pub(in crate::adapter) fn trace(family: Family, name: &str) -> Vec<Value> {
     let file = folder_of(family).join(format!("{name}.jsonl"));
     std::fs::read_to_string(file)
         .expect("a fixture")
@@ -157,6 +157,7 @@ pub(in crate::adapter) fn default_open(family: Family, name: &str, from: usize) 
         trust: FolderSettings::NotAsked,
         shown: Vec::new(),
         unsettled: Vec::new(),
+        ignored: Vec::new(),
         client: "0.0.0".into(),
         program: String::new(),
         unsure: false,

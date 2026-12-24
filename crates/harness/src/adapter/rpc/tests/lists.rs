@@ -10,12 +10,7 @@ fn model(value: Value) -> Model {
 }
 
 fn listed(all: &[Model]) -> Vec<ChatModel> {
-    let mut step = Step::default();
-    models(&mut step, all, None, efforts);
-    match step.events.pop() {
-        Some(Event::Models(models)) => models,
-        other => panic!("{other:?}"),
-    }
+    models(all, None, efforts)
 }
 
 #[test]

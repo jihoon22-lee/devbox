@@ -330,7 +330,7 @@ fn an_open_dialog_is_not_answered_by_a_stop() {
     let choice = ChatChoice::Accept;
     let answer = ChatAnswer::Choice { choice };
     let step = command(&mut drive, Command::Answer { request, answer });
-    assert_eq!(step.writes, []);
+    assert_eq!(step, Step::default());
 }
 
 #[test]

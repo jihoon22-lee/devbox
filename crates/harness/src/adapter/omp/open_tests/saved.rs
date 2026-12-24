@@ -12,9 +12,8 @@ use serde_json::{Value, json};
 fn every_recorded_run_keeps_the_contract() {
     let noise: Vec<Vec<u8>> = [
         r#"{"type":"something_new"}"#,
-        r#"{"type":"agent_st"#,
-        "null",
-        "[]",
+        "",
+        " \t",
         r#"{"type":"response","id":"d99","command":"get_state","success":true}"#,
     ]
     .map(|line| line.as_bytes().to_vec())

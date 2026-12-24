@@ -400,3 +400,52 @@ fn losing_lines_while_opening_asks_nothing() {
     let mut drive = chat();
     assert_eq!(drive.step(too_long(Stream::Err)), Step::default());
 }
+
+#[test]
+fn a_line_that_cannot_be_read_is_a_lost_one() {
+    let out = |line: &'static str| Input::Line {
+        stream: Stream::Out,
+        bytes: line.as_bytes(),
+    };
+    for line in [
+        "Aborted.",
+        "null",
+        "[]",
+        "{}",
+        r#"{"type":7}"#,
+        r#"{"type":"agent_st"#,
+    ] {
+        let step = chat().step(out(line));
+        assert_eq!(step.events, [], "{line}");
+        let [asked] = &written(&step)[..] else {
+            panic!("{line}: {step:?}");
+        };
+        assert_eq!(asked["type"], "get_state", "{line}");
+    }
+    for blank in ["", " ", "\t\r"] {
+        assert_eq!(chat().step(out(blank)), Step::default(), "{blank:?}");
+    }
+}
+
+#[test]
+fn what_a_wrapper_says_first_puts_no_instruction_in_doubt() {
+    let first = |lines: &[&str]| {
+        let mut drive = Drive::new(open());
+        for line in lines {
+            assert_eq!(drive.line(Stream::Out, line), Step::default());
+        }
+        fed(
+            &mut drive,
+            json!({"type": "ready", "supportedProtocolVersions": [1, 2]}),
+        );
+        drive.told(state(FRESH));
+        let asked = instruct(&mut drive, "i1", "go");
+        let mut events = fed(&mut drive, response(&asked)).events;
+        events.extend(fed(&mut drive, json!({"type": "agent_start"})).events);
+        let message = json!({"role": "user", "content": "go"});
+        let line = json!({"type": "message_start", "message": message});
+        events.extend(fed(&mut drive, line).events);
+        events
+    };
+    assert_eq!(first(&["Now using node v24.18.0"]), first(&[]));
+}

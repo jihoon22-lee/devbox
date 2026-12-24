@@ -5,6 +5,7 @@ mod grown;
 mod handed;
 mod lists;
 mod pipe;
+mod probe;
 mod settings;
 
 use super::Complaint;

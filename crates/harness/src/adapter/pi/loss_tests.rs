@@ -245,7 +245,8 @@ fn a_steer_is_not_returned_from_a_queue_that_may_be_old() {
         let returned = Event::Returned {
             instruction: "s1".into(),
         };
-        assert_eq!(step.events.contains(&returned), heard_again, "{step:?}");
+        // One that stands there still may run all the same.
+        assert!(!step.events.contains(&returned), "{step:?}");
         assert_eq!(
             step.events.contains(&accepted("s1")),
             !heard_again,

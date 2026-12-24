@@ -462,6 +462,36 @@ fn an_extension_cannot_pass_for_an_approval() {
 }
 
 #[test]
+fn half_a_character_leaves_only_refusing() {
+    let half = |line: Value| -> &'static [u8] {
+        let line = line.to_string().replace('#', "\\ud83d");
+        line.into_bytes().leak()
+    };
+    let given = |drive: &mut Drive, line: Value| {
+        drive.step(Input::Line {
+            stream: Stream::Out,
+            bytes: half(line),
+        })
+    };
+    let ls = json!({"type": "tool_execution_start", "toolCallId": "c", "toolName": "bash",
+        "args": {"command": "ls"}});
+    let mut odd = ls.clone();
+    odd["args"]["command"] = json!("ls #");
+    let asked = select("u", "c", "Allow tool: bash", &options("bash"));
+    let mut titled = asked.clone();
+    titled["title"] = json!("Allow tool: bash #");
+    // In the call the card is drawn from, and in the request.
+    for (call, asked) in [(odd, asked), (ls, titled)] {
+        let mut drive = running();
+        given(&mut drive, call);
+        let step = given(&mut drive, asked);
+        let card = request(&step).1;
+        assert_eq!((card.complete, &card.answers[..]), (false, &[Refuse][..]));
+        assert!(shown(card).3.contains(UNTOLD), "{}", shown(card).3);
+    }
+}
+
+#[test]
 fn a_dialog_taken_back_is_closed_once() {
     let asked = || {
         let mut drive = running();
@@ -482,8 +512,7 @@ fn a_dialog_taken_back_is_closed_once() {
     let step = fed(&mut drive, cancel.clone());
     assert_eq!((&step.events[..], step.writes.len()), (&closed[..], 0));
     assert_eq!(fed(&mut drive, cancel.clone()), Step::default());
-    let late = answer(&mut drive, "u", AllowOnce);
-    assert_eq!((&late.events[..], late.writes.len()), (&closed[..], 0));
+    assert_eq!(answer(&mut drive, "u", AllowOnce), Step::default());
 
     // Also one whose answer is on its way, which then ends without another word.
     for written in [true, false] {

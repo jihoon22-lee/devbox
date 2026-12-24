@@ -265,6 +265,24 @@ fn only_two_files_cannot_be_left_out() {
 }
 
 #[test]
+fn the_question_says_what_only_omp_does() {
+    let (_keep, root) = root();
+    let note = |folder: &str| {
+        let folder = root.join(folder);
+        look(&folder, &root.join("home")).expect("readable").note
+    };
+    fs::create_dir_all(root.join("empty")).expect("folder");
+    assert_eq!(note("empty"), None, "nothing is asked");
+    write(&root, "some/.omp/mcp.json");
+    let both = "omp는 설정 없이 열면 내가 만든 확장, 스킬, 규칙, MCP 서버도 쓰지 않고, 설정을 쓰면 폴더에 있는 언어 서버도 실행합니다.";
+    assert_eq!(note("some").as_deref(), Some(both));
+    // These cannot be left out, so there is no conversation without them.
+    write(&root, &format!("fixed/{}", SETTINGS[0]));
+    let servers = "omp는 폴더에 있는 언어 서버도 실행합니다.";
+    assert_eq!(note("fixed").as_deref(), Some(servers));
+}
+
+#[test]
 fn a_folder_that_cannot_be_read_is_an_error() {
     let (_keep, root) = root();
     for (folder, closed) in [

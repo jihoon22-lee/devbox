@@ -51,13 +51,12 @@ impl Model {
     }
 }
 
-/// `Event::Models`. `standing` is the model the tool chose by itself.
+/// The models that can be chosen. `standing` is the one the tool chose by itself.
 pub fn models(
-    step: &mut Step,
     models: &[Model],
     standing: Option<&str>,
     efforts: fn(&Model) -> Vec<String>,
-) {
+) -> Vec<ChatModel> {
     let known: Vec<&Model> = models
         .iter()
         .filter(|model| !model.provider.is_empty() && !model.id.is_empty())
@@ -80,7 +79,7 @@ pub fn models(
             default_effort: None,
         }
     });
-    step.events.push(Event::Models(chosen.collect()));
+    chosen.collect()
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

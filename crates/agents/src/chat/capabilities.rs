@@ -544,6 +544,10 @@ mod tests {
             (Family::Antigravity, "npx agy", false),
             (Family::OpenCode, "/usr/bin/opencode", true),
             (Family::OpenCode, "env opencode", false),
+            (Family::Pi, "pi --offline", true),
+            (Family::Pi, "npx pi", false),
+            (Family::Omp, "/usr/bin/omp", true),
+            (Family::Omp, "env omp", false),
         ];
         for (family, command, told) in cases {
             let profile: ToolProfile = serde_json::from_value(serde_json::json!({

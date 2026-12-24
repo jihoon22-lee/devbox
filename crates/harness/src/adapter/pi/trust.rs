@@ -41,6 +41,7 @@ pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
     Ok(TrustFiles {
         files: all.into_iter().collect(),
         without: true,
+        note: None,
     })
 }
 

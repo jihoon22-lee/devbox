@@ -2,7 +2,7 @@
 
 use super::launch::{overridden, reopened};
 use super::{Phase, Session, State};
-use crate::adapter::rpc::dialogs::Asked;
+use crate::adapter::rpc::asked::Asked;
 use crate::adapter::rpc::lists::{self, Listed, Model};
 use crate::adapter::rpc::pipe::{After, Why};
 use crate::adapter::rpc::settings::{ToolState, wanted};
@@ -41,7 +41,7 @@ const BUILTIN: [&str; 7] = [
 ];
 
 /// What omp's reasoning levels of a model are.
-fn efforts(model: &Model) -> Vec<String> {
+pub(super) fn efforts(model: &Model) -> Vec<String> {
     if !model.reasoning {
         return vec!["off".into()];
     }
@@ -126,6 +126,20 @@ fn data<T: DeserializeOwned + Default>(line: &Line<'_>) -> T {
     line.read::<Data<T>>().data
 }
 
+/// Whether this `ready` offers the protocol we speak; else what the user is told.
+pub(super) fn speaks(ready: &Line<'_>) -> Result<(), &'static str> {
+    let offered = ready.read::<Ready>().supported_protocol_versions;
+    if offered.contains(&PROTOCOL) {
+        Ok(())
+    } else {
+        Err(OTHER_PROTOCOL)
+    }
+}
+
+pub(super) fn signed_out(stderr: &str) -> bool {
+    stderr.contains("No default model selected")
+}
+
 fn tool_said(text: &str) -> OpenFailure {
     OpenFailure::Tool {
         message: message(text),
@@ -155,7 +169,7 @@ impl Session {
         }
         // Looked for in every line: only the end of a long text is kept.
         let text = String::from_utf8_lossy(line);
-        self.0.signed_out |= text.contains("No default model selected");
+        self.0.signed_out |= signed_out(&text);
         self.0.gone |= text.starts_with("Error: Session \"") && text.contains("\" not found");
         self.0.complaint.push(line);
     }
@@ -180,15 +194,19 @@ impl Session {
             return;
         }
         let Some(line) = Line::parse(bytes) else {
+            // It may have been an answer, or a change that nobody saw.
+            if bytes.iter().any(|byte| !byte.is_ascii_whitespace()) {
+                self.distrust(step);
+            }
             return;
         };
         let opening = self.0.phase == Phase::Opening;
         match line.kind.as_str() {
-            "ready" if opening && !self.0.ready => self.ready(step, &line.read()),
+            "ready" if opening && !self.0.ready => self.ready(step, &line),
             "response" => self.response(step, &line),
             "session_settled" if !opening => self.settled(step),
             "available_commands_update" => self.commands(step, line.read::<Commands>().commands),
-            "extension_ui_request" if opening => self.asked_early(step, &line.read()),
+            "extension_ui_request" if opening => self.asked_early(step, &Asked::of(&line)),
             "notice" if opening => self.noticed_early(step, line.read()),
             "extension_error" if opening => {
                 let told: Told = line.read();
@@ -221,10 +239,10 @@ impl Session {
         }
     }
 
-    fn ready(&mut self, step: &mut Step, ready: &Ready) {
+    fn ready(&mut self, step: &mut Step, line: &Line<'_>) {
         self.0.ready = true;
-        if !ready.supported_protocol_versions.contains(&PROTOCOL) {
-            return self.fail(step, tool_said(OTHER_PROTOCOL));
+        if let Err(other) = speaks(line) {
+            return self.fail(step, tool_said(other));
         }
         let filter = json!({"events": null, "messageUpdates": "delta"});
         self.0
@@ -325,7 +343,8 @@ impl Session {
             }
             Why::Models if head.success => {
                 let listed = data::<Models>(line).models;
-                lists::models(step, &listed, self.0.standing.as_deref(), efforts);
+                let models = lists::models(&listed, self.0.standing.as_deref(), efforts);
+                step.events.push(Event::Models(models));
             }
             Why::Stats if head.success => lists::totals(step, line),
             Why::Prompt { instruction, .. } => {

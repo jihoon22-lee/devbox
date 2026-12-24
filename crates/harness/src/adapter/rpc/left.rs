@@ -17,7 +17,7 @@ const ENDING: Duration = Duration::from_secs(10);
 pub enum Left {
     #[default]
     Ending,
-    /// A stop of the scope was asked for too.
+    /// It was asked to be killed too.
     Stopped,
 }
 
@@ -44,10 +44,8 @@ impl Left {
             reason: FailReason::Other,
             message: MOVED.into(),
         };
+        // One that stood in its queue may still run, so it stays unconfirmed.
         talk.end(step, end);
-        for instruction in talk.handed.rest() {
-            step.events.push(Event::Returned { instruction });
-        }
         step.process = Some(ProcessStep::Terminate);
         Left::Ending
     }
@@ -58,7 +56,7 @@ impl Left {
 
     pub fn woke(&mut self, step: &mut Step) {
         if std::mem::replace(self, Left::Stopped) == Left::Ending {
-            step.process = Some(ProcessStep::StopScope);
+            step.process = Some(ProcessStep::Kill);
         }
     }
 

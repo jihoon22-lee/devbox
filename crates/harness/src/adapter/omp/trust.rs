@@ -53,6 +53,10 @@ const PLUGINS: [&str; 4] = [
     ".omp/plugins/node_modules",
 ];
 
+/// What only omp does with either answer, and with the only one.
+const BOTH: &str = "omp는 설정 없이 열면 내가 만든 확장, 스킬, 규칙, MCP 서버도 쓰지 않고, 설정을 쓰면 폴더에 있는 언어 서버도 실행합니다.";
+const SERVERS: &str = "omp는 폴더에 있는 언어 서버도 실행합니다.";
+
 pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
     let folder = place.folder;
     let settings = found(folder, &SETTINGS, &[])?;
@@ -76,9 +80,15 @@ pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
     if !all.is_empty() && found(folder, &[".env"], &[])?.contains(&dotenv) {
         all.insert(dotenv);
     }
+    let note = match (all.is_empty(), without) {
+        (true, _) => None,
+        (false, true) => Some(BOTH),
+        (false, false) => Some(SERVERS),
+    };
     Ok(TrustFiles {
         files: all.into_iter().collect(),
         without,
+        note: note.map(Into::into),
     })
 }
 

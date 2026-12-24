@@ -2,6 +2,7 @@
 
 use super::skill::Skills;
 use super::{Session, State, form, items, stop};
+use crate::adapter::rpc::asked::Asked;
 use crate::adapter::rpc::items::ToolLine;
 use crate::adapter::rpc::pipe::{After, Pipe, Why, number};
 use crate::adapter::rpc::talk::Talk;
@@ -544,10 +545,10 @@ impl Session {
                 }
             }
             "prompt_result" => self.resulted(step, line.read()),
-            "extension_ui_request" => self.asked(step, &line.read()),
+            "extension_ui_request" => self.asked(step, &Asked::of(line)),
             "command_output" => self.printed(step, &line.read::<Printed>().text),
             "tool_execution_start" => {
-                let call: ToolLine = line.read();
+                let call = ToolLine::of(line);
                 // The form of the question stands for `ask`.
                 if call.tool_name != "ask" {
                     talk.begin(step, &call, items::draw);

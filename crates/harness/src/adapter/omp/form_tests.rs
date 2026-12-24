@@ -35,7 +35,7 @@ fn asked(line: Value) -> (Drive, ChatRequest) {
 
 fn read(card: &ChatRequest) -> (&str, &[ChatField]) {
     match &card.ask {
-        ChatAsk::Question { text, fields } => (text, fields),
+        ChatAsk::Question { text, fields, .. } => (text, fields),
         other => panic!("{other:?}"),
     }
 }

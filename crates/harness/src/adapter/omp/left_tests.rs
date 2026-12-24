@@ -144,7 +144,7 @@ fn another_conversation_is_left_at_once() {
     );
     assert_eq!(drive.adapter.wake(), Some(Duration::from_secs(10)));
     let step = drive.step(Input::Wake);
-    assert_eq!(step.process, Some(ProcessStep::StopScope));
+    assert_eq!(step.process, Some(ProcessStep::Kill));
     assert_eq!(drive.adapter.wake(), None);
     assert_eq!(drive.step(Input::Wake), Step::default());
     drive.end();
@@ -191,13 +191,12 @@ fn what_is_open_is_closed_when_the_conversation_is_left() {
             ..
         },
         Event::TurnEnded { .. },
-        steered,
     ] = &step.events[..]
     else {
         panic!("{step:?}");
     };
     assert!(work.is_empty());
-    assert_eq!(*steered, returned("s1"));
+    // The steer in its queue may still run, so it is not given back.
     moved(&step);
     drive.end();
 }

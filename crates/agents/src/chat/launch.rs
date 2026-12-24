@@ -73,6 +73,9 @@ pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>, ignored: Vec<Strin
         unsettled,
         ignored,
         client: env!("CARGO_PKG_VERSION").to_owned(),
+        // `Tool::recall` writes these.
+        program: String::new(),
+        unsure: false,
     }
 }
 

@@ -32,11 +32,12 @@ use super::rpc::Complaint;
 use super::rpc::dialogs::Dialogs;
 use super::rpc::left::Left;
 use super::rpc::pipe::{Pipe, Why};
+use super::rpc::probe::{self, Asks, Opens, Probing};
 use super::rpc::settings::Settings;
 use super::rpc::talk::Talk;
 use super::{
-    Adapter, ChatFeatures, Command, Event, FolderSettings, Input, Open, Place, ProcessStep, Saved,
-    Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind,
+    Adapter, ChatFeatures, Command, Event, FolderSettings, IgnoredOption, Input, Open, Place,
+    Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use serde::{Deserialize, Serialize};
@@ -66,6 +67,26 @@ const SUPPORT: [(SupportItem, Support); 11] = {
         (Delegation, Unknown),
     ]
 };
+
+const ASKS: Asks = Asks {
+    needs: PI_MIN_VERSION,
+    support: &SUPPORT,
+    efforts: open::efforts,
+    opens: Opens::AtOnce {
+        unheard: open::ASKED,
+    },
+};
+/// The options of the command that lose against ours, whichever conversation is opened. `--continue`
+/// and its like do not: Pi ends when a new conversation has one.
+const OVERRIDDEN: [&str; 7] = [
+    "--mode",
+    "--print",
+    "-p",
+    "--approve",
+    "-a",
+    "--no-approve",
+    "-na",
+];
 
 pub struct Pi;
 
@@ -122,6 +143,17 @@ impl Tool for Pi {
 
     fn resume_proven(&self) -> Option<&'static str> {
         None
+    }
+
+    /// Nothing of a folder is read and no file is left.
+    fn probe(&self, _client: &str) -> (Vec<String>, Box<dyn Probe>) {
+        let arguments = ["--mode", "rpc", "--no-approve", "--no-session"];
+        let probing = Probing::new(&ASKS);
+        (arguments.map(Into::into).into(), Box::new(probing))
+    }
+
+    fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
+        probe::ignored(words, &OVERRIDDEN)
     }
 
     fn open(&self, open: Open) -> Box<dyn Adapter> {
@@ -280,7 +312,7 @@ impl Adapter for Session {
             Input::Lost
             | Input::TooLong {
                 stream: Stream::Out,
-            } => self.lost(&mut step),
+            } => self.distrust(&mut step),
             Input::TooLong {
                 stream: Stream::Err,
             } => {}

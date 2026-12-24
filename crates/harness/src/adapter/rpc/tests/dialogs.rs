@@ -1,6 +1,7 @@
 //! The cards of the dialogs both tools have, and how each is answered.
 
-use crate::adapter::rpc::dialogs::{Asked, Dialogs, card};
+use crate::adapter::rpc::asked::Asked;
+use crate::adapter::rpc::dialogs::{Dialogs, card};
 use crate::adapter::rpc::pipe::Pipe;
 use crate::adapter::rpc::talk::Talk;
 use crate::adapter::{Event, Open, Step, TurnBy};
@@ -149,6 +150,7 @@ fn each_dialog_is_drawn_and_answered() {
         let step = chat.asked(line);
         let shown = request(&step);
         let ask = ChatAsk::Question {
+            asker: None,
             text: text.into(),
             fields,
         };
@@ -201,7 +203,7 @@ fn what_is_asked_is_written_out() {
     let mut chat = Chat::new();
     let raw = "rm \u{202e}x\ry";
     let step = chat.asked(json!({"id": "u1", "method": "select", "title": raw, "options": [raw]}));
-    let ChatAsk::Question { text, fields } = &request(&step).ask else {
+    let ChatAsk::Question { text, fields, .. } = &request(&step).ask else {
         panic!("{step:?}");
     };
     let written = "rm \\u{202e}x\\u{d}y";
@@ -322,8 +324,7 @@ fn an_answer_that_did_not_arrive_opens_the_card_again() {
 fn a_late_answer_writes_nothing() {
     let mut chat = Chat::new();
     let step = chat.answer("gone", choice(ChatChoice::Accept));
-    assert_eq!(step.writes, []);
-    assert_eq!(step.events, [closed("gone")]);
+    assert_eq!(step, Step::default());
 }
 
 #[test]
@@ -365,7 +366,7 @@ fn the_state_holds_no_answer() {
 
 fn fields_of(line: Value) -> (String, Vec<ChatField>) {
     let step = Chat::new().asked(line);
-    let ChatAsk::Question { text, fields } = request(&step).ask.clone() else {
+    let ChatAsk::Question { text, fields, .. } = request(&step).ask.clone() else {
         panic!("not a question");
     };
     (text, fields)

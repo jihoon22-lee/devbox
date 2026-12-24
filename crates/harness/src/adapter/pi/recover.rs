@@ -63,7 +63,8 @@ impl Session {
         self.0.dialogs.handled(step);
     }
 
-    pub(super) fn lost(&mut self, step: &mut Step) {
+    /// Lines are missing here, or one could not be read.
+    pub(super) fn distrust(&mut self, step: &mut Step) {
         self.0.talk.handed.lost();
         if self.0.phase == Phase::Opened {
             self.ask_state(step, After::Lost);

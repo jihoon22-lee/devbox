@@ -47,11 +47,13 @@ use super::rpc::Complaint;
 use super::rpc::dialogs::Dialogs;
 use super::rpc::left::Left;
 use super::rpc::pipe::{Pipe, Why};
+use super::rpc::probe::{self, Asks, Opens, Probing};
 use super::rpc::settings::Settings;
 use super::rpc::talk::Talk;
 use super::{
-    Adapter, ChatFeatures, Command, Event, FolderSettings, Helper, Input, Open, Place, ProcessStep,
-    Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind,
+    Adapter, ChatFeatures, Command, Event, FolderSettings, Helper, IgnoredOption, Input, Open,
+    Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles,
+    WriteKind,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use serde::{Deserialize, Serialize};
@@ -79,6 +81,16 @@ const SUPPORT: [(SupportItem, Support); 11] = {
         (Work, Yes),
         (Delegation, Unknown),
     ]
+};
+
+const ASKS: Asks = Asks {
+    needs: OMP_MIN_VERSION,
+    support: &SUPPORT,
+    efforts: open::efforts,
+    opens: Opens::Ready {
+        speaks: open::speaks,
+        signed_out: open::signed_out,
+    },
 };
 
 pub struct Omp;
@@ -141,6 +153,22 @@ impl Tool for Omp {
 
     fn resume_proven(&self) -> Option<&'static str> {
         None
+    }
+
+    /// `--cwd` wins over one of the command, whose folder nobody was asked about.
+    fn probe(&self, _client: &str) -> (Vec<String>, Box<dyn Probe>) {
+        let arguments = ["--mode", "rpc-ui", "--cwd=.", "--no-lsp", "--no-session"];
+        let probing = Probing::new(&ASKS);
+        (arguments.map(Into::into).into(), Box::new(probing))
+    }
+
+    /// It takes 2 to 5 seconds to come up, and longer with extensions.
+    fn probe_limit(&self) -> Duration {
+        Duration::from_secs(30)
+    }
+
+    fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
+        probe::ignored(words, &["--mode", "--print", "-p", "--cwd"])
     }
 
     fn open(&self, open: Open) -> Box<dyn Adapter> {
@@ -333,7 +361,7 @@ impl Adapter for Session {
             Input::Lost
             | Input::TooLong {
                 stream: Stream::Out,
-            } => self.lost(&mut step),
+            } => self.distrust(&mut step),
             Input::TooLong {
                 stream: Stream::Err,
             }

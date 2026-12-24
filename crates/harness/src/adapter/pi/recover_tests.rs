@@ -500,3 +500,56 @@ fn losing_lines_while_opening_asks_nothing() {
     let mut drive = chat();
     assert_eq!(drive.step(too_long(Stream::Err)), Step::default());
 }
+
+#[test]
+fn a_line_that_cannot_be_read_is_a_lost_one() {
+    let out = |line: &'static str| Input::Line {
+        stream: Stream::Out,
+        bytes: line.as_bytes(),
+    };
+    for line in [
+        "Aborted.",
+        "null",
+        "[]",
+        "{}",
+        r#"{"type":7}"#,
+        r#"{"type":"agent_st"#,
+    ] {
+        let step = chat().step(out(line));
+        assert_eq!(step.events, [], "{line}");
+        let [asked] = &sent(&step)[..] else {
+            panic!("{line}: {step:?}");
+        };
+        assert_eq!(asked["type"], "get_state", "{line}");
+    }
+    for blank in ["", " ", "\t\r"] {
+        assert_eq!(chat().step(out(blank)), Step::default(), "{blank:?}");
+    }
+}
+
+#[test]
+fn half_a_character_in_a_question_leaves_only_refusing() {
+    let line =
+        r#"{"type":"extension_ui_request","id":"u1","method":"confirm","title":"Run \ud83d?"}"#;
+    let step = chat().step(Input::Line {
+        stream: Stream::Out,
+        bytes: line.as_bytes(),
+    });
+    let [
+        Event::Item(ItemUpdate {
+            body: ChatItemBody::Request(card),
+            ..
+        }),
+    ] = &step.events[..]
+    else {
+        panic!("{step:?}");
+    };
+    assert_eq!(
+        (card.complete, &card.answers[..]),
+        (false, &[ChatChoice::Refuse][..])
+    );
+    let ChatAsk::Question { text, .. } = &card.ask else {
+        panic!("{card:?}");
+    };
+    assert!(text.starts_with("Run \u{fffd}?\n"), "{text}");
+}

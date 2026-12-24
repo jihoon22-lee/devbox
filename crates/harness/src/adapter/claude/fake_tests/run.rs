@@ -147,6 +147,7 @@ impl Run {
             unsettled: launch.unsettled,
             ignored: Vec::new(),
             client: "0.0.0".into(),
+            ..Open::default()
         };
         let command = ["claude"]
             .iter()
