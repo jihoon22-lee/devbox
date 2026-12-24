@@ -330,3 +330,22 @@ async fn nothing_without_a_turn_is_allowed_while_a_stop_is_out() {
         assert!(matches!(said, Ok(Some(_))), "{id} {said:?}");
     }
 }
+
+#[tokio::test]
+async fn what_comes_back_after_a_stop_without_an_end_is_not_told() {
+    let f = Fixture::new();
+    f.running("a").await;
+    f.apply("a", vec![started("t1")]).await;
+    let steer = SubmitHow::Steer { turn: "t1".into() };
+    asked(&f, "a", "s", steer).await.expect("steered");
+    stop(&f, "a", turn("t1")).await.expect("stop");
+    // `t1` ends without a sign, and the next turn shows it.
+    f.apply("a", vec![started("t2"), completed("t2")]).await;
+    let told = f.task("a").await.attention;
+    let back = event(Event::Returned {
+        instruction: "s".into(),
+    });
+    f.apply("a", vec![back]).await;
+    assert_eq!(f.instruction("s").await.state, InstructionState::Queued);
+    assert_eq!(f.task("a").await.attention, told);
+}

@@ -75,7 +75,8 @@ pub enum Entry {
     /// The body is one line without its line feed. The same for `Err` and `Prep`.
     Out,
     Err,
-    /// One line written by a preparation command.
+    /// One line written by a preparation command, or the host's own reason why it could not start
+    /// one.
     Prep,
     PrepEnd {
         code: Option<i32>,
@@ -101,7 +102,8 @@ pub enum Entry {
         stream: Stream,
         bytes: u64,
     },
-    /// Neither a code nor a signal: the tool could not be started.
+    /// Neither a code nor a signal: the tool was not started or, after `Started`, the system could
+    /// not say how it ended.
     End {
         code: Option<i32>,
         signal: Option<i32>,

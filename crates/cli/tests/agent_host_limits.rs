@@ -15,6 +15,8 @@ const MB: usize = 1024 * 1024;
 const FLOOD: &str = "for i in $(seq 40); do head -c 1048575 /dev/zero | tr '\\0' x; echo; done";
 /// Leaves behind what writes 64 KiB lines as fast as they are taken, for two minutes at most.
 const LEFTOVER: &str = "line=$(head -c 65535 /dev/zero | tr '\\0' x); timeout 120 yes \"$line\" &";
+/// Ahead of a flood: a buffer that fills up before the test is connected loses its first lines.
+const WAIT: &str = "while [ ! -e go ]; do sleep 0.05; done";
 const NOTHING: Entry = Entry::End {
     code: None,
     signal: None,
@@ -61,12 +63,13 @@ async fn a_flooding_leftover_does_not_hold_back_the_tool() {
 #[tokio::test]
 async fn the_last_words_in_the_pipe_are_not_cut_off() {
     let tool = format!(
-        "{}; sleep 1; echo a; sleep 0.5; echo b; sleep 0.5; echo last; sleep 30 & : > done",
+        "{WAIT}; {}; sleep 1; echo a; sleep 0.5; echo b; sleep 0.5; echo last; sleep 30 & : > done",
         FLOOD.replace("seq 40", "seq 32")
     );
     let hosted = Hosted::new(&tool);
     let host = hosted.launch();
     let (mut client, _) = host.connect(0).await;
+    touch(hosted.file("go"));
     let mut seen = Vec::new();
     while seen
         .iter()
@@ -106,9 +109,10 @@ async fn a_leftover_is_read_for_two_more_seconds() {
 
 #[tokio::test]
 async fn full_writes_and_a_full_buffer_do_not_stall_the_tool() {
-    let hosted = Hosted::new(&format!("{FLOOD}; {FLOOD}; wc -l"));
+    let hosted = Hosted::new(&format!("{WAIT}; {FLOOD}; {FLOOD}; wc -l"));
     let host = hosted.launch();
     let (mut client, _) = host.connect(0).await;
+    touch(hosted.file("go"));
     let mut first = vec![b'x'; MB];
     first.push(b'\n');
     write(&client, 1, &first);
@@ -226,8 +230,7 @@ async fn an_unknown_exit_is_not_a_success() {
 async fn close_input_and_terminate_stop_a_preparation() {
     for message in [ToHost::CloseInput, ToHost::Terminate] {
         let mut hosted = Hosted::new(": > started");
-        // It ends well when told to stop, and the tool still does not start.
-        hosted.start.prepare = vec!["trap 'exit 0' TERM; echo preparing; sleep 30 & wait".into()];
+        hosted.start.prepare = vec!["echo preparing; sleep 30".into()];
         let host = hosted.launch();
         let (mut client, _) = host.connect(0).await;
         until(&mut client, |got| text(got) == "preparing").await;
@@ -242,7 +245,7 @@ async fn close_input_and_terminate_stop_a_preparation() {
 
 #[tokio::test]
 async fn a_hangup_leaves_the_host_alone() {
-    let hosted = Hosted::new("while [ ! -e go ]; do sleep 0.05; done; echo still here");
+    let hosted = Hosted::new(&format!("{WAIT}; echo still here"));
     let host = hosted.launch();
     let pid = nix::unistd::Pid::from_raw(host.pid());
     nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGHUP).expect("hang up");
@@ -257,9 +260,11 @@ async fn a_hangup_leaves_the_host_alone() {
 async fn a_preparation_that_ended_well_does_not_start_a_closed_tool() {
     let mut hosted = Hosted::new(": > started");
     // It fills the buffer, so its end is not taken up before something is confirmed.
-    hosted.start.prepare = vec![FLOOD.replace("seq 40", "seq 32"), ": > prepared".into()];
+    let flood = format!("{WAIT}; {}", FLOOD.replace("seq 40", "seq 32"));
+    hosted.start.prepare = vec![flood, ": > prepared".into()];
     let host = hosted.launch();
     let (mut client, _) = host.connect(0).await;
+    touch(hosted.file("go"));
     let mut seq = 0;
     for _ in 0..32 {
         seq = next(&mut client).await.seq;

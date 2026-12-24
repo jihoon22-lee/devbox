@@ -427,6 +427,7 @@ impl Actor {
             .await;
         if let Err(error) = stored {
             self.log_failure(&error);
+            self.again();
         }
     }
 
@@ -473,7 +474,10 @@ impl Actor {
         };
         let (chat, task) = match self.row().await {
             Ok(row) => row,
-            Err(error) => return self.log_failure(&error),
+            Err(error) => {
+                self.log_failure(&error);
+                return self.again();
+            }
         };
         let family = crate::profile::resolve(&self.svc.profiles, &task.profile)
             .and_then(|profile| crate::profile::chat_family(&profile));

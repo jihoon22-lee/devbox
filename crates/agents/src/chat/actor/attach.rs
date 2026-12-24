@@ -21,9 +21,9 @@ use crate::{
 };
 use devbox_core::log::place_only;
 use devbox_harness::{
-    adapter::{self, Adapter, Input, Tool},
+    adapter::{self, Adapter, Input, Tool, Write},
     client::{ConnectError, Hello, HostClient, HostTarget},
-    wire::ToHost,
+    wire::{ToHost, WireError},
 };
 use devbox_protocol::{Fail, Internal};
 use nix::{
@@ -365,15 +365,30 @@ impl Actor {
         let Some(link) = &mut self.link else {
             return;
         };
-        for write in link
-            .replay
-            .take()
-            .map(|replay| replay.held)
-            .unwrap_or_default()
-        {
-            let _ = link
-                .client
-                .send(ToHost::Write { id: write.id }, write.bytes);
+        let held = link.replay.take().map(|replay| replay.held);
+        self.send_writes(held.unwrap_or_default());
+    }
+
+    /// Gives the host what was stored as to be sent. A connection that does not take one is given
+    /// up before anything later goes out, whose number would hide the gap: the next greeting says
+    /// what arrived, and the adapter is told of the rest.
+    pub(super) fn send_writes(&mut self, writes: Vec<Write>) {
+        let Some(link) = &self.link else {
+            return;
+        };
+        let taken = writes.into_iter().all(|write| {
+            let message = ToHost::Write { id: write.id };
+            // One that is gone shows at the next read; the records come again.
+            !matches!(
+                link.client.send(message, write.bytes),
+                Err(WireError::TooLarge)
+            )
+        });
+        if !taken {
+            let generation = link.generation;
+            tracing::error!(agent = %self.id, generation, "a host was not given a write");
+            self.link = None;
+            self.again();
         }
     }
 

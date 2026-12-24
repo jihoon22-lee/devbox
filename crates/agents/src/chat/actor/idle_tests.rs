@@ -36,9 +36,9 @@ async fn soon<T>(what: impl Future<Output = T>) -> T {
 }
 
 /// The host of a conversation, played by the test.
-struct Host {
+pub(super) struct Host {
     /// What it was given for the tool.
-    lines: mpsc::UnboundedReceiver<String>,
+    pub(super) lines: mpsc::UnboundedReceiver<String>,
     says: mpsc::UnboundedSender<(FromHost, Vec<u8>)>,
 }
 
@@ -46,7 +46,7 @@ struct Host {
 const LAST: u64 = 9;
 
 /// With `ends` its tool ends when it is told to. Otherwise nothing ends it, and it stays.
-fn host(target: &HostTarget, ends: bool) -> Host {
+pub(super) fn host(target: &HostTarget, ends: bool) -> Host {
     let folder = target.socket.parent().expect("folder");
     std::fs::create_dir_all(folder).expect("owned folder");
     let listener = UnixListener::bind(&target.socket).expect("owned socket");
@@ -108,7 +108,7 @@ fn entry(seq: u64, entry: Entry) -> FromHost {
 }
 
 /// A conversation that nobody has used for longer than it may rest. It has no host.
-async fn conversation(
+pub(super) async fn conversation(
     f: &Fixture,
     change: fn(&mut ChatRecord),
 ) -> (Actor, mpsc::UnboundedSender<ActorMessage>, AgentTask) {
@@ -134,7 +134,7 @@ async fn conversation(
 }
 
 /// Connects it to a host whose tool is open, or still opens.
-async fn hosted(f: &Fixture, actor: &mut Actor, opened: bool, ends: bool) -> Host {
+pub(super) async fn hosted(f: &Fixture, actor: &mut Actor, opened: bool, ends: bool) -> Host {
     let open = Open {
         generation: 1,
         ..Default::default()

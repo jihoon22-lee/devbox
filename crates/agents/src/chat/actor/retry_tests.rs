@@ -1,18 +1,21 @@
-//! What an actor does when the store does not answer, and with what it still waits for.
+//! What an actor does when the store does not answer or its host is not given something, and with
+//! what it still waits for.
 
 use super::{
     super::{
         model::{
-            ChangeQueue, ChatProcess, ChatQueue, ChatRecord, OpenTurn, PauseReason, QueueChange,
-            QueuedInstruction, SubmitHow, SubmitInstruction,
+            ChangeQueue, ChatProcess, ChatQueue, ChatRecord, InstructionState, OpenTurn,
+            PauseReason, QueueChange, QueuedInstruction, StoredInstruction, SubmitHow,
+            SubmitInstruction,
         },
         settings_tests::{changed, rows, running},
+        store::{self as chats, InstructionRow},
         test_fixture::Fixture,
         wire::PendingState,
     },
-    Actor, ActorMessage, After, Sends, Watch,
+    Actor, ActorMessage, After, Sends, Watch, idle_tests,
 };
-use crate::chat::reopen::ReopenFor;
+use crate::chat::{launch::LaunchError, reopen::ReopenFor};
 use crate::{
     model::{AgentsError, TaskLocation},
     service::Result,
@@ -22,6 +25,7 @@ use crate::{
 use devbox_harness::{
     adapter::{ChatContent, TurnBy},
     model::SettingKey,
+    wire::MAX_BODY,
 };
 use devbox_protocol::Fail;
 use futures::FutureExt;
@@ -84,6 +88,67 @@ async fn a_conversation_that_is_not_read_is_looked_at_again() {
     let mut actor = actor(&f);
     let _ = actor.arrive(None).await;
     assert!(actor.watch.is_some());
+}
+
+#[tokio::test]
+async fn a_start_that_is_not_read_or_stored_is_looked_at_again() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Preparing).await;
+    let mut actor = actor(&f);
+    let _host = idle_tests::host(&actor.target(1), true);
+    sql(&f, HOLD).await;
+    actor.connect(actor.target(1)).await;
+    assert!(matches!(actor.watch, Some(Watch::Again(_))), "not read");
+
+    let f = Fixture::new();
+    f.chat("a", AgentState::Preparing).await;
+    sql(&f, NO_WRITE).await;
+    let mut actor = self::actor(&f);
+    actor.start_failed(1, LaunchError::NoAnswer).await;
+    assert!(matches!(actor.watch, Some(Watch::Again(_))), "not stored");
+}
+
+#[tokio::test]
+async fn a_write_the_connection_does_not_take_comes_back() {
+    let f = Fixture::new();
+    let (mut actor, _sender, _) = idle_tests::conversation(&f, |_| ()).await;
+    let mut host = idle_tests::hosted(&f, &mut actor, true, true).await;
+    // More than a window can send, as an instruction with images would be.
+    let row = InstructionRow {
+        id: "long".into(),
+        place: 1,
+        state: InstructionState::Queued,
+        version: 1,
+        hash: "hash".into(),
+        stored: Some(StoredInstruction {
+            content: ChatContent::Text {
+                text: "x".repeat(MAX_BODY),
+            },
+            reason: None,
+            at_ms: 1,
+            in_tool: false,
+            sent_with: None,
+            sent_ms: None,
+        }),
+    };
+    f.write("a", move |tx, chat, _| {
+        chats::put_instruction(tx, chat, &row)
+    })
+    .await;
+    actor.commit(true).await;
+    assert_eq!(record(&f).await.sent_write, 1, "it was to be sent");
+    // Nothing that is written later may hide it.
+    assert!(actor.link.is_none());
+    assert!(matches!(actor.watch, Some(Watch::Again(_))));
+    assert_eq!(host.lines.recv().await, None);
+
+    let target = actor.target(1);
+    std::fs::remove_file(&target.socket).expect("owned socket");
+    let _host = idle_tests::host(&target, true);
+    actor.look().await;
+    assert!(actor.link.is_some(), "connected again");
+    assert_eq!(f.instruction("long").await.state, InstructionState::Queued);
+    assert_eq!(record(&f).await.paused, Some(PauseReason::Returned));
 }
 
 #[tokio::test]

@@ -217,7 +217,7 @@ impl Applying<'_, '_> {
                 item::close(self.tx, self.chat, row, ItemStatus::Stopped, true)?;
             }
         }
-        if self.chat.record.stopping.is_some() || matches!(end, TurnEnd::Interrupted) {
+        if matches!(end, TurnEnd::Interrupted) {
             self.chat.record.stopped = self.chat.record.sends;
         }
         // Before the reason of the end: a stopped turn holds the queue as stopped, however it
@@ -276,6 +276,7 @@ impl Applying<'_, '_> {
     /// The turn that a stop was sent for is over. What was reserved meanwhile waits.
     fn stop_over(&mut self) -> rusqlite::Result<()> {
         if self.chat.record.stopping.is_some() {
+            self.chat.record.stopped = self.chat.record.sends;
             self.chat.record.clear_stop();
             queue::pause(self.tx, self.chat, PauseReason::Interrupted)?;
         }
@@ -332,6 +333,7 @@ impl Applying<'_, '_> {
         else {
             return Ok(());
         };
+        queue::end_empty_stop(self.tx, self.chat)?;
         if let Some(conversation) = &mut self.chat.record.conversation {
             conversation.used = true;
         }

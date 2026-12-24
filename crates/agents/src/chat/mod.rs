@@ -229,6 +229,8 @@ mod probe_tests;
 #[cfg(test)]
 mod procs_tests;
 #[cfg(test)]
+mod queue_stop_tests;
+#[cfg(test)]
 mod queue_tests;
 #[cfg(test)]
 mod reopen_tests;

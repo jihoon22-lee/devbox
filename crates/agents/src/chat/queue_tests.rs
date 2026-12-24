@@ -22,7 +22,7 @@ fn said_text(text: &str) -> ChatContent {
     ChatContent::Text { text: text.into() }
 }
 
-async fn asked(f: &Fixture, id: &str, request: &str, how: SubmitHow) {
+pub(super) async fn asked(f: &Fixture, id: &str, request: &str, how: SubmitHow) {
     let p = SubmitInstruction {
         id: id.into(),
         request_id: request.into(),
@@ -39,7 +39,7 @@ async fn asked(f: &Fixture, id: &str, request: &str, how: SubmitHow) {
 }
 
 /// What the actor does after a write: `next_step`, and the instruction it names is marked.
-async fn send_next(f: &Fixture, id: &str) -> Option<String> {
+pub(super) async fn send_next(f: &Fixture, id: &str) -> Option<String> {
     f.write(id, |tx, chat, task| {
         let Decided::Send(mut row) = decide(tx, chat, task, false)? else {
             return Ok(None);
@@ -50,15 +50,15 @@ async fn send_next(f: &Fixture, id: &str) -> Option<String> {
     .await
 }
 
-async fn queue(f: &Fixture, id: &str) -> ChatQueue {
+pub(super) async fn queue(f: &Fixture, id: &str) -> ChatQueue {
     f.write(id, |tx, chat, _| chat_queue(tx, chat)).await
 }
 
-async fn changed(f: &Fixture, id: &str, change_to: QueueChange) -> Result<(), AgentsError> {
+pub(super) async fn changed(f: &Fixture, id: &str, to: QueueChange) -> Result<(), AgentsError> {
     let p = ChangeQueue {
         id: id.into(),
         generation: 1,
-        change: change_to,
+        change: to,
         trust: None,
     };
     f.write(id, move |tx, chat, task| {
@@ -76,7 +76,7 @@ fn order(queue: &ChatQueue) -> Vec<&str> {
 }
 
 /// An open turn, with a reservation `a` when asked.
-async fn answering(f: &Fixture, id: &str, reserved: bool) {
+pub(super) async fn answering(f: &Fixture, id: &str, reserved: bool) {
     f.running(id).await;
     f.apply(id, vec![started("t1")]).await;
     if reserved {
@@ -165,7 +165,7 @@ async fn steered(f: &Fixture, id: &str) {
     }
 }
 
-fn returned(instruction: &str) -> super::apply::Change {
+pub(super) fn returned(instruction: &str) -> super::apply::Change {
     event(Event::Returned {
         instruction: instruction.into(),
     })

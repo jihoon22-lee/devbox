@@ -52,6 +52,18 @@ pub fn pause(
     Ok(())
 }
 
+/// Ends a stop once nothing is left in the list, for whatever took the last row away: with an
+/// empty list [`pause`] makes none either, and what is reserved next would wait for a reason that
+/// is gone. The question about the folder and the user's own stop stay.
+pub(super) fn end_empty_stop(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
+    use PauseReason::{Trust, User};
+    let ends = !matches!(chat.record.paused, None | Some(Trust | User));
+    if ends && chats::unfinished(tx, &chat.id)?.is_empty() {
+        chat.record.paused = None;
+    }
+    Ok(())
+}
+
 /// The direct instruction goes to the front of the reservations that were never sent.
 fn reserve_direct(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
     let Some(direct) = chat.record.direct.take() else {
@@ -286,6 +298,7 @@ pub(super) fn change(
             row.state = InstructionState::Withdrawn;
             chat.record.direct.take_if(|direct| direct == instruction);
             chats::put_instruction(tx, chat, &row)?;
+            end_empty_stop(tx, chat)?;
         }
         QueueChange::Pause => stop(&mut chat.record, PauseReason::User),
         QueueChange::Resume => {
@@ -309,6 +322,7 @@ pub(super) fn change(
                 stored.at_ms = at_ms;
             }
             chats::put_instruction(tx, chat, &row)?;
+            end_empty_stop(tx, chat)?;
             // Without an item the text would be nowhere.
             if let (true, Some(stored)) = (*delivered, row.stored) {
                 if let Some(conversation) = &mut chat.record.conversation {

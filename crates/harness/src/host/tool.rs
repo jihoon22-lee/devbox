@@ -131,8 +131,8 @@ impl Proc {
         let _ = kill_process_group(self.group, signal);
     }
 
-    /// Has the readers hand over what they hold and then only drain their pipes, so that what
-    /// holds them open can go on writing.
+    /// Has the readers hand over what they hold and what is in their pipes by now. After that they
+    /// only drain them, so that what holds them open can go on writing.
     pub fn cut(&mut self) {
         self.cut_at = None;
         self.cut.send_replace(true);

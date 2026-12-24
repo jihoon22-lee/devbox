@@ -526,17 +526,13 @@ impl Actor {
         let writes = std::mem::take(&mut link.writes);
         let steps = std::mem::take(&mut link.steps);
         if send {
-            // A connection that is gone shows at the next read; the records come again.
             match &mut link.replay {
                 Some(replay) => replay.held.extend(writes),
-                None => {
-                    for write in writes {
-                        let _ = link
-                            .client
-                            .send(ToHost::Write { id: write.id }, write.bytes);
-                    }
-                }
+                None => self.send_writes(writes),
             }
+            let Some(link) = &self.link else {
+                return;
+            };
             let seq = link.reached.seq;
             if seq > 0 {
                 let _ = link.client.send(ToHost::Ack { seq }, Vec::new());
@@ -553,6 +549,9 @@ impl Actor {
                 }
             }
         }
+        let Some(link) = &mut self.link else {
+            return;
+        };
         if link.over {
             // The host leaves once it has the confirmation, which must be written first.
             let closed = async { while link.client.next().await.is_some() {} };
