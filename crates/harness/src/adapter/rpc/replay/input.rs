@@ -131,6 +131,26 @@ impl Run<'_> {
                 _ => ChatChoice::Refuse,
             };
             ChatAnswer::Choice { choice }
+        } else if let Some(Reply::Form { fields }) = self.reply(&request)
+            && let Some(data) = msg["data"].as_object()
+        {
+            let plain = |value: &Value| match value.as_str() {
+                Some(text) => text.to_owned(),
+                None => value.to_string(),
+            };
+            let values = |value: &Value| match value.as_array() {
+                Some(list) => list.iter().map(plain).collect(),
+                None => vec![plain(value)],
+            };
+            let fields = data
+                .iter()
+                .filter(|(name, _)| fields.iter().any(|(field, _)| field == *name))
+                .map(|(name, value)| FieldAnswer {
+                    name: name.clone(),
+                    values: values(value),
+                })
+                .collect();
+            ChatAnswer::Fields { fields }
         } else if let Some(value) = msg["value"].as_str() {
             ChatAnswer::Fields {
                 fields: vec![FieldAnswer {

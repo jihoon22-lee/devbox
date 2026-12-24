@@ -1,6 +1,8 @@
 //! `omp --mode rpc-ui`: JSON lines over pipes, one conversation per process.
 
 mod approval;
+mod form;
+mod html;
 mod items;
 mod launch;
 mod open;
@@ -11,6 +13,8 @@ mod work;
 
 #[cfg(test)]
 mod approval_tests;
+#[cfg(test)]
+mod form_tests;
 #[cfg(test)]
 mod item_tests;
 #[cfg(test)]
@@ -37,6 +41,7 @@ use super::{
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -189,6 +194,9 @@ struct State {
     dialogs: Dialogs,
     #[serde(default)]
     rights: approval::Rights,
+    /// The calls of `ask` of the latest answer of the model that have not ended.
+    #[serde(default)]
+    asking: BTreeSet<String>,
     #[serde(default)]
     runs: turn::Runs,
     /// The input of the tool is being closed.
@@ -217,6 +225,7 @@ impl State {
             talk,
             dialogs: Dialogs::default(),
             rights: approval::Rights::default(),
+            asking: BTreeSet::new(),
             runs: turn::Runs::default(),
             closed: false,
         }
@@ -290,6 +299,7 @@ impl Adapter for Session {
         }
         if let Some(turn) = turn.filter(|turn| self.turn_id().as_ref() != Some(turn)) {
             self.0.dialogs.over(&mut step, &self.0.pipe, &turn);
+            self.0.asking.clear();
         }
         step
     }

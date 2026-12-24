@@ -1,13 +1,13 @@
 //! Instructions and the runs that answer them: the part of the turns that is omp's own.
 
-use super::{Session, State, items};
+use super::{Session, State, form, items};
 use crate::adapter::rpc::items::ToolLine;
 use crate::adapter::rpc::pipe::{Pipe, Why, number};
 use crate::adapter::rpc::talk::Talk;
 use crate::adapter::rpc::wire::{Line, odd, said};
 use crate::adapter::rpc::{fail, message, text};
 use crate::adapter::{ChatContent, Event, Step, TurnBy, TurnEnd};
-use crate::model::text::{clean, visible};
+use crate::model::text::{clean, short_id, visible};
 use crate::model::{ChatItemBody, ChatOutput, ItemStatus, NoticeCode, NoticeLevel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -415,6 +415,11 @@ impl Session {
 
     /// A line of an open conversation that is about turns and what is in them.
     pub(super) fn talked(&mut self, step: &mut Step, line: &Line<'_>) {
+        if line.kind == "message_end"
+            && let Some(asking) = form::asks(line)
+        {
+            self.0.asking = asking;
+        }
         let talk = &mut self.0.talk;
         let runs = &mut self.0.runs;
         match line.kind.as_str() {
@@ -452,6 +457,7 @@ impl Session {
             }
             "tool_execution_end" => {
                 let call: ToolLine = line.read();
+                self.0.asking.remove(&short_id(&call.tool_call_id));
                 self.called(step, &call.tool_call_id, &call.result, call.is_error);
             }
             "manual_compaction_start" => {

@@ -5,8 +5,8 @@ use super::talk::Talk;
 use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::visible;
 use crate::model::{
-    ChatAnswer, ChatAsk, ChatChoice, ChatField, ChatItemBody, ChatRequest, FieldKind, FieldOption,
-    NoticeCode, NoticeLevel, RequestState,
+    ChatAnswer, ChatAsk, ChatChoice, ChatField, ChatItemBody, ChatRequest, FieldAnswer, FieldKind,
+    FieldOption, NoticeCode, NoticeLevel, RequestState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -17,7 +17,7 @@ use std::time::Duration;
 const FIELD: &str = "value";
 /// How long after its time a dialog is taken to have closed by itself.
 const MARGIN: u64 = 1000;
-const UNREAD: &str = "Devbox가 질문 전체를 읽지 못했습니다.";
+pub const UNREAD: &str = "Devbox가 질문 전체를 읽지 못했습니다.";
 
 /// `extension_ui_request`, as far as it is read.
 #[derive(Debug, Default, Deserialize)]
@@ -42,6 +42,8 @@ pub struct Asked {
     pub target_id: String,
     pub option_details: Vec<OptionDetail>,
     pub secret: bool,
+    /// Of a `form` of omp.
+    pub html: String,
     /// A part of the question is there in a shape that cannot be read.
     pub unread: bool,
 }
@@ -75,6 +77,7 @@ impl From<Map<String, Value>> for Asked {
         let parent_tool_call_id = text(&mut line, "parentToolCallId");
         let plan_file_path = text(&mut line, "planFilePath");
         let target_id = text(&mut line, "targetId");
+        let html = text(&mut line, "html");
         let mut list = |line: &mut Map<String, Value>, name: &str| match line.remove(name) {
             Some(Value::Array(list)) => list,
             Some(Value::Null) | None => Vec::new(),
@@ -121,9 +124,20 @@ impl From<Map<String, Value>> for Asked {
             target_id: target_id.unwrap_or_default(),
             option_details,
             secret,
+            html: html.unwrap_or_default(),
             unread,
         }
     }
+}
+
+/// How one field of a form goes back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Given {
+    One,
+    List,
+    Number,
+    Flag,
 }
 
 /// How the answer of a dialog is written.
@@ -142,6 +156,11 @@ pub enum Reply {
         once: Option<String>,
         chat: Option<String>,
         refuse: Option<String>,
+    },
+    /// A form of omp: the names of its fields and their shapes, in the order of the card. None
+    /// when the form can only be refused.
+    Form {
+        fields: Vec<(String, Given)>,
     },
 }
 
@@ -163,14 +182,18 @@ impl Reply {
     }
 
     /// Takes away what a card that lost something on its way can no longer allow.
-    fn narrow(&mut self, answers: &[ChatChoice]) {
-        if let Reply::Approval { once, chat, .. } = self {
-            if !answers.contains(&ChatChoice::AllowOnce) {
-                *once = None;
+    fn narrow(&mut self, request: &ChatRequest) {
+        match self {
+            Reply::Approval { once, chat, .. } => {
+                if !request.answers.contains(&ChatChoice::AllowOnce) {
+                    *once = None;
+                }
+                if !request.answers.contains(&ChatChoice::AllowChat) {
+                    *chat = None;
+                }
             }
-            if !answers.contains(&ChatChoice::AllowChat) {
-                *chat = None;
-            }
+            Reply::Form { fields } if !request.complete => fields.clear(),
+            _ => {}
         }
     }
 }
@@ -184,6 +207,38 @@ pub struct Card {
     pub about: Option<String>,
     /// It may stay open longer than the turn: its item has none.
     pub loose: bool,
+}
+
+/// `data` of a form. A field without a value is left out.
+fn data(fields: &[(String, Given)], given: &[FieldAnswer]) -> Map<String, Value> {
+    let mut data = Map::new();
+    for (name, shape) in fields {
+        let answered = given.iter().find(|answer| &answer.name == name);
+        let values = answered.map_or(&[][..], |answer| &answer.values);
+        let Some(first) = values.iter().find(|value| !value.is_empty()) else {
+            continue;
+        };
+        let value = match shape {
+            Given::One => Some(json!(first)),
+            Given::List => {
+                let mut once: Vec<&String> = Vec::new();
+                for value in values {
+                    if !once.contains(&value) {
+                        once.push(value);
+                    }
+                }
+                Some(json!(once))
+            }
+            Given::Number => serde_json::from_str::<serde_json::Number>(first)
+                .ok()
+                .map(Value::Number),
+            Given::Flag => first.parse::<bool>().ok().map(Value::Bool),
+        };
+        if let Some(value) = value {
+            data.insert(name.clone(), value);
+        }
+    }
+    data
 }
 
 /// The card of a method both tools have. `None` for any other.
@@ -363,7 +418,7 @@ impl Dialogs {
         });
         body.bound();
         if let ChatItemBody::Request(request) = &body {
-            reply.narrow(&request.answers);
+            reply.narrow(request);
         }
         step.events.push(Event::Item(ItemUpdate {
             key: request.clone(),
@@ -418,6 +473,12 @@ impl Dialogs {
                     None => json!({"cancelled": true}),
                 }
             }
+            (Reply::Form { fields }, ChatAnswer::Fields { fields: given })
+                if !fields.is_empty() =>
+            {
+                json!({"data": data(fields, given)})
+            }
+            (Reply::Form { .. }, _) => json!({"cancelled": true}),
         };
         pipe.reply(step, Some(request), &dialog.to, fields);
         dialog.answer = step.writes.last().map(|write| write.id);

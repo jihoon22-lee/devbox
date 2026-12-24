@@ -109,6 +109,16 @@ fn a_saved_state_without_a_later_field_still_loads() {
             choice: ChatChoice::Refuse,
         },
     }));
+    let mut form_open = Drive::ready(open());
+    form_open.told(state(FRESH));
+    for line in [
+        json!({"type": "message_end", "message": {"role": "assistant",
+            "content": [{"type": "toolCall", "id": "c", "name": "ask"}]}}),
+        json!({"type": "extension_ui_request", "id": "u", "method": "form",
+            "html": "<input name=a>"}),
+    ] {
+        fed(&mut form_open, line);
+    }
     for drive in [
         before,
         after,
@@ -118,6 +128,7 @@ fn a_saved_state_without_a_later_field_still_loads() {
         working,
         asking(),
         denied,
+        form_open,
     ] {
         let saved = drive.adapter.save();
         let fields: serde_json::Map<String, Value> =

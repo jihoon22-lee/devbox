@@ -10,6 +10,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+html5ever.workspace = true
 rustix = { workspace = true, features = ["process", "stdio"] }
 serde.workspace = true
 serde_json.workspace = true

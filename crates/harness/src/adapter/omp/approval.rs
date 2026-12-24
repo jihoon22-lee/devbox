@@ -2,7 +2,7 @@
 //! to it allows, and the notice about what ran unasked.
 
 use super::work::Jobs;
-use super::{Session, State};
+use super::{Session, State, form};
 use crate::adapter::Step;
 use crate::adapter::diff::whole;
 use crate::adapter::rpc::dialogs::{self, Asked, Card, Reply};
@@ -372,6 +372,7 @@ impl Session {
             pipe,
             talk,
             jobs,
+            asking,
             ..
         } = &mut self.0;
         if asked.method == "cancel" {
@@ -382,6 +383,8 @@ impl Session {
         dialogs.asked(step, pipe, talk, asked, |asked, talk| {
             if approval {
                 Some(card(asked, talk, jobs))
+            } else if asked.method == "form" {
+                Some(form::card(asked, !asking.is_empty()))
             } else {
                 dialogs::card(asked)
             }
