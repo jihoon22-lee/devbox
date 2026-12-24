@@ -1,5 +1,6 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { streamFrame } from "../../rpc/frame";
 import type { Run } from "../../rpc/gen/rpc";
 import { activeSource } from "../../shell/startSource";
 import { useToasts } from "../../ui";
@@ -114,6 +115,45 @@ test("a container that disappeared says so and closes", async () => {
   expect(await pane().findByText("컨테이너를 찾을 수 없습니다")).toBeVisible();
   await userEvent.click(pane().getByRole("button", { name: "닫기" }));
   expect(panes()).toEqual([]);
+});
+
+test("a container without a project keeps its one log while the scope changes", async () => {
+  const wire = new RunWire();
+  const id = wire.containers[0]!.id;
+  wire.containers = [{ ...wire.containers[0]!, projectId: undefined }];
+  await show(wire);
+  act(() => void openTarget({ kind: "container", id }));
+  await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(1));
+  await act(async () => {});
+  const line = { src: { kind: "container", id }, ts: "2026-01-01T00:00:00Z", stream: "stdout", text: "kept line" };
+  act(() => {
+    for (const listen of wire.frames)
+      listen(streamFrame(101, 0, new TextEncoder().encode(`${JSON.stringify(line)}\n`)));
+  });
+  // jsdom draws no rows; the count says they are there.
+  expect(await pane().findByText(/· 1줄/)).toBeVisible();
+  for (const change of [
+    () => useCurrentProject.getState().set("q"),
+    () => useCurrentProject.getState().set(undefined),
+    () => useCurrentProject.getState().showUnlinked(),
+  ]) {
+    await act(async () => change());
+    expect(pane().getByText(/· 1줄/)).toBeVisible();
+  }
+  expect(wire.requests("logs.open")).toHaveLength(1);
+});
+
+test.each([
+  ["cliMissing", "Docker CLI가 설치되어 있지 않습니다."],
+  ["daemonUnavailable", "Docker 데몬을 사용할 수 없습니다."],
+] as const)("a container pane without Docker (%s) says Docker's reason", async (reason, text) => {
+  const wire = new RunWire();
+  wire.dockerMissing = reason;
+  await show(wire);
+  act(() => void openTarget({ kind: "container", id: "c".repeat(64) }));
+  expect(await pane().findByText(text)).toBeVisible();
+  expect(pane().queryByText("컨테이너를 찾을 수 없습니다")).toBeNull();
+  expect(pane().getByRole("button", { name: "닫기" })).toBeVisible();
 });
 
 test("지난 실행에서 old를 고르면 같은 칸이 그 실행을 보이고 상자가 초점을 지킨다", async () => {

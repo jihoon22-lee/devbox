@@ -32,7 +32,7 @@ test("reopening a run after five seconds picks up the changed PID without a live
   wire.selected = { ...runFixture, pid: 222 };
   wire.runs = [wire.selected];
   await advance(5000);
-  const methods = ["runtime.list", "runtime.get", "runtime.runs"];
+  const methods = ["runtime.get", "runtime.runs"];
   const counts = () => methods.map((method) => wire.requests(method).length);
   const before = counts();
   show("run");

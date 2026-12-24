@@ -3,6 +3,8 @@ import type {
   ContainersResult,
   Definition,
   Run,
+  ScheduleDef,
+  ScheduleLast,
   ScheduleStatus,
   TrustPreviewStatus,
 } from "../../rpc/gen/rpc";
@@ -122,18 +124,26 @@ export function RunList({
                               {name}
                             </Button>
                           ) : (
-                            <span className={s.unstarted} title="아직 실행하지 않았습니다" {...mark}>
+                            // A schedule has no run of its own: its task's row has them.
+                            <span
+                              className={s.unstarted}
+                              title={row.def.kind === "schedule" ? row.def.id : "아직 실행하지 않았습니다"}
+                              {...mark}
+                            >
                               {name}
                             </span>
                           )}
-                          <span>
-                            {row.source === "projectFile" ? "프로젝트 파일" : "이 PC"} · {resultLabel(run)} · 재시작{" "}
-                            {run?.restarts ?? 0}회
-                          </span>
-                          {schedule && (
+                          {row.def.kind === "schedule" ? (
+                            <>
+                              <ScheduleLine schedule={row.def} last={schedule?.last} />
+                              <span>
+                                {sourceLabel(row)}
+                                {schedule && ` · 다음 ${schedule.next ?? "없음"}`}
+                              </span>
+                            </>
+                          ) : (
                             <span>
-                              다음 {schedule.next ?? "없음"} · 최근{" "}
-                              {schedule.last ? scheduleResultLabel[schedule.last.result] : "없음"}
+                              {sourceLabel(row)} · {resultLabel(run)} · 재시작 {run?.restarts ?? 0}회
                             </span>
                           )}
                           {definitionNeedsTrust(row, definitions, trust) && (
@@ -204,6 +214,17 @@ export function RunList({
         onAction={onContainerAction}
       />
     </div>
+  );
+}
+const sourceLabel = (row: Definition) => (row.source === "projectFile" ? "프로젝트 파일" : "이 PC");
+/** When a schedule runs what, and how it went the last time. Cut off where the list ends. */
+function ScheduleLine({ schedule, last }: { schedule: ScheduleDef; last?: ScheduleLast | null }) {
+  const result = last ? ` · 최근 ${scheduleResultLabel[last.result]}` : "";
+  const text = `예약 ${schedule.cron} · ${schedule.tz ?? "현지 시간"} · 작업 ${schedule.task}${result}`;
+  return (
+    <span className={s.scheduleLine} title={text}>
+      {text}
+    </span>
   );
 }
 const processLabel = (run: Run) => (run.pid == null ? `실행 ID ${run.id}` : `PID ${run.pid}`);

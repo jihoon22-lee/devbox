@@ -9,7 +9,7 @@ import { startedHere } from "../../workbench/input";
 import { nameQuery } from "../../workbench/labels";
 import { activePane, findPane, retarget } from "../../workbench/layout";
 import { MOVED } from "../../workbench/moved";
-import { changeOrWarn, openTarget } from "../../workbench/open";
+import { changeOrWarn, interrupted, openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { targetKey } from "../../workbench/target";
 import { NoProjectState } from "../projects/AddProjectAction";
@@ -18,6 +18,7 @@ import { DefineDialog } from "./DefineDialog";
 import { type ActiveRow, RunList } from "./RunList";
 import { RunSuggestions } from "./RunSuggestions";
 import s from "./RunsPage.module.css";
+import { unavailableText } from "./runPresentation";
 import { useRunReveal } from "./runReveal";
 import { openSystem } from "./systemView";
 import { useRunActions } from "./useRunActions";
@@ -82,8 +83,11 @@ function showRun(run: Run, previousId: string | undefined, stayed: boolean): voi
   else openTarget(target, { show: "behind" });
 }
 
-/** The definition an address named: its row is marked, and its latest run opens if the user stayed. */
-function useRevealed(projectId: string, runs: Run[] | undefined): string | undefined {
+/**
+ * The definition an address named: its row is marked until the next press, and its latest run opens if
+ * the user stayed.
+ */
+function useRevealed(projectId: string, runs: Run[] | undefined): [string | undefined, () => void] {
   const reveal = useRunReveal((state) => state.target);
   const [revealed, setRevealed] = useState<string>();
   useEffect(() => {
@@ -91,9 +95,10 @@ function useRevealed(projectId: string, runs: Run[] | undefined): string | undef
     useRunReveal.setState({ target: undefined });
     setRevealed(reveal.task);
     const latest = runs.find((run) => run.defId === reveal.task);
-    if (latest && reveal.started()) openTarget({ kind: "run", id: latest.id }, { show: "visible" });
+    if (latest && reveal.started())
+      openTarget({ kind: "run", id: latest.id }, { show: interrupted() ? "behind" : "visible" });
   }, [reveal, projectId, runs]);
-  return revealed;
+  return [revealed, () => setRevealed(undefined)];
 }
 
 function ProjectRunList({ projectId }: { projectId: string }) {
@@ -109,7 +114,7 @@ function ProjectRunList({ projectId }: { projectId: string }) {
   ]);
   const active = useActiveRow(projectId);
   // A list read anew for this visit: a cached one may not have the run the address was about.
-  const revealed = useRevealed(projectId, list.isFetching ? undefined : list.data?.runs);
+  const [revealed, unmark] = useRevealed(projectId, list.isFetching ? undefined : list.data?.runs);
   // Whether the user is still where the last start or restart was pressed.
   const stayed = useRef<() => boolean>(() => false);
   const actions = useRunActions(projectId, (run, previousId) => showRun(run, previousId, stayed.current()), {
@@ -118,7 +123,7 @@ function ProjectRunList({ projectId }: { projectId: string }) {
     runs: list.data?.runs,
   });
   return (
-    <div className={s.list}>
+    <div className={s.list} onClickCapture={unmark}>
       <ListHead onAdd={() => setEditor({})} onDetect={() => setDetect(true)} />
       {actions.feedback}
       {list.isError && (
@@ -146,11 +151,7 @@ function ProjectRunList({ projectId }: { projectId: string }) {
         </Banner>
       )}
       {containers.data && !containers.data.available && (
-        <Banner tone="info">
-          {containers.data.reason === "cliMissing"
-            ? "Docker CLI가 설치되어 있지 않습니다."
-            : "Docker 데몬을 사용할 수 없습니다."}
-        </Banner>
+        <Banner tone="info">{unavailableText(containers.data.reason)}</Banner>
       )}
       {schedules.isError && (
         <Banner

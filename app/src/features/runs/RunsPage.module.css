@@ -144,6 +144,14 @@
   font-size: var(--text-sm);
   color: var(--fg);
 }
+/* Takes no width of its own, so a long one is cut off instead of widening the list. */
+.rowSummary > .scheduleLine {
+  width: 0;
+  min-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .runName {
   min-width: 0;
   overflow: hidden;

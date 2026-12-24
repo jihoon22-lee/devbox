@@ -1,5 +1,13 @@
 import { decodeFrame } from "../../rpc/frame";
-import type { ContainerInfo, Definition, DefinitionList, Run, Suggestion } from "../../rpc/gen/rpc";
+import type {
+  ContainerInfo,
+  ContainerUnavailableReason,
+  Definition,
+  DefinitionList,
+  Run,
+  ScheduleStatus,
+  Suggestion,
+} from "../../rpc/gen/rpc";
 import { ProjectWire } from "../projects/test-wire";
 export const serviceDefinition: Definition = {
   source: "thisPc",
@@ -49,6 +57,9 @@ export class RunWire extends ProjectWire {
   holdLogs = false;
   /** What `runtime.runs` returns: the project's latest runs of every definition. */
   history: Run[] = [];
+  schedules: ScheduleStatus[] = [];
+  /** Set to say that Docker cannot be asked. */
+  dockerMissing?: ContainerUnavailableReason;
   historyFails = false;
   trust: DefinitionList["trust"] = "not_required";
   suggestions: Suggestion[] = [];
@@ -93,10 +104,12 @@ export class RunWire extends ProjectWire {
         result = { rev: this.rev, items: this.history };
         break;
       case "runtime.containers":
-        result = { available: true, items: this.containers, projectsUnavailable: this.projectsUnavailable };
+        result = this.dockerMissing
+          ? { available: false, reason: this.dockerMissing, items: [], projectsUnavailable: false }
+          : { available: true, items: this.containers, projectsUnavailable: this.projectsUnavailable };
         break;
       case "runtime.schedules":
-        result = { items: [] };
+        result = { items: this.schedules };
         break;
       case "observe.ports":
         result = [

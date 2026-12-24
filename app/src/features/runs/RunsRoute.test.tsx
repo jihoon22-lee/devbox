@@ -13,7 +13,7 @@ import { useNotifications } from "../notifications/store";
 import { useCurrentProject } from "../projects/store";
 import { projects } from "../projects/test-wire";
 import { RunsRoute } from "./RunsRoute";
-import { useRunReveal } from "./runReveal";
+import { revealRun, useRunReveal } from "./runReveal";
 import { useSystemView } from "./systemView";
 import { RunWire, runFixture, serviceDefinition } from "./test-wire";
 
@@ -318,4 +318,65 @@ test("a notice from the bell and one from the host open the pane of their run", 
   await act(async () => deliver({ payload: { sequence: 2, to: "/runs", search: { projectId: "p", runId: "run-1" } } }));
   expect(await pane().findByText("PID 111")).toBeVisible();
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("acknowledge_navigation", { sequence: 2 }));
+});
+
+const schedule: Definition = {
+  source: "thisPc",
+  def: { kind: "schedule", id: "nightly", cron: "0 3 * * *", tz: "Asia/Seoul", task: "build", missed: "skip" },
+};
+
+test.each([
+  ["never fired", null, "예약 0 3 * * * · Asia/Seoul · 작업 build"],
+  [
+    "fired",
+    { at: "2026-01-01T03:00:00Z", result: "succeeded" },
+    "예약 0 3 * * * · Asia/Seoul · 작업 build · 최근 성공",
+  ],
+] as const)("the row of a schedule that %s says when and what it runs", async (_, last, line) => {
+  const wire = new RunWire();
+  wire.defs = [schedule];
+  wire.runs = [];
+  wire.schedules = [{ id: "nightly", cron: "0 3 * * *", next: "2026-01-02T03:00:00Z", last }];
+  await show(wire);
+  const rows = within(await list().findByRole("region", { name: "예약" }));
+  expect(await rows.findByTitle(line)).toHaveTextContent(line);
+  expect(rows.getByText("이 PC · 다음 2026-01-02T03:00:00Z")).toBeVisible();
+  expect(rows.queryByTitle("아직 실행하지 않았습니다")).toBeNull();
+});
+
+test.each(["a dialog is open", "text is being composed"])(
+  "a task address opens its run behind while %s",
+  async (when) => {
+    const wire = threeRuns();
+    await show(wire);
+    await userEvent.click(await row("web"));
+    await waitFor(() => expect(shown()).toEqual({ kind: "run", id: "run-1" }));
+    if (when === "a dialog is open") {
+      await userEvent.click(list().getByRole("button", { name: "작업 추가 ▾" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "직접 추가" }));
+      await screen.findByRole("dialog");
+    } else {
+      const field = document.body.appendChild(document.createElement("input"));
+      act(() => void field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+    }
+    act(() => revealRun("p", "api"));
+    await waitFor(() => expect(panes()).toContainEqual({ kind: "run", id: "run-2" }));
+    expect(shown()).toEqual({ kind: "run", id: "run-1" });
+    document.body.querySelector(":scope > input")?.remove();
+  },
+);
+
+test("the mark of the revealed row goes with the next press, and moves with another reveal", async () => {
+  await show(threeRuns());
+  const marked = () =>
+    [...screen.getByRole("complementary", { name: "목록" }).querySelectorAll('[aria-current="true"]')].map((node) =>
+      node.getAttribute("aria-label"),
+    );
+  await row("web");
+  act(() => revealRun("p", "api"));
+  await waitFor(() => expect(marked()).toEqual(["api 로그"]));
+  act(() => revealRun("p", "db"));
+  await waitFor(() => expect(marked()).toEqual(["db 로그"]));
+  await userEvent.click(await row("web"));
+  expect(marked()).toEqual([]);
 });

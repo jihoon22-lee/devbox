@@ -56,12 +56,7 @@ export function RunPane({ id }: { id: string }) {
   if (run && (origin?.projectId !== run.projectId || origin.defId !== run.defId))
     setOrigin({ projectId: run.projectId, defId: run.defId });
   const projectId = origin?.projectId;
-  const list = useRpcQuery("runtime.list", { projectId: projectId ?? "", cursor: null }, { enabled: !!projectId });
-  const definition = list.data?.defs.find((row) => row.def.id === origin?.defId);
-  useTopicInvalidation("runtime.changed", [
-    ["runtime.get", { runId: id }],
-    ["runtime.list", { projectId: projectId ?? "", cursor: null }],
-  ]);
+  useTopicInvalidation("runtime.changed", [["runtime.get", { runId: id }]]);
   const log = useLogActions(projectId);
   const [shown, setShown] = useState<LogSource[]>([]);
   // Only this run's log alone has a single folder; the ID keeps the last run's report from counting.
@@ -88,7 +83,6 @@ export function RunPane({ id }: { id: string }) {
     <div className={s.page}>
       <RunDetailHeader
         projectId={projectId ?? ""}
-        definition={definition}
         defId={origin?.defId}
         runId={id}
         run={run}
