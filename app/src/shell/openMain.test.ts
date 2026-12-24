@@ -1,6 +1,8 @@
-import { act, fireEvent } from "@testing-library/react";
+import { act, fireEvent, renderHook } from "@testing-library/react";
+import { useRequested } from "../features/agents/chat/requested";
 import { agentCursor, useAgentsUi } from "../features/agents/ui";
 import { useDocuments } from "../features/documents/store";
+import { useNotifications } from "../features/notifications/store";
 import { handleNewTerminals } from "../features/terminal/newTerminal";
 import { registerTransformsNavigation, useTransformHandoff } from "../features/tools/transforms/handoff";
 import { useToasts } from "../ui/Toast";
@@ -428,6 +430,31 @@ test("the next waiting task asked for by a popout takes the one preview tab, pre
     remove();
     stop();
     agentCursor.next = undefined;
+    resetWorkbench();
+  }
+});
+
+test("the next waiting task asked for by a popout leads to its request, another task asked for does not", () => {
+  resetWorkbench();
+  useNotifications.getState().clear();
+  agentCursor.next = () => "w1";
+  const remove = useCommands.getState().register({ id: "agents.nextWaiting", label: "다음 입력 대기", run: vi.fn() });
+  const stop = receiveMainNavigation(vi.fn(), vi.fn());
+  const requested = (id: string) => renderHook(() => useRequested(id)).result.current?.position;
+  try {
+    for (const id of ["w1", "w2"])
+      useNotifications
+        .getState()
+        .push({ key: `agent:${id}`, id, kind: "agent", title: "작업 · 입력 대기", body: "", request: 7 });
+    openMainEvent("agents.nextWaiting");
+    openMainEvent({ agent: "w2" });
+    expect(requested("w1")).toBe(7);
+    expect(requested("w2")).toBeUndefined();
+  } finally {
+    remove();
+    stop();
+    agentCursor.next = undefined;
+    useNotifications.getState().clear();
     resetWorkbench();
   }
 });

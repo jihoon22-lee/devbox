@@ -20,11 +20,14 @@ export function useLeavingButton(stay = false) {
  */
 export function CardButton({
   off,
+  waits,
   onClick,
   ...props
 }: Omit<ButtonProps, "ref" | "size" | "onKeyDown" | "disabled" | "onClick"> & {
   /** Presses are ignored. Not `disabled`, which takes the focus away. */
   off?: boolean;
+  /** Looks as `off`: what a press does now is for `onClick` to say. */
+  waits?: boolean;
   onClick(): void;
 }) {
   const button = useLeavingButton();
@@ -33,7 +36,7 @@ export function CardButton({
       {...props}
       ref={button}
       size="sm"
-      aria-disabled={off || undefined}
+      aria-disabled={off || waits || undefined}
       onClick={() => {
         if (!off) onClick();
       }}

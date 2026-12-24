@@ -1,4 +1,5 @@
 import { emitTo, listen } from "@tauri-apps/api/event";
+import { askForRequest } from "../features/agents/chat/requested";
 import { agentCursor, useAgentsUi } from "../features/agents/ui";
 import { useDocuments } from "../features/documents/store";
 import { SETTINGS_TABS, type SettingsTab } from "../features/settings/open";
@@ -109,16 +110,20 @@ const unkeptInput = () =>
 /** A connection or a collection run that switching its pane to another tool would end. */
 const liveWork = () => !!document.querySelector("[data-live]");
 
-/** `look`: the next one may take its tab, as when it is asked for in the main window itself. */
+/** `look`: as asked for in the main window itself. The next one may take its tab, and it leads to the request. */
 function agentRequest(id: string, label: string, look = false): Action | undefined {
   const link = readLink("/agents", { id });
   if (!link) return;
+  const open = (outside: boolean) => {
+    applyLink(link, { outside });
+    if (look) askForRequest(id);
+  };
   return {
     label,
     loses: unkeptInput,
-    run: () => void applyLink(link, { outside: !look || interrupted() }),
+    run: () => open(!look || interrupted()),
     // The user's own answer: the dialog that asked is still closing and must not count as in front.
-    approved: () => void applyLink(link),
+    approved: () => open(false),
     // Only adds a tab while something is in front, so it need not wait for that or ask.
     addsBehind: true,
   };

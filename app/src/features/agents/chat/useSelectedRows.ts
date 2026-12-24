@@ -134,7 +134,7 @@ export function useCopiedRows(
         event.preventDefault();
         const text = selectedText(box, selection, (position) => {
           const item = feed.row(position);
-          return item && shownText(item, opened);
+          return item && shownText(item, opened, feed.row(position - 1)?.body);
         });
         if (text === undefined) throw new Error("Rows between the ends are not drawn");
         event.clipboardData.setData("text/plain", text);

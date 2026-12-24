@@ -1,10 +1,9 @@
-import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useMemo, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
-import { Button } from "../../../ui";
 import { appendLast, useDrafts } from "../detail/drafts";
 import { type AgentTask, toolLabel } from "../model";
 import s from "./Chat.module.css";
-import { ChatList, useList } from "./ChatList";
+import { ChatList } from "./ChatList";
 import { Composer } from "./Composer";
 import type { Feed } from "./feed";
 import { ListProvider } from "./listHandle";
@@ -12,6 +11,8 @@ import { OpenedContext, openedOf } from "./opened";
 import { ProcessLine } from "./ProcessLine";
 import { QueueList } from "./QueueList";
 import { AnsweringContext } from "./RequestCard";
+import { RequestedLine } from "./RequestedLine";
+import { RequestLine, ToComposerContext } from "./RequestLine";
 import { StillRunning } from "./StillRunning";
 import { useConversation, useFeed } from "./useFeed";
 
@@ -23,26 +24,6 @@ function PermissionLine({ feed }: { feed: Feed }) {
   if (!permission) return null;
   const name = choices?.find((choice) => choice.value === permission.value)?.label;
   return <p className={s.permission}>{name ? `권한: ${name} · ${permission.detail}` : `권한: ${permission.detail}`}</p>;
-}
-
-/**
- * How many requests wait, with the way to the oldest one. Announced apart from what the tool is doing: the
- * region is there before the first request, or its coming would not be read out.
- */
-function RequestLine({ feed }: { feed: Feed }) {
-  const waiting = useConversation(feed, (now) => now.requests) ?? [];
-  const list = useList();
-  const [first] = waiting;
-  return (
-    <div className={first !== undefined ? s.waiting : undefined}>
-      <span role="status">{first !== undefined && `답을 기다리는 요청 ${waiting.length}개`}</span>
-      {first !== undefined && (
-        <Button size="sm" onClick={() => void list.jump(first, "box")}>
-          요청 보기
-        </Button>
-      )}
-    </div>
-  );
 }
 
 export function ChatTab({
@@ -58,24 +39,34 @@ export function ChatTab({
   const feed = useFeed(task.id);
   const profiles = useRpcQuery("agents.profiles", {}).data?.items;
   const closed = task.state === "closed";
-  /** Texts put into the draft: each one takes the reader to the composer. */
+  /** How often something here led to the composer. */
   const [composed, setComposed] = useState(0);
+  const toComposer = useCallback(() => setComposed((count) => count + 1), []);
   const compose = useCallback(
     (text: string) => {
       const drafts = useDrafts.getState();
       drafts.set(task.id, appendLast(drafts.text[task.id] ?? "", text));
-      setComposed((count) => count + 1);
+      toComposer();
     },
-    [task.id],
+    [task.id, toComposer],
   );
   const answering = useMemo(
     () => (closed ? undefined : { task: task.id, feed, compose }),
     [closed, task.id, feed, compose],
   );
+  const leaveList = (event: KeyboardEvent) => {
+    if (closed || event.key !== "Escape" || event.defaultPrevented) return;
+    // This one ends a composition.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (!(event.target as Element).closest('[role="log"]')) return;
+    event.preventDefault();
+    toComposer();
+  };
   return (
-    <div className={s.chat} data-chat={task.id}>
+    <div className={s.chat} data-chat={task.id} onKeyDown={leaveList}>
       <ListProvider>
         <PermissionLine feed={feed} />
+        <RequestedLine feed={feed} />
         <OpenedContext.Provider value={openedOf(task.id)}>
           <AnsweringContext.Provider value={answering}>
             <ChatList key={task.id} feed={feed} task={task} popout={popout} />
@@ -87,7 +78,9 @@ export function ChatTab({
         {!closed && (
           <>
             <QueueList task={task} feed={feed} />
-            <RequestLine feed={feed} />
+            <ToComposerContext.Provider value={toComposer}>
+              <RequestLine feed={feed} />
+            </ToComposerContext.Provider>
             <Composer
               task={task}
               feed={feed}

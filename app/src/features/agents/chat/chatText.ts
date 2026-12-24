@@ -6,6 +6,7 @@ import type {
   NoticeCode,
   OpenFailure,
   PauseReason,
+  RequestState,
 } from "../../../rpc/gen/rpc";
 
 /** Code units of an open text that are drawn. */
@@ -29,7 +30,9 @@ export const cutText = (which: "처음" | "마지막", shown: number, rest: numb
 /** What the daemon took out of the middle of a text. `undefined`: nothing. */
 export const leftOutText = (bytes: number) =>
   bytes > 0 ? `가운데 ${Math.ceil(bytes / 1024)}KB를 줄였습니다` : undefined;
-/** A request of which not everything is here. */
+export const askerText = (asker: string) => `${asker}의 질문`;
+export const folderText = (folder: string) => `폴더: ${folder}`;
+/** An open request of which the card cannot show all. */
 export const INCOMPLETE = "내용을 모두 보일 수 없어 거절만 할 수 있습니다.";
 
 type Words = { title: string; next: string; text?: string };
@@ -175,6 +178,29 @@ const CHOICE: Record<ChatChoice, string> = {
 
 export function choiceLabel(choice: ChatChoice): string {
   return CHOICE[choice];
+}
+
+const DONE: Record<ChatChoice, string> = {
+  allowOnce: "허용함",
+  allowChat: "이 대화에서 계속 허용함",
+  refuse: "거절함",
+  refuseAndStop: "거절함",
+  accept: "답함",
+};
+
+export const ANSWERING = "답을 보내는 중…";
+/** What became of a request. */
+export function stateLine(state: RequestState): string {
+  switch (state.type) {
+    case "open":
+      return "답을 기다립니다";
+    case "answering":
+      return ANSWERING;
+    case "answered":
+      return state.answer.type === "choice" ? DONE[state.answer.choice] : "답함";
+    case "gone":
+      return "답하지 않고 끝난 요청입니다";
+  }
 }
 
 const ROW: Record<Exclude<ChatItemBody["kind"], "answer" | "request">, string> = {

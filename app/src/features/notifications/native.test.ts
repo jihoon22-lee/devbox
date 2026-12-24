@@ -1,3 +1,7 @@
+import { renderHook } from "@testing-library/react";
+import { openTarget } from "../../workbench/open";
+import { resetWorkbench } from "../../workbench/store";
+import { requestHandled, useRequested } from "../agents/chat/requested";
 import { nativeAttention, nativeBadge, subscribeNativeNavigation } from "./native";
 import { useNotifications } from "./store";
 
@@ -177,5 +181,31 @@ test("a target that was not shown keeps its notice unread and is still acknowled
   await tick();
   expect(marked).not.toHaveBeenCalled();
   expect(mocks.invoke).toHaveBeenCalledWith("acknowledge_navigation", { sequence: 1 });
+  stop();
+});
+
+test.each([true, false])("a notice asks for its request before anything is drawn, shown: %s", async (shown) => {
+  native();
+  resetWorkbench();
+  useNotifications
+    .getState()
+    .push({ key: "agent:a1", id: "a1", kind: "agent", title: "작업", body: "승인", request: 3 });
+  mocks.listen.mockResolvedValue(vi.fn());
+  mocks.invoke.mockImplementation((name) => Promise.resolve(name === "pending_navigation" ? intent(1) : undefined));
+  const requested = () => renderHook(() => useRequested("a1")).result.current;
+  let drawn: ReturnType<typeof requested>;
+  const stop = subscribeNativeNavigation(() => {
+    openTarget({ kind: "agent", id: "a1" });
+    // React draws what a store tells in a microtask.
+    queueMicrotask(() => {
+      drawn = requested();
+    });
+    return shown;
+  });
+  await tick();
+  expect(drawn).toMatchObject({ position: 3 });
+  requestHandled("a1", drawn!.version);
+  useNotifications.getState().clear();
+  resetWorkbench();
   stop();
 });

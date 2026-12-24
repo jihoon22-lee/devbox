@@ -58,7 +58,10 @@ export const requestRow = (position: number, state: RequestState = { type: "open
       complete: true,
       state,
     },
-    { open: state.type === "open" || state.type === "answering" },
+    {
+      open: state.type === "open" || state.type === "answering",
+      shown: state.type === "open" ? `shown-${position}` : null,
+    },
   );
 export const timelinePage = (items: TimelineItem[], change: number, more = false): ChatTimeline => ({
   items,

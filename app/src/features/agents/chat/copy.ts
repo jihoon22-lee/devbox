@@ -1,8 +1,8 @@
 // The text of rows for the clipboard. A row that is not drawn has no text on the screen, so it is made from what is stored.
-import type { ChatAsk, ChatFile, ChatItemBody, ChatOutput, TimelineItem } from "../../../rpc/gen/rpc";
-import { changeText, INCOMPLETE, leftOutText, noticeText } from "./chatText";
+import type { ChatFile, ChatItemBody, ChatOutput, ChatRequest, TimelineItem } from "../../../rpc/gen/rpc";
+import { cardTitle, isWhole } from "./cardRules";
+import { askerText, changeText, folderText, INCOMPLETE, leftOutText, noticeText, stateLine } from "./chatText";
 import { COMPACTION, isBlank } from "./ItemView";
-import { stateLine, TITLE } from "./RequestCard";
 import { positionOf } from "./rowPlace";
 import { commandLine, firstLine, indented, startsOpen, toolName } from "./rows/summary";
 
@@ -15,18 +15,26 @@ const fileLines = (files: ChatFile[], whole: boolean) =>
     lines(`${changeText(change)} ${path}`, ...(whole ? [leftOutText(leftOut), diff.replace(/\n$/, "")] : [])),
   );
 
-/** What is asked, and what else its card says about it. */
-function askLines(ask: ChatAsk): { asked: string; more: string } {
-  if (ask.type === "question")
-    return { asked: lines(ask.asker, ask.text), more: lines(...ask.fields.map((field) => field.label || field.name)) };
-  return {
-    asked: lines(TITLE[ask.action], ask.subject, ask.folder),
-    more: lines(ask.reason, ...fileLines(ask.files, true)),
-  };
+/** What is asked, in the order and the words of its card. */
+function askLines(request: ChatRequest, whole: boolean, before: ChatItemBody | undefined): string {
+  const { ask } = request;
+  const title = cardTitle(request, before);
+  if (ask.type === "question") {
+    const fields = whole ? ask.fields.map((field) => field.label || field.name) : [];
+    return lines(title, ask.asker && askerText(ask.asker), ask.text, ...fields);
+  }
+  const { subject, files, folder, reason } = ask;
+  return lines(
+    title,
+    subject,
+    ...(whole ? fileLines(files, true) : []),
+    folder && folderText(folder),
+    whole ? reason : undefined,
+  );
 }
 
-/** The text of a row. `whole`: with what is folded. */
-export function rowText(body: ChatItemBody, whole: boolean): string {
+/** The text of a row. `whole`: with what is folded. `before`: the row right before it. */
+export function rowText(body: ChatItemBody, whole: boolean, before?: ChatItemBody): string {
   switch (body.kind) {
     case "user":
     case "plan":
@@ -44,8 +52,8 @@ export function rowText(body: ChatItemBody, whole: boolean): string {
     case "files":
       return lines(...fileLines(body.files, whole), body.more > 0 ? `외 ${body.more}개` : undefined);
     case "request": {
-      const { asked, more } = askLines(body.ask);
-      return lines(asked, whole ? more : undefined, stateLine(body.state), body.complete ? undefined : INCOMPLETE);
+      const refused = body.state.type === "open" && !isWhole(body);
+      return lines(askLines(body, whole, before), stateLine(body.state), refused ? INCOMPLETE : undefined);
     }
     case "compaction":
       return COMPACTION[body.status];
@@ -61,10 +69,10 @@ export function rowText(body: ChatItemBody, whole: boolean): string {
 const FOLDS: ReadonlySet<ChatItemBody["kind"]> = new Set(["command", "files", "tool", "thinking", "preparation"]);
 
 /** The text of a row as it stands in the conversation: `opened` has what the reader folded and unfolded. */
-export function shownText(item: TimelineItem, opened: ReadonlyMap<string, unknown>): string {
+export function shownText(item: TimelineItem, opened: ReadonlyMap<string, unknown>, before?: ChatItemBody): string {
   if (isBlank(item)) return "";
   const { body, position } = item;
-  if (!FOLDS.has(body.kind)) return rowText(body, true);
+  if (!FOLDS.has(body.kind)) return rowText(body, true, before);
   // The key of its `Fold`.
   return rowText(body, (opened.get(`${position}:${body.kind}`) as boolean | undefined) ?? startsOpen(body));
 }

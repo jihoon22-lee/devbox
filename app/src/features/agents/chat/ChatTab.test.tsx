@@ -4,6 +4,7 @@ import { RpcProvider } from "../../../rpc/RpcProvider";
 import { TooltipProvider } from "../../../ui";
 import { openTarget } from "../../../workbench/open";
 import { resetWorkbench } from "../../../workbench/store";
+import { useNotifications } from "../../notifications/store";
 import { ProjectDataProvider } from "../../projects/ProjectData";
 import { ProjectWire } from "../../projects/test-wire";
 import { AgentDataProvider } from "../AgentData";
@@ -16,7 +17,8 @@ import { renderAgents, settle } from "../test-panes";
 import { useAgentsUi } from "../ui";
 import { ChatTab } from "./ChatTab";
 import { openedOf } from "./opened";
-import { boxText, sizedList, typeText } from "./testing";
+import { askForRequest } from "./requested";
+import { boxText, requestRow, sizedList, typeText } from "./testing";
 
 // A conversation shows no terminal; xterm would only complain about jsdom.
 vi.mock("../../terminal/TerminalView", () => ({ TerminalView: () => null }));
@@ -53,10 +55,9 @@ async function mount(state: Partial<ChatConversation> = {}, task: AgentTask = ch
   await screen.findByText("처음");
   return wire;
 }
-/** The process alone: the other status counts the waiting requests and is empty without one. */
-const processStatus = () =>
-  screen.queryAllByRole("status").find((status) => !/^(답을 기다리는 요청 \d+개)?$/.test(status.textContent ?? ""));
-const line = () => processStatus()?.textContent ?? "";
+/** What is announced. Some of its boxes are there before they say anything. */
+const said = () => screen.queryAllByRole("status").filter((each) => each.textContent);
+const line = () => said()[0]?.textContent ?? "";
 const long = () => Date.now() - 31_000;
 
 test.each<[string, Partial<ChatConversation>, string]>([
@@ -109,8 +110,7 @@ test("a preparation that runs is named while starting", async () => {
 
 test("at rest there is no line", async () => {
   await mount({ pending: [{ key: "model", value: "m", state: "asked", message: null, atMs: Date.now() }] });
-  expect(screen.getAllByRole("status")).toHaveLength(1);
-  expect(line()).toBe("");
+  expect(said()).toEqual([]);
 });
 
 test.each<[ChatFailure, string, string, string?]>([
@@ -169,7 +169,7 @@ test.each<[ChatFailure, string, string, string?]>([
 ])("a failure %o says what to do", async (failure, title, next, words) => {
   await mount({ process: "off", failure }, chatTask("c", "failed"));
   await screen.findByText(title);
-  const status = processStatus()!;
+  const status = said()[0]!;
   expect(within(status).getByText(next)).toBeInTheDocument();
   if (words) expect(within(status).getByText(words)).toBeInTheDocument();
   expect(status.textContent).toBe(title + next + (words ?? ""));
@@ -177,14 +177,14 @@ test.each<[ChatFailure, string, string, string?]>([
 
 test("a failure before the first tool is the task's own", async () => {
   await mount({ process: "off", generation: 0 }, { ...chatTask("c", "failed"), reason: "branch_exists" });
-  const status = processStatus()!;
+  const status = said()[0]!;
   expect(within(status).getByText("에이전트 작업이 실패했습니다")).toBeInTheDocument();
   expect(within(status).getByText("[같은 지시로 새 작업]으로 다시 시작하세요.")).toBeInTheDocument();
 });
 
 test("a closed conversation has its items and no line", async () => {
   await mount({ process: "off" }, chatTask("c", "closed"));
-  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(said()).toEqual([]);
   expect(screen.getByText("처음")).toBeInTheDocument();
 });
 
@@ -322,6 +322,27 @@ describe("an_opened_conversation_can_be_written_in_at_once", () => {
     expect(tab).toHaveFocus();
   });
 
+  test("a requested card keeps the focus", async () => {
+    resetWorkbench();
+    localStorage.clear();
+    const { wire } = await renderAgents([chatTask("c")]);
+    wire.handlers["agents.timeline"] = () => ({ ...history, items: [requestRow(1)] });
+    useNotifications
+      .getState()
+      .push({ key: "agent:c", id: "c", kind: "agent", title: "작업 c", body: "승인", request: 1 });
+    await act(async () => {
+      openTarget({ kind: "agent", id: "c" });
+      askForRequest("c");
+    });
+    await waitFor(() => expect(wire.requests("agents.conversation").length).toBeGreaterThan(0));
+    // The composer is there first, and nothing is known yet.
+    expect(await box()).not.toHaveFocus();
+    expect(pane()).toHaveFocus();
+    await act(async () => wire.reply("agents.conversation", conversation("c", { requests: [1] })));
+    await waitFor(() => expect(document.querySelector("[data-row='1']")).toHaveFocus());
+    useNotifications.getState().clear();
+  });
+
   test("in a closed task there is no box to go to", async () => {
     await open(chatTask("c", "closed"));
     expect(pane()).toHaveFocus();
@@ -333,13 +354,13 @@ test("a_closed_conversation_only_reads", async () => {
   expect(screen.getByText("처음")).toBeInTheDocument();
   expect(screen.queryByLabelText("에이전트에게 보낼 지시")).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "예약 목록" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(said()).toEqual([]);
 });
 
 test("the running time is shown outside what is announced", async () => {
   await mount({ turn: { id: "t", by: "user", startedMs: Date.now() - 65_000 } });
-  expect(processStatus()).toHaveTextContent(/^답변 중$/);
-  expect(processStatus()!.parentElement).toHaveTextContent("답변 중 · 1분");
+  expect(line()).toBe("답변 중");
+  expect(said()[0]!.parentElement).toHaveTextContent("답변 중 · 1분");
 });
 
 test("a failure is told for a failed task only", async () => {

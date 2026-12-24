@@ -1,5 +1,5 @@
 import { useParams } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { useStartSource } from "../../../shell/startSource";
 import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
@@ -15,6 +15,7 @@ import { takePane } from "../../terminal/shownPlaces";
 import { usePopoutTitle } from "../../terminal/usePopoutTitle";
 import { useSessions } from "../../terminal/useSessions";
 import { ChatTab } from "../chat/ChatTab";
+import { useRequested } from "../chat/requested";
 import { TaskFilesProvider } from "../chat/taskFiles";
 import { useAgentsData } from "../hooks";
 import { type AgentTask, isChat, stateLabel, taskFolder, taskPlace, toolLabel } from "../model";
@@ -85,6 +86,14 @@ export function AgentDetail({
     setSeenFocus(paneFocus);
     setTerminalFocus(undefined);
   }
+  const requested = useRequested(id);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Once for each notice: the user may leave the tab again.
+  useLayoutEffect(() => {
+    if (!requested || !chat || tab === "chat") return;
+    setTab("chat");
+    // As `selectTab`: the composer that comes with the tab asks for no focus.
+    setFocus(undefined);
+  }, [requested, chat]);
   const contentScroll = useKeptScroll(`detail:${tab}`);
   usePopoutTitle(task ? `${task.title} · ${stateLabel(task.state, task.firstInstruction)}` : "에이전트 작업", popout);
   // Merging or discarding removes a work folder, so a closed one is no place to start from. A tidied

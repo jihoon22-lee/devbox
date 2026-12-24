@@ -16,6 +16,7 @@ import { ChatEditor, type ChatEditorHandle } from "./ChatEditor";
 import { useList } from "./ChatList";
 import { contentKey, contentOf } from "./content";
 import type { Feed } from "./feed";
+import { useRequested } from "./requested";
 import { asRpcError, isOut, known, pending, settled, submission, textHash, unanswered } from "./submission";
 import { useAskFirst } from "./useAskFirst";
 import { useConversation, useDelivered } from "./useFeed";
@@ -103,9 +104,11 @@ export function Composer({
   const outAsText = useDrafts(() => isOutAsText(id));
   const editor = useRef<ChatEditorHandle>(null);
   const { focusRequest: opened, holdsFocus } = usePane();
-  // A conversation that was opened can be written in at once, as a shell can.
+  const requested = useRequested(id);
+  // A conversation that was opened can be written in at once, as a shell can, unless a notice leads to a request.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Once it was gone there, the composer has no claim.
   useEffect(() => {
-    if (opened !== undefined && holdsFocus()) editor.current?.focus();
+    if (opened !== undefined && !requested && holdsFocus()) editor.current?.focus();
   }, [opened, holdsFocus]);
 
   const busy = !!turn || !!held;

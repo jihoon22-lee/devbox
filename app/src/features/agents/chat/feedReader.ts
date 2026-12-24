@@ -48,6 +48,9 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
   let stateAgain = false;
   /** No state was read since the subscription was acknowledged. */
   let fresh = false;
+  let subscribed = false;
+  /** Those who wait for a state that is asked for after `after`. */
+  let restating: { after: number; resolve(read: boolean): void }[] = [];
   /** The highest `head` the state was asked for, so that one is asked for once. */
   let askedHead = 0;
 
@@ -302,6 +305,7 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
     do {
       stateAgain = false;
       const number = ++store.asks;
+      let answered = 0;
       const first = fresh;
       try {
         const next = await client.call("agents.conversation", { id: store.id });
@@ -311,12 +315,15 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
         if (first) fresh = false;
         store.stateError = null;
         if (takeState(store, next, number, anyHead)) check();
+        answered = number;
       } catch (error) {
         if (closed) return;
         const failed = asError(error);
         if (!lost(failed)) store.stateError = failed;
       }
       publish();
+      for (const each of restating) if (each.after < answered) each.resolve(true);
+      restating = restating.filter((each) => each.after >= answered);
     } while (stateAgain);
     stateReading = false;
   };
@@ -346,6 +353,7 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
     // The state is read once the subscription is there, so no change falls between the two.
     () => {
       askedHead = 0;
+      subscribed = true;
       fresh = true;
       void readState();
       sync();
@@ -356,6 +364,12 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
   return {
     reread,
     check,
+    restate: () =>
+      new Promise<boolean>((resolve) => {
+        restating.push({ after: store.asks, resolve });
+        // Read by the subscription otherwise, also after a lost connection.
+        if (subscribed) void readState();
+      }),
     retry() {
       sync();
       void readState();
@@ -432,7 +446,7 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
       closed = true;
       cancelAnimationFrame(frame);
       unsubscribe();
-      for (const job of [...urgent.splice(0), ...waiting.splice(0)]) job.resolve(false);
+      for (const job of [...urgent.splice(0), ...waiting.splice(0), ...restating.splice(0)]) job.resolve(false);
     },
   };
 }

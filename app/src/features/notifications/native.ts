@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { askForRequest } from "../agents/chat/requested";
 import { useNotifications } from "./store";
 
 interface Attention {
@@ -75,7 +76,10 @@ export function subscribeNativeNavigation(navigate: (target: NativeNavigation) =
         if (cancelled || value.sequence < newest) return;
         const activatedAtMs = Date.now();
         const { sequence: _sequence, ...target } = value;
-        const shown = await navigate(target);
+        const navigated = navigate(target);
+        // Before anything is drawn, and also when the task only got a tab: it is gone to once that shows.
+        if (target.to === "/agents" && target.search.id) askForRequest(target.search.id);
+        const shown = await navigated;
         if (!cancelled && shown !== false && target.to === "/agents" && target.search.id) {
           useNotifications.getState().markReadIfUnchanged(`agent:${target.search.id}`, activatedAtMs);
         }

@@ -5,7 +5,7 @@ import s from "./Chat.module.css";
 import { noticeText, openTail } from "./chatText";
 import { Markdown } from "./markdown/Markdown";
 import { QuestionForm } from "./QuestionForm";
-import { AnsweringContext, RequestCard } from "./RequestCard";
+import { AnsweringContext } from "./RequestCard";
 import { CommandRow } from "./rows/CommandRow";
 import { FilesRow } from "./rows/FilesRow";
 import { Fold, Status } from "./rows/Fold";
@@ -38,7 +38,7 @@ function Questions({ fields, position, asks }: { fields: ChatField[]; position: 
   if (asks && chat && fields.length > 0)
     return (
       <QuestionForm
-        keep={`chat.form:${chat.task}:a${position}`}
+        keep={`${position}:questions`}
         fields={fields}
         buttonKey={`a${position}`}
         onSend={(values) => chat.compose(toDraft(fields, values))}
@@ -114,7 +114,8 @@ export function ItemView({
     case "tool":
       return <ToolRow item={item} body={body} />;
     case "request":
-      return <RequestCard item={item} body={body} />;
+      // Its row draws a card, which reads more than the item.
+      return null;
     case "compaction":
       return <p className={s.note}>{COMPACTION[body.status]}</p>;
     case "preparation":

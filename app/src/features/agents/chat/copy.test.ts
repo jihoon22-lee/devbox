@@ -73,8 +73,8 @@ const table: [string, ChatItemBody, folded: string, whole: string][] = [
       complete: true,
       state: { type: "answered", answer: { type: "choice", choice: "refuse" } },
     },
-    "명령을 실행하려고 합니다\nrm -rf build\n/w\n거절함",
-    "명령을 실행하려고 합니다\nrm -rf build\n/w\n정리\n수정 src/a.ts\n@@ -1 +1 @@\n-x\n+y\n거절함",
+    "명령을 실행하려고 합니다\nrm -rf build\n폴더: /w\n거절함",
+    "명령을 실행하려고 합니다\nrm -rf build\n수정 src/a.ts\n@@ -1 +1 @@\n-x\n+y\n폴더: /w\n정리\n거절함",
   ],
   [
     "request of an answer",
@@ -86,8 +86,8 @@ const table: [string, ChatItemBody, folded: string, whole: string][] = [
       complete: true,
       state: { type: "open" },
     },
-    "fs\n어디?\n답을 기다립니다",
-    "fs\n어디?\n자리\n답을 기다립니다",
+    "질문에 답해 주세요\nfs의 질문\n어디?\n답을 기다립니다",
+    "질문에 답해 주세요\nfs의 질문\n어디?\n자리\n답을 기다립니다",
   ],
   ["compaction", { kind: "compaction", status: "done" }, "문맥을 압축했습니다", "문맥을 압축했습니다"],
   ["hidden", { kind: "hidden", name: "x" }, "표시하지 않는 항목: x", "표시하지 않는 항목: x"],
@@ -148,15 +148,49 @@ const incomplete: [string, ChatItemBody, whole: string][] = [
   [
     "request of an answer",
     cutRequest({ type: "question", text: "어디?", fields: [] }),
-    "어디?\n답을 기다립니다\n내용을 모두 보일 수 없어 거절만 할 수 있습니다.",
+    "질문에 답해 주세요\n어디?\n답을 기다립니다\n내용을 모두 보일 수 없어 거절만 할 수 있습니다.",
   ],
 ];
 test.each(incomplete)("a text that is not all there says so, as the screen does: %s", (_name, body, whole) => {
   expect(rowText(body, true)).toBe(whole);
 });
 
-const command: ChatItemBody = { kind: "command", command: "ls", output: output("출력"), status: "done" };
 const none = new Map<string, unknown>();
+type Request = Extract<ChatItemBody, { kind: "request" }>;
+const asked = (over: Partial<Request> = {}): Request => ({
+  kind: "request",
+  id: "q",
+  ask: { type: "permission", action: "tool", subject: "1. 읽기", files: [] },
+  answers: [],
+  complete: true,
+  state: { type: "open" },
+  ...over,
+});
+
+test.each<[string, Request["state"]]>([
+  ["거절함", { type: "answered", answer: { type: "choice", choice: "refuse" } }],
+  ["답을 보내는 중…", { type: "answering", answer: { type: "choice", choice: "refuse" } }],
+  ["답하지 않고 끝난 요청입니다", { type: "gone" }],
+])("a request that is not open any more has no word of what can be done: %s", (words, state) => {
+  expect(rowText(asked({ complete: false, state }), true)).toBe(`도구를 쓰려고 합니다\n1. 읽기\n${words}`);
+});
+
+test("an open request of which the card cannot show all says so, also when the daemon calls it complete", () => {
+  const ask = { type: "permission", action: "files", subject: "", files: [{ ...edit, diff: "" }] } as const;
+  expect(rowText(asked({ ask: { ...ask, files: [...ask.files] } }), true)).toBe(
+    "파일을 바꾸려고 합니다\n수정 src/a.ts\n답을 기다립니다\n내용을 모두 보일 수 없어 거절만 할 수 있습니다.",
+  );
+});
+
+test("a request has the title of its card, which the plan before it can give", () => {
+  const plan: ChatItemBody = { kind: "plan", text: "1. 읽기" };
+  const whole = "계획대로 시작하려고 합니다\n1. 읽기\n답을 기다립니다";
+  expect(rowText(asked(), true, plan)).toBe(whole);
+  expect(shownText(row(3, asked()), none, plan)).toBe(whole);
+  expect(rowText(asked(), true, { ...plan, text: "2. 고치기" })).toBe("도구를 쓰려고 합니다\n1. 읽기\n답을 기다립니다");
+});
+
+const command: ChatItemBody = { kind: "command", command: "ls", output: output("출력"), status: "done" };
 
 test("a row that is not drawn has its output only while it is unfolded", () => {
   expect(shownText(row(3, command), none)).toBe("$ ls");

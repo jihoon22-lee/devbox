@@ -6,6 +6,7 @@ import { activePane } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { useAgentData } from "./AgentData";
+import { askForRequest } from "./chat/requested";
 import { nextWaiting, stateLabel, type ToolProfile, toolLabel } from "./model";
 import { NewTaskDialog } from "./NewTaskDialog";
 import { agentCursor, useAgentsUi } from "./ui";
@@ -65,7 +66,9 @@ export function AgentCommands({
         run: () => {
           if (forward) return forward("agents.nextWaiting");
           const id = agentCursor.next?.();
-          if (id) look(id);
+          if (!id) return;
+          look(id);
+          askForRequest(id);
         },
       },
     ],

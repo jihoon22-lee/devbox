@@ -541,3 +541,34 @@ test("the open rows are told as rows, a piece of their text is not", async () =>
   expect(chat.feed().open()).toEqual([]);
   expect(told).toHaveBeenCalledTimes(1);
 });
+
+test("the state can be asked for anew, and what was on its way before is not taken for the answer", async () => {
+  const chat = await mountFeed();
+  await chat.stated(1);
+  const answers: boolean[] = [];
+  const ask = () =>
+    act(
+      async () =>
+        void chat
+          .feed()
+          .restate()
+          .then((read) => answers.push(read)),
+    );
+  await ask();
+  await chat.state(conversation({ requests: [3] }));
+  // The first one was asked for before.
+  expect(answers).toEqual([]);
+  await chat.stated(2);
+  await chat.reconnect();
+  await chat.stated(3);
+  expect(answers).toEqual([]);
+  await chat.state(conversation({ requests: [7] }));
+  expect(answers).toEqual([true]);
+  expect(chat.feed().conversation()?.requests).toEqual([7]);
+  await ask();
+  await chat.stated(4);
+  await setVisible(false);
+  expect(answers).toEqual([true, false]);
+  await ask();
+  expect(answers).toEqual([true, false, false]);
+});

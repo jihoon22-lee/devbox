@@ -47,6 +47,8 @@ export interface Feed {
    * a connection it waits for the next one.
    */
   reread(position: number): Promise<boolean>;
+  /** Reads the state around the rows. True once one that was asked for after this is there, false: let go before. */
+  restate(): Promise<boolean>;
   /** The answer of `agents.configure`. */
   accept(next: ChatConversation): void;
   /** Where the reader is: it decides which rows are let go, and where to start again. */
@@ -151,6 +153,7 @@ class Held implements Feed {
     return this.reader?.show(position) ?? Promise.resolve(false);
   };
   reread = (position: number) => this.reader?.reread(position) ?? Promise.resolve(false);
+  restate = () => this.reader?.restate() ?? Promise.resolve(false);
   accept = (next: ChatConversation) => {
     if (this.reader) return this.reader.accept(next);
     takeState(this.store, next, ++this.store.asks);

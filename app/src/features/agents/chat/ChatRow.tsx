@@ -7,7 +7,7 @@ import { rowText } from "./copy";
 import type { Feed } from "./feed";
 import { ItemView, isBlank } from "./ItemView";
 import { Copy } from "./markdown/CodeBlock";
-import { RefuseOnly } from "./RequestCard";
+import { RefuseOnly, RequestCard } from "./RequestCard";
 import { RowBoundary } from "./RowBoundary";
 import { useIsLastAnswer, useRow } from "./useFeed";
 
@@ -47,11 +47,19 @@ export const ChatRow = memo(
         {/* What a selection takes from the row. */}
         <div data-row-text>
           <RowBoundary body={item.body} below={below(item)}>
-            <ItemView item={item} workdir={workdir} asks={asks} height={height} />
+            {item.body.kind === "request" ? (
+              <RequestCard feed={feed} item={item} body={item.body} />
+            ) : (
+              <ItemView item={item} workdir={workdir} asks={asks} height={height} />
+            )}
           </RowBoundary>
         </div>
         {!OURS.has(item.body.kind) && (
-          <Copy className={s.copy} text={() => rowText(item.body, true)} onFail={copyFailed} />
+          <Copy
+            className={s.copy}
+            text={() => rowText(item.body, true, feed.row(position - 1)?.body)}
+            onFail={copyFailed}
+          />
         )}
       </article>
     );
