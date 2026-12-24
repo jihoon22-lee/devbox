@@ -48,11 +48,12 @@ async fn both_owners(cron: &str, missed: MissedPolicy) -> Fixture {
         missed,
     });
     define(&f, RunOwner::Personal, schedule).await;
+    confirm(&f, "daily", BASE).await;
     f
 }
 
 /// Another daemon on the same database and data folder.
-fn daemon(f: &Fixture) -> Arc<RuntimeService> {
+pub(super) fn daemon(f: &Fixture) -> Arc<RuntimeService> {
     let config = f.runs.execution().expect("configured").clone();
     Arc::new(
         RuntimeService::new(f.db.clone(), f.hub.clone(), f.projects.clone()).with_execution(config),
@@ -60,7 +61,7 @@ fn daemon(f: &Fixture) -> Arc<RuntimeService> {
 }
 
 /// Every claim, a personal one first: whose, for when and what became of it.
-async fn claims(f: &Fixture) -> Vec<(String, i64, ScheduleOutcome)> {
+pub(super) async fn claims(f: &Fixture) -> Vec<(String, i64, ScheduleOutcome)> {
     f.db.read(|tx| {
         tx.prepare("SELECT owner,at_ms,result FROM runtime_schedule_claims ORDER BY at_ms,owner")?
             .query_map([], |row| {
@@ -92,7 +93,7 @@ async fn rows(f: &Fixture) -> Vec<Run> {
 }
 
 /// What was raised so far, without waiting.
-async fn raised(alerts: &mut devbox_core::HubReceiver) -> usize {
+pub(super) async fn raised(alerts: &mut devbox_core::HubReceiver) -> usize {
     let mut count = 0;
     loop {
         tokio::select! {
@@ -104,7 +105,7 @@ async fn raised(alerts: &mut devbox_core::HubReceiver) -> usize {
 }
 
 /// Waits by the clock of the PC, which no test stops.
-async fn until(what: &str, mut met: impl AsyncFnMut() -> bool) {
+pub(super) async fn until(what: &str, mut met: impl AsyncFnMut() -> bool) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !met().await {
         assert!(std::time::Instant::now() < deadline, "never: {what}");

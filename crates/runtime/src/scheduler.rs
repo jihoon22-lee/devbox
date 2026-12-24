@@ -1,6 +1,8 @@
 //! Event-driven scheduling. A due occurrence is claimed on the disk before anything starts, and
 //! a claim is started once: one whose start was cut short is settled, never started again.
 use crate::{
+    personal_schedule::steps,
+    schedule_digest::digest,
     schedule_model::ScheduleClaim,
     schedule_service::{ScheduleFailure, next},
     schedule_timers::{Pending, Retry, Timers, Wake},
@@ -52,6 +54,17 @@ pub struct Scheduler {
     workers: Mutex<JoinSet<()>>,
     tick_lock: Mutex<()>,
 }
+/// What the owners of one scan share.
+#[derive(Default)]
+struct Batch {
+    failure: Option<Fail<RuntimeError>>,
+    writer_busy: bool,
+}
+impl Batch {
+    fn result(self) -> R<()> {
+        self.failure.map_or(Ok(()), Err)
+    }
+}
 impl Scheduler {
     pub fn new(service: Arc<RuntimeService>) -> Self {
         let runner = start_runner(service.clone());
@@ -93,11 +106,27 @@ impl Scheduler {
             wake
         };
         let mut startup = matches!(wake, Wake::Startup).then_some(now);
+        let mut batch = Batch::default();
+        // Personal schedules are in the database alone. They wait for no project list and
+        // take no missed-time boundary from its retry.
+        let personal = match &wake {
+            Wake::Startup | Wake::All => true,
+            Wake::Owner(owner) => *owner == RunOwner::Personal,
+            Wake::Due => timers
+                .owners
+                .get(&RunOwner::Personal)
+                .is_some_and(|timer| timer.ready(now, instant)),
+        };
+        if personal {
+            let owners = vec![RunOwner::Personal];
+            self.measure(timers, owners, (now, instant), startup, &mut batch)
+                .await;
+        }
         let owners = match wake {
             Wake::Startup | Wake::All => {
                 if let Some(retry) = timers.discovery {
                     if retry.at > instant {
-                        return Ok(());
+                        return batch.result();
                     }
                     startup = retry.startup;
                 }
@@ -109,17 +138,17 @@ impl Scheduler {
                     }
                 };
                 timers.discovery = None;
-                let owners: Vec<_> = std::iter::once(RunOwner::Personal)
-                    .chain(
-                        projects
-                            .into_iter()
-                            .map(|project| RunOwner::Project { id: project.id }),
-                    )
+                let owners: Vec<_> = projects
+                    .into_iter()
+                    .map(|project| RunOwner::Project { id: project.id })
                     .collect();
                 let listed: HashSet<_> = owners.iter().collect();
-                timers.owners.retain(|owner, _| listed.contains(owner));
+                timers
+                    .owners
+                    .retain(|owner, _| *owner == RunOwner::Personal || listed.contains(owner));
                 owners
             }
+            Wake::Owner(RunOwner::Personal) => Vec::new(),
             Wake::Owner(owner) => {
                 // The first full scan establishes the missed-policy boundary.
                 if timers
@@ -133,12 +162,24 @@ impl Scheduler {
             Wake::Due => timers
                 .owners
                 .iter()
+                .filter(|(owner, _)| **owner != RunOwner::Personal)
                 .filter(|(_, timer)| timer.ready(now, instant))
                 .map(|(owner, _)| owner.clone())
                 .collect(),
         };
-        let mut failure = None;
-        let mut writer_busy = false;
+        self.measure(timers, owners, (now, instant), startup, &mut batch)
+            .await;
+        batch.result()
+    }
+    /// Looks at each owner and keeps when to look at it again.
+    async fn measure(
+        &self,
+        timers: &mut Timers,
+        owners: Vec<RunOwner>,
+        (now, instant): (i64, Instant),
+        startup: Option<i64>,
+        batch: &mut Batch,
+    ) {
         for owner in owners {
             let waited = timers.owners.get(&owner).copied();
             let previous = match waited {
@@ -147,7 +188,7 @@ impl Scheduler {
                 _ => None,
             };
             let cutoff = waited.and_then(Pending::startup).or(startup);
-            if !writer_busy {
+            if !batch.writer_busy {
                 match self.tick_owner(&owner, now, cutoff).await {
                     Ok(Some(pending)) => {
                         timers.owners.insert(owner, pending);
@@ -158,8 +199,8 @@ impl Scheduler {
                         continue;
                     }
                     Err(error) => {
-                        writer_busy = error.writer_busy();
-                        failure.get_or_insert(error.into());
+                        batch.writer_busy = error.writer_busy();
+                        batch.failure.get_or_insert(error.into());
                     }
                 }
             }
@@ -169,7 +210,6 @@ impl Scheduler {
                 .owners
                 .insert(owner, Pending::Retry(Retry::after(previous, cutoff)));
         }
-        failure.map_or(Ok(()), Err)
     }
     async fn tick_owner(
         &self,
@@ -178,6 +218,14 @@ impl Scheduler {
         startup: Option<i64>,
     ) -> Result<Option<Pending>, ScheduleFailure> {
         let mut earliest = None;
+        let personal = *owner == RunOwner::Personal;
+        // Until a claimed start is compared, nothing is defined, deleted or confirmed: a
+        // confirmation must not reach back to a time that came before it.
+        let mut held = if personal {
+            Some(self.service.owner_lock(owner).await)
+        } else {
+            None
+        };
         // Personal work has no project file to read or to trust.
         let (file, trust, approval_stamp) = match owner.project_id() {
             Some(id) => match self.service.projects.run_config_status(id).await {
@@ -227,17 +275,36 @@ impl Scheduler {
                 .read(move |tx| schedule_store::state(tx, &stored, &id))
                 .await
                 .internal("read schedule cursor")?;
-            let approval_stamp = approval_stamp.clone();
+            // A personal schedule has a digest where a project has its approval.
+            let (approval_stamp, consent) = if personal {
+                let digest = digest(def, &steps(&merged, def));
+                let consent = ScheduleUse::of(previous.as_ref(), &digest);
+                (digest, Some(consent))
+            } else {
+                (approval_stamp.clone(), None)
+            };
+            if consent == Some(ScheduleUse::Off) {
+                continue;
+            }
             let keep_notice = previous.as_ref().is_some_and(|prior| {
-                prior.has_notice
+                prior.notice_at.is_some()
                     && prior.approval_stamp == approval_stamp
-                    && matches!(trust, TrustPreviewStatus::ApprovalRequired)
-                    && merged.matches_schedule_notice(&prior.definition, definition.source, def)
+                    && match consent {
+                        Some(consent) => consent == ScheduleUse::Changed,
+                        None => {
+                            matches!(trust, TrustPreviewStatus::ApprovalRequired)
+                                && merged.matches_schedule_notice(
+                                    &prior.definition,
+                                    definition.source,
+                                    def,
+                                )
+                        }
+                    }
             });
             let cursor = match previous {
                 Some(previous) if previous.definition == encoded => {
                     if previous.approval_stamp != approval_stamp
-                        || previous.has_notice && !keep_notice
+                        || previous.notice_at.is_some() && !keep_notice
                     {
                         let stored = owner.clone();
                         let id = def.id.clone();
@@ -311,7 +378,11 @@ impl Scheduler {
                     if outcome == ScheduleOutcome::Claimed {
                         // Authorization is repeated for both normal and missed occurrences, and
                         // its immutable graph is the only input handed to the runner.
-                        match self.service.authorize_schedule(owner, definition).await {
+                        let authorized = match held.take() {
+                            Some(held) => self.service.authorize_confirmed(definition, held).await,
+                            None => self.service.authorize_schedule(owner, definition).await,
+                        };
+                        match authorized {
                             Ok(mut graph) => {
                                 graph.schedule = Some(claim.clone());
                                 let service = self.service.clone();
@@ -343,6 +414,10 @@ impl Scheduler {
                                     .finish_schedule(claim, ScheduleOutcome::Failed, None)
                                     .await?;
                             }
+                        }
+                        // The lock was free meanwhile, so the rest is read again.
+                        if personal {
+                            return Ok(Some(Pending::Retry(Retry::at_once(startup))));
                         }
                     }
                 }

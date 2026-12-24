@@ -232,8 +232,7 @@ impl RuntimeService {
         local.retain(|d| d.id() != id);
         // What remains must not have needed it.
         merge(Vec::new(), local)?;
-        let rev = self.drop_local(&owner, id.clone()).await?;
-        self.remove_schedule_state(&owner, &id).await?;
+        let rev = self.drop_local(&owner, id).await?;
         Ok(Done {
             rev: rev.to_string(),
         })

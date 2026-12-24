@@ -41,6 +41,10 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
     title: `개인 작업은 ${field(detail, "limit")}개까지 둘 수 있습니다.`,
     action: "쓰지 않는 작업을 지운 뒤 다시 저장해 주세요.",
   }),
+  "runtime.schedule_changed": {
+    title: "예약 내용이 그사이 바뀌었습니다.",
+    action: "바뀐 내용을 확인한 뒤 다시 눌러 주세요.",
+  },
   "runtime.def_invalid": (detail) => {
     switch (field(detail, "reason")) {
       case "invalid Windows ports_hint":

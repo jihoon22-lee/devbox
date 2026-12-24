@@ -278,3 +278,51 @@ async fn a_shell_client_cannot_insert_into_a_note() {
     assert!(saved.starts_with("original note\n\n<!-- devbox:insert:"));
     assert!(saved.ends_with(" -->\none line\n"), "{saved}");
 }
+
+/// A shell may save a personal schedule and look at it, but only the app can put it in use.
+#[tokio::test]
+async fn a_shell_cannot_confirm_a_schedule() {
+    let d = TestDaemon::start();
+    let test = d.client().await;
+    let work = d.home.path().join("work");
+    std::fs::create_dir(&work).expect("owned folder");
+    let personal = json!({"kind":"personal"});
+    for def in [
+        json!({"kind":"task","id":"backup","command":"true","cwd":work}),
+        json!({"kind":"schedule","id":"nightly","task":"backup","cron":"0 3 * * *"}),
+    ] {
+        let define = json!({"owner":personal,"def":def,"saveTo":"thisPc"});
+        bounded(test.raw_call("runtime.define", define, None))
+            .await
+            .expect("definition");
+    }
+    let id = json!({"id":"nightly"});
+    let preview = async |client: &Client| {
+        let body = bounded(client.raw_call("runtime.schedule_preview", id.clone(), None))
+            .await
+            .expect("preview");
+        serde_json::from_str::<Value>(&body).expect("preview json")
+    };
+    for kind in [ClientKind::Cli, ClientKind::Mcp] {
+        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
+            .await
+            .expect("fixture client");
+        let shown = preview(&other).await;
+        assert_eq!(shown["state"], "off", "{kind:?}");
+        let confirm = json!({"id":"nightly","digest":shown["digest"]});
+        let result = bounded(other.raw_call("runtime.schedule_use", confirm, None)).await;
+        assert!(
+            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
+            "{kind:?}: {result:?}"
+        );
+        assert_eq!(preview(&test).await["state"], "off", "{kind:?}");
+    }
+    let digest = preview(&test).await["digest"].clone();
+    let confirm = json!({"id":"nightly","digest":digest});
+    let reply = renderer(&d, "runtime.schedule_use", confirm).await;
+    assert!(
+        matches!(&reply, ServerMessage::Response { error: None, .. }),
+        "{reply:?}"
+    );
+    assert_eq!(preview(&test).await["state"], "on");
+}

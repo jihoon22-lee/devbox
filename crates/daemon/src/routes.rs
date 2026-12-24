@@ -133,6 +133,12 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_runtime::RuntimePendingScheduleNotices, _, _>(|s, _, _| async move {
             s.runs.pending_schedule_notices().await
         })
+        .register::<devbox_runtime::SchedulePreview, _, _>(|s, _, p| async move {
+            s.runs.schedule_preview(p).await
+        })
+        .register::<devbox_runtime::ScheduleUseConfirm, _, _>(|s, _, p| async move {
+            s.runs.schedule_use(p).await
+        })
         .register::<devbox_runtime::RuntimeGet, _, _>(|s, _, p| async move { s.runs.get(p).await })
         .register::<devbox_runtime::RuntimeSummary, _, _>(|s, _, p| async move {
             s.runs.summary(p).await

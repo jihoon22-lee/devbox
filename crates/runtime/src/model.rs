@@ -139,5 +139,7 @@ domain_error! {
         // `path` is the folder that was stored.
         FolderChanged { id: String, path: String } = "runtime.folder_changed",
         DefinitionLimit { limit: u32 } = "runtime.definition_limit",
+        // What the user confirms is no longer what is stored.
+        ScheduleChanged { id: String } = "runtime.schedule_changed",
     }
 }

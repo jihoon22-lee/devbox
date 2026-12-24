@@ -59,10 +59,18 @@ pub(crate) fn rows(
             let mut found = row(def.group, def.id.clone(), definition);
             if let Some((schedule, encoded)) = &def.schedule {
                 let (state, last) = stored.schedules.remove(&key).unwrap_or_default();
+                let consent = def
+                    .digest
+                    .as_ref()
+                    .map(|digest| ScheduleUse::of(state.as_ref(), digest));
                 // An expression without a next time shows none.
                 let next_ms = known
                     .current
-                    .then(|| upcoming(schedule, encoded, state, now).ok().flatten())
+                    .then(|| {
+                        upcoming(schedule, encoded, state, consent, now)
+                            .ok()
+                            .flatten()
+                    })
                     .flatten();
                 found.schedule = Some(OverviewSchedule {
                     task: schedule.task.clone(),
@@ -73,6 +81,7 @@ pub(crate) fn rows(
                         result,
                         run_id,
                     }),
+                    consent,
                 });
             } else {
                 let mut mine = by_definition

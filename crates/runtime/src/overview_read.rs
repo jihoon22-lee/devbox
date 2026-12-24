@@ -2,7 +2,9 @@
 //! transaction.
 use crate::{
     overview_rows::{rows, state},
+    personal_schedule::steps,
     run_store::StoredRun,
+    schedule_digest::digest,
     schedule_store, *,
 };
 use devbox_projects::{Project, ProjectsError, TrustPreviewStatus};
@@ -36,6 +38,8 @@ pub(crate) struct CachedDef {
     pub needs_approval: bool,
     /// The schedule and the text the scheduler knows it by.
     pub schedule: Option<(ScheduleDef, String)>,
+    /// Of a personal schedule: what the user has to have confirmed.
+    pub digest: Option<String>,
 }
 pub(crate) type Defs = Arc<Vec<CachedDef>>;
 
@@ -373,7 +377,10 @@ impl RuntimeService {
     async fn read_personal(&self) -> R<Result<Defs, UnavailableReason>> {
         let (local, _) = self.local(&RunOwner::Personal).await?;
         Ok(match merge(Vec::new(), local) {
-            Ok(merged) => Ok(cached(&merged, false).internal("encode a personal schedule")?),
+            Ok(merged) => {
+                let personal = &RunOwner::Personal;
+                Ok(cached(personal, &merged, false).internal("encode a personal schedule")?)
+            }
             Err(error) => Err(unmerged(error)),
         })
     }
@@ -407,7 +414,7 @@ impl RuntimeService {
             Err(error) => return unavailable(unmerged(error), "definition"),
         };
         let approval = matches!(state.trust, TrustPreviewStatus::ApprovalRequired);
-        match cached(&merged, approval) {
+        match cached(&owner, &merged, approval) {
             Ok(defs) => Read::Defs(defs),
             Err(_) => unavailable(UnavailableReason::Failed, "schedule"),
         }
@@ -465,7 +472,11 @@ fn unmerged(error: RuntimeError) -> UnavailableReason {
     }
 }
 
-fn cached(merged: &MergedDefinitions, approval: bool) -> serde_json::Result<Defs> {
+fn cached(
+    owner: &RunOwner,
+    merged: &MergedDefinitions,
+    approval: bool,
+) -> serde_json::Result<Defs> {
     let approval = if approval { merged.approval_ids() } else { Default::default() };
     let mut defs = Vec::with_capacity(merged.defs.len());
     for definition in &merged.defs {
@@ -477,12 +488,19 @@ fn cached(merged: &MergedDefinitions, approval: bool) -> serde_json::Result<Defs
                 (OverviewGroup::Schedule, Some((d.clone(), encoded)))
             }
         };
+        let digest = match &definition.def {
+            RunDef::Schedule(d) if *owner == RunOwner::Personal => {
+                Some(digest(d, &steps(merged, d)))
+            }
+            _ => None,
+        };
         defs.push(CachedDef {
             id: definition.def.id().into(),
             group,
             source: definition.source,
             needs_approval: approval.contains(definition.def.id()),
             schedule,
+            digest,
         });
     }
     Ok(Arc::new(defs))

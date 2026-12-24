@@ -35,6 +35,14 @@ impl Retry {
             startup,
         }
     }
+    /// Nothing failed; the owner only has to be looked at once more.
+    pub fn at_once(startup: Option<i64>) -> Self {
+        Self {
+            at: Instant::now(),
+            seconds: 0,
+            startup,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

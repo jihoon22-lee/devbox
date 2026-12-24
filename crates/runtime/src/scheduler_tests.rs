@@ -9,6 +9,8 @@ use devbox_core::{
 };
 #[path = "scheduler_notice_tests.rs"]
 mod notices;
+#[path = "personal_schedule_tests.rs"]
+mod personal;
 #[path = "schedule_restart_tests.rs"]
 mod restart;
 #[path = "scheduler_retry_tests.rs"]
@@ -113,6 +115,19 @@ async fn define_schedule(f: &Fixture, cron: &str, missed: MissedPolicy) {
         })
         .await
         .expect("fixture result");
+}
+/// The user looks at a personal schedule and confirms it at `at`.
+async fn confirm(f: &Fixture, id: &str, at: i64) {
+    let shown = f
+        .runs
+        .schedule_preview(PersonalScheduleId { id: id.into() });
+    let digest = shown.await.expect("preview").digest;
+    let confirmed = UseSchedule {
+        id: id.into(),
+        digest,
+    };
+    let done = f.runs.confirm_schedule(confirmed, || at);
+    done.await.expect("confirmed");
 }
 async fn approve(f: &Fixture) {
     use devbox_projects::*;

@@ -90,9 +90,6 @@ impl RuntimeService {
             id: schedule.task.clone(),
             worktree: None,
         };
-        if target.owner == RunOwner::Personal {
-            return Ok(self.authorize_personal(&target).await?);
-        }
         self.authorize_graph(&target, Some(expected)).await
     }
 

@@ -86,8 +86,11 @@ pub(crate) fn pending(
 pub(crate) struct State {
     pub definition: String,
     pub cursor: i64,
-    pub has_notice: bool,
+    pub notice_at: Option<i64>,
+    /// The digest of the notice for a personal schedule.
     pub approval_stamp: String,
+    /// Only a personal schedule has one: what the user confirmed.
+    pub confirmed: Option<String>,
 }
 pub(crate) fn state(
     tx: &Transaction<'_>,
@@ -95,15 +98,16 @@ pub(crate) fn state(
     id: &str,
 ) -> rusqlite::Result<Option<State>> {
     tx.query_row(
-        "SELECT definition,cursor_ms,trust_notice_at_ms IS NOT NULL,approval_stamp
+        "SELECT definition,cursor_ms,trust_notice_at_ms,approval_stamp,confirmed_digest
          FROM runtime_schedule_state WHERE owner=?1 AND id=?2",
         params![owner.key(), id],
         |r| {
             Ok(State {
                 definition: r.get(0)?,
                 cursor: r.get(1)?,
-                has_notice: r.get(2)?,
+                notice_at: r.get(2)?,
                 approval_stamp: r.get(3)?,
+                confirmed: r.get(4)?,
             })
         },
     )
@@ -134,6 +138,22 @@ pub(crate) fn establish(
             keep_notice,
             owner.project_id()
         ],
+    )?;
+    Ok(())
+}
+/// The user confirmed a personal schedule. Its times count from now on.
+pub(crate) fn confirm(
+    tx: &Transaction<'_>,
+    id: &str,
+    definition: &str,
+    now: i64,
+    digest: &str,
+) -> rusqlite::Result<()> {
+    let owner = RunOwner::Personal;
+    establish(tx, &owner, id, definition, now, digest, false)?;
+    tx.execute(
+        "UPDATE runtime_schedule_state SET confirmed_digest=?3 WHERE owner=?1 AND id=?2",
+        params![owner.key(), id, digest],
     )?;
     Ok(())
 }
@@ -206,7 +226,8 @@ pub(crate) fn settle_open(tx: &Transaction<'_>) -> rusqlite::Result<HashSet<RunO
 
 /// The scan might predate a reapproval and subsequent edit. Publish once
 /// for the consent record observed by the actual rejection, in the same
-/// transaction that moved this occurrence to its terminal state.
+/// transaction that moved this occurrence to its terminal state. A personal
+/// schedule confirmed since that rejection needs none.
 pub(crate) fn mark_trust_notice(
     tx: &Transaction<'_>,
     claim: &ScheduleClaim,
@@ -215,7 +236,8 @@ pub(crate) fn mark_trust_notice(
     tx.execute(
         "UPDATE runtime_schedule_state SET trust_notice_at_ms=?3,approval_stamp=?4,
             legacy_notice_until_ms=NULL
-         WHERE owner=?1 AND id=?2 AND (trust_notice_at_ms IS NULL OR approval_stamp<>?4)",
+         WHERE owner=?1 AND id=?2 AND (trust_notice_at_ms IS NULL OR approval_stamp<>?4)
+           AND confirmed_digest IS NOT ?4",
         params![
             RunOwner::of(claim.project_id.as_deref()).key(),
             claim.schedule_id,

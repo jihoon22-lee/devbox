@@ -1,5 +1,7 @@
 use crate::{
     owner::required,
+    personal_schedule::steps,
+    schedule_digest::digest,
     schedule_model::ScheduleClaim,
     service::{project_error, publish_changed},
     *,
@@ -69,13 +71,17 @@ pub(crate) fn next(def: &ScheduleDef, after: i64) -> R<Option<i64>> {
         })
 }
 /// The next time a schedule shows: after its cursor, when the scheduler keeps
-/// one for this very definition.
+/// one for this very definition. A personal schedule not in use has none.
 pub(crate) fn upcoming(
     def: &ScheduleDef,
     encoded: &str,
     state: Option<schedule_store::State>,
+    consent: Option<ScheduleUse>,
     now: i64,
 ) -> R<Option<i64>> {
+    if consent.is_some_and(|consent| consent != ScheduleUse::On) {
+        return Ok(None);
+    }
     let cursor = state
         .filter(|s| s.definition == encoded)
         .map_or(now, |s| s.cursor.max(now));
@@ -130,7 +136,7 @@ impl RuntimeService {
             .read(schedule_store::pending_projects)
             .await
             .internal("read projects with pending schedule notices")?;
-        let mut items = Vec::new();
+        let mut items = self.personal_schedule_notices().await?;
         for project in projects {
             let owner = RunOwner::Project {
                 id: project.clone(),
@@ -186,18 +192,21 @@ impl RuntimeService {
 
     pub async fn schedules(&self, p: SchedulesQuery) -> R<SchedulesResult> {
         let owner = required(p.owner, p.project_id)?;
-        let project_id = owner.project_id().ok_or(RuntimeError::OwnerRequired)?;
-        let state = self
-            .projects
-            .run_config_status(project_id)
-            .await
-            .map_err(project_error)?;
+        // Personal work has no project file to read.
+        let file = match owner.project_id() {
+            Some(project_id) => {
+                let state = self.projects.run_config_status(project_id).await;
+                state.map_err(project_error)?.config.definitions()
+            }
+            None => Vec::new(),
+        };
         let (local, _) = self.local(&owner).await?;
-        let merged = merge(state.config.definitions(), local)?;
+        let merged = merge(file, local)?;
         let mut items = Vec::new();
-        for definition in merged.defs {
-            let encoded = serde_json::to_string(&definition).internal("encode current schedule")?;
-            if let RunDef::Schedule(def) = definition.def {
+        for definition in &merged.defs {
+            let encoded = serde_json::to_string(definition).internal("encode current schedule")?;
+            if let RunDef::Schedule(def) = &definition.def {
+                let personal = owner == RunOwner::Personal;
                 let owner = owner.clone();
                 let id = def.id.clone();
                 let (state, last) = self
@@ -210,15 +219,18 @@ impl RuntimeService {
                     })
                     .await
                     .internal("read schedule status")?;
+                let consent = personal
+                    .then(|| ScheduleUse::of(state.as_ref(), &digest(def, &steps(&merged, def))));
                 let now = Utc::now().timestamp_millis();
                 items.push(ScheduleStatus {
                     id: def.id.clone(),
                     cron: def.cron.clone(),
-                    next: upcoming(&def, &encoded, state, now)?.map(timestamp),
+                    next: upcoming(def, &encoded, state, consent, now)?.map(timestamp),
                     last: last.map(|(at, result, _)| ScheduleLast {
                         at: timestamp(at),
                         result,
                     }),
+                    consent,
                 });
             }
         }
@@ -289,19 +301,25 @@ pub(crate) fn schedule_alert(
     raise(hub, rev, &schedule_notification(claim, outcome, run_id));
 }
 
-fn schedule_notification(
+pub(crate) fn schedule_notification(
     claim: &ScheduleClaim,
     outcome: ScheduleOutcome,
     run_id: Option<String>,
 ) -> Notification {
     // The app keeps the IDs it has shown: a project's must never change.
     let scope = claim.project_id.as_deref().unwrap_or("personal");
+    let unapproved = outcome == ScheduleOutcome::SkippedTrust;
     Notification {
         id: format!("schedule-{scope}-{}-{}", claim.schedule_id, claim.at),
         project_id: claim.project_id.clone(),
-        task: Some(claim.task.clone()),
+        // A personal schedule is confirmed at its own row, so its notice leads there.
+        task: Some(if unapproved && claim.project_id.is_none() {
+            claim.schedule_id.clone()
+        } else {
+            claim.task.clone()
+        }),
         run_id,
-        reason: if outcome == ScheduleOutcome::SkippedTrust {
+        reason: if unapproved {
             NotificationReason::ScheduleTrustRequired
         } else {
             NotificationReason::ScheduleFailed

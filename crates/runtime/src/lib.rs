@@ -41,6 +41,7 @@ mod owner_schema_tests;
 mod personal;
 #[cfg(test)]
 mod personal_run_tests;
+mod personal_schedule;
 #[cfg(test)]
 mod personal_tests;
 mod reconcile;
@@ -49,6 +50,9 @@ mod run_index;
 mod run_index_tests;
 mod run_model;
 mod run_store;
+mod schedule_digest;
+#[cfg(test)]
+mod schedule_digest_tests;
 mod schedule_model;
 mod schedule_service;
 mod schedule_store;
@@ -131,6 +135,8 @@ method!(pub RuntimeSummary = "runtime.summary", query, RunSummaryQuery => RunSum
 method!(pub RuntimeRuns = "runtime.runs", query, RunsQuery => RunsResult, RuntimeError);
 method!(pub RuntimeSchedules = "runtime.schedules", query, SchedulesQuery => SchedulesResult, RuntimeError);
 method!(pub RuntimePendingScheduleNotices = "runtime.pending_schedule_notices", query, PendingScheduleNoticesQuery => PendingScheduleNotices, RuntimeError);
+method!(pub SchedulePreview = "runtime.schedule_preview", query, PersonalScheduleId => SchedulePreviewed, RuntimeError);
+method!(pub ScheduleUseConfirm = "runtime.schedule_use", mutation, UseSchedule => devbox_protocol::Done, RuntimeError);
 topic!(pub RuntimeChanged = "runtime.changed", RuntimeChange);
 
 pub fn export<X: Exporter>(x: &mut X) {
@@ -139,6 +145,8 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<RuntimeDetect>();
     x.method::<RuntimeSchedules>();
     x.method::<RuntimePendingScheduleNotices>();
+    x.method::<SchedulePreview>();
+    x.method::<ScheduleUseConfirm>();
     x.method::<RuntimeStart>();
     x.method::<RuntimeStop>();
     x.method::<RuntimeRestart>();

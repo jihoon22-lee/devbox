@@ -297,6 +297,8 @@ impl RuntimeService {
             .write_checked_with_commit(
                 move |tx| {
                     store::undefine(tx, &stored, &id)?;
+                    // With what is kept of a schedule: the same one again starts anew.
+                    schedule_store::remove(tx, &stored, &id)?;
                     Ok(Ok::<_, RuntimeError>(()))
                 },
                 move |_, rev| publish_changed(&hub, &area, &changed, rev),
