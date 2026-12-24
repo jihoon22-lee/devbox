@@ -1,7 +1,8 @@
-import { type CSSProperties, useCallback, useRef } from "react";
+import { type CSSProperties, useCallback, useLayoutEffect, useRef } from "react";
 import { SplitPane, useToasts } from "../../ui";
 import { useNarrow } from "../../ui/useNarrow";
 import type { Target } from "../../workbench/target";
+import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { editLayer } from "./editor";
 import { NoteEditor } from "./NoteEditor";
@@ -57,6 +58,11 @@ export function NoteBody({
   const onLayerFailed = useCallback(() => {
     if (docId) useNoteViews.getState().fail(docId);
   }, [docId]);
+  // The editor sees only its box change, and its text has another width inside it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `wide` is what changes that width
+  useLayoutEffect(() => {
+    if (docId) activeEditors.get(docId)?.requestMeasure();
+  }, [docId, wide]);
   /** The line at `at` of the text as it is now, in what is read. */
   const goTo = (at: number) => {
     if (!rendering.drawing) return;

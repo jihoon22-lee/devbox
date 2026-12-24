@@ -25,6 +25,22 @@ export interface EditorPage {
   undoAll(): Promise<string>;
 }
 
+export type Methods = Omit<NoteEditorPage, "open">;
+/** The page's own functions that `EditorPage` does not have. */
+export function call<M extends keyof Methods>(
+  { page }: EditorPage,
+  name: M,
+  ...args: Parameters<Methods[M]>
+): Promise<Awaited<ReturnType<Methods[M]>>> {
+  return page.evaluate(
+    ([name, args]) =>
+      (window as unknown as { noteEditor: Record<string, (...args: unknown[]) => unknown> }).noteEditor[name]?.(
+        ...args,
+      ),
+    [name, args] as [string, unknown[]],
+  ) as Promise<Awaited<ReturnType<Methods[M]>>>;
+}
+
 export const test = base.extend<{ editor: EditorPage }, { site: string }>({
   site: [
     async ({ browser }, use, worker) => {

@@ -14,6 +14,8 @@ const plain = ({ page }: EditorPage) =>
 
 const NOTE = "# 제목\n\n둘째 \n\n셋째";
 const DONE = "# 제목\n\n둘째 하나\n\n셋째";
+/** The same in the edit view, with the cursor in the middle. */
+const EDITED = DONE.replace("# ", "");
 
 async function composed(editor: EditorPage) {
   await editor.open(NOTE, { views: true });
@@ -28,7 +30,7 @@ test("the source takes the place of the edit view after the word", async ({ edit
   await expect(button(editor, "source")).toHaveAttribute("aria-pressed", "true");
   await editor.page.waitForTimeout(300);
   expect(await plain(editor)).toBe(false);
-  expect(await editor.read()).toMatchObject({ text: DONE, shown: DONE, starts: 2, ends: 1 });
+  expect(await editor.read()).toMatchObject({ text: DONE, shown: EDITED, starts: 2, ends: 1 });
   await editor.ime.commit();
   await expect.poll(() => plain(editor)).toBe(true);
   expect(await editor.read()).toMatchObject({ text: DONE, shown: DONE, starts: 2, ends: 2, failed: 0 });
@@ -41,11 +43,11 @@ test("the reading view covers the editor after the word", async ({ editor }) => 
   await expect(button(editor, "read")).toHaveAttribute("aria-pressed", "true");
   await editor.page.waitForTimeout(300);
   await expect(reading(editor)).toHaveCount(0);
-  expect(await editor.read()).toMatchObject({ text: DONE, shown: DONE, starts: 2, ends: 1 });
+  expect(await editor.read()).toMatchObject({ text: DONE, shown: EDITED, starts: 2, ends: 1 });
   await editor.ime.commit();
   await expect(reading(editor)).toContainText("둘째 하나");
   await expect(editor.page.locator(".cm-editor")).toBeHidden();
   await choose(editor, "edit");
   await expect(reading(editor)).toHaveCount(0);
-  expect(await editor.read()).toMatchObject({ text: DONE, shown: DONE });
+  expect(await editor.read()).toMatchObject({ text: DONE, shown: EDITED });
 });

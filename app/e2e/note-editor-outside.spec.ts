@@ -1,22 +1,5 @@
 /** Text that comes from outside while a word is composed leaves the word where it is, and is not lost. */
-import { type EditorPage, expect, test } from "./editor-page";
-import type { NoteEditorPage } from "./pages/note-editor";
-
-type Methods = Omit<NoteEditorPage, "open">;
-/** The page's own functions that `EditorPage` does not have. */
-function call<M extends keyof Methods>(
-  { page }: EditorPage,
-  name: M,
-  ...args: Parameters<Methods[M]>
-): Promise<Awaited<ReturnType<Methods[M]>>> {
-  return page.evaluate(
-    ([name, args]) =>
-      (window as unknown as { noteEditor: Record<string, (...args: unknown[]) => unknown> }).noteEditor[name]?.(
-        ...args,
-      ),
-    [name, args] as [string, unknown[]],
-  ) as Promise<Awaited<ReturnType<Methods[M]>>>;
-}
+import { call, type EditorPage, expect, type Methods, test } from "./editor-page";
 
 type Pairs = Parameters<Methods["rewrite"]>[0];
 const word = "하나의";
@@ -32,7 +15,9 @@ async function toWord({ page }: EditorPage, back = 0) {
 async function check(editor: EditorPage, whole: string, failed = 0) {
   await expect.poll(async () => (await call(editor, "read")).saved).toBe(whole);
   const seen = await call(editor, "read");
-  expect(seen).toMatchObject({ text: whole, shown: whole, stored: whole, failed });
+  // Without the edit view, which has failed, an item keeps its mark on the screen.
+  const shown = failed ? whole : whole.replace(/^- /gm, "•");
+  expect(seen).toMatchObject({ text: whole, shown, stored: whole, failed });
   expect(seen.starts).toBeGreaterThan(0);
   expect(seen.ends).toBe(seen.starts);
 }

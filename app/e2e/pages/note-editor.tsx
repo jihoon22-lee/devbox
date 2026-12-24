@@ -1,6 +1,7 @@
 /** The editor alone over a fake documents daemon, for the browser tests in `editor-page.ts`. Not in the product. */
-import { undo } from "@codemirror/commands";
-import { type EditorState, type Extension } from "@codemirror/state";
+import { isolateHistory, undo } from "@codemirror/commands";
+import { forceParsing } from "@codemirror/language";
+import { type EditorState, type Extension, Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 import "../../src/ui/tokens.css";
 import "../../src/ui/global.css";
@@ -69,6 +70,7 @@ const atEnd = (state: EditorState, probe: Probe) =>
 
 const layers: Record<string, Extension> = {
   note: editLayer,
+  source: codeColors,
   field: decorated((state) => {
     check(state);
     return Decoration.set(Decoration.line({ class: "probe" }).range(0));
@@ -117,9 +119,12 @@ const layers: Record<string, Extension> = {
     ),
   ),
 };
-for (const name of Object.keys(layers)) if (name !== "note") layers[name] = [guard, layers[name] ?? [], codeColors];
+for (const name of Object.keys(layers))
+  if (name !== "note" && name !== "source") layers[name] = [guard, layers[name] ?? [], codeColors];
 
-const key = { root: "vault", path: "note.md" };
+/** Each note that is opened is another one, which this window has never shown. */
+let key = { root: "vault", path: "note.md" };
+let opened = 0;
 const other = { root: "vault", path: "other.md" };
 const wire = new NotesWire();
 wire.handlers["notes.render"] = drawLines;
@@ -168,10 +173,14 @@ interface Options {
   zoom?: number;
   /** With the three views of a note around the editor, which has the layer of notes then. */
   views?: boolean;
+  /** The app has just made this note. Only with `views`. */
+  made?: boolean;
 }
 const root = createRoot(document.getElementById("root") as HTMLElement);
 let shownWith: Options = {};
 const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+const area = document.createElement("textarea");
+const clock = Date.now;
 
 /** Shows this note, or nothing at all, and waits until the editor has it. */
 async function show(note: typeof key | undefined) {
@@ -207,13 +216,60 @@ const noteEditor = {
   async open(text: string, options: Options = {}) {
     shownWith = options;
     if (options.zoom) document.documentElement.style.zoom = String(options.zoom);
+    if (opened++) key = { root: "vault", path: `note-${opened}.md` };
+    else {
+      daemon.write(other, "다른 노트");
+      useDocuments.getState().connect(daemon, { journal: memoryJournal(), windowId: "main" });
+      useDocuments.getState().open(other, { kind: "note" });
+    }
+    if (options.made) useNoteViews.getState().settle(key.path, true);
     daemon.write(key, text);
-    daemon.write(other, "다른 노트");
-    useDocuments.getState().connect(daemon, { journal: memoryJournal(), windowId: "main" });
     useDocuments.getState().open(key, { kind: "note" });
-    useDocuments.getState().open(other, { kind: "note" });
     await useDocuments.getState().settled();
     await show(key);
+    Object.assign(counts, { starts: 0, ends: 0, failed: 0 });
+  },
+  focus: () => editor().focus(),
+  /** Another text in the same editor, not to be undone. `¦` is the cursor, two of them are a selection. */
+  async put(marked: string) {
+    const view = editor();
+    const [before = "", inside = "", after] = marked.split("¦");
+    const text = before + inside + (after ?? "");
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: text },
+      selection: { anchor: before.length, head: before.length + (after === undefined ? 0 : inside.length) },
+      annotations: [Transaction.addToHistory.of(false), isolateHistory.of("full")],
+      scrollIntoView: true,
+    });
+    forceParsing(view, text.length, 5000);
+    view.focus();
+    Object.assign(counts, { starts: 0, ends: 0 });
+    await frame();
+  },
+  /** The text with the cursor or the selection in it, as `put` takes it. */
+  marked() {
+    const { doc, selection } = editor().state;
+    const { from, to, empty } = selection.main;
+    return `${doc.sliceString(0, from)}¦${empty ? "" : `${doc.sliceString(from, to)}¦`}${doc.sliceString(to)}`;
+  },
+  /** The same text in a plain field, to compare what an input method does there. */
+  plainField(marked: string | null) {
+    if (marked === null) return area.remove();
+    area.value = marked.replaceAll("¦", "");
+    document.body.append(area);
+    area.focus();
+    area.setSelectionRange(marked.indexOf("¦"), marked.indexOf("¦"));
+    Object.assign(counts, { starts: 0, ends: 0 });
+  },
+  /** Where the letter at `at` is on the screen. */
+  letter(at: number) {
+    const { left = 0, top = 0, bottom = 0 } = editor().coordsAtPos(at, 1) ?? {};
+    return { left, top, bottom, middle: (top + bottom) / 2 };
+  },
+  /** The parser is given 20 ms a key. Now the clock says they are over at its second look. */
+  late(on: boolean) {
+    let ahead = 0;
+    Date.now = on ? () => clock() + (ahead += 30) : clock;
   },
   showNote: () => show(key),
   showOther: () => show(other),

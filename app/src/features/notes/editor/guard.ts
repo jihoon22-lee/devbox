@@ -219,6 +219,11 @@ export function on<E extends Event>(
   return off;
 }
 
+/** Runs `run` once what goes on now is over. */
+export function later(view: EditorView, run: () => void): void {
+  setTimeout(() => safely(view.state, run, undefined));
+}
+
 /** A tooltip's `create`. CodeMirror tells tooltips apart by this function, so make one for each target once. */
 export function bubble(draw: (view: EditorView) => TooltipView): (view: EditorView) => TooltipView {
   return (view) => {

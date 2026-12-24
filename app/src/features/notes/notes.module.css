@@ -310,6 +310,7 @@
 .read .previewBody {
   max-width: var(--note-width, 76ch);
   margin-inline: auto;
+  padding: var(--space-3) 24px var(--space-3) 48px;
 }
 .readError {
   display: flex;
@@ -320,9 +321,57 @@
   color: var(--danger);
   font-size: var(--text-sm);
 }
+/* The type of the edit view: `editor/look.ts` has the same values. */
 .previewBody {
   padding: var(--space-3) var(--space-4);
-  line-height: var(--leading-body);
+  font-size: var(--text-md);
+  line-height: 1.6;
+}
+.previewBody :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0;
+  padding-top: 8px;
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+.previewBody h1 {
+  padding-top: 16px;
+  font-size: var(--text-2xl);
+}
+.previewBody h2 {
+  padding-top: 14px;
+  font-size: var(--text-xl);
+}
+.previewBody h3 {
+  padding-top: 10px;
+  font-size: var(--text-lg);
+}
+.previewBody :is(h5, h6) {
+  color: var(--fg-muted);
+}
+.previewBody :is(code, pre) {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+.previewBody code {
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  border-radius: 3px;
+}
+.previewBody pre {
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-2);
+}
+.previewBody pre code {
+  background: none;
+}
+.previewBody blockquote {
+  margin-inline: 0;
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--fg-subtle);
+}
+.previewBody hr {
+  height: 1px;
+  border: 0;
+  background: var(--fg-subtle);
 }
 .previewBody a[data-href],
 .previewBody a[data-wiki] {

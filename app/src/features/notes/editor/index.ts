@@ -1,6 +1,9 @@
-/** What a note's edit view adds to the editor. The order is the precedence. */
 import type { Extension } from "@codemirror/state";
-import { codeColors } from "../../../ui/code/theme";
+import { caret } from "./caret";
 import { guard } from "./guard";
+import { look } from "./look";
+import { marks } from "./marks";
+import { near } from "./near";
 
-export const editLayer: Extension = [guard, codeColors];
+/** All of the edit view, first the one that wins. */
+export const editLayer: Extension = [guard, caret, marks, near, look];

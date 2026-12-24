@@ -13,6 +13,7 @@ import {
   guard,
   handlers,
   keys,
+  later,
   listener,
   noteHost,
   on,
@@ -320,6 +321,14 @@ describe("on", () => {
     window.dispatchEvent(new Event("pointermove"));
     expect(run).not.toHaveBeenCalled();
   });
+});
+
+test("what runs later leaves when it throws", () => {
+  const mounted = mount([]);
+  const run = vi.fn(fail);
+  later(mounted.view, run);
+  expect(run).not.toHaveBeenCalled();
+  left(mounted);
 });
 
 describe("bubble", () => {
