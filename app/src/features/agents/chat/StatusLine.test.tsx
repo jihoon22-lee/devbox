@@ -199,7 +199,7 @@ test.each<[OpenFailure, string]>([
     { type: "otherConversation" },
     "[재연결]을 누르세요. 다시 같으면 [주 창에서 열기]를 누르고 그 창에서 새로 시작하세요.",
   ],
-  [{ type: "otherSettings" }, "[주 창에서 열기]를 누르고 그 창에서 새로 시작하세요."],
+  [{ type: "otherSettings" }, "모델이나 권한을 다시 고른 뒤 [재연결]을 누르세요."],
   [
     { type: "tooOld", version: "0.1" },
     "도구를 업데이트한 뒤 [재연결]을 누르거나, [주 창에서 열기]를 누르고 그 창에서 새로 시작하세요.",
@@ -339,7 +339,7 @@ const change = (over: Partial<ChatPending>): ChatPending => ({
 });
 
 test.each<[Partial<ChatPending>, string]>([
-  [{ state: "refused", message: "not here" }, "추론 수준을 바꾸지 못했습니다: not here"],
+  [{ state: "refused", message: "not here" }, "추론을 바꾸지 못했습니다: not here"],
   [{ state: "refused", key: "model" }, "모델을 바꾸지 못했습니다"],
   [
     { state: "confirm", key: "permission" },
@@ -393,14 +393,69 @@ test("a setting that ends running work is asked about first", async () => {
       error: { code: "agents.work_running", detail: { state: "s", turn: false, items: ["x"], total: 1, known: true } },
     }),
   );
-  fireEvent.click(await screen.findByRole("button", { name: "모두 끝내고 바꾸기" }));
+  fireEvent.click(await screen.findByRole("button", { name: "모두 끝내고 적용" }));
   await waitFor(() => expect(wire.requests("agents.configure")).toHaveLength(2));
   expect(wire.request("agents.configure", -1).params).toEqual({ ...first!, stopRunning: true, confirmed: "s" });
   await refuse(wire, "agents.configure", "agents.settings_changed");
-  expect(screen.getByRole("alert")).toHaveTextContent("그 사이 설정이 바뀌었습니다");
-  // Nothing of it is said of another change.
-  wire.show({ settingsVersion: 5, pending: [change({ state: "confirm", key: "model", atMs: 2 })] });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  // The head of the conversation says why (`ChatHeader.test.tsx`).
   expect(screen.queryByRole("alert")).toBeNull();
+  expect(button("변경 취소")).not.toHaveAttribute("aria-disabled");
+});
+
+/** What the daemon says to a permission that allows more, or that it cannot compare. */
+const widens = (wire: ProjectWire) => refuse(wire, "agents.configure", "agents.setting_widens");
+
+test("a permission that waits is asked about again before it is sent", async () => {
+  const pending = [change({ state: "confirm", key: "permission", value: "all" })];
+  const permissions = [
+    { value: "ask", label: "실행 전에 묻기", note: "" },
+    { value: "all", label: "모두 허용", note: "묻지 않고 씁니다" },
+  ];
+  const state = { settingsVersion: 4, pending, permissions, chosen: { permission: "all" } };
+  const wire = await mount({ ...state, reported: { permission: { value: "ask", detail: "" } } });
+  fireEvent.click(button("확인하고 바꾸기")!);
+  await waitFor(() => expect(wire.requests("agents.configure")).toHaveLength(1));
+  // It may have been widened in another window.
+  expect(wire.request("agents.configure").params).toEqual({
+    id: "c",
+    generation: 1,
+    version: 4,
+    change: { type: "set", key: "permission", value: "all" },
+  });
+  await widens(wire);
+  const asked = screen.getByRole("dialog", { name: "권한을 넓힐까요?" });
+  expect(asked).toHaveTextContent("지금: 실행 전에 묻기바꾼 뒤: 모두 허용묻지 않고 씁니다");
+  fireEvent.click(button("취소")!);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  // The daemon compares what it goes back to as well: without a question it could not be given up.
+  fireEvent.click(button("변경 취소")!);
+  await waitFor(() => expect(wire.requests("agents.configure")).toHaveLength(2));
+  await widens(wire);
+  expect(screen.getByRole("dialog", { name: "권한을 넓힐까요?" })).toHaveTextContent("바꾼 뒤: 바꾸기 전의 권한");
+});
+
+test("an instruction that waits behind a changed setting is explained", async () => {
+  const queue = {
+    paused: null,
+    direct: "i",
+    items: [
+      {
+        id: "i",
+        content: { type: "text" as const, text: "글" },
+        state: "queued" as const,
+        reason: null,
+        version: 1,
+        atMs: 1,
+      },
+    ],
+  };
+  const wire = await mount({ queue, pending: [change({ state: "waiting" })] }, chatTask("c", "running"));
+  expect(said()).toBe("바꾼 설정을 확인하는 중…");
+  wire.show({ queue: { ...queue, paused: "setting" }, pending: [change({ state: "refused" })] });
+  expect(said()).toBe("추론을 바꾸지 못했습니다");
+  expect(button("변경 취소")).toBeInTheDocument();
 });
 
 test("without a connection every button is locked", async () => {

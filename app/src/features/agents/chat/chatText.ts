@@ -64,11 +64,10 @@ function openText(why: OpenFailure, tool: string, popout?: boolean): Words {
           ? "[재연결]을 누르세요. 다시 같으면 [주 창에서 열기]를 누르고 그 창에서 새로 시작하세요."
           : "[재연결]을 누르세요. 다시 같으면 [터미널에서 새로 시작]을 누르세요.",
       };
-    // No screen chooses a permission yet, so [재연결] would stop for the same reason.
     case "otherSettings":
       return {
         title: "도구가 고른 모델이나 권한을 쓰지 않아 멈췄습니다",
-        next: popout ? "[주 창에서 열기]를 누르고 그 창에서 새로 시작하세요." : "[터미널에서 새로 시작]을 누르세요.",
+        next: "모델이나 권한을 다시 고른 뒤 [재연결]을 누르세요.",
       };
     case "folderFiles":
       return {
@@ -115,7 +114,7 @@ export function startAgain(failure: ChatFailure): boolean {
   return failure.type === "open" && ["gone", "otherConversation", "otherSettings", "tooOld"].includes(failure.why.type);
 }
 
-const SETTING: Record<SettingKey, string> = { model: "모델", effort: "추론 수준", permission: "권한" };
+export const SETTING: Record<SettingKey, string> = { model: "모델", effort: "추론", permission: "권한" };
 
 /** What the status line says of a conversation, by the row that `chatStatus` found. `undefined`: nothing. */
 export function statusText(

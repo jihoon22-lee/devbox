@@ -1,5 +1,5 @@
 import type { ChatFileChange, ChatItemBody, NoticeCode } from "../../../rpc/gen/rpc";
-import { changeText, noticeText, openTail, rowName, TAIL } from "./chatText";
+import { changeText, failureText, noticeText, openTail, rowName, startAgain, TAIL } from "./chatText";
 
 test.each<[ChatFileChange, string]>([
   [{ type: "add" }, "추가"],
@@ -92,4 +92,11 @@ test.each<[string, ChatItemBody]>([
   ["표시하지 않는 항목", { kind: "hidden", name: "x" }],
 ])("a row is named %s", (name, body) => {
   expect(rowName(body, "Codex")).toBe(name);
+});
+
+test("settings the tool did not take can be chosen anew, also in a popout", () => {
+  const failure = { type: "open" as const, why: { type: "otherSettings" as const } };
+  const next = "모델이나 권한을 다시 고른 뒤 [재연결]을 누르세요.";
+  for (const popout of [false, true]) expect(failureText(failure, "Codex", popout).next).toBe(next);
+  expect(startAgain(failure)).toBe(true);
 });

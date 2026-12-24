@@ -3,9 +3,9 @@ import { useRpcQuery } from "../../../rpc/query";
 import { appendLast, useDrafts } from "../detail/drafts";
 import { type AgentTask, toolLabel } from "../model";
 import s from "./Chat.module.css";
+import { ChatHeader } from "./ChatHeader";
 import { ChatList } from "./ChatList";
 import { Composer } from "./Composer";
-import type { Feed } from "./feed";
 import { ListProvider } from "./listHandle";
 import { OpenedContext, openedOf } from "./opened";
 import { QueueList } from "./QueueList";
@@ -15,17 +15,7 @@ import { RequestLine } from "./RequestLine";
 import { StatusLine } from "./StatusLine";
 import { StillRunning } from "./StillRunning";
 import { ToComposerContext } from "./toComposer";
-import { useConversation, useFeed } from "./useFeed";
-
-/** The permission the tool says it works with. */
-function PermissionLine({ feed }: { feed: Feed }) {
-  const reported = useConversation(feed, (now) => now.reported);
-  const choices = useConversation(feed, (now) => now.permissions);
-  const permission = reported?.permission;
-  if (!permission) return null;
-  const name = choices?.find((choice) => choice.value === permission.value)?.label;
-  return <p className={s.permission}>{name ? `권한: ${name} · ${permission.detail}` : `권한: ${permission.detail}`}</p>;
-}
+import { useFeed } from "./useFeed";
 
 export function ChatTab({
   task,
@@ -66,7 +56,7 @@ export function ChatTab({
   return (
     <div className={s.chat} data-chat={task.id} onKeyDown={leaveList}>
       <ListProvider>
-        <PermissionLine feed={feed} />
+        <ChatHeader feed={feed} task={task} popout={popout} />
         <RequestedLine feed={feed} />
         <OpenedContext.Provider value={openedOf(task.id)}>
           <AnsweringContext.Provider value={answering}>

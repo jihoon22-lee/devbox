@@ -1,8 +1,12 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RpcError } from "../../../rpc/client";
-import { type FirstAnswers, useAskFirst } from "./useAskFirst";
+import { fakeLayout } from "./test-layout";
+import { type FirstAnswers, useAskFirst, type Widening } from "./useAskFirst";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const trust = (over: Record<string, unknown> = {}) =>
   new RpcError("agents.folder_trust", {
@@ -42,11 +46,11 @@ function mount() {
   return { hook, view, other: () => view.rerender(<Screen key="b" />) };
 }
 
-function start(screenOf: ReturnType<typeof mount>, verb: string, worktree?: { workdir?: string }) {
+function start(screenOf: ReturnType<typeof mount>, verb: string, worktree?: { workdir?: string }, widen?: Widening) {
   const wire = requests();
   const outcome: { value?: string; error?: unknown; done: boolean } = { done: false };
   act(() => {
-    void screenOf.hook.current!.run(verb, wire.send, worktree).then(
+    void screenOf.hook.current!.run(verb, wire.send, worktree, widen).then(
       (value) => Object.assign(outcome, { value, done: true }),
       (error) => Object.assign(outcome, { error, done: true }),
     );
@@ -212,4 +216,99 @@ test("a folder that is no work folder says neither", async () => {
   await reject(trust());
   expect(within(dialog()).queryByText(SHARED)).toBeNull();
   expect(within(dialog()).queryByText(/이 작업의 작업 폴더/)).toBeNull();
+});
+
+describe("a permission that allows more", () => {
+  const widens = () => new RpcError("agents.setting_widens", {});
+  const more: Widening = { now: "읽기만", next: "모두 허용", note: "묻지 않고 씁니다", known: true };
+  let now = 1000;
+  let place: ReturnType<typeof fakeLayout>;
+  /** `ms` after the frame that shows what has just been drawn. */
+  const later = async (ms: number) => {
+    await act(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done, 1))));
+    now += ms;
+  };
+  beforeEach(() => {
+    now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    place = fakeLayout();
+  });
+  const yes = () => within(dialog()).getByRole("button", { name: "권한 넓히기" });
+
+  test("is asked about first, and the last request has all the answers", async () => {
+    const chat = mount();
+    const { wire, outcome, reject } = start(chat, "적용", undefined, more);
+    expect(wire.sent[0]!.answers).toEqual({});
+    await reject(widens());
+    expect(screen.getByRole("dialog", { name: "권한을 넓힐까요?" })).toBeInTheDocument();
+    expect([...dialog().querySelectorAll("p")].map((line) => line.textContent)).toEqual([
+      "지금: 읽기만",
+      "바꾼 뒤: 모두 허용",
+      "묻지 않고 씁니다",
+      "이 대화에만 적용합니다.",
+    ]);
+    expect(cancel()).toHaveFocus();
+    await later(600);
+    await press("권한 넓히기");
+    await reject(trust());
+    await press("이 폴더의 설정을 쓰고 적용");
+    await reject(running());
+    await press("모두 끝내고 적용");
+    expect(wire.sent[3]!.answers).toEqual({
+      widen: true,
+      trust: { digest: "d1", answer: "use" },
+      stopRunning: true,
+      confirmed: "s1",
+    });
+    await act(async () => wire.sent[3]!.resolve("done"));
+    expect(outcome.value).toBe("done");
+  });
+
+  test("a press meant for what stood there before allows nothing, nor does a held key", async () => {
+    const chat = mount();
+    const { wire, reject } = start(chat, "적용", undefined, more);
+    await reject(widens());
+    // The pointer takes the focus along: the next Enter would be a yes.
+    act(() => yes().focus());
+    await press("권한 넓히기");
+    expect(cancel()).toHaveFocus();
+    await later(400);
+    expect(yes()).toHaveAttribute("aria-disabled", "true");
+    await press("권한 넓히기");
+    // It moved under the pointer: counted again.
+    place.y = 300;
+    await later(200);
+    await press("권한 넓히기");
+    expect(wire.sent).toHaveLength(1);
+    // Not cancelled, the browser would press the button.
+    expect(fireEvent.keyDown(yes(), { key: "Enter", repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(cancel(), { key: "Enter", repeat: true })).toBe(false);
+    await later(600);
+    await press("권한 넓히기");
+    expect(wire.sent[1]!.answers).toEqual({ widen: true });
+    // Its answer is on the way.
+    await press("권한 넓히기");
+    await press("취소");
+    expect(wire.sent).toHaveLength(2);
+    expect(dialog()).toBeInTheDocument();
+  });
+
+  test("one that cannot be compared is not called wider, and an open request is told of", async () => {
+    const chat = mount();
+    const { reject } = start(chat, "적용", undefined, { ...more, known: false, requests: true });
+    await reject(widens());
+    expect(screen.getByRole("dialog", { name: "권한을 바꿀까요?" })).toBeInTheDocument();
+    expect(within(dialog()).getByRole("button", { name: "권한 바꾸기" })).toBeInTheDocument();
+    expect(within(dialog()).getByText("지금 권한을 목록과 견줄 수 없어 확인합니다.")).toBeInTheDocument();
+    expect(within(dialog()).getByText("지금 떠 있는 요청에는 따로 답해야 합니다.")).toBeInTheDocument();
+  });
+
+  test("a request that did not say what it widens gets the refusal", async () => {
+    const chat = mount();
+    const { outcome, reject } = start(chat, "보내기");
+    const failure = widens();
+    await reject(failure);
+    expect(outcome.error).toBe(failure);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });

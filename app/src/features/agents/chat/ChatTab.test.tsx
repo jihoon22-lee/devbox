@@ -130,7 +130,7 @@ test.each<[ChatFailure, string, string, string?]>([
   [
     { type: "open", why: { type: "otherSettings" } },
     "도구가 고른 모델이나 권한을 쓰지 않아 멈췄습니다",
-    "[터미널에서 새로 시작]을 누르세요.",
+    "모델이나 권한을 다시 고른 뒤 [재연결]을 누르세요.",
   ],
   [
     { type: "open", why: { type: "folderFiles", files: [".codex/config.toml"] } },
@@ -170,15 +170,21 @@ test("a closed conversation has its items and no line", async () => {
   expect(screen.getByText("처음")).toBeInTheDocument();
 });
 
-const permissions = [{ value: "wide", label: "모두 허용", note: "" }];
-test.each<[ChatConversation["reported"], string | null]>([
-  [{ permission: { value: "wide", detail: "never" } }, "권한: 모두 허용 · never"],
-  [{ permission: { detail: "자동 검토" } }, "권한: 자동 검토"],
-  [{}, null],
-])("the permission the tool reports: %o", async (reported, text) => {
+const permissions = [
+  { value: "narrow", label: "읽기만", note: "" },
+  { value: "wide", label: "모두 허용", note: "" },
+];
+test.each<[ChatConversation["reported"], string, string?]>([
+  [{ permission: { value: "wide", detail: "never" } }, "권한: 모두 허용", "도구가 말한 권한: never"],
+  [{ permission: { detail: "자동 검토" } }, "권한: 도구 설정대로", "도구가 말한 권한: 자동 검토"],
+  [{}, "권한: 도구 설정대로"],
+])("the permission the tool reports: %o", async (reported, name, told) => {
   await mount({ reported, permissions });
-  if (text) expect(screen.getByText(text)).toBeInTheDocument();
-  else expect(screen.queryByText(/^권한:/)).not.toBeInTheDocument();
+  const head = screen.getByRole("group", { name: "대화 설정" });
+  fireEvent.keyDown(within(head).getByRole("button", { name }), { key: "Enter" });
+  const list = screen.getByRole("menu", { name: "권한" });
+  if (told) expect(list).toHaveAccessibleDescription(told);
+  else expect(list).not.toHaveAttribute("aria-describedby");
 });
 
 function Detail() {

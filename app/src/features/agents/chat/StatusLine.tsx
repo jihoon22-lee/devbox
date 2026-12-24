@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { RpcError } from "../../../rpc/client";
-import type { ChatPending, SettingChange } from "../../../rpc/gen/rpc";
+import type { ChatPending } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
@@ -20,6 +20,7 @@ import { asRpcError } from "./submission";
 import { PassingButton } from "./toComposer";
 import { useAskFirst } from "./useAskFirst";
 import { useChatStatus } from "./useChatStatus";
+import { useConfigure } from "./useConfigure";
 import { useConversation, usePreparing } from "./useFeed";
 
 /** Apart from what is announced: it changes every second. */
@@ -36,7 +37,6 @@ const refusalText = (error: RpcError) =>
 
 /** `about` names what was refused, so that nothing is said of what came after it. */
 type Refusal = { about: string; error: RpcError };
-const aboutSetting = ({ key, atMs }: ChatPending) => `setting:${key}:${atMs}`;
 /** The change that waits for the user, the one the line tells of. */
 const waitingSetting = (pending: ChatPending[]) =>
   pending.find(({ state }) => state === "refused") ?? pending.find(({ state }) => state === "confirm");
@@ -50,7 +50,7 @@ function useActions(feed: Feed, task: AgentTask, popout: boolean | undefined, ac
   const apply = useAgentResult();
   const reopen = useRpcMutation("agents.reopen");
   const interrupt = useRpcMutation("agents.interrupt");
-  const configure = useRpcMutation("agents.configure");
+  const configure = useConfigure(feed, task);
   const [refusal, setRefusal] = useKept<Refusal | undefined>(`chat.status:${id}`, undefined);
   /** The turn whose stop is on its way, until the state tells of it. */
   const [stopping, setStopping] = useState<string>();
@@ -88,16 +88,6 @@ function useActions(feed: Feed, task: AgentTask, popout: boolean | undefined, ac
       await feed.restate();
     }).then(() => setStopping((now) => (now === turn ? undefined : now)));
   };
-  const change = (next: SettingChange) =>
-    attempt(aboutSetting(setting!), async () => {
-      const version = chat!.settingsVersion;
-      const changed = await ask.run(
-        "바꾸기",
-        (answers) => configure.mutateAsync({ id, generation, version, change: next, ...answers }),
-        ownWorktree(task),
-      );
-      if (changed) feed.accept(changed);
-    });
   const create = (draft: ReturnType<typeof repeatDraft>) => useAgentsUi.getState().setCreating(true, draft);
   // The new task form is the main window's.
   const toMain = { name: "주 창에서 열기", press: () => openMain({ agent: id }) };
@@ -111,7 +101,6 @@ function useActions(feed: Feed, task: AgentTask, popout: boolean | undefined, ac
     if (later) setRefusal(undefined);
   }, [later, setRefusal]);
 
-  const changing = configure.isPending ? configure.variables.change.type : undefined;
   const buttons: Record<StatusAction, { name: string; press(): unknown }> = {
     retry: { name: "다시 확인", press: feed.retry },
     newTask: popout ? toMain : { name: "같은 지시로 새 작업", press: () => create(repeatDraft(task)) },
@@ -132,29 +121,27 @@ function useActions(feed: Feed, task: AgentTask, popout: boolean | undefined, ac
         },
     reopen: { name: reopen.isPending ? "재연결하는 중…" : "재연결", press: reconnect },
     stop: { name: turn && stopping === turn ? "중단하는 중…" : "중단", press: stop },
-    cancelSetting: {
-      name: changing === "cancel" ? "취소하는 중…" : "변경 취소",
-      press: () => change({ type: "cancel", key: setting!.key }),
-    },
-    confirmSetting: {
-      name: changing === "set" ? "바꾸는 중…" : "확인하고 바꾸기",
-      press: () => change({ type: "set", key: setting!.key, value: setting!.value }),
-    },
+    cancelSetting: { name: "변경 취소", press: () => configure.cancel(setting!.key) },
+    confirmSetting: { name: "확인하고 바꾸기", press: () => configure.confirm(setting!.key) },
   };
   const said =
     refusal &&
     ((actions.includes("reopen") && refusal.about === `reopen:${generation}`) ||
-      (refusal.about.startsWith("stop:") && (!turn || refusal.about === `stop:${turn}`)) ||
-      (setting && refusal.about === aboutSetting(setting)))
+      (refusal.about.startsWith("stop:") && (!turn || refusal.about === `stop:${turn}`)))
       ? refusalText(refusal.error)
       : undefined;
   return {
     buttons,
     said,
     /** Presses are ignored, of all of them or of [중단] alone. */
-    off: state !== "ready" || reopen.isPending || configure.isPending || ask.asking,
+    off: state !== "ready" || reopen.isPending || configure.busy || ask.asking,
     stopping: !!turn && stopping === turn,
-    dialogs: ask.dialogs,
+    dialogs: (
+      <>
+        {ask.dialogs}
+        {configure.dialogs}
+      </>
+    ),
   };
 }
 

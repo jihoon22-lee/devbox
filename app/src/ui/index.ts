@@ -1,6 +1,7 @@
 export { Badge } from "./Badge";
 export { Banner } from "./Banner";
 export { Button } from "./Button";
+export { type Choice, ChoiceMenu } from "./ChoiceMenu";
 export { ConfirmDialog } from "./ConfirmDialog";
 export { Dialog } from "./Dialog";
 export { DiffView } from "./DiffView";

@@ -1,3 +1,5 @@
+import type { ChatConversation } from "../../../rpc/gen/rpc";
+
 /** What the screen says differently for each tool. */
 export interface ToolText {
   /** Of the commands that need the tool's own screen. */
@@ -8,12 +10,18 @@ export interface ToolText {
   history: boolean;
   /** What to know before an instruction whose delivery is not confirmed is sent again. */
   resend?: string;
+  /** Why no permission can be chosen. One tool may have more than one reason. */
+  permission(chat: ChatConversation): string;
+  /** What has to be known while no permission is chosen: that the tool runs without asking. */
+  asConfigured(chat: ChatConversation): string | undefined;
 }
 
 const COMMON: ToolText = {
   terminal: "로그인처럼 터미널 화면이 필요한 명령은 여기에 없습니다.",
   steer: "지금 답변에 이 지시를 보탭니다.",
   history: true,
+  permission: () => "이 대화에서는 권한을 바꿀 수 없습니다. 도구 설정대로 실행합니다.",
+  asConfigured: () => undefined,
 };
 /** Only what differs. */
 const OWN: Record<string, Partial<ToolText>> = {};

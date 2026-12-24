@@ -300,6 +300,43 @@
 .permission {
   padding: 0 var(--space-3);
 }
+/* The head. What stands under one setting goes under all of them. */
+.settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-xs);
+}
+/* As far in as the text of a button. */
+.settings > span {
+  padding: 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+.settings > .note {
+  order: 1;
+  width: 100%;
+  margin: 0;
+  padding: 0 var(--space-3);
+}
+/* A long name ends in an ellipsis; the title holds all of it. */
+.setting {
+  max-width: 100%;
+}
+.setting > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.setting > svg {
+  flex: none;
+}
+/* The buttons of a dialog, as its footer lays them out. */
+.buttons {
+  display: contents;
+}
 .queue {
   display: flex;
   flex-direction: column;
