@@ -1,6 +1,7 @@
 //! The Agent Client Protocol: JSON-RPC lines over pipes, one process per conversation. What a
 //! tool does differently is its [`Part`].
 
+mod card;
 mod form;
 mod items;
 mod open;

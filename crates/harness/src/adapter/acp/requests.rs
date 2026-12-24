@@ -1,19 +1,17 @@
 //! What the tool asks of the user, and the one reply each request gets.
 
 use super::form::{self, Slot};
-use super::part::{Asked, Call, Remark};
-use super::wire::{self, FormRequest, PermissionRequest, ToolCall};
+use super::part::Asked;
+use super::wire::{self, FormRequest, PermissionRequest};
 use super::{Session, message};
 use crate::adapter::{Event, ItemUpdate, Step, WriteKind};
 use crate::model::text::{short_id, visible};
 use crate::model::{
-    ChatAnswer, ChatAsk, ChatChoice, ChatItemBody, ChatRequest, NoticeCode, PermissionAction,
-    RequestState,
+    ChatAnswer, ChatAsk, ChatChoice, ChatItemBody, ChatRequest, NoticeCode, RequestState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
-use std::mem::discriminant;
 
 /// How many requests are open at once.
 const MAX_REQUESTS: usize = 200;
@@ -242,120 +240,6 @@ impl Session {
         (ask, offered, Kind::Question { fields: slots })
     }
 
-    /// What the card asks, from this request alone, and whether that is all of it.
-    fn approval(&self, call: &ToolCall, texts: &[String]) -> (ChatAsk, bool) {
-        let empty = Map::new();
-        let input = call.input.as_ref().unwrap_or(&empty);
-        let mut action = PermissionAction::Tool;
-        let mut subject = String::new();
-        let mut folder = None;
-        let mut files = Vec::new();
-        let mut reason = Vec::new();
-        let shown = if call.input.is_none() && call.diffs.is_empty() {
-            let title = call.title.as_ref().or(call.name.as_ref());
-            subject = title.map_or_else(String::new, |title| visible(title));
-            false
-        } else {
-            let name = call.name.as_deref();
-            let shaped = name.and_then(|name| self.shaped(name, call));
-            let mut chosen = self.formed(name, call.title.as_deref(), call, false);
-            // A tool's input that no form of its own shows is written out whole. A plan says
-            // less than its input.
-            let own = shaped.as_ref().map(discriminant);
-            let plan = matches!(chosen, Call::Plan(_));
-            let whole =
-                plan || (matches!(chosen, Call::Tool { .. }) && own != Some(discriminant(&chosen)));
-            if plan {
-                chosen = Call::Tool {
-                    name: name.or(call.title.as_deref()).unwrap_or_default().into(),
-                    server: None,
-                    input: Value::Object(input.clone()),
-                };
-            }
-            if !whole {
-                reason = self.remarks(name.unwrap_or_default(), input, own, &chosen);
-            }
-            match chosen {
-                Call::Files(changes) => {
-                    action = PermissionAction::Files;
-                    files = self.files(changes, visible);
-                    !files.iter().any(|file| reads_alike(&file.diff))
-                }
-                chosen => match self.item_body(chosen) {
-                    ChatItemBody::Command {
-                        command,
-                        folder: place,
-                        ..
-                    } => {
-                        action = PermissionAction::Command;
-                        folder = place;
-                        subject = command;
-                        !subject.is_empty()
-                    }
-                    ChatItemBody::Tool {
-                        name,
-                        server,
-                        input,
-                        ..
-                    } => {
-                        let named = !name.is_empty();
-                        subject = match server {
-                            Some(server) => format!("{server} · {name}"),
-                            None => name,
-                        };
-                        if !input.is_empty() {
-                            subject = format!("{subject}\n{input}");
-                        }
-                        named
-                    }
-                    _ => false,
-                },
-            }
-        };
-        reason.extend(texts.iter().map(|text| visible(text)));
-        let reason = reason.join("\n");
-        let ask = ChatAsk::Permission {
-            action,
-            subject,
-            folder,
-            files,
-            reason: (!reason.is_empty()).then_some(reason),
-        };
-        (ask, shown)
-    }
-
-    /// A line for each input field the body does not show in its own place. `own` = the kind of
-    /// the form the tool's own part gives this call.
-    fn remarks(
-        &self,
-        name: &str,
-        input: &Map<String, Value>,
-        own: Option<std::mem::Discriminant<Call>>,
-        chosen: &Call,
-    ) -> Vec<String> {
-        // The part says `Shown` of the fields of its own form, which may not be what is shown.
-        let as_formed = own == Some(discriminant(chosen));
-        let unnamed_command = own.is_none() && matches!(chosen, Call::Command { .. });
-        let fields = input.iter();
-        fields
-            .filter(|(field, value)| !self.part.idle(field) && **value != Value::Bool(false))
-            .filter_map(|(field, value)| {
-                let listed = || {
-                    let value = value
-                        .as_str()
-                        .map_or_else(|| value.to_string(), str::to_owned);
-                    Some(visible(&format!("{field}: {value}")))
-                };
-                match self.part.remark(name, field, value) {
-                    Remark::Words(words) => Some(words.to_owned()),
-                    Remark::Shown if as_formed => None,
-                    _ if unnamed_command && field == "command" => None,
-                    Remark::Shown | Remark::Listed => listed(),
-                }
-            })
-            .collect()
-    }
-
     pub(super) fn answer(&mut self, step: &mut Step, request: String, answer: &ChatAnswer) {
         let cards = &self.state.requests.open;
         let Some(at) = cards.iter().position(|card| card.id == request) else {
@@ -482,38 +366,6 @@ impl Session {
         self.state.requests.refused = false;
         self.state.requests.refused_calls.clear();
     }
-}
-
-/// A hunk whose removed and added lines read the same changes something the card cannot show:
-/// a written-out character and the character itself.
-fn reads_alike(diff: &str) -> bool {
-    let (mut old, mut new) = (Vec::new(), Vec::new());
-    let mut added = false;
-    for line in diff.lines().chain(["@@"]) {
-        match line.split_at_checked(1) {
-            Some(("@", _)) => {
-                if !old.is_empty() && old == new {
-                    return true;
-                }
-                old.clear();
-                new.clear();
-            }
-            Some(("-", text)) => {
-                old.push(text);
-                added = false;
-            }
-            Some(("+", text)) => {
-                new.push(text);
-                added = true;
-            }
-            // The mark of a missing line end belongs to the side above it.
-            Some(("\\", mark)) => {
-                if added { &mut new } else { &mut old }.push(mark);
-            }
-            _ => {}
-        }
-    }
-    false
 }
 
 /// The result that answers a card, and whether it refuses. `None`: the card does not offer it.
