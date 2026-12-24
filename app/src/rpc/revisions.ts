@@ -13,7 +13,7 @@ export function compareRev(a: string, b: string): number {
     y = BigInt(b);
   return x < y ? -1 : x > y ? 1 : 0;
 }
-function revOf(data: unknown): string | undefined {
+export function revOf(data: unknown): string | undefined {
   return data !== null && typeof data === "object" && "rev" in data && typeof data.rev === "string"
     ? data.rev
     : undefined;
