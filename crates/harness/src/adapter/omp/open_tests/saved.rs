@@ -65,7 +65,20 @@ fn a_saved_state_without_a_later_field_still_loads() {
     taken.told(state(FRESH));
     let sent = instruct(&mut taken, "i1", "go");
     fed(&mut taken, response(&sent));
-    for drive in [before, after, failing, taken] {
+    let mut steered = Drive::ready(open());
+    steered.told(state(FRESH));
+    steered.step(Input::Do(Command::Steer {
+        id: "s1".into(),
+        turn: String::new(),
+        content: ChatContent::Text {
+            text: "look".into(),
+        },
+    }));
+    fed(
+        &mut steered,
+        json!({"type": "queue_update", "steering": ["look"]}),
+    );
+    for drive in [before, after, failing, taken, steered] {
         let saved = drive.adapter.save();
         let fields: serde_json::Map<String, Value> =
             serde_json::from_str(&saved.state).expect("an object");

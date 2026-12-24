@@ -1,6 +1,6 @@
 //! Instructions and the runs that answer them: the part of the turns that is omp's own.
 
-use super::{Session, items};
+use super::{Session, State, items};
 use crate::adapter::rpc::items::ToolLine;
 use crate::adapter::rpc::pipe::{Pipe, Why, number};
 use crate::adapter::rpc::talk::Talk;
@@ -11,10 +11,31 @@ use crate::model::text::{clean, visible};
 use crate::model::{ChatItemBody, ChatOutput, ItemStatus, NoticeCode, NoticeLevel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 
 /// What omp answers when a run it started by itself crossed our instruction.
 const BUSY: &str = "Agent is already processing";
+
+/// The name, without "/", of an instruction sent as a command.
+fn command(content: &ChatContent) -> Option<String> {
+    match content {
+        ChatContent::Command { name, .. } => Some(name.clone()),
+        ChatContent::Text { .. } => None,
+    }
+}
+
+/// How an instruction ends that omp answered with an error.
+fn turned_down(instruction: String, error: &str) -> Event {
+    if error.contains(BUSY) {
+        Event::Returned { instruction }
+    } else {
+        Event::Refused {
+            instruction,
+            message: message(error),
+        }
+    }
+}
 
 /// Which run answers which instruction.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -40,11 +61,18 @@ pub(super) struct Taken {
 }
 
 impl Runs {
-    /// Opens the next turn: for the oldest instruction that waits, else for the tool itself.
+    /// Opens the next turn: for the oldest instruction that waits, else for a steer that stands
+    /// in omp's queue, else for the tool itself. omp goes on by itself with a steer that a failed
+    /// or stopped run left.
     pub fn next(&mut self, step: &mut Step, talk: &mut Talk) {
         if self.waiting.is_empty() {
             self.prompt = None;
-            return talk.start(step, TurnBy::Tool, false, None);
+            let by = if talk.handed.any() {
+                TurnBy::User
+            } else {
+                TurnBy::Tool
+            };
+            return talk.start(step, by, false, None);
         }
         let taken = self.waiting.remove(0);
         self.prompt = Some(taken.number);
@@ -108,6 +136,14 @@ struct Ended {
     yielded: bool,
 }
 
+/// `auto_compaction_end`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Compacted {
+    #[serde(deserialize_with = "odd")]
+    result: Option<Box<RawValue>>,
+}
+
 /// `command_output`.
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -138,13 +174,9 @@ impl Session {
             step.events.push(Event::Returned { instruction });
             return;
         }
-        let command = match content {
-            ChatContent::Command { name, .. } => Some(name.clone()),
-            ChatContent::Text { .. } => None,
-        };
         let why = Why::Prompt {
             instruction,
-            command,
+            command: command(content),
         };
         let fields = json!({"message": text(content)});
         self.0.pipe.ask(step, why, "prompt", fields);
@@ -167,14 +199,8 @@ impl Session {
                 self.0.runs.told.remove(&instruction);
                 self.warn(step, error);
                 step.events.push(Event::Finished { instruction });
-            } else if error.contains(BUSY) {
-                step.events.push(Event::Returned { instruction });
             } else {
-                let message = message(error);
-                step.events.push(Event::Refused {
-                    instruction,
-                    message,
-                });
+                step.events.push(turned_down(instruction, error));
             }
         } else if line.read::<Accepting>().data.agent_invoked == Some(false) {
             self.without_turn(step, instruction);
@@ -183,6 +209,112 @@ impl Session {
                 number,
                 instruction,
             });
+        }
+    }
+
+    /// Sent even when the turn has ended: omp then starts a run with it.
+    pub(super) fn steer(&mut self, step: &mut Step, instruction: String, content: &ChatContent) {
+        if self.0.closed {
+            step.events.push(Event::Returned { instruction });
+            return;
+        }
+        let text = text(content);
+        self.0.talk.handed.sent(&instruction, &text);
+        let why = Why::Steer {
+            instruction,
+            command: command(content),
+        };
+        let fields = json!({"message": text, "streamingBehavior": "steer"});
+        self.0.pipe.ask(step, why, "prompt", fields);
+    }
+
+    /// The response of a `prompt` that steers.
+    pub(super) fn steered(
+        &mut self,
+        step: &mut Step,
+        number: u64,
+        instruction: String,
+        line: &Line<'_>,
+        error: Option<&str>,
+    ) {
+        let told = self.0.runs.told.get(&instruction).copied();
+        let handed = &mut self.0.talk.handed;
+        if error.is_none() && told.is_none() && handed.stands(&instruction) {
+            step.events.push(Event::Waiting { instruction });
+            return;
+        }
+        // Else it is in the conversation already, and nothing more is said of it. One whose
+        // command has printed is no longer held, and it did arrive.
+        let held = handed.forget(&instruction) || told.is_some();
+        if !held {
+            return;
+        }
+        let invoked = line.read::<Accepting>().data.agent_invoked;
+        if let Some(error) = error {
+            let Some(between) = told else {
+                return step.events.push(turned_down(instruction, error));
+            };
+            self.0.runs.told.remove(&instruction);
+            self.warn(step, error);
+            if between {
+                step.events.push(Event::Finished { instruction });
+            }
+        } else if invoked == Some(false) {
+            let between = match told {
+                Some(between) => {
+                    self.0.runs.told.remove(&instruction);
+                    between
+                }
+                None => {
+                    step.events.push(Event::Accepted {
+                        instruction: instruction.clone(),
+                    });
+                    self.0.talk.turn.is_none()
+                }
+            };
+            if between {
+                step.events.push(Event::Finished { instruction });
+            }
+        } else if told != Some(false) {
+            // The turn ended meanwhile: it opens the next one. Not one that was already said to
+            // be in a turn, which needs no other.
+            self.0.runs.waiting.push(Taken {
+                number,
+                instruction,
+            });
+        } else {
+            self.0.runs.told.remove(&instruction);
+        }
+    }
+
+    pub(super) fn compact(&mut self, step: &mut Step) {
+        // Only between turns is it certain to stop nothing.
+        if self.0.talk.turn.is_some() {
+            step.events.push(Event::CompactFailed {
+                message: String::new(),
+            });
+            return;
+        }
+        self.0.pipe.ask(step, Why::Compact, "compact", json!({}));
+    }
+
+    /// The response of `compact`, which ends the turn of a compaction we asked for.
+    pub(super) fn compacted(&mut self, step: &mut Step, error: Option<&str>) {
+        let State {
+            talk, runs, pipe, ..
+        } = &mut self.0;
+        match &talk.turn {
+            // Why it failed is already told by its item and notice.
+            Some(turn) if turn.quiet => runs.over(step, pipe, talk, TurnEnd::Completed),
+            // The line of its start was lost.
+            None if error.is_none() => {
+                talk.start(step, TurnBy::User, true, None);
+                runs.prompt = None;
+                runs.over(step, pipe, talk, TurnEnd::Completed);
+            }
+            _ => step.events.push(Event::CompactFailed {
+                message: message(error.unwrap_or_default()),
+            }),
         }
     }
 
@@ -274,6 +406,8 @@ impl Session {
             return self.0.talk.notice(step, level, code, text);
         };
         let between = self.0.talk.turn.is_none();
+        // Said `Accepted` here, so its message must not say it again.
+        self.0.talk.handed.forget(&instruction);
         if !self.0.runs.told.contains_key(&instruction) {
             self.0.runs.told.insert(instruction.clone(), between);
             step.events.push(Event::Accepted { instruction });
@@ -329,6 +463,27 @@ impl Session {
                 let call: ToolLine = line.read();
                 let (id, failed) = (&call.tool_call_id, call.is_error);
                 talk.done(step, id, &call.result, failed, items::fill);
+            }
+            "manual_compaction_start" => {
+                // A compaction we asked for has a turn of its own.
+                if talk.turn.is_none() && self.0.pipe.waits(|why| *why == Why::Compact) {
+                    runs.prompt = None;
+                    talk.start(step, TurnBy::User, true, None);
+                }
+                talk.compaction(step, line, true);
+            }
+            "manual_compaction_end" => talk.compaction(step, line, false),
+            "auto_compaction_start" => {
+                // omp compacts before it gives the model an instruction.
+                if talk.turn.is_none() && !runs.waiting.is_empty() {
+                    runs.next(step, talk);
+                }
+            }
+            "auto_compaction_end" => {
+                // Without a result omp goes on to its next way of compacting.
+                if line.read::<Compacted>().result.is_some() {
+                    talk.compaction(step, line, false);
+                }
             }
             // The report of finished background work is said to the model, not to the user.
             "message_start" | "message_end" if async_result(line) => {}

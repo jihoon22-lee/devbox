@@ -311,6 +311,8 @@ impl Session {
             "thinking_level_changed" | "model_changed" | "retry_fallback_applied" if !opening => {
                 self.0.settings.changed(step, &mut self.0.pipe);
             }
+            // omp's queue is followed from the start.
+            "queue_update" if opening => self.talked(step, &line),
             "notice" => {
                 let told: Told = line.read();
                 self.notice(step, &told.level, &told.message);
@@ -417,6 +419,10 @@ impl Session {
             Why::Prompt { instruction, .. } => {
                 self.prompted(step, number, instruction, line, error);
             }
+            Why::Steer { instruction, .. } => {
+                self.steered(step, number, instruction, line, error);
+            }
+            Why::Compact => self.compacted(step, error),
             _ => {}
         }
     }

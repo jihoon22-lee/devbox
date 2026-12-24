@@ -63,10 +63,9 @@ impl Run<'_> {
                     settings: ChosenSettings::default(),
                 });
             }
-            // omp's adapter does not steer or compact yet: nothing would end these.
-            "prompt" if !omp && msg["streamingBehavior"] == "steer" => return Some(steer()),
-            "steer" if !omp => return Some(steer()),
-            "compact" if !omp => return Some(Command::Compact),
+            "prompt" if msg["streamingBehavior"] == "steer" => return Some(steer()),
+            "steer" => return Some(steer()),
+            "compact" => return Some(Command::Compact),
             // omp's adapter does not stop or answer yet.
             "abort" | "abort_and_restore_queue" | "extension_ui_response" if omp => return None,
             // Emptying the queue and then stopping is one press of the user.

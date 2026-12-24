@@ -13,6 +13,8 @@ mod open_tests;
 #[cfg(test)]
 mod own_tests;
 #[cfg(test)]
+mod steer_tests;
+#[cfg(test)]
 mod trust_tests;
 #[cfg(test)]
 mod turn_tests;
@@ -226,13 +228,7 @@ impl Adapter for Session {
             Input::Wrote(id) => {
                 self.0.pipe.wrote(id);
             }
-            Input::NotWritten(id) => {
-                self.0.pipe.not_written(id, &mut step);
-                let refused = |event: &Event| matches!(event, Event::SettingRefused { .. });
-                if step.events.iter().any(refused) {
-                    self.0.settings.forget();
-                }
-            }
+            Input::NotWritten(id) => self.not_written(&mut step, id),
             Input::Do(Command::Set { key, value }) => {
                 if self.0.phase == Phase::Opened {
                     self.0.settings.set(&mut step, &mut self.0.pipe, key, value);
@@ -242,6 +238,16 @@ impl Adapter for Session {
                 // A value of `settings` that applies by itself has already been set.
                 if self.0.phase == Phase::Opened {
                     self.instruct(&mut step, id, &content);
+                }
+            }
+            Input::Do(Command::Steer { id, content, .. }) => {
+                if self.0.phase == Phase::Opened {
+                    self.steer(&mut step, id, &content);
+                }
+            }
+            Input::Do(Command::Compact) => {
+                if self.0.phase == Phase::Opened {
+                    self.compact(&mut step);
                 }
             }
             // The other actions are not read yet.
@@ -266,6 +272,22 @@ impl Adapter for Session {
         Saved {
             version: VERSION,
             state,
+        }
+    }
+}
+
+impl Session {
+    fn not_written(&mut self, step: &mut Step, id: u64) {
+        self.0.pipe.not_written(id, step);
+        for event in &step.events {
+            match event {
+                Event::SettingRefused { .. } => self.0.settings.forget(),
+                // Else a later steer of the same text would be taken for this one.
+                Event::Returned { instruction } => {
+                    self.0.talk.handed.forget(instruction);
+                }
+                _ => {}
+            }
         }
     }
 }
