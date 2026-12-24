@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { chooseScope, expect, type Stack, test } from "./support";
@@ -154,4 +154,66 @@ test("a long run is filtered, searched and quoted while its lines pour in", asyn
     .filter((text) => text.startsWith("> "))
     .map((text) => text.replace(/^> .*? stdout /, ""));
   expect(quoted).toEqual(["bulk 099998", "bulk 099999", "bulk 100000"]);
+});
+
+// A stored secret cannot be made here: its key is sealed by Windows alone. That a stored value is masked
+// in a quote: `a_value_a_program_escaped_is_masked_in_lines_and_titles` in crates/daemon/src/quote_tests.rs.
+test.describe("quoting a file log", () => {
+  // Nothing is run here, and a conversation's host starts without the fixture's units.
+  test.use({ runtimeEnabled: false });
+
+  test("a token written in two colours is masked in the quote, and nothing is sent", async ({ page, stack }) => {
+    // Made of pieces, so that no scanner takes this file for a leak.
+    const [head, tail] = [["ghp", "devboxfix"].join("_"), "ture0123456789"];
+    await stack.gammaProjectId();
+    const file = join(stack.home, "projects/gamma/quote.log");
+    writeFileSync(file, "");
+    stack.containers([WEB]);
+    stack.containerLog(WEB.id, "web ready");
+    await stack.rpc("agents.start", {
+      requestId: "e2e-quote",
+      target: { kind: "managed", projectId: null },
+      title: "quote target",
+      profile: "chat",
+      prompt: "first",
+      mode: "chat",
+    });
+    // What the tool was told. Its first instruction shows that the count below counts.
+    const told = () => {
+      const received = `${stack.chatScript}.received.jsonl`;
+      const lines = existsSync(received) ? readFileSync(received, "utf8").split("\n").slice(0, -1) : [];
+      return lines.filter((text) => ["instruct", "steer"].includes(JSON.parse(text).command?.type)).length;
+    };
+    await expect.poll(told).toBe(1);
+
+    await openRuns(page, stack);
+    await list(page)
+      .getByRole("button", { name: `${WEB.name} 로그` })
+      .click();
+    const view = page.getByRole("region", { name: "실행 로그" });
+    const line = (text: string) => logLines(page).getByText(text, { exact: true });
+    await view.getByRole("button", { name: "소스 추가" }).click();
+    await view.getByLabel("소스 종류").selectOption("file");
+    await view.getByLabel("소스 경로 또는 ID").fill(file);
+    await view.getByRole("button", { name: "추가", exact: true }).click();
+    // The container's line is of the new read, which follows the file from its end: what comes now is shown.
+    await expect(view.getByRole("button", { name: `file:${file} 소스 제거` })).toBeVisible();
+    await line("web ready").waitFor();
+    appendFileSync(file, `before the token\ntoken \u001b[31m${head}\u001b[32m${tail}\u001b[0m\nafter the token\n`);
+
+    await line("before the token").click();
+    await line("after the token").click({ modifiers: ["Shift"] });
+    await expect(logLines(page).locator("[data-picked]")).toHaveCount(3);
+    await view.getByRole("button", { name: "대화에 인용" }).click();
+    const dialog = page.getByRole("dialog", { name: "대화에 인용" });
+    const preview = dialog.getByTestId("quote-text");
+    await expect(preview).toContainText("after the token");
+    await expect(dialog).toContainText("줄 3개 · 가린 곳 1개");
+    const quoted = (await preview.textContent()) as string;
+    for (const part of [head, tail]) expect(quoted).not.toContain(part);
+    await dialog.getByRole("button", { name: "초안에 붙이기" }).click();
+    await page.getByRole("button", { name: "열기", exact: true }).click();
+    await expect(page.getByRole("textbox", { name: "에이전트에게 보낼 지시" })).toHaveValue(quoted);
+    expect(told()).toBe(1);
+  });
 });
