@@ -7,6 +7,7 @@ pub struct LiveUnitRun {
     pub unit: String,
     pub run_id: String,
     pub project_id: String,
+    pub def_id: String,
 }
 impl RuntimeService {
     pub async fn live_unit_runs(&self) -> R<Vec<LiveUnitRun>> {
@@ -18,6 +19,7 @@ impl RuntimeService {
                             unit: row.get(0)?,
                             run_id: row.get(1)?,
                             project_id: row.get(2)?,
+                            def_id: row.get(3)?,
                         })
                     })?
                     .collect()

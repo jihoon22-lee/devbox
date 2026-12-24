@@ -57,6 +57,15 @@ pub enum ContainerAction {
 pub struct ContainerActionParams {
     pub id: String,
     pub action: ContainerAction,
+    pub expect: ContainerExpectation,
+}
+
+/// What the screen showed: the action is refused when Docker says otherwise by now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerExpectation {
+    /// Docker's own state word.
+    pub state: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -76,5 +85,7 @@ domain_error! {
         OutputLimit = "runtime.container_output_limit",
         InvalidOutput = "runtime.container_invalid_output",
         Cancelled = "runtime.container_cancelled",
+        Gone = "runtime.container_gone",
+        Changed { name: String, state: String } = "runtime.container_changed",
     }
 }

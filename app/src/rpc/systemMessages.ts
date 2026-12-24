@@ -99,6 +99,14 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
     title: "Docker를 사용할 수 없습니다.",
     action: "Docker 설치와 실행 상태를 확인해 주세요.",
   },
+  "runtime.container_gone": {
+    title: "누른 컨테이너가 없어졌습니다.",
+    action: "새로 읽은 목록에서 다시 선택해 주세요.",
+  },
+  "runtime.container_changed": (detail) => ({
+    title: `‘${String(field(detail, "name") ?? "")}’ 컨테이너의 상태가 그사이 바뀌었습니다.`,
+    action: "새로 읽은 목록에서 지금 상태를 확인하고 다시 눌러 주세요.",
+  }),
   "runtime.container_failed": {
     title: "컨테이너 작업에 실패했습니다.",
     action: "Docker 상태를 확인하고 다시 시도해 주세요.",

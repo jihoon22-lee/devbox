@@ -26,7 +26,7 @@ pub(crate) const LIVE_SERVICE_IDS: &str = "SELECT id FROM runtime_runs WHERE liv
 pub(crate) const LIVE_RUNS: &str =
     "SELECT body FROM runtime_runs WHERE live=1 ORDER BY started_ms DESC,id";
 // Ordering by id would make SQLite walk the whole table in primary key order.
-pub(crate) const LIVE_UNIT_RUNS: &str = "SELECT json_extract(body,'$.run.unit'),id,project_id FROM runtime_runs WHERE live=1 ORDER BY started_ms DESC,id";
+pub(crate) const LIVE_UNIT_RUNS: &str = "SELECT json_extract(body,'$.run.unit'),id,project_id,json_extract(body,'$.run.defId') FROM runtime_runs WHERE live=1 ORDER BY started_ms DESC,id";
 pub(crate) const SUMMARY: &str = "SELECT count(*),count(CASE WHEN json_extract(body,'$.run.kind')='service' THEN 1 END) FROM runtime_runs WHERE live=1";
 
 #[derive(Clone, Copy)]

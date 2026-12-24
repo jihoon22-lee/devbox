@@ -1,6 +1,7 @@
 //! Bounded log observation. Execution/container management remains in its own domain.
 mod container;
-mod docker_ports;
+pub mod docker_ports;
+pub use docker_ports::PublishedPorts;
 mod host;
 mod host_model;
 mod host_service;
@@ -41,6 +42,7 @@ method!(pub LogsOpen = "logs.open", stream, OpenLogs => devbox_protocol::StreamO
 method!(pub LogsSearch = "logs.search", query, SearchLogs => SearchResult, ObserveError);
 method!(pub LogsQuote = "logs.quote", query, QuoteLogs => LogQuote, ObserveError);
 method!(pub ObservePorts = "observe.ports", query, ObserveQuery => Vec<PortInfo>, ObserveError);
+method!(pub ObservePortList = "observe.port_list", query, PortListQuery => PortList, ObserveError);
 method!(pub ObserveProcesses = "observe.processes", query, ProcessesQuery => Vec<ProcessInfo>, ObserveError);
 method!(pub ObserveKill = "observe.kill", mutation(always), KillProcess => KillResult, ObserveError);
 method!(pub ObserveSystem = "observe.system", query, ObserveQuery => SystemInfo, ObserveError);
@@ -52,6 +54,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<ResolveLocation>();
     x.topic::<ObserveProblemsChanged>();
     x.method::<ObservePorts>();
+    x.method::<ObservePortList>();
     x.method::<ObserveProcesses>();
     x.method::<ObserveKill>();
     x.method::<ObserveSystem>();

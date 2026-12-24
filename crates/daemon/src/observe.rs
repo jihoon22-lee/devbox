@@ -1,5 +1,8 @@
 use super::state::Services;
-use devbox_observe::{ObserveError, PortInfo, ProcessInfo, ProcessesQuery, ProjectRoot, UnitRun};
+use devbox_observe::{
+    ContainerFreshness, ContainerPorts, ContainerReadState, ObserveError, PortInfo, PortList,
+    PortListQuery, ProcessInfo, ProcessesQuery, ProjectRoot, PublishedPorts, UnitRun,
+};
 use devbox_protocol::{Fail, Internal};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -66,22 +69,23 @@ fn cause(error: &Fail<devbox_projects::ProjectsError>) -> String {
     }
 }
 async fn context(s: &Services) -> R<(Vec<ProjectRoot>, Vec<UnitRun>)> {
-    let projects = project_roots(s).await?;
+    Ok((project_roots(s).await?, unit_runs(s).await?))
+}
+async fn unit_runs(s: &Services) -> R<Vec<UnitRun>> {
     let runs = s
         .runs
         .live_unit_runs()
         .await
         .map_err(|e| Fail::Internal(format!("read observation runs: {e:?}")))?;
-    Ok((
-        projects,
-        runs.into_iter()
-            .map(|r| UnitRun {
-                unit: r.unit,
-                run_id: r.run_id,
-                project_id: r.project_id,
-            })
-            .collect(),
-    ))
+    Ok(runs
+        .into_iter()
+        .map(|r| UnitRun {
+            unit: r.unit,
+            run_id: r.run_id,
+            project_id: r.project_id,
+            def_id: r.def_id,
+        })
+        .collect())
 }
 pub(super) async fn containers(
     s: Arc<Services>,
@@ -111,7 +115,73 @@ pub(super) async fn units(s: Arc<Services>) -> R<devbox_observe::UnitsResult> {
 }
 pub(super) async fn ports(s: Arc<Services>) -> R<Vec<PortInfo>> {
     let (projects, runs) = context(&s).await?;
-    s.observe.ports(projects, runs).await
+    Ok(port_rows(&s, projects, runs, devbox_runtime::ReadAge::Now)
+        .await?
+        .0)
+}
+/// Every listener, and why the container rows may be missing.
+pub(super) async fn port_list(s: Arc<Services>, p: PortListQuery) -> R<PortList> {
+    let projects = roots_or_none(&s, "ports listed without projects").await;
+    let runs = unit_runs(&s).await?;
+    let age = match p.containers {
+        ContainerFreshness::Recent => devbox_runtime::ReadAge::Recent,
+        ContainerFreshness::Now => devbox_runtime::ReadAge::Now,
+    };
+    let projects_unavailable = projects.is_none();
+    let (items, containers) = port_rows(&s, projects.unwrap_or_default(), runs, age).await?;
+    Ok(PortList {
+        items,
+        projects_unavailable,
+        containers,
+    })
+}
+/// Host listeners and the one shared Docker read, started together and merged.
+async fn port_rows(
+    s: &Services,
+    projects: Vec<ProjectRoot>,
+    runs: Vec<UnitRun>,
+    age: devbox_runtime::ReadAge,
+) -> R<(Vec<PortInfo>, ContainerPorts)> {
+    use devbox_runtime::DockerUnread;
+    let (host, read) = tokio::join!(
+        s.observe.ports(projects.clone(), runs),
+        s.containers.read(age)
+    );
+    let mut read_ms = read.read_ms;
+    let (published, state) = match read.containers(&projects) {
+        Ok(rows) => {
+            // The states whose containers hold their ports: what `docker ps` without `-a` shows.
+            let holding: Vec<_> = rows
+                .into_iter()
+                .filter(|row| matches!(row.state.as_str(), "running" | "paused" | "restarting"))
+                .map(|row| PublishedPorts {
+                    container_id: row.id,
+                    name: row.name,
+                    ports: row.ports,
+                    project_id: row.project_id,
+                })
+                .collect();
+            match devbox_observe::docker_ports::parse(&holding) {
+                Some(published) => (published, ContainerReadState::Read),
+                // Not read as ports, so that answer is not a good read of them.
+                None => {
+                    read_ms = None;
+                    (vec![], ContainerReadState::Unreadable)
+                }
+            }
+        }
+        Err(unread) => (
+            vec![],
+            match unread {
+                DockerUnread::NotInstalled => ContainerReadState::NotInstalled,
+                DockerUnread::NotAnswering => ContainerReadState::NotAnswering,
+                DockerUnread::TooSlow => ContainerReadState::TooSlow,
+                DockerUnread::Unreadable => ContainerReadState::Unreadable,
+            },
+        ),
+    };
+    let items = devbox_observe::docker_ports::merge(host?, published)?;
+    Ok((items, ContainerPorts { state, read_ms }))
 }
 pub(super) async fn processes(s: Arc<Services>, p: ProcessesQuery) -> R<Vec<ProcessInfo>> {
     let (projects, runs) = context(&s).await?;
@@ -313,3 +383,6 @@ esac
         );
     }
 }
+#[cfg(test)]
+#[path = "observe_port_tests.rs"]
+mod port_tests;

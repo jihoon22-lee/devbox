@@ -23,6 +23,55 @@ pub struct PortInfo {
     pub run_id: Option<String>,
     pub container_id: Option<String>,
     pub project_id: Option<String>,
+    /// The definition ID of a run, or the name of a container.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub label: Option<String>,
+    /// Host rows only: the container that published this address, port and protocol.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub published_by: Option<String>,
+}
+/// How old the container answer of a port list may be.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ContainerFreshness {
+    #[default]
+    Recent,
+    Now,
+}
+#[derive(Debug, Default, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct PortListQuery {
+    #[serde(default)]
+    pub containers: ContainerFreshness,
+}
+/// Why the container rows are there or not. A fixed word: never Docker's own text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ContainerReadState {
+    Read,
+    NotInstalled,
+    NotAnswering,
+    TooSlow,
+    Unreadable,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContainerPorts {
+    pub state: ContainerReadState,
+    /// When Docker last answered with its containers. Absent when it never did, or when the
+    /// port text of this answer cannot be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub read_ms: Option<u64>,
+}
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PortList {
+    pub items: Vec<PortInfo>,
+    pub projects_unavailable: bool,
+    pub containers: ContainerPorts,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +86,10 @@ pub struct ProcessInfo {
     pub unit: Option<String>,
     pub run_id: Option<String>,
     pub project_id: Option<String>,
+    /// The definition ID of the run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub label: Option<String>,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -99,4 +152,5 @@ pub struct UnitRun {
     pub unit: String,
     pub run_id: String,
     pub project_id: String,
+    pub def_id: String,
 }

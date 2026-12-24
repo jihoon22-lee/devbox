@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 type R<T> = Result<T, Fail<ContainerError>>;
 type WarnSlot = Option<Arc<Mutex<Option<String>>>>;
-pub(crate) const OUTPUT_LIMIT: usize = 256 * 1024;
+pub(crate) const OUTPUT_LIMIT: usize = 1024 * 1024;
 const STDERR_LIMIT: usize = 16 * 1024;
 
 #[derive(Clone)]
@@ -23,7 +23,9 @@ pub struct DockerContainers {
     // List should not stall the Runs screen. Actions allow Docker's normal stop grace.
     pub(crate) list_timeout: Duration,
     pub(crate) action_timeout: Duration,
-    last_list_warn: Arc<Mutex<Option<String>>>,
+    pub(crate) last_list_warn: Arc<Mutex<Option<String>>>,
+    /// Shared by the clones: the daemon has one.
+    pub(crate) cache: Arc<Mutex<crate::docker_read::Cache>>,
 }
 impl Default for DockerContainers {
     fn default() -> Self {
@@ -37,6 +39,7 @@ impl DockerContainers {
             list_timeout: Duration::from_secs(3),
             action_timeout: Duration::from_secs(30),
             last_list_warn: Arc::default(),
+            cache: Arc::default(),
         }
     }
     /// `roots` is composition input: each container is attributed to the project that holds
@@ -46,41 +49,52 @@ impl DockerContainers {
         roots: &[ProjectRoot],
         cancel: CancellationToken,
     ) -> R<ContainersResult> {
-        let output = self
-            .run(
-                vec!["ps".into(), "-a".into(), "--format".into(), "json".into()],
-                self.list_timeout,
-                cancel,
-                Some(self.last_list_warn.clone()),
-            )
-            .await?;
-        match output {
-            CliOutput::Missing => Ok(unavailable(ContainerUnavailableReason::CliMissing)),
-            CliOutput::Finished { success: false, .. } => {
-                Ok(unavailable(ContainerUnavailableReason::DaemonUnavailable))
-            }
-            CliOutput::Finished { stdout, .. } => parse_ps(&stdout, roots),
-        }
+        self.list_answer(roots, &cancel).await
     }
     pub async fn action(
         &self,
         params: ContainerActionParams,
         cancel: CancellationToken,
     ) -> R<ContainerActionResult> {
-        if !valid_id(&params.id) {
+        if !shown_id(&params.id) {
             return Err(ContainerError::InvalidId.into());
         }
-        let args = container_args(&params.id, params.action)
+        let cancel = cancel.child_token();
+        // If the RPC future is dropped, the owned worker still kills AND reaps its child.
+        let _guard = cancel.clone().drop_guard();
+        let docker = self.clone();
+        tokio::spawn(async move {
+            let result = docker.act(params, cancel).await;
+            // Refused and failed ones too: the list is read again right after either.
+            docker.forget();
+            result
+        })
+        .await
+        .internal("join container CLI")?
+    }
+    async fn act(
+        &self,
+        params: ContainerActionParams,
+        cancel: CancellationToken,
+    ) -> R<ContainerActionResult> {
+        let id = self.check_target(&params, cancel.clone()).await?;
+        let args = container_args(&id, params.action)
             .map(str::to_owned)
             .to_vec();
-        match self.run(args, self.action_timeout, cancel, None).await? {
+        match self
+            .execute(args, self.action_timeout, cancel, None)
+            .await?
+        {
             CliOutput::Missing => return Err(ContainerError::Unavailable.into()),
             CliOutput::Finished { success: false, .. } => return Err(ContainerError::Failed.into()),
             CliOutput::Finished { .. } => (),
         }
         let undo = (params.action == ContainerAction::Stop).then(|| ContainerActionParams {
-            id: params.id.clone(),
+            id,
             action: ContainerAction::Start,
+            expect: ContainerExpectation {
+                state: "exited".into(),
+            },
         });
         Ok(ContainerActionResult {
             id: params.id,
@@ -88,20 +102,63 @@ impl DockerContainers {
             undo,
         })
     }
-    async fn run(
+    /// The full ID of the shown container, if it is still there in the shown state.
+    async fn check_target(
+        &self,
+        params: &ContainerActionParams,
+        cancel: CancellationToken,
+    ) -> R<String> {
+        let filter = format!("id={}", params.id);
+        let args = [
+            "ps",
+            "-a",
+            "--no-trunc",
+            "--filter",
+            &filter,
+            "--format",
+            "json",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let rows = match self.execute(args, self.list_timeout, cancel, None).await? {
+            CliOutput::Finished {
+                success: true,
+                stdout,
+            } => parse_rows(&stdout)?,
+            _ => return Err(ContainerError::Unavailable.into()),
+        };
+        // Whatever the filter let through, only the shown ID counts.
+        let mut found = rows
+            .into_iter()
+            .filter(|row| row.id.starts_with(&params.id));
+        let Some(row) = found.next() else {
+            return Err(ContainerError::Gone.into());
+        };
+        if found.next().is_some() {
+            return Err(ContainerError::InvalidId.into());
+        }
+        // A crash loop moves between these two faster than a list is read again.
+        let looping = |state: &str| matches!(state, "running" | "restarting");
+        let shown = params.expect.state.as_str();
+        let same = row.state == shown
+            || (params.action != ContainerAction::Start && looping(shown) && looping(&row.state));
+        if !same {
+            return Err(ContainerError::Changed {
+                name: row.names,
+                state: row.state,
+            }
+            .into());
+        }
+        Ok(row.id)
+    }
+    pub(crate) async fn execute(
         &self,
         args: Vec<String>,
         timeout: Duration,
-        parent: CancellationToken,
+        cancel: CancellationToken,
         dedupe: WarnSlot,
     ) -> R<CliOutput> {
-        let cancel = parent.child_token();
-        // If the RPC future is dropped, the owned worker still kills AND reaps its child.
-        let _guard = cancel.clone().drop_guard();
-        let program = self.program.clone();
-        tokio::spawn(async move { execute(program, args, timeout, cancel, dedupe).await })
-            .await
-            .internal("join container CLI")?
+        run_cli(self.program.clone(), args, timeout, cancel, dedupe).await
     }
 }
 
@@ -115,6 +172,10 @@ pub(crate) fn container_args(id: &str, action: ContainerAction) -> [&str; 2] {
         id,
     ]
 }
+/// An action takes only an ID, never a name that another container may hold by now.
+fn shown_id(id: &str) -> bool {
+    (12..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
 fn valid_id(id: &str) -> bool {
     // Same ID/name grammar as Task 7 Container log sources; a leading option is impossible.
     !id.is_empty()
@@ -124,17 +185,9 @@ fn valid_id(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
-fn unavailable(reason: ContainerUnavailableReason) -> ContainersResult {
-    ContainersResult {
-        available: false,
-        projects_unavailable: false,
-        reason: Some(reason),
-        items: vec![],
-    }
-}
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct DockerRow {
+pub(crate) struct DockerRow {
     #[serde(rename = "ID")]
     id: String,
     names: String,
@@ -145,47 +198,58 @@ struct DockerRow {
     #[serde(default, deserialize_with = "devbox_core::project_root::docker_labels")]
     labels: String,
 }
+#[cfg(test)]
 pub(crate) fn parse_ps(bytes: &[u8], roots: &[ProjectRoot]) -> R<ContainersResult> {
+    Ok(ContainersResult {
+        available: true,
+        projects_unavailable: false,
+        reason: None,
+        items: attribute(&parse_rows(bytes)?, roots),
+    })
+}
+pub(crate) fn parse_rows(bytes: &[u8]) -> R<Vec<DockerRow>> {
     if bytes.len() > OUTPUT_LIMIT {
         return Err(ContainerError::OutputLimit.into());
     }
     let text = std::str::from_utf8(bytes).map_err(|_| ContainerError::InvalidOutput)?;
-    let mut items = vec![];
+    let mut rows = vec![];
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
         let row: DockerRow =
             serde_json::from_str(line).map_err(|_| ContainerError::InvalidOutput)?;
         if !valid_id(&row.id) {
             return Err(ContainerError::InvalidOutput.into());
         }
-        if items.len() >= 1024 {
+        if rows.len() >= 1024 {
             return Err(ContainerError::OutputLimit.into());
         }
-        let compose_project = row.labels.split(',').find_map(|label| {
-            label
-                .strip_prefix("com.docker.compose.project=")
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-        });
-        let project_id = devbox_core::project_root::compose_project(&row.labels, roots);
-        items.push(ContainerInfo {
-            id: row.id,
-            name: row.names,
-            image: row.image,
-            state: row.state,
-            status: row.status,
-            ports: row.ports,
-            compose_project,
-            project_id: project_id.map(str::to_owned),
-        });
+        rows.push(row);
     }
-    Ok(ContainersResult {
-        available: true,
-        projects_unavailable: false,
-        reason: None,
-        items,
-    })
+    Ok(rows)
 }
-enum CliOutput {
+pub(crate) fn attribute(rows: &[DockerRow], roots: &[ProjectRoot]) -> Vec<ContainerInfo> {
+    rows.iter()
+        .map(|row| {
+            let compose_project = row.labels.split(',').find_map(|label| {
+                label
+                    .strip_prefix("com.docker.compose.project=")
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            });
+            let project_id = devbox_core::project_root::compose_project(&row.labels, roots);
+            ContainerInfo {
+                id: row.id.clone(),
+                name: row.names.clone(),
+                image: row.image.clone(),
+                state: row.state.clone(),
+                status: row.status.clone(),
+                ports: row.ports.clone(),
+                compose_project,
+                project_id: project_id.map(str::to_owned),
+            }
+        })
+        .collect()
+}
+pub(crate) enum CliOutput {
     Missing,
     Finished { success: bool, stdout: Vec<u8> },
 }
@@ -226,7 +290,7 @@ async fn read_bounded(
     }
     Ok(bytes)
 }
-async fn execute(
+async fn run_cli(
     program: PathBuf,
     args: Vec<String>,
     timeout: Duration,

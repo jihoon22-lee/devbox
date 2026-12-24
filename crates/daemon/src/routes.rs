@@ -91,6 +91,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_observe::ObservePorts, _, _>(|s, _, _| async move {
             super::observe::ports(s).await
         })
+        .register::<devbox_observe::ObservePortList, _, _>(|s, _, p| async move {
+            super::observe::port_list(s, p).await
+        })
         .register::<devbox_observe::ObserveProcesses, _, _>(|s, _, p| async move {
             super::observe::processes(s, p).await
         })

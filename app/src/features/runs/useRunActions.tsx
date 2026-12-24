@@ -145,7 +145,7 @@ export function useRunActions(
   const containerAction = (kind: "start" | "stop" | "restart", row: ContainerInfo) =>
     void perform(async () => {
       if (kind === "stop" && row.state !== "running") return;
-      const result = await container.mutateAsync({ id: row.id, action: kind });
+      const result = await container.mutateAsync({ id: row.id, action: kind, expect: { state: row.state } });
       await qc.invalidateQueries({ queryKey: ["runtime.containers"] });
       useToasts.getState().push({
         tone: "info",

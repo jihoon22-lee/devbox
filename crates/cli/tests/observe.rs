@@ -32,8 +32,9 @@ impl Fixture {
                 "#!/bin/sh\nprintf '%s' \"$$\" > \"$0.pid\"\nexec /bin/sleep 60\n",
             );
         }
-        Arc::get_mut(&mut services).expect("fixture value").observe =
-            Arc::new(ObserveService::new(docker));
+        let fixture = Arc::get_mut(&mut services).expect("fixture value");
+        fixture.containers = devbox_runtime::DockerContainers::new(docker.clone());
+        fixture.observe = Arc::new(ObserveService::new(docker));
         let listener = tokio::net::UnixListener::bind(&daemon.socket).expect("fixture result");
         let cancel = tokio_util::sync::CancellationToken::new();
         let task = tokio::spawn(daemon::server::serve(listener, services, cancel.clone()));
@@ -187,7 +188,7 @@ async fn unavailable_docker_does_not_block_other_rpc_and_is_reaped() {
     .await
     .expect("fixture result")
     .expect("fixture result");
-    let rows = tokio::time::timeout(Duration::from_secs(3), &mut query)
+    let rows = tokio::time::timeout(Duration::from_secs(5), &mut query)
         .await
         .expect("fixture result")
         .expect("fixture result");

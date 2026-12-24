@@ -68,7 +68,11 @@ test("the current project's containers come first and the rest wait in a collaps
   expect(await screen.findByRole("heading", { name: "other-db-1" })).toBeVisible();
   await userEvent.click(within(others).getByRole("button", { name: "tool-1 재시작" }));
   await waitFor(() => expect(wire.requests("runtime.container_action")).toHaveLength(1));
-  expect(wire.request("runtime.container_action").params).toEqual({ id: "c".repeat(64), action: "restart" });
+  expect(wire.request("runtime.container_action").params).toEqual({
+    id: "c".repeat(64),
+    action: "restart",
+    expect: { state: "running" },
+  });
 });
 
 test("a project without containers shows its empty state and keeps the others folded", async () => {

@@ -154,7 +154,12 @@ test("container stop uses server undo only and restart never creates an undo", a
   await waitFor(() => expect(screen.getByRole("button", { name: "owned-container 중지" })).toBeEnabled());
   await userEvent.click(screen.getByRole("button", { name: "owned-container 중지" }));
   await waitFor(() => expect(wire.requests("runtime.container_action")).toHaveLength(2));
-  const undo = { id: wire.containers[0]!.id, action: "start" };
+  expect(wire.request("runtime.container_action", -1).params).toEqual({
+    id: wire.containers[0]!.id,
+    action: "stop",
+    expect: { state: "running" },
+  });
+  const undo = { id: wire.containers[0]!.id, action: "start", expect: { state: "exited" } };
   act(() => wire.reply("runtime.container_action", { id: undo.id, action: "stop", undo }));
   await waitFor(() => expect(screen.getByRole("button", { name: "owned-container 재시작" })).toBeEnabled());
   await userEvent.click(screen.getByRole("button", { name: "되돌리기" }));

@@ -101,6 +101,7 @@ impl ProcessSampler {
                 unit,
                 run_id: run.map(|r| r.run_id.clone()),
                 project_id,
+                label: run.map(|r| r.def_id.clone()),
             });
         }
         self.previous = next;

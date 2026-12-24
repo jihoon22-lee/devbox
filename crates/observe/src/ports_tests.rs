@@ -88,6 +88,7 @@ fn socket_inode_to_pid_and_unit_run_project_mapping() {
         unit: "devbox-run-a.service".into(),
         run_id: "run-a".into(),
         project_id: "p".into(),
+        def_id: "web".into(),
     }];
     fs::write(temp.path().join("stat"), "btime 1000\n").expect("fixture result");
     let proc = crate::ProcFs::fixture(temp.path().into(), std::sync::Arc::new(|| 0), 100, 4096);
@@ -99,6 +100,7 @@ fn socket_inode_to_pid_and_unit_run_project_mapping() {
     assert_eq!(rows[0].pid, Some(23));
     assert_eq!(rows[0].run_id.as_deref(), Some("run-a"));
     assert_eq!(rows[0].project_id.as_deref(), Some("p"));
+    assert_eq!(rows[0].label.as_deref(), Some("web"));
     assert_eq!(rows[0].process.as_deref(), Some("worker (a) b)"));
     fs::remove_file(temp.path().join("23/stat")).expect("fixture result");
     let rows = ports_snapshot(&proc, &roots, &runs).expect("fixture result");
@@ -142,21 +144,21 @@ async fn published_port_and_its_host_listener_take_the_container_project() {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("fixture result");
     let port = listener.local_addr().expect("fixture result").port();
     let temp = tempfile::tempdir().expect("fixture result");
-    // The fake CLI publishes the endpoint this test owns; no real Docker is contacted.
-    let docker = temp.path().join("docker");
-    devbox_test_support::write_executable(
-        &docker,
-        &format!(
-            "#!/bin/sh\nprintf '%s\\n' '{{\"ID\":\"fake\",\"Labels\":\"com.docker.compose.project.working_dir=/home/u/projects/app\",\"Ports\":\"127.0.0.1:{port}->80/tcp\"}}'\n"
-        ),
-    );
-    let service = crate::ObserveService::new(docker);
-    // The root does not hold this process's cwd: only the label can attribute the listener.
+    let service = crate::ObserveService::new(temp.path().join("no-docker"));
+    // The root does not hold this process's cwd: only the container can attribute the listener.
     let roots = vec![crate::ProjectRoot {
         id: "app".into(),
         path: "/home/u/projects/app".into(),
     }];
-    let rows = service.ports(roots, vec![]).await.expect("fixture result");
+    let host = service.ports(roots, vec![]).await.expect("fixture result");
+    let published = crate::docker_ports::parse(&[crate::PublishedPorts {
+        container_id: "fake".into(),
+        name: "app-web-1".into(),
+        ports: format!("127.0.0.1:{port}->80/tcp"),
+        project_id: Some("app".into()),
+    }])
+    .expect("fixture value");
+    let rows = crate::docker_ports::merge(host, published).expect("merged");
     let rows: Vec<_> = rows.iter().filter(|r| r.port == port).collect();
     let published = rows
         .iter()

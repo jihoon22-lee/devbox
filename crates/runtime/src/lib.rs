@@ -3,6 +3,8 @@ mod container_model;
 mod containers;
 pub use container_model::*;
 pub use containers::DockerContainers;
+mod docker_read;
+pub use docker_read::{DockerRead, DockerUnread, ReadAge};
 pub mod cron;
 mod defs;
 mod dependency;
