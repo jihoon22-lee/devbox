@@ -405,7 +405,7 @@ fn a_third_tool_opens_without_a_change() {
             [] as [Event; 0]
         );
         assert_eq!(talk.asked(), method);
-        let step = talk.reply(json!({"sessionId": "n1"}));
+        let step = talk.reply(json!({ "sessionId": conversation }));
         let reported = Event::Reported(ReportedSettings {
             permission: Some(ReportedPermission::default()),
             ..ReportedSettings::default()

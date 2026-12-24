@@ -155,6 +155,11 @@ impl Session {
     fn opened(&mut self, step: &mut Step, reply: &SessionReply) {
         let resumed = !self.state.replaced && self.state.open.conversation.is_some();
         let conversation = if resumed {
+            let other = reply.session_id.as_deref();
+            if other.is_some_and(|id| id != self.saved_id()) {
+                self.fail(step, OpenFailure::OtherConversation);
+                return;
+            }
             self.saved_id().to_owned()
         } else {
             let id = reply.session_id.clone();

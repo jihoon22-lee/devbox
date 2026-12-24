@@ -244,3 +244,20 @@ fn an_unfinished_list_proves_nothing() {
         assert_eq!(talk.failure(), &tool_said("Failed to read"), "{reply}");
     }
 }
+
+#[test]
+fn a_resume_that_answers_for_another_conversation_is_not_opened() {
+    let mut talk = answered(&OpenCode, resuming(true));
+    talk.reply(json!({"sessionId": "c2"}));
+    assert_eq!(talk.failure(), &OpenFailure::OtherConversation);
+    // The same id, none and one that is no text are the conversation asked for.
+    for reply in [
+        json!({"sessionId": "c1"}),
+        json!({}),
+        json!({"sessionId": 5}),
+    ] {
+        let mut talk = answered(&OpenCode, resuming(true));
+        talk.reply(reply);
+        assert_eq!(talk.events[0], opened("c1", "9.0.0"));
+    }
+}

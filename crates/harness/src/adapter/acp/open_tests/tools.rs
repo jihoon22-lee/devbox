@@ -37,6 +37,16 @@ fn what_was_not_confirmed_stays_so() {
         };
         assert_eq!(recalled(family, fresh), opening());
 
+        // Opened, it says nothing of `i1`.
+        let mut talk = answered(part, open.clone());
+        if talk.asked() == "session/list" {
+            talk.reply(json!({"sessions": []}));
+        }
+        talk.reply(json!({}));
+        assert_eq!(talk.events[0], opened("c1", "9.0.0"), "{family:?}");
+        let said = format!("{:?}", talk.events);
+        assert!(!said.contains("i1"), "{said}");
+
         let mut talk = answered(part, open);
         if talk.asked() == "session/list" {
             talk.reply(json!({"sessions": []}));

@@ -12,9 +12,13 @@ use crate::model::{
 use serde_json::{Value, json};
 
 impl Talk {
-    /// The reply to the opening request or to a set.
+    /// The reply to the opening request or to a set. Only a new conversation gets an id.
     fn options(&mut self, options: &[Value]) {
-        self.reply(json!({"sessionId": "n1", "configOptions": options}));
+        let mut reply = json!({"configOptions": options});
+        if self.asked() == "session/new" {
+            reply["sessionId"] = json!("n1");
+        }
+        self.reply(reply);
     }
 
     fn refuse(&mut self) {
@@ -355,4 +359,107 @@ fn the_models_are_told_again_only_when_they_change() {
     talk.options(&[model("m1"), mode("build")]);
     let told = talk.events.iter().filter(|e| matches!(e, Event::Models(_)));
     assert_eq!(told.count(), 1);
+}
+
+fn notices(talk: &Talk) -> Vec<&str> {
+    let texts = talk.events.iter().filter_map(|event| match event {
+        Event::Item(update) => match &update.body {
+            ChatItemBody::Notice { text, .. } => Some(text.as_str()),
+            _ => None,
+        },
+        _ => None,
+    });
+    texts.collect()
+}
+
+/// An `Open` of the conversation `c1` that last had these.
+fn reopening(model: Option<&str>, effort: Option<&str>) -> Open {
+    let mut open = choosing(None, None, None);
+    open.conversation = Some(Conversation {
+        id: "c1".into(),
+        used: true,
+    });
+    open.reported.model = model.map(str::to_owned);
+    open.reported.effort = effort.map(str::to_owned);
+    open
+}
+
+#[test]
+fn a_later_set_that_undoes_an_earlier_one_stops_the_opening() {
+    let mut talk = start(&OpenCode, choosing(Some("m2"), None, Some("ask")));
+    talk.options(&[model("m1"), mode("yolo")]);
+    talk.options(&[model("m2"), mode("yolo")]);
+    talk.options(&[model("m1"), mode("build")]);
+    assert_eq!(talk.set(), [("model", "m2"), ("mode", "build")]);
+    assert!(talk.failed(), "{:?}", talk.events);
+    // Also a value that was there from the start and needed no set.
+    let mut talk = start(&OpenCode, choosing(Some("m1"), Some("high"), None));
+    talk.options(&[model("m1"), effort("low")]);
+    talk.options(&[model("m2"), effort("high")]);
+    assert!(talk.failed(), "{:?}", talk.events);
+}
+
+#[test]
+fn an_effort_that_a_later_set_takes_back_is_told() {
+    let mut talk = start(&OpenCode, choosing(None, Some("high"), Some("ask")));
+    talk.options(&[effort("low"), mode("yolo")]);
+    talk.options(&[effort("high"), mode("yolo")]);
+    talk.options(&[effort("low"), mode("build")]);
+    assert!(talk.opened());
+    assert_eq!(talk.reported().effort.as_deref(), Some("low"));
+    let told = "이 모델은 추론 수준 high을(를) 제공하지 않아 low(으)로 이어 갑니다.";
+    assert_eq!(notices(&talk), [told]);
+}
+
+#[test]
+fn a_model_without_efforts_is_reported_with_none() {
+    // The set of the model takes the option away.
+    let mut open = reopening(None, Some("high"));
+    open.settings.model = Some("m2".into());
+    let mut talk = start(&OpenCode, open);
+    talk.options(&[model("m1"), effort("high")]);
+    talk.options(&[model("m2")]);
+    assert_eq!(talk.reported().effort.as_deref(), Some(""));
+    let told = "이 모델은 추론 수준을 고를 수 없어 high 없이 이어 갑니다.";
+    assert_eq!(notices(&talk), [told]);
+
+    // The empty value that was reported is no choice on the next opening.
+    for (options, now) in [
+        (vec![model("m1")], ""),
+        (vec![model("m1"), effort("low")], "low"),
+    ] {
+        let mut open = reopening(Some("m1"), Some(""));
+        open.settings.effort = Some(String::new());
+        let mut talk = start(&OpenCode, open);
+        talk.options(&options);
+        assert_eq!(talk.set(), []);
+        assert_eq!(talk.reported().effort.as_deref(), Some(now));
+        assert_eq!(notices(&talk), [] as [&str; 0]);
+    }
+
+    // A tool that lists no options at all has not said.
+    let mut talk = start(&OpenCode, choosing(None, None, None));
+    talk.reply(json!({"sessionId": "n1"}));
+    assert_eq!(talk.reported().effort, None);
+}
+
+#[test]
+fn a_set_reply_without_options_keeps_what_is_known() {
+    let mut talk = start(&OpenCode, choosing(None, Some("high"), None));
+    talk.options(&[model("m1"), effort("low"), mode("build")]);
+    talk.reply(json!({}));
+    assert!(talk.opened());
+    let kept = ReportedSettings {
+        model: Some("m1".into()),
+        effort: Some("low".into()),
+        permission: permission(None, "BUILD"),
+    };
+    assert_eq!(talk.reported(), &kept);
+    let told = "이 모델은 추론 수준 high을(를) 제공하지 않아 low(으)로 이어 갑니다.";
+    assert_eq!(notices(&talk), [told]);
+
+    let mut talk = start(&OpenCode, choosing(Some("m2"), None, None));
+    talk.options(&[model("m1")]);
+    talk.reply(json!({}));
+    assert!(talk.failed());
 }

@@ -132,6 +132,8 @@ pub(super) struct Kept {
     /// By model, as far as it was learned.
     efforts: BTreeMap<String, Vec<String>>,
     own: Option<Own>,
+    /// A reply listed the options: an effort that is not among them is not offered.
+    listed: bool,
     /// The SHA-256 of the last `Models`.
     models: Option<String>,
     /// To be said after `Reported`: the effort that was given up.
@@ -168,10 +170,14 @@ fn after(key: SettingKey) -> Option<SettingKey> {
 
 impl Session {
     /// Takes over what a reply says of the options and tells the models when they changed.
-    /// Returns the efforts that can be chosen now.
+    /// Returns the efforts that can be chosen now. A reply without options changes nothing.
     fn read_options(&mut self, step: &mut Step, reply: &SessionReply) -> Vec<String> {
-        let config = Config::read(reply.config_options.as_deref().unwrap_or_default());
+        let Some(options) = reply.config_options.as_deref() else {
+            return Vec::new();
+        };
+        let config = Config::read(options);
         let kept = &mut self.state.kept;
+        kept.listed = true;
         kept.model = config.model.as_ref().map(Setting::from);
         kept.effort = config.effort.as_ref().map(Setting::from);
         kept.mode = config.mode.as_ref().map(Setting::from);
@@ -236,7 +242,9 @@ impl Session {
     /// The value the conversation has to have, if any.
     fn wanted(&self, key: SettingKey) -> Option<String> {
         let open = &self.state.open;
-        // Without a choice, a reopened conversation goes on with what it last had.
+        // Without a choice, a reopened conversation goes on with what it last had. An empty
+        // effort says that there was none, so it is no choice.
+        let chosen = |effort: &&String| !effort.is_empty();
         let last = open.conversation.as_ref().map(|_| &open.reported);
         match key {
             SettingKey::Model => open
@@ -248,7 +256,8 @@ impl Session {
                 .settings
                 .effort
                 .as_ref()
-                .or(last.and_then(|last| last.effort.as_ref())),
+                .filter(chosen)
+                .or(last.and_then(|last| last.effort.as_ref()).filter(chosen)),
             SettingKey::Permission => {
                 let now = self.state.kept.mode.as_ref().map(|mode| mode.now.as_str());
                 return self.part.mode_wish(open, now).map(str::to_owned);
@@ -279,12 +288,37 @@ impl Session {
                     self.request(step, pending, "session/set_config_option", params);
                     return;
                 }
-                _ if effort => self.give_up(&value),
+                // Told at the end.
+                _ if effort => {}
                 _ => {
                     self.fail(step, OpenFailure::OtherSettings);
                     return;
                 }
             }
+        }
+        self.finish_as_chosen(step);
+    }
+
+    /// A later set may have changed what an earlier one or the opening reply had, so all that
+    /// was chosen is compared with what the tool last said once more.
+    fn finish_as_chosen(&mut self, step: &mut Step) {
+        for key in [
+            SettingKey::Model,
+            SettingKey::Effort,
+            SettingKey::Permission,
+        ] {
+            let Some(value) = self.wanted(key) else {
+                continue;
+            };
+            let setting = self.state.kept.setting(key);
+            if setting.is_some_and(|setting| setting.now == value) {
+                continue;
+            }
+            if key != SettingKey::Effort {
+                self.fail(step, OpenFailure::OtherSettings);
+                return;
+            }
+            self.give_up(&value);
         }
         self.finish_opening(step);
     }
@@ -301,12 +335,11 @@ impl Session {
             Ok(result) => self.read_options(step, &SessionReply::read(&result)),
             Err(_) => Vec::new(),
         };
-        // After an error the state is as it was, so the value is not there either.
-        let taken = self.state.kept.setting(key);
-        if taken.is_some_and(|setting| setting.now == value) {
-            self.settle(step, after(key), &offered);
-        } else if key == SettingKey::Effort {
-            self.give_up(value);
+        // After an error or a reply without options the state is as it was, so the value is not
+        // there either.
+        let setting = self.state.kept.setting(key);
+        let taken = setting.is_some_and(|setting| setting.now == value);
+        if taken || key == SettingKey::Effort {
             self.settle(step, after(key), &offered);
         } else {
             self.fail(step, OpenFailure::OtherSettings);
@@ -339,7 +372,12 @@ impl Session {
         });
         let reported = ReportedSettings {
             model: kept.model.as_ref().map(|model| model.now.clone()),
-            effort: kept.effort.as_ref().map(|effort| effort.now.clone()),
+            // Empty: the model has none. `None` would leave the earlier one on record.
+            effort: kept
+                .effort
+                .as_ref()
+                .map(|effort| effort.now.clone())
+                .or_else(|| kept.listed.then(String::new)),
             permission: Some(self.part.permission(&self.state.open, mode)),
         };
         step.events.push(Event::Reported(reported));
